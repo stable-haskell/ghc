@@ -388,7 +388,14 @@ public final class Fiber implements Stack {
     }
     flushNurseryAlloc();
     nurseryBufferingActive = false;
-    wsp = 0; rsp = 0; rhw = 0;
+    wsp = 0; rsp = 0;
+    // Wave 29M: stale refs can only hide below the high-water mark (every
+    // push raises rhw past the slot it writes; every pop nulls what it
+    // drops), so a guarded clear of [0, rhw) reaches every possibly-stale
+    // slot while already-null slots cost zero G1GC barriers. Slots at or
+    // above rhw are null by the live-extent invariant (see the rhw field).
+    int liveRefs = Math.min(rhw, rs.length);
+    rhw = 0;
     clearSpecials(); clearCausal();
     allocatedStackSlots = (long) ws.length + (long) rs.length;
     // Wave 29L: guarded scrub (identical zero-retention post-state, no
@@ -396,8 +403,19 @@ public final class Fiber implements Stack {
     // The side-stack banks stay fiber-private for the next pooled upcall
     // (no pool round-trip on this hot reuse path).
     clearRefsGuarded(r);
-    java.util.Arrays.fill(w, 0L);
-    java.util.Arrays.fill(rs, null);
+    Object[] refBank = rs;
+    for (int i = 0; i < liveRefs; i++) {
+      if (refBank[i] != null) {
+        refBank[i] = null;
+      }
+    }
+    // The word lane holds no GC roots and the next callback's prologue
+    // writes its argument slots before reading them, so skipping the
+    // 2 KiB zero is observably identical; checking mode keeps the zeroed
+    // lane so its snapshots stay bit-identical to releaseDoneStorage.
+    if (checking) {
+      java.util.Arrays.fill(w, 0L);
+    }
     parkW0 = 0L; parkW1 = 0L; parkR0 = null; parkR1 = null;
     savedW = null; savedR = null;
     retAddrOwner = null; retAddrOffset = 0L; hasUnboxedAddrReturn = false;

@@ -2799,6 +2799,16 @@ public final class MallocOps {
   private static final ThreadLocal<Boolean> IN_C_FINALIZER =
       ThreadLocal.withInitial(() -> Boolean.FALSE);
 
+  /**
+   * W29M: fast static guard for the {@link #IN_C_FINALIZER} ThreadLocal
+   * probe on the upcall hot path. Nonzero only while a C finalizer is in
+   * flight on some carrier (incremented around the single set/clear site
+   * below); steady-state callbacks observe zero with one volatile read and
+   * skip the ThreadLocal lookup entirely.
+   */
+  private static final java.util.concurrent.atomic.AtomicInteger C_FINALIZER_DEPTH =
+      new java.util.concurrent.atomic.AtomicInteger();
+
   private static final java.lang.invoke.MethodHandle MH_HANDLE_UPCALL = initHandleUpcall();
 
   private static java.lang.invoke.MethodHandle initHandleUpcall() {
@@ -3477,6 +3487,7 @@ public final class MallocOps {
     java.lang.foreign.MemorySegment errnoState = CAPTURE_STATE_SEGMENT.get();
     // P2-5: mark BEFORE the finalizer downcall (it may re-enter Haskell).
     markCStdioDirty();
+    C_FINALIZER_DEPTH.incrementAndGet();
     try {
       // Publish the pre-finalizer errno so C code reading errno observes
       // it, then capture (and discard) the finalizer's own errno: a
@@ -3516,6 +3527,7 @@ public final class MallocOps {
     } catch (Throwable t) {
       throw new IllegalStateException("FFI C finalizer failed: " + t, t);
     } finally {
+      C_FINALIZER_DEPTH.decrementAndGet();
       IN_C_FINALIZER.set(prevInCFinalizer);
       DeviceErrno.set(savedErrno);
       setNativeErrno(savedErrno);
@@ -5875,7 +5887,28 @@ public final class MallocOps {
     boolean hasStorage;
     /** W29K: cached carrier scheduler (saves one ThreadLocal.get per callback). */
     Scheduler sched;
+    /**
+     * W29M: the outermost session, allocated once per carrier thread and
+     * rewritten on every outermost entry. Steady-state callbacks reuse it
+     * (zero allocation); only nested re-entrant callbacks (inUse) allocate
+     * a fresh {@link UpcallEnter}. All fiber references are nulled at exit
+     * so the idle slot retains no closures (INV-HEAP-002).
+     */
+    UpcallEnter session;
   }
+
+  /**
+   * W29M: canonical {@code (0, 1)} Stop frame for the pooled-upcall push
+   * sites below. Every fresh {@code Stop.frame(0, 1)} is field-identical, so
+   * sharing one instance saves two allocations per callback (the
+   * {@code Info} plus its empty lane-rep array). Safe by the established
+   * singleton-frame precedent ({@code CatchFrame}/{@code MaskFrame}/
+   * {@code ApplyFrame} singletons are pushed the same way): no RTS path
+   * compares Stop frames by identity, and no path mutates a STOP-kind
+   * {@code Info} (the {@code cachedFunctionPap}/{@code directEntry}/
+   * heap-info attach sites are all FUNCTION/constructor/program gated).
+   */
+  private static final Info UPCALL_STOP_0_1 = Stop.frame(0, 1);
 
   private static final ThreadLocal<PooledUpcall> UPCALL_POOL =
       ThreadLocal.withInitial(PooledUpcall::new);
@@ -5885,6 +5918,9 @@ public final class MallocOps {
 
   /** W21-4 observability: whole-callback {@code $direct} fast-path engagements. */
   private static long upcallDirectHits;
+
+  /** W29M observability: {@code $direct} hits that popped Stop inline. */
+  private static long upcallInlinePops;
 
   /**
    * Check out the carrier pool fiber, resetting all user-visible state to
@@ -5931,12 +5967,19 @@ public final class MallocOps {
     pooled.capabilityLocked = false;
     pooled.runQueueCap = -1;
     pooled.deviceErrno = 0;
-    pooled.allocCounter.set(0L);
+    // W29M: the pooled fiber is drained at every checkin, so both legs are
+    // already clear on the steady path; skip the volatile store and the
+    // (allocating) queue drain unless there is work to do.
+    if (pooled.allocCounter.get() != 0L) {
+      pooled.allocCounter.set(0L);
+    }
     pooled.allocLimitEnabled = false;
     pooled.yields = 0L;
     pooled.framesPushed = 0L;
     pooled.stmTxnCache = null;
-     pooled.drainPendingAsync();
+    if (pooled.hasPendingAsync()) {
+      pooled.drainPendingAsync();
+    }
     // Explicit-stack banks were retained by {@code resetForUpcallPoolReuse}
     // at checkin when small and idle (W29K: no regrow); otherwise they were
     // returned by {@code releaseDoneStorage} and the fresh-fiber initial
@@ -5999,15 +6042,21 @@ public final class MallocOps {
     // the locked path (the unlink is a proven no-op here: blockedOn null and
     // no stale wait-index edge), skipping both RtsLock acquisitions. Any
     // block, waiter, or async residue takes the exact legacy locked path.
+    // W29M: evaluated once: the residue/waiter probe costs an index lookup
+    // and both the DONE fast path below and the ack skip need it. One read
+    // is also more self-consistent than two (a waiter linking between two
+    // reads would be unlinked by neither path but acked by one).
+    boolean needsAckThrowers =
+        sub.deferredAsync != null
+            || sub.hasPendingAsync()
+            || subSched.throwToWaitIndex.hasWaiters(sub);
     boolean syncFast =
         RtsSwitchPoints.isSingleCapability()
             && sub.state == FiberState.RUNNING
             && sub.blockedOn == null
             && sub.waitToken == null
             && sub.lastThrowToWaitIndex == null
-            && sub.deferredAsync == null
-            && !sub.hasPendingAsync()
-            && !subSched.throwToWaitIndex.hasWaiters(sub);
+            && !needsAckThrowers;
     if (syncFast) {
       sub.state = FiberState.DONE;
     } else {
@@ -6023,18 +6072,30 @@ public final class MallocOps {
         subSched.unlinkThrowToWaiter(sub.blockedOn, sub);
       }
     }
-    try {
-      subSched.ackThrowers(sub, "dead");
-    } catch (RuntimeException | Error ignored) {
-      // Best effort: waiter acknowledgement never blocks pool return.
+    // W29M: the steady-state callback leaves no async residue and no
+    // waiter (syncFast already proved the index empty above, and the locked
+    // path unlinked under RtsLock). Skipping ackThrowers then is observably
+    // identical: with empty deferred/pending queues and no waiters it only
+    // clears deferredLostToken, records a trace line, and takes the
+    // uncontended lock. Any residue or waiter takes the exact legacy path.
+    if (needsAckThrowers) {
+      try {
+        subSched.ackThrowers(sub, "dead");
+      } catch (RuntimeException | Error ignored) {
+        // Best effort: waiter acknowledgement never blocks pool return.
+      }
+    } else {
+      sub.deferredLostToken = null;
     }
     // W29K: retain small idle banks (skips the per-callback free + regrow);
     // grown/spilled/non-empty fibers keep the exact legacy release.
     slot.hasStorage = sub.resetForUpcallPoolReuse();
-    try {
-      sub.drainPendingAsync();
-    } catch (RuntimeException | Error ignored) {
-      // Best effort: the queue is already detached above.
+    if (sub.hasPendingAsync()) {
+      try {
+        sub.drainPendingAsync();
+      } catch (RuntimeException | Error ignored) {
+        // Best effort: the queue is already detached above.
+      }
     }
     sub.raised = null;
     sub.next = null;
@@ -6110,6 +6171,12 @@ public final class MallocOps {
   }
 
   /**
+   * W29M: {@link #tryDirectUpcallCore} hit whose Stop frame was already
+   * popped inline (the caller must NOT run it through {@link #runApplyStatus}).
+   */
+  private static final int DIRECT_INLINE_DONE = Integer.MIN_VALUE + 1;
+
+  /**
    * W29K: shared {@code $direct} gate for the array and allocation-free
    * probes. Both the pure reference shapes {@code (0,1..3)} and the {@code
    * IO} shapes {@code (0,1..3)} plus one trailing erased {@code void#} formal
@@ -6163,7 +6230,10 @@ public final class MallocOps {
     if (!sub.tryEnterDirect()) {
       return Integer.MIN_VALUE;
     }
-    sub.pushInfo(Stop.frame(0, 1));
+    // W29M: the canonical frame (zero allocation); identity-compared
+    // against this same instance at the inline-pop check below.
+    Info stop = UPCALL_STOP_0_1;
+    sub.pushInfo(stop);
     int st;
     try {
       if (n == 1) {
@@ -6182,6 +6252,16 @@ public final class MallocOps {
       // Apply.tryDirectVoid: every other status releases the grant here and
       // the shared runApplyStatus drive observes identical state.
       sub.leaveDirect();
+    }
+    if (st == Abi.RETURN && sub.rsp == 1 && sub.rs[0] == stop) {
+      // W29M: the direct callee consumed its args and returned with only
+      // the Stop frame we just pushed left: pop it inline (exactly the
+      // runApplyStatus(RETURN) step: popR with causal truncation) and skip
+      // the runApplyStatus + Dispatcher round trip. Any deeper stack takes
+      // the legacy path below, unchanged.
+      sub.popR();
+      upcallInlinePops++;
+      return DIRECT_INLINE_DONE;
     }
     return st;
   }
@@ -6215,10 +6295,16 @@ public final class MallocOps {
     return upcallDirectHits;
   }
 
+  /** Test seam: W29M inline Stop pops since the last reset. */
+  static long upcallInlinePopsForTest() {
+    return upcallInlinePops;
+  }
+
   /** Test seam: reset the W21-4 pool counters. */
   static void resetUpcallPoolStatsForTest() {
     upcallPoolHits = 0L;
     upcallDirectHits = 0L;
+    upcallInlinePops = 0L;
   }
 
   /**
@@ -6261,29 +6347,51 @@ public final class MallocOps {
    * re-entry, checks out the pool fiber, and binds it.
    */
   private static UpcallEnter enterUpcall() {
-    // P2-5/W29J follow-up: C ran immediately before this upcall entry; mark
-    // dirty but elide the entry drain. A pure callback then adds zero native
-    // fflush calls (the exit drain below skips an unchanged sequence, e.g.
-    // haskellFn in ffi-downcall-upcall:callback), while isCStdioDirty()
-    // stays true for any later Haskell fd write or shutdown flush. Fd output
-    // inside the callback already drains directly, and a C downcall inside
-    // marks again, so ordering is unchanged.
-    markCStdioDirty();
-    UpcallEnter e = new UpcallEnter();
+    // P2-5/W29J follow-up: C ran immediately before this upcall entry, so
+    // the cell is already dirty on the steady path: only transition
+    // false -> true (a volatile load when dirty, zero atomic RMW) and
+    // record the sequence. A pure callback then adds zero native fflush
+    // calls (the exit drain below skips an unchanged sequence), while
+    // isCStdioDirty() stays true for any later Haskell fd write or
+    // shutdown flush. Fd output inside the callback already drains
+    // directly, and a C downcall inside marks again (unconditional bumps),
+    // so the exit edge observes it and ordering is unchanged.
+    if (!isCStdioDirty()) {
+      markCStdioDirty();
+    }
+    PooledUpcall slot = UPCALL_POOL.get();
+    // W29M: outermost entries reuse the carrier slot's session (allocated
+    // once per carrier thread); only nested re-entrant callbacks allocate.
+    UpcallEnter e;
+    if (slot.inUse) {
+      e = new UpcallEnter();
+      e.slot = slot;
+    } else {
+      e = slot.session;
+      if (e == null) {
+        e = new UpcallEnter();
+        e.slot = slot;
+        slot.session = e;
+      }
+    }
     e.entrySeq = CSTDIO_DIRTY_SEQ.get();
-    e.callingFiber = DeviceErrno.BOUND.get();
-    e.slot = UPCALL_POOL.get();
-    Scheduler subSched = e.slot.sched;
+    Scheduler subSched = slot.sched;
     if (subSched == null) {
       subSched = UPCALL_SCHEDULER.get();
-      e.slot.sched = subSched;
+      slot.sched = subSched;
     }
     e.subSched = subSched;
-    if (e.callingFiber != null && e.callingFiber.scheduler != null) {
-      subSched.programName = e.callingFiber.scheduler.programName;
+    // W29M: single ThreadLocal read for the whole entry: the previous
+    // binding doubles as the calling fiber (scheduler propagation below)
+    // and the restore point (exit unbind), so the set below needs no
+    // second BOUND.get.
+    Fiber callingFiber = DeviceErrno.BOUND.get();
+    e.callingFiber = callingFiber;
+    if (callingFiber != null && callingFiber.scheduler != null) {
+      subSched.programName = callingFiber.scheduler.programName;
       // D-075/D-076: propagate the calling scheduler's stack limit so upcall
       // fibers keep the program's --stack-limit shape.
-      subSched.setConfiguredStackLimit(e.callingFiber.scheduler.configuredStackLimit());
+      subSched.setConfiguredStackLimit(callingFiber.scheduler.configuredStackLimit());
     } else if (subSched.programName == null) {
       subSched.programName = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
     }
@@ -6291,7 +6399,9 @@ public final class MallocOps {
         && Scheduler.lastRootStackLimit() != Abi.DEFAULT_STACK_LIMIT) {
       subSched.setConfiguredStackLimit(Scheduler.lastRootStackLimit());
     }
-    if (Boolean.TRUE.equals(IN_C_FINALIZER.get())) {
+    // W29M: the static depth probe skips the ThreadLocal lookup on the
+    // steady path (zero while no C finalizer is in flight anywhere).
+    if (C_FINALIZER_DEPTH.get() != 0 && Boolean.TRUE.equals(IN_C_FINALIZER.get())) {
       String prog = subSched.programName != null ? subSched.programName : "ghc-jvm";
       // P2-5: a C finalizer ran immediately before; mark then drain.
       markCStdioDirty();
@@ -6310,17 +6420,17 @@ public final class MallocOps {
     // re-entrant callback observes inUse and takes the exact legacy path.
     Fiber sub;
     boolean pooled;
-    if (!e.slot.inUse) {
-      Fiber reuse = checkoutUpcallFiber(subSched, e.slot);
+    if (!slot.inUse) {
+      Fiber reuse = checkoutUpcallFiber(subSched, slot);
       if (reuse != null) {
         sub = reuse;
         upcallPoolHits++;
       } else {
         sub = subSched.newUpcallFiber();
-        e.slot.fiber = sub;
-        e.slot.hasStorage = false;
+        slot.fiber = sub;
+        slot.hasStorage = false;
       }
-      e.slot.inUse = true;
+      slot.inUse = true;
       pooled = true;
     } else {
       sub = subSched.newUpcallFiber();
@@ -6328,7 +6438,8 @@ public final class MallocOps {
     }
     e.sub = sub;
     e.pooled = pooled;
-    e.prevBound = DeviceErrno.bindFiber(sub);
+    DeviceErrno.BOUND.set(sub);
+    e.prevBound = callingFiber;
     return e;
   }
 
@@ -6344,6 +6455,13 @@ public final class MallocOps {
     } else {
       e.subSched.finishUpcallFiber(e.sub);
     }
+    // W29M: the carrier slot's session is reused across callbacks, so drop
+    // its fiber references at exit (the pool slot already retains the idle
+    // fiber itself); a one-shot nested session simply becomes garbage.
+    // INV-HEAP-002: no caller closure survives the return into C.
+    e.sub = null;
+    e.callingFiber = null;
+    e.prevBound = null;
     // P2-5 edge: the Haskell callback may have dirtied C stdio (e.g. a
     // putchar FFI); drain before returning to native C. W29J: skip the
     // drain when the sequence is unchanged since upcall entry: fd writers
@@ -6424,7 +6542,10 @@ public final class MallocOps {
     int directStatus = tryDirectUpcall(sub, val, boxedArgs);
     if (directStatus != Integer.MIN_VALUE) {
       upcallDirectHits++;
-      int rc = runApplyStatus(sub, subSched, directStatus);
+      int rc =
+          directStatus == DIRECT_INLINE_DONE
+              ? Abi.DONE
+              : runApplyStatus(sub, subSched, directStatus);
       if (rc != Abi.DONE) {
         propagateSubAbort(sub, subSched, e.callingFiber);
         return null;
@@ -6435,7 +6556,7 @@ public final class MallocOps {
         if (val instanceof Info info && info.kind == Abi.FUNCTION) {
           val = Pap.ofFunction(info);
         }
-        sub.pushInfo(Stop.frame(0, 1));
+        sub.pushInfo(UPCALL_STOP_0_1);
         int st = Apply.applyRef(sub, val, arg);
         int rc = runApplyStatus(sub, subSched, st);
         if (rc != Abi.DONE) {
@@ -6472,7 +6593,10 @@ public final class MallocOps {
     int directStatus = tryDirectUpcallN(sub, val, a0, a1, n);
     if (directStatus != Integer.MIN_VALUE) {
       upcallDirectHits++;
-      int rc = runApplyStatus(sub, subSched, directStatus);
+      int rc =
+          directStatus == DIRECT_INLINE_DONE
+              ? Abi.DONE
+              : runApplyStatus(sub, subSched, directStatus);
       if (rc != Abi.DONE) {
         propagateSubAbort(sub, subSched, e.callingFiber);
         return null;
@@ -6482,7 +6606,7 @@ public final class MallocOps {
       if (val instanceof Info info && info.kind == Abi.FUNCTION) {
         val = Pap.ofFunction(info);
       }
-      sub.pushInfo(Stop.frame(0, 1));
+      sub.pushInfo(UPCALL_STOP_0_1);
       int st = Apply.applyRef(sub, val, a0);
       int rc = runApplyStatus(sub, subSched, st);
       if (rc != Abi.DONE) {
@@ -6494,7 +6618,7 @@ public final class MallocOps {
       if (val instanceof Info info && info.kind == Abi.FUNCTION) {
         val = Pap.ofFunction(info);
       }
-      sub.pushInfo(Stop.frame(0, 1));
+      sub.pushInfo(UPCALL_STOP_0_1);
       int st = Apply.applyRef(sub, val, a0);
       int rc = runApplyStatus(sub, subSched, st);
       if (rc != Abi.DONE) {
@@ -6505,7 +6629,7 @@ public final class MallocOps {
       if (val instanceof Info info2 && info2.kind == Abi.FUNCTION) {
         val = Pap.ofFunction(info2);
       }
-      sub.pushInfo(Stop.frame(0, 1));
+      sub.pushInfo(UPCALL_STOP_0_1);
       int st2 = Apply.applyRef(sub, val, a1);
       int rc2 = runApplyStatus(sub, subSched, st2);
       if (rc2 != Abi.DONE) {
@@ -6525,6 +6649,11 @@ public final class MallocOps {
   private static Object finishUpcallValue(UpcallEnter e, Object val) {
     Fiber sub = e.sub;
     Scheduler subSched = e.subSched;
+    // W29M: constructor results are already WHNF (never Thunk, ApStack,
+    // Info, or Pap): return immediately without the three failed probes.
+    if (val instanceof Con) {
+      return val;
+    }
     if (val instanceof Thunk || val instanceof ApStack) {
       int rc = forceThunk(sub, subSched, val);
       if (rc != Abi.DONE) {
@@ -6537,7 +6666,7 @@ public final class MallocOps {
       val = Pap.ofFunction(info);
     }
     if (val instanceof Pap) {
-      sub.pushInfo(Stop.frame(0, 1));
+      sub.pushInfo(UPCALL_STOP_0_1);
       int st = Apply.applyVoid(sub, val);
       int rc = runApplyStatus(sub, subSched, st);
       if (rc != Abi.DONE) {
