@@ -474,6 +474,76 @@ public final class ThreadObserveOps {
   }
 
   /**
+   * Guarded evaluated-spine {@code GHC.Internal.Base.eqString} fast path (Wave 34G
+   * {@code json-parse-render}): lockstep {@code [Char]} comparison over {@code C#}
+   * word payloads, zero allocation.
+   *
+   * <p>Like {@link #wspanEvaluated}, generated code passes null for {@code infoChar}
+   * when the owning doc carries no {@code C#} entry; the null resolves here
+   * against the link-published canonical descriptor ({@link
+   * ListOps#canonicalCharInfo}), fail-closed to {@link ListOps#NO_PROGRESS} when
+   * {@code C#} was never linked. An explicitly passed descriptor is authoritative
+   * and used as-is.
+   *
+   * <p>Same calling convention as {@link #wspanEvaluated}: generated code calls
+   * this from the {@code eqString} preamble, the loop lives in {@link ListOps}.
+   * Returns {@link ListOps#DONE} with the canonical boolean in {@code f.r[0]}, {@link
+   * ListOps#ADVANCED} with the remaining suffix pair in {@code f.r[0]} (xs) and
+   * {@code f.r[1]} (ys), or {@link ListOps#NO_PROGRESS} with registers untouched.
+   */
+  public static int eqStringEvaluated(Fiber f, Object xs, Object ys,
+      Info infoCons, Info infoNil, Object nilCon,
+      Object trueCon, Object falseCon, Info infoChar) {
+    return ListOps.eqStringEvaluated(f, xs, ys, infoCons, infoNil, nilCon,
+        trueCon, falseCon, infoChar != null ? infoChar : ListOps.canonicalCharInfo());
+  }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.List.reverse} fast path (Wave 34G
+   * {@code json-parse-render}): reverse at most 256 already-evaluated {@code (:)}
+   * cells, heads shared by reference.
+   *
+   * <p>Same calling convention as {@link #appendEvaluated}: generated code calls
+   * this from the {@code reverse} preamble, the loop lives in {@link ListOps}.
+   * Returns {@link ListOps#DONE} with the reversed spine in {@code f.r[0]}, or
+   * {@link ListOps#NO_PROGRESS} with registers untouched.
+   */
+  public static int reverseEvaluated(Fiber f, Object xs,
+      Info infoCons, Info infoNil, Object nilCon) {
+    return ListOps.reverseEvaluated(f, xs, infoCons, infoNil, nilCon);
+  }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.List.reverse1} worker fast path
+   * (Wave 34G): {@code reverse1 xs acc} with the accumulator shared as the tail.
+   *
+   * <p>Same calling convention as {@link #reverseEvaluated}: generated code calls
+   * this from the {@code reverse1} preamble, the loop lives in {@link ListOps}.
+   * Returns {@link ListOps#DONE} with the reversed spine in {@code f.r[0]}, or
+   * {@link ListOps#NO_PROGRESS} with registers untouched.
+   */
+  public static int reverse1Evaluated(Fiber f, Object xs, Object acc,
+      Info infoCons, Info infoNil, Object nilCon) {
+    return ListOps.reverse1Evaluated(f, xs, acc, infoCons, infoNil, nilCon);
+  }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.List.$wunsafeTake} fast path (Wave
+   * 34G {@code json-parse-render}): copy the {@code Int#} prefix of at most 64
+   * already-evaluated {@code (:)} cells ({@code n <= 0} publishes {@code []} without
+   * inspecting the spine).
+   *
+   * <p>Same calling convention as {@link #appendEvaluated}: generated code calls
+   * this from the {@code $wunsafeTake} preamble, the loop lives in {@link ListOps}.
+   * Returns {@link ListOps#DONE} with the taken prefix in {@code f.r[0]}, or {@link
+   * ListOps#NO_PROGRESS} with registers untouched.
+   */
+  public static int unsafeTakeEvaluated(Fiber f, long n, Object xs,
+      Info infoCons, Info infoNil, Object nilCon) {
+    return ListOps.unsafeTakeEvaluated(f, n, xs, infoCons, infoNil, nilCon);
+  }
+
+  /**
    * Guarded evaluated-spine {@code GHC.Internal.List.$w!!} fast path
    * (Wave 34A): index an already-evaluated {@code (:)} spine by a
    * non-negative {@code Int#} offset, answering the element in WHNF.
