@@ -1487,6 +1487,64 @@ public final class Fiber implements Stack {
       specialInfo[idx] = i;
       return;
     }
+    noteSpecialPushColdRest(i, postPushRsp, top, low);
+  }
+
+  /**
+   * Wave 29Z cold continuation of {@link #noteSpecialPushCold}: the 2- and
+   * 3-stale-entry in-place overwrites (the {@code modifyMVar_} / {@code
+   * withMVar} / {@code bracket} shapes, where nested {@code MaskFrame} /
+   * {@code CatchFrame} pushes popped by normal return leave 2 or 3 stale
+   * entries behind) and the root re-push/reset ({@code postPushRsp <= low}
+   * proves every recorded catch was popped). Because {@code
+   * specialRsp[0..top)} is strictly increasing, the stale count is provable
+   * from the top entries; every popped slot is nulled (INV-HEAP-002).
+   * Anything else (4+ stale entries, initial bank allocation) delegates to
+   * {@link #noteSpecialPushSlowest}. Outlined so {@link #noteSpecialPushCold}
+   * keeps its 1-stale-entry prefix under the Wave 29X bytecode budget.
+   */
+  private void noteSpecialPushColdRest(Info i, int postPushRsp, int top, int low) {
+    if (postPushRsp > low && top > 0 && specialRsp[top - 1] >= postPushRsp) {
+      if (top >= 2 && (top == 2 || specialRsp[top - 3] < postPushRsp)) {
+        specialInfo[top - 1] = null;
+        int idx = top - 2;
+        specialWsp[idx] = wsp;
+        specialRsp[idx] = postPushRsp;
+        specialInfo[idx] = i;
+        specialTop = top - 1;
+        return;
+      }
+      if (top >= 3 && (top == 3 || specialRsp[top - 4] < postPushRsp)) {
+        specialInfo[top - 1] = null;
+        specialInfo[top - 2] = null;
+        int idx = top - 3;
+        specialWsp[idx] = wsp;
+        specialRsp[idx] = postPushRsp;
+        specialInfo[idx] = i;
+        specialTop = top - 2;
+        return;
+      }
+    }
+    if (low != Integer.MAX_VALUE && postPushRsp <= low && top >= 1 && top <= 3) {
+      if (top >= 2) {
+        specialInfo[1] = null;
+      }
+      if (top == 3) {
+        specialInfo[2] = null;
+      }
+      if (i.unwindKind == Info.UNWIND_CATCH) {
+        specialWsp[0] = wsp;
+        specialRsp[0] = postPushRsp;
+        specialInfo[0] = i;
+        specialTop = 1;
+        lowestCatchRsp = postPushRsp;
+        return;
+      }
+      specialInfo[0] = null;
+      specialTop = 0;
+      lowestCatchRsp = Integer.MAX_VALUE;
+      return;
+    }
     noteSpecialPushSlowest(i, postPushRsp);
   }
 
@@ -2219,23 +2277,21 @@ public final class Fiber implements Stack {
    * @return the refreshed summary word
    */
   public int refreshPollFlags() {
-    int p = 0;
     Capability cap = mountedCap;
-    boolean pending;
-    if (cap != null) {
-      pending = cap.inboxPending;
-    } else {
-      Scheduler s = scheduler;
-      if (s == null) {
-        pending = false;
-      } else {
-        int id = capId;
-        pending = id >= 0 && id < s.caps.size() && s.caps.get(id).inboxPending;
-      }
+    int p = cap != null ? pollBits(cap.inboxPending) : pollBits(unmountedInboxPending());
+    if (pollFlags != p) {
+      pollFlags = p;
     }
-    if (pending) {
-      p |= POLL_INBOX_BIT;
-    }
+    return p;
+  }
+
+  /**
+   * Wave 29Z bit core of {@link #refreshPollFlags}, outlined so the refresh
+   * entry stays tiny and leaf-inlinable. Reads the same five legs in the
+   * same order (inbox, delivering, limit, skip, queued).
+   */
+  private int pollBits(boolean inbox) {
+    int p = inbox ? POLL_INBOX_BIT : 0;
     if (deliveringAsync) {
       p |= POLL_DELIVERING_BIT;
     }
@@ -2245,13 +2301,37 @@ public final class Fiber implements Stack {
     if (skipAsyncPoll) {
       p |= POLL_SKIP_BIT;
     }
-    if (deferredAsync != null || (this.pending != null && !this.pending.isEmpty())) {
+    if (hasQueuedAsync()) {
       p |= POLL_QUEUED_BIT;
     }
-    if (pollFlags != p) {
-      pollFlags = p;
-    }
     return p;
+  }
+
+  /**
+   * Wave 29Z queued leg of {@link #refreshPollFlags}, outlined for size.
+   */
+  private boolean hasQueuedAsync() {
+    return deferredAsync != null || (this.pending != null && !this.pending.isEmpty());
+  }
+
+  /**
+   * Wave 29Z cold leg of {@link #refreshPollFlags}: the scheduler walk for
+   * unmounted fibers. Outlined so the hot path ({@code mountedCap != null})
+   * stays tiny and leaf-inlinable.
+   *
+   * <p>Wave 29Z audit: {@code deliveringAsync}, {@code allocLimitEnabled},
+   * and {@code skipAsyncPoll} are all written by external RTS classes
+   * ({@code AsyncUnwind}, {@code CatchFrame}, {@code Scheduler}, {@code
+   * Dispatcher}, {@code MallocOps}, {@code StmCatchOps}, ...), so none is
+   * folded into a Fiber-local mask (a shadow copy would go stale).
+   */
+  private boolean unmountedInboxPending() {
+    Scheduler s = scheduler;
+    if (s == null) {
+      return false;
+    }
+    int id = capId;
+    return id >= 0 && id < s.caps.size() && s.caps.get(id).inboxPending;
   }
 
   /**

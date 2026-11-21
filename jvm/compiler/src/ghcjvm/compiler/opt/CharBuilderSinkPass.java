@@ -270,6 +270,10 @@ public final class CharBuilderSinkPass implements JstgPass {
   private Set<String> sinkKeys;
   /** New binds appended to their source group after traversal. */
   private List<PendingSink> pendingSinks;
+  /** Wave 34N: per-module interned static C# constructor bindings, by char value. */
+  private final Map<String, Ident> internedCharIds = new LinkedHashMap<>();
+  /** Wave 34N: newly minted interned C# binds, prepended to outItems. */
+  private final List<Bind> internedCharBinds = new ArrayList<>();
   /** Dynamic prefix-match worker, minted once per module (see below). */
   private Ident eqTakeWorker;
   /** Flipped-argument prefix-match worker, minted once per module (see below). */
@@ -372,6 +376,8 @@ public final class CharBuilderSinkPass implements JstgPass {
     topBinds = new LinkedHashMap<>();
     topGroupIdx = new LinkedHashMap<>();
     rewrittenTop = new LinkedHashMap<>();
+    internedCharIds.clear();
+    internedCharBinds.clear();
     sinks = new LinkedHashMap<>();
     sinkKeys = new LinkedHashSet<>(persistentSinks);
     pendingSinks = new ArrayList<>();
@@ -435,6 +441,21 @@ public final class CharBuilderSinkPass implements JstgPass {
         }
       }
     }
+    // Wave 34N: reuse prior-round (or user) top-level C# char boxes so a
+    // multi-round apply() never mints duplicates for the same character.
+    if (conChar != null) {
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            if (b.rhs() instanceof ConRhs cr && cr.con().key().equals(conChar.key())
+                && cr.args().size() == 1 && cr.args().get(0) instanceof LitArg la
+                && la.lit() != null && "char".equals(la.lit().kind())) {
+              internedCharIds.putIfAbsent(la.lit().value(), b.binder().id());
+            }
+          }
+        }
+      }
+    }
     List<Item> items = new ArrayList<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -468,6 +489,16 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     if (!pendingTopWorkers.isEmpty()) {
       items.add(new BindGroup(true, List.copyOf(pendingTopWorkers)));
+    }
+    // Wave 34N: prepend newly interned C# binds as non-recursive groups so
+    // every module-wide reference is in scope before all user BindGroups.
+    if (!internedCharBinds.isEmpty()) {
+      List<Item> withChars = new ArrayList<>(internedCharBinds.size() + items.size());
+      for (Bind b : internedCharBinds) {
+        withChars.add(new BindGroup(false, List.of(b)));
+      }
+      withChars.addAll(items);
+      items = withChars;
     }
     persistentSinks.addAll(sinkKeys);
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
@@ -1582,10 +1613,7 @@ public final class CharBuilderSinkPass implements JstgPass {
 
     Ident nextId = freshLocal("cbs_inext");
     Ident sepW = freshLocal("cbs_isep");
-    Bind sepBind = staticBindForTail(sepW, new StaticStr(null, sep.heads()), nextId);
-    if (sepBind == null) {
-      return null;
-    }
+    StaticStr sepSt = new StaticStr(null, sep.heads());
 
     Ident elemFnId;
     if (listMap != null) {
@@ -1645,8 +1673,14 @@ public final class CharBuilderSinkPass implements JstgPass {
       Bind nextBind = new Bind(liftedBinder(nextId),
           new Closure("single-entry", "current", captureFor(recRefs), List.of(),
               new App(workerId, List.copyOf(recArgs)), List.of(Rep.LIFTED), false));
+      // Wave 34N: fresh sep binds per arm (only this arm is built here, but
+      // a shared list would alias Binds across AST positions if both were).
+      List<Bind> sepBindsA = staticBindsForTail(sepW, sepSt, nextId);
+      if (sepBindsA == null) {
+        return null;
+      }
       Expr innerMulti = new LetE(false, false, List.of(nextBind),
-          new LetE(false, false, List.of(sepBind),
+          wrapNonRecLets(sepBindsA,
               new LetE(false, false, List.of(eb2),
                   new App(alts.appendFun(),
                       List.of(new VarArg(e2), new VarArg(sepW))))));
@@ -1661,8 +1695,13 @@ public final class CharBuilderSinkPass implements JstgPass {
       Bind nextBind = new Bind(liftedBinder(nextId),
           new Closure("single-entry", "current", captureFor(recRefs), List.of(),
               new App(workerId, recArgs), List.of(Rep.LIFTED), false));
+      // Wave 34N: fresh sep binds per arm (see above).
+      List<Bind> sepBindsB = staticBindsForTail(sepW, sepSt, nextId);
+      if (sepBindsB == null) {
+        return null;
+      }
       multiRhs = new LetE(false, false, List.of(nextBind),
-          new LetE(false, false, List.of(sepBind),
+          wrapNonRecLets(sepBindsB,
               new LetE(false, false, List.of(eb2),
                   new App(alts.appendFun(),
                       List.of(new VarArg(e2), new VarArg(sepW))))));
@@ -2644,9 +2683,9 @@ public final class CharBuilderSinkPass implements JstgPass {
    * Verbatim heads (literals of other kinds, top-level/external references)
    * are reused as-is so no re-typing judgment is needed; {@code char}
    * {@link LitArg} heads (extracted from {@code C#} box binds by
-   * {@link #resolveChainHead}) mint a fresh {@code C#} box each, since a
-   * {@code (:)} cell over {@code [Char]} takes a boxed {@code Char} head,
-   * never a raw literal.
+   * {@link #resolveChainHead}) reuse the module-interned {@code C#} box via
+   * {@link #internCharLit}, since a {@code (:)} cell over {@code [Char]}
+   * takes a boxed {@code Char} head, never a raw literal.
    */
   private Expr buildArgChain(List<Arg> heads, VarArg tail) {
     int n = heads.size();
@@ -2657,16 +2696,12 @@ public final class CharBuilderSinkPass implements JstgPass {
       return null;
     }
     List<Arg> eff = new ArrayList<>(n);
-    List<Bind> boxes = new ArrayList<>();
     for (Arg h : heads) {
       if (h instanceof LitArg la && "char".equals(la.lit().kind())) {
         if (conChar == null) {
           return null;
         }
-        Ident hb = freshLocal("cbs_h");
-        boxes.add(new Bind(new Binder(hb, List.of(Rep.LIFTED), false),
-            new ConRhs("current", conChar, List.of(h), List.of())));
-        eff.add(new VarArg(hb));
+        eff.add(new VarArg(internCharLit(la.lit())));
       } else {
         eff.add(h);
       }
@@ -2688,43 +2723,86 @@ public final class CharBuilderSinkPass implements JstgPass {
         out = new LetE(false, false, List.of(cell), out);
       }
     }
-    for (int i = boxes.size() - 1; i >= 0; i--) {
-      out = new LetE(false, false, List.of(boxes.get(i)), out);
-    }
     return out;
   }
 
   /**
-   * Bind {@code w} to a closed static string ending on {@code tail}: a
-   * direct {@link ConRhs} cell for a single already-typed head, or a
-   * single-entry closure over the materialized chain otherwise (bytes via
-   * {@link #buildChain} with proper {@code C#} boxing, head lists via
-   * {@link #buildArgChain} verbatim).
+   * Binds for {@code w} as a closed static string ending on {@code tail}: a
+   * pure {@link ConRhs} {@code (:)} cons-cell chain (zero {@link Closure} /
+   * {@code Thunk}) whenever {@link #consColon} is present and every head is
+   * an atomic {@link Arg} (a {@code char} {@link LitArg} via {@link
+   * #internCharLit}, raw {@code bytes}, another literal verbatim, or a
+   * top-level/external reference verbatim). Ordered tail-most-cell first so
+   * {@link #wrapNonRecLets} nests every {@link VarArg} strictly in scope.
+   * Returns {@code null} fail-closed (caller keeps the single-entry {@link
+   * Closure} fallback) when either constructor is missing, the string is
+   * empty, or a head is non-atomic.
    */
-  private Bind staticBindForTail(Ident w, StaticStr st, Ident tail) {
-    if (st.heads() != null && st.heads().size() == 1 && consColon != null
-        && !(st.heads().get(0) instanceof LitArg la && "char".equals(la.lit().kind()))) {
-      return new Bind(new Binder(w, List.of(Rep.LIFTED), false),
-          new ConRhs("current", consColon,
-              List.of(st.heads().get(0), new VarArg(tail)), List.of()));
-    }
-    Expr chain = st.bytes() != null ? buildChain(st.bytes(), new VarArg(tail))
-        : buildArgChain(st.heads(), new VarArg(tail));
-    if (chain == null) {
+  private List<Bind> staticBindsForTail(Ident w, StaticStr st, Ident tail) {
+    if (consColon == null || conChar == null) {
       return null;
     }
-    List<Ident> free = new ArrayList<>();
-    free.add(tail);
-    if (st.heads() != null) {
+    List<Arg> heads = new ArrayList<>();
+    if (st.bytes() != null) {
+      for (byte b : st.bytes()) {
+        heads.add(new VarArg(internCharLit(charLitOf(b & 0xFF))));
+      }
+    } else if (st.heads() != null) {
       for (Arg h : st.heads()) {
-        if (h instanceof VarArg v) {
-          free.add(v.id());
+        if (h instanceof LitArg la && "char".equals(la.lit().kind())) {
+          heads.add(new VarArg(internCharLit(la.lit())));
+        } else if (h instanceof LitArg) {
+          heads.add(h);
+        } else if (h instanceof VarArg v
+            && (topBinds.containsKey(v.id().key()) || exts.containsKey(v.id().key()))) {
+          heads.add(h);
+        } else {
+          return null;
         }
       }
+    } else {
+      return null;
     }
-    Closure wc = new Closure("single-entry", "current", captureFor(free), List.of(),
-        chain, List.of(Rep.LIFTED), false);
-    return new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc);
+    int m = heads.size();
+    if (m < 1) {
+      return null;
+    }
+    List<Bind> binds = new ArrayList<>(m);
+    if (m == 1) {
+      binds.add(new Bind(liftedBinder(w),
+          new ConRhs("current", consColon,
+              List.of(heads.get(0), new VarArg(tail)), List.of())));
+      return binds;
+    }
+    List<Ident> cells = new ArrayList<>(m - 1);
+    for (int i = 1; i < m; i++) {
+      cells.add(freshLocal("cbs_c"));
+    }
+    binds.add(new Bind(liftedBinder(cells.get(m - 2)),
+        new ConRhs("current", consColon,
+            List.of(heads.get(m - 1), new VarArg(tail)), List.of())));
+    for (int i = m - 2; i >= 1; i--) {
+      binds.add(new Bind(liftedBinder(cells.get(i - 1)),
+          new ConRhs("current", consColon,
+              List.of(heads.get(i), new VarArg(cells.get(i))), List.of())));
+    }
+    binds.add(new Bind(liftedBinder(w),
+        new ConRhs("current", consColon,
+            List.of(heads.get(0), new VarArg(cells.get(0))), List.of())));
+    return binds;
+  }
+
+  /**
+   * Wrap {@code body} in one non-recursive {@link LetE} per bind so {@code
+   * binds.get(0)} is outermost and {@code binds.get(binds.size() - 1)} is
+   * innermost around {@code body}.
+   */
+  private static Expr wrapNonRecLets(List<Bind> binds, Expr body) {
+    Expr out = body;
+    for (int i = binds.size() - 1; i >= 0; i--) {
+      out = new LetE(false, false, List.of(binds.get(i)), out);
+    }
+    return out;
   }
 
   /**
@@ -2752,12 +2830,34 @@ public final class CharBuilderSinkPass implements JstgPass {
       return new App(a.fun(), List.copyOf(nargs));
     }
     Ident w = freshLocal("cbs_w");
-    Bind wb;
+    List<Bind> wb;
     StaticStr st = extractClosedStaticChars(innerTail);
     if (st != null) {
-      wb = staticBindForTail(w, st, tail);
+      // Wave 34N: pure ConRhs cons-cell chain (zero Closure/Thunk).
+      wb = staticBindsForTail(w, st, tail);
       if (wb == null) {
-        return null;
+        // Legacy single-entry Closure fallback, kept only for a missing
+        // constructor; any other refusal stays a refusal.
+        if (consColon != null && conChar != null) {
+          return null;
+        }
+        Expr chain = st.bytes() != null ? buildChain(st.bytes(), new VarArg(tail))
+            : buildArgChain(st.heads(), new VarArg(tail));
+        if (chain == null) {
+          return null;
+        }
+        List<Ident> free = new ArrayList<>();
+        free.add(tail);
+        if (st.heads() != null) {
+          for (Arg h : st.heads()) {
+            if (h instanceof VarArg v) {
+              free.add(v.id());
+            }
+          }
+        }
+        Closure wc = new Closure("single-entry", "current", captureFor(free), List.of(),
+            chain, List.of(Rep.LIFTED), false);
+        wb = List.of(new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc));
       }
     } else {
       Closure wc = new Closure("single-entry", "current",
@@ -2765,11 +2865,11 @@ public final class CharBuilderSinkPass implements JstgPass {
           new App(appendFun,
               List.of(new VarArg(innerTail), new VarArg(tail))),
           List.of(Rep.LIFTED), false);
-      wb = new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc);
+      wb = List.of(new Bind(new Binder(w, List.of(Rep.LIFTED), false), wc));
     }
     List<Arg> nargs = new ArrayList<>(prefix);
     nargs.add(new VarArg(w));
-    return new LetE(false, false, List.of(wb), new App(a.fun(), List.copyOf(nargs)));
+    return wrapNonRecLets(wb, new App(a.fun(), List.copyOf(nargs)));
   }
 
   /**
@@ -7138,6 +7238,40 @@ public final class CharBuilderSinkPass implements JstgPass {
     return true;
   }
 
+  /**
+   * Wave 34N: a {@code char} literal for interning (same shape as the
+   * frontend-emitted {@code C#} box literals).
+   */
+  private static Lit charLitOf(int code) {
+    return new Lit("char", null, Integer.toString(code), null, null, null, null, null);
+  }
+
+  /**
+   * Wave 34N: the cached top-level {@link Ident} for a {@code char} literal,
+   * minting one interned {@code C#} {@link ConRhs} binding per distinct
+   * character (emitted before all user groups, registered in {@link
+   * #topBinds} so later rules treat it as a top-level {@link ConRhs}).
+   * Returns {@code null} fail-closed when {@link #conChar} is missing or the
+   * literal is not a {@code char}.
+   */
+  private Ident internCharLit(Lit charLit) {
+    if (conChar == null || charLit == null || !"char".equals(charLit.kind())) {
+      return null;
+    }
+    Ident known = internedCharIds.get(charLit.value());
+    if (known != null) {
+      return known;
+    }
+    Ident id = freshTop("cbs_ch");
+    Bind b = new Bind(liftedBinder(id),
+        new ConRhs("dont-care", conChar, List.of(new LitArg(charLit)), List.of()));
+    topBinds.put(id.key(), b);
+    rewrittenTop.put(id.key(), b);
+    internedCharIds.put(charLit.value(), id);
+    internedCharBinds.add(b);
+    return id;
+  }
+
   private Expr buildChain(byte[] bytes, Arg tail) {
     if (!(tail instanceof VarArg tv)) {
       return null;
@@ -7149,31 +7283,30 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (consColon == null || conChar == null) {
       return null;
     }
-    List<Ident> heads = new ArrayList<>(n);
-    List<Ident> cells = new ArrayList<>(n);
-    List<Lit> lits = new ArrayList<>(n);
+    // Wave 34N: heads are module-interned top-level C# boxes (no per-site
+    // cbs_h locals); only the (:) cells stay local.
+    List<Arg> eff = new ArrayList<>(n);
     for (byte b : bytes) {
-      heads.add(freshLocal("cbs_h"));
+      eff.add(new VarArg(internCharLit(charLitOf(b & 0xFF))));
+    }
+    if (n == 1) {
+      return new ConE(consColon, List.of(eff.get(0), new VarArg(tv.id())), List.of());
+    }
+    List<Ident> cells = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) {
       cells.add(freshLocal("cbs_c"));
-      lits.add(new Lit("char", null, Integer.toString(b & 0xFF),
-          null, null, null, null, null));
     }
     // Innermost first: wrapping iteration i adds lets inside the lets for
     // j > i, so cell i (depending on cell i+1) ends up deeper than cell
-    // i+1. The final tree reads let h_{n-1} in let c_{n-1} in ... in
-    // let h_0 in let c_0 in c_0, where every ConRhs mentions only
-    // outer-scope variables (never a same-group sibling), exactly like
-    // frontend-emitted unpack nests.
+    // i+1. The final tree reads let c_{n-1} in ... in let c_0 in c_0,
+    // where every ConRhs mentions only outer-scope variables (never a
+    // same-group sibling), exactly like frontend-emitted unpack nests.
     Expr body = new App(cells.get(0), List.of());
     for (int i = 0; i < n; i++) {
       Arg next = (i == n - 1) ? new VarArg(tv.id()) : new VarArg(cells.get(i + 1));
       Bind cell = new Bind(new Binder(cells.get(i), List.of(Rep.LIFTED), false),
-          new ConRhs("current", consColon,
-              List.of(new VarArg(heads.get(i)), next), List.of()));
-      Bind head = new Bind(new Binder(heads.get(i), List.of(Rep.LIFTED), false),
-          new ConRhs("current", conChar, List.of(new LitArg(lits.get(i))), List.of()));
-      body = new LetE(false, false, List.of(head),
-          new LetE(false, false, List.of(cell), body));
+          new ConRhs("current", consColon, List.of(eff.get(i), next), List.of()));
+      body = new LetE(false, false, List.of(cell), body);
     }
     return body;
   }
