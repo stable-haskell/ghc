@@ -42,7 +42,9 @@ import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Json;
 import ghcjvm.rts.Json.Refused;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -155,12 +157,14 @@ public final class Reader {
       requires.add(feature);
     }
     List<Item> items = new ArrayList<>();
-    // W17-1: per-binding 2.3-draft optimization facts, keyed by binder key.
+    // W17-1: per-binding 2.3-draft optimization facts, filed both by binder
+    // key (unambiguous keys) and by Bind identity (every filed Bind, so
+    // sibling closures reusing a local binder key never cross-contaminate).
     // Registered with the compiled document (see ImportDirectLowering) so
     // Admission and Codegen can consume them without changing the Doc model.
-    Map<String, Jstg.OptFacts> optFacts = new LinkedHashMap<>();
+    FactsSink sink = new FactsSink();
     for (Object o : arr(get(top, "bindings", "document"), "bindings")) {
-      items.add(item(obj(o, "binding item"), version, optFacts));
+      items.add(item(obj(o, "binding item"), version, sink));
     }
     Map<String, Constructor> cons = new LinkedHashMap<>();
     for (Object o : arr(get(top, "constructors", "document"), "constructors")) {
@@ -198,8 +202,23 @@ public final class Reader {
             Map.copyOf(tycons),
             Map.copyOf(externals),
             iface);
-    ImportDirectLowering.registerDoc(out, version, optFacts);
+    ImportDirectLowering.registerDoc(out, version, sink.keyFacts, sink.bindFacts);
     return out;
+  }
+
+  /**
+   * Per-binding 2.3-draft facts intake threaded through {@link #item},
+   * {@link #binds}, {@link #rhs} and {@link #expr}. Local binder ordinals
+   * reset per top-level closure, so equal keys across sibling closures name
+   * distinct binders: every filed {@code Bind} lands in {@link #bindFacts}
+   * by identity, while {@link #keyFacts} keeps only keys filed exactly once
+   * (collided keys are removed, never overwritten).
+   */
+  private static final class FactsSink {
+    final Map<String, OptFacts> keyFacts = new LinkedHashMap<>();
+    final IdentityHashMap<Bind, OptFacts> bindFacts = new IdentityHashMap<>();
+    final Set<String> seenBindKeys = new HashSet<>();
+    final Set<String> collidedBindKeys = new HashSet<>();
   }
 
   private static String hash(Object o) throws Refused {
@@ -351,7 +370,7 @@ public final class Reader {
     return new Binder(ident(get(m, "id", "binder")), reps(get(m, "reps", "binder")), exported);
   }
 
-  private static Item item(Map<String, Object> m, String version, Map<String, OptFacts> sink)
+  private static Item item(Map<String, Object> m, String version, FactsSink sink)
       throws Refused {
     String kind = str(get(m, "kind", "item"), "kind");
     return switch (kind) {
@@ -363,7 +382,7 @@ public final class Reader {
     };
   }
 
-  private static List<Bind> binds(Object o, String version, Map<String, OptFacts> sink)
+  private static List<Bind> binds(Object o, String version, FactsSink sink)
       throws Refused {
     List<Bind> out = new ArrayList<>();
     for (Object b : arr(o, "binds")) {
@@ -377,10 +396,19 @@ public final class Reader {
           "bind");
       Binder bd = binder(get(m, "binder", "bind"));
       Rhs r = rhs(obj(get(m, "rhs", "bind"), "rhs"), version, sink);
-      out.add(new Bind(bd, r));
+      Bind bindNode = new Bind(bd, r);
+      out.add(bindNode);
       OptFacts facts = optFacts(m, version, r, bd.id().pretty());
+      String key = bd.id().key();
+      if (!sink.seenBindKeys.add(key)) {
+        sink.collidedBindKeys.add(key);
+        sink.keyFacts.remove(key);
+      }
       if (facts != null) {
-        sink.put(bd.id().key(), facts);
+        sink.bindFacts.put(bindNode, facts);
+        if (!sink.collidedBindKeys.contains(key)) {
+          sink.keyFacts.put(key, facts);
+        }
       }
     }
     return List.copyOf(out);
@@ -461,7 +489,7 @@ public final class Reader {
     return new OptFacts(tagSig, oneShot, strictness, cpr);
   }
 
-  private static Rhs rhs(Map<String, Object> m, String version, Map<String, OptFacts> sink)
+  private static Rhs rhs(Map<String, Object> m, String version, FactsSink sink)
       throws Refused {
     String kind = str(get(m, "kind", "rhs"), "kind");
     String ccs = str(get(m, "ccs", "rhs"), "ccs");
@@ -553,7 +581,7 @@ public final class Reader {
     };
   }
 
-  private static Expr expr(Object o, String version, Map<String, OptFacts> sink) throws Refused {
+  private static Expr expr(Object o, String version, FactsSink sink) throws Refused {
     Map<String, Object> m = obj(o, "expression");
     String e = str(get(m, "e", "expression"), "e");
     switch (e) {

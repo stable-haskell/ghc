@@ -27,8 +27,10 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -135,8 +137,19 @@ public final class ImportDirectLowering {
 
   // ------------------------------------------------------------ doc registry
 
-  /** Intake for one document: its version plus per-binder 2.3 facts. */
-  private record DocMeta(String version, Map<String, OptFacts> facts) {}
+  /**
+   * Intake for one document: its version plus per-binder 2.3 facts.
+   *
+   * <p>{@code facts} is keyed by binder key (unambiguous keys, plus the
+   * legacy 3-arg {@link #registerDoc} callers). {@code bindFacts} keys the
+   * exact same facts by {@code Bind} object identity, so sibling closures
+   * reusing a local binder key never overwrite each other. Key-level facts
+   * omit collided keys (see {@link Reader}); the identity map holds every
+   * filed {@code Bind}.
+   */
+  private record DocMeta(
+      String version, Map<String, OptFacts> facts, Map<Bind, OptFacts> bindFacts,
+      boolean hasBindFacts) {}
 
   /**
    * Identity-keyed intake (equal documents from different reads stay apart).
@@ -237,7 +250,26 @@ public final class ImportDirectLowering {
     }
     drainDocQueue();
     Map<String, OptFacts> copy = Map.copyOf(new HashMap<>(facts));
-    METAS.put(new WeakDocKey(doc), new DocMeta(version, copy));
+    METAS.put(new WeakDocKey(doc), new DocMeta(version, copy, Map.of(), false));
+  }
+
+  /**
+   * File one document's intake with identity-keyed per-{@code Bind} facts.
+   * The identity map is copied into a fresh {@code IdentityHashMap} (never
+   * collides across sibling closures), while the key-level facts keep the
+   * unambiguous keys for legacy key-level lookups.
+   */
+  public static void registerDoc(
+      Doc doc, String version, Map<String, OptFacts> facts, Map<Bind, OptFacts> bindFacts) {
+    if (doc == null) {
+      return;
+    }
+    drainDocQueue();
+    Map<String, OptFacts> keyCopy = Map.copyOf(new HashMap<>(facts));
+    Map<Bind, OptFacts> bindCopy = bindFacts == null
+        ? Map.of()
+        : Collections.unmodifiableMap(new IdentityHashMap<>(bindFacts));
+    METAS.put(new WeakDocKey(doc), new DocMeta(version, keyCopy, bindCopy, true));
   }
 
   /**
@@ -323,6 +355,35 @@ public final class ImportDirectLowering {
     return meta.facts().get(binderKey);
   }
 
+  /**
+   * The filed 2.3 facts for one {@code Bind} (exact object identity, never
+   * colliding across sibling closures reusing a local binder key), or null
+   * when absent/omitted. Documents filed without identity intake fall back
+   * to the key-level facts.
+   */
+  public static OptFacts optFactsFor(Doc doc, Bind bind) {
+    if (doc == null || bind == null) {
+      return null;
+    }
+    DocMeta meta = metaFor(doc);
+    if (meta == null) {
+      return null;
+    }
+    if (meta.hasBindFacts()) {
+      return meta.bindFacts().get(bind);
+    }
+    if (bind.binder() != null && bind.binder().id() != null) {
+      return meta.facts().get(bind.binder().id().key());
+    }
+    return null;
+  }
+
+  /** True when any 2.3 facts (key-level or per-{@code Bind}) are filed. */
+  public static boolean hasAnyOptFacts(Doc doc) {
+    DocMeta meta = metaFor(doc);
+    return meta != null && (!meta.facts().isEmpty() || !meta.bindFacts().isEmpty());
+  }
+
   // ------------------------------------------------- Admission model re-check
 
   /**
@@ -334,8 +395,7 @@ public final class ImportDirectLowering {
    * reader.
    */
   public static String checkOptFacts(Doc doc, Bind bind) {
-    String key = bind.binder().id().key();
-    OptFacts facts = optFactsFor(doc, key);
+    OptFacts facts = optFactsFor(doc, bind);
     if (facts == null) {
       return null;
     }
@@ -493,86 +553,10 @@ public final class ImportDirectLowering {
    * when every same-key use in the document is a WHNF position (W17-HF3).
    */
   public static boolean isProvablyWhnf(Doc doc, String binderKey) {
-    if (doc == null || binderKey == null) {
+    if (doc == null || binderKey == null || !isImportBootstrapDoc(doc)) {
       return false;
-    }
-    if (!isImportBootstrapDoc(doc)) {
-      return false;
-    }
-    OptFacts facts = optFactsFor(doc, binderKey);
-    // W17-HF3: a 0-arg Closure (local Thunk or top-level Caf) is instanceof
-    // Thunk on the JVM until entered, so a frontend whnf fact must NOT elide
-    // its first tail-var entry probe (TL-9B). Closures with 1+ args (function
-    // values like go) are still WHNF via their fact.
-    if (facts != null && facts.whnf() && !isZeroArgClosureBind(doc, binderKey)) {
-      return true;
     }
     return whnfBinders(doc).contains(binderKey);
-  }
-
-  /**
-   * True when some binding of {@code binderKey} in the document has a 0-arg
-   * {@code Closure} RHS: a local {@code Thunk} or a top-level {@code Caf}.
-   * Searches nested {@code LetE} bindings too, since those also file facts.
-   */
-  private static boolean isZeroArgClosureBind(Doc doc, String binderKey) {
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup group) {
-        for (Bind bind : group.binds()) {
-          if (bindHitsZeroArgClosure(bind, binderKey)) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }
-
-  private static boolean bindHitsZeroArgClosure(Bind bind, String binderKey) {
-    if (bind == null) {
-      return false;
-    }
-    if (bind.binder() != null && bind.binder().id() != null
-        && binderKey.equals(bind.binder().id().key())
-        && bind.rhs() instanceof Closure cl
-        && cl.args().isEmpty()) {
-      return true;
-    }
-    return exprHitsZeroArgClosure(bind.rhs(), binderKey);
-  }
-
-  private static boolean exprHitsZeroArgClosure(Object node, String binderKey) {
-    return switch (node) {
-      case Closure cl -> exprHitsZeroArgClosure(cl.body(), binderKey);
-      case ConRhs ignored -> false;
-      case App ignored -> false;
-      case LitE ignored -> false;
-      case ConE ignored -> false;
-      case OpE ignored -> false;
-      case TickE tick -> exprHitsZeroArgClosure(tick.body(), binderKey);
-      case LetE let -> {
-        for (Bind bind : let.binds()) {
-          if (bindHitsZeroArgClosure(bind, binderKey)) {
-            yield true;
-          }
-        }
-        yield exprHitsZeroArgClosure(let.body(), binderKey);
-      }
-      case CaseE c -> {
-        if (exprHitsZeroArgClosure(c.scrut(), binderKey)) {
-          yield true;
-        }
-        for (Alt alt : c.alts()) {
-          if (exprHitsZeroArgClosure(alt.rhs(), binderKey)) {
-            yield true;
-          }
-        }
-        yield false;
-      }
-      case Bind bind -> bindHitsZeroArgClosure(bind, binderKey);
-      case null -> false;
-      default -> false;
-    };
   }
 
   /** Carry the computed WHNF binder set across a {@code Doc -> Doc} rewrite. */
@@ -605,7 +589,7 @@ public final class ImportDirectLowering {
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup group) {
         for (Bind bind : group.binds()) {
-          collectBindWhnf(bind, whnfCandidates, nonWhnfBinders, seenLocalBinders,
+          collectBindWhnf(doc, bind, whnfCandidates, nonWhnfBinders, seenLocalBinders,
               duplicateLocalBinders);
         }
       } else if (item instanceof StringItem) {
@@ -630,7 +614,7 @@ public final class ImportDirectLowering {
     }
   }
 
-  private static void collectBindWhnf(Bind bind, Set<String> whnfCandidates,
+  private static void collectBindWhnf(Doc doc, Bind bind, Set<String> whnfCandidates,
       Set<String> nonWhnfBinders, Set<String> seenLocalBinders,
       Set<String> duplicateLocalBinders) {
     if (bind == null) {
@@ -639,13 +623,19 @@ public final class ImportDirectLowering {
     recordBindSite(bind.binder(), seenLocalBinders, duplicateLocalBinders);
     if (bind.binder() != null && bind.binder().id() != null) {
       String k = bind.binder().id().key();
+      OptFacts facts = optFactsFor(doc, bind);
       if (bind.rhs() instanceof ConRhs) {
         whnfCandidates.add(k);
       } else if (bind.rhs() instanceof Closure cl) {
         if (cl.args().isEmpty()) {
           // A 0-arg Closure (local Thunk or top-level Caf) is instanceof
-          // Thunk until entered: never WHNF.
+          // Thunk until entered: never WHNF, even with a frontend whnf fact.
           nonWhnfBinders.add(k);
+        } else if (facts != null && facts.whnf()) {
+          // Frontend tag_sig whnf on a function-valued binding (top-level
+          // or uniquely-keyed local). Any same-key lazy/duplicate use below
+          // poisons this candidate out of the frozen set.
+          whnfCandidates.add(k);
         }
         for (Binder arg : cl.args()) {
           recordBindSite(arg, seenLocalBinders, duplicateLocalBinders);
@@ -656,29 +646,29 @@ public final class ImportDirectLowering {
         }
       }
     }
-    collectExprWhnf(bind.rhs(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+    collectExprWhnf(doc, bind.rhs(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
         duplicateLocalBinders);
   }
 
-  private static void collectExprWhnf(Object node, Set<String> whnfCandidates,
+  private static void collectExprWhnf(Doc doc, Object node, Set<String> whnfCandidates,
       Set<String> nonWhnfBinders, Set<String> seenLocalBinders,
       Set<String> duplicateLocalBinders) {
     switch (node) {
-      case Closure cl -> collectExprWhnf(cl.body(), whnfCandidates, nonWhnfBinders,
+      case Closure cl -> collectExprWhnf(doc, cl.body(), whnfCandidates, nonWhnfBinders,
           seenLocalBinders, duplicateLocalBinders);
       case ConRhs ignored -> {}
       case App ignored -> {}
       case LitE ignored -> {}
       case ConE ignored -> {}
       case OpE ignored -> {}
-      case TickE tick -> collectExprWhnf(tick.body(), whnfCandidates, nonWhnfBinders,
+      case TickE tick -> collectExprWhnf(doc, tick.body(), whnfCandidates, nonWhnfBinders,
           seenLocalBinders, duplicateLocalBinders);
       case LetE let -> {
         for (Bind bind : let.binds()) {
-          collectBindWhnf(bind, whnfCandidates, nonWhnfBinders, seenLocalBinders,
+          collectBindWhnf(doc, bind, whnfCandidates, nonWhnfBinders, seenLocalBinders,
               duplicateLocalBinders);
         }
-        collectExprWhnf(let.body(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+        collectExprWhnf(doc, let.body(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
             duplicateLocalBinders);
       }
       case CaseE c -> {
@@ -694,7 +684,7 @@ public final class ImportDirectLowering {
             whnfCandidates.add(c.binder().id().key());
           }
         }
-        collectExprWhnf(c.scrut(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+        collectExprWhnf(doc, c.scrut(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
             duplicateLocalBinders);
         for (Alt alt : c.alts()) {
           for (Binder ab : alt.binders()) {
@@ -703,16 +693,16 @@ public final class ImportDirectLowering {
               nonWhnfBinders.add(ab.id().key());
             }
           }
-          collectExprWhnf(alt.rhs(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
+          collectExprWhnf(doc, alt.rhs(), whnfCandidates, nonWhnfBinders, seenLocalBinders,
               duplicateLocalBinders);
         }
       }
-      case Bind bind -> collectBindWhnf(bind, whnfCandidates, nonWhnfBinders,
+      case Bind bind -> collectBindWhnf(doc, bind, whnfCandidates, nonWhnfBinders,
           seenLocalBinders, duplicateLocalBinders);
       case null -> {}
       default -> {
         // Future expression shapes default to no propagation (sound: the
-        // frontend tag_sig path still applies).
+        // per-bind frontend tag_sig path above still applies).
       }
     }
   }
@@ -720,7 +710,7 @@ public final class ImportDirectLowering {
   /** Test-observable: the filed facts count for a document. */
   static int filedFactsCount(Doc doc) {
     DocMeta meta = metaFor(doc);
-    return meta == null ? 0 : meta.facts().size();
+    return meta == null ? 0 : (meta.hasBindFacts() ? meta.bindFacts().size() : meta.facts().size());
   }
 
   /** Test-observable: the cached intra-module WHNF set for a document. */

@@ -120,6 +120,12 @@ public final class Wave17Jstg23AndImportBootstrapCheck {
       check("w17-collision-ran", false, String.valueOf(t));
     }
     try {
+      int sub = Wave17OptFactsLocalCollisionCheck.run();
+      check("w17-optfacts-local-collision", sub == 0, "sub-failures=" + sub);
+    } catch (Throwable t) {
+      check("w17-optfacts-local-collision-ran", false, String.valueOf(t));
+    }
+    try {
       importBench();
     } catch (Throwable t) {
       check("w17-bench-ran", false, String.valueOf(t));

@@ -145,16 +145,7 @@ public final class Writer {
   }
 
   private static boolean hasFacts(Doc doc) {
-    for (Item item : doc.bindings()) {
-      if (item instanceof BindGroup g) {
-        for (Bind b : g.binds()) {
-          if (ImportDirectLowering.optFactsFor(doc, b.binder().id().key()) != null) {
-            return true;
-          }
-        }
-      }
-    }
-    return false;
+    return ImportDirectLowering.hasAnyOptFacts(doc);
   }
 
   private static Map<String, Object> iface(Interface iface) {
@@ -245,9 +236,7 @@ public final class Writer {
   private static Map<String, Object> bind(Bind b, String version, Doc doc) {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("binder", binder(b.binder()));
-    OptFacts facts = "2.3-draft".equals(version)
-        ? ImportDirectLowering.optFactsFor(doc, b.binder().id().key())
-        : null;
+    OptFacts facts = "2.3-draft".equals(version) ? ImportDirectLowering.optFactsFor(doc, b) : null;
     if (facts != null && facts.cpr() != null) {
       m.put("cpr", facts.cpr());
     }

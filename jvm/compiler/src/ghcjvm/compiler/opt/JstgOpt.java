@@ -15,9 +15,12 @@ import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.rts.Abi;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Wave 28B: registry and pipeline driver for {@code opt :: MSTG -> MSTG}.
@@ -130,6 +133,15 @@ public final class JstgOpt {
    * new identity stays consumable by {@code Admission} and
    * {@code Writer}. Arity-sensitive facts are dropped exactly when a pass
    * changed the closure arity or RHS kind.
+   *
+   * <p>Local binder ordinals reset per top-level closure, so equal keys
+   * across sibling closures name distinct binders. Carried facts resolve by
+   * {@code Bind} identity first (passes often leave a {@code Bind} reference
+   * untouched), then by per-top-level-scope key (in-place rewrites keep
+   * local binds inside the same top-level bind; {@code LambdaLiftPass} lifts
+   * to fresh global names that simply carry no facts). Like {@link
+   * ghcjvm.compiler.Reader}, collided keys are omitted from the key-level
+   * map while every carried {@code Bind} keeps its own exact facts.
    */
   static void carryFacts(Doc from, Doc to) {
     if (to == null || from == to) {
@@ -139,39 +151,166 @@ public final class JstgOpt {
     if (version == null) {
       version = Abi.JSTG_ABI.substring("jstg-".length());
     }
-    Map<String, Bind> oldBinds = allBinds(from);
-    Map<String, Bind> newBinds = allBinds(to);
-    Map<String, OptFacts> carried = new HashMap<>();
-    boolean any = false;
-    for (Map.Entry<String, Bind> e : newBinds.entrySet()) {
-      OptFacts facts = ImportDirectLowering.optFactsFor(from, e.getKey());
-      if (facts == null) {
-        continue;
-      }
-      Bind old = oldBinds.get(e.getKey());
-      Bind cur = e.getValue();
-      if (cur.rhs() instanceof Closure curCl) {
-        if (old != null && old.rhs() instanceof Closure oldCl
-            && oldCl.args().size() == curCl.args().size()) {
-          carried.put(e.getKey(), facts);
-          any = true;
-        } else if (facts.tagSig() != null || facts.cpr() != null) {
-          carried.put(e.getKey(),
-              new OptFacts(facts.tagSig(), null, null, facts.cpr()));
-          any = true;
+    // Untouched Bind references (identity) plus per-top-level-scope maps for
+    // rebuilt binds. Identity covers passes that reuse Bind objects;
+    // scope maps cover in-place nested rewrites.
+    IdentityHashMap<Bind, Bind> identityOld = new IdentityHashMap<>();
+    Map<String, Bind> oldTopBinds = new LinkedHashMap<>();
+    Map<String, Map<String, Bind>> oldByTopScope = new LinkedHashMap<>();
+    for (Item item : from.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          identityOld.put(b, b);
+          String topKey = b.binder().id().key();
+          oldTopBinds.put(topKey, b);
+          Map<String, Bind> scope =
+              oldByTopScope.computeIfAbsent(topKey, k -> new LinkedHashMap<>());
+          collectOldNested(b, scope, identityOld);
         }
-      } else if (!(cur.rhs() instanceof Closure)
-          && (facts.tagSig() != null || facts.cpr() != null)) {
-        // Value-level facts survive a closure->constructor kind change;
-        // arity facts cannot.
-        carried.put(e.getKey(), new OptFacts(facts.tagSig(), null, null, facts.cpr()));
-        any = true;
       }
     }
-    if (any && !"2.3-draft".equals(version)) {
+    Map<String, OptFacts> carriedKeyFacts = new HashMap<>();
+    IdentityHashMap<Bind, OptFacts> carriedBindFacts = new IdentityHashMap<>();
+    Set<String> seenKeys = new HashSet<>();
+    Set<String> collidedKeys = new HashSet<>();
+    boolean any = false;
+    for (Item item : to.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind cur : g.binds()) {
+          String topKey = cur.binder().id().key();
+          if (carryOne(from, cur, topKey, true, identityOld, oldTopBinds, oldByTopScope,
+              carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys)) {
+            any = true;
+          }
+          carryNested(from, cur, topKey, identityOld, oldTopBinds, oldByTopScope,
+              carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys);
+        }
+      }
+    }
+    if ((any || !carriedBindFacts.isEmpty()) && !"2.3-draft".equals(version)) {
       version = "2.3-draft";
     }
-    ImportDirectLowering.registerDoc(to, version, carried);
+    ImportDirectLowering.registerDoc(to, version, carriedKeyFacts, carriedBindFacts);
+  }
+
+  /**
+   * Resolve one rewritten {@code Bind} to its facts and record them.
+   * Returns true when facts were carried for {@code cur}.
+   */
+  private static boolean carryOne(Doc from, Bind cur, String topKey, boolean isTop,
+      IdentityHashMap<Bind, Bind> identityOld, Map<String, Bind> oldTopBinds,
+      Map<String, Map<String, Bind>> oldByTopScope, Map<String, OptFacts> carriedKeyFacts,
+      IdentityHashMap<Bind, OptFacts> carriedBindFacts, Set<String> seenKeys,
+      Set<String> collidedKeys) {
+    String key = cur.binder().id().key();
+    if (!seenKeys.add(key)) {
+      collidedKeys.add(key);
+      carriedKeyFacts.remove(key);
+    }
+    Bind old = identityOld.get(cur);
+    if (old == null) {
+      if (isTop) {
+        old = oldTopBinds.get(key);
+      } else {
+        Map<String, Bind> scope = oldByTopScope.get(topKey);
+        if (scope != null) {
+          old = scope.get(key);
+        }
+      }
+    }
+    OptFacts facts =
+        old != null ? ImportDirectLowering.optFactsFor(from, old)
+            : ImportDirectLowering.optFactsFor(from, key);
+    if (facts == null) {
+      return false;
+    }
+    OptFacts next = null;
+    if (cur.rhs() instanceof Closure curCl) {
+      if (old != null && old.rhs() instanceof Closure oldCl
+          && oldCl.args().size() == curCl.args().size()) {
+        next = facts;
+      } else if (facts.tagSig() != null || facts.cpr() != null) {
+        next = new OptFacts(facts.tagSig(), null, null, facts.cpr());
+      }
+    } else if (!(cur.rhs() instanceof Closure) && (facts.tagSig() != null || facts.cpr() != null)) {
+      // Value-level facts survive a closure->constructor kind change;
+      // arity facts cannot.
+      next = new OptFacts(facts.tagSig(), null, null, facts.cpr());
+    }
+    if (next == null) {
+      return false;
+    }
+    carriedBindFacts.put(cur, next);
+    if (!collidedKeys.contains(key)) {
+      carriedKeyFacts.put(key, next);
+    }
+    return true;
+  }
+
+  /** Recursively carry facts for the nested binds of one rewritten bind. */
+  private static void carryNested(Doc from, Bind parent, String topKey,
+      IdentityHashMap<Bind, Bind> identityOld, Map<String, Bind> oldTopBinds,
+      Map<String, Map<String, Bind>> oldByTopScope, Map<String, OptFacts> carriedKeyFacts,
+      IdentityHashMap<Bind, OptFacts> carriedBindFacts, Set<String> seenKeys,
+      Set<String> collidedKeys) {
+    if (parent.rhs() instanceof Closure c) {
+      carryNestedExpr(from, c.body(), topKey, identityOld, oldTopBinds, oldByTopScope,
+          carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys);
+    }
+  }
+
+  private static void carryNestedExpr(Doc from, Expr e, String topKey,
+      IdentityHashMap<Bind, Bind> identityOld, Map<String, Bind> oldTopBinds,
+      Map<String, Map<String, Bind>> oldByTopScope, Map<String, OptFacts> carriedKeyFacts,
+      IdentityHashMap<Bind, OptFacts> carriedBindFacts, Set<String> seenKeys,
+      Set<String> collidedKeys) {
+    if (e instanceof CaseE c) {
+      carryNestedExpr(from, c.scrut(), topKey, identityOld, oldTopBinds, oldByTopScope,
+          carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys);
+      for (var a : c.alts()) {
+        carryNestedExpr(from, a.rhs(), topKey, identityOld, oldTopBinds, oldByTopScope,
+            carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        carryOne(from, b, topKey, false, identityOld, oldTopBinds, oldByTopScope,
+            carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys);
+        carryNested(from, b, topKey, identityOld, oldTopBinds, oldByTopScope, carriedKeyFacts,
+            carriedBindFacts, seenKeys, collidedKeys);
+      }
+      carryNestedExpr(from, l.body(), topKey, identityOld, oldTopBinds, oldByTopScope,
+          carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys);
+    } else if (e instanceof TickE t) {
+      carryNestedExpr(from, t.body(), topKey, identityOld, oldTopBinds, oldByTopScope,
+          carriedKeyFacts, carriedBindFacts, seenKeys, collidedKeys);
+    }
+  }
+
+  /** File every nested bind of one old top-level bind into its scope map. */
+  private static void collectOldNested(
+      Bind b, Map<String, Bind> scope, IdentityHashMap<Bind, Bind> identityOld) {
+    if (b.rhs() instanceof Closure c) {
+      collectOldNestedExpr(c.body(), scope, identityOld);
+    }
+  }
+
+  private static void collectOldNestedExpr(
+      Expr e, Map<String, Bind> scope, IdentityHashMap<Bind, Bind> identityOld) {
+    if (e instanceof CaseE c) {
+      collectOldNestedExpr(c.scrut(), scope, identityOld);
+      for (var a : c.alts()) {
+        collectOldNestedExpr(a.rhs(), scope, identityOld);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        identityOld.put(b, b);
+        scope.put(b.binder().id().key(), b);
+        collectOldNested(b, scope, identityOld);
+      }
+      collectOldNestedExpr(l.body(), scope, identityOld);
+    } else if (e instanceof TickE t) {
+      collectOldNestedExpr(t.body(), scope, identityOld);
+    }
   }
 
   /** Every {@link Bind} in the document, top-level and nested. */
