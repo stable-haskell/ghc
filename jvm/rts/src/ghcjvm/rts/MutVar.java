@@ -86,8 +86,9 @@ public final class MutVar {
   public static Object[] modify2(MutVar mv, Object function) {
     for (;;) {
       Object old = mv.read();
-      Thunk z = new Thunk(AtomicApply.APP_INFO, new long[0], new Object[] {function, old});
-      Thunk y = new Thunk(AtomicSelectEnter.SEL_INFO, new long[0], new Object[] {z});
+      // Wave 29Y: flat R2/R1 captures — no long[]/Object[] allocation.
+      Thunk z = Thunk.ofRef2(AtomicApply.APP_INFO, function, old);
+      Thunk y = Thunk.ofRef1(AtomicSelectEnter.SEL_INFO, z);
       if (mv.cas(old, y)) {
         return new Object[] {old, z};
       }
@@ -106,7 +107,8 @@ public final class MutVar {
   public static Object[] modify(MutVar mv, Object function) {
     for (;;) {
       Object old = mv.read();
-      Thunk z = new Thunk(AtomicApply.APP_INFO, new long[0], new Object[] {function, old});
+      // Wave 29Y: flat R2 capture — no long[]/Object[] allocation.
+      Thunk z = Thunk.ofRef2(AtomicApply.APP_INFO, function, old);
       if (mv.cas(old, z)) {
         return new Object[] {old, z};
       }
@@ -156,7 +158,9 @@ public final class MutVar {
       if (!f.reserve(0, 1)) {
         return f.reserveFailed();
       }
-      f.pushInfo(AtomicSelectCont.SEL_CONT);
+      // Wave 29Y: SEL_CONT is unwind-normal, so the continuation fast path
+      // skips the special-frame side-stack probe (no-op for normal frames).
+      f.pushContinuation(AtomicSelectCont.SEL_CONT);
       return Abi.ENTER;
     }
 
@@ -183,36 +187,129 @@ public final class MutVar {
     public int run(int label, Fiber f) {
       f.popR(); // SEL_CONT
       Object rec = f.r[0];
-      Object field;
-      switch (rec) {
-        case Con.R1 c -> field = c.r0;
-        case Con.R2 c -> field = c.r0;
-        case Con.W1R1 c -> field = c.r0;
-        case Con.R3 c -> field = c.r0;
-        case Con.R4 c -> field = c.r0;
-        case Con.W1R2 c -> field = c.r0;
-        case Con.W1R3 c -> field = c.r0;
-        case Con.W1R4 c -> field = c.r0;
-        case Con.W2R1 c -> field = c.r0;
-        case Con.W2R2 c -> field = c.r0;
-        case Con.W2R3 c -> field = c.r0;
-        case Con.W3R1 c -> field = c.r0;
-        case Con.R5 c -> field = c.r0;
-        case Con.R6 c -> field = c.r0;
-        case Con.R7 c -> field = c.r0;
-        case Con.R8 c -> field = c.r0;
-        case Con.ConN c -> field = c.r(0);
-        default -> {
-          return f.fault(
-              "atomic selector expects a record with a lifted first field, got "
-                  + (rec == null ? "null" : rec.getClass().getName()));
-        }
+      Object field = selectRef0(rec);
+      if (field == NO_FIELD) {
+        return f.fault(
+            "atomic selector expects a record with a lifted first field, got "
+                + (rec == null ? "null" : rec.getClass().getName()));
       }
-      for (int i = 1; i < f.r.length; i++) {
-        f.r[i] = null;
-      }
+      clearRefsFrom1(f.r);
       f.r[0] = field;
       return Abi.ENTER;
+    }
+
+    /**
+     * Sentinel for "not a selectable record". A private fresh object: no
+     * record can ever carry it as field 0, so the comparison is exact.
+     */
+    private static final Object NO_FIELD = new Object();
+
+    /**
+     * Wave 29Y: cold outline of the field-0 megamorphic switch. The switch
+     * stays semantically identical (same shapes, same {@code r(0)} read on
+     * {@link Con.ConN}, {@link #NO_FIELD} for anything else) but lives
+     * out-of-line so the hot {@link #run} stays well under C2's {@code
+     * FreqInlineSize} and inlines at every selector site.
+     */
+    private static Object selectRef0(Object rec) {
+      switch (rec) {
+        case Con.R1 c -> {
+          return c.r0;
+        }
+        case Con.R2 c -> {
+          return c.r0;
+        }
+        case Con.W1R1 c -> {
+          return c.r0;
+        }
+        case Con.R3 c -> {
+          return c.r0;
+        }
+        case Con.R4 c -> {
+          return c.r0;
+        }
+        case Con.W1R2 c -> {
+          return c.r0;
+        }
+        case Con.W1R3 c -> {
+          return c.r0;
+        }
+        case Con.W1R4 c -> {
+          return c.r0;
+        }
+        case Con.W2R1 c -> {
+          return c.r0;
+        }
+        case Con.W2R2 c -> {
+          return c.r0;
+        }
+        case Con.W2R3 c -> {
+          return c.r0;
+        }
+        case Con.W3R1 c -> {
+          return c.r0;
+        }
+        case Con.R5 c -> {
+          return c.r0;
+        }
+        case Con.R6 c -> {
+          return c.r0;
+        }
+        case Con.R7 c -> {
+          return c.r0;
+        }
+        case Con.R8 c -> {
+          return c.r0;
+        }
+        case Con.ConN c -> {
+          return c.r(0);
+        }
+        default -> {
+          return NO_FIELD;
+        }
+      }
+    }
+
+    /**
+     * Wave 29Y: guarded scrub of {@code refs[1..]}. The selector bank is
+     * almost always already null above slot 0, so an 8-wide
+     * non-short-circuiting presence scan skips fully-null chunks without
+     * issuing reference writes (G1GC card-dirtying/SATB barriers fire only
+     * on actual stores). Every non-null slot still becomes null — the exact
+     * INV-HEAP-002 post-state — with zero writes on already-null slots.
+     */
+    static void clearRefsFrom1(Object[] refs) {
+      int len = refs.length;
+      int i = 1;
+      for (; i < len - 7; i += 8) {
+        if ((refs[i] != null)
+            | (refs[i + 1] != null)
+            | (refs[i + 2] != null)
+            | (refs[i + 3] != null)
+            | (refs[i + 4] != null)
+            | (refs[i + 5] != null)
+            | (refs[i + 6] != null)
+            | (refs[i + 7] != null)) {
+          clearChunk8(refs, i);
+        }
+      }
+      for (; i < len; i++) {
+        if (refs[i] != null) {
+          refs[i] = null;
+        }
+      }
+    }
+
+    /** Cold scrub of one 8-slot chunk known to hold a non-null entry. */
+    private static void clearChunk8(Object[] refs, int i) {
+      refs[i] = null;
+      refs[i + 1] = null;
+      refs[i + 2] = null;
+      refs[i + 3] = null;
+      refs[i + 4] = null;
+      refs[i + 5] = null;
+      refs[i + 6] = null;
+      refs[i + 7] = null;
     }
 
     @Override
