@@ -200,8 +200,8 @@ public final class Main {
     Info entryInfo;
     Info flushInfo = null;
     Linker linker;
-    try {
-      linker = new Linker(readJarFiltered(jar));
+    try (LazyJar lazy = LazyJar.scan(jar)) {
+      linker = new Linker(lazy);
       if (io) {
         // Union link: the shutdown flush root (when the program
         // exports it) joins main's reachability in this single
@@ -318,6 +318,34 @@ public final class Main {
   static int runPackaged(
       String jarPath, Map<String, Object> rootId, String declaringModule,
       String profile, String[] args) {
+    // Wave 35C: the packaged path owns one central-directory scan; entry
+    // metadata comes from the caller's view when it already holds one
+    // (JarMain shares its scan instead of reopening the jar).
+    StartupTimings.Scope jarReadPhase = StartupTimings.begin("jar_read");
+    try (LazyJar lazy = LazyJar.scan(jarPath)) {
+      return runPackaged(lazy, jarPath, rootId, declaringModule, profile, args);
+    } catch (IOException e) {
+      MallocOps.flushCStdioIfNeeded();
+      System.err.println("ghc-jvm: load failed: " + e.getMessage());
+      return hsExit(Abi.EXIT_LOAD);
+    } catch (RuntimeException e) {
+      MallocOps.flushCStdioIfNeeded();
+      System.err.println("ghc-jvm: load failed: " + e);
+      return hsExit(Abi.EXIT_LOAD);
+    } finally {
+      jarReadPhase.close();
+    }
+  }
+
+  /**
+   * Wave 35C shared-scan packaged entry: links from the caller's already
+   * open {@link LazyJar} (no second central-directory scan, no eager
+   * inflation). The jar stays open through {@link #linkRoot} — planning
+   * caches every byte it needs — and the caller closes it afterwards.
+   */
+  static int runPackaged(
+      LazyJar lazy, String jarPath, Map<String, Object> rootId, String declaringModule,
+      String profile, String[] args) {
     signalTerminalRequest = null;
     int stackLimit = Abi.DEFAULT_STACK_LIMIT;
     long fuel = Abi.DEFAULT_FUEL;
@@ -351,17 +379,14 @@ public final class Main {
     Info entryInfo;
     Info flushInfo;
     Linker linker;
+    // Central-directory scan already done by the caller: zero entry
+    // inflation up front. Manifests and reachable classes inflate on demand
+    // inside the scopes below; planning caches every byte it needs, so the
+    // caller may close the jar once linkRoot returns.
     try {
-      Map<String, byte[]> files;
-      StartupTimings.Scope jarReadPhase = StartupTimings.begin("jar_read");
-      try {
-        files = readJarFiltered(jarPath);
-      } finally {
-        jarReadPhase.close();
-      }
       StartupTimings.Scope metadataPhase = StartupTimings.begin("metadata_parse");
       try {
-        linker = new Linker(files);
+        linker = new Linker(lazy);
       } finally {
         metadataPhase.close();
       }
@@ -378,7 +403,10 @@ public final class Main {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: link refused: " + e.getMessage());
       return hsExit(Abi.EXIT_LINK);
-    } catch (Loader.Rejected | Json.Refused | IOException e) {
+    } catch (Loader.Rejected | Json.Refused e) {
+      // Wave 35C: the caller owns the jar view, so fetch failures already
+      // surface as Loader.Rejected (load failed, exit 5); no raw
+      // IOException escapes the lazy link path.
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return hsExit(Abi.EXIT_LOAD);
@@ -1239,6 +1267,147 @@ public final class Main {
    */
   static Map<String, byte[]> readJarFiltered(String path) throws IOException {
     return readJarInternal(path, true);
+  }
+
+  /**
+   * Wave 35C cold-startup fast path: an on-demand program-jar view. {@link
+   * #scan} walks only the central directory (names and declared sizes, zero
+   * entry inflation), enforcing the same duplicate/cap refusals as {@link
+   * #readJarInternal}; {@link #fetch} inflates one entry with the exact same
+   * per-entry checks (exact-sized single allocation, truncated/trailing/
+   * oversize refusals) and the same cumulative {@link #MAX_JAR_BYTES} cap.
+   * {@link Linker} therefore inflates only manifests plus the reachable
+   * modules' classes instead of all ~205 modules (~66 MB) up front. A small
+   * program reaches a fraction of the archive, so most entries are never
+   * inflated and never defined. Missing entries (including filtered-prefix
+   * entries, which are never fetched) refuse on demand, never synthesized.
+   */
+  static final class LazyJar implements AutoCloseable {
+    private final JarFile jar;
+    private final Map<String, Long> sizes = new HashMap<>();
+    private final Set<String> names = new HashSet<>();
+    private long inflatedTotal;
+    private int inflatedEntries;
+    private boolean closed;
+
+    private LazyJar(JarFile jar) {
+      this.jar = jar;
+    }
+
+    /**
+     * Scan the central directory of {@code path} without inflating any
+     * entry. Duplicates and entry-count overflow refuse exactly like {@link
+     * #readJarInternal} (names still count toward the cap and still refuse
+     * duplicates even under filtered prefixes).
+     */
+    static LazyJar scan(String path) throws IOException {
+      JarFile jf = new JarFile(path);
+      LazyJar lazy = new LazyJar(jf);
+      try {
+        Enumeration<JarEntry> entries = jf.entries();
+        int count = 0;
+        while (entries.hasMoreElements()) {
+          JarEntry e = entries.nextElement();
+          if (!e.isDirectory()) {
+            if (++count > MAX_JAR_ENTRIES) {
+              throw new IOException("program jar has too many entries");
+            }
+            String name = e.getName();
+            if (!lazy.names.add(name)) {
+              throw new IOException("program jar has duplicate entry " + name);
+            }
+            lazy.sizes.put(name, e.getSize());
+          }
+        }
+      } catch (IOException | RuntimeException e) {
+        try {
+          jf.close();
+        } catch (IOException ignored) {
+          // Best effort; the scan failure below is the loud signal.
+        }
+        throw e;
+      }
+      return lazy;
+    }
+
+    /** Entry names in the archive (central-directory order is not assumed). */
+    Set<String> entryNames() {
+      return new HashSet<>(names);
+    }
+
+    /** Whether {@code name} is present (filtered prefixes included). */
+    boolean contains(String name) {
+      return names.contains(name);
+    }
+
+    /** Entries inflated so far (proves the lazy win in checks). */
+    int inflatedEntries() {
+      return inflatedEntries;
+    }
+
+    /** Inflated bytes so far (proves the lazy win in checks). */
+    long inflatedBytes() {
+      return inflatedTotal;
+    }
+
+    /**
+     * Inflate one entry with the exact {@link #readJarInternal} checks.
+     * Filtered-prefix entries and absent names refuse (never synthesized);
+     * {@code META-INF/native/lib*} registration side effects match the
+     * eager reader.
+     */
+    synchronized byte[] fetch(String name) throws IOException {
+      if (closed) {
+        throw new IOException("program jar reader is closed: " + name);
+      }
+      if (!names.contains(name) || isFilteredJarPrefix(name)) {
+        throw new IOException("program jar has no readable entry " + name);
+      }
+      JarEntry e = jar.getJarEntry(name);
+      if (e == null) {
+        throw new IOException("program jar entry vanished: " + name);
+      }
+      byte[] bytes;
+      try (var in = jar.getInputStream(e)) {
+        long size = sizes.getOrDefault(name, -1L);
+        if (size >= 0 && size <= MAX_JAR_ENTRY_BYTES) {
+          bytes = new byte[(int) size];
+          int read = in.readNBytes(bytes, 0, (int) size);
+          if (read != (int) size) {
+            throw new IOException("program jar entry truncated: " + name);
+          }
+          if (in.read() != -1) {
+            throw new IOException("program jar entry has trailing bytes: " + name);
+          }
+        } else if (size > MAX_JAR_ENTRY_BYTES) {
+          throw new IOException("program jar entry too large: " + name);
+        } else {
+          bytes = readBounded(in, name);
+        }
+      }
+      inflatedTotal += bytes.length;
+      if (inflatedTotal > MAX_JAR_BYTES) {
+        throw new IOException("program jar exceeds size cap");
+      }
+      inflatedEntries++;
+      if (name.startsWith("META-INF/native/lib")) {
+        System.setProperty("ghcjvm.allowUserFfi", "true");
+        MallocOps.registerEmbeddedLibrary(name, bytes);
+      }
+      return bytes;
+    }
+
+    @Override
+    public synchronized void close() {
+      if (!closed) {
+        closed = true;
+        try {
+          jar.close();
+        } catch (IOException ignored) {
+          // Best effort; link already cached every byte it needs.
+        }
+      }
+    }
   }
 
   private static Map<String, byte[]> readJarInternal(String path, boolean filtered)

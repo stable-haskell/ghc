@@ -203,7 +203,34 @@ public final class Linker {
   private final Map<String, String> prettyCache = new HashMap<>();
   private final Map<String, Info> constructors = new HashMap<>();
   private final Map<String, List<Object>> constructorReps = new HashMap<>();
-  private final Loader loader;
+  /**
+   * Wave 35C: non-final so the lazy path can materialize the single shared
+   * {@link Loader} after planning fetched exactly the reachable modules'
+   * bytes. The eager path assigns it in the constructor exactly as before;
+   * every {@link #defineModule} goes through {@link #requireLoader}.
+   */
+  private Loader loader;
+  /**
+   * Wave 35C lazy jar view (null on the eager path): central-directory scan
+   * plus on-demand entry inflation with the exact {@code
+   * Main.readJarInternal} checks. Fetch failures surface as {@link
+   * Loader.Rejected} (the load-failed family, exit 5), matching the eager
+   * reader's {@code IOException} mapping.
+   */
+  private final Main.LazyJar lazyJar;
+  /** Wave 35C: class bytes fetched on demand, keyed by internal name. */
+  private final Map<String, byte[]> lazyClassBytes = new HashMap<>();
+  /** Wave 35C: exact class bytes by internal name (emit + boot compare). */
+  private final Map<String, byte[]> classBytesByInternal = new HashMap<>();
+  /** Wave 35C: exact manifest bytes by module (wired digest + emit). */
+  private final Map<String, byte[]> linkJsonByModule = new HashMap<>();
+  /**
+   * Wave 35C pre-linked boot wiring (null when the jar carries no {@code
+   * META-INF/ghcjvm/wired-image.bin}): per-module digests verified before
+   * {@link Loader#check}, integer import-wiring cross-checks, and the
+   * pre-verified boot-class fast path in {@link #defineModule}.
+   */
+  private final WiredImage.Image wired;
   private final Set<String> reachable = new HashSet<>();
   private final Map<String, Plan> plans = new HashMap<>();
   private final Map<String, Integer> sccOf = new HashMap<>();
@@ -355,28 +382,98 @@ public final class Linker {
       if (name.endsWith(".class")) {
         classes.put(name.substring(0, name.length() - ".class".length()), e.getValue());
       } else if (name.endsWith(".link.json")) {
-        Object parsed;
-        try {
-          parsed = Json.parse(e.getValue(), Json.MAX_MANIFEST_DEPTH);
-        } catch (Json.Refused r) {
-          throw new Json.Refused(name + ": " + r.getMessage());
-        }
-        Map<String, Object> m = Json.obj(parsed, name);
-        if (!"ghc-jvm-link".equals(m.get("format")) || !Integer.valueOf(2).equals(m.get("version"))) {
-          throw new Refused(name + ": not a version 2 link manifest");
-        }
-        if (!Abi.RTS_ABI.equals(m.get("rts_abi"))) {
-          throw new Refused(name + ": built for RTS ABI " + m.get("rts_abi") + ", this runtime is " + Abi.RTS_ABI);
-        }
-        String module = Json.str(m.get("module"), "module");
-        // FE-08: a second manifest for the same module silently overwrote the first.
-        if (manifests.containsKey(module)) {
-          throw new Refused(name + ": duplicate manifest for module " + module);
-        }
-        manifests.put(module, m);
+        ingestManifest(name, e.getValue());
       }
     }
+    this.lazyJar = null;
     this.loader = new Loader(classes);
+    for (Map.Entry<String, byte[]> e : classes.entrySet()) {
+      classBytesByInternal.put(e.getKey(), e.getValue());
+    }
+    WiredImage.Image found = null;
+    if (files.containsKey(WiredImage.ENTRY)) {
+      // Present-but-corrupt refuses (never a silent downgrade); absent
+      // keeps the legacy path byte-identical.
+      found = WiredImage.parse(files.get(WiredImage.ENTRY));
+    }
+    this.wired = found;
+    indexBindings();
+    buildLookupIndexes();
+  }
+
+  /**
+   * Wave 35C lazy constructor: manifests inflate eagerly (small JSON the
+   * reachability walk needs up front) while class bytes inflate on demand
+   * per visited module. Filtered prefixes ({@code ghcjvm/rts/*}, {@code
+   * NATIVE/*}, {@code org/bouncycastle/*}) are never fetched, exactly as the
+   * filtered eager reader never inflates them. The single shared {@link
+   * Loader} materializes in {@link #requireLoader} once planning has
+   * fetched exactly the reachable set.
+   */
+  public Linker(Main.LazyJar lazy) throws Refused, Json.Refused {
+    this.lazyJar = lazy;
+    this.loader = null;
+    for (String name : lazy.entryNames()) {
+      if (name.endsWith(".link.json") && !isSkippedLinkerEntry(name)) {
+        byte[] bytes;
+        try {
+          bytes = lazy.fetch(name);
+        } catch (java.io.IOException e) {
+          throw new Json.Refused(name + ": cannot read manifest: " + e.getMessage());
+        }
+        ingestManifest(name, bytes);
+      }
+    }
+    WiredImage.Image found = null;
+    if (lazy.contains(WiredImage.ENTRY)) {
+      byte[] wiredBytes;
+      try {
+        wiredBytes = lazy.fetch(WiredImage.ENTRY);
+      } catch (java.io.IOException e) {
+        throw new Refused("wired-image: cannot read " + WiredImage.ENTRY + ": " + e.getMessage());
+      }
+      found = WiredImage.parse(wiredBytes);
+    }
+    this.wired = found;
+    indexBindings();
+    buildLookupIndexes();
+  }
+
+  /** Linker-visible jar entries ({@code .class}, {@code .link.json}, wired image) skip filtered prefixes. */
+  private static boolean isSkippedLinkerEntry(String name) {
+    return name.startsWith("org/bouncycastle/") || name.startsWith("ghcjvm/rts/") || name.startsWith("NATIVE/");
+  }
+
+  /**
+   * Parse and validate one link manifest (format/version/ABI/duplicate
+   * checks identical to the original constructor inline path). Records the
+   * exact bytes for wired-image digest verification and emission.
+   */
+  private void ingestManifest(String name, byte[] bytes) throws Refused, Json.Refused {
+    Object parsed;
+    try {
+      parsed = Json.parse(bytes, Json.MAX_MANIFEST_DEPTH);
+    } catch (Json.Refused r) {
+      throw new Json.Refused(name + ": " + r.getMessage());
+    }
+    Map<String, Object> m = Json.obj(parsed, name);
+    if (!"ghc-jvm-link".equals(m.get("format")) || !Integer.valueOf(2).equals(m.get("version"))) {
+      throw new Refused(name + ": not a version 2 link manifest");
+    }
+    if (!Abi.RTS_ABI.equals(m.get("rts_abi"))) {
+      throw new Refused(name + ": built for RTS ABI " + m.get("rts_abi") + ", this runtime is " + Abi.RTS_ABI);
+    }
+    String module = Json.str(m.get("module"), "module");
+    // FE-08: a second manifest for the same module silently overwrote the first.
+    if (manifests.containsKey(module)) {
+      throw new Refused(name + ": duplicate manifest for module " + module);
+    }
+    manifests.put(module, m);
+    linkJsonByModule.put(module, bytes);
+  }
+
+  /** Build the binding and constructor indexes from ingested manifests. */
+  private void indexBindings() throws Refused, Json.Refused {
     for (Map.Entry<String, Map<String, Object>> e : manifests.entrySet()) {
       for (Object b : Json.arr(e.getValue().get("bindings"), "bindings")) {
         Map<String, Object> bm = Json.obj(b, "binding");
@@ -437,7 +534,6 @@ public final class Linker {
         }
       }
     }
-    buildLookupIndexes();
   }
 
   /**
@@ -1570,10 +1666,17 @@ public final class Linker {
       // W15-4: upfront confinement check runs in BOTH modes (ADR 0012 §1:
       // corrupt bytes are refused before ANY shard is defined). Lazy mode
       // defers only defineClass/defineHiddenClass, never this check.
-      loader.verify(className, modulePrefix);
-      verifiedShards.add(module);
+      // Wave 35C: the lazy path fetches exactly this module's bytes (plus a
+      // wired digest pre-check and an optional pre-verified parent hit).
+      verifyClassBytes(module, className, modulePrefix);
     } finally {
       generatedVerifyPhase.close();
+    }
+    if (wired != null) {
+      // Pre-resolved integer wiring cross-check: the image's recorded import
+      // targets must agree with the manifest bindings resolution exactly.
+      // Any divergence (stale or tampered image) refuses the link.
+      checkWiredImports(module, importModules, importLabels);
     }
     checked.put(module,
         new Plan(className, modulePrefix, importModules, importLabels, statics, cons, List.copyOf(cafFills),
@@ -1708,12 +1811,10 @@ public final class Linker {
         imports[j] = depCode.info(p.importLabels()[j]);
       }
     }
-    Class<?> cls = loader.load(p.className(), p.modulePrefix());
-    // ISO-05 Part 2: define wide-Con companions before instantiation, so the
-    // module's closures can link against them (they are part of the eager
-    // closure, with no <clinit> and therefore no observable side effect).
-    loader.loadCompanions(p.modulePrefix());
-    definedShards.add(module);
+    // Wave 35C: pre-verified boot fast path (shared-Leyden launches) or the
+    // regular Loader define path. Either way companions resolve before
+    // instantiation and definedShards records the materialized module.
+    Class<?> cls = loadModuleClass(module, p);
     Code code;
     try {
       code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class)
@@ -1734,6 +1835,351 @@ public final class Linker {
     // later link simply republishes (last link wins, like every entry in
     // the shared condy tables).
     LinkerCondyBootstrap.publish(codeSingletonSymbol(p.className()), code);
+  }
+
+  /**
+   * Wave 35C test seam: overrides the boot-parent loader for the
+   * pre-verified fast path. Null (the default) means {@code
+   * JarMain.class.getClassLoader()}. Tests set and reset it around one
+   * link; production never sets it.
+   */
+  static ClassLoader bootParentForTests = null;
+
+  /** Modules whose bytes resolved through the pre-verified parent (snapshot for checks). */
+  public Set<String> bootVerifiedModules() {
+    return new LinkedHashSet<>(bootVerified);
+  }
+
+  private final Set<String> bootVerified = new LinkedHashSet<>();
+
+  /** Whether this link carries a parsed wired image. */
+  public boolean hasWiredImage() {
+    return wired != null;
+  }
+
+  /**
+   * Wave 35C upfront class check shared by both paths. The eager path keeps
+   * the exact {@link Loader#verify} behavior; the lazy path fetches exactly
+   * this module's bytes (wired digest pre-check first), runs the same static
+   * {@link Loader#check}, and records the module — or resolves it through
+   * the pre-verified parent without inflating program bytes at all.
+   */
+  private void verifyClassBytes(String module, String internalName, String modulePrefix)
+      throws Loader.Rejected, Refused {
+    if (lazyJar == null) {
+      if (wired != null) {
+        verifyWiredRow(module, classBytesOf(module, internalName), linkJsonByModule.get(module));
+      }
+      loader.verify(internalName, modulePrefix);
+      verifiedShards.add(module);
+      return;
+    }
+    byte[] linkJson = linkJsonByModule.get(module);
+    if (wired != null) {
+      WiredImage.Row row = wired.row(module);
+      if (row == null) {
+        throw new Refused("wired-image: module " + module + " is not in the wired image");
+      }
+      if (!row.className.equals(internalName)) {
+        throw new Loader.Rejected(
+            "wired-image: class mismatch for module " + module + ": image has " + row.className);
+      }
+      if (linkJson == null
+          || !java.security.MessageDigest.isEqual(WiredImage.sha256(linkJson), row.linkJsonSha)) {
+        throw new Loader.Rejected("wired-image: manifest digest mismatch for module " + module);
+      }
+      // Pre-verified parent hit: the program jar need not even carry these
+      // bytes (shared-cache launches keep boot classes in the shared JAR).
+      // Parent bytes must match the receipt AND pass the static check.
+      if (!lazyJar.contains(internalName + ".class") && !classBytesByInternal.containsKey(internalName)) {
+        byte[] parentBytes = parentClassBytes(internalName);
+        if (parentBytes == null) {
+          throw new Loader.Rejected("no class " + internalName);
+        }
+        if (!java.security.MessageDigest.isEqual(WiredImage.sha256(parentBytes), row.classSha)) {
+          throw new Loader.Rejected(
+              "wired-image: shared boot class mismatch for module " + module);
+        }
+        Loader.check(internalName, modulePrefix, parentBytes);
+        verifiedShards.add(module);
+        bootVerified.add(module);
+        return;
+      }
+    }
+    byte[] bytes = fetchClassBytes(internalName);
+    if (wired != null) {
+      verifyWiredRow(module, bytes, linkJson);
+    }
+    Loader.check(internalName, modulePrefix, bytes);
+    verifiedShards.add(module);
+  }
+
+  /** Digest pre-check of one module's exact bytes against its wired row (before {@link Loader#check}). */
+  private void verifyWiredRow(String module, byte[] classBytes, byte[] linkJson)
+      throws Loader.Rejected {
+    WiredImage.Row row = wired.row(module);
+    if (row == null) {
+      throw new Loader.Rejected("wired-image: module " + module + " is not in the wired image");
+    }
+    if (classBytes == null
+        || !java.security.MessageDigest.isEqual(WiredImage.sha256(classBytes), row.classSha)) {
+      throw new Loader.Rejected("wired-image: class digest mismatch for module " + module);
+    }
+    if (linkJson == null
+        || !java.security.MessageDigest.isEqual(WiredImage.sha256(linkJson), row.linkJsonSha)) {
+      throw new Loader.Rejected("wired-image: manifest digest mismatch for module " + module);
+    }
+  }
+
+  /** Cross-check the manifest-resolved imports against the wired integer wiring. */
+  private void checkWiredImports(String module, String[] importModules, int[] importLabels)
+      throws Loader.Rejected {
+    WiredImage.Row row = wired.row(module);
+    if (row == null) {
+      throw new Loader.Rejected("wired-image: module " + module + " is not in the wired image");
+    }
+    if (row.importTargets.length != importModules.length
+        || row.importLabels.length != importLabels.length) {
+      throw new Loader.Rejected("wired-image: import wiring length mismatch for module " + module);
+    }
+    for (int j = 0; j < importModules.length; j++) {
+      int expected;
+      if (importModules[j] == null) {
+        expected = -1;
+      } else {
+        expected = wired.indexOf(importModules[j]);
+        if (expected < 0) {
+          throw new Loader.Rejected(
+              "wired-image: import " + importModules[j] + " of " + module + " not in image table");
+        }
+      }
+      if (row.importTargets[j] != expected || row.importLabels[j] != importLabels[j]) {
+        throw new Loader.Rejected("wired-image: import wiring mismatch for module " + module);
+      }
+    }
+  }
+
+  /** Exact class bytes previously observed (eager map or lazy fetch cache). */
+  private byte[] classBytesOf(String module, String internalName) {
+    byte[] hit = classBytesByInternal.get(internalName);
+    if (hit != null) {
+      return hit;
+    }
+    return lazyClassBytes.get(internalName);
+  }
+
+  /** Fetch (and cache) one module class from the lazy jar view. */
+  private byte[] fetchClassBytes(String internalName) throws Loader.Rejected {
+    byte[] hit = lazyClassBytes.get(internalName);
+    if (hit != null) {
+      return hit;
+    }
+    byte[] bytes;
+    try {
+      bytes = lazyJar.fetch(internalName + ".class");
+    } catch (java.io.IOException e) {
+      throw new Loader.Rejected("no class " + internalName + ": " + e.getMessage());
+    }
+    lazyClassBytes.put(internalName, bytes);
+    classBytesByInternal.put(internalName, bytes);
+    return bytes;
+  }
+
+  /** Parent-loader bytes for {@code internalName}, or null when absent/unreadable. */
+  private byte[] parentClassBytes(String internalName) {
+    ClassLoader parent = bootParentForTests != null ? bootParentForTests : JarMain.class.getClassLoader();
+    try (java.io.InputStream in = parent.getResourceAsStream(internalName + ".class")) {
+      if (in == null) {
+        return null;
+      }
+      return in.readAllBytes();
+    } catch (java.io.IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Materialize the single shared {@link Loader} from exactly the reachable
+   * set: every planned module's fetched bytes plus the planned prefixes'
+   * companions (the same universe the eager reader inflates). No-op on the
+   * eager path and after the first call.
+   */
+  private void requireLoader() throws Loader.Rejected {
+    if (loader != null) {
+      return;
+    }
+    Map<String, byte[]> classes = new HashMap<>(lazyClassBytes);
+    Set<String> prefixes = new HashSet<>();
+    for (Plan p : plans.values()) {
+      prefixes.add(p.modulePrefix());
+    }
+    for (String name : lazyJar.entryNames()) {
+      if (!name.endsWith(".class") || isSkippedLinkerEntry(name)) {
+        continue;
+      }
+      String internal = name.substring(0, name.length() - ".class".length());
+      if (classes.containsKey(internal)) {
+        continue;
+      }
+      boolean companion = false;
+      for (String prefix : prefixes) {
+        if (internal.startsWith(prefix + "$")) {
+          companion = true;
+          break;
+        }
+      }
+      if (!companion) {
+        continue;
+      }
+      byte[] bytes;
+      try {
+        bytes = lazyJar.fetch(name);
+      } catch (java.io.IOException e) {
+        throw new Loader.Rejected("no class " + internal + ": " + e.getMessage());
+      }
+      classes.put(internal, bytes);
+      classBytesByInternal.put(internal, bytes);
+    }
+    this.loader = new Loader(classes);
+  }
+
+  /**
+   * Define one planned module: the pre-verified boot fast path when the
+   * module resolved through the shared parent during {@link
+   * #verifyClassBytes} (zero {@code defineClass}, zero program-byte
+   * inflation for it), else the regular {@link Loader} define path with
+   * companions. Instantiation and singleton publication are identical, so
+   * per-link {@link Code} instance isolation is unchanged.
+   */
+  private Class<?> loadModuleClass(String module, Plan p) throws Loader.Rejected {
+    if (wired != null && bootVerified.contains(module)) {
+      Class<?> boot = bootClassIfLoaded(module, p);
+      if (boot != null) {
+        definedShards.add(module);
+        return boot;
+      }
+      // The parent changed between plan and define: fall back to program
+      // bytes (still digest-checked), never to an unchecked class.
+      if (!lazyClassBytes.containsKey(p.className())
+          && !classBytesByInternal.containsKey(p.className())) {
+        fetchClassBytes(p.className());
+      }
+    }
+    requireLoader();
+    Class<?> cls = loader.load(p.className(), p.modulePrefix());
+    // ISO-05 Part 2: define wide-Con companions before instantiation, so the
+    // module's closures can link against them (they are part of the eager
+    // closure, with no <clinit> and therefore no observable side effect).
+    loader.loadCompanions(p.modulePrefix());
+    definedShards.add(module);
+    return cls;
+  }
+
+  /**
+   * Resolve a boot-verified module through the shared parent loader: the
+   * main class plus every wired companion must already be defined there
+   * with receipt-matching, statically-checked bytes. Any miss, skew, or
+   * linkage failure returns null (the caller falls back to the {@link
+   * Loader} path); a receipt mismatch on present bytes refuses loudly.
+   */
+  private Class<?> bootClassIfLoaded(String module, Plan p) throws Loader.Rejected {
+    WiredImage.Row row = wired.row(module);
+    if (row == null || !row.className.equals(p.className())) {
+      return null;
+    }
+    ClassLoader parent = bootParentForTests != null ? bootParentForTests : JarMain.class.getClassLoader();
+    String binary = p.className().replace('/', '.');
+    Class<?> main;
+    try {
+      main = Class.forName(binary, false, parent);
+    } catch (ClassNotFoundException | LinkageError e) {
+      return null;
+    }
+    byte[] parentBytes = parentClassBytes(p.className());
+    if (parentBytes == null
+        || !java.security.MessageDigest.isEqual(WiredImage.sha256(parentBytes), row.classSha)) {
+      throw new Loader.Rejected("wired-image: shared boot class mismatch for module " + module);
+    }
+    for (int i = 0; i < row.companionSuffixes.size(); i++) {
+      String suffix = row.companionSuffixes.get(i);
+      String internal = p.className() + suffix;
+      byte[] companionBytes = parentClassBytes(internal);
+      if (companionBytes == null) {
+        return null;
+      }
+      if (!java.security.MessageDigest.isEqual(WiredImage.sha256(companionBytes),
+          row.companionShas.get(i))) {
+        throw new Loader.Rejected("wired-image: shared boot companion mismatch for " + internal);
+      }
+      try {
+        Loader.check(internal, p.modulePrefix(), companionBytes);
+      } catch (Loader.Rejected e) {
+        throw new Loader.Rejected("wired-image: shared boot companion rejected for " + internal
+            + ": " + e.getMessage());
+      }
+      try {
+        Class.forName(internal.replace('/', '.'), false, parent);
+      } catch (ClassNotFoundException | LinkageError e) {
+        return null;
+      }
+    }
+    return main;
+  }
+
+  /**
+   * Emit the wired image for the just-completed link from this linker's own
+   * verified state: sorted module table, exact-byte digests, and
+   * pre-resolved integer import wiring. Packaging stores the result at
+   * {@code META-INF/ghcjvm/wired-image.bin} (STORED, deterministic); the
+   * next cold start verifies against it before any {@code defineClass}.
+   */
+  public byte[] emitWiredImage() throws Refused {
+    if (plans.isEmpty()) {
+      throw new Refused("wired-image: nothing planned");
+    }
+    List<String> table = new ArrayList<>(plans.keySet());
+    table.sort(null);
+    Map<String, Integer> index = new HashMap<>();
+    for (int i = 0; i < table.size(); i++) {
+      index.put(table.get(i), i);
+    }
+    List<WiredImage.Row> rows = new ArrayList<>(table.size());
+    for (String module : table) {
+      Plan plan = plans.get(module);
+      byte[] classBytes = classBytesByInternal.get(plan.className());
+      byte[] linkJson = linkJsonByModule.get(module);
+      if (classBytes == null || linkJson == null) {
+        throw new Refused("wired-image: missing bytes for module " + module);
+      }
+      int[] targets = new int[plan.importModules().length];
+      for (int j = 0; j < targets.length; j++) {
+        String dep = plan.importModules()[j];
+        if (dep == null) {
+          targets[j] = -1;
+        } else {
+          Integer at = index.get(dep);
+          if (at == null) {
+            throw new Refused("wired-image: import " + dep + " of " + module + " not planned");
+          }
+          targets[j] = at;
+        }
+      }
+      List<String> suffixes = new ArrayList<>();
+      List<byte[]> shas = new ArrayList<>();
+      for (Map.Entry<String, byte[]> e : classBytesByInternal.entrySet()) {
+        if (e.getKey().startsWith(plan.modulePrefix() + "$")) {
+          suffixes.add(e.getKey().substring(plan.modulePrefix().length()));
+          shas.add(WiredImage.sha256(e.getValue()));
+        }
+      }
+      rows.add(new WiredImage.Row(module, plan.className(), WiredImage.sha256(classBytes),
+          WiredImage.sha256(linkJson), targets, plan.importLabels().clone(), suffixes, shas));
+    }
+    try {
+      return WiredImage.render(rows);
+    } catch (java.io.IOException e) {
+      throw new Refused("wired-image: cannot render: " + e.getMessage());
+    }
   }
 
   /**

@@ -183,53 +183,68 @@ public final class JarMain {
     } finally {
       nativePhase.close();
     }
-    // (3) Recorded program entry.
-    Map<String, Object> rootId;
-    String declaringModule;
-    StartupTimings.Scope entryMetadataPhase = StartupTimings.begin("metadata_parse");
-    try (JarFile jar = new JarFile(appJar.toFile())) {
-      JarEntry entry = jar.getJarEntry(ENTRY_RESOURCE);
-      if (entry == null) {
-        System.err.println("ghc-jvm: link refused: jar has no " + ENTRY_RESOURCE);
-        return Abi.EXIT_LINK;
-      }
-      byte[] raw = jar.getInputStream(entry).readAllBytes();
-      // Reader tolerance: the frozen fixture form is canonical bytes plus
-      // a trailing LF; strip trailing ASCII whitespace before the strict
-      // parse so whitespace never masks the intended semantic refusal.
-      // Content validation below stays exact (keys/identity/shape).
-      int end = raw.length;
-      while (end > 0
-          && (raw[end - 1] == ' ' || raw[end - 1] == '\t'
-              || raw[end - 1] == '\n' || raw[end - 1] == '\r')) {
-        end--;
-      }
-      Map<String, Object> record =
-          Json.obj(Json.parse(Arrays.copyOf(raw, end)), "entry.json");
-      String entryRefusal = checkEntryRecord(record);
-      if (entryRefusal != null) {
-        System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal);
-        return Abi.EXIT_LINK;
-      }
-      declaringModule = (String) record.get("declaring_module");
-      rootId = Json.obj(record.get("entry"), "entry");
+    // (3) Recorded program entry + (4) the program, sharing ONE Wave 35C
+    // lazy jar view: the central directory scans once, entry.json inflates
+    // through the same fetch path the linker uses, and runPackaged links
+    // from the same open view (no second scan, no eager 66 MB inflation).
+    // The view closes after the program returns; planning caches every byte
+    // it needs before the Haskell run starts.
+    Main.LazyJar lazy;
+    try {
+      lazy = Main.LazyJar.scan(appJar.toAbsolutePath().toString());
     } catch (IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return Abi.EXIT_LOAD;
-    } catch (Json.Refused e) {
-      System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
-      return Abi.EXIT_LINK;
-    } finally {
-      entryMetadataPhase.close();
     }
-    // (4) The program, through the recorded root. argv0 = program jar path
-    // (the app JAR, not the shared cache JAR, so runPackaged links user
-    // modules from the program archive in -cp shared:program launches).
-    // (Native selection already succeeded above; runPackaged re-selects
-    // idempotently and keeps the fail-closed gate for direct callers.)
-    int status = Main.runPackaged(
-        appJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
-        args.toArray(new String[0]));
+    int status;
+    try {
+      Map<String, Object> rootId;
+      String declaringModule;
+      StartupTimings.Scope entryMetadataPhase = StartupTimings.begin("metadata_parse");
+      try {
+        byte[] raw;
+        try {
+          raw = lazy.fetch(ENTRY_RESOURCE);
+        } catch (IOException e) {
+          System.err.println("ghc-jvm: link refused: jar has no " + ENTRY_RESOURCE);
+          return Abi.EXIT_LINK;
+        }
+        // Reader tolerance: the frozen fixture form is canonical bytes plus
+        // a trailing LF; strip trailing ASCII whitespace before the strict
+        // parse so whitespace never masks the intended semantic refusal.
+        // Content validation below stays exact (keys/identity/shape).
+        int end = raw.length;
+        while (end > 0
+            && (raw[end - 1] == ' ' || raw[end - 1] == '\t'
+                || raw[end - 1] == '\n' || raw[end - 1] == '\r')) {
+          end--;
+        }
+        Map<String, Object> record =
+            Json.obj(Json.parse(Arrays.copyOf(raw, end)), "entry.json");
+        String entryRefusal = checkEntryRecord(record);
+        if (entryRefusal != null) {
+          System.err.println("ghc-jvm: link refused: entry.json: " + entryRefusal);
+          return Abi.EXIT_LINK;
+        }
+        declaringModule = (String) record.get("declaring_module");
+        rootId = Json.obj(record.get("entry"), "entry");
+      } catch (Json.Refused e) {
+        System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
+        return Abi.EXIT_LINK;
+      } finally {
+        entryMetadataPhase.close();
+      }
+      // (4) The program, through the recorded root. argv0 = program jar path
+      // (the app JAR, not the shared cache JAR, so runPackaged links user
+      // modules from the program archive in -cp shared:program launches).
+      // (Native selection already succeeded above; runPackaged re-selects
+      // idempotently and keeps the fail-closed gate for direct callers.)
+      status = Main.runPackaged(
+          lazy, appJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
+          args.toArray(new String[0]));
+    } finally {
+      lazy.close();
+    }
     if (status == Main.SIGNAL_TERMINAL_PENDING) {
       // SOLE packaged delivery site (with Main.main): cleanup done and
       // carrier unbound inside runIo; die by the signal now.

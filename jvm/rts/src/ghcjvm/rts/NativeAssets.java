@@ -203,6 +203,27 @@ public final class NativeAssets {
   private static final Set<PosixFilePermission> CACHE_FILE_WANT =
       Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
 
+  /**
+   * Wave 35C bind counters (observability only; never a refusal input): hard
+   * inode-cache reuses, fresh-dir fallbacks (cache anomaly, tamper recovery,
+   * or cache seam off), and total binds. Asserted by {@code
+   * Wave35CColdWiredImageCheck}; production may log them via {@link
+   * #cacheStats}.
+   */
+  static final java.util.concurrent.atomic.AtomicLong cacheHitCount =
+      new java.util.concurrent.atomic.AtomicLong();
+  static final java.util.concurrent.atomic.AtomicLong cacheFallbackCount =
+      new java.util.concurrent.atomic.AtomicLong();
+  static final java.util.concurrent.atomic.AtomicLong bindCount =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** One-line {@code hits=N fallbacks=N binds=N} snapshot for stats and checks. */
+  static String cacheStats() {
+    return "native_cache_hits=" + cacheHitCount.get()
+        + " native_cache_fallbacks=" + cacheFallbackCount.get()
+        + " native_cache_binds=" + bindCount.get();
+  }
+
   /** Per-user token for the cache root name: numeric uid, else sanitized user. */
   static String cacheUserToken() {
     try {
@@ -633,7 +654,11 @@ public final class NativeAssets {
           // W21-2: reuse the verified cache inode when possible; any cache
           // anomaly falls back to the legacy fresh-dir write below (never a
           // new refusal: the pins above still refuse exactly as before).
-          if (!linkOrStoreCached(target, fileName, bytes, asset.sha256)) {
+          // Wave 35C: count hits vs fallbacks (observability only).
+          if (linkOrStoreCached(target, fileName, bytes, asset.sha256)) {
+            cacheHitCount.incrementAndGet();
+          } else {
+            cacheFallbackCount.incrementAndGet();
             writeFresh(target, bytes, asset.path);
           }
           byte[] reread;
@@ -655,6 +680,7 @@ public final class NativeAssets {
             ROLE_PROPERTY.get(e.getKey()), e.getValue().toAbsolutePath().toString());
       }
       registerShutdownRemoval(dir);
+      bindCount.incrementAndGet();
       return dir;
     } catch (IllegalStateException e) {
       deleteRecursively(dir);
