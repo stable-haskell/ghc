@@ -503,3 +503,9 @@ Keep dynamic/modular runtime linking intact (build-time pre-linking is intention
   - *Problem:* Across Waves 1–34 and the isolated A/B experiments, the RTS, codegen, and driver accumulated dozens of runtime/compile-time toggles (e.g., `-Dghcjvm.fastRuntime=true`, `-Dghcjvm.rts.directThunkForce`, `-Dghcjvm.codegen.*`, opt-in ISO switches, and legacy fallback paths) that inflate hot-path bytecode, create combinatorial test/behavior matrices (default vs `fastRuntime`), and carry dead or superseded code paths.
   - *Cleanup pass (towards end of the perf/stabilization tracks):* Inventory every `-Dghcjvm.*` system property, environment toggle, and compiler/codegen flag; for each one, explicitly decide whether it still carries its weight as a supported user/diagnostic switch (documenting its contract) or should be retired by committing to a single default value and deleting the flag, its lookup/cache plumbing, and the unused alternate branches across RTS, compiler, and tests.
 
+## Ambitious Goals
+
+- [ ] **Dependent Haskell (`https://github.com/Tritlo/ghc/tree/dependent-haskell`):**
+  - *Goal:* Integrate Dependent Haskell (`foreach` / visible & retained dependent quantification `pi`, unified term/type syntax & desugaring into System FC / `Core`, based on [`Tritlo/ghc` (`dependent-haskell` branch)](https://github.com/Tritlo/ghc/tree/dependent-haskell)) into our GHC frontend so full dependently typed Haskell compiles seamlessly through `Core` (`H_sem` content-addressed proof/property caching) → `Unarise` (erasing irrelevant quantifiers while lowering relevant `pi`-quantified witnesses as ordinary computational binders) → `JSTG` / `MSTG` across all managed and native backends (`JVM`, `CLR`, `LLVM`, `NCG`).
+
+
