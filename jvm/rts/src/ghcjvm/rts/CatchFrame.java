@@ -32,6 +32,18 @@ public final class CatchFrame extends Code {
   private static final boolean FAST_GRANTED = Boolean.getBoolean("ghcjvm.fastRuntime");
 
   /**
+   * Wave 35A: the same startup fold for the plain {@code
+   * -Dghcjvm.allowUserFfi=true} harness grant (the benchmark harness pairs
+   * it with the fast runtime, but unit/Gate-1 runs often set it alone).
+   * Previously every sync raise paid one synchronized {@code
+   * System.getProperty} map read here even when the grant was steady; now
+   * the steady state is a static-field read. The live {@link
+   * Scheduler#isAllowUserFfi} fallback below still honors mid-JVM toggles
+   * whenever neither flag was granted at startup, exactly as before.
+   */
+  private static final boolean ALLOW_FFI_GRANTED = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
+  /**
    * Wave 30C: true when the fast runtime was granted at startup (which the
    * packaged jars and the benchmark harness always pair with {@code
    * -Dghcjvm.allowUserFfi=true}) or the live {@code ghcjvm.allowUserFfi}
@@ -40,7 +52,7 @@ public final class CatchFrame extends Code {
    * unset.
    */
   private static boolean isFastOrAllowUserFfi() {
-    return FAST_GRANTED || Scheduler.isAllowUserFfi();
+    return FAST_GRANTED || ALLOW_FFI_GRANTED || Scheduler.isAllowUserFfi();
   }
 
   private static final CatchFrame CODE = new CatchFrame();
@@ -181,20 +193,22 @@ public final class CatchFrame extends Code {
    * expected pop-catch at {@code expectedDepthRefs} with {@code COMPILED}
    * immediately below and an {@link Info} trampoline below that, and every
    * frame strictly above the catch (at most 64 ref slots, Wave 32D: deeper
-   * non-tail call chains) being ONLY a {@link MaskFrame} restore or a
-   * default-{@link Code#unwind} frame.
+   * non-tail call chains) being ONLY a {@link MaskFrame} restore, a {@link
+   * ThunkUpdate} frame (Wave 35A: a {@code catch#} whose guarded action
+   * forces a thunk, the async-recovery shape), or a default-{@link
+   * Code#unwind} frame.
    *
    * <p>The above-catch scan is a non-mutating read of the current segment
    * through direct package-private {@link Fiber} field reads (same package;
    * no accessor, no allocation, no semantics change). Anything else — a
-   * custom-unwind frame ({@code
-   * ThunkUpdate}, STM frames, {@code CatchRetryFrame}, {@code
+   * custom-unwind frame (STM frames, {@code CatchRetryFrame}, {@code
    * UnderflowFrame}, ...) above the catch, a cross-segment catch, a word
    * underflow — declines.
    *
    * <p>On success the above frames unwind exactly like {@code
    * Dispatcher.unwindRaise} (inline {@code popR}/{@code popW} mask restore
-   * for {@code MaskFrame}, {@link Fiber#popFrame} otherwise), then the
+   * for {@code MaskFrame}, the exact {@link ThunkUpdate#unwind} blackhole
+   * settlement for {@code ThunkUpdate}, {@link Fiber#popFrame} otherwise), then the
    * fused catch pops exactly like {@code Compiled.unwind} (including {@code
    * resolveRtsExceptionCaf} under the already-granted FFI gate and the
    * {@code Exception.cmm:601} mask transition: from UNMASKED without a
@@ -216,10 +230,17 @@ public final class CatchFrame extends Code {
    * non-negative).
    */
   public static int tryUnwindSyncRaiseInline(Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
-    if (!isFastOrAllowUserFfi() || f.checking || f.deliveringAsync) {
+    // Wave 35A: cheapest pure-field guards first; the FFI gate (a live
+    // property read when neither startup flag granted it) runs only after
+    // the free rejections. No mutation happens in any guard, so the order
+    // is verdict-identical to the old gate-first shape.
+    if (f.checking || f.deliveringAsync) {
       return Integer.MIN_VALUE;
     }
     if (f.pollFlags != 0 || f.hasPendingAsync() || f.fuel <= 1) {
+      return Integer.MIN_VALUE;
+    }
+    if (!isFastOrAllowUserFfi()) {
       return Integer.MIN_VALUE;
     }
     HsException raised = f.raised;
@@ -300,6 +321,9 @@ public final class CatchFrame extends Code {
     }
     int maskRefs = maskFrame.refSlots;
     int maskWords = maskFrame.wordSlots;
+    Info updateFrame = ThunkUpdate.frame();
+    int updateRefs = updateFrame.refSlots;
+    int updateWords = updateFrame.wordSlots;
     int idx = f.rsp - 1;
     int remaining = above;
     int wordsAbove = 0;
@@ -314,6 +338,13 @@ public final class CatchFrame extends Code {
         idx -= 1 + maskRefs;
         remaining -= 1 + maskRefs;
         wordsAbove += maskWords;
+      } else if (cur == updateFrame) {
+        // Wave 35A: a forced-thunk UPDATE above the catch settles inline in
+        // the commit below via its exact unwind effect. Geometry comes from
+        // the frame's own slot counts, exactly like the MaskFrame leg.
+        idx -= 1 + updateRefs;
+        remaining -= 1 + updateRefs;
+        wordsAbove += updateWords;
       } else if (cur.code != null && cur.code.defaultUnwind) {
         int refs = cur.refSlots;
         int words = cur.wordSlots;
@@ -344,6 +375,20 @@ public final class CatchFrame extends Code {
       if (top == maskFrame) {
         f.popR();
         f.mask = (int) f.popW();
+      } else if (top == updateFrame) {
+        // Wave 35A: run the exact ThunkUpdate.unwind effect inline (blackhole
+        // publishRaise, or revert on STACK_OVERFLOW/SPACE_LEAK/null raise).
+        // deliveringAsync was clear at entry and nothing on this path arms
+        // it; re-check so a concurrent arm trips loud instead of silently
+        // double-settling the blackhole. A non-RAISE status is unreachable
+        // for the same reason and trips loud for the same reason.
+        if (f.deliveringAsync) {
+          throw new IllegalStateException("tryCatchSyncRaiseInline: async armed mid-commit");
+        }
+        int st = top.code.unwind(f);
+        if (st != Abi.RAISE) {
+          throw new IllegalStateException("tryCatchSyncRaiseInline: update unwind returned " + st);
+        }
       } else if (top.code != null && top.code.defaultUnwind) {
         f.popFrame(top);
       } else {

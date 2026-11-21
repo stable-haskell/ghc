@@ -80,6 +80,19 @@ public final class KillThreadOps {
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   /**
+   * Wave 35A: startup fold of the plain {@code -Dghcjvm.allowUserFfi=true}
+   * grant for the cross-scheduler park gate below. Previously every
+   * cross-scheduler kill paid a synchronized {@code System.getProperty} map
+   * read; the steady state is now a static-field read. The live {@link
+   * Scheduler#isAllowUserFfi} fallback still honors mid-JVM toggles whenever
+   * the flag was unset at startup. Scoped to {@code allowUserFfi} alone
+   * (not the {@link #FAST_RUNTIME} disjunction): the gate below tests only
+   * the FFI grant, and a {@code fastRuntime}-only launch must keep refusing
+   * cross-scheduler kills exactly as before.
+   */
+  private static final boolean ALLOW_USER_FFI_GRANTED = Boolean.getBoolean("ghcjvm.allowUserFfi");
+
+  /**
    * Wave 33L: gate for bounded-tail inline continuation resume after a
    * synchronous {@link #killThread} ({@link Abi#CONTINUE}). Declines in
    * checking mode, without fast runtime, or when any poll/async delivery is
@@ -144,8 +157,15 @@ public final class KillThreadOps {
       throw new IllegalArgumentException("killThread#: scheduler-unknown sender or target");
     }
     if (senderSched != targetSched) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi")
-          && Dispatcher.hasResumeNext(sender.next)) {
+      // Wave 35A: the plain-RETURN_POINT resume check is a single kind-word
+      // read covering the common parked-with-continuation shape; both
+      // disjuncts are pure, so the verdict matches hasResumeNext exactly
+      // while skipping its two frame-identity calls on the hot path.
+      Info resumeNext = sender.next;
+      boolean resumeReady =
+          resumeNext != null && resumeNext.kind == Abi.RETURN_POINT;
+      if ((ALLOW_USER_FFI_GRANTED || Scheduler.isAllowUserFfi())
+          && (resumeReady || Dispatcher.hasResumeNext(resumeNext))) {
         // D-177: an already-dead (DONE or faulted) cross-scheduler target
         // is pinned THROWTO_SUCCESS: return CONTINUE with the sender
         // unparked, exactly like same-scheduler "dead".
