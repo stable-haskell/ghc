@@ -431,6 +431,29 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * Wave 33Q: whether {@code fun} is an admitted bignum worker that peeks at
+   * least one lifted {@code Integer} reference argument via {@code
+   * Thunk.unwrapWhnf}. Used by {@code emitBignumEntryRefWhnf} to pre-peek
+   * entry reference formals before recursing deeply (e.g. {@code Rsa.power n m
+   * (code chunk)}, which otherwise recurses 752 steps to {@code n == 0} before
+   * touching {@code x} on the unwind and hitting {@code abortThunkPeek}).
+   */
+  static boolean isAnyBignumRefOp(Ident fun) {
+    return isBignumDirectCall(fun)
+        || isBignumToIntCall(fun)
+        || isBignumUnaryCall(fun)
+        || isBignumToWordCall(fun)
+        || isBignumCmpCall(fun)
+        || isBignumPairCall(fun)
+        || isPowImplCall(fun);
+  }
+
+  static void collectBignumEntryRefs(
+      Expr e, Set<String> entryRefs, Set<String> shadowed, Set<String> hit) {
+    Emitter.collectBignumEntryRefs(e, entryRefs, shadowed, hit);
+  }
+
+  /**
    * Wave 31: kill switch for higher-order devirtualization inside {@code
    * $jvmDirect} (default {@code true}). Read compiler-side so admission
    * and emission agree: when {@code false}, dynamic {@code App(VarArg f,
@@ -4792,6 +4815,7 @@ final class JvmDirectWorkerLowering {
     if (hoDevirtEnabled()) {
       emitter.hoistInvariantHo(cl);
     }
+    emitter.emitBignumEntryRefWhnf(cl);
     // W24c: the header is fallthrough-live from the entry gates.
     emitter.live = true;
     m.cb.labelBinding(emitter.loopHead);
@@ -6499,6 +6523,185 @@ final class JvmDirectWorkerLowering {
     void entryGates() {
     }
 
+    /**
+     * Wave 33Q: pre-peek lifted entry parameters for non-tail-recursive bignum
+     * workers. Pure self-tail loops skip this completely (avoiding false aborts
+     * on lazy pair/accumulator thunks across cooperative quantum yields, e.g.
+     * {@code integer-divmod}), while deep non-tail workers (including static-arg
+     * inner workers called at {@code depth - 1}, e.g. {@code Rsa.power n m
+     * (code chunk)}) abort in 0 steps before recursing 750+ frames to {@code
+     * n == 0} and hitting {@code abortThunkPeek} on the unwind.
+     */
+    void emitBignumEntryRefWhnf(Closure cl) {
+      if (rec == null || !hasNonTailRecursiveCall(cl.body(), true)) {
+        return;
+      }
+      Set<String> entryRefs = new LinkedHashSet<>();
+      for (Map.Entry<String, Codegen.Local> e : env.entrySet()) {
+        if (e.getValue() != null && e.getValue().ref()) {
+          entryRefs.add(e.getKey());
+        }
+      }
+      if (entryRefs.isEmpty()) {
+        return;
+      }
+      Set<String> hit = new HashSet<>();
+      collectBignumEntryRefs(cl.body(), entryRefs, Set.of(), hit);
+      if (hit.isEmpty()) {
+        return;
+      }
+      if (rec.freeCount() > 0) {
+        int idx = 0;
+        for (Map.Entry<String, Codegen.Local> e : env.entrySet()) {
+          if (idx >= rec.freeCount()) {
+            break;
+          }
+          if (e.getValue() != null && e.getValue().ref()
+              && idx < rec.formalReps().size()
+              && rec.formalReps().get(idx).kind() == Rep.Kind.LIFTED) {
+            hit.add(e.getKey());
+          }
+          idx++;
+        }
+      }
+      for (Map.Entry<String, Codegen.Local> e : env.entrySet()) {
+        if (!hit.contains(e.getKey())) {
+          continue;
+        }
+        Codegen.Local l = e.getValue();
+        loadLocal(l);
+        m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+        m.cb.dup();
+        Label ok = m.cb.newLabel();
+        m.cb.ifnonnull(ok);
+        m.cb.pop();
+        refThunk();
+        m.cb.goto_(thunkAbortLab);
+        terminal();
+        bind("entry-bignum-whnf", ok, true);
+        storeLocal(l);
+      }
+    }
+
+    boolean hasNonTailRecursiveCall(Expr e, boolean inTail) {
+      if (e == null) {
+        return false;
+      }
+      if (e instanceof TickE t) {
+        return hasNonTailRecursiveCall(t.body(), inTail);
+      }
+      if (e instanceof App app) {
+        if (app.fun() == null) {
+          return false;
+        }
+        if (!inTail && isHoCallSite(app)) {
+          return true;
+        }
+        String callee = ctx.resolveKey(app.fun().key());
+        JRecTarget t = ctx.recTarget(callee);
+        if (t == null || !t.recursive()) {
+          return false;
+        }
+        // Any non-tail recursive call, or a mutual-tail call to a fellow worker
+        // (which also consumes depth - 1 rather than looping to loopHead).
+        return !inTail || !callee.equals(rec.selfKey());
+      }
+      if (e instanceof LetE l) {
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure tc) {
+              boolean joinBody = l.noEscape() && tc.args() != null && !tc.args().isEmpty();
+              if (hasNonTailRecursiveCall(tc.body(), joinBody ? inTail : false)) {
+                return true;
+              }
+            }
+          }
+        }
+        return hasNonTailRecursiveCall(l.body(), inTail);
+      }
+      if (e instanceof CaseE c) {
+        if (hasNonTailRecursiveCall(c.scrut(), false)) {
+          return true;
+        }
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            if (hasNonTailRecursiveCall(a.rhs(), inTail)) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    static void collectBignumEntryRefs(
+        Expr e, Set<String> entryRefs, Set<String> shadowed, Set<String> hit) {
+      if (e == null) {
+        return;
+      }
+      if (e instanceof TickE t) {
+        collectBignumEntryRefs(t.body(), entryRefs, shadowed, hit);
+        return;
+      }
+      if (e instanceof App app) {
+        if (isAnyBignumRefOp(app.fun()) && app.args() != null) {
+          for (Arg a : app.args()) {
+            if (a instanceof VarArg va) {
+              String k = va.id().key();
+              if (entryRefs.contains(k) && !shadowed.contains(k)) {
+                hit.add(k);
+              }
+            }
+          }
+        }
+        return;
+      }
+      if (e instanceof LetE l) {
+        Set<String> nextShadow = new HashSet<>(shadowed);
+        if (l.binds() != null) {
+          for (Bind b : l.binds()) {
+            if (b.binder() != null && b.binder().id() != null) {
+              nextShadow.add(b.binder().id().key());
+            }
+          }
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure tc) {
+              Set<String> rhsShadow = new HashSet<>(l.rec() ? nextShadow : shadowed);
+              if (tc.args() != null) {
+                for (Binder p : tc.args()) {
+                  if (p.id() != null) {
+                    rhsShadow.add(p.id().key());
+                  }
+                }
+              }
+              collectBignumEntryRefs(tc.body(), entryRefs, rhsShadow, hit);
+            }
+          }
+        }
+        collectBignumEntryRefs(l.body(), entryRefs, nextShadow, hit);
+        return;
+      }
+      if (e instanceof CaseE c) {
+        collectBignumEntryRefs(c.scrut(), entryRefs, shadowed, hit);
+        if (c.alts() != null) {
+          for (Alt a : c.alts()) {
+            Set<String> altShadow = new HashSet<>(shadowed);
+            if (c.binder() != null && c.binder().id() != null) {
+              altShadow.add(c.binder().id().key());
+            }
+            if (a.binders() != null) {
+              for (Binder b : a.binders()) {
+                if (b.id() != null) {
+                  altShadow.add(b.id().key());
+                }
+              }
+            }
+            collectBignumEntryRefs(a.rhs(), entryRefs, altShadow, hit);
+          }
+        }
+      }
+    }
+
     /** W24b: whether an argument is the erased state token in emission. */
     boolean argIsVoidE(Arg a) {
       if (isStateToken(a)) {
@@ -6709,7 +6912,7 @@ final class JvmDirectWorkerLowering {
       m.cb.ldc(1);
       m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
       m.cb.aload(1);
-      m.cb.ldc(JvmDirectSupport.ABORT_COOLDOWN);
+      m.cb.ldc(Math.max(JvmDirectSupport.ABORT_COOLDOWN, maxDepth() * 2));
       m.cb.putfield(CD_FIBER, "jvmDirectCooldown", CD_int);
       returnDummy();
     }

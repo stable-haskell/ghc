@@ -69,12 +69,13 @@ public final class JvmDirectSupport {
   public static final String JVM_DIRECT_MAX_DEPTH_PROPERTY = "ghcjvm.codegen.jvmDirectMaxDepth";
 
   /**
-   * W24: default bound on one {@code $jvmDirect} speculation's Java-frame
-   * nesting. Non-tail and mutual-tail calls pass {@code depth - 1} and bail
-   * at zero, so the worker's own frames stay bounded while the
-   * explicit-stack fallback handles deeper recursion exactly.
+   * W24 / Wave 33Q: default bound on one {@code $jvmDirect} speculation's
+   * Java-frame nesting. Non-tail and mutual-tail calls pass {@code depth - 1}
+   * and bail at zero, so the worker's own frames stay bounded (&lt;64 KB on a
+   * 1 MB carrier stack) while covering 512..1024-bit modular exponentiation
+   * ({@code primetest}/{@code rsa} ~500..800 steps) in a single commit.
    */
-  public static final int MAX_JVM_DIRECT_DEPTH = 256;
+  public static final int MAX_JVM_DIRECT_DEPTH = 1024;
 
   /**
    * W24: steps between fuel/async/capability polls on a self-tail loop
