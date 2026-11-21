@@ -121,8 +121,9 @@ public final class HotMethodOutliner {
 
   /**
    * Frame-materialization body: {@code pushW*} then {@code pushR*} then
-   * {@code pushInfo}, in the exact order of the inline sites. Slots: 0 =
-   * fiber, 1 = return {@code Info}, words from 2 (two slots each), then refs.
+   * {@code pushContinuation}, in the exact order of the inline sites. Slots:
+   * 0 = fiber, 1 = return {@code Info}, words from 2 (two slots each), then
+   * refs.
    */
   private static void emitPushRetBody(CodeBuilder cb, int words, int refs) {
     int s = 2;
@@ -140,7 +141,7 @@ public final class HotMethodOutliner {
     }
     cb.aload(0);
     cb.aload(1);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MT_PUSH_INFO);
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MT_PUSH_INFO);
     cb.return_();
   }
 

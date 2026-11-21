@@ -2107,7 +2107,7 @@ public final class ApplyBootstrap {
       return Apply.apply1R(f, target, arg);
     }
     f.pushR(arg);
-    f.pushInfo(ApplyFrame.ref());
+    f.pushContinuation(ApplyFrame.ref());
     if (!t.tryClaimUnevaluated(f)) {
       f.leaveDirect();
       f.r[0] = t;
@@ -2210,7 +2210,7 @@ public final class ApplyBootstrap {
       return Apply.apply1W(f, target, arg);
     }
     f.pushW(arg);
-    f.pushInfo(ApplyFrame.word());
+    f.pushContinuation(ApplyFrame.word());
     if (!t.tryClaimUnevaluated(f)) {
       f.leaveDirect();
       f.r[0] = t;
@@ -2312,7 +2312,7 @@ public final class ApplyBootstrap {
       f.leaveDirect();
       return Apply.applyVoid(f, target);
     }
-    f.pushInfo(ApplyFrame.voidFrame());
+    f.pushContinuation(ApplyFrame.voidFrame());
     if (!t.tryClaimUnevaluated(f)) {
       f.leaveDirect();
       f.r[0] = t;

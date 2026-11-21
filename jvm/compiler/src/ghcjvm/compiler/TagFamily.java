@@ -130,7 +130,7 @@ public final class TagFamily implements PrimopFamilySpi {
     }
     cb.aload(1);
     ctx.infoLoad(returnLabel).accept(cb);
-    cb.invokevirtual(Codegen.CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, Codegen.CD_INFO));
+    cb.invokevirtual(Codegen.CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, Codegen.CD_INFO));
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "r", Codegen.CD_OBJECT_ARR);
     cb.ldc(0);

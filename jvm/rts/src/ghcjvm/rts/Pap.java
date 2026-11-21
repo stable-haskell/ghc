@@ -1773,7 +1773,7 @@ public abstract sealed class Pap
         return f.reserveFailed();
       }
       f.pushW(w1);
-      f.pushInfo(ApplyFrame.word());
+      f.pushContinuation(ApplyFrame.word());
       return Pap.enterWithWord(f, this, w0);
     }
     return finishUnder(f, Apply.papExtendWW(this, w0, w1));
@@ -1816,7 +1816,7 @@ public abstract sealed class Pap
         return f.reserveFailed();
       }
       f.pushR(r1);
-      f.pushInfo(ApplyFrame.ref());
+      f.pushContinuation(ApplyFrame.ref());
       return Pap.enterWithRef(f, this, r0);
     }
     return finishUnder(f, Apply.papExtendRR(this, r0, r1));
@@ -1860,7 +1860,7 @@ public abstract sealed class Pap
         return f.reserveFailed();
       }
       f.pushR(r1);
-      f.pushInfo(ApplyFrame.ref());
+      f.pushContinuation(ApplyFrame.ref());
       return Pap.enterWithWord(f, this, w0);
     }
     return finishUnder(f, Apply.papExtendWR(this, w0, r1));
@@ -1904,7 +1904,7 @@ public abstract sealed class Pap
         return f.reserveFailed();
       }
       f.pushW(w1);
-      f.pushInfo(ApplyFrame.word());
+      f.pushContinuation(ApplyFrame.word());
       return Pap.enterWithRef(f, this, r0);
     }
     return finishUnder(f, Apply.papExtendRW(this, r0, w1));

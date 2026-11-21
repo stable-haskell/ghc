@@ -13903,7 +13903,7 @@ final class Codegen {
     cb.labelBinding(ok);
     cb.aload(1);
     cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     Local voidDepth = m.alloc(false);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
@@ -14041,7 +14041,7 @@ final class Codegen {
     cb.istore(retDepth.slot());
     cb.aload(1);
     cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     Local voidDepth = m.alloc(false);
     cb.aload(1);
     cb.invokevirtual(CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
@@ -14203,7 +14203,7 @@ final class Codegen {
         cb.labelBinding(ok);
         cb.aload(1);
         cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-        cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+        cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
         for (int i = lanes.size() - 1; i >= 0; i--) {
           pushApplyFrame(lanes.get(i), m);
         }
@@ -14257,7 +14257,7 @@ final class Codegen {
       cb.aload(1);
       cb.invokestatic(CD_APPLY_FRAME, "word", MethodTypeDesc.of(CD_INFO));
     }
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
   }
 
   /**
@@ -14415,7 +14415,7 @@ final class Codegen {
           cb.labelBinding(vok);
           cb.aload(1);
           cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-          cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+          cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
           for (int i = lanes.size() - 1; i >= 1; i--) {
             pushApplyFrame(lanes.get(i), m);
           }
@@ -14584,7 +14584,7 @@ final class Codegen {
     cb.labelBinding(vok);
     cb.aload(1);
     cb.invokestatic(CD_APPLY_FRAME, "voidFrame", MT_APPLY_FRAME_VOID);
-    cb.invokevirtual(CD_FIBER, "pushInfo", MethodTypeDesc.of(CD_void, CD_INFO));
+    cb.invokevirtual(CD_FIBER, "pushContinuation", MethodTypeDesc.of(CD_void, CD_INFO));
     cb.aload(1);
     load(target, cb);
     cb.ldc(1);
