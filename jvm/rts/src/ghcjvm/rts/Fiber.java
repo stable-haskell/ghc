@@ -375,6 +375,13 @@ public final class Fiber implements Stack {
     // thrown payload past termination (INV-HEAP-002). The cell itself is
     // fiber-private.
     cachedUserException = null;
+    // Wave 29W: scrub an empty lazy pending queue back to null so a dead
+    // fiber retained in the registry pins zero ArrayDeque/Object[] arrays
+    // (INV-HEAP-002). A non-empty queue is left untouched: this runs before
+    // ackThrowers drains it (see finishFastDispatchSlow / runOne DONE arms).
+    if (pending != null && pending.isEmpty()) {
+      pending = null;
+    }
   }
 
   /** W29K: retain small idle banks across upcall pool checkins (INV-HEAP-002). */
@@ -872,7 +879,19 @@ public final class Fiber implements Stack {
   /** Optional harness that records delivery events; null in production runs. */
   public AsyncHarness asyncHarness;
 
-  private final ArrayDeque<AsyncReq> pending = new ArrayDeque<>();
+  /**
+   * Wave 29W: lazily allocated pending-async deque. Most fibers never
+   * receive an async exception, so the eager {@code new ArrayDeque<>()}
+   * (object header plus an empty {@code Object[17]} table) is pure waste —
+   * and dead fibers retained in the scheduler registry would pin those
+   * arrays in old-gen. Every reader/writer below treats {@code null} as
+   * empty; {@link #drainPendingAsync} and {@link #releaseDoneStorage}
+   * scrub the field back to {@code null} (INV-HEAP-002). A non-empty
+   * queue is never dropped: {@code releaseDoneStorage} only nulls an
+   * empty queue so a DONE fiber drained before {@code ackThrowers} keeps
+   * its requests until the death drain runs.
+   */
+  private ArrayDeque<AsyncReq> pending;
 
   private String fault;
 
@@ -2072,7 +2091,7 @@ public final class Fiber implements Stack {
     if (skipAsyncPoll) {
       p |= POLL_SKIP_BIT;
     }
-    if (deferredAsync != null || !this.pending.isEmpty()) {
+    if (deferredAsync != null || (this.pending != null && !this.pending.isEmpty())) {
       p |= POLL_QUEUED_BIT;
     }
     pollFlags = p;
@@ -2117,7 +2136,7 @@ public final class Fiber implements Stack {
     if (skipAsyncPoll) {
       p |= POLL_SKIP_BIT;
     }
-    if (deferredAsync != null || !this.pending.isEmpty()) {
+    if (deferredAsync != null || (this.pending != null && !this.pending.isEmpty())) {
       p |= POLL_QUEUED_BIT;
     }
     if (pollFlags != p) {
@@ -2808,22 +2827,27 @@ public final class Fiber implements Stack {
     // W13-0: queueing the first AsyncReq ends no-async-throw speculation at
     // a global safepoint (idempotent; every throwTo path funnels here).
     RtsSwitchPoints.invalidateNoAsyncThrow();
+    // Wave 29W: lazy allocation — the deque only exists once a request
+    // is actually queued.
+    if (pending == null) {
+      pending = new ArrayDeque<>(4);
+    }
     pending.addFirst(req);
     // Wave 19 Track 4: the queued leg of the poll word changes here.
     refreshPollFlags();
   }
 
   boolean hasPendingAsync() {
-    return !pending.isEmpty();
+    return pending != null && !pending.isEmpty();
   }
 
   int pendingAsyncCount() {
-    return pending.size();
+    return pending == null ? 0 : pending.size();
   }
 
   /** Pop the most recently enqueued pending request (LIFO). */
   AsyncReq pollAsync() {
-    return pending.pollFirst();
+    return pending == null ? null : pending.pollFirst();
   }
 
   /**
@@ -2836,15 +2860,29 @@ public final class Fiber implements Stack {
    * snapshot fails closed.
    */
   List<AsyncReq> pendingAsyncSnapshot() {
+    if (pending == null) {
+      return List.of();
+    }
     return new ArrayList<>(pending);
   }
 
-  /** Clear pending queue on target death; returns drained requests. */
+  /**
+   * Clear pending queue on target death; returns drained requests. Wave
+   * 29W: a null or empty queue drains to an immutable empty list and the
+   * field is scrubbed back to {@code null} so no backing array outlives
+   * the drain (INV-HEAP-002).
+   */
   java.util.List<AsyncReq> drainPendingAsync() {
-    java.util.ArrayList<AsyncReq> out = new java.util.ArrayList<>(pending.size());
-    while (!pending.isEmpty()) {
-      out.add(pending.pollFirst());
+    if (pending == null || pending.isEmpty()) {
+      pending = null;
+      return List.of();
     }
+    java.util.ArrayList<AsyncReq> out = new java.util.ArrayList<>(pending.size());
+    AsyncReq req;
+    while ((req = pending.pollFirst()) != null) {
+      out.add(req);
+    }
+    pending = null;
     return out;
   }
 

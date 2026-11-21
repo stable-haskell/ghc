@@ -2257,6 +2257,23 @@ public final class Scheduler implements Waker {
       sender.scheduler.releaseThrowToSender(sender, target, ack);
       return;
     }
+    // Wave 29W: fast skip when there is nothing to release. On a single-cap
+    // scheduler where this thread is the sole carrier, a same-scheduler
+    // RUNNING sender's blockedOn cannot race: null -> non-null transitions
+    // are self-parks on the fiber's own running thread (this thread, which
+    // is not parking right now), so an observed null is stable and the
+    // slow path below would only add the trace line.
+    if (sender.scheduler == this
+        && sender.blockedOn == null
+        && caps.size() == 1
+        && caps.get(0).carrier == Thread.currentThread()) {
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("throwto-ack " + sender.id + " " + ack);
+        }
+      }
+      return;
+    }
     Object token = null;
     boolean throwToBlocker = false;
     synchronized (RtsLock.LOCK) {
@@ -3855,9 +3872,17 @@ public final class Scheduler implements Waker {
     if (sender == target) {
       return selfThrow(sender, ex);
     }
-    if (targetDone(target)) {
-      releaseThrowToSender(sender, target, "dead");
-      return "dead";
+    // D-015: explicit null checks matching MessageThrowTo BEFORE any lock
+    // or activity, so a null argument throws the exact same NPE without
+    // leaking a registered OwnerActivity depth.
+    if (target == null) {
+      throw new NullPointerException("target");
+    }
+    if (sender == null) {
+      throw new NullPointerException("sender");
+    }
+    if (ex == null) {
+      throw new NullPointerException("exception");
     }
     // D-015: owner selection under the lock — the target capId read, the
     // caps lookup, the carrier read, and the harness resolution all happen
@@ -3869,17 +3894,60 @@ public final class Scheduler implements Waker {
     final AsyncHarness h;
     final MessageThrowTo msg;
     final OwnerActivity act;
+    final boolean deadTarget;
+    final String fastResult;
     synchronized (RtsLock.LOCK) {
-      c = caps.get(target.capId);
-      Thread owner = c.carrier;
-      // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
-      onOwner = owner != null && owner == Thread.currentThread();
-      h = target.asyncHarness != null ? target.asyncHarness : c.async;
-      // D-015: build/validate the immutable message BEFORE registering any
-      // activity. MessageThrowTo rejects a null sender/exception, and that
-      // ordinary NPE must not leak a registered depth.
-      msg = new MessageThrowTo(target, sender, ex, true);
-      act = onOwner ? OwnerActivity.begin(this, c) : null;
+      if (targetDone(target)) {
+        // Wave 29W: fast dead path. The sender has nothing parked
+        // (blockedOn == null, read under the lock) so the release below
+        // is a trace-only no-op in fast mode; skip it entirely.
+        if (isFastRuntime()
+            && !recordTrace
+            && sender.scheduler == this
+            && sender.blockedOn == null) {
+          return "dead";
+        }
+        c = null;
+        onOwner = false;
+        h = null;
+        msg = null;
+        act = null;
+        deadTarget = true;
+        fastResult = null;
+      } else {
+        c = caps.get(target.capId);
+        Thread owner = c.carrier;
+        // OT-1: unbound (owner == null) is not "on owner" — route via inbox.
+        onOwner = owner != null && owner == Thread.currentThread();
+        h = target.asyncHarness != null ? target.asyncHarness : c.async;
+        // Wave 29W: fused single-lock owner-immediate delivery. Returns
+        // "delivered" with zero MessageThrowTo / AsyncReq / ArrayDeque
+        // allocation and zero OwnerActivity open/close, or null to run the
+        // exact slow path below.
+        String direct = tryThrowToDirectLocked(c, h, onOwner, sender, target, ex);
+        if (direct != null) {
+          msg = null;
+          act = null;
+          deadTarget = false;
+          fastResult = direct;
+        } else {
+          // D-015: build/validate the immutable message BEFORE registering
+          // any activity. MessageThrowTo rejects a null sender/exception,
+          // and that ordinary NPE must not leak a registered depth (nulls
+          // are already excluded above; this keeps the single check site).
+          msg = new MessageThrowTo(target, sender, ex, true);
+          act = onOwner ? OwnerActivity.begin(this, c) : null;
+          deadTarget = false;
+          fastResult = null;
+        }
+      }
+    }
+    if (deadTarget) {
+      releaseThrowToSender(sender, target, "dead");
+      return "dead";
+    }
+    if (fastResult != null) {
+      return fastResult;
     }
     if (!onOwner) {
       // Foreign/unbound: prepare req + park; ThrowToBlocker.link posts (OU-6).
@@ -3944,6 +4012,101 @@ public final class Scheduler implements Waker {
       act.close();
     }
     return result;
+  }
+
+  /**
+   * Wave 29W fused single-lock owner-immediate {@code throwTo} delivery.
+   * Caller holds {@link RtsLock#LOCK} (called from inside {@link
+   * #throwTo}'s initial section, same lock order as {@link
+   * AsyncHarness#tryDeliver}). Returns {@code "delivered"} when the raise
+   * committed synchronously with zero allocation (no {@link MessageThrowTo},
+   * no {@link AsyncReq}, no {@link java.util.ArrayDeque}, no {@link
+   * OwnerActivity} open/close, one {@code refreshPollFlags}), or {@code
+   * null} to run the exact slow path (any other {@code blockedOn} kind,
+   * LOST/NOT_INTERRUPTIBLE, masked, tracing, multi-cap, migration, custom
+   * harness, foreign/unparked sender, or an already-committed raise all
+   * fall through untouched).
+   *
+   * <p>Entry filters mirror the slow path's delivery preconditions: the
+   * target is live (checked by the caller), unmasked for its current wait
+   * ({@link AsyncHarness#maskAllows}), and has no queued or deferred
+   * request that an immediate raise could reorder (D-014/OU-2). Only the
+   * two hot park shapes ({@link MVar} and {@link TimerService.Handle},
+   * both {@code INTERRUPTIBLE} {@link Blocker}s) take the {@code
+   * clearBlockForAsync} fast path; a {@link Thunk} black-hole wait (never
+   * interruptible), {@code TVar}, {@code NioWait}, or {@link
+   * ThrowToBlocker} park falls through to the slow path. {@code
+   * AsyncHarness.isFastRuntime() && h == c.async} is required because in
+   * default mode (or with a custom test harness) unit tests inspect
+   * {@code lastRaised()}, which only the slow path records.
+   */
+  private String tryThrowToDirectLocked(
+      Capability c, AsyncHarness h, boolean onOwner, Fiber sender, Fiber target, HsException ex) {
+    if (!onOwner
+        || !isFastRuntime()
+        || !AsyncHarness.isFastRuntime()
+        || recordTrace
+        || caps.size() != 1
+        || pendingMigrationCount != 0
+        || h != c.async
+        || sender.scheduler != this
+        || sender.blockedOn != null
+        || target.deliveringAsync
+        || target.raised != null
+        || target.deferredAsync != null
+        || target.hasPendingAsync()
+        || !AsyncHarness.maskAllows(target)) {
+      return null;
+    }
+    Object block = target.blockedOn;
+    if (block == null) {
+      // Case A: unmasked running/ready target — commit the raise directly.
+      // The slow path funnels through clearBlockForAsync's Stm.cancel leg
+      // here: with blockedOn == null that only clears watches and an armed
+      // STM resume (never parks), so replicate it for exact parity — an
+      // STM-retry fiber woken but not yet resumed carries stmResumeBody
+      // with blockedOn == null, and the slow path drops that resume.
+      Stm.cancel(target);
+      target.deliveringAsync = true;
+      target.raised = ex;
+      // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
+      // hand-off/wake is in flight — do not call ready(); the owner drain
+      // enqueues (OU-2). Mirrors the slow path's (wasBlocked ||
+      // blockedOn == null) && !linkedPendingWake shape (wasBlocked is false
+      // here, blockedOn is still null after the Stm.cancel above).
+      // Zero-alloc dispatch check: caps.size() == 1 here, so read the
+      // single capability's marker directly — isDispatchingFiber's
+      // enhanced-for allocates an ArrayList iterator per call.
+      boolean linkedPendingWake =
+          target.state == FiberState.BLOCKED || target.waitToken != null;
+      if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
+        throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
+      }
+      target.refreshPollFlags();
+      return "delivered";
+    }
+    if (block instanceof MVar || block instanceof TimerService.Handle) {
+      // Case B: interruptibly parked target — the exact slow-path cancel
+      // under the same lock order. REMOVED commits the raise directly;
+      // LOST/NOT_INTERRUPTIBLE falls through to the slow path untouched
+      // (its cancel is side-effect free, so re-running it there is exact).
+      CancelResult cr = target.clearBlockForAsync();
+      if (cr == CancelResult.REMOVED) {
+        target.deliveringAsync = true;
+        target.raised = ex;
+        target.deferredLostToken = null;
+        boolean linkedPendingWake =
+            target.state == FiberState.BLOCKED || target.waitToken != null;
+        // Zero-alloc dispatch check: see Case A (caps.size() == 1 here).
+        if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
+          throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
+        }
+        target.refreshPollFlags();
+        return "delivered";
+      }
+      return null;
+    }
+    return null;
   }
 
   /**
