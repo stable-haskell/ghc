@@ -3617,9 +3617,10 @@ public sealed class Thunk implements Blocker
    * never-published black hole, whose environment is intact.)
    */
   public void publish(Object value) {
-    // Wave 33O: Con is already WHNF and never collides with internal slot
-    // sentinels (boxIfNeeded is identity), so skip unwrapWhnfDeep + 7 checks.
-    if (value instanceof Con) {
+    // Wave 33O: Con and Pap are already settled WHNF and never collide with
+    // internal slot sentinels (boxIfNeeded is identity), so skip unwrapWhnfDeep
+    // and out-of-line publishGeneral on both Con and PAP-producing thunks.
+    if (value instanceof Con || value instanceof Pap) {
       Object cur = STATE_OR_PAYLOAD.getAcquire(this);
       if (cur instanceof Fiber && STATE_OR_PAYLOAD.compareAndSet(this, cur, value)) {
         clearEnv();
@@ -3718,7 +3719,7 @@ public sealed class Thunk implements Blocker
     if (cur == UNEVAL_SENTINEL) {
       return claimUnevaluated(f);
     }
-    if (cur instanceof Con) {
+    if (cur instanceof Con || cur instanceof Pap) {
       f.r[0] = cur;
       return Abi.RETURN;
     }
@@ -4114,11 +4115,7 @@ public sealed class Thunk implements Blocker
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (cur instanceof Selector sel) {
-          if (sel.tryShorten()) {
-            step--;
-            continue;
-          }
+        if (cur instanceof Selector) {
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;

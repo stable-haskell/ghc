@@ -4783,6 +4783,7 @@ final class JvmDirectWorkerLowering {
     emitter.invariants = PureWorkerLowering.loopInvariantRefParams(cl, info.selfKey());
     emitter.loopHead = m.cb.newLabel();
     emitter.abortLab = m.cb.newLabel();
+    emitter.depthAbortLab = m.cb.newLabel();
     emitter.thunkAbortLab = m.cb.newLabel();
     emitter.yieldAbortLab = m.cb.newLabel();
     emitter.entryGates();
@@ -4854,6 +4855,9 @@ final class JvmDirectWorkerLowering {
     if (!emitter.yieldAbortEdgeLive && emitter.yieldRefd) {
       emitter.deferred.add(emitter.yieldAbortLab);
     }
+    if (!emitter.depthAbortEdgeLive && emitter.depthRefd) {
+      emitter.deferred.add(emitter.depthAbortLab);
+    }
     // W24d: the abort block is emitted exactly when a live edge reaches
     // it. A merely referenced abort label (every reference from dead
     // code) must never host emitted instructions: unreachable bytes are
@@ -4862,10 +4866,11 @@ final class JvmDirectWorkerLowering {
     // nothing after them (a zero-length dead region needs no patching
     // and carries no frame), never as a dead block.
     boolean abortHere = emitter.abortEdgeLive;
+    boolean depthHere = emitter.depthAbortEdgeLive;
     if (emitter.thunkAbortEdgeLive) {
       emitter.live = true;
       emitter.m.cb.labelBinding(emitter.thunkAbortLab);
-      if (!abortHere) {
+      if (!abortHere && !depthHere) {
         for (Label d : emitter.deferred) {
           emitter.m.cb.labelBinding(d);
         }
@@ -4876,13 +4881,24 @@ final class JvmDirectWorkerLowering {
     if (emitter.yieldAbortEdgeLive) {
       emitter.live = true;
       emitter.m.cb.labelBinding(emitter.yieldAbortLab);
-      if (!abortHere && !emitter.deferred.isEmpty()) {
+      if (!abortHere && !depthHere && !emitter.deferred.isEmpty()) {
         for (Label d : emitter.deferred) {
           emitter.m.cb.labelBinding(d);
         }
         emitter.deferred.clear();
       }
       emitter.emitAbortYield();
+    }
+    if (depthHere) {
+      emitter.live = true;
+      emitter.m.cb.labelBinding(emitter.depthAbortLab);
+      if (!abortHere && !emitter.deferred.isEmpty()) {
+        for (Label d : emitter.deferred) {
+          emitter.m.cb.labelBinding(d);
+        }
+        emitter.deferred.clear();
+      }
+      emitter.emitAbortDepth();
     }
     if (abortHere) {
       emitter.live = true;
@@ -6247,6 +6263,16 @@ final class JvmDirectWorkerLowering {
      * {@link #thunkRefd}).
      */
     boolean abortRefd;
+    /**
+     * Wave 33Q: dedicated depth-exhaustion abort block ({@code depth <= 0}
+     * ONLY), separated from {@link #abortLab} so general/bignum-null bailouts
+     * (e.g. warmup round 0 unevaluated {@code modulus} in {@code
+     * bignum-arith-show:arith}) keep {@link JvmDirectSupport#ABORT_COOLDOWN}
+     * ({@code 64}) instead of locking out short loops under {@code maxDepth * 2}.
+     */
+    Label depthAbortLab;
+    boolean depthAbortEdgeLive;
+    boolean depthRefd;
     /** W24: fuel/step accumulator for the quantum path. */
     Codegen.Local steps;
     /**
@@ -6399,6 +6425,11 @@ final class JvmDirectWorkerLowering {
     void refAbort() {
       abortRefd = true;
       abortEdgeLive |= live;
+    }
+
+    void refDepthAbort() {
+      depthRefd = true;
+      depthAbortEdgeLive |= live;
     }
 
     /**
@@ -6908,6 +6939,17 @@ final class JvmDirectWorkerLowering {
      * genuine shape deopts.
      */
     void emitAbort() {
+      m.cb.aload(1);
+      m.cb.ldc(1);
+      m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
+      m.cb.aload(1);
+      m.cb.ldc(JvmDirectSupport.ABORT_COOLDOWN);
+      m.cb.putfield(CD_FIBER, "jvmDirectCooldown", CD_int);
+      returnDummy();
+    }
+
+    /** Wave 33Q: depth-exhaustion abort block ({@code depth <= 0} only). */
+    void emitAbortDepth() {
       m.cb.aload(1);
       m.cb.ldc(1);
       m.cb.putfield(CD_FIBER, "jvmDirectAbort", CD_boolean);
@@ -7917,9 +7959,9 @@ final class JvmDirectWorkerLowering {
       if (depthProven && amortizeEnabled()) {
         return;
       }
-      refAbort();
+      refDepthAbort();
       m.cb.iload(rec.depth().slot());
-      m.cb.ifle(abortLab);
+      m.cb.ifle(depthAbortLab);
       if (amortizeEnabled()) {
         depthProven = true;
       }
