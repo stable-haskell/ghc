@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.ArrayDeque;
-import java.util.Arrays;
-
 /**
  * W20-3: bounded per-{@link Capability} pool of default-sized {@link Fiber}
  * overflow banks for short-lived {@code forkIO} fibers
@@ -32,19 +29,29 @@ final class StackBankPool {
   /** One pooled bank pair. Arrays are caller-owned while checked out. */
   record BankPair(long[] ws, Object[] rs) {}
 
-  private final ArrayDeque<BankPair> pairs = new ArrayDeque<>();
+  // Wave 29X: fixed-size parallel array stack instead of an ArrayDeque, so
+  // release allocates nothing (no deque node, no BankPair wrapper) on the
+  // forkIO-termination path. Pairs are stored split (word lane and ref lane
+  // separately); acquire re-wraps one tiny BankPair record per checkout.
+  private final long[][] wsPool = new long[MAX_PAIRS][];
+  private final Object[][] rsPool = new Object[MAX_PAIRS][];
+  private int size;
   private long hits;
   private long misses;
 
   /** Take a scrubbed pair, or null when the pool is empty. */
   synchronized BankPair acquire() {
-    BankPair p = pairs.pollFirst();
-    if (p != null) {
-      hits++;
-    } else {
+    if (size == 0) {
       misses++;
+      return null;
     }
-    return p;
+    size--;
+    long[] ws = wsPool[size];
+    Object[] rs = rsPool[size];
+    wsPool[size] = null;
+    rsPool[size] = null;
+    hits++;
+    return new BankPair(ws, rs);
   }
 
   /**
@@ -53,23 +60,42 @@ final class StackBankPool {
    * bank is null-filled before retention so no stale reference leaks.
    */
   synchronized boolean release(long[] ws, Object[] rs) {
+    return release(ws, rs, rs == null ? 0 : rs.length);
+  }
+
+  /**
+   * Wave 29X: offer banks back with the exact live ref-bank extent ({@code
+   * liveRhw} is the fiber's {@code rhw} at detach: every slot at or above
+   * it is null by the live-extent invariant). Only slots {@code [0,
+   * liveRhw)} can be stale, so the guarded scrub touches exactly those and
+   * skips the remaining (usually ~60 of 64) slots entirely. Post-state is
+   * identical to the full scrub: pooled pairs carry zero stale references.
+   */
+  synchronized boolean release(long[] ws, Object[] rs, int liveRhw) {
     if (ws == null
         || rs == null
         || ws.length != Fiber.INITIAL_BANK_SLOTS
         || rs.length != Fiber.INITIAL_BANK_SLOTS) {
       return false;
     }
-    if (pairs.size() >= MAX_PAIRS) {
+    if (size >= MAX_PAIRS) {
       return false;
     }
-    Arrays.fill(rs, null);
-    pairs.addLast(new BankPair(ws, rs));
+    int bound = Math.min(Math.max(0, liveRhw), rs.length);
+    for (int i = 0; i < bound; i++) {
+      if (rs[i] != null) {
+        rs[i] = null;
+      }
+    }
+    wsPool[size] = ws;
+    rsPool[size] = rs;
+    size++;
     return true;
   }
 
   /** Retained pairs (test introspection). */
   synchronized int pooledPairs() {
-    return pairs.size();
+    return size;
   }
 
   /** Successful acquires since construction (test introspection). */

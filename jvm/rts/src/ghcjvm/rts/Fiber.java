@@ -146,6 +146,58 @@ public final class Fiber implements Stack {
   Object[] rs;
 
   /**
+   * Wave 34M: reusable fiber-private head-spill scratch for the {@link
+   * ListOps} bounded prefix lanes ({@code appendEvaluated}, {@code
+   * wspanEvaluated}, {@code reverseEvaluated}, {@code reverse1Evaluated},
+   * {@code unsafeTakeEvaluated}). Lazily allocated to 256 slots by {@link
+   * #acquireListOpsScratch} ({@code MAX_REVERSE_SPINE == 256}, so the 252
+   * reverse spill slots fit, and the 60 spill slots of the {@code
+   * MAX_SHORT_SPINE == 64} / {@code MAX_TAKE_PREFIX == 64} lanes fit with
+   * room to spare) and shared by every call on this fiber instead of
+   * allocating a fresh spill array per call. Strictly non-reentrant: those
+   * lanes never force thunks or re-enter Haskell code, so no second call
+   * can interleave, and every return path scrubs the slots it wrote before
+   * publishing the result (see those methods). Fiber-private, never
+   * published: {@link RootSnapshot} and {@link StackClone} capture only
+   * the live stack lanes and {@code SavedSegment} links, so this array is
+   * invisible to the reachability pass; it is nulled in {@link
+   * #releaseDoneStorage} and {@link #resetForUpcallPoolReuse} so dead or
+   * pooled fibers pin zero arrays (INV-HEAP-002).
+   */
+  Object[] listOpsScratch;
+
+  /**
+   * Wave 29X: anti-rewalk cooldown for the {@link ListOps} bounded prefix
+   * lanes. When one of those lanes walks {@code k >= 4} evaluated cells
+   * and then bails out with {@code NO_PROGRESS} (over-long spine or an
+   * unevaluated tail), STG advances a single cell and re-enters the lane,
+   * which would re-walk the same prefix on every element ({@code O(64*N)}
+   * work). The bailing lane therefore arms this counter to {@code min(k,
+   * 64)}; each subsequent lane entry with a live counter just decrements
+   * it and returns {@code NO_PROGRESS} in one instruction, re-engaging
+   * the full walk exactly when STG reaches the lazy tail or the next
+   * 64-cell window ({@code O(1)} amortized per element). Plain primitive,
+   * zero GC roots; reset alongside {@link #listOpsScratch} in {@link
+   * #releaseDoneStorage} and {@link #resetForUpcallPoolReuse}.
+   */
+  int listOpsCooldown;
+
+  /**
+   * Wave 34M: the fiber-private {@link #listOpsScratch}, allocating it to
+   * 256 slots on first use (grown to 256 when a stale 64-slot array from
+   * an older run is observed). Package-private: only {@link ListOps} calls
+   * this.
+   */
+  Object[] acquireListOpsScratch() {
+    Object[] s = listOpsScratch;
+    if (s == null || s.length < 256) {
+      s = new Object[256];
+      listOpsScratch = s;
+    }
+    return s;
+  }
+
+  /**
    * One-segment spill recycle cache (JFR wave 28: {@code json-parse-render}
    * recursion hovering at the 1024-slot segment boundary allocated
    * {@code new long[1024] + new Object[1024]} per {@link #spillSegment} and
@@ -330,6 +382,9 @@ public final class Fiber implements Stack {
     nurseryBufferingActive = false;
     wsp = 0;
     rsp = 0;
+    // Wave 29X: capture the live ref-bank extent before zeroing it so the
+    // pool scrubs exactly the slots that could be stale.
+    int liveRhw = rhw;
     rhw = 0;
     clearSpecials();
     releaseSpecialArraysToPool();
@@ -342,11 +397,11 @@ public final class Fiber implements Stack {
     // W20-3: offer default-sized banks to the capability pool before
     // dropping them (scrubbed inside the pool; declined banks drop for GC
     // exactly as before).
-    offerBanksToPool(ws, rs);
+    offerBanksToPool(ws, rs, liveRhw);
     if (cachedSpillWs != null) {
       // The recycle cache is always scrubbed at stash time (all-null refs),
       // but route it through the pool anyway so pool accounting stays exact.
-      offerBanksToPool(cachedSpillWs, cachedSpillRs);
+      offerBanksToPool(cachedSpillWs, cachedSpillRs, 0);
       cachedSpillWs = null;
       cachedSpillRs = null;
     }
@@ -354,8 +409,24 @@ public final class Fiber implements Stack {
     rs = EMPTY_REFS_0;
     // Wave 29L: guarded scrub (identical zero-retention post-state, no
     // barrier on already-null slots). The word lane has no barriers.
-    clearRefsGuarded(r);
-    Arrays.fill(w, 0L);
+    // Wave 29X: skip each lane when it is zero-length (unmounted scheduled
+    // fibers hold the shared UNMOUNTED_W/UNMOUNTED_R, so both calls vanish
+    // there). The word lane still fills whenever it is non-empty: the
+    // pinned Wave 29L post-state requires a zeroed word bank on DONE even
+    // outside checking mode (the checking-only skip applies solely to the
+    // pooled-upcall reuse path in resetForUpcallPoolReuse).
+    if (r.length > 0) {
+      clearRefsGuarded(r);
+    }
+    if (w.length > 0) {
+      Arrays.fill(w, 0L);
+    }
+    // Wave 34M: drop the ListOps spill scratch so a DONE fiber retains zero
+    // guest arrays (INV-HEAP-002). Its slots are already all-null: every
+    // ListOps return path scrubs what it wrote.
+    listOpsScratch = null;
+    // Wave 29X: a DONE fiber carries no ListOps cooldown into its next life.
+    listOpsCooldown = 0;
     parkW0 = 0L;
     parkW1 = 0L;
     parkR0 = null;
@@ -428,6 +499,11 @@ public final class Fiber implements Stack {
     retAddrOwner = null; retAddrOffset = 0L; hasUnboxedAddrReturn = false;
     if (mvarWaiterCache != null) { mvarWaiterCache.edge = null; mvarWaiterLive = false; }
     cachedUserException = null;
+    // Wave 34M: drop the ListOps spill scratch so a pooled fiber pins zero
+    // arrays (INV-HEAP-002). Its slots are already all-null (see above).
+    listOpsScratch = null;
+    // Wave 29X: a pooled fiber re-enters ListOps with a cold cooldown.
+    listOpsCooldown = 0;
     return true;
   }
 
@@ -438,7 +514,7 @@ public final class Fiber implements Stack {
    * pool and drop for GC exactly as before — missing a release only loses
    * the optimization, never correctness.
    */
-  private void offerBanksToPool(long[] oldWs, Object[] oldRs) {
+  private void offerBanksToPool(long[] oldWs, Object[] oldRs, int liveRhw) {
     Scheduler s = scheduler;
     if (s == null || oldWs == null || oldRs == null) {
       return;
@@ -447,7 +523,7 @@ public final class Fiber implements Stack {
     if (c < 0 || c >= s.caps.size()) {
       return;
     }
-    s.caps.get(c).bankPool.release(oldWs, oldRs);
+    s.caps.get(c).bankPool.release(oldWs, oldRs, liveRhw);
   }
 
   /**
@@ -1222,7 +1298,7 @@ public final class Fiber implements Stack {
       cachedSpillWs = departingWs;
       cachedSpillRs = departingRs;
     } else {
-      offerBanksToPool(departingWs, departingRs);
+      offerBanksToPool(departingWs, departingRs, departingRhw);
     }
   }
 
@@ -1346,7 +1422,7 @@ public final class Fiber implements Stack {
     }
     int top = specialTop;
     if (noteSpecialNeedsCold(i, top, postPushRsp, low)) {
-      noteSpecialPushCold(i, postPushRsp);
+      noteSpecialPushCold(i, postPushRsp, top, low);
       return;
     }
     specialWsp[top] = wsp;
@@ -1383,12 +1459,45 @@ public final class Fiber implements Stack {
   }
 
   /**
-   * Wave 29P cold body for {@link #noteSpecialPushSlow}: the exact original
-   * record path (wholesale reset, stale trim, empty-stack early return,
-   * growth, append, lowest-catch maintenance). Runs only when {@link
-   * #noteSpecialNeedsCold} fires, so its size never taxes the hot path.
+   * Wave 29X cold entry for {@link #noteSpecialPushSlow}: a C2-inlinable
+   * prefix for the dominant 1-stale-entry in-place overwrite (the {@code
+   * exception-catch-unwind:sync} {@code bracket_} shape, where a {@code
+   * MaskFrame} push/pop by normal return inside an outer {@code catch#}
+   * leaves one stale entry behind). Because {@code specialRsp[0..top)} is
+   * strictly increasing at all times, {@code postPushRsp > low && top > 0
+   * && specialRsp[top - 1] >= postPushRsp && (top == 1 || specialRsp[top -
+   * 2] < postPushRsp)} proves exactly one stale entry sits on top, so the
+   * push overwrites it in place: {@code trimSpecialsForPush} would pop
+   * exactly {@code top - 1} (nulling it) and stop, {@code
+   * ensureSpecialCapacity} is a no-op (the slot is already in-bounds), the
+   * three lanes are rewritten identically, {@code specialTop} stays {@code
+   * top}, and {@code lowestCatchRsp} stays {@code low} ({@code postPushRsp
+   * > low} also proves {@code low != Integer.MAX_VALUE}, and a catch push
+   * cannot lower it). Every other shape delegates to {@link
+   * #noteSpecialPushSlowest}.
    */
-  private void noteSpecialPushCold(Info i, int postPushRsp) {
+  private void noteSpecialPushCold(Info i, int postPushRsp, int top, int low) {
+    if (postPushRsp > low
+        && top > 0
+        && specialRsp[top - 1] >= postPushRsp
+        && (top == 1 || specialRsp[top - 2] < postPushRsp)) {
+      int idx = top - 1;
+      specialWsp[idx] = wsp;
+      specialRsp[idx] = postPushRsp;
+      specialInfo[idx] = i;
+      return;
+    }
+    noteSpecialPushSlowest(i, postPushRsp);
+  }
+
+  /**
+   * Wave 29X slowest leg of {@link #noteSpecialPushSlow}: the exact original
+   * record path (wholesale reset, stale trim, empty-stack early return,
+   * growth, append, lowest-catch maintenance). Runs only when the {@link
+   * #noteSpecialPushCold} 1-stale-entry prefix declines, so its size never
+   * taxes the hot path.
+   */
+  private void noteSpecialPushSlowest(Info i, int postPushRsp) {
     int low = lowestCatchRsp;
     int top = specialTop;
     if (low != Integer.MAX_VALUE && postPushRsp <= low) {

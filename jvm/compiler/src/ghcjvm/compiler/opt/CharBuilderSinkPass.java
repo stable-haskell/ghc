@@ -182,7 +182,14 @@ import java.util.Set;
  *       match for {@code eqString ($wunsafeTake ww s) needle}, including
  *       its whole-list behavior for short lengths) and cases on the
  *       result. Guards: integer or variable length, variable list and
- *       needle, {@code p} absent from the call.
+ *       needle, {@code p} absent from the call. A single-use {@code
+ *       let t = $wunsafeTake ww xs in ... eqString t ys ...} (or the
+ *       flipped {@code eqString ys t}) with no closure boundary and no
+ *       shadowing on the path rewrites the single {@code eqString} call
+ *       to the shared worker ({@code cbs_eqTakePrefixR} for the flipped
+ *       order, which forces {@code ys} first exactly like {@code
+ *       eqString}). The whole family honors {@code
+ *       -Dghcjvm.opt.eqTakePrefix} (default {@code true}).
  *       </li>
  *   <li value="12"><b>{@code elem-static}.</b> {@code elem dict x xs} with
  *       the standard character-equality dictionary, {@code x} a variable,
@@ -265,6 +272,8 @@ public final class CharBuilderSinkPass implements JstgPass {
   private List<PendingSink> pendingSinks;
   /** Dynamic prefix-match worker, minted once per module (see below). */
   private Ident eqTakeWorker;
+  /** Flipped-argument prefix-match worker, minted once per module (see below). */
+  private Ident eqTakeRWorker;
   /** Monomorphic dropWhile-elem workers, keyed by predicate binding key. */
   private Map<String, Ident> dropWhileWorkers;
   /** W29G: ThreadId constructor for the elem-threadid rule (see below). */
@@ -367,6 +376,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     sinkKeys = new LinkedHashSet<>(persistentSinks);
     pendingSinks = new ArrayList<>();
     eqTakeWorker = null;
+    eqTakeRWorker = null;
     dropWhileWorkers = new LinkedHashMap<>();
     threadElemWorker = null;
     threadElemLoopWorker = null;
@@ -659,6 +669,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       Expr inline = tryLocalInline(ctx, rebuilt, nilVars);
       if (inline != null) {
         return inline;
+      }
+      Expr takeEq = tryTakeEqPrefixLet(ctx, rebuilt, nilVars);
+      if (takeEq != null) {
+        return takeEq;
       }
       return rebuilt;
     }
@@ -4050,6 +4064,16 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   /**
+   * Wave 34M kill switch for the whole {@code take-eq-prefix} /
+   * {@code eq-take-prefix} family (default on): {@code
+   * -Dghcjvm.opt.eqTakePrefix=false} restores the reference take-then-compare
+   * allocation behavior for bisection and differential testing.
+   */
+  private static boolean eqTakePrefixEnabled() {
+    return !"false".equalsIgnoreCase(System.getProperty("ghcjvm.opt.eqTakePrefix", "true"));
+  }
+
+  /**
    * {@code case (take# ww s) of p -> case (eqString p needle) of
    * {True -> hit; False -> miss}} with a fully static needle of length
    * {@code k} and a statically known {@code ww}: for {@code ww == k} an
@@ -4058,6 +4082,9 @@ public final class CharBuilderSinkPass implements JstgPass {
    * {@code ww} refuses the site: the taken prefix could exceed the needle.
    */
   private Expr tryTakeEqPrefix(OptCtx ctx, CaseE c) {
+    if (!eqTakePrefixEnabled()) {
+      return null;
+    }
     if (!(c.scrut() instanceof App take) || !isTakeFun(take)) {
       return null;
     }
@@ -4194,10 +4221,266 @@ public final class CharBuilderSinkPass implements JstgPass {
       return null;
     }
     ctx.recordRewrite(NAME, "take-eq-prefix");
+    // Wave 34M: the dynamic worker path is the eq-take-prefix fusion family
+    // (zero-allocation recursive worker for a computed needle/length), so it
+    // also carries the eq-take-prefix stat observed by the Wave 34M check.
+    ctx.recordMatch(NAME, "eq-take-prefix");
+    ctx.recordRewrite(NAME, "eq-take-prefix");
     Expr call = new App(worker, List.of(wArg, s, needleVar));
     return new CaseE(call, inner.binder(), inner.altType(), List.of(
         new Alt("data", conTrue, null, List.of(), hit),
         new Alt("data", conFalse, null, List.of(), miss)));
+  }
+
+  /**
+   * Wave 34M {@code eq-take-prefix} through a single-use thunk: {@code
+   * let t = $wunsafeTake ww xs in body} where {@code body} uses {@code t}
+   * exactly once, as one argument of an {@code eqString} application (either
+   * argument order), with no closure boundary ({@link #BIND_BODY} steps
+   * refused) and no shadowing of {@code t}, {@code ww}, {@code xs} or {@code
+   * ys} on the path to the use. The single {@code eqString} application is
+   * replaced by a call of the shared module-level worker ({@code
+   * cbs_eqTakePrefix} for {@code eqString t ys}, {@code cbs_eqTakePrefixR}
+   * for the flipped {@code eqString ys t}) and the thunk is dropped.
+   *
+   * <p>Denotational exactness: the worker denotes {@code eqString
+   * ($wunsafeTake ww xs) ys} (respectively {@code eqString ys ($wunsafeTake
+   * ww xs)}) value-for-value, including bottoms, because it performs exactly
+   * the same observations in the same order (see {@link
+   * #ensureEqTakePrefixWorker} and {@link #ensureEqTakePrefixRWorker}): the
+   * taken list's spine first for the unflipped worker (the taken list is
+   * {@code eqString}'s first argument there), the needle's spine first for
+   * the flipped worker, then the paired characters, then {@code ww}. A
+   * single use under a lazy thunk is value-identical to the call, and the
+   * path guards rule out capture, so no binder on any path changes meaning.
+   * Refuses cleanly when any constructor, tycon, or worker is absent, and
+   * honors {@link #eqTakePrefixEnabled}.
+   */
+  private Expr tryTakeEqPrefixLet(OptCtx ctx, LetE l, Set<String> nilVars) {
+    if (!eqTakePrefixEnabled() || l.rec()) {
+      return null;
+    }
+    for (Bind tb : l.binds()) {
+      if (!(tb.rhs() instanceof Closure tc) || !tc.args().isEmpty()) {
+        continue;
+      }
+      Expr takeBody = unwrapTick(tc.body());
+      if (!(takeBody instanceof App take) || !isTakeFun(take)) {
+        continue;
+      }
+      if (take.args().size() != 2 || !(take.args().get(1) instanceof VarArg xs)) {
+        continue;
+      }
+      Arg wArg = take.args().get(0);
+      String wKey;
+      if (wArg instanceof VarArg wv) {
+        wKey = wv.id().key();
+      } else if (wArg instanceof LitArg wl && "number".equals(wl.lit().kind())) {
+        wKey = null;
+      } else {
+        continue;
+      }
+      String tKey = tb.binder().id().key();
+      if (wKey != null && wKey.equals(tKey)) {
+        continue;
+      }
+      if (countUses(tc.body(), tKey) != 0) {
+        continue;
+      }
+      boolean sibUse = false;
+      for (Bind s : l.binds()) {
+        if (s != tb && countUses(s.rhs(), tKey) != 0) {
+          sibUse = true;
+          break;
+        }
+      }
+      if (sibUse || countUses(l.body(), tKey) != 1) {
+        continue;
+      }
+      UseSite site = findUse(l.body(), tKey);
+      if (site == null || !(site.node() instanceof App eq) || !isEqStringFun(eq)) {
+        continue;
+      }
+      for (Step st : site.path()) {
+        if (st.kind() == BIND_BODY) {
+          site = null;
+          break;
+        }
+      }
+      if (site == null) {
+        continue;
+      }
+      int tIdx = -1;
+      for (int i = 0; i < eq.args().size(); i++) {
+        if (eq.args().get(i) instanceof VarArg v && v.id().key().equals(tKey)) {
+          if (tIdx != -1) {
+            tIdx = -2;
+            break;
+          }
+          tIdx = i;
+        }
+      }
+      if (tIdx != 0 && tIdx != 1) {
+        continue;
+      }
+      if (!(eq.args().get(1 - tIdx) instanceof VarArg ys)) {
+        continue;
+      }
+      Set<String> onPath = site.binders();
+      if (onPath.contains(tKey)
+          || onPath.contains(xs.id().key())
+          || onPath.contains(ys.id().key())
+          || (wKey != null && onPath.contains(wKey))
+          || tKey.equals(xs.id().key())
+          || tKey.equals(ys.id().key())) {
+        continue;
+      }
+      if (conTrue == null || conFalse == null || consColon == null || consNilCon == null
+          || conCharU == null || tyChar == null || tyList == null) {
+        continue;
+      }
+      boolean flipped = (tIdx == 1);
+      Ident worker = flipped ? ensureEqTakePrefixRWorker() : ensureEqTakePrefixWorker();
+      if (worker == null) {
+        continue;
+      }
+      ctx.recordMatch(NAME, "eq-take-prefix");
+      ctx.recordRewrite(NAME, "eq-take-prefix");
+      Expr call = new App(worker, List.of(wArg, new VarArg(xs.id()), new VarArg(ys.id())));
+      Expr newBody = replaceAt(l.body(), site.path(), call);
+      if (newBody == null) {
+        continue;
+      }
+      List<Bind> rest = new ArrayList<>();
+      for (Bind b : l.binds()) {
+        if (b != tb) {
+          rest.add(b);
+        }
+      }
+      Expr out = rest.isEmpty()
+          ? newBody
+          : new LetE(l.noEscape(), false, List.copyOf(rest), newBody);
+      return rewriteExpr(ctx, out, nilVars);
+    }
+    return null;
+  }
+
+  /**
+   * Mint (once per module) the shared recursive worker {@code
+   * cbs_eqTakePrefixR(ww :: Int#, xs :: [Char], ys :: [Char])}, denoting
+   * {@code eqString ys ($wunsafeTake ww xs)} exactly: the spine of {@code
+   * ys} ({@code eqString}'s first argument) is forced first, then the spine
+   * of {@code xs}, then each character pair (needle character first, taken
+   * character second) is unboxed and compared with {@code eqChar#}; on
+   * equality with {@code ww ==# 1#} only a null taken tail still matches
+   * (the taken tail is never forced), otherwise the worker recurses on
+   * {@code ww -# 1#}. Closed, reentrant, and emitted into the same recursive
+   * top-level group as {@link #ensureEqTakePrefixWorker}, so {@code
+   * JvmDirectWorkerLowering} lowers it to a zero-allocation loop.
+   */
+  private Ident ensureEqTakePrefixRWorker() {
+    if (eqTakeRWorker != null) {
+      return eqTakeRWorker;
+    }
+    if (consColon == null || consNilCon == null || conCharU == null
+        || conTrue == null || conFalse == null || tyList == null || tyChar == null) {
+      return null;
+    }
+    Ident worker = freshTop("cbs_eqTakePrefixR");
+    Binder wwB = new Binder(freshLocal("cbs_eqW"), List.of(Rep.INT), false);
+    Binder xsB = new Binder(freshLocal("cbs_eqDs"), List.of(Rep.LIFTED), false);
+    Binder ysB = new Binder(freshLocal("cbs_eqNeedle"), List.of(Rep.LIFTED), false);
+    Expr body = buildEqTakeRBody(worker, wwB.id(), xsB.id(), ysB.id());
+    Closure cl = new Closure("reentrant", "current", List.of(),
+        List.of(wwB, xsB, ysB), body, List.of(Rep.LIFTED), false);
+    pendingTopWorkers.add(new Bind(new Binder(worker, List.of(Rep.LIFTED), false), cl));
+    eqTakeRWorker = worker;
+    return worker;
+  }
+
+  /** Flipped worker body for {@link #ensureEqTakePrefixRWorker} (see its contract). */
+  private Expr buildEqTakeRBody(Ident worker, Ident ww, Ident xs, Ident ys) {
+    List<Rep> lifted = List.of(Rep.LIFTED);
+    List<Rep> ints = List.of(Rep.INT);
+    List<Rep> words = List.of(Rep.WORD);
+    Expr hit = new ConE(conTrue, List.of(), List.of());
+    Expr miss = new ConE(conFalse, List.of(), List.of());
+    Ident ysW = freshLocal("cbs_eqW");
+    Ident xW1 = freshLocal("cbs_eqW");
+    Ident dB = freshLocal("cbs_eqC");
+    Ident dsB = freshLocal("cbs_eqCs");
+    Ident xW2 = freshLocal("cbs_eqW");
+    Ident cB = freshLocal("cbs_eqD");
+    Ident csB = freshLocal("cbs_eqNs");
+    Ident yW = freshLocal("cbs_eqW");
+    Ident yhB = freshLocal("cbs_eqCh");
+    Ident cW = freshLocal("cbs_eqW");
+    Ident chB = freshLocal("cbs_eqCh");
+    Ident eW = freshLocal("cbs_eqW");
+    Ident wwW = freshLocal("cbs_eqW");
+    Ident ww1B = freshLocal("cbs_eqN");
+    Ident dsW = freshLocal("cbs_eqW");
+    Ident u1 = freshLocal("cbs_eqU");
+    Ident u2 = freshLocal("cbs_eqU");
+    Ident u3 = freshLocal("cbs_eqU");
+    Ident u4 = freshLocal("cbs_eqU");
+    // Innermost first: the ww ==# 1# base case (a null taken tail still
+    // matches without forcing the taken spine) and its decrement step.
+    Expr dsCase = new CaseE(new App(dsB, List.of()),
+        new Binder(dsW, lifted, false), algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(), hit),
+            new Alt("data", consColon, null,
+                List.of(new Binder(u1, lifted, false), new Binder(u2, lifted, false)),
+                miss)));
+    Expr recCall = new App(worker,
+        List.of(new VarArg(ww1B), new VarArg(csB), new VarArg(dsB)));
+    Expr decCase = new CaseE(
+        new OpE(minusOp(), List.of(new VarArg(ww), new LitArg(intLit(1))), ints, null),
+        new Binder(ww1B, ints, false), primIntAlt(),
+        List.of(new Alt("default", null, null, List.of(), recCall)));
+    Expr wwCase = new CaseE(new App(ww, List.of()),
+        new Binder(wwW, ints, false), primIntAlt(),
+        List.of(
+            new Alt("lit", null, intLit(1), List.of(), dsCase),
+            new Alt("default", null, null, List.of(), decCase)));
+    Expr eqCase = new CaseE(
+        new OpE(eqCharOp(), List.of(new VarArg(yhB), new VarArg(chB)), ints, null),
+        new Binder(eW, ints, false), primIntAlt(),
+        List.of(
+            new Alt("lit", null, intLit(1), List.of(), wwCase),
+            new Alt("default", null, null, List.of(), miss)));
+    Expr cCase = new CaseE(new App(cB, List.of()),
+        new Binder(cW, lifted, false), algAlt(tyChar),
+        List.of(
+            new Alt("data", conCharU, null, List.of(new Binder(chB, words, false)), eqCase),
+            new Alt("default", null, null, List.of(), miss)));
+    Expr dCase = new CaseE(new App(dB, List.of()),
+        new Binder(yW, lifted, false), algAlt(tyChar),
+        List.of(
+            new Alt("data", conCharU, null, List.of(new Binder(yhB, words, false)), cCase),
+            new Alt("default", null, null, List.of(), miss)));
+    Expr xsCons = new CaseE(new App(xs, List.of()),
+        new Binder(xW2, lifted, false), algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(), miss),
+            new Alt("data", consColon, null,
+                List.of(new Binder(cB, lifted, false), new Binder(csB, lifted, false)),
+                dCase)));
+    Expr xsEmpty = new CaseE(new App(xs, List.of()),
+        new Binder(xW1, lifted, false), algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(), hit),
+            new Alt("data", consColon, null,
+                List.of(new Binder(u3, lifted, false), new Binder(u4, lifted, false)),
+                miss)));
+    return new CaseE(new App(ys, List.of()),
+        new Binder(ysW, lifted, false), algAlt(tyList),
+        List.of(
+            new Alt("data", consNilCon, null, List.of(), xsEmpty),
+            new Alt("data", consColon, null,
+                List.of(new Binder(dB, lifted, false), new Binder(dsB, lifted, false)),
+                xsCons)));
   }
 
   /**

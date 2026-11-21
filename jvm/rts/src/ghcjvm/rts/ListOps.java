@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.Arrays;
+
 /**
  * Guarded evaluated-spine list loops behind {@link ThreadObserveOps} (PERF-WAVE W9-2,
  * extended by Wave 28E Stage-3A with the {@code json-parse-render} lanes {@code
@@ -288,6 +290,35 @@ final class ListOps {
 
   /** Refused: run the normal STG body with the original arguments (registers untouched). */
   static final int NO_PROGRESS = 0;
+
+  /**
+   * Wave 29X: entry half of the ListOps anti-rewalk cooldown (see {@link
+   * Fiber#listOpsCooldown}). When a previous call walked {@code k >= 4}
+   * evaluated cells and bailed out, STG advances one cell and re-enters
+   * the same lane; a live counter skips the doomed re-walk in one
+   * instruction and returns {@link #NO_PROGRESS}. Returns true when the
+   * caller must refuse immediately (counter consumed), false when the full
+   * walk may proceed (counter cold).
+   */
+  private static boolean listOpsCoolingDown(Fiber f) {
+    if (f.listOpsCooldown > 0) {
+      f.listOpsCooldown--;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Wave 29X: exit half of the ListOps anti-rewalk cooldown. Call before
+   * every {@link #NO_PROGRESS} return that follows a walk of {@code k}
+   * evaluated cells; arms the counter to {@code min(k, MAX_SHORT_SPINE)}
+   * when {@code k >= 4} and leaves it cold otherwise.
+   */
+  private static void noteListOpsCooldown(Fiber f, int k) {
+    if (k >= 4) {
+      f.listOpsCooldown = Math.min(k, MAX_SHORT_SPINE);
+    }
+  }
   /**
    * Advanced: the STG body must resume with the suffix published in {@code f.r[0]}
    * (and {@code f.w[0]} for {@code $wlenAcc}) stored back into the argument locals.
@@ -639,6 +670,9 @@ final class ListOps {
     if (yieldNow(f) || f.allocLimitEnabled) {
       return NO_PROGRESS;
     }
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
     Object cell0 = unwrapIndirection(xs);
     if (cell0 == null) {
       return NO_PROGRESS;
@@ -686,76 +720,95 @@ final class ListOps {
     Object h2 = null;
     Object h3 = null;
     Object[] extraHeads = null;
+    // Wave 34M: prefix count of slots written into the shared fiber scratch;
+    // the finally block scrubs exactly these so zero guest references
+    // outlive the call (INV-HEAP-002).
+    int extraUsed = 0;
     boolean cleanLinks = (xs == cons0);
     Object cur = cons0.r1;
     int k = 1;
-    while (true) {
-      Object cell = unwrapIndirection(cur);
-      if (cell == null) {
-        return NO_PROGRESS;
-      }
-      if (isNil(cell, infoNil, nilCon)) {
-        if (cur != nilCon) {
+    try {
+      while (true) {
+        Object cell = unwrapIndirection(cur);
+        if (cell == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (isNil(cell, infoNil, nilCon)) {
+          if (cur != nilCon) {
+            cleanLinks = false;
+          }
+          break;
+        }
+        Con.R2 cons = asCons(cell, infoCons);
+        if (cons == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (k == MAX_SHORT_SPINE) {
+          // A 65th cons cell without termination: over-64 run falls back to STG.
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (cur != cons) {
           cleanLinks = false;
         }
-        break;
-      }
-      Con.R2 cons = asCons(cell, infoCons);
-      if (cons == null) {
-        return NO_PROGRESS;
-      }
-      if (k == MAX_SHORT_SPINE) {
-        // A 65th cons cell without termination: over-64 run falls back to STG.
-        return NO_PROGRESS;
-      }
-      if (cur != cons) {
-        cleanLinks = false;
-      }
-      if (k == 1) {
-        h1 = cons.r0;
-      } else if (k == 2) {
-        h2 = cons.r0;
-      } else if (k == 3) {
-        h3 = cons.r0;
-      } else {
-        if (extraHeads == null) {
-          extraHeads = new Object[MAX_SHORT_SPINE - 4];
+        if (k == 1) {
+          h1 = cons.r0;
+        } else if (k == 2) {
+          h2 = cons.r0;
+        } else if (k == 3) {
+          h3 = cons.r0;
+        } else {
+          if (extraHeads == null) {
+            // Wave 34M: reuse the fiber-private scratch (64 slots cover the
+            // 60 spill slots) instead of allocating per call. The lane never
+            // forces thunks or re-enters Haskell code, so the scratch is
+            // strictly non-reentrant per fiber.
+            extraHeads = f.acquireListOpsScratch();
+          }
+          extraHeads[k - 4] = cons.r0;
+          extraUsed++;
         }
-        extraHeads[k - 4] = cons.r0;
+        k++;
+        cur = cons.r1;
       }
-      k++;
-      cur = cons.r1;
-    }
-    if (f.fuel < k) {
-      return NO_PROGRESS;
-    }
-    Object ysU = unwrapIndirection(ys);
-    if (ysU != null && isNil(ysU, infoNil, nilCon) && cleanLinks) {
-      // "1234" ++ [] with a clean spine: zero heap bytes, identity reuse.
+      if (f.fuel < k) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      Object ysU = unwrapIndirection(ys);
+      if (ysU != null && isNil(ysU, infoNil, nilCon) && cleanLinks) {
+        // "1234" ++ [] with a clean spine: zero heap bytes, identity reuse.
+        f.fuel -= k;
+        f.r[0] = cons0;
+        return DONE;
+      }
+      Object acc = ys;
+      for (int i = k - 1; i >= 0; i--) {
+        Object h;
+        if (i == 0) {
+          h = h0;
+        } else if (i == 1) {
+          h = h1;
+        } else if (i == 2) {
+          h = h2;
+        } else if (i == 3) {
+          h = h3;
+        } else {
+          h = extraHeads[i - 4];
+        }
+        acc = new Con.R2(infoCons, h, acc);
+      }
+      AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
       f.fuel -= k;
-      f.r[0] = cons0;
+      f.r[0] = acc;
       return DONE;
-    }
-    Object acc = ys;
-    for (int i = k - 1; i >= 0; i--) {
-      Object h;
-      if (i == 0) {
-        h = h0;
-      } else if (i == 1) {
-        h = h1;
-      } else if (i == 2) {
-        h = h2;
-      } else if (i == 3) {
-        h = h3;
-      } else {
-        h = extraHeads[i - 4];
+    } finally {
+      if (extraUsed > 0) {
+        Arrays.fill(extraHeads, 0, extraUsed, null);
       }
-      acc = new Con.R2(infoCons, h, acc);
     }
-    AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
-    f.fuel -= k;
-    f.r[0] = acc;
-    return DONE;
   }
 
   /**
@@ -786,6 +839,9 @@ final class ListOps {
     if (yieldNow(f) || f.allocLimitEnabled) {
       return NO_PROGRESS;
     }
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
     Object pObj = unwrapIndirection(pred);
     if (!(pObj instanceof Pap p) || p.arityLeft != 1 || p.wordCount() != 0
         || p.refCount() != 0 || p.fun == null
@@ -800,102 +856,118 @@ final class ListOps {
     Object h2 = null;
     Object h3 = null;
     Object[] extraHeads = null;
+    // Wave 34M: see appendEvaluated (shared fiber scratch, scrubbed on exit).
+    int extraUsed = 0;
     int k = 0;
-    while (true) {
-      Object cell = unwrapIndirection(cur);
-      if (cell == null) {
-        // Unevaluated spine (a lazy span/filter spine, a black hole, a raise):
-        // STG forces exactly this cell on the explicit stack.
-        return NO_PROGRESS;
-      }
-      if (isNil(cell, infoNil, nilCon)) {
-        if (cur != nilCon) {
+    try {
+      while (true) {
+        Object cell = unwrapIndirection(cur);
+        if (cell == null) {
+          // Unevaluated spine (a lazy span/filter spine, a black hole, a raise):
+          // STG forces exactly this cell on the explicit stack.
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (isNil(cell, infoNil, nilCon)) {
+          if (cur != nilCon) {
+            cleanLinks = false;
+          }
+          if (k == 0) {
+            f.fuel--;
+            f.r[0] = nilCon;
+            f.r[1] = nilCon;
+            return DONE;
+          }
+          if (f.fuel < k) {
+            noteListOpsCooldown(f, k);
+            return NO_PROGRESS;
+          }
+          if (cleanLinks) {
+            f.fuel -= k;
+            f.r[0] = firstCons;
+            f.r[1] = nilCon;
+            return DONE;
+          }
+          Object prefix = nilCon;
+          for (int i = k - 1; i >= 0; i--) {
+            prefix = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extraHeads, i), prefix);
+          }
+          AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+          f.fuel -= k;
+          f.r[0] = prefix;
+          f.r[1] = nilCon;
+          return DONE;
+        }
+        Con.R2 cons = asCons(cell, infoCons);
+        if (cons == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (cur != cell) {
           cleanLinks = false;
         }
-        if (k == 0) {
-          f.fuel--;
-          f.r[0] = nilCon;
-          f.r[1] = nilCon;
-          return DONE;
-        }
-        if (f.fuel < k) {
+        Object hVal = unwrapIndirection(cons.r0);
+        if (!(hVal instanceof Con.W1 cw) || cw.info != infoChar) {
+          // Unevaluated, black-holed, or non-Char head: never force it here.
+          noteListOpsCooldown(f, k);
           return NO_PROGRESS;
         }
-        if (cleanLinks) {
-          f.fuel -= k;
-          f.r[0] = firstCons;
-          f.r[1] = nilCon;
-          return DONE;
+        if (cons.r0 != cw) {
+          cleanLinks = false;
         }
-        Object prefix = nilCon;
-        for (int i = k - 1; i >= 0; i--) {
-          prefix = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extraHeads, i), prefix);
-        }
-        AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
-        f.fuel -= k;
-        f.r[0] = prefix;
-        f.r[1] = nilCon;
-        return DONE;
-      }
-      Con.R2 cons = asCons(cell, infoCons);
-      if (cons == null) {
-        return NO_PROGRESS;
-      }
-      if (cur != cell) {
-        cleanLinks = false;
-      }
-      Object hVal = unwrapIndirection(cons.r0);
-      if (!(hVal instanceof Con.W1 cw) || cw.info != infoChar) {
-        // Unevaluated, black-holed, or non-Char head: never force it here.
-        return NO_PROGRESS;
-      }
-      if (cons.r0 != cw) {
-        cleanLinks = false;
-      }
-      boolean isDig = Long.compareUnsigned(cw.w0 - 48L, 9L) <= 0;
-      if (!isDig) {
-        // Miss: the suffix is this cons cell itself; its tail is never touched.
-        if (f.fuel < k + 1) {
-          return NO_PROGRESS;
-        }
-        if (k == 0) {
-          f.fuel--;
-          f.r[0] = nilCon;
+        boolean isDig = Long.compareUnsigned(cw.w0 - 48L, 9L) <= 0;
+        if (!isDig) {
+          // Miss: the suffix is this cons cell itself; its tail is never touched.
+          if (f.fuel < k + 1) {
+            noteListOpsCooldown(f, k);
+            return NO_PROGRESS;
+          }
+          if (k == 0) {
+            f.fuel--;
+            f.r[0] = nilCon;
+            f.r[1] = cons;
+            return DONE;
+          }
+          Object prefix = nilCon;
+          for (int i = k - 1; i >= 0; i--) {
+            prefix = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extraHeads, i), prefix);
+          }
+          AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+          f.fuel -= (k + 1);
+          f.r[0] = prefix;
           f.r[1] = cons;
           return DONE;
         }
-        Object prefix = nilCon;
-        for (int i = k - 1; i >= 0; i--) {
-          prefix = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extraHeads, i), prefix);
+        if (k == MAX_SHORT_SPINE) {
+          // Over-64 digit run falls back to STG.
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
         }
-        AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
-        f.fuel -= (k + 1);
-        f.r[0] = prefix;
-        f.r[1] = cons;
-        return DONE;
-      }
-      if (k == MAX_SHORT_SPINE) {
-        // Over-64 digit run falls back to STG.
-        return NO_PROGRESS;
-      }
-      Object head = (cons.r0 == cw) ? cons.r0 : cw;
-      if (k == 0) {
-        h0 = head;
-        firstCons = cons;
-      } else if (k == 1) {
-        h1 = head;
-      } else if (k == 2) {
-        h2 = head;
-      } else if (k == 3) {
-        h3 = head;
-      } else {
-        if (extraHeads == null) {
-          extraHeads = new Object[MAX_SHORT_SPINE - 4];
+        Object head = (cons.r0 == cw) ? cons.r0 : cw;
+        if (k == 0) {
+          h0 = head;
+          firstCons = cons;
+        } else if (k == 1) {
+          h1 = head;
+        } else if (k == 2) {
+          h2 = head;
+        } else if (k == 3) {
+          h3 = head;
+        } else {
+          if (extraHeads == null) {
+            // Wave 34M: reuse the fiber-private scratch (see appendEvaluated).
+            extraHeads = f.acquireListOpsScratch();
+          }
+          extraHeads[k - 4] = head;
+          extraUsed++;
         }
-        extraHeads[k - 4] = head;
+        cur = cons.r1;
+        k++;
       }
-      cur = cons.r1;
-      k++;
+    } finally {
+      if (extraUsed > 0) {
+        Arrays.fill(extraHeads, 0, extraUsed, null);
+      }
     }
   }
 
@@ -1063,7 +1135,10 @@ final class ListOps {
     if (yieldNow(f) || f.allocLimitEnabled) {
       return NO_PROGRESS;
     }
-    ReversePrefix pre = collectReversePrefix(xs, infoCons, infoNil, nilCon);
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
+    ReversePrefix pre = collectReversePrefix(f, xs, infoCons, infoNil, nilCon);
     if (pre == null) {
       return NO_PROGRESS;
     }
@@ -1073,16 +1148,23 @@ final class ListOps {
       return DONE;
     }
     if (f.fuel < pre.k) {
+      noteListOpsCooldown(f, pre.k);
       return NO_PROGRESS;
     }
     Object acc = nilCon;
-    for (int i = 0; i < pre.k; i++) {
-      acc = new Con.R2(infoCons, ReversePrefix.headAt(pre, i), acc);
+    try {
+      for (int i = 0; i < pre.k; i++) {
+        acc = new Con.R2(infoCons, ReversePrefix.headAt(pre, i), acc);
+      }
+      AllocationCharge.chargeAfterSuccess(f, (long) pre.k * infoCons.chargeBytes);
+      f.fuel -= pre.k;
+      f.r[0] = acc;
+      return DONE;
+    } finally {
+      if (pre.extraUsed > 0) {
+        Arrays.fill(pre.extra, 0, pre.extraUsed, null);
+      }
     }
-    AllocationCharge.chargeAfterSuccess(f, (long) pre.k * infoCons.chargeBytes);
-    f.fuel -= pre.k;
-    f.r[0] = acc;
-    return DONE;
   }
 
   /**
@@ -1107,7 +1189,10 @@ final class ListOps {
     if (yieldNow(f) || f.allocLimitEnabled) {
       return NO_PROGRESS;
     }
-    ReversePrefix pre = collectReversePrefix(xs, infoCons, infoNil, nilCon);
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
+    ReversePrefix pre = collectReversePrefix(f, xs, infoCons, infoNil, nilCon);
     if (pre == null) {
       return NO_PROGRESS;
     }
@@ -1123,16 +1208,23 @@ final class ListOps {
       return DONE;
     }
     if (f.fuel < pre.k) {
+      noteListOpsCooldown(f, pre.k);
       return NO_PROGRESS;
     }
     Object out = acc;
-    for (int i = 0; i < pre.k; i++) {
-      out = new Con.R2(infoCons, ReversePrefix.headAt(pre, i), out);
+    try {
+      for (int i = 0; i < pre.k; i++) {
+        out = new Con.R2(infoCons, ReversePrefix.headAt(pre, i), out);
+      }
+      AllocationCharge.chargeAfterSuccess(f, (long) pre.k * infoCons.chargeBytes);
+      f.fuel -= pre.k;
+      f.r[0] = out;
+      return DONE;
+    } finally {
+      if (pre.extraUsed > 0) {
+        Arrays.fill(pre.extra, 0, pre.extraUsed, null);
+      }
     }
-    AllocationCharge.chargeAfterSuccess(f, (long) pre.k * infoCons.chargeBytes);
-    f.fuel -= pre.k;
-    f.r[0] = out;
-    return DONE;
   }
 
   /** Bounded evaluated-spine walk shared by {@link #reverseEvaluated} and {@link #reverse1Evaluated}. */
@@ -1142,14 +1234,16 @@ final class ListOps {
     final Object h2;
     final Object h3;
     final Object[] extra;
+    final int extraUsed;
     final int k;
 
-    ReversePrefix(Object h0, Object h1, Object h2, Object h3, Object[] extra, int k) {
+    ReversePrefix(Object h0, Object h1, Object h2, Object h3, Object[] extra, int extraUsed, int k) {
       this.h0 = h0;
       this.h1 = h1;
       this.h2 = h2;
       this.h3 = h3;
       this.extra = extra;
+      this.extraUsed = extraUsed;
       this.k = k;
     }
 
@@ -1171,31 +1265,38 @@ final class ListOps {
    * Walk at most {@link #MAX_REVERSE_SPINE} already-evaluated {@code (:)} cells,
    * recording heads by reference without inspecting them. Returns null on any
    * unevaluated thunk, indirection limit, black hole, non-canonical cell, {@code
-   * RaiseClosure}/{@code ApStack} spine value, or over-long spine.
+   * RaiseClosure}/{@code ApStack} spine value, or over-long spine. Spill
+   * heads past the fourth go into the fiber-private {@link
+   * Fiber#acquireListOpsScratch scratch} (256 slots cover the 252 spill
+   * slots); a bail-out after {@code k >= 4} cells scrubs what it wrote and
+   * arms the {@link Fiber#listOpsCooldown cooldown} (see {@link
+   * #noteListOpsCooldown}), while the success path leaves the scrub to the
+   * caller's rebuild {@code finally} block (INV-HEAP-002).
    */
-  private static ReversePrefix collectReversePrefix(Object xs,
+  private static ReversePrefix collectReversePrefix(Fiber f, Object xs,
       Info infoCons, Info infoNil, Object nilCon) {
     Object h0 = null;
     Object h1 = null;
     Object h2 = null;
     Object h3 = null;
     Object[] extra = null;
+    int extraUsed = 0;
     int k = 0;
     Object cur = xs;
     while (true) {
       Object cell = unwrapIndirection(cur);
       if (cell == null) {
-        return null;
+        return reverseBail(f, extra, extraUsed, k);
       }
       if (isNil(cell, infoNil, nilCon)) {
-        return new ReversePrefix(h0, h1, h2, h3, extra, k);
+        return new ReversePrefix(h0, h1, h2, h3, extra, extraUsed, k);
       }
       Con.R2 cons = asCons(cell, infoCons);
       if (cons == null) {
-        return null;
+        return reverseBail(f, extra, extraUsed, k);
       }
       if (k == MAX_REVERSE_SPINE) {
-        return null;
+        return reverseBail(f, extra, extraUsed, k);
       }
       if (k == 0) {
         h0 = cons.r0;
@@ -1207,13 +1308,31 @@ final class ListOps {
         h3 = cons.r0;
       } else {
         if (extra == null) {
-          extra = new Object[MAX_REVERSE_SPINE - 4];
+          // Wave 34M: the shared 256-slot fiber scratch instead of a fresh
+          // 252-slot array per call (see Fiber#acquireListOpsScratch).
+          extra = f.acquireListOpsScratch();
         }
         extra[k - 4] = cons.r0;
+        extraUsed++;
       }
       k++;
       cur = cons.r1;
     }
+  }
+
+  /**
+   * Wave 29X: failed {@link #collectReversePrefix} exit. Scrubs the spill
+   * slots written so far (INV-HEAP-002), arms the anti-rewalk cooldown
+   * when {@code k >= 4} cells were walked, and returns null so the caller
+   * reports {@link #NO_PROGRESS}.
+   */
+  private static ReversePrefix reverseBail(
+      Fiber f, Object[] extra, int extraUsed, int k) {
+    if (extraUsed > 0) {
+      Arrays.fill(extra, 0, extraUsed, null);
+    }
+    noteListOpsCooldown(f, k);
+    return null;
   }
 
   /**
@@ -1240,6 +1359,9 @@ final class ListOps {
     if (yieldNow(f) || f.allocLimitEnabled) {
       return NO_PROGRESS;
     }
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
     if (n <= 0L) {
       f.fuel--;
       f.r[0] = nilCon;
@@ -1253,53 +1375,66 @@ final class ListOps {
     Object h2 = null;
     Object h3 = null;
     Object[] extra = null;
+    // Wave 34M: see appendEvaluated (shared fiber scratch, scrubbed on exit).
+    int extraUsed = 0;
     int k = 0;
     Object cur = xs;
-    while ((long) k < n) {
-      Object cell = unwrapIndirection(cur);
-      if (cell == null) {
-        return NO_PROGRESS;
-      }
-      if (isNil(cell, infoNil, nilCon)) {
-        break;
-      }
-      Con.R2 cons = asCons(cell, infoCons);
-      if (cons == null) {
-        return NO_PROGRESS;
+    try {
+      while ((long) k < n) {
+        Object cell = unwrapIndirection(cur);
+        if (cell == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (isNil(cell, infoNil, nilCon)) {
+          break;
+        }
+        Con.R2 cons = asCons(cell, infoCons);
+        if (cons == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (k == 0) {
+          h0 = cons.r0;
+        } else if (k == 1) {
+          h1 = cons.r0;
+        } else if (k == 2) {
+          h2 = cons.r0;
+        } else if (k == 3) {
+          h3 = cons.r0;
+        } else {
+          if (extra == null) {
+            // Wave 34M: reuse the fiber-private scratch (see appendEvaluated).
+            extra = f.acquireListOpsScratch();
+          }
+          extra[k - 4] = cons.r0;
+          extraUsed++;
+        }
+        k++;
+        cur = cons.r1;
       }
       if (k == 0) {
-        h0 = cons.r0;
-      } else if (k == 1) {
-        h1 = cons.r0;
-      } else if (k == 2) {
-        h2 = cons.r0;
-      } else if (k == 3) {
-        h3 = cons.r0;
-      } else {
-        if (extra == null) {
-          extra = new Object[MAX_TAKE_PREFIX - 4];
-        }
-        extra[k - 4] = cons.r0;
+        f.fuel--;
+        f.r[0] = nilCon;
+        return DONE;
       }
-      k++;
-      cur = cons.r1;
-    }
-    if (k == 0) {
-      f.fuel--;
-      f.r[0] = nilCon;
+      if (f.fuel < k) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      Object out = nilCon;
+      for (int i = k - 1; i >= 0; i--) {
+        out = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extra, i), out);
+      }
+      AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+      f.fuel -= k;
+      f.r[0] = out;
       return DONE;
+    } finally {
+      if (extraUsed > 0) {
+        Arrays.fill(extra, 0, extraUsed, null);
+      }
     }
-    if (f.fuel < k) {
-      return NO_PROGRESS;
-    }
-    Object out = nilCon;
-    for (int i = k - 1; i >= 0; i--) {
-      out = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extra, i), out);
-    }
-    AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
-    f.fuel -= k;
-    f.r[0] = out;
-    return DONE;
   }
 
   /** Scalar-plus-spill head access for the bounded prefix builders above. */
