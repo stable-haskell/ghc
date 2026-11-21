@@ -173,7 +173,11 @@ create a new goal, approval packet or orchestration layer for a routine slice.
   signal unrelated user processes.
 - Bound heavyweight jobs and generated programs by wall time, resource limits
   and owned process-group cleanup. Supervise stalls and authentication errors.
-  Keep incomplete evidence and reusable caches; never prune them to pass a gate.
+  Always wrap blocking or worker commands in `timeout`, use
+  `scripts/remote_ssh.sh` (never bare interactive `ssh`/`scp`), and arm a
+  bounded `schedule` wakeup timer whenever waiting on a background task, worker,
+  or remote campaign. Keep incomplete evidence and reusable caches; never prune
+  them to pass a gate.
 - Goal 0020 supervised capture retries remain authorized after a tested bounded
   fix: one attempt at a time, established preflight, offline mode,
   `--max-jobs 1`, `--cores 4`, no `--rebuild`, a 14400-second wall cap, a
