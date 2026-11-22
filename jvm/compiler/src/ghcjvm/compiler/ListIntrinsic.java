@@ -35,8 +35,10 @@ import java.util.TreeMap;
  * evaluated-spine {@code Base.eqString} comparator, the evaluated-spine {@code
  * List.reverse} / {@code reverse1} reversers, the evaluated-spine {@code
  * List.$wunsafeTake} prefix copier, and (Wave 34Q, structural) the
- * evaluated-spine separator join plus the {@code xs ++ []} / {@code [] ++ xs}
- * nil-append shortcut.
+ * evaluated-spine separator join, the {@code xs ++ []} / {@code [] ++ xs}
+ * nil-append shortcut, and the result-wrapped-TMC private-{@code TmcR2}
+ * lanes (the {@code tmc_cons} single-cell prepend plus the {@code
+ * tmc_flip_rev} zero-allocation in-place flip).
  *
  * <p>Wired through {@link ConcSyncIntrinsic#emitFastPathIfApplicable} right after
  * parameter intake (which delegates here first): when this method returns {@code true}
@@ -52,7 +54,8 @@ import java.util.TreeMap;
  * else falls through with registers untouched). The Wave 34P structural lanes
  * (closed functions in any unit/module, matched purely by AST shape) likewise
  * never advance: two-way {@code DONE} branch, registers untouched. The Wave
- * 34Q structural lanes (right-nested separator join, nil-append shortcut)
+ * 34Q structural lanes (right-nested separator join, nil-append shortcut,
+ * result-wrapped-TMC cons-prepend and spine flip)
  * follow the same two-way convention.
  *
  * <p>Only {@link ThreadObserveOps} (already on the {@code Loader} RTS allowlist) is
@@ -111,6 +114,9 @@ public final class ListIntrinsic {
   private static final MethodTypeDesc MT_JOINSEP = MethodTypeDesc.of(
       CD_int, CD_FIBER, CD_Object, CD_Object, CD_STRING, CD_INFO, CD_INFO, CD_Object,
       CD_INFO);
+  // tmcConsPrepend(Fiber, h, t, infoCons) -> int status.
+  private static final MethodTypeDesc MT_TMCCONS = MethodTypeDesc.of(
+      CD_int, CD_FIBER, CD_Object, CD_Object, CD_INFO);
 
   private static final String UNIT = "ghc-internal";
   private static final String MODULE_LIST = "GHC.Internal.List";
@@ -508,20 +514,45 @@ public final class ListIntrinsic {
           return true;
         }
       }
-      // Wave 34Q TMC finish helper (kill-switched): closed 1-lifted-arg
-      // function whose body applies `GHC.Internal.List.reverse` to the live
-      // formal (`tmc_finish_rev_<N>`). The helper is never self-recursive, so
-      // it routes into the streaming full-spine reversal instead of any
-      // worker loop. Never fires inside `GHC.Internal.List` itself.
-      if (!w34qDisabled() && allLifted && live.size() == 1
-          && matchFinishRev(doc, fn, cl, live)) {
-        Codegen.Local lXs = m.local(live.get(0).id());
+      // Wave 34Q TMC finish helpers (kill-switched): closed 1-lifted-arg
+      // functions whose body applies `GHC.Internal.List.reverse` to the live
+      // formal. The helpers are never self-recursive, so they route into a
+      // streaming full-spine reversal instead of any worker loop. Never fire
+      // inside `GHC.Internal.List` itself. The pass-minted `tmc_flip_rev`
+      // helper (whose argument is a private newest-first `TmcR2` accumulator
+      // spine) flips in place with zero allocation; every other
+      // `reverse xs` shape (including the legacy `tmc_finish_rev` helper)
+      // keeps the allocating full-spine reversal.
+      if (!w34qDisabled() && allLifted && live.size() == 1) {
+        boolean isFlip = matchFlipRev(doc, fn, cl, live);
+        if (isFlip || matchFinishRev(doc, fn, cl, live)) {
+          Codegen.Local lXs = m.local(live.get(0).id());
+          cb.aload(1);
+          cb.aload(lXs.slot());
+          ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciCons);
+          ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciNil);
+          ConcSyncIntrinsic.loadStatic(cb, thisClass, siNil);
+          cb.invokestatic(CD_OBSERVE_OPS,
+              isFlip ? "reverseTmcSpineInPlace" : "reverseFullEvaluated", MT_REVERSE);
+          emitDoneBranch(cb);
+          return true;
+        }
+      }
+      // Wave 34Q-TmcR2 cons helper (kill-switched): closed 2-lifted-arg
+      // `tmc_cons[_<N>]` function minted by ResultWrappedTmcPass whose body
+      // is exactly `h : t` over the two live formals. Routes into the
+      // single-cell private-`TmcR2` prepend (one cell per element, matching
+      // the reference `(:)` allocation one-for-one) instead of the STG
+      // reference body; the helper's `h : t` body stays the exact fallback.
+      if (!w34qDisabled() && allLifted && live.size() == 2
+          && matchTmcCons(doc, fn, cl, live, kCons)) {
+        Codegen.Local lH = m.local(live.get(0).id());
+        Codegen.Local lT = m.local(live.get(1).id());
         cb.aload(1);
-        cb.aload(lXs.slot());
+        cb.aload(lH.slot());
+        cb.aload(lT.slot());
         ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciCons);
-        ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciNil);
-        ConcSyncIntrinsic.loadStatic(cb, thisClass, siNil);
-        cb.invokestatic(CD_OBSERVE_OPS, "reverseFullEvaluated", MT_REVERSE);
+        cb.invokestatic(CD_OBSERVE_OPS, "tmcConsPrepend", MT_TMCCONS);
         emitDoneBranch(cb);
         return true;
       }
@@ -656,6 +687,61 @@ public final class ListIntrinsic {
     }
     return a.args().get(0) instanceof Jstg.VarArg v
         && v.id().key().equals(live.get(0).id().key());
+  }
+
+  /**
+   * Wave 34Q-TmcR2 flip-helper shape: a pass-minted {@code tmc_flip_rev[_<N>]}
+   * closed 1-{@code LIFTED}-formal closure (see {@code ResultWrappedTmcPass})
+   * whose body is exactly {@code reverse xs} with the live formal. The name
+   * gate (plus the {@code reverse} body proof reused from {@link
+   * #matchFinishRev}) distinguishes the private-{@code TmcR2}-spine flip from
+   * the allocating full-spine reversal: user code never mints this prefix,
+   * and even a colliding user closure keeps exact {@code reverse} semantics
+   * (the lane fails closed to the STG body on any non-{@code TmcR2} spine).
+   * Never matches inside {@code GHC.Internal.List} itself.
+   */
+  private static boolean matchFlipRev(
+      Jstg.Doc doc, Ident fn, Jstg.Closure cl, List<Binder> live) {
+    String name = fn.name();
+    if (!(name.equals("tmc_flip_rev") || name.startsWith("tmc_flip_rev_"))) {
+      return false;
+    }
+    return matchFinishRev(doc, fn, cl, live);
+  }
+
+  /**
+   * Wave 34Q-TmcR2 cons-helper shape: a pass-minted {@code tmc_cons[_<N>]}
+   * closed 2-{@code LIFTED}-formal closure (see {@code ResultWrappedTmcPass})
+   * whose body is exactly {@code h : t} over the two live formals. The name
+   * gate (plus the exact constructor-application proof below) admits only
+   * the pass-minted prepend helper: a colliding user closure keeps exact
+   * {@code (:)} semantics either way (a sealed {@code TmcR2} cell carries
+   * the same {@code Info} and traces/copies exactly like {@code R2}; the
+   * lane fails closed to the STG body on nulls or under {@code
+   * allocLimitEnabled}). Never matches inside {@code GHC.Internal.List}
+   * itself. Fail-closed on any other shape.
+   */
+  private static boolean matchTmcCons(
+      Jstg.Doc doc, Ident fn, Jstg.Closure cl, List<Binder> live,
+      String kCons) {
+    if (MODULE_LIST.equals(fn.module())) {
+      return false;
+    }
+    String name = fn.name();
+    if (!(name.equals("tmc_cons") || name.startsWith("tmc_cons_"))) {
+      return false;
+    }
+    Jstg.Expr body = stripTicks(cl.body());
+    if (!(body instanceof Jstg.ConE c) || !c.con().key().equals(kCons)
+        || c.args().size() != 2) {
+      return false;
+    }
+    if (!(c.args().get(0) instanceof Jstg.VarArg h)
+        || !(c.args().get(1) instanceof Jstg.VarArg t)) {
+      return false;
+    }
+    return h.id().key().equals(live.get(0).id().key())
+        && t.id().key().equals(live.get(1).id().key());
   }
 
   /**

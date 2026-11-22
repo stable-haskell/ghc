@@ -27,8 +27,8 @@ import java.util.Set;
  *
  * <p>Specs: {@code "none"}/{@code ""} runs zero passes and returns the
  * document identically; {@code "default"} runs
- * {@code [result-wrapped-tmc, char-builder-sink, peephole-licm, counted-array-loop,
- * stream-fold, peephole-licm, lambda-lift]}; otherwise a comma-separated pass list.
+ * {@code [char-builder-sink, result-wrapped-tmc, peephole-licm, counted-array-loop,
+ * stream-fold, peephole-licm, known-hof-specialize, lambda-lift]}; otherwise a comma-separated pass list.
  * Unknown names fail closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
@@ -101,12 +101,13 @@ public final class JstgOpt {
       return List.of();
     }
     if (spec.equals("default")) {
-      // Wave 34Q: ResultWrappedTmcPass stays opt-in ("result-wrapped-tmc")
-      // until destination-passing Con.TmcR2 cells replace the 2x-allocating
-      // reverse accumulator on 462k-element JSON spines (Gate-2 +16.3%).
+      // Wave 34R: KnownHofSpecializePass runs in default to specialize
+      // module-local HOF loops (e.g. downcalls c_transformUnsafe) before
+      // LambdaLiftPass. ResultWrappedTmcPass ("result-wrapped-tmc") remains
+      // opt-in until TmcSlab materializes genuine Con.R2 spines at 1.0x alloc.
       return List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
-          new PeepholeLicmPass(), new LambdaLiftPass());
+          new PeepholeLicmPass(), new KnownHofSpecializePass(), new LambdaLiftPass());
     }
     List<JstgPass> out = new ArrayList<>();
     for (String name : spec.split(",")) {
@@ -127,6 +128,7 @@ public final class JstgOpt {
       case "peephole-licm" -> new PeepholeLicmPass();
       case "stream-fold" -> new StreamFoldFusionPass();
       case "counted-array-loop" -> new CountedArrayLoopPass();
+      case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "lambda-lift" -> new LambdaLiftPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
     };

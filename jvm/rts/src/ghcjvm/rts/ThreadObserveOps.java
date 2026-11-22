@@ -549,6 +549,49 @@ public final class ThreadObserveOps {
   }
 
   /**
+   * Wave 34Q-TmcR2 single-cell prepend for the result-wrapped-TMC worker
+   * (the pass-minted {@code tmc_cons_<N>} helper): allocates one private
+   * {@link Con.TmcR2} cell with {@code head} in {@code r0} and the
+   * worker-private spine in {@code r1}.
+   *
+   * <p>Same calling convention as {@link #reverseEvaluated}: generated code
+   * calls this from the cons-helper preamble, the cell lives in {@link
+   * ListOps}. Refuses (fail-closed, registers untouched) on nulls and under
+   * {@code allocLimitEnabled}, so the helper's STG {@code h : t} body runs
+   * the reference allocation; charges the cell post-hoc on success. Returns
+   * {@link ListOps#DONE} with the new cell in {@code f.r[0]}.
+   */
+  public static int tmcConsPrepend(Fiber f, Object h, Object t, Info infoCons) {
+    if (w34qDisabled()) {
+      return ListOps.NO_PROGRESS;
+    }
+    return ListOps.tmcConsPrepend(f, h, t, infoCons);
+  }
+
+  /**
+   * Wave 34Q-TmcR2 in-place flip for the result-wrapped-TMC finish helper
+   * (the pass-minted {@code tmc_flip_rev_<N>} helper): flips a private
+   * newest-first {@link Con.TmcR2} spine oldest-first in place with zero
+   * allocation and a single publication fence.
+   *
+   * <p>Same calling convention as {@link #reverseEvaluated}: generated code
+   * calls this from the flip-helper preamble, the loop lives in {@link
+   * ListOps}. Declines (fail-closed, registers untouched) on thunks,
+   * non-{@code TmcR2} cells, descriptor mismatches, over-long spines,
+   * safepoint polls, and empty fuel, in which case the helper's STG {@code
+   * reverse} body runs the reference reversal; clamps (rather than refuses)
+   * fuel on success. Returns {@link ListOps#DONE} with the flipped spine in
+   * {@code f.r[0]}.
+   */
+  public static int reverseTmcSpineInPlace(Fiber f, Object xs,
+      Info infoCons, Info infoNil, Object nilCon) {
+    if (w34qDisabled()) {
+      return ListOps.NO_PROGRESS;
+    }
+    return ListOps.reverseTmcSpineInPlace(f, xs, infoCons, infoNil, nilCon);
+  }
+
+  /**
    * Guarded evaluated-spine {@code GHC.Internal.List.$wunsafeTake} fast path (Wave
    * 34G {@code json-parse-render}): copy the {@code Int#} prefix of at most 64
    * already-evaluated {@code (:)} cells ({@code n <= 0} publishes {@code []} without

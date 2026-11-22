@@ -13,13 +13,18 @@ package ghcjvm.rts;
  * generated constructor code trusts the linker.
  *
  * <p>Fail-closed contract: any spine cell or element that is not already a
- * matching constructor in weak-head normal form (in particular any {@link
- * Thunk}, indirection, or partial application), any length mismatch
- * (including over- and under-long spines), any negative length, and any
- * length above {@link #MAX_PACK} decline with {@link #NO_PROGRESS}, and
- * the caller runs the ordinary STG body, which evaluates thunks through
- * ordinary evaluation. Nothing is allocated or mutated before the decline,
- * except the freshly allocated destination array on the success path.
+ * matching constructor in weak-head normal form (in particular any
+ * unevaluated or black-holed {@link Thunk}, or partial application), any
+ * length mismatch (including over- and under-long spines), any negative
+ * length, and any length above {@link #MAX_PACK} decline with {@link
+ * #NO_PROGRESS}, and the caller runs the ordinary STG body, which
+ * evaluates thunks through ordinary evaluation. Evaluated values behind
+ * {@link Thunk#INDIRECTION} links (spine cells, elements, or the length
+ * box already forced by an outer pass such as {@code length}) are followed
+ * without entering anything, exactly like {@link
+ * ListOps#unwrapIndirection}; only genuinely unevaluated thunks decline.
+ * Nothing is allocated or mutated before the decline, except the freshly
+ * allocated destination array on the success path.
  */
 public final class ByteStringPackOps {
   private ByteStringPackOps() {}
@@ -63,7 +68,7 @@ public final class ByteStringPackOps {
       if (len < 0) {
         return NO_PROGRESS;
       }
-    } else if (lenBoxOrNull instanceof Con.W1 w) {
+    } else if (ListOps.unwrapIndirection(lenBoxOrNull) instanceof Con.W1 w) {
       len = w.w0;
       if (len < 0) {
         return NO_PROGRESS;
@@ -76,16 +81,16 @@ public final class ByteStringPackOps {
     }
     int n = (int) len;
     ByteArray arr = ByteArrayOps.newPinnedByteArray(n);
-    Object cur = spine;
+    Object cur = ListOps.unwrapIndirection(spine);
     for (int i = 0; i < n; i++) {
-      if (!(cur instanceof Con.R2 cell) || cell.info != consInfo) {
+      if (!(ListOps.unwrapIndirection(cur) instanceof Con.R2 cell) || cell.info != consInfo) {
         return NO_PROGRESS;
       }
-      if (!(cell.r0 instanceof Con.W1 w) || w.info != w8Info) {
+      if (!(ListOps.unwrapIndirection(cell.r0) instanceof Con.W1 w) || w.info != w8Info) {
         return NO_PROGRESS;
       }
       arr.writeInt8(i, (byte) (w.w0 & 0xFFL));
-      cur = cell.r1;
+      cur = ListOps.unwrapIndirection(cell.r1);
     }
     if (!isNil(cur, nilInfo, nilVal)) {
       return NO_PROGRESS;
@@ -115,30 +120,31 @@ public final class ByteStringPackOps {
   private static long countSpine(
       Object spine, Info consInfo, Info nilInfo, Object nilVal, Info w8Info) {
     long n = 0;
-    Object cur = spine;
+    Object cur = ListOps.unwrapIndirection(spine);
     while (true) {
       if (isNil(cur, nilInfo, nilVal)) {
         return n;
       }
-      if (!(cur instanceof Con.R2 cell) || cell.info != consInfo) {
+      if (!(ListOps.unwrapIndirection(cur) instanceof Con.R2 cell) || cell.info != consInfo) {
         return -1;
       }
-      if (!(cell.r0 instanceof Con.W1 w) || w.info != w8Info) {
+      if (!(ListOps.unwrapIndirection(cell.r0) instanceof Con.W1 w) || w.info != w8Info) {
         return -1;
       }
       n++;
       if (n > MAX_PACK) {
         return -1;
       }
-      cur = cell.r1;
+      cur = ListOps.unwrapIndirection(cell.r1);
     }
   }
 
   /** Nil test: the registered static box, or any constructor with the nil descriptor. */
   private static boolean isNil(Object v, Info nilInfo, Object nilVal) {
-    if (v == nilVal) {
+    Object u = ListOps.unwrapIndirection(v);
+    if (u == nilVal) {
       return true;
     }
-    return v instanceof Con c && c.info == nilInfo;
+    return u instanceof Con c && c.info == nilInfo;
   }
 }

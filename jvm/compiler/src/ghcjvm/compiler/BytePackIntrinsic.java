@@ -35,11 +35,13 @@ import java.util.Map;
  * shapes, or constructor shapes simply skip the preamble.
  *
  * <p>W34Q adds the {@code Data.ByteString.index} fast path (the counted
- * index-gather atom): with both operands already evaluated, the preamble
- * calls {@link ghcjvm.rts.ByteStringOps#tryIndexByte} and returns the
- * {@code W8#} box directly; negative or out-of-range indexes, thunks, and
- * descriptor mismatches decline to the STG body, which raises the exact
- * reference bounds error.
+ * index-gather atom, also shared by the {@code $windex} worker when it
+ * keeps the lifted-operand shape): with both operands already evaluated,
+ * the preamble calls {@link ghcjvm.rts.ByteStringOps#tryIndexByte} and
+ * returns the {@code W8#} box directly; negative or out-of-range indexes,
+ * unevaluated thunks, and descriptor mismatches decline to the STG body,
+ * which raises the exact reference bounds error. Evaluated operands behind
+ * thunk indirections are followed in the RTS helper.
  */
 public final class BytePackIntrinsic {
   private BytePackIntrinsic() {}
@@ -323,19 +325,27 @@ public final class BytePackIntrinsic {
     return "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
   }
 
+  private static boolean isIndexName(String name) {
+    // GHC worker-wrapper names the strict worker `$windex`; it shares the
+    // index contract, so it shares the INDEX lane. The structural gates
+    // below (lifted formals plus a `ByteString`/`Int` scrutinee pair) still
+    // apply unchanged: an unboxed worker shape simply fails closed.
+    return "index".equals(name) || "$windex".equals(name);
+  }
+
   private static Kind match(String module, String name) {
     if ("Data.ByteString".equals(module)) {
       if ("pack".equals(name)) {
         return Kind.PACK_SPINE;
       }
-      if ("index".equals(name)) {
+      if (isIndexName(name)) {
         return Kind.INDEX;
       }
     }
-    if ("Data.ByteString.Internal".equals(module) && "index".equals(name)) {
+    if ("Data.ByteString.Internal".equals(module) && isIndexName(name)) {
       return Kind.INDEX;
     }
-    if ("Data.ByteString.Char8".equals(module) && "index".equals(name)) {
+    if ("Data.ByteString.Char8".equals(module) && isIndexName(name)) {
       return Kind.INDEX;
     }
     if ("Data.ByteString.Internal.Type".equals(module)) {
@@ -345,7 +355,7 @@ public final class BytePackIntrinsic {
       if ("unsafePackLenBytes".equals(name)) {
         return Kind.PACK_LEN_SPINE;
       }
-      if ("index".equals(name)) {
+      if (isIndexName(name)) {
         return Kind.INDEX;
       }
     }

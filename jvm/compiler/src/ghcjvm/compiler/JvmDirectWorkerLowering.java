@@ -146,6 +146,52 @@ final class JvmDirectWorkerLowering {
     return JvmDirectSupport.MAX_JVM_DIRECT_DEPTH;
   }
 
+  /**
+   * W29W: compiler-side mirror of the MallocOps critical-leaf allowlist
+   * for post-call gate elision (no MallocOps change). Normalizes the
+   * label exactly like MallocOps.cleanSymbolName (trailing token after
+   * space, single leading '&amp;') and matches the exact O(1) pure-leaf
+   * set; deny-first substrings fail closed to the fully-gated sequence.
+   * Package-visible for the Wave34R check.
+   */
+  static boolean isKnownPureLeafLabel(String label) {
+    String clean = label == null ? "" : label.trim();
+    int sp = clean.lastIndexOf(' ');
+    if (sp >= 0) {
+      clean = clean.substring(sp + 1).trim();
+    }
+    if (clean.startsWith("&")) {
+      clean = clean.substring(1).trim();
+    }
+    switch (clean) {
+      case "abs", "labs", "llabs", "imaxabs",
+          "htonl", "htons", "ntohl", "ntohs",
+          "fabs",
+          "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+          "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+          "exp", "exp2", "expm1", "log", "log2", "log10", "log1p",
+          "pow", "sqrt", "cbrt", "hypot",
+          "ceil", "floor", "trunc", "round", "rint", "nearbyint",
+          "fmod", "remainder", "copysign", "fmax", "fmin", "fdim", "fma",
+          "ldexp", "scalbn", "ilogb", "logb",
+          "erf", "erfc", "lgamma", "tgamma",
+          "j0", "j1", "y0", "y1":
+        break;
+      default:
+        return false;
+    }
+    String lower = clean.toLowerCase(java.util.Locale.ROOT);
+    String[] deny = {"callback", "upcall", "reenter", "sleep", "wait", "read", "write", "open",
+        "close", "flush", "printf", "malloc", "free", "realloc", "calloc", "mmap",
+        "munmap", "fork", "exec", "kill", "raise", "abort", "exit"};
+    for (String d : deny) {
+      if (lower.contains(d)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** Verdict for one same-module top-level {@code FUNCTION} closure. */
   record Verdict(boolean jvmDirect) {
     static final Verdict NONE = new Verdict(false);
@@ -9624,10 +9670,20 @@ final class JvmDirectWorkerLowering {
       m.cb.lstore(out.slot());
       // Post-call gate mirrors the eager check: a nonzero status yields
       // so the eager machine delivers the pending exception or exit at
-      // this exact downcall point.
-      m.cb.aload(1);
-      m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
-      m.cb.ifne(yieldAbortLab);
+      // this exact downcall point. W29W: elided for statically known
+      // pure leaves (isKnownPureLeafLabel, mirroring MallocOps critical
+      // leaves without touching MallocOps): the pre-call gate above
+      // already established status == 0, and a pure O(1) leaf performs
+      // no safepoint transition, never blocks, never upcalls, and never
+      // touches errno, so no new status can arise inside it; delivery of
+      // a concurrently-raised async defers (boundedly, by the leaf's
+      // straight-line bound) to the next poll. Every other label keeps
+      // the eager-identical post-call gate.
+      if (!isKnownPureLeafLabel(label)) {
+        m.cb.aload(1);
+        m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
+        m.cb.ifne(yieldAbortLab);
+      }
       if (!hasResult) {
         return;
       }

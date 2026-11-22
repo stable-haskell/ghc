@@ -658,6 +658,19 @@ public abstract class Con {
     return new TmcR2(info, head, null);
   }
 
+  /**
+   * ISO-06 TMC prepend cell: a fresh {@link TmcR2} carrying {@code info}
+   * with {@code head} in {@code r0} and the already-built private spine in
+   * {@code r1}. The cell is strictly thread-local until the spine is
+   * published by the in-place TMC-spine flip (newest-first to oldest-first
+   * with a single {@link VarHandle#storeStoreFence()}); never expose it to
+   * another thread before that seal. Construction performs plain stores
+   * only, so the same thread that built the spine observes every link.
+   */
+  public static TmcR2 tmcPrepend(Info info, Object head, Object tail) {
+    return new TmcR2(info, head, tail);
+  }
+
   private static boolean tmcIsEmpty(Object v) {
     return v == null || v == TMC_EMPTY;
   }

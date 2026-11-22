@@ -10,11 +10,14 @@ package ghcjvm.rts;
  * Every entry point follows the
  * same fail-closed contract as {@link ByteStringPackOps#tryPackShort}: a
  * spine cell, index box, or buffer value that is not already a matching
- * constructor in weak-head normal form (in particular any {@link Thunk},
- * indirection, or partial application), any out-of-range index, and any
- * exotic address profile decline with {@link #NO_PROGRESS}, and the caller
- * runs the ordinary STG body, which evaluates thunks and raises the exact
- * reference errors through ordinary evaluation. Nothing is allocated or
+ * constructor in weak-head normal form (in particular any unevaluated or
+ * black-holed {@link Thunk}, or partial application), any out-of-range
+ * index, and any exotic address profile decline with {@link #NO_PROGRESS},
+ * and the caller runs the ordinary STG body, which evaluates thunks and
+ * raises the exact reference errors through ordinary evaluation.
+ * Evaluated operands behind {@link Thunk#INDIRECTION} links are followed
+ * without entering anything, exactly like {@link
+ * ListOps#unwrapIndirection}. Nothing is allocated or
  * mutated before the decline, except the freshly allocated result box on
  * the success path.
  */
@@ -33,9 +36,11 @@ final class ByteStringOps {
    * @param bs the {@code ByteString} value; must be a constructor with the
    *     resolved {@code BS} descriptor (boxed {@code (ForeignPtr, Int#)}
    *     fields or unpacked {@code (Addr#, ForeignPtrContents, Int#)}
-   *     fields, per {@code unpackedBs})
-   * @param idxBox the index as a lifted {@code I#} box ({@link Con.W1});
-   *     any other shape (in particular any {@link Thunk}) declines
+   *     fields, per {@code unpackedBs}); an evaluated value behind {@link
+   *     Thunk#INDIRECTION} links is followed
+   * @param idxBox the index as a lifted {@code I#} box ({@link Con.W1}),
+   *     likewise followed through indirections; any other shape (in
+   *     particular any unevaluated {@link Thunk}) declines
    * @param unpackedBs true when the resolved {@code BS} descriptor carries
    *     the unpacked fields instead of the boxed pair
    * @return {@link #DONE} with a fresh {@code W8#} box in {@code f.r[0]},
@@ -59,7 +64,7 @@ final class ByteStringOps {
       return NO_PROGRESS;
     }
     long i;
-    if (idxBox instanceof Con.W1 w) {
+    if (ListOps.unwrapIndirection(idxBox) instanceof Con.W1 w) {
       i = w.w0;
     } else {
       return NO_PROGRESS;
@@ -67,7 +72,7 @@ final class ByteStringOps {
     if (i < 0) {
       return NO_PROGRESS;
     }
-    if (!(bs instanceof Con c) || c.info != bsInfo) {
+    if (!(ListOps.unwrapIndirection(bs) instanceof Con c) || c.info != bsInfo) {
       return NO_PROGRESS;
     }
     Addr contents;

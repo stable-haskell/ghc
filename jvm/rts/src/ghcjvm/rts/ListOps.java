@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -55,9 +56,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *       foreign-module constructors refuse into STG (safe direction: STG is the
  *       reference).
  *   <li>No allocation on the {@code elem} / {@code $wlenAcc} / {@code eqString}
- *       paths, so those lanes need no {@code allocLimitEnabled} guard; the
- *       allocating {@code ++} / {@code $wspan} / {@code reverse} / {@code reverse1}
- *       / {@code $wunsafeTake} lanes refuse up front under {@code allocLimitEnabled}
+ *       / {@code reverseTmcSpineInPlace} paths, so those lanes need no
+ *       {@code allocLimitEnabled} guard; the allocating {@code ++} / {@code $wspan}
+ *       / {@code reverse} / {@code reverse1} / {@code $wunsafeTake} / {@code
+ *       tmcConsPrepend} lanes refuse up front under {@code allocLimitEnabled}
  *       and charge exactly once, after success, via {@link
  *       AllocationCharge#chargeAfterSuccess}.
  * </ul>
@@ -1485,6 +1487,132 @@ final class ListOps {
     AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
     f.fuel -= Math.min(f.fuel, (long) k);
     f.r[0] = out;
+    return DONE;
+  }
+
+  /**
+   * Wave 34Q-TmcR2 single-cell prepend for the result-wrapped-TMC worker
+   * (the pass-minted {@code tmc_cons_<N>} helper): allocates one private
+   * {@link Con.TmcR2} cell with {@code head} in {@code r0} and the
+   * worker-private newest-first spine in {@code r1}, published in {@code
+   * f.r[0]}. The cell stays thread-local until the spine is flipped and
+   * sealed (see {@link #reverseTmcSpineInPlace}); each {@code (:)} the
+   * reference worker would allocate becomes one {@code TmcR2} instead, so
+   * the accumulator costs exactly one cell per element with no second
+   * reversed spine.
+   *
+   * <p>Exactness contract: mirrors one ordinary constructor allocation
+   * (allocate, then {@link AllocationCharge#chargeAfterSuccess} post-hoc;
+   * no fuel debit — the surrounding worker blocks tick fuel normally), so
+   * under {@code allocLimitEnabled} this lane refuses up front and the STG
+   * reference body runs instead. Null arguments refuse (the worker always
+   * passes WHNF values; a null would be a surprise, never a value).
+   *
+   * @return {@link #DONE} with the new cell in {@code f.r[0]}; {@link
+   *     #NO_PROGRESS} with registers untouched otherwise
+   */
+  static int tmcConsPrepend(Fiber f, Object h, Object t, Info infoCons) {
+    if (f == null || h == null || t == null || infoCons == null) {
+      return NO_PROGRESS;
+    }
+    if (f.allocLimitEnabled) {
+      return NO_PROGRESS;
+    }
+    Object cell = Con.tmcPrepend(infoCons, h, t);
+    AllocationCharge.chargeAfterSuccess(f, infoCons.chargeBytes);
+    f.r[0] = cell;
+    return DONE;
+  }
+
+  /**
+   * Wave 34Q-TmcR2 in-place flip for the result-wrapped-TMC finish helper
+   * (the pass-minted {@code tmc_flip_rev_<N>} helper): the worker
+   * accumulator is a private newest-first {@link Con.TmcR2} spine built by
+   * {@link #tmcConsPrepend} and terminated by {@code []}. This lane flips
+   * the tail links in place (oldest-first) and publishes the spine with a
+   * single {@link VarHandle#storeStoreFence()}, so the terminator costs
+   * zero allocation: one spine total instead of the accumulator plus a
+   * separately reversed copy.
+   *
+   * <p>Exactness contract: never forces (spine cells resolve through {@link
+   * #unwrapIndirection} only; heads are shared by reference, never
+   * inspected); every cell must prove {@link Con.TmcR2} with exact {@code
+   * infoCons} identity down to {@code []} before a single link is mutated
+   * (anything else — an immutable {@link Con.R2} accumulator from the
+   * disabled-cons fallback, a thunk, a descriptor mismatch, an over-long
+   * spine — fails closed with registers untouched and the helper's STG
+   * {@code reverse} body runs the reference reversal). Pass 1 performs no
+   * mutation, so bailing there is safe; pass 2 runs to completion with no
+   * allocation, no safepoint poll, and no observable call on the same
+   * thread that built the spine, hence atomically with respect to the
+   * Haskell program (no async delivery can interleave, and the STG
+   * fallback never observes a half-flipped spine). Fuel is clamped, not
+   * refused ({@code f.fuel} decremented by {@code min(fuel, k)}); no
+   * allocation charge (zero allocation).
+   *
+   * @return {@link #DONE} with the flipped spine in {@code f.r[0]}; {@link
+   *     #NO_PROGRESS} with registers untouched otherwise (this lane never advances)
+   */
+  static int reverseTmcSpineInPlace(Fiber f, Object xs,
+      Info infoCons, Info infoNil, Object nilCon) {
+    if (f == null || xs == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || listOpsCoolingDown(f) || f.fuel <= 0) {
+      return NO_PROGRESS;
+    }
+    // Pass 1: prove the whole newest-first TmcR2 spine (zero mutation, so
+    // every bail below leaves the worker-private spine exactly as built).
+    int k = 0;
+    Object cur = xs;
+    while (true) {
+      if ((k & 63) == 0 && f.pollFlags != 0) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      Object cell = unwrapIndirection(cur);
+      if (cell == null) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      if (isNil(cell, infoNil, nilCon)) {
+        break;
+      }
+      if (!(cell instanceof Con.TmcR2 tmc) || tmc.info != infoCons
+          || k == MAX_FULL_REVERSE_SPINE) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      k++;
+      cur = tmc.ref(1);
+    }
+    if (k == 0) {
+      f.fuel--;
+      f.r[0] = nilCon;
+      return DONE;
+    }
+    // Pass 2: flip the tail links in place. Pass 1 proved every link on
+    // this same thread with no interleaving Haskell execution since, and
+    // indirections resolve monotonically, so every unwrap below succeeds
+    // deterministically; there is deliberately no bail path here (a bail
+    // would abandon a half-flipped worker-private spine to the STG
+    // fallback, which is exactly what atomicity avoids).
+    Object prev = nilCon;
+    cur = xs;
+    for (int i = 0; i < k; i++) {
+      Con.TmcR2 tmc = (Con.TmcR2) unwrapIndirection(cur);
+      Object next = tmc.ref(1);
+      tmc.setTailTmc(prev);
+      prev = tmc;
+      cur = next;
+    }
+    // Single publication fence: cross-thread readers observe every flipped
+    // link with no reader fence (ADR 0013 section 1 publication, equivalent
+    // to constructor-return freeze).
+    VarHandle.storeStoreFence();
+    f.fuel -= Math.min(f.fuel, (long) k);
+    f.r[0] = prev;
     return DONE;
   }
 
