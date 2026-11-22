@@ -101,11 +101,10 @@ public final class JstgOpt {
       return List.of();
     }
     if (spec.equals("default")) {
-      // Wave 34Q: CharBuilderSinkPass runs before ResultWrappedTmcPass so the
-      // sink never rewrites TMC output (in particular, finite-acc-reverse must
-      // not strictify the TMC worker's updatable `reverse acc` accumulator
-      // into a $jvmDirect-lowered strict case).
-      return List.of(new CharBuilderSinkPass(), new ResultWrappedTmcPass(),
+      // Wave 34Q: ResultWrappedTmcPass stays opt-in ("result-wrapped-tmc")
+      // until destination-passing Con.TmcR2 cells replace the 2x-allocating
+      // reverse accumulator on 462k-element JSON spines (Gate-2 +16.3%).
+      return List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new LambdaLiftPass());
     }

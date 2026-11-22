@@ -494,7 +494,7 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
     }
   }
 
-  /** Run the default pipeline over docs with a lint-enabled context. */
+  /** Run the full W34Q pass pipeline (including opt-in result-wrapped-tmc) with lint. */
   private static OptCtx runDefaultLinted(List<Path> docs, boolean w34qDisable) throws Exception {
     String prev = System.getProperty("ghcjvm.w34q.disable");
     if (w34qDisable) {
@@ -504,8 +504,10 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
     }
     try {
       OptCtx ctx = new OptCtx(true, 4);
+      String spec = "char-builder-sink,result-wrapped-tmc,peephole-licm,"
+          + "counted-array-loop,stream-fold,peephole-licm,lambda-lift";
       for (Path p : docs) {
-        Doc d = JstgOpt.run(Reader.read(Files.readAllBytes(p)), "default", ctx);
+        Doc d = JstgOpt.run(Reader.read(Files.readAllBytes(p)), spec, ctx);
         JstgVerify.verify(d);
       }
       return ctx;
