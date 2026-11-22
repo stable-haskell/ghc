@@ -1,0 +1,514 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Pure-Haskell variable-length x86-64 machine-code encoder.
+--
+-- Each encoder produces the exact byte sequence of one x86-64 instruction
+-- (opcode, ModRM\/SIB, immediates and displacements), with no assembler
+-- involved. All functions are total and return strict
+-- 'Data.ByteString.ByteString' values.
+--
+-- Conventions shared by every encoder:
+--
+-- * The REX prefix byte is @0x40 .|. (W\<\<3) .|. (R\<\<2) .|. (X\<\<1) .|. B@.
+--   It is emitted whenever W is set or any extension bit is set, and
+--   otherwise omitted — except that 'encStoreM8' and 'encSetCC' also emit
+--   a bare @0x40@ REX when the byte register is one of @SPL@, @BPL@,
+--   @SIL@ or @DIL@, which are unreachable without a REX prefix
+--   (without REX those ModRM codes address @AH@, @CH@, @DH@, @BH@).
+-- * 32-bit immediates, relative offsets and RIP-relative displacements
+--   ('Int32') are caller-fitted and stored little-endian verbatim.
+-- * Memory displacements ('Int') use the smallest encoding: no bytes when
+--   the displacement is @0@, one byte when it fits in @[-128,127]@, else
+--   four bytes. The @disp == 0@ \/ mod @00@ form is skipped when the base
+--   register has low 3 bits @101@ (@RBP@ or @R13@), where it would mean
+--   RIP-relative addressing; a @0@ disp8 is emitted instead. Only the low
+--   32 bits of out-of-range displacements are stored, so callers must keep
+--   displacements in 'Int32' range (true of every frame and object offset
+--   this backend emits).
+-- * 'encMovSIBLoad' masks the scale exponent with @.&. 3@; callers pass
+--   @0..3@. Its base must not be @RBP@\/@R13@ and its index must not be
+--   @RSP@\/@R12@ (those fields have special ModRM\/SIB meanings under
+--   mod @00@), which holds for every indexed access this backend emits.
+module X86_64BinaryEncode
+  ( Reg (..)
+  , regCode
+  , Cond (..)
+  , condJccCode
+  , condSetccCode
+  , encPush
+  , encPop
+  , encMovRR
+  , encMovAbs64
+  , encMovRI32
+  , encLeaRip
+  , encMovLoad
+  , encMovStore
+  , encMovSIBLoad
+  , encStoreM8
+  , encAddRR
+  , encSubRR
+  , encImulRR
+  , encCqo
+  , encIdivR
+  , encDivR
+  , encNegR
+  , encXorRR
+  , encAndRR
+  , encOrRR
+  , encAddRI32
+  , encSubRI32
+  , encCmpRI32
+  , encCmpRI8
+  , encAndRI32
+  , encOrRI32
+  , encXorRI32
+  , encCmpRR
+  , encTestRR
+  , encShlRI8
+  , encSarRI8
+  , encShrRI8
+  , encSetCC
+  , encMovzx8
+  , encJmpRel32
+  , encJccRel32
+  , encJmpRel8
+  , encJccRel8
+  , encCallRel32
+  , encCallR
+  , encCallMemRip
+  , encRet
+  , encSyscall
+  ) where
+
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import qualified Data.ByteString as B
+import Data.Int (Int32)
+import Data.Word (Word8, Word32, Word64)
+
+-- ------------------------------------------------------------ registers
+
+-- | General-purpose 64-bit registers, in AMD64 numeric code order.
+data Reg
+  = RAX
+  | RCX
+  | RDX
+  | RBX
+  | RSP
+  | RBP
+  | RSI
+  | RDI
+  | R8
+  | R9
+  | R10
+  | R11
+  | R12
+  | R13
+  | R14
+  | R15
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Numeric register code, @0..15@ (@RAX = 0@ through @R15 = 15@).
+regCode :: Reg -> Int
+regCode = fromEnum
+
+-- | Low 3 bits of a register code (ModRM\/SIB\/opcode field).
+low3 :: Reg -> Int
+low3 r = regCode r .&. 7
+
+-- | Extension (high) bit of a register code (REX R\/X\/B field).
+extBit :: Reg -> Int
+extBit r = (regCode r `shiftR` 3) .&. 1
+
+-- ------------------------------------------------------------ conditions
+
+-- | Branch\/set conditions: unsigned below\/above plus signed
+-- less\/greater plus equal\/not-equal.
+data Cond
+  = CE
+  | CNE
+  | CB
+  | CAE
+  | CBE
+  | CA
+  | CL
+  | CGE
+  | CLE
+  | CG
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | @Jcc@ opcode-extension byte (@0x80 | n@) for a condition.
+condJccCode :: Cond -> Word8
+condJccCode c = case c of
+  CB -> 0x82
+  CAE -> 0x83
+  CBE -> 0x86
+  CA -> 0x87
+  CL -> 0x8C
+  CGE -> 0x8D
+  CLE -> 0x8E
+  CG -> 0x8F
+  CE -> 0x84
+  CNE -> 0x85
+
+-- | @SETcc@ opcode-extension byte (@0x90 | n@) for a condition.
+condSetccCode :: Cond -> Word8
+condSetccCode c = case c of
+  CB -> 0x92
+  CAE -> 0x93
+  CBE -> 0x96
+  CA -> 0x97
+  CL -> 0x9C
+  CGE -> 0x9D
+  CLE -> 0x9E
+  CG -> 0x9F
+  CE -> 0x94
+  CNE -> 0x95
+
+-- ------------------------------------------------------------ primitives
+
+-- | REX prefix byte from W\/R\/X\/B bits.
+rexByte :: Bool -> Int -> Int -> Int -> Word8
+rexByte w r x b =
+  0x40
+    .|. (if w then 0x08 else 0x00)
+    .|. (fromIntegral (r .&. 1) `shiftL` 2)
+    .|. (fromIntegral (x .&. 1) `shiftL` 1)
+    .|. fromIntegral (b .&. 1)
+
+-- | REX prefix: empty unless W or an extension bit is set.
+rex :: Bool -> Int -> Int -> Int -> B.ByteString
+rex w r x b
+  | w || r /= 0 || x /= 0 || b /= 0 = B.singleton (rexByte w r x b)
+  | otherwise = B.empty
+
+-- | ModRM byte from 2-bit mode, 3-bit reg and 3-bit r\/m fields.
+modRM :: Int -> Int -> Int -> Word8
+modRM md reg rm =
+  fromIntegral ((md .&. 3) `shiftL` 6 .|. (reg .&. 7) `shiftL` 3 .|. (rm .&. 7))
+
+-- | SIB byte from 2-bit scale and 3-bit index\/base fields.
+sib :: Int -> Int -> Int -> Word8
+sib ss idx base =
+  fromIntegral ((ss .&. 3) `shiftL` 6 .|. (idx .&. 7) `shiftL` 3 .|. (base .&. 7))
+
+-- | 32-bit value stored little-endian verbatim.
+le32 :: Int32 -> B.ByteString
+le32 v = B.pack [byte 0, byte 8, byte 16, byte 24]
+  where
+    w :: Word32
+    w = fromIntegral v
+    byte :: Int -> Word8
+    byte s = fromIntegral (w `shiftR` s)
+
+-- | 32-bit unsigned value stored little-endian verbatim.
+le32W :: Word32 -> B.ByteString
+le32W w = B.pack [byte 0, byte 8, byte 16, byte 24]
+  where
+    byte :: Int -> Word8
+    byte s = fromIntegral (w `shiftR` s)
+
+-- | 64-bit value stored little-endian verbatim.
+le64 :: Word64 -> B.ByteString
+le64 v = B.pack [byte s | s <- [0, 8, 16, 24, 32, 40, 48, 56]]
+  where
+    byte :: Int -> Word8
+    byte s = fromIntegral (v `shiftR` s)
+
+-- | Mod choice for a @[base+disp]@ operand: @00@ when the displacement
+-- is @0@ and the base is addressable that way, @01@ for an 8-bit
+-- displacement, else @10@ for a 32-bit displacement.
+dispMod :: Reg -> Int -> Int
+dispMod base disp
+  | disp == 0 && low3 base /= 5 = 0
+  | disp >= -128 && disp <= 127 = 1
+  | otherwise = 2
+
+-- | Displacement bytes for a mode chosen by 'dispMod': none, one
+-- two's-complement byte, or the low 32 bits little-endian.
+dispBytes :: Int -> Int -> B.ByteString
+dispBytes md disp = case md of
+  0 -> B.empty
+  1 -> B.singleton (fromIntegral disp)
+  _ -> le32 (fromIntegral disp)
+
+-- | @(modrm, suffix)@ for a @[base+disp]@ operand with @regField@ in the
+-- ModRM reg field; @suffix@ is the optional SIB plus displacement bytes.
+-- A base with low 3 bits @100@ (@RSP@\/@R12@) gets a no-index SIB byte.
+memEnc :: Int -> Reg -> Int -> (Word8, B.ByteString)
+memEnc regField base disp
+  | low3 base == 4 =
+      (modRM md regField 4, B.singleton (sib 0 4 4) <> dispBytes md disp)
+  | otherwise =
+      (modRM md regField (low3 base), dispBytes md disp)
+  where
+    md = dispMod base disp
+
+-- ------------------------------------------------------------ push / pop
+
+-- | @push r64@: @0x50+rd@ with @REX.B@ iff the code is @>= 8@ (no REX.W).
+encPush :: Reg -> B.ByteString
+encPush r =
+  rex False 0 0 (extBit r) <> B.singleton (0x50 + fromIntegral (low3 r))
+
+-- | @pop r64@: @0x58+rd@ with @REX.B@ iff the code is @>= 8@ (no REX.W).
+encPop :: Reg -> B.ByteString
+encPop r =
+  rex False 0 0 (extBit r) <> B.singleton (0x58 + fromIntegral (low3 r))
+
+-- ------------------------------------------------------------ moves
+
+-- | @mov dst,src@ (64-bit register to register).
+encMovRR :: Reg -> Reg -> B.ByteString
+encMovRR dst src =
+  rex True (extBit dst) 0 (extBit src)
+    <> B.pack [0x8B, modRM 3 (low3 dst) (low3 src)]
+
+-- | @mov dst,imm64@ (full 64-bit absolute immediate).
+encMovAbs64 :: Reg -> Word64 -> B.ByteString
+encMovAbs64 dst w =
+  rex True 0 0 (extBit dst)
+    <> B.singleton (0xB8 + fromIntegral (low3 dst))
+    <> le64 w
+
+-- | @mov dst,imm32@ (32-bit immediate, zero-extends; never sets REX.W).
+encMovRI32 :: Reg -> Word32 -> B.ByteString
+encMovRI32 dst w =
+  rex False 0 0 (extBit dst)
+    <> B.singleton (0xB8 + fromIntegral (low3 dst))
+    <> le32W w
+
+-- | @lea dst,[rip+rel32]@ (RIP-relative load-effective-address).
+encLeaRip :: Reg -> Int32 -> B.ByteString
+encLeaRip dst d32 =
+  rex True (extBit dst) 0 0
+    <> B.pack [0x8D, modRM 0 (low3 dst) 5]
+    <> le32 d32
+
+-- | @mov dst,[base+disp]@ (64-bit load with smallest disp encoding).
+encMovLoad :: Reg -> Reg -> Int -> B.ByteString
+encMovLoad dst base disp =
+  rex True (extBit dst) 0 (extBit base)
+    <> B.pack [0x8B, mrm]
+    <> suffix
+  where
+    (mrm, suffix) = memEnc (low3 dst) base disp
+
+-- | @mov [base+disp],src@ (64-bit store with smallest disp encoding).
+encMovStore :: Reg -> Reg -> Int -> B.ByteString
+encMovStore src base disp =
+  rex True (extBit src) 0 (extBit base)
+    <> B.pack [0x89, mrm]
+    <> suffix
+  where
+    (mrm, suffix) = memEnc (low3 src) base disp
+
+-- | @mov dst,[base+index*2^scaleExp]@ (indexed load, no displacement;
+-- the scale exponent is masked with @.&. 3@, callers pass @0..3@).
+encMovSIBLoad :: Reg -> Reg -> Reg -> Int -> B.ByteString
+encMovSIBLoad dst base index scaleExp =
+  rex True (extBit dst) (extBit index) (extBit base)
+    <> B.pack
+      [ 0x8B
+      , modRM 0 (low3 dst) 4
+      , sib (scaleExp .&. 3) (low3 index) (low3 base)
+      ]
+
+-- | @mov [base+disp],srcLowByte@ (@0x88@ byte store of @AL@\/@CL@\/…;
+-- emits a W-less REX whenever the source needs one for low-byte access
+-- or either register needs an extension bit).
+encStoreM8 :: Reg -> Reg -> Int -> B.ByteString
+encStoreM8 src base disp =
+  prefix <> B.pack [0x88, mrm] <> suffix
+  where
+    (mrm, suffix) = memEnc (low3 src) base disp
+    needRex =
+      extBit src == 1
+        || src `elem` [RSP, RBP, RSI, RDI]
+        || extBit base == 1
+    prefix
+      | needRex = B.singleton (rexByte False (extBit src) 0 (extBit base))
+      | otherwise = B.empty
+
+-- ------------------------------------------------------------ ALU reg-reg
+
+-- | Shared @op dst,src@ reg-reg form: @REX.W@ plus @/r@ with the source
+-- in the ModRM reg field and the destination in the r\/m field.
+aluRR :: Word8 -> Reg -> Reg -> B.ByteString
+aluRR op dst src =
+  rex True (extBit src) 0 (extBit dst)
+    <> B.pack [op, modRM 3 (low3 src) (low3 dst)]
+
+-- | @add dst,src@ (64-bit): @REX.W + 0x01 + ModRM(11,src,dst)@.
+encAddRR :: Reg -> Reg -> B.ByteString
+encAddRR = aluRR 0x01
+
+-- | @sub dst,src@ (64-bit): @REX.W + 0x29 + ModRM(11,src,dst)@.
+encSubRR :: Reg -> Reg -> B.ByteString
+encSubRR = aluRR 0x29
+
+-- | @imul dst,src@ (64-bit): @REX.W + 0x0F 0xAF + ModRM(11,dst,src)@.
+encImulRR :: Reg -> Reg -> B.ByteString
+encImulRR dst src =
+  rex True (extBit dst) 0 (extBit src)
+    <> B.pack [0x0F, 0xAF, modRM 3 (low3 dst) (low3 src)]
+
+-- | @cqo@ (sign-extend @RAX@ into @RDX:RAX@): @[0x48,0x99]@.
+encCqo :: B.ByteString
+encCqo = B.pack [0x48, 0x99]
+
+-- | Shared @0xF7 \/digit@ group form (64-bit, register direct).
+f7r :: Int -> Reg -> B.ByteString
+f7r digit r =
+  rex True 0 0 (extBit r) <> B.pack [0xF7, modRM 3 digit (low3 r)]
+
+-- | @idiv r@ (signed divide @RDX:RAX@ by @r@): @\/7@.
+encIdivR :: Reg -> B.ByteString
+encIdivR = f7r 7
+
+-- | @div r@ (unsigned divide @RDX:RAX@ by @r@): @\/6@.
+encDivR :: Reg -> B.ByteString
+encDivR = f7r 6
+
+-- | @neg r@ (two's-complement negate): @\/3@.
+encNegR :: Reg -> B.ByteString
+encNegR = f7r 3
+
+-- | @xor dst,src@ (64-bit): @REX.W + 0x31 + ModRM(11,src,dst)@.
+encXorRR :: Reg -> Reg -> B.ByteString
+encXorRR = aluRR 0x31
+
+-- | @and dst,src@ (64-bit): @REX.W + 0x21 + ModRM(11,src,dst)@.
+encAndRR :: Reg -> Reg -> B.ByteString
+encAndRR = aluRR 0x21
+
+-- | @or dst,src@ (64-bit): @REX.W + 0x09 + ModRM(11,src,dst)@.
+encOrRR :: Reg -> Reg -> B.ByteString
+encOrRR = aluRR 0x09
+
+-- ------------------------------------------------------------ ALU reg-imm
+
+-- | Shared @0x81 \/digit@ group form (64-bit with 32-bit immediate).
+aluRI32 :: Int -> Reg -> Int32 -> B.ByteString
+aluRI32 digit dst imm =
+  rex True 0 0 (extBit dst)
+    <> B.pack [0x81, modRM 3 digit (low3 dst)]
+    <> le32 imm
+
+-- | @add dst,imm32@ (64-bit): @\/0@.
+encAddRI32 :: Reg -> Int32 -> B.ByteString
+encAddRI32 = aluRI32 0
+
+-- | @sub dst,imm32@ (64-bit): @\/5@.
+encSubRI32 :: Reg -> Int32 -> B.ByteString
+encSubRI32 = aluRI32 5
+
+-- | @cmp dst,imm32@ (64-bit): @\/7@.
+encCmpRI32 :: Reg -> Int32 -> B.ByteString
+encCmpRI32 = aluRI32 7
+
+-- | @cmp dst,imm8@ (64-bit sign-extended 8-bit immediate): @\/7@.
+encCmpRI8 :: Reg -> Word8 -> B.ByteString
+encCmpRI8 dst imm8 =
+  rex True 0 0 (extBit dst)
+    <> B.pack [0x83, modRM 3 7 (low3 dst), imm8]
+
+-- | @and dst,imm32@ (64-bit): @\/4@.
+encAndRI32 :: Reg -> Int32 -> B.ByteString
+encAndRI32 = aluRI32 4
+
+-- | @or dst,imm32@ (64-bit): @\/1@.
+encOrRI32 :: Reg -> Int32 -> B.ByteString
+encOrRI32 = aluRI32 1
+
+-- | @xor dst,imm32@ (64-bit): @\/6@.
+encXorRI32 :: Reg -> Int32 -> B.ByteString
+encXorRI32 = aluRI32 6
+
+-- | @cmp dst,src@ (64-bit): @REX.W + 0x39 + ModRM(11,src,dst)@.
+encCmpRR :: Reg -> Reg -> B.ByteString
+encCmpRR = aluRR 0x39
+
+-- | @test dst,src@ (64-bit): @REX.W + 0x85 + ModRM(11,src,dst)@.
+encTestRR :: Reg -> Reg -> B.ByteString
+encTestRR = aluRR 0x85
+
+-- | Shared @0xC1 \/digit@ shift-by-immediate form (64-bit).
+shiftRI8 :: Int -> Reg -> Word8 -> B.ByteString
+shiftRI8 digit dst imm8 =
+  rex True 0 0 (extBit dst)
+    <> B.pack [0xC1, modRM 3 digit (low3 dst), imm8]
+
+-- | @shl dst,imm8@ (logical shift left): @\/4@.
+encShlRI8 :: Reg -> Word8 -> B.ByteString
+encShlRI8 = shiftRI8 4
+
+-- | @sar dst,imm8@ (arithmetic shift right): @\/7@.
+encSarRI8 :: Reg -> Word8 -> B.ByteString
+encSarRI8 = shiftRI8 7
+
+-- | @shr dst,imm8@ (logical shift right): @\/5@.
+encShrRI8 :: Reg -> Word8 -> B.ByteString
+encShrRI8 = shiftRI8 5
+
+-- ------------------------------------------------------------ byte ops
+
+-- | @setcc@ into the low byte of @r@: @0x0F + setcc code@ with
+-- @ModRM(11,000,r)@; never sets REX.W, sets REX.B iff @r >= R8@
+-- (plus a bare REX for @SPL@\/@BPL@\/@SIL@\/@DIL@, as for 'encStoreM8').
+encSetCC :: Cond -> Reg -> B.ByteString
+encSetCC cc r = prefix <> B.pack [0x0F, condSetccCode cc, modRM 3 0 (low3 r)]
+  where
+    needRex = extBit r == 1 || r `elem` [RSP, RBP, RSI, RDI]
+    prefix
+      | needRex = B.singleton (rexByte False 0 0 (extBit r))
+      | otherwise = B.empty
+
+-- | @movzx dst,srcLowByte@ (zero-extend a low byte to 64 bits).
+encMovzx8 :: Reg -> Reg -> B.ByteString
+encMovzx8 dst src =
+  rex True (extBit dst) 0 (extBit src)
+    <> B.pack [0x0F, 0xB6, modRM 3 (low3 dst) (low3 src)]
+
+-- ------------------------------------------------------------ branches
+
+-- | @jmp rel32@ (32-bit PC-relative jump).
+encJmpRel32 :: Int32 -> B.ByteString
+encJmpRel32 d32 = B.singleton 0xE9 <> le32 d32
+
+-- | @jcc rel32@ (32-bit PC-relative conditional jump).
+encJccRel32 :: Cond -> Int32 -> B.ByteString
+encJccRel32 cc d32 = B.pack [0x0F, condJccCode cc] <> le32 d32
+
+-- | @jmp rel8@ (8-bit PC-relative jump, offset stored verbatim).
+encJmpRel8 :: Word8 -> B.ByteString
+encJmpRel8 d8 = B.pack [0xEB, d8]
+
+-- | @jcc rel8@ (8-bit PC-relative conditional jump, offset verbatim;
+-- short opcode @0x70 + (code - 0x80)@).
+encJccRel8 :: Cond -> Word8 -> B.ByteString
+encJccRel8 cc d8 = B.pack [0x70 + (condJccCode cc - 0x80), d8]
+
+-- ------------------------------------------------------------ calls
+
+-- | @call rel32@ (32-bit PC-relative call).
+encCallRel32 :: Int32 -> B.ByteString
+encCallRel32 d32 = B.singleton 0xE8 <> le32 d32
+
+-- | @call r@ (indirect call through a register, @0xFF \/2@; default
+-- 64-bit so no REX.W, REX.B iff @r >= R8@).
+encCallR :: Reg -> B.ByteString
+encCallR r =
+  rex False 0 0 (extBit r) <> B.pack [0xFF, modRM 3 2 (low3 r)]
+
+-- | @call [rip+rel32]@ (indirect call through a RIP-relative slot).
+encCallMemRip :: Int32 -> B.ByteString
+encCallMemRip d32 = B.pack [0xFF, modRM 0 2 5] <> le32 d32
+
+-- ------------------------------------------------------------ misc
+
+-- | @ret@ (near return): @[0xC3]@.
+encRet :: B.ByteString
+encRet = B.singleton 0xC3
+
+-- | @syscall@: @[0x0F,0x05]@.
+encSyscall :: B.ByteString
+encSyscall = B.pack [0x0F, 0x05]

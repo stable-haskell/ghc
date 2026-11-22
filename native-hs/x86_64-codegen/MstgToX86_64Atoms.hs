@@ -1,0 +1,1522 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | General @MSTG 3.0 \/ JSTG -> x86-64 SysV CodeAtom@ lowerer with
+-- 'GotInfoLayout' (post-TNTC closure headers, dense @__ghc_entry_got@
+-- slots, split cold @__ghc_info_table@).
+--
+-- 'compileX86Module' lowers an arbitrary 'MstgModule' (0-pass or
+-- 'MstgOpt'-optimized: use 'compileX86ModuleWithOpt') into per-binding
+-- CAS-keyed 'CodeAtom's plus an 'InfoRegistry' (@__ghc_info_table@ cold
+-- bytes plus the ordered @__ghc_entry_got@ symbol table).
+-- 'compileX86AstDoc' lifts a @JSTG@ 'AstDoc' through 'MstgBridge' first.
+--
+-- Supported surface (fail-closed with @refuse-x86_64:@ reasons outside
+-- it): unboxed @Int#@\/@Word#@ literals and primops, top-level and
+-- @let@-bound functions with direct GOT-indirect calls (tail
+-- self-recursion becomes a loop), heap data constructors with
+-- 'packClosureHeader' headers and shift\/mask tag dispatch, memoized
+-- zero-argument thunks, higher-order @KindFun@ closures applied through
+-- @__ghc_entry_got@, and multi-lane unboxed tuples.
+--
+-- Register convention (SysV AMD64):
+--
+-- * Arguments arrive in @[RDI,RSI,RDX,RCX,R8,R9]@; arguments 7 and 8
+--   arrive on the stack at @[RBP+16]@ and @[RBP+24]@. Every function
+--   spills its whole argument vector to frame slots at the loop head,
+--   so calls (which clobber the argument registers) never lose inputs.
+-- * Return lanes are @[RAX,RDX,RCX,R8]@ (up to 4 unboxed-tuple lanes).
+-- * Scratch\/temporaries are the caller-saved @RAX@, @RCX@, @RDX@,
+--   @RSI@, @RDI@, @R8@-@R11@. @RBX@ and @R12@-@R14@ are never touched.
+-- * @R15@ is the bump-arena pointer: set once by the entry @mmap@
+--   prelude, never modified elsewhere. @RBP@ is the frame pointer.
+--
+-- Fixed frame (@frameBytes = 336@, a multiple of 16):
+-- @push RBP; mov RBP,RSP; sub RSP,336@, with epilogue
+-- @mov RSP,RBP; pop RBP; ret@. Negative-@RBP@ layout: staging scratch
+-- slots 0..7 at @-(8*(i+1))@ (i.e. @-8@..@-64@); user spill slots from
+-- @-72@ downward, 8 bytes each, at most 26 live scalars (refuse
+-- @frame overflow@ beyond); 'primScratchSlot' @= -288@; 'tmpSlot'
+-- @= -296@ (in-frame cell spill for stubs); outgoing stack arguments at
+-- @[RSP+0]@\/@[RSP+8]@; incoming stack arguments at @[RBP+16]@\/@[RBP+24]@.
+--
+-- Staging rationale: every call argument (likewise tuple lane,
+-- constructor field and closure-apply argument) is evaluated into @RAX@
+-- and parked in an @RBP@-anchored scratch slot before any argument
+-- register is loaded. A callee frame lives strictly below the caller
+-- @RSP@, and the scratch slots sit above it, so thunk-forcing calls
+-- issued while staging later arguments can never clobber parked lanes.
+--
+-- Cross-atom references live in the 'cxFixups' sidecar (@atomRelocs@
+-- stays @[]@): at code byte offset 'xfOffset' sits a 4-byte disp32.
+-- 'X86Rel32': @disp = (symVMA(xfTarget)+addend) - (siteVMA+4)@.
+-- 'X86Got32': @xfTarget@ is a function\/stub symbol; @slot@ is its
+-- index in 'cxGotSyms'; @disp = (gotBase + 8*slot + addend) -
+-- (siteVMA+4)@. The pseudo-target @__ghc_entry_got@ addresses the GOT
+-- base itself (@disp = gotBase + addend - (siteVMA+4)@) and is used by
+-- generic closure application.
+module MstgToX86_64Atoms
+  ( X86FixupKind (..)
+  , X86Fixup (..)
+  , CompiledX86 (..)
+  , compileX86Module
+  , compileX86ModuleWithEntry
+  , compileX86ModuleWithOpt
+  , optimizeX86Module
+  , compileX86AstDoc
+  , x86EntryFor
+  , x86LinkReachable
+  , x86ResolveAll
+  ) where
+
+import qualified Data.ByteString as B
+import CodeAtom
+  ( ArchABI (..)
+  , AtomLayout (..)
+  , CodeAtom (..)
+  , Store
+  , layoutAtoms
+  , mkAtom
+  )
+import Control.Monad (foldM)
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.Int (Int32)
+import Data.List (elemIndex, sortBy)
+import Data.Maybe (catMaybes)
+import Data.Ord (comparing)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import Data.Word (Word16, Word64)
+import GotInfoLayout
+  ( ClosureKind (..)
+  , ColdInfoEntry (..)
+  , InfoId
+  , InfoRegistry
+  , coldTableToBytes
+  , emptyRegistry
+  , packClosureHeader
+  , registerInfo
+  , unRegistry
+  )
+import Jstg.Ast (AstDoc)
+import MstgAst
+  ( MstgAlt (..)
+  , MstgAltCon (..)
+  , MstgAltType (..)
+  , MstgArg (..)
+  , MstgBind (..)
+  , MstgBinder (..)
+  , MstgConLayout (..)
+  , MstgDataCon (..)
+  , MstgExpr (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgLit (..)
+  , MstgModule (..)
+  , MstgOp (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  , freeVarsExpr
+  , llvmPhaseBProfile
+  )
+import MstgBridge (fromJstgDoc)
+import MstgLint (LintError (..))
+import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import X86_64BinaryEncode
+  ( Cond (..)
+  , Reg (..)
+  , encAddRI32
+  , encAddRR
+  , encAndRI32
+  , encAndRR
+  , encCallMemRip
+  , encCallR
+  , encCallRel32
+  , encCmpRI32
+  , encCmpRI8
+  , encCmpRR
+  , encCqo
+  , encDivR
+  , encIdivR
+  , encImulRR
+  , encJccRel32
+  , encJmpRel32
+  , encLeaRip
+  , encMovAbs64
+  , encMovLoad
+  , encMovRI32
+  , encMovRR
+  , encMovSIBLoad
+  , encMovStore
+  , encMovzx8
+  , encNegR
+  , encOrRR
+  , encPop
+  , encPush
+  , encRet
+  , encSarRI8
+  , encSetCC
+  , encShlRI8
+  , encShrRI8
+  , encStoreM8
+  , encSubRI32
+  , encSubRR
+  , encSyscall
+  , encTestRR
+  , encXorRR
+  )
+
+-- ------------------------------------------------------------ result
+
+-- | Cross-atom fixup kind: PC-relative @rel32@ call versus
+-- GOT-indirect @call [RIP+disp32]@.
+data X86FixupKind = X86Rel32 | X86Got32
+  deriving (Eq, Show, Enum, Bounded)
+
+-- | One sidecar fixup: at 'xfOffset' (into the owning atom's code
+-- bytes) sits a 4-byte disp32 referencing 'xfTarget' plus 'xfAddend'.
+data X86Fixup = X86Fixup
+  { xfOffset :: Int
+  , xfKind :: X86FixupKind
+  , xfTarget :: String
+  , xfAddend :: Int
+  }
+  deriving (Eq, Show)
+
+-- | One linked unit: CAS-keyed atoms, the fixup sidecar keyed by atom
+-- id, the info registry, serialized cold bytes, ordered GOT symbols
+-- ('InfoId' order for functions), and the entry symbol.
+data CompiledX86 = CompiledX86
+  { cxAtoms :: [CodeAtom]
+  , cxStore :: Store
+  , cxRegistry :: InfoRegistry
+  , cxColdBytes :: B.ByteString
+  , cxGotSyms :: [String]
+  , cxEntry :: String
+  , cxFixups :: Map.Map String [X86Fixup]
+  }
+  deriving (Eq, Show)
+
+-- | Linker-visible entry symbol per architecture.
+x86EntryFor :: ArchABI -> String
+x86EntryFor LinuxX86_64 = "main"
+x86EntryFor arch = error ("refuse-x86_64: x86_64 only, got " ++ show arch)
+
+-- | Fail-closed refusal prefix.
+refuse :: String -> Either String a
+refuse why = Left ("refuse-x86_64: " ++ why)
+
+-- | Pseudo-target addressing the GOT base itself (generic apply).
+ghcEntryGotX86 :: String
+ghcEntryGotX86 = "__ghc_entry_got"
+
+-- | Shared @rt.print_u64@ decimal printer symbol.
+printSymName :: String
+printSymName = "rt.print_u64"
+
+-- | Check that the target is an x86-64 ABI we can emit.
+checkArch :: ArchABI -> Either String ()
+checkArch LinuxX86_64 = Right ()
+checkArch arch = refuse ("x86_64 only, got " ++ show arch)
+
+-- ------------------------------------------------------------ mini assembler
+
+-- | Byte assembler with cross-atom fixups and intra-atom local labels.
+data AsmX = AsmX
+  { axChunks :: [B.ByteString]
+  , axLen :: Int
+  , axFixups :: [(Int, X86FixupKind, String, Int)]
+  , axLocals :: [(Int, Int)]
+  , axLabels :: Map.Map Int Int
+  , axNext :: Int
+  }
+
+emptyAsmX :: AsmX
+emptyAsmX = AsmX [] 0 [] [] Map.empty 0
+
+emitB :: B.ByteString -> AsmX -> AsmX
+emitB bs a = a {axChunks = bs : axChunks a, axLen = axLen a + B.length bs}
+
+-- | Emit instruction bytes ending in a zero disp32 and record the
+-- cross-atom fixup for it.
+emitFixupX :: B.ByteString -> X86FixupKind -> String -> Int -> AsmX -> AsmX
+emitFixupX bs k t add a =
+  emitB bs (a {axFixups = axFixups a ++ [(axLen a + B.length bs - 4, k, t, add)]})
+
+newLabelX :: AsmX -> (Int, AsmX)
+newLabelX a = (axNext a, a {axNext = axNext a + 1})
+
+defLabelX :: Int -> AsmX -> AsmX
+defLabelX l a = a {axLabels = Map.insert l (axLen a) (axLabels a)}
+
+-- | Emit @rel32@ instruction bytes ending in a zero disp32 branching to
+-- a local label (patched at finish).
+branchLocalX :: B.ByteString -> Int -> AsmX -> AsmX
+branchLocalX bs l a =
+  emitB bs (a {axLocals = axLocals a ++ [(axLen a + B.length bs - 4, l)]})
+
+spliceLE32 :: B.ByteString -> Int -> Int32 -> Either String B.ByteString
+spliceLE32 bs off v
+  | off < 0 || off + 4 > B.length bs = refuse "local fixup out of bounds"
+  | otherwise =
+      Right
+        ( B.concat
+            [ B.take off bs
+            , B.pack
+                [ fromIntegral v
+                , fromIntegral (v `shiftR` 8)
+                , fromIntegral (v `shiftR` 16)
+                , fromIntegral (v `shiftR` 24)
+                ]
+            , B.drop (off + 4) bs
+            ]
+        )
+
+finishAsmX :: AsmX -> Either String (B.ByteString, [(Int, X86FixupKind, String, Int)])
+finishAsmX a = do
+  let bytes = B.concat (reverse (axChunks a))
+  patched <- foldM patchOne bytes (axLocals a)
+  Right (patched, axFixups a)
+  where
+    patchOne bs (off, lab) = do
+      tgt <- maybe (refuse "undefined local label") Right (Map.lookup lab (axLabels a))
+      let disp = toInteger tgt - (toInteger off + 4)
+      if disp < -2147483648 || disp > 2147483647
+        then refuse "local branch out of range"
+        else spliceLE32 bs off (fromInteger disp)
+
+-- ------------------------------------------------------------ frame layout
+
+frameBytes :: Int
+frameBytes = 336
+
+-- | Call-argument staging slot @i@ (0-based): @-(8*(i+1))@.
+scratchOff :: Int -> Int
+scratchOff i = -(8 * (i + 1))
+
+-- | User spill slot @k@ (0-based): @-(72 + 8*k)@.
+userOff :: Int -> Int
+userOff k = -(72 + 8 * k)
+
+maxSlots :: Int
+maxSlots = 26
+
+primScratchSlot :: Int
+primScratchSlot = -288
+
+tmpSlot :: Int
+tmpSlot = -296
+
+-- | Incoming argument registers (first 6 of up to 8 arguments).
+argRegs :: [Reg]
+argRegs = [RDI, RSI, RDX, RCX, R8, R9]
+
+-- | Unboxed-tuple return lanes (up to 4 lanes).
+laneRegs :: [Reg]
+laneRegs = [RAX, RDX, RCX, R8]
+
+-- | Generic-apply argument registers (closure travels in @RDI@).
+applyRegs :: [Reg]
+applyRegs = [RSI, RDX, RCX, R8, R9]
+
+-- ------------------------------------------------------------ shared runtime
+
+-- | Entry prelude: @mmap@ a 16 MB bump arena, pin it in @R15@. Fails
+-- the process with @exit(1)@ when the kernel refuses the mapping.
+buildMmapPreludeX :: AsmX -> AsmX
+buildMmapPreludeX b0 =
+  let b1 = emitB (encMovRI32 RDI 0) b0
+      b2 = emitB (encMovRI32 RSI 0x4000000) b1
+      b3 = emitB (encMovRI32 RDX 3) b2
+      b4 = emitB (encMovRI32 R10 0x22) b3
+      b5 = emitB (encMovAbs64 R8 0xFFFFFFFFFFFFFFFF) b4
+      b6 = emitB (encMovRI32 R9 0) b5
+      b7 = emitB (encMovRI32 RAX 9) b6
+      b8 = emitB encSyscall b7
+      b9 = emitB (encCmpRI8 RAX 0xFF) b8
+      (lOk, b10) = newLabelX b9
+      b11 = branchLocalX (encJccRel32 CNE 0) lOk b10
+      b12 = emitB (encMovRI32 RDI 1) b11
+      b13 = emitB (encMovRI32 RAX 60) b12
+      b14 = emitB encSyscall b13
+      b15 = defLabelX lOk b14
+   in emitB (encMovRR R15 RAX) b15
+
+-- | Shared @rt.print_u64@: print @RDI@ as unsigned decimal. Uses the
+-- red zone @[RSP-64, RSP)@ as a 64-byte digit buffer (no calls inside
+-- except @write@, which touches no stack), so @RSP@ is never moved.
+-- Clobbers @RAX@, @RCX@, @RDX@, @RSI@, @RDI@, @R10@; preserves the rest.
+buildPrintX86 :: AsmX
+buildPrintX86 =
+  let b0 = emptyAsmX
+      b1 = emitB (encMovRR RAX RDI) b0
+      b2 = emitB (encMovRR RSI RSP) b1
+      b3 = emitB (encSubRI32 RSI 2) b2
+      b4 = emitB (encMovRI32 R10 10) b3
+      b5 = emitB (encStoreM8 R10 RSI 1) b4
+      b6 = emitB (encTestRR RAX RAX) b5
+      (lLoop, b7) = newLabelX b6
+      (lWrite, b8) = newLabelX b7
+      b9 = branchLocalX (encJccRel32 CNE 0) lLoop b8
+      b10 = emitB (encMovRI32 R10 48) b9
+      b11 = emitB (encStoreM8 R10 RSI 0) b10
+      b12 = emitB (encSubRI32 RSI 1) b11
+      b13 = branchLocalX (encJmpRel32 0) lWrite b12
+      b14 = defLabelX lLoop b13
+      b15 = emitB (encMovRI32 RCX 10) b14
+      b16 = emitB (encXorRR RDX RDX) b15
+      b17 = emitB (encDivR RCX) b16
+      b18 = emitB (encMovRR R10 RDX) b17
+      b19 = emitB (encAddRI32 R10 48) b18
+      b20 = emitB (encStoreM8 R10 RSI 0) b19
+      b21 = emitB (encSubRI32 RSI 1) b20
+      b22 = emitB (encTestRR RAX RAX) b21
+      b23 = branchLocalX (encJccRel32 CNE 0) lLoop b22
+      b24 = defLabelX lWrite b23
+      b25 = emitB (encAddRI32 RSI 1) b24
+      b26 = emitB (encMovRR R10 RSP) b25
+      b27 = emitB (encSubRR R10 RSI) b26
+      b28 = emitB (encMovRR RDX R10) b27
+      b29 = emitB (encMovRI32 RDI 1) b28
+      b30 = emitB (encMovRI32 RAX 1) b29
+      b31 = emitB encSyscall b30
+   in emitB encRet b31
+
+-- | Print @RAX@ then @exit(0)@. No @ret@: the entry atom never returns.
+emitPrintAndExit :: AsmX -> AsmX
+emitPrintAndExit b =
+  let b1 = emitB (encMovRR RDI RAX) b
+      b2 = emitFixupX (encCallRel32 0) X86Rel32 printSymName 0 b1
+      b3 = emitB (encMovRI32 RDI 0) b2
+      b4 = emitB (encMovRI32 RAX 60) b3
+   in emitB encSyscall b4
+
+-- ------------------------------------------------------------ compile env
+
+-- | Register\/stack environment: function args spill to frame slots,
+-- @let@ scalars spill to frame slots, heap thunks map to memo cells.
+data Env = Env
+  { envRegs :: Map.Map MstgIdent Reg
+  , envSlots :: Map.Map MstgIdent Int
+  , envThunks :: Map.Map MstgIdent (Int, InfoId)
+  , envSelf :: String
+  , envInfoIds :: Map.Map String InfoId
+  }
+
+emptyEnv :: String -> Map.Map String InfoId -> Env
+emptyEnv self slots = Env Map.empty Map.empty Map.empty self slots
+
+lookupVar :: Env -> MstgIdent -> Either String (Either Reg Int)
+lookupVar env ident =
+  case Map.lookup ident (envRegs env) of
+    Just r -> Right (Left r)
+    Nothing -> case Map.lookup ident (envSlots env) of
+      Just off -> Right (Right off)
+      Nothing -> refuse ("unbound variable: " ++ show ident)
+
+-- | Move a variable into a register.
+emitVarMove :: Reg -> Either Reg Int -> AsmX -> AsmX
+emitVarMove dst (Left src)
+  | dst == src = id
+  | otherwise = emitB (encMovRR dst src)
+emitVarMove dst (Right off) = emitB (encMovLoad dst RBP off)
+
+-- | Spill @RAX@ into a frame slot.
+emitSpill :: Int -> AsmX -> AsmX
+emitSpill off = emitB (encMovStore RAX RBP off)
+
+-- ------------------------------------------------------------ literals
+
+parseNumberLit :: String -> Either String Word64
+parseNumberLit text =
+  case reads text :: [(Integer, String)] of
+    [(n, "")] | n >= 0 -> Right (fromIntegral (n :: Integer))
+    [(n, "")] -> Right (fromIntegral (fromIntegral n :: Int))
+    _ -> refuse ("bad numeric literal: " ++ text)
+
+litWord :: MstgLit -> Either String Word64
+litWord (NumberLit _ text) = parseNumberLit text
+litWord (CharLit text) = case text of
+  [c] -> Right (fromIntegral (fromEnum c))
+  _ -> refuse ("bad char literal: " ++ text)
+litWord NullAddrLit = Right 0
+litWord lit = refuse ("unsupported literal: " ++ show lit)
+
+-- | Evaluate an argument into a register (forcing thunks).
+emitArgInto :: Env -> Ctx -> Reg -> MstgArg -> AsmX -> Either String AsmX
+emitArgInto _ _ctx dst (MLitArg lit) b = do
+  v <- litWord lit
+  Right (emitB (encMovAbs64 dst v) b)
+emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
+
+-- ------------------------------------------------------------ primops
+
+-- | Lower one @MPrimOp@ into @RAX@. Scratch: @R10@, @R11@.
+emitPrimOp :: Env -> Ctx -> String -> [MstgArg] -> AsmX -> Either String AsmX
+emitPrimOp env ctx op args b = case (op, args) of
+  ("+#", [a, c]) -> arith encAddRR a c b
+  ("+#", _) -> refuse "arity: +# wants 2 args"
+  ("-#", [a, c]) -> arith encSubRR a c b
+  ("-#", _) -> refuse "arity: -# wants 2 args"
+  ("*#", [a, c]) -> arith encImulRR a c b
+  ("*#", _) -> refuse "arity: *# wants 2 args"
+  ("quotInt#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB encCqo b2
+    Right (emitB (encIdivR R11) b3)
+  ("quotInt#", _) -> refuse "arity: quotInt# wants 2 args"
+  ("quotWord#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB (encXorRR RDX RDX) b2
+    Right (emitB (encDivR R11) b3)
+  ("quotWord#", _) -> refuse "arity: quotWord# wants 2 args"
+  ("remInt#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB encCqo b2
+        b4 = emitB (encIdivR R11) b3
+    Right (emitB (encMovRR RAX RDX) b4)
+  ("remInt#", _) -> refuse "arity: remInt# wants 2 args"
+  ("remWord#", [a, c]) -> do
+    b1 <- evalBinOperands a c b
+    let b2 = emitB (encMovRR RAX R10) b1
+        b3 = emitB (encXorRR RDX RDX) b2
+        b4 = emitB (encDivR R11) b3
+    Right (emitB (encMovRR RAX RDX) b4)
+  ("remWord#", _) -> refuse "arity: remWord# wants 2 args"
+  ("negateInt#", [a]) -> do
+    b1 <- emitArgInto env ctx RAX a b
+    Right (emitB (encNegR RAX) b1)
+  ("negateInt#", _) -> refuse "arity: negateInt# wants 1 arg"
+  ("==#", [a, c]) -> cmpOp CE a c b
+  ("==#", _) -> refuse "arity: ==# wants 2 args"
+  ("/=#", [a, c]) -> cmpOp CNE a c b
+  ("/=#", _) -> refuse "arity: /=# wants 2 args"
+  ("<#", [a, c]) -> cmpOp CL a c b
+  ("<#", _) -> refuse "arity: <# wants 2 args"
+  ("<=#", [a, c]) -> cmpOp CLE a c b
+  ("<=#", _) -> refuse "arity: <=# wants 2 args"
+  (">#", [a, c]) -> cmpOp CG a c b
+  (">#", _) -> refuse "arity: ># wants 2 args"
+  (">=#", [a, c]) -> cmpOp CGE a c b
+  (">=#", _) -> refuse "arity: >=# wants 2 args"
+  ("andI#", [a, c]) -> arith encAndRR a c b
+  ("andI#", _) -> refuse "arity: andI# wants 2 args"
+  ("and#", [a, c]) -> arith encAndRR a c b
+  ("and#", _) -> refuse "arity: and# wants 2 args"
+  ("orI#", [a, c]) -> arith encOrRR a c b
+  ("orI#", _) -> refuse "arity: orI# wants 2 args"
+  ("or#", [a, c]) -> arith encOrRR a c b
+  ("or#", _) -> refuse "arity: or# wants 2 args"
+  ("xorI#", [a, c]) -> arith encXorRR a c b
+  ("xorI#", _) -> refuse "arity: xorI# wants 2 args"
+  ("xor#", [a, c]) -> arith encXorRR a c b
+  ("xor#", _) -> refuse "arity: xor# wants 2 args"
+  ("uncheckedIShl#", [a, c]) -> shiftOp encShlRI8 a c b
+  ("uncheckedIShl#", _) -> refuse "arity: uncheckedIShl# wants 2 args"
+  ("uncheckedIShr#", [a, c]) -> shiftOp encSarRI8 a c b
+  ("uncheckedIShr#", _) -> refuse "arity: uncheckedIShr# wants 2 args"
+  ("uncheckedShiftRL#", [a, c]) -> shiftOp encShrRI8 a c b
+  ("uncheckedShiftRL#", _) -> refuse "arity: uncheckedShiftRL# wants 2 args"
+  ("tagToEnum#", [a]) -> do
+    b1 <- emitArgInto env ctx RAX a b
+    Right b1
+  ("tagToEnum#", _) -> refuse "arity: tagToEnum# wants 1 arg"
+  ("dataToTagSmall#", [a]) -> do
+    b1 <- emitArgInto env ctx RAX a b
+    Right b1
+  ("dataToTagSmall#", _) -> refuse "arity: dataToTagSmall# wants 1 arg"
+  (name, _) -> refuse ("unsupported primop: " ++ name)
+  where
+    evalBinOperands a c b0 = do
+      b1 <- emitArgInto env ctx R10 a b0
+      let b2 = emitB (encMovStore R10 RBP primScratchSlot) b1
+      b3 <- emitArgInto env ctx R11 c b2
+      Right (emitB (encMovLoad R10 RBP primScratchSlot) b3)
+    arith enc a c b0 = do
+      b1 <- evalBinOperands a c b0
+      Right (emitB (encMovRR RAX R10) (emitB (enc R10 R11) b1))
+    cmpOp cond a c b0 = do
+      b1 <- evalBinOperands a c b0
+      let b2 = emitB (encCmpRR R10 R11) b1
+          b3 = emitB (encSetCC cond RAX) b2
+      Right (emitB (encMovzx8 RAX RAX) b3)
+    shiftOp enc a c b0 = do
+      b1 <- emitArgInto env ctx RAX a b0
+      v <- argConst c
+      Right (emitB (enc RAX (fromIntegral (v .&. 63))) b1)
+    argConst (MLitArg lit) = litWord lit
+    argConst (MVarArg _) = refuse "shift amount must be a literal"
+
+-- ------------------------------------------------------------ expressions
+
+-- | Resolve a callee to its GOT symbol. Locally-bound values are
+-- refused (no shadowing: a local applied as a function is outside the
+-- subset).
+resolveCall :: Env -> Ctx -> MstgIdent -> Either String String
+resolveCall env _ctx ident
+  | Map.member ident (envRegs env)
+      || Map.member ident (envSlots env)
+      || Map.member ident (envThunks env) =
+      refuse ("cannot apply a locally-bound value as a function: " ++ show ident)
+  | otherwise = case Map.lookup (miName ident) (envInfoIds env) of
+      Just _ -> Right ("fn." ++ miName ident)
+      Nothing -> refuse ("unknown call target: " ++ show ident)
+
+-- | Stage an argument vector into caller scratch slots @-8..-8*k@ so
+-- thunk forcing on later arguments never clobbers earlier lanes.
+stageArgs :: String -> Int -> Env -> Ctx -> [MstgArg] -> AsmX -> Either String AsmX
+stageArgs label maxArity env ctx args b0
+  | length args > maxArity = refuse label
+  | otherwise = go (0 :: Int) args b0
+  where
+    go _ [] b = Right b
+    go i (a : rest) b = do
+      b1 <- emitArgInto env ctx RAX a b
+      go (i + 1) rest (emitB (encMovStore RAX RBP (scratchOff i)) b1)
+
+-- | Load staged arguments into @argRegs@; arguments 7 and 8 additionally
+-- go to the outgoing area @[RSP+0]@\/@[RSP+8]@ and to our own incoming
+-- slots @[RBP+16]@\/@[RBP+24]@ (the tail loop re-reads them from there).
+emitCallArgs :: Env -> Ctx -> [MstgArg] -> AsmX -> Either String AsmX
+emitCallArgs env ctx args b0 = do
+  b1 <- stageArgs "call arity exceeds 8 arguments" 8 env ctx args b0
+  let n = length args
+      loadReg acc i = emitB (encMovLoad (argRegs !! i) RBP (scratchOff i)) acc
+      b2 = foldl loadReg b1 [0 .. min n 6 - 1]
+      storeStack acc i =
+        let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
+            a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 6))) a1
+         in emitB (encMovStore RAX RSP (8 * (i - 6))) a2
+      b3 = foldl storeStack b2 [6 .. n - 1]
+  Right b3
+
+-- | Emit a GOT-indirect call; tail self-calls become a loop jump.
+emitCall :: Env -> Ctx -> MstgIdent -> [MstgArg] -> Bool -> Int -> AsmX -> Either String AsmX
+emitCall env ctx fun args isTail loopLabel b
+  | isTail && notLocal && ("fn." ++ miName fun) == envSelf env = do
+      b1 <- emitCallArgs env ctx args b
+      Right (branchLocalX (encJmpRel32 0) loopLabel b1)
+  | Map.member fun (envThunks env) =
+      refuse ("cannot apply a thunk as a function: " ++ show fun)
+  | Map.member fun (envRegs env) || Map.member fun (envSlots env) =
+      emitApply env ctx fun args b
+  | otherwise = do
+      sym <- resolveCall env ctx fun
+      b1 <- emitCallArgs env ctx args b
+      Right (emitFixupX (encCallMemRip 0) X86Got32 sym 0 b1)
+  where
+    notLocal =
+      not (Map.member fun (envRegs env))
+        && not (Map.member fun (envSlots env))
+        && not (Map.member fun (envThunks env))
+
+-- | Generic closure application: the callee is a heap @KindFun@
+-- closure pointer. Loads the header, extracts the @InfoId@ with
+-- @SHR #32@, addresses @__ghc_entry_got@, and calls through the slot
+-- with the closure in @RDI@ and arguments from @RSI@.
+emitApply :: Env -> Ctx -> MstgIdent -> [MstgArg] -> AsmX -> Either String AsmX
+emitApply env ctx cloIdent args b = do
+  loc <- lookupVar env cloIdent
+  b1 <- stageArgs "closure application exceeds 7 arguments" 7 env ctx args b
+  let n = length args
+      b2 = emitVarMove RDI loc b1
+      loadA acc i = emitB (encMovLoad (applyRegs !! i) RBP (scratchOff i)) acc
+      b3 = foldl loadA b2 [0 .. min n 5 - 1]
+      storeS acc i =
+        let a1 = emitB (encMovLoad RAX RBP (scratchOff i)) acc
+            a2 = emitB (encMovStore RAX RBP (16 + 8 * (i - 5))) a1
+         in emitB (encMovStore RAX RSP (8 * (i - 5))) a2
+      b4 = foldl storeS b3 [5 .. n - 1]
+      b5 = emitB (encMovLoad R10 RDI 0) b4
+      b6 = emitB (encShrRI8 R10 32) b5
+      b7 = emitFixupX (encLeaRip R11 0) X86Got32 ghcEntryGotX86 0 b6
+      b8 = emitB (encMovSIBLoad R11 R11 R10 3) b7
+  Right (emitB (encCallR R11) b8)
+
+-- | Move a variable (or force a thunk variable) into a register.
+-- Forcing a thunk loads its self-contained cell into @RDI@ and calls
+-- the stub through @__ghc_entry_got[stubSlot]@; the result is in @RAX@.
+emitVarInto :: Env -> Ctx -> Reg -> MstgIdent -> AsmX -> Either String AsmX
+emitVarInto env ctx dst ident b =
+  case Map.lookup ident (envThunks env) of
+    Just (cellOff, stubSlot) -> do
+      sym <- maybe (refuse "internal: thunk stub symbol missing") Right (Map.lookup stubSlot (ctxStubSyms ctx))
+      let b1 = emitB (encMovLoad RDI RBP cellOff) b
+          b2 = emitFixupX (encCallMemRip 0) X86Got32 sym 0 b1
+      Right (if dst == RAX then b2 else emitB (encMovRR dst RAX) b2)
+    Nothing -> do
+      loc <- lookupVar env ident
+      Right (emitVarMove dst loc b)
+
+-- | Expression lowering. Result lands in @RAX@ (tuples: @RAX@, @RDX@,
+-- @RCX@, @R8@). 'isTail' enables self-tail-call loops to 'loopLabel'.
+emitExpr :: Env -> MstgExpr -> Bool -> Int -> Ctx -> AsmX -> Either String AsmX
+emitExpr env expr isTail loopLabel ctx b = case expr of
+  MLit lit -> do
+    v <- litWord lit
+    Right (emitB (encMovAbs64 RAX v) b)
+  MVar ident -> emitVarInto env ctx RAX ident b
+  MApp fun args -> emitCall env ctx fun args isTail loopLabel b
+  MDirectCall fun args _ -> emitCall env ctx fun args isTail loopLabel b
+  MPureRecCall fun args _ _ -> emitCall env ctx fun args isTail loopLabel b
+  MOp (MPrimOp name) args _ _ -> emitPrimOp env ctx name args b
+  MOp op _ _ _ -> refuse ("unsupported operation: " ++ show op)
+  MUnboxedReturn _ args -> emitTupleArgs env ctx args b
+  MLet rec binds body -> emitLet env rec binds body isTail loopLabel ctx b
+  MLetNoEscape rec binds body -> emitLet env rec binds body isTail loopLabel ctx b
+  MCase scrut bndr altType alts -> emitCase env scrut bndr altType alts isTail loopLabel ctx b
+  MCon con args -> emitAllocCon env ctx con args b
+  MAllocCon _ con args -> emitAllocCon env ctx con args b
+  MTick _ inner -> emitExpr env inner isTail loopLabel ctx b
+  MChargeBytes _ inner -> emitExpr env inner isTail loopLabel ctx b
+  MSpeculativeEval _ fast _ -> emitExpr env fast isTail loopLabel ctx b
+  MAllocSelector n con scrut -> emitSelector env ctx n con scrut b
+  MRegionVirtualCon con args -> emitAllocCon env ctx con args b
+  MTmcLoop {} -> refuse "MTmcLoop needs --opt-mstg worker-tier desugaring first"
+  MManagedSlice {} -> refuse "MManagedSlice is outside the native subset"
+  MSimdCountedLoop {} -> refuse "MSimdCountedLoop is outside the native subset"
+  MMakeHaskellWeak {} -> refuse "MMakeHaskellWeak is outside the native subset"
+
+emitTupleArgs :: Env -> Ctx -> [MstgArg] -> AsmX -> Either String AsmX
+emitTupleArgs env ctx args b0 = do
+  b1 <- stageArgs "unboxed tuple exceeds 4 lanes" 4 env ctx args b0
+  let n = length args
+  Right (foldl (\acc i -> emitB (encMovLoad (laneRegs !! i) RBP (scratchOff i)) acc) b1 [0 .. n - 1])
+
+-- | Single-field selector: @rax = payload[n]@ of the heap object.
+-- Applied to a thunk variable this projects the memo cell itself
+-- (never forcing), which is the sanctioned primitive for observing
+-- memo state (@done@).
+emitSelector :: Env -> Ctx -> Int -> MstgIdent -> MstgArg -> AsmX -> Either String AsmX
+emitSelector env ctx n _con scrut b = case scrut of
+  MVarArg ident -> case Map.lookup ident (envThunks env) of
+    Just (cellOff, _) ->
+      Right
+        ( emitB (encMovLoad RAX R10 (8 * (n + 1)))
+            (emitB (encMovLoad R10 RBP cellOff) b)
+        )
+    Nothing -> strictPath
+  MLitArg _ -> refuse "selector over a literal is outside the native subset"
+  where
+    strictPath = do
+      b1 <- emitArgInto env ctx R10 scrut b
+      Right (emitB (encMovLoad RAX R10 (8 * (n + 1))) b1)
+
+-- ------------------------------------------------------------ module context
+
+-- | Per-constructor layout: 'InfoId', tag, closure kind.
+data ConInfo = ConInfo
+  { ciId :: InfoId
+  , ciTag :: Word16
+  , ciKind :: ClosureKind
+  }
+  deriving (Eq, Show)
+
+-- | A captured variable: the ident plus the stub slot when the capture
+-- is itself a (cell-pointer) thunk, 'Nothing' for strict values.
+type Capture = (MstgIdent, Maybe InfoId)
+
+-- | Module-level lowering context (everything 'emitExpr' needs beyond 'Env').
+data Ctx = Ctx
+  { ctxArch :: ArchABI
+  , ctxConInfo :: Map.Map String ConInfo
+  , ctxFunSlots :: Map.Map String InfoId
+  -- | Let-thunk stubs keyed by @show body@:
+  -- @(stubSym, InfoId, body, captures)@.
+  , ctxThunkMap :: Map.Map String (String, InfoId, MstgExpr, [Capture])
+  , ctxSelTargets :: [MstgIdent]
+  -- | Stub 'InfoId' to stub symbol (for thunk-forcing calls).
+  , ctxStubSyms :: Map.Map InfoId String
+  }
+
+-- | True when a zero-arg @let@ binding needs a heap memo cell: lifted
+-- (@ptr@\/@lifted@) bindings or bindings explicitly inspected via a selector.
+-- Unlifted scalar (@int@\/@word@) bindings evaluate strictly into frame slots.
+needsHeapThunk :: [MstgIdent] -> MstgBinder -> Bool
+needsHeapThunk selIds b =
+  binderReps b `elem` [[MstgRep "ptr"], [MstgRep "lifted"]]
+    || binderIdent b `elem` selIds
+
+-- | Collect variables scrutinized by @MAllocSelector@\/@MSelector@.
+collectSelectorTargets :: MstgExpr -> [MstgIdent]
+collectSelectorTargets expr = case expr of
+  MAllocSelector _ _ (MVarArg i) -> [i]
+  MLet _ binds body -> concatMap rhsSels binds ++ collectSelectorTargets body
+  MLetNoEscape _ binds body -> concatMap rhsSels binds ++ collectSelectorTargets body
+  MCase scrut _ _ alts -> collectSelectorTargets scrut ++ concatMap (\(MstgAlt _ _ rhs) -> collectSelectorTargets rhs) alts
+  MTick _ inner -> collectSelectorTargets inner
+  MChargeBytes _ inner -> collectSelectorTargets inner
+  MSpeculativeEval _ fast fallback -> collectSelectorTargets fast ++ collectSelectorTargets fallback
+  _ -> []
+  where
+    rhsSels (MstgBind _ rhs) = case rhs of
+      MSelector _ _ (MVarArg i) -> [i]
+      MClosure _ _ _ _ body _ _ -> collectSelectorTargets body
+      MThunk inner -> collectSelectorTargets inner
+      MSingleEntry inner -> collectSelectorTargets inner
+      _ -> []
+
+-- | All top-level function binders in a module (refuses non-function items).
+collectFns :: MstgModule -> Either String [(MstgBinder, MstgRhs)]
+collectFns mm = concat <$> mapM itemFns (mstgItems mm)
+  where
+    itemFns (MBindGroup _ binds) = mapM bindFn binds
+    itemFns (MStringItem b _) = refuse ("string items are outside the native subset: " ++ miName (binderIdent b))
+    bindFn (MstgBind b rhs@(MClosure {})) = Right (b, rhs)
+    bindFn (MstgBind b _) = refuse ("top-level non-function binding is outside the native subset: " ++ miName (binderIdent b))
+
+-- | Walk an expression collecting heap let-thunk bodies (@show@-keyed).
+collectThunks :: [MstgIdent] -> MstgExpr -> [(String, MstgExpr)]
+collectThunks selIds expr = case expr of
+  MLet _ binds body -> concatMap rhsThunks binds ++ collectThunks selIds body
+  MLetNoEscape _ binds body -> concatMap rhsThunks binds ++ collectThunks selIds body
+  MCase scrut _ _ alts -> collectThunks selIds scrut ++ concatMap (\(MstgAlt _ _ rhs) -> collectThunks selIds rhs) alts
+  MTick _ inner -> collectThunks selIds inner
+  MChargeBytes _ inner -> collectThunks selIds inner
+  MSpeculativeEval _ fast fallback -> collectThunks selIds fast ++ collectThunks selIds fallback
+  _ -> []
+  where
+    rhsThunks (MstgBind b rhs) = case rhs of
+      MClosure _ _ _ [] body _ _
+        | needsHeapThunk selIds b -> (show body, body) : collectThunks selIds body
+        | otherwise -> collectThunks selIds body
+      MThunk inner
+        | needsHeapThunk selIds b -> (show inner, inner) : collectThunks selIds inner
+        | otherwise -> collectThunks selIds inner
+      MSingleEntry inner
+        | needsHeapThunk selIds b -> (show inner, inner) : collectThunks selIds inner
+        | otherwise -> collectThunks selIds inner
+      MClosure _ _ _ _ body _ _ -> collectThunks selIds body
+      _ -> []
+
+-- ------------------------------------------------------------ let / case / con
+
+-- | Exactly one slot, or an internal error.
+singleSlot :: [Int] -> Either String Int
+singleSlot [off] = Right off
+singleSlot _ = refuse "internal: slot allocation mismatch"
+
+allocSlots :: Env -> Int -> Either String [Int]
+allocSlots env n = do
+  let used = Map.size (envSlots env) + Map.size (envThunks env)
+  if used + n > maxSlots
+    then refuse "frame overflow: too many live let-bound scalars"
+    else Right [userOff (used + i) | i <- [0 .. n - 1]]
+
+-- | Lower @let@\/@let-no-escape@. Strict values spill to frame slots;
+-- zero-argument closures become memoized GOT-forced thunk cells.
+emitLet :: Env -> Bool -> [MstgBind] -> MstgExpr -> Bool -> Int -> Ctx -> AsmX -> Either String AsmX
+emitLet env rec binds body isTail loopLabel ctx b
+  | rec = refuse "recursive let is outside the native subset (use top-level recursion)"
+  | otherwise = do
+      offs <- allocSlots env (length binds)
+      (env2, b2) <- bindAll env offs binds b
+      emitExpr env2 body isTail loopLabel ctx b2
+  where
+    bindAll e [] [] acc = Right (e, acc)
+    bindAll e (off : rest) (MstgBind binder rhs : more) acc = do
+      (e2, acc2) <- bindOne e off binder rhs acc
+      bindAll e2 rest more acc2
+    bindAll _ _ _ _ = refuse "internal: let slot/bind count mismatch"
+    bindOne e off binder rhs acc = case rhs of
+      MClosure _ _ _ (_ : _) _ _ _ -> refuse ("local function is outside the native subset: " ++ miName (binderIdent binder))
+      MClosure _ _ _ [] fbody _ _ -> bindZeroArg e off binder fbody acc
+      MThunk fbody -> bindZeroArg e off binder fbody acc
+      MSingleEntry fbody -> bindZeroArg e off binder fbody acc
+      MConRhs _ con args _ -> do
+        b1 <- emitAllocCon e ctx con args acc
+        Right (e {envSlots = Map.insert (binderIdent binder) off (envSlots e)}, emitSpill off b1)
+      MSelector n con scrut -> do
+        b1 <- emitSelector e ctx n con scrut acc
+        Right (e {envSlots = Map.insert (binderIdent binder) off (envSlots e)}, emitSpill off b1)
+    bindZeroArg e off binder fbody acc
+      | needsHeapThunk (ctxSelTargets ctx) binder = bindThunk e off binder fbody acc
+      | otherwise = do
+          b1 <- emitExpr e fbody False 0 ctx acc
+          Right (e {envSlots = Map.insert (binderIdent binder) off (envSlots e)}, emitSpill off b1)
+    bindThunk e off binder fbody acc = do
+      let key = show fbody
+      (_, stubSlot, _, caps) <- maybe (refuse "internal: thunk stub missing") Right (Map.lookup key (ctxThunkMap ctx))
+      let hdr = packClosureHeader stubSlot 0 KindThunk
+          b1 = emitB (encMovAbs64 R10 hdr) acc
+          b2 = emitB (encMovStore R10 R15 0) b1
+          b3 = emitB (encMovRI32 R10 0) b2
+          b4 = emitB (encMovStore R10 R15 8) b3
+          b5 = emitB (encMovStore R10 R15 16) b4
+      (_, bCaps) <- storeThunkCaps e (0 :: Int) caps b5
+      let cellBytes = 24 + 8 * length caps
+          b6 = emitB (encMovStore R15 RBP off) bCaps
+          b7 = emitB (encAddRI32 R15 (fromIntegral cellBytes)) b6
+          e2 = e {envThunks = Map.insert (binderIdent binder) (off, stubSlot) (envThunks e)}
+      Right (e2, b7)
+    storeThunkCaps e2 _ [] acc = Right (e2, acc)
+    storeThunkCaps e2 idx ((ident, mbStub) : rest) acc = do
+      acc1 <- case mbStub of
+        Just _ -> case Map.lookup ident (envThunks e2) of
+          Just (cellOff, _) -> Right (emitB (encMovLoad R10 RBP cellOff) acc)
+          Nothing -> refuse ("thunk capture shape mismatch: " ++ show ident)
+        Nothing -> do
+          loc <- lookupVar e2 ident
+          Right (emitVarMove R10 loc acc)
+      storeThunkCaps e2 (idx + 1) rest (emitB (encMovStore R10 R15 (24 + 8 * idx)) acc1)
+
+-- | Lower @case@: unboxed comparisons, ADT tag dispatch, tuple
+-- lanes, and default fallthrough. Payload binders spill to frame slots.
+emitCase :: Env -> MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt] -> Bool -> Int -> Ctx -> AsmX -> Either String AsmX
+emitCase env scrut bndr altType alts isTail loopLabel ctx b = case altType of
+  MMultiAlt _ -> emitTupleCase env scrut bndr alts isTail loopLabel ctx b
+  MAlgAlt _ -> emitTagCase env scrut bndr alts isTail loopLabel ctx b
+  MPrimAlt _ -> emitPrimCase env scrut bndr alts isTail loopLabel ctx b
+  MPolyAlt -> emitPrimCase env scrut bndr alts isTail loopLabel ctx b
+
+emitTupleCase :: Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Int -> Ctx -> AsmX -> Either String AsmX
+emitTupleCase env scrut _bndr alts isTail loopLabel ctx b = case alts of
+  [MstgAlt MDefaultAlt binders rhs] -> do
+    b1 <- emitExpr env scrut False 0 ctx b
+    bindTuple env binders rhs b1
+  _ -> refuse "unboxed-tuple case wants a single default alternative"
+  where
+    bindTuple e binders rhs acc = do
+      if length binders > 4
+        then refuse "unboxed tuple exceeds 4 lanes"
+        else Right ()
+      offs <- allocSlots e (length binders)
+      let pairs = zip [0 ..] offs
+          e2 =
+            e
+              { envSlots =
+                  Map.fromList (zip (map binderIdent binders) offs)
+                    `Map.union` envSlots e
+              }
+          acc1 = foldl storeLane acc pairs
+          storeLane a (i, off) = emitB (encMovStore (laneRegs !! i) RBP off) a
+      emitExpr e2 rhs isTail loopLabel ctx acc1
+
+-- | Lower @case@ on an unboxed scalar: @MLitAlt@ chains plus an
+-- optional trailing @MDefaultAlt@. The scrutinee spills to a frame
+-- slot first so every alternative observes the same value.
+emitPrimCase :: Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Int -> Ctx -> AsmX -> Either String AsmX
+emitPrimCase env scrut bndr alts isTail loopLabel ctx b = do
+  b1 <- emitExpr env scrut False 0 ctx b
+  offs0 <- allocSlots env 1
+  off <- singleSlot offs0
+  let b2 = emitSpill off b1
+      e0 = env {envSlots = Map.insert (binderIdent bndr) off (envSlots env)}
+      (lEnd, b3) = newLabelX b2
+  emitAlts e0 off lEnd alts b3
+  where
+    emitAlts _ _ lEnd [] acc = Right (defLabelX lEnd acc)
+    emitAlts e off lEnd (MstgAlt MDefaultAlt binders rhs : rest) acc = do
+      (e2, acc1) <- bindExtra e binders off acc
+      acc2 <- emitExpr e2 rhs isTail loopLabel ctx acc1
+      emitAlts e off lEnd rest (branchLocalX (encJmpRel32 0) lEnd acc2)
+    emitAlts e off lEnd (MstgAlt (MLitAlt lit) binders rhs : rest) acc = do
+      v <- litWord lit
+      (e2, acc1) <- bindExtra e binders off acc
+      let (lNext, acc2) = newLabelX acc1
+          acc3 = cmpLit off v lNext acc2
+      acc4 <- emitExpr e2 rhs isTail loopLabel ctx acc3
+      emitAlts e off lEnd rest (defLabelX lNext (branchLocalX (encJmpRel32 0) lEnd acc4))
+    emitAlts _ _ _ (MstgAlt (MDataAlt _) _ _ : _) _ =
+      refuse "data alternative in an unboxed case (use MAlgAlt)"
+    cmpLit slot v lNext acc =
+      let sv = fromIntegral v :: Int
+          acc0 = emitB (encMovLoad R10 RBP slot) acc
+       in if sv >= -128 && sv <= 127
+            then branchLocalX (encJccRel32 CNE 0) lNext (emitB (encCmpRI8 R10 (fromIntegral sv)) acc0)
+            else
+              if sv >= -2147483648 && sv <= 2147483647
+                then branchLocalX (encJccRel32 CNE 0) lNext (emitB (encCmpRI32 R10 (fromIntegral sv)) acc0)
+                else
+                  branchLocalX (encJccRel32 CNE 0) lNext
+                    ( emitB (encCmpRR R10 R11)
+                        (emitB (encMovLoad R10 RBP slot) (emitB (encMovAbs64 R11 v) acc))
+                    )
+    bindExtra e [] _ acc = Right (e, acc)
+    bindExtra e (binder : _) slot acc = do
+      offs2 <- allocSlots e 1
+      off2 <- singleSlot offs2
+      let acc1 = emitB (encMovStore R10 RBP off2) (emitB (encMovLoad R10 RBP slot) acc)
+      Right (e {envSlots = Map.insert (binderIdent binder) off2 (envSlots e)}, acc1)
+
+-- | Lower @case@ on a heap constructor: load the header, shift out
+-- the tag, chain @MDataAlt@ comparisons, fall through to @MDefaultAlt@.
+-- Payload fields spill to frame slots inside each matched arm.
+emitTagCase :: Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Int -> Ctx -> AsmX -> Either String AsmX
+emitTagCase env scrut bndr alts isTail loopLabel ctx b = do
+  b1 <- emitExpr env scrut False 0 ctx b
+  ptrOffs <- allocSlots env 1
+  ptrOff <- singleSlot ptrOffs
+  let b2 = emitSpill ptrOff b1
+      e0 = env {envSlots = Map.insert (binderIdent bndr) ptrOff (envSlots env)}
+      (lEnd, b3) = newLabelX b2
+  emitAlts e0 ptrOff lEnd alts b3
+  where
+    emitAlts _ _ lEnd [] acc = Right (defLabelX lEnd acc)
+    emitAlts e ptrOff lEnd (MstgAlt MDefaultAlt binders rhs : rest) acc = do
+      let accPtr = emitB (encMovLoad R10 RBP ptrOff) acc
+      (e2, acc1) <- bindPayload e binders accPtr
+      acc2 <- emitExpr e2 rhs isTail loopLabel ctx acc1
+      emitAlts e ptrOff lEnd rest (branchLocalX (encJmpRel32 0) lEnd acc2)
+    emitAlts e ptrOff lEnd (MstgAlt (MDataAlt con) binders rhs : rest) acc = do
+      ConInfo _ tag _ <- maybe (refuse ("unknown constructor: " ++ miName con)) Right (Map.lookup (miName con) (ctxConInfo ctx))
+      let (lNext, acc0) = newLabelX acc
+          accPtr = emitB (encMovLoad R10 RBP ptrOff) acc0
+          accHdr = emitB (encMovLoad R11 R10 0) accPtr
+          accShr = emitB (encShrRI8 R11 8) accHdr
+          accMsk = emitB (encAndRI32 R11 0xFFFF) accShr
+          accCmp = branchLocalX (encJccRel32 CNE 0) lNext (emitB (encCmpRI32 R11 (fromIntegral tag)) accMsk)
+      (e2, acc1) <- bindPayload e binders accCmp
+      acc2 <- emitExpr e2 rhs isTail loopLabel ctx acc1
+      emitAlts e ptrOff lEnd rest (defLabelX lNext (branchLocalX (encJmpRel32 0) lEnd acc2))
+    emitAlts _ _ _ (MstgAlt (MLitAlt _) _ _ : _) _ =
+      refuse "literal alternative in an algebraic case (use MPrimAlt)"
+    bindPayload e [] acc = Right (e, acc)
+    bindPayload e binders acc = do
+      offs <- allocSlots e (length binders)
+      let pairs = zip binders offs
+          e2 = e {envSlots = foldr (\(bd, off) m -> Map.insert (binderIdent bd) off m) (envSlots e) pairs}
+          emitLoad a (bd, off) =
+            emitB (encMovStore R11 RBP off)
+              (emitB (encMovLoad R11 R10 (8 * (fieldIndex bd binders + 1))) a)
+      Right (e2, foldl emitLoad acc pairs)
+
+-- | Position of a binder in its alternative's binder list.
+fieldIndex :: MstgBinder -> [MstgBinder] -> Int
+fieldIndex bd = go 0
+  where
+    go _ [] = 0
+    go n (x : xs)
+      | binderIdent x == binderIdent bd = n
+      | otherwise = go (n + 1) xs
+
+-- ------------------------------------------------------------ functions
+
+-- | Frame prologue: @push RBP; mov RBP,RSP; sub RSP,336@.
+emitPrologue :: AsmX -> AsmX
+emitPrologue b0 =
+  let b1 = emitB (encPush RBP) b0
+      b2 = emitB (encMovRR RBP RSP) b1
+   in emitB (encSubRI32 RSP (fromIntegral frameBytes)) b2
+
+-- | Frame epilogue: restore @RSP@, @pop RBP@, @ret@.
+emitEpilogue :: AsmX -> AsmX
+emitEpilogue b0 =
+  let b1 = emitB (encMovRR RSP RBP) b0
+      b2 = emitB (encPop RBP) b1
+   in emitB encRet b2
+
+funSym :: MstgIdent -> String
+funSym ident = "fn." ++ miName ident
+
+-- | Emit one top-level function atom. Entry atoms get the @mmap@
+-- prelude plus print-and-exit; workers get a plain frame and @ret@.
+emitFunction :: ArchABI -> Ctx -> Bool -> MstgBinder -> MstgRhs -> Either String (CodeAtom, [X86Fixup])
+emitFunction arch ctx isEntry binder rhs = case rhs of
+  MClosure _ _ _ args body _ _ -> do
+    let sym = funSym (binderIdent binder)
+        name = miName (binderIdent binder)
+    if length args > 8
+      then refuse ("function arity exceeds 8 arguments: " ++ name)
+      else Right ()
+    let env0 = emptyEnv sym (ctxFunSlots ctx)
+        b0 = emitPrologue emptyAsmX
+        b1 = if isEntry then buildMmapPreludeX b0 else b0
+    offs <- allocSlots env0 (length args)
+    let (lLoop, b1a) = newLabelX b1
+        b2 = defLabelX lLoop b1a
+        b4 = foldl spillArg b2 (zip [0 ..] offs)
+        spillArg acc (i, off)
+          | i < length argRegs = emitB (encMovStore (argRegs !! i) RBP off) acc
+          | otherwise = emitB (encMovStore RAX RBP off) (emitB (encMovLoad RAX RBP (16 + 8 * (i - 6))) acc)
+        env1 =
+          env0
+            { envSlots =
+                Map.fromList (zip (map binderIdent args) offs)
+                  `Map.union` envSlots env0
+            }
+    b5 <- emitExpr env1 body True lLoop ctx b4
+    let b6 = if isEntry then emitPrintAndExit b5 else emitEpilogue b5
+    (code, rawFix) <- finishAsmX b6
+    let aid = if isEntry then "prog." ++ name ++ ".entry" else sym
+        exports = if isEntry then ["main", "_main", sym] else [sym]
+    Right (mkAtom arch aid code B.empty 16 [] exports [], [X86Fixup o k t ad | (o, k, t, ad) <- rawFix])
+  _ -> refuse ("top-level right-hand side is not a function: " ++ miName (binderIdent binder))
+
+-- | Emit one let-thunk force stub: @RDI@ carries the cell pointer
+-- (flat captures stored at @[RDI, #24 + 8*i]@); the fast path returns
+-- @[RDI, #8]@ immediately when @[RDI, #16] != 0@, and the slow path
+-- loads captures into frame slots, evaluates the body, and memoizes
+-- the result.
+emitStub :: ArchABI -> Ctx -> String -> InfoId -> MstgExpr -> [Capture] -> Either String (CodeAtom, [X86Fixup])
+emitStub arch ctx sym _iid body caps = do
+  let env0 = emptyEnv sym (ctxFunSlots ctx)
+      b0 = emitPrologue emptyAsmX
+      b1 = emitB (encMovLoad R10 RDI 16) b0
+      b2 = emitB (encTestRR R10 R10) b1
+      (lHit, b3) = newLabelX b2
+      b4 = branchLocalX (encJccRel32 CNE 0) lHit b3
+      -- In-frame cell spill: nested stubs and callees own deeper frames,
+      -- so they can never clobber this slot.
+      b5 = emitB (encMovStore RDI RBP tmpSlot) b4
+  (env1, bCaps) <- spillCaptures env0 (0 :: Int) caps b5
+  b6 <- emitExpr env1 body False 0 ctx bCaps
+  let b7 = emitB (encMovLoad RDI RBP tmpSlot) b6
+      b8 = emitB (encMovStore RAX RDI 8) b7
+      b9 = emitB (encMovRI32 R10 1) b8
+      b10 = emitB (encMovStore R10 RDI 16) b9
+      b11 = defLabelX lHit b10
+      b12 = emitB (encMovLoad RAX RDI 8) b11
+      b13 = emitEpilogue b12
+  (code, rawFix) <- finishAsmX b13
+  Right (mkAtom arch sym code B.empty 16 [] [sym] [], [X86Fixup o k t ad | (o, k, t, ad) <- rawFix])
+  where
+    spillCaptures e _ [] acc = Right (e, acc)
+    spillCaptures e idx ((ident, mbStub) : rest) acc = do
+      offs1 <- allocSlots e 1
+      off <- singleSlot offs1
+      let accLoad = emitB (encMovLoad R10 RDI (24 + 8 * idx)) acc
+          acc1 = emitB (encMovStore R10 RBP off) accLoad
+          e1 = case mbStub of
+            Just slot -> e {envThunks = Map.insert ident (off, slot) (envThunks e)}
+            Nothing -> e {envSlots = Map.insert ident off (envSlots e)}
+      spillCaptures e1 (idx + 1) rest acc1
+
+-- ------------------------------------------------------------ driver
+
+-- | Entry-binder selection: @--entry@ name, else @main@, else the first
+-- top-level function.
+selectEntry :: String -> [MstgBinder] -> Either String MstgBinder
+selectEntry want binders =
+  case [b | b <- binders, miName (binderIdent b) == want] of
+    (b : _) -> Right b
+    []
+      | want == "main" -> case binders of
+          (b : _) -> Right b
+          [] -> refuse "module has no top-level functions"
+      | otherwise -> refuse ("entry function not found: " ++ want)
+
+-- | Pointer-position bitmap for a constructor layout: bit @i@ set when field
+-- @i@ is a heap reference. Scalar spellings are @int@\/@word@\/@char@\/
+-- @bool@\/@float@\/@double@ (sized variants included); everything else is a
+-- heap reference.
+conBitmap :: MstgConLayout -> Word64
+conBitmap layout = case layout of
+  UnboxedLayout _ -> 0
+  FieldReps reps -> go 0 0 reps
+    where
+      go _ acc [] = acc
+      go i acc (r : rs)
+        | isScalarRep (repSpelling r) = go (i + 1) acc rs
+        | otherwise = go (i + 1) (acc .|. (1 `shiftL` i)) rs
+      isScalarRep s =
+        s `elem` ["int", "word", "char", "bool", "float", "double"]
+          || s `elem` ["int8", "int16", "int32", "int64", "word8", "word16", "word32", "word64"]
+
+-- | 'KindFun' for function-typed constructors, 'KindCon' otherwise.
+conKind :: MstgDataCon -> ClosureKind
+conKind (MstgDataCon con tycon _ _ _)
+  | miName tycon `elem` ["Fun", "PAP", "Closure"] = KindFun
+  | take 5 (miName con) == "MkFun" = KindFun
+  | take 5 (miName con) == "MkPap" = KindFun
+  | otherwise = KindCon
+
+-- | Compile with an explicit entry-binder name.
+compileX86ModuleWithEntry :: ArchABI -> String -> MstgModule -> Either String CompiledX86
+compileX86ModuleWithEntry arch entryName mm = do
+  checkArch arch
+  fns <- collectFns mm
+  let binders = map fst fns
+  entryBinder <- selectEntry entryName binders
+  let entryStr = miName (binderIdent entryBinder)
+      fnNames = [miName (binderIdent b) | b <- binders]
+      allSorted = nubStr (sortStr fnNames)
+      fnEdges =
+        Map.fromList
+          [ ( miName (binderIdent b)
+            , [miName i | i <- freeVarsExpr body, i `notElem` map binderIdent args, miName i `elem` allSorted]
+            )
+          | (b, MClosure _ _ _ args body _ _) <- fns
+          ]
+      hasFunCon = any (\dc -> conKind dc == KindFun) (mstgDataCons mm)
+      directlyCalled = concat (Map.elems fnEdges)
+      funConTargets =
+        if not hasFunCon
+          then []
+          else [miName (binderIdent b) | (b, MClosure _ _ _ (arg0 : _) _ _ _) <- fns, miName (binderIdent b) /= entryStr, miName (binderIdent b) `notElem` directlyCalled, binderReps arg0 == [MstgRep "ptr"]]
+      reachSet = reachFrom fnEdges [] (entryStr : funConTargets)
+      reachOrdered = entryStr : filter (/= entryStr) (filter (`elem` reachSet) allSorted)
+      unreachOrdered = filter (`notElem` reachOrdered) allSorted
+      bodies = [(b, body) | (b, MClosure _ _ _ _ body _ _) <- fns]
+      selIds = concatMap (collectSelectorTargets . snd) bodies
+      reachBodies = [(b, body) | (b, body) <- bodies, miName (binderIdent b) `elem` reachOrdered]
+      allThunkPairs = concatMap (collectThunks selIds . snd) bodies
+      allThunkKeys = nubStr (map fst allThunkPairs)
+      reachThunkKeys = nubStr (concatMap (map fst . collectThunks selIds . snd) reachBodies)
+      unreachThunkKeys = filter (`notElem` reachThunkKeys) allThunkKeys
+      nReachFns = length reachOrdered
+      nReachThunks = length reachThunkKeys
+      nUnreachFns = length unreachOrdered
+      nAllThunks = length allThunkKeys
+      funIds =
+        Map.fromList
+          ( zip reachOrdered ([0 ..] :: [InfoId])
+              ++ zip unreachOrdered ([fromIntegral (nReachFns + nReachThunks) ..] :: [InfoId])
+          )
+      stubIds =
+        Map.fromList
+          ( zip reachThunkKeys ([fromIntegral nReachFns ..] :: [InfoId])
+              ++ zip unreachThunkKeys ([fromIntegral (nReachFns + nReachThunks + nUnreachFns) ..] :: [InfoId])
+          )
+      nFns = nReachFns + nUnreachFns
+      nThunks = nAllThunks
+  -- Flat-closure capture classification: every let-thunk body maps to its
+  -- locally-free variables (globals resolve directly and need no passing).
+  let conNames = [miName con | MstgDataCon con _ _ _ _ <- mstgDataCons mm]
+      globals = fnNames ++ conNames
+  capMap <- classifyThunkCaptures selIds globals stubIds fns
+  -- Constructor table: declared tags, kinds, bitmaps; ids follow stubs.
+  conInfos <- assignCons (fromIntegral (nFns + nThunks)) (mstgDataCons mm)
+  let resolveConIid dc defIid
+        | conKind dc == KindFun =
+            let explicit = drop 6 (miName (case dc of MstgDataCon c _ _ _ _ -> c))
+             in case Map.lookup explicit funIds of
+                  Just fiid -> fiid
+                  Nothing -> case funConTargets of
+                    (fn0 : _) -> Map.findWithDefault defIid fn0 funIds
+                    [] -> defIid
+        | otherwise = defIid
+      conMap = Map.fromList [(miName con, ConInfo (resolveConIid dc iid) tag (conKind dc)) | (dc@(MstgDataCon con _ _ _ _), (iid, tag)) <- conInfos]
+  thunkSpecs <- mapM (mkThunkSpec stubIds capMap allThunkPairs) (zip [(0 :: Int) ..] (reachThunkKeys ++ unreachThunkKeys))
+  let stubSymMap = Map.fromList [(iid, sym) | (_, (sym, iid, _, _)) <- thunkSpecs]
+      ctx =
+        Ctx
+          { ctxArch = arch
+          , ctxConInfo = conMap
+          , ctxFunSlots = funIds
+          , ctxThunkMap = Map.fromList thunkSpecs
+          , ctxSelTargets = selIds
+          , ctxStubSyms = stubSymMap
+          }
+  -- Registry: functions, then thunk stubs, then constructors.
+  reg0 <- buildRegistry fns funIds
+  reg1 <- buildThunkRegistry (Map.toList (ctxThunkMap ctx)) reg0
+  reg2 <- buildConRegistry conInfos reg1
+  let cold = coldTableToBytes (regEntries reg2)
+      reachStubSyms = [sym | k <- reachThunkKeys, Just (sym, _, _, _) <- [Map.lookup k (ctxThunkMap ctx)]]
+      gotSyms = [funSymByName n | n <- reachOrdered] ++ reachStubSyms
+  (printAtom, printFix) <- buildPrintAtomX86 arch
+  fnResults <- mapM (emitFn ctx entryStr) fns
+  stubResults <- mapM (emitStubA ctx) (Map.toList (ctxThunkMap ctx))
+  let pairAtoms = fnResults ++ stubResults
+      atoms = map fst pairAtoms ++ [printAtom]
+      fixmap = Map.fromList ([(atomId a, fx) | (a, fx) <- pairAtoms] ++ [(atomId printAtom, printFix)])
+      store = Map.fromList [(atomId a, a) | a <- atoms]
+  Right
+    ( CompiledX86
+        { cxAtoms = atoms
+        , cxStore = store
+        , cxRegistry = reg2
+        , cxColdBytes = cold
+        , cxGotSyms = gotSyms
+        , cxEntry = x86EntryFor arch
+        , cxFixups = fixmap
+        }
+    )
+  where
+    emitFn ctxF entryWanted (binder, rhs) =
+      emitFunction arch ctxF (miName (binderIdent binder) == entryWanted) binder rhs
+    emitStubA ctxS (_, (sym, iid, stubBody, caps)) = emitStub arch ctxS sym iid stubBody caps
+    nubStr = foldr (\x acc -> if x `elem` acc then acc else x : acc) []
+    reachFrom _ seen [] = seen
+    reachFrom edges seen (q : qs)
+      | q `elem` seen = reachFrom edges seen qs
+      | otherwise = reachFrom edges (q : seen) (maybe [] id (Map.lookup q edges) ++ qs)
+    sortStr = foldr insert []
+      where
+        insert x [] = [x]
+        insert x (y : ys)
+          | x <= y = x : y : ys
+          | otherwise = y : insert x ys
+    assignCons _ [] = Right []
+    assignCons next (dc@(MstgDataCon _ _ tag _ _) : rest) = do
+      restAssigned <- assignCons (next + 1) rest
+      Right ((dc, (next, fromIntegral tag)) : restAssigned)
+    buildRegistry fnsIds funIdsMap = foldM addFn emptyRegistry (map fst fnsIds)
+      where
+        addFn reg binder = do
+          let name = miName (binderIdent binder)
+          iid <- maybe (refuse "internal: missing fun slot") Right (Map.lookup name funIdsMap)
+          let arity = case lookup name [(miName (binderIdent b), length args) | (b, MClosure _ _ _ args _ _ _) <- fnsIds] of
+                Just n -> fromIntegral n
+                Nothing -> 0
+          registerInfo iid (ColdInfoEntry 0 0 0 0 0 KindFun arity) reg
+    buildThunkRegistry stubs reg = foldM addStub reg stubs
+      where
+        addStub r (_, (_, iid, _, _)) =
+          registerInfo iid (ColdInfoEntry 0 2 0 0 0 KindThunk 0) r
+    buildConRegistry conInfos reg = foldM addCon reg conInfos
+      where
+        addCon r (dc@(MstgDataCon _ _ _ arity layout), (iid, _)) = do
+          let bitmap = conBitmap layout
+              n = fromIntegral arity :: Word16
+          registerInfo iid (ColdInfoEntry bitmap n 0 0 0 (conKind dc) n) r
+    regEntries reg = Map.toList (unRegistry reg)
+    funSymByName n = "fn." ++ n
+
+-- | Build one stub spec for a let-thunk body key.
+mkThunkSpec :: Map.Map String InfoId -> Map.Map String [Capture] -> [(String, MstgExpr)] -> (Int, String) -> Either String (String, (String, InfoId, MstgExpr, [Capture]))
+mkThunkSpec stubIds capMap thunkPairs (i, k) = do
+  iid <- maybe (refuse "internal: thunk slot missing") Right (Map.lookup k stubIds)
+  caps <- maybe (refuse "internal: unclassified thunk") Right (Map.lookup k capMap)
+  body <- findBody k thunkPairs
+  Right (k, ("thunk.s" ++ show i, iid, body, caps))
+  where
+    findBody key bs = case [b | (tk, b) <- bs, tk == key] of
+      (b : _) -> Right b
+      [] -> refuse ("internal: missing thunk body for key " ++ key)
+
+-- | Classify every let-thunk body's locally-free variables to flat-closure
+-- captures. Globals resolve directly; unbound idents are refused; the same
+-- body key must classify identically at every site.
+classifyThunkCaptures :: [MstgIdent] -> [String] -> Map.Map String InfoId -> [(MstgBinder, MstgRhs)] -> Either String (Map.Map String [Capture])
+classifyThunkCaptures selIds globals slots fns = foldM walkFn Map.empty fns
+  where
+    walkFn acc (_, MClosure _ _ _ args body _ _) = walkExpr (argEnv args) body acc
+    walkFn acc _ = Right acc
+    argEnv args = Map.fromList [(binderIdent a, (False, Nothing)) | a <- args]
+    isThunkBind b (MClosure _ _ _ [] _ _ _) = needsHeapThunk selIds b
+    isThunkBind b (MThunk _) = needsHeapThunk selIds b
+    isThunkBind b (MSingleEntry _) = needsHeapThunk selIds b
+    isThunkBind _ _ = False
+    keyOf b (MClosure _ _ _ [] bd _ _) | needsHeapThunk selIds b = Just (show bd)
+    keyOf b (MThunk bd) | needsHeapThunk selIds b = Just (show bd)
+    keyOf b (MSingleEntry bd) | needsHeapThunk selIds b = Just (show bd)
+    keyOf _ _ = Nothing
+    walkRhs benv b rhs acc = case rhs of
+      MClosure _ _ _ [] body _ _
+        | needsHeapThunk selIds b -> record benv body acc >>= walkExpr benv body
+        | otherwise -> walkExpr benv body acc
+      MClosure _ _ _ _ body _ _ -> walkExpr benv body acc
+      MThunk body
+        | needsHeapThunk selIds b -> record benv body acc >>= walkExpr benv body
+        | otherwise -> walkExpr benv body acc
+      MSingleEntry body
+        | needsHeapThunk selIds b -> record benv body acc >>= walkExpr benv body
+        | otherwise -> walkExpr benv body acc
+      _ -> Right acc
+    walkExpr benv expr acc = case expr of
+      MLet _ binds rest -> bindWalk benv binds rest acc
+      MLetNoEscape _ binds rest -> bindWalk benv binds rest acc
+      MCase scrut bndr _ alts -> do
+        acc1 <- walkExpr benv scrut acc
+        foldM (walkAlt (extendAlt benv bndr)) acc1 alts
+      MTick _ inner -> walkExpr benv inner acc
+      MChargeBytes _ inner -> walkExpr benv inner acc
+      MSpeculativeEval _ fast fallback -> walkExpr benv fast acc >>= walkExpr benv fallback
+      _ -> Right acc
+    bindWalk benv binds rest acc = do
+      let benv2 = foldr (\(MstgBind b rhs) m -> Map.insert (binderIdent b) (isThunkBind b rhs, keyOf b rhs) m) benv binds
+      acc1 <- foldM (\a (MstgBind b rhs) -> walkRhs benv2 b rhs a) acc binds
+      walkExpr benv2 rest acc1
+    walkAlt benv acc (MstgAlt _ binders rhs) =
+      walkExpr (foldr (\b m -> Map.insert (binderIdent b) (False, Nothing) m) benv binders) rhs acc
+    extendAlt benv bndr = Map.insert (binderIdent bndr) (False, Nothing) benv
+    record benv body acc = do
+      caps <- mapM (classCap benv) [i | i <- freeVarsExpr body, miName i `notElem` globals]
+      case Map.lookup (show body) acc of
+        Nothing -> Right (Map.insert (show body) caps acc)
+        Just old
+          | old == caps -> Right acc
+          | otherwise -> refuse "thunk capture shape mismatch across sites"
+    classCap benv ident = case Map.lookup ident benv of
+      Just (True, Just k) -> case Map.lookup k slots of
+        Just s -> Right (ident, Just s)
+        Nothing -> refuse "internal: thunk capture slot missing"
+      Just (True, Nothing) -> refuse ("internal: thunk capture without key: " ++ show ident)
+      Just (False, _) -> Right (ident, Nothing)
+      Nothing -> refuse ("unbound variable in thunk body: " ++ show ident)
+
+-- | Print atom for the shared decimal printer.
+buildPrintAtomX86 :: ArchABI -> Either String (CodeAtom, [X86Fixup])
+buildPrintAtomX86 arch = do
+  (code, rawFix) <- finishAsmX buildPrintX86
+  Right (mkAtom arch printSymName code B.empty 16 [] [printSymName] [], [X86Fixup o k t ad | (o, k, t, ad) <- rawFix])
+
+-- | Compile, defaulting the entry to @main@ (or the first function).
+compileX86Module :: ArchABI -> MstgModule -> Either String CompiledX86
+compileX86Module arch = compileX86ModuleWithEntry arch "main"
+
+-- | Optionally run the 6-pass 'MstgOpt' pipeline over a module.
+optimizeX86Module :: Bool -> MstgModule -> Either String MstgModule
+optimizeX86Module False mm = Right mm
+optimizeX86Module True mm =
+  case runMstgPipeline (defaultOptEnv llvmPhaseBProfile) defaultPipeline mm of
+    Left errs -> refuse ("mstg-opt failed: " ++ show [lintScope e | e <- errs])
+    Right mm2 -> Right mm2
+
+-- | Compile, optionally running the 6-pass 'MstgOpt' pipeline first.
+compileX86ModuleWithOpt :: ArchABI -> Bool -> MstgModule -> Either String CompiledX86
+compileX86ModuleWithOpt arch doOpt mm = do
+  mm2 <- optimizeX86Module doOpt mm
+  compileX86Module arch mm2
+
+-- | Lift a JSTG document and compile it.
+compileX86AstDoc :: ArchABI -> AstDoc -> Either String CompiledX86
+compileX86AstDoc arch doc = do
+  mm <- case fromJstgDoc llvmPhaseBProfile doc of
+    Left err -> refuse ("jstg bridge failed: " ++ err)
+    Right m -> Right m
+  compileX86Module arch mm
+
+-- | Heap constructor allocation on the @R15@ bump arena. Stages payload
+-- arguments before touching @R15@ so thunk allocations inside arguments
+-- never overwrite the partially initialized constructor cell.
+emitAllocCon :: Env -> Ctx -> MstgIdent -> [MstgArg] -> AsmX -> Either String AsmX
+emitAllocCon env ctx con args b = do
+  ConInfo iid tag kind <- maybe (refuse ("unknown constructor: " ++ miName con)) Right (Map.lookup (miName con) (ctxConInfo ctx))
+  b1 <- stageArgs "constructor arity exceeds 8 fields" 8 env ctx args b
+  let hdr = packClosureHeader iid tag kind
+      b2 = emitB (encMovAbs64 R10 hdr) b1
+      b3 = emitB (encMovStore R10 R15 0) b2
+      b4 =
+        foldl
+          (\acc i -> emitB (encMovStore R11 R15 (8 * (i + 1))) (emitB (encMovLoad R11 RBP (scratchOff i)) acc))
+          b3
+          [0 .. length args - 1]
+      n = 1 + length args
+      b5 = emitB (encMovRR RAX R15) b4
+  Right (emitB (encAddRI32 R15 (fromIntegral (8 * n))) b5)
+
+-- ------------------------------------------------------------ link & resolve
+
+-- | Walk the reachable DAG from the entry symbol.
+--
+-- Returns the entry atom first and all remaining reachable atoms sorted
+-- by @(sccHash, atomId)@: deterministic and independent of store
+-- insertion order. Unreachable atoms (decoys) are dropped here, so they
+-- can never reach any emitted image. Fails on unknown entry symbols,
+-- unresolvable fixup targets, duplicate exports among reachable atoms,
+-- and arch mismatches. The @__ghc_entry_got@ pseudo-target addresses
+-- the GOT base and is not a link edge.
+x86LinkReachable :: CompiledX86 -> Either String [CodeAtom]
+x86LinkReachable cx = do
+  let store = cxStore cx
+      arch = LinuxX86_64
+      index :: Map.Map String [String]
+      index =
+        Map.fromListWith (++) [(e, [atomId a]) | a <- Map.elems store, e <- atomExports a]
+  entryId <- case Map.lookup (cxEntry cx) index of
+    Just [i] -> Right i
+    Just _ -> refuse ("duplicate entry symbol: " ++ cxEntry cx)
+    Nothing -> refuse ("entry symbol not exported: " ++ cxEntry cx)
+  let fixupsOf i = Map.findWithDefault [] i (cxFixups cx)
+      go :: Set.Set String -> [String] -> Either String (Set.Set String)
+      go seen [] = Right seen
+      go seen (i : rest)
+        | i `Set.member` seen = go seen rest
+        | otherwise = case Map.lookup i store of
+            Nothing -> refuse ("atom id not in store: " ++ i)
+            Just a -> do
+              if atomArch a /= arch
+                then refuse ("arch mismatch in atom: " ++ i)
+                else Right ()
+              tgts <- mapM (resolveTarget index) (fixupsOf i)
+              go (Set.insert i seen) (catMaybes tgts ++ rest)
+      resolveTarget ix xf
+        | xfKind xf == X86Got32 && xfTarget xf == ghcEntryGotX86 = Right Nothing
+        | otherwise = case Map.lookup (xfTarget xf) ix of
+            Nothing -> refuse ("unresolved fixup target: " ++ xfTarget xf)
+            Just [j] -> Right (Just j)
+            Just _ -> refuse ("duplicate export: " ++ xfTarget xf)
+      resolveGotAtom ix sym = case Map.lookup sym ix of
+        Just [j] -> Right j
+        Just _ -> refuse ("duplicate GOT symbol export: " ++ sym)
+        Nothing -> refuse ("GOT symbol not exported: " ++ sym)
+  -- Every GOT slot name is a link root too: 'funConTargets' (e.g. the
+  -- @add3@ worker applied only through a 'KindFun' closure header) are
+  -- referenced solely via '__ghc_entry_got' slots, exactly like the ARM64
+  -- carrier atom's 'Abs64' slot relocs keep them reachable there.
+  gotIds <- mapM (resolveGotAtom index) (cxGotSyms cx)
+  seen <- go Set.empty (entryId : gotIds)
+  atoms <- mapM (\i -> maybe (refuse ("atom id not in store: " ++ i)) Right (Map.lookup i store)) (Set.toList seen)
+  mapM_ (checkDup index) atoms
+  entryAtom <- maybe (refuse ("atom id not in store: " ++ entryId)) Right (Map.lookup entryId store)
+  let rest = sortBy (comparing (\a -> (atomSccHash a, atomId a))) (filter ((/= entryId) . atomId) atoms)
+  Right (entryAtom : rest)
+  where
+    checkDup ix a =
+      mapM_
+        ( \e -> case Map.lookup e ix of
+            Just (_ : _ : _) -> refuse ("duplicate export: " ++ e)
+            _ -> Right ()
+        )
+        (atomExports a)
+
+-- | Layout atoms and patch every sidecar fixup: 'X86Rel32' against the
+-- linked symbol table, 'X86Got32' against @gotBase + 8*slot@ (or @gotBase@
+-- for the @__ghc_entry_got@ pseudo-target). Patched atoms keep identical
+-- lengths, so the layout stays stable across passes.
+x86ResolveAll :: Word64 -> Word64 -> Word64 -> CompiledX86 -> [CodeAtom] -> Either String [CodeAtom]
+x86ResolveAll codeBase rodataBase gotBase cx atoms = do
+  lay <- case layoutAtoms atoms of
+    Left err -> refuse ("layout failed: " ++ err)
+    Right l -> Right l
+  let triples = zip3 (alAtoms lay) (alCodeOffs lay) (alRodataOffs lay)
+      vmaOf a co ro =
+        if B.null (atomCode a)
+          then rodataBase + fromIntegral ro
+          else codeBase + fromIntegral co
+      symList = [(e, vmaOf a co ro) | (a, co, ro) <- triples, e <- atomExports a]
+  case [e | (e, _) <- symList, length (filter (== e) (map fst symList)) > 1] of
+    (dup : _) -> refuse ("duplicate export: " ++ dup)
+    [] -> Right ()
+  let symMap = Map.fromList symList
+  mapM (patchAtom symMap) triples
+  where
+    vmaOfT (a, co, ro) =
+      if B.null (atomCode a)
+        then rodataBase + fromIntegral ro
+        else codeBase + fromIntegral co
+    patchAtom symMap t@(a, _, _) = do
+      let base = vmaOfT t
+          code = atomCode a
+          fixs = Map.findWithDefault [] (atomId a) (cxFixups cx)
+      code2 <- foldM (applyFix base symMap) code fixs
+      if B.length code2 /= B.length code
+        then refuse ("patched length changed in atom: " ++ atomId a)
+        else Right ()
+      Right (a {atomCode = code2})
+    applyFix base symMap bs xf = do
+      let off = xfOffset xf
+      if off < 0 || off + 4 > B.length bs
+        then refuse ("fixup out of bounds in atom (offset " ++ show off ++ ")")
+        else Right ()
+      tgt <- case xfKind xf of
+        X86Rel32 -> case Map.lookup (xfTarget xf) symMap of
+          Nothing -> refuse ("unresolved X86Rel32 target: " ++ xfTarget xf)
+          Just v -> Right (toInteger v + toInteger (xfAddend xf))
+        X86Got32
+          | xfTarget xf == ghcEntryGotX86 -> Right (toInteger gotBase + toInteger (xfAddend xf))
+          | otherwise -> case elemIndex (xfTarget xf) (cxGotSyms cx) of
+              Nothing -> refuse ("unknown GOT symbol: " ++ xfTarget xf)
+              Just s -> Right (toInteger gotBase + 8 * toInteger s + toInteger (xfAddend xf))
+      let site = toInteger base + toInteger off
+          disp = tgt - (site + 4)
+      if disp < -2147483648 || disp > 2147483647
+        then refuse "disp32 overflow"
+        else Right ()
+      Right (spliceFixup bs off (fromInteger disp))
+    spliceFixup :: B.ByteString -> Int -> Int32 -> B.ByteString
+    spliceFixup bs off v =
+      B.concat
+        [ B.take off bs
+        , B.pack
+            [ fromIntegral v
+            , fromIntegral (v `shiftR` 8)
+            , fromIntegral (v `shiftR` 16)
+            , fromIntegral (v `shiftR` 24)
+            ]
+        , B.drop (off + 4) bs
+        ]
