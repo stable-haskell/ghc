@@ -12,9 +12,9 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, newMVar, putMVar, takeMVar, modifyMVar)
 import Control.Monad (forM_, replicateM, unless, when)
-import Data.Char (isSpace)
+import Data.Char (isAlphaNum, isSpace)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
-import Data.List (isInfixOf, isSuffixOf, sort)
+import Data.List (isInfixOf, isSuffixOf, nub, sort, sortOn)
 import qualified Data.ByteString as BS
 import System.Directory
   ( createDirectoryIfMissing
@@ -25,9 +25,16 @@ import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.FilePath ((</>), takeFileName)
 import System.IO (hPutStrLn, hSetBuffering, stderr, stdout, BufferMode (..))
+import System.Mem (performGC)
 import System.Process (readProcessWithExitCode)
 
 import qualified CilSimOracle as Oracle
+import JvmBootArchiveLower
+  ( BootCompileStats (..)
+  , compileBootArchiveToJar
+  , compileBootArchiveToJarOpt
+  )
+import JvmBootVerifyCheck (VerifyReport (..), parseVerifyOutput, verifyBootJar)
 import Jstg.Ast
   ( AstDoc
   , AstEnvelope (..)
@@ -106,10 +113,12 @@ fixtureTables =
     , MstgDataCon consC listT 2 2 (FieldReps [intR, liftedR])
     , MstgDataCon pairC pairT 1 2 (FieldReps [intR, intR])
     , MstgDataCon boxC boxT 1 1 (FieldReps [intR])
+    , MstgDataCon tup3C tup3T 1 3 (UnboxedLayout "tuple")
     ]
   , [ MstgTyCon listT [(nilC, 1), (consC, 2)]
     , MstgTyCon pairT [(pairC, 1)]
     , MstgTyCon boxT [(boxC, 1)]
+    , MstgTyCon tup3T [(tup3C, 1)]
     ]
   )
 
@@ -403,6 +412,206 @@ kernels =
   , ("virtualPairSum", pairKernel, kPairSumIdent, 7)
   ]
 
+-- ---------------------------------------------------------------------------
+-- New surface kernels: wider scalar lanes, multi-return tuples, selector
+-- thunks, arrays, MVars, and Addr# string indexing.
+-- ---------------------------------------------------------------------------
+
+i64R, w64R, floatR, doubleR, addrR :: MstgRep
+i64R = MstgRep "int64"
+w64R = MstgRep "word64"
+floatR = MstgRep "float"
+doubleR = MstgRep "double"
+addrR = MstgRep "addr"
+
+i64B, w64B :: String -> Integer -> MstgBinder
+i64B name ord = MstgBinder (l name ord) [i64R] Nothing
+w64B name ord = MstgBinder (l name ord) [w64R] Nothing
+
+floatB, doubleB :: String -> Integer -> MstgBinder
+floatB name ord = MstgBinder (l name ord) [floatR] Nothing
+doubleB name ord = MstgBinder (l name ord) [doubleR] Nothing
+
+litI64, litW64 :: Integer -> MstgArg
+litI64 n = MLitArg (NumberLit "int64" (show n))
+litW64 n = MLitArg (NumberLit "word64" (show n))
+
+-- | Strict sequencing for one scalar lane.
+seqRep :: MstgRep -> MstgExpr -> MstgBinder -> MstgExpr -> MstgExpr
+seqRep rep rhs binder body =
+  MCase rhs binder (MPrimAlt rep) [MstgAlt MDefaultAlt [] body]
+
+seqI64, seqW64 :: MstgExpr -> MstgBinder -> MstgExpr -> MstgExpr
+seqI64 = seqRep i64R
+seqW64 = seqRep w64R
+
+seqDouble :: MstgExpr -> MstgBinder -> MstgExpr -> MstgExpr
+seqDouble = seqRep doubleR
+
+-- | Strict sequencing for a reference value through the default arm.
+seqLifted :: MstgExpr -> MstgBinder -> MstgExpr -> MstgExpr
+seqLifted rhs binder body =
+  MCase rhs binder MPolyAlt [MstgAlt MDefaultAlt [] body]
+
+-- | The erased @State# RealWorld@ token: a wired global that lowers to
+-- null wherever a value is required and never needs a binding.
+realWorldArg :: MstgArg
+realWorldArg =
+  MVarArg (MstgIdent (Just "ghc-prim") (Just "GHC.Prim") "v" "realWorld#" Nothing Nothing)
+
+-- | Wired 3-tuple constructor and tycon (see @isWiredUnboxedTuple@).
+tup3C, tup3T :: MstgIdent
+tup3C = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(#,,#)" Nothing Nothing
+tup3T = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Tuple3#" Nothing Nothing
+
+-- | @Float#@\/@Int64#@\/@Word64#@ arithmetic and comparisons:
+-- @eqInt64# (plusInt64# 10^10 23) 10000000023 = 1@,
+-- @ltWord64# (plusWord64# 100 24) 125 = 1@,
+-- @==# (int2Float# 3 + int2Float# 4) (int2Float# 7) = 1@;
+-- @1*100 + 1*10 + 1 = 111@.
+kWideIdent :: MstgIdent
+kWideIdent = g "kWide"
+
+wideKernel :: MstgModule
+wideKernel = fixtureModule "WideArith" [MBindGroup True [entryBind]]
+  where
+    s1B = i64B "s1" 0
+    c1B = i64B "c1" 1
+    s2B = w64B "s2" 2
+    c2B = w64B "c2" 3
+    f1B = floatB "f1" 4
+    f2B = floatB "f2" 5
+    sB = floatB "s" 6
+    f3B = floatB "f3" 7
+    c3B = floatB "c3" 8
+    tB = intB "t" 9
+    vB = intB "v" 10
+    uB = intB "u" 11
+    f1 = MOp (MPrimOp "int2Float#") [litInt 3] [floatR] Nothing
+    f2 = MOp (MPrimOp "int2Float#") [litInt 4] [floatR] Nothing
+    f3 = MOp (MPrimOp "int2Float#") [litInt 7] [floatR] Nothing
+    entryBind =
+      intClosure0 kWideIdent
+        ( seqI64 (MOp (MPrimOp "plusInt64#") [litI64 10000000000, litI64 23] [i64R] Nothing) s1B
+        ( seqI64 (MOp (MPrimOp "eqInt64#") [MVarArg (binderIdent s1B), litI64 10000000023] [i64R] Nothing) c1B
+        ( seqW64 (MOp (MPrimOp "plusWord64#") [litW64 100, litW64 24] [w64R] Nothing) s2B
+        ( seqW64 (MOp (MPrimOp "ltWord64#") [MVarArg (binderIdent s2B), litW64 125] [w64R] Nothing) c2B
+        ( seqDouble f1 f1B
+        ( seqDouble f2 f2B
+        ( seqDouble (MOp (MPrimOp "+#") [MVarArg (binderIdent f1B), MVarArg (binderIdent f2B)] [floatR] Nothing) sB
+        ( seqDouble f3 f3B
+        ( seqDouble (MOp (MPrimOp "==#") [MVarArg (binderIdent sB), MVarArg (binderIdent f3B)] [floatR] Nothing) c3B
+        ( seqInt (MOp (MPrimOp "*#") [MVarArg (binderIdent c1B), litInt 100] [intR] Nothing) tB
+        ( seqInt (MOp (MPrimOp "*#") [MVarArg (binderIdent c2B), litInt 10] [intR] Nothing) vB
+        ( seqInt (MOp (MPrimOp "+#") [MVarArg (binderIdent tB), MVarArg (binderIdent vB)] [intR] Nothing) uB
+          (MOp (MPrimOp "+#") [MVarArg (binderIdent uB), MVarArg (binderIdent c3B)] [intR] Nothing)))))))))))))
+
+-- | Multi-return unboxed tuple @(# 3, 7, 5.0 #)@: project all three
+-- fields through @MMultiAlt 3@; @3 + (7 < 8) + (5.0 == 5.0) = 5@.
+-- @5.0@ is @0x4014000000000000@.
+kMultiIdent :: MstgIdent
+kMultiIdent = g "kMulti"
+
+multiKernel :: MstgModule
+multiKernel = fixtureModule "MultiTuple" [MBindGroup True [entryBind]]
+  where
+    aB = intB "a" 0
+    bB = w64B "b" 1
+    cB = doubleB "c" 2
+    t1B = intB "t1" 3
+    t2B = intB "t2" 4
+    t3B = intB "t3" 5
+    scrutB = liftedB "scrut" 6
+    fiveBits = MLitArg (DoubleBits "4014000000000000")
+    entryBind =
+      intClosure0 kMultiIdent
+        ( MCase (MCon tup3C [litInt 3, litW64 7, fiveBits]) scrutB (MMultiAlt 3)
+            [MstgAlt (MDataAlt tup3C) [aB, bB, cB]
+              ( seqW64 (MOp (MPrimOp "ltWord64#") [MVarArg (binderIdent bB), litW64 8] [w64R] Nothing) t1B
+              ( seqDouble (MOp (MPrimOp "==#") [MVarArg (binderIdent cB), fiveBits] [doubleR] Nothing) t2B
+              ( seqInt (MOp (MPrimOp "+#") [MVarArg (binderIdent aB), MVarArg (binderIdent t1B)] [intR] Nothing) t3B
+                (MOp (MPrimOp "+#") [MVarArg (binderIdent t3B), MVarArg (binderIdent t2B)] [intR] Nothing))))])
+
+-- | @AstSelector@ thunk projection with memoized sharing: one selector
+-- thunk over @Box 42@ is forced twice; @42 + 42 = 84@ with the box and
+-- the selector computed once each.
+kSelIdent :: MstgIdent
+kSelIdent = g "kSel"
+
+selKernel :: MstgModule
+selKernel = fixtureModule "SelectorShare" [MBindGroup True [boxBind, selBind, entryBind]]
+  where
+    -- Top-level binders are globals (as in 'pairKernel'): the box thunk
+    -- and the selector projection over it. The entry forces the selector
+    -- through 'MVar' in scrutinee position -- which 'MstgEval' forces via
+    -- the global 'GSelector' rule -- and sequences the value into a local
+    -- case binder, since primop arguments cannot name a global
+    -- function/constructor directly ('MVarArg' of a global selector is
+    -- rejected by evaluation and has no capture-free lowering).
+    tIdent = g "selBox"
+    sIdent = g "sel"
+    svB = intB "sv" 0
+    boxBind = MstgBind (MstgBinder tIdent [liftedR] (Just False)) (MThunk (MCon boxC [litInt 42]))
+    selBind = MstgBind (MstgBinder sIdent [intR] (Just False)) (MSelector 0 boxC (MVarArg tIdent))
+    entryBind =
+      intClosure0 kSelIdent
+        (MCase (MVar sIdent) svB (MPrimAlt intR)
+          [MstgAlt MDefaultAlt []
+            (MOp (MPrimOp "+#") [MVarArg (binderIdent svB), MVarArg (binderIdent svB)] [intR] Nothing)])
+
+-- | @Array#@\/@MutableArray#@: allocate 3, write 42 at index 1, read it
+-- back.
+kArrIdent :: MstgIdent
+kArrIdent = g "kArr"
+
+arrKernel :: MstgModule
+arrKernel = fixtureModule "MutableArray" [MBindGroup True [entryBind]]
+  where
+    arrB = liftedB "arr" 0
+    wB = liftedB "w" 1
+    entryBind =
+      intClosure0 kArrIdent
+        ( seqLifted (MOp (MPrimOp "newArray#") [litInt 3, litInt 0, realWorldArg] [liftedR] Nothing) arrB
+        ( seqLifted (MOp (MPrimOp "writeArray#") [MVarArg (binderIdent arrB), litInt 1, litInt 42, realWorldArg] [] Nothing) wB
+          (MOp (MPrimOp "readArray#") [MVarArg (binderIdent arrB), litInt 1, realWorldArg] [intR] Nothing)))
+
+-- | @MVar#@: new, put 41, take it back.
+kMVarIdent :: MstgIdent
+kMVarIdent = g "kMVar"
+
+mvarKernel :: MstgModule
+mvarKernel = fixtureModule "MVar" [MBindGroup True [entryBind]]
+  where
+    mvB = liftedB "mv" 0
+    wB = liftedB "w" 1
+    entryBind =
+      intClosure0 kMVarIdent
+        ( seqLifted (MOp (MPrimOp "newMVar#") [litInt 0, realWorldArg] [liftedR] Nothing) mvB
+        ( seqLifted (MOp (MPrimOp "putMVar#") [MVarArg (binderIdent mvB), litInt 41, realWorldArg] [] Nothing) wB
+          (MOp (MPrimOp "takeMVar#") [MVarArg (binderIdent mvB), realWorldArg] [intR] Nothing)))
+
+-- | @AstString@ @Addr#@ byte indexing over @"Hello"@: @charAt 1 = 101@
+-- and @word8 1 = 101@; @101 + 101 = 202@.
+kAddrIdent :: MstgIdent
+kAddrIdent = g "kAddr"
+
+addrStrIdent :: MstgIdent
+addrStrIdent = MstgIdent (Just "test") (Just "AddrIndex") "v" "helloStr" Nothing Nothing
+
+addrKernel :: MstgModule
+addrKernel = fixtureModule "AddrIndex"
+  [ MStringItem (MstgBinder addrStrIdent [addrR] (Just True)) "48656c6c6f"
+  , MBindGroup True [entryBind]
+  ]
+  where
+    cB = intB "c" 0
+    bB = intB "b" 1
+    entryBind =
+      intClosure0 kAddrIdent
+        ( seqInt (MOp (MPrimOp "indexCharOffAddr#") [MVarArg addrStrIdent, litInt 1, realWorldArg] [intR] Nothing) cB
+        ( seqInt (MOp (MPrimOp "indexWord8OffAddr#") [MVarArg addrStrIdent, litInt 1, realWorldArg] [intR] Nothing) bB
+          (MOp (MPrimOp "+#") [MVarArg (binderIdent cB), MVarArg (binderIdent bB)] [intR] Nothing)))
+
 oracleInt :: Oracle.OracleValue -> Maybe Integer
 oracleInt (Oracle.VInt n) = Just n
 oracleInt _ = Nothing
@@ -510,13 +719,13 @@ findBootDir Nothing = go defaultBootDirs
       ok <- doesDirectoryExist dir
       if ok then return (Just dir) else go rest
 
-bootTests :: IORef Tally -> Maybe FilePath -> IO [FilePath]
+bootTests :: IORef Tally -> Maybe FilePath -> IO ([FilePath], [MstgModule])
 bootTests ref override = do
   found <- findBootDir override
   case found of
     Nothing -> do
       check ref "boot archive dir present" False
-      return []
+      return ([], [])
     Just dir -> do
       entries <- listDirectory dir
       let paths = sort [dir </> entry | entry <- entries, ".jstg.json" `isSuffixOf` entry]
@@ -536,11 +745,11 @@ bootTests ref override = do
       dones <- replicateM 4 newEmptyMVar
       mapM_ (forkIO . worker) dones
       chunks <- mapM takeMVar dones
-      let good = sort (concat chunks)
+      let good = sortOn fst (concat chunks)
       checkEq ref "boot parse 207/207 (0 skips)" (length paths) (length good)
-      return good
+      return (map fst good, map snd good)
   where
-    loadOne :: IORef Tally -> FilePath -> IO (Maybe FilePath)
+    loadOne :: IORef Tally -> FilePath -> IO (Maybe (FilePath, MstgModule))
     loadOne tally path = do
       bytes <- BS.readFile path
       let parsed = do
@@ -558,7 +767,7 @@ bootTests ref override = do
           Right mm -> do
             check tally ("parse+lift " ++ takeFileName path) True
             checkBootModule tally path doc mm
-            return (Just path)
+            return (Just (path, mm))
 
 checkBootModule :: IORef Tally -> FilePath -> AstDoc -> MstgModule -> IO ()
 checkBootModule ref path origDoc mm = do
@@ -919,6 +1128,183 @@ jvmTests ref tooling cilParity = do
     dotMain = map (\c -> if c == '/' then '.' else c)
 
 -- ---------------------------------------------------------------------------
+-- Pure JVM 207-boot jar + new surface kernels
+-- ---------------------------------------------------------------------------
+
+bootJarTests :: IORef Tally -> JavaTooling -> [MstgModule] -> IO ()
+bootJarTests ref tooling modules = do
+  checkEq ref "boot jar module count" 207 (length modules)
+  -- Parser unit checks (no JVM needed).
+  case parseVerifyOutput "test.jar" "BOOT-VERIFY ok=207\nBOOT-VERIFY fail=0\n" of
+    Right (207, 0) -> check ref "parse verify counters" True
+    _ -> check ref "parse verify counters" False
+  case parseVerifyOutput "test.jar" "BOOT-VERIFY ok=3\nBOOT-VERIFY fail=1\n" of
+    Right (3, 1) -> check ref "parse verify nonzero fail" True
+    _ -> check ref "parse verify nonzero fail" False
+  case parseVerifyOutput "test.jar" "nothing here\n" of
+    Left _ -> check ref "parse verify garbage refused" True
+    Right _ -> check ref "parse verify garbage refused" False
+  -- Z-encoding unit checks (no JVM needed): every output stays inside
+  -- JVMS §4.2.2 @[A-Za-z0-9_$]@ and distinct GHC names stay distinct
+  -- (the old collapse-everything-to-@_@ mapping merged operator
+  -- helpers into one @"ext_____a0"@ and left @<@\/@>@ raw, which Java
+  -- 25 strict verification refuses).
+  let nasty =
+        [ "$$w$$c<=", "$$fMonadList_$$c>>=", "krep$*->*->*"
+        , "GHC.Internal.Real./", ">>=", "+#", "a+b", "a_b", "a<b"
+        , "a>b", "a=b", "a/b", "a.b", "a;b", "a[b]", "a#b", "z", "Z"
+        ]
+      encoded = map sanitize nasty
+      legal s = not (null s) && all (\c -> isAlphaNum c || c == '_' || c == '$') s
+  check ref "sanitize keeps [A-Za-z0-9_$] only" (all legal encoded)
+  check ref "sanitize kills . ; [ / < >" (all (\s -> all (`notElem` s) ".;[/<>") encoded)
+  checkEq ref "sanitize injective on failure shapes" (length nasty) (length (nub encoded))
+  check ref "sanitize distinguishes a+b from a_b" (sanitize "a+b" /= sanitize "a_b")
+  check ref "sanitize distinguishes a<b from a_b" (sanitize "a<b" /= sanitize "a_b")
+  -- BootVerifier structural checks (no JVM needed): the rewritten
+  -- class (invokeinterface loop, checkcast loader, print counters,
+  -- terminal return) still assembles to v69 with a StackMapTable.
+  case bootVerifierClass of
+    Left err -> check ref ("boot verifier assembles: " ++ take 120 err) False
+    Right (_, verifierBytes) -> do
+      check ref "boot verifier StackMapTable present" (hasStackMapTable verifierBytes)
+      let verifierHeader = take 8 (BS.unpack verifierBytes)
+      check ref "boot verifier v69 class magic+version"
+        (verifierHeader == [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 69])
+  -- 0-pass jar: total lowering, determinism, live verification.
+  runBoot0Pass ref tooling modules
+  performGC
+  -- 6-pass (--opt-mstg) jar: same totality gates plus verification.
+  runBoot6Pass ref tooling modules
+  performGC
+
+{-# NOINLINE runBoot0Pass #-}
+runBoot0Pass :: IORef Tally -> JavaTooling -> [MstgModule] -> IO ()
+runBoot0Pass ref tooling modules = do
+  mJar0 <- expectRight ref "boot 0-pass jar" (compileBootArchiveToJar modules)
+  case mJar0 of
+    Nothing -> return ()
+    Just (jar0, stats0) -> do
+      checkEq ref "boot 0-pass modules" 207 (bcsModules stats0)
+      checkEq ref "boot 0-pass refused modules" 0 (bcsRefusedModules stats0)
+      checkEq ref "boot 0-pass refused bindings" 0 (bcsRefusedBindings stats0)
+      check ref "boot 0-pass bindings >= 51836" (bcsBindings stats0 >= 51836)
+      check ref "boot 0-pass classes nonempty" (bcsClasses stats0 > 207)
+      let jarPath = workDir tooling </> "GhcJvmPure.Boot.jar"
+      BS.writeFile jarPath jar0
+      case compileBootArchiveToJar modules of
+        Right (jar0b, _) -> check ref "boot 0-pass jar deterministic" (jar0b == jar0)
+        Left err -> check ref ("boot 0-pass re-emit: " ++ take 120 err) False
+      performGC
+      verified <- verifyBootJar (javaBin tooling) jarPath
+      case verified of
+        Left err -> check ref ("boot verify: " ++ take 200 err) False
+        Right rep -> do
+          checkEq ref "boot verify failures" 0 (vrFailed rep)
+          check ref "boot verify loaded > 0" (vrLoaded rep > 0)
+          checkEq ref "boot verify loaded == entries" (bcsClasses stats0 + 1) (vrLoaded rep)
+
+{-# NOINLINE runBoot6Pass #-}
+runBoot6Pass :: IORef Tally -> JavaTooling -> [MstgModule] -> IO ()
+runBoot6Pass ref tooling modules = do
+  mJar6 <- expectRight ref "boot 6-pass jar" (compileBootArchiveToJarOpt modules)
+  case mJar6 of
+    Nothing -> return ()
+    Just (jar6, stats6) -> do
+      checkEq ref "boot 6-pass modules" 207 (bcsModules stats6)
+      checkEq ref "boot 6-pass refused modules" 0 (bcsRefusedModules stats6)
+      checkEq ref "boot 6-pass refused bindings" 0 (bcsRefusedBindings stats6)
+      check ref "boot 6-pass bindings >= 51836" (bcsBindings stats6 >= 51836)
+      check ref "boot 6-pass classes nonempty" (bcsClasses stats6 > 207)
+      let jarPath = workDir tooling </> "GhcJvmPure.Boot.opt.jar"
+      BS.writeFile jarPath jar6
+      performGC
+      verified <- verifyBootJar (javaBin tooling) jarPath
+      case verified of
+        Left err -> check ref ("boot 6-pass verify: " ++ take 200 err) False
+        Right rep -> do
+          checkEq ref "boot 6-pass verify failures" 0 (vrFailed rep)
+          check ref "boot 6-pass verify loaded > 0" (vrLoaded rep > 0)
+          checkEq ref "boot 6-pass verify loaded == entries" (bcsClasses stats6 + 1) (vrLoaded rep)
+
+-- | One new-surface kernel end to end: lint, 6-pass opt, 0-pass and
+-- 6-pass lowering with codec-resume determinism, then live execution
+-- with the exact expected integer on both pass counts. The optional
+-- force count asserts memoized sharing through 'MstgEval'.
+liveKernel :: IORef Tally -> JavaTooling -> String -> MstgModule -> MstgIdent -> Integer -> Maybe Int -> IO ()
+liveKernel ref tooling name mm entry want mForces = do
+  check ref (name ++ " lint clean") (lintModule mm == Right ())
+  mOpt6 <- case runMstgPipeline (defaultOptEnv jvm25Profile) defaultPipeline mm of
+    Left errs -> do
+      check ref (name ++ " 6-pass opt: " ++ show (take 1 errs)) False
+      return Nothing
+    Right opt6 -> do
+      check ref (name ++ " 6-pass opt lint clean") (lintModule opt6 == Right ())
+      return (Just opt6)
+  case mForces of
+    Nothing -> return ()
+    Just n -> case evalModuleCount mm entry [] of
+      Right (val, forces) -> do
+        check ref (name ++ " MstgEval == " ++ show want) (val == VInt want)
+        checkEq ref (name ++ " force count") n forces
+      Left err -> check ref (name ++ " MstgEval: " ++ show err) False
+  mProg0 <- expectRight ref (name ++ " jvm 0-pass compile") (mstgToJvmProgram mm (miName entry) [])
+  mProg6 <- case mOpt6 of
+    Nothing -> return Nothing
+    Just opt6 -> expectRight ref (name ++ " jvm 6-pass compile") (mstgToJvmProgram opt6 (miName entry) [])
+  case (mProg0, mProg6) of
+    (Just prog0, Just prog6) -> do
+      check ref (name ++ " 0-pass 6-pass classes agree") (jvmClasses prog0 == jvmClasses prog6)
+      case thawBinary (freezeBinary mm) of
+        Right resumed -> case mstgToJvmProgram resumed (miName entry) [] of
+          Right progR -> check ref (name ++ " class commutes over .bmstg")
+            (jvmClasses progR == jvmClasses prog0)
+          Left err -> check ref (name ++ " class over .bmstg resume: " ++ take 100 err) False
+        Left err -> check ref (name ++ " .bmstg resume: " ++ take 100 err) False
+      case thawText (freezeText mm) of
+        Right resumed -> case mstgToJvmProgram resumed (miName entry) [] of
+          Right progR -> check ref (name ++ " class commutes over .mstg")
+            (jvmClasses progR == jvmClasses prog0)
+          Left err -> check ref (name ++ " class over .mstg resume: " ++ take 100 err) False
+        Left err -> check ref (name ++ " .mstg resume: " ++ take 100 err) False
+      got0 <- runLive ref tooling (name ++ " 0-pass") prog0
+      got6 <- runLive ref tooling (name ++ " 6-pass") prog6
+      case (got0, got6) of
+        (Just v0, Just v6) -> do
+          check ref (name ++ " jvm 0-pass == " ++ show want) (v0 == want)
+          check ref (name ++ " jvm 6-pass == " ++ show want) (v6 == want)
+          check ref (name ++ " jvm 0-pass == 6-pass") (v0 == v6)
+        _ -> return ()
+    _ -> return ()
+  where
+    runLive :: IORef Tally -> JavaTooling -> String -> JvmProgram -> IO (Maybe Integer)
+    runLive tally jt label prog = do
+      let dir = workDir jt </> label
+      writeProgram dir prog
+      (code, out, errOut) <- readProcessWithExitCode (javaBin jt) ["-cp", dir, dotMain (jvmMainClass prog)] ""
+      case code of
+        ExitSuccess -> case reads (trim out) of
+          [(n, "")] -> do
+            check tally (label ++ " live jvm prints integer") True
+            return (Just n)
+          _ -> do
+            check tally (label ++ " live jvm output parses (" ++ take 100 (out ++ errOut) ++ ")") False
+            return Nothing
+        ExitFailure rc -> do
+          check tally (label ++ " live jvm exit 0, got " ++ show rc ++ " (" ++ take 200 (out ++ errOut) ++ ")") False
+          return Nothing
+    dotMain = map (\c -> if c == '/' then '.' else c)
+
+newSurfaceTests :: IORef Tally -> JavaTooling -> IO ()
+newSurfaceTests ref tooling = do
+  liveKernel ref tooling "wideArith" wideKernel kWideIdent 111 Nothing
+  liveKernel ref tooling "multiTuple" multiKernel kMultiIdent 5 Nothing
+  liveKernel ref tooling "selectorShare" selKernel kSelIdent 84 (Just 2)
+  liveKernel ref tooling "mutableArray" arrKernel kArrIdent 42 Nothing
+  liveKernel ref tooling "mvar" mvarKernel kMVarIdent 41 Nothing
+  liveKernel ref tooling "addrIndex" addrKernel kAddrIdent 202 Nothing
+
+-- ---------------------------------------------------------------------------
 -- Main
 -- ---------------------------------------------------------------------------
 
@@ -944,8 +1330,8 @@ main = do
   putStrLn "-- envelope --"
   envelopeTests ref
   putStrLn "-- boot corpus --"
-  bootMods <- bootTests ref bootOverride
-  let firstBoot = case bootMods of
+  (bootPaths, bootModules) <- bootTests ref bootOverride
+  let firstBoot = case bootPaths of
         (path : _) -> path
         [] -> "/private/tmp/wo20-d3-src/docs/GHC.Internal.Base.jstg.json"
   putStrLn "-- driver --"
@@ -957,6 +1343,9 @@ main = do
   createDirectoryIfMissing True (workDir tooling)
   when (null parity) (hPutStrLn stderr "warning: empty CIL parity table; JVM cross-checks will fail")
   jvmTests ref tooling parity
+  putStrLn "-- pure jvm 207-boot jar + new surface kernels --"
+  bootJarTests ref tooling bootModules
+  newSurfaceTests ref tooling
   Tally total failed <- readIORef ref
   putStrLn (show (total - failed) ++ "/" ++ show total ++ " assertions green")
   if failed == 0 then exitSuccess else exitFailure

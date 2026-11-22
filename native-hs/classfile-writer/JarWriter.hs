@@ -20,8 +20,9 @@
 -- leading- or trailing-slash, or carrying @.@, @..@ or empty
 -- segments, duplicate entry names (including a caller-passed
 -- @META-INF/MANIFEST.MF@ colliding with the generated manifest,
--- checked with @Data.Set@), entry counts above 65535, and sizes or
--- offsets above the @u4@ bound. Manifest header lines wrap at 72
+-- checked with @Data.Set@), and sizes or offsets above the @u4@
+-- bound. Entry counts above 65535 ride ZIP64 end records (exact @u8@
+-- counts), which @java.util.jar.JarFile@ reads. Manifest header lines wrap at 72
 -- UTF-8 bytes with @\r\n @ continuation, never splitting a
 -- multi-byte character (matching the JAR specification and
 -- @java.util.jar.Manifest@).
@@ -42,7 +43,7 @@ import qualified Data.ByteString.Builder as B
 import Data.Char (chr, ord)
 import Data.List (sortOn)
 import qualified Data.Set as Set
-import Data.Word (Word8, Word16, Word32)
+import Data.Word (Word8, Word16, Word32, Word64)
 
 -- | The IEEE 802.3 CRC-32 (@polynomial 0xEDB88320@), computed
 -- bitwise so no table package is needed. The standard check holds:
@@ -71,6 +72,10 @@ u2le n = B.word16LE (fromIntegral n)
 u4le :: Word32 -> B.Builder
 u4le = B.word32LE
 
+-- | Little-endian 64-bit header field (ZIP64 end records).
+u8le :: Word64 -> B.Builder
+u8le = B.word64LE
+
 -- | ZIP signatures as single 4-byte chunks instead of four
 -- singleton 'B.word8' chunks each.
 sigLocal :: B.Builder
@@ -81,6 +86,12 @@ sigCentral = B.byteString (BS.pack [0x50, 0x4b, 0x01, 0x02])
 
 sigEnd :: B.Builder
 sigEnd = B.byteString (BS.pack [0x50, 0x4b, 0x05, 0x06])
+
+sigZip64End :: B.Builder
+sigZip64End = B.byteString (BS.pack [0x50, 0x4b, 0x06, 0x06])
+
+sigZip64Locator :: B.Builder
+sigZip64Locator = B.byteString (BS.pack [0x50, 0x4b, 0x06, 0x07])
 
 -- | Standard UTF-8 encoding of one character. UTF-16 surrogate code
 -- points (@0xD800@-@0xDFFF@) are refused: standard UTF-8 has no
@@ -252,7 +263,16 @@ centralHeader offset entry =
     <> B.byteString (entryName entry)
 
 endRecord :: Int -> Int -> Int -> B.Builder
-endRecord count cdSize cdOffset =
+endRecord count cdSize cdOffset
+  | toInteger count <= 0xFFFF = endRecordClassic count cdSize cdOffset
+  | otherwise =
+      let zip64Offset = toInteger cdOffset + toInteger cdSize
+      in zip64End (toInteger count) (toInteger cdSize) (toInteger cdOffset)
+        <> zip64Locator zip64Offset
+        <> endRecordClassic 0xFFFF 0xFFFFFFFF 0xFFFFFFFF
+
+endRecordClassic :: Int -> Int -> Int -> B.Builder
+endRecordClassic count cdSize cdOffset =
   sigEnd
     <> u2le 0
     <> u2le 0
@@ -261,6 +281,33 @@ endRecord count cdSize cdOffset =
     <> u4le (fromIntegral cdSize)
     <> u4le (fromIntegral cdOffset)
     <> u2le 0
+
+-- | ZIP64 end of central directory: exact @u8@ counts and sizes for
+-- archives whose entry count exceeds the classic @u2@ bound (the
+-- 207-module boot jar carries one class per closure, far past
+-- 65535 entries). @java.util.jar.JarFile@ -- used by the boot
+-- verifier -- reads ZIP64. Per-entry headers stay @u4@ (still
+-- refused above it), so only the end grows these two records.
+zip64End :: Integer -> Integer -> Integer -> B.Builder
+zip64End count cdSize cdOffset =
+  sigZip64End
+    <> u8le 44
+    <> u2le 45
+    <> u2le 45
+    <> u4le 0
+    <> u4le 0
+    <> u8le (fromIntegral count)
+    <> u8le (fromIntegral count)
+    <> u8le (fromIntegral cdSize)
+    <> u8le (fromIntegral cdOffset)
+
+-- | ZIP64 end locator: points at the ZIP64 end record.
+zip64Locator :: Integer -> B.Builder
+zip64Locator zip64Offset =
+  sigZip64Locator
+    <> u4le 0
+    <> u8le (fromIntegral zip64Offset)
+    <> u4le 1
 
 -- | Encode a deterministic @STORED@ ZIP/JAR. With @Just mainClass@
 -- the archive opens with the generated @META-INF/MANIFEST.MF@
@@ -278,8 +325,7 @@ writeJar mainClass entries = do
       bytes <- manifestBytes cls
       Right [(manifestName, bytes)]
   let named = manifest ++ entries
-  refuseUnless (length named <= 65535) "entry count exceeds 65535"
-  let names = map fst named
+      names = map fst named
   refuseUnless (Set.size (Set.fromList names) == length names)
     "duplicate entry name"
   jarEntries <- mapM toEntry named
@@ -612,7 +658,6 @@ writeJarWithManifestRaw mainClass extras entries = do
         (fromIntegral (BS.length bytes)) bytes) >>= \m -> Right [m]
   raws <- mapM toRawEntry entries
   let allNames = map rawName (manifestRaw ++ raws)
-  refuseUnless (length allNames <= 65535) "entry count exceeds 65535"
   refuseUnless (Set.size (Set.fromList allNames) == length allNames)
     "duplicate entry name"
   let allOrdered = manifestRaw ++ sortOnRaw raws

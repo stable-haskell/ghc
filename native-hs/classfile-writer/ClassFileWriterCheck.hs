@@ -1732,8 +1732,16 @@ checkJarNegatives = do
     (writeJar (Just "a\rb") two)
   expectLeft "NUL main class"
     (writeJar (Just "a\0b") two)
-  expectLeft "entry count above 65535"
+  z64 <- expectRight "entry count above 65535 emits ZIP64 end records"
     (writeJar Nothing [(show i, BS.pack [0]) | i <- [1 .. 65536 :: Int]])
+  let tail98 = BS.unpack (BS.drop (BS.length z64 - 98) z64)
+  assert "ZIP64 EOCD signature PK\\6\\6" (take 4 tail98 == [0x50, 0x4b, 0x06, 0x06])
+  assert "ZIP64 EOCD count == 65536"
+    (take 8 (drop 24 tail98) == [0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00])
+  assert "ZIP64 locator signature PK\\6\\7" (take 4 (drop 56 tail98) == [0x50, 0x4b, 0x06, 0x07])
+  assert "ZIP64 classic sentinel EOCD PK\\5\\6 + 0xFFFF"
+    (take 4 (drop 76 tail98) == [0x50, 0x4b, 0x05, 0x06]
+      && take 4 (drop 84 tail98) == [0xff, 0xff, 0xff, 0xff])
 
 -- | A @Main-Class@ over 72 UTF-8 bytes, mixing ASCII with two-byte
 -- @é@ characters so the wrap must respect character boundaries. The

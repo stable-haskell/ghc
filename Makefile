@@ -7032,7 +7032,7 @@ check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, dif
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-nofib"
 
-check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelope, driver pipeline, and JVM/CIL backend bridge suite (2,144 assertions)
+check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelope, driver pipeline, pure-JVM 207-boot jar, and JVM/CIL backend bridge suite (2,234 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -7041,7 +7041,7 @@ check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelo
 	  -main-is Main native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check"; \
-	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check" +RTS -N4 -M2048m -RTS --java "$(JAVA_HOME)/bin/java" --javap "$(JAVA_HOME)/bin/javap"
+	timeout -k 10 360 "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check" +RTS -N4 -M6144m -RTS --java "$(JAVA_HOME)/bin/java" --javap "$(JAVA_HOME)/bin/javap"
 
 check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run the MSTG 3.0 Phase 0 unified driver cutover suite (1,782 assertions, zero java/python compile-time calls)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/phase0-cutover-obj" "$(BUILD_ROOT)/native-cli/bin"

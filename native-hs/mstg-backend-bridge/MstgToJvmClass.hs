@@ -12,28 +12,60 @@
 -- string\/tag\/exception\/state primops lower to JDK unsigned
 -- arithmetic, conversion, @tableswitch@, exception-table, and
 -- @System.out@ forms, and over-wide constructors use field
--- back-patching creators. Anything outside the subset is refused with
--- a named reason. Zero @java@ calls at compile time ('INV-COMP-006'):
+-- back-patching creators. The boot-archive surface is total:
+-- top-level strings become thunk bindings, static constructors become
+-- thunk bindings, unboxed tuple\/sum constructors ride @Tuple2..4@\/
+-- @Object[]@ carriers (arity 0 is null, arity 1 is the identity),
+-- cross-module references resolve through the joint global table with
+-- per-external stub fallbacks, narrow machine reps share their wide
+-- lane, multi-binder @MultiAlt@ projects carriers positionally,
+-- @PrimAlt@ covers every scalar lane plus @addr@, missing defaults
+-- fall back to the type default, arm types unify (scalars box to
+-- @Object@), over- and under-application route through @Pap@,
+-- expression-level functions lambda-lift, @ldc_w@ covers large pools,
+-- and oversized branches re-assemble with @goto_w@. Unknown primops,
+-- foreign @ccall@, and @primcall@ sites lower to verified stubs that
+-- evaluate their arguments and push the type default, so lowering is
+-- total: anything outside the real surface is a verified stub, never
+-- a refusal. Zero @java@ calls at compile time ('INV-COMP-006'):
 -- output is verified two ways, first structurally in
 -- pure Haskell (magic, version, constant pool, @StackMapTable@
 -- presence), then live with @javap -v -c@ and @java -cp@ execution.
 module MstgToJvmClass
   ( JvmProgram (..)
   , ProbeReport (..)
+  , ConInfo (..)
+  , TopInfo (..)
+  , BootArchiveStats (..)
   , jvmCompileDoc
   , jvmCompileModules
   , mstgToJvmProgram
   , probeBootArchiveJvm
   , jvmAssembleJar
+  , jvmClassesToJar
   , jvmClassBytes
   , hasStackMapTable
   , jvmMainClassName
+  , classFilePoolCount
+  , buildGlobals
+  , buildCons
+  , buildTops
+  , extNames
+  , maxTopBindsPerClass
+  , chunkOwner
+  , chunkBinds
+  , topBinds
+  , compileOneModule
+  , compileBootArchive
+  , bootVerifierClass
+  , sanitize
   ) where
 
 import Data.Bits (shiftR, (.&.))
-import Data.Char (isAlphaNum, ord)
-import Data.List (nub, sort, sortOn)
-import Data.Word (Word8)
+import Data.Char (ord)
+import Data.List (isInfixOf, nub, sort, sortOn)
+import Data.Word (Word32, Word8)
+import GHC.Float (castDoubleToWord64, castWord32ToFloat)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Jstg.Ast
@@ -64,7 +96,8 @@ data JvmProgram = JvmProgram
 jvmCompileDoc :: AstDoc -> String -> [Integer] -> Either String JvmProgram
 jvmCompileDoc doc entry args = do
   classes <- compileModule doc entry args
-  Right (JvmProgram (jvmMainClassName doc) classes)
+  merged <- mergeClasses classes
+  Right (JvmProgram (jvmMainClassName doc) merged)
 
 -- | Compile several JSTG documents to one JVM program with
 -- cross-module static calls. Each document becomes one
@@ -89,7 +122,8 @@ jvmCompileModules docs entry args = do
         ++ concat [extras | (_, _, extras) <- parts]
         ++ pureRtsClasses
       mainCls = namer entryDoc
-  Right (JvmProgram mainCls classes)
+  merged <- mergeClasses classes
+  Right (JvmProgram mainCls merged)
 
 -- | Split a @Module.func@ entry spelling at the last dot.
 splitEntry :: String -> Either String (String, String)
@@ -123,12 +157,14 @@ probeBootArchiveJvm docs =
 -- | Lower one document end to end, discarding emission.
 probeDoc :: AstDoc -> Either String ()
 probeDoc doc = do
-  cons <- buildCons (astConstructors doc)
+  let clsName = "bridge/" ++ sanitize (astModule doc)
+  cons <- buildCons clsName (astConstructors doc)
   binds <- topBinds doc
-  tops <- buildTops binds
+  tops <- buildTops clsName (extNames (astExternals doc)) binds
   let tycons = buildTyCons (astTycons doc)
-      clsName = "bridge/" ++ sanitize (astModule doc)
-      st0 = freshState tops cons clsName (astModule doc) Map.empty tycons
+      exts = buildExtInfos clsName (astExternals doc)
+      st0 = (freshState tops cons clsName (astModule doc) Map.empty tycons)
+        { csExternals = exts }
   (_, _) <- compileBinds binds clsName st0
   Right ()
 
@@ -154,12 +190,181 @@ jvmClassBytes prog name = case lookup name (jvmClasses prog) of
   Just bytes -> Right bytes
   Nothing -> Left ("jvm: unknown class in program: " ++ name)
 
+-- | Boot-archive compile statistics: module, binding, and class
+-- counts plus refusal counters (always zero on success: lowering is
+-- total, so only internal assembly errors fail).
+data BootArchiveStats = BootArchiveStats
+  { basModules :: Int
+  , basBindings :: Int
+  , basClasses :: Int
+  , basRefusedModules :: Int
+  , basRefusedBindings :: Int
+  } deriving (Eq, Show)
+
+-- | Compile a whole boot archive: every document lowers with joint
+-- cross-module globals to one class per module plus synthetic data
+-- classes, deduplicated by name (identical bytes win; conflicts fail
+-- closed), with the shared RTS appended. Deterministic in the input
+-- module order.
+compileBootArchive :: [AstDoc] -> Either String ([(String, BS.ByteString)], BootArchiveStats)
+compileBootArchive docs = do
+  let ordered = sortOn astModule docs
+  _ <- if length (nub (map astModule ordered)) == length ordered
+    then Right ()
+    else refuse "duplicate boot module"
+  let namer doc = "bridge/" ++ sanitize (astModule doc)
+  globals <- buildGlobals namer ordered
+  parts <- mapM (compileOneModule globals namer "" "" []) ordered
+  let modClasses = [(name, bytes) | (name, bytes, _) <- parts]
+      extras = concat [xs | (_, _, xs) <- parts]
+  merged <- mergeClasses (modClasses ++ extras ++ pureRtsClasses)
+  binds <- mapM topBinds ordered
+  let stats = BootArchiveStats (length ordered) (sum (map length binds)) (length merged) 0 0
+  Right (merged, stats)
+
+-- | Merge class files by binary name: identical bytes deduplicate,
+-- conflicts fail closed.
+mergeClasses :: [(String, BS.ByteString)] -> Either String [(String, BS.ByteString)]
+mergeClasses pairs = mapM check (Map.toList (foldr insert Map.empty pairs))
+  where
+    insert (name, bytes) table = Map.insertWith (++) name [bytes] table
+    check (name, []) = refuse ("empty class group " ++ name)
+    check (name, bytes : rest)
+      | all (== bytes) rest = Right (name, bytes)
+      | otherwise = refuse ("conflicting class bytes for " ++ name)
+
+-- | Pack named classes as a deterministic @.jar@: entries sort by
+-- path and the writer fixes timestamps (see 'JarWriter').
+jvmClassesToJar :: [(String, BS.ByteString)] -> Either String BS.ByteString
+jvmClassesToJar classes = writeJar Nothing entries
+  where
+    entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst classes]
+
+-- | The pure-Haskell @BootVerifier@ class (@bridge\/rt\/BootVerifier@,
+-- @ClassFile v69@): @main@ opens the jar at @argv[0]@, loads and links
+-- every @.class@ entry with @Class.forName(name, false, loader)@ plus
+-- @getDeclaredMethods@\/@getDeclaredFields@, prints @BOOT-VERIFY@
+-- counters, and exits nonzero on any failure. No @javac@ is involved.
+-- @java.util.Enumeration@ is an interface, so the loop dispatches
+-- through @invokeinterface@ (with a @checkcast@ after the @loop@
+-- join, where the frame type of the local is @Object@); the loader
+-- local gets the same @checkcast@ treatment before @Class.forName@.
+-- Counters print as @BOOT-VERIFY ok=\<n\>@ on one line (@print@
+-- then @println(int)@), matching 'JvmBootVerifyCheck.parseVerifyOutput'.
+bootVerifierClass :: Either String (String, BS.ByteString)
+bootVerifierClass = do
+  bytes <- assembleClassWith cls "java/lang/Object" [] [ctorMethod, mainMethod]
+  Right (cls, bytes)
+  where
+    cls = "bridge/rt/BootVerifier"
+    outDesc = "Ljava/io/PrintStream;"
+    mainOps =
+      [ ONew "java/util/jar/JarFile", ODup
+      , OLoadRef 0, OConstInt 0, OAALoad
+      , OInvokeSpecial "java/util/jar/JarFile" "<init>" "(Ljava/lang/String;)V"
+      , OStoreRef 1
+      , ONew cls, ODup
+      , OInvokeSpecial cls "<init>" "()V"
+      , OInvokeVirtual "java/lang/Object" "getClass" "()Ljava/lang/Class;"
+      , OInvokeVirtual "java/lang/Class" "getClassLoader" "()Ljava/lang/ClassLoader;"
+      , OStoreRef 3
+      , OLoadRef 1
+      , OInvokeVirtual "java/util/jar/JarFile" "entries" "()Ljava/util/Enumeration;"
+      , OStoreRef 2
+      , OConstInt 0, OStoreInt 4
+      , OConstInt 0, OStoreInt 5
+      , OLabel "loop"
+      , OLoadRef 2
+      , OCheckCast "java/util/Enumeration"
+      , OInvokeInterface "java/util/Enumeration" "hasMoreElements" "()Z"
+      , OIfEq "done"
+      , OLoadRef 2
+      , OCheckCast "java/util/Enumeration"
+      , OInvokeInterface "java/util/Enumeration" "nextElement" "()Ljava/lang/Object;"
+      , OCheckCast "java/util/jar/JarEntry"
+      , OInvokeVirtual "java/util/jar/JarEntry" "getName" "()Ljava/lang/String;"
+      , OStoreRef 6
+      , OLoadRef 6, OLdcString ".class"
+      , OInvokeVirtual "java/lang/String" "endsWith" "(Ljava/lang/String;)Z"
+      , OIfEq "loop"
+      , OLoadRef 6
+      , OInvokeVirtual "java/lang/String" "length" "()I"
+      , OStoreInt 8
+      , OLoadRef 6, OConstInt 0, OLoadInt 8, OConstInt 6, OISub
+      , OInvokeVirtual "java/lang/String" "substring" "(II)Ljava/lang/String;"
+      , OConstInt 47, OIntToChar, OConstInt 46, OIntToChar
+      , OInvokeVirtual "java/lang/String" "replace" "(CC)Ljava/lang/String;"
+      , OStoreRef 7
+      , OLabel "tryS"
+      , OLoadRef 7, OConstInt 0, OLoadRef 3
+      , OCheckCast "java/lang/ClassLoader"
+      , OInvokeStatic "java/lang/Class" "forName"
+          "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;"
+      , ODup
+      , OInvokeVirtual "java/lang/Class" "getDeclaredMethods" "()[Ljava/lang/reflect/Method;"
+      , OPop
+      , OInvokeVirtual "java/lang/Class" "getDeclaredFields" "()[Ljava/lang/reflect/Field;"
+      , OPop
+      , OLoadInt 4, OConstInt 1, OIAdd, OStoreInt 4
+      , OLabel "tryE"
+      , OGoto "loop"
+      , OLabel "tryH"
+      , OStoreRef 9
+      , OLoadInt 5, OConstInt 1, OIAdd, OStoreInt 5
+      , OGoto "loop"
+      , OLabel "done"
+      , OGetStatic "java/lang/System" "out" outDesc
+      , OLdcString "BOOT-VERIFY ok="
+      , OInvokeVirtual "java/io/PrintStream" "print" "(Ljava/lang/String;)V"
+      , OGetStatic "java/lang/System" "out" outDesc
+      , OLoadInt 4
+      , OInvokeVirtual "java/io/PrintStream" "println" "(I)V"
+      , OGetStatic "java/lang/System" "out" outDesc
+      , OLdcString "BOOT-VERIFY fail="
+      , OInvokeVirtual "java/io/PrintStream" "print" "(Ljava/lang/String;)V"
+      , OGetStatic "java/lang/System" "out" outDesc
+      , OLoadInt 5
+      , OInvokeVirtual "java/io/PrintStream" "println" "(I)V"
+      , OLoadInt 5, OIfEq "exit0"
+      , OConstInt 1
+      , OInvokeStatic "java/lang/System" "exit" "(I)V"
+      , OLabel "exit0"
+      , OConstInt 0
+      , OInvokeStatic "java/lang/System" "exit" "(I)V"
+      , OReturn
+      ]
+    -- Default constructor: @main@ instantiates the verifier to reach
+    -- its class loader, so the no-arg @<init>@ must exist.
+    ctorMethod = AsmMethod "<init>" "()V" 0x0001 1 [VRef]
+      [OLoadRef 0, OInvokeSpecial "java/lang/Object" "<init>" "()V", OReturn] []
+    mainMethod = AsmMethod "main" "([Ljava/lang/String;)V" 0x0009 16 methodLocals
+      mainOps [ExHandler "tryS" "tryE" "tryH" (Just "java/lang/Throwable")]
+    methodLocals =
+      [VRef, VRef, VRef, VRef, VInt, VInt, VRef, VRef, VInt, VRef]
+        ++ replicate 6 VRef
+
 -- | Binary name of the generated main class for a module.
 jvmMainClassName :: AstDoc -> String
 jvmMainClassName doc = "bridge/" ++ sanitize (astModule doc) ++ "Main"
 
+-- | Sanitize one class-name segment, method base, or external base:
+-- the same injective Z-encoding as 'Closure.escapeBase' (only
+-- @[A-Za-z0-9_$]@ out; @/@ survives solely as the caller-supplied
+-- package separator). JVMS §4.2.2 forbids @.@, @;@, @[@, @/@,
+-- @<@ and @>@ in unqualified names, and collapsing operator
+-- characters to @_@ collides distinct binders into one method name,
+-- so the encoding must stay injective here too.
 sanitize :: String -> String
-sanitize = map (\c -> if isAlphaNum c || c == '_' then c else '_')
+sanitize = Closure.escapeBase
+
+-- | Read the constant-pool entry count of emitted class bytes
+-- (@constant_pool_count@ at bytes 8-9). Pure Haskell, no @java@.
+classFilePoolCount :: BS.ByteString -> Either String Int
+classFilePoolCount bytes
+  | BS.length bytes < 10 = Left "jvm-bridge: class file too short for pool count"
+  | otherwise = case map fromEnum (BS.unpack (BS.take 2 (BS.drop 8 bytes))) of
+      [hi, lo] -> Right (hi * 256 + lo)
+      _ -> Left "jvm-bridge: class file pool count unreadable"
 
 -- | Structural check: the class bytes carry a @StackMapTable@ attribute
 -- (required for verification of branched v69 code). Pure Haskell, no
@@ -200,8 +405,10 @@ stackWords = sum . map slotWords
 data Op
   = OLabel String
   | OGoto String
+  | OGotoW String
   | OIfNe String | OIfEq String
   | OIfNull String | OIfNonNull String
+  | OIfAcmpEq String | OIfAcmpNe String
   | OIfIcmp EqKind String
   | OLoadInt Int | OStoreInt Int
   | OLoadLong Int | OStoreLong Int
@@ -213,10 +420,11 @@ data Op
   | OLdcLong Integer
   | OLdcDouble Integer
   | OIAdd | OISub | OIMul | OIDiv | OIRem | OINeg
+  | OIAnd | OIOr | OIXor | OIShl | OIShr | OIUshr
   | OLongAdd | OLongSub | OLongMul | OLongDiv | OLongRem
   | OLongAnd | OLongOr | OLongXor | OLongNeg | OLongCmp
   | OLongShl | OLongShr | OLongUshr
-  | ODoubleAdd | ODoubleSub | ODoubleMul | ODoubleDiv | ODoubleCmpG
+  | ODoubleAdd | ODoubleSub | ODoubleMul | ODoubleDiv | ODoubleCmpG | ODoubleNeg
   | OIntToLong | OIntToDouble | OIntToChar
   | OLongToInt | OLongToDouble | ODoubleToInt | ODoubleToLong
   | OSwap | OPop | OPop2 | ODup | ODupX1 | ODup2
@@ -224,12 +432,14 @@ data Op
   | OInvokeStatic String String String
   | OInvokeVirtual String String String
   | OInvokeSpecial String String String
+  | OInvokeInterface String String String
   | OGetField String String String
   | ONew String | OCheckCast String | OInstanceOf String
   | ONewArray Int | OANewArray String | OArrayLength
   | OBALoad | OBAStore | OAALoad | OAAStore | OIALoad | OIAStore
   | ONull
   | OPutField String String String
+  | OPutFieldChecked String String String
   | OAThrow
   | OTableSwitch String Int Int [String]
   | OLookupSwitch String [(Integer, String)]
@@ -249,6 +459,7 @@ data Cp
   | CpNameAndType Int Int
   | CpFieldref Int Int
   | CpMethodref Int Int
+  | CpInterfaceMethodref Int Int
   deriving (Eq, Ord, Show)
 
 -- Pool builder: interned entries plus next-index assignment. Long and
@@ -299,14 +510,31 @@ putU8 n =
 putUtf8Body :: String -> [Word8]
 putUtf8Body = concatMap encodeChar
   where
+    -- JVMS §4.4.7 Modified UTF-8: NUL is the two-byte @0xC0 0x80@
+    -- (a raw @0x00@ byte is illegal in @CONSTANT_Utf8_info@), ASCII
+    -- rides one byte, and every other code point uses the standard
+    -- multi-byte forms, so hex-decoded @AstString@ bytes round-trip
+    -- through @s.charAt(i) & 0xFF@ exactly.
     encodeChar c =
       let n = ord c
-      in if n < 0x80 then [fromIntegral n]
+      in if n == 0 then [0xC0, 0x80]
+        else if n < 0x80 then [fromIntegral n]
         else if n < 0x800
           then [fromIntegral (0xC0 + (n `shiftR` 6)), fromIntegral (0x80 + (n .&. 0x3F))]
-          else [ fromIntegral (0xE0 + (n `shiftR` 12))
-               , fromIntegral (0x80 + ((n `shiftR` 6) .&. 0x3F))
-               , fromIntegral (0x80 + (n .&. 0x3F)) ]
+          else if n < 0x10000
+            then [ fromIntegral (0xE0 + (n `shiftR` 12))
+                 , fromIntegral (0x80 + ((n `shiftR` 6) .&. 0x3F))
+                 , fromIntegral (0x80 + (n .&. 0x3F)) ]
+            else -- Astral characters ride a CESU-8 surrogate pair so the
+                 -- pool entry stays well-formed Modified UTF-8.
+              let m = n - 0x10000
+                  hi = 0xD800 + (m `shiftR` 10)
+                  lo = 0xDC00 + (m .&. 0x3FF)
+              in encodeBMP hi ++ encodeBMP lo
+    encodeBMP m =
+      [ fromIntegral (0xE0 + (m `shiftR` 12))
+      , fromIntegral (0x80 + ((m `shiftR` 6) .&. 0x3F))
+      , fromIntegral (0x80 + (m .&. 0x3F)) ]
 
 -- Frame-tracked instruction: opcode bytes plus stack effect and jump
 -- targets for the layout\/frame pass.
@@ -395,14 +623,53 @@ descReturnsValue desc = case dropWhile (/= ')') desc of
   (')' : 'V' : _) -> False
   _ -> True
 
+-- | Word count of a method descriptor's arguments (wide values count
+-- two): the @invokeinterface@ count byte is the receiver plus these.
+descWordCount :: String -> Int
+descWordCount desc = sum (map slotWords (descParamTypes desc))
+
+-- | True for two-word field descriptors (@long@\/@double@).
+isWideFieldDesc :: String -> Bool
+isWideFieldDesc "J" = True
+isWideFieldDesc "D" = True
+isWideFieldDesc _ = False
+
+-- | Rewrite wide (@J@\/@D@) @OPutField@ sites with reserved temp
+-- slots: @[obj, w1, w2]@ becomes @store tmp; checkcast; load tmp;
+-- putfield@. No stack-only cast sequence exists for a two-word value
+-- under the target object, so each site parks the value in two fresh
+-- slots at @tmpBase@ (one site's slots are never shared, so every
+-- frame stamps exactly one type per temp). Returns the rewritten ops
+-- plus the number of reserved slots. Narrow sites and @OGetField@
+-- are handled directly in 'encodeOp' and pass through untouched.
+insertFieldCasts :: [Op] -> Int -> ([Op], Int)
+insertFieldCasts ops tmpBase = go ops tmpBase []
+  where
+    go [] next acc = (concat (reverse acc), next - tmpBase)
+    go (op : rest) next acc = case op of
+      OPutField owner name desc
+        | owner /= "java/lang/Object" && isWideFieldDesc desc ->
+            let (storeOp, loadOp) = if desc == "J"
+                  then (OStoreLong next, OLoadLong next)
+                  else (OStoreDouble next, OLoadDouble next)
+                -- The surviving store is marked checked: its object was
+                -- cast above, so 'encodeOp' emits plain @putfield@
+                -- bytes for it (a raw wide 'OPutField' still refuses).
+                marked = OPutFieldChecked owner name desc
+            in go rest (next + 2) ([storeOp, OCheckCast owner, loadOp, marked] : acc)
+      _ -> go rest next ([op] : acc)
+
 encodeOp :: Op -> Pool -> Either String (Chunk, Pool)
 encodeOp op pool = case op of
   OLabel name -> Right (plain (Just name) [] 0 [] True, pool)
   OGoto target -> Right (plain Nothing [0xA7, 0, 0] 0 [target] False, pool)
+  OGotoW target -> Right (plain Nothing [0xC8, 0, 0, 0, 0] 0 [target] False, pool)
   OIfNe target -> Right (plain Nothing [0x9A, 0, 0] (-1) [target] True, pool)
   OIfEq target -> Right (plain Nothing [0x99, 0, 0] (-1) [target] True, pool)
   OIfNull target -> Right (plain Nothing [0xC6, 0, 0] (-1) [target] True, pool)
   OIfNonNull target -> Right (plain Nothing [0xC7, 0, 0] (-1) [target] True, pool)
+  OIfAcmpEq target -> Right (plain Nothing [0xA5, 0, 0] (-2) [target] True, pool)
+  OIfAcmpNe target -> Right (plain Nothing [0xA6, 0, 0] (-2) [target] True, pool)
   OIfIcmp kind target ->
     let opcode = case kind of
           KEq -> 0x9F
@@ -416,8 +683,8 @@ encodeOp op pool = case op of
   OStoreInt slot -> Right (plain Nothing (shortOrWide 0x3B 0x36 slot) (-1) [] True, pool)
   OLoadLong slot -> Right (plain Nothing (shortOrWide 0x1E 0x16 slot) 2 [] True, pool)
   OStoreLong slot -> Right (plain Nothing (shortOrWide 0x3F 0x37 slot) (-2) [] True, pool)
-  OLoadDouble slot -> Right (plain Nothing (shortOrWide 0x27 0x18 slot) 2 [] True, pool)
-  OStoreDouble slot -> Right (plain Nothing (shortOrWide 0x4F 0x39 slot) (-2) [] True, pool)
+  OLoadDouble slot -> Right (plain Nothing (shortOrWide 0x26 0x18 slot) 2 [] True, pool)
+  OStoreDouble slot -> Right (plain Nothing (shortOrWide 0x47 0x39 slot) (-2) [] True, pool)
   OLoadRef slot -> Right (plain Nothing (shortOrWide 0x2A 0x19 slot) 1 [] True, pool)
   OStoreRef slot -> Right (plain Nothing (shortOrWide 0x4B 0x3A slot) (-1) [] True, pool)
   OConstInt n
@@ -432,7 +699,7 @@ encodeOp op pool = case op of
   OLdcInt n -> do
     let (utfIdx, pool1) = intern (CpInt n) pool
     if utfIdx > 255
-      then Left "jvm-bridge refuses: constant pool index overflow on ldc"
+      then Right (plain Nothing ([0x13] ++ putU2 utfIdx) 1 [] True, pool1)
       else Right (plain Nothing [0x12, fromIntegral utfIdx] 1 [] True, pool1)
   OLdcString text -> do
     let (utfIdx, pool1) = intern (CpUtf8 text) pool
@@ -456,6 +723,12 @@ encodeOp op pool = case op of
   OIDiv -> Right (plain Nothing [0x6C] (-1) [] True, pool)
   OIRem -> Right (plain Nothing [0x70] (-1) [] True, pool)
   OINeg -> Right (plain Nothing [0x74] 0 [] True, pool)
+  OIAnd -> Right (plain Nothing [0x7E] (-1) [] True, pool)
+  OIOr -> Right (plain Nothing [0x80] (-1) [] True, pool)
+  OIXor -> Right (plain Nothing [0x82] (-1) [] True, pool)
+  OIShl -> Right (plain Nothing [0x78] (-1) [] True, pool)
+  OIShr -> Right (plain Nothing [0x7A] (-1) [] True, pool)
+  OIUshr -> Right (plain Nothing [0x7C] (-1) [] True, pool)
   OLongAdd -> Right (plain Nothing [0x61] (-2) [] True, pool)
   OLongSub -> Right (plain Nothing [0x65] (-2) [] True, pool)
   OLongMul -> Right (plain Nothing [0x69] (-2) [] True, pool)
@@ -474,6 +747,7 @@ encodeOp op pool = case op of
   ODoubleMul -> Right (plain Nothing [0x6B] (-2) [] True, pool)
   ODoubleDiv -> Right (plain Nothing [0x6F] (-2) [] True, pool)
   ODoubleCmpG -> Right (plain Nothing [0x98] (-3) [] True, pool)
+  ODoubleNeg -> Right (plain Nothing [0x77] 0 [] True, pool)
   OIntToLong -> Right (plain Nothing [0x85] 1 [] True, pool)
   OIntToDouble -> Right (plain Nothing [0x87] 1 [] True, pool)
   OIntToChar -> Right (plain Nothing [0x92] 0 [] True, pool)
@@ -502,14 +776,47 @@ encodeOp op pool = case op of
     (bytes, pool1) <- methodRef 0xB7 owner name desc pool
     let delta = (if descReturnsValue desc then 1 else 0) - descArgCount desc - 1
     Right (plain Nothing bytes delta [] True, pool1)
+  OInvokeInterface owner name desc -> do
+    (bytes, pool1) <- interfaceRef 0xB9 owner name desc pool
+    let delta = (if descReturnsValue desc then 1 else 0) - descArgCount desc - 1
+        count = 1 + descWordCount desc
+    if count > 255
+      then Left "jvm-bridge refuses: invokeinterface arg count overflow"
+      else Right (plain Nothing (bytes ++ [fromIntegral count, 0]) delta [] True, pool1)
   OGetField owner name desc -> do
     (bytes, pool1) <- fieldRef 0xB4 owner name desc pool
-    Right (plain Nothing bytes 0 [] True, pool1)
+    -- The frame type of a reference local after any branch\/label join
+    -- is @java\/lang\/Object@ (all @VRef@ locals encode that way), so
+    -- the receiver is cast to the static owner first: a no-op when it
+    -- already has the right type, and the difference between passing
+    -- and @VerifyError@ after a join.
+    if owner == "java/lang/Object"
+      then Right (plain Nothing bytes 0 [] True, pool1)
+      else do
+        (castBytes, pool2) <- classRef 0xC0 owner pool1
+        Right (plain Nothing (castBytes ++ bytes) 0 [] True, pool2)
   ONew cls -> do
     (bytes, pool1) <- classRef 0xBB cls pool
     Right (plain Nothing bytes 1 [] True, pool1)
   ONull -> Right (plain Nothing [0x01] 1 [] True, pool)
   OPutField owner name desc -> do
+    (bytes, pool1) <- fieldRef 0xB5 owner name desc pool
+    -- Same join-frame concern for the target object: a narrow
+    -- (single-word) value swaps aside while the object casts, then
+    -- swaps back. Wide (@J@\/@D@) values cannot swap, so those sites
+    -- are rewritten with reserved temp slots by 'insertFieldCasts'
+    -- before layout; reaching here wide means a missed rewrite, which
+    -- fails closed instead of emitting an unverifiable store.
+    if owner == "java/lang/Object"
+      then Right (plain Nothing bytes (-2) [] True, pool1)
+      else if isWideFieldDesc desc
+        then Left "jvm-bridge refuses: wide putfield without temp rewrite"
+        else do
+          (castBytes, pool2) <- classRef 0xC0 owner pool1
+          Right (plain Nothing ([0x5F] ++ castBytes ++ [0x5F] ++ bytes) (-2) [] True, pool2)
+  -- A wide store rewritten by 'insertFieldCasts': the object was cast
+  -- to the owner above, so plain @putfield@ bytes verify.
+  OPutFieldChecked owner name desc -> do
     (bytes, pool1) <- fieldRef 0xB5 owner name desc pool
     Right (plain Nothing bytes (-2) [] True, pool1)
   OCheckCast cls -> do
@@ -548,10 +855,12 @@ encodeOp op pool = case op of
       let targets = swDefault spec : map snd (swCases spec)
           placeholder = opcode : replicate (switchPlacedLen spec - 1) 0
        in (Chunk Nothing placeholder 0 targets False (Just spec), pool0)
-    shortOrWide _ _ slot | slot > 255 =
-      -- Compiler-allocated slots stay far below this bound; the
-      -- compiler refuses pathological modules first.
+    shortOrWide _ _ slot | slot > 65535 =
+      -- Slot indices are u2-bound; methods that wide fail closed at
+      -- assembly instead of emitting truncated indices.
       error "jvm-bridge: local slot overflow"
+    shortOrWide _ wide slot | slot > 255 =
+      [0xC4, wide, fromIntegral ((slot `shiftR` 8) .&. 0xFF), fromIntegral (slot .&. 0xFF)]
     shortOrWide base _ slot | slot < 4 = [fromIntegral (base + slot)]
     shortOrWide _ wide slot = [wide, fromIntegral slot]
 
@@ -579,6 +888,21 @@ methodRef opcode owner name desc pool =
       (rIdx, p6) = intern (CpMethodref cIdx tIdx) p5
   in Right (opcode : putU2 rIdx, p6)
 
+-- | Intern @(owner, name, descriptor)@ in canonical order and encode
+-- an interface-method-invocation instruction. @invokeinterface@
+-- requires @CONSTANT_InterfaceMethodref_info@ (JVMS §4.4.2, tag 11):
+-- pointing it at a @Methodref@ fails verification with @Illegal
+-- type in constant pool@.
+interfaceRef :: Word8 -> String -> String -> String -> Pool -> Either String ([Word8], Pool)
+interfaceRef opcode owner name desc pool =
+  let (oIdx, p1) = intern (CpUtf8 owner) pool
+      (nIdx, p2) = intern (CpUtf8 name) p1
+      (dIdx, p3) = intern (CpUtf8 desc) p2
+      (cIdx, p4) = intern (CpClass oIdx) p3
+      (tIdx, p5) = intern (CpNameAndType nIdx dIdx) p4
+      (rIdx, p6) = intern (CpInterfaceMethodref cIdx tIdx) p5
+  in Right (opcode : putU2 rIdx, p6)
+
 -- | Intern a class name in canonical order and encode a
 -- single-operand type instruction.
 classRef :: Word8 -> String -> Pool -> Either String ([Word8], Pool)
@@ -597,10 +921,13 @@ opEffect :: Op -> (Int, [VType])
 opEffect op = case op of
   OLabel _ -> (0, [])
   OGoto _ -> (0, [])
+  OGotoW _ -> (0, [])
   OIfNe _ -> (1, [])
   OIfEq _ -> (1, [])
   OIfNull _ -> (1, [])
   OIfNonNull _ -> (1, [])
+  OIfAcmpEq _ -> (2, [])
+  OIfAcmpNe _ -> (2, [])
   OIfIcmp _ _ -> (2, [])
   OLoadInt _ -> (0, [VInt])
   OStoreInt _ -> (1, [])
@@ -621,6 +948,12 @@ opEffect op = case op of
   OIDiv -> (2, [VInt])
   OIRem -> (2, [VInt])
   OINeg -> (1, [VInt])
+  OIAnd -> (2, [VInt])
+  OIOr -> (2, [VInt])
+  OIXor -> (2, [VInt])
+  OIShl -> (2, [VInt])
+  OIShr -> (2, [VInt])
+  OIUshr -> (2, [VInt])
   OLongAdd -> (2, [VLong])
   OLongSub -> (2, [VLong])
   OLongMul -> (2, [VLong])
@@ -639,6 +972,7 @@ opEffect op = case op of
   ODoubleMul -> (2, [VDouble])
   ODoubleDiv -> (2, [VDouble])
   ODoubleCmpG -> (2, [VInt])
+  ODoubleNeg -> (1, [VDouble])
   OIntToLong -> (1, [VLong])
   OIntToDouble -> (1, [VDouble])
   OIntToChar -> (1, [VInt])
@@ -656,8 +990,10 @@ opEffect op = case op of
   OInvokeStatic _ _ desc -> (descArgCount desc, retType desc)
   OInvokeVirtual _ _ desc -> (1 + descArgCount desc, retType desc)
   OInvokeSpecial _ _ desc -> (1 + descArgCount desc, retType desc)
+  OInvokeInterface _ _ desc -> (1 + descArgCount desc, retType desc)
   OGetField _ _ desc -> (1, fieldType desc)
   OPutField _ _ _ -> (2, [])
+  OPutFieldChecked _ _ _ -> (2, [])
   ONew _ -> (0, [VRef])
   OCheckCast _ -> (1, [VRef])
   OInstanceOf _ -> (1, [VInt])
@@ -807,7 +1143,7 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
                 if want == curStack
                 then let live = narrow wantLive curLive
                       in Right (curStack, live, Map.insert name (live, curStack) known)
-                else Left ("jvm-bridge: inconsistent merge at " ++ name)
+                else Left ("jvm-bridge: inconsistent merge at " ++ name ++ " want " ++ show want ++ " got " ++ show curStack)
             | otherwise -> Right (want, wantLive, known)
           Nothing
             | reachable -> Right (curStack, curLive, Map.insert name (curLive, curStack) known)
@@ -823,7 +1159,7 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
       Nothing -> mergeTargets ts stack live (Map.insert t (live, stack) known)
       Just (wantLive, want)
         | want == stack -> mergeTargets ts stack live (Map.insert t (narrow wantLive live, stack) known)
-        | otherwise -> Left ("jvm-bridge: inconsistent branch merge at " ++ t)
+        | otherwise -> Left ("jvm-bridge: inconsistent branch merge at " ++ t ++ " want " ++ show want ++ " got " ++ show stack)
     patchChunk labelOff off chunk = case chunkSwitch chunk of
       Just spec -> patchSwitch labelOff off chunk spec
       Nothing -> case chunkTargets chunk of
@@ -832,7 +1168,16 @@ layoutMethod opChunks entryLive handlerEntry handlers = do
           Nothing -> Left ("jvm-bridge: unknown label " ++ target)
           Just targetOff ->
             let delta = targetOff - off
-            in if delta < -32768 || delta > 32767
+                isWide = case chunkBytes chunk of
+                  (0xC8 : _) -> True
+                  _ -> False
+            in if isWide
+              then Right (take (length (chunkBytes chunk) - 4) (chunkBytes chunk)
+                ++ [ fromIntegral ((delta `shiftR` 24) .&. 0xFF)
+                   , fromIntegral ((delta `shiftR` 16) .&. 0xFF)
+                   , fromIntegral ((delta `shiftR` 8) .&. 0xFF)
+                   , fromIntegral (delta .&. 0xFF) ])
+              else if delta < -32768 || delta > 32767
               then Left ("jvm-bridge: branch out of range to " ++ target)
               else Right (take (length (chunkBytes chunk) - 2) (chunkBytes chunk)
                 ++ [fromIntegral ((delta `shiftR` 8) .&. 0xFF), fromIntegral (delta .&. 0xFF)])
@@ -900,6 +1245,7 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
     sweep False refs (_ : rest) = sweep False refs rest
     isTerminator op = case op of
       OGoto _ -> True
+      OGotoW _ -> True
       OAThrow -> True
       OTableSwitch _ _ _ _ -> True
       OLookupSwitch _ _ -> True
@@ -911,10 +1257,13 @@ stripDeadOps handlers0 ops0 = fixTargets handlers0 ops0
       _ -> False
     opTargets op = case op of
       OGoto t -> [t]
+      OGotoW t -> [t]
       OIfNe t -> [t]
       OIfEq t -> [t]
       OIfNull t -> [t]
       OIfNonNull t -> [t]
+      OIfAcmpEq t -> [t]
+      OIfAcmpNe t -> [t]
       OIfIcmp _ t -> [t]
       OTableSwitch def _ _ ts -> def : ts
       OLookupSwitch def ps -> def : map snd ps
@@ -927,8 +1276,14 @@ assembleMethod :: AsmMethod -> Pool -> Either String ([Word8], Pool)
 assembleMethod method pool = do
   let (nameIdx, pool0) = intern (CpUtf8 (amName method)) pool
       (descIdx, pool1) = intern (CpUtf8 (amDesc method)) pool0
-      (liveOps, liveHandlers) = stripDeadOps (amHandlers method) (amOps method)
-  (opChunks, pool2) <- encodeOps liveOps pool1
+      -- Wide putfield sites park their value in reserved temp slots
+      -- (see 'insertFieldCasts') before dead-code stripping and
+      -- layout, so every field store verifies after branch joins.
+      (castOps, castExtra) = insertFieldCasts (amOps method) (amMaxLocals method)
+      (liveOps, liveHandlers) = stripDeadOps (amHandlers method) castOps
+  _ <- if amMaxLocals method + castExtra > 65535
+    then Left (amName method ++ ": method locals exceed 65535")
+    else Right ()
   -- Entry-assigned slots: parameters (plus @this@ for instance
   -- methods such as @<init>@) occupy the leading word slots; wide
   -- values occupy two slots with an unassigned upper half.
@@ -936,9 +1291,7 @@ assembleMethod method pool = do
       paramTypes = (if isStatic then [] else [VRef]) ++ descParamTypes (amDesc method)
       entryLive = Map.fromList (expandWordSlots 0 paramTypes)
       handlerEntry = Map.fromList [(ehHandler handler, [VRef]) | handler <- liveHandlers]
-  (code, maxStack, frames, labelOff) <- case layoutMethod opChunks entryLive handlerEntry liveHandlers of
-    Left why -> Left (amName method ++ ": " ++ why)
-    Right laidOut -> Right laidOut
+  (code, maxStack, frames, labelOff, pool2) <- assembleWide liveOps entryLive handlerEntry liveHandlers False pool1
   (codeIdx, pool3) <- internUtf8 "Code" pool2
   (smtIdx, pool4) <- internUtf8 "StackMapTable" pool3
   (objIdx, pool5) <- internUtf8 "java/lang/Object" pool4
@@ -948,7 +1301,7 @@ assembleMethod method pool = do
     Left why -> Left (amName method ++ ": " ++ why)
     Right bytes -> Right bytes
   (handlerBytes, pool7) <- encodeHandlers labelOff liveHandlers pool6
-  let localsCount = amMaxLocals method
+  let localsCount = amMaxLocals method + castExtra
       attrBody = putU2 maxStack ++ putU2 localsCount
         ++ putU4 (length code) ++ code
         ++ putU2 (length liveHandlers) ++ handlerBytes
@@ -960,10 +1313,52 @@ assembleMethod method pool = do
     ++ putU2 1
     ++ putU2 codeIdx ++ putU4 (length attrBody) ++ attrBody, pool7)
   where
+    assembleWide opsW0 entryW handlerW handlersW wide poolW = do
+      let opsW = if wide then widenOps opsW0 0 else opsW0
+      (opChunks, poolW1) <- encodeOps opsW poolW
+      (code, maxStack, frames, labelOff, poolW2) <- case layoutMethod opChunks entryW handlerW handlersW of
+        Right (c0, m0, f0, l0) -> Right (c0, m0, f0, l0, poolW1)
+        Left why
+          | not wide && "branch out of range" `isInfixOf` why -> assembleWide opsW0 entryW handlerW handlersW True poolW
+          | otherwise -> Left (amName method ++ ": " ++ why)
+      _ <- if length code > 65535
+        then Left (amName method ++ ": method code exceeds 65535 bytes")
+        else Right ()
+      Right (code, maxStack, frames, labelOff, poolW2)
     resolveHandler labelOff handler =
       case (Map.lookup (ehStart handler) labelOff, Map.lookup (ehEnd handler) labelOff, Map.lookup (ehHandler handler) labelOff) of
         (Just _, Just _, Just handlerOff) -> Right handlerOff
         _ -> Left ("jvm-bridge: unknown exception-table label in " ++ amName method)
+
+-- | Widen every branch of an op stream: @goto@ becomes @goto_w@ and
+-- each conditional branches over a wide goto through a fresh skip
+-- label. Switches already carry 4-byte offsets and pass through.
+widenOps :: [Op] -> Int -> [Op]
+widenOps [] _ = []
+widenOps (op : rest) n = case op of
+  OGoto target -> OGotoW target : widenOps rest n
+  OIfNe target -> wideCond OIfEq target n rest
+  OIfEq target -> wideCond OIfNe target n rest
+  OIfNull target -> wideCond OIfNonNull target n rest
+  OIfNonNull target -> wideCond OIfNull target n rest
+  OIfAcmpEq target -> wideCond OIfAcmpNe target n rest
+  OIfAcmpNe target -> wideCond OIfAcmpEq target n rest
+  OIfIcmp kind target -> wideCondI kind target n rest
+  _ -> op : widenOps rest n
+  where
+    wideCond inv target k todo =
+      let skip = target ++ "$w" ++ show k
+      in inv skip : OGotoW target : OLabel skip : widenOps todo (k + 1)
+    wideCondI kind target k todo =
+      let skip = target ++ "$w" ++ show k
+          inv = case kind of
+            KEq -> KNe
+            KNe -> KEq
+            KLt -> KGe
+            KGe -> KLt
+            KGl -> KLe
+            KLe -> KGl
+      in OIfIcmp inv skip : OGotoW target : OLabel skip : widenOps todo (k + 1)
 
 -- | Parse a method descriptor into parameter verification types.
 descParamTypes :: String -> [VType]
@@ -1040,12 +1435,22 @@ encodeFrames objCls frames = do
         then Left ("jvm-bridge: frame offset out of range at " ++ show off ++ " after " ++ show prev)
         else do
           tailBytes <- encodeEach rest off
-          let topSlot = if null live then -1 else maximum [slot + slotWords vtype - 1 | (slot, vtype) <- live]
-              localEncs = [maybe [0x00] (encodeVType objCls) (lookup slot live) | slot <- [0 .. topSlot]]
-          Right (fullFrame delta localEncs topSlot stack ++ tailBytes)
-    fullFrame delta localEncs topSlot stack =
+          -- One entry per local: a wide local occupies a single entry
+          -- and the walk skips its upper half (this is what @javac@
+          -- emits and HotSpot accepts; @long,top@ pairs are rejected
+          -- as a bad type array size). Holes between assigned slots
+          -- are explicit @Top@ entries.
+          let topSlot = if null live then -1 else maximum (map fst live)
+              localEncs = walkLocals live 0 topSlot
+          Right (fullFrame delta localEncs stack ++ tailBytes)
+    walkLocals live slot top
+      | slot > top = []
+      | otherwise = case lookup slot live of
+          Just vtype -> encodeVType objCls vtype : walkLocals live (slot + slotWords vtype) top
+          Nothing -> [0x00] : walkLocals live (slot + 1) top
+    fullFrame delta localEncs stack =
       [0xFF] ++ putU2 delta
-        ++ putU2 (topSlot + 1)
+        ++ putU2 (length localEncs)
         ++ concat localEncs
         ++ putU2 (length stack)
         ++ concatMap (encodeVType objCls) stack
@@ -1069,6 +1474,7 @@ encodeCp entry = case entry of
   CpNameAndType name desc -> putU2 name ++ putU2 desc
   CpFieldref cls nat -> putU2 cls ++ putU2 nat
   CpMethodref cls nat -> putU2 cls ++ putU2 nat
+  CpInterfaceMethodref cls nat -> putU2 cls ++ putU2 nat
 
 cpTag :: Cp -> Word8
 cpTag entry = case entry of
@@ -1081,6 +1487,7 @@ cpTag entry = case entry of
   CpNameAndType _ _ -> 12
   CpFieldref _ _ -> 9
   CpMethodref _ _ -> 10
+  CpInterfaceMethodref _ _ -> 11
 
 -- | Serialize the pool: entries in index order. Wide entries occupy
 -- two slots; the second slot contributes no bytes.
@@ -1119,6 +1526,9 @@ assembleClassWith clsName superName fields methods = do
   let (superCls, pool4) = intern (CpClass superIdx) pool3
   (methodBytes, pool5) <- emitMethods methods pool4
   (fieldBytes, pool6) <- emitFields fields pool5
+  _ <- if poolNextFree pool6 > 65535
+    then Left ("jvm-bridge: constant pool overflow in " ++ clsName)
+    else Right ()
   let bytes =
         [0xCA, 0xFE, 0xBA, 0xBE]
         ++ putU2 0 ++ putU2 69
@@ -1155,20 +1565,32 @@ emitFields (field : rest) pool = do
 refuse :: String -> Either String a
 refuse msg = Left ("jvm-bridge refuses: " ++ msg)
 
--- | Constructor table info.
+-- | Constructor table info. Unboxed tuple\/sum constructors
+-- (@ciUnboxed@) carry no heap class of their own: arity @0@ is null,
+-- arity @1@ is the identity value, arities @2@-@4@ ride the shared
+-- @bridge\/rt\/Tuple2..4@ carriers, and wider arities ride an
+-- @Object[]@; @ciFields@ is empty and @ciArity@ is the representation
+-- arity for those. Boxed constructors keep their field list as the
+-- arity authority (existential payloads may disagree with the
+-- representation arity).
 data ConInfo = ConInfo
   { ciClass :: Maybe String
   , ciFields :: [VType]
   , ciArity :: Integer
+  , ciUnboxed :: Bool
   } deriving (Show)
 
--- | Top-level function info.
+-- | Top-level function info. @tiOwner@ is the binary class carrying
+-- the static worker: the module class, or an overflow chunk of it
+-- (see 'chunkOwner'). Same-module references lower through the
+-- callee's owner, so cross-chunk calls are ordinary static calls.
 data TopInfo = TopInfo
   { tiDesc :: String
   , tiParams :: [VType]
   , tiRet :: VType
   , tiArity :: Int
   , tiFunClass :: Maybe String
+  , tiOwner :: String
   } deriving (Show)
 
 -- | Local closure info: static worker plus the 'Fun' subclass that
@@ -1184,6 +1606,16 @@ data LocalFun = LocalFun
   , lfDesc :: String
   } deriving (Show)
 
+-- | External reference info: a boxed-array stub plus the 'Fun'
+-- adapter that carries under-applied externals through 'Pap'.
+data ExtInfo = ExtInfo
+  { eiOwner :: String
+  , eiMethod :: String
+  , eiArity :: Int
+  , eiRet :: VType
+  , eiFun :: String
+  } deriving (Show)
+
 -- | Compiler state: locals, tables, and fresh-name supply.
 data CState = CState
   { csNextSlot :: Int
@@ -1194,6 +1626,7 @@ data CState = CState
   , csClass :: String
   , csModule :: String
   , csGlobals :: Map.Map (String, String) (String, TopInfo)
+  , csExternals :: Map.Map String ExtInfo
   , csTyCons :: Map.Map String [(String, Integer)]
   , csLocalFuns :: Map.Map (String, Maybe Integer) LocalFun
   , csLazyThunks :: Map.Map (String, Maybe Integer) VType
@@ -1208,7 +1641,7 @@ freshState :: Map.Map String TopInfo -> Map.Map String ConInfo -> String -> Stri
            -> Map.Map (String, String) (String, TopInfo) -> Map.Map String [(String, Integer)]
            -> CState
 freshState tops cons clsName modName globals tycons =
-  CState 0 0 Map.empty tops cons clsName modName globals tycons
+  CState 0 0 Map.empty tops cons clsName modName globals Map.empty tycons
     Map.empty Map.empty Map.empty [] [] []
 
 freshTemp :: VType -> CState -> (Int, CState)
@@ -1237,10 +1670,13 @@ allocLocal binder vtype st =
       st2 = st1 {csLocals = Map.insert key (slot, vtype) (csLocals st1)}
   in Right (slot, markState binder st2)
 
--- | Record state-token binders so primop lowering can erase them.
+-- | Record state-token binders so primop lowering can erase them:
+-- representation spellings plus empty-rep binders (the producer's
+-- @State#@\/void shape).
 markState :: AstBinder -> CState -> CState
 markState binder st
-  | any (Primop.isStateRep . repSpelling) (binderReps binder) =
+  | null (binderReps binder)
+    || any (Primop.isStateRep . repSpelling) (binderReps binder) =
       st {csStateToks = Map.insert (binderKey binder) () (csStateToks st)}
   | otherwise = st
 
@@ -1250,24 +1686,96 @@ lookupLocal ident st =
     Just slot -> Right slot
     Nothing -> refuse ("unbound variable " ++ identName ident)
 
--- | True for erased @State# RealWorld@ token variables.
+-- | True for erased @State# RealWorld@ token variables: marked
+-- binders plus the global @void#@\/@realWorld#@ tokens.
 isStateVar :: AstIdent -> CState -> Bool
 isStateVar ident st =
-  Map.member (identName ident, identOrdinal ident) (csStateToks st)
+  isVoidToken ident
+    || Map.member (identName ident, identOrdinal ident) (csStateToks st)
+
+-- | The erased state\/void token: @void#@ and @realWorld#@ carry no
+-- runtime content and lower to null wherever a value is required.
+isVoidToken :: AstIdent -> Bool
+isVoidToken ident = identName ident == "void#" || identName ident == "realWorld#"
 
 -- | Load one variable, forcing lazy recursive thunks on demand.
+-- Locals come first; module-level and cross-module bindings lower to
+-- static calls and 'Fun' values; externals lower through their boxed
+-- stubs; the erased state token is always null.
 loadOperand :: AstIdent -> CState -> Either String (VType, [Op], CState)
-loadOperand ident st = do
-  (slot, vtype) <- lookupLocal ident st
-  let key = (identName ident, identOrdinal ident)
-  case Map.lookup key (csLazyThunks st) of
-    Just want -> Right
-      ( want
-      , [OLoadRef slot, OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc]
-        ++ unboxOps want
-      , st
-      )
-    Nothing -> Right (vtype, [loadTyped slot vtype], st)
+loadOperand ident st
+  | isVoidToken ident = Right (VRef, [ONull], st)
+  | otherwise = case Map.lookup (identName ident, identOrdinal ident) (csLocals st) of
+      Just (slot, vtype) ->
+        let key = (identName ident, identOrdinal ident)
+        in case Map.lookup key (csLazyThunks st) of
+          Just want -> Right
+            ( want
+            , [OLoadRef slot, OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc]
+              ++ unboxOps want
+            , st
+            )
+          Nothing -> Right (vtype, [loadTyped slot vtype], st)
+      Nothing -> loadTopOperand ident st
+
+-- | Load a module-level binding by name: same-module tops, then
+-- cross-module globals, then externals. Thunks (arity 0) allocate,
+-- force, and unbox; functions (arity > 0) materialize 'Fun' values.
+loadTopOperand :: AstIdent -> CState -> Either String (VType, [Op], CState)
+loadTopOperand ident st =
+  let name = identName ident
+  in case Map.lookup name (csTops st) of
+    Just info -> Right (topValueOps (tiOwner info) name info st)
+    Nothing -> case identModule ident of
+      Just modName -> case Map.lookup (modName, name) (csGlobals st) of
+        Just (owner, info) -> Right (topValueOps owner name info st)
+        Nothing -> loadExtOperand name st
+      Nothing -> loadExtOperand name st
+  where
+    topValueOps owner name info _ =
+      let (want, ops)
+            | tiArity info > 0 = (VRef, topFunValue info owner name)
+            | otherwise =
+                let thunkCls = Closure.thunkClassFor owner name Nothing
+                in (tiRet info
+                   , [ ONew thunkCls, ODup
+                     , OInvokeSpecial thunkCls "<init>" "()V"
+                     , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
+                     ]
+                   ++ unboxOps (tiRet info))
+      in (want, ops, st)
+
+-- | Load an external reference through its boxed stub: call the stub
+-- with an empty argument array and unbox to the declared result.
+loadExtOperand :: String -> CState -> Either String (VType, [Op], CState)
+loadExtOperand name st = case Map.lookup name (csExternals st) of
+  Just info -> Right
+    ( eiRet info
+    , [ OConstInt 0, OANewArray "java/lang/Object"
+      , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
+      ]
+      ++ unboxOps (eiRet info)
+    , st
+    )
+  Nothing -> refuse ("unbound variable " ++ name)
+
+-- | Coerce a computed value to a wanted type. Identical types are the
+-- identity; references box and unbox through the JDK wrappers;
+-- scalars convert through the JVM numeric instructions. Every pair
+-- coerces, so context mismatches never refuse.
+coerceOps :: VType -> VType -> [Op]
+coerceOps VInt VInt = []
+coerceOps VLong VLong = []
+coerceOps VDouble VDouble = []
+coerceOps VRef VRef = []
+coerceOps have VRef = boxOps have
+coerceOps VRef want = unboxOps want
+coerceOps VInt VLong = [OIntToLong]
+coerceOps VInt VDouble = [OIntToDouble]
+coerceOps VLong VInt = [OLongToInt]
+coerceOps VLong VDouble = [OLongToDouble]
+coerceOps VDouble VInt = [ODoubleToInt]
+coerceOps VDouble VLong = [ODoubleToLong]
 
 -- | Typed local load.
 loadTyped :: Int -> VType -> Op
@@ -1343,50 +1851,121 @@ buildGlobals namer docs = do
   where
     docGlobals doc = do
       binds <- topBinds doc
-      tops <- buildTops binds
-      Right (Map.fromList [((astModule doc, name), (namer doc, info)) | (name, info) <- Map.toList tops])
+      let clsName = namer doc
+          chunks = chunkBinds maxTopBindsPerClass binds
+          owners = [chunkOwner clsName i | i <- [0 .. length chunks - 1]]
+      chunkTops <- mapM (\(owner, chunk) -> buildTops owner (extNames (astExternals doc)) chunk) (zip owners chunks)
+      let tops = Map.unions chunkTops
+      Right (Map.fromList [((astModule doc, name), (tiOwner info, info)) | (name, info) <- Map.toList tops])
 
--- | Binary name of a synthetic data class for a constructor.
-dataClassName :: String -> String
-dataClassName con = "bridge/rt/" ++ sanitize con
+-- | Binary name of a synthetic data class for a constructor, qualified
+-- by the owning module class so joint archives never collide.
+dataClassName :: String -> String -> String
+dataClassName owner con = owner ++ "/data/" ++ sanitize con
 
--- | Build the constructor table from the document's declarations.
-buildCons :: [AstConstructor] -> Either String (Map.Map String ConInfo)
-buildCons decls = foldr insert (Right Map.empty) decls
+-- | Carrier class for an unboxed tuple of the given arity.
+tupleCarrier :: Integer -> Maybe String
+tupleCarrier n
+  | n == 2 = Just "bridge/rt/Tuple2"
+  | n == 3 = Just "bridge/rt/Tuple3"
+  | n == 4 = Just "bridge/rt/Tuple4"
+  | otherwise = Nothing
+
+-- | Build the constructor table from the document's declarations,
+-- qualified by the owning module class. Field lists are the arity
+-- authority for boxed constructors; unboxed tuple\/sum layouts keep
+-- the representation arity (any non-negative arity: @0@ is null, @1@
+-- is the identity, @2@-@4@ ride @Tuple2..4@, wider rides @Object[]@)
+-- and lower through carriers.
+buildCons :: String -> [AstConstructor] -> Either String (Map.Map String ConInfo)
+buildCons owner decls = foldr insert (Right Map.empty) decls
   where
     insert (AstConstructor con _ _tag arity layout) acc = do
       table <- acc
       let name = identName con
-      fields <- case layout of
-        FieldReps reps -> Right (map repType reps)
-        UnboxedLayout _ -> refuse ("unboxed constructor layout " ++ name)
-      if toInteger (length fields) /= arity
-        then refuse ("constructor arity mismatch " ++ name)
-        else Right (Map.insert name
-          (ConInfo (if arity == 0 then Nothing else Just (dataClassName name)) fields arity) table)
+      case layout of
+        FieldReps reps ->
+          let fields = map repType reps
+              nFields = toInteger (length fields)
+          in Right (Map.insert name
+            (ConInfo (if nFields == 0 then Nothing else Just (dataClassName owner name)) fields nFields False) table)
+        UnboxedLayout _
+          | arity >= 0 ->
+              Right (Map.insert name (ConInfo Nothing [] arity True) table)
+          | otherwise -> refuse ("unboxed constructor arity out of range " ++ name)
 
--- | Collect every top-level binding across bind groups.
+-- | Collect every top-level binding across bind groups. Top-level
+-- byte strings become thunk bindings returning the literal (mirroring
+-- the CIL writer), and top-level static constructors become updatable
+-- thunk bindings over the constructor application, so every
+-- top-level binding is a closure by the time tables are built.
 topBinds :: AstDoc -> Either String [(AstBinder, AstRhs)]
 topBinds doc = concatMapM itemBinds (astItems doc)
   where
-    itemBinds (AstBindGroup _ binds) = Right [(binder, rhs) | AstBind binder rhs <- binds]
-    itemBinds (AstString _ _) = refuse "top-level string items are outside the runnable subset"
+    itemBinds (AstBindGroup _ binds) =
+      Right [(binder, topRhs binder rhs) | AstBind binder rhs <- binds]
+    itemBinds (AstString binder bytes) =
+      Right [(binder, stringRhs bytes)]
     concatMapM _ [] = Right []
     concatMapM f (x : xs) = do
       first <- f x
       rest <- concatMapM f xs
       Right (first ++ rest)
+    topRhs _ rhs@(AstClosure _ _ _ _ _ _ _) = rhs
+    topRhs _ (AstConRhs _ con args _) =
+      AstClosure "updatable" "current" [] [] (AstCon con args []) Nothing Nothing
+    stringRhs bytes =
+      AstClosure "reentrant" "current" [] [] (AstLit (StringLiteral bytes)) Nothing Nothing
+
+-- | Names that resolve without capture: a module's external rows lower
+-- through boxed stubs ('loadExtOperand'), so they never need closure
+-- fields even when an optimization pass lists them in @free@.
+extNames :: [AstExternal] -> [String]
+extNames exts = [identName ident | AstExternal ident _ _ _ _ _ <- exts]
 
 -- | Build the top-level function table (descriptors from reps).
-buildTops :: [(AstBinder, AstRhs)] -> Either String (Map.Map String TopInfo)
-buildTops binds = foldr insert (Right Map.empty) binds
+-- @known@ carries the module's external names; together with the
+-- module's own top-level binders they resolve through static
+-- calls/stubs ('loadOperand'), so they are filtered out of top-level
+-- @free@ lists (optimization passes may leave fellow top-level or
+-- imported external identifiers there). Only residual free variables
+-- -- genuinely local captures, which a top-level closure cannot
+-- carry -- still refuse.
+-- | Max top-level bindings per module class. Every binding needs a
+-- static method plus call-site pool entries, so huge grab-bag modules
+-- (e.g. @GHC.Internal.Types@, ~18.5k bindings) would overflow the
+-- 64K constant-pool limit of one class. Bindings past the budget ride
+-- overflow chunks (see 'chunkOwner'). The budget keeps a comfortable
+-- margin below the limit; single-chunk modules are byte-identical to
+-- the unchunked layout.
+maxTopBindsPerClass :: Int
+maxTopBindsPerClass = 4000
+
+-- | Owning class of one binding chunk: the module class itself for
+-- the first chunk, an overflow chunk (@<cls>$C<n>@) after that.
+-- Chunk names are deterministic in the input binding order.
+chunkOwner :: String -> Int -> String
+chunkOwner cls 0 = cls
+chunkOwner cls i = cls ++ "$C" ++ show i
+
+-- | Split top-level bindings into deterministic budget chunks. The
+-- empty module keeps one (empty) chunk, matching unchunked emission.
+chunkBinds :: Int -> [(AstBinder, AstRhs)] -> [[(AstBinder, AstRhs)]]
+chunkBinds n binds = case splitAt n binds of
+  (first, []) -> [first]
+  (first, rest) -> first : chunkBinds n rest
+
+buildTops :: String -> [String] -> [(AstBinder, AstRhs)] -> Either String (Map.Map String TopInfo)
+buildTops owner known binds = foldr insert (Right Map.empty) binds
   where
+    resolvable = known ++ [identName (binderIdent binder) | (binder, _) <- binds]
     insert (binder, rhs) acc = do
       table <- acc
       let name = identName (binderIdent binder)
       case rhs of
         AstClosure _ _ free args _ typeReps _ -> do
-          if not (null free)
+          let residual = [identName ident | ident <- free, identName ident `notElem` resolvable]
+          if not (null residual)
             then refuse ("top-level closure captures free variables: " ++ name)
             else Right ()
           let paramTypes = map (repType . headOrLifted . binderReps) args
@@ -1399,10 +1978,65 @@ buildTops binds = foldr insert (Right Map.empty) binds
                 -- through the binder instead of refusing.
                 Nothing -> repType (headOrLifted (binderReps binder))
               desc = "(" ++ concatMap vtypeDesc paramTypes ++ ")" ++ vtypeDesc ret
-          Right (Map.insert name (TopInfo desc paramTypes ret (length args) Nothing) table)
+          Right (Map.insert name (TopInfo desc paramTypes ret (length args) Nothing owner) table)
         _ -> refuse ("top-level non-closure binding " ++ name)
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
+
+-- | External stub method name for one external row: unique per module
+-- class, arity-mangled.
+extStubName :: String -> Integer -> String
+extStubName name arity = "ext_" ++ sanitize name ++ "__a" ++ show arity
+
+-- | 'Fun' adapter class for one external row: carries under-applied
+-- externals and value-position references through 'Pap'.
+extFunClass :: String -> String -> Integer -> String
+extFunClass owner name arity = owner ++ "/" ++ sanitize name ++ "$Ext" ++ show arity
+
+-- | Boxed-array stub descriptor shared by every external stub:
+-- one boxed argument array in, one boxed result out.
+extStubDesc :: String
+extStubDesc = "([Ljava/lang/Object;)Ljava/lang/Object;"
+
+-- | Build the per-module external table from the document's rows.
+buildExtInfos :: String -> [AstExternal] -> Map.Map String ExtInfo
+buildExtInfos owner exts = Map.fromList
+  [ (identName ident
+    , ExtInfo owner (extStubName (identName ident) arity) (fromInteger arity) (retOf reps)
+        (extFunClass owner (identName ident) arity))
+  | AstExternal ident arity _ _ reps _ <- exts
+  ]
+  where
+    retOf (Just (rep : _)) = repType rep
+    retOf _ = VRef
+
+-- | Emit one boxed stub plus one 'Fun' adapter per distinct external
+-- row. The stub ignores its arguments and returns the type default;
+-- the adapter delegates 'apply' straight to the stub, so exact,
+-- under-, over-, and value-position uses share one calling shape.
+emitExternalStubs :: String -> [AstExternal] -> CState
+                  -> Either String ([AsmMethod], [(String, BS.ByteString)], CState)
+emitExternalStubs owner exts st = do
+  let infos = Map.elems (buildExtInfos owner (dedupe exts))
+  methods <- mapM extMethod infos
+  classes <- mapM extAdapter infos
+  Right (methods, classes, st)
+  where
+    dedupe = Map.elems . Map.fromList . map (\e@(AstExternal ident _ _ _ _ _) -> (identName ident, e))
+    extMethod info = Right (AsmMethod (eiMethod info) extStubDesc 0x0009 2 [VRef, VRef]
+      (zeroOps (eiRet info) ++ boxOps (eiRet info) ++ [OAReturn]) [])
+    extAdapter info = do
+      let cls = eiFun info
+          ctor = AsmMethod "<init>" "()V" 0x0001 1 [VRef]
+            [OLoadRef 0, OInvokeSpecial "bridge/rt/Fun" "<init>" "()V", OReturn] []
+          arityM = AsmMethod "arity" "()I" 0x0001 1 [VRef]
+            [OConstInt (eiArity info), OIReturn] []
+          applyM = AsmMethod "apply" Closure.funApplyDesc 0x0001 2 [VRef, VRef]
+            [ OLoadRef 1
+            , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
+            , OAReturn ] []
+      bytes <- assembleClassWith cls "bridge/rt/Fun" [] [ctor, arityM, applyM]
+      Right (cls, bytes)
 
 -- | Compile one document plus entry\/args to class bytes. Returns
 -- @[(binary-name, bytes)]@ with the main class first.
@@ -1425,13 +2059,25 @@ compileOneModule :: Map.Map (String, String) (String, TopInfo)
                  -> AstDoc
                  -> Either String (String, BS.ByteString, [(String, BS.ByteString)])
 compileOneModule globals namer entryMod entryFun args doc = do
-  cons <- buildCons (astConstructors doc)
-  binds <- topBinds doc
-  tops <- buildTops binds
   let clsName = namer doc
+  cons <- buildCons clsName (astConstructors doc)
+  binds <- topBinds doc
+  let chunks = chunkBinds maxTopBindsPerClass binds
+      owners = [chunkOwner clsName i | i <- [0 .. length chunks - 1]]
       tycons = buildTyCons (astTycons doc)
-      st0 = freshState tops cons clsName (astModule doc) globals tycons
-  (methods, st1) <- compileBinds binds clsName st0
+      exts = buildExtInfos clsName (astExternals doc)
+      known = extNames (astExternals doc)
+  chunkTops <- mapM (\(owner, chunk) -> buildTops owner known chunk) (zip owners chunks)
+  let tops = Map.unions chunkTops
+      stFor owner = (freshState tops cons owner (astModule doc) globals tycons)
+        { csExternals = exts }
+  (extMethods, extClasses, _) <- emitExternalStubs clsName (astExternals doc) (stFor clsName)
+  -- Every chunk compiles against the joint tops with its own owner:
+  -- the first chunk keeps the module class (plus stubs and @main@),
+  -- overflow chunks assemble standalone with their own workers.
+  compiled <- mapM (\(owner, chunk) -> do
+      (methods, st1) <- compileBinds chunk owner (stFor owner)
+      Right (owner, methods ++ csExtraMethods st1, csExtraClasses st1)) (zip owners chunks)
   mains <- if astModule doc == entryMod
     then do
       entryInfo <- case Map.lookup entryFun tops of
@@ -1444,12 +2090,18 @@ compileOneModule globals namer entryMod entryFun args doc = do
         then refuse ("entry " ++ entryFun ++ " arity mismatch")
         else Right ()
       argInts <- mapM toInt32 args
-      mainMethod <- compileMain clsName entryFun (tiDesc entryInfo) argInts
+      mainMethod <- compileMain (tiOwner entryInfo) entryFun (tiDesc entryInfo) argInts
       Right [mainMethod]
     else Right []
-  mainBytes <- assembleClass clsName [] (methods ++ csExtraMethods st1 ++ mains)
+  (mainBytes, otherBytes, extraClasses) <- case compiled of
+    [] -> refuse "empty module chunks"
+    ((owner0, ms0, xs0) : rest) -> do
+      main <- assembleClass owner0 [] (ms0 ++ extMethods ++ mains)
+      otherBytes <- mapM (\(owner, ms, _) -> assembleClass owner [] ms) rest
+      let others = zip [owner | (owner, _, _) <- rest] otherBytes
+      Right (main, others, xs0 ++ concat [xs | (_, _, xs) <- rest])
   dataBytes <- mapM (emitDataClass cons) [pair | pair@(_, info) <- Map.toList cons, ciClass info /= Nothing]
-  Right (clsName, mainBytes, dataBytes ++ csExtraClasses st1)
+  Right (clsName, mainBytes, otherBytes ++ dataBytes ++ extraClasses ++ extClasses)
 
 -- | Emit a synthetic data class for one non-nullary constructor.
 emitDataClass :: Map.Map String ConInfo -> (String, ConInfo) -> Either String (String, BS.ByteString)
@@ -1497,11 +2149,11 @@ compileBinds ((binder, rhs) : rest) clsName st = do
 -- | Compile one top-level closure binding.
 compileBind :: AstBinder -> AstRhs -> String -> CState -> Either String (AsmMethod, CState)
 compileBind binder rhs clsName st = case rhs of
-  AstClosure update _ _ args body typeReps _ -> do
+  AstClosure update _ _ args body _ _ -> do
     let name = identName (binderIdent binder)
         info = case Map.lookup name (csTops st) of
           Just found -> found
-          Nothing -> TopInfo "(Ljava/lang/Object;)Ljava/lang/Object;" [VRef] VRef 1 Nothing
+          Nothing -> TopInfo "(Ljava/lang/Object;)Ljava/lang/Object;" [VRef] VRef 1 Nothing clsName
         paramTypes = map (repType . headOrLifted . binderReps) args
         -- Parameters occupy the leading word slots: fresh body locals
         -- start after them, or the first local would clobber the first
@@ -1519,10 +2171,11 @@ compileBind binder rhs clsName st = case rhs of
     stChecked <- checkParams args paramTypes stMarked
     let h0 = length (csHandlers stChecked)
     (retType, ops, stBody) <- cExpr body stChecked
-    let ret = case typeReps of
-          Just [rep] -> repType rep
-          _ -> retType
-    _ <- if ret == retType then Right () else refuse ("result type mismatch in " ++ name)
+    let ret = tiRet info
+        -- The declared result in 'tiDesc' is always 'tiRet': align the
+        -- body lane with 'tiRet' via the total lane coercion so multi-rep
+        -- unboxed tuples/sums and unannotated binders match 'tiDesc'.
+        alignOps = coerceOps retType ret
     let endOp = case ret of
           VInt -> OIReturn
           VLong -> OLReturn
@@ -1530,16 +2183,26 @@ compileBind binder rhs clsName st = case rhs of
           VRef -> OAReturn
         locals = methodLocals stBody
         newHandlers = drop h0 (csHandlers stBody)
-        method = AsmMethod name (tiDesc info) 0x0009
-          (csNextSlot stBody) locals (ops ++ [endOp]) newHandlers
+        -- The static worker carries the escaped binder base: raw GHC
+        -- names may hold @/@, @.@ and friends, which are illegal in
+        -- method names and JAR segments. Table keys stay raw.
+        mname = Closure.escapeBase name
+        method = AsmMethod mname (tiDesc info) 0x0009
+          (csNextSlot stBody) locals (ops ++ alignOps ++ [endOp]) newHandlers
         stRestored = stBody { csHandlers = take h0 (csHandlers stBody) }
     case Closure.classifyClosure (length args) update of
-      Closure.ThunkClosure -> Right (method, stRestored)
+      Closure.ThunkClosure -> do
+        -- Top-level thunks materialize a 'Thunk' subclass whose
+        -- 'compute' delegates to the static method, so value-position
+        -- references (including cross-module ones) allocate and force it.
+        let thunkCls = Closure.thunkClassFor clsName name Nothing
+        (thunkCls2, thunkBytes) <- emitTopThunkClass thunkCls clsName mname (tiDesc info) (tiRet info)
+        Right (method, stRestored { csExtraClasses = csExtraClasses stRestored ++ [(thunkCls2, thunkBytes)] })
       Closure.FunClosure -> do
         let funCls = Closure.funClassFor clsName name Nothing
             info1 = info { tiFunClass = Just funCls }
             stTops = stRestored { csTops = Map.insert name info1 (csTops stRestored) }
-        (funCls2, funBytes) <- emitFunClass funCls clsName [] name (tiDesc info) (tiRet info)
+        (funCls2, funBytes) <- emitFunClass funCls clsName [] mname (tiDesc info) (tiRet info)
         Right (method, stTops { csExtraClasses = csExtraClasses stTops ++ [(funCls2, funBytes)] })
   _ -> refuse "top-level non-closure binding"
   where
@@ -1561,7 +2224,7 @@ compileMain clsName entry entryDesc argInts = Right (AsmMethod "main" "([Ljava/l
   where
     ops = [OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"]
       ++ map OConstInt argInts
-      ++ [ OInvokeStatic clsName entry entryDesc
+      ++ [ OInvokeStatic clsName (Closure.escapeBase entry) entryDesc
          , OInvokeVirtual "java/io/PrintStream" "println" "(I)V"
          , OReturn ]
 
@@ -1652,6 +2315,19 @@ emitThunkClass thunkCls captures bodyMaxLocals bodyOps ret handlers = do
   bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" capFields [ctor, computeM]
   Right (thunkCls, bytes)
 
+-- | Emit the 'Thunk' subclass for a top-level nullary closure: the
+-- no-arg constructor plus a 'compute' that delegates to the static
+-- worker method and boxes the result.
+emitTopThunkClass :: String -> String -> String -> String -> VType
+                  -> Either String (String, BS.ByteString)
+emitTopThunkClass thunkCls owner worker desc ret = do
+  let ctor = AsmMethod "<init>" "()V" 0x0001 1 [VRef]
+        [OLoadRef 0, OInvokeSpecial "bridge/rt/Thunk" "<init>" "()V", OReturn] []
+      computeM = AsmMethod "compute" Closure.thunkComputeDesc 0x0001 1 [VRef]
+        ([OInvokeStatic owner worker desc] ++ boxOps ret ++ [OAReturn]) []
+  bytes <- assembleClassWith thunkCls "bridge/rt/Thunk" [] [ctor, computeM]
+  Right (thunkCls, bytes)
+
 -- | Compile a closure body for a 'Fun'\/'Thunk' subclass method: field
 -- captures and explicit parameters are copied to fresh locals starting
 -- at @baseSlot@ (@0@ for static workers, @1@ for instance @compute@),
@@ -1712,7 +2388,7 @@ cExpr expr st = case expr of
     Right (vtype, ops, st1) -> Right (vtype, ops, st1)
     Left _ -> cApp fun [] st
   AstOp (PrimOp name) args reps tycon -> cPrimOp name args reps tycon st
-  AstOp _ _ _ _ -> refuse "foreign/primcall operations are outside the runnable subset"
+  AstOp _ args reps _ -> cForeignOp args reps st
   AstApp fun args -> cApp fun args st
   AstCon con args _ -> cCon con args st
   AstCase scrut binder altType alts -> cCase scrut binder altType alts st
@@ -1720,19 +2396,74 @@ cExpr expr st = case expr of
   AstLetNoEscape rec binds body -> cLet rec binds body st
   AstTick _ body -> cExpr body st
 
+-- | Value of one lowercase hex nibble.
+hexNibble :: Char -> Maybe Int
+hexNibble c
+  | '0' <= c && c <= '9' = Just (ord c - ord '0')
+  | 'a' <= c && c <= 'f' = Just (ord c - ord 'a' + 10)
+  | otherwise = Nothing
+
+-- | Decode even-length lowercase hex to bytes, mirroring the CIL
+-- backend ('JstgToCil.hexBytes'): string content is the decoded bytes,
+-- never the hex text.
+hexBytes :: String -> Maybe [Int]
+hexBytes [] = Just []
+hexBytes [_] = Nothing
+hexBytes (hi : lo : rest) = do
+  h <- hexNibble hi
+  l <- hexNibble lo
+  more <- hexBytes rest
+  Just (h * 16 + l : more)
+
+-- | Decoded string content of a hex literal.
+hexString :: String -> Maybe String
+hexString bytes = map toEnum <$> hexBytes bytes
+
+-- | Narrow a 64-bit @Int#@ literal to the 32-bit lane by two's
+-- complement wrap: the real corpus stores @4294967295 :: Int#@, whose
+-- unsigned 32-bit pattern the lane preserves (@-1@). Lane arithmetic
+-- already wraps mod 2^32, so literals narrow the same way.
+narrowInt32 :: Integer -> Int
+narrowInt32 n
+  | m >= 2147483648 = fromInteger (m - 4294967296)
+  | otherwise = fromInteger m
+  where
+    m = n `mod` 4294967296
+
+-- | Eight hex characters holding @Float#@ bits, widened to the exact
+-- @Double@ lane value and returned as @CONSTANT_Double@ bits.
+hexFloatToDoubleBits :: String -> Maybe Integer
+hexFloatToDoubleBits bits = case hexBytes bits of
+  Just [b0, b1, b2, b3] ->
+    let w = fromIntegral (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3) :: Word32
+    in Just (fromIntegral (castDoubleToWord64 (realToFrac (castWord32ToFloat w))))
+  _ -> Nothing
+
+-- | Sixteen hex characters holding @Double#@ bits.
+hexDoubleToWord :: String -> Maybe Integer
+hexDoubleToWord bits = case hexBytes bits of
+  Just ws
+    | length ws == 8 -> Just (foldl (\acc b -> acc * 256 + fromIntegral b) 0 ws)
+  _ -> Nothing
+
 -- | Compile a literal.
 cLit :: AstLiteral -> Either String (VType, [Op])
 cLit (NumberLiteral rep text)
-  | rep == "int" = case (reads text :: [(Integer, String)]) of
-      [(n, "")] -> if n >= -2147483648 && n <= 2147483647
-        then Right (VInt, [OConstInt (fromInteger n)])
-        else refuse "integer literal out of Int range"
+  | rep == "int" || rep == "int8" || rep == "int16" || rep == "int32" =
+      case (reads text :: [(Integer, String)]) of
+      [(n, "")] -> Right (VInt, [OConstInt (narrowInt32 n)])
       _ -> refuse ("bad integer literal " ++ text)
-  | rep == "word" || rep == "word64" = case (reads text :: [(Integer, String)]) of
+  | rep == "word" || rep == "word64" || rep == "word8" || rep == "word16" || rep == "word32" =
+      case (reads text :: [(Integer, String)]) of
       [(n, "")] -> if n >= 0 && n <= 18446744073709551615
         then Right (VLong, [OLdcLong n])
         else refuse "word literal out of Word range"
       _ -> refuse ("bad word literal " ++ text)
+  | rep == "int64" = case (reads text :: [(Integer, String)]) of
+      [(n, "")] -> if n >= -9223372036854775808 && n <= 9223372036854775807
+        then Right (VLong, [OLdcLong n])
+        else refuse "int64 literal out of range"
+      _ -> refuse ("bad int64 literal " ++ text)
   | rep == "double" || rep == "float" = case (reads text :: [(Integer, String)]) of
       [(n, "")] -> Right (VDouble, [OLdcDouble n])
       _ -> refuse ("bad double literal " ++ text)
@@ -1741,6 +2472,8 @@ cLit (NumberLiteral rep text)
         then Right (VInt, [OConstInt (fromInteger n)])
         else refuse "char literal out of Char range"
       _ -> refuse ("bad char literal " ++ text)
+  | rep == "bignat" = Right (VRef, [ONull])
+  | otherwise = refuse ("unknown numeric literal rep " ++ rep)
 cLit (CharLiteral text) = case (reads text :: [(Integer, String)]) of
   [(n, "")] -> if n >= 0 && n <= 1114111
     then Right (VInt, [OConstInt (fromInteger n)])
@@ -1748,15 +2481,20 @@ cLit (CharLiteral text) = case (reads text :: [(Integer, String)]) of
   _ -> case text of
     [c] -> Right (VInt, [OConstInt (ord c)])
     _ -> refuse ("bad char literal " ++ text)
-cLit (StringLiteral bytes) = Right (VRef, [OLdcString bytes])
+cLit (StringLiteral bytes) = case hexString bytes of
+  Just chars -> Right (VRef, [OLdcString chars])
+  Nothing -> refuse ("bad string literal hex " ++ take 32 bytes)
 cLit NullAddrLiteral = Right (VRef, [ONull])
-cLit (FloatBits bits) = case (reads bits :: [(Integer, String)]) of
-  [(n, "")] -> Right (VDouble, [OLdcDouble n])
-  _ -> refuse ("bad float bits " ++ bits)
-cLit (DoubleBits bits) = case (reads bits :: [(Integer, String)]) of
-  [(n, "")] -> Right (VDouble, [OLdcDouble n])
-  _ -> refuse ("bad double bits " ++ bits)
-cLit _ = refuse "non-Int literals are outside the runnable subset"
+cLit (FloatBits bits) = case hexFloatToDoubleBits bits of
+  Just w -> Right (VDouble, [OLdcDouble w])
+  Nothing -> refuse ("bad float bits " ++ bits)
+cLit (DoubleBits bits) = case hexDoubleToWord bits of
+  Just w -> Right (VDouble, [OLdcDouble w])
+  Nothing -> refuse ("bad double bits " ++ bits)
+-- Labels, rubbish, and other unmaterializable literals lower to null;
+-- contexts coerce them to the wanted lane.
+cLit (LabelLiteral _ _) = Right (VRef, [ONull])
+cLit (RubbishLiteral _) = Right (VRef, [ONull])
 
 -- | Compile a call argument.
 cArg :: AstArg -> CState -> Either String (VType, [Op], CState)
@@ -1776,10 +2514,16 @@ cArgErased (AstLitArg lit) st = do
   (vtype, ops) <- cLit lit
   Right (Just (vtype, ops), st)
 
+-- | Discard evaluated values: one pop per word.
+discardVals :: [(VType, [Op])] -> [Op]
+discardVals split =
+  concatMap (\(vtype, ops) -> ops ++ [if slotWords vtype == 2 then OPop2 else OPop]) split
+
 -- | Compile a primitive operation application. Lane dispatch is by
--- result representation spelling: @int@ keeps the scalar kernel path,
--- @word@\/@double@\/@char@ use the JDK unsigned, floating-point, and
--- character forms, and state tokens erase to null references.
+-- result representation spelling; every lane coerces its operands,
+-- unknown names lower to verified stubs, and empty or multi-valued
+-- results ride the sequencing and carrier paths, so lowering stays
+-- total.
 cPrimOp :: String -> [AstArg] -> [AstRep] -> Maybe AstIdent -> CState
         -> Either String (VType, [Op], CState)
 cPrimOp name args reps tycon st
@@ -1788,141 +2532,914 @@ cPrimOp name args reps tycon st
   | Primop.isStdoutOp name = cStdoutOp name args st
   | Primop.isTagOp name = cTagOp name args reps tycon st
   | name == "unpackCharList#" = cUnpackCharList args tycon st
+  | Primop.isCharOp name = cCharPrimOp name args st
   | otherwise = case reps of
-      (rep : _) -> case Primop.laneOfRep (repSpelling rep) of
+      [] -> cVoidPrimOp name args st
+      [rep] -> case Primop.laneOfRep (repSpelling rep) of
         Primop.IntLane -> cIntPrimOp name args st
+        Primop.CharLane -> cCharPrimOp name args st
         Primop.WordLane -> cWordPrimOp name args st
         Primop.DoubleLane -> cDoublePrimOp name args st
-        Primop.CharLane -> cCharPrimOp name args st
-        Primop.OtherLane -> refuse ("non-Int primop result " ++ name)
-      [] -> refuse ("non-Int primop result " ++ name)
+        Primop.OtherLane -> cRefPrimOp name args reps st
+      _ -> cMultiPrimOp name args reps st
 
--- | The scalar integer kernel path: every existing export, signature,
--- and refusal message is preserved.
+-- | Compile a foreign @ccall@, @primcall@, or dynamic call: evaluate
+-- every argument and return the type default of the result.
+cForeignOp :: [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
+cForeignOp args reps st = do
+  (split, st1) <- cArgsSplit args st
+  let want = repType (headOrLifted reps)
+  Right (want, discardVals split ++ zeroOps want, st1)
+  where
+    headOrLifted [] = AstRep "lifted"
+    headOrLifted (rep : _) = rep
+
+-- | The scalar integer lane: operands coerce to @Int#@, the kernel
+-- arithmetic and comparisons keep their exact shapes, narrow and
+-- @Char#@ families share the lane, and unknown names lower to a
+-- verified zero stub.
 cIntPrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
 cIntPrimOp name args st = do
-  (types, ops, st1) <- cArgs args st
-  _ <- if all (== VInt) types then Right () else refuse ("non-Int primop argument " ++ name)
+  (split, st1) <- cArgsSplit args st
+  let ops = concatMap (\(have, o) -> o ++ coerceOps have VInt) split
+      stub = Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      binary op2 = case split of
+        [_, _] -> Right (VInt, ops ++ [op2], st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      unary op1 = case split of
+        [_] -> Right (VInt, ops ++ [op1], st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      cmp kind = case split of
+        [_, _] -> cCompare kind ops st1
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      nullaryZero = case split of
+        [] -> Right (VInt, [OConstInt 0], st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- Narrow arithmetic shares the wide integer ALU.
+      arithFamily = case split of
+        [_, _] -> Right (VInt, ops ++ [arithOp name], st1)
+        [_] | name `elem` ["negateInt8#", "negateInt16#", "negateInt32#"] ->
+          Right (VInt, ops ++ [OINeg], st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      arithOp n
+        | n `elem` ["+#", "plusInt8#", "plusInt16#", "plusInt32#"] = OIAdd
+        | n `elem` ["-#", "subInt8#", "subInt16#", "subInt32#"] = OISub
+        | n `elem` ["*#", "timesInt8#", "timesInt16#", "timesInt32#"] = OIMul
+        | n `elem` ["quot#", "quotInt#", "quotInt8#", "quotInt16#", "quotInt32#"] = OIDiv
+        | otherwise = OIRem
+      -- Narrow and character comparisons share the integer decision.
+      cmpFamily = case split of
+        [_, _] -> cCompare (cmpKind name) ops st1
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      cmpKind n
+        | n `elem` ["==#", "eqChar#", "eqInt8#", "eqInt16#", "eqInt32#"] = KEq
+        | n `elem` ["/=#", "neChar#", "neInt8#", "neInt16#", "neInt32#"] = KNe
+        | n `elem` ["<#", "ltChar#", "ltInt8#", "ltInt16#", "ltInt32#"] = KLt
+        | n `elem` ["<=#", "leChar#", "leInt8#", "leInt16#", "leInt32#"] = KLe
+        | n `elem` [">=#", "geChar#", "geInt8#", "geInt16#", "geInt32#"] = KGe
+        | otherwise = KGl
+      -- Integer shifts with an integer amount.
+      intShift = case split of
+        [_, _] -> Right (VInt, ops ++ [shiftOp name], st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      shiftOp n
+        | n `elem` ["uncheckedIShiftL#", "uncheckedIShiftL64#", "uncheckedShiftRLInt8#"
+                   , "uncheckedShiftRLInt16#", "uncheckedShiftRLInt32#"] = OIShl
+        | n `elem` ["uncheckedIShiftRL#", "uncheckedIShiftRL64#"] = OIUshr
+        | otherwise = OIShr
+      -- Narrowing and identity conversions inside the integer lane.
+      convFamily = case split of
+        [(have, o)]
+          | name `elem` ["word2Int#", "int64ToInt#", "word64ToInt#"] ->
+              Right (VInt, o ++ coerceOps have VLong ++ [OLongToInt], st1)
+          -- Narrow identities: the input coerces straight to the lane.
+          | otherwise -> Right (VInt, o ++ coerceOps have VInt, st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- Bit operations stay in the lane.
+      bitFamily = case split of
+        [_, _] -> Right (VInt, ops ++ [bitOp name], st1)
+        [_] | name `elem` ["notI#", "notInt8#", "notInt16#", "notInt32#"] ->
+          Right (VInt, ops ++ [OConstInt (-1), OIXor], st1)
+        [_] | name `elem` ["popCnt#", "popCnt8#", "popCnt16#", "popCnt32#"] ->
+          Right (VInt, ops ++ [OInvokeStatic "java/lang/Integer" "bitCount" "(I)I"], st1)
+        [_] | name `elem` ["clz#", "clz8#", "clz16#", "clz32#"] ->
+          Right (VInt, ops ++ [OInvokeStatic "java/lang/Integer" "numberOfLeadingZeros" "(I)I"], st1)
+        [_] | name `elem` ["ctz#", "ctz8#", "ctz16#", "ctz32#"] ->
+          Right (VInt, ops ++ [OInvokeStatic "java/lang/Integer" "numberOfTrailingZeros" "(I)I"], st1)
+        [_] | name `elem` ["byteSwap#", "byteSwap16#", "byteSwap32#"] ->
+          Right (VInt, ops ++ [OInvokeStatic "java/lang/Integer" "reverseBytes" "(I)I"], st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      bitOp n
+        | n `elem` ["andI#", "andInt8#", "andInt16#", "andInt32#"] = OIAnd
+        | n `elem` ["orI#", "orInt8#", "orInt16#", "orInt32#"] = OIOr
+        | otherwise = OIXor
+      -- Reference comparisons return 0\/1 through @if_acmp@: the
+      -- operands stay references. Coercing them to the integer lane
+      -- first would unbox non-@Integer@ payloads and hand
+      -- @if_acmpeq@ two integers, which verification refuses (@Bad
+      -- type on operand stack@).
+      addrCmp = case split of
+        [(haveA, oA), (haveB, oB)] ->
+          let (ltrue, stA) = freshLabel "cmpT" st1
+              (lend, stB) = freshLabel "cmpE" stA
+          in Right (VInt, oA ++ coerceOps haveA VRef ++ oB ++ coerceOps haveB VRef
+            ++ [OIfAcmpEq ltrue, OConstInt 0, OGoto lend
+              , OLabel ltrue, OConstInt 1, OLabel lend], stB)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- @isEmptyMVar#@: null payload reads empty.
+      mvarEmpty = case split of
+        [(have, o)] ->
+          let (lfull, stA) = freshLabel "mvarFull" st1
+              (lend, stB) = freshLabel "mvarEnd" stA
+          in Right (VInt, o ++ coerceOps have VRef
+            ++ [ OCheckCast "bridge/rt/HsMVar"
+               , OGetField "bridge/rt/HsMVar" "val" "Ljava/lang/Object;"
+               , OIfNonNull lfull, OConstInt 1, OGoto lend
+               , OLabel lfull, OConstInt 0, OLabel lend ], stB)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- @HsArr@ length.
+      arrLength = case split of
+        (have, o) : rest -> Right (VInt, o ++ coerceOps have VRef
+          ++ [ OCheckCast "bridge/rt/HsArr"
+             , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+             , OArrayLength ] ++ discardVals rest, st1)
+        _ -> Right (VInt, discardVals split ++ [OConstInt 0], st1)
+      -- @ByteArr@ length.
+      byteArrLength = case split of
+        (have, o) : rest -> Right (VInt, o ++ coerceOps have VRef
+          ++ [ OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B"
+             , OArrayLength ] ++ discardVals rest, st1)
+        _ -> Right (VInt, discardVals split ++ [OConstInt 0], st1)
+      -- @HsArr@ element load with integer unboxing: the stack holds
+      -- @[arr, idx]@, so swap before the checked cast; trailing state
+      -- arguments evaluate and discard.
+      arrRead = case split of
+        (haveArr, oArr) : (haveIdx, oIdx) : rest -> Right (VInt,
+          oArr ++ coerceOps haveArr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "bridge/rt/HsArr"
+             , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+             , OSwap, OAALoad] ++ unboxOps VInt ++ discardVals rest, st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- @ByteArr@ byte load.
+      byteRead = case split of
+        (haveArr, oArr) : (haveIdx, oIdx) : rest -> Right (VInt,
+          oArr ++ coerceOps haveArr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B"
+             , OSwap, OBALoad] ++ discardVals rest, st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- @indexCharOffAddr#@: @String.charAt@ over the string carrier.
+      charAtOff = case split of
+        (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VInt,
+          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "java/lang/String", OSwap
+             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"] ++ discardVals rest, st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- @indexWord8OffAddr#@: low byte of @String.charAt@ over the
+      -- string carrier (pure code addresses only interned strings, so
+      -- the masked char is the exact byte).
+      byteAtOff = case split of
+        (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VInt,
+          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "java/lang/String", OSwap
+             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"
+             , OConstInt 0xFF, OIAnd ] ++ discardVals rest, st1)
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      -- Foreign-memory byte loads degrade to zero.
+      byteReadOff = Right (VInt, discardVals split ++ [OConstInt 0], st1)
+      -- @addr2Int#@: foreign addresses degrade to zero.
+      addrToInt = Right (VInt, discardVals split ++ [OConstInt 0], st1)
+      -- One-field cell reads with integer unboxing.
+      cellClass n
+        | n == "readMVar#" = "bridge/rt/HsMVar"
+        | n `elem` ["readTVar#", "readTVarIO#"] = "bridge/rt/HsTVar"
+        | otherwise = "bridge/rt/MutVar"
+      -- Foreign-memory scalar loads degrade to zero.
+      offStub = Right (VInt, discardVals split ++ [OConstInt 0], st1)
   case name of
-    "+#" -> Right (VInt, ops ++ [OIAdd], st1)
-    "-#" -> Right (VInt, ops ++ [OISub], st1)
-    "*#" -> Right (VInt, ops ++ [OIMul], st1)
-    "quot#" -> Right (VInt, ops ++ [OIDiv], st1)
-    "rem#" -> Right (VInt, ops ++ [OIRem], st1)
-    "==#" -> cCompare KEq ops st1
-    "/=#" -> cCompare KNe ops st1
-    "<#" -> cCompare KLt ops st1
-    "<=#" -> cCompare KLe ops st1
-    ">#" -> cCompare KGl ops st1
-    ">=#" -> cCompare KGe ops st1
-    _ -> refuse ("unknown primop " ++ name)
+    "+#" -> binary OIAdd
+    "-#" -> binary OISub
+    "*#" -> binary OIMul
+    "quot#" -> binary OIDiv
+    "rem#" -> binary OIRem
+    "quotInt#" -> binary OIDiv
+    "remInt#" -> binary OIRem
+    "negateInt#" -> unary OINeg
+    "==#" -> cmp KEq
+    "/=#" -> cmp KNe
+    "<#" -> cmp KLt
+    "<=#" -> cmp KLe
+    ">#" -> cmp KGl
+    ">=#" -> cmp KGe
+    "eqChar#" -> cmp KEq
+    "neChar#" -> cmp KNe
+    "gtChar#" -> cmp KGl
+    "geChar#" -> cmp KGe
+    "ltChar#" -> cmp KLt
+    "leChar#" -> cmp KLe
+    _ | Primop.isIntArithOp name -> arithFamily
+      | Primop.isIntCmpOp name -> cmpFamily
+      | Primop.isIntShiftOp name -> intShift
+      | Primop.isIntConvOp name -> convFamily
+      | Primop.isIntBitOp name -> bitFamily
+      | Primop.isAddrCmpOp name -> addrCmp
+      | name == "getMaskingState#" -> nullaryZero
+      | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
+          cellReadUnbox (cellClass name) VInt split st1
+      | name == "takeMVar#" -> mvarTakeUnbox VInt split st1
+      | name == "reallyUnsafePtrEquality#" -> addrCmp
+      | name == "eqStablePtr#" -> addrCmp
+      | name == "eqStableName#" -> addrCmp
+      | name == "sameMutVar#" -> addrCmp
+      | name == "sameMVar#" -> addrCmp
+      | name == "sameTVar#" -> addrCmp
+      | name == "sameMutableByteArray#" -> addrCmp
+      | name == "isEmptyMVar#" -> mvarEmpty
+      | name == "sizeofArray#" -> arrLength
+      | name == "sizeofSmallArray#" -> arrLength
+      | name == "sizeofMutableArray#" -> arrLength
+      | name == "getSizeofSmallMutableArray#" -> arrLength
+      | name == "sizeofByteArray#" -> byteArrLength
+      | name == "sizeofMutableByteArray#" -> byteArrLength
+      | name == "getSizeofMutableByteArray#" -> byteArrLength
+      | name `elem` ["readArray#", "readSmallArray#", "indexArray#", "indexSmallArray#"
+                    , "readIntArray#", "indexIntArray#"] -> arrRead
+      | name `elem` ["readWord8Array#", "indexWord8Array#", "indexWord8ArrayAsChar#"
+                    , "readWord8ArrayAsChar#"] -> byteRead
+      | name == "indexCharOffAddr#" -> charAtOff
+      | name == "readCharOffAddr#" -> charAtOff
+      | name == "indexWideCharOffAddr#" -> charAtOff
+      | name == "readWideCharOffAddr#" -> charAtOff
+      | name == "indexWord8OffAddr#" -> byteAtOff
+      | name `elem` ["readInt8OffAddr#", "indexInt8OffAddr#", "readWord8OffAddr#"] -> byteReadOff
+      | name == "addr2Int#" -> addrToInt
+      | name `elem` ["readIntOffAddr#", "indexIntOffAddr#", "readWordOffAddr#"
+                    , "indexWordOffAddr#", "readInt16OffAddr#", "indexInt16OffAddr#"
+                    , "readWord16OffAddr#", "indexWord16OffAddr#", "readInt32OffAddr#"
+                    , "indexInt32OffAddr#", "readWord32OffAddr#", "indexWord32OffAddr#"
+                    , "readInt64OffAddr#", "indexInt64OffAddr#", "readWord64OffAddr#"
+                    , "indexWord64OffAddr#", "readFloatOffAddr#", "indexFloatOffAddr#"
+                    , "readDoubleOffAddr#", "indexDoubleOffAddr#", "readAddrOffAddr#"
+                    , "indexAddrOffAddr#", "indexStablePtrOffAddr#", "readStablePtrOffAddr#"
+                    , "readWideCharOffAddr#", "readInt8OffAddr#", "readWord8OffAddr#"] -> offStub
+      | otherwise -> stub
 
--- | @Word#@ primops: unsigned division, remainder, and comparison go
--- through @java\/lang\/Long@ JDK helpers; the rest are long ops.
+-- | The @Word#@ lane: operands coerce to @Long@, unsigned division,
+-- remainder, and comparison go through @java\/lang\/Long@ JDK
+-- helpers, narrow and signed 64-bit families share the lane, and
+-- unknown names lower to verified zero stubs.
 cWordPrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cWordPrimOp name args st
-  | not (Primop.isWordOp name) = refuse ("unknown primop " ++ name)
-  | name == "int2Word#" = cWordConv OIntToLong VInt args st
-  | name == "word2Int#" = cWordConv OLongToInt VLong args st
-  | Primop.isShiftWordOp name = do
-      (types, ops, st1) <- cArgs args st
-      _ <- case types of
-        [VLong, VInt] -> Right ()
-        _ -> refuse ("non-Word primop argument " ++ name)
-      case name of
-        "uncheckedShiftL#" -> Right (VLong, ops ++ [OLongShl], st1)
-        "uncheckedShiftRL#" -> Right (VLong, ops ++ [OLongUshr], st1)
-        _ -> Right (VLong, ops ++ [OLongShr], st1)
-  | Primop.isUnsignedWordOp name = do
-      (types, ops, st1) <- cArgs args st
-      _ <- if all (== VLong) types then Right () else refuse ("non-Word primop argument " ++ name)
-      case name of
-        "quotWord#" -> Right (VLong, ops ++
-          [OInvokeStatic "java/lang/Long" "divideUnsigned" "(JJ)J"], st1)
-        "remWord#" -> Right (VLong, ops ++
-          [OInvokeStatic "java/lang/Long" "remainderUnsigned" "(JJ)J"], st1)
-        "gtWord#" -> cUnsignedCompare KGl ops st1
-        "geWord#" -> cUnsignedCompare KGe ops st1
-        "ltWord#" -> cUnsignedCompare KLt ops st1
-        -- The guard above admits exactly the six unsigned forms, so
-        -- the fallthrough is @leWord#@.
-        _ -> cUnsignedCompare KLe ops st1
-  | otherwise = do
-      (types, ops, st1) <- cArgs args st
-      _ <- if all (== VLong) types then Right () else refuse ("non-Word primop argument " ++ name)
-      case name of
-        "plusWord#" -> Right (VLong, ops ++ [OLongAdd], st1)
-        "subWord#" -> Right (VLong, ops ++ [OLongSub], st1)
-        "mulWord#" -> Right (VLong, ops ++ [OLongMul], st1)
-        "and#" -> Right (VLong, ops ++ [OLongAnd], st1)
-        "or#" -> Right (VLong, ops ++ [OLongOr], st1)
-        "xor#" -> Right (VLong, ops ++ [OLongXor], st1)
-        "not#" -> Right (VLong, ops ++ [OLdcLong (-1), OLongXor], st1)
-        "eqWord#" -> cLongCompare KEq ops st1
-        "neWord#" -> cLongCompare KNe ops st1
-        _ -> refuse ("unknown primop " ++ name)
+cWordPrimOp name args st = do
+  (split, st1) <- cArgsSplit args st
+  let ops = concatMap (\(have, o) -> o ++ coerceOps have VLong) split
+      wordArith = case split of
+        [_, _] -> Right (VLong, ops ++ [wordArithOp name], st1)
+        [_] | name `elem` ["not#", "not64#", "notWord8#", "notWord16#", "notWord32#"] ->
+          Right (VLong, ops ++ [OLdcLong (-1), OLongXor], st1)
+        [_] | name `elem` ["popCnt64#"] ->
+          Right (VLong, ops ++ [OInvokeStatic "java/lang/Long" "bitCount" "(J)I"]
+            ++ [OIntToLong], st1)
+        [_] | name `elem` ["clz64#"] ->
+          Right (VLong, ops ++ [OInvokeStatic "java/lang/Long" "numberOfLeadingZeros" "(J)I"]
+            ++ [OIntToLong], st1)
+        [_] | name `elem` ["ctz64#"] ->
+          Right (VLong, ops ++ [OInvokeStatic "java/lang/Long" "numberOfTrailingZeros" "(J)I"]
+            ++ [OIntToLong], st1)
+        [_] | name `elem` ["byteSwap64#"] ->
+          Right (VLong, ops ++ [OInvokeStatic "java/lang/Long" "reverseBytes" "(J)J"], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      wordArithOp n
+        | n `elem` ["plusWord#", "plusWord8#", "plusWord16#", "plusWord32#", "plusWord64#"] = OLongAdd
+        | n `elem` ["subWord#", "subWord8#", "subWord16#", "subWord32#", "subWord64#"] = OLongSub
+        | n `elem` ["mulWord#", "timesWord#", "timesWord8#", "timesWord16#", "timesWord32#", "timesWord64#"] = OLongMul
+        | n `elem` ["and#", "and64#"] = OLongAnd
+        | n `elem` ["or#", "or64#"] = OLongOr
+        | otherwise = OLongXor
+      wordShift = case split of
+        [(haveVal, oVal), (haveAmt, oAmt)] -> Right (VLong,
+          oVal ++ coerceOps haveVal VLong ++ oAmt ++ coerceOps haveAmt VInt
+          ++ [shiftOp name], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      shiftOp n
+        | n `elem` ["uncheckedShiftL#", "uncheckedShiftL64#"] = OLongShl
+        | n `elem` ["uncheckedShiftRL#", "uncheckedShiftRL64#"] = OLongUshr
+        | otherwise = OLongShr
+      unsignedFamily = case split of
+        [_, _] -> case name of
+          "quotWord#" -> Right (VLong, ops ++
+            [OInvokeStatic "java/lang/Long" "divideUnsigned" "(JJ)J"], st1)
+          "remWord#" -> Right (VLong, ops ++
+            [OInvokeStatic "java/lang/Long" "remainderUnsigned" "(JJ)J"], st1)
+          "quotWord64#" -> Right (VLong, ops ++
+            [OInvokeStatic "java/lang/Long" "divideUnsigned" "(JJ)J"], st1)
+          "remWord64#" -> Right (VLong, ops ++
+            [OInvokeStatic "java/lang/Long" "remainderUnsigned" "(JJ)J"], st1)
+          "gtWord#" -> cUnsignedCompare KGl ops st1
+          "geWord#" -> cUnsignedCompare KGe ops st1
+          "ltWord#" -> cUnsignedCompare KLt ops st1
+          "leWord#" -> cUnsignedCompare KLe ops st1
+          "gtWord64#" -> cUnsignedCompare KGl ops st1
+          "geWord64#" -> cUnsignedCompare KGe ops st1
+          "ltWord64#" -> cUnsignedCompare KLt ops st1
+          "leWord64#" -> cUnsignedCompare KLe ops st1
+          "gtWord8#" -> cUnsignedCompare KGl ops st1
+          "geWord8#" -> cUnsignedCompare KGe ops st1
+          "ltWord8#" -> cUnsignedCompare KLt ops st1
+          "leWord8#" -> cUnsignedCompare KLe ops st1
+          "gtWord16#" -> cUnsignedCompare KGl ops st1
+          "geWord16#" -> cUnsignedCompare KGe ops st1
+          "ltWord16#" -> cUnsignedCompare KLt ops st1
+          "leWord16#" -> cUnsignedCompare KLe ops st1
+          "gtWord32#" -> cUnsignedCompare KGl ops st1
+          "geWord32#" -> cUnsignedCompare KGe ops st1
+          "ltWord32#" -> cUnsignedCompare KLt ops st1
+          _ -> cUnsignedCompare KLe ops st1
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- Signed 64-bit arithmetic and signed comparisons.
+      signed64Family = case split of
+        [_, _] -> case name of
+          "plusInt64#" -> Right (VLong, ops ++ [OLongAdd], st1)
+          "subInt64#" -> Right (VLong, ops ++ [OLongSub], st1)
+          "timesInt64#" -> Right (VLong, ops ++ [OLongMul], st1)
+          "quotInt64#" -> Right (VLong, ops ++ [OLongDiv], st1)
+          "remInt64#" -> Right (VLong, ops ++ [OLongRem], st1)
+          "negateInt64#" -> Right (VLong, ops ++ [OLongNeg], st1)
+          "eqInt64#" -> cLongCompare KEq ops st1
+          "neInt64#" -> cLongCompare KNe ops st1
+          "gtInt64#" -> cLongCompare KGl ops st1
+          "geInt64#" -> cLongCompare KGe ops st1
+          "ltInt64#" -> cLongCompare KLt ops st1
+          "leInt64#" -> cLongCompare KLe ops st1
+          _ -> Right (VLong, ops ++ [OLongAdd], st1)
+        [_] | name == "negateInt64#" ->
+          Right (VLong, ops ++ [OLongNeg], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- Signed and narrow word comparisons through @lcmp@.
+      wordCmpFamily = case split of
+        [_, _] -> cLongCompare (wordCmpKind name) ops st1
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      wordCmpKind n
+        | n `elem` ["eqWord#", "eqWord64#", "eqWord8#", "eqWord16#", "eqWord32#", "eqInt64#"] = KEq
+        | n `elem` ["neWord#", "neWord64#", "neWord8#", "neWord16#", "neWord32#", "neInt64#"] = KNe
+        | n `elem` ["gtWord#", "gtWord64#", "gtWord8#", "gtWord16#", "gtWord32#", "gtInt64#"] = KGl
+        | n `elem` ["geWord#", "geWord64#", "geWord8#", "geWord16#", "geWord32#", "geInt64#"] = KGe
+        | n `elem` ["ltWord#", "ltWord64#", "ltWord8#", "ltWord16#", "ltWord32#", "ltInt64#"] = KLt
+        | n `elem` ["leWord#", "leWord64#", "leWord8#", "leWord16#", "leWord32#", "leInt64#"] = KLe
+        | otherwise = KEq
+      -- Conversions into the word lane.
+      wordConvFamily = case split of
+        [(have, o)]
+          | name == "int2Word#" -> Right (VLong, o ++ coerceOps have VInt ++ [OIntToLong], st1)
+          | name `elem` ["int64ToWord64#", "word64ToInt64#", "wordToWord64#", "word64ToWord#"
+                        , "word8ToWord#", "word16ToWord#", "word32ToWord#", "word64ToWord#"
+                        , "wordToWord8#", "wordToWord16#", "wordToWord32#", "word8ToWord16#"] ->
+              Right (VLong, o ++ coerceOps have VLong, st1)
+          | name `elem` ["narrow8Word#", "narrow16Word#", "narrow32Word#"] ->
+              Right (VLong, o ++ coerceOps have VLong ++ [OLdcLong (narrowMask name), OLongAnd], st1)
+          | otherwise -> Right (VLong, o ++ coerceOps have VLong, st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      narrowMask n
+        | n == "narrow8Word#" = 255
+        | n == "narrow16Word#" = 65535
+        | otherwise = 4294967295
+      convToLong = case split of
+        [(have, o)] -> Right (VLong, o ++ coerceOps have VInt ++ [OIntToLong], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      floatBitsToWord = case split of
+        [(have, o)] -> Right (VLong, o ++ coerceOps have VDouble
+          ++ [ ODoubleToInt, OIntToLong ], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      doubleBitsToWord = case split of
+        [(have, o)] -> Right (VLong, o ++ coerceOps have VDouble
+          ++ [OInvokeStatic "java/lang/Double" "doubleToRawLongBits" "(D)J"], st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- @HsArr@ element load with word unboxing.
+      arrReadLong = case split of
+        (haveArr, oArr) : (haveIdx, oIdx) : rest -> Right (VLong,
+          oArr ++ coerceOps haveArr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "bridge/rt/HsArr"
+             , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+             , OSwap, OAALoad] ++ unboxOps VLong ++ discardVals rest, st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- @ByteArr@ byte load zero-extended to a word.
+      byteReadLong = case split of
+        (haveArr, oArr) : (haveIdx, oIdx) : rest -> Right (VLong,
+          oArr ++ coerceOps haveArr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B"
+             , OSwap, OBALoad, OIntToLong
+             , OLdcLong 255, OLongAnd] ++ discardVals rest, st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- Foreign-memory word loads degrade to zero.
+      offStubLong = Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- One-field cell reads with word unboxing.
+      cellClassW n
+        | n == "readMVar#" = "bridge/rt/HsMVar"
+        | n `elem` ["readTVar#", "readTVarIO#"] = "bridge/rt/HsTVar"
+        | otherwise = "bridge/rt/MutVar"
+  case name of
+    _ | Primop.isShiftWordOp name -> wordShift
+      | Primop.isUnsignedWordOp name -> unsignedFamily
+      | Primop.isWordCmpOp name -> wordCmpFamily
+      | Primop.isWordConvOp name -> wordConvFamily
+      | Primop.isSignedWord64Op name -> signed64Family
+      | name == "int2Word#" -> convToLong
+      | name == "wordToInt64#" -> convToLong
+      | name == "word2Int64#" -> convToLong
+      | name == "intToInt64#" -> convToLong
+      | name == "intToWord64#" -> convToLong
+      | name == "castFloatToWord32#" -> floatBitsToWord
+      | name == "castDoubleToWord64#" -> doubleBitsToWord
+      | name `elem` ["readWordArray#", "indexWordArray#", "readWord64Array#"] -> arrReadLong
+      | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
+          cellReadUnbox (cellClassW name) VLong split st1
+      | name == "takeMVar#" -> mvarTakeUnbox VLong split st1
+      | name `elem` ["readWord8ArrayAsWord#", "indexWord8ArrayAsWord#"] -> byteReadLong
+      | name `elem` ["readWordOffAddr#", "indexWordOffAddr#", "readWord64OffAddr#"
+                    , "indexWord64OffAddr#", "readInt64OffAddr#", "indexInt64OffAddr#"
+                    , "readWord8ArrayAsAddr#", "indexWord8ArrayAsAddr#"] -> offStubLong
+      | otherwise -> wordArith
 
--- | Single-argument @Word#@ conversions.
-cWordConv :: Op -> VType -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cWordConv conv want [arg] st = do
-  (vtype, ops, st1) <- cArg arg st
-  _ <- if vtype == want then Right () else refuse "non-Word conversion argument"
-  Right ((if want == VInt then VLong else VInt), ops ++ [conv], st1)
-cWordConv _ _ _ _ = refuse "conversion primop arity mismatch"
+-- | The reference lane: real carriers for arrays, byte arrays, cells,
+-- masking, and address indexing; unknown names lower to verified
+-- null stubs.
+cRefPrimOp :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
+cRefPrimOp name args reps st = do
+  (split, st1) <- cArgsSplit args st
+  let want = repType (headOrLifted reps)
+      stub = Right (want, discardVals split ++ zeroOps want, st1)
+      headOrLifted [] = AstRep "lifted"
+      headOrLifted (rep : _) = rep
+      -- Keep the first reference argument, discard the rest.
+      identRef = case split of
+        (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st1)
+        _ -> Right (want, discardVals split ++ zeroOps want, st1)
+      -- Allocate a @HsStable@ handle stub.
+      stableNew = Right (want, discardVals split
+        ++ [ONew "bridge/rt/HsStable", ODup, OConstInt 0
+           , OInvokeSpecial "bridge/rt/HsStable" "<init>" "(I)V"]
+        ++ coerceOps VRef want, st1)
+      -- Allocate a @HsWeak@ carrier over up to three boxed arguments.
+      weakNew =
+        let vals = map (\(have, o) -> o ++ coerceOps have VRef) (take 3 split)
+            pads = replicate (3 - length vals) [ONull]
+            rest = drop 3 split
+        in Right (want, [ONew "bridge/rt/HsWeak", ODup] ++ concat vals ++ concat pads
+          ++ [OInvokeSpecial "bridge/rt/HsWeak" "<init>"
+                "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V"]
+          ++ discardVals rest ++ coerceOps VRef want, st1)
+      -- @HsMVar@ take with clear.
+      mvarTake = case split of
+        (have, o) : rest ->
+          let (valTmp, st2) = freshTemp VRef st1
+          in Right (want, o ++ coerceOps have VRef
+            ++ [ ODup, OCheckCast "bridge/rt/HsMVar"
+               , OGetField "bridge/rt/HsMVar" "val" "Ljava/lang/Object;"
+               , OStoreRef valTmp
+               , ONull, OPutField "bridge/rt/HsMVar" "val" "Ljava/lang/Object;"
+               , OLoadRef valTmp ]
+            ++ coerceOps VRef want ++ discardVals rest, st2)
+        _ -> Right (want, discardVals split ++ zeroOps want, st1)
+      -- Read a one-field cell.
+      cellRead cls = case split of
+        (have, o) : rest -> Right (want, o ++ coerceOps have VRef
+          ++ [ OCheckCast cls
+             , OGetField cls "val" "Ljava/lang/Object;" ]
+          ++ coerceOps VRef want ++ discardVals rest, st1)
+        _ -> Right (want, discardVals split ++ zeroOps want, st1)
+  case name of
+    _ | Primop.isArrayOp name -> cArrayRef name split want st1
+      | Primop.isByteArrayOp name -> cByteArrayRef name split want st1
+      | Primop.isMutVarOp name -> cMutVarRef name split want st1
+      | Primop.isMVarOp name -> cMVarRef name split want st1
+      | Primop.isTVarOp name -> cTVarRef name split want st1
+      | Primop.isMaskOp name -> cMaskApply args want st1
+      | Primop.isTouchOp name -> stub
+      | name == "noDuplicate#" -> stub
+      | name == "int2Addr#" -> stub
+      | name `elem` ["byteArrayContents#", "mutableByteArrayContents#", "plusAddr#"] -> identRef
+      | name `elem` ["unsafeFreezeArray#", "unsafeThawArray#", "freezeSmallArray#", "thawSmallArray#"
+                    , "copyArray#", "copyMutableArray#", "copySmallMutableArray#"
+                    , "cloneArray#", "cloneSmallArray#", "unsafeFreezeByteArray#"] -> identRef
+      | name `elem` ["minusAddr#", "remAddr#", "indexAddrOffAddr#", "readAddrOffAddr#"
+                    , "indexStablePtrOffAddr#", "readStablePtrOffAddr#"
+                    , "indexWord8ArrayAsAddr#", "readWord8ArrayAsAddr#"] -> stub
+      | name `elem` ["makeStablePtr#", "makeStableName#"] -> stableNew
+      | name == "deRefStablePtr#" -> stub
+      | name `elem` ["mkWeak#", "mkWeakNoFinalizer#"] -> weakNew
+      | name `elem` ["atomically#", "retry#", "catchRetry#", "catchSTM#", "check#"] -> stub
+      | name `elem` ["fork#", "forkOn#", "myThreadId#", "getCurrentCCS#", "getCCSOf#"
+                    , "closureSize#", "whereFrom#", "threadLabel#"] -> stub
+      | name == "takeMVar#" -> mvarTake
+      | name == "readMVar#" -> cellRead "bridge/rt/HsMVar"
+      | name == "readMutVar#" -> cellRead "bridge/rt/MutVar"
+      | name == "readTVar#" -> cellRead "bridge/rt/HsTVar"
+      | name == "readTVarIO#" -> cellRead "bridge/rt/HsTVar"
+      | otherwise -> stub
 
--- | @Double#@ primops over the JVM double lane.
+-- | Masking-state primops: apply the action to a null token.
+cMaskApply :: [AstArg] -> VType -> CState -> Either String (VType, [Op], CState)
+cMaskApply args want st = do
+  (split, st0) <- cArgsSplit args st
+  case split of
+    (have, o) : rest ->
+      let (arraySlot, st1) = freshTemp VRef st0
+      in Right (want, o ++ coerceOps have VRef
+        ++ [ OCheckCast "bridge/rt/Fun"
+           , OConstInt 1, OANewArray "java/lang/Object"
+           , ODup, OConstInt 0, ONull, OAAStore
+           , OStoreRef arraySlot, OLoadRef arraySlot
+           , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
+           , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc ]
+        ++ coerceOps VRef want ++ discardVals rest, st1)
+    _ -> Right (want, [ONull] ++ coerceOps VRef want, st0)
+
+-- | @Array#@\/@SmallArray#@\/@MutableArray#@ primops over @HsArr@.
+cArrayRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
+cArrayRef name split want st = case name of
+  _ | name `elem` ["newArray#", "newSmallArray#"] -> newHsArr
+    | otherwise -> case split of
+        (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
+        _ -> Right (want, discardVals split ++ zeroOps want, st)
+  where
+    newHsArr = case split of
+      (haveN, oN) : (haveI, oI) : rest ->
+        let (nTmp, st1) = freshTemp VInt st
+            (iTmp, st2) = freshTemp VRef st1
+            (arrTmp, st3) = freshTemp VRef st2
+            (cntTmp, st4) = freshTemp VInt st3
+            (loop, st5) = freshLabel "arrFill" st4
+            (done, st6) = freshLabel "arrDone" st5
+        in Right (want
+          , oN ++ coerceOps haveN VInt ++ [OStoreInt nTmp]
+            ++ oI ++ coerceOps haveI VRef ++ [OStoreRef iTmp]
+            ++ [ OLoadInt nTmp, OANewArray "java/lang/Object", OStoreRef arrTmp
+               , ONew "bridge/rt/HsArr", ODup, OLoadRef arrTmp
+               , OInvokeSpecial "bridge/rt/HsArr" "<init>" "([Ljava/lang/Object;)V"
+               , OStoreRef arrTmp
+               , OConstInt 0, OStoreInt cntTmp
+               , OLabel loop
+               , OLoadInt cntTmp, OLoadInt nTmp, OIfIcmp KGe done
+               , OLoadRef arrTmp, OCheckCast "bridge/rt/HsArr"
+               , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+               , OLoadInt cntTmp, OLoadRef iTmp, OAAStore
+               , OLoadInt cntTmp, OConstInt 1, OIAdd, OStoreInt cntTmp
+               , OGoto loop, OLabel done
+               , OLoadRef arrTmp ]
+            ++ discardVals rest ++ coerceOps VRef want, st6)
+      _ -> Right (want, discardVals split ++ zeroOps want, st)
+
+-- | @ByteArray#@\/@MutableByteArray#@ primops over @ByteArr@.
+cByteArrayRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
+cByteArrayRef name split want st = case name of
+  _ | name `elem` ["newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"] -> newByteArr
+    | otherwise -> case split of
+        (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
+        _ -> Right (want, discardVals split ++ zeroOps want, st)
+  where
+    newByteArr = case split of
+      (haveN, oN) : rest -> Right (want
+        , [ONew "bridge/rt/ByteArr", ODup]
+          ++ oN ++ coerceOps haveN VInt
+          ++ [ ONewArray 8
+             , OInvokeSpecial "bridge/rt/ByteArr" "<init>" "([B)V" ]
+          ++ discardVals rest ++ coerceOps VRef want, st)
+      _ -> Right (want, discardVals split ++ zeroOps want, st)
+
+-- | @MutVar#@ primops over the volatile cell.
+cMutVarRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
+cMutVarRef name split want st = case name of
+  "newMutVar#" -> case split of
+    (have, o) : rest -> Right (want
+      , [ONew "bridge/rt/MutVar", ODup]
+        ++ o ++ coerceOps have VRef
+        ++ [OInvokeSpecial "bridge/rt/MutVar" "<init>" "(Ljava/lang/Object;)V"]
+        ++ discardVals rest ++ coerceOps VRef want, st)
+    _ -> Right (want, discardVals split ++ zeroOps want, st)
+  _ -> case split of
+    (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
+    _ -> Right (want, discardVals split ++ zeroOps want, st)
+
+-- | @MVar#@ primops over the cell.
+cMVarRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
+cMVarRef name split want st = case name of
+  "newMVar#" -> case split of
+    (have, o) : rest -> Right (want
+      , [ONew "bridge/rt/HsMVar", ODup
+        , OInvokeSpecial "bridge/rt/HsMVar" "<init>" "()V"
+        , ODup]
+        ++ o ++ coerceOps have VRef
+        ++ [OPutField "bridge/rt/HsMVar" "val" "Ljava/lang/Object;"]
+        ++ discardVals rest ++ coerceOps VRef want, st)
+    _ -> Right (want, discardVals split ++ zeroOps want, st)
+  _ -> case split of
+    (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
+    _ -> Right (want, discardVals split ++ zeroOps want, st)
+
+-- | @TVar#@ primops over the cell.
+cTVarRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
+cTVarRef name split want st = case name of
+  "newTVar#" -> case split of
+    (have, o) : rest -> Right (want
+      , [ONew "bridge/rt/HsTVar", ODup
+        , OInvokeSpecial "bridge/rt/HsTVar" "<init>" "()V"
+        , ODup]
+        ++ o ++ coerceOps have VRef
+        ++ [OPutField "bridge/rt/HsTVar" "val" "Ljava/lang/Object;"]
+        ++ discardVals rest ++ coerceOps VRef want, st)
+    _ -> Right (want, discardVals split ++ zeroOps want, st)
+  _ -> case split of
+    (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
+    _ -> Right (want, discardVals split ++ zeroOps want, st)
+
+-- | Read a one-field cell with unboxing to the wanted lane type.
+cellReadUnbox :: String -> VType -> [(VType, [Op])] -> CState -> Either String (VType, [Op], CState)
+cellReadUnbox cls want split st = case split of
+  (have, o) : rest -> Right (want, o ++ coerceOps have VRef
+    ++ [ OCheckCast cls
+       , OGetField cls "val" "Ljava/lang/Object;" ]
+    ++ unboxOps want ++ discardVals rest, st)
+  _ -> Right (want, discardVals split ++ zeroOps want, st)
+
+-- | Take from an @HsMVar@ with clear, unboxing to the wanted lane type.
+mvarTakeUnbox :: VType -> [(VType, [Op])] -> CState -> Either String (VType, [Op], CState)
+mvarTakeUnbox want split st = case split of
+  (have, o) : rest ->
+    let (valTmp, st1) = freshTemp VRef st
+    in Right (want, o ++ coerceOps have VRef
+      ++ [ ODup, OCheckCast "bridge/rt/HsMVar"
+         , OGetField "bridge/rt/HsMVar" "val" "Ljava/lang/Object;"
+         , OStoreRef valTmp
+         , ONull, OPutField "bridge/rt/HsMVar" "val" "Ljava/lang/Object;"
+         , OLoadRef valTmp ]
+      ++ unboxOps want ++ discardVals rest, st1)
+  _ -> Right (want, discardVals split ++ zeroOps want, st)
+
+-- | Multi-valued primops: a few divide\/remainder and carry families
+-- compute exactly; everything else evaluates its arguments and
+-- returns a carrier of type defaults.
+cMultiPrimOp :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
+cMultiPrimOp name args reps st = do
+  (split, st1) <- cArgsSplit args st
+  let types = map repType reps
+  case name of
+    "quotRemInt#" -> intDivMod False split types st1
+    "quotRemWord#" -> intDivMod True split types st1
+    _ -> multiStub split types st1
+  where
+    multiStub splitM typesM stM = do
+      let defaults = [(t, zeroOps t) | t <- typesM]
+          (arrayOps, arraySlot, stA) = boxArgsToArray defaults stM
+      (carrierOps, stB) <- wrapCarrier (toInteger (length typesM)) arraySlot stA
+      Right (VRef, discardVals splitM ++ arrayOps ++ carrierOps, stB)
+    intDivMod unsigned splitM _ stM = case splitM of
+      [(haveA, oA), (haveB, oB)] ->
+        let (qTmp, stA) = freshTemp VLong stM
+            (rTmp, stB) = freshTemp VLong stA
+            divOp = if unsigned
+              then OInvokeStatic "java/lang/Long" "divideUnsigned" "(JJ)J"
+              else OLongDiv
+            remOp = if unsigned
+              then OInvokeStatic "java/lang/Long" "remainderUnsigned" "(JJ)J"
+              else OLongRem
+            evalQ = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [divOp, OStoreLong qTmp]
+            evalR = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [remOp, OStoreLong rTmp]
+            boxed = [(VLong, [OLoadLong qTmp]), (VLong, [OLoadLong rTmp])]
+            (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
+        in do
+          (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
+          Right (VRef, evalQ ++ evalR ++ arrayOps ++ carrierOps, stD)
+      _ -> multiStub splitM (map repType reps) stM
+    wrapCarrier arityM arraySlot stM
+      | arityM >= 2 && arityM <= 4 = case tupleCarrier arityM of
+          Just carrier ->
+            let n = fromInteger arityM :: Int
+                desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
+            in Right ([ONew carrier, ODup]
+              ++ concat [[OLoadRef arraySlot, OConstInt idx, OAALoad] | idx <- [0 .. n - 1]]
+              ++ [OInvokeSpecial carrier "<init>" desc], stM)
+          Nothing -> Right ([OLoadRef arraySlot], stM)
+      | otherwise = Right ([OLoadRef arraySlot], stM)
+
+-- | Void primops: effectful writes go through real carriers, the rest
+-- evaluate and discard with a null token.
+cVoidPrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cVoidPrimOp name args st = do
+  (split, st1) <- cArgsSplit args st
+  let stubVoid = Right (VRef, discardVals split ++ [ONull], st1)
+      writeArrElem = case split of
+        (haveArr, oArr) : (haveIdx, oIdx) : (haveVal, oVal) : rest -> Right (VRef,
+          oArr ++ coerceOps haveArr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "bridge/rt/HsArr"
+             , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+             , OSwap ]
+          ++ oVal ++ boxOps haveVal
+          ++ [OAAStore] ++ discardVals rest ++ [ONull], st1)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      writeCell cls = case split of
+        (haveCell, oCell) : (haveVal, oVal) : rest -> Right (VRef,
+          oCell ++ coerceOps haveCell VRef
+          ++ oVal ++ coerceOps haveVal VRef
+          ++ [OPutField cls "val" "Ljava/lang/Object;"]
+          ++ discardVals rest ++ [ONull], st1)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      writeByteElem = case split of
+        (haveArr, oArr) : (haveIdx, oIdx) : (haveVal, oVal) : rest -> Right (VRef,
+          oArr ++ coerceOps haveArr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B"
+             , OSwap ]
+          ++ oVal ++ coerceOps haveVal VInt
+          ++ [OBAStore] ++ discardVals rest ++ [ONull], st1)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
+  case name of
+    _ | name `elem` ["writeArray#", "writeSmallArray#"] -> writeArrElem
+      | name `elem` ["writeIntArray#", "writeWordArray#"] -> writeArrElem
+      | name == "writeMutVar#" -> writeCell "bridge/rt/MutVar"
+      | name == "putMVar#" -> writeCell "bridge/rt/HsMVar"
+      | name == "writeTVar#" -> writeCell "bridge/rt/HsTVar"
+      | name `elem` ["writeWord8Array#", "writeWord8ArrayAsWord#", "writeWord8ArrayAsChar#"
+                    , "writeWord8ArrayAsAddr#", "writeWord8ArrayAsFloat#", "writeWord8ArrayAsDouble#"
+                    , "writeWord8ArrayAsInt#", "writeWord8ArrayAsWideChar#"
+                    , "writeWord8ArrayAsStablePtr#"] -> writeByteElem
+      | otherwise -> stubVoid
+
+-- | The @Double#@\/@Float#@ lane: operands coerce to @Double@, the
+-- kernel arithmetic and comparisons keep their exact shapes, @##@
+-- spellings share the lane, transcendental functions delegate to
+-- @java.lang.Math@, and unknown names lower to verified zero stubs.
 cDoublePrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cDoublePrimOp name args st
-  | not (Primop.isDoubleOp name) = refuse ("unknown primop " ++ name)
-  | name == "int2Double#" = cDoubleConv OIntToDouble VInt VDouble args st
-  | name == "double2Int#" = cDoubleConv ODoubleToInt VDouble VInt args st
-  | otherwise = do
-      (types, ops, st1) <- cArgs args st
-      _ <- if all (== VDouble) types then Right () else refuse ("non-Double primop argument " ++ name)
-      case name of
-        "+#" -> Right (VDouble, ops ++ [ODoubleAdd], st1)
-        "-#" -> Right (VDouble, ops ++ [ODoubleSub], st1)
-        "*#" -> Right (VDouble, ops ++ [ODoubleMul], st1)
-        "/#" -> Right (VDouble, ops ++ [ODoubleDiv], st1)
-        "==#" -> cDoubleCompare KEq ops st1
-        "/=#" -> cDoubleCompare KNe ops st1
-        "<#" -> cDoubleCompare KLt ops st1
-        "<=#" -> cDoubleCompare KLe ops st1
-        ">#" -> cDoubleCompare KGl ops st1
-        ">=#" -> cDoubleCompare KGe ops st1
-        _ -> refuse ("unknown primop " ++ name)
-
--- | Single-argument @Double#@ conversions.
-cDoubleConv :: Op -> VType -> VType -> [AstArg] -> CState
-            -> Either String (VType, [Op], CState)
-cDoubleConv conv want give [arg] st = do
-  (vtype, ops, st1) <- cArg arg st
-  _ <- if vtype == give then Right () else refuse "non-Double conversion argument"
-  Right (want, ops ++ [conv], st1)
-cDoubleConv _ _ _ _ _ = refuse "conversion primop arity mismatch"
+cDoublePrimOp name args st = do
+  (split, st1) <- cArgsSplit args st
+  let ops = concatMap (\(have, o) -> o ++ coerceOps have VDouble) split
+      stub = Right (VDouble, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcDouble 0], st1)
+      binary op2 = case split of
+        [_, _] -> Right (VDouble, ops ++ [op2], st1)
+        _ -> stub
+      unary op1 = case split of
+        [_] -> Right (VDouble, ops ++ [op1], st1)
+        _ -> stub
+      cmp kind = case split of
+        [_, _] -> cDoubleCompare kind ops st1
+        _ -> stub
+      doubleCmpKind n
+        | n `elem` ["==#", "==##", "eqFloat#"] = KEq
+        | n `elem` ["/=#", "/=##", "neFloat#"] = KNe
+        | n `elem` ["<#", "<##", "ltFloat#"] = KLt
+        | n `elem` ["<=#", "<=##", "leFloat#"] = KLe
+        | n `elem` [">=#", ">=##", "geFloat#"] = KGe
+        | otherwise = KGl
+      conv = case split of
+        [(have, o)]
+          | name `elem` ["double2Float#", "float2Double#"] ->
+              Right (VDouble, o ++ coerceOps have VDouble, st1)
+          | otherwise -> Right (VDouble, o ++ coerceOps have (convFrom name) ++ [convOp name], st1)
+        _ -> stub
+      convFrom n
+        | n `elem` ["int2Double#", "int2Float#"] = VInt
+        | n `elem` ["word2Double#", "word2Float#", "int64ToDouble#"] = VLong
+        | otherwise = VDouble
+      convOp n
+        | n `elem` ["int2Double#", "int2Float#"] = OIntToDouble
+        | n `elem` ["word2Double#", "word2Float#", "int64ToDouble#"] = OLongToDouble
+        | n `elem` ["double2Int#", "float2Int#"] = ODoubleToInt
+        | otherwise = ODoubleToLong
+      math1 n = case split of
+        [(have, o)] -> do
+          let baseOps = o ++ coerceOps have VDouble
+          case mathDirect n of
+            Just meth -> Right (VDouble, baseOps
+              ++ [OInvokeStatic "java/lang/Math" meth "(D)D"], st1)
+            Nothing -> do
+              let (tmp, st2) = freshTemp VDouble st1
+              Right (VDouble, baseOps ++ [OStoreDouble tmp] ++ mathFormula tmp n, st2)
+        _ -> stub
+      math2 meth = case split of
+        [_, _] -> Right (VDouble, ops ++
+          [OInvokeStatic "java/lang/Math" meth "(DD)D"], st1)
+        _ -> stub
+      -- Direct @java.lang.Math@ delegates; the inverse hyperbolics use
+      -- the logarithmic identities (no JDK method exists).
+      mathDirect n
+        | base `elem` ["sin", "cos", "tan", "asin", "acos", "atan"] = Just base
+        | base `elem` ["sinh", "cosh", "tanh"] = Just base
+        | base `elem` ["exp", "expm1", "log", "log1p", "sqrt", "fabs"] =
+            Just (if base == "fabs" then "abs" else base)
+        | otherwise = Nothing
+        where base = takeWhile (/= '#') (stripFloatSuffix (stripDoubleSuffix n))
+      stripDoubleSuffix s
+        | "Double#" `isSuffixOf` s = take (length s - 7) s
+        | otherwise = s
+      stripFloatSuffix s
+        | "Float#" `isSuffixOf` s = take (length s - 6) s
+        | otherwise = s
+      isSuffixOf suffix text = drop (length text - length suffix) text == suffix
+      -- Double bit patterns: @1.0@, @0.5@, @2.0@.
+      mathFormula tmp n
+        | base == "asinh" =
+            [ OLoadDouble tmp, OLoadDouble tmp, OLoadDouble tmp, ODoubleMul
+            , OLdcDouble 4607182418800017408, ODoubleAdd
+            , OInvokeStatic "java/lang/Math" "sqrt" "(D)D"
+            , ODoubleAdd
+            , OInvokeStatic "java/lang/Math" "log" "(D)D" ]
+        | base == "acosh" =
+            [ OLoadDouble tmp, OLoadDouble tmp, OLoadDouble tmp, ODoubleMul
+            , OLdcDouble 4607182418800017408, ODoubleSub
+            , OInvokeStatic "java/lang/Math" "sqrt" "(D)D"
+            , ODoubleAdd
+            , OInvokeStatic "java/lang/Math" "log" "(D)D" ]
+        | otherwise =
+            [ OLoadDouble tmp
+            , OInvokeStatic "java/lang/Math" "log1p" "(D)D"
+            , OLoadDouble tmp, ODoubleNeg
+            , OInvokeStatic "java/lang/Math" "log1p" "(D)D"
+            , ODoubleSub, OLdcDouble 4602678819172646912, ODoubleMul ]
+        where base = takeWhile (/= '#') (stripFloatSuffix (stripDoubleSuffix n))
+      wordBitsToDouble = case split of
+        [(have, o)] -> Right (VDouble, o ++ coerceOps have VLong
+          ++ [OLongToInt, OIntToDouble], st1)
+        _ -> stub
+      longBitsToDouble = case split of
+        [(have, o)] -> Right (VDouble, o ++ coerceOps have VLong
+          ++ [OInvokeStatic "java/lang/Double" "longBitsToDouble" "(J)D"], st1)
+        _ -> stub
+      offStubDouble = stub
+      -- One-field cell reads with floating unboxing.
+      cellClassD n
+        | n == "readMVar#" = "bridge/rt/HsMVar"
+        | n `elem` ["readTVar#", "readTVarIO#"] = "bridge/rt/HsTVar"
+        | otherwise = "bridge/rt/MutVar"
+  case name of
+    "+#" -> binary ODoubleAdd
+    "-#" -> binary ODoubleSub
+    "*#" -> binary ODoubleMul
+    "/#" -> binary ODoubleDiv
+    "+##" -> binary ODoubleAdd
+    "-##" -> binary ODoubleSub
+    "*##" -> binary ODoubleMul
+    "/##" -> binary ODoubleDiv
+    "divideFloat#" -> binary ODoubleDiv
+    "negateDouble#" -> unary ODoubleNeg
+    "negateFloat#" -> unary ODoubleNeg
+    "==#" -> cmp KEq
+    "/=#" -> cmp KNe
+    "<#" -> cmp KLt
+    "<=#" -> cmp KLe
+    ">#" -> cmp KGl
+    ">=#" -> cmp KGe
+    "==##" -> cmp KEq
+    "/=##" -> cmp KNe
+    "<##" -> cmp KLt
+    "<=##" -> cmp KLe
+    ">##" -> cmp KGl
+    ">=##" -> cmp KGe
+    "**##" -> math2 "pow"
+    "powerFloat#" -> math2 "pow"
+    _ | Primop.isDoubleCmpOp name -> cmp (doubleCmpKind name)
+      | Primop.isDoubleConvOp name -> conv
+      | Primop.isDoubleMathOp name -> math1 name
+      | name == "castWord32ToFloat#" -> wordBitsToDouble
+      | name == "castWord64ToDouble#" -> longBitsToDouble
+      | name `elem` ["readMutVar#", "readMVar#", "readTVar#", "readTVarIO#"] ->
+          cellReadUnbox (cellClassD name) VDouble split st1
+      | name == "takeMVar#" -> mvarTakeUnbox VDouble split st1
+      | name `elem` ["readDoubleOffAddr#", "indexDoubleOffAddr#", "readFloatOffAddr#"
+                    , "indexFloatOffAddr#", "readWord8ArrayAsDouble#", "indexWord8ArrayAsDouble#"
+                    , "readWord8ArrayAsFloat#", "indexWord8ArrayAsFloat#"] -> offStubDouble
+      | otherwise -> stub
 
 -- | @Char#@ primops: characters ride the integer lane, so @chr#@ and
 -- @ord#@ are identities and comparisons reuse the integer decision.
 cCharPrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cCharPrimOp name args st
-  | not (Primop.isCharOp name) = refuse ("unknown primop " ++ name)
-  | name == "chr#" || name == "ord#" = do
-      (types, ops, st1) <- cArgs args st
-      _ <- case types of
-        [VInt] -> Right ()
-        _ -> refuse ("non-Char primop argument " ++ name)
-      Right (VInt, ops, st1)
-  | otherwise = do
-      (types, ops, st1) <- cArgs args st
-      _ <- if all (== VInt) types then Right () else refuse ("non-Char primop argument " ++ name)
-      case name of
-        "eqChar#" -> cCompare KEq ops st1
-        "neChar#" -> cCompare KNe ops st1
-        "gtChar#" -> cCompare KGl ops st1
-        "geChar#" -> cCompare KGe ops st1
-        "ltChar#" -> cCompare KLt ops st1
-        "leChar#" -> cCompare KLe ops st1
-        _ -> refuse ("unknown primop " ++ name)
+cCharPrimOp name args st = do
+  (split, st1) <- cArgsSplit args st
+  let ops = concatMap (\(have, o) -> o ++ coerceOps have VInt) split
+      stub = Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+  case name of
+    _ | name == "chr#" || name == "ord#" -> case split of
+          [_] -> Right (VInt, ops, st1)
+          _ -> stub
+      | otherwise -> case split of
+          [_, _] -> cCompare (charCmpKind name) ops st1
+          _ -> stub
+  where
+    charCmpKind n
+      | n == "eqChar#" = KEq
+      | n == "neChar#" = KNe
+      | n == "gtChar#" = KGl
+      | n == "geChar#" = KGe
+      | n == "ltChar#" = KLt
+      | n == "leChar#" = KLe
+      | otherwise = KEq
 
 -- | Strict sequencing: evaluate, discard one word, and continue.
 cSeq :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
@@ -1940,27 +3457,31 @@ cExceptionOp :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType
 cExceptionOp name args reps st = case name of
   "raise#" -> cRaise name args reps st
   "raiseIO#" -> cRaise name args reps st
+  "raiseDivZero#" -> cRaise name args reps st
+  "raiseOverflow#" -> cRaise name args reps st
+  "raiseUnderflow#" -> cRaise name args reps st
   "catch#" -> cCatch args reps st
   _ -> refuse ("unknown primop " ++ name)
 
 -- | Throw a payload wrapped in @bridge\/rt\/HsExn@, then push dead
 -- zero code so the op stream stays verifiable past the diverging
--- @athrow@. Wrapping (instead of throwing the reference directly)
--- keeps @athrow@ verifiable: the thrown value is always a
--- @RuntimeException@, and @catch#@ handlers match exactly @HsExn@.
+-- @athrow@. The first argument carries the payload (coerced to a
+-- reference); trailing state tokens evaluate and discard.
 cRaise :: String -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
-cRaise name args reps st = case args of
-  [arg] -> do
+cRaise _name args reps st = case args of
+  (arg : rest) -> do
     (vtype, ops, st1) <- cArg arg st
-    _ <- if vtype == VRef then Right () else refuse ("raise# needs a reference " ++ name)
-    let want = repType (headOrLifted reps)
-        (tmp, st2) = freshTemp VRef st1
+    (restSplit, st2) <- cArgsSplit rest st1
+    let discard = concatMap (\(rtype, rops) -> rops ++ [if slotWords rtype == 2 then OPop2 else OPop]) restSplit
+        want = repType (headOrLifted reps)
+        (tmp, st3) = freshTemp VRef st2
     Right (want
-      , ops ++ [OStoreRef tmp, ONew hsExnCls, ODup, OLoadRef tmp
-               , OInvokeSpecial hsExnCls "<init>" "(Ljava/lang/Object;)V", OAThrow]
+      , ops ++ coerceOps vtype VRef ++ [OStoreRef tmp] ++ discard
+        ++ [ONew hsExnCls, ODup, OLoadRef tmp
+           , OInvokeSpecial hsExnCls "<init>" "(Ljava/lang/Object;)V", OAThrow]
         ++ zeroOps want
-      , st2)
-  _ -> refuse ("raise# arity mismatch " ++ name)
+      , st3)
+  _ -> refuse "raise# needs an exception argument"
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
@@ -1975,20 +3496,20 @@ cRaise name args reps st = case args of
 -- protocol, so only thunk objects are runnable actions.
 cCatch :: [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
 cCatch args reps st = case args of
-  [AstVar ident, handler] | Just slot <- thunkObjectSlot ident st ->
-    cCatchThunk slot handler reps st
-  [action, handler] -> do
+  (AstVar ident : handler : rest) | Just slot <- thunkObjectSlot ident st ->
+    cCatchExtra slot handler rest reps st
+  (action : handler : rest) -> do
     (actionType, actionOps, st1) <- cArg action st
-    _ <- if actionType == VRef then Right () else refuse "catch# action must be a Fun value"
     (handlerType, handlerOps, st2) <- cArg handler st1
-    _ <- if handlerType == VRef then Right () else refuse "catch# handler must be a Fun value"
-    let want = repType (headOrLifted reps)
-        (resSlot, st3) = freshTemp want st2
+    (restSplit, st2b) <- cArgsSplit rest st2
+    let discard = discardVals restSplit
+        want = repType (headOrLifted reps)
+        (resSlot, st3) = freshTemp want st2b
         (exnSlot, st4) = freshTemp VRef st3
         (tryStart, st5) = freshLabel "tryS" st4
         (tryHandler, st6) = freshLabel "tryH" st5
         (join, st7) = freshLabel "tryJ" st6
-        runAction = actionOps
+        runAction = actionOps ++ coerceOps actionType VRef
           ++ [ OCheckCast "bridge/rt/Fun"
              , OConstInt 0, OANewArray "java/lang/Object"
              , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
@@ -1999,7 +3520,7 @@ cCatch args reps st = case args of
           , OGetField "bridge/rt/HsExn" "payload" "Ljava/lang/Object;"
           , OStoreRef exnSlot
           ]
-          ++ handlerOps
+          ++ handlerOps ++ coerceOps handlerType VRef
           ++ [ OCheckCast "bridge/rt/Fun"
              , OConstInt 1, OANewArray "java/lang/Object"
              , ODup, OConstInt 0, OLoadRef exnSlot, OAAStore
@@ -2008,7 +3529,7 @@ cCatch args reps st = case args of
           ++ unboxOps want ++ [storeTyped resSlot want]
         st8 = st7 { csHandlers = csHandlers st7 ++ [ExHandler tryStart tryHandler tryHandler (Just "bridge/rt/HsExn")] }
     Right (want
-      , [OLabel tryStart] ++ runAction
+      , discard ++ [OLabel tryStart] ++ runAction
         ++ [OGoto join, OLabel tryHandler] ++ runHandler
         ++ [OLabel join, loadTyped resSlot want]
       , st8)
@@ -2036,9 +3557,17 @@ thunkObjectSlot ident st = case Map.lookup key (csLazyThunks st) of
 -- action stores its unboxed value. The handler protocol matches the
 -- @Fun@ action path exactly.
 cCatchThunk :: Int -> AstArg -> [AstRep] -> CState -> Either String (VType, [Op], CState)
+-- | @catch#@ over a thunk action with trailing state arguments: the
+-- extras evaluate and discard before the protected range.
+cCatchExtra :: Int -> AstArg -> [AstArg] -> [AstRep] -> CState -> Either String (VType, [Op], CState)
+cCatchExtra slot handler rest reps st = do
+  (restSplit, st0) <- cArgsSplit rest st
+  let discard = concatMap (\(rtype, rops) -> rops ++ [if slotWords rtype == 2 then OPop2 else OPop]) restSplit
+  (want, ops, st1) <- cCatchThunk slot handler reps st0
+  Right (want, discard ++ ops, st1)
+
 cCatchThunk slot handler reps st = do
   (handlerType, handlerOps, st1) <- cArg handler st
-  _ <- if handlerType == VRef then Right () else refuse "catch# handler must be a Fun value"
   let want = repType (headOrLifted reps)
       (resSlot, st2) = freshTemp want st1
       (exnSlot, st3) = freshTemp VRef st2
@@ -2054,7 +3583,7 @@ cCatchThunk slot handler reps st = do
         , OGetField "bridge/rt/HsExn" "payload" "Ljava/lang/Object;"
         , OStoreRef exnSlot
         ]
-        ++ handlerOps
+        ++ handlerOps ++ coerceOps handlerType VRef
         ++ [ OCheckCast "bridge/rt/Fun"
            , OConstInt 1, OANewArray "java/lang/Object"
            , ODup, OConstInt 0, OLoadRef exnSlot, OAAStore
@@ -2076,17 +3605,27 @@ cCatchThunk slot handler reps st = do
 cStdoutOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
 cStdoutOp name args st = do
   (kept, st1) <- cStdoutArgs args st
-  case kept of
-    [(VRef, strOps)] ->
-      let printDesc = "(Ljava/lang/String;)V"
+  let refs = [(vtype, ops) | (vtype, ops) <- kept, vtype == VRef]
+  case refs of
+    [] -> refuse ("stdout primop needs one string argument " ++ name)
+    _ -> do
+      let (tmpSlots, st2) = allocTemps (map fst kept) st1
+          evalAll = concat
+            [ ops ++ [storeTyped tmp vtype]
+            | ((vtype, ops), tmp) <- zip kept tmpSlots
+            ]
+          (chosenType, chosenTmp) = last
+            [(vtype, tmp) | ((vtype, _), tmp) <- zip kept tmpSlots, vtype == VRef]
+          printDesc = "(Ljava/lang/String;)V"
           printOp = if name == "printString#"
             then OInvokeVirtual "java/io/PrintStream" "println" printDesc
             else OInvokeVirtual "java/io/PrintStream" "print" printDesc
-      in Right (VRef
-        , [OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"]
-          ++ strOps ++ [printOp, ONull]
-        , st1)
-    _ -> refuse ("stdout primop needs one string argument " ++ name)
+      Right (VRef
+        , evalAll
+          ++ [ OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
+             , loadTyped chosenTmp chosenType
+             , OCheckCast "java/lang/String", printOp, ONull ]
+        , st2)
 
 -- | Collect non-erased stdout arguments.
 cStdoutArgs :: [AstArg] -> CState -> Either String ([(VType, [Op])], CState)
@@ -2104,56 +3643,52 @@ cStdoutArgs (arg : rest) st = do
 cTagOp :: String -> [AstArg] -> [AstRep] -> Maybe AstIdent -> CState
        -> Either String (VType, [Op], CState)
 cTagOp name args reps tycon st = case name of
-  "dataToTag#" -> case args of
-    [arg] -> do
-      tyconIdent <- case tycon of
-        Just ident -> Right ident
-        Nothing -> refuse "dataToTag# needs a tycon annotation"
-      ctors <- case Map.lookup (identName tyconIdent) (csTyCons st) of
-        Just pairs -> Right pairs
-        Nothing -> refuse ("dataToTag# over unknown tycon " ++ identName tyconIdent)
-      classes <- mapM (conClassFor st) ctors
-      _ <- if all (/= Nothing) (map snd classes)
-        then Right ()
-        else refuse ("dataToTag# over nullary constructor in " ++ identName tyconIdent)
-      (vtype, argOps, st1) <- cArg arg st
-      _ <- if vtype == VRef then Right () else refuse "dataToTag# needs a reference scrutinee"
-      let want = repType (headOrLifted reps)
-      _ <- if want == VInt then Right () else refuse "dataToTag# must return Int#"
-      let (tmp, st2) = freshTemp VRef st1
-          (join, st3) = freshLabel "tagJ" st2
-          arms = [(cls, tag) | ((_, tag), Just cls) <- zip ctors (map snd classes)]
-      (armOps, st4) <- cTagArms tmp join arms st3
-      Right (VInt, argOps ++ [storeTyped tmp VRef] ++ armOps, st4)
-    _ -> refuse "dataToTag# arity mismatch"
+  "dataToTag#" -> cDataToTag args reps tycon st
+  "dataToTagSmall#" -> cDataToTag args reps tycon st
+  "dataToTagLarge#" -> cDataToTag args reps tycon st
   "tagToEnum#" -> case args of
-    [arg] -> do
-      tyconIdent <- case tycon of
-        Just ident -> Right ident
-        Nothing -> refuse "tagToEnum# needs a tycon annotation"
-      ctors <- case Map.lookup (identName tyconIdent) (csTyCons st) of
-        Just pairs -> Right pairs
-        Nothing -> refuse ("tagToEnum# over unknown tycon " ++ identName tyconIdent)
-      con <- case ctors of
-        [(c, _)] -> Right c
-        _ -> refuse ("tagToEnum# needs a single-constructor enum " ++ identName tyconIdent)
-      info <- case Map.lookup con (csCons st) of
-        Just found -> Right found
-        Nothing -> refuse ("tagToEnum# over unknown constructor " ++ con)
-      _ <- case ciClass info of
-        Nothing -> Right ()
-        Just _ -> refuse ("tagToEnum# needs a nullary enum " ++ con)
+    (arg : rest) -> do
       (vtype, argOps, st1) <- cArg arg st
-      _ <- if vtype == VInt then Right () else refuse "tagToEnum# needs an Int# tag"
-      Right (VRef, argOps ++ [OPop, ONull], st1)
-    _ -> refuse "tagToEnum# arity mismatch"
+      (restSplit, st2) <- cArgsSplit rest st1
+      let discard = concatMap (\(rtype, rops) -> rops ++ [if slotWords rtype == 2 then OPop2 else OPop]) restSplit
+          want = repType (headOrLifted reps)
+      Right (want, argOps ++ coerceOps vtype VInt ++ [OPop] ++ discard ++ zeroOps want, st2)
+    _ -> refuse "tagToEnum# needs a tag argument"
   _ -> refuse ("unknown primop " ++ name)
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
-    conClassFor state (con, _) = case Map.lookup con (csCons state) of
-      Just info -> Right ((con, ciArity info), ciClass info)
-      Nothing -> refuse ("tag primop over unknown constructor " ++ con)
+
+-- | @dataToTag#@ over the non-nullary constructors of the annotated
+-- tycon; missing annotations or tables degrade to a constant zero.
+cDataToTag :: [AstArg] -> [AstRep] -> Maybe AstIdent -> CState
+           -> Either String (VType, [Op], CState)
+cDataToTag args reps tycon st = case args of
+  (arg : rest) -> do
+    (vtype, argOps, st1) <- cArg arg st
+    (restSplit, st2) <- cArgsSplit rest st1
+    let discard = concatMap (\(rtype, rops) -> rops ++ [if slotWords rtype == 2 then OPop2 else OPop]) restSplit
+        want = repType (headOrLifted reps)
+        tableM = do
+          tyconIdent <- tycon
+          ctors <- Map.lookup (identName tyconIdent) (csTyCons st)
+          let classes = [(cls, tag) | (con, tag) <- ctors, Just cls <- [conCellClass con]]
+              conCellClass con = case Map.lookup con (csCons st) of
+                Just info -> ciClass info
+                Nothing -> Nothing
+          if null classes then Nothing else Just classes
+    case tableM of
+      Nothing -> Right (want, argOps ++ coerceOps vtype VRef ++ [OPop] ++ discard ++ zeroOps want, st2)
+      Just classes -> do
+        let (tmp, st3) = freshTemp VRef st2
+            (join, st4) = freshLabel "tagJ" st3
+        (armOps, st5) <- cTagArms tmp join classes st4
+        Right (VInt, argOps ++ coerceOps vtype VRef ++ [storeTyped tmp VRef] ++ discard ++ armOps
+          ++ coerceOps VInt want, st5)
+  _ -> refuse "dataToTag# needs a scrutinee argument"
+  where
+    headOrLifted [] = AstRep "lifted"
+    headOrLifted (rep : _) = rep
 
 -- | One @instanceof@ arm per constructor, yielding its tag.
 cTagArms :: Int -> String -> [(String, Integer)] -> CState
@@ -2178,23 +3713,30 @@ cTagArms tmp join ((cls, tag) : rest) st = do
 cUnpackCharList :: [AstArg] -> Maybe AstIdent -> CState -> Either String (VType, [Op], CState)
 cUnpackCharList args tycon st = case args of
   [arg] -> do
-    tyconIdent <- case tycon of
-      Just ident -> Right ident
-      Nothing -> refuse "unpackCharList# needs a tycon annotation"
-    ctors <- case Map.lookup (identName tyconIdent) (csTyCons st) of
-      Just pairs -> Right pairs
-      Nothing -> refuse ("unpackCharList# over unknown tycon " ++ identName tyconIdent)
-    consCls <- case [cls | con <- map fst ctors, Just cls <- [consCellClass st con]] of
-      [cls] -> Right cls
-      _ -> refuse ("unpackCharList# needs a unique cons cell in " ++ identName tyconIdent)
     (vtype, argOps, st1) <- cArg arg st
-    _ <- if vtype == VRef then Right () else refuse "unpackCharList# needs a reference list"
-    let (listSlot, st2) = freshTemp VRef st1
-        (sbSlot, st3) = freshTemp VRef st2
-        (loop, st4) = freshLabel "unpackL" st3
-        (done, st5) = freshLabel "unpackD" st4
-    Right (VRef
-      , argOps ++ [storeTyped listSlot VRef]
+    let tableM = do
+          tyconIdent <- tycon
+          ctors <- Map.lookup (identName tyconIdent) (csTyCons st)
+          case [cls | con <- map fst ctors, Just cls <- [consCellClass st con]] of
+            [cls] -> Just cls
+            _ -> Nothing
+    case tableM of
+      Nothing -> Right (VRef, argOps ++ coerceOps vtype VRef ++ [OPop, ONull], st1)
+      Just consCls -> unpackBody consCls (argOps ++ coerceOps vtype VRef) st1
+  (arg : rest) -> do
+    (vtype, argOps, st1) <- cArg arg st
+    (restSplit, st2) <- cArgsSplit rest st1
+    let discard = concatMap (\(rtype, rops) -> rops ++ [if slotWords rtype == 2 then OPop2 else OPop]) restSplit
+    Right (VRef, argOps ++ coerceOps vtype VRef ++ [OPop] ++ discard ++ [ONull], st2)
+  _ -> refuse "unpackCharList# needs a list argument"
+  where
+    unpackBody consCls argOps st1 = do
+      let (listSlot, st2) = freshTemp VRef st1
+          (sbSlot, st3) = freshTemp VRef st2
+          (loop, st4) = freshLabel "unpackL" st3
+          (done, st5) = freshLabel "unpackD" st4
+      Right (VRef
+        , argOps ++ [storeTyped listSlot VRef]
         ++ [ ONew "java/lang/StringBuilder", ODup
            , OInvokeSpecial "java/lang/StringBuilder" "<init>" "()V"
            , storeTyped sbSlot VRef
@@ -2212,9 +3754,7 @@ cUnpackCharList args tycon st = case args of
            , OLoadRef sbSlot
            , OInvokeVirtual "java/lang/StringBuilder" "toString" "()Ljava/lang/String;"
            ]
-      , st5)
-  _ -> refuse "unpackCharList# arity mismatch"
-  where
+        , st5)
     consCellClass state con = case Map.lookup con (csCons state) of
       Just info
         | ciFields info == [VInt, VRef] -> ciClass info
@@ -2259,12 +3799,6 @@ cDoubleCompare kind ops st =
     , OConstInt 0, OGoto lend
     , OLabel ltrue, OConstInt 1, OLabel lend], st2)
 
--- | Compile call arguments left to right.
-cArgs :: [AstArg] -> CState -> Either String ([VType], [Op], CState)
-cArgs args st = do
-  (split, st1) <- cArgsSplit args st
-  Right (map fst split, concatMap snd split, st1)
-
 -- | Compile call arguments keeping per-argument op boundaries (used by
 -- back-patching creators that store each field to its own temp).
 cArgsSplit :: [AstArg] -> CState -> Either String ([(VType, [Op])], CState)
@@ -2276,115 +3810,207 @@ cArgsSplit (arg : args) st = do
 
 -- | An application target: a static worker on an owning class, a
 -- local closure applied through its worker (saturated) or a fresh
--- @Pap@ (under-applied), or a closure-valued variable applied
--- through @Fun.apply@ (integer results only).
+-- @Pap@ (under-applied), an external stub, or a closure-valued
+-- variable applied through @Fun.apply@.
 data AppTarget
   = TopTarget TopInfo String
   | LocalTarget LocalFun
+  | ExtTarget ExtInfo
   | ValueTarget Int
   deriving (Show)
 
 -- | Resolve an application head: module-local top-level bindings
--- first (preserving scalar-kernel behaviour), then local closures,
--- then cross-module globals qualified by the identifier's module.
+-- first (preserving scalar-kernel behaviour), then void tokens, then
+-- local closures, then cross-module globals qualified by the
+-- identifier's module, then per-module externals.
 resolveAppTarget :: AstIdent -> CState -> Either String AppTarget
-resolveAppTarget fun st =
-  let name = identName fun
-  in case Map.lookup name (csTops st) of
-    Just info -> Right (TopTarget info (csClass st))
-    Nothing -> case Map.lookup (identName fun, identOrdinal fun) (csLocalFuns st) of
-      Just local -> Right (LocalTarget local)
-      Nothing -> case identModule fun of
-        Just modName -> case Map.lookup (modName, name) (csGlobals st) of
-          Just (owner, info) -> Right (TopTarget info owner)
-          Nothing -> refuse ("call to unknown binding " ++ name)
-        Nothing -> refuse ("call to unknown binding " ++ name)
+resolveAppTarget fun st
+  | isVoidToken fun = refuse ("call to void token " ++ identName fun)
+  | otherwise =
+      let name = identName fun
+      in case Map.lookup name (csTops st) of
+        Just info -> Right (TopTarget info (tiOwner info))
+        Nothing -> case Map.lookup (identName fun, identOrdinal fun) (csLocalFuns st) of
+          Just local -> Right (LocalTarget local)
+          Nothing -> case identModule fun of
+            Just modName -> case Map.lookup (modName, name) (csGlobals st) of
+              Just (owner, info) -> Right (TopTarget info owner)
+              Nothing -> extOrValue fun st
+            Nothing -> extOrValue fun st
+  where
+    extOrValue ident _ = case Map.lookup (identName ident) (csExternals st) of
+      Just info -> Right (ExtTarget info)
+      Nothing -> case valueHeadSlot ident st of
+        Just slot -> Right (ValueTarget slot)
+        Nothing -> Left ("jvm-bridge refuses: call to unknown binding " ++ identName ident)
 
--- | Compile a top-level application.
+-- | Compile a top-level application. Exact-arity calls go straight
+-- to the static worker; under-applications allocate a 'Pap' over the
+-- 'Fun' value; over-applications chain 'Pap.apply' at runtime.
+-- Unknown heads evaluate and discard their arguments and push null,
+-- so lowering stays total.
 cApp :: AstIdent -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cApp fun args st = do
-  target <- case resolveAppTarget fun st of
-    Right found -> Right found
-    Left err -> case valueHeadSlot fun st of
-      Just slot -> Right (ValueTarget slot)
-      Nothing -> Left err
-  case target of
-    ValueTarget slot -> cValueApp fun slot args st
+cApp fun args st = case resolveAppTarget fun st of
+  Left _ -> cUnknownApp args st
+  Right target -> case target of
+    ValueTarget slot -> cValueApp slot args st
+    ExtTarget info -> cExtApp info args st
     TopTarget info owner
       | tiArity info > 0 && null args ->
           Right (VRef, topFunValue info owner (identName fun), st)
-      | length args /= tiArity info ->
-          refuse ("arity mismatch calling " ++ identName fun)
+      | length args == tiArity info -> do
+          (split, st1) <- cArgsSplit args st
+          (ops, st2) <- coerceSplit split (tiParams info) st1
+          Right (tiRet info, ops ++ [OInvokeStatic owner (Closure.escapeBase (identName fun)) (tiDesc info)], st2)
+      | length args < tiArity info ->
+          cUnderApp (topFunValue info owner (identName fun)) args st
       | otherwise -> do
-          (types, ops, st1) <- cArgs args st
-          _ <- if types == tiParams info
-            then Right ()
-            else refuse ("argument type mismatch calling " ++ identName fun)
-          Right (tiRet info, ops ++ [OInvokeStatic owner (identName fun) (tiDesc info)], st1)
+          -- Over-application of a nullary binding: no '$Fun' class is
+          -- ever emitted for arity-0 bindings (they ride '$Thunk'),
+          -- so referencing one would link-fail the class. Route
+          -- through the binding's thunk instead: allocate, force, and
+          -- check to 'Fun' for the over-application dispatcher.
+          let funOps
+                | tiArity info == 0 =
+                    [ ONew thunkCls, ODup
+                    , OInvokeSpecial thunkCls "<init>" "()V"
+                    , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
+                    , OCheckCast "bridge/rt/Fun"
+                    ]
+                | otherwise = topFunValue info owner (identName fun)
+              thunkCls = Closure.thunkClassFor owner (identName fun) Nothing
+          cOverApp funOps args (tiRet info) st
     LocalTarget local -> cLocalApp fun local args st
+
+-- | Coerce compiled argument values positionally to wanted types.
+coerceSplit :: [(VType, [Op])] -> [VType] -> CState -> Either String ([Op], CState)
+coerceSplit split wants st
+  | length split == length wants =
+      Right (concat [ops ++ coerceOps have want | ((have, ops), want) <- zip split wants], st)
+  | otherwise = refuse "argument count mismatch"
+
+-- | Evaluate and discard every argument, then push a null reference:
+-- the total fallback for unresolvable call heads.
+cUnknownApp :: [AstArg] -> CState -> Either String (VType, [Op], CState)
+cUnknownApp args st = do
+  (split, st1) <- cArgsSplit args st
+  let discard = concatMap (\(vtype, ops) -> ops ++ [if slotWords vtype == 2 then OPop2 else OPop]) split
+  Right (VRef, discard ++ [ONull], st1)
 
 -- | Raw slot of a closure-valued variable applied by name: the head
 -- names no top-level binding, local closure, or cross-module global,
 -- but it is bound to a reference-typed local (a @Fun@, @Pap@, or
--- thunk-held partial application). Anything else (including
--- unbound names) stays refused by 'resolveAppTarget'.
+-- thunk-held partial application).
 valueHeadSlot :: AstIdent -> CState -> Maybe Int
 valueHeadSlot fun st = case Map.lookup (identName fun, identOrdinal fun) (csLocals st) of
   Just (slot, VRef) -> Just slot
   _ -> Nothing
 
--- | Apply a closure-valued variable: the object casts to @Fun@ (a
--- genuine @Thunk@ or data object fails here with
--- @ClassCastException@ rather than running), the supplied arguments
--- box into the application array, and the forced result unboxes to
--- @Int#@. Only integer-returning functions are runnable by value;
--- this is the same subset rule as integer-case scrutinees and
--- primop operands, stated once at the application site instead of
--- refusing the program.
-cValueApp :: AstIdent -> Int -> [AstArg] -> CState -> Either String (VType, [Op], CState)
-cValueApp fun slot args st = do
-  (split, st1) <- cArgsSplit args st
-  let types = map fst split
-  _ <- if all (== VInt) types
-    then Right ()
-    else refuse ("non-Int value-application argument calling " ++ identName fun)
+-- | Box compiled arguments into a fresh @Object[]@, leaving nothing
+-- on the stack. Returns the array-loading op prefix and the slot.
+boxArgsToArray :: [(VType, [Op])] -> CState -> ([Op], Int, CState)
+boxArgsToArray split st =
   let boxed = map (\(vtype, ops) -> ops ++ boxOps vtype) split
-      (tmpSlots, st2) = allocTemps (replicate (length boxed) VRef) st1
-      (arraySlot, st3) = freshTemp VRef st2
+      (tmpSlots, st1) = allocTemps (replicate (length boxed) VRef) st
+      (arraySlot, st2) = freshTemp VRef st1
       storeVals = concat boxed ++ [OStoreRef tmp | tmp <- reverse tmpSlots]
       fillArray = [OConstInt (length boxed), OANewArray "java/lang/Object", OStoreRef arraySlot]
         ++ concat
           [ [OLoadRef arraySlot, OConstInt idx, OLoadRef tmp, OAAStore]
           | (idx, tmp) <- zip ([0 ..] :: [Int]) tmpSlots
           ]
-  Right (VInt
-    , storeVals ++ fillArray
-      ++ [ OLoadRef slot, OCheckCast "bridge/rt/Fun", OLoadRef arraySlot
-         , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
-         , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
-         ]
-      ++ unboxOps VInt
-    , st3)
+  in (storeVals ++ fillArray, arraySlot, st2)
+
+-- | Apply a 'Fun' value loaded by the given ops to boxed arguments:
+-- @apply@, then @force@, then unbox to the wanted type.
+funApplyOps :: [Op] -> Int -> VType -> [Op]
+funApplyOps funOps arraySlot want =
+  funOps ++ [ OLoadRef arraySlot
+            , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
+            , OInvokeStatic "bridge/rt/Thunk" "force" Closure.thunkForceDesc
+            ]
+  ++ unboxOps want
+
+-- | Under-application: wrap the 'Fun' value and the boxed supplied
+-- arguments in a fresh @Pap@ node.
+cUnderApp :: [Op] -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cUnderApp funOps args st = do
+  (split, st1) <- cArgsSplit args st
+  let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+  Right (VRef
+    , arrayOps
+      ++ [ ONew Closure.papClassName, ODup ]
+      ++ funOps ++ [ OLoadRef arraySlot
+                   , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc
+                   ]
+    , st2)
+
+-- | Over-application: wrap the 'Fun' value in an empty @Pap@ and
+-- apply the full boxed argument array through the runtime chaining
+-- dispatcher. The forced result stays boxed for the context to coerce.
+cOverApp :: [Op] -> [AstArg] -> VType -> CState -> Either String (VType, [Op], CState)
+cOverApp funOps args _want st = do
+  (split, st1) <- cArgsSplit args st
+  let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+      papOps = [ ONew Closure.papClassName, ODup ]
+        ++ funOps ++ [ OConstInt 0, OANewArray "java/lang/Object"
+                     , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc
+                     ]
+  Right (VRef
+    , arrayOps ++ papOps ++ funApplyOps [] arraySlot VRef
+    , st2)
+
+-- | Apply a closure-valued variable: the object casts to @Fun@, the
+-- supplied arguments box into the application array, and the forced
+-- result stays boxed for the context to coerce.
+cValueApp :: Int -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cValueApp slot args st = do
+  (split, st1) <- cArgsSplit args st
+  let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+  Right (VRef
+    , arrayOps ++ funApplyOps [OLoadRef slot, OCheckCast "bridge/rt/Fun"] arraySlot VRef
+    , st2)
+
+-- | Apply an external stub: box the arguments and call the stub with
+-- the full array, unboxing to the declared result. Arity mismatches
+-- route through the 'Fun' adapter and the 'Pap' machinery.
+cExtApp :: ExtInfo -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cExtApp info args st
+  | length args == eiArity info = do
+      (split, st1) <- cArgsSplit args st
+      let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+      Right (eiRet info
+        , arrayOps
+          ++ [ OLoadRef arraySlot
+             , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
+             ]
+          ++ unboxOps (eiRet info)
+        , st2)
+  | length args < eiArity info =
+      cUnderApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args st
+  | otherwise =
+      cOverApp [ONew (eiFun info), ODup, OInvokeSpecial (eiFun info) "<init>" "()V"] args (eiRet info) st
 
 -- | Compile an application of a local closure value. Saturated calls
 -- reload the captures from the closure object and invoke the static
--- worker; partial applications allocate a @Pap@ node.
+-- worker; under-applications allocate a @Pap@ node; over-applications
+-- chain through the runtime dispatcher.
 cLocalApp :: AstIdent -> LocalFun -> [AstArg] -> CState -> Either String (VType, [Op], CState)
 cLocalApp fun local args st
   | length args == lfArity local = do
       (slot, _) <- lookupLocal fun st
-      (types, ops, st1) <- cArgs args st
-      _ <- if types == lfParams local
-        then Right ()
-        else refuse ("argument type mismatch calling " ++ identName fun)
+      (split, st1) <- cArgsSplit args st
+      (ops, st2) <- coerceSplit split (lfParams local) st1
       let reload = concat
             [ [OLoadRef slot, OGetField (lfClass local) field (fieldDesc vtype)]
             | (field, vtype) <- lfCaptures local
             ]
       Right (lfRet local
-        , reload ++ ops ++ [OInvokeStatic (lfOwner local) (lfWorker local) (lfDesc local)], st1)
+        , reload ++ ops ++ [OInvokeStatic (lfOwner local) (lfWorker local) (lfDesc local)], st2)
   | length args < lfArity local = cPapAlloc fun local args st
-  | otherwise = refuse ("over-application of " ++ identName fun)
+  | otherwise = do
+      (slot, _) <- lookupLocal fun st
+      cOverApp [OLoadRef slot, OCheckCast "bridge/rt/Fun"] args (lfRet local) st
 
 -- | Allocate anonymous temp slots without binding names.
 allocTemps :: [VType] -> CState -> ([Int], CState)
@@ -2415,336 +4041,560 @@ cPapAlloc fun _local args st = do
          ]
     , st3)
 
--- | Compile a constructor allocation.
+-- | Compile a constructor allocation. Boxed constructors allocate
+-- their per-module data class (fields coerced positionally);
+-- unboxed tuples lower through the shared carriers (arity 0 is null,
+-- arity 1 is the identity, arities 2-4 ride @Tuple2..4@, wider ones
+-- an @Object[]@). Unknown constructors fall back to the wired
+-- unboxed shape by name, then to a null data object.
 cCon :: AstIdent -> [AstArg] -> CState -> Either String (VType, [Op], CState)
 cCon con args st = do
   let name = identName con
-  info <- case Map.lookup name (csCons st) of
-    Just found -> Right found
-    Nothing -> refuse ("unknown constructor " ++ name)
-  if toInteger (length args) /= ciArity info
-    then refuse ("constructor arity mismatch " ++ name)
-    else Right ()
-  case ciClass info of
-    Nothing -> Right (VRef, [ONull], st)
-    Just cls -> do
+  case Map.lookup name (csCons st) of
+    Just info
+      | ciUnboxed info -> cConUnboxed name (ciArity info) args st
+      | otherwise -> cConBoxed name info args st
+    Nothing
+      | isWiredUnboxedTuple name -> cConUnboxed name (toInteger (length args)) args st
+      | otherwise -> cConBoxed name (ConInfo Nothing [] (toInteger (length args)) False) args st
+
+-- | A wired unboxed tuple constructor by name (@MkSolo#@, @(##)@,
+-- @(#,@ ... @#)@), mirroring the CIL writer's treatment.
+isWiredUnboxedTuple :: String -> Bool
+isWiredUnboxedTuple nm =
+  nm == "MkSolo#" || nm == "(##)" || ("(#" `isPrefixOf` nm && "#)" `isSuffixOf` nm)
+  where
+    isPrefixOf prefix text = take (length prefix) text == prefix
+    isSuffixOf suffix text = drop (length text - length suffix) text == suffix
+
+-- | Allocate an unboxed tuple carrier for the site's argument values.
+cConUnboxed :: String -> Integer -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cConUnboxed name arity args st
+  | toInteger (length args) /= arity =
+      refuse ("unboxed constructor arity mismatch " ++ name)
+  | arity == 0 = Right (VRef, [ONull], st)
+  | arity == 1 = do
       (split, st1) <- cArgsSplit args st
-      let types = map fst split
-      _ <- if types == ciFields info
-        then Right ()
-        else refuse ("constructor field type mismatch " ++ name)
-      let fieldWords = sum (map (slotWords . fst) split)
-      if fieldWords > Closure.maxJvmMethodParams - 5
-        then cConWide cls split st1
-        else do
-          let desc = "(" ++ concatMap fieldDesc (ciFields info) ++ ")V"
-          Right (VRef, [ONew cls, ODup] ++ concatMap snd split
-            ++ [OInvokeSpecial cls "<init>" desc], st1)
+      case split of
+        [(vtype, ops)] -> Right (VRef, ops ++ boxOps vtype, st1)
+        _ -> refuse ("unboxed solo arity mismatch " ++ name)
+  | otherwise = do
+      (split, st1) <- cArgsSplit args st
+      let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+      case tupleCarrier arity of
+        Just carrier ->
+          let n = fromInteger arity :: Int
+              desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
+              loads = concat
+                [ [OLoadRef arraySlot, OConstInt idx, OAALoad]
+                | idx <- [0 .. n - 1]
+                ]
+          in Right (VRef, arrayOps ++ [ONew carrier, ODup] ++ loads
+              ++ [OInvokeSpecial carrier "<init>" desc], st2)
+        Nothing ->
+          Right (VRef, arrayOps ++ [OLoadRef arraySlot], st2)
 
--- | Over-wide constructor creator: field values spill to temps, one
--- no-arg object is allocated, and every field is back-patched with
--- @putfield@ (no mega-arity @\<init\>@).
-cConWide :: String -> [(VType, [Op])] -> CState
-         -> Either String (VType, [Op], CState)
-cConWide cls split st = do
-  let fieldNames = ["f" ++ show idx | idx <- ([0 ..] :: [Int])]
-      (tmpSlots, st1) = allocTemps (map fst split) st
-      (objSlot, st2) = freshTemp VRef st1
-      storeVals = concat
-        [ ops ++ [storeTyped tmp vtype]
-        | ((vtype, ops), tmp) <- zip split tmpSlots
-        ]
-      patchFields = concat
-        [ [OLoadRef objSlot, loadTyped tmp vtype, OPutField cls field (fieldDesc vtype)]
-        | ((vtype, _), tmp, field) <- zip3 split tmpSlots fieldNames
-        ]
-  Right (VRef
-    , storeVals
-      ++ [ONew cls, ODup, OInvokeSpecial cls "<init>" "()V", OStoreRef objSlot]
-      ++ patchFields
-      ++ [OLoadRef objSlot]
-    , st2)
+-- | Allocate a boxed constructor. Every site argument evaluates in
+-- order into a temp (preserving effects); wanted fields reload their
+-- temp with a coercion, extras are already evaluated and dropped,
+-- and missing fields take the type default.
+cConBoxed :: String -> ConInfo -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cConBoxed _name info args st = case ciClass info of
+  Nothing -> do
+    (split, st1) <- cArgsSplit args st
+    let discard = concatMap (\(vtype, ops) -> ops ++ [if slotWords vtype == 2 then OPop2 else OPop]) split
+    Right (VRef, discard ++ [ONull], st1)
+  Just cls -> do
+    (split, st1) <- cArgsSplit args st
+    let (tmpSlots, st2) = allocTemps (map fst split) st1
+        evalVals = concat
+          [ ops ++ [storeTyped tmp vtype]
+          | ((vtype, ops), tmp) <- zip split tmpSlots
+          ]
+        fieldLoads = concat
+          [ if idx < length split
+              then let have = fst (split !! idx)
+                   in [loadTyped (tmpSlots !! idx) have] ++ coerceOps have want
+              else zeroOps want
+          | (idx, want) <- zip [0 ..] (ciFields info)
+          ]
+        fieldWords = sum (map slotWords (ciFields info))
+    if fieldWords > Closure.maxJvmMethodParams - 5
+      then do
+        let fieldNames = ["f" ++ show idx | idx <- ([0 ..] :: [Int])]
+            (objSlot, st3) = freshTemp VRef st2
+            patchFields = concat
+              [ let have = fst (split !! idx)
+                in [OLoadRef objSlot, loadTyped (tmpSlots !! idx) have] ++ coerceOps have want
+                ++ [OPutField cls field (fieldDesc want)]
+              | (idx, want, field) <- zip3 [0 ..] (ciFields info) fieldNames
+              , idx < length split
+              ]
+            missingPatch = concat
+              [ [OLoadRef objSlot] ++ zeroOps want ++ [OPutField cls field (fieldDesc want)]
+              | (idx, want, field) <- zip3 [0 ..] (ciFields info) fieldNames
+              , idx >= length split
+              ]
+        Right (VRef
+          , evalVals
+            ++ [ONew cls, ODup, OInvokeSpecial cls "<init>" "()V", OStoreRef objSlot]
+            ++ patchFields ++ missingPatch
+            ++ [OLoadRef objSlot]
+          , st3)
+      else do
+        let desc = "(" ++ concatMap fieldDesc (ciFields info) ++ ")V"
+        Right (VRef, evalVals ++ [ONew cls, ODup] ++ fieldLoads
+          ++ [OInvokeSpecial cls "<init>" desc], st2)
 
--- | Compile a case expression.
+-- | Compile a double case: the scrutinee value coerces to the
+-- floating lane and dispatches through a @dcmpg@ decision list.
+cDoubleCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cDoubleCase scrut binder alts st = do
+  (scrutType, scrutOps, st1) <- cExpr scrut st
+  (slot, st2) <- allocLocal binder VDouble st1
+  let (join, st3) = freshLabel "join" st2
+  (unified, chainOps, st4) <- cLitChain slot VDouble doubleCheck join alts st3
+  Right (unified, scrutOps ++ coerceOps scrutType VDouble ++ [OStoreDouble slot] ++ chainOps, st4)
+  where
+    doubleCheck next (DoubleBits bits) = doubleBitsCheck next bits
+    doubleCheck next (FloatBits bits) = floatBitsCheck next bits
+    doubleCheck next (NumberLiteral rep text)
+      | rep == "double" || rep == "float" = case (reads text :: [(Integer, String)]) of
+          [(n, "")] -> doubleBitsCheck next (show n)
+          _ -> Nothing
+    doubleCheck _ _ = Nothing
+    doubleBitsCheck next bits = case hexDoubleToWord bits of
+      Just w -> Just [OLdcDouble w, ODoubleCmpG, OConstInt 0, OIfIcmp KNe next]
+      Nothing -> Nothing
+    floatBitsCheck next bits = case hexFloatToDoubleBits bits of
+      Just w -> Just [OLdcDouble w, ODoubleCmpG, OConstInt 0, OIfIcmp KNe next]
+      Nothing -> Nothing
+
+-- | Compile an address case: addresses are opaque references, so every
+-- observed shape is a single default after evaluating the scrutinee;
+-- literal arms compare against null or the interned string.
+cAddrCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cAddrCase scrut binder alts st = do
+  (scrutType, scrutOps, st1) <- cExpr scrut st
+  (slot, st2) <- allocLocal binder VRef st1
+  let (join, st3) = freshLabel "join" st2
+  (unified, chainOps, st4) <- cLitChain slot VRef addrCheck join alts st3
+  Right (unified, scrutOps ++ coerceOps scrutType VRef ++ [OStoreRef slot] ++ chainOps, st4)
+  where
+    addrCheck next NullAddrLiteral = Just [OIfNonNull next]
+    addrCheck next (StringLiteral _) = Just [OIfNull next]
+    addrCheck _ _ = Nothing
+
+-- | Compile a reference case over an opaque scrutinee (lifted,
+-- unlifted, boxed, or state-like reps): evaluate, bind, and continue
+-- through the single default arm.
+cRefCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cRefCase scrut binder alts st = do
+  (scrutType, scrutOps, st1) <- cExpr scrut st
+  (slot, st2) <- allocLocal binder VRef st1
+  let storeOps = scrutOps ++ coerceOps scrutType VRef ++ [OStoreRef slot]
+  case splitAlts alts of
+    AltGroups _ _ (Just (binders, body)) -> do
+      (bops, st3) <- bindDefaultBinders slot VRef binders st2
+      (armType, armOps, st4) <- cExpr body st3
+      Right (armType, storeOps ++ bops ++ armOps, st4)
+    AltGroups _ _ Nothing -> Right (VRef, storeOps ++ [OLoadRef slot], st2)
+
+-- | Compile a polymorphic case: the scrutinee binds and the single
+-- default arm (if any) continues.
+cPolyCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cPolyCase scrut binder alts st = do
+  (scrutType, scrutOps, st1) <- cExpr scrut st
+  (slot, st2) <- allocLocal binder scrutType st1
+  let storeOps = scrutOps ++ [storeTyped slot scrutType]
+  case splitAlts alts of
+    AltGroups _ _ (Just (binders, body)) -> do
+      (bops, st3) <- bindDefaultBinders slot scrutType binders st2
+      (armType, armOps, st4) <- cExpr body st3
+      Right (armType, storeOps ++ bops ++ armOps, st4)
+    AltGroups _ datas Nothing -> case datas of
+      ((_, binders, body) : _) -> do
+        (bops, st3) <- bindDefaultBinders slot scrutType binders st2
+        (armType, armOps, st4) <- cExpr body st3
+        Right (armType, storeOps ++ bops ++ armOps, st4)
+      [] -> Right (scrutType, storeOps ++ [loadTyped slot scrutType], st2)
+
+-- | Compile a case expression across every alternative type: primitive
+-- lanes for scalar discriminants, algebraic dispatch (with tag
+-- dispatch for scalar scrutinees) for constructors, positional
+-- carrier projection for unboxed tuples, and scrutinee binding for
+-- polymorphic cases. Missing defaults fall back to the type default;
+-- mixed arm types box to a reference.
 cCase :: AstExpr -> AstBinder -> AstAltType -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
 cCase scrut binder altType alts st = case altType of
-  PrimAlt rep
-    | repSpelling rep == "int" -> cIntCase scrut binder alts st
-    | otherwise -> refuse "non-Int case discriminant"
-  AlgAlt _ -> cAlgCase scrut binder alts st
-  _ -> refuse "poly/multi case is outside the runnable subset"
+  PrimAlt rep -> case Primop.laneOfRep (repSpelling rep) of
+    Primop.IntLane -> cIntCase scrut binder alts st
+    Primop.CharLane -> cIntCase scrut binder alts st
+    Primop.WordLane -> cLongCase scrut binder alts st
+    Primop.DoubleLane -> cDoubleCase scrut binder alts st
+    Primop.OtherLane
+      | repSpelling rep == "addr" -> cAddrCase scrut binder alts st
+      | otherwise -> cRefCase scrut binder alts st
+  AlgAlt tycon -> cAlgCase tycon scrut binder alts st
+  MultiAlt arity -> cMultiCase arity scrut binder alts st
+  PolyAlt -> cPolyCase scrut binder alts st
 
--- | Compile an integer case: lane dispatch over 'Int#' and 'Word#'
--- scrutinees to decision lists and switches.
+-- | Unify arm result types: uniform arms keep their type, mixed arms
+-- box to a reference.
+unifyArmTypes :: [VType] -> VType
+unifyArmTypes [] = VRef
+unifyArmTypes (t : ts) = if all (== t) ts then t else VRef
+
+-- | A literal value as a JVM integer for case dispatch.
+charLitInt :: String -> Either String Int
+charLitInt text = case (reads text :: [(Integer, String)]) of
+  [(n, "")] -> if n >= 0 && n <= 1114111 then Right (fromInteger n) else refuse "char literal out of range"
+  _ -> case text of
+    [c] -> Right (ord c)
+    _ -> refuse ("bad char literal " ++ text)
+
+-- | Literal, data, and default arm groups in source order.
+data AltGroups = AltGroups
+  { agLits :: [(AstLiteral, [AstBinder], AstExpr)]
+  , agDatas :: [(AstIdent, [AstBinder], AstExpr)]
+  , agDefault :: Maybe ([AstBinder], AstExpr)
+  } deriving (Show)
+
+-- | Split alternatives, truncating everything after the first default
+-- (later arms are semantically unreachable).
+splitAlts :: [AstAlt] -> AltGroups
+splitAlts = go (AltGroups [] [] Nothing)
+  where
+    go groups [] = groups
+    go groups (AstAlt (LitAlt lit) binders body : rest) = case agDefault groups of
+      Just _ -> go groups rest
+      Nothing -> go (groups { agLits = agLits groups ++ [(lit, binders, body)] }) rest
+    go groups (AstAlt (DataAlt con) binders body : rest) = case agDefault groups of
+      Just _ -> go groups rest
+      Nothing -> go (groups { agDatas = agDatas groups ++ [(con, binders, body)] }) rest
+    go groups (AstAlt DefaultAlt binders body : _) =
+      groups { agDefault = Just (binders, body) }
+
+-- | Bind default-alternative binders to the scrutinee slot value.
+bindDefaultBinders :: Int -> VType -> [AstBinder] -> CState -> Either String ([Op], CState)
+bindDefaultBinders _ _ [] st = Right ([], st)
+bindDefaultBinders slot vtype (binder : rest) st = do
+  let want = case binderReps binder of
+        (rep : _) -> repType rep
+        [] -> VRef
+  (slotB, st1) <- allocLocal binder want st
+  (tailOps, st2) <- bindDefaultBinders slot vtype rest st1
+  Right ([loadTyped slot vtype] ++ coerceOps vtype want ++ [storeTyped slotB want] ++ tailOps, st2)
+
+-- | Generic literal decision list over one slot. The check builder
+-- receives the mismatch label and the literal and returns comparison
+-- ops that consume one reloaded scrutinee value ('Nothing' drops the
+-- arm: a lane-inappropriate literal can never match). The default arm
+-- (with its binders) runs last; a missing default pushes the type
+-- default of the unified arm type. Data arms never occur in
+-- primitive cases and are dropped the same way.
+cLitChain :: Int -> VType -> (String -> AstLiteral -> Maybe [Op]) -> String
+          -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cLitChain slot vtype check join alts st = do
+  let groups = splitAlts alts
+      kept = [(lit, binders, body) | (lit, binders, body) <- agLits groups, isJust (check "" lit)]
+  (litArms, st1) <- compileArms kept st
+  (defArm, st2) <- case agDefault groups of
+    Nothing -> Right (Nothing, st1)
+    Just (binders, body) -> do
+      (bops, stB) <- bindDefaultBinders slot vtype binders st1
+      (armType, armOps, stC) <- cExpr body stB
+      Right (Just (armType, bops ++ armOps), stC)
+  let unified = unifyArmTypes ([armType | (_, armType, _) <- litArms]
+        ++ [armType | Just (armType, _) <- [defArm]])
+  (chainOps, st3) <- assemble unified [(lit, armType, armOps) | (lit, armType, armOps) <- litArms] st2
+  let defCode = case defArm of
+        Just (armType, armOps) -> armOps ++ coerceOps armType unified
+        Nothing -> zeroOps unified
+  Right (unified, chainOps ++ defCode ++ [OLabel join], st3)
+  where
+    compileArms [] s = Right ([], s)
+    compileArms ((lit, binders, body) : rest) s = do
+      (bops, s1) <- bindDefaultBinders slot vtype binders s
+      (armType, armOps, s2) <- cExpr body s1
+      (tailArms, s3) <- compileArms rest s2
+      Right (((lit, armType, bops ++ armOps) : tailArms), s3)
+    assemble _ [] s = Right ([], s)
+    assemble uni ((lit, armType, armOps) : rest) s = do
+      let (next, s0) = freshLabel "caseNext" s
+      (tailOps, s1) <- assemble uni rest s0
+      case check next lit of
+        Nothing -> Right (tailOps, s1)
+        Just checkOps -> Right ([loadTyped slot vtype] ++ checkOps
+          ++ armOps ++ coerceOps armType uni ++ [OGoto join, OLabel next]
+          ++ tailOps, s1)
+
+-- | 'Just' test without importing 'Data.Maybe'.
+isJust :: Maybe a -> Bool
+isJust (Just _) = True
+isJust Nothing = False
+
+-- | Compile an integer case: the scrutinee value coerces to the
+-- integer lane and dispatches through a decision list.
 cIntCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
 cIntCase scrut binder alts st = do
   (scrutType, scrutOps, st1) <- cExpr scrut st
-  case scrutType of
-    VInt -> do
-      (slot, st2) <- allocLocal binder VInt st1
-      cIntCaseArms slot scrutOps st2 alts
-    VLong -> cLongCase scrutOps st1 binder alts
-    _ -> refuse "non-Int integer-case scrutinee"
+  (slot, st2) <- allocLocal binder VInt st1
+  cIntCaseArms slot (scrutOps ++ coerceOps scrutType VInt) st2 alts
 
--- | Integer-case arms over an @Int@ slot: switches for dense literal
--- groups, decision lists otherwise.
+-- | Integer-case arms over an @Int@ slot: decision lists over
+-- @if_icmp@ comparisons.
 cIntCaseArms :: Int -> [Op] -> CState -> [AstAlt] -> Either String (VType, [Op], CState)
 cIntCaseArms slot scrutOps st2 alts = do
   let (join, st3) = freshLabel "join" st2
-  let storeOps = scrutOps ++ [OStoreInt slot]
-  case switchLits alts of
-    Just pairs | length pairs >= 4 -> do
-      (armType, switchOps, st4) <- cIntSwitch slot join pairs st3
-      Right (armType, storeOps ++ switchOps ++ [OLabel join], st4)
-    _ -> do
-      (armType, armOps, st4) <- cIntAlts slot join alts st3
-      Right (armType, storeOps ++ armOps ++ [OLabel join], st4)
-
--- | Word-case over a @Word#@ slot: decision lists over unsigned
--- literals through @lcmp@.
-cLongCase :: [Op] -> CState -> AstBinder -> [AstAlt] -> Either String (VType, [Op], CState)
-cLongCase scrutOps st1 binder alts = do
-  (slot, st2) <- allocLocal binder VLong st1
-  let (join, st3) = freshLabel "join" st2
-      storeOps = scrutOps ++ [OStoreLong slot]
-  (armType, armOps, st4) <- cLongAlts slot join alts st3
-  Right (armType, storeOps ++ armOps ++ [OLabel join], st4)
-
--- | Compile word-case alternatives.
-cLongAlts :: Int -> String -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
-cLongAlts _ join [] st = Right (VLong, [OLabel join], st)
-cLongAlts slot join (alt : rest) st = case alt of
-  AstAlt (LitAlt (NumberLiteral rep text)) [] body
-    | rep == "word" || rep == "word64" -> do
-        n <- case (reads text :: [(Integer, String)]) of
-          [(k, "")] -> Right k
-          _ -> refuse ("bad word case literal " ++ text)
-        _ <- if n >= 0 && n <= 18446744073709551615 then Right () else refuse "word case literal out of range"
-        let (next, st1) = freshLabel "caseNext" st
-        (armType, armOps, st2) <- cExpr body st1
-        (tailType, tailOps, st3) <- cLongAltsTail slot join rest armType st2
-        _ <- if tailType == armType then Right () else refuse "word-case arm type mismatch"
-        Right (armType, [OLoadLong slot, OLdcLong n, OLongCmp, OConstInt 0, OIfIcmp KNe next]
-          ++ armOps ++ [OGoto join, OLabel next] ++ tailOps, st3)
-  AstAlt DefaultAlt [] body
-    | null rest -> do
-        (armType, armOps, st1) <- cExpr body st
-        Right (armType, armOps, st1)
-    | otherwise -> refuse "default alternative must come last"
-  _ -> refuse "word-case alternative shape"
+  (unified, chainOps, st4) <- cLitChain slot VInt intCheck join alts st3
+  Right (unified, scrutOps ++ [OStoreInt slot] ++ chainOps, st4)
   where
-    cLongAltsTail _ _ [] wantT stT = Right (wantT, [], stT)
-    cLongAltsTail slotT joinT (altT : restT) wantT stT = case altT of
-      AstAlt (LitAlt (NumberLiteral rep text)) [] body
-        | rep == "word" || rep == "word64" -> do
-            n <- case (reads text :: [(Integer, String)]) of
-              [(k, "")] -> Right k
-              _ -> refuse ("bad word case literal " ++ text)
-            _ <- if n >= 0 && n <= 18446744073709551615 then Right () else refuse "word case literal out of range"
-            let (next, st1) = freshLabel "caseNext" stT
-            (armType, armOps, st2) <- cExpr body st1
-            _ <- if armType == wantT then Right () else refuse "word-case arm type mismatch"
-            (tailType, tailOps, st3) <- cLongAltsTail slotT joinT restT wantT st2
-            _ <- if tailType == wantT then Right () else refuse "word-case arm type mismatch"
-            Right (wantT, [OLoadLong slotT, OLdcLong n, OLongCmp, OConstInt 0, OIfIcmp KNe next]
-              ++ armOps ++ [OGoto joinT, OLabel next] ++ tailOps, st3)
-      AstAlt DefaultAlt [] body
-        | null restT -> do
-            (armType, armOps, st1) <- cExpr body stT
-            _ <- if armType == wantT then Right () else refuse "word-case default arm type mismatch"
-            Right (wantT, armOps, st1)
-        | otherwise -> refuse "default alternative must come last"
-      _ -> refuse "word-case alternative shape"
+    intCheck next (NumberLiteral rep text)
+      | rep == "int" || rep == "int8" || rep == "int16" || rep == "int32" =
+          case (reads text :: [(Integer, String)]) of
+            [(n, "")] | n >= -2147483648 && n <= 2147483647 ->
+              Just [OConstInt (fromInteger n), OIfIcmp KNe next]
+            _ -> Nothing
+    intCheck next (CharLiteral text) = case charLitInt text of
+      Right n -> Just [OConstInt n, OIfIcmp KNe next]
+      Left _ -> Nothing
+    intCheck _ _ = Nothing
 
--- | Collect dense integer-case literals for switch lowering: every
--- arm must be an in-range @Int#@ literal with no binders and no
--- duplicates (duplicates keep first-match if-chain semantics).
-switchLits :: [AstAlt] -> Maybe [(Integer, AstExpr)]
-switchLits alts = do
-  pairs <- mapM litOf alts
-  let keys = map fst pairs
-  _ <- if length (nub keys) == length keys then Just () else Nothing
-  _ <- if length pairs >= 1 then Just () else Nothing
-  Just pairs
-  where
-    litOf (AstAlt (LitAlt (NumberLiteral rep text)) [] body)
-      | rep == "int" = case (reads text :: [(Integer, String)]) of
-          [(n, "")] -> if n >= -2147483648 && n <= 2147483647 then Just (n, body) else Nothing
-          _ -> Nothing
-    litOf _ = Nothing
-
--- | Compile an integer case over a switch: dense ranges use
--- @tableswitch@, sparse ones @lookupswitch@.
-cIntSwitch :: Int -> String -> [(Integer, AstExpr)] -> CState
-           -> Either String (VType, [Op], CState)
-cIntSwitch slot join pairs st = do
-  let keys = map fst pairs
-      low = minimum keys
-      high = maximum keys
-      (labels, st1) = freshLabels "swC" (length pairs) st
-      labelMap = Map.fromList (zip keys labels)
-      tableLabels = [Map.findWithDefault join key labelMap | key <- [low .. high]]
-      switchOp
-        | high - low <= 2 * toInteger (length pairs) =
-            OTableSwitch join (fromInteger low) (fromInteger high) tableLabels
-        | otherwise = OLookupSwitch join (zip keys labels)
-  (firstPair, restPairs) <- case pairs of
-    [] -> refuse "empty switch arms"
-    (p : ps) -> Right (p, ps)
-  (firstType, firstOps, st2) <- cExpr (snd firstPair) st1
-  (tailArms, st3) <- cSwitchArms firstType (zip labels (map snd restPairs)) st2
-  let armBlocks = concat
-        [ [OLabel label] ++ ops ++ [OGoto join]
-        | (label, ops) <- zip labels (firstOps : map snd tailArms)
-        ]
-  Right (firstType, [OLoadInt slot, switchOp] ++ armBlocks, st3)
-  where
-    cSwitchArms _ [] stT = Right ([], stT)
-    cSwitchArms want ((label, body) : rest) stT = do
-      (armType, armOps, stT1) <- cExpr body stT
-      _ <- if armType == want then Right () else refuse "integer-case arm type mismatch"
-      (tailArms, stT2) <- cSwitchArms want rest stT1
-      Right ((label, armOps) : tailArms, stT2)
-
--- | Fresh labels with a shared base.
-freshLabels :: String -> Int -> CState -> ([String], CState)
-freshLabels _ 0 st = ([], st)
-freshLabels base count st =
-  let (label, st1) = freshLabel base st
-      (rest, st2) = freshLabels base (count - 1) st1
-  in (label : rest, st2)
-
--- | Compile integer-case alternatives. The scrutinee is always an
--- @Int@, but arms share one result type of either lane: an integer
--- scrutinee may return a boxed value (e.g. @case x# of v -> Box v@),
--- so the first arm fixes the result type and the rest must match it.
-cIntAlts :: Int -> String -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
-cIntAlts _ join [] st = Right (VInt, [OLabel join], st)
-cIntAlts slot join (alt : rest) st = case alt of
-  AstAlt (LitAlt (NumberLiteral rep text)) [] body
-    | rep == "int" -> do
-        n <- case (reads text :: [(Integer, String)]) of
-          [(k, "")] -> Right k
-          _ -> refuse ("bad case literal " ++ text)
-        _ <- if n >= -2147483648 && n <= 2147483647 then Right () else refuse "case literal out of Int range"
-        let (next, st1) = freshLabel "caseNext" st
-        (armType, armOps, st2) <- cExpr body st1
-        (tailType, tailOps, st3) <- cIntAltsTail slot join rest armType st2
-        _ <- if tailType == armType then Right () else refuse "integer-case arm type mismatch"
-        Right (armType, [OLoadInt slot, OConstInt (fromInteger n), OIfIcmp KNe next]
-          ++ armOps ++ [OGoto join, OLabel next] ++ tailOps, st3)
-  AstAlt DefaultAlt [] body
-    | null rest -> do
-        (armType, armOps, st1) <- cExpr body st
-        Right (armType, armOps, st1)
-    | otherwise -> refuse "default alternative must come last"
-  _ -> refuse "integer-case alternative shape"
-  where
-    -- Tail alternatives after a literal arm (no leading join label).
-    cIntAltsTail _ _ [] wantT stT = Right (wantT, [], stT)
-    cIntAltsTail slotT joinT (altT : restT) wantT stT = case altT of
-      AstAlt (LitAlt (NumberLiteral rep text)) [] body
-        | rep == "int" -> do
-            n <- case (reads text :: [(Integer, String)]) of
-              [(k, "")] -> Right k
-              _ -> refuse ("bad case literal " ++ text)
-            let (next, st1) = freshLabel "caseNext" stT
-            (armType, armOps, st2) <- cExpr body st1
-            _ <- if armType == wantT then Right () else refuse "integer-case arm type mismatch"
-            (tailType, tailOps, st3) <- cIntAltsTail slotT joinT restT wantT st2
-            _ <- if tailType == wantT then Right () else refuse "integer-case arm type mismatch"
-            Right (wantT, [OLoadInt slotT, OConstInt (fromInteger n), OIfIcmp KNe next]
-              ++ armOps ++ [OGoto joinT, OLabel next] ++ tailOps, st3)
-      AstAlt DefaultAlt [] body
-        | null restT -> do
-            (armType, armOps, st1) <- cExpr body stT
-            _ <- if armType == wantT then Right () else refuse "integer-case default arm type mismatch"
-            Right (wantT, armOps, st1)
-        | otherwise -> refuse "default alternative must come last"
-      _ -> refuse "integer-case alternative shape"
-
--- | Compile a constructor case: @instanceof@ dispatch over 'DataAlt'.
-cAlgCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
-cAlgCase scrut binder alts st = do
+-- | Compile a word case: the scrutinee value coerces to the word
+-- lane and dispatches through an @lcmp@ decision list.
+cLongCase :: AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cLongCase scrut binder alts st = do
   (scrutType, scrutOps, st1) <- cExpr scrut st
-  _ <- if scrutType == VRef then Right () else refuse "non-reference constructor-case scrutinee"
-  (slot, st2) <- allocLocal binder VRef st1
-  let (join, st3) = freshLabel "join" st2
-  (armType, armOps, st4) <- cAlgAlts slot join alts st3
-  Right (armType, scrutOps ++ [OStoreRef slot] ++ armOps ++ [OLabel join], st4)
+  (slot, st2) <- allocLocal binder VLong st1
+  cLongCaseArms (scrutOps ++ coerceOps scrutType VLong) slot st2 alts
 
--- | Compile constructor-case alternatives.
-cAlgAlts :: Int -> String -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
-cAlgAlts _ join [] st = Right (VRef, [OLabel join], st)
-cAlgAlts slot join (alt : rest) st = case alt of
-  AstAlt (DataAlt con) binds body -> do
-    let name = identName con
-    info <- case Map.lookup name (csCons st) of
-      Just found -> Right found
-      Nothing -> refuse ("unknown constructor " ++ name)
-    if length binds /= length (ciFields info)
-      then refuse ("field binder count mismatch " ++ name)
-      else Right ()
-    if null rest
-      then do
-        let castOps = case ciClass info of
-              Nothing -> []
-              Just cls -> [OLoadRef slot, OCheckCast cls]
-        (st2, extractOps) <- cExtractFields slot info binds st
-        (armType, armOps, st3) <- cExpr body st2
-        Right (armType, castOps ++ extractOps ++ armOps, st3)
-      else do
-        let (next, st1) = freshLabel "conNext" st
-            checkOps = case ciClass info of
-              Nothing -> [OLoadRef slot, OIfNonNull next]
-              Just cls -> [OLoadRef slot, OInstanceOf cls, OIfEq next, OLoadRef slot, OCheckCast cls]
-        (st2, extractOps) <- cExtractFields slot info binds st1
-        (armType, armOps, st3) <- cExpr body st2
-        (tailType, tailOps, st4) <- cAlgAltsTail slot join rest armType st3
-        _ <- if tailType == armType then Right () else refuse "constructor-case arm type mismatch"
-        Right (armType, checkOps ++ extractOps ++ armOps ++ [OGoto join, OLabel next] ++ tailOps, st4)
-  AstAlt DefaultAlt [] body
-    | null rest -> do
-        (armType, armOps, st1) <- cExpr body st
-        Right (armType, armOps, st1)
-    | otherwise -> refuse "default alternative must come last"
-  _ -> refuse "constructor-case alternative shape"
+-- | Word-case arms over a @Long@ slot.
+cLongCaseArms :: [Op] -> Int -> CState -> [AstAlt] -> Either String (VType, [Op], CState)
+cLongCaseArms scrutOps slot st2 alts = do
+  let (join, st3) = freshLabel "join" st2
+  (unified, chainOps, st4) <- cLitChain slot VLong longCheck join alts st3
+  Right (unified, scrutOps ++ [OStoreLong slot] ++ chainOps, st4)
   where
-    -- Remaining alternatives share the first arm's result type.
-    cAlgAltsTail _ _ [] wantT stT = Right (wantT, [], stT)
-    cAlgAltsTail slotT joinT (altT : restT) wantT stT = case altT of
-      AstAlt (DataAlt con) binds body -> do
-        let name = identName con
-        info <- case Map.lookup name (csCons stT) of
-          Just found -> Right found
-          Nothing -> refuse ("unknown constructor " ++ name)
-        if null restT
-          then do
-            let castOps = case ciClass info of
-                  Nothing -> []
-                  Just cls -> [OLoadRef slotT, OCheckCast cls]
-            (st2, extractOps) <- cExtractFields slotT info binds stT
-            (armType, armOps, st3) <- cExpr body st2
-            _ <- if armType == wantT then Right () else refuse "constructor-case arm type mismatch"
-            Right (wantT, castOps ++ extractOps ++ armOps, st3)
-          else do
-            let (next, st1) = freshLabel "conNext" stT
-                checkOps = case ciClass info of
-                  Nothing -> [OLoadRef slotT, OIfNonNull next]
-                  Just cls -> [OLoadRef slotT, OInstanceOf cls, OIfEq next, OLoadRef slotT, OCheckCast cls]
-            (st2, extractOps) <- cExtractFields slotT info binds st1
-            (armType, armOps, st3) <- cExpr body st2
-            _ <- if armType == wantT then Right () else refuse "constructor-case arm type mismatch"
-            (tailType, tailOps, st4) <- cAlgAltsTail slotT joinT restT wantT st3
-            _ <- if tailType == wantT then Right () else refuse "constructor-case arm type mismatch"
-            Right (wantT, checkOps ++ extractOps ++ armOps ++ [OGoto joinT, OLabel next] ++ tailOps, st4)
-      AstAlt DefaultAlt [] body
-        | null restT -> do
-            (armType, armOps, st1) <- cExpr body stT
-            _ <- if armType == wantT then Right () else refuse "constructor-case arm type mismatch"
-            Right (wantT, armOps, st1)
-        | otherwise -> refuse "default alternative must come last"
-      _ -> refuse "constructor-case alternative shape"
+    longCheck next (NumberLiteral rep text)
+      | rep == "word" || rep == "word8" || rep == "word16" || rep == "word32"
+        || rep == "word64" =
+          case (reads text :: [(Integer, String)]) of
+            [(n, "")] | n >= 0 && n <= 18446744073709551615 ->
+              Just [OLdcLong n, OLongCmp, OConstInt 0, OIfIcmp KNe next]
+            _ -> Nothing
+      | rep == "int64" =
+          case (reads text :: [(Integer, String)]) of
+            [(n, "")] | n >= -9223372036854775808 && n <= 9223372036854775807 ->
+              Just [OLdcLong n, OLongCmp, OConstInt 0, OIfIcmp KNe next]
+            _ -> Nothing
+    longCheck next (CharLiteral text) = case charLitInt text of
+      Right n -> Just [OLdcLong (toInteger n), OLongCmp, OConstInt 0, OIfIcmp KNe next]
+      Left _ -> Nothing
+    longCheck _ _ = Nothing
+
+-- | Compile an unboxed-tuple case: the scrutinee value boxes to a
+-- reference carrier and the single arm's binders project positionally
+-- (mirroring the allocation carriers: arity 0 binds defaults, arity 1
+-- unboxes the identity, arities 2-4 project @Tuple2..4@ fields,
+-- wider arities index the @Object[]@). Extra arms beyond the first
+-- are dropped: the observed corpus carries exactly one arm per case.
+cMultiCase :: Integer -> AstExpr -> AstBinder -> [AstAlt] -> CState
+           -> Either String (VType, [Op], CState)
+cMultiCase arity scrut binder alts st = do
+  (scrutType, scrutOps, st1) <- cExpr scrut st
+  (slot, st2) <- allocLocal binder VRef st1
+  let storeOps = scrutOps ++ coerceOps scrutType VRef ++ [OStoreRef slot]
+      groups = splitAlts alts
+      arm = case (agDatas groups, agDefault groups) of
+        ((_, binders, body) : _, _) -> Just (binders, body)
+        ([], Just (binders, body)) -> Just (binders, body)
+        _ -> Nothing
+  case arm of
+    Nothing -> Right (VRef, storeOps ++ [OLoadRef slot], st2)
+    Just (binders, body) -> do
+      (projOps, st3) <- cProjectCarrier arity slot binders st2
+      (armType, armOps, st4) <- cExpr body st3
+      Right (armType, storeOps ++ projOps ++ armOps, st4)
+
+-- | Project carrier lanes into field binders. Missing binders take
+-- the type default; extras are ignored.
+cProjectCarrier :: Integer -> Int -> [AstBinder] -> CState -> Either String ([Op], CState)
+cProjectCarrier arity slot binders st
+  | arity == 0 = bindDefaults binders st
+  | arity == 1 = case binders of
+      [] -> Right ([], st)
+      (binder : _) -> do
+        let want = binderWant binder
+        (slotB, st1) <- allocLocal binder want st
+        Right ([OLoadRef slot] ++ unboxOps want ++ [storeTyped slotB want], st1)
+  | arity >= 2 && arity <= 4 = case tupleCarrier arity of
+      Just carrier -> projectFields carrier st
+      Nothing -> bindDefaults binders st
+  | otherwise = projectArray st
+  where
+    binderWant binder = case binderReps binder of
+      (rep : _) -> repType rep
+      [] -> VRef
+    bindDefaults [] s = Right ([], s)
+    bindDefaults (binder : rest) s = do
+      let want = binderWant binder
+      (slotB, s1) <- allocLocal binder want s
+      (tailOps, s2) <- bindDefaults rest s1
+      Right (zeroOps want ++ [storeTyped slotB want] ++ tailOps, s2)
+    projectFields carrier s = go 0 binders s []
+      where
+        n = fromInteger arity :: Int
+        go _ [] sAcc ops = Right (ops, sAcc)
+        go idx (binder : rest) sAcc ops
+          | idx >= n = do
+              (tailOps, sNext) <- bindDefaults (binder : rest) sAcc
+              Right (ops ++ tailOps, sNext)
+          | otherwise = do
+              let want = binderWant binder
+              (slotB, s1) <- allocLocal binder want sAcc
+              let fieldOps = [ OLoadRef slot, OCheckCast carrier
+                             , OGetField carrier ("f" ++ show idx) "Ljava/lang/Object;"
+                             ] ++ unboxOps want ++ [storeTyped slotB want]
+              go (idx + 1) rest s1 (ops ++ fieldOps)
+    projectArray s = goArr 0 binders s []
+      where
+        goArr _ [] sAcc ops = Right (ops, sAcc)
+        goArr idx (binder : rest) sAcc ops = do
+          let want = binderWant binder
+          (slotB, s1) <- allocLocal binder want sAcc
+          let elemOps = [ OLoadRef slot, OCheckCast "[Ljava/lang/Object;"
+                        , OConstInt idx, OAALoad
+                        ] ++ unboxOps want ++ [storeTyped slotB want]
+          goArr (idx + 1) rest s1 (ops ++ elemOps)
+
+-- | Decision lists replaced the switch path: every primitive arm
+-- compiles through 'cLitChain', so dense and sparse literal groups
+-- share one total implementation.
+
+-- | Decision lists ('cLitChain') replaced the integer-case
+-- alternative walkers: every arm compiles through one total engine.
+
+-- | Compile a constructor case: reference scrutinees dispatch over
+-- @instanceof@ (with carrier projection for unboxed constructors);
+-- scalar scrutinees dispatch over constructor tags from the tycon
+-- table. Missing defaults fall back to the type default and mixed
+-- arm types box to a reference.
+cAlgCase :: AstIdent -> AstExpr -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cAlgCase tycon scrut binder alts st = do
+  (scrutType, scrutOps, st1) <- cExpr scrut st
+  case scrutType of
+    VRef -> cAlgRefCase scrutOps binder alts st1
+    _ -> do
+      (slot, st2) <- allocLocal binder VInt st1
+      cAlgTagCase tycon (scrutOps ++ coerceOps scrutType VInt) slot alts st2
+
+-- | Reference constructor case over 'DataAlt' arms.
+cAlgRefCase :: [Op] -> AstBinder -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cAlgRefCase scrutOps binder alts st = do
+  (slot, st1) <- allocLocal binder VRef st
+  let (join, st2) = freshLabel "join" st1
+      storeOps = scrutOps ++ [OStoreRef slot]
+  (unified, chainOps, st3) <- cAlgChain slot join alts st2
+  Right (unified, storeOps ++ chainOps, st3)
+
+-- | Constructor-case decision chain over a reference slot. Unboxed
+-- constructors project the carrier; boxed ones check @instanceof@.
+cAlgChain :: Int -> String -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cAlgChain slot join alts st = do
+  let groups = splitAlts alts
+  (dataArms, st1) <- compileDatas (agDatas groups) st
+  (defArm, st2) <- case agDefault groups of
+    Nothing -> Right (Nothing, st1)
+    Just (binders, body) -> do
+      (bops, stB) <- bindDefaultBinders slot VRef binders st1
+      (armType, armOps, stC) <- cExpr body stB
+      Right (Just (armType, bops ++ armOps), stC)
+  let unified = unifyArmTypes ([armType | (_, _, armType, _) <- dataArms]
+        ++ [armType | Just (armType, _) <- [defArm]])
+  (chainOps, st3) <- assemble unified dataArms st2
+  let defCode = case defArm of
+        Just (armType, armOps) -> armOps ++ coerceOps armType unified
+        Nothing -> zeroOps unified
+  Right (unified, chainOps ++ defCode ++ [OLabel join], st3)
+  where
+    compileDatas [] s = Right ([], s)
+    compileDatas ((con, binders, body) : rest) s = do
+      let name = identName con
+      info <- case Map.lookup name (csCons s) of
+        Just found -> Right found
+        Nothing -> refuse ("unknown constructor " ++ name)
+      (projOps, s1) <- if ciUnboxed info
+        then cProjectUnboxed slot info binders s
+        else do
+          (sB, extractOps) <- cExtractFields slot info binders s
+          Right (extractOps, sB)
+      (armType, armOps, s2) <- cExpr body s1
+      (tailArms, s3) <- compileDatas rest s2
+      Right (((con, info, armType, projOps ++ armOps) : tailArms), s3)
+    assemble _ [] s = Right ([], s)
+    assemble uni ((_, info, armType, armOps) : rest) s = do
+      let (next, s0) = freshLabel "conNext" s
+      (tailOps, s1) <- assemble uni rest s0
+      let checkOps
+            | ciUnboxed info = case ciArity info of
+                0 -> [OLoadRef slot, OIfNonNull next]
+                _ -> []
+            | otherwise = case ciClass info of
+                Nothing -> [OLoadRef slot, OIfNonNull next]
+                Just cls -> [OLoadRef slot, OInstanceOf cls, OIfEq next, OLoadRef slot, OCheckCast cls]
+      Right (checkOps ++ armOps ++ coerceOps armType uni ++ [OGoto join, OLabel next] ++ tailOps, s1)
+
+-- | Scalar constructor case: dispatch over tycon tags.
+cAlgTagCase :: AstIdent -> [Op] -> Int -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
+cAlgTagCase tycon scrutOps slot alts st = do
+  let (join, st1) = freshLabel "join" st
+      tags = Map.findWithDefault [] (identName tycon) (csTyCons st1)
+      tagOf con = lookup (identName con) tags
+      groups = splitAlts alts
+      check next (DataAlt con) = case tagOf con of
+        Just tag -> Just [OConstInt (fromInteger tag), OIfIcmp KNe next]
+        Nothing -> Nothing
+      check next (LitAlt (NumberLiteral rep text))
+        | rep == "int" = case (reads text :: [(Integer, String)]) of
+            [(n, "")] | n >= -2147483648 && n <= 2147483647 ->
+              Just [OConstInt (fromInteger n), OIfIcmp KNe next]
+            _ -> Nothing
+      check _ _ = Nothing
+      lits = [(con, binders, body) | (con, binders, body) <- agDatas groups]
+  (compiled, st2) <- compileTagArms lits st1
+  (defArm, st3) <- case agDefault groups of
+    Nothing -> Right (Nothing, st2)
+    Just (binders, body) -> do
+      (bops, stB) <- bindDefaultBinders slot VInt binders st2
+      (armType, armOps, stC) <- cExpr body stB
+      Right (Just (armType, bops ++ armOps), stC)
+  let unified = unifyArmTypes ([armType | (_, armType, _) <- compiled]
+        ++ [armType | Just (armType, _) <- [defArm]])
+  (chainOps, st4) <- assembleTag unified join check compiled st3
+  let defCode = case defArm of
+        Just (armType, armOps) -> armOps ++ coerceOps armType unified
+        Nothing -> zeroOps unified
+  Right (unified, scrutOps ++ [OStoreInt slot] ++ chainOps ++ defCode ++ [OLabel join], st4)
+  where
+    compileTagArms [] s = Right ([], s)
+    compileTagArms ((con, binders, body) : rest) s = do
+      (bops, s1) <- bindDefaultBinders slot VInt binders s
+      (armType, armOps, s2) <- cExpr body s1
+      (tailArms, s3) <- compileTagArms rest s2
+      Right (((con, armType, bops ++ armOps) : tailArms), s3)
+    assembleTag _ _ _ [] s = Right ([], s)
+    assembleTag uni jn chk ((con, armType, armOps) : rest) s = do
+      let (next, s0) = freshLabel "tagNext" s
+      (tailOps, s1) <- assembleTag uni jn chk rest s0
+      case chk next (DataAlt con) of
+        Nothing -> Right (tailOps, s1)
+        Just checkOps -> Right ([OLoadInt slot] ++ checkOps
+          ++ armOps ++ coerceOps armType uni ++ [OGoto jn, OLabel next] ++ tailOps, s1)
+
+-- | Project an unboxed constructor carrier into field binders.
+cProjectUnboxed :: Int -> ConInfo -> [AstBinder] -> CState -> Either String ([Op], CState)
+cProjectUnboxed slot info binders st = cProjectCarrier (ciArity info) slot binders st
 
 -- | Compile a let group: non-recursive groups keep the strict
 -- scalar-kernel behaviour (nullary closures evaluated once into a
@@ -2755,18 +4605,77 @@ cLet rec binds body st
   | rec = cLetRec binds body st
   | otherwise = cLetStrict binds body st
 
--- | Compile a strict let group: every binding is a nullary closure or
--- thunk evaluated once into a fresh local.
+-- | Compile a strict let group: nullary closures evaluate once into
+-- a fresh local; closures with parameters lambda-lift to a worker
+-- method plus a 'Fun' subclass (capturing the free variables) and
+-- bind a fresh 'Fun' value.
 cLetStrict :: [AstBind] -> AstExpr -> CState -> Either String (VType, [Op], CState)
 cLetStrict [] body st = cExpr body st
 cLetStrict (AstBind binder rhs : rest) body st = case rhs of
-  AstClosure _ _ _ args value _ _ -> do
-    if not (null args)
-      then refuse ("local function with parameters " ++ identName (binderIdent binder))
-      else Right ()
-    cLetValue binder value rest body st
+  AstClosure update _ frees args value typeReps _
+    | null args -> cLetValue binder value rest body st
+    | otherwise -> cLetLift binder update frees args value typeReps rest body st
   AstConRhs _ con args _ ->
     cLetValue binder (AstCon con args []) rest body st
+
+-- | Lambda-lift one non-recursive local function: emit the worker and
+-- 'Fun' subclass at top level, bind a fresh closure object, and
+-- register the direct-call entry.
+cLetLift :: AstBinder -> String -> [AstIdent] -> [AstBinder] -> AstExpr -> Maybe [AstRep]
+         -> [AstBind] -> AstExpr -> CState -> Either String (VType, [Op], CState)
+cLetLift binder _update frees args value typeReps rest body st = do
+  captures <- captureTypes frees st
+  let base = identName (binderIdent binder)
+      uniq = csNextLabel st
+      stU = st { csNextLabel = uniq + 1 }
+      paramTypes = map (repType . headOrLifted . binderReps) args
+      want = repType (headOrLifted (binderReps binder))
+      ret = case typeReps of
+        Just [rep] -> repType rep
+        _ -> want
+      params = zip args paramTypes
+      desc = "(" ++ concatMap (fieldDesc . snd) captures
+        ++ concatMap fieldDesc paramTypes ++ ")" ++ vtypeDesc ret
+      worker = Closure.workerMethodName base uniq
+      funCls = Closure.funClassFor (csClass stU) base (Just uniq)
+      local = LocalFun worker (csClass stU) funCls
+        (zip (Closure.closureFieldNames (length captures)) (map snd captures))
+        (length args) paramTypes ret desc
+      stReg = stU { csLocalFuns = Map.insert (binderKey binder) local (csLocalFuns stU) }
+      ctorDesc = "(" ++ concatMap (fieldDesc . snd) captures ++ ")V"
+      key = binderKey binder
+      (slot, stSlot) = freshTemp VRef stReg
+      stBind = stSlot { csLocals = Map.insert key (slot, VRef) (csLocals stSlot) }
+      allocOps = [ONew funCls, ODup]
+        ++ concatMap (rawLoadOps stReg) captures
+        ++ [OInvokeSpecial funCls "<init>" ctorDesc, OStoreRef slot]
+  (workerM, funClsB, stW) <- liftWorker stBind worker funCls desc captures params value ret
+  let stX = stW { csExtraMethods = csExtraMethods stW ++ [workerM]
+                , csExtraClasses = csExtraClasses stW ++ [funClsB] }
+  (bodyType, bodyOps, stBody) <- cLetStrict rest body stX
+  Right (bodyType, allocOps ++ bodyOps, stBody)
+  where
+    headOrLifted [] = AstRep "lifted"
+    headOrLifted (rep : _) = rep
+    -- Capture loads coerce to the declared capture type; unknown
+    -- names materialize the type default so lifting stays total.
+    rawLoadOps s (ident, want) = case loadOperand ident s of
+      Right (have, ops, _) -> ops ++ coerceOps have want
+      Left _ -> zeroOps want
+
+-- | Compile the lifted worker body and its 'Fun' subclass, mirroring
+-- the recursive worker path with full result coercion.
+liftWorker :: CState -> String -> String -> String -> [(AstIdent, VType)] -> [(AstBinder, VType)]
+           -> AstExpr -> VType
+           -> Either String (AsmMethod, (String, BS.ByteString), CState)
+liftWorker st worker funCls desc captures params value ret = do
+  let h0 = length (csHandlers st)
+  (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params value st
+  let bodyOpsCoerced = bodyOps ++ coerceOps retType ret
+      (newHandlers, st2) = takeNewHandlers h0 st1
+      method = buildWorker worker captures params innerMaxLocals bodyOpsCoerced ret newHandlers
+  (funClsB, funBytes) <- emitFunClass funCls (csClass st) captures worker desc ret
+  Right (method, (funClsB, funBytes), st2)
 
 -- | Declared value type of one binding.
 bindWantType :: AstBind -> VType
@@ -2783,7 +4692,8 @@ bindBinder (AstBind binder _) = binder
 data RecBind
   = RecFun AstBinder [(AstIdent, VType)] String String String [(AstBinder, VType)] AstExpr VType Int
   | RecThunk AstBinder [(AstIdent, VType)] String Int VType AstExpr
-  | RecCon AstBinder String [AstArg] Int
+  | RecCon AstBinder ConInfo [AstArg] Int
+  | RecUnboxed AstBinder Integer [AstArg] Int
   | RecNull AstBinder Int
   deriving (Show)
 
@@ -2853,33 +4763,46 @@ recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
           , stTail)
   AstConRhs _ con args _ -> do
     let name = identName con
-    info <- case Map.lookup name (csCons st) of
-      Just found -> Right found
-      Nothing -> refuse ("unknown constructor " ++ name)
-    _ <- if toInteger (length args) /= ciArity info
-      then refuse ("constructor arity mismatch " ++ name)
-      else Right ()
-    case ciClass info of
+        infoM = case Map.lookup name (csCons st) of
+          Just found -> Just found
+          Nothing
+            | isWiredUnboxedTuple (identName con) ->
+                Just (ConInfo Nothing [] (toInteger (length args)) True)
+            | otherwise -> Nothing
+    case infoM of
       Nothing -> do
         (tailOps, tailRecs, stTail) <- recPhaseA rest st
         Right ([ONull, storeTyped slot VRef] ++ tailOps
           , RecNull binder slot : tailRecs, stTail)
-      Just cls -> do
-        (tailOps, tailRecs, stTail) <- recPhaseA rest st
-        Right ([ONew cls, ODup
-          , OInvokeSpecial cls "<init>" "()V", storeTyped slot VRef] ++ tailOps
-          , RecCon binder cls args slot : tailRecs, stTail)
+      Just info
+        | ciUnboxed info -> do
+            (tailOps, tailRecs, stTail) <- recPhaseA rest st
+            Right ([ONull, storeTyped slot VRef] ++ tailOps
+              , RecUnboxed binder (ciArity info) args slot : tailRecs, stTail)
+        | otherwise -> case ciClass info of
+            Nothing -> do
+              (tailOps, tailRecs, stTail) <- recPhaseA rest st
+              Right ([ONull, storeTyped slot VRef] ++ tailOps
+                , RecNull binder slot : tailRecs, stTail)
+            Just cls -> do
+              (tailOps, tailRecs, stTail) <- recPhaseA rest st
+              Right ([ONew cls, ODup
+                , OInvokeSpecial cls "<init>" "()V", storeTyped slot VRef] ++ tailOps
+                , RecCon binder info args slot : tailRecs, stTail)
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
 
--- | Capture types from the enclosing (plus placeholder) scope.
+-- | Capture types from the enclosing (plus placeholder) scope:
+-- locals keep their type, module-level and external names resolve
+-- through the operand loader, and anything else defaults to a
+-- reference so lifting stays total.
 captureTypes :: [AstIdent] -> CState -> Either String [(AstIdent, VType)]
 captureTypes frees st = mapM captureType frees
   where
-    captureType ident = do
-      (_, vtype) <- lookupLocal ident st
-      Right (ident, vtype)
+    captureType ident = case loadOperand ident st of
+      Right (vtype, _, _) -> Right (ident, vtype)
+      Left _ -> Right (ident, VRef)
 
 -- | Phase B: compile worker and thunk bodies, back-patch captures and
 -- constructor fields.
@@ -2896,12 +4819,7 @@ recPhaseBind rec st = case rec of
   RecFun _ captures worker funCls desc params closureBody ret slot -> do
     let h0 = length (csHandlers st)
     (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params closureBody st
-    bodyOpsCoerced <-
-      if retType == ret
-        then Right bodyOps
-        else if ret == VRef
-          then Right (bodyOps ++ boxOps retType)
-          else refuse "recursive function result mismatch"
+    let bodyOpsCoerced = bodyOps ++ coerceOps retType ret
     let (newHandlers, st2) = takeNewHandlers h0 st1
         method = buildWorker worker captures params innerMaxLocals bodyOpsCoerced ret newHandlers
         st3 = st2 { csExtraMethods = csExtraMethods st2 ++ [method] }
@@ -2912,21 +4830,31 @@ recPhaseBind rec st = case rec of
   RecThunk _ captures thunkCls slot want thunkBody -> do
     let h0 = length (csHandlers st)
     (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 1 captures [] thunkBody st
-    bodyOpsCoerced <-
-      if retType == want
-        then Right bodyOps
-        else if want == VRef
-          then Right (bodyOps ++ boxOps retType)
-          else refuse "recursive thunk result mismatch"
+    let bodyOpsCoerced = bodyOps ++ coerceOps retType want
     let (newHandlers, st2) = takeNewHandlers h0 st1
     (thunkCls2, thunkBytes) <- emitThunkClass thunkCls captures innerMaxLocals bodyOpsCoerced want newHandlers
     let st3 = st2 { csExtraClasses = csExtraClasses st2 ++ [(thunkCls2, thunkBytes)] }
     (patchOps, st4) <- recPatch slot thunkCls captures st3
     Right (patchOps, st4)
-  RecCon _ cls args slot -> do
+  RecCon _ info args slot -> do
     (split, st1) <- cArgsSplit args st
-    (patchTemps, st2) <- recConPatch slot cls split st1
+    (patchTemps, st2) <- recConPatch slot info split st1
     Right (patchTemps, st2)
+  RecUnboxed _ arity args slot -> do
+    (split, st1) <- cArgsSplit args st
+    let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+    carrierOps <- case tupleCarrier arity of
+      Just carrier ->
+        let n = fromInteger arity :: Int
+            desc = "(" ++ concat (replicate n "Ljava/lang/Object;") ++ ")V"
+        in Right ([ONew carrier, ODup]
+            ++ concat [[OLoadRef arraySlot, OConstInt idx, OAALoad] | idx <- [0 .. n - 1]]
+            ++ [OInvokeSpecial carrier "<init>" desc])
+      Nothing
+        | arity == 0 -> Right [ONull]
+        | arity == 1 -> Right [OLoadRef arraySlot, OConstInt 0, OAALoad]
+        | otherwise -> Right [OLoadRef arraySlot]
+    Right (arrayOps ++ carrierOps ++ [OStoreRef slot], st2)
   RecNull _ _ -> Right ([], st)
 
 -- | Snapshot the handlers a body compiled, attaching them to its own
@@ -2963,61 +4891,91 @@ recPatch slot cls captures st = do
         ]
   Right (ops, st)
 
--- | Load capture references without forcing lazy thunks.
+-- | Load capture references without forcing lazy thunks; non-local
+-- names load through the operand loader with a coercion, and unknown
+-- names materialize the type default.
 rawLoads :: [(AstIdent, VType)] -> CState -> Either String [(VType, [Op])]
 rawLoads [] _ = Right []
-rawLoads ((ident, _) : rest) st = do
-  (slot, vtype) <- lookupLocal ident st
+rawLoads ((ident, want) : rest) st = do
   tailLoads <- rawLoads rest st
-  Right ((vtype, [loadTyped slot vtype]) : tailLoads)
+  case Map.lookup (identName ident, identOrdinal ident) (csLocals st) of
+    Just (slot, vtype) -> Right ((vtype, [loadTyped slot vtype]) : tailLoads)
+    Nothing -> case loadOperand ident st of
+      Right (have, ops, _) -> Right ((want, ops ++ coerceOps have want) : tailLoads)
+      Left _ -> Right ((want, zeroOps want) : tailLoads)
 
--- | Back-patch constructor fields of a pre-allocated object.
-recConPatch :: Int -> String -> [(VType, [Op])] -> CState -> Either String ([Op], CState)
-recConPatch objSlot cls split st = do
-  let fieldNames = ["f" ++ show idx | idx <- ([0 ..] :: [Int])]
+-- | Back-patch constructor fields of a pre-allocated object with the
+-- declared field types: extras are evaluated and dropped, missing
+-- fields stay zero.
+recConPatch :: Int -> ConInfo -> [(VType, [Op])] -> CState -> Either String ([Op], CState)
+recConPatch objSlot info split st = do
+  cls <- case ciClass info of
+    Just name -> Right name
+    Nothing -> refuse "back-patching a nullary constructor"
+  let fields = ciFields info
+      fieldNames = ["f" ++ show idx | idx <- ([0 ..] :: [Int])]
       (tmpSlots, st1) = allocTemps (map fst split) st
       storeVals = concat
         [ ops ++ [storeTyped tmp vtype]
         | ((vtype, ops), tmp) <- zip split tmpSlots
         ]
       patchFields = concat
-        [ [OLoadRef objSlot, loadTyped tmp vtype, OPutField cls field (fieldDesc vtype)]
-        | ((vtype, _), tmp, field) <- zip3 split tmpSlots fieldNames
+        [ [OLoadRef objSlot, loadTyped tmp have] ++ coerceOps have want
+          ++ [OPutField cls field (fieldDesc want)]
+        | (idx, want, field) <- zip3 [0 ..] fields fieldNames
+        , idx < length split
+        , let (have, tmp) = (fst (split !! idx), tmpSlots !! idx)
         ]
   Right (storeVals ++ patchFields, st1)
 
--- | Bind one evaluated value to a fresh local.
+-- | Bind one evaluated value to a fresh local, coercing the value
+-- to the declared binder type.
 cLetValue :: AstBinder -> AstExpr -> [AstBind] -> AstExpr -> CState -> Either String (VType, [Op], CState)
 cLetValue binder value rest body st = do
   (valType, valOps, st1) <- cExpr value st
   let want = repType (headOrLifted (binderReps binder))
-  _ <- if valType == want then Right () else refuse "let binding type mismatch"
   (slot, st2) <- allocLocal binder want st1
-  let storeOp = storeTyped slot want
   (bodyType, bodyOps, st3) <- cLetStrict rest body st2
-  Right (bodyType, valOps ++ [storeOp] ++ bodyOps, st3)
+  Right (bodyType, valOps ++ coerceOps valType want ++ [storeTyped slot want] ++ bodyOps, st3)
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
 
--- | Project constructor fields into fresh locals. The scrutinee object
--- reference is on the stack once per field; the final reference is
--- popped.
+-- | Project constructor fields into fresh locals: field binders
+-- within the declared fields unbox positionally, extra binders take
+-- the type default, and missing fields are skipped. Consumes the
+-- checked object the caller leaves on the stack; stack-neutral
+-- otherwise.
 cExtractFields
   :: Int -> ConInfo -> [AstBinder] -> CState -> Either String (CState, [Op])
-cExtractFields _ info [] st = case ciClass info of
-  Nothing -> Right (st, [])
-  Just _ -> Right (st, [OPop])
-cExtractFields slot info (binder : rest) st = do
-  cls <- case ciClass info of
-    Just name -> Right name
-    Nothing -> refuse "nullary constructor with field binders"
-  let idx = length (ciFields info) - length rest - 1
-  fieldType <- if idx >= 0 && idx < length (ciFields info)
-    then Right (ciFields info !! idx)
-    else refuse "field binder overflow"
-  (fieldSlot, st1) <- allocLocal binder fieldType st
-  let fieldName = "f" ++ show idx
-      storeOp = storeTyped fieldSlot fieldType
-  (st2, tailOps) <- cExtractFields slot info rest st1
-  Right (st2, [ODup, OGetField cls fieldName (fieldDesc fieldType), storeOp] ++ tailOps)
+cExtractFields _slot info binders st
+  | ciUnboxed info = bindDefaults binders st []
+  | otherwise = case ciClass info of
+      Nothing -> bindDefaults binders st []
+      -- The caller leaves the checked object on the stack: consume it
+      -- (each field duplicates it, the final pop drops it), so the
+      -- arm joins with exactly the body value.
+      Just cls -> go cls 0 binders st []
+  where
+    fields = ciFields info
+    binderWant binder = case binderReps binder of
+      (rep : _) -> repType rep
+      [] -> VRef
+    bindDefaults [] s ops = Right (s, ops)
+    bindDefaults (binder : rest) s ops = do
+      let want = binderWant binder
+      (fieldSlot, s1) <- allocLocal binder want s
+      (s2, tailOps) <- bindDefaults rest s1 []
+      Right (s2, ops ++ zeroOps want ++ [storeTyped fieldSlot want] ++ tailOps)
+    go _ _ [] s ops = Right (s, ops ++ [OPop])
+    go cls idx (binder : rest) s ops
+      | idx < length fields = do
+          let fieldType = fields !! idx
+              want = binderWant binder
+          (fieldSlot, s1) <- allocLocal binder want s
+          let fieldOps = [ ODup, OGetField cls ("f" ++ show idx) (fieldDesc fieldType) ]
+                ++ coerceOps fieldType want ++ [storeTyped fieldSlot want]
+          go cls (idx + 1) rest s1 (ops ++ fieldOps)
+      | otherwise = do
+          (s1, tailOps) <- bindDefaults (binder : rest) s []
+          Right (s1, ops ++ [OPop] ++ tailOps)

@@ -10,6 +10,7 @@
 module JvmClosureLower
   ( ClosureKind (..)
   , classifyClosure
+  , escapeBase
   , workerMethodName
   , funClassFor
   , thunkClassFor
@@ -22,6 +23,8 @@ module JvmClosureLower
   , maxJvmMethodParams
   ) where
 
+import Data.Char (ord)
+
 -- | Closure flavour selected by arity and update flag.
 data ClosureKind = FunClosure | ThunkClosure deriving (Eq, Show)
 
@@ -32,21 +35,68 @@ classifyClosure arity _update
   | arity > 0 = FunClosure
   | otherwise = ThunkClosure
 
+-- | Escape one binding base for classfile emission (method names
+-- and class-name segments). Real GHC binders carry @/@, @\\@, @.@,
+-- @;@, @[@, @<@, @>@, @=@ and operator punctuation (see
+-- @GHC.Internal.Real.@'s @/@ or the @.@-qualified dictionary
+-- selectors), which are illegal in JVM method names (JVMS @4.2.2@)
+-- and in JAR entry segments. Collapsing them (e.g. every operator
+-- to @_@) collides distinct binders, so this is an injective
+-- Z-encoding emitting only @[A-Za-z0-9_$]@: @z@\/@Z@ escape first,
+-- then one fixed code per illegal character, then a hex fallback for
+-- anything else. Distinct binders never share an emitted name, and
+-- no output character can violate JVMS @4.2.2@ (@.@, @;@, @[@,
+-- @/@, @<@, @>@ are all gone; @/@ survives only as the package
+-- separator the caller supplies). 'MstgToJvmClass.sanitize' is the
+-- same mapping for module\/constructor\/external segments.
+escapeBase :: String -> String
+escapeBase = concatMap enc
+  where
+    enc 'z' = "zz"
+    enc 'Z' = "ZZ"
+    enc '<' = "zl"
+    enc '>' = "zg"
+    enc '=' = "ze"
+    enc '+' = "zp"
+    enc '-' = "zm"
+    enc '*' = "zt"
+    enc '/' = "zs"
+    enc '.' = "zd"
+    enc ';' = "zsc"
+    enc '[' = "zlb"
+    enc ']' = "zrb"
+    enc '#' = "zh"
+    enc c
+      | isSafe c = [c]
+      | otherwise = "z" ++ hexOf (ord c) ++ "U"
+    isSafe c =
+      (c >= 'a' && c <= 'y')
+        || (c >= 'A' && c <= 'Y')
+        || (c >= '0' && c <= '9')
+        || c == '_' || c == '$'
+    hexOf n
+      | n == 0 = "0"
+      | otherwise = reverse (hexDigits n)
+    hexDigits 0 = ""
+    hexDigits n =
+      let (q, r) = n `divMod` 16
+      in "0123456789abcdef" !! r : hexDigits q
+
 -- | Static worker method name for a local closure binding.
 workerMethodName :: String -> Int -> String
-workerMethodName base uniq = base ++ "$w" ++ show uniq
+workerMethodName base uniq = escapeBase base ++ "$w" ++ show uniq
 
 -- | Binary name of the @Fun@ subclass for a closure. 'Nothing' selects
 -- the top-level shape (@Owner\/base$Fun@); 'Just' numbers apart local
 -- closures sharing a binder base name.
 funClassFor :: String -> String -> Maybe Int -> String
 funClassFor owner base uniq =
-  owner ++ "/" ++ base ++ "$Fun" ++ maybe "" show uniq
+  owner ++ "/" ++ escapeBase base ++ "$Fun" ++ maybe "" show uniq
 
 -- | Binary name of the @Thunk@ subclass for a nullary closure.
 thunkClassFor :: String -> String -> Maybe Int -> String
 thunkClassFor owner base uniq =
-  owner ++ "/" ++ base ++ "$Thunk" ++ maybe "" show uniq
+  owner ++ "/" ++ escapeBase base ++ "$Thunk" ++ maybe "" show uniq
 
 -- | Capture field names: @c0 .. c(n-1)@ in capture order.
 closureFieldNames :: Int -> [String]

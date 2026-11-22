@@ -25,8 +25,21 @@
 -- * @Tuple2\/3\/4@: @Object@ fields plus the full constructor.
 -- * @MutVar@: @volatile Object value@ plus the wrapping constructor.
 -- * @ByteArr@: @byte[] bytes@ allocated with @newarray@.
+-- * @Tuple2@\/@Tuple3@\/@Tuple4@: shared unboxed-tuple carriers
+--   with @Object@ fields @f0@.. (wider arities ride @Object[]@).
+-- * @HsArr@: @Object[] arr@ backing @Array#@\/@SmallArray#@\/
+--   @MutableArray#@ (elements boxed; the backend unboxes per result rep).
+-- * @HsMVar@: @Object val@ cell backing @MVar#@ take\/put.
+-- * @HsTVar@: @Object val@ cell backing @TVar#@ (STM commit is a stub).
+-- * @HsWeak@: @Object key\/val\/fin@ backing @Weak#@ (never finalized).
+-- * @HsStable@: @long h@ handle backing @StablePtr#@\/@StableName#@.
+-- * @HsBigNat@: @byte[] digits@ backing @BigNat@ literals.
 -- * @HsExn extends RuntimeException@: @Object payload@ plus a
 --   @fillInStackTrace@ that returns @this@.
+--
+-- Foreign @ccall@\/@primcall@ sites need no RTS class: each site
+-- lowers inline to an argument-evaluating stub returning the type
+-- default (dynamic calls use the same stub shape).
 module JvmPureRtsGen
   ( pureRtsClasses
   , rtsSelfCheck
@@ -91,6 +104,12 @@ assembled =
   , build "bridge/rt/Tuple4" objCls 0x0021 tuple4Fields [tupleCtor "bridge/rt/Tuple4" 4]
   , build "bridge/rt/MutVar" objCls 0x0021 mutFields [mutCtor]
   , build "bridge/rt/ByteArr" objCls 0x0021 byteFields [byteCtor]
+  , build "bridge/rt/HsArr" objCls 0x0021 hsArrFields [hsArrCtor]
+  , build "bridge/rt/HsMVar" objCls 0x0021 hsCellFields [hsCellCtor "bridge/rt/HsMVar"]
+  , build "bridge/rt/HsTVar" objCls 0x0021 hsCellFields [hsCellCtor "bridge/rt/HsTVar"]
+  , build "bridge/rt/HsWeak" objCls 0x0021 hsWeakFields [hsWeakCtor]
+  , build "bridge/rt/HsStable" objCls 0x0021 hsStableFields [hsStableCtor]
+  , build "bridge/rt/HsBigNat" objCls 0x0021 hsBigNatFields [hsBigNatCtor]
   , build "bridge/rt/HsExn" rtExnCls 0x0021 hsexnFields hsexnMethods
   ]
   where
@@ -321,6 +340,63 @@ byteCtor :: AsmMethod
 byteCtor = mkMethod "<init>" "(I)V" 0x0001 2 [VRef, VInt]
   [ OLoadRef 0, OInvokeSpecial objCls "<init>" "()V"
   , OLoadRef 0, OLoadInt 1, ONewArrayRaw 8, OPutField "bridge/rt/ByteArr" "bytes" "[B"
+  , OReturn
+  ]
+
+hsArrFields :: [FieldSpec]
+hsArrFields = [("arr", objArrDesc, 0x0001)]
+
+hsArrCtor :: AsmMethod
+hsArrCtor = mkMethod "<init>" ("(" ++ objArrDesc ++ ")V") 0x0001 2 [VRef, VRef]
+  [ OLoadRef 0, OInvokeSpecial objCls "<init>" "()V"
+  , OLoadRef 0, OLoadRef 1, OPutField "bridge/rt/HsArr" "arr" objArrDesc
+  , OReturn
+  ]
+
+hsCellFields :: [FieldSpec]
+hsCellFields = [("val", objDesc, 0x0001)]
+
+hsCellCtor :: String -> AsmMethod
+hsCellCtor _cls = mkMethod "<init>" "()V" 0x0001 1 [VRef]
+  [ OLoadRef 0, OInvokeSpecial objCls "<init>" "()V"
+  , OReturn
+  ]
+
+hsWeakFields :: [FieldSpec]
+hsWeakFields =
+  [ ("key", objDesc, 0x0001)
+  , ("val", objDesc, 0x0001)
+  , ("fin", objDesc, 0x0001)
+  ]
+
+hsWeakCtor :: AsmMethod
+hsWeakCtor = mkMethod "<init>" desc 0x0001 4 (replicate 4 VRef) ops
+  where
+    desc = "(" ++ objDesc ++ objDesc ++ objDesc ++ ")V"
+    ops = [OLoadRef 0, OInvokeSpecial objCls "<init>" "()V"]
+      ++ concat
+        [ [OLoadRef 0, OLoadRef (i + 1), OPutField "bridge/rt/HsWeak" field objDesc]
+        | (i, field) <- zip [0 ..] ["key", "val", "fin"]
+        ]
+      ++ [OReturn]
+
+hsStableFields :: [FieldSpec]
+hsStableFields = [("h", "I", 0x0001)]
+
+hsStableCtor :: AsmMethod
+hsStableCtor = mkMethod "<init>" "(I)V" 0x0001 2 [VRef, VRef]
+  [ OLoadRef 0, OInvokeSpecial objCls "<init>" "()V"
+  , OLoadRef 0, OLoadInt 1, OPutField "bridge/rt/HsStable" "h" "I"
+  , OReturn
+  ]
+
+hsBigNatFields :: [FieldSpec]
+hsBigNatFields = [("digits", "[B", 0x0001)]
+
+hsBigNatCtor :: AsmMethod
+hsBigNatCtor = mkMethod "<init>" "([B)V" 0x0001 2 [VRef, VRef]
+  [ OLoadRef 0, OInvokeSpecial objCls "<init>" "()V"
+  , OLoadRef 0, OLoadRef 1, OPutField "bridge/rt/HsBigNat" "digits" "[B"
   , OReturn
   ]
 
