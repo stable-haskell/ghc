@@ -249,6 +249,13 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/LinkerCondyBootstrap",
       // Slice 2 (ADR 0031): content-addressed condy/indy cross-SCC linking.
       "ghcjvm/rts/CasLinkBootstrap",
+      // Wave 32E: fault-reverting speculative-thunk-elision bootstrap (one
+      // int static arg = dense speculation slot, ()Closure call-site type).
+      "ghcjvm/rts/SpeculativeEvalBootstrap",
+      // Wave 33B: Valhalla value-carrier factories (PEA-friendly final
+      // carriers plus preview value-class synthesis; identity-sensitive
+      // StableName#-keyed types stay boxed by the carrier guard).
+      "ghcjvm/rts/ValhallaValueCarriers",
       "ghcjvm/rts/BigNatOps",
       // Wave 33F: synchronous evaluated-IS/IP/IN helpers called by the
       // emitIntegerCallSite medium path (pure Java, no new capabilities).
@@ -588,6 +595,17 @@ public final class Loader extends ClassLoader {
                 + ": CAS bootstrap argument must be a single CONSTANT_Integer, got "
                 + importArgKinds(bsm.arguments()));
           }
+        } else if ("ghcjvm/rts/SpeculativeEvalBootstrap".equals(bsmOwner)) {
+          // Wave 32E: speculation bootstraps take exactly one
+          // CONSTANT_Integer (the dense speculation slot id). MethodHandle,
+          // MethodType, Class, String, and Dynamic bootstrap arguments are
+          // refused: no guest-supplied handle constant can reach a bootstrap.
+          if (bsm.arguments().size() != 1
+              || !(bsm.arguments().get(0) instanceof IntegerEntry)) {
+            throw new Rejected(internalName
+                + ": speculation bootstrap argument must be a single CONSTANT_Integer, got "
+                + importArgKinds(bsm.arguments()));
+          }
         } else {
           for (var arg : bsm.arguments()) {
             if (!(arg instanceof IntegerEntry)) {
@@ -611,6 +629,12 @@ public final class Loader extends ClassLoader {
         if ("ghcjvm/rts/CafBootstrap".equals(bsmOwner)
             && !"()Ljava/lang/Object;".equals(indy.nameAndType().type().stringValue())) {
           throw new Rejected(internalName + ": CafBootstrap call-site type must be ()Ljava/lang/Object;, got "
+              + indy.nameAndType().type().stringValue());
+        }
+        if ("ghcjvm/rts/SpeculativeEvalBootstrap".equals(bsmOwner)
+            && !"()Ljava/lang/Object;".equals(indy.nameAndType().type().stringValue())) {
+          throw new Rejected(internalName + ": SpeculativeEvalBootstrap call-site type must be "
+              + "()Ljava/lang/Object;, got "
               + indy.nameAndType().type().stringValue());
         }
         if ("ghcjvm/rts/CasLinkBootstrap".equals(bsmOwner)) {
@@ -1247,9 +1271,10 @@ public final class Loader extends ClassLoader {
    * {@code ghcjvm/rts/CafBootstrap} (mutable CAF loads),
    * {@code ghcjvm/rts/LinkerCondyBootstrap} (settled immutable condy), or
    * {@code ghcjvm/rts/CasLinkBootstrap} (CAS cross-SCC condy/indy, ADR 0031),
-   * each with an allowlisted name and one of the exact bootstrap
-   * descriptors. Anything else (LambdaMetafactory, JDK/RTS methods, guest
-   * methods, virtual/interface/special kinds) is refused.
+   * or {@code ghcjvm/rts/SpeculativeEvalBootstrap} (Wave 32E speculative
+   * thunk elision indy), each with an allowlisted name and one of the
+   * exact bootstrap descriptors. Anything else (LambdaMetafactory, JDK/RTS
+   * methods, guest methods, virtual/interface/special kinds) is refused.
    */
   private static void checkBootstrapHandle(String owner, MethodHandleEntry mh) throws Rejected {
     if (mh.kind() != 6) {
@@ -1313,9 +1338,20 @@ public final class Loader extends ClassLoader {
       }
       return;
     }
+    if ("ghcjvm/rts/SpeculativeEvalBootstrap".equals(handleOwner)) {
+      if (!SpeculativeEvalBootstrap.ALLOWED_BOOTSTRAPS.contains(name)) {
+        throw new Rejected(owner + ": method handle names unknown speculation bootstrap " + name);
+      }
+      if (!SPEC_BOOTSTRAP_DESCS.contains(desc)) {
+        throw new Rejected(owner + ": method handle has bad speculation bootstrap descriptor "
+            + desc);
+      }
+      return;
+    }
     throw new Rejected(owner + ": method handle owner must be ghcjvm/rts/ApplyBootstrap, "
         + "ghcjvm/rts/FfiDowncallBootstrap, ghcjvm/rts/ImportBootstrap, ghcjvm/rts/CafBootstrap, "
-        + "ghcjvm/rts/LinkerCondyBootstrap, or ghcjvm/rts/CasLinkBootstrap, got " + handleOwner);
+        + "ghcjvm/rts/LinkerCondyBootstrap, ghcjvm/rts/CasLinkBootstrap, "
+        + "or ghcjvm/rts/SpeculativeEvalBootstrap, got " + handleOwner);
   }
 
   /** The two exact bootstrap descriptors (zero or one int shape flag). */
@@ -1372,6 +1408,16 @@ public final class Loader extends ClassLoader {
   private static final Set<String> CAS_BOOTSTRAP_DESCS = Set.of(
       CasLinkBootstrap.CONDY_DESC, CasLinkBootstrap.INDY_DESC);
 
+  /**
+   * Wave 32E: the one exact speculation bootstrap descriptor ({@code
+   * (Lookup, String, MethodType, int) CallSite}): the trailing int is the
+   * dense speculation slot, passed as one {@code CONSTANT_Integer} static
+   * argument. The single source of truth is {@link
+   * SpeculativeEvalBootstrap#BOOTSTRAP_DESC}.
+   */
+  private static final Set<String> SPEC_BOOTSTRAP_DESCS = Set.of(
+      SpeculativeEvalBootstrap.BOOTSTRAP_DESC);
+
   private static void descriptor(String owner, String prefix, String desc) throws Rejected {
     // ADR 0012 §1a/§1c plus Wave 22B: the exact bootstrap descriptors name
     // only the bootstrap linkage types (Lookup/String/MethodType/int/Class/
@@ -1384,7 +1430,8 @@ public final class Loader extends ClassLoader {
     // allowlisting java/lang/invoke or java/lang/Class.
     if (BOOTSTRAP_DESCS.contains(desc) || FFI_BOOTSTRAP_DESCS.contains(desc)
         || IMPORT_BOOTSTRAP_DESCS.contains(desc) || CAF_BOOTSTRAP_DESCS.contains(desc)
-        || CONDY_BOOTSTRAP_DESCS.contains(desc) || CAS_BOOTSTRAP_DESCS.contains(desc)) {
+        || CONDY_BOOTSTRAP_DESCS.contains(desc) || CAS_BOOTSTRAP_DESCS.contains(desc)
+        || SPEC_BOOTSTRAP_DESCS.contains(desc)) {
       return;
     }
     try {

@@ -1691,6 +1691,313 @@ public final class OptimisticEval {
     return arg;
   }
 
+  // --------------------------------- Tier-3 fault-reverting speculation (W32E)
+
+  /**
+   * Wave 32E Tier-3 node budget: speculative bodies above 32 nodes stay
+   * lazy. Tier-3 covers the {@code (16, 32]} band Tier-2 cannot discharge
+   * statically: the shape is pure with every fault revertible (arithmetic,
+   * div-zero, {@code raise#}, forcing an unevaluated reference), so the
+   * {@link ghcjvm.rts.SpeculationProfiler} fast path may evaluate it under
+   * bounded fuel and materialize the exact lazy {@code Thunk} on any abort.
+   * Admission never changes Tier-1/Tier-2 behavior: {@link #classify} does
+   * not consult this section.
+   */
+  public static final int TIER3_NODE_BUDGET = 32;
+
+  /**
+   * Wave 32E: primops whose only faults revert cleanly at runtime. The
+   * integer division/remainder family faults exclusively with
+   * divide-by-zero (reverted to the lazy {@code Thunk}, preserving {@code
+   * const 42 (1 `div` 0) == 42}); {@code raise#} raises a pure Haskell
+   * error value (likewise reverted). Every other non-total primop (IO, STM,
+   * {@code MVar}, {@code raiseIO#}, FFI, array/addr writes, tick) has
+   * observable effects fuel-reversion cannot undo and stays lazy.
+   */
+  static final Set<String> TIER3_REVERTIBLE_PRIMOPS = Set.of(
+      "quotInt#", "remInt#", "quotInt64#", "remInt64#", "quotWord#", "remWord#",
+      "raise#");
+
+  /** True for a primop whose faults revert cleanly under Tier-3 speculation. */
+  public static boolean isTier3RevertiblePrimop(String name) {
+    return TIER3_REVERTIBLE_PRIMOPS.contains(name);
+  }
+
+  /**
+   * Wave 32E Tier-3 admission result. Pure AST analysis over JSTG: {@code
+   * admit} is true only for fuel-bounded pure trees whose every fault is
+   * runtime-revertible. The reason is machine-readable ({@code tier3:...}).
+   */
+  public record Tier3Result(boolean admit, String reason) {
+    static Tier3Result admit(String reason) {
+      return new Tier3Result(true, "tier3:" + reason);
+    }
+
+    static Tier3Result reject(String reason) {
+      return new Tier3Result(false, "tier3:" + reason);
+    }
+  }
+
+  /**
+   * Wave 32E: classify one thunk right-hand side for fault-reverting
+   * runtime speculation. Never throws: unexpected shapes reject (stay lazy).
+   * This entry point is independent of {@link #classify}: Tier-1 and Tier-2
+   * decisions are 100% unchanged.
+   */
+  public static Tier3Result classifyTier3(Expr body, Ctx ctx) {
+    try {
+      if (!isEnabled()) {
+        return Tier3Result.reject("disabled");
+      }
+      if (mentions(body, ctx.selfKey())) {
+        return Tier3Result.reject("self-reference");
+      }
+      int[] fuel = {TIER3_NODE_BUDGET};
+      if (isTier3Tree(body, Map.of(), ctx, fuel)) {
+        return Tier3Result.admit("fault-reverting-pure");
+      }
+      return Tier3Result.reject("non-speculative-shape");
+    } catch (RuntimeException e) {
+      return Tier3Result.reject("analysis-error");
+    }
+  }
+
+  /** Wave 32E: shorthand for {@code classifyTier3(body, ctx).admit()}. */
+  public static boolean isTier3SpeculativeCandidate(Expr body, Ctx ctx) {
+    return classifyTier3(body, ctx).admit();
+  }
+
+  /**
+   * True when {@code e} evaluates a fuel-bounded pure tree with no
+   * observable side effects. Unlike Tier-1, bare references to unevaluated
+   * locals, division by an unproven divisor, and {@code raise#} are
+   * admitted: forcing may bounce, fault, or raise, and the runtime reverts
+   * to the exact lazy {@code Thunk} under bounded fuel, so bottom is
+   * preserved bit-for-bit. Calls, ticks, and effect primops are rejected.
+   */
+  private static boolean isTier3Tree(Expr e, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (e instanceof ConE con) {
+      return isTier3Con(con, env, ctx);
+    }
+    if (e instanceof App app) {
+      if (!app.args().isEmpty()) {
+        return false;
+      }
+      return isTier3Loadable(app.fun(), env, ctx);
+    }
+    if (e instanceof LitE) {
+      return true;
+    }
+    if (e instanceof OpE op) {
+      return isTier3Primop(op, env, ctx);
+    }
+    if (e instanceof CaseE c) {
+      return isTier3Case(c, env, ctx, fuel);
+    }
+    if (e instanceof LetE let) {
+      return isTier3ConLet(let, env, ctx, fuel);
+    }
+    return false;
+  }
+
+  /**
+   * A bare load is speculable when it names an available local (evaluated
+   * or not — forcing may bounce and revert under fuel) or an admitted
+   * static program reference.
+   */
+  private static boolean isTier3Loadable(Ident var, Map<String, Alias> env, Ctx ctx) {
+    Alias a = env.get(var.key());
+    if (a != null) {
+      return !a.word();
+    }
+    if (!var.isLocal()) {
+      return ctx.staticRefs().contains(var.key());
+    }
+    return ctx.availableKeys().contains(var.key())
+        && Boolean.TRUE.equals(ctx.refOf().get(var.key()));
+  }
+
+  /** True for a boxed constructor allocation over available arguments. */
+  private static boolean isTier3Con(ConE con, Map<String, Alias> env, Ctx ctx) {
+    Constructor desc = ctx.ctors().get(con.con().key());
+    if (desc == null || desc.unboxed() != null || desc.fieldReps() == null) {
+      return false;
+    }
+    List<Rep> fields = desc.fieldReps();
+    if (con.args().size() != fields.size()) {
+      return false;
+    }
+    for (int i = 0; i < fields.size(); i++) {
+      Rep field = fields.get(i);
+      if (field == null || field.isVoid()) {
+        return false;
+      }
+      if (!checkArg(con.args().get(i), field.isRef(), env, ctx)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True for a whitelisted total primop over word-lane arguments, or a
+   * {@link #TIER3_REVERTIBLE_PRIMOPS} fault-revertible primop over
+   * available arguments (any divisor shape: a zero divisor reverts at
+   * runtime). Effect, control, and unregistered primops stay lazy.
+   */
+  private static boolean isTier3Primop(OpE op, Map<String, Alias> env, Ctx ctx) {
+    if (!"primop".equals(op.op().k())) {
+      return false;
+    }
+    if ("raise#".equals(op.op().name())) {
+      // Pure bottom: raises a Haskell error value with no prior effects.
+      // Admitted when the error payload is available; the runtime reverts
+      // to the lazy Thunk so `const 42 (error "boom") == 42` holds.
+      return op.args().size() == 1 && checkArg(op.args().get(0), true, env, ctx);
+    }
+    boolean revertible = isTier3RevertiblePrimop(op.op().name());
+    if (!revertible && !isTotalPrimop(op.op().name())) {
+      return false;
+    }
+    Primops.Spec spec = Primops.specOrNull(op.op().name());
+    if (spec == null || Primops.isControlEffect(op.op().name())) {
+      return false;
+    }
+    if (op.args().size() != spec.arity()) {
+      return false;
+    }
+    for (Rep rep : spec.argReps()) {
+      if (rep.isVoid()) {
+        return false;
+      }
+    }
+    int words = 0;
+    for (int i = 0; i < spec.resultReps().size(); i++) {
+      if (!spec.resultReps().get(i).isVoid()) {
+        words++;
+        if (spec.resultIsRef(i)) {
+          return false;
+        }
+      }
+    }
+    if (words != 1) {
+      return false;
+    }
+    for (int i = 0; i < op.args().size(); i++) {
+      if (!checkArg(op.args().get(i), spec.argIsRef(i), env, ctx)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Tier-3 case: a Tier-3 scrutinee with every alternative Tier-3. */
+  private static boolean isTier3Case(CaseE c, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    boolean scrutOk;
+    if (c.scrut() instanceof App scrut && scrut.args().isEmpty()) {
+      scrutOk = isTier3Loadable(scrut.fun(), env, ctx) || isTier3Word(c.scrut(), env, ctx, fuel);
+    } else {
+      scrutOk = isTier3Word(c.scrut(), env, ctx, fuel);
+    }
+    if (!scrutOk) {
+      return false;
+    }
+    Map<String, Alias> inner = new HashMap<>(env);
+    if (isValueBinder(c.binder())) {
+      if (c.binder().reps().size() != 1 || c.binder().reps().get(0).isVoid()) {
+        return false;
+      }
+      inner.put(c.binder().id().key(),
+          new Alias(c.binder().reps().get(0).isRef() ? false : true, null));
+    }
+    for (Alt alt : c.alts()) {
+      if (fuel[0]-- <= 0) {
+        return false;
+      }
+      if (!alt.c().equals("lit") && !alt.c().equals("data") && !alt.c().equals("default")) {
+        return false;
+      }
+      Map<String, Alias> altEnv = new HashMap<>(inner);
+      for (Binder binder : alt.binders()) {
+        if (!isValueBinder(binder) || binder.reps().size() != 1
+            || binder.reps().get(0).isVoid()) {
+          return false;
+        }
+        altEnv.put(binder.id().key(),
+            new Alias(binder.reps().get(0).isRef() ? false : true, null));
+      }
+      if (alt.lit() == null && alt.c().equals("lit")) {
+        return false;
+      }
+      if (!isTier3Tree(alt.rhs(), altEnv, ctx, fuel)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Tier-3 non-recursive {@code LetE} of {@code ConRhs} (STG/JSTG ANF boxes,
+   * WHNF by construction) around a Tier-3 body.
+   */
+  private static boolean isTier3ConLet(LetE let, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (let.rec() || let.noEscape() || let.binds().isEmpty()) {
+      return false;
+    }
+    Map<String, Alias> inner = new HashMap<>(env);
+    for (Bind b : let.binds()) {
+      if (fuel[0]-- <= 0) {
+        return false;
+      }
+      if (!(b.rhs() instanceof ConRhs con)) {
+        return false;
+      }
+      if (b.binder().reps().size() != 1 || b.binder().reps().get(0).isVoid()
+          || !b.binder().reps().get(0).isRef()) {
+        return false;
+      }
+      if (!isTier3Con(new ConE(con.con(), con.args(), List.of()), inner, ctx)) {
+        return false;
+      }
+      inner.put(b.binder().id().key(), new Alias(false, con.con().key()));
+    }
+    return isTier3Tree(let.body(), inner, ctx, fuel);
+  }
+
+  /**
+   * True when {@code e} evaluates a word with no divergence, throw, or
+   * effects beyond a revertible fault: an available word local, a word
+   * literal, or a Tier-3 primop over word arguments.
+   */
+  private static boolean isTier3Word(Expr e, Map<String, Alias> env, Ctx ctx, int[] fuel) {
+    if (fuel[0]-- <= 0) {
+      return false;
+    }
+    if (e instanceof App app && app.args().isEmpty()) {
+      Alias a = env.get(app.fun().key());
+      if (a != null) {
+        return a.word();
+      }
+      if (!app.fun().isLocal() || !ctx.availableKeys().contains(app.fun().key())) {
+        return false;
+      }
+      return Boolean.FALSE.equals(ctx.refOf().get(app.fun().key()));
+    }
+    if (e instanceof LitE lit) {
+      return litBank(lit.lit()) == 0;
+    }
+    if (e instanceof OpE op) {
+      return isTier3Primop(op, env, ctx);
+    }
+    return false;
+  }
+
   /** True when {@code key} occurs anywhere in {@code e} (conservative). */
   private static boolean mentions(Expr e, String key) {
     return mentions(e, key, new int[] {100000});
