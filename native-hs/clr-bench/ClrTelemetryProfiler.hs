@@ -1,0 +1,339 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @ClrTelemetryProfiler@: static CIL bytecode and dynamic
+-- @CilSimOracle@ differential profiler for the 'ClrBenchCorpus' kernels.
+--
+-- For one kernel and one pass level (@-O0@ or 6-pass 'MstgOpt'), the
+-- profiler runs the full lowering chain
+--
+-- @
+-- MstgModule -> MstgOpt -> MstgToCilDll -> .dll bytes
+-- @
+--
+-- and records:
+--
+-- * static PE32+\/CIL inspection of the emitted @.dll@: exact @.text@
+--   CIL byte size (summed @mbiCodeSize@ over verified method bodies),
+--   @tail.@ (@0xFE 0x14@) prefix count, @volatile.@ (@0xFE 0x13@)
+--   prefix count (both via decoded 'DecodedInstr' names, which the
+--   'PeCliVerifier' decoder names @"tail."@\/@"volatile."@), entry-point
+--   @maxstack@, method counts, and @ValueTuple2@\/@ConTmcR2@
+--   name occurrences in the DLL image (UTF-8 type-name hits: the
+--   unboxed-pair carrier and the TMC destination-passing tail cell
+--   emitted by the CIL lowerer);
+-- * dynamic execution via 'CilSimOracle' ('evalMethod' on the resolved
+--   entry method) checked against 'MstgEval' ('evalModuleCount', which
+--   additionally reports thunk forces, a genuine dynamic count);
+-- * 'MstgOpt' node differentials ('NodeCounts' over the optimized
+--   modules: heap allocation sites, virtualized constructors, unboxed
+--   returns, pure-recursive calls, TMC loops, charge accounting).
+--
+-- 'CilSimOracle' exposes no step\/allocation\/depth counters (its public
+-- interface returns only the 'OracleValue'), so dynamic CIL counters are
+-- represented by the two genuinely observable dynamic quantities --
+-- 'MstgEval' thunk forces and 'CilSimOracle' value receipts -- alongside
+-- exact static decoded-CIL sizes. Every report records
+-- @"execution_mode": "cil-sim-oracle"@ ('INV-TEST-002'); the live
+-- CoreCLR mode (@\"live-dotnet\"@) is selected only when a @dotnet@
+-- runtime binary is supplied and probes runnable (see 'executionModeFor').
+module ClrTelemetryProfiler
+  ( PassLevel (..)
+  , passLevelName
+  , passLevelVariant
+  , StaticMetrics (..)
+  , NodeCounts (..)
+  , zeroNodes
+  , addNodes
+  , countNodes
+  , heapAllocSites
+  , KernelTelemetry (..)
+  , optimizeKernel
+  , compileKernel
+  , staticMetrics
+  , evalKernelValue
+  , resolveEntryMethod
+  , oracleKernelValue
+  , profileKernel
+  , executionModeFor
+  , cilSimOracleMode
+  , liveDotnetMode
+  ) where
+
+import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
+import Data.Char (toLower)
+import Data.List (isInfixOf)
+import MstgAst
+import MstgEval (EvalError (..), evalModuleCount)
+import qualified MstgEval
+import MstgLint (LintError (..))
+import MstgOpt (defaultPipeline, defaultOptEnv, runMstgPipeline)
+import MstgToCilDll (evalBridgeMethod, mstgToDll, verifyBridgeDllSummary)
+import CilSimOracle (OracleValue (..))
+import PeCliVerifier
+  ( DllSummary (..)
+  , DecodedInstr (..)
+  , MethodBodyInfo (..)
+  , listMethods
+  )
+
+-- ---------------------------------------------------------------------------
+-- Pass levels and execution modes
+-- ---------------------------------------------------------------------------
+
+-- | Optimizer pass level under comparison.
+data PassLevel = Opt0 | Opt6
+  deriving (Eq, Show)
+
+-- | Short pass-level name for reports.
+passLevelName :: PassLevel -> String
+passLevelName Opt0 = "0-pass (-O0)"
+passLevelName Opt6 = "6-pass (MstgOpt)"
+
+-- | Dashboard variant token.
+passLevelVariant :: PassLevel -> String
+passLevelVariant Opt0 = "opt0"
+passLevelVariant Opt6 = "opt6"
+
+-- | Provenance label for oracle-based (deterministic, simulated) runs.
+cilSimOracleMode :: String
+cilSimOracleMode = "cil-sim-oracle"
+
+-- | Provenance label selected when a @dotnet@ runtime binary probes live.
+liveDotnetMode :: String
+liveDotnetMode = "live-dotnet"
+
+-- | Execution mode for a run: 'liveDotnetMode' iff a @dotnet@ binary path
+-- was supplied (the caller must have probed it runnable first),
+-- otherwise 'cilSimOracleMode'.
+executionModeFor :: Maybe FilePath -> String
+executionModeFor Nothing = cilSimOracleMode
+executionModeFor (Just _) = liveDotnetMode
+
+-- ---------------------------------------------------------------------------
+-- Static CIL metrics
+-- ---------------------------------------------------------------------------
+
+-- | Static inspection of one verified @.dll@.
+data StaticMetrics = StaticMetrics
+  { smCilBytes :: Int
+  , smInstrs :: Int
+  , smTail :: Int
+  , smVolatile :: Int
+  , smValuetupleHits :: Int
+  , smTmcHits :: Int
+  , smMethods :: Int
+  , smMaxStack :: Int
+  } deriving (Eq, Show)
+
+-- | Count non-overlapping occurrences of a UTF-8 needle in DLL bytes.
+countSub :: ByteString -> ByteString -> Int
+countSub needle hay
+  | BS.null needle = 0
+  | otherwise = go hay 0
+  where
+    go rest n
+      | BS.null rest = n
+      | otherwise =
+          case BS.breakSubstring needle rest of
+            (_, after)
+              | BS.null after -> n
+              | otherwise -> go (BS.drop (BS.length needle) after) (n + 1)
+
+-- | Static metrics for verified @.dll@ bytes.
+staticMetrics :: ByteString -> Either String StaticMetrics
+staticMetrics dll = do
+  summary <- verifyBridgeDllSummary dll
+  let bodies = dsMethodBodies summary
+      instrs = concatMap mbiInstrs bodies
+      isTail i = diName i == "tail."
+      isVol i = diName i == "volatile."
+      stacks = map mbiMaxStack bodies
+  return
+    StaticMetrics
+      { smCilBytes = sum (map mbiCodeSize bodies)
+      , smInstrs = length instrs
+      , smTail = length (filter isTail instrs)
+      , smVolatile = length (filter isVol instrs)
+      , smValuetupleHits = countSub (mkAscii "ValueTuple2") dll
+      , smTmcHits = countSub (mkAscii "ConTmcR2") dll
+      , smMethods = length (listMethods summary)
+      , smMaxStack = if null stacks then 0 else maximum stacks
+      }
+  where
+    mkAscii = BS.pack . map (fromIntegral . fromEnum)
+
+-- ---------------------------------------------------------------------------
+-- Optimizer node counts
+-- ---------------------------------------------------------------------------
+
+-- | Syntactic 'MstgOpt' node census over one module.
+data NodeCounts = NodeCounts
+  { ncCon :: Int
+  , ncAllocCon :: Int
+  , ncVirtualCon :: Int
+  , ncUnboxedRet :: Int
+  , ncPureRec :: Int
+  , ncDirectCall :: Int
+  , ncTmc :: Int
+  , ncCharge :: Int
+  , ncAllocSel :: Int
+  } deriving (Eq, Show)
+
+-- | Empty census.
+zeroNodes :: NodeCounts
+zeroNodes = NodeCounts 0 0 0 0 0 0 0 0 0
+
+-- | Add two censuses.
+addNodes :: NodeCounts -> NodeCounts -> NodeCounts
+addNodes a b =
+  NodeCounts
+    { ncCon = ncCon a + ncCon b
+    , ncAllocCon = ncAllocCon a + ncAllocCon b
+    , ncVirtualCon = ncVirtualCon a + ncVirtualCon b
+    , ncUnboxedRet = ncUnboxedRet a + ncUnboxedRet b
+    , ncPureRec = ncPureRec a + ncPureRec b
+    , ncDirectCall = ncDirectCall a + ncDirectCall b
+    , ncTmc = ncTmc a + ncTmc b
+    , ncCharge = ncCharge a + ncCharge b
+    , ncAllocSel = ncAllocSel a + ncAllocSel b
+    }
+
+-- | Heap allocation sites: plain plus publication-tagged constructors.
+heapAllocSites :: NodeCounts -> Int
+heapAllocSites nc = ncCon nc + ncAllocCon nc
+
+-- | Census over a whole module.
+countNodes :: MstgModule -> NodeCounts
+countNodes mm = foldl addNodes zeroNodes (map nodesItem (mstgItems mm))
+  where
+    nodesItem (MBindGroup _ binds) = foldl addNodes zeroNodes (map nodesBind binds)
+    nodesItem (MStringItem _ _) = zeroNodes
+    nodesBind (MstgBind _ rhs) = nodesRhs rhs
+    nodesRhs (MClosure _ _ _ _ body _ _) = nodesExpr body
+    nodesRhs (MThunk body) = nodesExpr body
+    nodesRhs (MSingleEntry body) = nodesExpr body
+    nodesRhs (MConRhs _ _ _ _) = zeroNodes {ncCon = 1}
+    nodesRhs (MSelector _ _ _) = zeroNodes
+    nodesExpr expr = case expr of
+      MApp _ _ -> zeroNodes
+      MVar _ -> zeroNodes
+      MLit _ -> zeroNodes
+      MCon _ _ -> zeroNodes {ncCon = 1}
+      MOp _ _ _ _ -> zeroNodes
+      MCase scrut _ _ alts ->
+        foldl addNodes (nodesExpr scrut) [nodesExpr rhs | MstgAlt _ _ rhs <- alts]
+      MLet _ binds body ->
+        foldl addNodes (nodesExpr body) (map nodesBind binds)
+      MLetNoEscape _ binds body ->
+        foldl addNodes (nodesExpr body) (map nodesBind binds)
+      MTick _ body -> nodesExpr body
+      MDirectCall _ _ _ -> zeroNodes {ncDirectCall = 1}
+      MPureRecCall _ _ _ _ -> zeroNodes {ncPureRec = 1}
+      MUnboxedReturn _ _ -> zeroNodes {ncUnboxedRet = 1}
+      MAllocCon _ _ _ -> zeroNodes {ncAllocCon = 1}
+      MAllocSelector _ _ _ -> zeroNodes {ncAllocSel = 1}
+      MSpeculativeEval _ fast fallback -> addNodes (nodesExpr fast) (nodesExpr fallback)
+      MRegionVirtualCon _ _ -> zeroNodes {ncVirtualCon = 1}
+      MTmcLoop _ _ nil _ _ _ -> addNodes (zeroNodes {ncTmc = 1}) (nodesExpr nil)
+      MManagedSlice _ _ _ -> zeroNodes
+      MSimdCountedLoop _ _ _ body -> nodesExpr body
+      MMakeHaskellWeak _ _ _ -> zeroNodes
+      MChargeBytes _ body -> addNodes (zeroNodes {ncCharge = 1}) (nodesExpr body)
+
+-- ---------------------------------------------------------------------------
+-- Compile / evaluate / execute one kernel at one pass level
+-- ---------------------------------------------------------------------------
+
+-- | Run the pass pipeline for a level under the @clr10@ profile with
+-- lint boundaries. Any violation fails closed with the offending scope.
+optimizeKernel :: MstgModule -> PassLevel -> Either String MstgModule
+optimizeKernel mm level = case runMstgPipeline env passes mm of
+  Left errs -> Left ("opt " ++ passLevelName level ++ " lint: " ++ unlines (map showLint (take 3 errs)))
+  Right mm2 -> Right mm2
+  where
+    env = defaultOptEnv clr10Profile
+    passes = case level of
+      Opt0 -> []
+      Opt6 -> defaultPipeline
+    showLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err
+
+-- | Optimize then lower to verified PE32+\/CIL @.dll@ bytes.
+compileKernel :: MstgModule -> PassLevel -> Either String (MstgModule, ByteString)
+compileKernel mm level = do
+  opt <- optimizeKernel mm level
+  case mstgToDll opt of
+    Left why -> Left ("dll " ++ passLevelName level ++ ": " ++ why)
+    Right dll -> Right (opt, dll)
+
+-- | Evaluate the entry to WHNF and report the thunk-force count.
+evalKernelValue :: MstgModule -> MstgIdent -> Either String (Integer, Int)
+evalKernelValue mm entry = case evalModuleCount mm entry [] of
+  Left (EvalError why) -> Left ("MstgEval: " ++ why)
+  Right (MstgEval.VInt n, forces) -> Right (n, forces)
+  Right (val, _) -> Left ("MstgEval: entry did not return an integer: " ++ show val)
+
+-- | Resolve the CIL entry method for a kernel: exact match first, then
+-- the unique MethodDef whose name contains the entry base name
+-- (case-insensitive). Fails closed on zero or ambiguous matches.
+resolveEntryMethod :: ByteString -> String -> Either String String
+resolveEntryMethod dll base = do
+  summary <- verifyBridgeDllSummary dll
+  let methods = listMethods summary
+      lowerBase = map toLower base
+      isDef (_, tok) = (tok `div` 0x01000000) == 0x06
+      defs = filter isDef methods
+      approx match = lowerBase `isInfixOf` map toLower (stripArity match)
+      stripArity = id
+      exact = [n | (n, _) <- defs, map toLower n == lowerBase]
+      cands = [n | (n, _) <- defs, approx n]
+  case exact of
+    (n : _) -> Right n
+    [] -> case cands of
+      [] -> Left ("oracle: no method matching entry " ++ base ++ " in [" ++ unwords (map fst methods) ++ "]")
+      [n] -> Right n
+      ns -> Left ("oracle: ambiguous entry " ++ base ++ ": " ++ unwords ns)
+
+-- | Execute one kernel entry on the object-heap CIL oracle.
+oracleKernelValue :: ByteString -> String -> Either String Integer
+oracleKernelValue dll base = do
+  name <- resolveEntryMethod dll base
+  case evalBridgeMethod dll name [] of
+    Left why -> Left ("CilSimOracle " ++ base ++ " (" ++ name ++ "): " ++ why)
+    Right (VInt n) -> Right n
+    Right val -> Left ("CilSimOracle " ++ base ++ ": non-integer result: " ++ show val)
+
+-- ---------------------------------------------------------------------------
+-- Whole-kernel telemetry
+-- ---------------------------------------------------------------------------
+
+-- | Everything measured for one kernel at one pass level.
+data KernelTelemetry = KernelTelemetry
+  { ktLevel :: PassLevel
+  , ktModule :: MstgModule
+  , ktDll :: ByteString
+  , ktEval :: (Integer, Int)
+  , ktOracle :: Integer
+  , ktStatic :: StaticMetrics
+  , ktNodes :: NodeCounts
+  } deriving (Eq, Show)
+
+-- | Profile one entry module at one pass level: optimize, emit the
+-- @.dll@, evaluate with 'MstgEval', execute with 'CilSimOracle', and
+-- inspect the verified bytes. Any stage failing closes the whole
+-- kernel with its reason.
+profileKernel :: MstgModule -> MstgIdent -> PassLevel -> Either String KernelTelemetry
+profileKernel mm entry level = do
+  (opt, dll) <- compileKernel mm level
+  (val, forces) <- evalKernelValue opt entry
+  got <- oracleKernelValue dll (miName entry)
+  static <- staticMetrics dll
+  return
+    KernelTelemetry
+      { ktLevel = level
+      , ktModule = opt
+      , ktDll = dll
+      , ktEval = (val, forces)
+      , ktOracle = got
+      , ktStatic = static
+      , ktNodes = countNodes opt
+      }
