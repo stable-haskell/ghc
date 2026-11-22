@@ -1,0 +1,424 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Flag Sprawl Audit (`-Dghcjvm.*`, `GHC_*`, Compiler `-f*` Toggles)
+
+Source-verified inventory for the Flag Sprawl Audit & Branch Simplification pass (`TODO.md` lines 513-516). Every row below is extracted from live repository source by `scripts/audit_flag_sprawl.py`; the machine-readable contract is `docs/reports/flag-sprawl-registry.json`, and `audit_flag_sprawl.py --check` fails CI on any unregistered or drifted flag.
+
+## Method
+
+Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding `.git`, `.worktrees`, `.build`, `target`, `dist*`, `oracle`, `agent-scratch`, and the auditor's own `scripts/audit_flag_sprawl.py`, whose patterns and curated tables are not product ground truth). Production side = `jvm/*/src` (non-test paths), `native-hs/`, `scripts/`; test side = `jvm/*/test`, `tests/`, `Makefile`. Java properties match `Boolean.getBoolean` / `System.getProperty` / `Integer.getInteger` / `Long.getLong` (1- and 2-arg forms), `Boolean.parseBoolean(System.getProperty(..))`, bare `"ghcjvm.*"` literals (constant defs, docs), and `-Dghcjvm.*` CLI occurrences. Environment toggles match `System.getenv`, `lookupEnv`/`getEnv`, `os.environ`/`os.getenv`, shell `$VAR`/`${VAR}`, and `export`/`ifdef` sites. Compiler flags match `-fjvm-*`, `-fclr-*`, `--link-mode*`, `--opt-mstg*`, `-dmstg-*`, `-optjvm`/`-optclr`, `-fno-jvm-launcher`. Counts are per (file, line, role) occurrences; defaults are the first-seen (file, line) read default. Hot-path reads are production reads/mentions in `*/rts/src/*`, `*/compiler/src/*`, or `*Codegen*`/`*Thunk*`/`*Closure*`/ `*PAP*`/`*Stg*` files.
+
+## Summary
+
+| Bucket | Count | Meaning |
+| --- | --- | --- |
+| keep-user | 43 | Supported user-facing runtime/driver contract. |
+| keep-diagnostic | 58 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| retire-commit-default | 57 | Experimental wave/ISO switch; commit to one default, delete the branch. |
+| retire-dead | 213 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **371** | across 608 production references |
+
+| Kind | Count |
+| --- | --- |
+| sysprop | 108 |
+| env | 252 |
+| compiler-flag | 11 |
+
+## Priority Hot-Path Retirement Candidates
+
+Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot read` is the exact file:line to start the branch-deletion edit; the plan column names the concrete removal for the final hardening pass.
+
+| Rank | Flag | Hot reads | Prod refs | Default | First hot read | Deletion plan |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `ghcjvm.fastRuntime` | 25 | 25 | `false` | `jvm/rts/src/ghcjvm/rts/Apply.java:36` | Commit to `false`; delete the property lookup and the non-default branch guarded by `ghcjvm.fastRuntime`. |
+| 2 | `ghcjvm.rts.directThunkForce` | 4 | 4 | `true` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:22765` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.directThunkForce`. |
+| 3 | `ghcjvm.codegen.selectorThunk` | 3 | 3 | `true` | `jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:61` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.selectorThunk`. |
+| 4 | `ghcjvm.codegen.singleEntryThunk` | 3 | 3 | `true` | `jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java:64` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.singleEntryThunk`. |
+| 5 | `ghcjvm.rts.releaseBoundedTail` | 3 | 3 | `unset` | `jvm/rts/src/ghcjvm/rts/Fiber.java:3805` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.releaseBoundedTail`. |
+| 6 | `ghcjvm.rts.selectorThunk` | 3 | 3 | `true` | `jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:64` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.selectorThunk`. |
+| 7 | `ghcjvm.codegen.jvmDirect` | 2 | 2 | `unset` | `jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:126` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.jvmDirect`. |
+| 8 | `ghcjvm.codegen.jvmDirectMaxDepth` | 2 | 2 | `unset` | `jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:129` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.jvmDirectMaxDepth`. |
+| 9 | `ghcjvm.codegen.tailBudget` | 2 | 2 | `24` | `jvm/compiler/src/ghcjvm/compiler/ImmediateContAndTailLowering.java:60` | Commit to `24`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.tailBudget`. |
+| 10 | `ghcjvm.combSpec` | 2 | 2 | `true` | `jvm/rts/src/ghcjvm/rts/CombinatorSpecializer.java:118` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.combSpec`. |
+| 11 | `ghcjvm.jvmDirect.hoDevirt` | 2 | 2 | `unset` | `jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:464` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.jvmDirect.hoDevirt`. |
+| 12 | `ghcjvm.opt.jstg` | 2 | 2 | `default` | `jvm/compiler/src/ghcjvm/compiler/Main.java:76` | Commit to `default`; delete the property lookup and the non-default branch guarded by `ghcjvm.opt.jstg`. |
+| 13 | `ghcjvm.papSpec` | 2 | 2 | `true` | `jvm/rts/src/ghcjvm/rts/PapSpecializer.java:289` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.papSpec`. |
+| 14 | `ghcjvm.codegen.boundedDirectTail` | 1 | 1 | `unset` | `jvm/compiler/src/ghcjvm/compiler/ImmediateContAndTailLowering.java:57` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.boundedDirectTail`. |
+| 15 | `ghcjvm.codegen.cafBootstrap` | 1 | 1 | `unset` | `jvm/rts/src/ghcjvm/rts/CafBootstrap.java:93` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.cafBootstrap`. |
+
+## Full Sorted Inventory
+
+| Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 11 | 0 | 13 |
+| `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 3 | 2 | 0 | 0 |
+| `-fclr-main` | compiler-flag | keep-user | `unset (no explicit entry class)` | 4 | 2 | 0 | 0 |
+| `-fclr-ref` | compiler-flag | keep-user | `unset (no extra assembly references)` | 6 | 0 | 0 | 0 |
+| `-fclr-target` | compiler-flag | keep-user | `net10 (clr-unknown-net10; 8 accepted, 10 current)` | 8 | 0 | 0 | 0 |
+| `-fjvm-cp` | compiler-flag | keep-user | `[] (no extra classpath entries)` | 10 | 3 | 0 | 0 |
+| `-fjvm-launcher` | compiler-flag | keep-user | `false (opt-in; -fno-jvm-launcher forces false)` | 13 | 14 | 0 | 0 |
+| `-fjvm-target` | compiler-flag | keep-user | `25 (Java 25 baseline; releases below 25 refused by parseJvmTarget)` | 14 | 6 | 0 | 0 |
+| `-fno-jvm-launcher` | compiler-flag | keep-user | `n/a (negation of -fjvm-launcher)` | 1 | 1 | 0 | 0 |
+| `-optclr` | compiler-flag | keep-user | `[] (no extra CLR flags forwarded)` | 2 | 0 | 0 | 0 |
+| `-optjvm` | compiler-flag | keep-user | `[] (no extra JVM flags forwarded)` | 15 | 8 | 0 | 0 |
+| `GHC_BIN` | env | keep-diagnostic | `unset` | 2 | 10 | 2 | 0 |
+| `GHC_BOOTSTRAP_TIMEOUT` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_BUILD` | env | retire-dead | `unset` | 0 | 5 | 1 | 0 |
+| `GHC_BUILD_DIR` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_BUILD_REL` | env | retire-dead | `unset` | 0 | 17 | 2 | 0 |
+| `GHC_CLR_DAEMON_DIR` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_CLR_DAEMON_IDLE_SECS` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 0 |
+| `GHC_CONFIG_SHA256` | env | keep-diagnostic | `unset` | 2 | 1 | 1 | 0 |
+| `GHC_DAEMON` | env | keep-diagnostic | `unset` | 1 | 1 | 0 | 0 |
+| `GHC_DAEMON_COMPILER_ID` | env | keep-user | `unset` | 4 | 19 | 4 | 0 |
+| `GHC_DAEMON_SOCKET` | env | keep-user | `unset` | 3 | 18 | 2 | 0 |
+| `GHC_DAEMON_TARGET` | env | keep-user | `unset` | 3 | 21 | 4 | 0 |
+| `GHC_ENVIRONMENT` | env | keep-diagnostic | `unset` | 1 | 2 | 1 | 0 |
+| `GHC_JOBS` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_JVM_AGENT_CLEANUP` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
+| `GHC_JVM_AGENT_REPORT` | env | keep-diagnostic | `unset` | 1 | 5 | 0 | 0 |
+| `GHC_JVM_AGENT_RUN_ID` | env | keep-diagnostic | `unknown` | 1 | 2 | 0 | 0 |
+| `GHC_JVM_AOT_CACHE` | env | keep-user | `unset` | 13 | 10 | 0 | 4 |
+| `GHC_JVM_AOT_CACHE_DIR` | env | keep-diagnostic | `unset` | 2 | 1 | 0 | 0 |
+| `GHC_JVM_APP_JAR` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 3 |
+| `GHC_JVM_ARGV0` | env | keep-user | `unset` | 7 | 0 | 1 | 0 |
+| `GHC_JVM_ARITH_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_ARITH_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_ARITH_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_BCO_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_BCO_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_BCO_O0` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_BOOT_CAP` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_BOOT_CORPUS_LIST` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_BOOT_DOC` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_BOOT_DOCS` | env | retire-dead | `unset` | 0 | 6 | 0 | 0 |
+| `GHC_JVM_BOOT_REF` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_BOOT_SCHEMA` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
+| `GHC_JVM_BOOT_VALIDATOR_CLASSPATH_JSON` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_BOOT_VALIDATOR_JAVA` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_BOOT_VALIDATOR_JAVA_SHA256` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_BYTEARRAY_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_BYTEARRAY_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_BYTEARRAY_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_CABAL` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_CANARY` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_CATCH_STM_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_CATCH_STM_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_CATCH_STM_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_CATCH_STM_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_CLOCK_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_CLOCK_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_CLOCK_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_COMPACT_AUTOGROW_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_COMPACT_AUTOGROW_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_COMPACT_AUTOGROW_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_COMPACT_GRAPH_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_COMPACT_GRAPH_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_COMPACT_GRAPH_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_COMPACT_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_COMPACT_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_COMPACT_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_COMPILER_JAVA_OPTS` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_JVM_CP` | env | keep-user | `unset` | 2 | 0 | 0 | 0 |
+| `GHC_JVM_CSTRING_LENGTH_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_CSTRING_LENGTH_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_CSTRING_LENGTH_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_DAEMON_CORES` | env | keep-user | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_JVM_DAEMON_IDLE_MS` | env | keep-user | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_JVM_DAEMON_IDLE_TIMEOUT` | env | keep-diagnostic | `900` | 1 | 2 | 0 | 0 |
+| `GHC_JVM_DAEMON_JOBS` | env | keep-diagnostic | `unset` | 2 | 1 | 0 | 0 |
+| `GHC_JVM_DAEMON_SOCKET` | env | keep-user | `unset` | 7 | 17 | 2 | 0 |
+| `GHC_JVM_DEMO_CMD` | env | keep-diagnostic | `unset` | 1 | 141 | 5 | 0 |
+| `GHC_JVM_DONOR` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
+| `GHC_JVM_DOUBLECLASS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_DOUBLECLASS_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_EXEC_BATCH` | env | keep-diagnostic | `unset` | 15 | 1 | 0 | 0 |
+| `GHC_JVM_EXEC_INSTALL_HOME` | env | keep-diagnostic | `unset` | 2 | 3 | 0 | 0 |
+| `GHC_JVM_EXEC_NATIVE_GHC` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
+| `GHC_JVM_EXEC_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_EXTRA_JAVA_OPTS` | env | keep-user | `unset` | 10 | 4 | 0 | 0 |
+| `GHC_JVM_FIXTURE_A` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_FIXTURE_B` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_FIXTURE_C` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_FLOATCLASS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FLOATCLASS_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FLOATCLASS_O0` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FMAMINMAX_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FMAMINMAX_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FMAMINMAX_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FOREIGNLOWERING_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FOREIGNLOWERING_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_FP_NATIVE_EVIDENCE` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_FRONTEND` | env | retire-dead | `str(FRONTEND` | 0 | 5 | 0 | 0 |
+| `GHC_JVM_FRONTEND_BIN` | env | retire-dead | `unset` | 0 | 25 | 1 | 0 |
+| `GHC_JVM_FRONTEND_COTUNE` | env | keep-diagnostic | `unset` | 13 | 4 | 0 | 3 |
+| `GHC_JVM_FRONTEND_REUSE` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
+| `GHC_JVM_FULL_VALIDATION_ACTUAL` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
+| `GHC_JVM_FULL_VALIDATION_CHECKER` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
+| `GHC_JVM_FULL_VALIDATION_CHECKER_SHA256` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
+| `GHC_JVM_FULL_VALIDATION_LEASED` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
+| `GHC_JVM_FULL_VALIDATION_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 1 | 0 |
+| `GHC_JVM_GHC_ROOT` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
+| `GHC_JVM_GOAL_STATE` | env | keep-diagnostic | `str(ROOT` | 2 | 3 | 0 | 0 |
+| `GHC_JVM_HOME` | env | keep-user | `unset` | 46 | 64 | 2 | 3 |
+| `GHC_JVM_INSTALL_LAYOUT_MAKEFILE` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_INSTALL_PREFIX` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
+| `GHC_JVM_INTDIV_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_INTDIV_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_INTDIV_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_IO_MANAGER_STORE_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_IO_MANAGER_STORE_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_IO_MANAGER_STORE_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_JAVA` | env | keep-user | `unset` | 6 | 5 | 0 | 0 |
+| `GHC_JVM_JAVA_TOOLCHAIN_CMD` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_JSTG_SCALAR_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_JVM_JSTG_SCALAR_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_LEASES` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
+| `GHC_JVM_LIST_THREADS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_LIST_THREADS_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_LIST_THREADS_O0` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_LONE_DELAY_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_LONE_DELAY_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_LONE_DELAY_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_MEMCPY_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_MEMCPY_LEASE` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_MEMCPY_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_MEMCPY_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_METADATA_PRUNE_CLASSPATH` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_METADATA_PRUNE_HELPER` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_METADATA_PRUNE_MEMDIAG` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
+| `GHC_JVM_METADATA_PRUNE_PREPARED_INPUTS` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_METADATA_PRUNE_PREPARED_SHA256` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_METADATA_PRUNE_TIMINGS` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_JVM_NARROW_CAS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_NARROW_CAS_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_NARROW_CAS_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_NATIVE_CLI_FRONTEND_CHECKS` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_JVM_NATIVE_CLI_FRONTEND_CHECKS_PRUNE` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_NATIVE_CLI_O2` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_JVM_NATIVE_CLI_PROGRESS_PROBE` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_NATIVE_CLI_VERBOSITY` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_JVM_NATIVE_CLI_VERBOSITY_PRUNE` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_JVM_NATIVE_ONLY_FIXTURE` | env | retire-dead | `unset` | 0 | 9 | 0 | 0 |
+| `GHC_JVM_NATIVE_PLAN_LEASED` | env | keep-diagnostic | `unset` | 3 | 164 | 11 | 0 |
+| `GHC_JVM_NATIVE_WORKER_LEASED` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_NO_AOT` | env | keep-user | `unset` | 15 | 11 | 0 | 4 |
+| `GHC_JVM_NO_DAEMON` | env | keep-user | `unset` | 5 | 9 | 0 | 0 |
+| `GHC_JVM_OFFADDR_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_OFFADDR_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_OFFADDR_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_OPAQUE_EXPORT_PATH` | env | keep-diagnostic | `unset` | 3 | 0 | 0 | 0 |
+| `GHC_JVM_OPTP_CAPTURE` | env | retire-dead | `unset` | 0 | 35 | 2 | 0 |
+| `GHC_JVM_OPTP_CAPTURE_H2010_PROBE_TRACE` | env | retire-dead | `unset` | 0 | 9 | 0 | 0 |
+| `GHC_JVM_OPTP_CAPTURE_LIBFFI_TRACE` | env | retire-dead | `unset` | 0 | 10 | 0 | 0 |
+| `GHC_JVM_OPTP_CAPTURE_PATH_TRACE` | env | retire-dead | `unset` | 0 | 14 | 0 | 0 |
+| `GHC_JVM_OPTP_CAPTURE_SHADOW_REL_TRACE` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_OPTP_CAPTURE_V2` | env | retire-dead | `unset` | 0 | 31 | 2 | 0 |
+| `GHC_JVM_OPTP_CG_ARGV_CAPTURE` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_OPTP_CG_ARGV_CAPTURE_DIR` | env | retire-dead | `unset` | 0 | 5 | 1 | 0 |
+| `GHC_JVM_OPTP_HELPER` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_OPTP_HSC2HS_DIAG` | env | retire-dead | `unset` | 0 | 6 | 1 | 0 |
+| `GHC_JVM_OPTP_HSC2HS_DIAG_DIR` | env | retire-dead | `unset` | 0 | 7 | 1 | 0 |
+| `GHC_JVM_ORACLE_DRV` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_JVM_PARENT_SHA` | env | retire-dead | `a895838e` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_PATHS_OUT_PLACEHOLDER` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_PATHS_SRCHASH_CAPTURE` | env | retire-dead | `unset` | 0 | 12 | 1 | 0 |
+| `GHC_JVM_PATHS_SRCHASH_CAPTURE_DIR` | env | retire-dead | `unset` | 0 | 9 | 1 | 0 |
+| `GHC_JVM_PLAN_ROUTE` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_PROBE_SECRET_TOKEN` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_PROFILE` | env | keep-user | `unset` | 3 | 6 | 0 | 1 |
+| `GHC_JVM_PRUNE_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_PYTHON_ASSETS_FIXTURE` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
+| `GHC_JVM_REAL_COMPILER` | env | keep-user | `DEFAULT_COMPILER` | 3 | 1 | 0 | 0 |
+| `GHC_JVM_SCHED_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_SCHED_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_SHARED_JAR` | env | keep-user | `unset` | 8 | 4 | 0 | 0 |
+| `GHC_JVM_SRC` | env | keep-user | `unset` | 11 | 8 | 0 | 1 |
+| `GHC_JVM_STAGE2_WORKER_EXE` | env | keep-diagnostic | `unset` | 9 | 2 | 4 | 0 |
+| `GHC_JVM_STATIC_READ8_COMPILER_JAR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_STATIC_READ8_RESULTDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_STATIC_READ8_RTS_JAR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_STM_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 8 | 2 | 0 |
+| `GHC_JVM_STM_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 5 | 1 | 0 |
+| `GHC_JVM_STM_O0` | env | retire-dead | `unset` | 0 | 5 | 1 | 0 |
+| `GHC_JVM_STOCK_CONFIG` | env | keep-user | `unset` | 11 | 3 | 0 | 0 |
+| `GHC_JVM_STOCK_SETUP_ONLY` | env | keep-user | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_JVM_STRUCT_CHECK_CLASSES` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_STRUCT_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_STRUCT_NATIVE_LIBDIR` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_TAILTHROW_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_TAILTHROW_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_TAILTHROW_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_TARGET_TRIPLE` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
+| `GHC_JVM_TEST_ACCEPTED_BINDINGS` | env | keep-diagnostic | `unset` | 1 | 3 | 0 | 0 |
+| `GHC_JVM_TEST_COMPILER` | env | keep-diagnostic | `unset` | 8 | 11 | 0 | 0 |
+| `GHC_JVM_TEST_COMPILER_PROFILE` | env | keep-diagnostic | `unset` | 7 | 115 | 9 | 0 |
+| `GHC_JVM_TEST_COMPILER_TIMINGS` | env | retire-dead | `unset` | 0 | 5 | 0 | 0 |
+| `GHC_JVM_TEST_DIRECTORY` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_TEST_HASHER_DEP_ROOT` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_TEST_INSTALL_SOURCE_COMMIT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_TEST_ONLY` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_TEST_RUNTIME_PROFILE` | env | keep-diagnostic | `unset` | 8 | 11 | 1 | 0 |
+| `GHC_JVM_TEST_WORK_ROOT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_JVM_THUNKOBS_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_THUNKOBS_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_THUNKOBS_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_THUNKSIZE_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_THUNKSIZE_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_THUNKSIZE_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_TIMER_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_TIMER_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_UNPACK_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_UNPACK_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_UNPACK_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_USE_DAEMON` | env | keep-user | `unset` | 4 | 8 | 0 | 0 |
+| `GHC_JVM_UTF8_DRIVER` | env | retire-dead | `python` | 0 | 4 | 0 | 0 |
+| `GHC_JVM_UTF8_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_UTF8_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_UTF8_RESULTDIR` | env | retire-dead | `unset` | 0 | 5 | 0 | 0 |
+| `GHC_JVM_WAKEUP_COMPILER` | env | retire-dead | `legacy` | 0 | 7 | 1 | 0 |
+| `GHC_JVM_WAKEUP_COMPILER_PROFILE` | env | retire-dead | `unset` | 0 | 6 | 1 | 0 |
+| `GHC_JVM_WAKEUP_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 0 | 0 |
+| `GHC_JVM_WAKEUP_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 6 | 1 | 0 |
+| `GHC_JVM_WHEREFROM_HIT_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_WHEREFROM_HIT_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_WHEREFROM_HIT_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_WHEREFROM_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_WHEREFROM_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_JVM_WHEREFROM_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_JVM_WORKER_ENCODER_BIN` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
+| `GHC_JVM_WRITEWIDECHAR_RUNTIME_COMMIT` | env | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `GHC_LIB_DIRS` | env | keep-diagnostic | `unset` | 5 | 0 | 1 | 0 |
+| `GHC_NO_DAEMON` | env | keep-user | `unset` | 5 | 11 | 0 | 0 |
+| `GHC_ORACLE` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
+| `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
+| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 2 | 11 | 1 | 0 |
+| `GHC_PKG` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
+| `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
+| `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |
+| `GHC_REV_DEFAULT` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |
+| `GHC_ROOT_ENV` | env | keep-diagnostic | `unset` | 3 | 0 | 1 | 0 |
+| `GHC_SHA` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
+| `GHC_SHA256` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_SOURCE` | env | keep-diagnostic | `unset` | 6 | 2 | 1 | 0 |
+| `GHC_SOURCE_PROFILE` | env | keep-diagnostic | `unset` | 2 | 0 | 1 | 0 |
+| `GHC_SOURCE_REVISION` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_SRC` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
+| `GHC_SRC_REV` | env | keep-diagnostic | `GHC_REV_DEFAULT` | 1 | 0 | 0 | 0 |
+| `GHC_TESTSUITE_LEDGER` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `GHC_TESTSUITE_LEDGER_CURSOR` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
+| `GHC_TESTSUITE_ROOT` | env | keep-diagnostic | `_PINNED_TESTSUITE_ROOT` | 1 | 1 | 0 | 0 |
+| `GHC_UNIT` | env | retire-dead | `unset` | 0 | 15 | 0 | 0 |
+| `GHC_USE_DAEMON` | env | keep-user | `unset` | 3 | 22 | 0 | 0 |
+| `GHC_VER` | env | retire-dead | `unset` | 0 | 7 | 2 | 0 |
+| `GHC_VERSION` | env | retire-dead | `unset` | 0 | 18 | 2 | 0 |
+| `ghcjvm.a` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
+| `ghcjvm.allowUserFfi` | sysprop | keep-user | `false` | 70 | 353 | 46 | 70 |
+| `ghcjvm.aot` | sysprop | keep-user | `unset` | 1 | 3 | 18 | 1 |
+| `ghcjvm.app.jar` | sysprop | keep-user | `unset` | 2 | 4 | 19 | 2 |
+| `ghcjvm.b` | sysprop | retire-dead | `unset` | 0 | 2 | 2 | 0 |
+| `ghcjvm.bench.metrics` | sysprop | keep-diagnostic | `unset` | 0 | 0 | 3 | 0 |
+| `ghcjvm.bignat.showMaxBytes` | sysprop | keep-diagnostic | `2048` | 1 | 0 | 1 | 1 |
+| `ghcjvm.bootDocsDir` | sysprop | retire-dead | `unset` | 0 | 5 | 1 | 0 |
+| `ghcjvm.build.root` | sysprop | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `ghcjvm.buildRoot` | sysprop | retire-dead | `unset` | 0 | 3 | 1 | 0 |
+| `ghcjvm.checkPrimBounds` | sysprop | keep-diagnostic | `false` | 5 | 16 | 2 | 5 |
+| `ghcjvm.codegen` | sysprop | retire-dead | `unset` | 0 | 1 | 4 | 0 |
+| `ghcjvm.codegen.boundedDirectTail` | sysprop | retire-commit-default | `unset` | 1 | 8 | 4 | 1 |
+| `ghcjvm.codegen.cafBootstrap` | sysprop | retire-commit-default | `unset` | 1 | 6 | 4 | 1 |
+| `ghcjvm.codegen.directOversatVoid` | sysprop | retire-commit-default | `true` | 1 | 1 | 1 | 1 |
+| `ghcjvm.codegen.immediateReturnCont` | sysprop | retire-commit-default | `unset` | 1 | 9 | 1 | 1 |
+| `ghcjvm.codegen.importBootstrap` | sysprop | retire-commit-default | `true` | 1 | 0 | 1 | 1 |
+| `ghcjvm.codegen.importBootstrapForce` | sysprop | retire-commit-default | `false` | 1 | 6 | 4 | 1 |
+| `ghcjvm.codegen.inlineBaseIntWrappers` | sysprop | retire-commit-default | `true` | 1 | 6 | 1 | 1 |
+| `ghcjvm.codegen.jvmDirect` | sysprop | retire-commit-default | `unset` | 2 | 13 | 3 | 2 |
+| `ghcjvm.codegen.jvmDirectMaxDepth` | sysprop | retire-commit-default | `unset` | 2 | 0 | 2 | 2 |
+| `ghcjvm.codegen.linkerCondy` | sysprop | retire-commit-default | `unset` | 1 | 7 | 4 | 1 |
+| `ghcjvm.codegen.localThunkSmallFrame` | sysprop | retire-commit-default | `true` | 1 | 2 | 2 | 1 |
+| `ghcjvm.codegen.loopReturnInline` | sysprop | retire-commit-default | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.codegen.outlineColdArms` | sysprop | retire-commit-default | `unset` | 1 | 0 | 2 | 1 |
+| `ghcjvm.codegen.outlineColdTails` | sysprop | retire-commit-default | `unset` | 1 | 0 | 0 | 1 |
+| `ghcjvm.codegen.selectorThunk` | sysprop | retire-commit-default | `true` | 3 | 14 | 5 | 3 |
+| `ghcjvm.codegen.singleEntryThunk` | sysprop | retire-commit-default | `true` | 3 | 11 | 5 | 3 |
+| `ghcjvm.codegen.staticDirect` | sysprop | retire-commit-default | `true` | 1 | 6 | 1 | 1 |
+| `ghcjvm.codegen.tailBudget` | sysprop | retire-commit-default | `24` | 2 | 6 | 2 | 2 |
+| `ghcjvm.codegen.tmc` | sysprop | retire-commit-default | `true` | 1 | 23 | 9 | 1 |
+| `ghcjvm.codegen.voidUnknownIndy` | sysprop | retire-commit-default | `true` | 1 | 1 | 1 | 1 |
+| `ghcjvm.codegen.wideConSubclasses` | sysprop | retire-commit-default | `false` | 1 | 5 | 4 | 1 |
+| `ghcjvm.codegen.wideFlatThunk` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
+| `ghcjvm.codegen.wordBitIntrinsics` | sysprop | retire-commit-default | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.combSpec` | sysprop | retire-commit-default | `true` | 2 | 0 | 0 | 2 |
+| `ghcjvm.compiler` | sysprop | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `ghcjvm.comprehensionSumFusion` | sysprop | retire-commit-default | `true` | 1 | 4 | 2 | 1 |
+| `ghcjvm.fastRuntime` | sysprop | retire-commit-default | `false` | 25 | 164 | 73 | 25 |
+| `ghcjvm.fixture` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.fixture.alpha` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.fixture.beta` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.fixture.deepCamelCase` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.fixture.gamma` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.fixture.ghost` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.fixture.root` | sysprop | retire-dead | `.` | 0 | 2 | 0 | 0 |
+| `ghcjvm.fixture.traceFoo` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.fixture.waveX` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.foldShowFusion` | sysprop | retire-commit-default | `true` | 1 | 0 | 1 | 1 |
+| `ghcjvm.gen` | sysprop | retire-dead | `unset` | 1 | 0 | 0 | 1 |
+| `ghcjvm.jfr.causal` | sysprop | keep-diagnostic | `false` | 1 | 0 | 2 | 1 |
+| `ghcjvm.jfr.maxThunkDepth` | sysprop | keep-diagnostic | `0` | 1 | 0 | 1 | 1 |
+| `ghcjvm.jvmDirect.countedIntegerLoop` | sysprop | retire-commit-default | `unset` | 1 | 0 | 0 | 1 |
+| `ghcjvm.jvmDirect.hoDevirt` | sysprop | retire-commit-default | `unset` | 2 | 2 | 0 | 2 |
+| `ghcjvm.jvmDirectAmortize` | sysprop | retire-commit-default | `unset` | 1 | 0 | 0 | 1 |
+| `ghcjvm.jvmDirectInvariantElide` | sysprop | retire-commit-default | `unset` | 1 | 0 | 0 | 1 |
+| `ghcjvm.lazyShards` | sysprop | retire-commit-default | `false` | 1 | 13 | 2 | 1 |
+| `ghcjvm.loader` | sysprop | retire-dead | `unset` | 0 | 0 | 3 | 0 |
+| `ghcjvm.loader.condySpecialize` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
+| `ghcjvm.memchrIntrinsic` | sysprop | retire-commit-default | `true` | 1 | 5 | 2 | 1 |
+| `ghcjvm.nativeCache` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.nativeCacheRoot` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.noOptimisticEval` | sysprop | retire-commit-default | `false` | 1 | 10 | 1 | 1 |
+| `ghcjvm.noPureWorker` | sysprop | retire-commit-default | `unset` | 1 | 6 | 3 | 1 |
+| `ghcjvm.noUnboxedWorker` | sysprop | retire-commit-default | `unset` | 1 | 3 | 2 | 1 |
+| `ghcjvm.opt` | sysprop | retire-dead | `unset` | 0 | 0 | 1 | 0 |
+| `ghcjvm.opt.elemThreadId` | sysprop | retire-commit-default | `false` | 1 | 4 | 1 | 1 |
+| `ghcjvm.opt.emitDir` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.opt.eqTakePrefix` | sysprop | retire-commit-default | `true` | 1 | 2 | 3 | 1 |
+| `ghcjvm.opt.integerModPow2Ring` | sysprop | retire-commit-default | `true` | 1 | 9 | 0 | 1 |
+| `ghcjvm.opt.jstg` | sysprop | retire-commit-default | `default` | 2 | 6 | 0 | 2 |
+| `ghcjvm.opt.lint` | sysprop | keep-diagnostic | `true` | 3 | 9 | 2 | 3 |
+| `ghcjvm.opt.statsJson` | sysprop | keep-user | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.optimisticEval` | sysprop | retire-commit-default | `true` | 1 | 22 | 2 | 1 |
+| `ghcjvm.papSpec` | sysprop | retire-commit-default | `true` | 2 | 0 | 1 | 2 |
+| `ghcjvm.pinnedBignatJstg` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.pinnedJstgDir` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.posi.lib` | sysprop | keep-user | `unset` | 1 | 38 | 37 | 1 |
+| `ghcjvm.profile` | sysprop | retire-dead | `unset` | 0 | 12 | 11 | 0 |
+| `ghcjvm.program.jar` | sysprop | retire-dead | `unset` | 0 | 3 | 0 | 0 |
+| `ghcjvm.pureRecAmortize` | sysprop | retire-commit-default | `unset` | 1 | 13 | 4 | 1 |
+| `ghcjvm.pureRecInvariantElide` | sysprop | retire-commit-default | `unset` | 1 | 3 | 3 | 1 |
+| `ghcjvm.pureRecLocalFuel` | sysprop | retire-commit-default | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.pureRecSimdTile` | sysprop | retire-commit-default | `unset` | 1 | 0 | 0 | 1 |
+| `ghcjvm.reexec.granted` | sysprop | retire-dead | `unset` | 0 | 5 | 5 | 0 |
+| `ghcjvm.reexec.xrs` | sysprop | keep-user | `unset` | 3 | 18 | 33 | 1 |
+| `ghcjvm.regionEscape` | sysprop | retire-commit-default | `true` | 1 | 27 | 4 | 1 |
+| `ghcjvm.rts` | sysprop | retire-dead | `unset` | 2 | 5 | 2 | 1 |
+| `ghcjvm.rts.directThunkForce` | sysprop | retire-commit-default | `true` | 4 | 14 | 4 | 4 |
+| `ghcjvm.rts.fastRuntime` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
+| `ghcjvm.rts.flatExactPic` | sysprop | retire-commit-default | `false` | 1 | 2 | 1 | 1 |
+| `ghcjvm.rts.flatPap` | sysprop | retire-commit-default | `unset` | 1 | 17 | 1 | 1 |
+| `ghcjvm.rts.releaseBoundedTail` | sysprop | retire-commit-default | `unset` | 3 | 3 | 1 | 3 |
+| `ghcjvm.rts.selectorThunk` | sysprop | retire-commit-default | `true` | 3 | 11 | 4 | 3 |
+| `ghcjvm.rts.stdoutBuffer` | sysprop | retire-commit-default | `unset` | 1 | 0 | 1 | 1 |
+| `ghcjvm.rts.topCache` | sysprop | retire-dead | `unset` | 0 | 1 | 1 | 0 |
+| `ghcjvm.rts.traceJit` | sysprop | retire-dead | `unset` | 0 | 3 | 3 | 0 |
+| `ghcjvm.rts.wideFlatThunk` | sysprop | retire-commit-default | `true` | 1 | 1 | 1 | 1 |
+| `ghcjvm.sccSupermethod` | sysprop | retire-commit-default | `true` | 1 | 20 | 2 | 1 |
+| `ghcjvm.secretNewFlag` | sysprop | retire-dead | `false` | 0 | 2 | 0 | 0 |
+| `ghcjvm.speculativeIsLoop` | sysprop | retire-commit-default | `true` | 1 | 4 | 1 | 1 |
+| `ghcjvm.startup.noop.trace` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.startup.trace` | sysprop | keep-diagnostic | `unset` | 2 | 6 | 9 | 2 |
+| `ghcjvm.test.nativeasset` | sysprop | retire-dead | `unset` | 0 | 2 | 1 | 0 |
+| `ghcjvm.tracejit` | sysprop | keep-diagnostic | `unset` | 0 | 1 | 3 | 0 |
+| `ghcjvm.unapproved` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
+| `ghcjvm.user.libs` | sysprop | keep-user | `unset` | 1 | 14 | 2 | 1 |
+| `ghcjvm.validator` | sysprop | retire-commit-default | `unset` | 3 | 0 | 0 | 0 |
+
+Regenerate deterministically with `python3 scripts/audit_flag_sprawl.py --write`; verify with `--check`.
