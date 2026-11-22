@@ -6889,8 +6889,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -6969,6 +6969,18 @@ check-decl-scc-frontend: ## Build and run the Module-Free Declaration-SCC Fronte
 	  -outputdir "$(BUILD_ROOT)/native-cli/decl-scc-frontend-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check" +RTS -N4 -M512m -RTS
+
+check-clr-aot: ## Build and run the CLR Phase 4 NativeAOT ilc pipeline, IsFixedSingleCap optimizer, multi-RID native stubs, and 12-kernel NoFib suite (246 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-aot-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
+	  -inative-hs/clr-aot -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/image-writer -inative-hs/jstg-cas \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/clr-aot/ClrPhase4AotAndNofibCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/clr-aot-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/clr-aot-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/clr-aot-check" +RTS -N2 -M512m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
