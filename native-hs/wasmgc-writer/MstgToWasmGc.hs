@@ -1,0 +1,2694 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | MSTG 3.0 -> WasmGC compiler: lower a closed 'MstgModule' to a
+-- deterministic 'WasmModule' exporting the entry closure as @main@.
+--
+-- Supported subset (fail closed with @refuse-wasmgc: ...@ otherwise):
+--
+-- * Binder rep spellings: @int@ (also @int8\/16\/32\/64@, @word*@)
+--   becomes @i64@; @fun@ becomes a @funcref@ of a resolved signature
+--   (the common one-argument shape is @$SigI64 = func(i64)->(i64)@);
+--   @ref:\<TyConName\>@ becomes @(ref null $Ty_\<name\>)@; @ref:ByteArr@
+--   and @ref:MutVar@ denote the array\/mutvar types below. Constructor
+--   field sorts come from the constructor's @FieldReps@ layout with the
+--   same convention (only self-recursive @ref@ fields are supported).
+-- * Types: one leading recursive group holding @$Closure@ (index 0),
+--   @$Thunk@ (index 1), then per tycon @$Ty_\<name\>@ followed by its
+--   @$Con_\<name\>@ entries in declaration order, then @$ByteArr@
+--   (@array (mut i8)@) and @$MutVar@ (@struct@ holding one mutable
+--   @(ref null any)@ cell with i31-boxed integers). Function signatures
+--   each live in their own single-subtype group afterwards, deduplicated
+--   by arity and sorts in first-use order. Higher-order (fun-sorted)
+--   parameters resolve to one concrete signature each by whole-module
+--   analysis of which functions flow into them; mutually recursive
+--   signatures that cannot be ordered backwards are refused.
+-- * Functions: every top-level 'MClosure' reachable from the entry
+--   becomes one wasm function (top-level order, then synthetic lifted
+--   and thunk functions in first-encounter order). Tail calls (body,
+--   let-body, case-alternative right-hand sides, if arms) to known
+--   functions become @return_call@ (or @return_call_ref@ through a
+--   funcref-typed local); tail calls with a different result arity
+--   degrade to @call@ followed by @return@. All other calls are plain
+--   @call@\/@call_ref@. Argument counts must match; argument sorts must
+--   agree (a global function in a higher-order position compiles to
+--   @ref.func@ and is listed in the declarative element segment).
+-- * Expressions: 'MLit' number literals (@int@-family decimal) and
+--   decimal 'CharLit' become @i64.const@; 'MVar'; saturated
+--   'MApp'\/'MDirectCall'\/'MPureRecCall'; arithmetic 'MOp' 'MPrimOp'
+--   in @+#,-#,*,==#,/=#,<#,<=#,>#,>=#,negateInt#@; 'MCase' over an
+--   @i64@ scrutinee with 'MLitAlt' plus a trailing 'MDefaultAlt'
+--   ('MPrimAlt' is accepted the same way); 'MCase' 'MAlgAlt' with
+--   'MDataAlt' plus a trailing 'MDefaultAlt' over declared constructors
+--   (tag dispatch via @struct.get 0@ plus an if-chain; fields are read
+--   through a @ref.cast@ to the constructor type, then bound to locals);
+--   'MCase' 'MMultiAlt' over a syntactic 'MUnboxedReturn' scrutinee
+--   (exactly one 'MDefaultAlt'; zero binders drops the lanes, otherwise
+--   one binder per lane); single-binding nonrecursive 'MLet' over
+--   'MThunk'\/'MSingleEntry'\/nullary-'MClosure' (see below),
+--   'MConRhs', 'MSelector', or a lifted closed local closure;
+--   'MSelector'\/'MAllocSelector' field projection (via @ref.cast@);
+--   'MCon'\/'MRegionVirtualCon'\/'MAllocCon' construction (@struct.new@
+--   with the tag followed by the fields); 'MSpeculativeEval' compiles
+--   the fast branch; 'MChargeBytes' and 'MTick' compile the body;
+--   tail 'MUnboxedReturn' yields multi-value results.
+-- * Intrinsics ('MPrimOp' spellings outside the evaluator's vocabulary,
+--   parity-exempt by design): @wasmByteArrayNew#@, @wasmByteArraySet#@
+--   (leaves @i64@ 0), @wasmByteArrayGet#@, @wasmByteArrayLen#@,
+--   @mutVarNew#@, @mutVarRead#@, @mutVarWrite#@ (leaves @i64@ 0).
+-- * Thunks: a let-bound thunk whose body is closed, @i64@-sorted and
+--   not an intrinsic becomes a @thunk$\<ord\> () -> (i64)@ function with
+--   caller-side memoization through two module globals
+--   @\<func\>$\<name\>$\<ord\>$state@ (0 = unevaluated, 1 = black hole,
+--   2 = cached) and @...$val@. The force sequence is inlined at every
+--   'MVar' use (claim 0->1, call, save, publish 2; 1 traps; 2 reads the
+--   cache). Every function holding memoized thunks resets their state
+--   in its prologue, so each activation memoizes independently.
+--   Memoized thunks are refused inside functions that can re-enter
+--   themselves (call-graph cycles); all other thunk bodies (reference
+--   sorts, effect intrinsics, or bodies capturing locals) evaluate
+--   strictly once at the let into a plain local, which keeps loop
+--  -carried bindings sound.
+-- * 'MStringItem' items are ignored. Everything else (foreign calls,
+--   'MPrimCall', 'MManagedSlice', 'MMakeHaskellWeak', 'MTmcLoop',
+--   'MSimdCountedLoop', unknown primops, unknown constructors\/tycons,
+--   non-tail 'MUnboxedReturn' outside 'MMultiAlt', recursive or
+--   multi-binding lets, 'MLetNoEscape', 'MPolyAlt', unbound variables,
+--   global data used as values) is refused.
+--
+-- Output is deterministic: type indices follow declaration order,
+-- functions follow top-level order (then synthetics), signatures are
+-- deduplicated in first-use order, and every table uses ordered maps.
+module MstgToWasmGc (compileModule) where
+
+import Prelude hiding (tail)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import Data.Char (isDigit)
+import Data.Word (Word32)
+import MstgAst
+  ( MstgAlt (..)
+  , MstgAltCon (..)
+  , MstgAltType (..)
+  , MstgArg (..)
+  , MstgBind (..)
+  , MstgBinder (..)
+  , MstgConLayout (..)
+  , MstgDataCon (..)
+  , MstgExpr (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgLit (..)
+  , MstgModule (..)
+  , MstgOp (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  , MstgTyCon (..)
+  , TargetProfile (..)
+  , boundBindersItem
+  , freeVarsExprSet
+  , isLocalIdent
+  )
+import WasmGcAst
+  ( BlockType (..)
+  , CompositeType (..)
+  , FieldType (..)
+  , FuncType (..)
+  , HeapType (..)
+  , Instr (..)
+  , RecGroup (..)
+  , RefType (..)
+  , StorageType (..)
+  , SubType (..)
+  , ValType (..)
+  , WasmElem (..)
+  , WasmExport (..)
+  , WasmFunc (..)
+  , WasmGlobal (..)
+  , WasmModule (..)
+  )
+
+-- ------------------------------------------------------------ utilities
+
+-- | Fail closed with the mandated refusal prefix.
+refuse :: String -> Either String a
+refuse reason = Left ("refuse-wasmgc: " ++ reason)
+
+orRefuse :: Maybe a -> String -> Either String a
+orRefuse (Just x) _ = Right x
+orRefuse Nothing reason = refuse reason
+
+-- | Canonical decimal rendering accepted for integer literals
+-- (matches the lint contract: @0@ or a nonzero leading digit).
+parseDecimal :: String -> Maybe Integer
+parseDecimal "0" = Just 0
+parseDecimal ('-' : rest) =
+  case parseDigits rest of
+    Just n | n > 0 -> Just (negate n)
+    _ -> Nothing
+parseDecimal text = parseDigits text
+
+parseDigits :: String -> Maybe Integer
+parseDigits (c : cs)
+  | c >= '1' && c <= '9' && all isDigit cs = Just (read (c : cs))
+parseDigits _ = Nothing
+
+intRepSpellings :: [String]
+intRepSpellings =
+  ["int", "int8", "int16", "int32", "int64"
+  , "word", "word8", "word16", "word32", "word64"
+  ]
+
+isIntRep :: MstgRep -> Bool
+isIntRep (MstgRep spelling) = spelling `elem` intRepSpellings
+
+arithPrimops :: [(String, Int)]
+arithPrimops =
+  [("+#", 2), ("-#", 2), ("*#", 2), ("==#", 2), ("/=#", 2)
+  , ("<#", 2), ("<=#", 2), (">#", 2), (">=#", 2), ("negateInt#", 1)
+  ]
+
+intrinsicArgCounts :: [(String, Int)]
+intrinsicArgCounts =
+  [("wasmByteArrayNew#", 1), ("wasmByteArraySet#", 3)
+  , ("wasmByteArrayGet#", 2), ("wasmByteArrayLen#", 1)
+  , ("mutVarNew#", 1), ("mutVarRead#", 1), ("mutVarWrite#", 2)
+  ]
+
+-- ------------------------------------------------------------ raw sorts
+
+-- | Sorts before higher-order resolution. 'RRawFun' marks a
+-- higher-order position; every other case is concrete.
+data RawSort
+  = RInt
+  | RRefTy MstgIdent
+  | RByteArr
+  | RMutVar
+  | RRawFun
+  deriving (Eq, Show)
+
+-- | Parse one binder-rep spelling. Unknown spellings fail closed.
+parseRep :: MstgRep -> Either String RawSort
+parseRep rep@(MstgRep spelling)
+  | isIntRep rep = Right RInt
+  | spelling == "fun" = Right RRawFun
+  | spelling == "ref:ByteArr" = Right RByteArr
+  | spelling == "ref:MutVar" = Right RMutVar
+  | take 4 spelling == "ref:" = Right (RRefTy (tyIdent (drop 4 spelling)))
+  | otherwise = refuse ("unsupported representation spelling: " ++ spelling)
+  where
+    tyIdent name = MstgIdent Nothing Nothing "t" name Nothing Nothing
+
+-- | Rep spellings of one binder; every compiled binder carries exactly
+-- one lane (multi-lane binders are refused).
+parseBinderRep :: MstgBinder -> Either String RawSort
+parseBinderRep binder = case binderReps binder of
+  [rep] -> parseRep rep
+  _ -> refuse ("binder must carry exactly one rep lane: " ++ show binder)
+
+binderLabel :: MstgBinder -> String
+binderLabel binder =
+  miName (binderIdent binder) ++ "$" ++ show (maybe 0 id (miOrdinal (binderIdent binder)))
+
+-- ------------------------------------------------------------ type env
+
+-- | Indexed datatype layout: constructor and tycon indices into the
+-- leading recursive group, plus field sorts.
+data TypeEnv = TypeEnv
+  { teConIdx :: Map.Map MstgIdent Word32
+  , teConTycon :: Map.Map MstgIdent MstgIdent
+  , teConTag :: Map.Map MstgIdent Integer
+  , teConFields :: Map.Map MstgIdent [RawSort]
+  , teTyIdx :: Map.Map MstgIdent Word32
+  , teTyByName :: Map.Map String MstgIdent
+  , teRecGroup :: RecGroup
+  , teByteArrIdx :: Word32
+  , teMutVarIdx :: Word32
+  } deriving (Show)
+
+normalizeRawByName :: Map.Map String MstgIdent -> RawSort -> RawSort
+normalizeRawByName tyByName (RRefTy ident)
+  | miUnit ident == Nothing && miModule ident == Nothing =
+      RRefTy (Map.findWithDefault ident (miName ident) tyByName)
+normalizeRawByName _ raw = raw
+
+normalizeRaw :: TypeEnv -> RawSort -> RawSort
+normalizeRaw te = normalizeRawByName (teTyByName te)
+
+i32Field :: FieldType
+i32Field = FieldType False (ST_Val VT_I32)
+
+i64Field :: FieldType
+i64Field = FieldType False (ST_Val VT_I64)
+
+mutI32Field :: FieldType
+mutI32Field = FieldType True (ST_Val VT_I32)
+
+mutI64Field :: FieldType
+mutI64Field = FieldType True (ST_Val VT_I64)
+
+-- | Build the leading recursive group: @$Closure@, @$Thunk@, then per
+-- tycon its base followed by constructors in tycon order, then
+-- @$ByteArr@ and @$MutVar@.
+buildTypeEnv :: MstgModule -> Either String TypeEnv
+buildTypeEnv mod_ = do
+  conInfos <- mapM (conInfo tyMap) (mstgDataCons mod_)
+  let fieldMap = Map.fromList [(con, fields) | (con, _, _, fields) <- conInfos]
+      parentMap = Map.fromList [(con, ty) | (con, ty, _, _) <- conInfos]
+      -- Ordered entries: per tycon its base, then its constructors.
+      entries = concatMap tyEntries (mstgTyCons mod_)
+      tyEntries (MstgTyCon ty pairs) = Right ty : [Left con | (con, _) <- pairs]
+      assignIdx _ [] = []
+      assignIdx next (entry : rest) = (entry, next) : assignIdx (next + 1) rest
+      idxOf = Map.fromList (assignIdx 2 entries)
+      tyIdx = Map.fromList [(ty, idx) | (Right ty, idx) <- Map.toList idxOf]
+      conIdx = Map.fromList [(con, idx) | (Left con, idx) <- Map.toList idxOf]
+  mapM_ (checkTyconPairs parentMap) (mstgTyCons mod_)
+  subs <- mapM (subOf tyIdx fieldMap parentMap) entries
+  let fullSubs =
+        [ SubType False [] (CT_Struct [i32Field])
+        , SubType False [0] (CT_Struct [i32Field, mutI32Field, mutI64Field])
+        ]
+          ++ subs
+      byteArrIdx = fromIntegral (length fullSubs)
+      mutVarIdx = byteArrIdx + 1
+      full =
+        fullSubs
+          ++ [ SubType True [] (CT_Array (FieldType True ST_Pack8))
+             , SubType True [] (CT_Struct [FieldType True (ST_Val (VT_Ref (RefType True HT_I31)))])
+             ]
+  return
+    TypeEnv
+      { teConIdx = conIdx
+      , teConTycon = parentMap
+      , teConTag = Map.fromList [(con, tag) | (con, _, tag, _) <- conInfos]
+      , teConFields = fieldMap
+      , teTyIdx = tyIdx
+      , teTyByName = tyByName
+      , teRecGroup = RecGroup full
+      , teByteArrIdx = byteArrIdx
+      , teMutVarIdx = mutVarIdx
+      }
+  where
+    tyMap = Map.fromList [(tyconIdent ty, ty) | ty@(MstgTyCon _ _) <- mstgTyCons mod_]
+    tyByName = Map.fromList [(miName (tyconIdent ty), tyconIdent ty) | ty@(MstgTyCon _ _) <- mstgTyCons mod_]
+    tyconIdent (MstgTyCon ident _) = ident
+    checkTyconPairs parentMap (MstgTyCon ty pairs) =
+      mapM_ checkPair pairs
+      where
+        checkPair (con, _) = case Map.lookup con parentMap of
+          Just parent
+            | parent == ty -> Right ()
+            | otherwise ->
+                refuse ("constructor listed under wrong tycon: " ++ show con)
+          Nothing -> refuse ("tycon names undeclared constructor: " ++ show con)
+    subOf tyIdx fieldMap parentMap entry = case entry of
+      Right _ -> Right (SubType False [0] (CT_Struct [i32Field]))
+      Left con -> do
+        parent <- orRefuse (Map.lookup con parentMap) ("unknown constructor: " ++ show con)
+        parentIdx <- orRefuse (Map.lookup parent tyIdx) ("unknown tycon: " ++ show parent)
+        fields <- orRefuse (Map.lookup con fieldMap) ("unknown constructor: " ++ show con)
+        fieldTypes <- mapM (fieldType tyIdx) fields
+        return (SubType True [parentIdx] (CT_Struct (i32Field : fieldTypes)))
+    fieldType tyIdx field = case field of
+      RInt -> Right i64Field
+      RRefTy other -> case Map.lookup other tyIdx of
+        Just idx -> Right (FieldType False (ST_Val (VT_Ref (RefType True (HT_Var idx)))))
+        Nothing -> refuse ("unknown tycon in field layout: " ++ show other)
+      _ -> refuse "only int and self-recursive ref fields supported in layouts"
+    conInfo tys (MstgDataCon con ty tag arity layout) = do
+      _ <- orRefuse (Map.lookup ty tys) ("constructor parent tycon not declared: " ++ show con)
+      fields <- case layout of
+        FieldReps reps -> map (normalizeRawByName tyByName) <$> mapM parseRep reps
+        UnboxedLayout _ -> refuse ("unboxed-layout constructors unsupported: " ++ show con)
+      _ <- case length fields == fromIntegral arity of
+        True -> Right ()
+        False -> refuse ("constructor rep arity disagrees with field count: " ++ show con)
+      mapM_ (checkSelfField ty con) fields
+      return (con, ty, tag, fields)
+    checkSelfField ty con field = case field of
+      RRefTy other
+        | other == ty -> Right ()
+        | otherwise -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RByteArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
+      _ -> Right ()
+
+-- ------------------------------------------------------------ functions
+
+-- | Function identity: top-level closures plus synthetic lifted and
+-- thunk functions.
+data FunKey
+  = FKTop MstgIdent
+  | FKLifted String
+  deriving (Eq, Ord, Show)
+
+-- | A compiled function before code generation: wasm name, parameter
+-- binders and body.
+data FunDef = FunDef
+  { fdName :: String
+  , fdBinders :: [MstgBinder]
+  , fdBody :: MstgExpr
+  } deriving (Show)
+
+type TopInfo = ([MstgBinder], MstgExpr)
+
+-- | Collect top-level closures; every other top-level right-hand side
+-- is inert data and ignored ('MStringItem' likewise).
+collectTops :: MstgModule -> Map.Map MstgIdent TopInfo
+collectTops mod_ = foldl insertItem Map.empty (mstgItems mod_)
+  where
+    insertItem acc item = case item of
+      MBindGroup _ binds -> foldl insertBind acc binds
+      MStringItem _ _ -> acc
+    insertBind acc (MstgBind binder rhs) = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        case Map.lookup (binderIdent binder) acc of
+          Just _ -> acc
+          Nothing -> Map.insert (binderIdent binder) (args, body) acc
+      _ -> acc
+
+-- | Top-level order of closure binders (module order).
+topClosureOrder :: MstgModule -> [MstgIdent]
+topClosureOrder mod_ =
+  [ binderIdent binder
+  | item <- mstgItems mod_
+  , MstgBind binder (MClosure _ _ _ _ _ _ _) <- bindsOf item
+  ]
+  where
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+
+-- | Function-position targets inside an expression, in traversal
+-- order (used for reachability and call-graph analysis).
+funTargetsInExpr :: MstgExpr -> [MstgIdent]
+funTargetsInExpr expr = case expr of
+  MApp fun _ -> [fun]
+  MVar _ -> []
+  MLit _ -> []
+  MCon _ _ -> []
+  MOp _ _ _ _ -> []
+  MCase scrut _ _ alts -> funTargetsInExpr scrut ++ concatMap funTargetsInAlt alts
+  MLet _ binds body -> concatMap funTargetsInRhs binds ++ funTargetsInExpr body
+  MLetNoEscape _ binds body -> concatMap funTargetsInRhs binds ++ funTargetsInExpr body
+  MTick _ body -> funTargetsInExpr body
+  MDirectCall fun _ _ -> [fun]
+  MPureRecCall fun _ _ _ -> [fun]
+  MUnboxedReturn _ _ -> []
+  MAllocCon _ _ _ -> []
+  MAllocSelector _ _ _ -> []
+  MSpeculativeEval _ fast slow -> funTargetsInExpr fast ++ funTargetsInExpr slow
+  MRegionVirtualCon _ _ -> []
+  MTmcLoop _ _ nil _ _ _ -> funTargetsInExpr nil
+  MManagedSlice _ _ _ -> []
+  MSimdCountedLoop _ _ _ body -> funTargetsInExpr body
+  MMakeHaskellWeak _ _ _ -> []
+  MChargeBytes _ body -> funTargetsInExpr body
+  where
+    funTargetsInAlt (MstgAlt _ _ rhs) = funTargetsInExpr rhs
+    funTargetsInRhs (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> funTargetsInExpr body
+      MThunk body -> funTargetsInExpr body
+      MSingleEntry body -> funTargetsInExpr body
+      _ -> []
+
+-- | Reachable top-level closures from the entry, depth-first in body
+-- traversal order. Unknown targets are skipped here and refused with
+-- context during compilation.
+reachableTops :: Map.Map MstgIdent TopInfo -> MstgIdent -> [MstgIdent]
+reachableTops tops entry = go [entry] Set.empty []
+  where
+    go [] _ acc = reverse acc
+    go (key : rest) seen acc
+      | Set.member key seen = go rest seen acc
+      | otherwise = case Map.lookup key tops of
+          Nothing -> go rest (Set.insert key seen) acc
+          Just (_, body) ->
+            go (funTargetsInExpr body ++ rest) (Set.insert key seen) (key : acc)
+
+-- ------------------------------------------------------------ discovery
+
+-- | Raw discovery output: lifted closed closures plus every
+-- nullary-closure\/thunk let site (classified later).
+data Disc = Disc
+  { discLifted :: Map.Map String FunDef
+  , discLiftBind :: Map.Map (FunKey, MstgIdent) String
+  , discThunkBody :: Map.Map (FunKey, MstgIdent) MstgExpr
+  , discOrder :: [Either String (FunKey, MstgIdent)]
+  } deriving (Show)
+
+emptyDisc :: Disc
+emptyDisc = Disc Map.empty Map.empty Map.empty []
+
+-- | Walk every reachable body (plus newly lifted bodies to a
+-- fixpoint), recording lifted closures and thunk let sites in
+-- encounter order.
+discover
+  :: Map.Map MstgIdent TopInfo
+  -> [MstgIdent]
+  -> Either String Disc
+discover tops reachOrder = go initialQueue emptyDisc
+  where
+    topDef ident = case Map.lookup ident tops of
+      Just (args, body) -> FunDef (miName ident) args body
+      Nothing -> FunDef (show ident) [] (MLit (NumberLit "int" "0"))
+    initialQueue = [(FKTop ident, topDef ident) | ident <- reachOrder]
+    go [] disc = Right disc
+    go ((key, def) : rest) disc = do
+      (disc2, more) <- walkFun key (fdName def) (fdBody def) disc
+      go (rest ++ more) disc2
+
+-- | Walk one body; returns the extended discovery plus newly found
+-- lifted functions to enqueue.
+walkFun
+  :: FunKey
+  -> String
+  -> MstgExpr
+  -> Disc
+  -> Either String (Disc, [(FunKey, FunDef)])
+walkFun key encName body disc = walkExpr body disc
+  where
+    walkExpr expr disc0 = case expr of
+      MApp _ _ -> Right (disc0, [])
+      MVar _ -> Right (disc0, [])
+      MLit _ -> Right (disc0, [])
+      MCon _ _ -> Right (disc0, [])
+      MOp _ _ _ _ -> Right (disc0, [])
+      MCase scrut _ _ alts -> walkList (scrut : [rhs | MstgAlt _ _ rhs <- alts]) disc0
+      MLet _ binds rest -> walkBinds binds rest disc0
+      MLetNoEscape _ binds rest -> walkBinds binds rest disc0
+      MTick _ sub -> walkExpr sub disc0
+      MDirectCall _ _ _ -> Right (disc0, [])
+      MPureRecCall _ _ _ _ -> Right (disc0, [])
+      MUnboxedReturn _ _ -> Right (disc0, [])
+      MAllocCon _ _ _ -> Right (disc0, [])
+      MAllocSelector _ _ _ -> Right (disc0, [])
+      MSpeculativeEval _ fast slow -> walkList [fast, slow] disc0
+      MRegionVirtualCon _ _ -> Right (disc0, [])
+      MTmcLoop _ _ nil _ _ _ -> walkExpr nil disc0
+      MManagedSlice _ _ _ -> Right (disc0, [])
+      MSimdCountedLoop _ _ _ sub -> walkExpr sub disc0
+      MMakeHaskellWeak _ _ _ -> Right (disc0, [])
+      MChargeBytes _ sub -> walkExpr sub disc0
+    walkList [] disc0 = Right (disc0, [])
+    walkList (sub : subs) disc0 = do
+      (disc1, more1) <- walkExpr sub disc0
+      (disc2, more2) <- walkList subs disc1
+      return (disc2, more1 ++ more2)
+    walkBinds [] rest disc0 = walkExpr rest disc0
+    walkBinds (MstgBind binder rhs : others) rest disc0 = do
+      (disc1, more1) <- walkRhs binder rhs disc0
+      (disc2, more2) <- walkBinds others rest disc1
+      return (disc2, more1 ++ more2)
+    walkRhs binder rhs disc0 = case rhs of
+      MClosure _ _ _ args cbody _ _
+        | null args -> do
+            let site = (key, binderIdent binder)
+                disc1 = recordThunk site cbody disc0
+            (disc2, more) <- walkExpr cbody disc1
+            return (disc2, more)
+        | otherwise -> do
+            let freeLocals =
+                  [ ident
+                  | ident <- Set.toList (freeVarsExprSet cbody)
+                  , isLocalIdent ident
+                  , ident `notElem` map binderIdent args
+                  ]
+            case freeLocals of
+              _ : _ ->
+                refuse
+                  ("local closure captures locals (cannot lift): " ++ show binder)
+              [] -> do
+                let name = "lifted$" ++ encName ++ "$" ++ binderLabel binder
+                    site = (key, binderIdent binder)
+                    def = FunDef name args cbody
+                    disc1 = recordLifted site name def disc0
+                (disc2, more) <- walkExpr cbody disc1
+                return (disc2, (FKLifted name, def) : more)
+      MThunk sub -> do
+        let disc1 = recordThunk (key, binderIdent binder) sub disc0
+        (disc2, more) <- walkExpr sub disc1
+        return (disc2, more)
+      MSingleEntry sub -> do
+        let disc1 = recordThunk (key, binderIdent binder) sub disc0
+        (disc2, more) <- walkExpr sub disc1
+        return (disc2, more)
+      _ -> Right (disc0, [])
+    recordThunk site sub disc0 =
+      disc0
+        { discThunkBody = Map.insertWith (\_ old -> old) site sub (discThunkBody disc0)
+        , discOrder = discOrder disc0 ++ [Right site]
+        }
+    recordLifted site name def disc0 =
+      disc0
+        { discLifted = Map.insertWith (\_ old -> old) name def (discLifted disc0)
+        , discLiftBind = Map.insertWith (\_ old -> old) site name (discLiftBind disc0)
+        , discOrder = discOrder disc0 ++ [Left name]
+        }
+
+-- ------------------------------------------------------------ result sorts
+
+-- | Sort environment for syntactic analysis: parameter and let-bound
+-- binder sorts (higher-order positions stay raw until resolution).
+type RawEnv = Map.Map MstgIdent RawSort
+
+rawParamEnv :: TypeEnv -> FunDef -> Either String RawEnv
+rawParamEnv te def = do
+  sorts <- map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders def)
+  return (Map.fromList (zip (map binderIdent (fdBinders def)) sorts))
+
+-- | Raw value sorts of an expression: single-element for plain
+-- values. Calls consult the callee table (guarded by the caller);
+-- unboxed returns are refused here and handled by the multi-value
+-- case path instead.
+rawValueSorts
+  :: TypeEnv
+  -> (MstgIdent -> Either String [RawSort])
+  -> RawEnv
+  -> MstgExpr
+  -> Either String [RawSort]
+rawValueSorts te callee env expr = case expr of
+  MLit lit -> litSort lit >> Right [RInt]
+  MVar ident -> (: []) <$> rawVar env ident
+  MApp fun _ -> callee fun
+  MDirectCall fun _ _ -> callee fun
+  MPureRecCall fun _ _ _ -> callee fun
+  MOp op _ _ _ -> rawOpSorts op
+  MCase scrut binder altType alts -> case altType of
+    MMultiAlt arity -> case alts of
+      [alt@(MstgAlt _ _ rhs)] -> do
+        ext <- multiLaneEnv te callee env arity scrut alt
+        rawValueSorts te callee (foldr (uncurry Map.insert) env ext) rhs
+      _ -> refuse "multi-value case wants a single alternative"
+    _ -> do
+      scrutSorts <- rawValueSorts te callee env scrut
+      armSorts <- mapM (armSortsOf binder altType scrutSorts) alts
+      case armSorts of
+        [] -> refuse "case needs at least one alternative"
+        first : rest
+          | all (== first) rest -> return first
+          | otherwise -> refuse "case alternatives disagree on value sorts"
+  MLet _ binds body -> case binds of
+    [MstgBind binder rhs] -> do
+      sort <- rawRhsSort rhs
+      rawValueSorts te callee (Map.insert (binderIdent binder) sort env) body
+    _ -> refuse "only single-binding lets supported"
+  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MTick _ sub -> rawValueSorts te callee env sub
+  MChargeBytes _ sub -> rawValueSorts te callee env sub
+  MSpeculativeEval _ fast _ -> rawValueSorts te callee env fast
+  MCon con _ -> (: []) <$> rawConSort con
+  MAllocCon _ con _ -> (: []) <$> rawConSort con
+  MRegionVirtualCon con _ -> (: []) <$> rawConSort con
+  MAllocSelector field con _ -> (: []) <$> rawFieldSort con field
+  MUnboxedReturn _ _ -> refuse "non-tail MUnboxedReturn outside MMultiAlt"
+  MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+  MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+  MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+  where
+    armSortsOf binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
+      ext <- inferArmEnv te scrutSorts binder_ altType_ alt
+      rawValueSorts te callee (foldr (uncurry Map.insert) env ext) rhs
+    rawVar env0 ident = case Map.lookup ident env0 of
+      Just raw -> Right raw
+      Nothing -> refuse ("unbound variable: " ++ show ident)
+    rawConSort con = do
+      parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+      return (RRefTy parent)
+    rawFieldSort con field = do
+      fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+      case field >= 0 && field < length fields of
+        True -> Right (fields !! field)
+        False -> refuse "selector field out of range"
+    rawRhsSort rhs = case rhs of
+      MClosure _ _ _ cargs cbody _ _
+        | null cargs -> headRaw (rawValueSorts te callee env cbody)
+        | otherwise -> Right RRawFun
+      MConRhs _ con _ _ -> rawConSort con
+      MThunk sub -> headRaw (rawValueSorts te callee env sub)
+      MSingleEntry sub -> headRaw (rawValueSorts te callee env sub)
+      MSelector field con _ -> rawFieldSort con field
+    headRaw sorts = do
+      sorts0 <- sorts
+      case sorts0 of
+        [single] -> Right single
+        _ -> refuse "let-bound right-hand side must produce exactly one value"
+    rawOpSorts op = case op of
+      MPrimOp name
+        | name `elem` map fst arithPrimops -> Right [RInt]
+        | name == "wasmByteArrayNew#" -> Right [RByteArr]
+        | name == "wasmByteArraySet#" -> Right [RInt]
+        | name == "wasmByteArrayGet#" -> Right [RInt]
+        | name == "wasmByteArrayLen#" -> Right [RInt]
+        | name == "mutVarNew#" -> Right [RMutVar]
+        | name == "mutVarRead#" -> Right [RInt]
+        | name == "mutVarWrite#" -> Right [RInt]
+        | otherwise -> refuse ("unsupported primop: " ++ name)
+      _ -> refuse "foreign calls and primcalls are unsupported"
+
+-- | Case-binder plus alternative-binder extensions for an
+-- environment: the case binder takes the scrutinee sort (except under
+-- 'MMultiAlt', whose binder is unusable); data binders take layout
+-- sorts; literal binders must be empty; the default binds nothing or
+-- the whole scrutinee.
+inferArmEnv
+  :: TypeEnv
+  -> [RawSort]
+  -> MstgBinder
+  -> MstgAltType
+  -> MstgAlt
+  -> Either String [(MstgIdent, RawSort)]
+inferArmEnv te scrutSorts binder altType (MstgAlt altCon binders _) =
+  case altType of
+    MPrimAlt _ -> do
+      _ <- litBinders binders
+      return [(binderIdent binder, RInt)]
+    MPolyAlt -> refuse "MPolyAlt is unsupported"
+    MAlgAlt tycon -> do
+      _ <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
+      let base = [(binderIdent binder, RRefTy tycon)]
+      extra <- case altCon of
+        MDataAlt con -> do
+          fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+          parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+          _ <- case parent == tycon of
+            True -> Right ()
+            False -> refuse "data alternative from a different tycon"
+          _ <- case length binders == length fields of
+            True -> Right ()
+            False -> refuse "alt binder count disagrees with constructor field count"
+          return (zip (map binderIdent binders) fields)
+        MDefaultAlt -> defBinders scrutSorts binders
+        MLitAlt _ -> refuse "literal alternative under an algebraic case"
+      return (base ++ extra)
+    MMultiAlt _ -> case altCon of
+      MDefaultAlt -> return []
+      MDataAlt _ -> return []
+      _ -> refuse "multi-value case wants a single default or data alternative"
+  where
+    litBinders [] = Right ()
+    litBinders _ = refuse "literal alternative binds no variables"
+    defBinders _ [] = Right []
+    defBinders [single] [one] = Right [(binderIdent one, single)]
+    defBinders _ _ = refuse "default alternative binds at most one variable"
+
+-- | Raw lane sorts produced by a multi-value scrutinee: either a
+-- syntactic 'MUnboxedReturn' or a call ('MApp'\/'MDirectCall') to a
+-- multi-result function.
+multiScrutLanes
+  :: TypeEnv
+  -> (MstgIdent -> Either String [RawSort])
+  -> RawEnv
+  -> Integer
+  -> MstgExpr
+  -> Either String [RawSort]
+multiScrutLanes te callee env arity scrut = case scrut of
+  MUnboxedReturn con args -> do
+    fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+    _ <- case length args == length fields of
+      True -> Right ()
+      False -> refuse "unboxed return arity disagrees with constructor fields"
+    _ <- case fromIntegral (length args) == arity of
+      True -> Right ()
+      False -> refuse "multi arity disagrees with unboxed lane count"
+    mapM laneRaw args
+  MApp fun _ -> callLanes fun
+  MDirectCall fun _ _ -> callLanes fun
+  _ -> refuse "multi-value case needs an MUnboxedReturn or multi-value call scrutinee"
+  where
+    callLanes fun = do
+      lanes <- callee fun
+      case fromIntegral (length lanes) == arity of
+        True -> Right lanes
+        False -> refuse "multi arity disagrees with callee result lane count"
+    laneRaw arg = case arg of
+      MLitArg lit -> litSort lit >> Right RInt
+      MVarArg ident -> case Map.lookup ident env of
+        Just raw -> Right raw
+        Nothing -> refuse ("unbound variable: " ++ show ident)
+
+-- | Lane environment for a multi-value case: the scrutinee produces
+-- as many lanes as the arity demands; the single default or data
+-- alternative binds none (lanes dropped) or one binder per lane.
+multiLaneEnv
+  :: TypeEnv
+  -> (MstgIdent -> Either String [RawSort])
+  -> RawEnv
+  -> Integer
+  -> MstgExpr
+  -> MstgAlt
+  -> Either String [(MstgIdent, RawSort)]
+multiLaneEnv te callee env arity scrut (MstgAlt altCon binders _) = do
+  _ <- case altCon of
+    MDefaultAlt -> Right ()
+    MDataAlt con -> do
+      fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+      case fromIntegral (length fields) == arity of
+        True -> Right ()
+        False -> refuse "multi-value data alternative arity disagrees with constructor fields"
+    _ -> refuse "multi-value case wants a single default or data alternative"
+  laneRaws <- multiScrutLanes te callee env arity scrut
+  case length binders == length laneRaws of
+    True -> return (zip (map binderIdent binders) laneRaws)
+    False -> case null binders of
+      True -> Right []
+      False -> refuse "multi-value binders must match lane count or be empty"
+
+-- | Direct tail-unboxed lanes of a body, if any. Chases let bodies,
+-- case alternatives (which must agree), ticks, charges and the fast
+-- branch of speculative evaluation.
+tailLanes
+  :: TypeEnv
+  -> (MstgIdent -> Either String [RawSort])
+  -> RawEnv
+  -> MstgExpr
+  -> Either String (Maybe [RawSort])
+tailLanes te callee env expr = case expr of
+  MUnboxedReturn con args -> do
+    fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+    _ <- case length args == length fields of
+      True -> Right ()
+      False -> refuse "unboxed return arity disagrees with constructor fields"
+    Just <$> mapM (laneRaw env) args
+  MLet _ binds body -> case binds of
+    [MstgBind binder rhs] -> case rhs of
+      MClosure _ _ _ (_ : _) _ _ _ ->
+        tailLanes te callee (Map.insert (binderIdent binder) RRawFun env) body
+      _ -> do
+        sorts <- rawValueSorts te callee env (rhsExpr rhs)
+        case sorts of
+          [sort] -> tailLanes te callee (Map.insert (binderIdent binder) sort env) body
+          _ -> refuse "let-bound right-hand side must produce exactly one value"
+    _ -> refuse "only single-binding lets supported"
+  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MCase scrut binder altType alts -> case altType of
+    MMultiAlt arity -> case alts of
+      [alt@(MstgAlt _ _ rhs)] -> do
+        ext <- multiLaneEnv te callee env arity scrut alt
+        tailLanes te callee (foldr (uncurry Map.insert) env ext) rhs
+      _ -> refuse "multi-value case wants a single alternative"
+    _ -> do
+      scrutSorts <- rawValueSorts te callee env scrut
+      laneSets <- mapM (laneOf binder altType scrutSorts) alts
+      case laneSets of
+        [] -> refuse "case needs at least one alternative"
+        first : rest
+          | all (== first) rest -> return first
+          | otherwise -> refuse "case alternatives disagree on unboxed lanes"
+  MTick _ sub -> tailLanes te callee env sub
+  MChargeBytes _ sub -> tailLanes te callee env sub
+  MSpeculativeEval _ fast _ -> tailLanes te callee env fast
+  _ -> return Nothing
+  where
+    laneOf binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
+      ext <- inferArmEnv te scrutSorts binder_ altType_ alt
+      tailLanes te callee (foldr (uncurry Map.insert) env ext) rhs
+    laneRaw env0 arg = case arg of
+      MLitArg lit -> litSort lit >> Right RInt
+      MVarArg ident -> case Map.lookup ident env0 of
+        Just raw -> Right raw
+        Nothing -> refuse ("unbound variable: " ++ show ident)
+    rhsExpr rhs = case rhs of
+      MClosure _ _ _ [] cbody _ _ -> cbody
+      MClosure _ _ _ _ _ _ _ -> MLit (NumberLit "int" "0")
+      MConRhs _ con args _ -> MCon con args
+      MThunk sub -> sub
+      MSingleEntry sub -> sub
+      MSelector field con scrut -> MAllocSelector field con scrut
+
+-- ------------------------------------------------------------ inference
+
+-- | Results of every function: direct tail-unboxed lanes win,
+-- otherwise single @i64@. Higher-order results are refused. Call
+-- targets that are parameters or locals are assumed single-int here
+-- and verified at compile time; unknown globals are refused.
+computeResults
+  :: TypeEnv
+  -> Map.Map FunKey FunDef
+  -> Map.Map MstgIdent FunKey
+  -> Either String (Map.Map FunKey [RawSort], Map.Map FunKey [ValType])
+computeResults te defs globOf = do
+  pairs <- mapM (\key -> fmap ((,) key) (funResRaw Set.empty key)) (Map.keys defs)
+  let rawMap = Map.fromList pairs
+  valMap <- Map.fromList <$> mapM (\(key, raws) -> fmap ((,) key) (toVal key raws)) pairs
+  return (rawMap, valMap)
+  where
+    toVal key raws = mapM (checkResult key) raws
+    checkResult key raw = case raw of
+      RRawFun -> refuse ("function results cannot be higher-order: " ++ show key)
+      _ -> concreteSort te raw
+    funResRaw busy key = do
+      def <- orRefuse (Map.lookup key defs) "unknown function in result inference"
+      case Set.member key busy of
+        True -> return [RInt]
+        False -> do
+          env <- rawParamEnv te def
+          lanes <- tailLanes te (callee (Set.insert key busy)) env (fdBody def)
+          return (maybe [RInt] id lanes)
+    callee busy ident
+      | isLocalIdent ident = Right [RInt]
+      | otherwise = case Map.lookup ident globOf of
+          Just target -> funResRaw busy target
+          Nothing -> refuse ("unknown function: " ++ show ident)
+
+-- | Call graph over all function definitions: global targets resolve
+-- to top-level keys, lifted-bound locals to their lifted keys, and
+-- parameters are opaque (no edge).
+callGraph
+  :: Map.Map FunKey FunDef
+  -> Map.Map (FunKey, MstgIdent) String
+  -> Set.Set MstgIdent
+  -> Map.Map FunKey [FunKey]
+callGraph defs liftBind topSet =
+  Map.mapWithKey edgesOf defs
+  where
+    edgesOf key def =
+      [ target
+      | ident <- funTargetsInExpr (fdBody def)
+      , Just target <- [resolve key ident]
+      ]
+    resolve key ident
+      | isLocalIdent ident = case Map.lookup (key, ident) liftBind of
+          Just name -> Just (FKLifted name)
+          Nothing -> Nothing
+      | Set.member ident topSet = Just (FKTop ident)
+      | otherwise = Nothing
+
+-- | Functions that can reach themselves through the call graph.
+cyclicSet :: Map.Map FunKey [FunKey] -> Set.Set FunKey
+cyclicSet graph =
+  Set.fromList [key | key <- Map.keys graph, reaches key Set.empty key]
+  where
+    reaches origin seen key =
+      any visit (Map.findWithDefault [] key graph)
+      where
+        visit target
+          | target == origin = True
+          | Set.member target seen = False
+          | otherwise = reaches origin (Set.insert target seen) target
+
+-- | Classification of single let bindings.
+data LetClass
+  = LCPlain
+  | LCLifted String
+  | LCMemo MstgExpr
+  | LCStrict
+  deriving (Show)
+
+-- | Whether an expression is an effect intrinsic ('MOp' with one of
+-- the seven intrinsic spellings).
+isIntrinsicOp :: MstgExpr -> Bool
+isIntrinsicOp expr = case expr of
+  MOp (MPrimOp name) _ _ _ -> name `elem` map fst intrinsicArgCounts
+  _ -> False
+
+-- | Classify one let-bound right-hand side. Memoized-thunk
+-- candidates need a closed single-int non-intrinsic body; the
+-- recursive-function veto is applied afterwards by the caller.
+-- Everything else strict or plain is decided structurally.
+classifyLet
+  :: TypeEnv
+  -> (MstgIdent -> Either String [RawSort])
+  -> Map.Map (FunKey, MstgIdent) String
+  -> FunKey
+  -> MstgBinder
+  -> MstgRhs
+  -> Either String LetClass
+classifyLet te callee liftBind key binder rhs = case rhs of
+  MClosure _ _ _ cargs _ _ _
+    | null cargs -> classifyThunk (thunkBodyOf rhs)
+    | otherwise -> case Map.lookup (key, binderIdent binder) liftBind of
+        Just name -> Right (LCLifted name)
+        Nothing -> refuse ("local closure was not lifted: " ++ show binder)
+  MThunk sub -> classifyThunk sub
+  MSingleEntry sub -> classifyThunk sub
+  MConRhs _ con _ _ -> do
+    _ <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+    return LCPlain
+  MSelector field con _ -> do
+    fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+    _ <- case field >= 0 && field < length fields of
+      True -> Right ()
+      False -> refuse "selector field out of range"
+    return LCPlain
+  where
+    thunkBodyOf (MClosure _ _ _ [] body _ _) = body
+    thunkBodyOf _ = MLit (NumberLit "int" "0")
+    closedBody sub =
+      null [ident | ident <- Set.toList (freeVarsExprSet sub), isLocalIdent ident]
+    singleInt sub = case rawValueSorts te callee Map.empty sub of
+      Right [RInt] -> True
+      _ -> False
+    classifyThunk sub
+      | isIntrinsicOp sub = Right LCStrict
+      | not (closedBody sub) = Right LCStrict
+      | not (singleInt sub) = Right LCStrict
+      | otherwise = Right (LCMemo sub)
+
+-- ------------------------------------------------------------ constraints
+
+-- | A higher-order parameter position.
+type FunNode = (FunKey, Int)
+
+-- | Raw collected constraints: equivalences between higher-order
+-- positions, and function values flowing into them.
+data Constraints = Constraints
+  { csLinks :: [(FunNode, FunNode)]
+  , csConsts :: [(FunNode, FunKey)]
+  } deriving (Show)
+
+noConstraints :: Constraints
+noConstraints = Constraints [] []
+
+appendConstraints :: Constraints -> Constraints -> Constraints
+appendConstraints (Constraints l1 c1) (Constraints l2 c2) =
+  Constraints (l1 ++ l2) (c1 ++ c2)
+
+-- | Collect links and constants from one function body. The raw
+-- environment tracks binder sorts; unknown call targets are refused.
+collectWalk
+  :: TypeEnv
+  -> Map.Map FunKey [RawSort]
+  -> Map.Map FunKey FunDef
+  -> Map.Map MstgIdent FunKey
+  -> Map.Map (FunKey, MstgIdent) String
+  -> FunKey
+  -> Either String Constraints
+collectWalk te rawRes defs globOf liftBind key = do
+  def <- orRefuse (Map.lookup key defs) "unknown function in constraint collection"
+  paramRaws <- map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders def)
+  let paramPos = Map.fromList
+        [(ident, idx) | (idx, binder) <- zip [0 ..] (fdBinders def)
+                      , let ident = binderIdent binder
+                      , paramRaws !! idx == RRawFun]
+      env = Map.fromList (zip (map binderIdent (fdBinders def)) paramRaws)
+  walkExpr env paramPos (fdBody def)
+  where
+    rawParamsOf = mapM (\target -> map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders target)) defs
+    walkCallee ident
+      | isLocalIdent ident = Right [RInt]
+      | otherwise = case Map.lookup ident globOf >>= (`Map.lookup` rawRes) of
+          Just raws -> Right raws
+          Nothing -> refuse ("unknown function: " ++ show ident)
+    walkExpr env paramPos expr = case expr of
+      MApp fun args -> callSite env paramPos fun args
+      MDirectCall fun args _ -> callSite env paramPos fun args
+      MPureRecCall fun args _ _ -> callSite env paramPos fun args
+      MVar _ -> Right noConstraints
+      MLit _ -> Right noConstraints
+      MCon _ _ -> Right noConstraints
+      MOp _ _ _ _ -> Right noConstraints
+      MCase scrut binder altType alts -> case altType of
+        MMultiAlt arity -> case alts of
+          [alt@(MstgAlt _ _ rhs)] -> do
+            ext <- multiLaneEnv te walkCallee env arity scrut alt
+            scrutWalk <- walkExpr env paramPos scrut
+            rhsWalk <- walkExpr (foldr (uncurry Map.insert) env ext) paramPos rhs
+            return (appendConstraints scrutWalk rhsWalk)
+          _ -> refuse "multi-value case wants a single alternative"
+        _ -> do
+          scrutSorts <- rawValueSorts te walkCallee env scrut
+          parts <- mapM (walkAlt binder altType scrutSorts) alts
+          scrutWalk <- walkExpr env paramPos scrut
+          return (foldr appendConstraints scrutWalk parts)
+      MLet _ binds body -> case binds of
+        [MstgBind binder rhs] -> do
+          sort <- letRaw rhs
+          rest <- walkExpr (Map.insert (binderIdent binder) sort env) paramPos body
+          rhsWalk <- walkRhs env paramPos rhs
+          return (appendConstraints rhsWalk rest)
+        _ -> refuse "only single-binding lets supported"
+      MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+      MTick _ sub -> walkExpr env paramPos sub
+      MChargeBytes _ sub -> walkExpr env paramPos sub
+      MSpeculativeEval _ fast _ -> walkExpr env paramPos fast
+      MUnboxedReturn _ _ -> Right noConstraints
+      MAllocCon _ _ _ -> Right noConstraints
+      MAllocSelector _ _ _ -> Right noConstraints
+      MRegionVirtualCon _ _ -> Right noConstraints
+      MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+      MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+      MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+      MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+      where
+        walkAlt binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
+          ext <- inferArmEnv te scrutSorts binder_ altType_ alt
+          walkExpr (foldr (uncurry Map.insert) env ext) paramPos rhs
+        letRaw rhs = case rhs of
+          MClosure _ _ _ cargs cbody _ _
+            | null cargs -> singleRaw (rawValueSorts te walkCallee env cbody)
+            | otherwise -> Right RRawFun
+          MConRhs _ con _ _ -> do
+            parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+            return (RRefTy parent)
+          MThunk sub -> singleRaw (rawValueSorts te walkCallee env sub)
+          MSingleEntry sub -> singleRaw (rawValueSorts te walkCallee env sub)
+          MSelector field con _ -> do
+            fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+            case field >= 0 && field < length fields of
+              True -> Right (fields !! field)
+              False -> refuse "selector field out of range"
+        singleRaw sorts = do
+          sorts0 <- sorts
+          case sorts0 of
+            [single] -> Right single
+            _ -> refuse "let-bound right-hand side must produce exactly one value"
+        walkRhs env0 paramPos0 rhs = case rhs of
+          MClosure _ _ _ [] cbody _ _ -> walkExpr env0 paramPos0 cbody
+          MClosure _ _ _ _ _ _ _ -> Right noConstraints
+          MThunk sub -> walkExpr env0 paramPos0 sub
+          MSingleEntry sub -> walkExpr env0 paramPos0 sub
+          _ -> Right noConstraints
+    callSite env paramPos fun args = case resolveTarget fun of
+      Nothing -> Right noConstraints
+      Just target -> do
+        allRaws <- rawParamsOf
+        targetRaws <- orRefuse (Map.lookup target allRaws) "unknown function in call"
+        _ <- case length args == length targetRaws of
+          True -> Right ()
+          False -> refuse "call argument count disagrees with parameter count"
+        fmap (foldr appendConstraints noConstraints) (mapM (argConstraint paramPos target targetRaws) (zip [0 ..] args))
+      where
+        resolveTarget ident
+          | isLocalIdent ident = case Map.lookup (key, ident) liftBind of
+              Just name -> Just (FKLifted name)
+              Nothing -> case Map.lookup ident env of
+                Just RRawFun -> Nothing
+                _ -> Nothing
+          | otherwise = Map.lookup ident globOf
+    argConstraint paramPos target targetRaws (idx, arg) = case targetRaws !! idx of
+      RRawFun -> case arg of
+        MVarArg ident
+          | isLocalIdent ident -> case Map.lookup (key, ident) liftBind of
+              Just name -> Right (Constraints [] [((target, idx), FKLifted name)])
+              Nothing -> case Map.lookup ident paramPos of
+                Just pos -> Right (Constraints [((target, idx), (key, pos))] [])
+                Nothing -> refuse "higher-order argument must be a function"
+          | otherwise -> case Map.lookup ident globOf of
+              Just gkey -> Right (Constraints [] [((target, idx), gkey)])
+              Nothing -> refuse ("unknown function: " ++ show ident)
+        MLitArg _ -> refuse "higher-order argument must be a function"
+      _ -> Right noConstraints
+
+-- ------------------------------------------------------------ signatures
+
+-- | Union-find over higher-order positions (pure, deterministic).
+ufFind :: Map.Map FunNode FunNode -> FunNode -> (FunNode, Map.Map FunNode FunNode)
+ufFind parent node = case Map.lookup node parent of
+  Nothing -> (node, Map.insert node node parent)
+  Just next
+    | next == node -> (node, parent)
+    | otherwise ->
+        let (root, parent2) = ufFind parent next
+         in (root, Map.insert node root parent2)
+
+ufUnion :: Map.Map FunNode FunNode -> FunNode -> FunNode -> Map.Map FunNode FunNode
+ufUnion parent a b =
+  let (ra, parent1) = ufFind parent a
+      (rb, parent2) = ufFind parent1 b
+   in case ra == rb of
+        True -> parent2
+        False -> Map.insert (max ra rb) (min ra rb) parent2
+
+ufRoot :: Map.Map FunNode FunNode -> FunNode -> FunNode
+ufRoot parent node = fst (ufFind parent node)
+
+-- | Solve higher-order positions: union links, check constants,
+-- order classes topologically, and emit deduplicated function types.
+-- Returns canonical class indices, per-function type indices, the
+-- signature groups in emission order, and resolved parameter sorts.
+resolveSigs
+  :: TypeEnv
+  -> Map.Map FunKey FunDef
+  -> Map.Map FunKey [RawSort]
+  -> Map.Map FunKey [ValType]
+  -> [FunKey]
+  -> Constraints
+  -> Either String
+       ( Map.Map FunNode ValType
+       , Map.Map FunKey Word32
+       , [RecGroup]
+       , Map.Map Word32 FuncType
+       )
+resolveSigs te defs rawParams results funOrder cons = do
+  let nodes =
+        [ (key, idx)
+        | key <- Map.keys defs
+        , let raws = Map.findWithDefault [] key rawParams
+        , (idx, raw) <- zip [0 ..] raws
+        , raw == RRawFun
+        ]
+      parent0 = Map.fromList [(node, node) | node <- nodes]
+      parent1 = foldr (\link acc -> uncurry (ufUnion acc) link) parent0 (csLinks cons)
+      parent = foldr ensureNode parent1 (concatMap (\(a, b) -> [a, b]) (csLinks cons))
+      ensureNode node acc = case Map.lookup node acc of
+        Just _ -> acc
+        Nothing -> Map.insert node node acc
+      classOf node = ufRoot parent node
+      constMap = Map.fromListWith (++) [(node, [fun]) | (node, fun) <- csConsts cons]
+      classes = Map.fromListWith (++) [(classOf node, [node]) | node <- Map.keys parent]
+  skels <- mapM (classSkel classOf constMap) (Map.toList classes)
+  ordered <- topoClasses skels
+  (sigIdx, groups, sigTypes, canon) <- emitClasses ordered [] [] Map.empty Map.empty (recLen te)
+  (_sigIdx, groups2, sigTypes2, funTypes) <- emitFuns classOf groups sigIdx sigTypes canon
+  paramSorts <- mapM (resolveParam classOf canon) nodes
+  return (Map.fromList paramSorts, funTypes, groups2, sigTypes2)
+  where
+    classSkel classOf constMap (root, _) = do
+      funs <- case Map.lookup root constMap of
+        Just funs -> Right funs
+        Nothing -> refuse "higher-order parameter type underdetermined"
+      skelList <- mapM (funSkel classOf) funs
+      case skelList of
+        [] -> refuse "higher-order parameter type underdetermined"
+        first : rest
+          | all (== first) rest -> return (root, first)
+          | otherwise -> refuse "higher-order parameter receives multiple signatures"
+    funSkel classOf fun = do
+      raws <- orRefuse (Map.lookup fun rawParams) "unknown function in signature"
+      resultsOf <- orRefuse (Map.lookup fun results) "unknown function results"
+      params <- mapM (skelParam classOf fun) (zip [0 ..] raws)
+      return (params, resultsOf)
+    skelParam classOf fun (idx, raw) = case raw of
+      RRawFun -> Right (Left (classOf (fun, idx)))
+      _ -> fmap Right (concreteSort te raw)
+    topoClasses skels = kahn [] skels
+      where
+        depsOf (_, (params, _)) =
+          [root | Left root <- params]
+        kahn done [] = Right (reverse done)
+        kahn done remaining =
+          let doneRoots = [root | (root, _) <- done]
+              ready =
+                [ entry
+                | entry@(root, _) <- remaining
+                , all (\dep -> dep == root || dep `elem` doneRoots) (depsOf entry)
+                ]
+           in case ready of
+                [] -> refuse "mutually recursive signatures are unsupported"
+                _ ->
+                  let pick = minimum [root | (root, _) <- ready]
+                   in case [entry | entry <- ready, entryRoot entry == pick] of
+                        [] -> refuse "internal: ready class vanished"
+                        (chosen : _) ->
+                          let rest = [entry | entry <- remaining, entryRoot entry /= pick]
+                           in kahn (chosen : done) rest
+          where
+            entryRoot (root, _) = root
+    emitClasses [] sigIdx groups sigTypes canon _ = Right (sigIdx, groups, sigTypes, canon)
+    emitClasses ((root, (params, resultsOf)) : rest) sigIdx groups sigTypes canon next = do
+      let canonSelf = Map.insert root next canon
+      valParams <- mapM (skelVal canonSelf) params
+      let key = (valParams, resultsOf)
+      case lookupSig sigIdx key of
+        Just found -> emitClasses rest sigIdx groups sigTypes (Map.insert root found canon) next
+        Nothing -> do
+          let sigIdx2 = (key, next) : sigIdx
+              groups2 = groups ++ [RecGroup [SubType True [] (CT_Func (FuncType valParams resultsOf))]]
+          emitClasses rest sigIdx2 groups2 (Map.insert next (FuncType valParams resultsOf) sigTypes) (Map.insert root next canon) (next + 1)
+    skelVal canonSelf skel = case skel of
+      Left root -> case Map.lookup root canonSelf of
+        Just idx -> Right (VT_Ref (RefType False (HT_Var idx)))
+        Nothing -> refuse "signature class out of order"
+      Right val -> Right val
+    lookupSig sigIdx key = case [idx | (key2, idx) <- sigIdx, key2 == key] of
+      idx : _ -> Just idx
+      [] -> Nothing
+    emitFuns classOf groups sigIdx sigTypes canon = go groups sigIdx sigTypes Map.empty funOrder
+      where
+        go groups0 sigIdx0 sigTypes0 funTypes [] = Right (sigIdx0, groups0, sigTypes0, funTypes)
+        go groups0 sigIdx0 sigTypes0 funTypes (key : rest) = do
+          _ <- orRefuse (Map.lookup key defs) "unknown function in signature"
+          raws <- orRefuse (Map.lookup key rawParams) "unknown function parameters"
+          resultsOf <- orRefuse (Map.lookup key results) "unknown function results"
+          params <- mapM (funParam classOf canon key) (zip [0 ..] raws)
+          let sigKey = (params, resultsOf)
+          case lookupSig sigIdx0 sigKey of
+            Just found -> go groups0 sigIdx0 sigTypes0 (Map.insert key found funTypes) rest
+            Nothing -> do
+              next <- case [idx | (_, idx) <- sigIdx0] of
+                [] -> Right (recLen te)
+                idxs -> Right (maximum idxs + 1)
+              let sigIdx2 = (sigKey, next) : sigIdx0
+                  groups2 = groups0 ++ [RecGroup [SubType True [] (CT_Func (FuncType params resultsOf))]]
+              go groups2 sigIdx2 (Map.insert next (FuncType params resultsOf) sigTypes0) (Map.insert key next funTypes) rest
+    funParam classOf canon key (idx, raw) = case raw of
+      RRawFun -> resolveNode canon (classOf (key, idx))
+      _ -> concreteSort te raw
+    resolveNode canon root = case Map.lookup root canon of
+      Just idx -> Right (VT_Ref (RefType False (HT_Var idx)))
+      Nothing -> refuse "higher-order parameter type underdetermined"
+    resolveParam classOf canon node = do
+      val <- resolveNode canon (classOf node)
+      return (node, val)
+
+-- | Number of subtypes in the leading recursive group.
+recLen :: TypeEnv -> Word32
+recLen te = case teRecGroup te of
+  RecGroup subs -> fromIntegral (length subs)
+
+-- ------------------------------------------------------------ classification
+
+-- | Classify every let site in the given functions (in order),
+-- assigning thunk function names in encounter order. Recursive and
+-- multi-binding lets and 'MLetNoEscape' are refused.
+classifyAll
+  :: TypeEnv
+  -> (MstgIdent -> Either String [RawSort])
+  -> Map.Map (FunKey, MstgIdent) String
+  -> [FunKey]
+  -> Map.Map FunKey FunDef
+  -> Either String
+       ( Map.Map (FunKey, MstgIdent) LetClass
+       , Map.Map (FunKey, MstgIdent) String
+       , [(FunKey, MstgIdent, MstgExpr)]
+       )
+classifyAll te callee liftBind keys defs = go keys emptySt
+  where
+    emptySt
+      :: ( Map.Map (FunKey, MstgIdent) LetClass
+         , Map.Map (FunKey, MstgIdent) String
+         , Map.Map String Int
+         , [(FunKey, MstgIdent, MstgExpr)]
+         )
+    emptySt = (Map.empty, Map.empty, Map.empty, [])
+    go [] (classes, names, _, order) = Right (classes, names, order)
+    go (key : rest) st = do
+      def <- orRefuse (Map.lookup key defs) "unknown function in classification"
+      st2 <- walkExpr key (fdBody def) st
+      go rest st2
+    walkExpr key expr st = case expr of
+      MApp _ _ -> Right st
+      MDirectCall _ _ _ -> Right st
+      MPureRecCall _ _ _ _ -> Right st
+      MVar _ -> Right st
+      MLit _ -> Right st
+      MCon _ _ -> Right st
+      MOp _ _ _ _ -> Right st
+      MCase scrut _ altType alts -> case altType of
+        MMultiAlt _ -> case alts of
+          [MstgAlt _ _ rhs] -> foldWalk key [scrut, rhs] st
+          _ -> refuse "multi-value case wants a single alternative"
+        _ -> foldWalk key (scrut : [rhs | MstgAlt _ _ rhs <- alts]) st
+      MLet False [MstgBind binder rhs] body -> do
+        cls <- classifyLet te callee liftBind key binder rhs
+        st1 <- record cls key binder st
+        st2 <- walkRhs key rhs st1
+        walkExpr key body st2
+      MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
+      MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+      MTick _ sub -> walkExpr key sub st
+      MChargeBytes _ sub -> walkExpr key sub st
+      MSpeculativeEval _ fast _ -> walkExpr key fast st
+      MUnboxedReturn _ _ -> Right st
+      MAllocCon _ _ _ -> Right st
+      MAllocSelector _ _ _ -> Right st
+      MRegionVirtualCon _ _ -> Right st
+      MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+      MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+      MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+      MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+    foldWalk _ [] st = Right st
+    foldWalk key (sub : subs) st = do
+      st1 <- walkExpr key sub st
+      foldWalk key subs st1
+    walkRhs key rhs st = case rhs of
+      MClosure _ _ _ [] cbody _ _ -> walkExpr key cbody st
+      MClosure _ _ _ _ _ _ _ -> Right st
+      MThunk sub -> walkExpr key sub st
+      MSingleEntry sub -> walkExpr key sub st
+      _ -> Right st
+    record cls key binder st@(classes, _, _, _) =
+      case Map.lookup (key, binderIdent binder) classes of
+        Just _ -> return st
+        Nothing -> recordNew cls key binder st
+    recordNew cls key binder (classes, names, counts, order) =
+      case cls of
+        LCMemo sub -> do
+          _ <- checkStraightLine sub
+          ord <- orRefuse (miOrdinal (binderIdent binder)) "thunk binder needs an ordinal"
+          let base = "thunk$" ++ show ord
+              used = Map.findWithDefault 0 base counts
+              name = case used of
+                0 -> base
+                n -> base ++ "$" ++ show (n + 1)
+              site = (key, binderIdent binder)
+          return
+            ( Map.insert site cls classes
+            , Map.insert site name names
+            , Map.insert base (used + 1) counts
+            , order ++ [(key, binderIdent binder, sub)]
+            )
+        _ -> return (Map.insert (key, binderIdent binder) cls classes, names, counts, order)
+
+-- | Declared binder rep must agree with the expected raw sort.
+checkBinderRep :: MstgBinder -> RawSort -> Either String ()
+checkBinderRep binder raw = do
+  declared <- parseBinderRep binder
+  case sameRaw declared raw of
+    True -> Right ()
+    False -> refuse "binder rep disagrees with expected sort"
+  where
+    sameRaw (RRefTy a) (RRefTy b)
+      | (miUnit a == Nothing && miModule a == Nothing) || (miUnit b == Nothing && miModule b == Nothing) =
+          miName a == miName b
+      | otherwise = a == b
+    sameRaw a b = a == b
+
+-- ------------------------------------------------------------ layout builder
+
+data LaySt = LaySt
+  { lsNext :: Word32
+  , lsLocals :: [ValType]
+  , lsVars :: Map.Map MstgIdent VarInfo
+  , lsSorts :: Map.Map MstgIdent ValType
+  , lsMemos :: [MstgIdent]
+  , lsLets :: Map.Map MstgIdent LetClass
+  , lsScratchUsed :: Bool
+  , lsGlob :: Word32
+  }
+
+-- | Build one function's layout: locals in encounter order, memo
+-- cells, scratch slot and let classes.
+buildLayout
+  :: Ctx
+  -> Map.Map (FunKey, MstgIdent) LetClass
+  -> Map.Map (FunKey, MstgIdent) String
+  -> Set.Set FunKey
+  -> FunKey
+  -> Word32
+  -> Either String (Layout, Word32)
+buildLayout ctx classMap thunkNames cyclic key globBase = do
+  def <- orRefuse (Map.lookup key (cxDefs ctx)) "unknown function in layout"
+  paramSorts <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
+  _ <- case length (fdBinders def) == length paramSorts of
+    True -> Right ()
+    False -> refuse "parameter count disagrees with signature"
+  st0 <- foldParams (emptyStOf paramSorts) (zip3 ([0 ..] :: [Word32]) (fdBinders def) paramSorts)
+  st1 <- walkLay st0 (fdBody def)
+  finish st1
+  where
+    te = cxTe ctx
+    idxToRaw = cxIdxToRaw ctx
+    emptyStOf sorts = LaySt
+      { lsNext = fromIntegral (length sorts)
+      , lsLocals = []
+      , lsVars = Map.empty
+      , lsSorts = Map.empty
+      , lsMemos = []
+      , lsLets = Map.empty
+      , lsScratchUsed = False
+      , lsGlob = globBase
+      }
+    foldParams st [] = Right st
+    foldParams st ((idx, binder, sort) : rest) = do
+      st1 <- addParam st idx binder sort
+      foldParams st1 rest
+    addParam st idx binder sort = do
+      _ <- checkDup st binder
+      let ident = binderIdent binder
+      info <- case sort of
+        VT_Ref (RefType False (HT_Var sigIdx)) -> Right (VIFun sort sigIdx idx)
+        _ -> Right (VIStack sort idx)
+      return
+        st
+          { lsVars = Map.insert ident info (lsVars st)
+          , lsSorts = Map.insert ident sort (lsSorts st)
+          }
+    checkDup st binder =
+      case Map.member (binderIdent binder) (lsVars st) of
+        True -> refuse "duplicate local binder"
+        False -> Right ()
+    allocStack st binder sort = do
+      _ <- checkDup st binder
+      let idx = lsNext st
+      return
+        ( st
+            { lsNext = idx + 1
+            , lsLocals = lsLocals st ++ [sort]
+            , lsVars = Map.insert (binderIdent binder) (VIStack sort idx) (lsVars st)
+            , lsSorts = Map.insert (binderIdent binder) sort (lsSorts st)
+            }
+        , idx
+        )
+    allocFun st binder sort sigIdx = do
+      _ <- checkDup st binder
+      let idx = lsNext st
+      return
+        ( st
+            { lsNext = idx + 1
+            , lsLocals = lsLocals st ++ [sort]
+            , lsVars = Map.insert (binderIdent binder) (VIFun sort sigIdx idx) (lsVars st)
+            , lsSorts = Map.insert (binderIdent binder) sort (lsSorts st)
+            }
+        , idx
+        )
+    finish st = do
+      let paramCount = fromIntegral (lsNext st) - length (lsLocals st)
+          (locals, vars, _scratch) = case lsScratchUsed st of
+            False -> (lsLocals st, lsVars st, Nothing)
+            True ->
+              let idx = lsNext st
+               in ( lsLocals st ++ [VT_I64]
+                  , Map.map (fixScratch idx) (lsVars st)
+                  , Just idx
+                  )
+      return
+        ( Layout
+            { layParamCount = paramCount
+            , layLocals = locals
+            , layVars = vars
+            , layMemos = lsMemos st
+            , layNeedsScratch = lsScratchUsed st
+            , layLets = lsLets st
+            }
+        , lsGlob st
+        )
+    fixScratch idx info = case info of
+      VIMemo s v t _ -> VIMemo s v t idx
+      _ -> info
+    layCallee st ident
+      | isLocalIdent ident = case Map.lookup ident (lsVars st) of
+          Just (VIFun _ sigIdx _) -> case Map.lookup sigIdx (cxSigTypes ctx) of
+            Just sig -> Right (ftResults sig)
+            Nothing -> refuse "unknown signature"
+          Just _ -> Right [VT_I64]
+          Nothing -> refuse ("unbound variable: " ++ show ident)
+      | otherwise = case Map.lookup ident (cxGlobOf ctx) of
+          Just gkey ->
+            orRefuse (Map.lookup gkey (cxFunResults ctx)) "unknown function results"
+          Nothing -> refuse ("unknown function: " ++ show ident)
+    useVar st ident = case Map.lookup ident (lsLets st) of
+      Just (LCMemo _) -> st {lsScratchUsed = True}
+      _ -> st
+    useArg st (MVarArg ident) = useVar st ident
+    useArg st (MLitArg _) = st
+    foldArgs st args = foldl useArg st args
+    walkLay st expr = case expr of
+      MVar ident -> Right (useVar st ident)
+      MLit _ -> Right st
+      MApp fun args -> Right (walkCall st fun args)
+      MDirectCall fun args _ -> Right (walkCall st fun args)
+      MPureRecCall fun args _ _ -> Right (walkCall st fun args)
+      MOp _ args _ _ -> Right (foldArgs st args)
+      MCon _ args -> Right (foldArgs st args)
+      MAllocCon _ _ args -> Right (foldArgs st args)
+      MRegionVirtualCon _ args -> Right (foldArgs st args)
+      MUnboxedReturn _ args -> Right (foldArgs st args)
+      MAllocSelector _ _ scrut -> Right (useArg st scrut)
+      MCase scrut binder altType alts -> walkCase st scrut binder altType alts
+      MLet False [MstgBind binder rhs] body -> walkLet st binder rhs body
+      MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
+      MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+      MTick _ sub -> walkLay st sub
+      MChargeBytes _ sub -> walkLay st sub
+      MSpeculativeEval _ fast _ -> walkLay st fast
+      MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+      MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+      MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+      MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+    walkCall st _ args = foldArgs st args
+    walkLet st binder rhs body = do
+      cls <- orRefuse (Map.lookup (key, binderIdent binder) classMap) "unclassified let binding"
+      st0 <- recordLet st binder cls
+      case cls of
+        LCPlain -> case rhs of
+          MConRhs _ con _ _ -> do
+            parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+            (st1, _) <- allocStack st0 binder =<< concreteSort te (RRefTy parent)
+            walkLay st1 body
+          MSelector field con _ -> do
+            fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+            _ <- case field >= 0 && field < length fields of
+              True -> Right ()
+              False -> refuse "selector field out of range"
+            _ <- case fields !! field of
+              RRawFun -> refuse "higher-order fields unsupported"
+              _ -> Right ()
+            (st1, _) <- allocStack st0 binder =<< concreteSort te (fields !! field)
+            walkLay st1 body
+          _ -> refuse "internal: plain let over unexpected right-hand side"
+        LCStrict -> do
+          sorts <- valSortsResolved te idxToRaw (layCallee st0) (lsSorts st0) (strictBody rhs)
+          case sorts of
+            [sort] -> do
+              st1 <- case sort of
+                VT_Ref (RefType False (HT_Var sigIdx)) -> fst <$> allocFun st0 binder sort sigIdx
+                _ -> fst <$> allocStack st0 binder sort
+              st2 <- walkLay st1 (strictBody rhs)
+              walkLay st2 body
+            _ -> refuse "let-bound right-hand side must produce exactly one value"
+        LCLifted name -> do
+          lkey <- orRefuse (Map.lookup name (cxLiftKey ctx)) "unknown lifted function"
+          tidx <- orRefuse (Map.lookup lkey (cxFunTypeIdx ctx)) "unknown function type"
+          let sort = VT_Ref (RefType False (HT_Var tidx))
+          (st1, _) <- allocFun st0 binder sort tidx
+          walkLay st1 body
+        LCMemo _ -> do
+          _ <- case Set.member key cyclic of
+            True -> refuse "memoized thunk inside a recursive function"
+            False -> Right ()
+          thunkName <- orRefuse (Map.lookup (key, binderIdent binder) thunkNames) "unknown thunk function"
+          thunkIdx <- orRefuse (Map.lookup (FKLifted thunkName) (cxFunIdx ctx)) "unknown thunk function"
+          st1 <- insertMemo st0 binder thunkIdx
+          walkLay st1 body
+    recordLet st binder cls =
+      Right st {lsLets = Map.insert (binderIdent binder) cls (lsLets st)}
+    strictBody rhs = case rhs of
+      MThunk sub -> sub
+      MSingleEntry sub -> sub
+      MClosure _ _ _ [] cbody _ _ -> cbody
+      _ -> MLit (NumberLit "int" "0")
+    insertMemo st binder thunkIdx = do
+      _ <- checkDup st binder
+      let sGlob = lsGlob st
+          ident = binderIdent binder
+      return
+        st
+          { lsVars = Map.insert ident (VIMemo sGlob (sGlob + 1) thunkIdx 0) (lsVars st)
+          , lsSorts = Map.insert ident VT_I64 (lsSorts st)
+          , lsMemos = lsMemos st ++ [ident]
+          , lsLets = lsLets st
+          , lsGlob = sGlob + 2
+          }
+    rawEnvOf st = mapM (rawOfVal te idxToRaw) (lsSorts st)
+    walkCase st scrut binder altType alts = case altType of
+      MPolyAlt -> refuse "MPolyAlt is unsupported"
+      MMultiAlt arity -> case alts of
+        [alt@(MstgAlt _ altBinders rhs)] -> do
+          st0 <- walkLay st scrut
+          rawEnv <- rawEnvOf st0
+          let rawCallee ident = layCallee st0 ident >>= mapM (rawOfVal te idxToRaw)
+          ext <- multiLaneEnv te rawCallee rawEnv arity scrut alt
+          st1 <- allocExt st0 altBinders ext
+          walkLay st1 rhs
+        _ -> refuse "multi-value case wants a single alternative"
+      otherAlt -> do
+        rawScrut <- case otherAlt of
+          MPrimAlt _ -> Right [RInt]
+          MAlgAlt tycon -> do
+            _ <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
+            return [RRefTy tycon]
+        _ <- case alts of
+          [] -> refuse "case needs at least one alternative"
+          _ -> Right ()
+        _ <- case alts of
+          [] -> refuse "case needs at least one alternative"
+          _ -> case altConOf (last alts) of
+            MDefaultAlt -> Right ()
+            _ -> refuse "case needs a trailing default alternative"
+        st1 <- walkLay st scrut
+        rawEnv <- rawEnvOf st1
+        scrutRaw <- case rawScrut of
+          [single] -> Right single
+          _ -> refuse "case scrutinee must produce exactly one sort"
+        st2 <- allocCaseBinder st1 binder scrutRaw
+        foldAlts st2 rawEnv rawScrut binder altType alts
+      where
+        altConOf (MstgAlt con _ _) = con
+    allocCaseBinder st binder raw = do
+      _ <- checkBinderRep binder raw
+      sort <- concreteSort te raw
+      fst <$> allocStack st binder sort
+    allocExt st binders ext = do
+      let binderMap = Map.fromList [(binderIdent binder, binder) | binder <- binders]
+      foldExt st binderMap ext
+    foldExt st _ [] = Right st
+    foldExt st binderMap ((ident, raw) : rest) = do
+      binder <- orRefuse (Map.lookup ident binderMap) "binder not found"
+      _ <- checkBinderRep binder raw
+      _ <- case raw of
+        RRawFun -> refuse "higher-order binders only in parameter positions"
+        _ -> Right ()
+      sort <- concreteSort te raw
+      (st1, _) <- allocStack st binder sort
+      foldExt st1 binderMap rest
+    foldAlts st _ _ _ _ [] = Right st
+    foldAlts st rawEnv rawScrut binder altType (alt@(MstgAlt _ altBinders rhs) : rest) = do
+      ext <- inferArmEnv te rawScrut binder altType alt
+      let armExt = [(ident, raw) | (ident, raw) <- ext, ident /= binderIdent binder]
+      st1 <- allocExt st altBinders armExt
+      st2 <- walkLay st1 rhs
+      foldAlts st2 rawEnv rawScrut binder altType rest
+
+-- ------------------------------------------------------------ layout
+
+-- | How a variable materializes: plain stack local, memoized thunk
+-- (globals plus thunk function plus scratch local), or funcref local
+-- (with its signature type index for 'call_ref' plus its local slot).
+data VarInfo
+  = VIStack ValType Word32
+  | VIMemo Word32 Word32 Word32 Word32
+  | VIFun ValType Word32 Word32
+  deriving (Show)
+
+-- | Per-function layout: parameter count, non-parameter local sorts
+-- in order, variable info, memoized sites in encounter order,
+-- scratch need, and let classifications.
+data Layout = Layout
+  { layParamCount :: Int
+  , layLocals :: [ValType]
+  , layVars :: Map.Map MstgIdent VarInfo
+  , layMemos :: [MstgIdent]
+  , layNeedsScratch :: Bool
+  , layLets :: Map.Map MstgIdent LetClass
+  } deriving (Show)
+
+-- | Variable sorts resolved against compiled tables: parameters and
+-- plain locals keep their sorts, memoized thunks are @i64@, funcref
+-- locals keep theirs.
+varSortOf :: VarInfo -> ValType
+varSortOf info = case info of
+  VIStack sort _ -> sort
+  VIMemo _ _ _ _ -> VT_I64
+  VIFun sort _ _ -> sort
+
+-- | Reverse index map: heap type index back to its raw sort (for
+-- moving between resolved and raw environments).
+idxToRawMap :: TypeEnv -> Map.Map Word32 RawSort
+idxToRawMap te =
+  Map.fromList ([(idx, RRefTy ty) | (ty, idx) <- Map.toList (teTyIdx te)])
+    `Map.union` Map.fromList [(teByteArrIdx te, RByteArr), (teMutVarIdx te, RMutVar)]
+
+-- ------------------------------------------------------------ codegen context
+
+-- | Everything code generation needs: types, functions, indices,
+-- classifications, layouts and memoization cells.
+data Ctx = Ctx
+  { cxTe :: TypeEnv
+  , cxProfile :: TargetProfile
+  , cxDefs :: Map.Map FunKey FunDef
+  , cxFunIdx :: Map.Map FunKey Word32
+  , cxFunResults :: Map.Map FunKey [ValType]
+  , cxFunTypeIdx :: Map.Map FunKey Word32
+  , cxFunParams :: Map.Map FunKey [ValType]
+  , cxSigTypes :: Map.Map Word32 FuncType
+  , cxGlobOf :: Map.Map MstgIdent FunKey
+  , cxTopIdents :: Set.Set MstgIdent
+  , cxLiftBind :: Map.Map (FunKey, MstgIdent) String
+  , cxLiftKey :: Map.Map String FunKey
+  , cxLayouts :: Map.Map FunKey Layout
+  , cxIdxToRaw :: Map.Map Word32 RawSort
+  }
+
+-- | Separate-function bodies (lifted closures and memoized thunks)
+-- are first-order straight-line: no nested lets or cases, so every
+-- binder belongs unambiguously to one function key.
+checkStraightLine :: MstgExpr -> Either String ()
+checkStraightLine expr = case expr of
+  MLet _ _ _ -> refuse "synthetic function bodies must be let-free and case-free"
+  MLetNoEscape _ _ _ -> refuse "synthetic function bodies must be let-free and case-free"
+  MCase _ _ _ _ -> refuse "synthetic function bodies must be let-free and case-free"
+  MApp _ _ -> Right ()
+  MVar _ -> Right ()
+  MLit _ -> Right ()
+  MCon _ _ -> Right ()
+  MOp _ _ _ _ -> Right ()
+  MTick _ sub -> checkStraightLine sub
+  MDirectCall _ _ _ -> Right ()
+  MPureRecCall _ _ _ _ -> Right ()
+  MUnboxedReturn _ _ -> Right ()
+  MAllocCon _ _ _ -> Right ()
+  MAllocSelector _ _ _ -> Right ()
+  MSpeculativeEval _ fast _ -> checkStraightLine fast
+  MRegionVirtualCon _ _ -> Right ()
+  MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+  MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+  MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+  MChargeBytes _ sub -> checkStraightLine sub
+
+-- ------------------------------------------------------------ code generation
+
+data Env = Env
+  { envVars :: Map.Map MstgIdent VarInfo
+  , envResults :: [ValType]
+  , envKey :: FunKey
+  }
+
+-- | Tail results must match the enclosing function results.
+checkTail :: Env -> [ValType] -> Bool -> Either String ()
+checkTail env sorts tail
+  | not tail = Right ()
+  | sorts == envResults env = Right ()
+  | otherwise = refuse "tail produces sorts different from function results"
+
+-- | Integer literal value.
+litInt :: MstgLit -> Either String Integer
+litInt (NumberLit _ text) = orRefuse (parseDecimal text) ("bad number literal: " ++ text)
+litInt (CharLit text) = orRefuse (parseDecimal text) ("bad char literal: " ++ text)
+litInt _ = refuse "only int-family and char literals are supported"
+
+-- | Caller-side memoization force sequence: 0 claims and evaluates,
+-- 1 traps as a black hole, 2 reads the cached value.
+forceSeq :: Word32 -> Word32 -> Word32 -> Word32 -> [Instr]
+forceSeq state val thunk scratch =
+  [ I_GlobalGet state
+  , I_I32Const 0
+  , I_I32Eq
+  , I_If
+      (BT_Val VT_I64)
+      [ I_I32Const 1
+      , I_GlobalSet state
+      , I_Call thunk
+      , I_LocalTee scratch
+      , I_GlobalSet val
+      , I_I32Const 2
+      , I_GlobalSet state
+      , I_LocalGet scratch
+      ]
+      [ I_GlobalGet state
+      , I_I32Const 1
+      , I_I32Eq
+      , I_If (BT_Val VT_I64) [I_Unreachable] [I_GlobalGet val]
+      ]
+  ]
+
+-- | Materialize one variable use.
+cmpVar :: Ctx -> Env -> MstgIdent -> Either String ([Instr], ValType)
+cmpVar ctx env ident = case Map.lookup ident (envVars env) of
+  Just (VIStack sort idx) -> Right ([I_LocalGet idx], sort)
+  Just (VIMemo s v t scratch) -> Right (forceSeq s v t scratch, VT_I64)
+  Just (VIFun sort _ idx) -> Right ([I_LocalGet idx], sort)
+  Nothing -> case Map.lookup ident (cxGlobOf ctx) of
+    Just _ -> refuse "global function used as a value"
+    Nothing -> case Set.member ident (cxTopIdents ctx) of
+      True -> refuse "global data used as a value"
+      False -> refuse ("unbound variable: " ++ show ident)
+
+-- | One argument expected to be @i64@.
+cmpIntArg :: Ctx -> Env -> MstgArg -> Either String [Instr]
+cmpIntArg ctx env arg = case arg of
+  MLitArg lit -> (: []) . I_I64Const <$> litInt lit
+  MVarArg ident -> do
+    (code, sort) <- cmpVar ctx env ident
+    case sort of
+      VT_I64 -> Right code
+      _ -> refuse "argument sort disagrees (expected int)"
+
+-- | One argument expected to be exactly the given reference sort
+-- (null literals are accepted for nullable sorts).
+cmpRefArg :: Ctx -> Env -> ValType -> MstgArg -> Either String [Instr]
+cmpRefArg ctx env expected arg = case arg of
+  MVarArg ident -> do
+    (code, sort) <- cmpVar ctx env ident
+    case sort == expected of
+      True -> Right code
+      False -> refuse "argument sort disagrees"
+  MLitArg NullAddrLit -> case expected of
+    VT_Ref (RefType _ heap) -> Right [I_RefNull heap]
+    _ -> refuse "null literal for a non-reference sort"
+  MLitArg _ -> refuse "argument sort disagrees"
+
+data CallTarget
+  = CTGlobal FunKey
+  | CTLocal Word32 FuncType
+
+-- | Resolve a call target: globals by identity, locals through their
+-- funcref sort.
+resolveCallTarget :: Ctx -> Env -> MstgIdent -> Either String CallTarget
+resolveCallTarget ctx env fun
+  | isLocalIdent fun = case Map.lookup fun (envVars env) of
+      Just (VIFun _ sigIdx _) -> do
+        sig <- orRefuse (Map.lookup sigIdx (cxSigTypes ctx)) "unknown signature"
+        return (CTLocal sigIdx sig)
+      Just _ -> refuse "applied non-function"
+      Nothing -> refuse ("unbound function: " ++ show fun)
+  | otherwise = do
+      key <- orRefuse (Map.lookup fun (cxGlobOf ctx)) ("unknown function: " ++ show fun)
+      return (CTGlobal key)
+
+-- | Compile one call argument against its expected parameter sort.
+cmpCallArg :: Ctx -> Env -> ValType -> MstgArg -> Either String [Instr]
+cmpCallArg ctx env expected arg = case expected of
+  VT_I64 -> cmpIntArg ctx env arg
+  VT_Ref (RefType True _) -> cmpRefArg ctx env expected arg
+  VT_Ref (RefType False (HT_Var sigIdx)) -> case arg of
+    MVarArg ident
+      | isLocalIdent ident -> case Map.lookup ident (envVars env) of
+          Just (VIFun _ sig _) | sig == sigIdx -> cmpVarCode
+          _ -> refuse "higher-order argument must be a matching function"
+      | otherwise -> do
+          key <- orRefuse (Map.lookup ident (cxGlobOf ctx)) ("unknown function: " ++ show ident)
+          tidx <- orRefuse (Map.lookup key (cxFunTypeIdx ctx)) "unknown function type"
+          _ <- case tidx == sigIdx of
+            True -> Right ()
+            False -> refuse "higher-order argument signature disagrees"
+          fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+          return [I_RefFunc fidx]
+      where
+        cmpVarCode = do
+          (code, _) <- cmpVar ctx env ident
+          return code
+    MLitArg _ -> refuse "higher-order argument must be a function"
+  _ -> refuse "unsupported parameter sort"
+
+-- | Compile a call (or tail call) to a known target.
+cmpCall :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpCall ctx env fun args tail = do
+  target <- resolveCallTarget ctx env fun
+  case target of
+    CTGlobal key -> do
+      params <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
+      results <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+      fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+      _ <- checkArity params
+      argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip params args)
+      return (finish tail results argCode [I_Call fidx] (I_ReturnCall fidx))
+    CTLocal sigIdx sig -> do
+      let params = ftParams sig
+          results = ftResults sig
+      _ <- checkArity params
+      argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip params args)
+      (funCode, _) <- cmpVar ctx env fun
+      return (finish tail results (argCode ++ funCode) [I_CallRef sigIdx] (I_ReturnCallRef sigIdx))
+  where
+    checkArity params = case length args == length params of
+      True -> Right ()
+      False -> refuse "call argument count disagrees with parameter count"
+    finish isTail results argCode plain ret
+      | not isTail = (argCode ++ plain, results)
+      | results == envResults env = (argCode ++ [ret], results)
+      | otherwise = (argCode ++ plain ++ [I_Return], results)
+
+-- | Compile an arithmetic primop or an effect intrinsic.
+cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpOp ctx env op args tail = case op of
+  MPrimOp name -> case lookup name arithPrimops of
+    Just arity -> do
+      _ <- checkCount arity
+      argCode <- concat <$> mapM (cmpIntArg ctx env) args
+      code <- case name of
+        "+#" -> Right [I_I64Add]
+        "-#" -> Right [I_I64Sub]
+        "*#" -> Right [I_I64Mul]
+        "==#" -> Right [I_I64Eq, I_I64ExtendI32U]
+        "/=#" -> Right [I_I64Ne, I_I64ExtendI32U]
+        "<#" -> Right [I_I64LtS, I_I64ExtendI32U]
+        "<=#" -> Right [I_I64LeS, I_I64ExtendI32U]
+        ">#" -> Right [I_I64GtS, I_I64ExtendI32U]
+        ">=#" -> Right [I_I64GeS, I_I64ExtendI32U]
+        "negateInt#" -> Right [I_I64Const 0]
+        _ -> refuse ("unsupported primop: " ++ name)
+      _ <- checkTail env [VT_I64] tail
+      case name of
+        "negateInt#" -> return (code ++ argCode ++ [I_I64Sub], [VT_I64])
+        _ -> return (argCode ++ code, [VT_I64])
+    Nothing -> case lookup name intrinsicArgCounts of
+      Just arity -> do
+        _ <- checkCount arity
+        cmpIntrinsic ctx env name args tail
+      Nothing -> refuse ("unsupported primop: " ++ name)
+  _ -> refuse "foreign calls and primcalls are unsupported"
+  where
+    checkCount arity = case length args == arity of
+      True -> Right ()
+      False -> refuse "primop arity disagrees with operand count"
+
+-- | Compile one of the seven effect intrinsics.
+cmpIntrinsic :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpIntrinsic ctx env name args tail = do
+  let te = cxTe ctx
+      byteRef = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
+      mutRef = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
+      wrap code = code ++ [I_I32WrapI64]
+  (code, sorts) <- case name of
+    "wasmByteArrayNew#" -> case args of
+      [size] -> do
+        sizeCode <- cmpIntArg ctx env size
+        return (wrap sizeCode ++ [I_ArrayNewDefault (teByteArrIdx te)], [byteRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "wasmByteArraySet#" -> case args of
+      [arr, idx, val] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        valCode <- wrap <$> cmpIntArg ctx env val
+        return (arrCode ++ idxCode ++ valCode ++ [I_ArraySet (teByteArrIdx te), I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "wasmByteArrayGet#" -> case args of
+      [arr, idx] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        idxCode <- wrap <$> cmpIntArg ctx env idx
+        return (arrCode ++ idxCode ++ [I_ArrayGetU (teByteArrIdx te), I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "wasmByteArrayLen#" -> case args of
+      [arr] -> do
+        arrCode <- cmpRefArg ctx env byteRef arr
+        return (arrCode ++ [I_ArrayLen, I_I64ExtendI32U], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "mutVarNew#" -> case args of
+      [val] -> do
+        valCode <- cmpIntArg ctx env val
+        return (wrap valCode ++ [I_RefI31, I_StructNew (teMutVarIdx te)], [mutRef])
+      _ -> refuse "intrinsic arity disagrees"
+    "mutVarRead#" -> case args of
+      [ref] -> do
+        refCode <- cmpRefArg ctx env mutRef ref
+        return (refCode ++ [I_StructGet (teMutVarIdx te) 0, I_I31GetS, I_I64ExtendI32S], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    "mutVarWrite#" -> case args of
+      [ref, val] -> do
+        refCode <- cmpRefArg ctx env mutRef ref
+        valCode <- cmpIntArg ctx env val
+        return (refCode ++ wrap valCode ++ [I_RefI31, I_StructSet (teMutVarIdx te) 0, I_I64Const 0], [VT_I64])
+      _ -> refuse "intrinsic arity disagrees"
+    _ -> refuse ("unsupported primop: " ++ name)
+  _ <- checkTail env sorts tail
+  return (code, sorts)
+
+-- | Compile constructor construction (@struct.new@ with tag first).
+cmpCon :: Ctx -> Env -> MstgIdent -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
+cmpCon ctx env con args tail = do
+  let te = cxTe ctx
+  cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
+  fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+  tag <- orRefuse (Map.lookup con (teConTag te)) ("unknown constructor: " ++ show con)
+  parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+  _ <- case length args == length fields of
+    True -> Right ()
+    False -> refuse "constructor argument count disagrees with field count"
+  fieldSorts <- mapM (concreteSort te) fields
+  parentIdx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown tycon: " ++ show parent)
+  let parentSort = VT_Ref (RefType True (HT_Var parentIdx))
+  argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip fieldSorts args)
+  _ <- checkTail env [parentSort] tail
+  return ([I_I32Const tag] ++ argCode ++ [I_StructNew cidx], [parentSort])
+
+-- | Compile field projection through a checked downcast.
+cmpSel :: Ctx -> Env -> Int -> MstgIdent -> MstgArg -> Bool -> Either String ([Instr], [ValType])
+cmpSel ctx env field con scrut tail = do
+  let te = cxTe ctx
+  cidx <- orRefuse (Map.lookup con (teConIdx te)) ("unknown constructor: " ++ show con)
+  fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+  _ <- case field >= 0 && field < length fields of
+    True -> Right ()
+    False -> refuse "selector field out of range"
+  fieldSort <- concreteSort te (fields !! field)
+  scrutCode <- case scrut of
+    MVarArg ident -> do
+      (code, sort) <- cmpVar ctx env ident
+      case sort of
+        VT_Ref _ -> Right code
+        _ -> refuse "selector scrutinee must be a reference"
+    MLitArg NullAddrLit -> do
+      parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+      pidx <- orRefuse (Map.lookup parent (teTyIdx te)) ("unknown tycon: " ++ show parent)
+      Right [I_RefNull (HT_Var pidx)]
+    MLitArg _ -> refuse "selector scrutinee must be a reference"
+  _ <- checkTail env [fieldSort] tail
+  let cast = I_RefCast (RefType False (HT_Var cidx))
+  return (scrutCode ++ [cast, I_StructGet cidx (fromIntegral field + 1)], [fieldSort])
+
+-- | Compile an @i64@ case: the scrutinee is bound, then literal
+-- tests plus a required trailing default chain as nested ifs.
+cmpPrimCase :: Ctx -> Env -> MstgExpr -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
+cmpPrimCase ctx env scrut binder alts tail = do
+  _ <- checkBinderRep binder RInt
+  binderIdx <- stackIdxOf ctx env binder VT_I64
+  (litAlts, defAlt) <- splitAlts alts
+  (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
+  _ <- case scrutSorts of
+    [VT_I64] -> Right ()
+    _ -> refuse "integer case scrutinee must produce one int"
+  resultT <- singleResult env tail
+  base <- cmpDefaultArm ctx env defAlt binderIdx VT_I64 resultT tail
+  chain <- foldr (wrapLit binderIdx resultT) (Right base) litAlts
+  return (scrutCode ++ [I_LocalSet binderIdx] ++ chain, [resultT])
+  where
+    splitAlts [] = refuse "case needs at least one alternative"
+    splitAlts xs = case last xs of
+      MstgAlt MDefaultAlt _ _ -> do
+        lits <- mapM checkLit (init xs)
+        return (lits, last xs)
+      _ -> refuse "case needs a trailing default alternative"
+    checkLit (MstgAlt (MLitAlt lit) [] rhs) = do
+      n <- litInt lit
+      return (n, rhs)
+    checkLit _ = refuse "literal alternative binds no variables"
+    wrapLit binderIdx resultT (val, rhs) restM = do
+      rest <- restM
+      (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+      _ <- case rhsSorts == [resultT] of
+        True -> Right ()
+        False -> refuse "case alternatives disagree"
+      return [I_LocalGet binderIdx, I_I64Const val, I_I64Eq, I_If (BT_Val resultT) rhsCode rest]
+
+-- | Compile the default arm: optionally bind the scrutinee value,
+-- then the right-hand side.
+cmpDefaultArm :: Ctx -> Env -> MstgAlt -> Word32 -> ValType -> ValType -> Bool -> Either String [Instr]
+cmpDefaultArm ctx env (MstgAlt _ binders rhs) binderIdx scrutSort resultT tail = do
+  prefix <- case binders of
+    [] -> Right []
+    [single] -> do
+      idx <- stackIdxOf ctx env single scrutSort
+      return [I_LocalGet binderIdx, I_LocalSet idx]
+    _ -> refuse "default alternative binds at most one variable"
+  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+  _ <- case rhsSorts == [resultT] of
+    True -> Right ()
+    False -> refuse "case alternatives disagree"
+  return (prefix ++ rhsCode)
+
+-- | Look up a plain local index, verifying its sort.
+stackIdxOf :: Ctx -> Env -> MstgBinder -> ValType -> Either String Word32
+stackIdxOf _ctx env binder expected = case Map.lookup (binderIdent binder) (envVars env) of
+  Just (VIStack sort idx) -> case sort == expected of
+    True -> Right idx
+    False -> refuse "binder sort disagrees"
+  Just _ -> refuse "binder is not a plain local"
+  Nothing -> refuse ("unbound variable: " ++ show (binderIdent binder))
+
+-- | The single result sort for value and tail positions.
+singleResult :: Env -> Bool -> Either String ValType
+singleResult env tail = case tail of
+  False -> Right VT_I64
+  True -> case envResults env of
+    [sort] -> Right sort
+    _ -> refuse "multi-result if is unsupported"
+
+-- | Compile an algebraic case: the scrutinee is bound, then tag
+-- dispatch over the bound reference with per-arm field projections.
+cmpAlgCase :: Ctx -> Env -> MstgExpr -> MstgIdent -> MstgBinder -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
+cmpAlgCase ctx env scrut tycon binder alts tail = do
+  let te = cxTe ctx
+  tyIdx <- orRefuse (Map.lookup tycon (teTyIdx te)) ("unknown tycon: " ++ show tycon)
+  let tySort = VT_Ref (RefType True (HT_Var tyIdx))
+  _ <- checkBinderRep binder (RRefTy tycon)
+  binderIdx <- stackIdxOf ctx env binder tySort
+  (dataAlts, defAlt) <- splitAlts alts
+  (scrutCode, scrutSorts) <- cmpExpr ctx env scrut False
+  _ <- case scrutSorts of
+    [sort] | sort == tySort -> Right ()
+    _ -> refuse "algebraic case scrutinee sort disagrees"
+  resultT <- singleResult env tail
+  base <- cmpDefaultArm ctx env defAlt binderIdx tySort resultT tail
+  chain <- foldr (wrapData binderIdx tyIdx resultT) (Right base) dataAlts
+  return (scrutCode ++ [I_LocalSet binderIdx] ++ chain, [resultT])
+  where
+    splitAlts [] = refuse "case needs at least one alternative"
+    splitAlts xs = case last xs of
+      MstgAlt MDefaultAlt _ _ -> do
+        datas <- mapM checkData (init xs)
+        return (datas, last xs)
+      _ -> refuse "case needs a trailing default alternative"
+    checkData (MstgAlt (MDataAlt con) binders rhs) = do
+      let te2 = cxTe ctx
+      parent <- orRefuse (Map.lookup con (teConTycon te2)) ("unknown constructor: " ++ show con)
+      _ <- case parent == tycon of
+        True -> Right ()
+        False -> refuse "data alternative from a different tycon"
+      return (con, binders, rhs)
+    checkData _ = refuse "expected data alternatives"
+    wrapData binderIdx tyIdx resultT (con, binders, rhs) restM = do
+      rest <- restM
+      let te2 = cxTe ctx
+      cidx <- orRefuse (Map.lookup con (teConIdx te2)) ("unknown constructor: " ++ show con)
+      fields <- orRefuse (Map.lookup con (teConFields te2)) ("unknown constructor: " ++ show con)
+      tag <- orRefuse (Map.lookup con (teConTag te2)) ("unknown constructor: " ++ show con)
+      _ <- case length binders == length fields of
+        True -> Right ()
+        False -> refuse "alt binder count disagrees with constructor field count"
+      fieldSets <- concat <$> mapM (fieldSet cidx binderIdx) (zip3 [1 ..] binders fields)
+      (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+      _ <- case rhsSorts == [resultT] of
+        True -> Right ()
+        False -> refuse "case alternatives disagree"
+      let getTag = [I_LocalGet binderIdx, I_StructGet tyIdx 0, I_I32Const tag, I_I32Eq]
+      return (getTag ++ [I_If (BT_Val resultT) (fieldSets ++ rhsCode) rest])
+    fieldSet cidx scrutIdx (fidx, fieldBinder, raw) = do
+      sort <- concreteSort (cxTe ctx) raw
+      idx <- stackIdxOf ctx env fieldBinder sort
+      return [I_LocalGet scrutIdx, I_RefCast (RefType False (HT_Var cidx)), I_StructGet cidx fidx, I_LocalSet idx]
+
+-- | Compile a multi-value case over an unboxed return or multi-value call.
+cmpMultiCase :: Ctx -> Env -> MstgBinder -> Integer -> MstgExpr -> [MstgAlt] -> Bool -> Either String ([Instr], [ValType])
+cmpMultiCase ctx env binder arity scrut alts tail = do
+  let te = cxTe ctx
+      rawCallee ident = do
+        sorts <- multiCallee ident
+        mapM (rawOfVal te (cxIdxToRaw ctx)) sorts
+  alt@(MstgAlt _ binders rhs) <- case alts of
+    [single] -> Right single
+    _ -> refuse "multi-value case wants a single alternative"
+  _ <- case altConOf alt of
+    MDefaultAlt -> Right ()
+    MDataAlt _ -> Right ()
+    _ -> refuse "multi-value case wants a single default or data alternative"
+  _ <- case binderIdent binder `elem` Set.toList (freeVarsExprSet rhs) of
+    True -> refuse "multi-value case binder is unusable"
+    False -> Right ()
+  rawEnv <- mapM (rawOfVal te (cxIdxToRaw ctx)) (sortsOf env)
+  allLaneRaws <- multiScrutLanes te rawCallee rawEnv arity scrut
+  laneSorts <- mapM (concreteSort te) allLaneRaws
+  _ <- multiLaneEnv te rawCallee rawEnv arity scrut alt
+  _ <- case length laneSorts <= tpMaxUnboxedLanes (cxProfile ctx) of
+    True -> Right ()
+    False -> refuse "unboxed return lanes exceed target budget"
+  pushCode <- case scrut of
+    MUnboxedReturn con args -> do
+      _ <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+      concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip laneSorts args)
+    MApp fun args -> compileMultiCall fun args laneSorts
+    MDirectCall fun args _ -> compileMultiCall fun args laneSorts
+    _ -> refuse "multi-value case needs an MUnboxedReturn or multi-value call scrutinee"
+  popCode <- case binders of
+    [] -> Right (replicate (length laneSorts) I_Drop)
+    _ -> do
+      _ <- case length binders == length laneSorts of
+        True -> Right ()
+        False -> refuse "multi-value binders must match lane count or be empty"
+      idxs <- mapM (checkLane laneSorts) (zip binders laneSorts)
+      return (map I_LocalSet (reverse idxs))
+  (rhsCode, rhsSorts) <- cmpExpr ctx env rhs tail
+  _ <- case tail of
+    True -> checkTail env rhsSorts True
+    False -> Right ()
+  return (pushCode ++ popCode ++ rhsCode, rhsSorts)
+  where
+    altConOf (MstgAlt con _ _) = con
+    sortsOf env_ = Map.map varSortOf (envVars env_)
+    multiCallee ident
+      | isLocalIdent ident = case Map.lookup ident (envVars env) of
+          Just (VIFun _ sigIdx _) -> case Map.lookup sigIdx (cxSigTypes ctx) of
+            Just sig -> Right (ftResults sig)
+            Nothing -> refuse "unknown signature"
+          _ -> refuse "applied non-function in multi-value case"
+      | otherwise = do
+          key <- orRefuse (Map.lookup ident (cxGlobOf ctx)) ("unknown function: " ++ show ident)
+          orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+    compileMultiCall fun args expectedLanes = do
+      (code, callSorts) <- cmpCall ctx env fun args False
+      case callSorts == expectedLanes of
+        True -> Right code
+        False -> refuse "multi-value call result sorts disagree"
+    checkLane _ (laneBinder, expected) = case Map.lookup (binderIdent laneBinder) (envVars env) of
+      Just (VIStack sort idx) -> case sort == expected of
+        True -> Right idx
+        False -> refuse "lane binder sort disagrees"
+      _ -> refuse "lane binder is not a plain local"
+
+-- | Compile a single nonrecursive let: the binding, then the body
+-- (which inherits the tail position).
+cmpLet :: Ctx -> Env -> MstgBinder -> MstgRhs -> MstgExpr -> Bool -> Either String ([Instr], [ValType])
+cmpLet ctx env binder rhs body tail = do
+  layout <- orRefuse (Map.lookup (envKey env) (cxLayouts ctx)) "unknown function layout"
+  cls <- orRefuse (Map.lookup (binderIdent binder) (layLets layout)) "unclassified let binding"
+  case cls of
+    LCMemo _ -> cmpExpr ctx env body tail
+    _ -> do
+      (bindCode, produced) <- cmpBinding cls
+      idx <- bindingIdx cls produced
+      (bodyCode, bodySorts) <- cmpExpr ctx env body tail
+      return (bindCode ++ [I_LocalSet idx] ++ bodyCode, bodySorts)
+  where
+    cmpBinding cls = case cls of
+      LCPlain -> case rhs of
+        MConRhs _ con args _ -> do
+          (code, sorts) <- cmpCon ctx env con args False
+          singleSort code sorts
+        MSelector field con scrut -> do
+          (code, sorts) <- cmpSel ctx env field con scrut False
+          singleSort code sorts
+        _ -> refuse "internal: plain let over unexpected right-hand side"
+      LCStrict -> do
+        (code, sorts) <- cmpExpr ctx env (strictBody rhs) False
+        singleSort code sorts
+      LCLifted name -> do
+        lkey <- orRefuse (Map.lookup name (cxLiftKey ctx)) "unknown lifted function"
+        tidx <- orRefuse (Map.lookup lkey (cxFunTypeIdx ctx)) "unknown function type"
+        fidx <- orRefuse (Map.lookup lkey (cxFunIdx ctx)) "unknown function"
+        return ([I_RefFunc fidx], VT_Ref (RefType False (HT_Var tidx)))
+      LCMemo _ -> refuse "internal: memoized let needs no binding code"
+    bindingIdx cls produced = case Map.lookup (binderIdent binder) (envVars env) of
+      Just (VIStack sort idx) -> case cls of
+        LCLifted _ -> refuse "lifted binding is not a plain local"
+        _ -> case sort == produced of
+          True -> Right idx
+          False -> refuse "binding sort disagrees"
+      Just (VIFun sort _ idx) -> case cls of
+        LCLifted _ -> case produced == sort of
+          True -> Right idx
+          False -> refuse "binding sort disagrees"
+        LCStrict -> case produced == sort of
+          True -> Right idx
+          False -> refuse "binding sort disagrees"
+        _ -> refuse "binding is a funcref local"
+      _ -> refuse "binding is not a materialized local"
+    strictBody rhs_ = case rhs_ of
+      MThunk sub -> sub
+      MSingleEntry sub -> sub
+      MClosure _ _ _ [] cbody _ _ -> cbody
+      _ -> MLit (NumberLit "int" "0")
+    singleSort code sorts = case sorts of
+      [single] -> return (code, single)
+      _ -> refuse "let-bound right-hand side must produce exactly one value"
+
+-- | The expression compiler: value mode checks nothing by itself
+-- (parents verify), tail mode requires the enclosing results.
+cmpExpr :: Ctx -> Env -> MstgExpr -> Bool -> Either String ([Instr], [ValType])
+cmpExpr ctx env expr tail = case expr of
+  MLit lit -> do
+    n <- litInt lit
+    _ <- checkTail env [VT_I64] tail
+    return ([I_I64Const n], [VT_I64])
+  MVar ident -> do
+    (code, sort) <- cmpVar ctx env ident
+    _ <- checkTail env [sort] tail
+    return (code, [sort])
+  MApp fun args -> cmpCall ctx env fun args tail
+  MDirectCall fun args _ -> cmpCall ctx env fun args tail
+  MPureRecCall fun args _ _ -> cmpCall ctx env fun args tail
+  MOp op args _ _ -> cmpOp ctx env op args tail
+  MCase scrut binder altType alts -> case altType of
+    MPrimAlt _ -> cmpPrimCase ctx env scrut binder alts tail
+    MAlgAlt tycon -> cmpAlgCase ctx env scrut tycon binder alts tail
+    MMultiAlt arity -> cmpMultiCase ctx env binder arity scrut alts tail
+    MPolyAlt -> refuse "MPolyAlt is unsupported"
+  MLet False [MstgBind binder rhs] body -> cmpLet ctx env binder rhs body tail
+  MLet _ _ _ -> refuse "only single-binding nonrecursive lets supported"
+  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MTick _ sub -> cmpExpr ctx env sub tail
+  MChargeBytes _ sub -> cmpExpr ctx env sub tail
+  MSpeculativeEval _ fast _ -> cmpExpr ctx env fast tail
+  MCon con args -> cmpCon ctx env con args tail
+  MAllocCon _ con args -> cmpCon ctx env con args tail
+  MRegionVirtualCon con args -> do
+    _ <- case length args <= tpVirtualConBudget (cxProfile ctx) of
+      True -> Right ()
+      False -> refuse "virtual constructor exceeds target field budget"
+    cmpCon ctx env con args tail
+  MAllocSelector field con scrut -> do
+    (code, sorts) <- cmpSel ctx env field con scrut False
+    _ <- checkTail env sorts tail
+    return (code, sorts)
+  MUnboxedReturn con args
+    | tail -> do
+        let te = cxTe ctx
+        fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+        _ <- case length args == length fields of
+          True -> Right ()
+          False -> refuse "unboxed return arity disagrees with constructor fields"
+        laneRaws <- mapM laneRaw args
+        laneSorts <- mapM (concreteSort te) laneRaws
+        _ <- case length laneSorts <= tpMaxUnboxedLanes (cxProfile ctx) of
+          True -> Right ()
+          False -> refuse "unboxed return lanes exceed target budget"
+        _ <- checkTail env laneSorts True
+        pushCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip laneSorts args)
+        return (pushCode, laneSorts)
+    | otherwise -> refuse "non-tail MUnboxedReturn outside MMultiAlt"
+    where
+      laneRaw (MLitArg lit) = litSort lit >> Right RInt
+      laneRaw (MVarArg ident) = case Map.lookup ident (envVars env) of
+        Just info -> rawOfVar info
+        Nothing -> refuse ("unbound variable: " ++ show ident)
+      rawOfVar info = case info of
+        VIStack sort _ -> rawOfVal (cxTe ctx) (cxIdxToRaw ctx) sort
+        VIMemo _ _ _ _ -> Right RInt
+        VIFun _ _ _ -> refuse "unboxed lanes cannot be higher-order"
+  MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+  MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+  MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+
+-- | Compile one function: prologue resets plus the body.
+cmpFunc :: Ctx -> FunKey -> Either String WasmFunc
+cmpFunc ctx key = do
+  def <- orRefuse (Map.lookup key (cxDefs ctx)) "unknown function"
+  layout <- orRefuse (Map.lookup key (cxLayouts ctx)) "unknown function layout"
+  params <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
+  results <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+  tidx <- orRefuse (Map.lookup key (cxFunTypeIdx ctx)) "unknown function type"
+  _ <- case length params == layParamCount layout of
+    True -> Right ()
+    False -> refuse "parameter count disagrees with signature"
+  let env = Env (layVars layout) results key
+  resets <- concat <$> mapM (memoReset (layVars layout)) (layMemos layout)
+  (bodyCode, bodySorts) <- cmpExpr ctx env (fdBody def) True
+  _ <- case bodySorts == results of
+    True -> Right ()
+    False -> refuse "function body sorts disagree with signature"
+  return
+    WasmFunc
+      { wfTypeIdx = tidx
+      , wfLocals = layLocals layout
+      , wfBody = resets ++ bodyCode
+      , wfName = fdName def
+      }
+  where
+    memoReset vars ident = case Map.lookup ident vars of
+      Just (VIMemo state _ _ _) -> Right [I_I32Const 0, I_GlobalSet state]
+      _ -> refuse "internal: memo site without memo cell"
+
+-- | A resolved sort back to raw (funcref positions stay higher-order).
+rawOfVal :: TypeEnv -> Map.Map Word32 RawSort -> ValType -> Either String RawSort
+rawOfVal _te idxToRaw val = case val of
+  VT_I64 -> Right RInt
+  VT_Ref (RefType True (HT_Var idx)) -> case Map.lookup idx idxToRaw of
+    Just raw -> Right raw
+    Nothing -> refuse "cannot name heap type in this position"
+  VT_Ref (RefType False (HT_Var _)) -> Right RRawFun
+  _ -> refuse "unsupported value sort in this position"
+
+-- ------------------------------------------------------------ ref.funcs
+
+-- | All functions passed by reference, in first-use order: global or
+-- lifted functions appearing as arguments in higher-order positions.
+collectRefFuncs :: Ctx -> [FunKey] -> Either String [FunKey]
+collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
+  where
+    dedup = foldr (\key acc -> case key `elem` acc of True -> acc; False -> key : acc) []
+    walkDef ctx_ key = do
+      def <- orRefuse (Map.lookup key (cxDefs ctx_)) "unknown function"
+      params <- orRefuse (Map.lookup key (cxFunParams ctx_)) "unknown function parameters"
+      walkExpr params (fdBody def)
+      where
+        walkExpr params expr = case expr of
+          MApp fun args -> callSite fun args
+          MDirectCall fun args _ -> callSite fun args
+          MPureRecCall fun args _ _ -> callSite fun args
+          MVar _ -> Right []
+          MLit _ -> Right []
+          MCon _ _ -> Right []
+          MOp _ _ _ _ -> Right []
+          MCase scrut _ altType alts -> case altType of
+            MMultiAlt _ -> case alts of
+              [MstgAlt _ _ rhs] -> concat <$> mapM (walkExpr params) [scrut, rhs]
+              _ -> refuse "multi-value case wants a single alternative"
+            _ -> concat <$> mapM (walkExpr params) (scrut : [rhs | MstgAlt _ _ rhs <- alts])
+          MLet _ binds body -> case binds of
+            [MstgBind _ rhs] -> do
+              here <- walkRhs params rhs
+              there <- walkExpr params body
+              return (here ++ there)
+            _ -> refuse "only single-binding lets supported"
+          MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+          MTick _ sub -> walkExpr params sub
+          MChargeBytes _ sub -> walkExpr params sub
+          MSpeculativeEval _ fast _ -> walkExpr params fast
+          MUnboxedReturn _ _ -> Right []
+          MAllocCon _ _ _ -> Right []
+          MAllocSelector _ _ _ -> Right []
+          MRegionVirtualCon _ _ -> Right []
+          MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+          MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+          MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+          MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+        walkRhs params rhs = case rhs of
+          MClosure _ _ _ [] cbody _ _ -> walkExpr params cbody
+          MClosure _ _ _ _ _ _ _ -> Right []
+          MThunk sub -> walkExpr params sub
+          MSingleEntry sub -> walkExpr params sub
+          _ -> Right []
+        callSite fun args = do
+          targetParams <- case isLocalIdent fun of
+            True -> case Map.lookup (key, fun) (cxLiftBind ctx_) of
+              Just name -> do
+                lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                orRefuse (Map.lookup lkey (cxFunParams ctx_)) "unknown function parameters"
+              Nothing -> Right []
+            False -> case Map.lookup fun (cxGlobOf ctx_) of
+              Just gkey -> orRefuse (Map.lookup gkey (cxFunParams ctx_)) "unknown function parameters"
+              Nothing -> refuse ("unknown function: " ++ show fun)
+          fmap concat (mapM (argRef targetParams) (zip [0 ..] args))
+        argRef targetParams (idx, arg) = case idx < length targetParams of
+          False -> Right []
+          True -> case targetParams !! idx of
+            VT_Ref (RefType False _) -> case arg of
+              MVarArg ident
+                | isLocalIdent ident -> case Map.lookup (key, ident) (cxLiftBind ctx_) of
+                    Just name -> do
+                      lkey <- orRefuse (Map.lookup name (cxLiftKey ctx_)) "unknown lifted function"
+                      return [lkey]
+                    Nothing -> Right []
+                | otherwise -> case Map.lookup ident (cxGlobOf ctx_) of
+                    Just gkey -> Right [gkey]
+                    Nothing -> refuse ("unknown function: " ++ show ident)
+              MLitArg _ -> refuse "higher-order argument must be a function"
+            _ -> Right []
+
+-- ------------------------------------------------------------ entry point
+
+-- | Lower an 'MstgModule' to a WasmGC module, exporting the entry
+-- closure as @main@. Anything outside the supported subset fails
+-- closed with @refuse-wasmgc: ...@.
+compileModule :: TargetProfile -> MstgModule -> MstgIdent -> Either String WasmModule
+compileModule profile mod_ entry = do
+  te <- buildTypeEnv mod_
+  let tops = collectTops mod_
+  _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
+  let reach = reachableTops tops entry
+      reachSet = Set.fromList reach
+      topOrderReach = [ident | ident <- topClosureOrder mod_, Set.member ident reachSet]
+  disc <- discover tops reach
+  mapM_ (checkStraightLine . fdBody) (Map.elems (discLifted disc))
+  let liftDefs = discLifted disc
+      topDefs =
+        Map.fromList
+          [ (FKTop ident, FunDef (miName ident) args body)
+          | ident <- topOrderReach
+          , Just (args, body) <- [Map.lookup ident tops]
+          ]
+      allDefs = Map.union topDefs (Map.mapKeys FKLifted liftDefs)
+      globOf = Map.fromList [(ident, FKTop ident) | ident <- topOrderReach]
+  (rawRes, valRes) <- computeResults te allDefs globOf
+  let rawCallee ident
+        | isLocalIdent ident = Right [RInt]
+        | otherwise = case Map.lookup ident globOf of
+            Just gkey -> orRefuse (Map.lookup gkey rawRes) "unknown function results"
+            Nothing -> refuse ("unknown function: " ++ show ident)
+      liftedNames = dedup [name | Left name <- discOrder disc]
+      keyOrder0 = [FKTop ident | ident <- topOrderReach] ++ [FKLifted name | name <- liftedNames]
+  (classMap, thunkNames, thunkOrder) <- classifyAll te rawCallee (discLiftBind disc) keyOrder0 allDefs
+  let topSet = Set.fromList topOrderReach
+      graph0 = callGraph allDefs (discLiftBind disc) topSet
+      memoSubs = [(key, sub) | ((key, _), LCMemo sub) <- Map.toList classMap]
+      graph1 = foldr (addMemoEdge disc topSet) graph0 memoSubs
+      cyclic = cyclicSet graph1
+  mapM_ (vetoCyclic cyclic) (Map.toList classMap)
+  thunkPairs <- mapM (thunkPair thunkNames) thunkOrder
+  let thunkDefs = Map.fromList thunkPairs
+      thunkKeys = map fst thunkPairs
+      funOrder = keyOrder0 ++ thunkKeys
+      allDefs2 = Map.union allDefs thunkDefs
+      rawRes2 = foldr (\tkey acc -> Map.insert tkey [RInt] acc) rawRes thunkKeys
+      valRes2 = foldr (\tkey acc -> Map.insert tkey [VT_I64] acc) valRes thunkKeys
+  rawParams <- mapM (\def -> map (normalizeRaw te) <$> mapM parseBinderRep (fdBinders def)) allDefs2
+  cons <- fmap (foldr appendConstraints noConstraints) (mapM (collectWalk te rawRes2 allDefs2 globOf (discLiftBind disc)) funOrder)
+  (paramSorts, funTypeIdx, sigGroups, sigTypes) <- resolveSigs te allDefs2 rawParams valRes2 funOrder cons
+  funParams <- mapM (resolveKeyParams te paramSorts rawParams) funOrder
+  let funParamsMap = Map.fromList (zip funOrder funParams)
+      liftKey = Map.fromList [(name, FKLifted name) | name <- liftedNames ++ [name | (FKLifted name, _) <- thunkPairs]]
+      idxToRaw = idxToRawMap te
+      ctx0 =
+        Ctx
+          { cxTe = te
+          , cxProfile = profile
+          , cxDefs = allDefs2
+          , cxFunIdx = Map.fromList (zip funOrder ([0 ..] :: [Word32]))
+          , cxFunResults = valRes2
+          , cxFunTypeIdx = funTypeIdx
+          , cxFunParams = funParamsMap
+          , cxSigTypes = sigTypes
+          , cxGlobOf = globOf
+          , cxTopIdents = topIdentsOf mod_
+          , cxLiftBind = discLiftBind disc
+          , cxLiftKey = liftKey
+          , cxLayouts = Map.empty
+          , cxIdxToRaw = idxToRaw
+          }
+  (layouts, _) <- foldLayouts ctx0 classMap thunkNames cyclic funOrder 0
+  let ctx = ctx0 {cxLayouts = layouts}
+  refFuncs <- collectRefFuncs ctx funOrder
+  funcs <- mapM (cmpFunc ctx) funOrder
+  entryIdx <- orRefuse (Map.lookup (FKTop entry) (cxFunIdx ctx)) "unknown entry closure"
+  globals <- buildGlobals ctx funOrder
+  elemSeg <- case refFuncs of
+    [] -> Right []
+    keys -> do
+      idxs <- mapM (\key -> orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function") keys
+      return [WasmElem idxs]
+  return
+    WasmModule
+      { wmTypes = teRecGroup te : sigGroups
+      , wmImports = []
+      , wmFuncs = funcs
+      , wmGlobals = globals
+      , wmExports = [ExpFunc "main" entryIdx]
+      , wmStart = Nothing
+      , wmElems = elemSeg
+      }
+  where
+    dedup = foldr (\x acc -> case x `elem` acc of True -> acc; False -> x : acc) []
+    vetoCyclic cyclic ((key, _), cls) = case cls of
+      LCMemo _ -> case Set.member key cyclic of
+        True -> refuse "memoized thunk inside a recursive function"
+        False -> Right ()
+      _ -> Right ()
+    thunkPair thunkNames (key, ident, sub) = do
+      name <- orRefuse (Map.lookup (key, ident) thunkNames) "unknown thunk function"
+      return (FKLifted name, FunDef name [] sub)
+    resolveKeyParams te paramSorts rawParams key = do
+      raws <- orRefuse (Map.lookup key rawParams) "unknown function parameters"
+      mapM (resolveRaw te paramSorts key) (zip [0 ..] raws)
+    resolveRaw te paramSorts key (idx, raw) = case raw of
+      RRawFun -> orRefuse (Map.lookup (key, idx) paramSorts) "higher-order parameter type underdetermined"
+      _ -> concreteSort te raw
+    addMemoEdge disc topSet (key, sub) acc =
+      Map.insertWith (++) key (concatMap (resolveMemoTarget disc topSet key) (funTargetsInExpr sub)) acc
+    resolveMemoTarget disc topSet key ident
+      | isLocalIdent ident = case Map.lookup (key, ident) (discLiftBind disc) of
+          Just name -> [FKLifted name]
+          Nothing -> []
+      | Set.member ident topSet = [FKTop ident]
+      | otherwise = []
+    foldLayouts ctx classMap thunkNames cyclic order glob = go order Map.empty glob
+      where
+        go [] layouts g = Right (layouts, g)
+        go (key : rest) layouts g = do
+          (lay, g2) <- buildLayout ctx classMap thunkNames cyclic key g
+          go rest (Map.insert key lay layouts) g2
+    topIdentsOf mod__ =
+      Set.fromList
+        [ binderIdent binder
+        | item <- mstgItems mod__
+        , binder <- boundBindersItem item
+        ]
+    buildGlobals ctx order = concat <$> mapM (globOfKey ctx) order
+    globOfKey ctx key = do
+      def <- orRefuse (Map.lookup key (cxDefs ctx)) "unknown function"
+      layout <- orRefuse (Map.lookup key (cxLayouts ctx)) "unknown function layout"
+      concat <$> mapM (memoGlobs (fdName def) (layVars layout)) (layMemos layout)
+    memoGlobs _ vars ident = case Map.lookup ident vars of
+      Just (VIMemo _ _ _ _) ->
+        Right [WasmGlobal True VT_I32 [I_I32Const 0], WasmGlobal True VT_I64 [I_I64Const 0]]
+      _ -> refuse "internal: memo site without memo cell"
+
+-- | Structural value sorts with everything resolved: variables from
+-- a sort environment, calls from the result tables, constructors and
+-- fields from the type environment. Funcref values outside call and
+-- higher-order positions are refused.
+valSortsResolved
+  :: TypeEnv
+  -> Map.Map Word32 RawSort
+  -> (MstgIdent -> Either String [ValType])
+  -> Map.Map MstgIdent ValType
+  -> MstgExpr
+  -> Either String [ValType]
+valSortsResolved te idxToRaw callee env expr = case expr of
+  MLit lit -> litSort lit >> Right [VT_I64]
+  MVar ident -> case Map.lookup ident env of
+    Just sort -> case sort of
+      VT_Ref (RefType False _) -> refuse "funcref used as a plain value"
+      _ -> Right [sort]
+    Nothing -> refuse ("unbound variable: " ++ show ident)
+  MApp fun _ -> callee fun
+  MDirectCall fun _ _ -> callee fun
+  MPureRecCall fun _ _ _ -> callee fun
+  MOp op _ _ _ -> case op of
+    MPrimOp name
+      | name `elem` map fst arithPrimops -> Right [VT_I64]
+      | name == "wasmByteArrayNew#" -> Right [byteArrSort]
+      | name == "wasmByteArraySet#" -> Right [VT_I64]
+      | name == "wasmByteArrayGet#" -> Right [VT_I64]
+      | name == "wasmByteArrayLen#" -> Right [VT_I64]
+      | name == "mutVarNew#" -> Right [mutVarSort]
+      | name == "mutVarRead#" -> Right [VT_I64]
+      | name == "mutVarWrite#" -> Right [VT_I64]
+      | otherwise -> refuse ("unsupported primop: " ++ name)
+    _ -> refuse "foreign calls and primcalls are unsupported"
+    where
+      byteArrSort = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
+      mutVarSort = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
+  MCase scrut binder altType alts -> case altType of
+    MMultiAlt arity -> case alts of
+      [alt@(MstgAlt _ _ rhs)] -> do
+        rawEnv <- rawEnvOf env
+        let rawCallee ident = callee ident >>= mapM (rawOfVal te idxToRaw)
+        ext <- multiLaneEnv te rawCallee rawEnv arity scrut alt
+        extVals <- mapM (concreteVarPair te) ext
+        goSorts (foldr (uncurry Map.insert) env extVals) rhs
+      _ -> refuse "multi-value case wants a single alternative"
+    _ -> do
+      scrutSorts <- goSorts env scrut
+      rawScrut <- mapM (rawOfVal te idxToRaw) scrutSorts
+      armSorts <- mapM (armSortsOf binder altType rawScrut) alts
+      case armSorts of
+        [] -> refuse "case needs at least one alternative"
+        first : rest
+          | all (== first) rest -> return first
+          | otherwise -> refuse "case alternatives disagree on value sorts"
+  MLet _ binds body -> case binds of
+    [MstgBind binder rhs] -> case rhs of
+      MClosure _ _ _ (_ : _) _ _ _ -> refuse "local function in sort inference"
+      _ -> do
+        sorts <- goSorts env (rhsValueExpr rhs)
+        case sorts of
+          [sort] -> goSorts (Map.insert (binderIdent binder) sort env) body
+          _ -> refuse "let-bound right-hand side must produce exactly one value"
+    _ -> refuse "only single-binding lets supported"
+  MLetNoEscape _ _ _ -> refuse "MLetNoEscape is unsupported"
+  MTick _ sub -> goSorts env sub
+  MChargeBytes _ sub -> goSorts env sub
+  MSpeculativeEval _ fast _ -> goSorts env fast
+  MCon con _ -> (: []) <$> conValSort con
+  MAllocCon _ con _ -> (: []) <$> conValSort con
+  MRegionVirtualCon con _ -> (: []) <$> conValSort con
+  MAllocSelector field con _ -> (: []) <$> fieldValSort con field
+  MUnboxedReturn _ _ -> refuse "non-tail MUnboxedReturn outside MMultiAlt"
+  MTmcLoop _ _ _ _ _ _ -> refuse "MTmcLoop is unsupported"
+  MManagedSlice _ _ _ -> refuse "MManagedSlice is unsupported"
+  MSimdCountedLoop _ _ _ _ -> refuse "MSimdCountedLoop is unsupported"
+  MMakeHaskellWeak _ _ _ -> refuse "MMakeHaskellWeak is unsupported"
+  where
+    goSorts = valSortsResolved te idxToRaw callee
+    rawEnvOf varEnv = mapM (rawOfVal te idxToRaw) varEnv
+    armSortsOf binder_ altType_ rawScrut alt@(MstgAlt _ _ rhs) = do
+      ext <- inferArmEnv te rawScrut binder_ altType_ alt
+      extVals <- mapM (concreteVarPair te) ext
+      goSorts (foldr (uncurry Map.insert) env extVals) rhs
+    concreteVarPair _ (ident, raw) = case raw of
+      RRawFun -> refuse "higher-order binders only in parameter positions"
+      _ -> fmap ((,) ident) (concreteSort te raw)
+    conValSort con = do
+      parent <- orRefuse (Map.lookup con (teConTycon te)) ("unknown constructor: " ++ show con)
+      concreteSort te (RRefTy parent)
+    fieldValSort con field = do
+      fields <- orRefuse (Map.lookup con (teConFields te)) ("unknown constructor: " ++ show con)
+      case field >= 0 && field < length fields of
+        True -> concreteSort te (fields !! field)
+        False -> refuse "selector field out of range"
+    rhsValueExpr rhs = case rhs of
+      MClosure _ _ _ [] cbody _ _ -> cbody
+      MClosure _ _ _ _ _ _ _ -> MLit (NumberLit "int" "0")
+      MConRhs _ con args _ -> MCon con args
+      MThunk sub -> sub
+      MSingleEntry sub -> sub
+      MSelector field con scrut -> MAllocSelector field con scrut
+
+-- | Sort a literal: @int@-family decimal (and decimal 'CharLit')
+-- become @i64@; everything else is refused.
+litSort :: MstgLit -> Either String ValType
+litSort lit = case lit of
+  NumberLit typ text
+    | MstgRep typ `elem` map MstgRep intRepSpellings -> do
+        _ <- orRefuse (parseDecimal text) ("bad number literal: " ++ text)
+        return VT_I64
+    | otherwise -> refuse ("unsupported number literal type: " ++ typ)
+  CharLit text -> do
+    _ <- orRefuse (parseDecimal text) ("bad char literal: " ++ text)
+    return VT_I64
+  _ -> refuse "only int-family and char literals are supported"
+
+-- | Resolve a concrete raw sort to a wasm value type (higher-order
+-- positions are resolved separately by class analysis).
+concreteSort :: TypeEnv -> RawSort -> Either String ValType
+concreteSort te raw = case raw of
+  RInt -> Right VT_I64
+  RRefTy ty -> do
+    idx <- orRefuse (Map.lookup ty (teTyIdx te)) ("unknown tycon: " ++ show ty)
+    return (VT_Ref (RefType True (HT_Var idx)))
+  RByteArr -> Right (VT_Ref (RefType True (HT_Var (teByteArrIdx te))))
+  RMutVar -> Right (VT_Ref (RefType True (HT_Var (teMutVarIdx te))))
+  RRawFun -> refuse "higher-order sorts only allowed in parameter positions"
+

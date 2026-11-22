@@ -1,0 +1,311 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Typed AST for W3C WebAssembly 3.0 binary modules with the GC and
+-- Tail-Call proposals. Covers exactly the subset the pure-Haskell
+-- emitter ('WasmGcBinaryWriter'), structural verifier
+-- ('WasmGcVerifier'), compiler ('MstgToWasmGc') and simulator
+-- ('WasmGcSimOracle') agree on. Canonical opcode and section-id
+-- constants live here so writer, verifier and oracle cannot drift.
+module WasmGcAst
+  ( ValType (..)
+  , HeapType (..)
+  , RefType (..)
+  , StorageType (..)
+  , FieldType (..)
+  , FuncType (..)
+  , CompositeType (..)
+  , SubType (..)
+  , RecGroup (..)
+  , BlockType (..)
+  , Instr (..)
+  , WasmFunc (..)
+  , WasmGlobal (..)
+  , WasmExport (..)
+  , WasmImport (..)
+  , WasmElem (..)
+  , WasmModule (..)
+  , WasmModuleSummary (..)
+  , flattenTypes
+  , lookupSubType
+  , funcTypeOf
+  , wasmMagic
+  , wasmVersion
+  , secType, secImport, secFunction, secGlobal, secExport
+  , secStart, secElem, secCode
+  , gcStructNew, gcStructNewDefault, gcStructGet, gcStructGetS
+  , gcStructGetU, gcStructSet, gcArrayNew, gcArrayNewDefault
+  , gcArrayGet, gcArrayGetS, gcArrayGetU, gcArraySet, gcArrayLen
+  , gcArrayNewFixed, gcRefTest, gcRefTestNull, gcRefCast
+  , gcRefCastNull, gcBrOnCast, gcBrOnCastFail, gcRefI31
+  , gcI31GetS, gcI31GetU
+  ) where
+
+import Data.Word (Word8, Word32)
+
+-- | WebAssembly value types: numeric plus GC reference types.
+data ValType
+  = VT_I32
+  | VT_I64
+  | VT_F64
+  | VT_Ref RefType
+  deriving (Eq, Show)
+
+-- | Heap types: abstract plus concrete type indices ('s33').
+data HeapType
+  = HT_Any
+  | HT_Eq
+  | HT_I31
+  | HT_Struct
+  | HT_Array
+  | HT_Func
+  | HT_NoFunc
+  | HT_Var Word32
+  deriving (Eq, Show)
+
+-- | Reference type: nullability plus heap type.
+data RefType = RefType
+  { rtNullable :: Bool
+  , rtHeap :: HeapType
+  } deriving (Eq, Show)
+
+-- | Storage types: value types plus packed 8\/16-bit lanes.
+data StorageType
+  = ST_Val ValType
+  | ST_Pack8
+  | ST_Pack16
+  deriving (Eq, Show)
+
+-- | A struct\/array field: mutability plus storage type.
+data FieldType = FieldType
+  { ftMut :: Bool
+  , ftStorage :: StorageType
+  } deriving (Eq, Show)
+
+-- | Function signatures: parameters and (multi-value) results.
+data FuncType = FuncType
+  { ftParams :: [ValType]
+  , ftResults :: [ValType]
+  } deriving (Eq, Show)
+
+-- | Composite types: structs, arrays and plain function types.
+data CompositeType
+  = CT_Struct [FieldType]
+  | CT_Array FieldType
+  | CT_Func FuncType
+  deriving (Eq, Show)
+
+-- | A subtype definition: final flag, explicit supertypes, payload.
+data SubType = SubType
+  { stFinal :: Bool
+  , stSupers :: [Word32]
+  , stComp :: CompositeType
+  } deriving (Eq, Show)
+
+-- | A recursive type group: one or more mutually recursive subtypes.
+newtype RecGroup = RecGroup [SubType]
+  deriving (Eq, Show)
+
+-- | Block\/loop\/if result annotation.
+data BlockType
+  = BT_Empty
+  | BT_Val ValType
+  | BT_Type Word32
+  deriving (Eq, Show)
+
+-- | Instructions in the agreed subset. GC instructions carry their
+-- type\/field immediates; tail calls carry the callee function or
+-- signature index.
+data Instr
+  = I_Unreachable
+  | I_Nop
+  | I_Drop
+  | I_Select
+  | I_I32Const Integer
+  | I_I64Const Integer
+  | I_F64Const Double
+  | I_I32Add | I_I32Sub | I_I32Mul | I_I32DivS | I_I32RemS
+  | I_I32DivU | I_I32RemU | I_I32And | I_I32Or | I_I32Xor
+  | I_I32Shl | I_I32ShrS | I_I32ShrU | I_I32Rotl | I_I32Rotr
+  | I_I32Clz | I_I32Ctz | I_I32Popcnt
+  | I_I32Eqz | I_I32Eq | I_I32Ne
+  | I_I32LtS | I_I32LtU | I_I32GtS | I_I32GtU
+  | I_I32LeS | I_I32LeU | I_I32GeS | I_I32GeU
+  | I_I64Add | I_I64Sub | I_I64Mul | I_I64DivS | I_I64RemS
+  | I_I64DivU | I_I64RemU | I_I64And | I_I64Or | I_I64Xor
+  | I_I64Shl | I_I64ShrS | I_I64ShrU
+  | I_I64Clz | I_I64Ctz | I_I64Popcnt
+  | I_I64Eqz | I_I64Eq | I_I64Ne
+  | I_I64LtS | I_I64LtU | I_I64GtS | I_I64GtU
+  | I_I64LeS | I_I64LeU | I_I64GeS | I_I64GeU
+  | I_I64ExtendI32S | I_I64ExtendI32U
+  | I_I32WrapI64
+  | I_F64Add | I_F64Sub | I_F64Mul | I_F64Div | I_F64Sqrt
+  | I_F64Eq | I_F64Ne | I_F64Lt | I_F64Gt | I_F64Le | I_F64Ge
+  | I_F64ConvertSI64 | I_I64TruncSF64
+  | I_LocalGet Word32 | I_LocalSet Word32 | I_LocalTee Word32
+  | I_GlobalGet Word32 | I_GlobalSet Word32
+  | I_Block BlockType [Instr]
+  | I_Loop BlockType [Instr]
+  | I_If BlockType [Instr] [Instr]
+  | I_Br Word32 | I_BrIf Word32 | I_BrTable [Word32] Word32
+  | I_Return
+  | I_Call Word32
+  | I_CallRef Word32
+  | I_ReturnCall Word32
+  | I_ReturnCallRef Word32
+  | I_RefNull HeapType
+  | I_RefFunc Word32
+  | I_RefIsNull
+  | I_RefI31
+  | I_I31GetS | I_I31GetU
+  | I_StructNew Word32
+  | I_StructNewDefault Word32
+  | I_StructGet Word32 Word32
+  | I_StructGetS Word32 Word32
+  | I_StructGetU Word32 Word32
+  | I_StructSet Word32 Word32
+  | I_ArrayNew Word32
+  | I_ArrayNewDefault Word32
+  | I_ArrayGet Word32 | I_ArrayGetS Word32 | I_ArrayGetU Word32
+  | I_ArraySet Word32
+  | I_ArrayLen
+  | I_RefTest RefType
+  | I_RefCast RefType
+  | I_BrOnCast Word32 RefType RefType
+  deriving (Eq, Show)
+
+-- | A defined function: signature index, extra locals, body, name.
+data WasmFunc = WasmFunc
+  { wfTypeIdx :: Word32
+  , wfLocals :: [ValType]
+  , wfBody :: [Instr]
+  , wfName :: String
+  } deriving (Eq, Show)
+
+-- | A global: mutability, type and constant init expression.
+data WasmGlobal = WasmGlobal
+  { wgMut :: Bool
+  , wgType :: ValType
+  , wgInit :: [Instr]
+  } deriving (Eq, Show)
+
+-- | Exports: functions and globals by name.
+data WasmExport
+  = ExpFunc String Word32
+  | ExpGlobal String Word32
+  deriving (Eq, Show)
+
+-- | Imports: module name, field name, expected signature.
+data WasmImport = WasmImport
+  { wiModule :: String
+  , wiName :: String
+  , wiType :: FuncType
+  } deriving (Eq, Show)
+
+-- | A declarative element segment listing functions whose 'ref.func'
+-- appears in code (verifier requires coverage for every 'ref.func').
+data WasmElem = WasmElem
+  { weFuncIdxs :: [Word32]
+  } deriving (Eq, Show)
+
+-- | A module: recursive type groups, imports, functions (each naming
+-- a flattened type index), globals, exports, optional start, element
+-- segments and function names for the name section.
+data WasmModule = WasmModule
+  { wmTypes :: [RecGroup]
+  , wmImports :: [WasmImport]
+  , wmFuncs :: [WasmFunc]
+  , wmGlobals :: [WasmGlobal]
+  , wmExports :: [WasmExport]
+  , wmStart :: Maybe Word32
+  , wmElems :: [WasmElem]
+  } deriving (Eq, Show)
+
+-- | Structural summary produced by the verifier.
+data WasmModuleSummary = WasmModuleSummary
+  { sumTypeCount :: Int
+  , sumFuncCount :: Int
+  , sumExports :: [(String, ([ValType], [ValType]))]
+  , sumElemFuncs :: [Word32]
+  } deriving (Eq, Show)
+
+-- | Flatten recursive groups to the indexed subtype list.
+flattenTypes :: [RecGroup] -> [SubType]
+flattenTypes groups = concat [subs | RecGroup subs <- groups]
+
+-- | Look up a flattened type index.
+lookupSubType :: WasmModule -> Word32 -> Maybe SubType
+lookupSubType mod_ idx =
+  let flat = flattenTypes (wmTypes mod_)
+   in if fromIntegral idx < length flat then Just (flat !! fromIntegral idx) else Nothing
+
+-- | Resolve a function index (past imports) to its signature.
+funcTypeOf :: WasmModule -> Word32 -> Maybe FuncType
+funcTypeOf mod_ fidx = do
+  let nImp = length (wmImports mod_)
+      i = fromIntegral fidx - nImp
+  guard (i >= 0 && i < length (wmFuncs mod_))
+  let func = wmFuncs mod_ !! i
+  sub <- lookupSubType mod_ (wfTypeIdx func)
+  case stComp sub of
+    CT_Func sig -> Just sig
+    _ -> Nothing
+  where
+    guard True = Just ()
+    guard False = Nothing
+
+-- Magic, version and section IDs (W3C binary format).
+
+wasmMagic :: [Word8]
+wasmMagic = [0x00, 0x61, 0x73, 0x6D]
+
+wasmVersion :: [Word8]
+wasmVersion = [0x01, 0x00, 0x00, 0x00]
+
+secType, secImport, secFunction, secGlobal, secExport :: Word8
+secType = 1
+secImport = 2
+secFunction = 3
+secGlobal = 6
+secExport = 7
+
+secStart, secElem, secCode :: Word8
+secStart = 8
+secElem = 9
+secCode = 10
+
+-- GC (0xFB prefix) sub-opcodes.
+
+gcStructNew, gcStructNewDefault, gcStructGet, gcStructGetS :: Word32
+gcStructNew = 0x00
+gcStructNewDefault = 0x01
+gcStructGet = 0x02
+gcStructGetS = 0x03
+
+gcStructGetU, gcStructSet, gcArrayNew, gcArrayNewDefault :: Word32
+gcStructGetU = 0x04
+gcStructSet = 0x05
+gcArrayNew = 0x06
+gcArrayNewDefault = 0x07
+
+gcArrayGet, gcArrayGetS, gcArrayGetU, gcArraySet :: Word32
+gcArrayGet = 0x0B
+gcArrayGetS = 0x0C
+gcArrayGetU = 0x0D
+gcArraySet = 0x0E
+
+gcArrayLen, gcArrayNewFixed, gcRefTest, gcRefTestNull :: Word32
+gcArrayLen = 0x0F
+gcArrayNewFixed = 0x08
+gcRefTest = 0x14
+gcRefTestNull = 0x15
+
+gcRefCast, gcRefCastNull, gcBrOnCast, gcBrOnCastFail :: Word32
+gcRefCast = 0x16
+gcRefCastNull = 0x17
+gcBrOnCast = 0x18
+gcBrOnCastFail = 0x19
+
+gcRefI31, gcI31GetS, gcI31GetU :: Word32
+gcRefI31 = 0x1C
+gcI31GetS = 0x1D
+gcI31GetU = 0x1E

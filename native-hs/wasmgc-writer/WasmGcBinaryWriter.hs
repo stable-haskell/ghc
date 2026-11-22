@@ -1,0 +1,447 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Deterministic pure-Haskell WebAssembly 3.0 (GC + Tail-Call proposal)
+-- binary emitter for 'WasmGcAst' modules.
+--
+-- Canonical opcode table used by this emitter (mirrored exactly by
+-- 'WasmGcVerifier'; the GC prefixed opcodes come from 'WasmGcAst'):
+--
+-- * control: unreachable=0x00 nop=0x01 block=0x02 loop=0x03 if=0x04
+--   else=0x05 end=0x0B br=0x0C br_if=0x0D br_table=0x0E return=0x0F
+--   call=0x10 return_call=0x12 call_ref=0x14 return_call_ref=0x15
+-- * parametric: drop=0x1A select=0x1B (untyped only)
+-- * variables: local.get=0x20 local.set=0x21 local.tee=0x22
+--   global.get=0x23 global.set=0x24
+-- * consts: i32.const=0x41 (s32) i64.const=0x42 (s64)
+--   f64.const=0x44 (8 little-endian bytes)
+-- * i32 test/relop: eqz=0x45 eq=0x46 ne=0x47 lt_s=0x48 lt_u=0x49
+--   gt_s=0x4A gt_u=0x4B le_s=0x4C le_u=0x4D ge_s=0x4E ge_u=0x4F
+-- * i64 test/relop: eqz=0x50 eq=0x51 ne=0x52 lt_s=0x53 lt_u=0x54
+--   gt_s=0x55 gt_u=0x56 le_s=0x57 le_u=0x58 ge_s=0x59 ge_u=0x5A
+-- * i32 unop/binop: clz=0x67 ctz=0x68 popcnt=0x69 add=0x6A sub=0x6B
+--   mul=0x6C div_s=0x6D div_u=0x6E rem_s=0x6F rem_u=0x70 and=0x71
+--   or=0x72 xor=0x73 shl=0x74 shr_s=0x75 shr_u=0x76 rotl=0x77 rotr=0x78
+-- * i64 unop/binop: clz=0x79 ctz=0x7A popcnt=0x7B add=0x7C sub=0x7D
+--   mul=0x7E div_s=0x7F div_u=0x80 rem_s=0x81 rem_u=0x82 and=0x83
+--   or=0x84 xor=0x85 shl=0x86 shr_s=0x87 shr_u=0x88 rotl=0x89 rotr=0x8A
+--   (the AST has no i64 rotl\/rotr)
+-- * conversions: i32.wrap_i64=0xA7 i64.extend_i32_s=0xAC
+--   i64.extend_i32_u=0xAD f64.convert_i64_s=0xB9 i64.trunc_f64_s=0xB0
+-- * f64: add=0xA0 sub=0xA1 mul=0xA2 div=0xA3 sqrt=0x9F eq=0x61
+--   ne=0x62 lt=0x63 gt=0x64 le=0x65 ge=0x66
+-- * references: ref.null=0xD0 ref.is_null=0xD1 ref.func=0xD2
+-- * GC prefix 0xFB with the @gc*@ sub-opcodes from 'WasmGcAst';
+--   br_on_cast carries a flags byte (bit0 = nullability of the first
+--   heap type, bit1 = nullability of the second), then label, heap1,
+--   heap2.
+--
+-- Notes on canonical choices made here:
+--
+-- * Sections are emitted in strictly ascending section-ID order
+--   (1,2,3,6,7,8,9,10) followed by a single custom section (id 0);
+--   empty sections are omitted.
+-- * Each import names a full 'FuncType', but the binary format wants a
+--   type index, so import signatures that do not already occur in the
+--   flattened type list are appended as extra final function types at
+--   the end of the type section (deduplicated, first occurrence wins).
+-- * @if@ always carries an explicit @else@ marker, even when the else
+--   branch is empty.
+-- * Locals compress consecutive equal value types into
+--   @(count, valtype)@ runs.
+-- * 'I_I32Const'\/'I_I64Const' wrap modulo 2^32\/2^64 via 'fromInteger'.
+-- * This module assumes @encodeVec bs = u32 byte-length ++ bs@ and
+--   @encodeName s = vec (utf8 s)@ from 'WasmGcLeb128'.
+module WasmGcBinaryWriter (writeWasm) where
+
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as B
+import Data.Word (Word8, Word32)
+
+import WasmGcAst
+import qualified WasmGcLeb128 as L
+
+-- | Emit a deterministic @.wasm@ byte string for a module: magic,
+-- version, then sections in strictly ascending section-ID order,
+-- each @id + u32 byte-length + payload@, omitting empty sections,
+-- with one trailing custom @name@ section when any defined function
+-- carries a non-empty 'wfName'.
+writeWasm :: WasmModule -> ByteString
+writeWasm mod_ = B.pack (wasmMagic ++ wasmVersion ++ concat secs)
+  where
+    flat = flattenTypes (wmTypes mod_)
+    (extraTypes, importIdxs) = assignImportTypes flat (wmImports mod_)
+    groups = wmTypes mod_ ++ map (RecGroup . (: [])) extraTypes
+    nImp = length (wmImports mod_)
+    secs =
+      [ encSection secType (encVecOf groups encGroup)
+      | not (null groups)
+      ]
+      ++ [ encSection secImport
+             (encVecOf (zip (wmImports mod_) importIdxs) (uncurry encImport))
+         | not (null (wmImports mod_))
+         ]
+      ++ [ encSection secFunction
+             (encVecOf (wmFuncs mod_) (L.encodeU32 . wfTypeIdx))
+         | not (null (wmFuncs mod_))
+         ]
+      ++ [ encSection secGlobal (encVecOf (wmGlobals mod_) encGlobal)
+         | not (null (wmGlobals mod_))
+         ]
+      ++ [ encSection secExport (encVecOf (wmExports mod_) encExport)
+         | not (null (wmExports mod_))
+         ]
+      ++ [ encSection secStart (L.encodeU32 idx)
+         | Just idx <- [wmStart mod_]
+         ]
+      ++ [ encSection secElem (encVecOf (wmElems mod_) encElem)
+         | not (null (wmElems mod_))
+         ]
+      ++ [ encSection secCode (encVecOf (wmFuncs mod_) encCode)
+         | not (null (wmFuncs mod_))
+         ]
+      ++ [ encSection 0x00 payload
+         | Just payload <- [encNameSection mod_ nImp]
+         ]
+
+-- | A section is @id + u32 byte-length + payload@.
+encSection :: Word8 -> [Word8] -> [Word8]
+encSection sid payload = [sid] ++ L.encodeVec payload
+
+-- | Element-count-prefixed vector: @u32 count ++ elements@.
+encVecOf :: [a] -> (a -> [Word8]) -> [Word8]
+encVecOf xs enc = L.encodeU32 (fromIntegral (length xs)) ++ concatMap enc xs
+
+-- | Resolve every import to a type index, appending signatures missing
+-- from the flattened type list as extra final function types.
+assignImportTypes :: [SubType] -> [WasmImport] -> ([SubType], [Word32])
+assignImportTypes flat imps = go [] imps
+  where
+    go _ [] = ([], [])
+    go acc (w : ws) =
+      case findFuncType (wiType w) (flat ++ acc) (0 :: Int) of
+        Just i ->
+          let (acc', is) = go acc ws in (acc', fromIntegral i : is)
+        Nothing ->
+          let s = SubType True [] (CT_Func (wiType w))
+              (acc', is) = go (acc ++ [s]) ws
+           in (acc', fromIntegral (length flat + length acc) : is)
+    findFuncType _ [] _ = Nothing
+    findFuncType sig (s : ss) i = case stComp s of
+      CT_Func sig'
+        | sig' == sig -> Just i
+        | otherwise -> findFuncType sig ss (i + 1)
+      _ -> findFuncType sig ss (i + 1)
+
+-- ---------------------------------------------------------------------------
+-- Types
+-- ---------------------------------------------------------------------------
+
+-- | Encode one recursive group: a lone final subtype without supers is
+-- emitted as the bare composite, otherwise @rec 0x4E + vec(subtype)@.
+encGroup :: RecGroup -> [Word8]
+encGroup (RecGroup [s])
+  | stFinal s, null (stSupers s) = encComposite (stComp s)
+encGroup (RecGroup ss) = [0x4E] ++ encVecOf ss encSubType
+
+-- | Encode one subtype: bare composite when final with no supers,
+-- otherwise @sub [final] + vec(u32 super) + composite@.
+encSubType :: SubType -> [Word8]
+encSubType s
+  | stFinal s, null (stSupers s) = encComposite (stComp s)
+  | otherwise =
+      [if stFinal s then 0x4F else 0x50]
+        ++ encVecOf (stSupers s) L.encodeU32
+        ++ encComposite (stComp s)
+
+-- | struct=0x5F + vec(field); array=0x5E + field; func=0x60 + vec +
+-- vec.  A field is storage bytes followed by the mutability byte.
+encComposite :: CompositeType -> [Word8]
+encComposite (CT_Struct fs) = [0x5F] ++ encVecOf fs encField
+encComposite (CT_Array f) = [0x5E] ++ encField f
+encComposite (CT_Func ft) = encFuncType ft
+
+-- | Function type: @0x60 + vec(params) + vec(results)@.
+encFuncType :: FuncType -> [Word8]
+encFuncType (FuncType ps rs) =
+  [0x60] ++ encVecOf ps encValType ++ encVecOf rs encValType
+
+-- | A field is storage bytes followed by @0x00@ (immutable) or @0x01@.
+encField :: FieldType -> [Word8]
+encField f = encStorage (ftStorage f) ++ [if ftMut f then 0x01 else 0x00]
+
+-- | Storage: i32=0x7F i64=0x7E f64=0x7C packed-i8=0x78 packed-i16=0x77,
+-- references as below.
+encStorage :: StorageType -> [Word8]
+encStorage (ST_Val v) = encValType v
+encStorage ST_Pack8 = [0x78]
+encStorage ST_Pack16 = [0x77]
+
+-- ---------------------------------------------------------------------------
+-- Values, heap types, block types
+-- ---------------------------------------------------------------------------
+
+-- | Value type: numeric single bytes, references as below.
+encValType :: ValType -> [Word8]
+encValType VT_I32 = [0x7F]
+encValType VT_I64 = [0x7E]
+encValType VT_F64 = [0x7C]
+encValType (VT_Ref r) = encRefType r
+
+-- | Reference type: nullable concrete @(0x63, s33)@, non-null concrete
+-- @(0x64, s33)@, nullable abstract as a single byte, non-null abstract
+-- @(0x64, byte)@.
+encRefType :: RefType -> [Word8]
+encRefType (RefType True (HT_Var t)) = [0x63] ++ L.encodeS33 (fromIntegral t)
+encRefType (RefType False (HT_Var t)) = [0x64] ++ L.encodeS33 (fromIntegral t)
+encRefType (RefType True h) = [absByte h]
+encRefType (RefType False h) = [0x64, absByte h]
+
+-- | Heap type immediate: concrete as s33, abstract as a single byte.
+encHeapType :: HeapType -> [Word8]
+encHeapType (HT_Var t) = L.encodeS33 (fromIntegral t)
+encHeapType h = [absByte h]
+
+-- | Abstract heap type single byte.
+absByte :: HeapType -> Word8
+absByte HT_Any = 0x6E
+absByte HT_Eq = 0x6D
+absByte HT_I31 = 0x6C
+absByte HT_Struct = 0x6B
+absByte HT_Array = 0x6A
+absByte HT_Func = 0x70
+absByte HT_NoFunc = 0x73
+absByte (HT_Var _) = 0x6E -- unreachable: concrete handled by callers
+
+-- | Block type: empty=0x40, value type as-is, type index as s33.
+encBlockType :: BlockType -> [Word8]
+encBlockType BT_Empty = [0x40]
+encBlockType (BT_Val v) = encValType v
+encBlockType (BT_Type i) = L.encodeS33 (fromIntegral i)
+
+-- ---------------------------------------------------------------------------
+-- Module sections
+-- ---------------------------------------------------------------------------
+
+-- | Function import: module name, field name, @0x00@, type index.
+encImport :: WasmImport -> Word32 -> [Word8]
+encImport w t =
+  L.encodeName (wiModule w)
+    ++ L.encodeName (wiName w)
+    ++ [0x00]
+    ++ L.encodeU32 t
+
+-- | Global: valtype, mutability, init expression, @0x0B@.
+encGlobal :: WasmGlobal -> [Word8]
+encGlobal g =
+  encValType (wgType g)
+    ++ [if wgMut g then 0x01 else 0x00]
+    ++ concatMap encInstr (wgInit g)
+    ++ [0x0B]
+
+-- | Export: name, kind (func=0x00, global=0x03), index.
+encExport :: WasmExport -> [Word8]
+encExport (ExpFunc n i) = L.encodeName n ++ [0x00] ++ L.encodeU32 i
+encExport (ExpGlobal n i) = L.encodeName n ++ [0x03] ++ L.encodeU32 i
+
+-- | One declarative segment per element: flags u32=3, elemkind 0x00,
+-- vec of function indices.
+encElem :: WasmElem -> [Word8]
+encElem e = L.encodeU32 3 ++ [0x00] ++ encVecOf (weFuncIdxs e) L.encodeU32
+
+-- | Code entry: @u32 size + locals vec(count, valtype) + body + 0x0B@.
+encCode :: WasmFunc -> [Word8]
+encCode f =
+  L.encodeVec
+    ( encVecOf (compressLocals (wfLocals f)) encLocal
+        ++ concatMap encInstr (wfBody f)
+        ++ [0x0B]
+    )
+  where
+    encLocal (n, t) = L.encodeU32 n ++ encValType t
+
+-- | Compress consecutive equal locals into @(count, valtype)@ runs.
+compressLocals :: [ValType] -> [(Word32, ValType)]
+compressLocals [] = []
+compressLocals (v : vs) = go v 1 vs
+  where
+    go cur n [] = [(n, cur)]
+    go cur n (x : xs)
+      | x == cur = go cur (n + 1) xs
+      | otherwise = (n, cur) : go x 1 xs
+
+-- | Custom @name@ section with the function-names subsection (id 1),
+-- or 'Nothing' when no defined function carries a name.  Indices are
+-- absolute function indices (imports first).
+encNameSection :: WasmModule -> Int -> Maybe [Word8]
+encNameSection mod_ nImp
+  | null entries = Nothing
+  | otherwise =
+      Just
+        ( L.encodeName "name"
+            ++ [0x01]
+            ++ L.encodeVec (encVecOf entries encEntry)
+        )
+  where
+    entries =
+      [ (fromIntegral (nImp + i), nm)
+      | (i, f) <- zip [0 ..] (wmFuncs mod_),
+        let nm = wfName f,
+        not (null nm)
+      ]
+    encEntry (idx, nm) = L.encodeU32 idx ++ L.encodeName nm
+
+-- ---------------------------------------------------------------------------
+-- Instructions
+-- ---------------------------------------------------------------------------
+
+-- | Encode one instruction using the canonical opcode table from the
+-- module header.  Every 'Instr' constructor is covered, so this is a
+-- total function.
+encInstr :: Instr -> [Word8]
+encInstr I_Unreachable = [0x00]
+encInstr I_Nop = [0x01]
+encInstr I_Drop = [0x1A]
+encInstr I_Select = [0x1B]
+encInstr (I_I32Const v) = [0x41] ++ L.encodeS32 (fromInteger v)
+encInstr (I_I64Const v) = [0x42] ++ L.encodeS64 (fromInteger v)
+encInstr (I_F64Const d) = [0x44] ++ L.encodeF64 d
+encInstr (I_LocalGet i) = [0x20] ++ L.encodeU32 i
+encInstr (I_LocalSet i) = [0x21] ++ L.encodeU32 i
+encInstr (I_LocalTee i) = [0x22] ++ L.encodeU32 i
+encInstr (I_GlobalGet i) = [0x23] ++ L.encodeU32 i
+encInstr (I_GlobalSet i) = [0x24] ++ L.encodeU32 i
+encInstr (I_Block bt body) =
+  [0x02] ++ encBlockType bt ++ concatMap encInstr body ++ [0x0B]
+encInstr (I_Loop bt body) =
+  [0x03] ++ encBlockType bt ++ concatMap encInstr body ++ [0x0B]
+encInstr (I_If bt th el) =
+  [0x04]
+    ++ encBlockType bt
+    ++ concatMap encInstr th
+    ++ [0x05]
+    ++ concatMap encInstr el
+    ++ [0x0B]
+encInstr (I_Br d) = [0x0C] ++ L.encodeU32 d
+encInstr (I_BrIf d) = [0x0D] ++ L.encodeU32 d
+encInstr (I_BrTable ls def) =
+  [0x0E] ++ encVecOf ls L.encodeU32 ++ L.encodeU32 def
+encInstr I_Return = [0x0F]
+encInstr (I_Call f) = [0x10] ++ L.encodeU32 f
+encInstr (I_CallRef t) = [0x14] ++ L.encodeU32 t
+encInstr (I_ReturnCall f) = [0x12] ++ L.encodeU32 f
+encInstr (I_ReturnCallRef t) = [0x15] ++ L.encodeU32 t
+encInstr I_I32Clz = [0x67]
+encInstr I_I32Ctz = [0x68]
+encInstr I_I32Popcnt = [0x69]
+encInstr I_I32Add = [0x6A]
+encInstr I_I32Sub = [0x6B]
+encInstr I_I32Mul = [0x6C]
+encInstr I_I32DivS = [0x6D]
+encInstr I_I32DivU = [0x6E]
+encInstr I_I32RemS = [0x6F]
+encInstr I_I32RemU = [0x70]
+encInstr I_I32And = [0x71]
+encInstr I_I32Or = [0x72]
+encInstr I_I32Xor = [0x73]
+encInstr I_I32Shl = [0x74]
+encInstr I_I32ShrS = [0x75]
+encInstr I_I32ShrU = [0x76]
+encInstr I_I32Rotl = [0x77]
+encInstr I_I32Rotr = [0x78]
+encInstr I_I32Eqz = [0x45]
+encInstr I_I32Eq = [0x46]
+encInstr I_I32Ne = [0x47]
+encInstr I_I32LtS = [0x48]
+encInstr I_I32LtU = [0x49]
+encInstr I_I32GtS = [0x4A]
+encInstr I_I32GtU = [0x4B]
+encInstr I_I32LeS = [0x4C]
+encInstr I_I32LeU = [0x4D]
+encInstr I_I32GeS = [0x4E]
+encInstr I_I32GeU = [0x4F]
+encInstr I_I64Clz = [0x79]
+encInstr I_I64Ctz = [0x7A]
+encInstr I_I64Popcnt = [0x7B]
+encInstr I_I64Add = [0x7C]
+encInstr I_I64Sub = [0x7D]
+encInstr I_I64Mul = [0x7E]
+encInstr I_I64DivS = [0x7F]
+encInstr I_I64DivU = [0x80]
+encInstr I_I64RemS = [0x81]
+encInstr I_I64RemU = [0x82]
+encInstr I_I64And = [0x83]
+encInstr I_I64Or = [0x84]
+encInstr I_I64Xor = [0x85]
+encInstr I_I64Shl = [0x86]
+encInstr I_I64ShrS = [0x87]
+encInstr I_I64ShrU = [0x88]
+encInstr I_I64Eqz = [0x50]
+encInstr I_I64Eq = [0x51]
+encInstr I_I64Ne = [0x52]
+encInstr I_I64LtS = [0x53]
+encInstr I_I64LtU = [0x54]
+encInstr I_I64GtS = [0x55]
+encInstr I_I64GtU = [0x56]
+encInstr I_I64LeS = [0x57]
+encInstr I_I64LeU = [0x58]
+encInstr I_I64GeS = [0x59]
+encInstr I_I64GeU = [0x5A]
+encInstr I_I64ExtendI32S = [0xAC]
+encInstr I_I64ExtendI32U = [0xAD]
+encInstr I_I32WrapI64 = [0xA7]
+encInstr I_F64Add = [0xA0]
+encInstr I_F64Sub = [0xA1]
+encInstr I_F64Mul = [0xA2]
+encInstr I_F64Div = [0xA3]
+encInstr I_F64Sqrt = [0x9F]
+encInstr I_F64Eq = [0x61]
+encInstr I_F64Ne = [0x62]
+encInstr I_F64Lt = [0x63]
+encInstr I_F64Gt = [0x64]
+encInstr I_F64Le = [0x65]
+encInstr I_F64Ge = [0x66]
+encInstr I_F64ConvertSI64 = [0xB9]
+encInstr I_I64TruncSF64 = [0xB0]
+encInstr (I_RefNull h) = [0xD0] ++ encHeapType h
+encInstr (I_RefFunc f) = [0xD2] ++ L.encodeU32 f
+encInstr I_RefIsNull = [0xD1]
+encInstr I_RefI31 = [0xFB] ++ L.encodeU32 gcRefI31
+encInstr I_I31GetS = [0xFB] ++ L.encodeU32 gcI31GetS
+encInstr I_I31GetU = [0xFB] ++ L.encodeU32 gcI31GetU
+encInstr (I_StructNew t) = [0xFB] ++ L.encodeU32 gcStructNew ++ L.encodeU32 t
+encInstr (I_StructNewDefault t) =
+  [0xFB] ++ L.encodeU32 gcStructNewDefault ++ L.encodeU32 t
+encInstr (I_StructGet t f) =
+  [0xFB] ++ L.encodeU32 gcStructGet ++ L.encodeU32 t ++ L.encodeU32 f
+encInstr (I_StructGetS t f) =
+  [0xFB] ++ L.encodeU32 gcStructGetS ++ L.encodeU32 t ++ L.encodeU32 f
+encInstr (I_StructGetU t f) =
+  [0xFB] ++ L.encodeU32 gcStructGetU ++ L.encodeU32 t ++ L.encodeU32 f
+encInstr (I_StructSet t f) =
+  [0xFB] ++ L.encodeU32 gcStructSet ++ L.encodeU32 t ++ L.encodeU32 f
+encInstr (I_ArrayNew t) = [0xFB] ++ L.encodeU32 gcArrayNew ++ L.encodeU32 t
+encInstr (I_ArrayNewDefault t) =
+  [0xFB] ++ L.encodeU32 gcArrayNewDefault ++ L.encodeU32 t
+encInstr (I_ArrayGet t) = [0xFB] ++ L.encodeU32 gcArrayGet ++ L.encodeU32 t
+encInstr (I_ArrayGetS t) = [0xFB] ++ L.encodeU32 gcArrayGetS ++ L.encodeU32 t
+encInstr (I_ArrayGetU t) = [0xFB] ++ L.encodeU32 gcArrayGetU ++ L.encodeU32 t
+encInstr (I_ArraySet t) = [0xFB] ++ L.encodeU32 gcArraySet ++ L.encodeU32 t
+encInstr I_ArrayLen = [0xFB] ++ L.encodeU32 gcArrayLen
+encInstr (I_RefTest rt) =
+  [0xFB]
+    ++ L.encodeU32 (if rtNullable rt then gcRefTestNull else gcRefTest)
+    ++ encHeapType (rtHeap rt)
+encInstr (I_RefCast rt) =
+  [0xFB]
+    ++ L.encodeU32 (if rtNullable rt then gcRefCastNull else gcRefCast)
+    ++ encHeapType (rtHeap rt)
+encInstr (I_BrOnCast l rt1 rt2) =
+  [0xFB]
+    ++ L.encodeU32 gcBrOnCast
+    ++ [flags]
+    ++ L.encodeU32 l
+    ++ encHeapType (rtHeap rt1)
+    ++ encHeapType (rtHeap rt2)
+  where
+    flags =
+      (if rtNullable rt1 then 0x01 else 0x00)
+        + (if rtNullable rt2 then 0x02 else 0x00)

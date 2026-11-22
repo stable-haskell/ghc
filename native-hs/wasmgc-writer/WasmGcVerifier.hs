@@ -1,0 +1,1647 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Independent structural verifier for the 'WasmGcBinaryWriter' subset.
+--
+-- 'verifyWasmGcBytes' parses raw bytes with its own cursor (reusing only
+-- the 'WasmGcLeb128' decoders and the 'WasmGcAst' datatypes), rebuilds a
+-- 'WasmModule', and runs the same checks as 'verifyWasmModule', which
+-- validates a module directly without touching bytes.
+--
+-- Parse-level rules: magic + version, then sections whose declared u32
+-- length is consumed exactly; numeric section IDs strictly increasing,
+-- custom sections (id 0) allowed only after all numeric sections;
+-- unknown numeric sections are rejected.  The type section is decoded
+-- into singleton 'RecGroup's (a @rec@ group becomes one 'RecGroup' with
+-- several subtypes, preserving flattened indices).
+--
+-- Checking rules ('checkModule', shared by both entry points):
+--
+-- * every supertype index precedes its subtype and the composite kinds
+--   match (struct extends struct, array extends array, func extends
+--   func);
+-- * function, global, export, start and element indices are in range;
+--   the start function (when present) has type @[] -> []@; export
+--   names are unique;
+-- * global initialisers are constant expressions checked against the
+--   declared global type (@global.get@ may only name earlier globals);
+-- * every function body is validated with an operand stack plus a
+--   label stack, using GC subtyping: concrete @t@ is a subtype of
+--   @s@ when equal or when @s@ is in the transitive declared
+--   supertypes; struct\/array\/i31 are below eq below any; nofunc is
+--   below func; concrete struct\/array types sit below their abstract
+--   heads; func is its own hierarchy (never below any); a non-null
+--   reference is below its nullable counterpart;
+-- * @struct.set@\/@array.set@ require a mutable field (and fail
+--   otherwise); @struct.get_s@\/@get_u@\/@array.get_s@\/@get_u@
+--   require packed fields while plain @get@ requires an unpacked
+--   field; @return_call@ requires the callee signature to equal the
+--   current function signature exactly;
+-- * @br_on_cast@ requires its label to have result arity 1 (of any
+--   single type); the branch delivers @(ref null1-heap)@ and the
+--   fallthrough pushes @(ref null rt2-heap)@;
+-- * every function index appearing in any 'I_RefFunc' (in code or in
+--   global initialisers) must be listed in some 'WasmElem' segment;
+-- * code in statically unreachable positions is still arity-checked,
+--   but missing stack values are treated as unknown rather than as
+--   underflow.
+--
+-- All failures are returned as @Left@ with a @verify-wasmgc: @ prefix.
+module WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule) where
+
+import Data.Bits ((.&.))
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as B
+import Data.Char (chr)
+import Data.List (nub, sort)
+import Data.Word (Word8, Word32)
+
+import WasmGcAst
+import qualified WasmGcLeb128 as L
+
+-- ---------------------------------------------------------------------------
+-- Entry points
+-- ---------------------------------------------------------------------------
+
+-- | Parse and verify raw @.wasm@ bytes, returning a structural summary.
+verifyWasmGcBytes :: ByteString -> Either String WasmModuleSummary
+verifyWasmGcBytes bs = wrap $ do
+  checkPrefix bs
+  partial <- parseSections bs 8 Nothing False emptyPartial
+  mod_ <- assemble partial
+  checkModule mod_
+
+-- | Run the same checks directly on an AST module (no bytes involved).
+verifyWasmModule :: WasmModule -> Either String WasmModuleSummary
+verifyWasmModule mod_ = wrap (checkModule mod_)
+
+-- | Attach the @verify-wasmgc: @ prefix to any failure.
+wrap :: Either String a -> Either String a
+wrap (Left e) = Left ("verify-wasmgc: " ++ e)
+wrap (Right x) = Right x
+
+-- ---------------------------------------------------------------------------
+-- Cursor helpers (offsets into a ByteString slice)
+-- ---------------------------------------------------------------------------
+
+type Off = Int
+
+-- | Fail unless the input starts with the magic and version bytes.
+checkPrefix :: ByteString -> Either String ()
+checkPrefix bs
+  | B.length bs < 8 = Left "input shorter than header"
+  | B.unpack (B.take 4 bs) /= wasmMagic = Left "bad magic"
+  | B.unpack (B.take 4 (B.drop 4 bs)) /= wasmVersion = Left "bad version"
+  | otherwise = Right ()
+
+-- | Read one byte.
+getByte :: ByteString -> Off -> Either String (Word8, Off)
+getByte bs o
+  | o < B.length bs = Right (B.index bs o, o + 1)
+  | otherwise = Left "unexpected end of input"
+
+-- | Read @n@ raw bytes.
+getBytes :: ByteString -> Off -> Int -> Either String ([Word8], Off)
+getBytes bs o n
+  | n >= 0, o + n <= B.length bs =
+      Right (B.unpack (B.take n (B.drop o bs)), o + n)
+  | otherwise = Left "unexpected end of input"
+
+-- | Parse @u32 count@ repetitions.
+pVec :: (ByteString -> Off -> Either String (a, Off))
+     -> ByteString -> Off -> Either String ([a], Off)
+pVec p bs o = do
+  (n, o1) <- L.decodeU32 bs o
+  go (fromIntegral n :: Int) o1
+  where
+    go 0 o' = Right ([], o')
+    go k o' = do
+      (x, o'') <- p bs o'
+      (xs, o''') <- go (k - 1) o''
+      Right (x : xs, o''')
+
+-- | Parse a length-prefixed name into a String (UTF-8).
+pName :: ByteString -> Off -> Either String (String, Off)
+pName bs o = do
+  (n, o1) <- L.decodeU32 bs o
+  (ws, o2) <- getBytes bs o1 (fromIntegral n)
+  s <- utf8Decode ws
+  Right (s, o2)
+
+-- | Minimal UTF-8 decoder (rejects overlongs, surrogates, > U+10FFFF).
+utf8Decode :: [Word8] -> Either String String
+utf8Decode [] = Right []
+utf8Decode (b : bs)
+  | b < 0x80 = (chr (fromIntegral b) :) <$> utf8Decode bs
+  | b < 0xC2 = Left "invalid UTF-8 lead byte"
+  | b < 0xE0 = two b bs
+  | b < 0xF0 = three b bs
+  | b < 0xF5 = four b bs
+  | otherwise = Left "invalid UTF-8 lead byte"
+  where
+    cont [] = Left "truncated UTF-8 sequence"
+    cont (c : cs)
+      | c .&. 0xC0 == 0x80 = Right (c, cs)
+      | otherwise = Left "invalid UTF-8 continuation byte"
+    two b0 cs = do
+      (c1, cs1) <- cont cs
+      let v = (fromIntegral b0 .&. 0x1F) * 64 + (fromIntegral c1 .&. 0x3F)
+      (chr v :) <$> utf8Decode cs1
+    three b0 cs = do
+      (c1, cs1) <- cont cs
+      (c2, cs2) <- cont cs1
+      let v = (fromIntegral b0 .&. 0x0F) * 4096
+              + (fromIntegral c1 .&. 0x3F) * 64
+              + (fromIntegral c2 .&. 0x3F)
+      if v < 0x800 || v >= 0xD800 && v <= 0xDFFF
+        then Left "invalid UTF-8 scalar value"
+        else (chr v :) <$> utf8Decode cs2
+    four b0 cs = do
+      (c1, cs1) <- cont cs
+      (c2, cs2) <- cont cs1
+      (c3, cs3) <- cont cs2
+      let v = (fromIntegral b0 .&. 0x07) * 262144
+              + (fromIntegral c1 .&. 0x3F) * 4096
+              + (fromIntegral c2 .&. 0x3F) * 64
+              + (fromIntegral c3 .&. 0x3F)
+      if v < 0x10000 || v > 0x10FFFF
+        then Left "invalid UTF-8 scalar value"
+        else (chr v :) <$> utf8Decode cs3
+
+-- ---------------------------------------------------------------------------
+-- Type, heap, block and storage parsing
+-- ---------------------------------------------------------------------------
+
+-- | Map a decoded s33 heap value to an abstract heap type.
+absHeap :: Integer -> Either String HeapType
+absHeap (-18) = Right HT_Any
+absHeap (-19) = Right HT_Eq
+absHeap (-20) = Right HT_I31
+absHeap (-21) = Right HT_Struct
+absHeap (-22) = Right HT_Array
+absHeap (-16) = Right HT_Func
+absHeap (-13) = Right HT_NoFunc
+absHeap v = Left ("unknown abstract heap type: " ++ show v)
+
+-- | Parse a value type.
+pValType :: ByteString -> Off -> Either String (ValType, Off)
+pValType bs o = do
+  (b, o1) <- getByte bs o
+  case b of
+    0x7F -> Right (VT_I32, o1)
+    0x7E -> Right (VT_I64, o1)
+    0x7C -> Right (VT_F64, o1)
+    0x63 -> do
+      (v, o2) <- L.decodeS33 bs o1
+      if v < 0
+        then Left "negative concrete heap index"
+        else Right (VT_Ref (RefType True (HT_Var (fromIntegral v))), o2)
+    0x64 -> do
+      (v, o2) <- L.decodeS33 bs o1
+      if v >= 0
+        then Right (VT_Ref (RefType False (HT_Var (fromIntegral v))), o2)
+        else do
+          h <- absHeap v
+          Right (VT_Ref (RefType False h), o2)
+    _ -> do
+      (v, o2) <- L.decodeS33 bs o
+      if v >= 0 || o2 /= o1
+        then Left ("invalid value type byte: " ++ show b)
+        else do
+          h <- absHeap v
+          Right (VT_Ref (RefType True h), o2)
+
+-- | Parse a heap type immediate (s33: non-negative is concrete,
+-- negative is abstract).
+pHeapType :: ByteString -> Off -> Either String (HeapType, Off)
+pHeapType bs o = do
+  (v, o1) <- L.decodeS33 bs o
+  if v >= 0
+    then Right (HT_Var (fromIntegral v), o1)
+    else do
+      h <- absHeap v
+      Right (h, o1)
+
+-- | Parse a block type: 0x40 empty, value type as-is, otherwise an s33
+-- type index.
+pBlockType :: ByteString -> Off -> Either String (BlockType, Off)
+pBlockType bs o = do
+  (b, o1) <- getByte bs o
+  case b of
+    0x40 -> Right (BT_Empty, o1)
+    0x7F -> Right (BT_Val VT_I32, o1)
+    0x7E -> Right (BT_Val VT_I64, o1)
+    0x7C -> Right (BT_Val VT_F64, o1)
+    0x63 -> do
+      (v, o2) <- pValAfter bs o1 True
+      Right (BT_Val v, o2)
+    0x64 -> do
+      (v, o2) <- pValAfter bs o1 False
+      Right (BT_Val v, o2)
+    _ -> do
+      (v, o2) <- L.decodeS33 bs o
+      if v >= 0
+        then Right (BT_Type (fromIntegral v), o2)
+        else do
+          h <- absHeap v
+          Right (BT_Val (VT_Ref (RefType True h)), o2)
+  where
+    pValAfter bs' o' nullable = do
+      (v, o'') <- L.decodeS33 bs' o'
+      if v >= 0
+        then Right (VT_Ref (RefType nullable (HT_Var (fromIntegral v))), o'')
+        else do
+          h <- absHeap v
+          Right (VT_Ref (RefType nullable h), o'')
+
+-- | Parse a storage type.
+pStorage :: ByteString -> Off -> Either String (StorageType, Off)
+pStorage bs o = do
+  (b, o1) <- getByte bs o
+  case b of
+    0x78 -> Right (ST_Pack8, o1)
+    0x77 -> Right (ST_Pack16, o1)
+    _ -> do
+      (v, o2) <- pValType bs o
+      Right (ST_Val v, o2)
+
+-- | Parse a field: storage then a 0x00\/0x01 mutability byte.
+pField :: ByteString -> Off -> Either String (FieldType, Off)
+pField bs o = do
+  (st, o1) <- pStorage bs o
+  (m, o2) <- getByte bs o1
+  case m of
+    0x00 -> Right (FieldType False st, o2)
+    0x01 -> Right (FieldType True st, o2)
+    _ -> Left ("invalid mutability byte: " ++ show m)
+
+-- | Parse a composite type.
+pComposite :: ByteString -> Off -> Either String (CompositeType, Off)
+pComposite bs o = do
+  (b, o1) <- getByte bs o
+  case b of
+    0x5F -> do
+      (fs, o2) <- pVec pField bs o1
+      Right (CT_Struct fs, o2)
+    0x5E -> do
+      (f, o2) <- pField bs o1
+      Right (CT_Array f, o2)
+    0x60 -> do
+      (ps, o2) <- pVec pValType bs o1
+      (rs, o3) <- pVec pValType bs o2
+      Right (CT_Func (FuncType ps rs), o3)
+    _ -> Left ("invalid composite tag: " ++ show b)
+
+-- | Parse one subtype: bare composite (final, no supers) or
+-- @sub[sub final] vec(u32) composite@.
+pSub :: ByteString -> Off -> Either String (SubType, Off)
+pSub bs o = do
+  (b, _) <- getByte bs o
+  case b of
+    0x50 -> pSubFinal False (o + 1)
+    0x4F -> pSubFinal True (o + 1)
+    _ -> do
+      (c, o1) <- pComposite bs o
+      Right (SubType True [] c, o1)
+  where
+    pSubFinal fin o' = do
+      (ss, o'') <- pVec L.decodeU32 bs o'
+      (c, o''') <- pComposite bs o''
+      Right (SubType fin (map fromIntegral ss) c, o''')
+
+-- | Parse one type-section entry into a recursive group: @rec@
+-- (0x4E) groups stay grouped, a lone composite becomes a singleton.
+pTypeEntry :: ByteString -> Off -> Either String (RecGroup, Off)
+pTypeEntry bs o = do
+  (b, _) <- getByte bs o
+  if b == 0x4E
+    then do
+      (ss, o1) <- pVec pSub bs (o + 1)
+      Right (RecGroup ss, o1)
+    else do
+      (s, o1) <- pSub bs o
+      Right (RecGroup [s], o1)
+
+-- ---------------------------------------------------------------------------
+-- Instruction parsing
+-- ---------------------------------------------------------------------------
+
+-- | Parse an instruction sequence up to 0x0B (end) or 0x05 (else),
+-- returning the terminator that was consumed.
+pInstrs :: ByteString -> Off -> Either String ([Instr], Word8, Off)
+pInstrs bs o = do
+  (b, _) <- getByte bs o
+  if b == 0x0B || b == 0x05
+    then Right ([], b, o + 1)
+    else do
+      (i, o1) <- pInstr bs o
+      (is, t, o2) <- pInstrs bs o1
+      Right (i : is, t, o2)
+
+-- | Parse a single instruction.
+pInstr :: ByteString -> Off -> Either String (Instr, Off)
+pInstr bs o = do
+  (b, o1) <- getByte bs o
+  case b of
+    0x00 -> Right (I_Unreachable, o1)
+    0x01 -> Right (I_Nop, o1)
+    0x02 -> do
+      (bt, o2) <- pBlockType bs o1
+      (body, t, o3) <- pInstrs bs o2
+      if t /= 0x0B
+        then Left "unterminated block"
+        else Right (I_Block bt body, o3)
+    0x03 -> do
+      (bt, o2) <- pBlockType bs o1
+      (body, t, o3) <- pInstrs bs o2
+      if t /= 0x0B
+        then Left "unterminated loop"
+        else Right (I_Loop bt body, o3)
+    0x04 -> do
+      (bt, o2) <- pBlockType bs o1
+      (th, t, o3) <- pInstrs bs o2
+      case t of
+        0x05 -> do
+          (el, t', o4) <- pInstrs bs o3
+          if t' /= 0x0B
+            then Left "unterminated if"
+            else Right (I_If bt th el, o4)
+        0x0B -> Right (I_If bt th [], o3)
+        _ -> Left "unterminated if"
+    0x0C -> pU I_Br o1
+    0x0D -> pU I_BrIf o1
+    0x0E -> do
+      (ls, o2) <- pVec L.decodeU32 bs o1
+      (d, o3) <- L.decodeU32 bs o2
+      Right (I_BrTable (map fromIntegral ls) (fromIntegral d), o3)
+    0x0F -> Right (I_Return, o1)
+    0x10 -> pU I_Call o1
+    0x12 -> pU I_ReturnCall o1
+    0x14 -> pU I_CallRef o1
+    0x15 -> pU I_ReturnCallRef o1
+    0x1A -> Right (I_Drop, o1)
+    0x1B -> Right (I_Select, o1)
+    0x20 -> pU I_LocalGet o1
+    0x21 -> pU I_LocalSet o1
+    0x22 -> pU I_LocalTee o1
+    0x23 -> pU I_GlobalGet o1
+    0x24 -> pU I_GlobalSet o1
+    0x41 -> do
+      (v, o2) <- L.decodeS32 bs o1
+      Right (I_I32Const (toInteger v), o2)
+    0x42 -> do
+      (v, o2) <- L.decodeS64 bs o1
+      Right (I_I64Const (toInteger v), o2)
+    0x44 -> do
+      (v, o2) <- L.decodeF64 bs o1
+      Right (I_F64Const v, o2)
+    0xD0 -> do
+      (h, o2) <- pHeapType bs o1
+      Right (I_RefNull h, o2)
+    0xD1 -> Right (I_RefIsNull, o1)
+    0xD2 -> pU I_RefFunc o1
+    0xFB -> pGc bs o1
+    0x45 -> Right (I_I32Eqz, o1)
+    0x46 -> Right (I_I32Eq, o1)
+    0x47 -> Right (I_I32Ne, o1)
+    0x48 -> Right (I_I32LtS, o1)
+    0x49 -> Right (I_I32LtU, o1)
+    0x4A -> Right (I_I32GtS, o1)
+    0x4B -> Right (I_I32GtU, o1)
+    0x4C -> Right (I_I32LeS, o1)
+    0x4D -> Right (I_I32LeU, o1)
+    0x4E -> Right (I_I32GeS, o1)
+    0x4F -> Right (I_I32GeU, o1)
+    0x50 -> Right (I_I64Eqz, o1)
+    0x51 -> Right (I_I64Eq, o1)
+    0x52 -> Right (I_I64Ne, o1)
+    0x53 -> Right (I_I64LtS, o1)
+    0x54 -> Right (I_I64LtU, o1)
+    0x55 -> Right (I_I64GtS, o1)
+    0x56 -> Right (I_I64GtU, o1)
+    0x57 -> Right (I_I64LeS, o1)
+    0x58 -> Right (I_I64LeU, o1)
+    0x59 -> Right (I_I64GeS, o1)
+    0x5A -> Right (I_I64GeU, o1)
+    0x61 -> Right (I_F64Eq, o1)
+    0x62 -> Right (I_F64Ne, o1)
+    0x63 -> Right (I_F64Lt, o1)
+    0x64 -> Right (I_F64Gt, o1)
+    0x65 -> Right (I_F64Le, o1)
+    0x66 -> Right (I_F64Ge, o1)
+    0x67 -> Right (I_I32Clz, o1)
+    0x68 -> Right (I_I32Ctz, o1)
+    0x69 -> Right (I_I32Popcnt, o1)
+    0x6A -> Right (I_I32Add, o1)
+    0x6B -> Right (I_I32Sub, o1)
+    0x6C -> Right (I_I32Mul, o1)
+    0x6D -> Right (I_I32DivS, o1)
+    0x6E -> Right (I_I32DivU, o1)
+    0x6F -> Right (I_I32RemS, o1)
+    0x70 -> Right (I_I32RemU, o1)
+    0x71 -> Right (I_I32And, o1)
+    0x72 -> Right (I_I32Or, o1)
+    0x73 -> Right (I_I32Xor, o1)
+    0x74 -> Right (I_I32Shl, o1)
+    0x75 -> Right (I_I32ShrS, o1)
+    0x76 -> Right (I_I32ShrU, o1)
+    0x77 -> Right (I_I32Rotl, o1)
+    0x78 -> Right (I_I32Rotr, o1)
+    0x79 -> Right (I_I64Clz, o1)
+    0x7A -> Right (I_I64Ctz, o1)
+    0x7B -> Right (I_I64Popcnt, o1)
+    0x7C -> Right (I_I64Add, o1)
+    0x7D -> Right (I_I64Sub, o1)
+    0x7E -> Right (I_I64Mul, o1)
+    0x7F -> Right (I_I64DivS, o1)
+    0x80 -> Right (I_I64DivU, o1)
+    0x81 -> Right (I_I64RemS, o1)
+    0x82 -> Right (I_I64RemU, o1)
+    0x83 -> Right (I_I64And, o1)
+    0x84 -> Right (I_I64Or, o1)
+    0x85 -> Right (I_I64Xor, o1)
+    0x86 -> Right (I_I64Shl, o1)
+    0x87 -> Right (I_I64ShrS, o1)
+    0x88 -> Right (I_I64ShrU, o1)
+    0x9F -> Right (I_F64Sqrt, o1)
+    0xA0 -> Right (I_F64Add, o1)
+    0xA1 -> Right (I_F64Sub, o1)
+    0xA2 -> Right (I_F64Mul, o1)
+    0xA3 -> Right (I_F64Div, o1)
+    0xA7 -> Right (I_I32WrapI64, o1)
+    0xAC -> Right (I_I64ExtendI32S, o1)
+    0xAD -> Right (I_I64ExtendI32U, o1)
+    0xB0 -> Right (I_I64TruncSF64, o1)
+    0xB9 -> Right (I_F64ConvertSI64, o1)
+    _ -> Left ("unsupported opcode: " ++ show b)
+  where
+    pU con o' = do
+      (v, o'') <- L.decodeU32 bs o'
+      Right (con (fromIntegral v), o'')
+
+-- | Parse a 0xFB-prefixed GC instruction.
+pGc :: ByteString -> Off -> Either String (Instr, Off)
+pGc bs o = do
+  (sub, o1) <- L.decodeU32 bs o
+  pSubOp sub o1
+  where
+    pT con o' = do
+      (t, o'') <- L.decodeU32 bs o'
+      Right (con (fromIntegral t), o'')
+    pTF con o' = do
+      (t, o'') <- L.decodeU32 bs o'
+      (f, o''') <- L.decodeU32 bs o''
+      Right (con (fromIntegral t) (fromIntegral f), o''')
+    pH con o' = do
+      (h, o'') <- pHeapType bs o'
+      Right (con h, o'')
+    pSubOp sub o'
+      | sub == gcStructNew = pT I_StructNew o'
+      | sub == gcStructNewDefault = pT I_StructNewDefault o'
+      | sub == gcStructGet = pTF I_StructGet o'
+      | sub == gcStructGetS = pTF I_StructGetS o'
+      | sub == gcStructGetU = pTF I_StructGetU o'
+      | sub == gcStructSet = pTF I_StructSet o'
+      | sub == gcArrayNew = pT I_ArrayNew o'
+      | sub == gcArrayNewDefault = pT I_ArrayNewDefault o'
+      | sub == gcArrayGet = pT I_ArrayGet o'
+      | sub == gcArrayGetS = pT I_ArrayGetS o'
+      | sub == gcArrayGetU = pT I_ArrayGetU o'
+      | sub == gcArraySet = pT I_ArraySet o'
+      | sub == gcArrayLen = Right (I_ArrayLen, o')
+      | sub == gcArrayNewFixed = Left "array.new_fixed not supported"
+      | sub == gcRefTest = pH (I_RefTest . RefType False) o'
+      | sub == gcRefTestNull = pH (I_RefTest . RefType True) o'
+      | sub == gcRefCast = pH (I_RefCast . RefType False) o'
+      | sub == gcRefCastNull = pH (I_RefCast . RefType True) o'
+      | sub == gcBrOnCast = do
+          (flags, o'') <- getByte bs o'
+          (l, o''') <- L.decodeU32 bs o''
+          (h1, o4) <- pHeapType bs o'''
+          (h2, o5) <- pHeapType bs o4
+          if flags > 0x03
+            then Left "invalid br_on_cast flags"
+            else
+              let rt1 = RefType (flags .&. 0x01 /= 0) h1
+                  rt2 = RefType (flags .&. 0x02 /= 0) h2
+               in Right
+                    ( I_BrOnCast (fromIntegral l) rt1 rt2,
+                      o5
+                    )
+      | sub == gcBrOnCastFail = Left "br_on_cast_fail not supported"
+      | sub == gcRefI31 = Right (I_RefI31, o')
+      | sub == gcI31GetS = Right (I_I31GetS, o')
+      | sub == gcI31GetU = Right (I_I31GetU, o')
+      | otherwise = Left ("unsupported GC sub-opcode: " ++ show sub)
+
+-- ---------------------------------------------------------------------------
+-- Section parsing and module assembly
+-- ---------------------------------------------------------------------------
+
+-- | Partially parsed module; sections arrive in ascending ID order.
+data Partial = Partial
+  { partTypes :: [RecGroup],
+    partImports :: [WasmImport],
+    partFuncIdxs :: Maybe [Word32],
+    partGlobals :: [WasmGlobal],
+    partExports :: [WasmExport],
+    partStart :: Maybe Word32,
+    partElems :: [WasmElem],
+    partBodies :: Maybe [([ValType], [Instr])],
+    partNames :: [(Word32, String)]
+  }
+
+-- | Empty parse accumulator (no section seen yet).
+emptyPartial :: Partial
+emptyPartial =
+  Partial [] [] Nothing [] [] Nothing [] Nothing []
+
+-- | Parse all sections starting at the given offset.  The second
+-- argument tracks the last numeric section ID seen; custom sections
+-- are allowed only after all numeric ones.
+parseSections ::
+  ByteString -> Off -> Maybe Word8 -> Bool -> Partial -> Either String Partial
+parseSections bs o lastNum seenCustom partial
+  | o == B.length bs = Right partial
+  | o > B.length bs = Left "section offset past end of input"
+  | otherwise = do
+      (sid, o1) <- getByte bs o
+      (slen, o2) <- L.decodeU32 bs o1
+      let end = o2 + fromIntegral slen
+      if end > B.length bs
+        then Left "section length exceeds input"
+        else do
+          let slice = B.take (fromIntegral slen) (B.drop o2 bs)
+          (lastNum', seenCustom') <- checkOrder sid
+          partial' <- parseSection slice sid 0 (B.length slice) partial
+          parseSections bs end lastNum' seenCustom' partial'
+  where
+    checkOrder s
+      | s == 0 = Right (lastNum, True)
+      | seenCustom = Left "numeric section after custom section"
+      | maybe True (s >) lastNum = Right (Just s, seenCustom)
+      | otherwise = Left "sections not in strictly ascending ID order"
+
+-- | Parse one section slice; the slice bounds force exact consumption.
+parseSection ::
+  ByteString -> Word8 -> Off -> Int -> Partial -> Either String Partial
+parseSection slice sid o end partial = dispatch sid
+  where
+    dispatch s
+      | s == secType = do
+          (gs, o') <- pVec pTypeEntry slice o
+          exact o'
+          Right partial {partTypes = partTypes partial ++ gs}
+      | s == secImport = do
+          (is, o') <- pVec (pImport (flattenTypes (partTypes partial))) slice o
+          exact o'
+          Right partial {partImports = partImports partial ++ is}
+      | s == secFunction = do
+          (ts, o') <- pVec L.decodeU32 slice o
+          exact o'
+          case partFuncIdxs partial of
+            Nothing ->
+              Right partial {partFuncIdxs = Just (map fromIntegral ts)}
+            Just _ -> Left "duplicate function section"
+      | s == secGlobal = do
+          (gs, o') <- pVec pGlobal slice o
+          exact o'
+          Right partial {partGlobals = partGlobals partial ++ gs}
+      | s == secExport = do
+          (es, o') <- pVec pExport slice o
+          exact o'
+          Right partial {partExports = partExports partial ++ es}
+      | s == secStart = do
+          (i, o') <- L.decodeU32 slice o
+          exact o'
+          case partStart partial of
+            Nothing -> Right partial {partStart = Just (fromIntegral i)}
+            Just _ -> Left "duplicate start section"
+      | s == secElem = do
+          (es, o') <- pVec pElem slice o
+          exact o'
+          Right partial {partElems = partElems partial ++ es}
+      | s == secCode = do
+          (n, o') <- L.decodeU32 slice o
+          (bodies, o'') <- pBodies slice o' (fromIntegral n)
+          exact o''
+          case partBodies partial of
+            Nothing -> Right partial {partBodies = Just bodies}
+            Just _ -> Left "duplicate code section"
+      | s == 0 = do
+          (names, o') <- pCustom slice o
+          exact o'
+          Right partial {partNames = partNames partial ++ names}
+      | otherwise = Left ("unsupported section ID: " ++ show s)
+    exact o'
+      | o' == end = Right ()
+      | otherwise = Left "section length not exactly consumed"
+
+-- | Parse a function import (kind must be 0x00); the signature is
+-- resolved from the already-parsed type section (sections arrive in
+-- ascending order, so types are complete when imports are parsed).
+pImport :: [SubType] -> ByteString -> Off -> Either String (WasmImport, Off)
+pImport flat bs o = do
+  (m, o1) <- pName bs o
+  (f, o2) <- pName bs o1
+  (k, o3) <- getByte bs o2
+  if k /= 0x00
+    then Left "only function imports are supported"
+    else do
+      (t, o4) <- L.decodeU32 bs o3
+      sig <- importSig flat (fromIntegral t)
+      Right (WasmImport m f sig, o4)
+
+-- | Resolve an import type index to a function signature.
+importSig :: [SubType] -> Int -> Either String FuncType
+importSig flat t
+  | t >= 0, t < length flat = case stComp (flat !! t) of
+      CT_Func sig -> Right sig
+      _ -> Left "import type is not a function type"
+  | otherwise = Left "import type index out of range"
+
+-- | Parse a global: valtype, mutability, init expression, 0x0B.
+pGlobal :: ByteString -> Off -> Either String (WasmGlobal, Off)
+pGlobal bs o = do
+  (t, o1) <- pValType bs o
+  (m, o2) <- getByte bs o1
+  mut <- case m of
+    0x00 -> Right False
+    0x01 -> Right True
+    _ -> Left ("invalid global mutability byte: " ++ show m)
+  (body, term, o3) <- pInstrs bs o2
+  if term /= 0x0B
+    then Left "unterminated global init"
+    else Right (WasmGlobal mut t body, o3)
+
+-- | Parse an export: name, kind (func=0x00, global=0x03), index.
+pExport :: ByteString -> Off -> Either String (WasmExport, Off)
+pExport bs o = do
+  (n, o1) <- pName bs o
+  (k, o2) <- getByte bs o1
+  (i, o3) <- L.decodeU32 bs o2
+  case k of
+    0x00 -> Right (ExpFunc n (fromIntegral i), o3)
+    0x03 -> Right (ExpGlobal n (fromIntegral i), o3)
+    _ -> Left ("unsupported export kind: " ++ show k)
+
+-- | Parse one declarative element segment: flags u32=3, elemkind
+-- 0x00, vec of function indices.
+pElem :: ByteString -> Off -> Either String (WasmElem, Off)
+pElem bs o = do
+  (flags, o1) <- L.decodeU32 bs o
+  (kind, o2) <- getByte bs o1
+  if flags /= 3
+    then Left "only declarative element segments are supported"
+    else
+      if kind /= 0x00
+        then Left "invalid element kind byte"
+        else do
+          (fs, o3) <- pVec L.decodeU32 bs o2
+          Right (WasmElem (map fromIntegral fs), o3)
+
+-- | Parse @n@ code bodies: @size + locals vec + instrs + 0x0B@, each
+-- consumed exactly.
+pBodies ::
+  ByteString -> Off -> Int -> Either String ([([ValType], [Instr])], Off)
+pBodies _ o 0 = Right ([], o)
+pBodies bs o n = do
+  (size, o1) <- L.decodeU32 bs o
+  let end = o1 + fromIntegral size
+  if end > B.length bs
+    then Left "code entry exceeds section"
+    else do
+      (locals, o2) <- pVec pLocal bs o1
+      (body, term, o3) <- pInstrs bs o2
+      if term /= 0x0B
+        then Left "unterminated function body"
+        else
+          if o3 /= end
+            then Left "code entry size mismatch"
+            else do
+              (rest, o4) <- pBodies bs end (n - 1)
+              Right ((concatMap expandLocal locals, body) : rest, o4)
+  where
+    pLocal bs' o' = do
+      (c, o'') <- L.decodeU32 bs' o'
+      (t, o''') <- pValType bs' o''
+      Right ((fromIntegral c, t), o''')
+    expandLocal (c, t) = replicate c t
+
+-- | Parse a custom section, returning function-name entries when the
+-- section is called @"name"@ (other custom sections are skipped).
+pCustom :: ByteString -> Off -> Either String ([(Word32, String)], Off)
+pCustom bs o = do
+  (n, o1) <- pName bs o
+  if n == "name"
+    then pSubsections bs o1 (B.length bs)
+    else Right ([], B.length bs)
+  where
+    pSubsections bs' o' end
+      | o' == end = Right ([], end)
+      | o' > end = Left "custom subsection exceeds section"
+      | otherwise = do
+          (sid, o'') <- getByte bs' o'
+          (slen, o''') <- L.decodeU32 bs' o''
+          let send = o''' + fromIntegral slen
+          if send > end
+            then Left "custom subsection exceeds section"
+            else do
+              entries <-
+                if sid == 1
+                  then do
+                    (es, o4) <- pVec pNameEntry bs' o'''
+                    if o4 /= send
+                      then Left "function names subsection not consumed"
+                      else Right es
+                  else Right []
+              (rest, o5) <- pSubsections bs' send end
+              Right (entries ++ rest, o5)
+    pNameEntry bs' o' = do
+      (i, o'') <- L.decodeU32 bs' o'
+      (s, o''') <- pName bs' o''
+      Right ((fromIntegral i, s), o''')
+
+-- ---------------------------------------------------------------------------
+-- Module assembly
+-- ---------------------------------------------------------------------------
+
+-- | Assemble a 'WasmModule' from the parsed sections, checking that the
+-- function and code sections agree and that name indices are in range.
+assemble :: Partial -> Either String WasmModule
+assemble partial = do
+  pairs <- funcPairs
+  let nImp = length (partImports partial)
+      nDef = length pairs
+      named fi = case lookup fi (partNames partial) of
+        Just s -> s
+        Nothing -> ""
+      funcs =
+        [ WasmFunc t locals body (named (fromIntegral (nImp + k)))
+        | (k, (t, (locals, body))) <- zip [0 ..] pairs
+        ]
+  mapM_ (checkNameRange (nImp + nDef)) (map fst (partNames partial))
+  Right
+    WasmModule
+      { wmTypes = partTypes partial,
+        wmImports = partImports partial,
+        wmFuncs = funcs,
+        wmGlobals = partGlobals partial,
+        wmExports = partExports partial,
+        wmStart = partStart partial,
+        wmElems = partElems partial
+      }
+  where
+    funcPairs = case (partFuncIdxs partial, partBodies partial) of
+      (Nothing, Nothing) -> Right []
+      (Nothing, Just _) -> Left "code section without function section"
+      (Just _, Nothing) -> Left "function section without code section"
+      (Just ts, Just bodies)
+        | length ts == length bodies -> Right (zip ts bodies)
+        | otherwise -> Left "function and code section count mismatch"
+    checkNameRange total fi
+      | fromIntegral fi < total = Right ()
+      | otherwise = Left "function name index out of range"
+
+-- ---------------------------------------------------------------------------
+-- Subtyping
+-- ---------------------------------------------------------------------------
+
+-- | Composite kinds for supertype compatibility.
+data Kind = StructK | ArrayK | FuncK deriving (Eq)
+
+-- | Validation context: flattened types, one signature and one type
+-- index per function index (imports first), and visible globals.
+data Ctx = Ctx
+  { cxTypes :: [SubType],
+    cxSigs :: [FuncType],
+    cxTypeIdx :: [Word32],
+    cxGlobals :: [(Bool, ValType)]
+  }
+
+-- | Per-expression configuration: locals (parameters first), the
+-- current function parameters (for @return_call@), expected results,
+-- and whether only constant expressions are allowed.
+data Cfg = Cfg
+  { cfgLocals :: [ValType],
+    cfgResults :: [ValType],
+    cfgConst :: Bool
+  }
+
+-- | A control frame: branch target types are the parameters for loops
+-- and the results otherwise.
+data Frame = Frame
+  { frParams :: [ValType],
+    frResults :: [ValType],
+    frLoop :: Bool
+  }
+
+-- | Checker state: operand stack (top first, 'Nothing' stands for an
+-- unknown value in dead code), liveness, and the label stack.
+data St = St
+  { stStack :: [Maybe ValType],
+    stLive :: Bool,
+    stLabels :: [Frame]
+  }
+
+-- | Look up a flattened type.
+lookupSub :: Ctx -> Word32 -> Maybe SubType
+lookupSub cx t
+  | fromIntegral t < length (cxTypes cx) = Just ((cxTypes cx) !! fromIntegral t)
+  | otherwise = Nothing
+
+-- | The composite kind of a type, if in range.
+compKind :: Ctx -> Word32 -> Maybe Kind
+compKind cx t = case lookupSub cx t of
+  Just s -> case stComp s of
+    CT_Struct _ -> Just StructK
+    CT_Array _ -> Just ArrayK
+    CT_Func _ -> Just FuncK
+  Nothing -> Nothing
+
+-- | Transitive declared supertypes (excluding the type itself).
+declaredSupers :: Ctx -> Word32 -> [Word32]
+declaredSupers cx t = filter (/= t) (nub (go [t] []))
+  where
+    go [] _ = []
+    go (x : xs) seen
+      | x `elem` seen = go xs seen
+      | otherwise = case lookupSub cx x of
+          Nothing -> go xs (x : seen)
+          Just s -> stSupers s ++ go (xs ++ stSupers s) (x : seen)
+
+-- | Value subtyping ('Nothing' matches anything).
+valSub :: Ctx -> ValType -> ValType -> Bool
+valSub _ a b | a == b = True
+valSub cx (VT_Ref r1) (VT_Ref r2) = refSub cx r1 r2
+valSub _ _ _ = False
+
+-- | Reference subtyping: heap must be a subtype and nullability must
+-- not be lost (non-null <: nullable).
+refSub :: Ctx -> RefType -> RefType -> Bool
+refSub cx r1 r2 =
+  (not (rtNullable r1) || rtNullable r2)
+    && heapSub cx (rtHeap r1) (rtHeap r2)
+
+-- | Heap subtyping over the rec-group-aware declared-supertype closure
+-- plus the abstract lattice (struct\/array\/i31 below eq below any;
+-- nofunc below func; concrete struct\/array types below their
+-- abstract heads; func is its own hierarchy).
+heapSub :: Ctx -> HeapType -> HeapType -> Bool
+heapSub _ a b | a == b = True
+heapSub cx (HT_Var t) (HT_Var s) = s `elem` declaredSupers cx t
+heapSub cx (HT_Var t) b = case compKind cx t of
+  Just StructK -> b == HT_Struct || b == HT_Eq || b == HT_Any
+  Just ArrayK -> b == HT_Array || b == HT_Eq || b == HT_Any
+  Just FuncK -> b == HT_Func
+  Nothing -> False
+heapSub _ _ (HT_Var _) = False
+heapSub _ HT_Struct HT_Eq = True
+heapSub _ HT_Struct HT_Any = True
+heapSub _ HT_Array HT_Eq = True
+heapSub _ HT_Array HT_Any = True
+heapSub _ HT_I31 HT_Eq = True
+heapSub _ HT_I31 HT_Any = True
+heapSub _ HT_Eq HT_Any = True
+heapSub _ HT_NoFunc HT_Func = True
+heapSub _ _ _ = False
+
+-- | 'Nothing' (unknown, from dead code) matches any expected type.
+matchOp :: Ctx -> Maybe ValType -> ValType -> Bool
+matchOp _ Nothing _ = True
+matchOp cx (Just a) b = valSub cx a b
+
+-- ---------------------------------------------------------------------------
+-- Stack machine
+-- ---------------------------------------------------------------------------
+
+-- | Pop one value, checking it against the expected type.  An empty
+-- stack is an error in live code and yields 'Nothing' in dead code.
+sPopMatch :: Ctx -> ValType -> St -> Either String St
+sPopMatch cx e st = case stStack st of
+  (v : vs)
+    | matchOp cx v e -> Right st {stStack = vs}
+    | otherwise ->
+        Left ("operand type mismatch: expected " ++ show e ++ ", found " ++ show v)
+  []
+    | stLive st -> Left "operand stack underflow"
+    | otherwise -> Right st
+
+-- | Pop values for a parameter list (last parameter on top).
+popsMatch :: Ctx -> [ValType] -> St -> Either String St
+popsMatch _ [] st = Right st
+popsMatch cx (e : es) st = do
+  st1 <- popsMatch cx es st
+  sPopMatch cx e st1
+
+-- | Peek-check the branch target types without popping.
+peekMatch :: Ctx -> [ValType] -> St -> Either String ()
+peekMatch cx es st
+  | not (stLive st) = Right ()
+  | length (stStack st) < length es = Left "operand stack underflow"
+  | otherwise = check (zip (reverse es) (stStack st))
+  where
+    check [] = Right ()
+    check ((e, v) : rest)
+      | matchOp cx v e = check rest
+      | otherwise =
+          Left ("branch type mismatch: expected " ++ show e ++ ", found " ++ show v)
+
+-- | Push one value.
+sPush :: ValType -> St -> St
+sPush v st = st {stStack = Just v : stStack st}
+
+-- | Push a result list (first result deepest).
+sPushVs :: [ValType] -> St -> St
+sPushVs rs st = st {stStack = reverse (map Just rs) ++ stStack st}
+
+-- | Pop one value without checking (for @drop@).
+sPopAny :: St -> Either String St
+sPopAny st = case stStack st of
+  (_ : vs) -> Right st {stStack = vs}
+  []
+    | stLive st -> Left "operand stack underflow"
+    | otherwise -> Right st
+
+-- | Pop one value, returning it unchecked (for @select@/@tee@).
+sPopVal :: St -> Either String (Maybe ValType, St)
+sPopVal st = case stStack st of
+  (v : vs) -> Right (v, st {stStack = vs})
+  []
+    | stLive st -> Left "operand stack underflow"
+    | otherwise -> Right (Nothing, st)
+
+-- | Pop a reference operand, checking it with the given predicate.
+popRefOp ::
+  Ctx -> String -> (RefType -> Bool) -> St -> Either String (Maybe RefType, St)
+popRefOp _cx what ok st = case stStack st of
+  (v : vs) -> case v of
+    Nothing -> Right (Nothing, st {stStack = vs})
+    Just (VT_Ref r)
+      | ok r -> Right (Just r, st {stStack = vs})
+      | otherwise -> Left (what ++ ": reference type mismatch")
+    Just t -> Left (what ++ ": expected reference, found " ++ show t)
+  []
+    | stLive st -> Left (what ++ ": operand stack underflow")
+    | otherwise -> Right (Nothing, st)
+
+-- | Look up the label at the given depth.
+labelAt :: St -> Word32 -> Either String Frame
+labelAt st d
+  | fromIntegral d < length (stLabels st) =
+      Right ((stLabels st) !! fromIntegral d)
+  | otherwise = Left ("unknown label " ++ show d)
+
+-- | Branch target types of a frame (parameters for loops, results
+-- otherwise).
+targetTypes :: Frame -> [ValType]
+targetTypes fr = if frLoop fr then frParams fr else frResults fr
+
+-- | Look up a function signature.
+sigAt :: Ctx -> Word32 -> Either String FuncType
+sigAt cx f
+  | fromIntegral f < length (cxSigs cx) = Right ((cxSigs cx) !! fromIntegral f)
+  | otherwise = Left "function index out of range"
+
+-- | Resolve a block type to @(parameters, results)@.
+resolveBT :: Ctx -> BlockType -> Either String ([ValType], [ValType])
+resolveBT _ BT_Empty = Right ([], [])
+resolveBT _ (BT_Val v) = Right ([], [v])
+resolveBT cx (BT_Type i) = case lookupSub cx i of
+  Just s -> case stComp s of
+    CT_Func (FuncType ps rs) -> Right (ps, rs)
+    _ -> Left "block type index is not a function type"
+  Nothing -> Left "block type index out of range"
+
+-- | Require a heap type immediate to be well-scoped.
+checkHeapValid :: Ctx -> HeapType -> Either String ()
+checkHeapValid cx (HT_Var t)
+  | fromIntegral t < length (cxTypes cx) = Right ()
+  | otherwise = Left "heap type index out of range"
+checkHeapValid _ _ = Right ()
+
+-- | Unpack a storage type to the value type it carries on the stack.
+unpackStorage :: StorageType -> ValType
+unpackStorage (ST_Val v) = v
+unpackStorage _ = VT_I32
+
+-- | Look up a struct field.
+structField :: Ctx -> String -> Word32 -> Word32 -> Either String FieldType
+structField cx what t f = do
+  s <- maybe (Left (what ++ ": type index out of range")) Right (lookupSub cx t)
+  fs <- case stComp s of
+    CT_Struct fs' -> Right fs'
+    _ -> Left (what ++ ": type is not a struct type")
+  if fromIntegral f < length fs
+    then Right (fs !! fromIntegral f)
+    else Left (what ++ ": field index out of range")
+
+-- | Look up an array element field.
+arrayField :: Ctx -> String -> Word32 -> Either String FieldType
+arrayField cx what t = do
+  s <- maybe (Left (what ++ ": type index out of range")) Right (lookupSub cx t)
+  case stComp s of
+    CT_Array f -> Right f
+    _ -> Left (what ++ ": type is not an array type")
+
+-- | A reference (nullable or non-null) whose heap is below the given concrete type.
+nonNullSub :: Ctx -> Word32 -> RefType -> Bool
+nonNullSub cx t r =
+  heapSub cx (rtHeap r) (HT_Var t)
+
+-- | Only constant instructions may appear in global initialisers.
+constInstr :: Instr -> Bool
+constInstr (I_I32Const _) = True
+constInstr (I_I64Const _) = True
+constInstr (I_F64Const _) = True
+constInstr (I_GlobalGet _) = True
+constInstr (I_RefNull _) = True
+constInstr (I_RefFunc _) = True
+constInstr _ = False
+
+-- | A field is defaultable when it is numeric, packed, or a nullable
+-- reference.
+defaultable :: FieldType -> Bool
+defaultable f = case ftStorage f of
+  ST_Val VT_I32 -> True
+  ST_Val VT_I64 -> True
+  ST_Val VT_F64 -> True
+  ST_Val (VT_Ref r) -> rtNullable r
+  _ -> True
+
+-- | Check a sequence of instructions.
+checkSeq :: Ctx -> Cfg -> St -> [Instr] -> Either String St
+checkSeq _ _ st [] = Right st
+checkSeq cx cfg st (i : is) = do
+  st1 <-
+    if cfgConst cfg && not (constInstr i)
+      then Left "global init must be a constant expression"
+      else checkInstr cx cfg st i
+  checkSeq cx cfg st1 is
+
+-- | Enter a block\/loop, check its body, and ascribe the result types.
+doBlock ::
+  Ctx -> Cfg -> Bool -> [ValType] -> [ValType] -> St -> [Instr] -> Either String St
+doBlock cx cfg isLoop ps rs st body = do
+  st1 <- popsMatch cx ps st
+  let entry = length (stStack st1)
+      outer = stLabels st1
+      st2 = st1 {stLabels = Frame ps rs isLoop : outer}
+  st3 <- checkSeq cx cfg st2 body
+  finishBlock cx outer entry rs st3
+
+-- | Close a block: check the result types when live, then restore the
+-- outer labels and push the results.  Code after a block is always
+-- reachable.
+finishBlock :: Ctx -> [Frame] -> Int -> [ValType] -> St -> Either String St
+finishBlock cx outer entry rs st3
+  | length s < entry = Left "operand stack underflow at end of block"
+  | stLive st3 =
+      let have = take (length s - entry) s
+       in if length have == length rs
+              && and (zipWith (\v e -> matchOp cx v e) have (reverse rs))
+            then Right (St (reverse (map Just rs) ++ below) True outer)
+            else Left "block result type mismatch"
+  | otherwise = Right (St (reverse (map Just rs) ++ below) True outer)
+  where
+    s = stStack st3
+    below = drop (length s - entry) s
+
+-- | Check one instruction.
+checkInstr :: Ctx -> Cfg -> St -> Instr -> Either String St
+checkInstr _ _ st I_Unreachable = Right st {stLive = False}
+checkInstr _ _ st I_Nop = Right st
+checkInstr _ _ st I_Drop = sPopAny st
+checkInstr cx _ st I_Select = do
+  (c, st1) <- sPopVal st
+  case c of
+    Just VT_I32 -> Right ()
+    Just t -> Left ("select condition must be i32, found " ++ show t)
+    Nothing -> Right ()
+  (b, st2) <- sPopVal st1
+  (a, st3) <- sPopVal st2
+  if compat a b
+    then Right (st3 {stStack = a : stStack st3})
+    else Left "select operand type mismatch"
+  where
+    compat Nothing _ = True
+    compat _ Nothing = True
+    compat (Just x) (Just y) = valSub cx x y || valSub cx y x
+checkInstr _ _ st (I_I32Const _) = Right (sPush VT_I32 st)
+checkInstr _ _ st (I_I64Const _) = Right (sPush VT_I64 st)
+checkInstr _ _ st (I_F64Const _) = Right (sPush VT_F64 st)
+checkInstr _cx cfg st (I_LocalGet i) = do
+  t <- localAt cfg i
+  Right (sPush t st)
+checkInstr cx cfg st (I_LocalSet i) = do
+  t <- localAt cfg i
+  sPopMatch cx t st
+checkInstr cx cfg st (I_LocalTee i) = do
+  t <- localAt cfg i
+  case stStack st of
+    (v : vs) | matchOp cx v t -> Right (st {stStack = Just t : vs})
+    (v : _) ->
+      Left ("local.tee type mismatch: expected " ++ show t ++ ", found " ++ show v)
+    []
+      | stLive st -> Left "operand stack underflow"
+      | otherwise -> Right (sPush t st)
+checkInstr cx _cfg st (I_GlobalGet i) = do
+  (_, t) <- globalAt cx i
+  Right (sPush t st)
+checkInstr cx _cfg st (I_GlobalSet i) = do
+  (mut, t) <- globalAt cx i
+  if mut
+    then sPopMatch cx t st
+    else Left "global.set of immutable global"
+checkInstr cx cfg st (I_Block bt body) = do
+  (ps, rs) <- resolveBT cx bt
+  doBlock cx cfg False ps rs st body
+checkInstr cx cfg st (I_Loop bt body) = do
+  (ps, rs) <- resolveBT cx bt
+  doBlock cx cfg True ps rs st body
+checkInstr cx cfg st (I_If bt th el) = do
+  (ps, rs) <- resolveBT cx bt
+  st1 <- sPopMatch cx VT_I32 st
+  st2 <- popsMatch cx ps st1
+  let entry = length (stStack st2)
+      outer = stLabels st2
+      arm s0 body = checkSeq cx cfg (s0 {stLabels = Frame ps rs False : outer}) body
+  endT <- arm st2 th
+  endE <- arm st2 el
+  stT <- finishBlock cx outer entry rs endT
+  _ <- finishBlock cx outer entry rs endE
+  Right (St (stStack stT) (stLive endT || stLive endE) outer)
+checkInstr cx _ st (I_Br d) = do
+  fr <- labelAt st d
+  st1 <- popsMatch cx (targetTypes fr) st
+  Right (st1 {stLive = False})
+checkInstr cx _ st (I_BrIf d) = do
+  fr <- labelAt st d
+  st1 <- sPopMatch cx VT_I32 st
+  peekMatch cx (targetTypes fr) st1
+  Right st1
+checkInstr cx _ st (I_BrTable ls def) = do
+  st1 <- sPopMatch cx VT_I32 st
+  frs <- mapM (labelAt st1) (ls ++ [def])
+  let arity fr = length (targetTypes fr)
+  case frs of
+    [] -> Left "br_table needs at least its default label"
+    (fr0 : _) ->
+      if all (== arity fr0) (map arity frs)
+        then Right ()
+        else Left "br_table label arity mismatch"
+  mapM_ (\fr -> peekMatch cx (targetTypes fr) st1) frs
+  Right (st1 {stLive = False})
+checkInstr cx cfg st I_Return = do
+  st1 <- popsMatch cx (cfgResults cfg) st
+  Right (st1 {stLive = False})
+checkInstr cx _ st (I_Call f) = do
+  sig <- sigAt cx f
+  st1 <- popsMatch cx (ftParams sig) st
+  Right (sPushVs (ftResults sig) st1)
+checkInstr cx cfg st (I_ReturnCall f) = do
+  sig <- sigAt cx f
+  st1 <- popsMatch cx (ftParams sig) st
+  if ftResults sig == cfgResults cfg
+    then Right (st1 {stLive = False})
+    else Left "return_call signature mismatch"
+checkInstr cx _ st (I_CallRef t) = do
+  sig <- funcSigAt cx "call_ref" t
+  (_, st1) <- popRefOp cx "call_ref" (\r -> heapSub cx (rtHeap r) (HT_Var t)) st
+  st2 <- popsMatch cx (ftParams sig) st1
+  Right (sPushVs (ftResults sig) st2)
+checkInstr cx cfg st (I_ReturnCallRef t) = do
+  sig <- funcSigAt cx "return_call_ref" t
+  (_, st1) <- popRefOp cx "return_call_ref" (\r -> heapSub cx (rtHeap r) (HT_Var t)) st
+  st2 <- popsMatch cx (ftParams sig) st1
+  if ftResults sig == cfgResults cfg
+    then Right (st2 {stLive = False})
+    else Left "return_call_ref signature mismatch"
+checkInstr cx _ st (I_RefNull h) = do
+  checkHeapValid cx h
+  Right (sPush (VT_Ref (RefType True h)) st)
+checkInstr cx _ st (I_RefFunc f)
+  | fromIntegral f < length (cxSigs cx) =
+      Right (sPush (VT_Ref (RefType False (HT_Var ((cxTypeIdx cx) !! fromIntegral f)))) st)
+  | otherwise = Left "ref.func index out of range"
+checkInstr cx _ st I_RefIsNull = do
+  (_, st1) <- popRefOp cx "ref.is_null" (const True) st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st I_RefI31 = do
+  st1 <- sPopMatch cx VT_I32 st
+  Right (sPush (VT_Ref (RefType False HT_I31)) st1)
+checkInstr cx _ st I_I31GetS = do
+  (_, st1) <- popRefOp cx "i31.get_s" (\r -> heapSub cx (rtHeap r) HT_I31) st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st I_I31GetU = do
+  (_, st1) <- popRefOp cx "i31.get_u" (\r -> heapSub cx (rtHeap r) HT_I31) st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st (I_StructNew t) = do
+  fs <- structFields cx "struct.new" t
+  st1 <- popsMatch cx (map (unpackStorage . ftStorage) fs) st
+  Right (sPush (VT_Ref (RefType False (HT_Var t))) st1)
+checkInstr cx _ st (I_StructNewDefault t) = do
+  fs <- structFields cx "struct.new_default" t
+  if all defaultable fs
+    then Right (sPush (VT_Ref (RefType False (HT_Var t))) st)
+    else Left "struct.new_default of non-defaultable field"
+checkInstr cx _ st (I_StructGet t f) = do
+  fld <- structField cx "struct.get" t f
+  v <- case ftStorage fld of
+    ST_Val x -> Right x
+    _ -> Left "struct.get of packed field (use get_s/get_u)"
+  (_, st1) <- popRefOp cx "struct.get" (nonNullSub cx t) st
+  Right (sPush v st1)
+checkInstr cx _ st (I_StructGetS t f) = do
+  fld <- structField cx "struct.get_s" t f
+  packedOnly "struct.get_s" fld
+  (_, st1) <- popRefOp cx "struct.get_s" (nonNullSub cx t) st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st (I_StructGetU t f) = do
+  fld <- structField cx "struct.get_u" t f
+  packedOnly "struct.get_u" fld
+  (_, st1) <- popRefOp cx "struct.get_u" (nonNullSub cx t) st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st (I_StructSet t f) = do
+  fld <- structField cx "struct.set" t f
+  if ftMut fld
+    then do
+      st1 <- sPopMatch cx (unpackStorage (ftStorage fld)) st
+      (_, st2) <- popRefOp cx "struct.set" (nonNullSub cx t) st1
+      Right st2
+    else Left "struct.set of immutable field"
+checkInstr cx _ st (I_ArrayNew t) = do
+  fld <- arrayField cx "array.new" t
+  st1 <- popsMatch cx [unpackStorage (ftStorage fld), VT_I32] st
+  Right (sPush (VT_Ref (RefType False (HT_Var t))) st1)
+checkInstr cx _ st (I_ArrayNewDefault t) = do
+  fld <- arrayField cx "array.new_default" t
+  if defaultable fld
+    then do
+      st1 <- sPopMatch cx VT_I32 st
+      Right (sPush (VT_Ref (RefType False (HT_Var t))) st1)
+    else Left "array.new_default of non-defaultable element"
+checkInstr cx _ st (I_ArrayGet t) = do
+  fld <- arrayField cx "array.get" t
+  v <- case ftStorage fld of
+    ST_Val x -> Right x
+    _ -> Left "array.get of packed field (use get_s/get_u)"
+  st1 <- sPopMatch cx VT_I32 st
+  (_, st2) <- popRefOp cx "array.get" (nonNullSub cx t) st1
+  Right (sPush v st2)
+checkInstr cx _ st (I_ArrayGetS t) = do
+  fld <- arrayField cx "array.get_s" t
+  packedOnly "array.get_s" fld
+  st1 <- sPopMatch cx VT_I32 st
+  (_, st2) <- popRefOp cx "array.get_s" (nonNullSub cx t) st1
+  Right (sPush VT_I32 st2)
+checkInstr cx _ st (I_ArrayGetU t) = do
+  fld <- arrayField cx "array.get_u" t
+  packedOnly "array.get_u" fld
+  st1 <- sPopMatch cx VT_I32 st
+  (_, st2) <- popRefOp cx "array.get_u" (nonNullSub cx t) st1
+  Right (sPush VT_I32 st2)
+checkInstr cx _ st (I_ArraySet t) = do
+  fld <- arrayField cx "array.set" t
+  if ftMut fld
+    then do
+      st1 <- popsMatch cx [unpackStorage (ftStorage fld), VT_I32] st
+      (_, st2) <- popRefOp cx "array.set" (nonNullSub cx t) st1
+      Right st2
+    else Left "array.set of immutable field"
+checkInstr cx _ st I_ArrayLen = do
+  (_, st1) <- popRefOp cx "array.len" (arrayRef cx) st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st (I_RefTest rt) = do
+  checkHeapValid cx (rtHeap rt)
+  (_, st1) <- popRefOp cx "ref.test" (const True) st
+  Right (sPush VT_I32 st1)
+checkInstr cx _ st (I_RefCast rt) = do
+  checkHeapValid cx (rtHeap rt)
+  (_, st1) <- popRefOp cx "ref.cast" (const True) st
+  Right (sPush (VT_Ref rt) st1)
+checkInstr cx _ st (I_BrOnCast l rt1 rt2) = do
+  fr <- labelAt st l
+  if length (targetTypes fr) == 1
+    then Right ()
+    else Left "br_on_cast label must have arity 1"
+  checkHeapValid cx (rtHeap rt1)
+  checkHeapValid cx (rtHeap rt2)
+  (_, st1) <- popRefOp cx "br_on_cast" (const True) st
+  Right (sPush (VT_Ref (RefType True (rtHeap rt2))) st1)
+checkInstr cx _ st I_I32Add = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Sub = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Mul = alu2 cx st VT_I32
+checkInstr cx _ st I_I32DivS = alu2 cx st VT_I32
+checkInstr cx _ st I_I32DivU = alu2 cx st VT_I32
+checkInstr cx _ st I_I32RemS = alu2 cx st VT_I32
+checkInstr cx _ st I_I32RemU = alu2 cx st VT_I32
+checkInstr cx _ st I_I32And = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Or = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Xor = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Shl = alu2 cx st VT_I32
+checkInstr cx _ st I_I32ShrS = alu2 cx st VT_I32
+checkInstr cx _ st I_I32ShrU = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Rotl = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Rotr = alu2 cx st VT_I32
+checkInstr cx _ st I_I32Clz = alu1 cx st VT_I32
+checkInstr cx _ st I_I32Ctz = alu1 cx st VT_I32
+checkInstr cx _ st I_I32Popcnt = alu1 cx st VT_I32
+checkInstr cx _ st I_I32Eqz = alu10 cx st VT_I32
+checkInstr cx _ st I_I32Eq = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32Ne = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32LtS = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32LtU = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32GtS = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32GtU = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32LeS = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32LeU = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32GeS = cmp2 cx st VT_I32
+checkInstr cx _ st I_I32GeU = cmp2 cx st VT_I32
+checkInstr cx _ st I_I64Add = alu2 cx st VT_I64
+checkInstr cx _ st I_I64Sub = alu2 cx st VT_I64
+checkInstr cx _ st I_I64Mul = alu2 cx st VT_I64
+checkInstr cx _ st I_I64DivS = alu2 cx st VT_I64
+checkInstr cx _ st I_I64DivU = alu2 cx st VT_I64
+checkInstr cx _ st I_I64RemS = alu2 cx st VT_I64
+checkInstr cx _ st I_I64RemU = alu2 cx st VT_I64
+checkInstr cx _ st I_I64And = alu2 cx st VT_I64
+checkInstr cx _ st I_I64Or = alu2 cx st VT_I64
+checkInstr cx _ st I_I64Xor = alu2 cx st VT_I64
+checkInstr cx _ st I_I64Shl = alu2 cx st VT_I64
+checkInstr cx _ st I_I64ShrS = alu2 cx st VT_I64
+checkInstr cx _ st I_I64ShrU = alu2 cx st VT_I64
+checkInstr cx _ st I_I64Clz = alu1 cx st VT_I64
+checkInstr cx _ st I_I64Ctz = alu1 cx st VT_I64
+checkInstr cx _ st I_I64Popcnt = alu1 cx st VT_I64
+checkInstr cx _ st I_I64Eqz = alu10 cx st VT_I64
+checkInstr cx _ st I_I64Eq = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64Ne = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64LtS = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64LtU = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64GtS = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64GtU = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64LeS = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64LeU = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64GeS = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64GeU = cmp2 cx st VT_I64
+checkInstr cx _ st I_I64ExtendI32S = alu10r cx st VT_I32 VT_I64
+checkInstr cx _ st I_I64ExtendI32U = alu10r cx st VT_I32 VT_I64
+checkInstr cx _ st I_I32WrapI64 = alu10 cx st VT_I64
+checkInstr cx _ st I_F64Add = alu2 cx st VT_F64
+checkInstr cx _ st I_F64Sub = alu2 cx st VT_F64
+checkInstr cx _ st I_F64Mul = alu2 cx st VT_F64
+checkInstr cx _ st I_F64Div = alu2 cx st VT_F64
+checkInstr cx _ st I_F64Sqrt = alu1 cx st VT_F64
+checkInstr cx _ st I_F64Eq = cmp2 cx st VT_F64
+checkInstr cx _ st I_F64Ne = cmp2 cx st VT_F64
+checkInstr cx _ st I_F64Lt = cmp2 cx st VT_F64
+checkInstr cx _ st I_F64Gt = cmp2 cx st VT_F64
+checkInstr cx _ st I_F64Le = cmp2 cx st VT_F64
+checkInstr cx _ st I_F64Ge = cmp2 cx st VT_F64
+checkInstr cx _ st I_F64ConvertSI64 = alu10r cx st VT_I64 VT_F64
+checkInstr cx _ st I_I64TruncSF64 = alu10r cx st VT_F64 VT_I64
+
+-- | @[t] -> [t]@.
+alu1 :: Ctx -> St -> ValType -> Either String St
+alu1 cx st t = do
+  st1 <- sPopMatch cx t st
+  Right (sPush t st1)
+
+-- | @[t t] -> [t]@.
+alu2 :: Ctx -> St -> ValType -> Either String St
+alu2 cx st t = do
+  st1 <- popsMatch cx [t, t] st
+  Right (sPush t st1)
+
+-- | @[t t] -> [i32]@ comparisons.
+cmp2 :: Ctx -> St -> ValType -> Either String St
+cmp2 cx st t = do
+  st1 <- popsMatch cx [t, t] st
+  Right (sPush VT_I32 st1)
+
+-- | @[t] -> [i32]@ tests (eqz).
+alu10 :: Ctx -> St -> ValType -> Either String St
+alu10 cx st t = do
+  st1 <- sPopMatch cx t st
+  Right (sPush VT_I32 st1)
+
+-- | @[a] -> [b]@ conversions.
+alu10r :: Ctx -> St -> ValType -> ValType -> Either String St
+alu10r cx st a b = do
+  st1 <- sPopMatch cx a st
+  Right (sPush b st1)
+
+-- | Look up a local variable type.
+localAt :: Cfg -> Word32 -> Either String ValType
+localAt cfg i
+  | fromIntegral i < length (cfgLocals cfg) =
+      Right ((cfgLocals cfg) !! fromIntegral i)
+  | otherwise = Left "local index out of range"
+
+-- | Look up a global's mutability and type.
+globalAt :: Ctx -> Word32 -> Either String (Bool, ValType)
+globalAt cx i
+  | fromIntegral i < length (cxGlobals cx) =
+      Right ((cxGlobals cx) !! fromIntegral i)
+  | otherwise = Left "global index out of range"
+
+-- | Look up a function type by type index.
+funcSigAt :: Ctx -> String -> Word32 -> Either String FuncType
+funcSigAt cx what t = case lookupSub cx t of
+  Just s -> case stComp s of
+    CT_Func sig -> Right sig
+    _ -> Left (what ++ ": type is not a function type")
+  Nothing -> Left (what ++ ": type index out of range")
+
+-- | All struct fields of a struct type.
+structFields :: Ctx -> String -> Word32 -> Either String [FieldType]
+structFields cx what t = do
+  s <- maybe (Left (what ++ ": type index out of range")) Right (lookupSub cx t)
+  case stComp s of
+    CT_Struct fs -> Right fs
+    _ -> Left (what ++ ": type is not a struct type")
+
+-- | Require a field to be packed.
+packedOnly :: String -> FieldType -> Either String ()
+packedOnly what f = case ftStorage f of
+  ST_Val _ -> Left (what ++ " of unpacked field (use plain get)")
+  _ -> Right ()
+
+-- | A reference to an array (abstract or concrete).
+arrayRef :: Ctx -> RefType -> Bool
+arrayRef cx r = case rtHeap r of
+  HT_Array -> True
+  HT_Eq -> False
+  HT_Any -> False
+  HT_Var t -> compKind cx t == Just ArrayK
+  _ -> False
+
+-- ---------------------------------------------------------------------------
+-- Module checking (shared by both entry points)
+-- ---------------------------------------------------------------------------
+
+-- | Check a whole module and produce its summary.
+checkModule :: WasmModule -> Either String WasmModuleSummary
+checkModule mod_ = do
+  let flat = flattenTypes (wmTypes mod_)
+  mapM_ (\i -> checkSub flat i (flat !! i)) [0 .. length flat - 1]
+  let nImp = length (wmImports mod_)
+      nDef = length (wmFuncs mod_)
+  defSigs <- mapM (definedSig flat) (wmFuncs mod_)
+  let cx0 =
+        Ctx
+          flat
+          (map wiType (wmImports mod_) ++ defSigs)
+          (importTypeIdxs flat (wmImports mod_) ++ map wfTypeIdx (wmFuncs mod_))
+          (map (\g -> (wgMut g, wgType g)) (wmGlobals mod_))
+  mapM_ (checkExport nImp nDef (length (wmGlobals mod_))) (wmExports mod_)
+  let expNames = [n | ExpFunc n _ <- wmExports mod_] ++ [n | ExpGlobal n _ <- wmExports mod_]
+  if length (nub expNames) == length expNames
+    then Right ()
+    else Left "duplicate export name"
+  checkStart cx0 nImp nDef (wmStart mod_)
+  mapM_ (checkElemFuncs (nImp + nDef)) (wmElems mod_)
+  mapM_ (checkGlobal cx0) (zip [0 ..] (wmGlobals mod_))
+  mapM_ (uncurry (checkFunc cx0)) (zip defSigs (wmFuncs mod_))
+  checkCoverage mod_
+  Right
+    WasmModuleSummary
+      { sumTypeCount = length flat,
+        sumFuncCount = nImp + nDef,
+        sumExports = map (summaryExport cx0 (wmGlobals mod_)) (wmExports mod_),
+        sumElemFuncs = sort (nub (concatMap weFuncIdxs (wmElems mod_)))
+      }
+
+-- | Check one subtype: supertypes precede it and kinds match.
+checkSub :: [SubType] -> Int -> SubType -> Either String ()
+checkSub flat i s = mapM_ checkSuper (stSupers s)
+  where
+    checkSuper sup
+      | fromIntegral sup < i = do
+          let supS = flat !! fromIntegral sup
+          if kindOf (stComp supS) == kindOf (stComp s)
+            then Right ()
+            else Left "supertype kind mismatch"
+      | otherwise = Left "supertype index must precede subtype"
+    kindOf :: CompositeType -> Int
+    kindOf (CT_Struct _) = 0
+    kindOf (CT_Array _) = 1
+    kindOf (CT_Func _) = 2
+
+-- | Resolve a defined function's signature.
+definedSig :: [SubType] -> WasmFunc -> Either String FuncType
+definedSig flat f
+  | fromIntegral (wfTypeIdx f) < length flat =
+      case stComp (flat !! fromIntegral (wfTypeIdx f)) of
+        CT_Func sig -> Right sig
+        _ -> Left "function type is not a function type"
+  | otherwise = Left "function type index out of range"
+
+-- | Check an export index is in range.
+checkExport :: Int -> Int -> Int -> WasmExport -> Either String ()
+checkExport nImp nDef nGlob e = case e of
+  ExpFunc _ i
+    | fromIntegral i < nImp + nDef -> Right ()
+    | otherwise -> Left "export function index out of range"
+  ExpGlobal _ i
+    | fromIntegral i < nGlob -> Right ()
+    | otherwise -> Left "export global index out of range"
+
+-- | Check the start function: in range with type @[] -> []@.
+checkStart :: Ctx -> Int -> Int -> Maybe Word32 -> Either String ()
+checkStart _ _ _ Nothing = Right ()
+checkStart cx nImp nDef (Just s)
+  | fromIntegral s < nImp + nDef = do
+      sig <- sigAt cx s
+      if sig == FuncType [] []
+        then Right ()
+        else Left "start function must have type [] -> []"
+  | otherwise = Left "start function index out of range"
+
+-- | Check element segment indices.
+checkElemFuncs :: Int -> WasmElem -> Either String ()
+checkElemFuncs total e = mapM_ check (weFuncIdxs e)
+  where
+    check f
+      | fromIntegral f < total = Right ()
+      | otherwise = Left "element function index out of range"
+
+-- | Check a global: constant init expression of the declared type.
+checkGlobal :: Ctx -> (Int, WasmGlobal) -> Either String ()
+checkGlobal cx (i, g) = do
+  let cfg = Cfg [] [wgType g] True
+      cx' = cx {cxGlobals = take i (cxGlobals cx)}
+      st0 = St [] True []
+  st1 <- checkSeq cx' cfg st0 (wgInit g)
+  if stLive st1 && stStack st1 == [Just (wgType g)]
+    then Right ()
+    else Left "global init type mismatch"
+
+-- | Check a function body against its signature.
+checkFunc :: Ctx -> FuncType -> WasmFunc -> Either String ()
+checkFunc cx (FuncType ps rs) f =
+  case runBody of
+    Left e -> Left ("in " ++ wfName f ++ ": " ++ e)
+    Right () -> Right ()
+  where
+    runBody = do
+      let cfg = Cfg (ps ++ wfLocals f) rs False
+          st0 = St [] True []
+      st1 <- checkSeq cx cfg st0 (wfBody f)
+      if stLive st1
+        then
+          if length (stStack st1) == length rs
+            && and (zipWith (\v e -> matchOp cx v e) (stStack st1) (reverse rs))
+            then Right ()
+            else Left ("function body result type mismatch: have " ++ show (stStack st1) ++ " want " ++ show (reverse rs))
+        else Right ()
+
+-- | Check declarative coverage: every 'ref.func' target must be listed
+-- in some element segment.
+checkCoverage :: WasmModule -> Either String ()
+checkCoverage mod_ = mapM_ check announced
+  where
+    bodies = map wfBody (wmFuncs mod_) ++ map wgInit (wmGlobals mod_)
+    announced = nub (concatMap collectRefs bodies)
+    listed = concatMap weFuncIdxs (wmElems mod_)
+    check f
+      | f `elem` listed = Right ()
+      | otherwise = Left "ref.func without declarative element entry"
+
+-- | Collect every 'ref.func' target in an instruction sequence.
+collectRefs :: [Instr] -> [Word32]
+collectRefs = concatMap go
+  where
+    go (I_RefFunc f) = [f]
+    go (I_Block _ b) = collectRefs b
+    go (I_Loop _ b) = collectRefs b
+    go (I_If _ t e) = collectRefs t ++ collectRefs e
+    go _ = []
+
+-- | Export summary entry: function signatures, or @([], [type])@ for
+-- globals.
+summaryExport :: Ctx -> [WasmGlobal] -> WasmExport -> (String, ([ValType], [ValType]))
+summaryExport cx gs e = case e of
+  ExpFunc n i ->
+    let FuncType ps rs = (cxSigs cx) !! fromIntegral i
+     in (n, (ps, rs))
+  ExpGlobal n i -> (n, ([], [wgType (gs !! fromIntegral i)]))
+
+-- | Mirror of the writer's import-type assignment: resolve every
+-- import to the flattened type index it would be encoded with.
+importTypeIdxs :: [SubType] -> [WasmImport] -> [Word32]
+importTypeIdxs flat imps = snd (go [] imps)
+  where
+    go _ [] = ([], [])
+    go acc (w : ws) = case findIdx (wiType w) (flat ++ acc) (0 :: Int) of
+      Just i ->
+        let (a, is) = go acc ws in (a, fromIntegral i : is)
+      Nothing ->
+        let s = SubType True [] (CT_Func (wiType w))
+            (a, is) = go (acc ++ [s]) ws
+         in (a, fromIntegral (length flat + length acc) : is)
+    findIdx _ [] _ = Nothing
+    findIdx sig (s : ss) i = case stComp s of
+      CT_Func sig'
+        | sig' == sig -> Just i
+        | otherwise -> findIdx sig ss (i + 1)
+      _ -> findIdx sig ss (i + 1)
