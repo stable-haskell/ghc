@@ -8,8 +8,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
 
 /**
  * Packaged executable entry point (Goal 0028 packaging): the {@code
@@ -21,14 +19,23 @@ import java.util.jar.JarFile;
  *
  * <p>Strict order: (1) {@link Reexec#ensureGrants} FIRST (genuine exec
  * for {@code -Xrs} when the marker is absent; precedes ANY native
- * selection or process-lifetime pipe creation); (2) {@link
- * NativeAssets#bindPackagedAssets} (selected packaged assets only, no
- * repository/Nix/tmp-build paths); (3) read and validate {@code
- * META-INF/ghcjvm/entry.json} (schema 1, io true, exact root identity +
- * declaring module); (4) {@link Main#runPackaged} with profile {@code
- * native} and argv0 = jar path. A SIGNAL outcome is delivered HERE at
- * this true outer boundary (after cleanup + unbind inside runIo), or
- * faults loudly on a refused route.
+ * selection or process-lifetime pipe creation); (2) the single
+ * central-directory scan ({@code Main.LazyJar.scan}); (3) {@link
+ * NativeAssets#bindPackagedAssets} reusing that scan (selected packaged
+ * assets only, no repository/Nix/tmp-build paths, no second jar probe);
+ * (4) read and validate {@code META-INF/ghcjvm/entry.json} (schema 1, io
+ * true, exact root identity + declaring module); (5) {@link
+ * Main#runPackaged} with profile {@code native} and argv0 = jar path. A
+ * SIGNAL outcome is delivered HERE at this true outer boundary (after
+ * cleanup + unbind inside runIo), or faults loudly on a refused route.
+ *
+ * <p>Scan runs before bind so the archive is opened exactly once. A scan
+ * refusal and a bind refusal are both loud {@code EXIT_LOAD} (scan wins
+ * by order when both would fail). The select-native lanes read only the
+ * role-binding properties set by bind (verified: {@code
+ * PosixFdOps.selectNativeProfile} reads no allowUserFfi/embedded state),
+ * so the scan's side effects (embedded-lib registration) before bind are
+ * order-neutral for selection.
  *
  * <p>The user command is only {@code java -jar}. No custom classpath,
  * no manual {@code -D}, no wrapper, no manual VM flags: the manifest
@@ -156,39 +163,14 @@ public final class JarMain {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
     }
-    // (2) Packaged native assets for this platform. The owned dir is
-    // captured: after the lanes bind successfully the extracted FILES
-    // are unlinked (the loaded library stays usable through the global
-    // arena binding and the process-lifetime pipe), so even signal death
-    // leaves zero residue with no hook dependence. Failure paths after
-    // a successful bind release too.
-    Path ownedDir;
-    StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
-    try {
-      try {
-        ownedDir = bindProgramAssets(selfJar, appJar);
-      } catch (IllegalStateException | NullPointerException e) {
-        System.err.println("ghc-jvm: " + e.getMessage());
-        return Abi.EXIT_LOAD;
-      }
-      try {
-        NativeBootstrap.selectNative();
-        NativeBootstrap.selectSignalNative();
-      } catch (IllegalStateException e) {
-        NativeAssets.releasePackagedAssets(ownedDir);
-        System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
-        return Abi.EXIT_LOAD;
-      }
-      NativeAssets.releasePackagedAssets(ownedDir);
-    } finally {
-      nativePhase.close();
-    }
-    // (3) Recorded program entry + (4) the program, sharing ONE Wave 35C
-    // lazy jar view: the central directory scans once, entry.json inflates
-    // through the same fetch path the linker uses, and runPackaged links
-    // from the same open view (no second scan, no eager 66 MB inflation).
-    // The view closes after the program returns; planning caches every byte
-    // it needs before the Haskell run starts.
+    // (2) Single central-directory scan FIRST (before bind): ONE Wave 35C
+    // lazy jar view, so the archive opens exactly once. entry.json
+    // inflates through the same fetch path the linker uses, and
+    // runPackaged links from the same open view (no second scan, no eager
+    // 66 MB inflation). The view closes after the program returns;
+    // planning caches every byte it needs before the Haskell run starts.
+    // A scan refusal here and a bind refusal below are both loud
+    // EXIT_LOAD (scan wins by order when both would fail).
     Main.LazyJar lazy;
     StartupTimings.Scope jarScanPhase = StartupTimings.begin("jar_read");
     try {
@@ -201,6 +183,38 @@ public final class JarMain {
     }
     int status;
     try {
+      // (3) Packaged native assets for this platform, reusing the scan
+      // above (bind-jar choice via lazy.contains, no second JarFile
+      // probe). The owned dir is captured: after the lanes bind
+      // successfully the extracted FILES are unlinked (the loaded library
+      // stays usable through the global arena binding and the
+      // process-lifetime pipe), so even signal death leaves zero residue
+      // with no hook dependence. Failure paths after a successful bind
+      // release too.
+      Path ownedDir;
+      StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
+      try {
+        try {
+          ownedDir = bindProgramAssets(selfJar, appJar, lazy);
+        } catch (IllegalStateException | NullPointerException e) {
+          System.err.println("ghc-jvm: " + e.getMessage());
+          return Abi.EXIT_LOAD;
+        }
+        try {
+          NativeBootstrap.selectNative();
+          NativeBootstrap.selectSignalNative();
+        } catch (IllegalStateException e) {
+          NativeAssets.releasePackagedAssets(ownedDir);
+          System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+          return Abi.EXIT_LOAD;
+        }
+        NativeAssets.releasePackagedAssets(ownedDir);
+      } finally {
+        nativePhase.close();
+      }
+      // (4) Recorded program entry + (5) the program, through the same
+      // open view: entry.json inflates through the same fetch path the
+      // linker uses, and runPackaged links from it.
       Map<String, Object> rootId;
       String declaringModule;
       StartupTimings.Scope entryMetadataPhase = StartupTimings.begin("metadata_parse");
@@ -237,7 +251,7 @@ public final class JarMain {
       } finally {
         entryMetadataPhase.close();
       }
-      // (4) The program, through the recorded root. argv0 = program jar path
+      // (5) The program, through the recorded root. argv0 = program jar path
       // (the app JAR, not the shared cache JAR, so runPackaged links user
       // modules from the program archive in -cp shared:program launches).
       // (Native selection already succeeded above; runPackaged re-selects
@@ -260,28 +274,29 @@ public final class JarMain {
   }
 
   /**
-   * Bind packaged native assets for a launch: the program JAR wins when it
-   * carries the native index (full self-contained program JAR); a
-   * user-only program JAR without one falls back to the shared cache JAR
-   * (which carries {@code NATIVE/} in shared-cache {@code -cp} launches).
-   * Any other bind refusal (missing asset, hash mismatch, unreadable jar)
-   * still fails loudly — only the absent-index case falls back, never a
-   * corrupt asset.
+   * Choose the bind JAR from the single scan: the program JAR wins when it
+   * is the launcher JAR or carries the native index (full self-contained
+   * program JAR); a user-only program JAR without one falls back to the
+   * shared cache JAR (which carries {@code NATIVE/} in shared-cache
+   * {@code -cp} launches).
    */
-  static Path bindProgramAssets(Path selfJar, Path appJar) {
-    if (appJar.equals(selfJar) || hasNativeIndex(appJar)) {
-      return NativeAssets.bindPackagedAssets(appJar);
+  static Path selectBindJar(Path selfJar, Path appJar, boolean appHasIndex) {
+    if (appJar.equals(selfJar) || appHasIndex) {
+      return appJar;
     }
-    return NativeAssets.bindPackagedAssets(selfJar);
+    return selfJar;
   }
 
-  /** Whether {@code jar} carries the packaged native-asset index. */
-  static boolean hasNativeIndex(Path jar) {
-    try (JarFile jf = new JarFile(jar.toFile())) {
-      return jf.getJarEntry(NativeAssets.INDEX_ENTRY) != null;
-    } catch (IOException | SecurityException e) {
-      return false;
-    }
+  /**
+   * Bind packaged native assets for a launch, reusing the single {@code
+   * scan}-then-{@code bind} view: the index check reads {@code
+   * lazy.contains} (no second {@code JarFile} probe). Any bind refusal
+   * (missing asset, hash mismatch, unreadable jar) still fails loudly —
+   * only the absent-index case falls back, never a corrupt asset.
+   */
+  static Path bindProgramAssets(Path selfJar, Path appJar, Main.LazyJar lazy) {
+    return NativeAssets.bindPackagedAssets(
+        selectBindJar(selfJar, appJar, lazy.contains(NativeAssets.INDEX_ENTRY)));
   }
 
   /**
