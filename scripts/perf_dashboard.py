@@ -1580,6 +1580,383 @@ def load_nofib_json(path: str | Path) -> dict:
 
 
 # --------------------------------------------------------------------------
+# Multi-backend longitudinal support (Temurin/GraalVM JVM, CoreCLR, LLVM)
+# --------------------------------------------------------------------------
+
+# Expected full-suite cell population (39 benchmark cells). Non-JVM backends
+# may come online with partial subsets; JVM's strict ``--tier all`` guardrail
+# is unchanged (see ``--allow-partial-tier``), while partial non-JVM ingests
+# require the separate ``--allow-partial-backend-cells`` flag.
+EXPECTED_BACKEND_CELLS = 39
+
+# First-class backend runtime descriptors. Colors use an Okabe-Ito-inspired
+# colorblind-safe palette; Temurin warm/cold keep their historical colors so
+# JVM-only histories render byte-identically to previous releases.
+BACKENDS: dict[str, dict[str, str]] = {
+    "temurin": {
+        "label": "Temurin 25", "family": "jvm",
+        "color": "#0f766e", "dash": "solid",
+    },
+    "graalvm": {
+        "label": "GraalVM 25", "family": "jvm",
+        "color": "#7c3aed", "dash": "solid",
+    },
+    "clr_net10": {
+        "label": "CoreCLR 10", "family": "clr",
+        "color": "#0072b2", "dash": "solid",
+    },
+    "clr_r2r": {
+        "label": "CoreCLR 10 R2R", "family": "clr",
+        "color": "#e69f00", "dash": "dashed",
+    },
+    "clr_nativeaot": {
+        "label": "NativeAOT", "family": "clr",
+        "color": "#d55e00", "dash": "solid",
+    },
+    "llvm_phaseb": {
+        "label": "LLVM Phase B", "family": "llvm",
+        "color": "#009e73", "dash": "solid",
+    },
+}
+
+BACKEND_FAMILIES: dict[str, str] = {
+    "jvm": "JVM (Temurin / GraalVM)",
+    "clr": "CLR (CoreCLR 10 / R2R / NativeAOT)",
+    "llvm": "Native LLVM Phase B",
+}
+
+# Per-backend summary metric keys recorded on snapshots (warm/cold geomeans
+# plus NoFib summaries). ``graalvm_*`` is also recorded when GraalVM cells
+# are present so the head-to-head table can compare all four families.
+BACKEND_SUMMARY_KEYS = (
+    "graalvm_warm",
+    "graalvm_cold",
+    "clr_net10_warm",
+    "clr_net10_cold",
+    "clr_r2r_cold",
+    "clr_nativeaot_warm",
+    "clr_nativeaot_cold",
+    "llvm_phaseb_warm",
+    "llvm_phaseb_cold",
+)
+BACKEND_NOFIB_KEYS = (
+    "clr_nofib_summary",
+    "llvm_phaseb_nofib_summary",
+)
+
+# Canonical runtime tokens accepted per backend in campaign cell JSON.
+# ``runtime`` values are normalized with ``str().strip().lower()``.
+_BACKEND_RUNTIME_ALIASES: dict[str, tuple[str, ...]] = {
+    "temurin": ("temurin", "hotspot"),
+    "graalvm": ("graalvm", "graal"),
+    "clr_net10": ("clr_net10", "clr", "coreclr", "net10", "coreclr10"),
+    "clr_r2r": ("clr_r2r", "r2r", "readytorun", "crossgen2"),
+    "clr_nativeaot": ("clr_nativeaot", "nativeaot", "clr_aot", "aot"),
+    "llvm_phaseb": ("llvm_phaseb", "llvm", "phaseb", "phase-b"),
+}
+
+# Per-cell backend keys: ``{backend}_{warm|cold}_{ratio,ms,native_ms}``.
+# ``{backend}_warm_ratio`` mirrors the Temurin ``warm_ratio`` naming so
+# tooltips and the head-to-head table read uniformly.
+def _backend_cell_keys(backend: str) -> dict[str, str]:
+    return {
+        "warm_ratio": f"{backend}_warm_ratio",
+        "warm_ms": f"{backend}_warm_ms",
+        "warm_native_ms": f"{backend}_warm_native_ms",
+        "cold_ratio": f"{backend}_cold_ratio",
+        "cold_ms": f"{backend}_cold_ms",
+        "cold_native_ms": f"{backend}_cold_native_ms",
+    }
+
+
+def normalize_backend_runtime(value: object) -> str | None:
+    """Canonical backend id for a campaign ``runtime`` token, else None."""
+    if not isinstance(value, str):
+        return None
+    token = value.strip().lower()
+    for backend, aliases in _BACKEND_RUNTIME_ALIASES.items():
+        if token in aliases:
+            return backend
+    return None
+
+
+def backend_cells_to_map(
+    cells: list[dict], backend: str
+) -> dict[str, dict[str, float]]:
+    """Reduce campaign cells to ``{cell_id: {native_ms, target_ms, ratio}}``.
+
+    Same pairing rules as :func:`bench_cells_to_map` (``blocks >= 2``,
+    positive ratio/means, bad classifications excluded) but keyed on the
+    backend's canonical runtime aliases instead of ``"temurin"``. Output
+    dicts carry generic ``native_ms`` / ``target_ms`` / ``ratio`` triples
+    so callers can map them onto per-backend cell keys.
+    """
+    aliases = set(_BACKEND_RUNTIME_ALIASES.get(backend, (backend,)))
+    out: dict[str, dict[str, float]] = {}
+    for entry in cells:
+        runtime = entry.get("runtime")
+        token = runtime.strip().lower() if isinstance(runtime, str) else ""
+        if token not in aliases:
+            continue
+        parts = _bench_cell_parts(entry)
+        if parts is None:
+            continue
+        cell_id, kind = parts
+        if _is_bad_classification(entry.get("classification")):
+            continue
+        try:
+            blocks = int(entry.get("blocks", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if blocks < 2:
+            continue
+        ratio = entry.get("ratio")
+        if not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
+            continue
+        if ratio <= 0:
+            continue
+        # Native + target means: accept ``jvm_mean_ns`` (JVM/CLR harness
+        # naming) with ``target_mean_ns`` / ``clr_mean_ns`` / ``llvm_mean_ns``
+        # fallbacks for future harnesses.
+        try:
+            native_ms = float(entry["native_mean_ns"]) / 1e6
+        except (KeyError, TypeError, ValueError):
+            continue
+        target_ns = entry.get("jvm_mean_ns")
+        for fallback_key in ("target_mean_ns", "clr_mean_ns", "llvm_mean_ns"):
+            if target_ns is None and fallback_key in entry:
+                target_ns = entry.get(fallback_key)
+        try:
+            target_ms = float(target_ns) / 1e6  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if not (
+            math.isfinite(native_ms)
+            and math.isfinite(target_ms)
+            and native_ms > 0
+            and target_ms > 0
+        ):
+            continue
+        if kind == "warm" and native_ms < 0.001 and (
+            entry.get("native_reused_from")
+            or cell_id == "bignum-arith-show:sentinel-t22671"
+        ):
+            continue
+        key = "native_ms" if kind == "warm" else "native_cold_ms"
+        out.setdefault(cell_id, {})[key] = native_ms
+        out[cell_id]["target_ms" if kind == "warm" else "target_cold_ms"] = (
+            target_ms
+        )
+        if kind == "warm":
+            out[cell_id]["ratio"] = float(ratio)
+        else:
+            out[cell_id]["cold_ratio"] = float(ratio)
+    return out
+
+
+def backend_failed_cell_ids(
+    cells: list[dict], backend: str
+) -> dict[str, set[str]]:
+    """Cell ids attempted for *backend* but carrying no usable measurement."""
+    aliases = set(_BACKEND_RUNTIME_ALIASES.get(backend, (backend,)))
+    failed: dict[str, set[str]] = {"warm": set(), "cold": set()}
+    accepted = backend_cells_to_map(cells, backend=backend)
+    for entry in cells:
+        runtime = entry.get("runtime")
+        token = runtime.strip().lower() if isinstance(runtime, str) else ""
+        if token not in aliases:
+            continue
+        parts = _bench_cell_parts(entry)
+        if parts is None:
+            continue
+        cell_id, kind = parts
+        present = (
+            ("ratio" in accepted.get(cell_id, {}))
+            if kind == "warm"
+            else ("cold_ratio" in accepted.get(cell_id, {}))
+        )
+        if not present:
+            failed[kind].add(cell_id)
+    return failed
+
+
+def _summarize_backend_ratios(
+    ratios: list[float], resolved: int, total: int
+) -> dict[str, float | int | None]:
+    stats = summarize_ratios(ratios)
+    return {
+        "paired_cells": stats["count"],
+        "resolved_cells": resolved,
+        "total_cells": total,
+        "geomean_ratio": stats["geomean"],
+        "log10_geomean_ratio": stats["log10_geomean"],
+        "median_ratio": stats["median"],
+        "min_ratio": stats["min"],
+        "max_ratio": stats["max"],
+    }
+
+
+def build_backend_summary(
+    warm: dict[str, dict[str, float]],
+    cold: dict[str, dict[str, float]],
+    total_cells: int = EXPECTED_BACKEND_CELLS,
+) -> dict[str, dict[str, float | int | None]]:
+    """Per-backend warm/cold summaries from split backend maps.
+
+    Both maps use the normalized ``ratio`` / ``target_ms`` / ``native_ms``
+    triple produced by :func:`_split_backend_map` (and
+    :func:`_snapshot_backend_warm_cold`).
+    """
+    warm_ratios = [float(v["ratio"]) for v in warm.values() if "ratio" in v]
+    cold_ratios = [float(v["ratio"]) for v in cold.values() if "ratio" in v]
+    resolved = len(set(warm) | set(cold))
+    return {
+        "warm": _summarize_backend_ratios(warm_ratios, len(warm), total_cells),
+        "cold": _summarize_backend_ratios(cold_ratios, len(cold), total_cells),
+        "resolved_cells": resolved,
+        "total_cells": total_cells,
+    }
+
+
+def snapshot_has_multibackend(snapshot: dict) -> bool:
+    """True when a snapshot carries any CLR/LLVM backend or NoFib data.
+
+    GraalVM-only histories stay on the legacy JVM layout: GraalVM is a
+    JVM-family backend, so its presence alone never triggers the
+    multi-backend pills or head-to-head table.
+    """
+    for key in ("clr_net10_warm", "clr_net10_cold", "clr_r2r_cold",
+                "clr_nativeaot_warm", "clr_nativeaot_cold",
+                "llvm_phaseb_warm", "llvm_phaseb_cold"):
+        if isinstance(snapshot.get(key), dict):
+            return True
+    for key in BACKEND_NOFIB_KEYS:
+        if isinstance(snapshot.get(key), dict):
+            return True
+    cells = snapshot.get("cells") or {}
+    if isinstance(cells, dict):
+        for entry in cells.values():
+            if not isinstance(entry, dict):
+                continue
+            for backend in ("clr_net10", "clr_r2r", "clr_nativeaot",
+                            "llvm_phaseb"):
+                keys = _backend_cell_keys(backend)
+                if (entry.get(keys["warm_ratio"]) is not None
+                        or entry.get(keys["cold_ratio"]) is not None):
+                    return True
+    return False
+
+
+def history_has_multibackend(history: dict) -> bool:
+    """True when any snapshot carries CLR/LLVM backend data."""
+    for snap in history.get("snapshots", []) or []:
+        if isinstance(snap, dict) and snapshot_has_multibackend(snap):
+            return True
+    return False
+
+
+def backend_warm_ratios(
+    cells: dict[str, dict], backend: str
+) -> dict[str, float]:
+    """Resolved warm ratios for *backend* (``temurin`` uses legacy keys)."""
+    out: dict[str, float] = {}
+    if backend == "temurin":
+        ratio_key = "warm_ratio"
+    else:
+        ratio_key = _backend_cell_keys(backend)["warm_ratio"]
+    for cell_id, entry in cells.items():
+        if not isinstance(entry, dict):
+            continue
+        ratio = entry.get(ratio_key)
+        if (isinstance(ratio, (int, float)) and not isinstance(ratio, bool)
+                and math.isfinite(ratio) and ratio > 0):
+            out[cell_id] = float(ratio)
+    return out
+
+
+def matched_head_to_head(
+    cells: dict[str, dict],
+    backends: tuple[str, ...] = ("temurin", "graalvm", "clr_net10",
+                                 "clr_nativeaot", "llvm_phaseb"),
+) -> dict[str, dict[str, float | int | None]]:
+    """Head-to-head geomeans over the exact cell intersection.
+
+    Only backends with >= 1 resolved warm cell participate. ``intersection``
+    is the set of cells present on every participating backend; each
+    backend's ``matched_geomean`` is the geomean over that intersection
+    (``None`` when the intersection is empty). ``overall_geomean`` covers
+    each backend's own resolved cells.
+    """
+    resolved: dict[str, dict[str, float]] = {}
+    for backend in backends:
+        ratios = backend_warm_ratios(cells, backend)
+        if ratios:
+            resolved[backend] = ratios
+    if not resolved:
+        return {}
+    common: set[str] | None = None
+    for ratios in resolved.values():
+        common = set(ratios) if common is None else (common & set(ratios))
+    common = common or set()
+    result: dict[str, dict[str, float | int | None]] = {}
+    for backend, ratios in resolved.items():
+        overall = safe_geomean(list(ratios.values()))
+        matched_vals = [ratios[c] for c in common]
+        matched = safe_geomean(matched_vals) if matched_vals else None
+        result[backend] = {
+            "overall_geomean": overall,
+            "matched_geomean": matched,
+            "matched_cells": len(common),
+            "resolved_cells": len(ratios),
+        }
+    return result
+
+
+def attach_clr_nofib(
+    snapshot: dict,
+    nofib_data: dict,
+    allow_cross_host: bool = False,
+) -> dict:
+    """Attach a ``clr_nofib_summary`` built only from byte-identical passes."""
+    if not isinstance(nofib_data, dict):
+        raise ValueError("perf_dashboard: nofib JSON must be an object")
+    if not allow_cross_host:
+        nofib_host = _extract_nofib_host(nofib_data)
+        snap_host = snapshot.get("host")
+        if (nofib_host is not None and isinstance(snap_host, str)
+                and snap_host and nofib_host != snap_host):
+            raise ValueError(
+                "perf_dashboard: refusing cross-host NoFib ingest: nofib "
+                f"host {nofib_host!r} != snapshot host {snap_host!r} "
+                "(pass --allow-cross-host to override)"
+            )
+    snapshot["clr_nofib_summary"] = _build_nofib_summary(nofib_data)
+    return snapshot
+
+
+def attach_llvm_nofib(
+    snapshot: dict,
+    nofib_data: dict,
+    allow_cross_host: bool = False,
+) -> dict:
+    """Attach ``llvm_phaseb_nofib_summary`` from byte-identical passes."""
+    if not isinstance(nofib_data, dict):
+        raise ValueError("perf_dashboard: nofib JSON must be an object")
+    if not allow_cross_host:
+        nofib_host = _extract_nofib_host(nofib_data)
+        snap_host = snapshot.get("host")
+        if (nofib_host is not None and isinstance(snap_host, str)
+                and snap_host and nofib_host != snap_host):
+            raise ValueError(
+                "perf_dashboard: refusing cross-host NoFib ingest: nofib "
+                f"host {nofib_host!r} != snapshot host {snap_host!r} "
+                "(pass --allow-cross-host to override)"
+            )
+    snapshot["llvm_phaseb_nofib_summary"] = _build_nofib_summary(nofib_data)
+    return snapshot
+
+
+# --------------------------------------------------------------------------
 # Isolated & feature-toggle A/B experiments (scripts/perf_dashboard.py)
 # --------------------------------------------------------------------------
 
@@ -3422,6 +3799,9 @@ def render_markdown(history: dict) -> str:
     nofib_md = render_nofib_unified_markdown(snapshots)
     if nofib_md:
         out += [nofib_md, ""]
+    multibackend_md = render_multibackend_markdown(history)
+    if multibackend_md:
+        out += [multibackend_md, ""]
     ab_md = render_ab_markdown(history.get("ab_experiments") or [])
     if ab_md:
         out += [ab_md, ""]
@@ -3475,6 +3855,23 @@ def render_markdown(history: dict) -> str:
         f"`schema_version={SCHEMA_VERSION}`).",
         "",
     ]
+    if history_has_multibackend(history):
+        out += [
+            "## Method (multi-backend)",
+            "",
+            "- Non-JVM backends (`CoreCLR 10`, `R2R`, `NativeAOT`, "
+            "`LLVM Phase B`) ingest via `--ingest-clr-bench-json`, "
+            "`--ingest-clr-aot-bench-json`, `--ingest-llvm-bench-json` "
+            "with per-backend `runtime` tokens; partial subsets require "
+            "`--allow-partial-backend-cells` (the JVM `--tier all` "
+            "guardrail is unchanged).",
+            "- Per-backend summaries (`clr_net10_warm`, `clr_net10_cold`, "
+            "`clr_r2r_cold`, `clr_nativeaot_warm`, `clr_nativeaot_cold`, "
+            "`llvm_phaseb_warm`) average only resolved cells; the "
+            "head-to-head table re-averages every backend over the exact "
+            "intersection of cells present on all of them.",
+            "",
+        ]
     return "\n".join(out) + ""
 
 
@@ -5025,6 +5422,369 @@ def render_ab_html(experiments: list[dict]) -> str:
     )
 
 
+# --------------------------------------------------------------------------
+# Multi-backend rendering (Temurin/GraalVM JVM, CoreCLR, LLVM Phase B)
+# --------------------------------------------------------------------------
+
+# Trend series drawn on the multi-backend chart: (snapshot summary key,
+# backend id, human label). Cold series render dashed. Temurin warm reuses
+# the historical warm-jit color so the chart stays comparable.
+_MULTIBACKEND_TREND_SERIES: tuple[tuple[str, str, str, bool], ...] = (
+    ("suite_warm", "temurin", "Temurin 25 warm", False),
+    ("graalvm_warm", "graalvm", "GraalVM 25 warm", False),
+    ("clr_net10_warm", "clr_net10", "CoreCLR 10 warm", False),
+    ("clr_net10_cold", "clr_net10", "CoreCLR 10 cold", True),
+    ("clr_r2r_cold", "clr_r2r", "CoreCLR 10 R2R cold", True),
+    ("clr_nativeaot_warm", "clr_nativeaot", "NativeAOT warm", False),
+    ("clr_nativeaot_cold", "clr_nativeaot", "NativeAOT cold", True),
+    ("llvm_phaseb_warm", "llvm_phaseb", "LLVM Phase B warm", False),
+    ("llvm_phaseb_cold", "llvm_phaseb", "LLVM Phase B cold", True),
+)
+
+
+def _multibackend_series_value(snapshot: dict, summary_key: str) -> float | None:
+    """Warm/cold geomean for a trend series key (None when unresolved)."""
+    if summary_key == "suite_warm":
+        value = (snapshot.get("suite_summary") or {}).get("geomean_warm_ratio")
+    else:
+        summary = snapshot.get(summary_key)
+        value = (summary or {}).get("geomean_ratio") if isinstance(
+            summary, dict) else None
+    if (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0):
+        return float(value)
+    return None
+
+
+def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
+    """``resolved/total`` cell count for a trend series tooltip."""
+    if summary_key == "suite_warm":
+        summary = snapshot.get("suite_summary") or {}
+        resolved = summary.get("paired_cells")
+        return f"{resolved}/{EXPECTED_BACKEND_CELLS}" if isinstance(
+            resolved, int) else "n/a"
+    summary = snapshot.get(summary_key)
+    if not isinstance(summary, dict):
+        return "n/a"
+    resolved = summary.get("resolved_cells", summary.get("paired_cells"))
+    total = summary.get("total_cells", EXPECTED_BACKEND_CELLS)
+    return f"{resolved}/{total}"
+
+
+def svg_multibackend_trend(snapshots: list[dict], width: int = 880,
+                           height: int = 460) -> str:
+    """Per-backend warm/cold geomean trends on the shared log10 axis.
+
+    Every series skips snapshots where it has no resolved cells, splitting
+    the polyline into gap-free runs so partial backend bring-up never
+    breaks the SVG path or the ``log10`` axis scaling (parity ``1.00x``
+    stays ``0.0``). Hover tooltips carry the exact ``(ratio,
+    resolved/total)`` per backend.
+    """
+    series_values: list[list[float | None]] = []
+    for summary_key, _, _, _ in _MULTIBACKEND_TREND_SERIES:
+        series_values.append(
+            [_multibackend_series_value(snap, summary_key) for snap in snapshots])
+    nums = [v for series in series_values for v in series
+            if isinstance(v, float)]
+    if not nums:
+        return "<svg><text>No backend data</text></svg>"
+    displays: list[tuple[str, str, str, str]] = []
+    shorts = snapshot_short_labels(snapshots)
+    for snap, short in zip(snapshots, shorts):
+        full_id = str(snap.get("id"))
+        full_commit = str(snap.get("commit"))
+        commit_disp = _rot_truncate(full_commit, _ROT_COMMIT_BUDGET)
+        suffix = f" ({commit_disp})"
+        id_disp = _rot_truncate(
+            short, _ROT_LABEL_MAX_VISUAL - _rot_visual_width(suffix))
+        displays.append((full_id, full_commit, id_disp, suffix))
+    longest = max(
+        [_rot_visual_width(id_disp + suffix)
+         for _, _, id_disp, suffix in displays] + [0.0])
+    rad = math.radians(_ROT_LABEL_ANGLE)
+    cos_a, sin_a = abs(math.cos(rad)), abs(math.sin(rad))
+    margin = {
+        "l": max(180, math.ceil(cos_a * longest + sin_a * _ROT_ASCENT + _ROT_PAD)),
+        "r": 24,
+        "t": 20,
+        "b": max(160, math.ceil(
+            10 + sin_a * longest + cos_a * _ROT_DESCENT + _ROT_PAD)),
+    }
+    plot_w = width - margin["l"] - margin["r"]
+    plot_h = height - margin["t"] - margin["b"]
+    lo = min(-1.0 / math.log(10), math.floor(math.log10(min(nums))))
+    hi = max(1, math.ceil(math.log10(max(nums))))
+    if hi <= lo:
+        hi = lo + 1
+
+    def y_of(ratio: float) -> float:
+        frac = (_trend_log_pos(ratio) - lo) / (hi - lo)
+        return margin["t"] + (1.0 - frac) * plot_h
+
+    def x_of(i: int, n: int) -> float:
+        if n == 1:
+            return margin["l"] + plot_w / 2
+        return margin["l"] + i / (n - 1) * plot_w
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="Multi-backend geomean trend, log10 y-axis">'
+    ]
+    base_y = margin["t"] + plot_h
+    parts.append(
+        f'<line x1="{margin["l"]}" y1="{base_y:.1f}" '
+        f'x2="{width - margin["r"]}" y2="{base_y:.1f}" stroke="#e5e7eb"/>'
+        f'<text x="{margin["l"] - 8}" y="{base_y + 4:.1f}" text-anchor="end" '
+        'font-size="11" fill="#4b5563">0x</text>'
+    )
+    if lo < _trend_log_pos(0.5):
+        y_half = y_of(0.5)
+        parts.append(
+            f'<line x1="{margin["l"]}" y1="{y_half:.1f}" '
+            f'x2="{width - margin["r"]}" y2="{y_half:.1f}" stroke="#e5e7eb"/>'
+            f'<text x="{margin["l"] - 8}" y="{y_half + 4:.1f}" '
+            'text-anchor="end" font-size="11" fill="#4b5563">0.50x</text>'
+        )
+    y_parity = y_of(1.0)
+    parts.append(
+        f'<line x1="{margin["l"]}" y1="{y_parity:.1f}" '
+        f'x2="{width - margin["r"]}" y2="{y_parity:.1f}" stroke="#9ca3af" '
+        'stroke-dasharray="3,3"/>'
+        f'<text x="{margin["l"] - 8}" y="{y_parity + 4:.1f}" text-anchor="end" '
+        f'font-size="11" fill="#4b5563">{fmt_ratio(1.0)}</text>'
+    )
+    for tick in LOG_TICKS_HTML:
+        if tick < 1.0 or tick > 10 ** hi:
+            continue
+        if tick == 1.0:
+            continue
+        y = y_of(tick)
+        parts.append(
+            f'<line x1="{margin["l"]}" y1="{y:.1f}" x2="{width - margin["r"]}" '
+            f'y2="{y:.1f}" stroke="#e5e7eb"/>'
+            f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
+            f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+        )
+    n = len(snapshots)
+    for series_idx, (summary_key, backend, label, dashed) in enumerate(
+            _MULTIBACKEND_TREND_SERIES):
+        values = series_values[series_idx]
+        if not any(isinstance(v, float) for v in values):
+            continue
+        color = BACKENDS[backend]["color"]
+        family = BACKENDS[backend]["family"]
+        dash_attr = ' stroke-dasharray="6,4"' if dashed else ""
+        indexed = [(i, v) for i, v in enumerate(values)
+                   if isinstance(v, float)]
+        # Gap-free runs: connect only consecutive resolved snapshots.
+        runs: list[list[tuple[int, float]]] = []
+        for i, v in indexed:
+            if runs and i == runs[-1][-1][0] + 1:
+                runs[-1].append((i, v))
+            else:
+                runs.append([(i, v)])
+        parts.append(
+            f'<g data-backend="{xml_escape(summary_key)}" '
+            f'data-family="{xml_escape(family)}">')
+        for run in runs:
+            if len(run) >= 2:
+                path = "M" + " L".join(
+                    f"{x_of(i, n):.1f},{y_of(v):.1f}" for i, v in run)
+                parts.append(
+                    f'<path d="{path}" fill="none" stroke="{color}" '
+                    f'stroke-width="2"{dash_attr}/>'
+                )
+        for i, v in indexed:
+            cells_txt = _multibackend_series_cells(snapshots[i], summary_key)
+            parts.append(
+                f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
+                f'fill="{color}">'
+                f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
+                f"({xml_escape(cells_txt)} cells)</title></circle>"
+            )
+        parts.append("</g>")
+    y_lab = base_y + 10
+    parts.append(
+        f'<line x1="{margin["l"]}" y1="{base_y:.1f}" '
+        f'x2="{width - margin["r"]}" y2="{base_y:.1f}" stroke="#9ca3af"/>'
+    )
+    for i, (full_id, full_commit, id_disp, suffix) in enumerate(displays):
+        x = x_of(i, n)
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{base_y:.1f}" x2="{x:.1f}" '
+            f'y2="{base_y + 5:.1f}" stroke="#9ca3af"/>'
+            f'<text transform="rotate({_ROT_LABEL_ANGLE:g}, {x:.1f}, {y_lab:.1f})" '
+            f'x="{x:.1f}" y="{y_lab:.1f}" text-anchor="end" '
+            f'font-size="11" fill="#1f2937">{xml_escape(id_disp)}'
+            f'<tspan fill="#6b7280" font-size="10">{xml_escape(suffix)}</tspan>'
+            f"<title>{xml_escape(full_id)} @ {xml_escape(full_commit)}</title></text>"
+        )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _latest_multibackend_snapshot(history: dict) -> dict | None:
+    """Latest snapshot carrying any CLR/LLVM backend data, else None."""
+    for snap in reversed(history.get("snapshots", []) or []):
+        if isinstance(snap, dict) and snapshot_has_multibackend(snap):
+            return snap
+    return None
+
+
+def render_multibackend_table_html(history: dict) -> str:
+    """Matched-cells head-to-head comparison table (HTML)."""
+    snap = _latest_multibackend_snapshot(history)
+    if snap is None:
+        return ""
+    head = matched_head_to_head(snap.get("cells", {}) or {})
+    if not head:
+        return ""
+    order = [b for b in ("temurin", "graalvm", "clr_net10",
+                         "clr_nativeaot", "llvm_phaseb") if b in head]
+    order += [b for b in head if b not in order]
+    rows = []
+    for backend in order:
+        stats = head[backend]
+        label = BACKENDS.get(backend, {}).get("label", backend)
+        family = BACKENDS.get(backend, {}).get("family", "")
+        overall = stats["overall_geomean"]
+        matched = stats["matched_geomean"]
+        rows.append(
+            f"<tr data-backend='{xml_escape(backend)}' "
+            f"data-family='{xml_escape(family)}'>"
+            f"<td>{xml_escape(label)}</td>"
+            f"<td class='num'>{fmt_ratio(overall)}</td>"
+            f"<td class='num'>{fmt_ratio(matched)}</td>"
+            f"<td class='num'>{stats['matched_cells']}</td>"
+            f"<td class='num'>{stats['resolved_cells']}</td></tr>"
+        )
+    matched_cells = next(iter(head.values()))["matched_cells"]
+    return (
+        "<h2>4 · Matched-cells head-to-head "
+        "(shared 1.00x native baseline)</h2>"
+        f"<p>Snapshot <code>{xml_escape(str(snap.get('id')))}</code>: each "
+        f"backend's geomean over the exact intersection of "
+        f"{matched_cells} cells resolved on every backend below "
+        f"(log10(Target/Native) == 0.0 is parity). Null/unresolved cells "
+        "are skipped.</p>"
+        "<table><tr><th>Backend</th><th>Overall geomean</th>"
+        "<th>Matched geomean</th><th>Matched cells</th>"
+        "<th>Resolved cells</th></tr>"
+        + "".join(rows) + "</table>"
+    )
+
+
+def render_multibackend_html(history: dict) -> str:
+    """Backend filter pills + trend chart + head-to-head table (HTML)."""
+    if not history_has_multibackend(history):
+        return ""
+    snapshots = history.get("snapshots", [])
+    legend_items = []
+    for summary_key, backend, label, dashed in _MULTIBACKEND_TREND_SERIES:
+        if not any(isinstance(
+                _multibackend_series_value(s, summary_key), float)
+                for s in snapshots):
+            continue
+        color = BACKENDS[backend]["color"]
+        swatch = (f'<span class="swatch" style="background:{color}"></span>'
+                  if not dashed else
+                  f'<span class="swatch" style="border:2px dashed {color}; '
+                  'background:#fff"></span>')
+        legend_items.append(f"{swatch}{xml_escape(label)}")
+    pills = (
+        '<div class="backend-filters" role="group" '
+        'aria-label="Backend family filter">'
+        '<label><input type="checkbox" data-filter-family="jvm" checked> '
+        'JVM (Temurin / GraalVM)</label>'
+        '<label><input type="checkbox" data-filter-family="clr" checked> '
+        'CLR (CoreCLR 10 / R2R / NativeAOT)</label>'
+        '<label><input type="checkbox" data-filter-family="llvm" checked> '
+        'Native LLVM Phase B</label>'
+        '<label><input type="checkbox" data-filter-family="all" checked> '
+        'All Backends</label>'
+        '</div>'
+        '<script>(function(){'
+        'function setFamily(family, visible){'
+        'document.querySelectorAll("[data-family=\\""+family+"\\"]")'
+        '.forEach(function(el){el.style.display=visible?"":"none";});}'
+        'var boxes=document.querySelectorAll(".backend-filters input");'
+        'boxes.forEach(function(box){box.addEventListener("change",function(){'
+        'var family=box.getAttribute("data-filter-family");'
+        'if(family==="all"){boxes.forEach(function(other){'
+        'if(other!==box){other.checked=box.checked;}});'
+        '["jvm","clr","llvm"].forEach(function(f){setFamily(f,box.checked);});}'
+        'else{setFamily(family,box.checked);}});});})();</script>'
+    )
+    table = render_multibackend_table_html(history)
+    return (
+        "<h2>Multi-backend trend (log10 y-axis, shared native baseline)</h2>"
+        + pills
+        + svg_multibackend_trend(snapshots)
+        + ('<p class="legend">' + " ".join(legend_items) + "</p>"
+           if legend_items else "")
+        + table
+    )
+
+
+def render_multibackend_markdown(history: dict) -> str:
+    """Backend summary + matched head-to-head tables (Markdown)."""
+    if not history_has_multibackend(history):
+        return ""
+    snapshots = [s for s in history.get("snapshots", []) or []
+                 if isinstance(s, dict) and snapshot_has_multibackend(s)]
+    if not snapshots:
+        return ""
+    out = ["## Multi-backend summary (shared 1.00x native baseline)", ""]
+    header = ("| Snapshot | Temurin warm | GraalVM warm | CoreCLR 10 warm | "
+              "CoreCLR 10 cold | R2R cold | NativeAOT warm | "
+              "LLVM Phase B warm |")
+    out += [header, "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for snap in snapshots:
+        cols = [f"`{snap.get('id')}`"]
+        for key in ("suite_warm", "graalvm_warm", "clr_net10_warm",
+                    "clr_net10_cold", "clr_r2r_cold", "clr_nativeaot_warm",
+                    "llvm_phaseb_warm"):
+            if key == "suite_warm":
+                summary = snap.get("suite_summary") or {}
+                geo = summary.get("geomean_warm_ratio")
+                cells_txt = (f"{summary.get('paired_cells')}/"
+                             f"{EXPECTED_BACKEND_CELLS}")
+            else:
+                summary = snap.get(key) or {}
+                geo = summary.get("geomean_ratio") if isinstance(
+                    summary, dict) else None
+                cells_txt = _multibackend_series_cells(snap, key)
+            cols.append(f"{fmt_ratio(geo)} ({cells_txt})"
+                        if geo else "n/a")
+        out.append("| " + " | ".join(cols) + " |")
+    out += [""]
+    latest = snapshots[-1]
+    head = matched_head_to_head(latest.get("cells", {}) or {})
+    if head:
+        order = [b for b in ("temurin", "graalvm", "clr_net10",
+                             "clr_nativeaot", "llvm_phaseb") if b in head]
+        order += [b for b in head if b not in order]
+        matched_cells = next(iter(head.values()))["matched_cells"]
+        out += [f"## Matched-cells head-to-head (`{latest.get('id')}`)",
+                "",
+                f"Each backend's geomean over the exact intersection of "
+                f"{matched_cells} cells resolved on every backend below "
+                f"(`log10(Target/Native) == 0.0` is parity).", "",
+                "| Backend | Overall geomean | Matched geomean | "
+                "Matched cells | Resolved cells |",
+                "| --- | --- | --- | --- | --- |"]
+        for backend in order:
+            stats = head[backend]
+            label = BACKENDS.get(backend, {}).get("label", backend)
+            out.append(
+                f"| {label} | {fmt_ratio(stats['overall_geomean'])} | "
+                f"{fmt_ratio(stats['matched_geomean'])} | "
+                f"{stats['matched_cells']} | {stats['resolved_cells']} |")
+        out += [""]
+    return "\n".join(out)
+
+
 def render_html(history: dict) -> str:
     """Render the self-contained perf-dashboard.html."""
     snapshots = history.get("snapshots", [])
@@ -5115,6 +5875,9 @@ def render_html(history: dict) -> str:
                 f"<td class='num'>{delta}</td></tr>"
             )
         parts.append("</table>")
+    multibackend_html = render_multibackend_html(history)
+    if multibackend_html:
+        parts.append(multibackend_html)
     nofib_html = render_nofib_unified_html(snapshots)
     if nofib_html:
         parts.append(nofib_html)
@@ -5219,6 +5982,150 @@ def _snapshot_warm_cold(snapshot: dict) -> tuple[dict, dict]:
     return warm, cold
 
 
+def _split_backend_map(
+    merged: dict[str, dict[str, float]],
+) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, float]]]:
+    """Split a :func:`backend_cells_to_map` output into warm/cold maps."""
+    warm: dict[str, dict[str, float]] = {}
+    cold: dict[str, dict[str, float]] = {}
+    for cell_id, entry in merged.items():
+        if "ratio" in entry:
+            warm[cell_id] = {
+                "native_ms": entry["native_ms"],
+                "target_ms": entry["target_ms"],
+                "ratio": entry["ratio"],
+            }
+        if "cold_ratio" in entry:
+            cold[cell_id] = {
+                "native_ms": entry.get(
+                    "native_cold_ms", entry.get("native_ms", 0.0)),
+                "target_ms": entry.get(
+                    "target_cold_ms", entry.get("target_ms", 0.0)),
+                "ratio": entry["cold_ratio"],
+            }
+    return warm, cold
+
+
+def _snapshot_backend_warm_cold(
+    snapshot: dict, backend: str
+) -> tuple[dict, dict]:
+    """Existing per-backend warm/cold maps from a snapshot's cell entries."""
+    keys = _backend_cell_keys(backend)
+    warm: dict = {}
+    cold: dict = {}
+    for cell_id, entry in (snapshot.get("cells") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        if isinstance(entry.get(keys["warm_ratio"]), (int, float)):
+            warm[cell_id] = {
+                "native_ms": entry.get(keys["warm_native_ms"]) or 0.0,
+                "target_ms": entry.get(keys["warm_ms"]) or 0.0,
+                "ratio": float(entry[keys["warm_ratio"]]),
+            }
+        if isinstance(entry.get(keys["cold_ratio"]), (int, float)):
+            cold[cell_id] = {
+                "native_ms": entry.get(keys["cold_native_ms"]) or 0.0,
+                "target_ms": entry.get(keys["cold_ms"]) or 0.0,
+                "ratio": float(entry[keys["cold_ratio"]]),
+            }
+    return warm, cold
+
+
+def _ensure_backend_cell_entry(cells: dict, cell_id: str) -> dict:
+    """Skeleton cell entry carrying legacy null defaults + backend slots."""
+    entry = cells.get(cell_id)
+    if not isinstance(entry, dict):
+        entry = {
+            "native_warm_ms": None,
+            "jvm_warm_ms": None,
+            "warm_ratio": None,
+            "log10_warm_ratio": None,
+            "native_cold_ms": None,
+            "jvm_cold_ms": None,
+            "cold_ratio": None,
+            "ci_lo": None,
+            "ci_hi": None,
+            "warm_ci_lo": None,
+            "warm_ci_hi": None,
+            "cold_ci_lo": None,
+            "cold_ci_hi": None,
+            "max_loadavg_1m": None,
+            "noisy_host": False,
+            "alloc_bytes": None,
+            "spec_attempts": None,
+            "spec_successes": None,
+            "spec_aborts": None,
+            "sp_single_fiber_unbounded": None,
+        }
+        cells[cell_id] = entry
+    return entry
+
+
+def _apply_backend_cells(
+    cells: dict, backend: str,
+    warm: dict[str, dict[str, float]],
+    cold: dict[str, dict[str, float]],
+    failed: dict[str, set[str]],
+) -> None:
+    """Merge one backend's warm/cold maps into snapshot cell entries.
+
+    Failed/unresolved cells clear their backend keys (mirroring the JVM
+    re-ingest invalidation); accepted cells set ratio/target/native keys.
+    ``log10`` parity math never sees ``None``: ratios stay ``None`` when
+    unresolved so SVG polylines skip those points.
+    """
+    keys = _backend_cell_keys(backend)
+    for cell_id in failed.get("warm", set()):
+        entry = cells.get(cell_id)
+        if isinstance(entry, dict):
+            entry[keys["warm_ratio"]] = None
+            entry[keys["warm_ms"]] = None
+            entry[keys["warm_native_ms"]] = None
+    for cell_id in failed.get("cold", set()):
+        entry = cells.get(cell_id)
+        if isinstance(entry, dict):
+            entry[keys["cold_ratio"]] = None
+            entry[keys["cold_ms"]] = None
+            entry[keys["cold_native_ms"]] = None
+    for cell_id, mapped in warm.items():
+        entry = _ensure_backend_cell_entry(cells, cell_id)
+        entry[keys["warm_ratio"]] = float(mapped["ratio"])
+        entry[keys["warm_ms"]] = float(mapped["target_ms"])
+        entry[keys["warm_native_ms"]] = float(mapped["native_ms"])
+    for cell_id, mapped in cold.items():
+        entry = _ensure_backend_cell_entry(cells, cell_id)
+        entry[keys["cold_ratio"]] = float(mapped["ratio"])
+        entry[keys["cold_ms"]] = float(mapped["target_ms"])
+        entry[keys["cold_native_ms"]] = float(mapped["native_ms"])
+
+
+def _store_backend_summaries(
+    snapshot: dict, backend: str,
+    warm: dict[str, dict[str, float]],
+    cold: dict[str, dict[str, float]],
+    total_cells: int = EXPECTED_BACKEND_CELLS,
+) -> None:
+    """Record ``{backend}_warm`` / ``{backend}_cold`` summary metrics."""
+    summary = build_backend_summary(warm, cold, total_cells=total_cells)
+    if backend == "graalvm":
+        warm_key, cold_key = "graalvm_warm", "graalvm_cold"
+    elif backend == "clr_net10":
+        warm_key, cold_key = "clr_net10_warm", "clr_net10_cold"
+    elif backend == "clr_r2r":
+        # R2R is cold-only (AOT-compiled images have no warm JIT series);
+        # record the cold summary under the required ``clr_r2r_cold`` key.
+        snapshot["clr_r2r_cold"] = summary["cold"]
+        return
+    elif backend == "clr_nativeaot":
+        warm_key, cold_key = "clr_nativeaot_warm", "clr_nativeaot_cold"
+    elif backend == "llvm_phaseb":
+        warm_key, cold_key = "llvm_phaseb_warm", "llvm_phaseb_cold"
+    else:
+        warm_key, cold_key = f"{backend}_warm", f"{backend}_cold"
+    snapshot[warm_key] = summary["warm"]
+    snapshot[cold_key] = summary["cold"]
+
+
 def _current_commit_short() -> str:
     import subprocess
 
@@ -5247,11 +6154,37 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ingest-bench-json", type=Path, action="append", default=[])
     parser.add_argument("--ingest-nofib-json", type=Path, default=None)
     parser.add_argument("--ingest-graal-nofib-json", type=Path, default=None)
+    parser.add_argument("--ingest-clr-bench-json", type=Path, action="append",
+                        default=[],
+                        help="ingest CoreCLR 10 (RyuJIT) campaign JSON "
+                        "(runtime clr/clr_net10); merges per-cell "
+                        "clr_net10/clr_r2r ratios without touching JVM cells")
+    parser.add_argument("--ingest-clr-aot-bench-json", type=Path,
+                        action="append", default=[],
+                        help="ingest NativeAOT campaign JSON "
+                        "(runtime clr_nativeaot/nativeaot); merges per-cell "
+                        "clr_nativeaot ratios without touching JVM cells")
+    parser.add_argument("--ingest-clr-nofib-json", type=Path, default=None,
+                        help="ingest CoreCLR NoFib JSON into "
+                        "snapshot['clr_nofib_summary']")
+    parser.add_argument("--ingest-llvm-bench-json", type=Path, action="append",
+                        default=[],
+                        help="ingest LLVM Phase B campaign JSON "
+                        "(runtime llvm_phaseb/llvm); merges per-cell "
+                        "llvm_phaseb ratios without touching JVM cells")
+    parser.add_argument("--ingest-llvm-nofib-json", type=Path, default=None,
+                        help="ingest LLVM Phase B NoFib JSON into "
+                        "snapshot['llvm_phaseb_nofib_summary']")
     parser.add_argument("--allow-partial-tier", action="store_true", default=False,
                         help="allow longitudinal --ingest-bench-json with a "
                         "partial --tier 1,2,3 summary (default rejects: "
                         "longitudinal snapshots require --tier all so "
                         "Tier-4 cells stay paired)")
+    parser.add_argument("--allow-partial-backend-cells", action="store_true",
+                        default=False,
+                        help="allow non-JVM backend ingests (CoreCLR/LLVM) "
+                        "with fewer than 39 resolved cells; without this "
+                        "flag partial backend subsets are rejected")
     parser.add_argument("--claim-target", action="append", default=[],
                         metavar="CELL[:MIN_DROP_PCT]",
                         help="named sentinel cell that must improve vs the reference "
@@ -5371,6 +6304,12 @@ def main(argv: list[str] | None = None) -> int:
             warm, cold = _snapshot_warm_cold(existing)
         else:
             warm, cold = {}, {}
+        if existing is not None:
+            graal_warm, graal_cold = _snapshot_backend_warm_cold(
+                existing, "graalvm")
+        else:
+            graal_warm, graal_cold = {}, {}
+        graal_failed_all: dict[str, set[str]] = {"warm": set(), "cold": set()}
         sources = []
         bench_env: dict = {}
         bench_noisy = False
@@ -5411,6 +6350,21 @@ def main(argv: list[str] | None = None) -> int:
             file_warm, file_cold = _split_bench_map(bench_cells_to_map(cells))
             warm.update(file_warm)
             cold.update(file_cold)
+            # GraalVM cells ride along in the same campaign JSON
+            # (runtime "graalvm"); they merge into per-cell graal keys so
+            # the head-to-head table can compare Temurin vs GraalVM over
+            # the exact intersection. Temurin-only files leave them alone.
+            graal_failed = backend_failed_cell_ids(cells, "graalvm")
+            for cell_id in graal_failed["warm"]:
+                graal_warm.pop(cell_id, None)
+                graal_failed_all["warm"].add(cell_id)
+            for cell_id in graal_failed["cold"]:
+                graal_cold.pop(cell_id, None)
+                graal_failed_all["cold"].add(cell_id)
+            graal_file_warm, graal_file_cold = _split_backend_map(
+                backend_cells_to_map(cells, "graalvm"))
+            graal_warm.update(graal_file_warm)
+            graal_cold.update(graal_file_cold)
         if existing is not None:
             for env_key in ("host", "ncpu", "max_loadavg_1m"):
                 if env_key not in bench_env and existing.get(env_key) is not None:
@@ -5444,6 +6398,60 @@ def main(argv: list[str] | None = None) -> int:
             max_loadavg_1m=bench_env.get("max_loadavg_1m"),
             noisy_host=bench_noisy if bench_env else None,
         )
+        # GraalVM per-cell keys + summaries ride on the rebuilt snapshot
+        # (only when GraalVM data is present, so Temurin-only histories
+        # stay byte-identical). All other backend keys/summaries carry
+        # over untouched from the existing snapshot.
+        if graal_warm or graal_cold:
+            _apply_backend_cells(
+                snapshot["cells"], "graalvm", graal_warm, graal_cold,
+                {"warm": set(), "cold": set()},
+            )
+            _store_backend_summaries(
+                snapshot, "graalvm", graal_warm, graal_cold)
+        if existing is not None:
+            for _bkey in (
+                    "clr_net10_warm", "clr_net10_cold", "clr_r2r_cold",
+                    "clr_nativeaot_warm", "clr_nativeaot_cold",
+                    "llvm_phaseb_warm", "llvm_phaseb_cold",
+                    "clr_nofib_summary", "llvm_phaseb_nofib_summary"):
+                if _bkey in existing and _bkey not in snapshot:
+                    snapshot[_bkey] = existing[_bkey]
+            if "graalvm_warm" in existing and not (graal_warm or graal_cold):
+                snapshot["graalvm_warm"] = existing["graalvm_warm"]
+            if "graalvm_cold" in existing and not (graal_warm or graal_cold):
+                snapshot["graalvm_cold"] = existing["graalvm_cold"]
+            # Backend per-cell keys survive the Temurin rebuild: the fresh
+            # cells only carry Temurin keys, so copy every backend slot
+            # from the existing snapshot (re-applied GraalVM maps win).
+            for _cell_id, _existing_entry in (existing.get("cells") or {}).items():
+                if not isinstance(_existing_entry, dict):
+                    continue
+                _entry = snapshot["cells"].get(_cell_id)
+                if not isinstance(_entry, dict):
+                    continue
+                for _backend in ("graalvm", "clr_net10", "clr_r2r",
+                                "clr_nativeaot", "llvm_phaseb"):
+                    _keys = _backend_cell_keys(_backend)
+                    for _slot in _keys.values():
+                        if (_slot in _existing_entry
+                                and _entry.get(_slot) is None):
+                            _entry[_slot] = _existing_entry[_slot]
+            # Failed GraalVM re-ingests clear stale per-cell keys that the
+            # carry-over above just restored.
+            _graal_keys = _backend_cell_keys("graalvm")
+            for _cell_id in graal_failed_all["warm"]:
+                _entry = snapshot["cells"].get(_cell_id)
+                if isinstance(_entry, dict):
+                    _entry[_graal_keys["warm_ratio"]] = None
+                    _entry[_graal_keys["warm_ms"]] = None
+                    _entry[_graal_keys["warm_native_ms"]] = None
+            for _cell_id in graal_failed_all["cold"]:
+                _entry = snapshot["cells"].get(_cell_id)
+                if isinstance(_entry, dict):
+                    _entry[_graal_keys["cold_ratio"]] = None
+                    _entry[_graal_keys["cold_ms"]] = None
+                    _entry[_graal_keys["cold_native_ms"]] = None
         if args.allow_plumbing_stage:
             method = snapshot.get("method")
             if not isinstance(method, dict):
@@ -5580,6 +6588,123 @@ def main(argv: list[str] | None = None) -> int:
         upsert_snapshot(history, snapshot)
         did_ingest = True
 
+    backend_ingest_plan: list[tuple[str, list]] = [
+        ("clr-bench", args.ingest_clr_bench_json, ["clr_net10", "clr_r2r"]),
+        ("clr-aot", args.ingest_clr_aot_bench_json, ["clr_nativeaot",
+                                                    "clr_r2r"]),
+        ("llvm", args.ingest_llvm_bench_json, ["llvm_phaseb"]),
+    ]
+    if any(paths for _, paths, _ in backend_ingest_plan):
+        if args.id is None:
+            print(
+                "perf_dashboard: --ingest-clr-bench-json / "
+                "--ingest-clr-aot-bench-json / --ingest-llvm-bench-json "
+                "require --id",
+                file=sys.stderr,
+            )
+            return 2
+        backend_existing = next(
+            (s for s in history.get("snapshots", [])
+             if s.get("id") == args.id),
+            None,
+        )
+        if backend_existing is not None:
+            backend_snapshot = backend_existing
+        else:
+            backend_snapshot = make_snapshot(
+                snapshot_id=args.id,
+                timestamp=args.timestamp or utc_now_iso(),
+                commit=args.commit or _current_commit_short(),
+                label=args.label or args.id,
+                warm={},
+                cold={},
+            )
+        if backend_snapshot.get("cells") is None:
+            backend_snapshot["cells"] = {}
+        # Per-backend accumulator maps, seeded from the existing snapshot
+        # so partial re-ingests merge instead of dropping prior cells.
+        backend_maps: dict[str, dict[str, dict]] = {}
+        for _, _, _backends in backend_ingest_plan:
+            for _backend in _backends:
+                if _backend not in backend_maps:
+                    _w, _c = _snapshot_backend_warm_cold(
+                        backend_snapshot, _backend)
+                    backend_maps[_backend] = {"warm": _w, "cold": _c}
+        backend_failed_all: dict[str, dict[str, set[str]]] = {}
+        for flag_name, flag_paths, flag_backends in backend_ingest_plan:
+            for bench_path in flag_paths:
+                bench_cells = load_bench_cells(bench_path)
+                for _backend in flag_backends:
+                    _failed = backend_failed_cell_ids(bench_cells, _backend)
+                    _acc = backend_failed_all.setdefault(
+                        _backend, {"warm": set(), "cold": set()})
+                    for _cell_id in _failed["warm"]:
+                        backend_maps[_backend]["warm"].pop(_cell_id, None)
+                        _acc["warm"].add(_cell_id)
+                    for _cell_id in _failed["cold"]:
+                        backend_maps[_backend]["cold"].pop(_cell_id, None)
+                        _acc["cold"].add(_cell_id)
+                    _mapped = backend_cells_to_map(bench_cells, _backend)
+                    _w, _c = _split_backend_map(_mapped)
+                    backend_maps[_backend]["warm"].update(_w)
+                    backend_maps[_backend]["cold"].update(_c)
+                    # A later file in the same batch can repair an earlier
+                    # failure: successfully (re-)ingested cells leave the
+                    # failed set so sequential single-file runs match.
+                    for _cell_id in _w:
+                        _acc["warm"].discard(_cell_id)
+                    for _cell_id in _c:
+                        _acc["cold"].discard(_cell_id)
+                method = backend_snapshot.get("method")
+                if not isinstance(method, dict):
+                    method = {}
+                    backend_snapshot["method"] = method
+                sources = method.get("backend_sources")
+                if not isinstance(sources, dict):
+                    sources = {}
+                    method["backend_sources"] = sources
+                seen = sources.get(flag_name)
+                if not isinstance(seen, list):
+                    seen = []
+                    sources[flag_name] = seen
+                seen.append(str(bench_path))
+        # Partial-subset guardrail: non-JVM backends must either resolve
+        # all 39 cells or pass --allow-partial-backend-cells. The JVM
+        # --tier all guardrail above is untouched.
+        for _, _, _backends in backend_ingest_plan:
+            for _backend in _backends:
+                _resolved = (len(set(backend_maps[_backend]["warm"])
+                                 | set(backend_maps[_backend]["cold"])))
+                if 0 < _resolved < EXPECTED_BACKEND_CELLS \
+                        and not args.allow_partial_backend_cells:
+                    print(
+                        "perf_dashboard: refusing partial backend ingest "
+                        f"for {_backend} with {_resolved}/"
+                        f"{EXPECTED_BACKEND_CELLS} resolved cells "
+                        "(pass --allow-partial-backend-cells to ingest "
+                        "a partial non-JVM subset)",
+                        file=sys.stderr,
+                    )
+                    return 2
+        for _, _, _backends in backend_ingest_plan:
+            for _backend in _backends:
+                _w = backend_maps[_backend]["warm"]
+                _c = backend_maps[_backend]["cold"]
+                _failed = backend_failed_all.get(_backend, {"warm": set(),
+                                                            "cold": set()})
+                if _w or _c or _failed["warm"] or _failed["cold"]:
+                    _apply_backend_cells(
+                        backend_snapshot["cells"], _backend, _w, _c,
+                        _failed,
+                    )
+                    _store_backend_summaries(
+                        backend_snapshot, _backend, _w, _c)
+        # Re-ingest invalidation for backend cells: entries whose backend
+        # keys all cleared back to None stay as explicit null slots (so
+        # SVG polylines skip them) without touching Temurin keys.
+        upsert_snapshot(history, backend_snapshot)
+        did_ingest = True
+
     if args.ingest_nofib_json is not None:
         target_id = args.nofib_into or args.id
         if target_id is None:
@@ -5679,6 +6804,69 @@ def main(argv: list[str] | None = None) -> int:
         try:
             attach_graal_nofib(
                 snapshot, graal_nofib_data,
+                allow_cross_host=args.allow_cross_host)
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        history["snapshots"] = sorted(
+            history["snapshots"],
+            key=lambda s: (s.get("timestamp", ""), s.get("id", "")),
+        )
+        did_ingest = True
+
+    for _nofib_flag, _nofib_path, _nofib_attach, _nofib_name in (
+        ("--ingest-clr-nofib-json", args.ingest_clr_nofib_json,
+         attach_clr_nofib, "clr"),
+        ("--ingest-llvm-nofib-json", args.ingest_llvm_nofib_json,
+         attach_llvm_nofib, "llvm"),
+    ):
+        if _nofib_path is None:
+            continue
+        target_id = args.nofib_into or args.id
+        if target_id is None:
+            if not history.get("snapshots"):
+                print(
+                    f"perf_dashboard: {_nofib_flag} requires --id, "
+                    "--nofib-into, or a non-empty history",
+                    file=sys.stderr,
+                )
+                return 2
+            target_id = history["snapshots"][-1]["id"]
+        snapshot = next(
+            (s for s in history.get("snapshots", []) if s.get("id") == target_id),
+            None,
+        )
+        if snapshot is None:
+            print(
+                f"perf_dashboard: no snapshot {target_id!r} for "
+                f"{_nofib_name} nofib ingest",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            _nofib_data = load_nofib_json(_nofib_path)
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        if (
+            _is_longitudinal_wave_id(target_id)
+            and not args.allow_cross_host
+            and not snapshot.get("host")
+        ):
+            nofib_host = _extract_nofib_host(_nofib_data)
+            expected_host = _canonical_wave_host(history, exclude_id=target_id)
+            if expected_host and nofib_host and nofib_host != expected_host:
+                print(
+                    "perf_dashboard: refusing cross-host longitudinal NoFib "
+                    f"ingest: nofib host {nofib_host!r} != expected wave "
+                    f"host {expected_host!r} (pass --allow-cross-host to "
+                    "override)",
+                    file=sys.stderr,
+                )
+                return 2
+        try:
+            _nofib_attach(
+                snapshot, _nofib_data,
                 allow_cross_host=args.allow_cross_host)
         except ValueError as exc:
             print(f"{exc}", file=sys.stderr)
