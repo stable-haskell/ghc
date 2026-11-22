@@ -1,0 +1,531 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Bounded small-step reference evaluator for 'MstgModule'.
+--
+-- Supports scalar recursion, algebraic data, 'MRegionVirtualCon',
+-- 'MTmcLoop', memoized thunks with a sharing counter, 'MAllocSingleEntry',
+-- 'MAllocSelector', 'MUnboxedReturn' and the @-O0@ base subset. Nodes
+-- that need machine memory or the RTS ('MManagedSlice',
+-- 'MMakeHaskellWeak', foreign calls) fail closed with a structured error.
+--
+-- @MstgCheck@ proves semantic equivalence (@eval raw == eval (opt raw)@)
+-- across 0, 1 and all 6 passes through this evaluator.
+module MstgEval
+  ( EvalValue (..)
+  , EvalError (..)
+  , evalModule
+  , evalModuleCount
+  , evalModuleNF
+  ) where
+
+import qualified Data.Map.Strict as Map
+import MstgAst
+
+-- | Weak-head-normal values. Thunk fields stay lazy behind 'VThunkRef'.
+data EvalValue
+  = VInt Integer
+  | VChar Integer
+  | VBytes String
+  | VFloatBits String
+  | VDoubleBits String
+  | VNullAddr
+  | VLabel String String
+  | VCon MstgIdent [EvalValue]
+  | VThunkRef Int
+  deriving (Eq, Show)
+
+-- | Structured evaluation failure.
+data EvalError = EvalError String
+  deriving (Eq, Show)
+
+type Addr = Int
+type LocalEnv = [(MstgIdent, Binding)]
+
+data Binding
+  = BVal EvalValue
+  | BThunk Addr
+  | BClosure [MstgBinder] MstgExpr LocalEnv
+
+data GlobalDef
+  = GClosure [MstgBinder] MstgExpr
+  | GThunk MstgExpr
+  | GCon MstgIdent [MstgArg]
+  | GSelector Int MstgIdent MstgArg
+  | GBytes String
+
+type GlobalEnv = [(MstgIdent, GlobalDef)]
+
+data ThunkState
+  = Unevaluated MstgExpr LocalEnv
+  | SelectorThunk Int MstgIdent MstgArg LocalEnv
+  | Evaluating
+  | Evaluated EvalValue
+
+data EvalStore = EvalStore
+  { stNext :: Addr
+  , stThunks :: Map.Map Addr ThunkState
+  , stForces :: Int
+  , stFuel :: Int
+  }
+
+newtype Eval a = Eval {unEval :: GlobalEnv -> EvalStore -> Either EvalError (a, EvalStore)}
+
+instance Functor Eval where
+  fmap f (Eval run) = Eval (\globals store -> case run globals store of
+    Left err -> Left err
+    Right (x, store2) -> Right (f x, store2))
+
+instance Applicative Eval where
+  pure x = Eval (\_ store -> Right (x, store))
+  Eval runF <*> Eval runX = Eval (\globals store -> case runF globals store of
+    Left err -> Left err
+    Right (f, store2) -> case runX globals store2 of
+      Left err -> Left err
+      Right (x, store3) -> Right (f x, store3))
+
+instance Monad Eval where
+  Eval run >>= k = Eval (\globals store -> case run globals store of
+    Left err -> Left err
+    Right (x, store2) -> unEval (k x) globals store2)
+
+throwE :: String -> Eval a
+throwE msg = Eval (\_ _ -> Left (EvalError msg))
+
+getStore :: Eval EvalStore
+getStore = Eval (\_ store -> Right (store, store))
+
+putStore :: EvalStore -> Eval ()
+putStore store = Eval (\_ _ -> Right ((), store))
+
+askGlobals :: Eval GlobalEnv
+askGlobals = Eval (\globals store -> Right (globals, store))
+
+burnFuel :: Eval ()
+burnFuel = do
+  store <- getStore
+  if stFuel store <= 0
+    then throwE "evaluation fuel exhausted (possible divergence)"
+    else putStore (store {stFuel = stFuel store - 1})
+
+allocThunk :: ThunkState -> Eval Addr
+allocThunk state = do
+  store <- getStore
+  let addr = stNext store
+  putStore (store {stNext = addr + 1, stThunks = Map.insert addr state (stThunks store)})
+  return addr
+
+updateThunk :: Addr -> ThunkState -> Eval ()
+updateThunk addr state = do
+  store <- getStore
+  putStore (store {stThunks = Map.insert addr state (stThunks store)})
+
+lookupThunk :: Addr -> Eval ThunkState
+lookupThunk addr = do
+  store <- getStore
+  case Map.lookup addr (stThunks store) of
+    Just state -> return state
+    Nothing -> throwE "unknown thunk address"
+
+bumpForces :: Eval ()
+bumpForces = do
+  store <- getStore
+  putStore (store {stForces = stForces store + 1})
+
+-- Literals.
+
+litValue :: MstgLit -> Eval EvalValue
+litValue lit = case lit of
+  NumberLit _ text -> case readDecimal text of
+    Just n -> return (VInt n)
+    Nothing -> throwE ("bad number literal: " ++ text)
+  CharLit text -> case readDecimal text of
+    Just n -> return (VChar n)
+    Nothing -> throwE ("bad char literal: " ++ text)
+  StringLit bytes -> return (VBytes bytes)
+  NullAddrLit -> return VNullAddr
+  FloatBits bits -> return (VFloatBits bits)
+  DoubleBits bits -> return (VDoubleBits bits)
+  RubbishLit _ -> throwE "rubbish literal has no value"
+  LabelLit name what -> return (VLabel name what)
+
+readDecimal :: String -> Maybe Integer
+readDecimal text = case text of
+  ('-' : rest) | validDigits rest -> Just (0 - read rest)
+  _ | validDigits text -> Just (read text)
+  _ -> Nothing
+  where
+    validDigits "0" = True
+    validDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
+    validDigits _ = False
+
+-- Forcing and application.
+
+forceVal :: EvalValue -> Eval EvalValue
+forceVal (VThunkRef addr) = forceAddr addr
+forceVal val = return val
+
+forceAddr :: Addr -> Eval EvalValue
+forceAddr addr = do
+  state <- lookupThunk addr
+  case state of
+    Evaluated val -> return val
+    Evaluating -> throwE "blackhole: infinite loop in thunk"
+    Unevaluated expr env -> do
+      updateThunk addr Evaluating
+      burnFuel
+      val <- evalExpr env expr
+      updateThunk addr (Evaluated val)
+      bumpForces
+      return val
+    SelectorThunk field con scrut env -> do
+      updateThunk addr Evaluating
+      burnFuel
+      scrutVal <- forceVal =<< evalArg env scrut
+      case scrutVal of
+        VCon con2 vals
+          | con2 == con && field >= 0 && field < length vals -> do
+              val <- forceVal (vals !! field)
+              updateThunk addr (Evaluated val)
+              bumpForces
+              return val
+        VCon _ _ -> throwE "selector: constructor mismatch"
+        _ -> throwE "selector: scrutinee is not a constructor"
+
+evalArg :: LocalEnv -> MstgArg -> Eval EvalValue
+evalArg env arg = case arg of
+  MLitArg lit -> litValue lit
+  MVarArg ident -> case lookup ident env of
+    Just (BVal val) -> return val
+    Just (BThunk addr) -> return (VThunkRef addr)
+    Just (BClosure _ _ _) -> throwE "bare closure used as argument"
+    Nothing -> evalGlobalArg ident
+
+evalGlobalArg :: MstgIdent -> Eval EvalValue
+evalGlobalArg target = do
+  globals <- askGlobals
+  case lookup target globals of
+    Just (GThunk expr) -> do
+      addr <- allocThunk (Unevaluated expr [])
+      return (VThunkRef addr)
+    Just (GBytes bytes) -> return (VBytes bytes)
+    Just _ -> throwE "global function or constructor used as argument"
+    Nothing -> throwE "unknown global in argument"
+
+-- | Lazy argument binding: share thunks, keep values, defer the rest.
+bindArg :: LocalEnv -> MstgArg -> Eval Binding
+bindArg env arg = case arg of
+  MLitArg lit -> fmap BVal (litValue lit)
+  MVarArg ident -> case lookup ident env of
+    Just binding -> return binding
+    Nothing -> throwE "unbound variable in call argument"
+
+-- | Apply with pre-bound argument bindings (sharing-preserving).
+applyBindings :: [MstgBinder] -> MstgExpr -> LocalEnv -> [Binding] -> Eval EvalValue
+applyBindings params body closureEnv bindings
+  | length params /= length bindings = throwE "arity mismatch in application"
+  | otherwise = do
+      burnFuel
+      let env = zipWith (\binder binding -> (binderIdent binder, binding)) params bindings ++ closureEnv
+      evalExpr env body
+
+-- | Call by argument expressions: evaluated strictly in the CALLER's
+-- environment, then bound (thunks shared, values kept, rest deferred).
+applyClosure :: [MstgBinder] -> MstgExpr -> LocalEnv -> LocalEnv -> [MstgArg] -> Eval EvalValue
+applyClosure params body closureEnv callerEnv args = do
+  bindings <- mapM (bindArg callerEnv) args
+  applyBindings params body closureEnv bindings
+
+callGlobal :: MstgIdent -> [MstgArg] -> LocalEnv -> Eval EvalValue
+callGlobal fun args env = do
+  globals <- askGlobals
+  case lookup fun globals of
+    Just (GClosure params body)
+      | length params == length args -> applyClosure params body [] env args
+      | otherwise -> throwE "arity mismatch in global application"
+    Just (GThunk expr)
+      | null args -> forceVal =<< evalExpr [] expr
+      | otherwise -> throwE "thunk applied to arguments"
+    Just (GCon con conArgs)
+      | null args -> fmap (VCon con) (mapM (evalArg env) conArgs)
+      | otherwise -> throwE "constructor applied to arguments"
+    Just (GSelector field con scrut)
+      | null args -> do
+          addr <- allocThunk (SelectorThunk field con scrut env)
+          forceAddr addr
+      | otherwise -> throwE "selector applied to arguments"
+    Just (GBytes bytes)
+      | null args -> return (VBytes bytes)
+      | otherwise -> throwE "bytes applied to arguments"
+    Nothing -> throwE "unknown function"
+
+applyFun :: LocalEnv -> MstgIdent -> [MstgArg] -> Eval EvalValue
+applyFun env fun args = case lookup fun env of
+  Just (BClosure params body closureEnv) -> applyClosure params body closureEnv env args
+  Just (BThunk addr)
+    | null args -> forceAddr addr
+    | otherwise -> throwE "thunk applied to arguments"
+  Just (BVal _) -> throwE "value applied as function"
+  Nothing -> callGlobal fun args env
+
+-- | Call by already-bound values (used by TMC element mapping, where head
+-- values may be shared thunks that must not be re-wrapped).
+applyFunVal :: LocalEnv -> MstgIdent -> [Binding] -> Eval EvalValue
+applyFunVal env fun bindings = case lookup fun env of
+  Just (BClosure params body closureEnv) -> applyBindings params body closureEnv bindings
+  Just (BThunk addr)
+    | null bindings -> forceAddr addr
+    | otherwise -> throwE "thunk applied to arguments"
+  Just (BVal _) -> throwE "value applied as function"
+  Nothing -> do
+    globals <- askGlobals
+    case lookup fun globals of
+      Just (GClosure params body) -> applyBindings params body [] bindings
+      Just (GThunk expr)
+        | null bindings -> forceVal =<< evalExpr [] expr
+        | otherwise -> throwE "thunk applied to arguments"
+      _ -> throwE "unknown function for value application"
+
+toBinding :: EvalValue -> Binding
+toBinding (VThunkRef addr) = BThunk addr
+toBinding val = BVal val
+
+-- Primitive operations over forced integers.
+
+evalPrimOp :: String -> [EvalValue] -> Eval EvalValue
+evalPrimOp name vals = case (name, vals) of
+  ("+#", [VInt a, VInt b]) -> return (VInt (a + b))
+  ("-#", [VInt a, VInt b]) -> return (VInt (a - b))
+  ("*#", [VInt a, VInt b]) -> return (VInt (a * b))
+  ("==#", [VInt a, VInt b]) -> return (VInt (if a == b then 1 else 0))
+  ("/=#", [VInt a, VInt b]) -> return (VInt (if a /= b then 1 else 0))
+  ("<#", [VInt a, VInt b]) -> return (VInt (if a < b then 1 else 0))
+  ("<=#", [VInt a, VInt b]) -> return (VInt (if a <= b then 1 else 0))
+  (">#", [VInt a, VInt b]) -> return (VInt (if a > b then 1 else 0))
+  (">=#", [VInt a, VInt b]) -> return (VInt (if a >= b then 1 else 0))
+  ("negateInt#", [VInt a]) -> return (VInt (0 - a))
+  _ -> throwE ("unsupported primop or operand: " ++ name)
+
+-- Case matching.
+
+matchAlts :: EvalValue -> MstgBinder -> [MstgAlt] -> LocalEnv -> Eval EvalValue
+matchAlts scrut binder alts env = go alts
+  where
+    go [] = throwE "no matching case alternative"
+    go (MstgAlt con binders rhs : rest) = case con of
+      MDefaultAlt -> case binders of
+        [] -> evalExpr env rhs
+        [single] -> evalExpr ((binderIdent single, BVal scrut) : (binderIdent binder, BVal scrut) : env) rhs
+        _ -> throwE "default alternative binds at most one variable"
+      MDataAlt want -> case scrut of
+        VCon got vals
+          | got == want && length binders == length vals ->
+              evalExpr (zipWith (\b v -> (binderIdent b, toBinding v)) binders vals ++ (binderIdent binder, BVal scrut) : env) rhs
+          | got == want -> throwE "constructor alternative arity mismatch"
+          | otherwise -> go rest
+        _ -> throwE "data alternative against non-constructor scrutinee"
+      MLitAlt lit -> do
+        want <- litValue lit
+        if want == scrut
+          then case binders of
+            [] -> evalExpr ((binderIdent binder, BVal scrut) : env) rhs
+            _ -> throwE "literal alternative binds no variables"
+          else go rest
+
+-- Expression evaluation (results are in WHNF).
+
+evalExpr :: LocalEnv -> MstgExpr -> Eval EvalValue
+evalExpr env expr = case expr of
+  MApp fun args -> applyFun env fun args
+  -- A bare variable occurrence evaluates its binding: values come back
+  -- directly, thunks are forced (with sharing), and only genuinely
+  -- unbound locals fall through to the top-level link-time environment.
+  MVar ident -> case lookup ident env of
+    Just (BVal val) -> return val
+    Just (BThunk addr) -> forceAddr addr
+    Just (BClosure _ _ _) -> throwE "bare closure used as value"
+    Nothing -> callGlobal ident [] env
+  MLit lit -> litValue lit
+  MCon con args -> fmap (VCon con) (mapM (evalArg env) args)
+  MOp op args _ _ -> case op of
+    MPrimOp name -> do
+      vals <- mapM (\arg -> forceVal =<< evalArg env arg) args
+      evalPrimOp name vals
+    _ -> throwE "only primops evaluate (no foreign or primcall)"
+  MCase scrut binder _ alts -> do
+    scrutVal <- forceVal =<< evalExpr env scrut
+    matchAlts scrutVal binder alts env
+  MLet rec binds body -> evalLet rec binds body env
+  MLetNoEscape rec binds body -> evalLet rec binds body env
+  MTick _ body -> evalExpr env body
+  MDirectCall fun args _ -> applyFun env fun args
+  MPureRecCall fun args _ _ -> applyFun env fun args
+  MUnboxedReturn con args -> fmap (VCon con) (mapM (evalArg env) args)
+  MAllocCon _ con args -> fmap (VCon con) (mapM (evalArg env) args)
+  MAllocSelector field con scrut -> do
+    addr <- allocThunk (SelectorThunk field con scrut env)
+    forceAddr addr
+  MSpeculativeEval _ fast _ -> evalExpr env fast
+  MRegionVirtualCon con args -> fmap (VCon con) (mapM (evalArg env) args)
+  MTmcLoop _ input nil cons elemFn _ -> evalTmc env input nil cons elemFn
+  MManagedSlice _ _ _ -> throwE "cannot evaluate ManagedSlice (needs machine memory)"
+  MSimdCountedLoop _ idx bound body -> evalSimd env idx bound body
+  MMakeHaskellWeak _ _ _ -> throwE "cannot evaluate MakeHaskellWeak (needs RTS)"
+  MChargeBytes _ body -> evalExpr env body
+
+-- | Recursive lets tie the knot in two phases: closure values capture the
+-- full extended environment lazily, thunk addresses are reserved up front
+-- (so siblings can reference each other), thunk states are installed
+-- against the full environment, and constructor values evaluate against
+-- everything but sibling constructors (clean 'unbound variable' failure
+-- instead of a black hole).
+evalLet :: Bool -> [MstgBind] -> MstgExpr -> LocalEnv -> Eval EvalValue
+evalLet _ binds body env = do
+  addrs <- mapM (const (allocThunk Evaluating)) thunkBinds
+  let thunkEntries = [(binderIdent binder, BThunk addr) | (MstgBind binder _, addr) <- zip thunkBinds addrs]
+      envMid = thunkEntries ++ env
+  conEntries <- mapM (evalConEntry envMid) conBinds
+  let envFull = closureEntries ++ thunkEntries ++ conEntries ++ env
+      closureEntries =
+        [(name, BClosure params cbody envFull) | (name, params, cbody) <- closureTriples]
+  mapM_ (installThunk envFull) (zip thunkBinds addrs)
+  evalExpr envFull body
+  where
+    closureTriples =
+      [(binderIdent binder, params, cbody)
+      | MstgBind binder (MClosure _ _ _ params@(_ : _) cbody _ _) <- binds
+      ]
+    thunkBinds =
+      [bind | bind@(MstgBind _ rhs) <- binds, isThunkRhs rhs]
+    conBinds =
+      [(binderIdent binder, con, args)
+      | MstgBind binder (MConRhs _ con args _) <- binds
+      ]
+    isThunkRhs (MClosure _ _ _ [] _ _ _) = True
+    isThunkRhs (MThunk _) = True
+    isThunkRhs (MSingleEntry _) = True
+    isThunkRhs (MSelector _ _ _) = True
+    isThunkRhs _ = False
+    installThunk fullEnv (MstgBind _ rhs, addr) = updateThunk addr (thunkState fullEnv rhs)
+    thunkState fullEnv rhs = case rhs of
+      MClosure _ _ _ [] cbody _ _ -> Unevaluated cbody fullEnv
+      MThunk thunkBody -> Unevaluated thunkBody fullEnv
+      MSingleEntry singleBody -> Unevaluated singleBody fullEnv
+      MSelector field con scrut -> SelectorThunk field con scrut fullEnv
+      _ -> Evaluating
+    evalConEntry midEnv (name, con, args) = do
+      vals <- mapM (evalArg midEnv) args
+      return (name, BVal (VCon con vals))
+
+-- | Destination-passing loop over an algebraic spine: @nil@ is evaluated
+-- once and compared structurally; cons cells are rebuilt with mapped heads.
+-- Element and tail values thread through directly (shared thunks stay
+-- shared), never round-tripped through synthetic arguments.
+evalTmc :: LocalEnv -> MstgArg -> MstgExpr -> MstgIdent -> MstgIdent -> Eval EvalValue
+evalTmc env input nil cons elemFn = do
+  nilVal <- forceVal =<< evalExpr env nil
+  let loopVal val = do
+        burnFuel
+        forced <- forceVal val
+        if forced == nilVal
+          then return nilVal
+          else case forced of
+            VCon got (headVal : tailVal : _)
+              | got == cons -> do
+                  mapped <- applyFunVal env elemFn [toBinding headVal]
+                  rest <- loopVal tailVal
+                  return (VCon cons [mapped, rest])
+            VCon _ _ -> throwE "TMC loop over non-cons spine"
+            _ -> throwE "TMC loop over non-constructor value"
+  loopVal =<< evalArg env input
+
+-- | Counted loop: run the body for each index (forced, discarded) and
+-- return the final bound, matching the @lowerSimd@ worker semantics.
+evalSimd :: LocalEnv -> MstgBinder -> MstgArg -> MstgExpr -> Eval EvalValue
+evalSimd env idx bound body = do
+  boundVal <- forceVal =<< evalArg env bound
+  case boundVal of
+    VInt n -> do
+      mapM_ (\i -> burnFuel >> (forceVal =<< evalExpr ((binderIdent idx, BVal (VInt i)) : env) body)) [0 .. n - 1]
+      return (VInt n)
+    _ -> throwE "SIMD loop bound is not an integer"
+
+-- Top-level entry points.
+
+globalEnv :: MstgModule -> GlobalEnv
+globalEnv mm = concatMap itemDefs (mstgItems mm)
+  where
+    itemDefs (MBindGroup _ binds) = map bindDef binds
+    itemDefs (MStringItem binder bytes) = [(binderIdent binder, GBytes bytes)]
+    bindDef (MstgBind binder rhs) = case rhs of
+      MClosure _ _ _ [] body _ _ -> (binderIdent binder, GThunk body)
+      MClosure _ _ _ params body _ _ -> (binderIdent binder, GClosure params body)
+      MConRhs _ con args _ -> (binderIdent binder, GCon con args)
+      MThunk body -> (binderIdent binder, GThunk body)
+      MSingleEntry body -> (binderIdent binder, GThunk body)
+      MSelector field con scrut -> (binderIdent binder, GSelector field con scrut)
+
+initialStore :: EvalStore
+initialStore = EvalStore 0 Map.empty 0 10000000
+
+-- | Evaluate a top-level closure applied to argument values.
+evalModule :: MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError EvalValue
+evalModule mm entry args = fmap fst (evalModuleCount mm entry args)
+
+-- | Evaluate to normal form: the weak-head-normal result with every nested
+-- thunk field forced ('VCon' spines are fully evaluated, sharing
+-- memoized thunks). Total only for finite values; the weak-head-normal
+-- entry points stay lazy behind 'VThunkRef' by design.
+evalModuleNF :: MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError EvalValue
+evalModuleNF mm entry args = case entryExpr globals entry args of
+  Left err -> Left err
+  Right (env, expr) -> case unEval (evalExpr env expr) globals initialStore of
+    Left err -> Left err
+    Right (val, store) -> case unEval (forceDeep val) globals store of
+      Left err -> Left err
+      Right (nf, _) -> Right nf
+  where
+    globals = globalEnv mm
+
+-- | Deep-forcing traversal over an evaluated value.
+forceDeep :: EvalValue -> Eval EvalValue
+forceDeep val = do
+  forced <- forceVal val
+  case forced of
+    VCon con vals -> VCon con <$> mapM forceDeep vals
+    other -> return other
+
+-- | Evaluate and report the total number of computed (non-cached) thunk
+-- forces alongside the value. A shared @diamond@ thunk forced twice
+-- through one binding reports exactly one computation.
+evalModuleCount :: MstgModule -> MstgIdent -> [EvalValue] -> Either EvalError (EvalValue, Int)
+evalModuleCount mm entry args = case entryExpr globals entry args of
+  Left err -> Left err
+  Right (env, expr) -> case unEval (evalExpr env expr) globals initialStore of
+    Left err -> Left err
+    Right (val, store) -> Right (val, stForces store)
+  where
+    globals = globalEnv mm
+
+-- | Resolve a top-level entry applied to argument values to the local
+-- environment and expression to evaluate. Function entries bind their
+-- parameters; nullary data, selector, bytes and thunk entries (CAFs and
+-- 'single-entry-selector' projections) evaluate their right-hand side in
+-- the empty local environment, mirroring 'callGlobal'.
+entryExpr :: GlobalEnv -> MstgIdent -> [EvalValue] -> Either EvalError (LocalEnv, MstgExpr)
+entryExpr globals entry args = case lookup entry globals of
+  Just (GClosure params body)
+    | length params == length args ->
+        Right (zipWith (\binder val -> (binderIdent binder, BVal val)) params args, body)
+    | otherwise -> Left (EvalError "entry arity mismatch")
+  Just (GThunk expr)
+    | null args -> Right ([], expr)
+    | otherwise -> Left (EvalError "thunk entry applied to arguments")
+  Just (GCon con conArgs)
+    | null args -> Right ([], MCon con conArgs)
+    | otherwise -> Left (EvalError "data entry applied to arguments")
+  Just (GSelector field con scrut)
+    | null args -> Right ([], MAllocSelector field con scrut)
+    | otherwise -> Left (EvalError "selector entry applied to arguments")
+  Just (GBytes bytes)
+    | null args -> Right ([], MLit (StringLit bytes))
+    | otherwise -> Left (EvalError "bytes entry applied to arguments")
+  Nothing -> Left (EvalError "unknown entry point")

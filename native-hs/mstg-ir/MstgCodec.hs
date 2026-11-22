@@ -1,0 +1,1681 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Lossless dual wire projections for 'MstgModule':
+--
+-- * @.bmstg@: compact deterministic tagged binary framing
+--   (@BMSTG\x03\x00\x00@ magic, version check, bounds-checked decoding).
+-- * @.mstg@: canonical deterministic S-expression text (UTF-8,
+--   human-readable and @creduce@-friendly).
+--
+-- CI invariant (a): @thawBinary (freezeBinary m) == Right m@,
+-- @thawText (freezeText m) == Right m@, and @freezeBinary@ is deterministic.
+module MstgCodec
+  ( freezeBinary
+  , thawBinary
+  , freezeText
+  , thawText
+  , binaryMagic
+  , stringToUtf8
+  , utf8ToString
+  ) where
+
+import Data.Bits (shiftL, shiftR, (.&.), (.|.))
+import Data.Char (chr, ord)
+import Data.Word (Word8, Word64)
+import qualified Data.ByteString as BS
+import Jstg.Json (JVal (..))
+import MstgAst
+
+-- | Binary framing magic: @BMSTG@ + major @3@ + two zero bytes.
+binaryMagic :: BS.ByteString
+binaryMagic = BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00]
+
+-- Binary encoding (list-of-bytes builder; decoded via explicit cursor).
+
+putU64 :: Word64 -> [Word8]
+putU64 n
+  | n < 128 = [fromIntegral n]
+  | otherwise = (fromIntegral ((n .&. 0x7F) .|. 0x80)) : putU64 (n `shiftR` 7)
+
+putLen :: Int -> [Word8]
+putLen = putU64 . fromIntegral
+
+-- | Unbounded integers: sign byte followed by big-endian magnitude bytes
+-- with a ULEB length prefix.
+putInteger :: Integer -> [Word8]
+putInteger n =
+  let (sign, mag) = if n < 0 then (1 :: Word8, negToPos n) else (0, n)
+      bytes = magBytes mag
+   in sign : putU64 (fromIntegral (length bytes)) ++ bytes
+  where
+    negToPos x = 0 - x
+    magBytes 0 = []
+    magBytes m = magBytes (m `shiftR` 8) ++ [fromIntegral (m .&. 0xFF)]
+
+putInt :: Int -> [Word8]
+putInt = putInteger . toInteger
+
+putString :: String -> [Word8]
+putString text = putLen (length encoded) ++ encoded
+  where
+    encoded = concatMap utf8Char text
+
+utf8Char :: Char -> [Word8]
+utf8Char c =
+  let n = ord c
+   in if n < 0x80
+        then [fromIntegral n]
+        else
+          if n < 0x800
+            then [fromIntegral (0xC0 .|. (n `shiftR` 6)), cont n]
+            else
+              if n < 0x10000
+                then [fromIntegral (0xE0 .|. (n `shiftR` 12)), cont (n `shiftR` 6), cont n]
+                else [fromIntegral (0xF0 .|. (n `shiftR` 18)), cont (n `shiftR` 12), cont (n `shiftR` 6), cont n]
+  where
+    cont n = fromIntegral (0x80 .|. (n .&. 0x3F))
+
+putBool :: Bool -> [Word8]
+putBool True = [1]
+putBool False = [0]
+
+putMaybe :: (a -> [Word8]) -> Maybe a -> [Word8]
+putMaybe _ Nothing = [0]
+putMaybe put (Just x) = [1] ++ put x
+
+putList :: (a -> [Word8]) -> [a] -> [Word8]
+putList put xs = putLen (length xs) ++ concatMap put xs
+
+putPair :: (a -> [Word8]) -> (b -> [Word8]) -> (a, b) -> [Word8]
+putPair putA putB (a, b) = putA a ++ putB b
+
+putTag :: Word8 -> [Word8]
+putTag = (: [])
+
+putIdent :: MstgIdent -> [Word8]
+putIdent ident =
+  putMaybe putString (miUnit ident)
+    ++ putMaybe putString (miModule ident)
+    ++ putString (miNamespace ident)
+    ++ putString (miName ident)
+    ++ putMaybe putString (miParent ident)
+    ++ putMaybe putInteger (miOrdinal ident)
+
+putRep :: MstgRep -> [Word8]
+putRep = putString . repSpelling
+
+putBinder :: MstgBinder -> [Word8]
+putBinder binder =
+  putIdent (binderIdent binder)
+    ++ putList putRep (binderReps binder)
+    ++ putMaybe putBool (binderExported binder)
+
+putLit :: MstgLit -> [Word8]
+putLit lit = case lit of
+  NumberLit typ text -> putTag 0 ++ putString typ ++ putString text
+  CharLit text -> putTag 1 ++ putString text
+  StringLit bytes -> putTag 2 ++ putString bytes
+  NullAddrLit -> putTag 3
+  FloatBits bits -> putTag 4 ++ putString bits
+  DoubleBits bits -> putTag 5 ++ putString bits
+  RubbishLit reps -> putTag 6 ++ putList putRep reps
+  LabelLit name what -> putTag 7 ++ putString name ++ putString what
+
+putOp :: MstgOp -> [Word8]
+putOp op = case op of
+  MPrimOp name -> putTag 0 ++ putString name
+  MPrimCall label unit -> putTag 1 ++ putString label ++ putString unit
+  MForeignDynamic conv safety -> putTag 2 ++ putString conv ++ putString safety
+  MForeignStatic conv safety label isFunc -> putTag 3 ++ putString conv ++ putString safety ++ putString label ++ putBool isFunc
+
+putArg :: MstgArg -> [Word8]
+putArg arg = case arg of
+  MVarArg ident -> putTag 0 ++ putIdent ident
+  MLitArg lit -> putTag 1 ++ putLit lit
+
+putAltType :: MstgAltType -> [Word8]
+putAltType altType = case altType of
+  MPolyAlt -> putTag 0
+  MMultiAlt arity -> putTag 1 ++ putInteger arity
+  MAlgAlt tycon -> putTag 2 ++ putIdent tycon
+  MPrimAlt rep -> putTag 3 ++ putRep rep
+
+putAltCon :: MstgAltCon -> [Word8]
+putAltCon altCon = case altCon of
+  MDefaultAlt -> putTag 0
+  MDataAlt con -> putTag 1 ++ putIdent con
+  MLitAlt lit -> putTag 2 ++ putLit lit
+
+putAlt :: MstgAlt -> [Word8]
+putAlt (MstgAlt con binders rhs) = putAltCon con ++ putList putBinder binders ++ putExpr rhs
+
+putPubMode :: PubMode -> [Word8]
+putPubMode mode = putTag (case mode of
+  InitPlain -> 0
+  PublishConRef -> 1
+  PublishSharedRelease -> 2)
+
+putExpr :: MstgExpr -> [Word8]
+putExpr expr = case expr of
+  MApp fun args -> putTag 0 ++ putIdent fun ++ putList putArg args
+  MVar ident -> putTag 1 ++ putIdent ident
+  MLit lit -> putTag 2 ++ putLit lit
+  MCon con args -> putTag 3 ++ putIdent con ++ putList putArg args
+  MOp op args reps tycon ->
+    putTag 4 ++ putOp op ++ putList putArg args ++ putList putRep reps ++ putMaybe putIdent tycon
+  MCase scrut binder altType alts ->
+    putTag 5 ++ putExpr scrut ++ putBinder binder ++ putAltType altType ++ putList putAlt alts
+  MLet rec binds body -> putTag 6 ++ putBool rec ++ putList putBind binds ++ putExpr body
+  MLetNoEscape rec binds body ->
+    putTag 7 ++ putBool rec ++ putList putBind binds ++ putExpr body
+  MTick tick body -> putTag 8 ++ putString tick ++ putExpr body
+  MDirectCall fun args reps -> putTag 9 ++ putIdent fun ++ putList putArg args ++ putList putRep reps
+  MPureRecCall fun args depth reps ->
+    putTag 10 ++ putIdent fun ++ putList putArg args ++ putInt depth ++ putList putRep reps
+  MUnboxedReturn con args -> putTag 11 ++ putIdent con ++ putList putArg args
+  MAllocCon mode con args -> putTag 12 ++ putPubMode mode ++ putIdent con ++ putList putArg args
+  MAllocSelector field con scrut ->
+    putTag 13 ++ putInt field ++ putIdent con ++ putArg scrut
+  MSpeculativeEval budget fast fallback ->
+    putTag 14 ++ putInt budget ++ putExpr fast ++ putExpr fallback
+  MRegionVirtualCon con args -> putTag 15 ++ putIdent con ++ putList putArg args
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    putTag 16 ++ putBinder hole ++ putArg input ++ putExpr nil
+      ++ putIdent cons ++ putIdent elemFn ++ putIdent tailFn
+  MManagedSlice owner off len ->
+    putTag 17 ++ putArg owner ++ putArg off ++ putArg len
+  MSimdCountedLoop width idx bound body ->
+    putTag 18 ++ putInt width ++ putBinder idx ++ putArg bound ++ putExpr body
+  MMakeHaskellWeak key val fin ->
+    putTag 19 ++ putArg key ++ putArg val ++ putMaybe putArg fin
+  MChargeBytes n body -> putTag 20 ++ putInteger n ++ putExpr body
+
+putRhs :: MstgRhs -> [Word8]
+putRhs rhs = case rhs of
+  MClosure update ccs free args body typeReps deadEnd ->
+    putTag 0 ++ putString update ++ putString ccs ++ putList putIdent free
+      ++ putList putBinder args ++ putExpr body ++ putMaybe (putList putRep) typeReps ++ putMaybe putBool deadEnd
+  MConRhs ccs con args ticks ->
+    putTag 1 ++ putString ccs ++ putIdent con ++ putList putArg args ++ putMaybe (putList putString) ticks
+  MThunk body -> putTag 2 ++ putExpr body
+  MSingleEntry body -> putTag 3 ++ putExpr body
+  MSelector field con scrut -> putTag 4 ++ putInt field ++ putIdent con ++ putArg scrut
+
+putBind :: MstgBind -> [Word8]
+putBind (MstgBind binder rhs) = putBinder binder ++ putRhs rhs
+
+putItem :: MstgItem -> [Word8]
+putItem item = case item of
+  MBindGroup rec binds -> putTag 0 ++ putBool rec ++ putList putBind binds
+  MStringItem binder bytes -> putTag 1 ++ putBinder binder ++ putString bytes
+
+putLayout :: MstgConLayout -> [Word8]
+putLayout layout = case layout of
+  FieldReps reps -> putTag 0 ++ putList putRep reps
+  UnboxedLayout kind -> putTag 1 ++ putString kind
+
+putDataCon :: MstgDataCon -> [Word8]
+putDataCon (MstgDataCon con tycon tag arity layout) =
+  putIdent con ++ putIdent tycon ++ putInteger tag ++ putInteger arity ++ putLayout layout
+
+putTyCon :: MstgTyCon -> [Word8]
+putTyCon (MstgTyCon tycon ctors) =
+  putIdent tycon ++ putList (putPair putIdent putInteger) ctors
+
+putExternal :: MstgExternal -> [Word8]
+putExternal (MstgExternal ident arity lf details reps deadEnd) =
+  putIdent ident ++ putInteger arity ++ putString lf ++ putString details
+    ++ putMaybe (putList putRep) reps ++ putMaybe putBool deadEnd
+
+putJVal :: JVal -> [Word8]
+putJVal val = case val of
+  JNull -> putTag 0
+  JBool False -> putTag 1
+  JBool True -> putTag 2
+  JNum text -> putTag 3 ++ putString text
+  JStr text -> putTag 4 ++ putString text
+  JArr vals -> putTag 5 ++ putList putJVal vals
+  JObj fields -> putTag 6 ++ putList (putPair putString putJVal) fields
+
+putModule :: MstgModule -> [Word8]
+putModule mm =
+  putString (mstgUnit mm)
+    ++ putString (mstgName mm)
+    ++ putString (mstgTarget mm)
+    ++ putString (mstgJstgVersion mm)
+    ++ putList (putPair putString putJVal) (mstgHeader mm)
+    ++ putList (putPair putString putString) (mstgAdvisory mm)
+    ++ putList putDataCon (mstgDataCons mm)
+    ++ putList putTyCon (mstgTyCons mm)
+    ++ putList putExternal (mstgExternals mm)
+    ++ putList putItem (mstgItems mm)
+
+-- | Deterministic binary freeze.
+freezeBinary :: MstgModule -> BS.ByteString
+freezeBinary mm = BS.pack (BS.unpack binaryMagic ++ putModule mm)
+
+-- | Strict UTF-8 packing shared by the text codecs and pipe tools.
+stringToUtf8 :: String -> BS.ByteString
+stringToUtf8 = BS.pack . concatMap utf8Char
+
+-- | Strict UTF-8 unpacking shared by the text codecs and pipe tools.
+utf8ToString :: BS.ByteString -> Either String String
+utf8ToString = utf8Decode . BS.unpack
+
+-- Binary decoding (explicit cursor, bounds-checked).
+
+data Cursor = Cursor BS.ByteString Int
+
+takeByte :: Cursor -> Either String (Word8, Cursor)
+takeByte (Cursor bytes pos)
+  | pos < BS.length bytes = Right (BS.index bytes pos, Cursor bytes (pos + 1))
+  | otherwise = Left "truncated .bmstg input"
+
+takeBytes :: Int -> Cursor -> Either String ([Word8], Cursor)
+takeBytes n cursor
+  | n < 0 = Left "negative .bmstg length"
+  | otherwise = go n cursor []
+  where
+    go 0 cur acc = Right (reverse acc, cur)
+    go k cur acc = do
+      (byte, cur2) <- takeByte cur
+      go (k - 1) cur2 (byte : acc)
+
+getU64 :: Cursor -> Either String (Word64, Cursor)
+getU64 cursor = do
+  (byte, cursor2) <- takeByte cursor
+  if byte < 128
+    then Right (fromIntegral byte, cursor2)
+    else do
+      (rest, cursor3) <- getU64 cursor2
+      let value = (rest `shiftL` 7) .|. fromIntegral (byte .&. 0x7F)
+      Right (value, cursor3)
+
+getLen :: Cursor -> Either String (Int, Cursor)
+getLen cursor = do
+  (n, cursor2) <- getU64 cursor
+  if n > fromIntegral (maxBound :: Int)
+    then Left ".bmstg length exceeds host Int"
+    else Right (fromIntegral n, cursor2)
+
+getInteger :: Cursor -> Either String (Integer, Cursor)
+getInteger cursor = do
+  (sign, cursor2) <- takeByte cursor
+  if sign > 1
+    then Left "invalid .bmstg integer sign"
+    else do
+      (len, cursor3) <- getU64 cursor2
+      (bytes, cursor4) <- takeBytes (fromIntegral len) cursor3
+      let mag = foldl (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
+      Right (if sign == 1 then 0 - mag else mag, cursor4)
+
+getInt :: Cursor -> Either String (Int, Cursor)
+getInt cursor = do
+  (n, cursor2) <- getInteger cursor
+  if n < toInteger (minBound :: Int) || n > toInteger (maxBound :: Int)
+    then Left ".bmstg Int out of host range"
+    else Right (fromInteger n, cursor2)
+
+getStr :: Cursor -> Either String (String, Cursor)
+getStr cursor = do
+  (len, cursor2) <- getLen cursor
+  (bytes, cursor3) <- takeBytes len cursor2
+  case utf8Decode bytes of
+    Left err -> Left err
+    Right text -> Right (text, cursor3)
+
+utf8Decode :: [Word8] -> Either String String
+utf8Decode [] = Right []
+utf8Decode (byte : rest)
+  | byte < 0x80 = fmap (chr (fromIntegral byte) :) (utf8Decode rest)
+  | byte .&. 0xE0 == 0xC0 = two byte rest
+  | byte .&. 0xF0 == 0xE0 = three byte rest
+  | byte .&. 0xF8 == 0xF0 = four byte rest
+  | otherwise = Left "invalid UTF-8 lead byte in .bmstg"
+  where
+    cont want input = case input of
+      (c : more) | c .&. 0xC0 == 0x80 -> Right (fromIntegral (c .&. 0x3F), more)
+      _ -> Left ("invalid UTF-8 continuation in .bmstg, want: " ++ want)
+    two byte0 input = do
+      (c1, more) <- cont "2-byte" input
+      let n = (fromIntegral (byte0 .&. 0x1F) `shiftL` 6) .|. c1 :: Int
+      if n < 0x80
+        then Left "overlong UTF-8 sequence in .bmstg"
+        else fmap (chr n :) (utf8Decode more)
+    three byte0 input = do
+      (c1, more1) <- cont "3-byte-1" input
+      (c2, more2) <- cont "3-byte-2" more1
+      let n = (fromIntegral (byte0 .&. 0x0F) `shiftL` 12) .|. (c1 `shiftL` 6) .|. c2 :: Int
+      if n < 0x800 || (n >= 0xD800 && n <= 0xDFFF)
+        then Left "invalid UTF-8 3-byte sequence in .bmstg"
+        else fmap (chr n :) (utf8Decode more2)
+    four byte0 input = do
+      (c1, more1) <- cont "4-byte-1" input
+      (c2, more2) <- cont "4-byte-2" more1
+      (c3, more3) <- cont "4-byte-3" more2
+      let n = (fromIntegral (byte0 .&. 0x07) `shiftL` 18) .|. (c1 `shiftL` 12) .|. (c2 `shiftL` 6) .|. c3 :: Int
+      if n < 0x10000 || n > 0x10FFFF
+        then Left "invalid UTF-8 4-byte sequence in .bmstg"
+        else fmap (chr n :) (utf8Decode more3)
+
+getBool :: Cursor -> Either String (Bool, Cursor)
+getBool cursor = do
+  (byte, cursor2) <- takeByte cursor
+  case byte of
+    0 -> Right (False, cursor2)
+    1 -> Right (True, cursor2)
+    _ -> Left "invalid .bmstg boolean"
+
+getMaybe :: (Cursor -> Either String (a, Cursor)) -> Cursor -> Either String (Maybe a, Cursor)
+getMaybe get cursor = do
+  (byte, cursor2) <- takeByte cursor
+  case byte of
+    0 -> Right (Nothing, cursor2)
+    1 -> do
+      (x, cursor3) <- get cursor2
+      Right (Just x, cursor3)
+    _ -> Left "invalid .bmstg Maybe tag"
+
+getList :: (Cursor -> Either String (a, Cursor)) -> Cursor -> Either String ([a], Cursor)
+getList get cursor = do
+  (len, cursor2) <- getLen cursor
+  go len cursor2 []
+  where
+    go 0 cur acc = Right (reverse acc, cur)
+    go k cur acc = do
+      (x, cur2) <- get cur
+      go (k - 1) cur2 (x : acc)
+
+getPair :: (Cursor -> Either String (a, Cursor)) -> (Cursor -> Either String (b, Cursor)) -> Cursor -> Either String ((a, b), Cursor)
+getPair getA getB cursor = do
+  (a, cursor2) <- getA cursor
+  (b, cursor3) <- getB cursor2
+  Right ((a, b), cursor3)
+
+
+
+getIdent :: Cursor -> Either String (MstgIdent, Cursor)
+getIdent cursor = do
+  (unit, c1) <- getMaybe getStr cursor
+  (modName, c2) <- getMaybe getStr c1
+  (ns, c3) <- getStr c2
+  (name, c4) <- getStr c3
+  (parent, c5) <- getMaybe getStr c4
+  (ordNum, c6) <- getMaybe getInteger c5
+  Right (MstgIdent unit modName ns name parent ordNum, c6)
+
+getRep :: Cursor -> Either String (MstgRep, Cursor)
+getRep cursor = do
+  (text, cursor2) <- getStr cursor
+  Right (MstgRep text, cursor2)
+
+getBinder :: Cursor -> Either String (MstgBinder, Cursor)
+getBinder cursor = do
+  (ident, c1) <- getIdent cursor
+  (reps, c2) <- getList getRep c1
+  (exported, c3) <- getMaybe getBool c2
+  Right (MstgBinder ident reps exported, c3)
+
+getLit :: Cursor -> Either String (MstgLit, Cursor)
+getLit cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> do
+      (typ, c2) <- getStr c1
+      (text, c3) <- getStr c2
+      Right (NumberLit typ text, c3)
+    1 -> do
+      (text, c2) <- getStr c1
+      Right (CharLit text, c2)
+    2 -> do
+      (bytes, c2) <- getStr c1
+      Right (StringLit bytes, c2)
+    3 -> Right (NullAddrLit, c1)
+    4 -> do
+      (bits, c2) <- getStr c1
+      Right (FloatBits bits, c2)
+    5 -> do
+      (bits, c2) <- getStr c1
+      Right (DoubleBits bits, c2)
+    6 -> do
+      (reps, c2) <- getList getRep c1
+      Right (RubbishLit reps, c2)
+    7 -> do
+      (name, c2) <- getStr c1
+      (what, c3) <- getStr c2
+      Right (LabelLit name what, c3)
+    _ -> Left ("unknown .bmstg literal tag: " ++ show tag)
+
+getOp :: Cursor -> Either String (MstgOp, Cursor)
+getOp cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> do
+      (name, c2) <- getStr c1
+      Right (MPrimOp name, c2)
+    1 -> do
+      (label, c2) <- getStr c1
+      (unit, c3) <- getStr c2
+      Right (MPrimCall label unit, c3)
+    2 -> do
+      (conv, c2) <- getStr c1
+      (safety, c3) <- getStr c2
+      Right (MForeignDynamic conv safety, c3)
+    3 -> do
+      (conv, c2) <- getStr c1
+      (safety, c3) <- getStr c2
+      (label, c4) <- getStr c3
+      (isFunc, c5) <- getBool c4
+      Right (MForeignStatic conv safety label isFunc, c5)
+    _ -> Left ("unknown .bmstg operation tag: " ++ show tag)
+
+getArg :: Cursor -> Either String (MstgArg, Cursor)
+getArg cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> do
+      (ident, c2) <- getIdent c1
+      Right (MVarArg ident, c2)
+    1 -> do
+      (lit, c2) <- getLit c1
+      Right (MLitArg lit, c2)
+    _ -> Left ("unknown .bmstg argument tag: " ++ show tag)
+
+getAltType :: Cursor -> Either String (MstgAltType, Cursor)
+getAltType cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> Right (MPolyAlt, c1)
+    1 -> do
+      (arity, c2) <- getInteger c1
+      Right (MMultiAlt arity, c2)
+    2 -> do
+      (tycon, c2) <- getIdent c1
+      Right (MAlgAlt tycon, c2)
+    3 -> do
+      (rep, c2) <- getRep c1
+      Right (MPrimAlt rep, c2)
+    _ -> Left ("unknown .bmstg alt-type tag: " ++ show tag)
+
+getAltCon :: Cursor -> Either String (MstgAltCon, Cursor)
+getAltCon cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> Right (MDefaultAlt, c1)
+    1 -> do
+      (con, c2) <- getIdent c1
+      Right (MDataAlt con, c2)
+    2 -> do
+      (lit, c2) <- getLit c1
+      Right (MLitAlt lit, c2)
+    _ -> Left ("unknown .bmstg alt-con tag: " ++ show tag)
+
+getAlt :: Cursor -> Either String (MstgAlt, Cursor)
+getAlt cursor = do
+  (con, c1) <- getAltCon cursor
+  (binders, c2) <- getList getBinder c1
+  (rhs, c3) <- getExpr c2
+  Right (MstgAlt con binders rhs, c3)
+
+getPubMode :: Cursor -> Either String (PubMode, Cursor)
+getPubMode cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> Right (InitPlain, c1)
+    1 -> Right (PublishConRef, c1)
+    2 -> Right (PublishSharedRelease, c1)
+    _ -> Left ("unknown .bmstg publication tag: " ++ show tag)
+
+getExpr :: Cursor -> Either String (MstgExpr, Cursor)
+getExpr cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> do
+      (fun, c2) <- getIdent c1
+      (args, c3) <- getList getArg c2
+      Right (MApp fun args, c3)
+    1 -> do
+      (ident, c2) <- getIdent c1
+      Right (MVar ident, c2)
+    2 -> do
+      (lit, c2) <- getLit c1
+      Right (MLit lit, c2)
+    3 -> do
+      (con, c2) <- getIdent c1
+      (args, c3) <- getList getArg c2
+      Right (MCon con args, c3)
+    4 -> do
+      (op, c2) <- getOp c1
+      (args, c3) <- getList getArg c2
+      (reps, c4) <- getList getRep c3
+      (tycon, c5) <- getMaybe getIdent c4
+      Right (MOp op args reps tycon, c5)
+    5 -> do
+      (scrut, c2) <- getExpr c1
+      (binder, c3) <- getBinder c2
+      (altType, c4) <- getAltType c3
+      (alts, c5) <- getList getAlt c4
+      Right (MCase scrut binder altType alts, c5)
+    6 -> do
+      (rec, c2) <- getBool c1
+      (binds, c3) <- getList getBind c2
+      (body, c4) <- getExpr c3
+      Right (MLet rec binds body, c4)
+    7 -> do
+      (rec, c2) <- getBool c1
+      (binds, c3) <- getList getBind c2
+      (body, c4) <- getExpr c3
+      Right (MLetNoEscape rec binds body, c4)
+    8 -> do
+      (tick, c2) <- getStr c1
+      (body, c3) <- getExpr c2
+      Right (MTick tick body, c3)
+    9 -> do
+      (fun, c2) <- getIdent c1
+      (args, c3) <- getList getArg c2
+      (reps, c4) <- getList getRep c3
+      Right (MDirectCall fun args reps, c4)
+    10 -> do
+      (fun, c2) <- getIdent c1
+      (args, c3) <- getList getArg c2
+      (depth, c4) <- getInt c3
+      (reps, c5) <- getList getRep c4
+      Right (MPureRecCall fun args depth reps, c5)
+    11 -> do
+      (con, c2) <- getIdent c1
+      (args, c3) <- getList getArg c2
+      Right (MUnboxedReturn con args, c3)
+    12 -> do
+      (mode, c2) <- getPubMode c1
+      (con, c3) <- getIdent c2
+      (args, c4) <- getList getArg c3
+      Right (MAllocCon mode con args, c4)
+    13 -> do
+      (field, c2) <- getInt c1
+      (con, c3) <- getIdent c2
+      (scrut, c4) <- getArg c3
+      Right (MAllocSelector field con scrut, c4)
+    14 -> do
+      (budget, c2) <- getInt c1
+      (fast, c3) <- getExpr c2
+      (fallback, c4) <- getExpr c3
+      Right (MSpeculativeEval budget fast fallback, c4)
+    15 -> do
+      (con, c2) <- getIdent c1
+      (args, c3) <- getList getArg c2
+      Right (MRegionVirtualCon con args, c3)
+    16 -> do
+      (hole, c2) <- getBinder c1
+      (input, c3) <- getArg c2
+      (nil, c4) <- getExpr c3
+      (cons, c5) <- getIdent c4
+      (elemFn, c6) <- getIdent c5
+      (tailFn, c7) <- getIdent c6
+      Right (MTmcLoop hole input nil cons elemFn tailFn, c7)
+    17 -> do
+      (owner, c2) <- getArg c1
+      (off, c3) <- getArg c2
+      (len, c4) <- getArg c3
+      Right (MManagedSlice owner off len, c4)
+    18 -> do
+      (width, c2) <- getInt c1
+      (idx, c3) <- getBinder c2
+      (bound, c4) <- getArg c3
+      (body, c5) <- getExpr c4
+      Right (MSimdCountedLoop width idx bound body, c5)
+    19 -> do
+      (key, c2) <- getArg c1
+      (val, c3) <- getArg c2
+      (fin, c4) <- getMaybe getArg c3
+      Right (MMakeHaskellWeak key val fin, c4)
+    20 -> do
+      (n, c2) <- getInteger c1
+      (body, c3) <- getExpr c2
+      Right (MChargeBytes n body, c3)
+    _ -> Left ("unknown .bmstg expression tag: " ++ show tag)
+
+getRhs :: Cursor -> Either String (MstgRhs, Cursor)
+getRhs cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> do
+      (update, c2) <- getStr c1
+      (ccs, c3) <- getStr c2
+      (free, c4) <- getList getIdent c3
+      (args, c5) <- getList getBinder c4
+      (body, c6) <- getExpr c5
+      (typeReps, c7) <- getMaybe (getList getRep) c6
+      (deadEnd, c8) <- getMaybe getBool c7
+      Right (MClosure update ccs free args body typeReps deadEnd, c8)
+    1 -> do
+      (ccs, c2) <- getStr c1
+      (con, c3) <- getIdent c2
+      (args, c4) <- getList getArg c3
+      (ticks, c5) <- getMaybe (getList getStr) c4
+      Right (MConRhs ccs con args ticks, c5)
+    2 -> do
+      (body, c2) <- getExpr c1
+      Right (MThunk body, c2)
+    3 -> do
+      (body, c2) <- getExpr c1
+      Right (MSingleEntry body, c2)
+    4 -> do
+      (field, c2) <- getInt c1
+      (con, c3) <- getIdent c2
+      (scrut, c4) <- getArg c3
+      Right (MSelector field con scrut, c4)
+    _ -> Left ("unknown .bmstg rhs tag: " ++ show tag)
+
+getBind :: Cursor -> Either String (MstgBind, Cursor)
+getBind cursor = do
+  (binder, c1) <- getBinder cursor
+  (rhs, c2) <- getRhs c1
+  Right (MstgBind binder rhs, c2)
+
+getItem :: Cursor -> Either String (MstgItem, Cursor)
+getItem cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> do
+      (rec, c2) <- getBool c1
+      (binds, c3) <- getList getBind c2
+      Right (MBindGroup rec binds, c3)
+    1 -> do
+      (binder, c2) <- getBinder c1
+      (bytes, c3) <- getStr c2
+      Right (MStringItem binder bytes, c3)
+    _ -> Left ("unknown .bmstg item tag: " ++ show tag)
+
+getLayout :: Cursor -> Either String (MstgConLayout, Cursor)
+getLayout cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> do
+      (reps, c2) <- getList getRep c1
+      Right (FieldReps reps, c2)
+    1 -> do
+      (kind, c2) <- getStr c1
+      Right (UnboxedLayout kind, c2)
+    _ -> Left ("unknown .bmstg layout tag: " ++ show tag)
+
+getDataCon :: Cursor -> Either String (MstgDataCon, Cursor)
+getDataCon cursor = do
+  (con, c1) <- getIdent cursor
+  (tycon, c2) <- getIdent c1
+  (tag, c3) <- getInteger c2
+  (arity, c4) <- getInteger c3
+  (layout, c5) <- getLayout c4
+  Right (MstgDataCon con tycon tag arity layout, c5)
+
+getTyCon :: Cursor -> Either String (MstgTyCon, Cursor)
+getTyCon cursor = do
+  (tycon, c1) <- getIdent cursor
+  (ctors, c2) <- getList (getPair getIdent getInteger) c1
+  Right (MstgTyCon tycon ctors, c2)
+
+getExternal :: Cursor -> Either String (MstgExternal, Cursor)
+getExternal cursor = do
+  (ident, c1) <- getIdent cursor
+  (arity, c2) <- getInteger c1
+  (lf, c3) <- getStr c2
+  (details, c4) <- getStr c3
+  (reps, c5) <- getMaybe (getList getRep) c4
+  (deadEnd, c6) <- getMaybe getBool c5
+  Right (MstgExternal ident arity lf details reps deadEnd, c6)
+
+getJVal :: Cursor -> Either String (JVal, Cursor)
+getJVal cursor = do
+  (tag, c1) <- takeByte cursor
+  case tag of
+    0 -> Right (JNull, c1)
+    1 -> Right (JBool False, c1)
+    2 -> Right (JBool True, c1)
+    3 -> do
+      (text, c2) <- getStr c1
+      Right (JNum text, c2)
+    4 -> do
+      (text, c2) <- getStr c1
+      Right (JStr text, c2)
+    5 -> do
+      (vals, c2) <- getList getJVal c1
+      Right (JArr vals, c2)
+    6 -> do
+      (fields, c2) <- getList (getPair getStr getJVal) c1
+      Right (JObj fields, c2)
+    _ -> Left ("unknown .bmstg JSON tag: " ++ show tag)
+
+getModule :: Cursor -> Either String (MstgModule, Cursor)
+getModule cursor = do
+  (unit, c1) <- getStr cursor
+  (name, c2) <- getStr c1
+  (target, c3) <- getStr c2
+  (jstgVersion, c4) <- getStr c3
+  (header, c5) <- getList (getPair getStr getJVal) c4
+  (advisory, c6) <- getList (getPair getStr getStr) c5
+  (datacons, c7) <- getList getDataCon c6
+  (tycons, c8) <- getList getTyCon c7
+  (externals, c9) <- getList getExternal c8
+  (items, c10) <- getList getItem c9
+  Right
+    ( MstgModule unit name target jstgVersion header advisory datacons
+        tycons externals items
+    , c10
+    )
+
+-- | Bounds-checked binary thaw: magic + version check, then exactly one
+-- module with no trailing bytes.
+thawBinary :: BS.ByteString -> Either String MstgModule
+thawBinary bytes
+  | BS.take (BS.length binaryMagic) bytes /= binaryMagic = Left "bad .bmstg magic"
+  | otherwise = do
+      (mm, Cursor _ pos) <- getModule (Cursor bytes (BS.length binaryMagic))
+      if pos == BS.length bytes
+        then Right mm
+        else Left "trailing bytes after .bmstg module"
+
+-- Canonical S-expression text codec.
+
+data SExp
+  = SSym String
+  | SStr String
+  | SInt Integer
+  | SLst [SExp]
+  deriving (Eq, Show)
+
+renderText :: MstgModule -> String
+renderText mm = render 0 (encodeModule mm) ++ "\n"
+
+render :: Int -> SExp -> String
+render depth node = case node of
+  SSym name -> name
+  SStr text -> quoteStr text
+  SInt n -> show n
+  SLst [] -> "()"
+  SLst members
+    | all isAtom members -> "(" ++ unwords (map (render 0) members) ++ ")"
+    | otherwise ->
+        "(" ++ unwords (map (render 0) (take 1 members))
+          ++ concatMap (\m -> "\n" ++ indent (depth + 1) ++ render (depth + 1) m) (drop 1 members)
+          ++ ")"
+  where
+    isAtom (SLst _) = False
+    isAtom _ = True
+    indent n = replicate (2 * n) ' '
+
+quoteStr :: String -> String
+quoteStr text = '"' : concatMap escape text ++ "\""
+  where
+    escape '"' = "\\\""
+    escape '\\' = "\\\\"
+    escape '\n' = "\\n"
+    escape '\t' = "\\t"
+    escape '\r' = "\\r"
+    escape '\b' = "\\b"
+    escape '\f' = "\\f"
+    escape c
+      | ord c >= 0x20 && ord c <= 0x7E = [c]
+      | ord c <= 0xFFFF = "\\u" ++ hex4 (ord c)
+      | otherwise =
+          let n = ord c - 0x10000
+              hi = 0xD800 + (n `shiftR` 10)
+              lo = 0xDC00 + (n .&. 0x3FF)
+           in "\\u" ++ hex4 hi ++ "\\u" ++ hex4 lo
+    hex4 n = [hexDigit ((n `shiftR` k) .&. 0xF) | k <- [12, 8, 4, 0]]
+    hexDigit d = "0123456789abcdef" !! d
+
+encodeMaybe :: (a -> SExp) -> Maybe a -> SExp
+encodeMaybe _ Nothing = SSym "-"
+encodeMaybe encode (Just x) = encode x
+
+encodeMaybeStr :: Maybe String -> SExp
+encodeMaybeStr = encodeMaybe SStr
+
+encodeBool :: Bool -> SExp
+encodeBool True = SSym "t"
+encodeBool False = SSym "f"
+
+encodeTri :: Maybe Bool -> SExp
+encodeTri Nothing = SSym "-"
+encodeTri (Just True) = SSym "t"
+encodeTri (Just False) = SSym "f"
+
+encodeIdent :: MstgIdent -> SExp
+encodeIdent ident =
+  SLst
+    [ SSym "ident"
+    , encodeMaybeStr (miUnit ident)
+    , encodeMaybeStr (miModule ident)
+    , SStr (miNamespace ident)
+    , SStr (miName ident)
+    , encodeMaybeStr (miParent ident)
+    , encodeMaybe (SInt . fromIntegral) (miOrdinal ident)
+    ]
+
+encodeRep :: MstgRep -> SExp
+encodeRep = SStr . repSpelling
+
+encodeBinder :: MstgBinder -> SExp
+encodeBinder binder =
+  SLst
+    [ SSym "binder"
+    , encodeIdent (binderIdent binder)
+    , SLst (SSym "reps" : map encodeRep (binderReps binder))
+    , encodeTri (binderExported binder)
+    ]
+
+encodeLit :: MstgLit -> SExp
+encodeLit lit = case lit of
+  NumberLit typ text -> SLst [SSym "number", SStr typ, SStr text]
+  CharLit text -> SLst [SSym "char", SStr text]
+  StringLit bytes -> SLst [SSym "string", SStr bytes]
+  NullAddrLit -> SLst [SSym "null-addr"]
+  FloatBits bits -> SLst [SSym "float", SStr bits]
+  DoubleBits bits -> SLst [SSym "double", SStr bits]
+  RubbishLit reps -> SLst [SSym "rubbish", SLst (SSym "reps" : map encodeRep reps)]
+  LabelLit name what -> SLst [SSym "label", SStr name, SStr what]
+
+encodeOp :: MstgOp -> SExp
+encodeOp op = case op of
+  MPrimOp name -> SLst [SSym "primop", SStr name]
+  MPrimCall label unit -> SLst [SSym "primcall", SStr label, SStr unit]
+  MForeignDynamic conv safety -> SLst [SSym "foreign-dynamic", SStr conv, SStr safety]
+  MForeignStatic conv safety label isFunc ->
+    SLst [SSym "foreign-static", SStr conv, SStr safety, SStr label, encodeBool isFunc]
+
+encodeArg :: MstgArg -> SExp
+encodeArg arg = case arg of
+  MVarArg ident -> SLst [SSym "var", encodeIdent ident]
+  MLitArg lit -> SLst [SSym "lit", encodeLit lit]
+
+encodeAltType :: MstgAltType -> SExp
+encodeAltType altType = case altType of
+  MPolyAlt -> SLst [SSym "poly"]
+  MMultiAlt arity -> SLst [SSym "multi", SInt arity]
+  MAlgAlt tycon -> SLst [SSym "alg", encodeIdent tycon]
+  MPrimAlt rep -> SLst [SSym "prim", encodeRep rep]
+
+encodeAltCon :: MstgAltCon -> SExp
+encodeAltCon altCon = case altCon of
+  MDefaultAlt -> SLst [SSym "default"]
+  MDataAlt con -> SLst [SSym "data", encodeIdent con]
+  MLitAlt lit -> SLst [SSym "lit", encodeLit lit]
+
+encodeAlt :: MstgAlt -> SExp
+encodeAlt (MstgAlt con binders rhs) =
+  SLst [SSym "alt", encodeAltCon con, SLst (SSym "binders" : map encodeBinder binders), encodeExpr rhs]
+
+encodePubMode :: PubMode -> SExp
+encodePubMode mode = SSym (case mode of
+  InitPlain -> "init-plain"
+  PublishConRef -> "publish-con-ref"
+  PublishSharedRelease -> "publish-shared-release")
+
+encodeExpr :: MstgExpr -> SExp
+encodeExpr expr = case expr of
+  MApp fun args -> SLst [SSym "app", encodeIdent fun, encodeArgs args]
+  MVar ident -> SLst [SSym "var", encodeIdent ident]
+  MLit lit -> SLst [SSym "lit", encodeLit lit]
+  MCon con args -> SLst [SSym "con", encodeIdent con, encodeArgs args]
+  MOp op args reps tycon ->
+    SLst [SSym "op", encodeOp op, encodeArgs args, encodeReps reps, encodeMaybe encodeIdent tycon]
+  MCase scrut binder altType alts ->
+    SLst [SSym "case", encodeExpr scrut, encodeBinder binder, encodeAltType altType, encodeAlts alts]
+  MLet rec binds body -> SLst [SSym "let", encodeBool rec, encodeBinds binds, encodeExpr body]
+  MLetNoEscape rec binds body ->
+    SLst [SSym "let-no-escape", encodeBool rec, encodeBinds binds, encodeExpr body]
+  MTick tick body -> SLst [SSym "tick", SStr tick, encodeExpr body]
+  MDirectCall fun args reps -> SLst [SSym "direct-call", encodeIdent fun, encodeArgs args, encodeReps reps]
+  MPureRecCall fun args depth reps ->
+    SLst [SSym "pure-rec-call", encodeIdent fun, encodeArgs args, SInt (toInteger depth), encodeReps reps]
+  MUnboxedReturn con args -> SLst [SSym "unboxed-return", encodeIdent con, encodeArgs args]
+  MAllocCon mode con args -> SLst [SSym "alloc-con", encodePubMode mode, encodeIdent con, encodeArgs args]
+  MAllocSelector field con scrut ->
+    SLst [SSym "alloc-selector", SInt (toInteger field), encodeIdent con, encodeArg scrut]
+  MSpeculativeEval budget fast fallback ->
+    SLst [SSym "speculative-eval", SInt (toInteger budget), encodeExpr fast, encodeExpr fallback]
+  MRegionVirtualCon con args -> SLst [SSym "region-virtual-con", encodeIdent con, encodeArgs args]
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    SLst [SSym "tmc-loop", encodeBinder hole, encodeArg input, encodeExpr nil, encodeIdent cons, encodeIdent elemFn, encodeIdent tailFn]
+  MManagedSlice owner off len ->
+    SLst [SSym "managed-slice", encodeArg owner, encodeArg off, encodeArg len]
+  MSimdCountedLoop width idx bound body ->
+    SLst [SSym "simd-counted-loop", SInt (toInteger width), encodeBinder idx, encodeArg bound, encodeExpr body]
+  MMakeHaskellWeak key val fin ->
+    SLst [SSym "make-haskell-weak", encodeArg key, encodeArg val, encodeMaybe encodeArg fin]
+  MChargeBytes n body -> SLst [SSym "charge-bytes", SInt n, encodeExpr body]
+
+encodeArgs :: [MstgArg] -> SExp
+encodeArgs args = SLst (SSym "args" : map encodeArg args)
+
+encodeReps :: [MstgRep] -> SExp
+encodeReps reps = SLst (SSym "reps" : map encodeRep reps)
+
+encodeAlts :: [MstgAlt] -> SExp
+encodeAlts alts = SLst (SSym "alts" : map encodeAlt alts)
+
+encodeBinds :: [MstgBind] -> SExp
+encodeBinds binds = SLst (SSym "binds" : map encodeBind binds)
+
+encodeRhs :: MstgRhs -> SExp
+encodeRhs rhs = case rhs of
+  MClosure update ccs free args body typeReps deadEnd ->
+    SLst
+      [ SSym "closure"
+      , SStr update
+      , SStr ccs
+      , SLst (SSym "free" : map encodeIdent free)
+      , SLst (SSym "args" : map encodeBinder args)
+      , encodeExpr body
+      , encodeMaybe (SLst . (SSym "reps" :) . map encodeRep) typeReps
+      , encodeTri deadEnd
+      ]
+  MConRhs ccs con args ticks ->
+    SLst
+      [ SSym "con-rhs"
+      , SStr ccs
+      , encodeIdent con
+      , encodeArgs args
+      , encodeMaybe (SLst . (SSym "ticks" :) . map SStr) ticks
+      ]
+  MThunk body -> SLst [SSym "thunk", encodeExpr body]
+  MSingleEntry body -> SLst [SSym "single-entry", encodeExpr body]
+  MSelector field con scrut ->
+    SLst [SSym "selector", SInt (toInteger field), encodeIdent con, encodeArg scrut]
+
+encodeBind :: MstgBind -> SExp
+encodeBind (MstgBind binder rhs) = SLst [SSym "bind", encodeBinder binder, encodeRhs rhs]
+
+encodeItem :: MstgItem -> SExp
+encodeItem item = case item of
+  MBindGroup rec binds -> SLst [SSym "bind-group", encodeBool rec, encodeBinds binds]
+  MStringItem binder bytes -> SLst [SSym "string-item", encodeBinder binder, SStr bytes]
+
+encodeLayout :: MstgConLayout -> SExp
+encodeLayout layout = case layout of
+  FieldReps reps -> SLst (SSym "fields" : map encodeRep reps)
+  UnboxedLayout kind -> SLst [SSym "unboxed-layout", SStr kind]
+
+encodeDataCon :: MstgDataCon -> SExp
+encodeDataCon (MstgDataCon con tycon tag arity layout) =
+  SLst [SSym "datacon", encodeIdent con, encodeIdent tycon, SInt tag, SInt arity, encodeLayout layout]
+
+encodeTyCon :: MstgTyCon -> SExp
+encodeTyCon (MstgTyCon tycon ctors) =
+  SLst (SSym "tycon" : encodeIdent tycon : [SLst [SSym "ctor", encodeIdent con, SInt tag] | (con, tag) <- ctors])
+
+encodeExternal :: MstgExternal -> SExp
+encodeExternal (MstgExternal ident arity lf details reps deadEnd) =
+  SLst
+    [ SSym "external"
+    , encodeIdent ident
+    , SInt arity
+    , SStr lf
+    , SStr details
+    , encodeMaybe (SLst . (SSym "reps" :) . map encodeRep) reps
+    , encodeTri deadEnd
+    ]
+
+encodeJVal :: JVal -> SExp
+encodeJVal val = case val of
+  JNull -> SLst [SSym "null"]
+  JBool False -> SLst [SSym "false"]
+  JBool True -> SLst [SSym "true"]
+  JNum text -> SLst [SSym "number", SStr text]
+  JStr text -> SLst [SSym "string", SStr text]
+  JArr vals -> SLst (SSym "array" : map encodeJVal vals)
+  JObj fields -> SLst (SSym "object" : [SLst [SSym "field", SStr key, encodeJVal fieldVal] | (key, fieldVal) <- fields])
+
+encodeModule :: MstgModule -> SExp
+encodeModule mm =
+  SLst
+    [ SSym "mstg"
+    , SInt 3
+    , SLst [SSym "module", SStr (mstgUnit mm), SStr (mstgName mm), SStr (mstgTarget mm), SStr (mstgJstgVersion mm)]
+    , SLst (SSym "header" : [SLst [SSym "field", SStr key, encodeJVal val] | (key, val) <- mstgHeader mm])
+    , SLst (SSym "advisory" : [SLst [SSym "fact", SStr key, SStr text] | (key, text) <- mstgAdvisory mm])
+    , SLst (SSym "datacons" : map encodeDataCon (mstgDataCons mm))
+    , SLst (SSym "tycons" : map encodeTyCon (mstgTyCons mm))
+    , SLst (SSym "externals" : map encodeExternal (mstgExternals mm))
+    , SLst (SSym "items" : map encodeItem (mstgItems mm))
+    ]
+
+-- | Canonical UTF-8 S-expression freeze.
+freezeText :: MstgModule -> BS.ByteString
+freezeText mm = BS.pack (concatMap utf8Char (renderText mm))
+
+-- Text parsing (tokenize then decode the single SExp tree).
+
+data Token
+  = TLParen
+  | TRParen
+  | TSym String
+  | TStr String
+  | TInt Integer
+  deriving (Eq, Show)
+
+isDelim :: Char -> Bool
+isDelim c = c `elem` " \t\n\r()\""
+
+isDigit :: Char -> Bool
+isDigit c = c >= '0' && c <= '9'
+
+tokenize :: String -> Either String [Token]
+tokenize [] = Right []
+tokenize (c : rest)
+  | c `elem` " \t\n\r" = tokenize rest
+  | c == '(' = fmap (TLParen :) (tokenize rest)
+  | c == ')' = fmap (TRParen :) (tokenize rest)
+  | c == '"' = do
+      (text, more) <- scanStr rest []
+      fmap (TStr text :) (tokenize more)
+  | isDigit c = do
+      (tok, more) <- scanNumber (c : rest)
+      fmap (tok :) (tokenize more)
+  | c == '-' = case rest of
+      (d : _) | isDigit d -> do
+        (tok, more) <- scanNumber (c : rest)
+        fmap (tok :) (tokenize more)
+      _ -> do
+        (sym, more) <- scanSym (c : rest)
+        fmap (TSym sym :) (tokenize more)
+  | otherwise = do
+      (sym, more) <- scanSym (c : rest)
+      fmap (TSym sym :) (tokenize more)
+
+scanSym :: String -> Either String (String, String)
+scanSym input =
+  let (sym, more) = span (not . isDelim) input
+   in if null sym then Left "bad symbol" else Right (sym, more)
+
+scanNumber :: String -> Either String (Token, String)
+scanNumber input = do
+  (neg, digits0) <- case input of
+    ('-' : r) -> Right (True, r)
+    _ -> Right (False, input)
+  let (digits, more) = span isDigit digits0
+  case digits of
+    [] -> Left "bad .mstg number"
+    ('0' : _ : _) -> Left "noncanonical .mstg integer"
+    _ -> case more of
+      (c : _) | not (isDelim c) -> Left "bad .mstg number suffix"
+      _ ->
+        let n = read digits :: Integer
+         in Right (TInt (if neg then 0 - n else n), more)
+
+scanStr :: String -> [Char] -> Either String (String, String)
+scanStr [] _ = Left "unterminated .mstg string"
+scanStr ('"' : rest) acc = Right (reverse acc, rest)
+scanStr ('\\' : c : rest) acc = do
+  (ch, more) <- scanEscape c rest
+  scanStr more (ch : acc)
+scanStr (c : rest) acc
+  | ord c < 0x20 || ord c > 0x7E = Left "noncanonical raw character in .mstg string"
+  | otherwise = scanStr rest (c : acc)
+
+scanEscape :: Char -> String -> Either String (Char, String)
+scanEscape '"' rest = Right ('"', rest)
+scanEscape '\\' rest = Right ('\\', rest)
+scanEscape '/' rest = Right ('/', rest)
+scanEscape 'n' rest = Right ('\n', rest)
+scanEscape 't' rest = Right ('\t', rest)
+scanEscape 'r' rest = Right ('\r', rest)
+scanEscape 'b' rest = Right ('\b', rest)
+scanEscape 'f' rest = Right ('\f', rest)
+scanEscape 'u' rest = case splitAt 4 rest of
+  (hex, more)
+    | length hex == 4 && all isHex hex -> combineSurrogate (hexVal hex) more
+    | otherwise -> Left "bad .mstg \\u escape"
+scanEscape _ _ = Left "bad .mstg escape"
+
+combineSurrogate :: Int -> String -> Either String (Char, String)
+combineSurrogate hi more
+  | hi >= 0xD800 && hi <= 0xDBFF = case more of
+      ('\\' : 'u' : rest) -> case splitAt 4 rest of
+        (hex, more2)
+          | length hex == 4 && all isHex hex ->
+              let lo = hexVal hex
+               in if lo >= 0xDC00 && lo <= 0xDFFF
+                    then Right (chr (0x10000 + ((hi - 0xD800) `shiftL` 10) + (lo - 0xDC00)), more2)
+                    else Left "bad .mstg low surrogate"
+          | otherwise -> Left "bad .mstg low surrogate escape"
+      _ -> Left "lone .mstg high surrogate"
+  | hi >= 0xDC00 && hi <= 0xDFFF = Left "lone .mstg low surrogate"
+  | otherwise = Right (chr hi, more)
+
+isHex :: Char -> Bool
+isHex c = isDigit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+hexVal :: String -> Int
+hexVal = foldl (\acc c -> acc * 16 + hexDigit c) 0
+  where
+    hexDigit c
+      | isDigit c = ord c - ord '0'
+      | c >= 'a' && c <= 'f' = ord c - ord 'a' + 10
+      | otherwise = ord c - ord 'A' + 10
+
+parseSExp :: [Token] -> Either String (SExp, [Token])
+parseSExp [] = Left "unexpected end of .mstg input"
+parseSExp (TLParen : rest) = parseList rest []
+parseSExp (TRParen : _) = Left "unexpected ) in .mstg input"
+parseSExp (TSym name : rest) = Right (SSym name, rest)
+parseSExp (TStr text : rest) = Right (SStr text, rest)
+parseSExp (TInt n : rest) = Right (SInt n, rest)
+
+parseList :: [Token] -> [SExp] -> Either String (SExp, [Token])
+parseList [] _ = Left "unterminated ( in .mstg input"
+parseList (TRParen : rest) acc = Right (SLst (reverse acc), rest)
+parseList toks acc = do
+  (node, more) <- parseSExp toks
+  parseList more (node : acc)
+
+-- | Canonical S-expression thaw (strict UTF-8, single module, no trailing).
+thawText :: BS.ByteString -> Either String MstgModule
+thawText bytes = do
+  text <- utf8Decode (BS.unpack bytes)
+  toks <- tokenize text
+  (node, rest) <- parseSExp toks
+  case rest of
+    [] -> decodeModule node
+    _ -> Left "trailing tokens after .mstg module"
+
+-- SExp decoders (fail closed with a positioned message).
+
+nodeTag :: String -> SExp -> Either String [SExp]
+nodeTag want node = case node of
+  SLst (SSym got : members)
+    | got == want -> Right members
+    | otherwise -> Left ("expected ." ++ want ++ " node, found ." ++ got)
+  _ -> Left ("expected ." ++ want ++ " node")
+
+getOptStr :: SExp -> Either String (Maybe String)
+getOptStr (SSym "-") = Right Nothing
+getOptStr (SStr text) = Right (Just text)
+getOptStr _ = Left "expected .mstg string or -"
+
+getTri :: SExp -> Either String (Maybe Bool)
+getTri (SSym "-") = Right Nothing
+getTri (SSym "t") = Right (Just True)
+getTri (SSym "f") = Right (Just False)
+getTri _ = Left "expected .mstg t/f/-"
+
+getBoolSym :: SExp -> Either String Bool
+getBoolSym (SSym "t") = Right True
+getBoolSym (SSym "f") = Right False
+getBoolSym _ = Left "expected .mstg t/f"
+
+decodeModule :: SExp -> Either String MstgModule
+decodeModule node = do
+  members <- nodeTag "mstg" node
+  case members of
+    [SInt 3, modSec, headerSec, advisorySec, dataconsSec, tyconsSec, externalsSec, itemsSec] -> do
+      (unit, name, target, jstgVersion) <- decodeModuleSec modSec
+      header <- decodeHeader headerSec
+      advisory <- decodeAdvisory advisorySec
+      datacons <- decodeDatacons dataconsSec
+      tycons <- decodeTycons tyconsSec
+      externals <- decodeExternals externalsSec
+      items <- decodeItems itemsSec
+      Right (MstgModule unit name target jstgVersion header advisory datacons tycons externals items)
+    _ -> Left "bad .mstg module envelope (want mstg 3 + 7 sections)"
+
+decodeModuleSec :: SExp -> Either String (String, String, String, String)
+decodeModuleSec node = do
+  members <- nodeTag "module" node
+  case members of
+    [SStr unit, SStr name, SStr target, SStr jstgVersion] -> Right (unit, name, target, jstgVersion)
+    _ -> Left "bad .mstg module section"
+
+decodeHeader :: SExp -> Either String [(String, JVal)]
+decodeHeader node = do
+  members <- nodeTag "header" node
+  mapM decodeField members
+  where
+    decodeField field = do
+      members <- nodeTag "field" field
+      case members of
+        [SStr key, val] -> fmap ((,) key) (decodeJVal val)
+        _ -> Left "bad .mstg header field"
+
+decodeAdvisory :: SExp -> Either String [(String, String)]
+decodeAdvisory node = do
+  members <- nodeTag "advisory" node
+  mapM decodeFact members
+  where
+    decodeFact fact = do
+      members <- nodeTag "fact" fact
+      case members of
+        [SStr key, SStr text] -> Right (key, text)
+        _ -> Left "bad .mstg advisory fact"
+
+decodeDatacons :: SExp -> Either String [MstgDataCon]
+decodeDatacons node = do
+  members <- nodeTag "datacons" node
+  mapM decodeDataCon members
+
+decodeDataCon :: SExp -> Either String MstgDataCon
+decodeDataCon node = do
+  members <- nodeTag "datacon" node
+  case members of
+    [con, tycon, SInt tag, SInt arity, layout] -> do
+      conIdent <- decodeIdent con
+      tyconIdent <- decodeIdent tycon
+      layoutVal <- decodeLayout layout
+      Right (MstgDataCon conIdent tyconIdent tag arity layoutVal)
+    _ -> Left "bad .mstg datacon"
+
+decodeLayout :: SExp -> Either String MstgConLayout
+decodeLayout node = case node of
+  SLst (SSym "fields" : reps) -> fmap FieldReps (mapM decodeRep reps)
+  SLst [SSym "unboxed-layout", SStr kind] -> Right (UnboxedLayout kind)
+  _ -> Left "bad .mstg constructor layout"
+
+decodeRep :: SExp -> Either String MstgRep
+decodeRep node = fmap MstgRep (sexpStr node)
+
+sexpStr :: SExp -> Either String String
+sexpStr (SStr text) = Right text
+sexpStr _ = Left "expected .mstg string"
+
+decodeTycons :: SExp -> Either String [MstgTyCon]
+decodeTycons node = do
+  members <- nodeTag "tycons" node
+  mapM decodeTyCon members
+
+decodeTyCon :: SExp -> Either String MstgTyCon
+decodeTyCon node = do
+  members <- nodeTag "tycon" node
+  case members of
+    [] -> Left "bad .mstg tycon (missing identity)"
+    (tycon : ctors) -> do
+      tyconIdent <- decodeIdent tycon
+      pairs <- mapM decodeCtor ctors
+      Right (MstgTyCon tyconIdent pairs)
+
+decodeCtor :: SExp -> Either String (MstgIdent, Integer)
+decodeCtor node = do
+  members <- nodeTag "ctor" node
+  case members of
+    [con, SInt tag] -> do
+      conIdent <- decodeIdent con
+      Right (conIdent, tag)
+    _ -> Left "bad .mstg tycon ctor"
+
+decodeExternals :: SExp -> Either String [MstgExternal]
+decodeExternals node = do
+  members <- nodeTag "externals" node
+  mapM decodeExternal members
+
+decodeExternal :: SExp -> Either String MstgExternal
+decodeExternal node = do
+  members <- nodeTag "external" node
+  case members of
+    [ident, SInt arity, SStr lf, SStr details, reps, tri] -> do
+      identVal <- decodeIdent ident
+      repsVal <- decodeOptReps reps
+      deadEnd <- getTri tri
+      Right (MstgExternal identVal arity lf details repsVal deadEnd)
+    _ -> Left "bad .mstg external"
+
+decodeOptReps :: SExp -> Either String (Maybe [MstgRep])
+decodeOptReps (SSym "-") = Right Nothing
+decodeOptReps node = do
+  members <- nodeTag "reps" node
+  fmap Just (mapM decodeRep members)
+
+decodeIdent :: SExp -> Either String MstgIdent
+decodeIdent node = do
+  members <- nodeTag "ident" node
+  case members of
+    [unit, modName, SStr ns, SStr name, parent, ordNum] -> do
+      unitVal <- getOptStr unit
+      modVal <- getOptStr modName
+      parentVal <- getOptStr parent
+      ordVal <- getOptInt ordNum
+      Right (MstgIdent unitVal modVal ns name parentVal ordVal)
+    _ -> Left "bad .mstg ident"
+
+getOptInt :: SExp -> Either String (Maybe Integer)
+getOptInt (SSym "-") = Right Nothing
+getOptInt (SInt n) = Right (Just n)
+getOptInt _ = Left "expected .mstg integer or -"
+
+decodeBinder :: SExp -> Either String MstgBinder
+decodeBinder node = do
+  members <- nodeTag "binder" node
+  case members of
+    [ident, repsNode, tri] -> do
+      identVal <- decodeIdent ident
+      repsVal <- decodeRepsNode repsNode
+      exported <- getTri tri
+      Right (MstgBinder identVal repsVal exported)
+    _ -> Left "bad .mstg binder"
+
+decodeRepsNode :: SExp -> Either String [MstgRep]
+decodeRepsNode node = do
+  members <- nodeTag "reps" node
+  mapM decodeRep members
+
+decodeLit :: SExp -> Either String MstgLit
+decodeLit node = do
+  members <- nodeTag (tagOf node) node
+  case members of
+    _ -> decodeLitMembers (tagOf node) members
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeLitMembers :: String -> [SExp] -> Either String MstgLit
+decodeLitMembers tag members = case (tag, members) of
+  ("number", [SStr typ, SStr text]) -> Right (NumberLit typ text)
+  ("char", [SStr text]) -> Right (CharLit text)
+  ("string", [SStr bytes]) -> Right (StringLit bytes)
+  ("null-addr", []) -> Right NullAddrLit
+  ("float", [SStr bits]) -> Right (FloatBits bits)
+  ("double", [SStr bits]) -> Right (DoubleBits bits)
+  ("rubbish", [repsNode]) -> fmap RubbishLit (decodeRepsNode repsNode)
+  ("label", [SStr name, SStr what]) -> Right (LabelLit name what)
+  _ -> Left ("bad .mstg literal: " ++ tag)
+
+decodeOp :: SExp -> Either String MstgOp
+decodeOp node = do
+  members <- nodeTag (tagOf node) node
+  decodeOpMembers (tagOf node) members
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeOpMembers :: String -> [SExp] -> Either String MstgOp
+decodeOpMembers tag members = case (tag, members) of
+  ("primop", [SStr name]) -> Right (MPrimOp name)
+  ("primcall", [SStr label, SStr unit]) -> Right (MPrimCall label unit)
+  ("foreign-dynamic", [SStr conv, SStr safety]) -> Right (MForeignDynamic conv safety)
+  ("foreign-static", [SStr conv, SStr safety, SStr label, safety2]) -> do
+    isFunc <- getBoolSym safety2
+    Right (MForeignStatic conv safety label isFunc)
+  _ -> Left ("bad .mstg operation: " ++ tag)
+
+decodeArg :: SExp -> Either String MstgArg
+decodeArg node = do
+  members <- nodeTag (tagOf node) node
+  case (tagOf node, members) of
+    ("var", [ident]) -> fmap MVarArg (decodeIdent ident)
+    ("lit", [lit]) -> fmap MLitArg (decodeLit lit)
+    (tag, _) -> Left ("bad .mstg arg: " ++ tag)
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeArgs :: SExp -> Either String [MstgArg]
+decodeArgs node = do
+  members <- nodeTag "args" node
+  mapM decodeArg members
+
+decodeAltType :: SExp -> Either String MstgAltType
+decodeAltType node = do
+  members <- nodeTag (tagOf node) node
+  case (tagOf node, members) of
+    ("poly", []) -> Right MPolyAlt
+    ("multi", [SInt arity]) -> Right (MMultiAlt arity)
+    ("alg", [tycon]) -> fmap MAlgAlt (decodeIdent tycon)
+    ("prim", [rep]) -> fmap MPrimAlt (decodeRep rep)
+    (tag, _) -> Left ("bad .mstg alt-type: " ++ tag)
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeAltCon :: SExp -> Either String MstgAltCon
+decodeAltCon node = do
+  members <- nodeTag (tagOf node) node
+  case (tagOf node, members) of
+    ("default", []) -> Right MDefaultAlt
+    ("data", [con]) -> fmap MDataAlt (decodeIdent con)
+    ("lit", [lit]) -> fmap MLitAlt (decodeLit lit)
+    (tag, _) -> Left ("bad .mstg alt-con: " ++ tag)
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeAlt :: SExp -> Either String MstgAlt
+decodeAlt node = do
+  members <- nodeTag "alt" node
+  case members of
+    [con, bindersNode, rhs] -> do
+      conVal <- decodeAltCon con
+      bindersVal <- decodeBindersNode bindersNode
+      rhsVal <- decodeExpr rhs
+      Right (MstgAlt conVal bindersVal rhsVal)
+    _ -> Left "bad .mstg alt"
+
+decodeBindersNode :: SExp -> Either String [MstgBinder]
+decodeBindersNode node = do
+  members <- nodeTag "binders" node
+  mapM decodeBinder members
+
+decodeAlts :: SExp -> Either String [MstgAlt]
+decodeAlts node = do
+  members <- nodeTag "alts" node
+  mapM decodeAlt members
+
+decodePubMode :: SExp -> Either String PubMode
+decodePubMode (SSym "init-plain") = Right InitPlain
+decodePubMode (SSym "publish-con-ref") = Right PublishConRef
+decodePubMode (SSym "publish-shared-release") = Right PublishSharedRelease
+decodePubMode _ = Left "bad .mstg publication mode"
+
+decodeExpr :: SExp -> Either String MstgExpr
+decodeExpr node = do
+  members <- nodeTag (tagOf node) node
+  decodeExprMembers (tagOf node) members
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeExprMembers :: String -> [SExp] -> Either String MstgExpr
+decodeExprMembers tag members = case (tag, members) of
+  ("app", [fun, args]) -> do
+    funVal <- decodeIdent fun
+    argsVal <- decodeArgs args
+    Right (MApp funVal argsVal)
+  ("var", [ident]) -> fmap MVar (decodeIdent ident)
+  ("lit", [lit]) -> fmap MLit (decodeLit lit)
+  ("con", [con, args]) -> do
+    conVal <- decodeIdent con
+    argsVal <- decodeArgs args
+    Right (MCon conVal argsVal)
+  ("op", [op, args, reps, tycon]) -> do
+    opVal <- decodeOp op
+    argsVal <- decodeArgs args
+    repsVal <- decodeRepsNode reps
+    tyconVal <- decodeOptIdent tycon
+    Right (MOp opVal argsVal repsVal tyconVal)
+  ("case", [scrut, binder, altType, alts]) -> do
+    scrutVal <- decodeExpr scrut
+    binderVal <- decodeBinder binder
+    altTypeVal <- decodeAltType altType
+    altsVal <- decodeAlts alts
+    Right (MCase scrutVal binderVal altTypeVal altsVal)
+  ("let", [rec, binds, body]) -> do
+    recVal <- getBoolSym rec
+    bindsVal <- decodeBinds binds
+    bodyVal <- decodeExpr body
+    Right (MLet recVal bindsVal bodyVal)
+  ("let-no-escape", [rec, binds, body]) -> do
+    recVal <- getBoolSym rec
+    bindsVal <- decodeBinds binds
+    bodyVal <- decodeExpr body
+    Right (MLetNoEscape recVal bindsVal bodyVal)
+  ("tick", [SStr tick, body]) -> fmap (MTick tick) (decodeExpr body)
+  ("direct-call", [fun, args, reps]) -> do
+    funVal <- decodeIdent fun
+    argsVal <- decodeArgs args
+    repsVal <- decodeRepsNode reps
+    Right (MDirectCall funVal argsVal repsVal)
+  ("pure-rec-call", [fun, args, SInt depth, reps]) -> do
+    funVal <- decodeIdent fun
+    argsVal <- decodeArgs args
+    repsVal <- decodeRepsNode reps
+    depthVal <- checkInt depth
+    Right (MPureRecCall funVal argsVal depthVal repsVal)
+  ("unboxed-return", [con, args]) -> do
+    conVal <- decodeIdent con
+    argsVal <- decodeArgs args
+    Right (MUnboxedReturn conVal argsVal)
+  ("alloc-con", [mode, con, args]) -> do
+    modeVal <- decodePubMode mode
+    conVal <- decodeIdent con
+    argsVal <- decodeArgs args
+    Right (MAllocCon modeVal conVal argsVal)
+  ("alloc-selector", [SInt field, con, scrut]) -> do
+    fieldVal <- checkInt field
+    conVal <- decodeIdent con
+    scrutVal <- decodeArg scrut
+    Right (MAllocSelector fieldVal conVal scrutVal)
+  ("speculative-eval", [SInt budget, fast, fallback]) -> do
+    budgetVal <- checkInt budget
+    fastVal <- decodeExpr fast
+    fallbackVal <- decodeExpr fallback
+    Right (MSpeculativeEval budgetVal fastVal fallbackVal)
+  ("region-virtual-con", [con, args]) -> do
+    conVal <- decodeIdent con
+    argsVal <- decodeArgs args
+    Right (MRegionVirtualCon conVal argsVal)
+  ("tmc-loop", [hole, input, nil, cons, elemFn, tailFn]) -> do
+    holeVal <- decodeBinder hole
+    inputVal <- decodeArg input
+    nilVal <- decodeExpr nil
+    consVal <- decodeIdent cons
+    elemVal <- decodeIdent elemFn
+    tailVal <- decodeIdent tailFn
+    Right (MTmcLoop holeVal inputVal nilVal consVal elemVal tailVal)
+  ("managed-slice", [owner, off, len]) -> do
+    ownerVal <- decodeArg owner
+    offVal <- decodeArg off
+    lenVal <- decodeArg len
+    Right (MManagedSlice ownerVal offVal lenVal)
+  ("simd-counted-loop", [SInt width, idx, bound, body]) -> do
+    widthVal <- checkInt width
+    idxVal <- decodeBinder idx
+    boundVal <- decodeArg bound
+    bodyVal <- decodeExpr body
+    Right (MSimdCountedLoop widthVal idxVal boundVal bodyVal)
+  ("make-haskell-weak", [key, val, fin]) -> do
+    keyVal <- decodeArg key
+    valVal <- decodeArg val
+    finVal <- decodeOptArg fin
+    Right (MMakeHaskellWeak keyVal valVal finVal)
+  ("charge-bytes", [SInt n, body]) -> fmap (MChargeBytes n) (decodeExpr body)
+  _ -> Left ("bad .mstg expression: " ++ tag)
+
+decodeOptIdent :: SExp -> Either String (Maybe MstgIdent)
+decodeOptIdent (SSym "-") = Right Nothing
+decodeOptIdent node = fmap Just (decodeIdent node)
+
+decodeOptArg :: SExp -> Either String (Maybe MstgArg)
+decodeOptArg (SSym "-") = Right Nothing
+decodeOptArg node = fmap Just (decodeArg node)
+
+checkInt :: Integer -> Either String Int
+checkInt n
+  | n < toInteger (minBound :: Int) || n > toInteger (maxBound :: Int) =
+      Left ".mstg Int out of host range"
+  | otherwise = Right (fromInteger n)
+
+decodeRhs :: SExp -> Either String MstgRhs
+decodeRhs node = do
+  members <- nodeTag (tagOf node) node
+  case (tagOf node, members) of
+    ("closure", [SStr update, SStr ccs, freeNode, argsNode, body, typeReps, tri]) -> do
+      freeVal <- decodeFreeNode freeNode
+      argsVal <- decodeArgsNode argsNode
+      bodyVal <- decodeExpr body
+      typeRepsVal <- decodeOptReps typeReps
+      deadEnd <- getTri tri
+      Right (MClosure update ccs freeVal argsVal bodyVal typeRepsVal deadEnd)
+    ("con-rhs", [SStr ccs, con, args, ticks]) -> do
+      conVal <- decodeIdent con
+      argsVal <- decodeArgs args
+      ticksVal <- decodeOptTicks ticks
+      Right (MConRhs ccs conVal argsVal ticksVal)
+    ("thunk", [body]) -> fmap MThunk (decodeExpr body)
+    ("single-entry", [body]) -> fmap MSingleEntry (decodeExpr body)
+    ("selector", [SInt field, con, scrut]) -> do
+      fieldVal <- checkInt field
+      conVal <- decodeIdent con
+      scrutVal <- decodeArg scrut
+      Right (MSelector fieldVal conVal scrutVal)
+    (tag, _) -> Left ("bad .mstg rhs: " ++ tag)
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeFreeNode :: SExp -> Either String [MstgIdent]
+decodeFreeNode node = do
+  members <- nodeTag "free" node
+  mapM decodeIdent members
+
+decodeArgsNode :: SExp -> Either String [MstgBinder]
+decodeArgsNode node = do
+  members <- nodeTag "args" node
+  mapM decodeBinder members
+
+decodeOptTicks :: SExp -> Either String (Maybe [String])
+decodeOptTicks (SSym "-") = Right Nothing
+decodeOptTicks node = do
+  members <- nodeTag "ticks" node
+  fmap Just (mapM sexpStr members)
+
+decodeBind :: SExp -> Either String MstgBind
+decodeBind node = do
+  members <- nodeTag "bind" node
+  case members of
+    [binder, rhs] -> do
+      binderVal <- decodeBinder binder
+      rhsVal <- decodeRhs rhs
+      Right (MstgBind binderVal rhsVal)
+    _ -> Left "bad .mstg bind"
+
+decodeBinds :: SExp -> Either String [MstgBind]
+decodeBinds node = do
+  members <- nodeTag "binds" node
+  mapM decodeBind members
+
+decodeItem :: SExp -> Either String MstgItem
+decodeItem node = do
+  members <- nodeTag (tagOf node) node
+  case (tagOf node, members) of
+    ("bind-group", [rec, binds]) -> do
+      recVal <- getBoolSym rec
+      bindsVal <- decodeBinds binds
+      Right (MBindGroup recVal bindsVal)
+    ("string-item", [binder, SStr bytes]) -> do
+      binderVal <- decodeBinder binder
+      Right (MStringItem binderVal bytes)
+    (tag, _) -> Left ("bad .mstg item: " ++ tag)
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+
+decodeItems :: SExp -> Either String [MstgItem]
+decodeItems node = do
+  members <- nodeTag "items" node
+  mapM decodeItem members
+
+decodeJVal :: SExp -> Either String JVal
+decodeJVal node = do
+  members <- nodeTag (tagOf node) node
+  case (tagOf node, members) of
+    ("null", []) -> Right JNull
+    ("false", []) -> Right (JBool False)
+    ("true", []) -> Right (JBool True)
+    ("number", [SStr text]) -> Right (JNum text)
+    ("string", [SStr text]) -> Right (JStr text)
+    ("array", vals) -> fmap JArr (mapM decodeJVal vals)
+    ("object", fields) -> fmap JObj (mapM decodeField fields)
+    (tag, _) -> Left ("bad .mstg JSON value: " ++ tag)
+  where
+    tagOf (SLst (SSym tag : _)) = tag
+    tagOf _ = ""
+    decodeField field = do
+      members <- nodeTag "field" field
+      case members of
+        [SStr key, val] -> fmap ((,) key) (decodeJVal val)
+        _ -> Left "bad .mstg JSON field"

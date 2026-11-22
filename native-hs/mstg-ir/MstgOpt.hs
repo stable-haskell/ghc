@@ -1,0 +1,866 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Composable @Mstg2Mstg@ (@MstgModule -> MstgModule@) endomorphic
+-- optimizer: @[MstgToDo]@ pass pipelines with an @installMstgToDos@
+-- plugin hook and pre\/post-pass @-dmstg-lint@ verification.
+--
+-- Six semantics-preserving passes: @peephole@ (unboxed constant folding,
+-- case-of-known-constructor, dead pure @Let@ elimination),
+-- @single-entry-selector@ ('AllocSingleEntry' promotion and
+-- 'AllocSelector' shortening), @virtual-con@ (non-escaping local
+-- allocations marked 'RegionVirtualCon' within the target field budget),
+-- @tmc@ (right-recursive constructor builders into destination-passing
+-- 'MTmcLoop'), @worker-tier@ (self-recursive scalar calls into
+-- 'PureRecCall', unboxed constructors into 'UnboxedReturn', heap
+-- constructors tagged with the target publication mode), and
+-- @charge-coalesce@ (recomputed per-RHS 'ChargeBytes' accounting).
+module MstgOpt
+  ( MstgToDo (..)
+  , MstgOptEnv (..)
+  , defaultOptEnv
+  , passName
+  , installMstgToDos
+  , runMstgPipeline
+  , defaultPipeline
+  , passPeephole
+  , passSingleEntrySelector
+  , passVirtualCon
+  , passTmc
+  , passWorkerTier
+  , passChargeCoalesce
+  ) where
+
+import Data.List (nub)
+import Data.Maybe (fromMaybe)
+import MstgAst
+import MstgLint (LintError (..), lintErrors)
+
+-- Pipeline plumbing.
+
+-- | Optimizer environment: target profile, per-boundary lint switch, and
+-- installed pass-list modifiers.
+data MstgOptEnv = MstgOptEnv
+  { envProfile :: TargetProfile
+  , envLint :: Bool
+  , envModify :: [MstgToDo] -> [MstgToDo]
+  }
+
+-- | Default environment: lint every boundary, no modifiers.
+defaultOptEnv :: TargetProfile -> MstgOptEnv
+defaultOptEnv profile = MstgOptEnv profile True id
+
+-- | One composable @MstgModule -> MstgModule@ rewrite step.
+data MstgToDo = MstgPass String (MstgOptEnv -> MstgModule -> MstgModule)
+
+-- | Pass display name.
+passName :: MstgToDo -> String
+passName (MstgPass name _) = name
+
+-- | In-memory plugin hook (mirrors @installCoreToDos@): compose an extra
+-- pass-list modifier into the environment.
+installMstgToDos :: ([MstgToDo] -> [MstgToDo]) -> MstgOptEnv -> MstgOptEnv
+installMstgToDos modifier env = env {envModify = modifier . envModify env}
+
+-- | Run a pipeline: lint the input once, then each pass with a post-pass
+-- lint when 'envLint' is set. Any violation fails closed with the
+-- offending pass name prefixed onto the scope.
+runMstgPipeline :: MstgOptEnv -> [MstgToDo] -> MstgModule -> Either [LintError] MstgModule
+runMstgPipeline env passes mm =
+  if envLint env
+    then case lintErrors mm of
+      (_ : _) -> Left (map (prefix "input") (lintErrors mm))
+      [] -> go (envModify env passes) mm
+    else Right (foldl (\m (MstgPass _ f) -> f env m) mm (envModify env passes))
+  where
+    go [] m = Right m
+    go ((MstgPass name f) : rest) m =
+      let m2 = f env m
+       in case lintErrors m2 of
+            [] -> go rest m2
+            errs -> Left (map (prefix name) errs)
+    prefix name err = err {lintScope = name ++ ":" ++ lintScope err}
+
+-- | Default Phase-0 pipeline order (later passes unlock on earlier ones;
+-- accounting is recomputed last so it stays stable).
+defaultPipeline :: [MstgToDo]
+defaultPipeline =
+  [ passPeephole
+  , passSingleEntrySelector
+  , passVirtualCon
+  , passTmc
+  , passWorkerTier
+  , passChargeCoalesce
+  ]
+
+-- Generic bottom-up traversal.
+
+mapModuleBinds :: (MstgBind -> MstgBind) -> MstgModule -> MstgModule
+mapModuleBinds f mm = mm {mstgItems = map (mapItem f) (mstgItems mm)}
+  where
+    mapItem g (MBindGroup rec binds) = MBindGroup rec (map (mapBindDeep g) binds)
+    mapItem _ item@(MStringItem _ _) = item
+    mapBindDeep g (MstgBind binder rhs) = g (MstgBind binder (mapRhsDeep g rhs))
+    mapRhsDeep g rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (mapExprBinds g body) tr dd
+      MConRhs c con args ticks -> MConRhs c con args ticks
+      MThunk body -> MThunk (mapExprBinds g body)
+      MSingleEntry body -> MSingleEntry (mapExprBinds g body)
+      MSelector _ _ _ -> rhs
+
+mapExprBinds :: (MstgBind -> MstgBind) -> MstgExpr -> MstgExpr
+mapExprBinds g expr = case expr of
+  MCase scrut binder altType alts ->
+    MCase (mapExprBinds g scrut) binder altType (map (mapAlt g) alts)
+  MLet rec binds body -> MLet rec (map (mapBindDeep g) binds) (mapExprBinds g body)
+  MLetNoEscape rec binds body ->
+    MLetNoEscape rec (map (mapBindDeep g) binds) (mapExprBinds g body)
+  MTick tick body -> MTick tick (mapExprBinds g body)
+  MSpeculativeEval budget fast fallback ->
+    MSpeculativeEval budget (mapExprBinds g fast) (mapExprBinds g fallback)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    MTmcLoop hole input (mapExprBinds g nil) cons elemFn tailFn
+  MSimdCountedLoop width idx bound body ->
+    MSimdCountedLoop width idx bound (mapExprBinds g body)
+  MChargeBytes n body -> MChargeBytes n (mapExprBinds g body)
+  _ -> expr
+  where
+    mapAlt g2 (MstgAlt con binders rhs) = MstgAlt con binders (mapExprBinds g2 rhs)
+    mapBindDeep g2 (MstgBind binder rhs) = g2 (MstgBind binder (mapRhsDeep g2 rhs))
+    mapRhsDeep g2 rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (mapExprBinds g2 body) tr dd
+      MConRhs c con args ticks -> MConRhs c con args ticks
+      MThunk body -> MThunk (mapExprBinds g2 body)
+      MSingleEntry body -> MSingleEntry (mapExprBinds g2 body)
+      MSelector _ _ _ -> rhs
+
+-- | Bottom-up expression rewrite: @rewriteExpr rule@ applies @rule@ to
+-- every node after its children.
+rewriteExpr :: (MstgExpr -> MstgExpr) -> MstgExpr -> MstgExpr
+rewriteExpr rule = go
+  where
+    go expr = rule (descend go expr)
+    descend f e = case e of
+      MCase scrut binder altType alts ->
+        MCase (f scrut) binder altType [MstgAlt con binders (f rhs) | MstgAlt con binders rhs <- alts]
+      MLet rec binds body -> MLet rec (map (descBind f) binds) (f body)
+      MLetNoEscape rec binds body -> MLetNoEscape rec (map (descBind f) binds) (f body)
+      MTick tick body -> MTick tick (f body)
+      MSpeculativeEval budget fast fallback -> MSpeculativeEval budget (f fast) (f fallback)
+      MTmcLoop hole input nil cons elemFn tailFn -> MTmcLoop hole input (f nil) cons elemFn tailFn
+      MSimdCountedLoop width idx bound body -> MSimdCountedLoop width idx bound (f body)
+      MChargeBytes n body -> MChargeBytes n (f body)
+      _ -> e
+    descBind f (MstgBind binder rhs) = MstgBind binder (descRhs f rhs)
+    descRhs f rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (f body) tr dd
+      MConRhs _ _ _ _ -> rhs
+      MThunk body -> MThunk (f body)
+      MSingleEntry body -> MSingleEntry (f body)
+      MSelector _ _ _ -> rhs
+
+mapModuleExpr :: (MstgExpr -> MstgExpr) -> MstgModule -> MstgModule
+mapModuleExpr rule = mapModuleBinds (\(MstgBind b rhs) -> MstgBind b (mapRhs rule rhs))
+  where
+    mapRhs f rhs = case rhs of
+      MClosure u c free args body tr dd -> MClosure u c free args (rewriteExpr f body) tr dd
+      MConRhs _ _ _ _ -> rhs
+      MThunk body -> MThunk (rewriteExpr f body)
+      MSingleEntry body -> MSingleEntry (rewriteExpr f body)
+      MSelector _ _ _ -> rhs
+
+-- Capture-avoiding argument substitution (for case-of-known-constructor).
+
+substArgs :: [(MstgIdent, MstgArg)] -> MstgExpr -> MstgExpr
+substArgs pairs = go []
+  where
+    dangerous = nub [v | (_, MVarArg v) <- pairs]
+    targets = map fst pairs
+    go blocked expr = case expr of
+      MVar v
+        | v `elem` blocked -> expr
+        | otherwise -> case lookup v pairs of
+            Just (MVarArg v2) -> MVar v2
+            Just (MLitArg lit) -> MLit lit
+            Nothing -> expr
+      MLit _ -> expr
+      MApp fun args -> MApp (substFun blocked fun) (map (substA blocked) args)
+      MCon con args -> MCon con (map (substA blocked) args)
+      MOp op args reps tycon -> MOp op (map (substA blocked) args) reps tycon
+      MCase scrut binder altType alts ->
+        MCase (go blocked scrut) binder altType (map (substAlt (extend binder blocked)) alts)
+      MLet rec binds body ->
+        MLet rec (map (substBind blocked) binds) (go (extendBinds binds blocked) body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map (substBind blocked) binds) (go (extendBinds binds blocked) body)
+      MTick tick body -> MTick tick (go blocked body)
+      MDirectCall fun args reps -> MDirectCall (substFun blocked fun) (map (substA blocked) args) reps
+      MPureRecCall fun args depth reps ->
+        MPureRecCall (substFun blocked fun) (map (substA blocked) args) depth reps
+      MUnboxedReturn con args -> MUnboxedReturn con (map (substA blocked) args)
+      MAllocCon mode con args -> MAllocCon mode con (map (substA blocked) args)
+      MAllocSelector field con scrut -> MAllocSelector field con (substA blocked scrut)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (go blocked fast) (go blocked fallback)
+      MRegionVirtualCon con args -> MRegionVirtualCon con (map (substA blocked) args)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole (substA blocked input) (go (extend hole blocked) nil) cons (substFun blocked elemFn) (substFun blocked tailFn)
+      MManagedSlice owner off len ->
+        MManagedSlice (substA blocked owner) (substA blocked off) (substA blocked len)
+      MSimdCountedLoop width idx bound body ->
+        MSimdCountedLoop width idx (substA blocked bound) (go (extend idx blocked) body)
+      MMakeHaskellWeak key val fin ->
+        MMakeHaskellWeak (substA blocked key) (substA blocked val) (fmap (substA blocked) fin)
+      MChargeBytes n body -> MChargeBytes n (go blocked body)
+    substFun blocked2 fun
+      | fun `elem` blocked2 = fun
+      | otherwise = case lookup fun pairs of
+          Just (MVarArg v2) -> v2
+          _ -> fun
+    substA blocked2 (MVarArg v)
+      | v `elem` blocked2 = MVarArg v
+      | otherwise = case lookup v pairs of
+          Just arg -> arg
+          Nothing -> MVarArg v
+    substA _ lit = lit
+    extend binder blocked2 =
+      if binderIdent binder `elem` dangerous || binderIdent binder `elem` targets
+        then binderIdent binder : blocked2
+        else blocked2
+    extendBinds binds blocked2 = foldr extend blocked2 [binder | MstgBind binder _ <- binds]
+    substAlt blocked2 (MstgAlt con binders rhs) =
+      MstgAlt con binders (go (foldr extend blocked2 binders) rhs)
+    substBind blocked2 (MstgBind binder rhs) =
+      MstgBind binder (substRhs (extend binder blocked2) rhs)
+    substRhs blocked2 rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        MClosure u c (map (substFree blocked2) free) args (go (foldr extend blocked2 args) body) tr dd
+      MConRhs c con args ticks -> MConRhs c con (map (substA blocked2) args) ticks
+      MThunk body -> MThunk (go blocked2 body)
+      MSingleEntry body -> MSingleEntry (go blocked2 body)
+      MSelector field con scrut -> MSelector field con (substA blocked2 scrut)
+    substFree blocked2 v
+      | v `elem` blocked2 = v
+      | otherwise = case lookup v pairs of
+          Just (MVarArg v2) -> v2
+          _ -> v
+
+-- Pass 1: peephole.
+
+-- | Unboxed constant folding, case-of-known-constructor, and dead lazy
+-- @Let@ elimination. Thunk and constructor bindings are lazy, so dropping
+-- an unreferenced binding preserves every observable value.
+-- Known-constructor folding rebinds a live case binder to the scrutinee
+-- value with a lazy @Let@ instead of dropping it.
+passPeephole :: MstgToDo
+passPeephole = MstgPass "peephole" (\_ -> peepFix)
+  where
+    -- Bounded fixpoint: one bottom-up sweep can expose new folds (a folded
+    -- case reveals a constant primop), so iterate to stability. The bound
+    -- keeps adversarial inputs terminating; converged pipelines are
+    -- idempotent by construction.
+    peepFix mm = go (0 :: Int) mm
+      where
+        go k m
+          | k >= 100 = m
+          | m2 == m = m
+          | otherwise = go (k + 1) m2
+          where
+            m2 = mapModuleExpr peep m
+    peep expr = case expr of
+      MOp (MPrimOp op) [MLitArg (NumberLit t a), MLitArg (NumberLit t2 b)] _ _
+        | t == t2 && t `elem` intTypes ->
+            case foldPrim op t a b of
+              Just lit -> MLit lit
+              Nothing -> expr
+      MCase scrut binder (MAlgAlt _) alts -> case scrut of
+        MCon con args -> foldKnown binder scrut con args alts expr
+        MAllocCon _ con args -> foldKnown binder scrut con args alts expr
+        MRegionVirtualCon con args -> foldKnown binder scrut con args alts expr
+        _ -> expr
+      MLet False [MstgBind binder rhs] body
+        | binderIdent binder `notElem` freeVarsExpr body && lazyRhs rhs -> body
+      _ -> expr
+    foldKnown binder scrut con args alts fallback =
+      case [(binders, rhs) | MstgAlt (MDataAlt c) binders rhs <- alts, c == con, length binders == length args] of
+        ((binders, rhs) : _) -> fromMaybe fallback (foldRhs binder scrut (substArgs (zip (map binderIdent binders) args) rhs))
+        [] -> case [rhs | MstgAlt MDefaultAlt [] rhs <- alts] of
+          (rhs : _) -> fromMaybe fallback (foldRhs binder scrut rhs)
+          [] -> fallback
+    -- The case binder names the evaluated scrutinee, so a fold that drops
+    -- the case must rebind it whenever the chosen right-hand side still
+    -- mentions it; otherwise the surviving occurrence dangles. The
+    -- scrutinee is a constructor value, so a lazy let shares the original
+    -- arguments exactly like the eliminated case did. When the binder is
+    -- dead the binding is omitted. If the binder already occurs free in
+    -- the scrutinee itself (pathological shadowing no real producer
+    -- emits), the fold is skipped to avoid self-capture.
+    foldRhs binder scrutinee body
+      | binderIdent binder `elem` freeVarsExpr body
+      , binderIdent binder `elem` freeVarsExpr scrutinee = Nothing
+      | binderIdent binder `elem` freeVarsExpr body =
+          Just (MLet False [MstgBind binder (MThunk scrutinee)] body)
+      | otherwise = Just body
+    lazyRhs (MThunk _) = True
+    lazyRhs (MSingleEntry _) = True
+    lazyRhs (MClosure _ _ _ _ _ _ _) = True
+    lazyRhs (MConRhs _ _ _ _) = True
+    lazyRhs (MSelector _ _ _) = True
+
+intTypes :: [String]
+intTypes = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64"]
+
+foldPrim :: String -> String -> String -> String -> Maybe MstgLit
+foldPrim op typ a b = do
+  x <- readDecimalLit a
+  y <- readDecimalLit b
+  case op of
+    "+#" -> Just (NumberLit typ (show (wrap typ (x + y))))
+    "-#" -> Just (NumberLit typ (show (wrap typ (x - y))))
+    "*#" -> Just (NumberLit typ (show (wrap typ (x * y))))
+    "==#" -> Just (NumberLit "int" (if x == y then "1" else "0"))
+    "<#" -> Just (NumberLit "int" (if x < y then "1" else "0"))
+    _ -> Nothing
+
+readDecimalLit :: String -> Maybe Integer
+readDecimalLit text = case text of
+  ('-' : rest) | validDigits rest -> Just (0 - read rest)
+  _ | validDigits text -> Just (read text)
+  _ -> Nothing
+  where
+    validDigits "0" = True
+    validDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
+    validDigits _ = False
+
+wrap :: String -> Integer -> Integer
+wrap typ n = case typ of
+  "int" -> wrapSigned 64 n
+  "int64" -> wrapSigned 64 n
+  "int32" -> wrapSigned 32 n
+  "int16" -> wrapSigned 16 n
+  "int8" -> wrapSigned 8 n
+  "word" -> wrapUnsigned 64 n
+  "word64" -> wrapUnsigned 64 n
+  "word32" -> wrapUnsigned 32 n
+  "word16" -> wrapUnsigned 16 n
+  "word8" -> wrapUnsigned 8 n
+  _ -> n
+
+wrapSigned :: Integer -> Integer -> Integer
+wrapSigned width n = ((n + half) `mod` (2 * half)) - half
+  where
+    half = 2 ^ (width - 1)
+
+wrapUnsigned :: Integer -> Integer -> Integer
+wrapUnsigned width n = n `mod` (2 ^ width)
+
+-- Pass 2: single-entry and selector promotion.
+
+-- | Promote @single-entry@ one-shot thunks to 'MSingleEntry' and
+-- single-field projection thunks to 'MAllocSelector'. The @one_shot@
+-- advisory fact (when a 2.3 producer stashes binder names) additionally
+-- marks thunks single-entry.
+passSingleEntrySelector :: MstgToDo
+passSingleEntrySelector = MstgPass "single-entry-selector" promote
+  where
+    promote _ mm = mapModuleBinds (promoteBind (oneShotNames (mstgAdvisory mm))) mm
+    oneShotNames advisory =
+      [ name
+      | ("one_shot", text) <- advisory
+      , name <- words (map (\c -> if c `elem` ",;:" then ' ' else c) text)
+      ]
+    promoteBind names (MstgBind binder rhs)
+      | miName (binderIdent binder) `elem` names = MstgBind binder (forceSingle rhs)
+      | otherwise = MstgBind binder (promoteRhs rhs)
+    forceSingle rhs = case rhs of
+      MClosure _ _ _ [] body _ _ -> selectOrSingle body
+      MThunk body -> selectOrSingle body
+      _ -> rhs
+    promoteRhs rhs = case rhs of
+      MClosure "single-entry" _ _ [] body _ _ -> selectOrSingle body
+      MClosure _ _ _ [] body _ _ -> selectOnly body rhs
+      MThunk body -> selectOnly body rhs
+      MSingleEntry body -> selectOnly body (MSingleEntry body)
+      MSelector _ _ _ -> rhs
+      _ -> rhs
+    selectOrSingle body = case matchSelector body of
+      Just (field, con, scrut) -> MSelector field con scrut
+      Nothing -> MSingleEntry body
+    selectOnly body fallback = case matchSelector body of
+      Just (field, con, scrut) -> MSelector field con scrut
+      Nothing -> fallback
+
+-- | Match a settled-WHNF projection: @case s of Con bs -> f@ with @f@
+-- one of the field binders.
+matchSelector :: MstgExpr -> Maybe (Int, MstgIdent, MstgArg)
+matchSelector expr = case unwrap expr of
+  MCase (MVar s) _ (MAlgAlt _) [MstgAlt (MDataAlt con) binders (MVar f)] ->
+    case lookup f (zip (map binderIdent binders) [0 :: Int ..]) of
+      Just field -> Just (field, con, MVarArg s)
+      Nothing -> Nothing
+  _ -> Nothing
+  where
+    unwrap (MTick _ body) = unwrap body
+    unwrap (MChargeBytes _ body) = unwrap body
+    unwrap body = body
+
+-- Pass 3: region virtual constructor marking.
+
+-- | Scalarize non-escaping local allocations: a thunk whose value is built
+-- by one 'MCon' and used only as a @case@ scrutinee is marked
+-- 'MRegionVirtualCon' (the backends keep its fields in registers instead
+-- of heap-allocating), provided its field count fits the target
+-- 'tpVirtualConBudget'.
+passVirtualCon :: MstgToDo
+passVirtualCon = MstgPass "virtual-con" virtualize
+  where
+    virtualize env mm =
+      let budget = tpVirtualConBudget (envProfile env)
+          uses = allUses mm
+          bindIdents = [binderIdent binder | MstgBind binder _ <- allBinds mm]
+          unique ident = length (filter (== ident) bindIdents) == 1
+          candidates =
+            [ binderIdent binder
+            | MstgBind binder rhs <- allBinds mm
+            , Just (_, args) <- [allocOf rhs]
+            , length args <= budget
+            , unique (binderIdent binder)
+            , all (== Scrutinee) [use | (target, use) <- uses, target == binderIdent binder]
+            ]
+       in mapModuleBinds (markVirtual candidates) mm
+    allocOf rhs = case rhs of
+      MThunk (MCon con args) -> Just (con, args)
+      MClosure _ _ _ [] (MCon con args) _ _ -> Just (con, args)
+      MThunk (MTick _ body) -> allocBody body
+      MClosure _ _ _ [] (MTick _ body) _ _ -> allocBody body
+      _ -> Nothing
+    allocBody (MCon con args) = Just (con, args)
+    allocBody _ = Nothing
+    markVirtual candidates (MstgBind binder rhs)
+      | binderIdent binder `elem` candidates = MstgBind binder (toVirtual rhs)
+      | otherwise = MstgBind binder rhs
+    toVirtual rhs = case rhs of
+      MThunk (MCon con args) -> MThunk (MRegionVirtualCon con args)
+      MClosure u c free [] (MCon con args) tr dd ->
+        MClosure u c free [] (MRegionVirtualCon con args) tr dd
+      MThunk (MTick tick body) -> case allocBody body of
+        Just (con, args) -> MThunk (MTick tick (MRegionVirtualCon con args))
+        Nothing -> rhs
+      MClosure u c free [] (MTick tick body) tr dd -> case allocBody body of
+        Just (con, args) -> MClosure u c free [] (MTick tick (MRegionVirtualCon con args)) tr dd
+        Nothing -> rhs
+      _ -> rhs
+
+data Use = Scrutinee | Other
+  deriving (Eq, Show)
+
+-- | Every value occurrence paired with whether it merely scrutinizes.
+allUses :: MstgModule -> [(MstgIdent, Use)]
+allUses mm = concatMap itemUses (mstgItems mm)
+  where
+    itemUses (MBindGroup _ binds) = concatMap bindUses binds
+    itemUses (MStringItem _ _) = []
+    bindUses (MstgBind _ rhs) = rhsUses rhs
+    rhsUses rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprUses body
+      MThunk body -> exprUses body
+      MSingleEntry body -> exprUses body
+      MConRhs _ _ args _ -> [(v, Other) | MVarArg v <- args]
+      MSelector _ _ scrut -> [(v, Other) | MVarArg v <- [scrut]]
+    exprUses expr = case expr of
+      MVar v -> [(v, Other)]
+      MApp fun args -> (fun, Other) : [(v, Other) | MVarArg v <- args]
+      MLit _ -> []
+      MCon _ args -> [(v, Other) | MVarArg v <- args]
+      MOp _ args _ _ -> [(v, Other) | MVarArg v <- args]
+      MCase scrut _ _ alts ->
+        scrutUse scrut ++ concatMap altUses alts
+      MLet _ binds body -> concatMap bindUses binds ++ exprUses body
+      MLetNoEscape _ binds body -> concatMap bindUses binds ++ exprUses body
+      MTick _ body -> exprUses body
+      MDirectCall fun args _ -> (fun, Other) : [(v, Other) | MVarArg v <- args]
+      MPureRecCall fun args _ _ -> (fun, Other) : [(v, Other) | MVarArg v <- args]
+      MUnboxedReturn _ args -> [(v, Other) | MVarArg v <- args]
+      MAllocCon _ _ args -> [(v, Other) | MVarArg v <- args]
+      MAllocSelector _ _ scrut -> [(v, Other) | MVarArg v <- [scrut]]
+      MSpeculativeEval _ fast fallback -> exprUses fast ++ exprUses fallback
+      MRegionVirtualCon _ args -> [(v, Other) | MVarArg v <- args]
+      MTmcLoop _ input nil _ elemFn tailFn ->
+        [(v, Other) | MVarArg v <- [input]] ++ exprUses nil ++ [(elemFn, Other), (tailFn, Other)]
+      MManagedSlice owner off len -> [(v, Other) | MVarArg v <- [owner, off, len]]
+      MSimdCountedLoop _ _ bound body -> [(v, Other) | MVarArg v <- [bound]] ++ exprUses body
+      MMakeHaskellWeak key val fin ->
+        [(v, Other) | MVarArg v <- key : val : maybe [] (: []) fin]
+      MChargeBytes _ body -> exprUses body
+    scrutUse (MVar v) = [(v, Scrutinee)]
+    scrutUse scrut = exprUses scrut
+    altUses (MstgAlt _ _ rhs) = exprUses rhs
+
+allBinds :: MstgModule -> [MstgBind]
+allBinds mm = concatMap itemBinds (mstgItems mm)
+  where
+    itemBinds (MBindGroup _ binds) = concatMap bindBinds binds
+    itemBinds (MStringItem _ _) = []
+    bindBinds bind@(MstgBind _ rhs) = bind : rhsBinds rhs
+    rhsBinds rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> exprBinds body
+      MThunk body -> exprBinds body
+      MSingleEntry body -> exprBinds body
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    exprBinds expr = case expr of
+      MCase scrut _ _ alts -> exprBinds scrut ++ concatMap altBinds alts
+      MLet _ binds body -> concatMap bindBinds binds ++ exprBinds body
+      MLetNoEscape _ binds body -> concatMap bindBinds binds ++ exprBinds body
+      MTick _ body -> exprBinds body
+      MSpeculativeEval _ fast fallback -> exprBinds fast ++ exprBinds fallback
+      MTmcLoop _ _ nil _ _ _ -> exprBinds nil
+      MSimdCountedLoop _ _ _ body -> exprBinds body
+      MChargeBytes _ body -> exprBinds body
+      _ -> []
+    altBinds (MstgAlt _ _ rhs) = exprBinds rhs
+
+-- Pass 4: tail-modulo-cons loop rewriting.
+
+-- | Detect right-recursive constructor builders (@f xs = case xs of [] ->
+-- nil; (y:ys) -> C elem (f ys)@) and rewrite the worker body into a
+-- destination-passing 'MTmcLoop' over a dedicated hole cell. The element
+-- mapping is lifted into a fresh @$tmcElem@ helper so the loop only names
+-- closed functions.
+passTmc :: MstgToDo
+passTmc = MstgPass "tmc" rewrite
+  where
+    rewrite _ mm =
+      let table = [(con, (tycon, reps)) | MstgDataCon con tycon _ _ (FieldReps reps) <- mstgDataCons mm]
+          names0 = [miName (binderIdent binder) | item <- mstgItems mm, binder <- boundBindersItem item]
+          globals = topIdents mm ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
+          supply = maxOrd mm + 1
+          st0 = TmcState table globals (mstgUnit mm) (mstgName mm) names0 supply
+          (items, _) = foldl (rewriteItem True) ([], st0) (mstgItems mm)
+       in mm {mstgItems = reverse items}
+    rewriteItem isTop (acc, st) item = case item of
+      MBindGroup rec binds ->
+        let (binds2, helpers, st2) = rewriteGroup isTop st binds
+         in (MBindGroup (rec || not (null helpers)) (binds2 ++ helpers) : acc, st2)
+      MStringItem _ _ -> (item : acc, st)
+
+data TmcState = TmcState
+  { tmcTable :: [(MstgIdent, (MstgIdent, [MstgRep]))]
+  , tmcGlobals :: [MstgIdent]
+  , tmcUnit :: String
+  , tmcModule :: String
+  , tmcNames :: [String]
+  , tmcOrd :: Integer
+  }
+
+-- | Process one binding group; nested groups splice helpers into their
+-- own group, top-level groups return them for the item.
+rewriteGroup :: Bool -> TmcState -> [MstgBind] -> ([MstgBind], [MstgBind], TmcState)
+rewriteGroup isTop st binds =
+  let (binds2, helpers, st2) = foldl (rewriteBind isTop) ([], [], st) binds
+   in if isTop
+        then (binds2, helpers, st2)
+        else (binds2 ++ helpers, [], st2)
+
+-- | Rewrite one binding; the rewritten bind plus any fresh helpers, with
+-- the name\/ord supply threaded through nested expressions.
+rewriteBind :: Bool -> ([MstgBind], [MstgBind], TmcState) -> MstgBind -> ([MstgBind], [MstgBind], TmcState)
+rewriteBind isTop (acc, helpers, st) (MstgBind binder rhs) =
+  case rhs of
+    MClosure u c free [param] body tr dd ->
+      case matchTmc (tmcTable st) (tmcGlobals st) (binderIdent binder) param body of
+        Just match ->
+          let (helperIdent, st2) = freshHelper isTop st
+              (helper, hole, st3) = buildHelper match helperIdent st2
+              body2 = rewrap body (MTmcLoop hole (MVarArg (binderIdent param)) (tmNil match) (tmCons match) helperIdent (binderIdent binder))
+              self = MstgBind binder (MClosure u c free [param] body2 tr dd)
+              st4 = st3 {tmcNames = miName helperIdent : tmcNames st3}
+           in (acc ++ [self], helpers ++ [helper], st4)
+        Nothing ->
+          let (rhs2, st2) = nestedRhs st rhs
+           in (acc ++ [MstgBind binder rhs2], helpers, st2)
+    _ ->
+      let (rhs2, st2) = nestedRhs st rhs
+       in (acc ++ [MstgBind binder rhs2], helpers, st2)
+  where
+    nestedRhs stA rhs2 = case rhs2 of
+      MClosure u c free args body tr dd ->
+        let (body2, _, stB) = nestedExpr stA body
+         in (MClosure u c free args body2 tr dd, stB)
+      MThunk body ->
+        let (body2, _, stB) = nestedExpr stA body
+         in (MThunk body2, stB)
+      MSingleEntry body ->
+        let (body2, _, stB) = nestedExpr stA body
+         in (MSingleEntry body2, stB)
+      _ -> (rhs2, stA)
+
+-- | Rewrite nested expressions; returns rewritten expr, absorbed helpers
+-- (already spliced into their groups), and the threaded state.
+nestedExpr :: TmcState -> MstgExpr -> (MstgExpr, [MstgBind], TmcState)
+nestedExpr st expr = case expr of
+  MCase scrut binder altType alts ->
+    let (scrut2, h1, st2) = nestedExpr st scrut
+        (alts2, h2, st3) = nestedAlts st2 alts
+     in (MCase scrut2 binder altType alts2, h1 ++ h2, st3)
+  MLet rec binds body ->
+    let (binds2, helpers, st2) = rewriteGroup False st binds
+        (body2, h2, st3) = nestedExpr st2 body
+        rec2 = rec || not (null helpers)
+     in (MLet rec2 (binds2 ++ helpers) body2, h2, st3)
+  MLetNoEscape rec binds body ->
+    let (binds2, helpers, st2) = rewriteGroup False st binds
+        (body2, h2, st3) = nestedExpr st2 body
+        rec2 = rec || not (null helpers)
+     in (MLetNoEscape rec2 (binds2 ++ helpers) body2, h2, st3)
+  MTick tick body ->
+    let (body2, h, st2) = nestedExpr st body
+     in (MTick tick body2, h, st2)
+  MSpeculativeEval budget fast fallback ->
+    let (fast2, h1, st2) = nestedExpr st fast
+        (fallback2, h2, st3) = nestedExpr st2 fallback
+     in (MSpeculativeEval budget fast2 fallback2, h1 ++ h2, st3)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let (nil2, h, st2) = nestedExpr st nil
+     in (MTmcLoop hole input nil2 cons elemFn tailFn, h, st2)
+  MSimdCountedLoop width idx bound body ->
+    let (body2, h, st2) = nestedExpr st body
+     in (MSimdCountedLoop width idx bound body2, h, st2)
+  MChargeBytes n body ->
+    let (body2, h, st2) = nestedExpr st body
+     in (MChargeBytes n body2, h, st2)
+  _ -> (expr, [], st)
+
+nestedAlts :: TmcState -> [MstgAlt] -> ([MstgAlt], [MstgBind], TmcState)
+nestedAlts st [] = ([], [], st)
+nestedAlts st (MstgAlt con binders rhs : rest) =
+  let (rhs2, h1, st2) = nestedExpr st rhs
+      (rest2, h2, st3) = nestedAlts st2 rest
+   in (MstgAlt con binders rhs2 : rest2, h1 ++ h2, st3)
+
+topIdents :: MstgModule -> [MstgIdent]
+topIdents mm = [binderIdent binder | item <- mstgItems mm, binder <- boundBindersItem item]
+
+maxOrd :: MstgModule -> Integer
+maxOrd mm = maximum (0 : [ord | MstgBind binder _ <- allBinds mm, Just ord <- [miOrdinal (binderIdent binder)]])
+
+-- | First unused @$tmcElem@ name by numeric suffix.
+firstFresh :: [String] -> Int -> String
+firstFresh names k =
+  let cand = "$tmcElem" ++ if k == 0 then "" else show k
+   in if cand `elem` names then firstFresh names (k + 1) else cand
+
+-- | Fresh helper identity: a module global at top level, a fresh local
+-- inside @let@ groups (top-level @let@ binders are global by the JSTG
+-- scope contract).
+freshHelper :: Bool -> TmcState -> (MstgIdent, TmcState)
+freshHelper isTop st =
+  let base = firstFresh (tmcNames st) 0
+   in if isTop
+        then (MstgIdent (Just (tmcUnit st)) (Just (tmcModule st)) "v" base Nothing Nothing, st)
+        else (localIdent base (tmcOrd st), st {tmcOrd = tmcOrd st + 1})
+
+data TmcMatch = TmcMatch
+  { tmNil :: MstgExpr
+  , tmCons :: MstgIdent
+  , tmElemRhs :: MstgExpr
+  , tmElemParam :: MstgBinder
+  }
+
+-- | Match the tail-recursive builder shape, returning the nil branch, the
+-- cons constructor, and the lifted element expression.
+matchTmc :: [(MstgIdent, (MstgIdent, [MstgRep]))] -> [MstgIdent] -> MstgIdent -> MstgBinder -> MstgExpr -> Maybe TmcMatch
+matchTmc table globals self param body = case unwrap body of
+  MCase (MVar xs) _ (MAlgAlt _) [alt1, alt2]
+    | xs == binderIdent param -> matchAlts (alt1, alt2)
+  _ -> Nothing
+  where
+    matchAlts (MstgAlt (MDataAlt nilC) [] nilE, MstgAlt (MDataAlt consC) [yB, ysB] consE)
+      | nilC /= consC = checkTables nilC consC (matchCons yB ysB nilE consC consE)
+    matchAlts (MstgAlt (MDataAlt consC) [yB, ysB] consE, MstgAlt (MDataAlt nilC) [] nilE)
+      | nilC /= consC = checkTables nilC consC (matchCons yB ysB nilE consC consE)
+    matchAlts _ = Nothing
+    checkTables nilC consC inner = do
+      (_, nilReps) <- lookup nilC table
+      (_, consReps) <- lookup consC table
+      if not (null nilReps) || length consReps /= 2 then Nothing else inner
+    matchCons yB ysB nilE consC consE = case unwrapLets (unwrap consE) of
+      (binds, MCon consC2 [MVarArg eV, MVarArg tV])
+        | consC2 == consC && length binds == 2 -> do
+            elemRhs <- rhsToExpr =<< lookupBind eV binds
+            _ <- matchTail ysB tV binds
+            if allClosed yB elemRhs then Just (TmcMatch nilE consC elemRhs yB) else Nothing
+      _ -> Nothing
+    matchTail ysB tV binds = case rhsToExpr =<< lookupBind tV binds of
+      Just call | isSelfCall ysB call -> Just ()
+      _ -> Nothing
+    isSelfCall ysB call = case unwrap call of
+      MApp fun [MVarArg ys] -> fun == self && ys == binderIdent ysB
+      MPureRecCall fun [MVarArg ys] _ _ -> fun == self && ys == binderIdent ysB
+      MDirectCall fun [MVarArg ys] _ -> fun == self && ys == binderIdent ysB
+      _ -> False
+    lookupBind v binds = case [rhs | MstgBind b rhs <- binds, binderIdent b == v] of
+      (rhs : _) -> Just rhs
+      [] -> Nothing
+    allClosed yB expr =
+      all (`elem` (binderIdent yB : globals)) (freeVarsExpr expr)
+    unwrap expr = case expr of
+      MTick _ inner -> unwrap inner
+      MChargeBytes _ inner -> unwrap inner
+      _ -> expr
+    unwrapLets expr = case expr of
+      MLet _ binds inner -> (binds, inner)
+      MLetNoEscape _ binds inner -> (binds, inner)
+      _ -> ([], expr)
+
+-- | Wrapping ticks and charges preserved around a rewritten body.
+rewrap :: MstgExpr -> MstgExpr -> MstgExpr
+rewrap orig new = case orig of
+  MTick tick inner -> MTick tick (rewrap inner new)
+  MChargeBytes n inner -> MChargeBytes n (rewrap inner new)
+  _ -> new
+
+-- | Bindings (other than function closures) viewed as expressions.
+rhsToExpr :: MstgRhs -> Maybe MstgExpr
+rhsToExpr rhs = case rhs of
+  MThunk body -> Just body
+  MSingleEntry body -> Just body
+  MClosure _ _ _ [] body _ _ -> Just body
+  MConRhs _ con args _ -> Just (MCon con args)
+  MSelector field con scrut -> Just (MAllocSelector field con scrut)
+  MClosure _ _ _ _ _ _ _ -> Nothing
+
+-- | Build the lifted element helper and a fresh hole binder. The helper
+-- takes the original head binder as its parameter, so the lifted body
+-- resolves unchanged; remaining free variables were checked global.
+buildHelper :: TmcMatch -> MstgIdent -> TmcState -> (MstgBind, MstgBinder, TmcState)
+buildHelper match helperIdent st =
+  ( MstgBind (MstgBinder helperIdent [MstgRep "lifted"] Nothing)
+      (MClosure "reentrant" "current" free [tmElemParam match] (tmElemRhs match) Nothing Nothing)
+  , MstgBinder (localIdent "tmcHole" (tmcOrd st)) [MstgRep "lifted"] Nothing
+  , st {tmcOrd = tmcOrd st + 1}
+  )
+  where
+    free = filter (/= binderIdent (tmElemParam match)) (freeVarsExpr (tmElemRhs match))
+
+-- Pass 5: worker-tier classification.
+
+scalarReps :: [String]
+scalarReps = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16", "word32", "word64", "float", "double", "addr"]
+
+-- | Classify self-recursive scalar calls into 'MPureRecCall', unboxed
+-- constructors into 'MUnboxedReturn', and heap constructors with the
+-- target publication mode. Conserved data constructors (multi-field heap
+-- cells such as @(:)@) keep their shape; only their publication barrier
+-- reflects the target memory model. Unboxed constructors wider than the
+-- target lane budget keep their base 'MCon' form (the target cannot
+-- return that many lanes in registers).
+passWorkerTier :: MstgToDo
+passWorkerTier = MstgPass "worker-tier" classify
+  where
+    classify env mm =
+      let barrier = tpNeedsPublishBarrier (envProfile env)
+          lanes = tpMaxUnboxedLanes (envProfile env)
+          repMap = [(binderIdent binder, binderReps binder) | MstgBind binder _ <- allBinds mm]
+          conKinds = [(con, ()) | MstgDataCon con _ _ _ (UnboxedLayout _) <- mstgDataCons mm]
+       in mapModuleWorker barrier lanes repMap conKinds mm
+    mapModuleWorker barrier lanes repMap conKinds mm =
+      mm {mstgItems = map (workerItem barrier lanes repMap conKinds) (mstgItems mm)}
+    workerItem barrier lanes repMap conKinds item = case item of
+      MBindGroup rec binds -> MBindGroup rec (map (workerBind barrier lanes repMap conKinds) binds)
+      MStringItem _ _ -> item
+    workerBind barrier lanes repMap conKinds (MstgBind binder rhs) =
+      MstgBind binder (workerRhs barrier lanes repMap conKinds (Just (binderIdent binder)) rhs)
+    workerRhs barrier lanes repMap conKinds cur rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        MClosure u c free args (workerExpr barrier lanes repMap conKinds cur body) tr dd
+      MThunk body -> MThunk (workerExpr barrier lanes repMap conKinds cur body)
+      MSingleEntry body -> MSingleEntry (workerExpr barrier lanes repMap conKinds cur body)
+      _ -> rhs
+    workerExpr barrier2 lanes2 repMap2 conKinds2 cur2 expr = case expr of
+      MApp fun args
+        | Just fun == cur2 && all (scalarArg repMap2) args ->
+            case lookup fun repMap2 of
+              Just reps -> MPureRecCall fun args maxPureRecDepth reps
+              Nothing -> expr
+      MCon con args
+        | con `elem` map fst conKinds2 && length args <= lanes2 -> MUnboxedReturn con args
+        | con `elem` map fst conKinds2 -> MCon con args
+        | otherwise -> MAllocCon (if barrier2 then PublishConRef else InitPlain) con args
+      MCase scrut binder altType alts ->
+        MCase (recur scrut) binder altType
+          [MstgAlt con binders (recur rhs) | MstgAlt con binders rhs <- alts]
+      MLet rec binds body ->
+        MLet rec (map (workerBind barrier2 lanes2 repMap2 conKinds2) binds) (recur body)
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (map (workerBind barrier2 lanes2 repMap2 conKinds2) binds) (recur body)
+      MTick tick body -> MTick tick (recur body)
+      MSpeculativeEval budget fast fallback ->
+        MSpeculativeEval budget (recur fast) (recur fallback)
+      MTmcLoop hole input nil cons elemFn tailFn ->
+        MTmcLoop hole input (recur nil) cons elemFn tailFn
+      MSimdCountedLoop width idx bound body ->
+        MSimdCountedLoop width idx bound (recur body)
+      MChargeBytes n body -> MChargeBytes n (recur body)
+      _ -> expr
+      where
+        recur = workerExpr barrier2 lanes2 repMap2 conKinds2 cur2
+    scalarArg _ (MLitArg (NumberLit typ _)) = typ `elem` scalarReps
+    scalarArg repMap2 (MVarArg v) = case lookup v repMap2 of
+      Just reps -> not (null reps) && all ((`elem` scalarReps) . repSpelling) reps
+      Nothing -> False
+    scalarArg _ (MLitArg _) = False
+
+-- Pass 6: charge coalescing.
+
+-- | Recompute basic-block heap accounting from scratch: strip every
+-- existing 'MChargeBytes', then wrap each closure\/thunk RHS body in a
+-- single 'MChargeBytes' covering the allocations directly in its block
+-- (constructor cells plus two words per nested binding; nested RHS bodies
+-- carry their own charges). Strip-then-recompute is idempotent by
+-- construction, so repeated pipelines reach a fixed point.
+passChargeCoalesce :: MstgToDo
+passChargeCoalesce = MstgPass "charge-coalesce" coalesce
+  where
+    coalesce _ mm = mapModuleBinds chargeBind (stripModule mm)
+    stripModule = mapModuleExpr stripCharge
+    chargeBind (MstgBind binder rhs) = MstgBind binder (chargeRhs rhs)
+    chargeRhs rhs = case rhs of
+      MClosure u c free args body tr dd ->
+        MClosure u c free args (chargeBlock body) tr dd
+      MThunk body -> MThunk (chargeBlock body)
+      MSingleEntry body -> MSingleEntry (chargeBlock body)
+      _ -> rhs
+    chargeBlock body =
+      let w = blockWeight body
+       in if w > 0 then MChargeBytes w body else body
+    blockWeight expr = case expr of
+      MApp _ _ -> 0
+      MVar _ -> 0
+      MLit _ -> 0
+      MCon _ args -> 1 + fromIntegral (length args)
+      MOp _ _ _ _ -> 0
+      MCase scrut _ _ alts -> blockWeight scrut + sum (map altWeight alts)
+      MLet _ binds body -> sum (map bindWeight binds) + blockWeight body
+      MLetNoEscape _ binds body -> sum (map bindWeight binds) + blockWeight body
+      MTick _ body -> blockWeight body
+      MDirectCall _ _ _ -> 0
+      MPureRecCall _ _ _ _ -> 0
+      MUnboxedReturn _ _ -> 0
+      MAllocCon _ _ args -> 1 + fromIntegral (length args)
+      MAllocSelector _ _ _ -> 0
+      MSpeculativeEval _ fast fallback -> blockWeight fast + blockWeight fallback
+      MRegionVirtualCon _ args -> 1 + fromIntegral (length args)
+      MTmcLoop _ _ nil _ _ _ -> blockWeight nil + 2
+      MManagedSlice _ _ _ -> 0
+      MSimdCountedLoop _ _ _ body -> blockWeight body
+      MMakeHaskellWeak _ _ _ -> 2
+      MChargeBytes _ _ -> 0
+    altWeight (MstgAlt _ _ rhs) = blockWeight rhs
+    bindWeight (MstgBind _ rhs) = case rhs of
+      MClosure _ _ _ _ _ _ _ -> 2
+      MConRhs _ _ args _ -> 1 + fromIntegral (length args)
+      MThunk _ -> 2
+      MSingleEntry _ -> 2
+      MSelector _ _ _ -> 2
+    stripCharge expr = case expr of
+      MChargeBytes _ body -> body
+      _ -> expr

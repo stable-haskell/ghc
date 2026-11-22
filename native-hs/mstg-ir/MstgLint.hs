@@ -1,0 +1,556 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @MstgLint@: O(N) structural and invariant verifier for 'MstgModule'
+-- (@-dmstg-lint@). Runs before pass 0 and after every individual
+-- @MstgToDo@ pass when the pipeline enables it.
+--
+-- Enforced invariants: binder uniqueness and lexical scoping,
+-- representation-arity agreement across @Case@\/@Let@\/@UnboxedReturn@\/
+-- @ManagedDirectCall@, constructor field rep counts, @TmcLoop@ hole
+-- linearity, @INV-STACK-003@ (@ManagedSlice@ bindings are never captured
+-- in heap closures\/thunks and never live across suspending, allocating
+-- or foreign calls), @PureRecCall@ @1 <= maxDepth <= 64@, @SimdCountedLoop@
+-- width tied to the target tile, virtual-con field budgets, and
+-- non-negative @ChargeBytes@.
+module MstgLint
+  ( LintError (..)
+  , lintErrors
+  , lintModule
+  ) where
+
+import Data.List (nub)
+import MstgAst
+
+-- | Structured diagnostic: where the violation sits and what broke.
+data LintError = LintError
+  { lintScope :: String
+  , lintMessage :: String
+  } deriving (Eq, Show)
+
+-- | Verify a module, collecting every violation (empty list means clean).
+lintErrors :: MstgModule -> [LintError]
+lintErrors mm =
+  concatMap (lintTopItem ctx topScope) (mstgItems mm)
+    ++ topDupes
+    ++ tableChecks
+  where
+    ctx =
+      Ctx
+        { ctxProfile = targetProfileFor (mstgTarget mm)
+        , ctxCons = [(con, (tycon, layoutReps layout)) | MstgDataCon con tycon _ _ layout <- mstgDataCons mm]
+        , ctxUnboxed = [con | MstgDataCon con _ _ _ (UnboxedLayout _) <- mstgDataCons mm]
+        , ctxTycons = [tycon | MstgTyCon tycon _ <- mstgTyCons mm]
+        , ctxTop = [binderIdent binder | item <- mstgItems mm, binder <- boundBindersItem item]
+        , ctxExt = [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
+        , ctxSlice = sliceBinders mm
+        }
+    topScope = ctxTop ctx ++ ctxExt ctx
+    topDupes =
+      [ LintError "module" ("duplicate top-level binder: " ++ showIdent ident)
+      | ident <- nub (ctxTop ctx)
+      , length (filter (== ident) (ctxTop ctx)) > 1
+      ]
+    tableChecks = concatMap lintDataCon (mstgDataCons mm) ++ concatMap lintExternal (mstgExternals mm)
+    layoutReps (FieldReps reps) = Just reps
+    layoutReps (UnboxedLayout _) = Nothing
+
+-- | Verify a module: @Right ()@ when clean, @Left@ with every violation.
+lintModule :: MstgModule -> Either [LintError] ()
+lintModule mm = case lintErrors mm of
+  [] -> Right ()
+  errors -> Left errors
+
+data Ctx = Ctx
+  { ctxProfile :: TargetProfile
+  , ctxCons :: [(MstgIdent, (MstgIdent, Maybe [MstgRep]))]
+  , ctxUnboxed :: [MstgIdent]
+  , ctxTycons :: [MstgIdent]
+  , ctxTop :: [MstgIdent]
+  , ctxExt :: [MstgIdent]
+  , ctxSlice :: [MstgIdent]
+  }
+
+showIdent :: MstgIdent -> String
+showIdent ident = miNamespace ident ++ ":" ++ miName ident ++ maybe "" (":" ++) (fmap show (miOrdinal ident))
+
+-- Known closed vocabularies (mirror the JSTG contract).
+knownUpdates, knownCcs, knownTicks :: [String]
+knownUpdates = ["reentrant", "updatable", "single-entry", "jumped-to"]
+knownCcs = ["current", "dont-care", "caf", "singleton"]
+knownTicks = ["prof", "hpc", "breakpoint", "source"]
+
+lintDataCon :: MstgDataCon -> [LintError]
+lintDataCon (MstgDataCon con _ tag arity _) =
+  [ LintError ("datacon." ++ showIdent con) "constructor tag must be positive" | tag <= 0 ]
+    ++ [LintError ("datacon." ++ showIdent con) "constructor rep arity must be non-negative" | arity < 0]
+
+lintExternal :: MstgExternal -> [LintError]
+lintExternal (MstgExternal ident arity _ _ _ _) =
+  [LintError ("external." ++ showIdent ident) "external arity must be non-negative" | arity < 0]
+
+-- Slice-binder pre-pass: binders whose value is (transitively) a
+-- block-local managed slice. Saturated to a fixpoint over MVar aliases
+-- and case-binder propagation.
+sliceBinders :: MstgModule -> [MstgIdent]
+sliceBinders mm = saturate []
+  where
+    saturate known =
+      let grown = nub (known ++ concatMap (sliceBind known) allBinds)
+       in if length grown == length known then known else saturate grown
+    -- Slices are usually bound by nested lets (inside function bodies),
+    -- so every binding in the module is considered, not just top-level
+    -- groups. Otherwise a nested @MThunk MManagedSlice@ would stay
+    -- invisible and all slice-confinement checks would pass vacuously.
+    allBinds = concatMap bindsInItem (mstgItems mm)
+    bindsInItem (MBindGroup _ binds) = binds ++ concatMap (bindsInRhs . bindRhs) binds
+    bindsInItem (MStringItem _ _) = []
+    bindRhs (MstgBind _ rhs) = rhs
+    bindsInRhs (MClosure _ _ _ _ body _ _) = bindsInExpr body
+    bindsInRhs (MThunk body) = bindsInExpr body
+    bindsInRhs (MSingleEntry body) = bindsInExpr body
+    bindsInRhs _ = []
+    bindsInExpr expr = case expr of
+      MLet _ binds body -> binds ++ concatMap (bindsInRhs . bindRhs) binds ++ bindsInExpr body
+      MLetNoEscape _ binds body -> binds ++ concatMap (bindsInRhs . bindRhs) binds ++ bindsInExpr body
+      MCase scrut _ _ alts -> bindsInExpr scrut ++ concatMap bindsInAlt alts
+      MTick _ body -> bindsInExpr body
+      MSpeculativeEval _ fast slow -> bindsInExpr fast ++ bindsInExpr slow
+      MTmcLoop _ _ nil _ _ _ -> bindsInExpr nil
+      MSimdCountedLoop _ _ _ body -> bindsInExpr body
+      MChargeBytes _ body -> bindsInExpr body
+      _ -> []
+    bindsInAlt (MstgAlt _ _ rhs) = bindsInExpr rhs
+    sliceBind known (MstgBind binder rhs) = case rhs of
+      MThunk body -> pick body
+      MSingleEntry body -> pick body
+      MClosure _ _ _ [] body _ _ -> pick body
+      MClosure _ _ _ _ _ _ _ -> []
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ scrut -> [binderIdent binder | isSliceArg known scrut]
+      where
+        pick body = [binderIdent binder | isSlice known body]
+    isSlice known expr = case expr of
+      MManagedSlice _ _ _ -> True
+      MVar ident -> ident `elem` known
+      MChargeBytes _ body -> isSlice known body
+      MTick _ body -> isSlice known body
+      _ -> False
+    isSliceArg known (MVarArg ident) = ident `elem` known
+    isSliceArg _ (MLitArg _) = False
+
+-- Top-level items.
+
+lintTopItem :: Ctx -> [MstgIdent] -> MstgItem -> [LintError]
+lintTopItem ctx topScope item = case item of
+  MBindGroup rec binds -> lintGroup ctx topScope "module" rec binds
+  MStringItem binder bytes ->
+    globalErrs
+      ++ [LintError ("string." ++ showIdent (binderIdent binder)) "string bytes must be even-length hex" | not (isHexEven bytes)]
+    where
+      globalErrs =
+        [LintError "module" "top-level binder must be global" | isLocalIdent (binderIdent binder)]
+
+lintGroup :: Ctx -> [MstgIdent] -> String -> Bool -> [MstgBind] -> [LintError]
+lintGroup ctx scope path rec binds =
+  sizeErrs ++ dupeErrs ++ shapeErrs ++ concatMap (lintBind ctx scope path rec bound) binds
+  where
+    bound = [binderIdent binder | MstgBind binder _ <- binds]
+    sizeErrs
+      | null binds = [LintError path "empty binding group"]
+      | not rec && length binds /= 1 = [LintError path "nonrecursive group must have exactly one binding"]
+      | otherwise = []
+    dupeErrs =
+      [ LintError path ("duplicate binder in group: " ++ showIdent ident)
+      | ident <- nub bound
+      , length (filter (== ident) bound) > 1
+      ]
+    -- Top-level groups bind globals; nested groups (checked in
+    -- lintGroupShape) bind locals, matching the JSTG scope contract.
+    shapeErrs =
+      [LintError path "top-level binder must be global" | any (isLocalIdent . binderIdent) [binder | MstgBind binder _ <- binds]]
+
+lintBind :: Ctx -> [MstgIdent] -> String -> Bool -> [MstgIdent] -> MstgBind -> [LintError]
+lintBind ctx scope path rec bound (MstgBind binder rhs) =
+  lintRhs ctx rhsScope (path ++ "." ++ showIdent (binderIdent binder)) binder rhs
+  where
+    rhsScope = if rec then scope ++ bound else scope
+
+-- Right-hand sides.
+
+lintRhs :: Ctx -> [MstgIdent] -> String -> MstgBinder -> MstgRhs -> [LintError]
+lintRhs ctx scope path _binder rhs = case rhs of
+  MClosure update ccs free args body _typeReps _deadEnd ->
+    updateErrs ++ ccsErrs ++ dupeErrs ++ freeErrs ++ heapErrs
+      ++ lintExpr ctx (scope ++ map binderIdent args) True (path ++ ".body") body
+    where
+      -- Entry starts a fresh block-local region: positions are direct
+      -- until a suspending, allocating or foreign node. A nullary closure
+      -- is a heap thunk, so a slice body is materialized in the heap and
+      -- rejected exactly like 'MThunk'.
+      heapErrs =
+        [ LintError path "managed slice materialized in heap thunk"
+        | null args && isSliceBody (ctxSlice ctx) body
+        ]
+      argIdents = map binderIdent args
+      updateErrs = [LintError path ("unknown update flag: " ++ update) | update `notElem` knownUpdates]
+      ccsErrs = [LintError path ("unknown ccs: " ++ ccs) | ccs `notElem` knownCcs]
+      dupeErrs =
+        [ LintError path ("duplicate closure arg: " ++ showIdent ident)
+        | ident <- nub argIdents
+        , length (filter (== ident) argIdents) > 1
+        ]
+      freeErrs =
+        [ LintError path ("closure free variable out of scope: " ++ showIdent ident)
+        | ident <- free
+        , isLocalIdent ident
+        , ident `notElem` scope
+        ]
+          ++ [ LintError path ("closure free global without module: " ++ showIdent ident)
+             | ident <- free
+             , not (isLocalIdent ident)
+             , miModule ident == Nothing
+             ]
+          ++ [ LintError path ("managed slice captured in heap closure: " ++ showIdent ident)
+             | ident <- free
+             , ident `elem` ctxSlice ctx
+             ]
+  MConRhs _ con args _ ->
+    conErrs ++ argErrs
+    where
+      -- The binder holds a lifted pointer to the cell, so only the
+      -- argument count (not the binder reps) agrees with the fields.
+      conErrs = checkCon ctx path con
+      argErrs = concatMap (lintArg ctx scope False (path ++ ".con")) args ++ countErrs
+      countErrs = case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | length args /= length reps ->
+              [LintError path "constructor argument count disagrees with field count"]
+        _ -> []
+  MThunk body ->
+    heapSliceErrs ++ lintExpr ctx scope True (path ++ ".thunk") body
+    where
+      heapSliceErrs =
+        [ LintError path "managed slice materialized in heap thunk"
+        | isSliceBody (ctxSlice ctx) body
+        ]
+  MSingleEntry body ->
+    heapSliceErrs ++ lintExpr ctx scope True (path ++ ".single-entry") body
+    where
+      heapSliceErrs =
+        [ LintError path "managed slice materialized in heap thunk"
+        | isSliceBody (ctxSlice ctx) body
+        ]
+  MSelector field con scrut ->
+    conErrs ++ fieldErrs ++ lintArg ctx scope False (path ++ ".selector") scrut
+    where
+      conErrs = checkCon ctx path con
+      fieldErrs = case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | field < 0 || field >= length reps ->
+              [LintError path "selector field out of range"]
+          | otherwise -> []
+        Just (_, Nothing) -> [LintError path "selector over unboxed-layout constructor"]
+        Nothing -> []
+
+-- | Slice-ish right-hand sides: a bare slice, a variable already known to
+-- be a slice, or a charge\/tick wrapper around one.
+isSliceBody :: [MstgIdent] -> MstgExpr -> Bool
+isSliceBody known expr = case expr of
+  MManagedSlice _ _ _ -> True
+  MVar ident -> ident `elem` known
+  MChargeBytes _ inner -> isSliceBody known inner
+  MTick _ inner -> isSliceBody known inner
+  _ -> False
+
+checkCon :: Ctx -> String -> MstgIdent -> [LintError]
+checkCon ctx path con = case lookup con (ctxCons ctx) of
+  Nothing -> [LintError path ("unknown constructor: " ++ showIdent con)]
+  Just _ -> []
+
+checkTycon :: Ctx -> String -> MstgIdent -> [LintError]
+checkTycon ctx path tycon
+  | tycon `elem` ctxTycons ctx = []
+  | otherwise = [LintError path ("unknown tycon: " ++ showIdent tycon)]
+
+-- Arguments and expressions.
+
+lintArg :: Ctx -> [MstgIdent] -> Bool -> String -> MstgArg -> [LintError]
+lintArg ctx scope direct path arg = case arg of
+  MVarArg ident -> checkValue ctx scope direct path ident
+  MLitArg lit -> lintLit path lit
+
+checkValue :: Ctx -> [MstgIdent] -> Bool -> String -> MstgIdent -> [LintError]
+checkValue ctx scope direct path ident =
+  scopeErrs ++ sliceErrs
+  where
+    -- Locals resolve lexically. Globals are link-time references (across
+    -- boot-archive modules 2,063 resolve outside the defining module), so
+    -- only identity well-formedness is enforced, never resolution.
+    scopeErrs
+      | isLocalIdent ident =
+          [LintError path ("unbound variable: " ++ showIdent ident) | ident `notElem` scope]
+      | miModule ident == Nothing =
+          [LintError path ("global reference without module: " ++ showIdent ident)]
+      | otherwise = []
+    sliceErrs =
+      [ LintError path ("managed slice live across suspending/allocating position: " ++ showIdent ident)
+      | ident `elem` ctxSlice ctx && not direct
+      ]
+
+lintLit :: String -> MstgLit -> [LintError]
+lintLit path lit = case lit of
+  NumberLit typ text
+    | null typ || null text -> [LintError path "number literal needs type and value"]
+    | not (isDecimal text) -> [LintError path "noncanonical number literal spelling"]
+    | otherwise -> []
+  CharLit text
+    | not (isDecimal text) -> [LintError path "noncanonical character literal spelling"]
+    | otherwise -> []
+  StringLit bytes
+    | not (isHexEven bytes) -> [LintError path "string literal bytes must be even-length hex"]
+    | otherwise -> []
+  NullAddrLit -> []
+  FloatBits bits
+    | not (isHexN 8 bits) -> [LintError path "float bits must be 8 hex characters"]
+    | otherwise -> []
+  DoubleBits bits
+    | not (isHexN 16 bits) -> [LintError path "double bits must be 16 hex characters"]
+    | otherwise -> []
+  RubbishLit _ -> []
+  LabelLit name what
+    | null name || null what -> [LintError path "label literal needs name and kind"]
+    | otherwise -> []
+
+isDecimal :: String -> Bool
+isDecimal "0" = True
+isDecimal ('-' : rest) = nonZeroDigits rest
+isDecimal text = nonZeroDigits text
+
+nonZeroDigits :: String -> Bool
+nonZeroDigits (c : cs) = c >= '1' && c <= '9' && all (\d -> d >= '0' && d <= '9') cs
+nonZeroDigits _ = False
+
+isHexEven :: String -> Bool
+isHexEven text = even (length text) && all isHexChar text
+
+isHexN :: Int -> String -> Bool
+isHexN n text = length text == n && all isHexChar text
+
+isHexChar :: Char -> Bool
+isHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+
+lintExpr :: Ctx -> [MstgIdent] -> Bool -> String -> MstgExpr -> [LintError]
+lintExpr ctx scope direct path expr = case expr of
+  MApp fun args ->
+    checkValue ctx scope False (path ++ ".fun") fun
+      ++ concatMap (lintArg ctx scope False (path ++ ".app")) args
+  MVar ident -> checkValue ctx scope direct path ident
+  MLit lit -> lintLit path lit
+  MCon con args ->
+    checkCon ctx path con ++ countErrs ++ concatMap (lintArg ctx scope False (path ++ ".con")) args
+    where
+      countErrs = case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | length args /= length reps ->
+              [LintError path "constructor argument count disagrees with field count"]
+        _ -> []
+  MOp op args _reps tycon ->
+    opErrs ++ tyconErrs ++ concatMap (lintArg ctx scope opDirect (path ++ ".op")) args
+    where
+      opDirect = direct && isPurePrimOp op
+      opErrs = case op of
+        MPrimOp name | null name -> [LintError path "empty primop name"]
+        MPrimCall label unit | null label || null unit -> [LintError path "primcall needs label and unit"]
+        MForeignStatic _ _ label _ | null label -> [LintError path "static foreign needs label"]
+        _ -> []
+      tyconErrs = case (op, tycon) of
+        (MPrimOp "tagToEnum#", Nothing) -> [LintError path "tagToEnum# needs result tycon"]
+        (MPrimOp "tagToEnum#", Just ty) -> checkTycon ctx path ty
+        (_, Just ty) -> checkTycon ctx path ty
+        _ -> []
+  MCase scrut binder altType alts ->
+    lintExpr ctx scope False (path ++ ".scrut") scrut
+      ++ altTypeErrs
+      ++ concatMap (lintAlt ctx (scope ++ [binderIdent binder]) (path ++ ".alt")) (zip [0 :: Int ..] alts)
+    where
+      altTypeErrs = case altType of
+        MAlgAlt tycon -> checkTycon ctx path tycon
+        MMultiAlt arity | arity < 0 -> [LintError path "multi alt arity must be non-negative"]
+        _ -> []
+  MLet rec binds body ->
+    groupErrs
+      ++ concatMap (lintLetBind ctx scope (path ++ ".let") rec bound) binds
+      ++ lintExpr ctx (scope ++ bound) direct (path ++ ".let-body") body
+    where
+      bound = [binderIdent binder | MstgBind binder _ <- binds]
+      groupErrs = lintGroupShape path rec binds
+  MLetNoEscape rec binds body ->
+    groupErrs
+      ++ concatMap (lintLetBind ctx scope (path ++ ".lne") rec bound) binds
+      ++ lintExpr ctx (scope ++ bound) direct (path ++ ".lne-body") body
+    where
+      bound = [binderIdent binder | MstgBind binder _ <- binds]
+      groupErrs = lintGroupShape path rec binds
+  MTick tick body ->
+    [LintError path ("unknown tick: " ++ tick) | tick `notElem` knownTicks]
+      ++ lintExpr ctx scope direct (path ++ ".tick") body
+  MDirectCall fun args reps ->
+    checkValue ctx scope False (path ++ ".direct-fun") fun
+      ++ laneErrs
+      ++ concatMap (lintArg ctx scope False (path ++ ".direct")) args
+    where
+      laneErrs =
+        [ LintError path "direct call result lanes exceed target budget"
+        | length reps > tpMaxUnboxedLanes (ctxProfile ctx)
+        ]
+  MPureRecCall fun args depth reps ->
+    checkValue ctx scope False (path ++ ".rec-fun") fun
+      ++ depthErrs
+      ++ laneErrs
+      ++ concatMap (lintArg ctx scope False (path ++ ".rec")) args
+    where
+      depthErrs =
+        [ LintError path "PureRecCall maxDepth must satisfy 1 <= maxDepth <= 64"
+        | depth < 1 || depth > maxPureRecDepth
+        ]
+      laneErrs =
+        [ LintError path "recursive call result lanes exceed target budget"
+        | length reps > tpMaxUnboxedLanes (ctxProfile ctx)
+        ]
+  MUnboxedReturn con args ->
+    checkCon ctx path con ++ countErrs ++ laneErrs
+      ++ concatMap (lintArg ctx scope False (path ++ ".unboxed")) args
+    where
+      countErrs = case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | length args /= length reps ->
+              [LintError path "unboxed return arity disagrees with constructor fields"]
+        _ -> []
+      laneErrs =
+        [ LintError path "unboxed return lanes exceed target budget"
+        | length args > tpMaxUnboxedLanes (ctxProfile ctx)
+        ]
+  MAllocCon _ con args ->
+    checkCon ctx path con ++ countErrs ++ concatMap (lintArg ctx scope False (path ++ ".alloc")) args
+    where
+      countErrs = case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | length args /= length reps ->
+              [LintError path "constructor argument count disagrees with field count"]
+        _ -> []
+  MAllocSelector field con scrut ->
+    checkCon ctx path con ++ fieldErrs ++ lintArg ctx scope False (path ++ ".selector") scrut
+    where
+      fieldErrs = case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | field < 0 || field >= length reps -> [LintError path "selector field out of range"]
+          | otherwise -> []
+        Just (_, Nothing) -> [LintError path "selector over unboxed-layout constructor"]
+        Nothing -> []
+  MSpeculativeEval budget fast fallback ->
+    [LintError path "speculative evaluation budget must be non-negative" | budget < 0]
+      ++ lintExpr ctx scope False (path ++ ".fast") fast
+      ++ lintExpr ctx scope False (path ++ ".fallback") fallback
+  MRegionVirtualCon con args ->
+    checkCon ctx path con ++ countErrs ++ budgetErrs
+      ++ concatMap (lintArg ctx scope direct (path ++ ".virtual")) args
+    where
+      countErrs = case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | length args /= length reps ->
+              [LintError path "virtual constructor arity disagrees with constructor fields"]
+        _ -> []
+      budgetErrs =
+        [ LintError path "virtual constructor exceeds target field budget"
+        | length args > tpVirtualConBudget (ctxProfile ctx)
+        ]
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    holeErrs ++ checkCon ctx path cons ++ twoFieldErrs
+      ++ checkValue ctx scope False (path ++ ".elem") elemFn
+      ++ checkValue ctx scope False (path ++ ".tail") tailFn
+      ++ lintArg ctx scope False (path ++ ".input") input
+      ++ lintExpr ctx scope False (path ++ ".nil") nil
+    where
+      holeErrs =
+        [ LintError path "TMC hole binder is not fresh in scope"
+        | binderIdent hole `elem` scope
+        ]
+          ++ [ LintError path "TMC hole escapes into nil branch"
+             | binderIdent hole `elem` freeVarsExpr nil
+             ]
+      twoFieldErrs = case lookup cons (ctxCons ctx) of
+        Just (_, Just reps)
+          | length reps /= 2 -> [LintError path "TMC cons constructor must have two fields"]
+        Just (_, Nothing) -> [LintError path "TMC cons constructor must not be unboxed-layout"]
+        _ -> []
+  MManagedSlice owner off len ->
+    concatMap (lintArg ctx scope direct (path ++ ".slice")) [owner, off, len]
+  MSimdCountedLoop width idx bound body ->
+    widthErrs ++ lintArg ctx scope False (path ++ ".bound") bound
+      ++ lintExpr ctx (scope ++ [binderIdent idx]) False (path ++ ".loop") body
+    where
+      widthErrs =
+        [ LintError path "SIMD loop width must equal the target tile width"
+        | width /= tpSimdTile (ctxProfile ctx)
+        ]
+  MMakeHaskellWeak key val fin ->
+    concatMap (lintArg ctx scope False (path ++ ".weak")) (key : val : maybe [] (: []) fin)
+  MChargeBytes n body ->
+    [LintError path "ChargeBytes must be non-negative" | n < 0]
+      ++ lintExpr ctx scope direct (path ++ ".charge") body
+
+-- | One case alternative: binder uniqueness, constructor agreement, and
+-- the right-hand side under the extended scope.
+lintAlt :: Ctx -> [MstgIdent] -> String -> (Int, MstgAlt) -> [LintError]
+lintAlt ctx scope path (idx, MstgAlt altCon binders rhs) =
+  dupeErrs ++ conErrs ++ repErrs ++ litErrs
+    ++ lintExpr ctx (scope ++ map binderIdent binders) False (path ++ show idx) rhs
+  where
+    bound = map binderIdent binders
+    dupeErrs =
+      [ LintError path ("duplicate alt binder: " ++ showIdent ident)
+      | ident <- nub bound
+      , length (filter (== ident) bound) > 1
+      ]
+    conErrs = case altCon of
+      MDataAlt con -> checkCon ctx path con
+      _ -> []
+    repErrs = case altCon of
+      MDataAlt con -> case lookup con (ctxCons ctx) of
+        Just (_, Just reps)
+          | length binders /= length reps ->
+              [LintError path "alt binder count disagrees with constructor field count"]
+          | map binderReps binders /= map (: []) reps ->
+              [LintError path "alt binder reps disagree with constructor field reps"]
+        _ -> []
+      _ -> []
+    litErrs = case altCon of
+      MLitAlt lit -> lintLit path lit
+      _ -> []
+
+lintGroupShape :: String -> Bool -> [MstgBind] -> [LintError]
+lintGroupShape path rec binds
+  | null binds = [LintError path "empty binding group"]
+  | not rec && length binds /= 1 =
+      [LintError path "nonrecursive group must have exactly one binding"]
+  | otherwise = dupeErrs ++ shapeErrs
+  where
+    bound = [binderIdent binder | MstgBind binder _ <- binds]
+    dupeErrs =
+      [ LintError path ("duplicate binder in group: " ++ showIdent ident)
+      | ident <- nub bound
+      , length (filter (== ident) bound) > 1
+      ]
+    shapeErrs =
+      [ LintError path "nested binder must be local"
+      | any (not . isLocalIdent) bound
+      ]
+
+lintLetBind :: Ctx -> [MstgIdent] -> String -> Bool -> [MstgIdent] -> MstgBind -> [LintError]
+lintLetBind ctx scope path rec bound (MstgBind binder rhs) =
+  lintRhs ctx rhsScope (path ++ "." ++ showIdent (binderIdent binder)) binder rhs
+  where
+    rhsScope = if rec then scope ++ bound else scope
+
+isPurePrimOp :: MstgOp -> Bool
+isPurePrimOp (MPrimOp _) = True
+isPurePrimOp _ = False

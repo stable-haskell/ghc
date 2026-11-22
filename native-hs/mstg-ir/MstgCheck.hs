@@ -1,0 +1,822 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @MstgCheck@: comprehensive verification suite for MSTG 3.0 Phase 0.
+--
+-- * Round-trip identity (@thaw . freeze == id@, binary and text) on a
+--   synthetic module exercising every AST constructor and across real
+--   @.jstg.json@ boot-archive modules.
+-- * 'MstgLint' positives (all lifted boot modules) and negatives
+--   (escaping slices, suspension crossing, arity\/rep mismatch, unbound
+--   variables, excessive recursion depth, negative charges, hole escape).
+-- * Pass-by-pass and full-pipeline semantic equivalence via 'MstgEval'.
+-- * @0@\/single\/full\/repeated pipeline lint checks and idempotence.
+-- * End-to-end @mstg-opt@ CLI pipe filter test.
+module Main where
+
+import qualified Data.ByteString as BS
+import Control.Exception (evaluate)
+import Data.List (intercalate, isInfixOf, isSuffixOf, sort)
+import Jstg.Ast hiding (DoubleBits, FieldReps, FloatBits, ForeignDynamic, ForeignStatic, UnboxedLayout, binderExported, binderIdent, binderReps)
+import Jstg.Json (JVal (..), parseJson)
+import MstgAst
+import MstgBridge
+import MstgCodec
+import MstgEval
+import MstgLint
+import MstgOpt
+import System.Directory (doesDirectoryExist, listDirectory)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitFailure, exitSuccess)
+import System.IO (BufferMode (..), hClose, hPutStrLn, hSetBinaryMode, hSetBuffering, stderr, stdout)
+import System.Process (StdStream (..), createProcess, proc, std_err, std_in, std_out, waitForProcess)
+
+-- Harness.
+
+type Check = IO Bool
+
+runCheck :: String -> Bool -> Check
+runCheck name ok = do
+  putStrLn ((if ok then "PASS " else "FAIL ") ++ name)
+  return ok
+
+expectRight :: String -> Either String a -> IO (Maybe a)
+expectRight name result = case result of
+  Right x -> return (Just x)
+  Left err -> do
+    putStrLn ("FAIL " ++ name ++ ": " ++ err)
+    return Nothing
+
+-- Fixture vocabulary.
+
+g :: String -> MstgIdent
+g name = MstgIdent (Just "test") (Just "Check") "v" name Nothing Nothing
+
+l :: String -> Integer -> MstgIdent
+l name ord = localIdent name ord
+
+intR, liftedR :: MstgRep
+intR = MstgRep "int"
+liftedR = MstgRep "lifted"
+
+liftedB :: String -> Integer -> MstgBinder
+liftedB name ord = MstgBinder (l name ord) [liftedR] Nothing
+
+intB :: String -> Integer -> MstgBinder
+intB name ord = MstgBinder (l name ord) [intR] Nothing
+
+nilC, consC, pairC, tupC, listT, pairT, tupT :: MstgIdent
+nilC = MstgIdent (Just "test") (Just "Check") "d" "Nil" Nothing Nothing
+consC = MstgIdent (Just "test") (Just "Check") "d" "Cons" Nothing Nothing
+pairC = MstgIdent (Just "test") (Just "Check") "d" "Pair" Nothing Nothing
+tupC = MstgIdent (Just "test") (Just "Check") "d" "Tup2" Nothing Nothing
+listT = MstgIdent (Just "test") (Just "Check") "t" "List" Nothing Nothing
+pairT = MstgIdent (Just "test") (Just "Check") "t" "PairT" Nothing Nothing
+tupT = MstgIdent (Just "test") (Just "Check") "t" "Tup2T" Nothing Nothing
+
+fixtureTables :: ([MstgDataCon], [MstgTyCon])
+fixtureTables =
+  ( [ MstgDataCon nilC listT 1 0 (FieldReps [])
+    , MstgDataCon consC listT 2 2 (FieldReps [liftedR, liftedR])
+    , MstgDataCon pairC pairT 1 2 (FieldReps [liftedR, liftedR])
+    , MstgDataCon tupC tupT 1 2 (UnboxedLayout "tuple")
+    ]
+  , [ MstgTyCon listT [(nilC, 1), (consC, 2)]
+    , MstgTyCon pairT [(pairC, 1)]
+    , MstgTyCon tupT [(tupC, 1)]
+    ]
+  )
+
+fixtureModule :: String -> [MstgItem] -> MstgModule
+fixtureModule name items =
+  MstgModule "test" name "jvm25" "2.2-draft" [] [] datacons tycons [] items
+  where
+    (datacons, tycons) = fixtureTables
+
+closure0 :: MstgIdent -> MstgExpr -> MstgBind
+closure0 ident body =
+  MstgBind (MstgBinder ident [liftedR] (Just False)) (MClosure "reentrant" "current" [] [] body Nothing Nothing)
+
+fun1 :: MstgIdent -> MstgBinder -> MstgExpr -> MstgBind
+fun1 ident param body =
+  MstgBind (MstgBinder ident [liftedR] (Just False)) (MClosure "reentrant" "current" [] [param] body Nothing Nothing)
+
+intFun1 :: MstgIdent -> MstgBinder -> MstgExpr -> MstgBind
+intFun1 ident param body =
+  MstgBind (MstgBinder ident [intR] (Just False)) (MClosure "reentrant" "current" [] [param] body Nothing Nothing)
+
+-- fib: fib n = case n of 0 -> 0; _ -> fib (n-1) + fib (n-2).
+
+fibIdent :: MstgIdent
+fibIdent = g "fib"
+
+fibModule :: MstgModule
+fibModule = fixtureModule "Fib" [MBindGroup False [fun]]
+  where
+    nB = intB "n" 0
+    scrutB = intB "scrut" 1
+    aB = intB "a" 2
+    bB = intB "b" 3
+    t1B = intB "t1" 4
+    t2B = intB "t2" 5
+    fun =
+      MstgBind
+        (MstgBinder fibIdent [intR] (Just False))
+        ( MClosure "reentrant" "current" [] [nB]
+            ( MCase (MVar (binderIdent nB)) scrutB (MPrimAlt intR)
+                [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (MLit (NumberLit "int" "0"))
+                , MstgAlt (MLitAlt (NumberLit "int" "1")) [] (MLit (NumberLit "int" "1"))
+                , MstgAlt MDefaultAlt []
+                    ( MLet False [MstgBind aB (MThunk (MOp (MPrimOp "-#") [MVarArg (binderIdent nB), MLitArg (NumberLit "int" "1")] [intR] Nothing))]
+                        ( MLet False [MstgBind bB (MThunk (MOp (MPrimOp "-#") [MVarArg (binderIdent nB), MLitArg (NumberLit "int" "2")] [intR] Nothing))]
+                            ( MLet False [MstgBind t1B (MThunk (MApp fibIdent [MVarArg (binderIdent aB)]))]
+                                ( MLet False [MstgBind t2B (MThunk (MApp fibIdent [MVarArg (binderIdent bB)]))]
+                                    (MOp (MPrimOp "+#") [MVarArg (binderIdent t1B), MVarArg (binderIdent t2B)] [intR] Nothing)
+                                )
+                            )
+                        )
+                    )
+                ]
+            )
+            Nothing
+            Nothing
+        )
+
+-- mapInc: mapInc xs = case xs of [] -> []; (y:ys) -> let e = y+1; t = mapInc ys in Cons e t.
+
+mapIncIdent :: MstgIdent
+mapIncIdent = g "mapInc"
+
+mapIncModule :: MstgModule
+mapIncModule = fixtureModule "MapInc" [MBindGroup False [fun]]
+  where
+    xsB = liftedB "xs" 0
+    scrutB = liftedB "scrut" 1
+    -- Boxed list cells: the field reps are lifted (real code unboxes after
+    -- the case, exactly as the reference backend does).
+    yB = liftedB "y" 2
+    ysB = liftedB "ys" 3
+    eB = intB "e" 4
+    tB = liftedB "t" 5
+    fun =
+      MstgBind
+        (MstgBinder mapIncIdent [liftedR] (Just False))
+        ( MClosure "reentrant" "current" [] [xsB]
+            ( MCase (MVar (binderIdent xsB)) scrutB (MAlgAlt listT)
+                [ MstgAlt (MDataAlt nilC) [] (MCon nilC [])
+                , MstgAlt (MDataAlt consC) [yB, ysB]
+                    ( MLet False [MstgBind eB (MThunk (MOp (MPrimOp "+#") [MVarArg (binderIdent yB), MLitArg (NumberLit "int" "1")] [intR] Nothing))]
+                        ( MLet False [MstgBind tB (MThunk (MApp mapIncIdent [MVarArg (binderIdent ysB)]))]
+                            (MCon consC [MVarArg (binderIdent eB), MVarArg (binderIdent tB)])
+                        )
+                    )
+                ]
+            )
+            Nothing
+            Nothing
+        )
+
+testList :: [Integer] -> EvalValue
+testList = foldr (\x rest -> VCon consC [VInt x, rest]) (VCon nilC [])
+
+-- virtualPairSum: pair = (3,4); sumPair = case pair of Pair a b -> a + b.
+
+pairThunkIdent, sumPairIdent :: MstgIdent
+pairThunkIdent = g "pairThunk"
+sumPairIdent = g "sumPair"
+
+virtualPairModule :: MstgModule
+virtualPairModule =
+  fixtureModule
+    "VirtualPair"
+    [MBindGroup True [pairBind, sumBind]]
+  where
+    pairBind =
+      MstgBind
+        (MstgBinder pairThunkIdent [liftedR] (Just False))
+        (MThunk (MCon pairC [MLitArg (NumberLit "int" "3"), MLitArg (NumberLit "int" "4")]))
+    -- Boxed pair cells: field binders carry the table's lifted reps.
+    aB = liftedB "a" 0
+    bB = liftedB "b" 1
+    scrutB = liftedB "scrut" 2
+    sumBind =
+      MstgBind
+        (MstgBinder sumPairIdent [intR] (Just False))
+        ( MClosure "reentrant" "current" [] []
+            ( MCase (MVar pairThunkIdent) scrutB (MAlgAlt pairT)
+                [MstgAlt (MDataAlt pairC) [aB, bB] (MOp (MPrimOp "+#") [MVarArg (binderIdent aB), MVarArg (binderIdent bB)] [intR] Nothing)]
+            )
+            Nothing
+            Nothing
+        )
+
+-- knownCaseFold: eval1 = case (3,4) of Pair a b -> a + b.
+
+knownCaseModule :: MstgModule
+knownCaseModule = fixtureModule "KnownCase" [MBindGroup False [bind]]
+  where
+    aB = liftedB "a" 0
+    bB = liftedB "b" 1
+    scrutB = liftedB "scrut" 2
+    bind = closure0 (g "eval1") (MCase scrut scrutB (MAlgAlt pairT) [alt])
+      where
+        scrut = MCon pairC [MLitArg (NumberLit "int" "1"), MLitArg (NumberLit "int" "2")]
+        alt = MstgAlt (MDataAlt pairC) [aB, bB] (MOp (MPrimOp "+#") [MVarArg (binderIdent aB), MVarArg (binderIdent bB)] [intR] Nothing)
+
+-- diamondSharing: d = let x = 10 * 20 in x + x (evaluates x exactly once).
+
+diamondModule :: MstgModule
+diamondModule = fixtureModule "Diamond" [MBindGroup False [bind]]
+  where
+    xB = intB "x" 0
+    bind =
+      closure0 (g "d")
+        ( MLet False [MstgBind xB (MThunk (MOp (MPrimOp "*#") [MLitArg (NumberLit "int" "10"), MLitArg (NumberLit "int" "20")] [intR] Nothing))]
+            (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MVarArg (binderIdent xB)] [intR] Nothing)
+        )
+
+-- keepBinder: the outer case scrutinizes a known constructor while its case
+-- binder stays live in the chosen branch (scrutinized again by the inner
+-- case). Peephole must rebind the scrutinee value, not drop the binder.
+
+keepBinderIdent :: MstgIdent
+keepBinderIdent = g "keepBinder"
+
+keepBinderModule :: MstgModule
+keepBinderModule = fixtureModule "KeepBinder" [MBindGroup False [bind]]
+  where
+    sB = liftedB "s" 0
+    aB = liftedB "a" 2
+    bB = liftedB "b" 3
+    innerB = liftedB "inner" 4
+    xB = liftedB "x" 5
+    yB = liftedB "y" 6
+    bind = closure0 keepBinderIdent outer
+    outer = MCase scrut sB (MAlgAlt pairT) [alt]
+    scrut = MCon pairC [MLitArg (NumberLit "int" "1"), MLitArg (NumberLit "int" "2")]
+    alt = MstgAlt (MDataAlt pairC) [aB, bB] (MCase (MVar (binderIdent sB)) innerB (MAlgAlt pairT) [innerAlt])
+    innerAlt =
+      MstgAlt (MDataAlt pairC) [xB, yB]
+        (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MVarArg (binderIdent yB)] [intR] Nothing)
+
+-- wideUnboxed: a 9-field unboxed tuple exceeds the 8-lane target budget,
+-- so worker-tier must keep the base MCon instead of promoting to
+-- MUnboxedReturn (which lint rejects over budget).
+
+wideConIdent, wideTIdent :: MstgIdent
+wideConIdent = MstgIdent (Just "test") (Just "Check") "d" "Wide9" Nothing Nothing
+wideTIdent = MstgIdent (Just "test") (Just "Check") "t" "WideT" Nothing Nothing
+
+wideUnboxedModule :: MstgModule
+wideUnboxedModule =
+  MstgModule "test" "WideUnboxed" "jvm25" "2.2-draft" [] [] [wideCon] [wideT] [] [MBindGroup False [bind]]
+  where
+    wideCon = MstgDataCon wideConIdent wideTIdent 1 9 (UnboxedLayout "tuple")
+    wideT = MstgTyCon wideTIdent [(wideConIdent, 1)]
+    bind = closure0 (g "wide") (MCon wideConIdent (map (MLitArg . NumberLit "int" . show) ([1 .. 9] :: [Integer])))
+
+-- selectorProj: proj = case pairThunk of Pair a b -> b.
+
+selectorModule :: MstgModule
+selectorModule = fixtureModule "Selector" [MBindGroup True [pairBind, projBind]]
+  where
+    pairBind =
+      MstgBind
+        (MstgBinder pairThunkIdent [liftedR] (Just False))
+        (MThunk (MCon pairC [MLitArg (NumberLit "int" "3"), MLitArg (NumberLit "int" "4")]))
+    aB = liftedB "a" 0
+    bB = liftedB "b" 1
+    scrutB = liftedB "scrut" 2
+    projBind =
+      MstgBind
+        (MstgBinder (g "proj") [liftedR] (Just False))
+        ( MThunk
+            ( MCase (MVar pairThunkIdent) scrutB (MAlgAlt pairT)
+                [MstgAlt (MDataAlt pairC) [aB, bB] (MVar (binderIdent bB))]
+            )
+        )
+
+-- chargeCoalesce: c = (1,2) with one 3-word constructor cell.
+
+chargeModule :: MstgModule
+chargeModule = fixtureModule "Charge" [MBindGroup False [bind]]
+  where
+    bind =
+      closure0 (g "c") (MCon pairC [MLitArg (NumberLit "int" "1"), MLitArg (NumberLit "int" "2")])
+
+-- allNodesModule: exercises every AST constructor (codecs + lint + lowering).
+
+allNodesModule :: MstgModule
+allNodesModule =
+  MstgModule
+    { mstgUnit = "test"
+    , mstgName = "AllNodes"
+    , mstgTarget = "jvm25"
+    , mstgJstgVersion = "2.2-draft"
+    , mstgHeader =
+        [ ("format", JStr "jstg")
+        , ("version", JStr "2.2-draft")
+        , ("opt", JStr "-O0")
+        , ("misc", JArr [JNull, JBool True, JBool False, JNum "42", JStr "s"])
+        , ("nested", JObj [("a", JArr [JObj []]), ("b", JNull)])
+        ]
+    , mstgAdvisory = [("tag_sig", "tag"), ("cpr", "cpr"), ("one_shot", "no-such-binder"), ("strictness", "strict")]
+    , mstgDataCons = datacons
+    , mstgTyCons = tycons
+    , mstgExternals =
+        [ MstgExternal (g "extFun") 2 "function" "other" (Just [liftedR, liftedR]) Nothing
+        , MstgExternal (g "extDead") 0 "thunk" "con-worker" Nothing (Just True)
+        ]
+    , mstgItems =
+        [ MBindGroup
+            True
+            [ MstgBind
+                (MstgBinder (g "allExprs") [liftedR] (Just True))
+                ( MClosure "reentrant" "current" [g "gf"]
+                    [liftedB "p" 0]
+                    ( MLet True [MstgBind (liftedB "w" 1) (MThunk (MLit (NumberLit "int" "7")))]
+                        (MTick "source" (MChargeBytes 0 (MVar (l "w" 1))))
+                    )
+                    (Just [liftedR])
+                    Nothing
+                )
+            , MstgBind
+                (MstgBinder (g "managed") [liftedR] (Just False))
+                ( MClosure "jumped-to" "caf" [] []
+                    ( MSpeculativeEval 8
+                        (MDirectCall (g "someFun") [MLitArg (NumberLit "int64" "9")] [intR])
+                        (MPureRecCall (g "someRec") [] 64 [intR])
+                    )
+                    Nothing
+                    (Just True)
+                )
+            , MstgBind
+                (MstgBinder (g "heap") [liftedR] Nothing)
+                ( MConRhs "singleton" pairC [MLitArg (CharLit "65"), MLitArg NullAddrLit] (Just ["source"])
+                )
+            , MstgBind
+                (MstgBinder (g "single") [liftedR] Nothing)
+                (MSingleEntry (MOp (MPrimOp "+#") [MLitArg (FloatBits "3f800000"), MLitArg (DoubleBits "3ff0000000000000")] [intR] Nothing))
+            , MstgBind
+                (MstgBinder (g "sel") [liftedR] Nothing)
+                (MSelector 1 pairC (MVarArg (g "heap")))
+            , MstgBind
+                (MstgBinder (g "thunk") [liftedR] Nothing)
+                (MThunk (MLit (StringLit "00ff")))
+            ]
+        , MBindGroup
+            True
+            [ MstgBind
+                (MstgBinder (g "slices") [liftedR] Nothing)
+                ( MClosure "updatable" "dont-care" [] []
+                    ( MCase (MOp (MPrimOp "tagToEnum#") [MLitArg (NumberLit "int" "1")] [intR] (Just listT))
+                        (liftedB "c" 10)
+                        (MPrimAlt intR)
+                        [ MstgAlt (MLitAlt (NumberLit "int" "1")) [] (MUnboxedReturn tupC [MLitArg (LabelLit "f" "function")])
+                        , MstgAlt MDefaultAlt [] (MAllocCon PublishConRef pairC [MLitArg (RubbishLit [liftedR]), MLitArg NullAddrLit])
+                        ]
+                    )
+                    Nothing
+                    Nothing
+                )
+            , MstgBind
+                (MstgBinder (g "virt") [liftedR] Nothing)
+                (MThunk (MRegionVirtualCon pairC [MLitArg (NumberLit "int" "1"), MLitArg (NumberLit "int" "2")]))
+            , MstgBind
+                (MstgBinder (g "tmc") [liftedR] Nothing)
+                ( MThunk
+                    ( MTmcLoop (liftedB "hole" 11) (MVarArg (g "heap")) (MCon nilC []) consC (g "elemFn") (g "tailFn")
+                    )
+                )
+            , MstgBind
+                (MstgBinder (g "counts") [liftedR] Nothing)
+                ( MThunk
+                    ( MSimdCountedLoop 8 (intB "i" 12) (MLitArg (NumberLit "int" "4"))
+                        (MManagedSlice (MVarArg (g "heap")) (MLitArg (NumberLit "int64" "0")) (MLitArg (NumberLit "int64" "8")))
+                    )
+                )
+            , MstgBind
+                (MstgBinder (g "weak") [liftedR] Nothing)
+                (MThunk (MMakeHaskellWeak (MVarArg (g "heap")) (MLitArg NullAddrLit) (Just (MVarArg (g "single")))))
+            , MstgBind
+                (MstgBinder (g "weak2") [liftedR] Nothing)
+                (MThunk (MMakeHaskellWeak (MVarArg (g "heap")) (MLitArg NullAddrLit) Nothing))
+            , MstgBind
+                (MstgBinder (g "foreign") [liftedR] Nothing)
+                ( MThunk
+                    ( MOp (MForeignStatic "ccall" "safe" "lbl" True) [MLitArg (NumberLit "int" "0")] [liftedR] Nothing
+                    )
+                )
+            , MstgBind
+                (MstgBinder (g "foreignDyn") [liftedR] Nothing)
+                (MThunk (MOp (MForeignDynamic "ccall" "unsafe") [] [liftedR] Nothing))
+            , MstgBind
+                (MstgBinder (g "primcall") [liftedR] Nothing)
+                (MThunk (MOp (MPrimCall "lbl" "unit") [] [liftedR] Nothing))
+            , MstgBind
+                (MstgBinder (g "lne") [liftedR] Nothing)
+                ( MThunk
+                    ( MLetNoEscape False [MstgBind (liftedB "z" 13) (MThunk (MLit (NumberLit "int" "0")))]
+                        (MAllocSelector 0 pairC (MVarArg (l "z" 13)))
+                    )
+                )
+            , MstgBind
+                (MstgBinder (g "multi") [liftedR] Nothing)
+                (MThunk (MCase (MLit (NumberLit "int" "5")) (liftedB "m" 14) (MMultiAlt 1) [MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "5"))]))
+            , MstgBind
+                (MstgBinder (g "poly") [liftedR] Nothing)
+                (MThunk (MCase (MLit (NumberLit "int" "5")) (liftedB "q" 15) MPolyAlt [MstgAlt MDefaultAlt [] (MLit (CharLit "66"))]))
+            ]
+        , MStringItem (MstgBinder (g "str") [MstgRep "addr"] (Just True)) "deadbeef"
+        ]
+    }
+  where
+    (datacons, tycons) = fixtureTables
+
+-- Negative lint fixtures: each must produce at least one matching error.
+
+negSliceEscape :: MstgModule
+negSliceEscape = fixtureModule "NegSliceEscape" [MBindGroup False [bind]]
+  where
+    sB = liftedB "s" 0
+    fB = liftedB "f" 1
+    xB = liftedB "x" 2
+    bind =
+      closure0 (g "main") (MLet False [MstgBind sB (MThunk sliceExpr)] (MLet False [fBind] (MVar (binderIdent fB))))
+    sliceExpr = MManagedSlice (MLitArg (NumberLit "int64" "0")) (MLitArg (NumberLit "int64" "0")) (MLitArg (NumberLit "int64" "8"))
+    fBind =
+      MstgBind fB (MClosure "reentrant" "current" [binderIdent sB] [xB] (MVar (binderIdent xB)) Nothing Nothing)
+
+negSliceCall :: MstgModule
+negSliceCall = fixtureModule "NegSliceCall" [MBindGroup False [bind]]
+  where
+    sB = liftedB "s" 0
+    bind =
+      closure0 (g "main")
+        (MLet False [MstgBind sB (MThunk sliceExpr)] (MApp (g "someFun") [MVarArg (binderIdent sB)]))
+    sliceExpr = MManagedSlice (MLitArg (NumberLit "int64" "0")) (MLitArg (NumberLit "int64" "0")) (MLitArg (NumberLit "int64" "8"))
+
+negArity :: MstgModule
+negArity = fixtureModule "NegArity" [MBindGroup False [bind]]
+  where
+    bind = closure0 (g "main") (MCon consC [MLitArg (NumberLit "int" "1")])
+
+negUnbound :: MstgModule
+negUnbound = fixtureModule "NegUnbound" [MBindGroup False [bind]]
+  where
+    bind = closure0 (g "main") (MVar (l "ghost" 99))
+
+negDepth :: MstgModule
+negDepth = fixtureModule "NegDepth" [MBindGroup False [bind]]
+  where
+    bind = closure0 (g "main") (MPureRecCall (g "main") [] 66 [intR])
+
+negCharge :: MstgModule
+negCharge = fixtureModule "NegCharge" [MBindGroup False [bind]]
+  where
+    bind = closure0 (g "main") (MChargeBytes (-3) (MLit (NumberLit "int" "0")))
+
+negHole :: MstgModule
+negHole = fixtureModule "NegHole" [MBindGroup False [bind]]
+  where
+    holeB = liftedB "hole" 0
+    xB = liftedB "x" 1
+    -- The hole is fresh in scope but leaks into the nil branch: the loop
+    -- would read its own destination cell as its result.
+    bind = fun1 (g "main") xB (MTmcLoop holeB (MVarArg (binderIdent xB)) (MVar (binderIdent holeB)) consC (g "e") (g "t"))
+
+-- Real boot-archive modules.
+
+defaultBootDirs :: [FilePath]
+defaultBootDirs =
+  [ ".build/boot-archive/docs"
+  , "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/docs"
+  , "/private/tmp/jvm-ghc-bench/.build/boot-archive/docs"
+  ]
+
+listBootModules :: Maybe FilePath -> IO (Either String [FilePath])
+listBootModules override = do
+  dirs <- case override of
+    Just dir -> return [dir]
+    Nothing -> return defaultBootDirs
+  found <- findDir dirs
+  case found of
+    Nothing -> return (Left ("no boot-archive docs dir among: " ++ intercalate "," dirs))
+    Just dir -> do
+      entries <- listDirectory dir
+      return (Right [dir ++ "/" ++ entry | entry <- sort entries, ".jstg.json" `isSuffixOf` entry])
+  where
+    findDir [] = return Nothing
+    findDir (dir : rest) = do
+      ok <- doesDirectoryExist dir
+      if ok then return (Just dir) else findDir rest
+
+loadJstgModules :: [FilePath] -> IO [(FilePath, Either String AstDoc)]
+loadJstgModules paths = mapM load paths
+  where
+    load path = do
+      bytes <- BS.readFile path
+      case utf8ToString bytes >>= parseJson of
+        Left err -> return (path, Left ("json: " ++ err))
+        Right val -> return (path, readAstDoc val)
+
+-- Equivalence driver.
+
+evalEntry :: MstgModule -> MstgIdent -> [EvalValue] -> Either String (EvalValue, Int)
+evalEntry mm entry args = case evalModuleCount mm entry args of
+  Left (EvalError msg) -> Left msg
+  Right ok -> Right ok
+
+checkEquiv :: String -> MstgModule -> MstgIdent -> [EvalValue] -> [MstgToDo] -> Check
+checkEquiv name raw entry args passes = do
+  rawVal <- expectRight (name ++ " raw eval") (evalEntry raw entry args)
+  case rawVal of
+    Nothing -> return False
+    Just (want, _) -> do
+      let env = defaultOptEnv (targetProfileFor (mstgTarget raw))
+          variants =
+            ("0 passes", []) : [(passName p, [p]) | p <- passes] ++ [("full", passes)]
+      results <- mapM (runVariant env want) variants
+      okIdem <- checkModIdem env
+      return (and results && okIdem)
+  where
+    runVariant env want (label, selected) = do
+      case runMstgPipeline env selected raw of
+        Left errs -> do
+          putStrLn ("FAIL " ++ name ++ " [" ++ label ++ "] lint: " ++ show (take 1 errs))
+          return False
+        Right optimized -> case evalEntry optimized entry args of
+          Left err -> do
+            putStrLn ("FAIL " ++ name ++ " [" ++ label ++ "] eval: " ++ err)
+            return False
+          Right (got, _) -> runCheck (name ++ " [" ++ label ++ "]") (got == want)
+    checkModIdem env = case (runMstgPipeline env passes raw, runMstgPipeline env (passes ++ passes) raw) of
+      (Right once, Right twice) -> runCheck (name ++ " [idempotent]") (once == twice)
+      (Left errs, _) -> do
+        putStrLn ("FAIL " ++ name ++ " [full] lint: " ++ show (take 1 errs))
+        return False
+      (_, Left errs) -> do
+        putStrLn ("FAIL " ++ name ++ " [full-x2] lint: " ++ show (take 1 errs))
+        return False
+
+-- CLI pipe test through real conversions: in-process codec legs plus, when
+-- @--mstg-opt@ names the built filter binary, a genuine
+-- @jstg -> bmstg -> mstg -> opt -> bmstg -> jstg@ subprocess chain over a
+-- real boot-archive module.
+
+pipeChainTest :: Maybe FilePath -> [FilePath] -> MstgModule -> Check
+pipeChainTest mstgOptBin bootPaths mm = do
+  ok1 <- runCheck "pipe bmstg round-trip" (thawBinary (freezeBinary mm) == Right mm)
+  ok2 <- runCheck "pipe mstg round-trip" (thawText (freezeText mm) == Right mm)
+  ok3 <- case toJstgDoc mm of
+    Left err -> hPutStrLn stderr err >> runCheck "pipe toJstgDoc" False
+    Right _ -> runCheck "pipe toJstgDoc" True
+  ok4 <- case (mstgOptBin, bootPaths) of
+    (Just bin, first : _) -> runBinaryChain bin first
+    _ -> runCheck "pipe binary chain (skipped, no --mstg-opt)" True
+  return (ok1 && ok2 && ok3 && ok4)
+
+runBinaryChain :: FilePath -> FilePath -> Check
+runBinaryChain bin first = do
+  input <- BS.readFile first
+  -- Identity leg: zero passes must lift and lower back to the same doc.
+  sameOut <- runOpt bin ["--in-format=jstg", "--out-format=jstg", "--passes="] input
+  okSame <- case sameOut of
+    Nothing -> return False
+    Just jstg -> case utf8ToString jstg >>= parseJson >>= readAstDoc of
+      Left err -> hPutStrLn stderr err >> runCheck "pipe identity leg parses" False
+      Right doc -> do
+        original <- loadJstgDoc first
+        runCheck "pipe identity leg identical" (original == Just doc)
+  -- Optimization chain: jstg -> bmstg -> mstg -> opt -> bmstg -> jstg.
+  -- The optimized lowering is valid JSTG (parses, lifts, lints clean).
+  stepOut <- runOpt bin ["--in-format=jstg", "--out-format=bmstg", "--passes="] input
+  okChain <- case stepOut of
+    Nothing -> return False
+    Just bmstg -> do
+      textOut <- runOpt bin ["--in-format=bmstg", "--out-format=mstg", "--passes="] bmstg
+      case textOut of
+        Nothing -> return False
+        Just mstg -> do
+          optOut <- runOpt bin ["--in-format=mstg", "--out-format=bmstg", "--passes=all", "--dmstg-lint"] mstg
+          case optOut of
+            Nothing -> return False
+            Just bmstg2 -> do
+              backOut <- runOpt bin ["--in-format=bmstg", "--out-format=jstg", "--passes="] bmstg2
+              case backOut of
+                Nothing -> return False
+                Just jstg -> case utf8ToString jstg >>= parseJson >>= readAstDoc of
+                  Left err -> hPutStrLn stderr err >> runCheck "pipe opt chain parses" False
+                  Right doc -> case fromJstgDoc jvm25Profile doc of
+                    Left err -> hPutStrLn stderr err >> runCheck "pipe opt chain lifts" False
+                    Right lowered -> runCheck "pipe opt chain lints clean" (lintModule lowered == Right ())
+  return (okSame && okChain)
+
+loadJstgDoc :: FilePath -> IO (Maybe AstDoc)
+loadJstgDoc path = do
+  bytes <- BS.readFile path
+  case utf8ToString bytes >>= parseJson >>= readAstDoc of
+    Left err -> hPutStrLn stderr err >> return Nothing
+    Right doc -> return (Just doc)
+
+runOpt :: FilePath -> [String] -> BS.ByteString -> IO (Maybe BS.ByteString)
+runOpt bin flags input = do
+  (Just hin, Just hout, _, handle) <-
+    createProcess (proc bin flags) {std_in = CreatePipe, std_out = CreatePipe, std_err = Inherit}
+  hSetBinaryMode hin True
+  hSetBinaryMode hout True
+  BS.hPut hin input
+  hClose hin
+  output <- BS.hGetContents hout
+  -- Force the lazy bytes before waiting: otherwise the child can block
+  -- on a full pipe while the parent blocks on the child.
+  _ <- evaluate (BS.length output)
+  hClose hout
+  code <- waitForProcess handle
+  case code of
+    ExitSuccess -> return (Just output)
+    _ -> hPutStrLn stderr ("mstg-opt exited: " ++ show code) >> return Nothing
+
+main :: IO ()
+main = do
+  hSetBuffering stdout LineBuffering
+  args <- getArgs
+  let bootOverride = flagValue "--boot" args
+      mstgOptBin = flagValue "--mstg-opt" args
+      limit = maybe maxBound read (flagValue "--limit" args) :: Int
+  putStrLn "== MSTG 3.0 Phase 0 checks =="
+  -- A. Synthetic codec round-trips.
+  okA1 <- runCheck "codec synthetic binary identity" (thawBinary (freezeBinary allNodesModule) == Right allNodesModule)
+  okA2 <- runCheck "codec synthetic text identity" (thawText (freezeText allNodesModule) == Right allNodesModule)
+  okA3 <- runCheck "codec synthetic binary determinism" (freezeBinary allNodesModule == freezeBinary allNodesModule)
+  okA4 <- runCheck "codec synthetic text determinism" (freezeText allNodesModule == freezeText allNodesModule)
+  okA5 <- runCheck "lint synthetic all-nodes clean" (lintModule allNodesModule == Right ())
+  okA6 <- case toJstgDoc allNodesModule of
+    Left err -> runCheck ("lower synthetic all-nodes (" ++ err ++ ")") False
+    Right _ -> runCheck "lower synthetic all-nodes" True
+  -- B. Real boot-archive modules.
+  bootPaths <- listBootModules bootOverride
+  let bootList = either (const []) id bootPaths
+  okB <- case bootPaths of
+    Left err -> runCheck ("boot modules listed (" ++ err ++ ")") False
+    Right paths -> do
+      let selected = take limit paths
+      putStrLn ("boot modules selected: " ++ show (length selected) ++ " of " ++ show (length paths))
+      okCount <- runCheck "boot module count >= 25" (length selected >= 25)
+      loaded <- loadJstgModules selected
+      let parsed = [(path, doc) | (path, Right doc) <- loaded]
+          rejected = [(path, err) | (path, Left err) <- loaded]
+      mapM_ (\(path, err) -> hPutStrLn stderr ("  skip (pinned JSTG reader bound): " ++ path ++ ": " ++ take 80 err)) rejected
+      okParse <- runCheck ("boot modules parse (" ++ show (length parsed) ++ "/" ++ show (length selected) ++ ", need >= 25)") (length parsed >= 25)
+      lifted <- mapM (liftModule jvm25Profile) parsed
+      let good = [doc | (_, Just doc) <- lifted]
+          aligned = [(path, doc, mm) | ((path, doc), (_, Just mm)) <- zip parsed lifted]
+      okLift <- runCheck "boot modules lift" (length good == length parsed)
+      okRound <- checkRealRoundTrips good
+      okLint <- checkRealLint good
+      okBridge <- checkBridgeIdentity aligned
+      okLower <- checkRealLower good
+      okOpt <- checkRealOpt good
+      return (okCount && okParse && okLift && okRound && okLint && okBridge && okLower && okOpt)
+  -- C. Negative lint tests.
+  okC1 <- runCheck "lint rejects slice capture" (hasMessage "captured in heap closure" (lintErrors negSliceEscape))
+  okC2 <- runCheck "lint rejects slice across call" (hasMessage "suspending/allocating" (lintErrors negSliceCall))
+  okC3 <- runCheck "lint rejects arity mismatch" (hasMessage "disagrees with field count" (lintErrors negArity))
+  okC4 <- runCheck "lint rejects unbound var" (hasMessage "unbound variable" (lintErrors negUnbound))
+  okC5 <- runCheck "lint rejects depth 66" (hasMessage "maxDepth" (lintErrors negDepth))
+  okC6 <- runCheck "lint rejects negative charge" (hasMessage "non-negative" (lintErrors negCharge))
+  okC7 <- runCheck "lint rejects hole escape" (hasMessage "hole" (lintErrors negHole))
+  -- D. Semantic equivalence across pipelines.
+  let passes = defaultPipeline
+  okD1 <- checkEquiv "fib" fibModule fibIdent [VInt 20] passes
+  okD2 <- checkEquiv "mapInc" mapIncModule mapIncIdent [testList [1, 2, 3]] passes
+  okD3 <- checkEquiv "virtualPairSum" virtualPairModule sumPairIdent [] passes
+  okD4 <- checkEquiv "knownCaseFold" knownCaseModule (g "eval1") [] passes
+  okD5 <- checkDiamond passes
+  okD6 <- checkEquiv "selectorProj" selectorModule (g "proj") [] passes
+  okD7 <- checkEquiv "chargeCoalesce" chargeModule (g "c") [] passes
+  okD8 <- checkEquiv "keepBinder" keepBinderModule keepBinderIdent [] passes
+  okD9 <- checkEquiv "wideUnboxed" wideUnboxedModule (g "wide") [] passes
+  -- E. Expected values (oracle pins).
+  okE1 <- runCheck "fib20 == 6765" (evalModule fibModule fibIdent [VInt 20] == Right (VInt 6765))
+  okE2 <- runCheck "mapInc [1,2,3]" (evalModuleNF mapIncModule mapIncIdent [testList [1, 2, 3]] == Right (testList [2, 3, 4]))
+  okE3 <- runCheck "virtualPairSum == 7" (evalModule virtualPairModule sumPairIdent [] == Right (VInt 7))
+  okE4 <- runCheck "knownCaseFold == 3" (evalModule knownCaseModule (g "eval1") [] == Right (VInt 3))
+  okE5 <- runCheck "selectorProj == 4" (evalModule selectorModule (g "proj") [] == Right (VInt 4))
+  okE6 <- runCheck "keepBinder == 3" (evalModule keepBinderModule keepBinderIdent [] == Right (VInt 3))
+  okE7 <- runCheck "wideUnboxed 9 fields" (evalModule wideUnboxedModule (g "wide") [] == Right (VCon wideConIdent (map VInt ([1 .. 9] :: [Integer]))))
+  -- F. Pipe chain on synthetic fib module.
+  okF <- pipeChainTest mstgOptBin bootList fibModule
+  let allOk =
+        [ okA1, okA2, okA3, okA4, okA5, okA6, okB
+        , okC1, okC2, okC3, okC4, okC5, okC6, okC7
+        , okD1, okD2, okD3, okD4, okD5, okD6, okD7, okD8, okD9
+        , okE1, okE2, okE3, okE4, okE5, okE6, okE7, okF
+        ]
+  putStrLn (show (length (filter id allOk)) ++ "/" ++ show (length allOk) ++ " check groups green")
+  if and allOk then exitSuccess else exitFailure
+
+flagValue :: String -> [String] -> Maybe String
+flagValue _ [] = Nothing
+flagValue flag (x : rest) = case break (== '=') x of
+  (name, '=' : value) | name == flag -> Just value
+  _ | x == flag -> case rest of
+    (value : _) | not (isFlag value) -> Just value
+    _ -> flagValue flag rest
+  _ -> flagValue flag rest
+  where
+    isFlag text = take 1 text == "-"
+
+liftModule :: TargetProfile -> (FilePath, AstDoc) -> IO (FilePath, Maybe MstgModule)
+liftModule profile (path, doc) = case fromJstgDoc profile doc of
+  Left err -> do
+    putStrLn ("FAIL lift " ++ path ++ ": " ++ err)
+    return (path, Nothing)
+  Right mm -> return (path, Just mm)
+
+checkRealRoundTrips :: [MstgModule] -> Check
+checkRealRoundTrips mods = do
+  let badBin = [mstgName mm | mm <- mods, thawBinary (freezeBinary mm) /= Right mm]
+      badText = [mstgName mm | mm <- mods, thawText (freezeText mm) /= Right mm]
+      badDet = [mstgName mm | mm <- mods, freezeBinary mm /= freezeBinary mm]
+  ok1 <- runCheck ("real binary round-trip (" ++ show (length mods - length badBin) ++ "/" ++ show (length mods) ++ ")") (null badBin)
+  ok2 <- runCheck ("real text round-trip (" ++ show (length mods - length badText) ++ "/" ++ show (length mods) ++ ")") (null badText)
+  ok3 <- runCheck "real binary determinism" (null badDet)
+  mapM_ (\name -> hPutStrLn stderr ("  mismatch: " ++ name)) (take 5 (badBin ++ badText))
+  return (ok1 && ok2 && ok3)
+
+checkRealLint :: [MstgModule] -> Check
+checkRealLint mods = do
+  let bad = [(mstgName mm, take 2 (lintErrors mm)) | mm <- mods, lintModule mm /= Right ()]
+  mapM_ (\(name, errs) -> hPutStrLn stderr ("  lint: " ++ name ++ " " ++ show errs)) (take 5 bad)
+  runCheck ("real modules lint-clean (" ++ show (length mods - length bad) ++ "/" ++ show (length mods) ++ ")") (null bad)
+
+checkBridgeIdentity :: [(FilePath, AstDoc, MstgModule)] -> Check
+checkBridgeIdentity triples = do
+  let bad = [(path, err) | (path, doc, mm) <- triples, Left err <- [bridgeRoundTrip doc mm]]
+  mapM_ (\(path, err) -> hPutStrLn stderr ("  bridge: " ++ path ++ " " ++ err)) (take 5 bad)
+  runCheck ("bridge -O0 identity (" ++ show (length triples - length bad) ++ "/" ++ show (length triples) ++ ")") (null bad)
+  where
+    bridgeRoundTrip doc mm = case toJstgDoc mm of
+      Left err -> Left err
+      Right doc2
+        | doc2 == doc -> Right ()
+        | otherwise -> Left "lowered doc differs"
+
+checkRealLower :: [MstgModule] -> Check
+checkRealLower mods = do
+  let bad = [mstgName mm | mm <- mods, isLeft (toJstgDoc mm)]
+  runCheck ("real modules lower (" ++ show (length mods - length bad) ++ "/" ++ show (length mods) ++ ")") (null bad)
+  where
+    isLeft (Left _) = True
+    isLeft _ = False
+
+checkRealOpt :: [MstgModule] -> Check
+checkRealOpt mods = do
+  let env = defaultOptEnv jvm25Profile
+      bad = [(mstgName mm, detail (runMstgPipeline env defaultPipeline mm)) | mm <- mods, isBad (runMstgPipeline env defaultPipeline mm)]
+      isBad (Left _) = True
+      isBad (Right optimized) = lintModule optimized /= Right ()
+      detail (Left errs) = "pipeline lint: " ++ show (take 1 errs)
+      detail (Right optimized) = case lintModule optimized of
+        Left errs -> "post lint: " ++ show (take 1 errs)
+        Right () -> "clean"
+  mapM_ (\(name, why) -> hPutStrLn stderr ("  opt: " ++ name ++ " " ++ why)) (take 8 bad)
+  badIdem <- fmap concat (mapM (checkIdem env) (take 25 mods))
+  mapM_ (hPutStrLn stderr . ("  idempotence: " ++)) (take 5 badIdem)
+  ok <- runCheck ("real modules optimize+lint (" ++ show (length mods - length bad) ++ "/" ++ show (length mods) ++ ")") (null bad)
+  ok2 <- runCheck "real modules pipeline idempotent (sample 25)" (null badIdem)
+  return (ok && ok2)
+  where
+    checkIdem env mm = case runMstgPipeline env defaultPipeline mm of
+      Left _ -> return []
+      Right once -> case runMstgPipeline env defaultPipeline once of
+        Left _ -> return [mstgName mm ++ " second run failed"]
+        Right twice
+          | twice == once -> return []
+          | otherwise -> return [mstgName mm]
+
+checkDiamond :: [MstgToDo] -> Check
+checkDiamond passes = do
+  rawVal <- expectRight "diamond raw eval" (evalEntry diamondModule (g "d") [])
+  case rawVal of
+    Nothing -> return False
+    Just (want, forces) -> do
+      okShare <- runCheck "diamond shares (1 force)" (want == VInt 400 && forces == 1)
+      let env = defaultOptEnv (targetProfileFor (mstgTarget diamondModule))
+      results <- mapM (runVariant want env) variants
+      return (okShare && and results)
+  where
+    variants = ("0 passes", []) : [(passName p, [p]) | p <- passes] ++ [("full", passes), ("full-x2", passes ++ passes)]
+    runVariant want env (label, selected) = do
+      case runMstgPipeline env selected diamondModule of
+        Left errs -> do
+          putStrLn ("FAIL diamond [" ++ label ++ "] lint: " ++ show (take 1 errs))
+          return False
+        Right optimized -> case evalEntry optimized (g "d") [] of
+          Left err -> do
+            putStrLn ("FAIL diamond [" ++ label ++ "] eval: " ++ err)
+            return False
+          Right (got, forces) -> runCheck ("diamond [" ++ label ++ "]") (got == want && forces == 1)
+
+hasMessage :: String -> [LintError] -> Bool
+hasMessage sub = any (\err -> sub `isInfixOf` lintMessage err || sub `isInfixOf` lintScope err)
+
