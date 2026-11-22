@@ -144,6 +144,33 @@ public final class RaiseOpsCheck {
     check("new payload wins", f.raised != null && f.raised.payload() == other, "overwrite");
   }
 
+  /**
+   * Wave 29X sync-catch hint wiring: pushing a catch records the hint, and
+   * the synchronous pre-pass stops with the handler on top across raises —
+   * identically with or without the validated hint short-circuit.
+   */
+  private static void syncCatchHintRecordedAndPrepassStable() {
+    Fiber f = fiber();
+    f.pushInfo(Stop.frame(0, 0));
+    if (!MaskFrame.push(f, Abi.UNMASKED)) {
+      throw new AssertionError("mask reserve");
+    }
+    if (!CatchFrame.push(f, CatchFrame.standardTrampoline(), Abi.MASKED_INTERRUPTIBLE)) {
+      throw new AssertionError("catch reserve");
+    }
+    if (!f.reserve(1, 1)) {
+      throw new AssertionError("apply reserve");
+    }
+    f.pushW(0xCA7CL);
+    f.pushInfo(ApplyFrame.word());
+    check("catch push records sync catch hint", f.syncCatchHint >= 0, f.syncCatchHint);
+    Object payload = new Object();
+    check("raise over catch returns Abi.RAISE", RaiseOps.raise(f, payload) == Abi.RAISE, "raise");
+    check("handler on top after pre-pass", f.topInfo() == CatchFrame.frame(), f.topInfo());
+    check("re-raise returns Abi.RAISE", RaiseOps.raise(f, payload) == Abi.RAISE, "reraise");
+    check("handler still on top", f.topInfo() == CatchFrame.frame(), f.topInfo());
+  }
+
   public static void main(String[] args) {
     raiseReturnsRaiseStatus();
     raisedCarrierIdentity();
@@ -152,6 +179,7 @@ public final class RaiseOpsCheck {
     payloadUnevaluated();
     latestRaiseWins();
     wrapperReusedForIdenticalPayload();
+    syncCatchHintRecordedAndPrepassStable();
     System.out.println("raise-ops-cases " + passed);
   }
 }

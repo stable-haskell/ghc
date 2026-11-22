@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.ApplyFrame;
+import ghcjvm.rts.CatchFrame;
 import ghcjvm.rts.Fiber;
 import ghcjvm.rts.HsException;
 import ghcjvm.rts.MaskFrame;
@@ -50,6 +51,7 @@ public final class Wave29XExceptionUnwindSub2xCheck {
     faultDanglingWords();
     faultSlotBudget();
     faultNegativeBudget();
+    catchUnwindPrepass();
     return FAILURES.size();
   }
 
@@ -245,6 +247,64 @@ public final class Wave29XExceptionUnwindSub2xCheck {
     f.pushInfo(Stop.frame(0, 0));
     expectFault("negative budget is ALLOC_FAILED", f, -1,
         StackClone.FailReason.ALLOC_FAILED);
+  }
+
+  // ------------------------------------------------- sync unwind pre-pass
+
+  /**
+   * Nested-{@code bracket_} shape ({@code Stop}, {@code Mask}, {@code
+   * Catch}, live {@code Apply}): the synchronous raise pre-pass must stop
+   * with the handler on top ({@code Stop}, {@code Mask}, {@code Catch}),
+   * return {@code RAISE} with the payload intact, and stay there on
+   * re-raise — identically with or without the validated catch hint.
+   */
+  private static void catchUnwindPrepass() {
+    Fiber f = fiber();
+    f.pushInfo(Stop.frame(0, 0));
+    if (!MaskFrame.push(f, Abi.UNMASKED)) {
+      throw new AssertionError("mask reserve");
+    }
+    if (!CatchFrame.push(f, CatchFrame.standardTrampoline(), Abi.MASKED_INTERRUPTIBLE)) {
+      throw new AssertionError("catch reserve");
+    }
+    pushWordFrame(f, 0xCA7CL);
+    StackClone.Snapshot pre;
+    try {
+      pre = StackClone.snapshot(f);
+    } catch (StackClone.CloneFailedException e) {
+      check("catch-stack snapshot succeeds", false, e.reason() + ": " + e.getMessage());
+      return;
+    }
+    check("catch-stack snapshot succeeds", true, "");
+    check("catch-stack geometry",
+        frameNames(pre.framesBottomFirst()).equals(List.of("<stop>", "<mask>", "<catch>", "<apply/w>")),
+        String.valueOf(frameNames(pre.framesBottomFirst())));
+    Object payload = new Object();
+    int st = RaiseOps.raise(f, payload);
+    check("raise over catch returns RAISE", st == Abi.RAISE, String.valueOf(st));
+    check("raised payload intact",
+        f.raised != null && f.raised.payload() == payload, "payload");
+    StackClone.Snapshot post;
+    try {
+      post = StackClone.snapshot(f);
+    } catch (StackClone.CloneFailedException e) {
+      check("post-raise snapshot succeeds", false, e.reason() + ": " + e.getMessage());
+      return;
+    }
+    check("post-raise snapshot succeeds", true, "");
+    check("pre-pass stops with handler on top",
+        frameNames(post.framesBottomFirst()).equals(List.of("<stop>", "<mask>", "<catch>")),
+        String.valueOf(frameNames(post.framesBottomFirst())));
+    int again = RaiseOps.raise(f, payload);
+    check("re-raise over handler returns RAISE", again == Abi.RAISE, String.valueOf(again));
+    try {
+      StackClone.Snapshot resteady = StackClone.snapshot(f);
+      check("handler geometry steady",
+          frameNames(resteady.framesBottomFirst()).equals(List.of("<stop>", "<mask>", "<catch>")),
+          String.valueOf(frameNames(resteady.framesBottomFirst())));
+    } catch (StackClone.CloneFailedException e) {
+      check("re-raise snapshot succeeds", false, e.reason() + ": " + e.getMessage());
+    }
   }
 
   private static List<String> frameNames(List<StackClone.Frame> frames) {
