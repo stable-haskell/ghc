@@ -86,6 +86,13 @@ public final class StmTxn {
   /** Inline capacity: transactions touching at most this many TVars never allocate maps. */
   private static final int INLINE_CAP = 4;
 
+  /**
+   * Wave 29W kill switch: {@code -Dghcjvm.w29w.disable=true} restores every
+   * pre-29W path (full scrub on acquire, fenced version re-reads) for exact
+   * A/B comparison. Production enables the fast paths below.
+   */
+  static final boolean W29W_DISABLE = Boolean.getBoolean("ghcjvm.w29w.disable");
+
   private final StmTxn parent;
   /**
    * Trace list. Mutable (W17-4): pooled root transactions are reset and
@@ -140,6 +147,19 @@ public final class StmTxn {
   /** Inconsistent nested observations condemn this transaction and its ancestors. */
   private boolean condemned;
   /**
+   * Wave 29W: true while the pooled root is known-clean (scrubbed by {@link
+   * #scrubForPool} at {@link #finish} and untouched since). {@link #acquire}
+   * then installs only the trace and clears the flag instead of re-running
+   * the full prefix scrub over already-null slots. Set only by {@link
+   * #scrubForPool}; cleared by {@link #acquire} (hand-out) and {@link #reset}
+   * (full scrub). Fiber-private while pooled or in use; the flag crosses
+   * only the pool hand-off, where the owning fiber is single-threaded, so no
+   * synchronization is needed. A retained (unscrubbed) pooled root always
+   * observes {@code false} here and takes the full {@link #reset} path, so
+   * toggling the white-box retention seam can never reuse a dirty log.
+   */
+  private boolean pooledClean;
+  /**
    * Wave 33I: true when acquired on a mounted single-capability fiber with
    * {@code trace == NO_TRACE} while {@link RtsSwitchPoints#isSingleCapability()}
    * held. Every fast-path read/commit re-checks {@code isSingleCapability()}
@@ -178,7 +198,16 @@ public final class StmTxn {
     StmTxn t = fiber.stmTxnCache;
     if (t != null) {
       fiber.stmTxnCache = null;
-      t.reset(trace);
+      if (!W29W_DISABLE && t.pooledClean) {
+        // Wave 29W: finish() already scrubbed every live slot (the pool
+        // retains zero TVar references either way), so install only the new
+        // trace. The flag clears here: the handed-out transaction is about
+        // to be dirtied, and only finish()'s scrub may set it again.
+        t.trace = trace;
+        t.pooledClean = false;
+      } else {
+        t.reset(trace);
+      }
       t.singleCapMounted = singleCap;
       return t;
     }
@@ -219,6 +248,9 @@ public final class StmTxn {
    */
   private void reset(List<String> trace) {
     this.trace = trace;
+    // Wave 29W: a reset transaction is handed straight out and dirtied, so
+    // only finish()'s pool scrub may re-arm pooledClean.
+    this.pooledClean = false;
     int n = inlineSize;
     int wm = writeMask;
     // Prefix-only scrub of the slots actually used (fall-through clears
@@ -272,6 +304,9 @@ public final class StmTxn {
    * in use so the pooled transaction retains zero TVar references.
    */
   private void scrubForPool() {
+    // Wave 29W: arming pooledClean here is exact — every live slot is nulled
+    // below, so the pooled root retains zero guest references either way.
+    this.pooledClean = true;
     int n = inlineSize;
     int wm = writeMask;
     if (n > 3) {
@@ -1596,36 +1631,63 @@ public final class StmTxn {
     if (wm == 0) {
       return Outcome.COMMITTED;
     }
+    // Wave 29W: single census per TVar. The observed value rides into the
+    // apply call, skipping its second volatile watcherCount read on the
+    // no-watcher fast path (same thread, no safepoint or allocation between
+    // the two reads, so no watcher can appear; every insertion holds the
+    // commit lock, which the single-cap path never releases mid-commit).
+    // Disabled builds keep the exact Wave 33I re-read protocol.
+    int census = W29W_DISABLE ? -1 : Integer.bitCount(wm);
     List<TVar.Watch> deferred = null;
     if ((wm & 1) != 0) {
-      if (t0.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
+      boolean watched = t0.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(census < 0 ? Integer.bitCount(wm) : census);
       }
-      if (!t0.applyWriteSingleCap(sv0, w0, deferred)) {
+      if (W29W_DISABLE) {
+        if (!t0.applyWriteSingleCap(sv0, w0, deferred)) {
+          return Outcome.ABORTED;
+        }
+      } else if (!t0.applyWriteSingleCap(sv0, w0, deferred, watched)) {
         return Outcome.ABORTED;
       }
     }
     if ((wm & 2) != 0) {
-      if (deferred == null && t1.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
+      boolean watched = t1.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(census < 0 ? Integer.bitCount(wm) : census);
       }
-      if (!t1.applyWriteSingleCap(sv1, w1, deferred)) {
+      if (W29W_DISABLE) {
+        if (!t1.applyWriteSingleCap(sv1, w1, deferred)) {
+          return Outcome.ABORTED;
+        }
+      } else if (!t1.applyWriteSingleCap(sv1, w1, deferred, watched)) {
         return Outcome.ABORTED;
       }
     }
     if ((wm & 4) != 0) {
-      if (deferred == null && t2.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
+      boolean watched = t2.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(census < 0 ? Integer.bitCount(wm) : census);
       }
-      if (!t2.applyWriteSingleCap(sv2, w2, deferred)) {
+      if (W29W_DISABLE) {
+        if (!t2.applyWriteSingleCap(sv2, w2, deferred)) {
+          return Outcome.ABORTED;
+        }
+      } else if (!t2.applyWriteSingleCap(sv2, w2, deferred, watched)) {
         return Outcome.ABORTED;
       }
     }
     if ((wm & 8) != 0) {
-      if (deferred == null && t3.hasWatchers()) {
-        deferred = new ArrayList<>(Integer.bitCount(wm));
+      boolean watched = t3.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(census < 0 ? Integer.bitCount(wm) : census);
       }
-      if (!t3.applyWriteSingleCap(sv3, w3, deferred)) {
+      if (W29W_DISABLE) {
+        if (!t3.applyWriteSingleCap(sv3, w3, deferred)) {
+          return Outcome.ABORTED;
+        }
+      } else if (!t3.applyWriteSingleCap(sv3, w3, deferred, watched)) {
         return Outcome.ABORTED;
       }
     }

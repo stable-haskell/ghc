@@ -59,6 +59,15 @@ public final class MVar implements Blocker {
   private static final Object NULL_VALUE = new Object();
 
   /**
+   * Wave 29W kill switch: {@code -Dghcjvm.w29w.disable=true} bypasses the
+   * multi-cap park hint below, restoring the exact pre-29W probe behavior
+   * (every contended probe takes the locked decision trip) for A/B
+   * comparison. Single-capability and traced paths are bit-identical either
+   * way: the hint never fires there.
+   */
+  static final boolean W29W_DISABLE = Boolean.getBoolean("ghcjvm.w29w.disable");
+
+  /**
    * Slow-path cell: installed (by CAS under the monitor) before the first
    * waiter of an episode is enqueued, and uninstalled back to the flat
    * word once the queues stay drained past the hysteresis bound. Guarded by
@@ -988,6 +997,44 @@ public final class MVar implements Blocker {
     return tryPutSyncSlow(ev);
   }
 
+  /**
+   * Wave 29W park hint for {@link #tryPutSyncSlow}: when the volatile cell
+   * word shows a FULL contended episode, a put will park (a concurrent take
+   * that lands first is re-checked by the slow path, which then publishes
+   * instead of parking — no lost wakeup). Returning false here skips one
+   * {@link RtsLock#LOCK} + monitor trip on the multi-cap park path. The hint
+   * reads only the volatile word and the episode {@code full} bit (same
+   * racy-observer pattern as {@link #isFull}); a stale read merely sends the
+   * op down the exact slow path, which re-verifies under both locks, so
+   * fairness, waiter order, cancel, reachability, and trace lines are
+   * unchanged. Fires only on untraced multi-cap probes: single-cap callers
+   * decide FULL-vs-handoff before reaching the outline, and traced cells
+   * keep the locked decision trip.
+   */
+  private boolean putParkHinted() {
+    if (W29W_DISABLE || trace != StmTxn.NO_TRACE) {
+      return false;
+    }
+    Object s = STATE.getAcquire(this);
+    return s instanceof Contended c && c.full;
+  }
+
+  /**
+   * Wave 29W park hint for {@link #tryTakeSyncSlow}: mirror of {@link
+   * #putParkHinted}. A take from an EMPTY flat cell or an empty contended
+   * episode will park (a concurrent put that lands first is re-checked by
+   * the slow path, which then takes instead of parking). A FULL flat cell or
+   * a full episode may complete inline, so those still take the locked trip.
+   * Same miss-is-safe contract as the put hint.
+   */
+  private boolean takeParkHinted() {
+    if (W29W_DISABLE || trace != StmTxn.NO_TRACE) {
+      return false;
+    }
+    Object s = STATE.getAcquire(this);
+    return s == EMPTY || (s instanceof Contended c && !c.full);
+  }
+
   private boolean tryPutSyncSlow(Object ev) {
     if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
@@ -996,6 +1043,12 @@ public final class MVar implements Blocker {
           return true;
         }
       }
+    }
+    if (putParkHinted()) {
+      // Slow put() re-checks under RtsLock + monitor: a take that emptied
+      // the cell in between publishes instead of parking (zero lost wakeup,
+      // identical trace lines — the probe emits none on this path).
+      return false;
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
@@ -1073,6 +1126,12 @@ public final class MVar implements Blocker {
           return decode(s);
         }
       }
+    }
+    if (takeParkHinted()) {
+      // Slow take() re-checks under RtsLock + monitor: a put that filled
+      // the cell in between is taken instead of parking (zero lost wakeup,
+      // identical trace lines — the probe emits none on this path).
+      return FAST_MISS;
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {

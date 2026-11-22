@@ -224,11 +224,31 @@ public final class TVar {
    * invalidation observes every committed write in release order.
    */
   boolean applyWriteSingleCap(long expectedVersion, Object newValue, List<Watch> deferred) {
+    return applyWriteSingleCap(expectedVersion, newValue, deferred, true);
+  }
+
+  /**
+   * Wave 29W: single-capability commit write with a caller-observed watcher
+   * census. When {@code watchersPresent} is false the caller just observed
+   * {@link #hasWatchers()} as false on this same thread with no intervening
+   * safepoint, allocation, or lock release, so no watcher can have appeared
+   * (every production insertion holds this TVar's {@code commitLock}, and no
+   * second carrier runs while single-capability holds) and the second
+   * volatile {@code watcherCount} read is skipped. When {@code
+   * watchersPresent} is true (or the W29W fast path is disabled) the exact
+   * Wave 33I protocol runs, including the re-read and the {@link RtsLock}
+   * drain. Publication order and the version check are identical either way.
+   */
+  boolean applyWriteSingleCap(
+      long expectedVersion, Object newValue, List<Watch> deferred, boolean watchersPresent) {
     if (version != expectedVersion) {
       return false;
     }
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
+    if (!watchersPresent) {
+      return true;
+    }
     if (watcherCount == 0) {
       return true;
     }
