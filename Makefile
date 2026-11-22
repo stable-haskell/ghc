@@ -6865,6 +6865,19 @@ native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF
 	  -o "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check" +RTS -M384m -RTS
 
+.PHONY: check-direct-image-writer
+.NOTPARALLEL: check-direct-image-writer
+check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF Image Writer check suite (187 checks + live empty-env Mach-O exec)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package process -package unix \
+	  -inative-hs/image-writer -inative-hs/jstg-cas \
+	  -main-is Main native-hs/image-writer/DirectImageWriterCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check" +RTS -M384m -RTS
+
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
 	@nix develop --offline --ignore-environment -c python3 scripts/run_native_vs_jvm_bench.py $(BENCH_ARGS)
