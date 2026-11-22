@@ -73,3 +73,24 @@ Reuse the **exact same post-`unarise` pure-Haskell analysis & structuring passes
    - Reuse `MSTG-Opt`'s `RegionVirtualCon` and `TmcLoop` directly so short-lived `Maybe` / tuple / `Either` boxes never touch `Hp` and strict list builders compile to tight pointer-chasing loops.
 5. **Two-Tier RTS Boundary (Cold-Edge Explicit `Sp`/`Hp` Spill Before `gc.statepoint`):**
    - Just as JVM/CLR keep fast workers in registers and materialize `Fiber` state only at `Hp`/fuel safe points or lazy `Thunk` bounces, Phase B keeps native worker state in `fastcc` LLVM SSA registers and spills live GC pointers to GHC RTS `Sp` (`ghccc` boundary) **strictly along cold allocation-check / lazy-`BOUNCE` slow-path stubs** — avoiding `RewriteStatepointsForGC` (`gc.statepoint`) incompatibilities with GHC's custom `Sp`/`Hp` ABI in the initial Milestone 1 implementation.
+
+---
+
+## 4. Abolishing Mandatory Tables-Next-To-Code (`TNTC`): Split Info Descriptors & GOT-Style Lookup Tables
+
+`[Decision]` Across our native backends (**LLVM Bitcode Phase A/B**, **Direct Native `ELF`/`Mach-O`/`PE-COFF` Image Writers**, and **ARMv7-A / Native Code Generation**), **we do NOT need to preserve upstream GHC's Tables-Next-To-Code (`TNTC`) layout**, and are explicitly free to reorganize closure metadata and entry dispatch around **split `.rodata` info tables or GOT-style lookup tables**.
+
+### Why `TNTC` Is Counter-Productive on Modern Hardware & Toolchains
+Upstream GHC's `TNTC` glues `StgInfoTable` data words into `.text` immediately before each entry symbol and indexes backwards (`((StgInfoTable *)entry_ptr) - 1`):
+1. **L1 `I-cache` pollution:** Cold GC-scavenger layout bitmaps, SRT references, and profiling fields sit inside executable `.text` cache lines right next to hot entry instructions, even though pointer-tagging already avoids touching info tables on evaluated `Con` `case` scrutiny.
+2. **Hostile to `W^X`, Execute-Only Memory (`XOM`), ARM64 `PAC`/`BTI`, & Windows `CFG`:** Loading `entry_ptr[-1]` as data prevents mapping `.text` execute-only (`--x`), faults on `PAC`-signed function pointers unless stripped before dereferencing, and complicates indirect-call CFI (`bti c` / `CFG`).
+3. **Breaks Thumb-2 (`T32`) interworking:** On 32-bit ARM / Thumb-2, function addresses carry `bit 0 = 1`, misaligning `entry_ptr - sizeof(StgInfoTable)` by `+1` byte.
+4. **Poisons LLVM IR & Linker Atomization:** `TNTC` forces LLVM `prefix` data plus negative-offset `ptrtoint`/`sub`/`inttoptr` symbol-difference arithmetic that breaks Mach-O `.subsections_via_symbols` (`-dead_strip`), blocks `GlobalDCE` / `MergeFunctions` / `HotColdSplitting` / `BOLT`, and violates our zero-cast opaque-`ptr` IR contract.
+
+### Preferred Native Info/Dispatch Layouts
+1. **GOT-Indexed Compact `InfoId` Header (`u32 infoId | u32 tagAndFlags` in Closure Word 0):**
+   - Word 0 of every heap closure/frame packs a dense 32-bit **`InfoId`** alongside inline constructor tag/arity/status bits (zero memory indirections on evaluated constructor `case` dispatch).
+   - Indirect closure entry indexes a dense **`__ghc_entry_got[infoId]`** function-pointer table (`__DATA_CONST` for static images, or mutable `__DATA,__got` in `ghcd` — enabling **$O(1)$ 8-byte GOT-slot hot-swapping** of recompiled SCC `CodeAtom`s without touching `.text` or scanning the heap!).
+   - Cold GC layout, SRT, and stack-unwind metadata lives in a separate side array **`__ghc_info_table[infoId]`** in `.rodata` / `__DATA_CONST`, keeping `.text` 100% pure machine instructions (`XOM`-, `PAC`/`BTI`-, `CFG`-, Thumb-2-, and `BOLT`-clean).
+2. **Split Read-Only `InfoDesc` Struct (`{ ptr @entry_fn, i64 layout, ... }` in `.rodata`):**
+   - Where a single pointer header is preferred, closure word 0 points to an immutable `InfoDesc` global in `.rodata` whose first field is a standard `ptr @entry_fn` relocation — zero `prefix` data, zero negative GEPs, zero `ptrtoint`/`inttoptr` casts, and 100% native Mach-O `-dead_strip` & LLVM ThinLTO support.
