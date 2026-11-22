@@ -192,7 +192,15 @@ public final class KillThreadOps {
       }
       throw new IllegalStateException("killThread#: unexpected self throwTo ack " + ack);
     }
-    if (!Dispatcher.hasResumeNext(sender.next)) {
+    // Wave 35A mirror: the plain-RETURN_POINT resume check is a single
+    // kind-word read covering the common running-with-continuation shape;
+    // both disjuncts are pure, so the verdict matches hasResumeNext exactly
+    // while skipping its two frame-identity calls on the hot path (the
+    // uninterruptibleMask_ killThread cleanup in every timeout round lands
+    // here with a plain RETURN_POINT continuation).
+    Info resumeNext = sender.next;
+    boolean resumeReady = resumeNext != null && resumeNext.kind == Abi.RETURN_POINT;
+    if (!resumeReady && !Dispatcher.hasResumeNext(resumeNext)) {
       throw new IllegalStateException(
           "killThread#: sender continuation missing (park requires ResumePoint in f.next)");
     }
