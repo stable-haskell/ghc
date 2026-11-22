@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.lang.ref.WeakReference;
 import java.math.BigInteger;
 import java.nio.ByteOrder;
@@ -131,6 +133,20 @@ public final class BigNatOps {
   private static final long DEC_CHUNK = 0x8AC7230489E80000L;
 
   /**
+   * W35B: big-endian {@code long} view over a {@code byte[]} for
+   * {@code >= 32}-limb {@code long[] <-> byte[]} conversions (counted-loop
+   * {@code regTo/regFromCountedBig}, {@link #limbsToBigInteger},
+   * {@link #bigIntegerToLimbs}, {@link #toBigInteger}/{@link #fromBigInteger}).
+   * One intrinsified unaligned store/load per limb replaces eight
+   * shift-and-mask byte steps; below 32 limbs the straight-line shift
+   * chains stay (they already vectorize and avoid VarHandle call overhead).
+   * Declared before {@code POW_1E19_*}: those initializers convert through
+   * this view during class init, so textual order matters.
+   */
+  private static final VarHandle BE_LONG_VH =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+
+  /**
    * W28F: static immutable canonical limb arrays for powers of
    * {@code 10^19} (pure-JDK {@link BigInteger} construction, zero
    * {@code libgmp}/FFI): {@code (10^19)^16 = 10^304} (16 nineteen-digit
@@ -157,6 +173,41 @@ public final class BigNatOps {
   }
 
   private static final long MASK32 = 0xFFFF_FFFFL;
+
+  /**
+   * W35B: {@code n} little-endian limbs to a canonical big-endian magnitude
+   * via {@link #BE_LONG_VH} (one store per limb). Caller guarantees
+   * {@code n >= 1}.
+   */
+  private static byte[] limbsToBeBytesVH(long[] limbs, int n) {
+    byte[] be = new byte[n << 3];
+    for (int i = 0; i < n; i++) {
+      BE_LONG_VH.set(be, (n - 1 - i) << 3, limbs[i]);
+    }
+    return be;
+  }
+
+  /**
+   * W35B: big-endian magnitude bytes ({@code len} bytes at {@code be[start]})
+   * to {@code n = (len+7)>>>3} little-endian limbs via {@link #BE_LONG_VH}
+   * for full 8-byte chunks; only the most-significant (ragged-head) chunk
+   * assembles byte-by-byte. Caller guarantees {@code n >= 1}.
+   */
+  private static void beBytesToLimbsVH(byte[] be, int start, int len, long[] limbs, int n) {
+    for (int i = 0; i < n; i++) {
+      int chunkEnd = len - (i << 3);
+      int chunkStart = chunkEnd - 8;
+      if (chunkStart >= 0) {
+        limbs[i] = (long) BE_LONG_VH.get(be, start + chunkStart);
+      } else {
+        long w = 0L;
+        for (int k = Math.max(chunkStart, 0); k < chunkEnd; k++) {
+          w = (w << 8) | (be[start + k] & 0xFF);
+        }
+        limbs[i] = w;
+      }
+    }
+  }
 
   /**
    * W11-2 (W28E-S2B: named {@code DEC_PAIRS}): ASCII digit pairs {@code
@@ -428,6 +479,9 @@ public final class BigNatOps {
 
   private static Con[] prepareCountedLoop(
       Fiber f, Object accInit, Object[] invRefs, long[] invWords, LoopScratch s) {
+    // W35B: drop the previous loop's native reprs (fresh conversions below,
+    // then zero per-round conversions via `countedBig`/`setCountedBig`).
+    Arrays.fill(s.bigs, null);
     Con accCon = unwrapEvaluatedCon(accInit);
     if (accCon == null || !isValidIntCon(accCon)) {
       if (f != null) {
@@ -573,6 +627,20 @@ public final class BigNatOps {
     final long[][] limbs = new long[64][];
     final long[] w = new long[64];
     final long[] mulTmp = new long[128];
+    /**
+     * W35B: native-repr ({@link BigInteger}) view cache over the limb
+     * registers. {@code bigs[k]} is the value of register {@code k} iff
+     * {@code bigStamp[k] == regStamp[k]}; every limb-register write bumps
+     * {@code regStamp[dst]}, so loop-invariant inputs (modulus, limb/word
+     * kernels) convert exactly once per loop entry while the accumulator
+     * chain reuses the {@link BigInteger} produced by the previous round's
+     * own multiply/divide instead of re-decoding limbs every round. The
+     * cache holds no {@code Con}/{@code ByteArray} roots (INV-HEAP-002) and
+     * is cleared on every loop entry.
+     */
+    final BigInteger[] bigs = new BigInteger[64];
+    final int[] bigStamp = new int[64];
+    final int[] regStamp = new int[64];
     String cachedPreStr;
     int[] cachedPreQuads = EMPTY_QUADS;
     String cachedBodyStr;
@@ -722,6 +790,8 @@ public final class BigNatOps {
 
   /** Load one evaluated `Integer` con into a scratch register. */
   private static void initCountedReg(LoopScratch s, int reg, Con c) {
+    // W35B: entry load invalidates any retained native repr (see `countedBig`).
+    touchCounted(s, reg);
     if (c instanceof Con.W1 wv) {
       long x = wv.w0;
       if (x == 0L) {
@@ -774,6 +844,7 @@ public final class BigNatOps {
   private static void zeroCountedReg(LoopScratch s, int dst) {
     s.sign[dst] = 0;
     s.len[dst] = 0;
+    touchCounted(s, dst);
   }
 
   /** Copy canonical `(sign, len, limbs)` between scratch registers. */
@@ -781,6 +852,7 @@ public final class BigNatOps {
     if (dst == src) {
       return;
     }
+    touchCounted(s, dst);
     int n = s.len[src];
     ensureCountedCap(s, dst, n);
     long[] a = s.limbs[src];
@@ -812,6 +884,7 @@ public final class BigNatOps {
 
   /** In-place signed magnitude add/sub into `dst` (aliasing-safe). */
   private static void countedAddSub(LoopScratch s, int dst, int a, int b, boolean isSub) {
+    touchCounted(s, dst);
     int sa = s.sign[a];
     int sb = isSub ? -s.sign[b] : s.sign[b];
     if (sb == 0) {
@@ -846,10 +919,15 @@ public final class BigNatOps {
   private static void addCountedMag(LoopScratch s, int dst, int a, int b) {
     int la = s.len[a];
     int lb = s.len[b];
-    int need = Math.max(la, lb) + 1;
-    ensureCountedCap(s, dst, need);
+    // Snapshot the operand arrays first: when `dst == a` (or `b`) and the
+    // result outgrows `dst`, `ensureCountedCap` replaces (never mutates) the
+    // array, so a post-growth read would see a zeroed array and wipe the
+    // accumulator. The replaced array is never written again, so the
+    // pre-growth reference stays a valid operand view.
     long[] aa = s.limbs[a];
     long[] bb = s.limbs[b];
+    int need = Math.max(la, lb) + 1;
+    ensureCountedCap(s, dst, need);
     long[] dd = s.limbs[dst];
     long carry = 0L;
     for (int i = 0; i < need - 1; i++) {
@@ -876,9 +954,11 @@ public final class BigNatOps {
   private static void subCountedMag(LoopScratch s, int dst, int big, int small) {
     int lb = s.len[big];
     int ls = s.len[small];
-    ensureCountedCap(s, dst, lb);
+    // Operand snapshot before growth (see `addCountedMag`): `dst` may alias
+    // `big` or `small` on accumulator updates.
     long[] ba = s.limbs[big];
     long[] sa = s.limbs[small];
+    ensureCountedCap(s, dst, lb);
     long[] dd = s.limbs[dst];
     long borrow = 0L;
     for (int i = 0; i < lb; i++) {
@@ -902,6 +982,7 @@ public final class BigNatOps {
 
   /** In-place signed magnitude multiply into `dst` (aliasing-safe). */
   private static void countedMul(LoopScratch s, int dst, int a, int b) {
+    touchCounted(s, dst);
     int sa = s.sign[a];
     int sb = s.sign[b];
     if (sa == 0 || sb == 0) {
@@ -975,10 +1056,13 @@ public final class BigNatOps {
   private static void countedMulWide(
       LoopScratch s, int dst, int a, int b, int la, int lb, int sign) {
     if ((long) la * lb < 1024L && la + lb <= 128) {
-      int need = la + lb;
-      ensureCountedCap(s, dst, need);
+      // Operand snapshot before growth (see `addCountedMag`): the
+      // accumulator pattern passes `dst == a`, and a growing `dst` would
+      // otherwise read back its own zeroed replacement array.
       long[] aa = s.limbs[a];
       long[] bb = s.limbs[b];
+      int need = la + lb;
+      ensureCountedCap(s, dst, need);
       long[] dd = s.limbs[dst];
       long[] tmp = s.mulTmp;
       for (int i = 0; i < need; i++) {
@@ -1011,7 +1095,9 @@ public final class BigNatOps {
       s.sign[dst] = n == 0 ? 0 : sign;
       return;
     }
-    regFromCountedBig(s, dst, regToCountedBig(s, a).multiply(regToCountedBig(s, b)));
+    // W35B: native-repr operands (invariants convert once; the accumulator
+    // chain reuses the previous round's product) and publish the product.
+    setCountedBig(s, dst, countedBig(s, a).multiply(countedBig(s, b)));
   }
 
   /**
@@ -1057,7 +1143,7 @@ public final class BigNatOps {
       }
       if (which == COUNTED_OP_INT_QUOT) {
         if (va == Long.MIN_VALUE && vb == -1L) {
-          regFromCountedBig(s, dst, regToCountedBig(s, a).divide(regToCountedBig(s, b)));
+          setCountedBig(s, dst, countedBig(s, a).divide(countedBig(s, b)));
           return 16L;
         }
         countedFromSigned(s, dst, va / vb);
@@ -1066,11 +1152,11 @@ public final class BigNatOps {
       countedFromSigned(s, dst, va % vb);
       return 16L;
     }
-    BigInteger ba = regToCountedBig(s, a);
-    BigInteger bb = regToCountedBig(s, b);
+    BigInteger ba = countedBig(s, a);
+    BigInteger bb = countedBig(s, b);
     BigInteger v = which == COUNTED_OP_INT_MOD ? modFloor(ba, bb)
         : which == COUNTED_OP_INT_QUOT ? ba.divide(bb) : ba.remainder(bb);
-    regFromCountedBig(s, dst, v);
+    setCountedBig(s, dst, v);
     return 16L;
   }
 
@@ -1101,6 +1187,7 @@ public final class BigNatOps {
 
   /** Load a signed `long` into a scratch register (canonical). */
   private static void countedFromSigned(LoopScratch s, int dst, long v) {
+    touchCounted(s, dst);
     if (v == 0L) {
       zeroCountedReg(s, dst);
       return;
@@ -1117,6 +1204,39 @@ public final class BigNatOps {
     }
   }
 
+  /** Mark one limb register written (invalidates its cached native repr). */
+  private static void touchCounted(LoopScratch s, int reg) {
+    s.regStamp[reg]++;
+  }
+
+  /**
+   * W35B: scratch value as a `BigInteger`, reusing the cached native
+   * repr when the register was not written since (loop invariants convert
+   * once per loop entry; the accumulator chain hits every round after its
+   * first producing operation caches the result via `setCountedBig`).
+   */
+  private static BigInteger countedBig(LoopScratch s, int k) {
+    BigInteger b = s.bigs[k];
+    if (b != null && s.bigStamp[k] == s.regStamp[k]) {
+      return b;
+    }
+    b = regToCountedBig(s, k);
+    s.bigs[k] = b;
+    s.bigStamp[k] = s.regStamp[k];
+    return b;
+  }
+
+  /**
+   * W35B: load a `BigInteger` into a scratch register and publish it
+   * as the register's native repr, so the next round's read hits the cache
+   * with zero conversion.
+   */
+  private static void setCountedBig(LoopScratch s, int dst, BigInteger v) {
+    regFromCountedBig(s, dst, v);
+    s.bigs[dst] = v;
+    s.bigStamp[dst] = s.regStamp[dst];
+  }
+
   /** Scratch value as a `BigInteger` (cold paths only). */
   private static BigInteger regToCountedBig(LoopScratch s, int k) {
     int sign = s.sign[k];
@@ -1129,6 +1249,16 @@ public final class BigNatOps {
       return sign > 0 ? unsignedWordToBigInteger(m) : unsignedWordToBigInteger(m).negate();
     }
     long[] limbs = s.limbs[k];
+    // W35B: `>= 32` limbs ride the VarHandle view (one store per limb).
+    if (n >= 32) {
+      byte[] vh = limbsToBeBytesVH(limbs, n);
+      int q = 0;
+      while (q < vh.length && vh[q] == 0) {
+        q++;
+      }
+      byte[] mag = q == 0 ? vh : Arrays.copyOfRange(vh, q, vh.length);
+      return new BigInteger(sign, mag);
+    }
     byte[] be = new byte[n * 8];
     for (int i = 0; i < n; i++) {
       long w = limbs[n - 1 - i];
@@ -1163,7 +1293,10 @@ public final class BigNatOps {
     }
     ensureCountedCap(s, dst, nl);
     long[] dd = s.limbs[dst];
-    for (int i = 0; i < nl; i++) {
+    // W35B: `>= 32` limbs ride the VarHandle view (one load per full chunk).
+    if (nl >= 32) {
+      beBytesToLimbsVH(mag, p, m, dd, nl);
+    } else for (int i = 0; i < nl; i++) {
       long w = 0L;
       for (int j = 0; j < 8; j++) {
         int idx = mag.length - 1 - (i * 8 + j);
@@ -1182,6 +1315,7 @@ public final class BigNatOps {
     }
     s.len[dst] = n;
     s.sign[dst] = v.signum() > 0 ? 1 : -1;
+    touchCounted(s, dst);
   }
 
   // ------------------------------------------------------------ conversions
@@ -1387,8 +1521,18 @@ public final class BigNatOps {
         return hit;
       }
     }
-    byte[] be = new byte[n << 3];
     long[] w = a.wordsIfUnpinned();
+    // W35B: unpinned `>= 32`-limb shapes ride the VarHandle view (one store
+    // per limb); the pinned rarity keeps the per-limb shift chain.
+    if (w != null && n >= 32) {
+      byte[] vh = limbsToBeBytesVH(w, n);
+      BigInteger vv = new BigInteger(1, vh);
+      if (n >= CONV_CACHE_MIN_LIMBS && n <= CONV_CACHE_MAX_LIMBS) {
+        convCacheStore(a, vv, vh);
+      }
+      return vv;
+    }
+    byte[] be = new byte[n << 3];
     if (w != null) {
       for (int i = 0; i < n; i++) {
         long v = w[i];
@@ -1454,7 +1598,10 @@ public final class BigNatOps {
     }
     int n = (len + 7) >>> 3;
     long[] limbs = new long[n];
-    for (int i = 0; i < n; i++) {
+    // W35B: full 8-byte chunks ride the VarHandle view (`>= 32` limbs only).
+    if (n >= 32) {
+      beBytesToLimbsVH(be, start, len, limbs, n);
+    } else for (int i = 0; i < n; i++) {
       int chunkEnd = len - (i << 3);
       int chunkStart = chunkEnd - 8;
       if (chunkStart < 0) {
@@ -1518,7 +1665,10 @@ public final class BigNatOps {
     }
     int n = (len + 7) >>> 3;
     long[] limbs = new long[n];
-    for (int i = 0; i < n; i++) {
+    // W35B: full 8-byte chunks ride the VarHandle view (`>= 32` limbs only).
+    if (n >= 32) {
+      beBytesToLimbsVH(be, start, len, limbs, n);
+    } else for (int i = 0; i < n; i++) {
       int chunkEnd = len - (i << 3);
       int chunkStart = chunkEnd - 8;
       if (chunkStart < 0) {
@@ -3131,35 +3281,32 @@ public final class BigNatOps {
       long rhat;
       int rhatHi;
       if (Long.compareUnsigned(top, vTop) >= 0) {
+        // Clamp to base - 1 (standard D3). No pre-decrement: the true
+        // digit in this branch is base - 2 or base - 1, and only the
+        // guarded adjust loop below may decrement (a failing
+        // full-precision test implies qhat > q, preserving qhat >= q).
+        // An unconditional decrement here would return base - 2 always,
+        // i.e. a remainder exactly one divisor too big whenever the
+        // true digit is base - 1.
         qhat = -1L;
         rhat = un2[j + vn - 1] + vTop;
         rhatHi = Long.compareUnsigned(rhat, un2[j + vn - 1]) < 0 ? 1 : 0;
-        // The 32-bit engine's single clamp-decrement step, mirrored:
-        // after it qhat <= q + 1 (Theorem A: clamped estimate minus
-        // true quotient is at most 2), so accepting at rhat-value
-        // >= base below stays sound.
-        qhat--;
-        long nr = rhat + vTop;
-        rhatHi += Long.compareUnsigned(nr, rhat) < 0 ? 1 : 0;
-        rhat = nr;
-        if (rhatHi >= 1) {
-          q[j] = storeSmallQuotient(un2, j, vn, vn2, qhat);
-          continue;
-        }
       } else {
         qhat = quot128(top, un2[j + vn - 1], vTop);
         rhat = un2[j + vn - 1] - qhat * vTop;
         rhatHi = 0;
       }
-      // Adjust: while qhat * v[vn-2] > (rhat : u[j+vn-2]). A failing
-      // test implies qhat > q, so decrementing preserves qhat >= q;
-      // Theorem A bounds the total below, and reaching rhat-value
-      // >= base (rhatHi >= 1) implies qhat <= q + 1, so exiting there
-      // keeps the single add-back below sufficient.
+      // Adjust: while qhat * v[vn-2] > (rhatHi : rhat : u[j+vn-2]). A set
+      // rhatHi already reaches the base, beyond qhat's reach, so the test
+      // cannot fail (compare as less). A failing test implies qhat > q,
+      // so decrementing preserves qhat >= q; reaching rhat-value >= base
+      // (rhatHi >= 1) implies qhat <= q + 1 (Theorem A bounds the total
+      // below two decrements), so exiting there keeps the single add-back
+      // below sufficient.
       while (true) {
         long ph = Math.unsignedMultiplyHigh(qhat, vn2[vn - 2]);
         long pl = qhat * vn2[vn - 2];
-        int c = Long.compareUnsigned(ph, rhat);
+        int c = rhatHi != 0 ? -1 : Long.compareUnsigned(ph, rhat);
         if (c < 0 || (c == 0 && Long.compareUnsigned(pl, un2[j + vn - 2]) <= 0)) {
           break;
         }
@@ -6934,6 +7081,56 @@ public final class BigNatOps {
   }
 
   /**
+   * W35B: 3-4 limb signed divide for the zero-box `Integer` legs (the
+   * `integer-divmod` 192/256-bit diff-len shapes): unboxed magnitudes
+   * divide in pure registers via `quotRemSmall` (unrolled base-2^64 Knuth,
+   * no `long[][]`, no base-2^32 explosion), and the floor sign adjustment
+   * (`q - 1`, `r + d`) runs directly on the unboxed limbs
+   * (`addOneMag`/`subMag`) before `Con` construction — never a truncating
+   * `quotRem` pair of `Con`s adjusted via `integerSub`/`integerAdd`
+   * allocation. Same commit/charge discipline as
+   * `truncKnuthScalarCon`/`floorKnuthScalarCon` (only the `need` slots are
+   * packed, one fresh constructor each); same-length shapes stay with
+   * `divSameLenCon` and 5+-limb shapes with `quotRemMag` (both return
+   * `null` here so the caller keeps them).
+   */
+  private static Con[] quotRemSmallCon(Fiber f, Con a, Con b, int an, int bn,
+      int aSign, int bSign, int need, boolean floor,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (an <= 2 && bn <= 2) {
+      return null;
+    }
+    if (an > 4 || bn > 4 || an == bn) {
+      return null;
+    }
+    long[][] qr = quotRemSmall(
+        scalarLimb(a, 0), scalarLimb(a, 1), scalarLimb(a, 2), scalarLimb(a, 3), an,
+        scalarLimb(b, 0), scalarLimb(b, 1), scalarLimb(b, 2), scalarLimb(b, 3), bn);
+    long[] qm = qr[0];
+    long[] rm = qr[1];
+    if (!floor || rm.length == 0 || aSign == bSign) {
+      int qs = qm.length == 0 ? 0 : (aSign == bSign ? 1 : -1);
+      int rs = rm.length == 0 ? 0 : aSign;
+      Con q = (need & NEED_Q) != 0 ? packSignedLimbs(f, qs, qm, infoIS, infoIP, infoIN) : null;
+      Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, rs, rm, infoIS, infoIP, infoIN) : null;
+      return new Con[]{q, r};
+    }
+    Con q = null;
+    if ((need & NEED_Q) != 0) {
+      q = packSignedLimbs(f, -1, addOneMag(qm), infoIS, infoIP, infoIN);
+    }
+    Con r = null;
+    if ((need & NEED_R) != 0) {
+      long[] bmag = new long[bn];
+      for (int i = 0; i < bn; i++) {
+        bmag[i] = scalarLimb(b, i);
+      }
+      r = packSignedLimbs(f, bSign, subMag(bmag, bn, rm, rm.length), infoIS, infoIP, infoIN);
+    }
+    return new Con[]{q, r};
+  }
+
+  /**
    * W26B: allocation-free 1-2 limb unsigned divide for the
    * {@code Natural} legs. Same contract as {@link #natKnuth} (zero
    * magnitudes and oversized shapes return {@code null} to the same
@@ -7925,6 +8122,15 @@ public final class BigNatOps {
     if (aEff == bEff && aEff >= 2 && aEff < BIGINTEGER_QUOTREM_CROSSOVER) {
       return divSameLenCon(f, ma, mb, aEff, aSign, bSign, need, false, infoIS, infoIP, infoIN);
     }
+    // W35B: 3-4 limb diff-len shapes divide on unboxed limbs (no Knuth-D
+    // base-2^32 explosion, no `Con`-level adjust).
+    if (aEff <= 4 && bEff <= 4) {
+      Con[] small = quotRemSmallCon(f, a, b, aEff, bEff, aSign, bSign, need, false,
+          infoIS, infoIP, infoIN);
+      if (small != null) {
+        return small;
+      }
+    }
     long[][] qr = quotRemMag(ma, aEff, mb, bEff);
     int qs = qr[0].length == 0 ? 0 : (aSign == bSign ? 1 : -1);
     int rs = qr[1].length == 0 ? 0 : aSign;
@@ -7972,6 +8178,15 @@ public final class BigNatOps {
     long[] mb = readMagLimbsNoCopy(b, bEff);
     if (aEff == bEff && aEff >= 2 && aEff < BIGINTEGER_QUOTREM_CROSSOVER) {
       return divSameLenCon(f, ma, mb, aEff, aSign, bSign, need, true, infoIS, infoIP, infoIN);
+    }
+    // W35B: 3-4 limb diff-len shapes divide on unboxed limbs with the floor
+    // sign adjustment folded in before `Con` construction.
+    if (aEff <= 4 && bEff <= 4) {
+      Con[] small = quotRemSmallCon(f, a, b, aEff, bEff, aSign, bSign, need, true,
+          infoIS, infoIP, infoIN);
+      if (small != null) {
+        return small;
+      }
     }
     return floorKnuthDiffLen(f, ma, aEff, mb, bEff, aSign, bSign, need, infoIS, infoIP, infoIN);
   }
@@ -10568,6 +10783,54 @@ public final class BigNatOps {
   }
 
   /**
+   * W35B: `<= 8`-limb decimal rendering (the `integer-divmod` 256-bit and
+   * small-`show` shapes): repeated in-place division by `10^19` over a
+   * stack-sized copy with one `Long.divideUnsigned` step per limb (the
+   * `hi == 0` leg of `divQuot1e19`), each 19-digit remainder formatted
+   * backwards with the precomputed `DEC_PAIRS` two-digit table. No chunk
+   * vector, no divide-and-conquer scaffolding: the only allocations are
+   * the work copy and the exact-size output.
+   */
+  private static byte[] decimalBytesTiny(long[] mag, int eff) {
+    long[] w = new long[eff];
+    System.arraycopy(mag, 0, w, 0, eff);
+    // `2^512 < 10^155`: at most 9 nineteen-digit chunks.
+    long[] chunks = new long[10];
+    int nc = 0;
+    int top = eff;
+    while (top > 0) {
+      long rem = 0L;
+      for (int i = top - 1; i >= 0; i--) {
+        long limb = w[i];
+        // `rem < 10^19` always, so this is the single-`divideUnsigned` leg.
+        long qi = divQuot1e19(rem, limb);
+        w[i] = qi;
+        rem = limb - qi * DEC_CHUNK;
+      }
+      chunks[nc++] = rem;
+      while (top > 0 && w[top - 1] == 0L) {
+        top--;
+      }
+    }
+    byte[] scratch = new byte[19];
+    write19(scratch, 0, chunks[nc - 1]);
+    int first = 0;
+    while (first < 18 && scratch[first] == (byte) '0') {
+      first++;
+    }
+    int topLen = 19 - first;
+    int total = topLen + (nc - 1) * 19;
+    byte[] out = new byte[total];
+    System.arraycopy(scratch, first, out, 0, topLen);
+    int pos = topLen;
+    for (int i = nc - 2; i >= 0; i--) {
+      write19(out, pos, chunks[i]);
+      pos += 19;
+    }
+    return out;
+  }
+
+  /**
    * W11-2 base case (W28F: the only limb-direct decimal engine for
    * {@code 1..256} limbs): repeated in-place division by {@code 10^19}
    * ({@link #divQuot1e19}) over a single {@code long[]} copy, each
@@ -10575,7 +10838,8 @@ public final class BigNatOps {
    * directly into a pre-sized ASCII buffer (no {@code Long.toString},
    * {@code StringBuilder}, or reversal allocs). Two allocations total
    * (the work copy plus the {@code 19}-digit chunk vector) besides the
-   * returned buffer.
+   * returned buffer. W35B: {@code <= 8} limbs delegate to
+   * {@link #decimalBytesTiny}.
    */
   private static byte[] decimalBytesBase(long[] mag, int len) {
     int eff = len;
@@ -10584,6 +10848,11 @@ public final class BigNatOps {
     }
     if (eff == 0) {
       return new byte[]{(byte) '0'};
+    }
+    // W35B: `<= 8` limbs render on the dedicated tiny path (single
+    // `divideUnsigned` per limb, `DEC_PAIRS` formatting, no chunk vector).
+    if (eff <= 8) {
+      return decimalBytesTiny(mag, eff);
     }
     // W28F: divide-and-conquer for >= 128 limbs (at < 128 limbs, 4-pass
     // register-pipelined Barrett divQuot1e19 beats Knuth-D quotRemMag).
