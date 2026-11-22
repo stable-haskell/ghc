@@ -29,7 +29,8 @@ module MstgOpt
   , passChargeCoalesce
   ) where
 
-import Data.List (nub)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
 import MstgAst
 import MstgLint (LintError (..), lintErrors)
@@ -170,14 +171,15 @@ mapModuleExpr rule = mapModuleBinds (\(MstgBind b rhs) -> MstgBind b (mapRhs rul
 -- Capture-avoiding argument substitution (for case-of-known-constructor).
 
 substArgs :: [(MstgIdent, MstgArg)] -> MstgExpr -> MstgExpr
-substArgs pairs = go []
+substArgs pairs = go Set.empty
   where
-    dangerous = nub [v | (_, MVarArg v) <- pairs]
-    targets = map fst pairs
+    pairMap = Map.fromList pairs
+    dangerous = Set.fromList [v | (_, MVarArg v) <- pairs]
+    targets = Set.fromList (map fst pairs)
     go blocked expr = case expr of
       MVar v
-        | v `elem` blocked -> expr
-        | otherwise -> case lookup v pairs of
+        | v `Set.member` blocked -> expr
+        | otherwise -> case Map.lookup v pairMap of
             Just (MVarArg v2) -> MVar v2
             Just (MLitArg lit) -> MLit lit
             Nothing -> expr
@@ -211,19 +213,19 @@ substArgs pairs = go []
         MMakeHaskellWeak (substA blocked key) (substA blocked val) (fmap (substA blocked) fin)
       MChargeBytes n body -> MChargeBytes n (go blocked body)
     substFun blocked2 fun
-      | fun `elem` blocked2 = fun
-      | otherwise = case lookup fun pairs of
+      | fun `Set.member` blocked2 = fun
+      | otherwise = case Map.lookup fun pairMap of
           Just (MVarArg v2) -> v2
           _ -> fun
     substA blocked2 (MVarArg v)
-      | v `elem` blocked2 = MVarArg v
-      | otherwise = case lookup v pairs of
+      | v `Set.member` blocked2 = MVarArg v
+      | otherwise = case Map.lookup v pairMap of
           Just arg -> arg
           Nothing -> MVarArg v
     substA _ lit = lit
     extend binder blocked2 =
-      if binderIdent binder `elem` dangerous || binderIdent binder `elem` targets
-        then binderIdent binder : blocked2
+      if binderIdent binder `Set.member` dangerous || binderIdent binder `Set.member` targets
+        then Set.insert (binderIdent binder) blocked2
         else blocked2
     extendBinds binds blocked2 = foldr extend blocked2 [binder | MstgBind binder _ <- binds]
     substAlt blocked2 (MstgAlt con binders rhs) =
@@ -238,8 +240,8 @@ substArgs pairs = go []
       MSingleEntry body -> MSingleEntry (go blocked2 body)
       MSelector field con scrut -> MSelector field con (substA blocked2 scrut)
     substFree blocked2 v
-      | v `elem` blocked2 = v
-      | otherwise = case lookup v pairs of
+      | v `Set.member` blocked2 = v
+      | otherwise = case Map.lookup v pairMap of
           Just (MVarArg v2) -> v2
           _ -> v
 
@@ -277,7 +279,7 @@ passPeephole = MstgPass "peephole" (\_ -> peepFix)
         MRegionVirtualCon con args -> foldKnown binder scrut con args alts expr
         _ -> expr
       MLet False [MstgBind binder rhs] body
-        | binderIdent binder `notElem` freeVarsExpr body && lazyRhs rhs -> body
+        | binderIdent binder `Set.notMember` freeVarsExprSet body && lazyRhs rhs -> body
       _ -> expr
     foldKnown binder scrut con args alts fallback =
       case [(binders, rhs) | MstgAlt (MDataAlt c) binders rhs <- alts, c == con, length binders == length args] of
@@ -294,11 +296,13 @@ passPeephole = MstgPass "peephole" (\_ -> peepFix)
     -- the scrutinee itself (pathological shadowing no real producer
     -- emits), the fold is skipped to avoid self-capture.
     foldRhs binder scrutinee body
-      | binderIdent binder `elem` freeVarsExpr body
-      , binderIdent binder `elem` freeVarsExpr scrutinee = Nothing
-      | binderIdent binder `elem` freeVarsExpr body =
+      | binderIdent binder `Set.member` bodyFVs
+      , binderIdent binder `Set.member` freeVarsExprSet scrutinee = Nothing
+      | binderIdent binder `Set.member` bodyFVs =
           Just (MLet False [MstgBind binder (MThunk scrutinee)] body)
       | otherwise = Just body
+      where
+        bodyFVs = freeVarsExprSet body
     lazyRhs (MThunk _) = True
     lazyRhs (MSingleEntry _) = True
     lazyRhs (MClosure _ _ _ _ _ _ _) = True
@@ -414,17 +418,22 @@ passVirtualCon = MstgPass "virtual-con" virtualize
   where
     virtualize env mm =
       let budget = tpVirtualConBudget (envProfile env)
-          uses = allUses mm
-          bindIdents = [binderIdent binder | MstgBind binder _ <- allBinds mm]
-          unique ident = length (filter (== ident) bindIdents) == 1
+          binds = allBinds mm
+          bindCounts =
+            Map.fromListWith (+) [(binderIdent binder, 1 :: Int) | MstgBind binder _ <- binds]
+          useMap =
+            Map.fromListWith (++) [(target, [use]) | (target, use) <- allUses mm]
+          unique ident = Map.findWithDefault 0 ident bindCounts == 1
+          scrutineeOnly ident = maybe True (all (== Scrutinee)) (Map.lookup ident useMap)
           candidates =
-            [ binderIdent binder
-            | MstgBind binder rhs <- allBinds mm
-            , Just (_, args) <- [allocOf rhs]
-            , length args <= budget
-            , unique (binderIdent binder)
-            , all (== Scrutinee) [use | (target, use) <- uses, target == binderIdent binder]
-            ]
+            Set.fromList
+              [ binderIdent binder
+              | MstgBind binder rhs <- binds
+              , Just (_, args) <- [allocOf rhs]
+              , length args <= budget
+              , unique (binderIdent binder)
+              , scrutineeOnly (binderIdent binder)
+              ]
        in mapModuleBinds (markVirtual candidates) mm
     allocOf rhs = case rhs of
       MThunk (MCon con args) -> Just (con, args)
@@ -435,7 +444,7 @@ passVirtualCon = MstgPass "virtual-con" virtualize
     allocBody (MCon con args) = Just (con, args)
     allocBody _ = Nothing
     markVirtual candidates (MstgBind binder rhs)
-      | binderIdent binder `elem` candidates = MstgBind binder (toVirtual rhs)
+      | binderIdent binder `Set.member` candidates = MstgBind binder (toVirtual rhs)
       | otherwise = MstgBind binder rhs
     toVirtual rhs = case rhs of
       MThunk (MCon con args) -> MThunk (MRegionVirtualCon con args)
@@ -529,9 +538,9 @@ passTmc :: MstgToDo
 passTmc = MstgPass "tmc" rewrite
   where
     rewrite _ mm =
-      let table = [(con, (tycon, reps)) | MstgDataCon con tycon _ _ (FieldReps reps) <- mstgDataCons mm]
-          names0 = [miName (binderIdent binder) | item <- mstgItems mm, binder <- boundBindersItem item]
-          globals = topIdents mm ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
+      let table = Map.fromList [(con, (tycon, reps)) | MstgDataCon con tycon _ _ (FieldReps reps) <- mstgDataCons mm]
+          names0 = Set.fromList [miName (binderIdent binder) | item <- mstgItems mm, binder <- boundBindersItem item]
+          globals = Set.fromList (topIdents mm ++ [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm])
           supply = maxOrd mm + 1
           st0 = TmcState table globals (mstgUnit mm) (mstgName mm) names0 supply
           (items, _) = foldl (rewriteItem True) ([], st0) (mstgItems mm)
@@ -543,11 +552,11 @@ passTmc = MstgPass "tmc" rewrite
       MStringItem _ _ -> (item : acc, st)
 
 data TmcState = TmcState
-  { tmcTable :: [(MstgIdent, (MstgIdent, [MstgRep]))]
-  , tmcGlobals :: [MstgIdent]
+  { tmcTable :: Map.Map MstgIdent (MstgIdent, [MstgRep])
+  , tmcGlobals :: Set.Set MstgIdent
   , tmcUnit :: String
   , tmcModule :: String
-  , tmcNames :: [String]
+  , tmcNames :: Set.Set String
   , tmcOrd :: Integer
   }
 
@@ -572,11 +581,12 @@ rewriteBind isTop (acc, helpers, st) (MstgBind binder rhs) =
               (helper, hole, st3) = buildHelper match helperIdent st2
               body2 = rewrap body (MTmcLoop hole (MVarArg (binderIdent param)) (tmNil match) (tmCons match) helperIdent (binderIdent binder))
               self = MstgBind binder (MClosure u c free [param] body2 tr dd)
-              st4 = st3 {tmcNames = miName helperIdent : tmcNames st3}
+              st4 = st3 {tmcNames = Set.insert (miName helperIdent) (tmcNames st3)}
            in (acc ++ [self], helpers ++ [helper], st4)
         Nothing ->
           let (rhs2, st2) = nestedRhs st rhs
            in (acc ++ [MstgBind binder rhs2], helpers, st2)
+
     _ ->
       let (rhs2, st2) = nestedRhs st rhs
        in (acc ++ [MstgBind binder rhs2], helpers, st2)
@@ -643,10 +653,10 @@ maxOrd :: MstgModule -> Integer
 maxOrd mm = maximum (0 : [ord | MstgBind binder _ <- allBinds mm, Just ord <- [miOrdinal (binderIdent binder)]])
 
 -- | First unused @$tmcElem@ name by numeric suffix.
-firstFresh :: [String] -> Int -> String
+firstFresh :: Set.Set String -> Int -> String
 firstFresh names k =
   let cand = "$tmcElem" ++ if k == 0 then "" else show k
-   in if cand `elem` names then firstFresh names (k + 1) else cand
+   in if cand `Set.member` names then firstFresh names (k + 1) else cand
 
 -- | Fresh helper identity: a module global at top level, a fresh local
 -- inside @let@ groups (top-level @let@ binders are global by the JSTG
@@ -667,7 +677,7 @@ data TmcMatch = TmcMatch
 
 -- | Match the tail-recursive builder shape, returning the nil branch, the
 -- cons constructor, and the lifted element expression.
-matchTmc :: [(MstgIdent, (MstgIdent, [MstgRep]))] -> [MstgIdent] -> MstgIdent -> MstgBinder -> MstgExpr -> Maybe TmcMatch
+matchTmc :: Map.Map MstgIdent (MstgIdent, [MstgRep]) -> Set.Set MstgIdent -> MstgIdent -> MstgBinder -> MstgExpr -> Maybe TmcMatch
 matchTmc table globals self param body = case unwrap body of
   MCase (MVar xs) _ (MAlgAlt _) [alt1, alt2]
     | xs == binderIdent param -> matchAlts (alt1, alt2)
@@ -679,8 +689,8 @@ matchTmc table globals self param body = case unwrap body of
       | nilC /= consC = checkTables nilC consC (matchCons yB ysB nilE consC consE)
     matchAlts _ = Nothing
     checkTables nilC consC inner = do
-      (_, nilReps) <- lookup nilC table
-      (_, consReps) <- lookup consC table
+      (_, nilReps) <- Map.lookup nilC table
+      (_, consReps) <- Map.lookup consC table
       if not (null nilReps) || length consReps /= 2 then Nothing else inner
     matchCons yB ysB nilE consC consE = case unwrapLets (unwrap consE) of
       (binds, MCon consC2 [MVarArg eV, MVarArg tV])
@@ -701,7 +711,7 @@ matchTmc table globals self param body = case unwrap body of
       (rhs : _) -> Just rhs
       [] -> Nothing
     allClosed yB expr =
-      all (`elem` (binderIdent yB : globals)) (freeVarsExpr expr)
+      freeVarsExprSet expr `Set.isSubsetOf` Set.insert (binderIdent yB) globals
     unwrap expr = case expr of
       MTick _ inner -> unwrap inner
       MChargeBytes _ inner -> unwrap inner
@@ -759,8 +769,8 @@ passWorkerTier = MstgPass "worker-tier" classify
     classify env mm =
       let barrier = tpNeedsPublishBarrier (envProfile env)
           lanes = tpMaxUnboxedLanes (envProfile env)
-          repMap = [(binderIdent binder, binderReps binder) | MstgBind binder _ <- allBinds mm]
-          conKinds = [(con, ()) | MstgDataCon con _ _ _ (UnboxedLayout _) <- mstgDataCons mm]
+          repMap = Map.fromList [(binderIdent binder, binderReps binder) | MstgBind binder _ <- allBinds mm]
+          conKinds = Set.fromList [con | MstgDataCon con _ _ _ (UnboxedLayout _) <- mstgDataCons mm]
        in mapModuleWorker barrier lanes repMap conKinds mm
     mapModuleWorker barrier lanes repMap conKinds mm =
       mm {mstgItems = map (workerItem barrier lanes repMap conKinds) (mstgItems mm)}
@@ -778,12 +788,12 @@ passWorkerTier = MstgPass "worker-tier" classify
     workerExpr barrier2 lanes2 repMap2 conKinds2 cur2 expr = case expr of
       MApp fun args
         | Just fun == cur2 && all (scalarArg repMap2) args ->
-            case lookup fun repMap2 of
+            case Map.lookup fun repMap2 of
               Just reps -> MPureRecCall fun args maxPureRecDepth reps
               Nothing -> expr
       MCon con args
-        | con `elem` map fst conKinds2 && length args <= lanes2 -> MUnboxedReturn con args
-        | con `elem` map fst conKinds2 -> MCon con args
+        | con `Set.member` conKinds2 && length args <= lanes2 -> MUnboxedReturn con args
+        | con `Set.member` conKinds2 -> MCon con args
         | otherwise -> MAllocCon (if barrier2 then PublishConRef else InitPlain) con args
       MCase scrut binder altType alts ->
         MCase (recur scrut) binder altType
@@ -804,7 +814,7 @@ passWorkerTier = MstgPass "worker-tier" classify
       where
         recur = workerExpr barrier2 lanes2 repMap2 conKinds2 cur2
     scalarArg _ (MLitArg (NumberLit typ _)) = typ `elem` scalarReps
-    scalarArg repMap2 (MVarArg v) = case lookup v repMap2 of
+    scalarArg repMap2 (MVarArg v) = case Map.lookup v repMap2 of
       Just reps -> not (null reps) && all ((`elem` scalarReps) . repSpelling) reps
       Nothing -> False
     scalarArg _ (MLitArg _) = False

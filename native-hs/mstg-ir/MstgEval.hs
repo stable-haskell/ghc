@@ -312,7 +312,7 @@ matchAlts scrut binder alts env = go alts
     go [] = throwE "no matching case alternative"
     go (MstgAlt con binders rhs : rest) = case con of
       MDefaultAlt -> case binders of
-        [] -> evalExpr env rhs
+        [] -> evalExpr ((binderIdent binder, BVal scrut) : env) rhs
         [single] -> evalExpr ((binderIdent single, BVal scrut) : (binderIdent binder, BVal scrut) : env) rhs
         _ -> throwE "default alternative binds at most one variable"
       MDataAlt want -> case scrut of

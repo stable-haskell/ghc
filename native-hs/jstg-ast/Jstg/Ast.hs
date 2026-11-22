@@ -10,6 +10,8 @@ module Jstg.Ast
   , AstLiteral (..), AstOperation (..), AstAltType (..), AstAlt (..)
   , AstAltCon (..), AstConstructor (..), ConstructorLayout (..)
   , AstTycon (..), AstExternal (..), readAstDoc
+  , AstEnvelope (..), defaultAstEnvelope, bootArchiveAstEnvelope
+  , readAstDocWithEnvelope
   ) where
 
 import Control.Monad (foldM, unless)
@@ -84,11 +86,47 @@ data AstTycon = AstTycon AstIdent [(AstIdent, Integer)] deriving (Eq, Show)
 data AstExternal = AstExternal AstIdent Integer String String (Maybe [AstRep]) (Maybe Bool)
   deriving (Eq, Show)
 
+-- | Finite decoder envelope: hard caps on admitted tree nodes, decoded
+-- key\/string characters, container nesting depth, and container width.
+-- Every bound is finite; exceeding any bound is refused deterministically.
+data AstEnvelope = AstEnvelope
+  { envMaxNodes :: !Int
+  , envMaxChars :: !Int
+  , envMaxDepth :: !Int
+  , envMaxWidth :: !Int
+  } deriving (Eq, Show)
+
+-- | Legacy envelope: exactly the historical preflight bounds, so
+-- 'readAstDoc' behavior is unchanged.
+defaultAstEnvelope :: AstEnvelope
+defaultAstEnvelope = AstEnvelope
+  { envMaxNodes = 65537
+  , envMaxChars = 1048576
+  , envMaxDepth = 512
+  , envMaxWidth = 2049
+  }
+
+-- | Boot-archive envelope: admits all 207 pinned GHC-9.14
+-- @.jstg.json@ modules (largest is @GHC.Internal.Classes@ at ~12.4 MB
+-- source characters and 18,508 container width) while staying finite in every dimension.
+bootArchiveAstEnvelope :: AstEnvelope
+bootArchiveAstEnvelope = AstEnvelope
+  { envMaxNodes = 2097152
+  , envMaxChars = 33554432
+  , envMaxDepth = 1024
+  , envMaxWidth = 32768
+  }
+
 -- | Current pinned 2.2 only. All root fields are retained, either modeled or
 -- explicitly opaque header data. Tables stay ordered lists, never lossy maps.
 readAstDoc :: JVal -> Either String AstDoc
-readAstDoc value = do
-  preflight value
+readAstDoc = readAstDocWithEnvelope defaultAstEnvelope
+
+-- | Envelope-parameterized decoder; identical to 'readAstDoc' under
+-- 'defaultAstEnvelope'.
+readAstDocWithEnvelope :: AstEnvelope -> JVal -> Either String AstDoc
+readAstDocWithEnvelope envelope value = do
+  preflight envelope value
   fields <- object "document" topKeys [] value
   format <- field "format" fields >>= string
   version <- field "version" fields >>= string
@@ -113,8 +151,9 @@ readAstDoc value = do
 -- <=65536 container/comma tokens and <=1MiB source characters. A finite tree
 -- then has <=65537 JVal nodes; decoded key/string characters cannot exceed the
 -- source length. These derived guards do not narrow that admitted envelope.
-preflight :: JVal -> Either String ()
-preflight root = walk 65537 1048576 [(0 :: Int, root)]
+preflight :: AstEnvelope -> JVal -> Either String ()
+preflight envelope root =
+  walk (envMaxNodes envelope) (envMaxChars envelope) [(0 :: Int, root)]
   where
     walk :: Int -> Int -> [(Int, JVal)] -> Either String ()
     walk _ _ [] = Right ()
@@ -139,8 +178,9 @@ preflight root = walk 65537 1048576 [(0 :: Int, root)]
             walk (fuel - 1) remaining pending
           _ -> walk (fuel - 1) chars pending
     container depth entries = do
-      unless (depth < 512) (Left "AST decoder container depth bound exceeded")
-      unless (length (take 2050 entries) <= 2049) (Left "AST decoder container width bound exceeded")
+      unless (depth < envMaxDepth envelope) (Left "AST decoder container depth bound exceeded")
+      unless (length (take (envMaxWidth envelope + 1) entries) <= envMaxWidth envelope)
+        (Left "AST decoder container width bound exceeded")
     charge budget text =
       let count = length (take (budget + 1) text)
       in if count <= budget then Right (budget - count) else Left "AST decoder text bound exceeded"

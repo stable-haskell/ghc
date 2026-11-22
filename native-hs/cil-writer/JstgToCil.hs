@@ -371,6 +371,9 @@ thunkCtor = CallSite thunkRef ".ctor" True [] TVoid []
 thunkPublish :: CallSite
 thunkPublish = CallSite thunkRef "Publish" True [] TVoid [TObject]
 
+thunkEvaluate :: CallSite
+thunkEvaluate = CallSite thunkRef "Evaluate" True [] TObject []
+
 papCtor :: CallSite
 papCtor = CallSite papRef ".ctor" True [] TVoid [TInt32, TObject, TObject]
 
@@ -1931,18 +1934,30 @@ lowerDataCase scrut binder _tycon alts = do
   dataArms <- mapM (dataArm env) dataAlts
   endL <- freshLabel "data$end"
   defL <- freshLabel "data$default"
-  (defTy, defCode) <- case defAlts of
+  rawArms <- mapM (lowerDataArmRaw slot) dataArms
+  (caseTy, defCode) <- case defAlts of
     (d : _) -> lowerAltBody d
-    [] -> return (TObject, [ILdNull])
-  armCodes <- mapM (lowerDataArm defTy endL slot) dataArms
+    [] -> do
+      let inferred = unifyArmTypes [ty | (_, ty, _) <- rawArms]
+      return (inferred, stubBody inferred)
+  armCodes <- mapM (finishDataArm caseTy endL) rawArms
   let dispatch = objCode ++ [IStLoc slot]
         ++ concatMap (\(lbl, tag, _, _) ->
             [ ILdLoc slot, ILdFld conDataTagSite
             , ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
         ++ [IBr defL]
-  return (defTy, dispatch ++ concat armCodes
+  return (caseTy, dispatch ++ concat armCodes
     ++ [ILabel defL] ++ defCode ++ [IBr endL]
     ++ [ILabel endL, INop])
+  where
+    unifyArmTypes :: [CilType] -> CilType
+    unifyArmTypes [] = TObject
+    unifyArmTypes [t] = case t of
+      TClass _ -> TObject
+      other -> other
+    unifyArmTypes (t : ts) =
+      let u = unifyArmTypes ts
+       in if t == u then t else TObject
 
 -- | Split alternatives into @(data arms, default arms)@: literal arms
 -- in an algebraic case are refused at arm resolution.
@@ -1988,21 +2003,16 @@ dataArm env alt@(Ast.AstAlt con binders _) = case con of
     laneSite LaneD _ = conDataDLane
     laneSite (LaneR i) _ = conDataRLanes !! i
 
--- | Lower one data arm and check it against the case result type:
--- @label, project lanes into fresh locals, bind, body, br end@. The
--- body coerces to the case type (constructor objects ride 'TObject'
--- against the null default; integers stay exact).
-lowerDataArm :: CilType -> Label -> Word32
+-- | Lower one data arm into @(label, bodyTy, prefixes ++ bodyCode)@
+-- and then coerce to the unified case result type.
+lowerDataArmRaw :: Word32
   -> (Label, Integer, [(FieldRefSite, Ast.AstBinder)], Ast.AstAlt)
-  -> Lower [CilInstr]
-lowerDataArm wantTy endL slot (lbl, _tag, projs, alt) = do
+  -> Lower (Label, CilType, [CilInstr])
+lowerDataArmRaw slot (lbl, _tag, projs, alt) = do
   prefixes <- mapM project projs
   (ty, code) <- case alt of
     Ast.AstAlt _ _ body -> lowerExpr body
-  coerced <- case coerceTo wantTy (ty, code) of
-    Left _ -> throwL "case arm type mismatch"
-    Right c -> return c
-  return ([ILabel lbl] ++ concat prefixes ++ coerced ++ [IBr endL])
+  return (lbl, ty, concat prefixes ++ code)
   where
     project :: (FieldRefSite, Ast.AstBinder) -> Lower [CilInstr]
     project (site, binder) = do
@@ -2037,6 +2047,13 @@ lowerDataArm wantTy endL slot (lbl, _tag, projs, alt) = do
       | want == have = Right []
       | otherwise = Left ("case binder type mismatch: lane holds "
           ++ show have ++ ", binder wants " ++ show want)
+
+finishDataArm :: CilType -> Label -> (Label, CilType, [CilInstr]) -> Lower [CilInstr]
+finishDataArm wantTy endL (lbl, ty, code) = do
+  coerced <- case coerceTo wantTy (ty, code) of
+    Left _ -> throwL "case arm type mismatch"
+    Right c -> return c
+  return ([ILabel lbl] ++ coerced ++ [IBr endL])
 
 -- | Name an alternative constructor for diagnostics.
 altConName :: Ast.AstAlt -> String
@@ -2212,8 +2229,8 @@ lowerLetRhs binder rhs = do
           boxed <- case coerceTo TObject (vty, vcode) of
             Left err -> throwL err
             Right code -> return code
-          return ([INewObj thunkCtor, IStLoc slot, ILdLoc slot]
-            ++ boxed ++ [ICallVirt thunkPublish])
+          return ([INewObj thunkCtor, IDup]
+            ++ boxed ++ [ICallVirt thunkPublish, ICallVirt thunkEvaluate, IStLoc slot])
       | otherwise -> do
           (vty, vcode) <- localEnv noTail (lowerExpr cbody)
           slot <- freshSlot vty

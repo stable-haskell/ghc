@@ -1109,38 +1109,61 @@ stepOne env ds store heap fr rest fuel = do
         let table = callee `shiftR` 24
             rid = fromIntegral (callee .&. 0x00FFFFFF) :: Int
         case table of
-          0x06 -> do
-            calleeCode <- case IntMap.lookup rid env of
-              Nothing -> Left ("CilSimOracle: call to unknown MethodDef row "
-                ++ show rid)
-              Just c -> Right c
-            let sig = mcSig calleeCode
-                pops = sigParamCount sig + (if sigHasThis sig then 1 else 0)
-            (revArgs, stack2) <- popN pops (frStack fr) (frPc fr) "call"
-            let argVals = reverse revArgs
-                params = if sigHasThis sig then drop 1 argVals else argVals
-            thisV <- case (sigHasThis sig, argVals) of
-              (False, _) -> Right Nothing
-              (True, t : _) -> case t of
-                VRef _ -> Right (Just t)
-                VNull -> Left ("CilSimOracle: null 'this' at call to row "
-                  ++ show rid ++ " (offset " ++ show (frPc fr) ++ ")")
-                _ -> Left ("CilSimOracle: instance call needs an object "
-                  ++ "reference, found " ++ show t
-                  ++ " (offset " ++ show (frPc fr) ++ ")")
-              (True, []) -> Left "CilSimOracle: internal empty instance call"
-            if length params /= sigParamCount sig
-              then Left "CilSimOracle: internal argument count mismatch"
-              else Right ()
-            let argMap = IntMap.fromList (zip [0 ..] params)
-                calleeFr = Frame calleeCode 0 [] IntMap.empty argMap
-                  (sigHasThis sig) thisV Nothing
-                caller = fr { frPc = frPc fr + isize, frStack = stack2 }
-            machine fuel1 env ds store heap (calleeFr : caller : rest)
+          0x06 -> case IntMap.lookup rid env of
+            Nothing -> doThunkNative rid
+            Just calleeCode -> do
+              let sig = mcSig calleeCode
+                  pops = sigParamCount sig + (if sigHasThis sig then 1 else 0)
+              (revArgs, stack2) <- popN pops (frStack fr) (frPc fr) "call"
+              let argVals = reverse revArgs
+                  params = if sigHasThis sig then drop 1 argVals else argVals
+              thisV <- case (sigHasThis sig, argVals) of
+                (False, _) -> Right Nothing
+                (True, t : _) -> case t of
+                  VRef _ -> Right (Just t)
+                  VNull -> Left ("CilSimOracle: null 'this' at call to row "
+                    ++ show rid ++ " (offset " ++ show (frPc fr) ++ ")")
+                  _ -> Left ("CilSimOracle: instance call needs an object "
+                    ++ "reference, found " ++ show t
+                    ++ " (offset " ++ show (frPc fr) ++ ")")
+                (True, []) -> Left "CilSimOracle: internal empty instance call"
+              if length params /= sigParamCount sig
+                then Left "CilSimOracle: internal argument count mismatch"
+                else Right ()
+              let argMap = IntMap.fromList (zip [0 ..] params)
+                  calleeFr = Frame calleeCode 0 [] IntMap.empty argMap
+                    (sigHasThis sig) thisV Nothing
+                  caller = fr { frPc = frPc fr + isize, frStack = stack2 }
+              machine fuel1 env ds store heap (calleeFr : caller : rest)
           0x0A -> doBaseCtor rid
           _ -> Left ("CilSimOracle: external call to token 0x"
             ++ showHex32 callee
             ++ " is unsupported (Day-1 kernels call only same-DLL methods)")
+      doThunkNative :: Int -> Either String OracleValue
+      doThunkNative rid = do
+        mname <- methodDefName ds rid
+        case mname of
+          "Publish" -> do
+            (val, s2) <- pop1 (frStack fr) (frPc fr) "Thunk.Publish"
+            (o, s3) <- pop1 s2 (frPc fr) "Thunk.Publish"
+            r <- asRef o (frPc fr) "Thunk.Publish"
+            obj <- heapLookup heap r (frPc fr) "Thunk.Publish"
+            let fkey = case IntMap.keys (soFields obj) of
+                  (k : _) -> k
+                  [] -> 0
+                obj2 = obj { soFields = IntMap.insert fkey val (soFields obj) }
+                heap2 = heap { hpObjs = IntMap.insert r obj2 (hpObjs heap) }
+            nextHeap heap2 (fr { frPc = frPc fr + isize, frStack = s3 }) rest
+          "Evaluate" -> do
+            (o, s2) <- pop1 (frStack fr) (frPc fr) "Thunk.Evaluate"
+            r <- asRef o (frPc fr) "Thunk.Evaluate"
+            obj <- heapLookup heap r (frPc fr) "Thunk.Evaluate"
+            case IntMap.elems (soFields obj) of
+              (val : _) -> advanceWith val s2
+              [] -> Left "CilSimOracle: Thunk.Evaluate on uninitialized Thunk"
+          _ -> Left ("CilSimOracle: call to unknown MethodDef row " ++ show rid)
+      advanceWith :: OracleValue -> [OracleValue] -> Either String OracleValue
+      advanceWith val s2 = next (fr { frPc = frPc fr + isize, frStack = val : s2 }) rest
       -- | An external @.ctor@ call is a base-constructor no-op: Day-1
       -- @.ctor@ bodies only chain to @System.Object@\/@System.Exception@
       -- (zero arguments), which initialize nothing the oracle reads.

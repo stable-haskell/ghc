@@ -15,6 +15,8 @@ module MstgBridge
   ) where
 
 import Data.Maybe (fromMaybe)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Jstg.Ast hiding (DoubleBits, FieldReps, FloatBits, ForeignDynamic, ForeignStatic, UnboxedLayout)
 import qualified Jstg.Ast as JA
 import Jstg.Json (JVal (..))
@@ -180,14 +182,17 @@ fromExternal (AstExternal ident arity lf details reps deadEnd) =
 
 -- | Lowering environment: constructor table, tycon table, top-level
 -- binder names (for fresh global generation), and an ord supply.
+-- 'Map.Map'\/'Set.Set' lookups keep lowering @O(N log N)@ on large
+-- modules (the association-list version was quadratic in the
+-- constructor\/top-level-binder counts).
 data LowerEnv = LowerEnv
-  { leCons :: [(MstgIdent, (MstgIdent, Maybe [MstgRep]))]
-  , leTyCons :: [(MstgIdent, [MstgIdent])]
-  , leGlobals :: [String]
+  { leCons :: Map.Map MstgIdent (MstgIdent, Maybe [MstgRep])
+  , leTyCons :: Map.Map MstgIdent [MstgIdent]
+  , leGlobals :: Set.Set String
   }
 
 conLayout :: LowerEnv -> MstgIdent -> Either String (MstgIdent, Maybe [MstgRep])
-conLayout env con = case lookup con (leCons env) of
+conLayout env con = case Map.lookup con (leCons env) of
   Just found -> Right found
   Nothing -> Left ("toJstgDoc: constructor not in table: " ++ miName con)
 
@@ -200,15 +205,15 @@ conFields env con = case conLayout env con of
   Right (tycon, Just reps) -> Right (tycon, reps)
 
 tyconCtors :: LowerEnv -> MstgIdent -> [MstgIdent]
-tyconCtors env tycon = fromMaybe [] (lookup tycon (leTyCons env))
+tyconCtors env tycon = fromMaybe [] (Map.lookup tycon (leTyCons env))
 
 toJstgDoc :: MstgModule -> Either String AstDoc
 toJstgDoc mm =
   let env =
         LowerEnv
-          { leCons = [(con, (tycon, repsOf layout)) | MstgDataCon con tycon _ _ layout <- mstgDataCons mm]
-          , leTyCons = [(tycon, map fst ctors) | MstgTyCon tycon ctors <- mstgTyCons mm]
-          , leGlobals = [miName (mbIdent binder) | item <- mstgItems mm, binder <- boundBindersItem item]
+          { leCons = Map.fromList [(con, (tycon, repsOf layout)) | MstgDataCon con tycon _ _ layout <- mstgDataCons mm]
+          , leTyCons = Map.fromList [(tycon, map fst ctors) | MstgTyCon tycon ctors <- mstgTyCons mm]
+          , leGlobals = Set.fromList [miName (mbIdent binder) | item <- mstgItems mm, binder <- boundBindersItem item]
           }
       maxOrd = maximum (0 : [ord | item <- mstgItems mm, binder <- allBinders item, Just ord <- [miOrdinal (mbIdent binder)]])
    in evalFresh (lowerModule env mm) (maxOrd + 1)
@@ -248,7 +253,7 @@ freshGlobal env base = go (0 :: Int)
   where
     go n =
       let cand = if n == 0 then base else base ++ "$" ++ show n
-       in if cand `notElem` leGlobals env then cand else go (n + 1)
+       in if cand `Set.notMember` leGlobals env then cand else go (n + 1)
 
 lowerModule :: LowerEnv -> MstgModule -> Fresh (Either String AstDoc)
 lowerModule env mm = do
@@ -387,8 +392,13 @@ lowerRhs env rhs = case rhs of
 thunkClosure :: LowerEnv -> String -> MstgExpr -> Fresh (Either String AstRhs)
 thunkClosure env update body = do
   lowered <- lowerExpr env body
-  let free = map toIdent (freeVarsExpr body)
+  -- Closure conversion captures variables only: constructors and
+  -- tycons are static tags, not heap values, so a body mentioning
+  -- only them (e.g. @MThunk (MCon ...)) closes over nothing.
+  let free = map toIdent (filter (not . isStatic) (freeVarsExpr body))
   return (fmap (\b -> AstClosure update "current" free [] b Nothing Nothing) lowered)
+  where
+    isStatic ident = Map.member ident (leCons env) || Map.member ident (leTyCons env)
 
 lowerAltType :: MstgAltType -> AstAltType
 lowerAltType altType = case altType of
@@ -521,7 +531,7 @@ findNullary env tycon cons =
     [nilCon] -> Right nilCon
     _ -> Left "toJstgDoc: TMC tycon must have exactly one nullary constructor besides cons"
   where
-    isNullary c = case lookup c (leCons env) of
+    isNullary c = case Map.lookup c (leCons env) of
       Just (_, Just reps) -> null reps
       _ -> False
 

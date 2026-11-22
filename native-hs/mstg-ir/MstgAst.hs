@@ -36,11 +36,14 @@ module MstgAst
   , maxPureRecDepth
   , freeVarsExpr
   , freeVarsRhs
+  , freeVarsExprSet
+  , freeVarsRhsSet
   , boundBindersItem
   , localIdent
   , isLocalIdent
   ) where
 
+import qualified Data.Set as Set
 import Jstg.Json (JVal)
 
 -- | Closed MSTG schema version carried on the wire.
@@ -272,66 +275,87 @@ targetProfileFor name = case name of
 
 -- Free-variable analysis (capture-avoiding backbone for lint and passes).
 
-freeVarsArg :: MstgArg -> [MstgIdent]
-freeVarsArg (MVarArg ident) = [ident]
-freeVarsArg (MLitArg _) = []
+freeVarsArgSet :: MstgArg -> Set.Set MstgIdent
+freeVarsArgSet (MVarArg ident) = Set.singleton ident
+freeVarsArgSet (MLitArg _) = Set.empty
 
--- | Free identifiers of an expression (binders removed, duplicates kept
--- minimal via 'nub').
+-- | Free identifiers of an expression (binders removed, duplicates
+-- dropped). Set-valued internally for @O(N log N)@ behaviour on large
+-- modules; the list form is sorted.
 freeVarsExpr :: MstgExpr -> [MstgIdent]
-freeVarsExpr expr = case expr of
-  MApp fun args -> fun : concatMap freeVarsArg args
-  MVar ident -> [ident]
-  MLit _ -> []
-  MCon con args -> con : concatMap freeVarsArg args
-  MOp _ args _ tycon -> concatMap freeVarsArg args ++ maybe [] (: []) tycon
+freeVarsExpr = Set.toList . freeVarsExprSet
+
+-- | Set-valued worker behind 'freeVarsExpr'.
+freeVarsExprSet :: MstgExpr -> Set.Set MstgIdent
+freeVarsExprSet expr = case expr of
+  MApp fun args -> Set.insert fun (Set.unions (map freeVarsArgSet args))
+  MVar ident -> Set.singleton ident
+  MLit _ -> Set.empty
+  MCon con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MOp _ args _ tycon ->
+    Set.unions (map freeVarsArgSet args)
+      `Set.union` maybe Set.empty Set.singleton tycon
   MCase scrut binder _ alts ->
-    freeVarsExpr scrut ++ filter (/= binderIdent binder) (concatMap freeVarsAlt alts)
+    freeVarsExprSet scrut
+      `Set.union` Set.delete (binderIdent binder) (Set.unions (map freeVarsAltSet alts))
   MLet _ binds body ->
     let bound = [binderIdent binder | MstgBind binder _ <- binds]
-        frees = concatMap (freeVarsRhs . rhsOf) binds ++ freeVarsExpr body
-     in filter (`notElem` bound) frees
+        frees =
+          Set.unions (map (freeVarsRhsSet . rhsOf) binds)
+            `Set.union` freeVarsExprSet body
+     in foldr Set.delete frees bound
   MLetNoEscape _ binds body ->
     let bound = [binderIdent binder | MstgBind binder _ <- binds]
-        frees = concatMap (freeVarsRhs . rhsOf) binds ++ freeVarsExpr body
-     in filter (`notElem` bound) frees
-  MTick _ body -> freeVarsExpr body
-  MDirectCall fun args _ -> fun : concatMap freeVarsArg args
-  MPureRecCall fun args _ _ -> fun : concatMap freeVarsArg args
-  MUnboxedReturn con args -> con : concatMap freeVarsArg args
-  MAllocCon _ con args -> con : concatMap freeVarsArg args
-  MAllocSelector _ con scrut -> con : freeVarsArg scrut
-  MSpeculativeEval _ fast fallback -> freeVarsExpr fast ++ freeVarsExpr fallback
-  MRegionVirtualCon con args -> con : concatMap freeVarsArg args
+        frees =
+          Set.unions (map (freeVarsRhsSet . rhsOf) binds)
+            `Set.union` freeVarsExprSet body
+     in foldr Set.delete frees bound
+  MTick _ body -> freeVarsExprSet body
+  MDirectCall fun args _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
+  MPureRecCall fun args _ _ -> Set.insert fun (Set.unions (map freeVarsArgSet args))
+  MUnboxedReturn con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MAllocCon _ con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MAllocSelector _ con scrut -> Set.insert con (freeVarsArgSet scrut)
+  MSpeculativeEval _ fast fallback -> freeVarsExprSet fast `Set.union` freeVarsExprSet fallback
+  MRegionVirtualCon con args -> Set.insert con (Set.unions (map freeVarsArgSet args))
   MTmcLoop hole input nil cons elemFn tailFn ->
-    filter (/= binderIdent hole)
-      (freeVarsArg input ++ freeVarsExpr nil ++ [cons, elemFn, tailFn])
-  MManagedSlice owner off len -> concatMap freeVarsArg [owner, off, len]
+    Set.delete
+      (binderIdent hole)
+      ( freeVarsArgSet input
+          `Set.union` freeVarsExprSet nil
+          `Set.union` Set.fromList [cons, elemFn, tailFn]
+      )
+  MManagedSlice owner off len -> Set.unions (map freeVarsArgSet [owner, off, len])
   MSimdCountedLoop _ idx bound body ->
-    freeVarsArg bound ++ filter (/= binderIdent idx) (freeVarsExpr body)
+    freeVarsArgSet bound
+      `Set.union` Set.delete (binderIdent idx) (freeVarsExprSet body)
   MMakeHaskellWeak key val fin ->
-    concatMap freeVarsArg (key : val : maybe [] (: []) fin)
-  MChargeBytes _ body -> freeVarsExpr body
+    Set.unions (map freeVarsArgSet (key : val : maybe [] (: []) fin))
+  MChargeBytes _ body -> freeVarsExprSet body
   where
     rhsOf (MstgBind _ rhs) = rhs
 
-freeVarsAlt :: MstgAlt -> [MstgIdent]
-freeVarsAlt (MstgAlt altCon binders body) =
+freeVarsAltSet :: MstgAlt -> Set.Set MstgIdent
+freeVarsAltSet (MstgAlt altCon binders body) =
   let bound = map binderIdent binders
-   in filter (`notElem` bound) (altConFree altCon ++ freeVarsExpr body)
+   in foldr Set.delete (altConFree altCon `Set.union` freeVarsExprSet body) bound
   where
-    altConFree MDefaultAlt = []
-    altConFree (MDataAlt con) = [con]
-    altConFree (MLitAlt _) = []
+    altConFree MDefaultAlt = Set.empty
+    altConFree (MDataAlt con) = Set.singleton con
+    altConFree (MLitAlt _) = Set.empty
 
--- | Free identifiers of a right-hand side.
+-- | Free identifiers of a right-hand side (duplicates dropped, sorted).
 freeVarsRhs :: MstgRhs -> [MstgIdent]
-freeVarsRhs rhs = case rhs of
-  MClosure _ _ free _ body _ _ -> free ++ freeVarsExpr body
-  MConRhs _ con args _ -> con : concatMap freeVarsArg args
-  MThunk body -> freeVarsExpr body
-  MSingleEntry body -> freeVarsExpr body
-  MSelector _ con scrut -> con : freeVarsArg scrut
+freeVarsRhs = Set.toList . freeVarsRhsSet
+
+-- | Set-valued worker behind 'freeVarsRhs'.
+freeVarsRhsSet :: MstgRhs -> Set.Set MstgIdent
+freeVarsRhsSet rhs = case rhs of
+  MClosure _ _ free _ body _ _ -> Set.fromList free `Set.union` freeVarsExprSet body
+  MConRhs _ con args _ -> Set.insert con (Set.unions (map freeVarsArgSet args))
+  MThunk body -> freeVarsExprSet body
+  MSingleEntry body -> freeVarsExprSet body
+  MSelector _ con scrut -> Set.insert con (freeVarsArgSet scrut)
 
 -- | Binders introduced by one top-level item.
 boundBindersItem :: MstgItem -> [MstgBinder]
