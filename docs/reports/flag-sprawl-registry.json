@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 372,
+    "total": 375,
     "keep-user": 44,
     "keep-diagnostic": 58,
-    "retire-commit-default": 57,
+    "retire-commit-default": 60,
     "retire-dead": 213,
-    "sysprop": 108,
+    "sysprop": 111,
     "env": 252,
     "compiler-flag": 12
   },
@@ -14522,8 +14522,8 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 6,
-      "test_refs": 364,
-      "override_refs": 48,
+      "test_refs": 381,
+      "override_refs": 51,
       "hot_reads": 70,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1566",
       "values_seen": [],
@@ -17166,8 +17166,8 @@
       "default": "false",
       "production_reads": 23,
       "production_mentions": 2,
-      "test_refs": 167,
-      "override_refs": 75,
+      "test_refs": 171,
+      "override_refs": 77,
       "hot_reads": 25,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -17282,13 +17282,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 881,
+          "line": 890,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 886,
+          "line": 895,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17741,12 +17741,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:6115",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:6979",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 6115,
+          "line": 6979,
           "role": "mention",
           "detail": "literal"
         }
@@ -17803,12 +17803,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:4749",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5613",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 4749,
+          "line": 5613,
           "role": "mention",
           "detail": "literal"
         }
@@ -17825,12 +17825,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:4756",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5620",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 4756,
+          "line": 5620,
           "role": "mention",
           "detail": "literal"
         }
@@ -18475,12 +18475,12 @@
       "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java:147",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java:163",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 147,
+          "line": 163,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -18978,8 +18978,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 1,
-      "test_refs": 38,
-      "override_refs": 37,
+      "test_refs": 41,
+      "override_refs": 39,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/PosixSignalOps.java:186",
       "values_seen": [],
@@ -19081,6 +19081,12 @@
           "detail": "-Dflag"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
+          "line": 800,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34PEvaluatedStringSinkAndReplaceCheck.java",
           "line": 997,
           "role": "override",
@@ -19089,6 +19095,18 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34PEvaluatedStringSinkAndReplaceCheck.java",
           "line": 1060,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 746,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 943,
           "role": "mention",
           "detail": "literal"
         },
@@ -19205,24 +19223,6 @@
           "line": 89,
           "role": "override",
           "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/SignalTerminalCheck.java",
-          "line": 101,
-          "role": "override",
-          "detail": "-D=/tmp/sig-native/libposixsignal.dylib"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/SignalTerminalCheck.java",
-          "line": 566,
-          "role": "read",
-          "detail": "System.getProperty=unset"
-        },
-        {
-          "file": "jvm/rts/test/ghcjvm/rts/SignalTerminalCheck.java",
-          "line": 568,
-          "role": "override",
-          "detail": "-Dflag"
         }
       ]
     },
@@ -19234,12 +19234,18 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 12,
-      "override_refs": 11,
+      "test_refs": 15,
+      "override_refs": 13,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
+          "line": 799,
+          "role": "override",
+          "detail": "-D=native"
+        },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34PEvaluatedStringSinkAndReplaceCheck.java",
           "line": 996,
@@ -19249,6 +19255,18 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34PEvaluatedStringSinkAndReplaceCheck.java",
           "line": 1058,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 745,
+          "role": "override",
+          "detail": "-D=native"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 941,
           "role": "mention",
           "detail": "literal"
         },
@@ -19322,7 +19340,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 3,
+      "test_refs": 4,
       "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
@@ -19331,6 +19349,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34PEvaluatedStringSinkAndReplaceCheck.java",
           "line": 1088,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 972,
           "role": "mention",
           "detail": "literal"
         },
@@ -19616,8 +19640,8 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 3,
-      "test_refs": 18,
-      "override_refs": 33,
+      "test_refs": 20,
+      "override_refs": 35,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Reexec.java:99",
       "values_seen": [],
@@ -19743,8 +19767,20 @@
           "detail": "-D=true"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
+          "line": 797,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34PEvaluatedStringSinkAndReplaceCheck.java",
           "line": 995,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 744,
           "role": "override",
           "detail": "-D=true"
         },
@@ -21176,7 +21212,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 14,
+      "test_refs": 15,
       "override_refs": 2,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1280",
@@ -21267,6 +21303,12 @@
           "detail": "literal"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
+          "line": 1511,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/Wave16FfiLeafVerifierAndIndyCheck.java",
           "line": 168,
           "role": "mention",
@@ -21315,6 +21357,312 @@
         {
           "file": "native-hs/boot-validator-cli/BootValidatorCliCheck.hs",
           "line": 33,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.w29v.disable",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental w29v wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 1,
+      "test_refs": 2,
+      "override_refs": 1,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:3014",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
+          "line": 3014,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
+          "line": 49,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
+          "line": 922,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.w29w.disable",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental w29w wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "false",
+      "production_reads": 2,
+      "production_mentions": 0,
+      "test_refs": 3,
+      "override_refs": 4,
+      "hot_reads": 2,
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/MVar.java:68",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
+          "line": 62,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
+          "line": 68,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/StmTxn.java",
+          "line": 90,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/StmTxn.java",
+          "line": 94,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29WMVarAndStmFastCheck.java",
+          "line": 53,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29WMVarAndStmFastCheck.java",
+          "line": 76,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave29WMVarAndStmFastCheck.java",
+          "line": 248,
+          "role": "override",
+          "detail": "-Dflag"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.w34q.disable",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental w34q wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "false",
+      "production_reads": 7,
+      "production_mentions": 0,
+      "test_refs": 19,
+      "override_refs": 8,
+      "hot_reads": 7,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java:323",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java",
+          "line": 318,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java",
+          "line": 323,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
+          "line": 616,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
+          "line": 621,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
+          "line": 831,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/CountedArrayLoopPass.java",
+          "line": 836,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
+          "line": 126,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
+          "line": 131,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
+          "line": 1062,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
+          "line": 1067,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
+          "line": 6059,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/StreamFoldFusionPass.java",
+          "line": 6065,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
+          "line": 611,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
+          "line": 617,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 250,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 252,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 254,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 285,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 287,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 499,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 501,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 503,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 516,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 518,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 705,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 706,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 715,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 717,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 749,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 1117,
+          "role": "read",
+          "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 1118,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 1128,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
+          "line": 1130,
           "role": "mention",
           "detail": "literal"
         }
