@@ -536,11 +536,29 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "`1.52x` (`-7.8%`, `14/35 < 1.0x`, `22/35 < 2.0x`), cold `8.16x` (all-time best); "
         "NoFib `114/118` byte-identical on both JVMs!"
     ),
+    "wave-35d": (
+        "9-wave string + exception + concurrency + cold-link batch — Wave 34N/34P (`CharBuilderSinkPass` "
+        "static `Con` tail/16-char tile, closed prefix-replace lift, zero-scratch `ListOps.charEscapeSinkEvaluated` "
+        "& 2M-cell streaming `replacePrefixEvaluated` suffix sharing: `json-parse-render` `-76.9%` alloc) + "
+        "Wave 35A/35A2 (fused `CatchFrame.tryUnwindSyncRaiseAboveZero`, bulk 3-slot `Compiled` pop, tail "
+        "identity-mask `stackDepthRefs` elision, lock-free single-cap `throwTo`) + Wave 35B v2 (`BigNat` "
+        "counted-loop cache/VH conv/small div, `-N4`-safe `MVar`/`STM` fast paths & direct `postWake`) + "
+        "Wave 29Z (zero-`MethodHandle` upcall & `ForeignPtr` touch fast paths) + Wave 35C/35D (`WiredImage` v2 "
+        "zero-JSON fast link plan, `boot-digests.bin` v4, split cold boot-preloaded vs warm RTS-only Leyden "
+        "`-XX:AOTCache` profiles): `exception:async` `-27.4%` to `8.63x` (`< 10x`!), `json-parse-render` "
+        "`-17.5%` to `2.19x` (`705.5ms` Temurin / `2.18x` Graal), `mvar-pingpong` `-13.8%` to `4.13x`, "
+        "`stm-contended-bank` `-10.2%` to `4.07x`, `exception:cancel-O0` `-9.8%` to `12.15x`, `thread-ring` "
+        "`-6.8%` to `2.87x`, `ffi:callback` `-5.5%` to `1.71x`, `ffi:safe-downcall` `0.26x`; Temurin warm "
+        "`1.31x` (all-time best, `14/35 < 1.0x`, `21/35 < 2.0x`), cold `7.43x` (`-5.7%`, all-time best); "
+        "Graal warm `1.40x` (`-7.8%`, all-time best, `14/35 < 1.0x`, `22/35 < 2.0x`), cold `7.86x` (`-3.6%`, "
+        "first `< 8.0x`!); NoFib `114/118` byte-identical on both JVMs (`6.53x` Temurin / `8.48x` Graal)!"
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
 WAVE_OPTIMIZATIONS["wave-0"] = WAVE_OPTIMIZATIONS["baseline"]
 WAVE_OPTIMIZATIONS["wave-34"] = WAVE_OPTIMIZATIONS["wave-34k"]
+WAVE_OPTIMIZATIONS["wave-35"] = WAVE_OPTIMIZATIONS["wave-35d"]
 
 
 def wave_summary_for_label(short_label: str, fallback_label: str = "") -> str:
@@ -574,7 +592,7 @@ WAVE_ORDER: list[str] = (
     + ["wave-23", "wave-24", "wave-25", "wave-26", "wave-26a", "wave-26b", "wave-27", "wave-28"]
     + ["wave-28a", "wave-28b", "wave-28c", "wave-28d", "wave-28e", "wave-28f"]
     + [f"wave-{n}" for n in range(29, 35)]
-    + ["wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s"]
+    + ["wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s", "wave-35", "wave-35d"]
 )
 
 # Wave registry: short label -> ``{"order": <topological index>}``.
