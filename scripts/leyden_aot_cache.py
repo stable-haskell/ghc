@@ -307,7 +307,10 @@ AOT_LOG_STDERR = "-Xlog:aot:stderr"
 #: (reverted: training ``Apply.applyVoid`` on a single monomorphic
 #: receiver poisoned C2 speculation on warm IO benchmarks), so stale v6
 #: caches trained with that turn invalidate.
-SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v7"
+#: v8: v7 plus the ``AotWarmupMain`` packed-``Info`` decode training turn
+#: (``Info.initPackedInfos`` both modes), so stale v7 caches missing the
+#: packed-decode profile invalidate.
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v8"
 #: Warm-JIT RTS-only key domain (no ``hs/*`` boot classes in ``shared.jar``).
 SHARED_WARM_KEY_DOMAIN = "ghc-jvm-shared-leyden-warm-v1"
 

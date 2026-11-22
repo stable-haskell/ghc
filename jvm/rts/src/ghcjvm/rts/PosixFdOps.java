@@ -168,14 +168,22 @@ public final class PosixFdOps {
     return symbol;
   }
 
-  /** All-or-nothing native binding: downcall handles plus the winning library path. */
+  /**
+   * All-or-nothing native binding: eagerly validated symbol addresses plus
+   * the winning library path. Downcall handles are built lazily on first
+   * use (thread-safe per-handle init), so cold-start selection pays only
+   * the dlopen + symbol validation cost.
+   */
   private static final class Binding {
-    final MethodHandle[] handles;
+    final MemorySegment[] addresses;
     final String library;
+    final Object handleLock = new Object();
+    volatile MethodHandle[] handles;
 
-    Binding(MethodHandle[] handles, String library) {
-      this.handles = handles;
+    Binding(MemorySegment[] addresses, String library) {
+      this.addresses = addresses;
       this.library = library;
+      this.handles = new MethodHandle[NAMES.length];
     }
   }
 
@@ -237,13 +245,16 @@ public final class PosixFdOps {
     }
   }
 
-  // The two restricted calls below (explicit library load + downcall link)
-  // are the entire native surface of this seam; the suppression is scoped
-  // to this method only, and the JVM still requires
-  // --enable-native-access at run time.
+  // The restricted call below (explicit library load) is part of the native
+  // surface of this seam; the downcall link moved to linkHandle (lazy, on
+  // first use). Suppression is scoped to these methods only, and the JVM
+  // still requires --enable-native-access at run time.
+  //
+  // <p>Startup contract: every frozen symbol must resolve here, eagerly, or
+  // selection throws leaving the pure profile in force (fail-closed exit 5
+  // upstream). Only the downcallHandle adapter construction is deferred.
   @SuppressWarnings("restricted")
   private static Binding bind() {
-    Linker linker = Linker.nativeLinker();
     RuntimeException last = null;
     for (String candidate : LIBRARY_CANDIDATES) {
       SymbolLookup lookup;
@@ -266,26 +277,30 @@ public final class PosixFdOps {
       if (!complete) {
         continue;
       }
-      try {
-        MethodHandle[] handles = new MethodHandle[NAMES.length];
-        for (int i = 0; i < NAMES.length; i++) {
-          handles[i] =
-              linker.downcallHandle(
-                  addresses[i], DESCRIPTORS[i], Linker.Option.captureCallState("errno"));
-        }
-        return new Binding(handles, candidate);
-      } catch (IllegalCallerException e) {
-        throw new IllegalStateException(
-            "REFUSED: PosixFdOps native-profile selection denied while linking: " + e, e);
-      } catch (RuntimeException e) {
-        last = e;
-      }
+      return new Binding(addresses, candidate);
     }
     throw new IllegalStateException(
         "PosixFdOps native-profile selection failed: no frozen libc candidate"
             + " provided every symbol"
             + (last == null ? "" : ": " + last),
         last);
+  }
+
+  /** Lazily links (and memoizes) one downcall handle; thread-safe per handle. */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkHandle(Binding binding, int index) {
+    try {
+      return Linker.nativeLinker()
+          .downcallHandle(
+              binding.addresses[index],
+              DESCRIPTORS[index],
+              Linker.Option.captureCallState("errno"));
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps native-profile selection denied while linking: " + e, e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("PosixFdOps downcall linking failed: " + e, e);
+    }
   }
 
   private static MethodHandle handle(int index, String facade) {
@@ -295,7 +310,20 @@ public final class PosixFdOps {
           "REFUSED: PosixFdOps " + facade + " requires the native profile;"
               + " pure profile has no libc binding");
     }
-    return binding.handles[index];
+    MethodHandle h = binding.handles[index];
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.handles[index];
+      if (h == null) {
+        h = linkHandle(binding, index);
+        MethodHandle[] next = binding.handles.clone();
+        next[index] = h;
+        binding.handles = next;
+      }
+      return h;
+    }
   }
 
   private static int checkedFd(long fd, String what) {

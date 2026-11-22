@@ -657,16 +657,22 @@ public final class PosixTermOps {
   private static final long ERRNO_OFF =
       CAPTURE_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
 
-  /** All-or-nothing native binding: downcalls, addresses, provider path. */
+  /**
+   * All-or-nothing native binding: eagerly validated symbol addresses plus
+   * the provider path. Downcall handles are built lazily on first use
+   * (thread-safe per-handle init), so cold-start selection pays only the
+   * dlopen + symbol validation cost.
+   */
   private static final class Binding {
-    final MethodHandle[] handles;
     final MemorySegment[] addresses;
     final String library;
+    final Object handleLock = new Object();
+    volatile MethodHandle[] handles;
 
-    Binding(MethodHandle[] handles, MemorySegment[] addresses, String library) {
-      this.handles = handles;
+    Binding(MemorySegment[] addresses, String library) {
       this.addresses = addresses;
       this.library = library;
+      this.handles = new MethodHandle[TABLE.size()];
     }
   }
 
@@ -782,10 +788,14 @@ public final class PosixTermOps {
     return binding.addresses[index].address();
   }
 
-  // The restricted calls below (explicit library loads + downcall links
-  // with errno capture) are the entire native surface of this seam; the
-  // suppression is scoped to this method only, and the JVM still requires
-  // --enable-native-access at run time.
+  // The restricted call below (explicit library load) is part of the native
+  // surface of this seam; the downcall link with errno capture moved to
+  // linkHandle (lazy, on first use). Suppression is scoped to these methods
+  // only, and the JVM still requires --enable-native-access at run time.
+  //
+  // <p>Startup contract: every frozen symbol must resolve here, eagerly, or
+  // selection throws leaving the pure profile in force (fail-closed exit 5
+  // upstream). Only the downcallHandle adapter construction is deferred.
   @SuppressWarnings("restricted")
   private static Binding bind() {
     String os = System.getProperty("os.name", "");
@@ -798,7 +808,6 @@ public final class PosixTermOps {
       throw new IllegalStateException(
           "REFUSED: PosixTermOps has no pinned libc provider for os.name=" + os);
     }
-    Linker linker = Linker.nativeLinker();
     String failure = "";
     for (String path : candidates) {
       SymbolLookup lookup;
@@ -815,7 +824,6 @@ public final class PosixTermOps {
         continue;
       }
       MemorySegment[] addresses = new MemorySegment[TABLE.size()];
-      MethodHandle[] handles = new MethodHandle[TABLE.size()];
       boolean rowFailed = false;
       for (int i = 0; i < TABLE.size(); i++) {
         String name = TABLE.get(i);
@@ -834,27 +842,9 @@ public final class PosixTermOps {
           break;
         }
         addresses[i] = symbol;
-        try {
-          handles[i] =
-              linker.downcallHandle(
-                  symbol, descriptor(i), Linker.Option.captureCallState("errno"));
-        } catch (IllegalCallerException e) {
-          throw new IllegalStateException(
-              "REFUSED: PosixTermOps native-profile selection denied while linking "
-                  + name
-                  + " (native "
-                  + nativeName
-                  + "): "
-                  + e,
-              e);
-        } catch (RuntimeException e) {
-          failure += " [" + path + "#" + name + " (native " + nativeName + ") link: " + e + "]";
-          rowFailed = true;
-          break;
-        }
       }
       if (!rowFailed) {
-        return new Binding(handles, addresses, path);
+        return new Binding(addresses, path);
       }
     }
     throw new IllegalStateException(
@@ -893,7 +883,40 @@ public final class PosixTermOps {
           "REFUSED: PosixTermOps " + facade + " requires the native profile;"
               + " pure profile has no libc binding");
     }
-    return binding.handles[index];
+    MethodHandle h = binding.handles[index];
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.handles[index];
+      if (h == null) {
+        h = linkHandle(binding, index);
+        MethodHandle[] next = binding.handles.clone();
+        next[index] = h;
+        binding.handles = next;
+      }
+      return h;
+    }
+  }
+
+  /** Lazily links (and memoizes) one downcall handle; thread-safe per handle. */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkHandle(Binding binding, int index) {
+    String name = TABLE.get(index);
+    try {
+      return Linker.nativeLinker()
+          .downcallHandle(
+              binding.addresses[index],
+              descriptor(index),
+              Linker.Option.captureCallState("errno"));
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps native-profile selection denied while linking " + name + ": " + e,
+          e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "PosixTermOps downcall linking failed: " + name + ": " + e, e);
+    }
   }
 
   private static IllegalStateException failed(String symbol, Throwable cause) {

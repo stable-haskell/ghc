@@ -75,6 +75,16 @@ public final class AotWarmupMain {
   public static final int BIGNAT_WARMUP_ROUNDS = 12000;
 
   /**
+   * Wave 33E: packed {@link Info} descriptor-table decode training rounds.
+   * Every hot path below runs at least this many invocations, well past
+   * HotSpot C2's 10,000-invocation compile threshold, so the training run
+   * pre-compiles {@link Info#initPackedInfos} (both modes) plus the {@link
+   * Pap#descriptor} interning leg at Tier-4 C2 into the {@code -XX:AOTCache}.
+   * Public so qualification checks can execute the turn directly.
+   */
+  public static final int PACKED_INFO_WARMUP_ROUNDS = 12000;
+
+  /**
    * Wave 22A: representative {@link BigNatOps} arithmetic/mod/show
    * training turn over multi-limb operands (add, sub, mul, quotRem,
    * powMod, gcd, integerMod, D&amp;C show length + show-byte fold).
@@ -747,6 +757,71 @@ public final class AotWarmupMain {
   }
 
   /**
+   * Wave 33E: representative packed descriptor-table decode training turn
+   * over block-mode entries (FUNCTION with explicit arity, THUNK with and
+   * without the full-width capture proof, RETURN_POINT, JOIN) and
+   * PAP-descriptor-mode names, including a nonzero-base chunk fill. Every
+   * call must decode to the exact expected descriptor or the training run
+   * refuses loudly. Returns 1.
+   */
+  public static int trainPackedInfos(int rounds) {
+    if (rounds <= 0) {
+      throw new IllegalStateException("Packed Info warmup needs positive rounds: " + rounds);
+    }
+    WarmCode code = new WarmCode();
+    String packed =
+        "0,1,2,0,2,2,0,0;"
+            + "1,6,1,1,0,1,1,1;"
+            + "2,6,0,1,0,0,1,0;"
+            + "3,2,1,1,0,1,1,0;"
+            + "4,3,0,2,0,0,2,0;"
+            + "5,1,0,3,3,0,3,0;";
+    String names = "Warm.run\0Warm.thunk\0Warm.sel\0Warm.ret\0Warm.join\0Warm.pap\0";
+    String papNames = "Warm.pap/A\0Warm.pap/B\0Warm.pap/C\0";
+    Info[] infos = new Info[6];
+    Info[] shifted = new Info[9];
+    Info[] paps = new Info[3];
+    long checksum = 0;
+    for (int i = 0; i < rounds; i++) {
+      Info.initPackedInfos(code, infos, packed, names, 0);
+      if (infos[0].kind != Abi.FUNCTION || infos[0].formalArity != 2 || !"Warm.run".equals(infos[0].name)) {
+        throw new IllegalStateException("warmup packed infos FUNCTION mismatch at round " + i);
+      }
+      if (infos[1].kind != Abi.THUNK || !infos[1].captureWordsFullWidth) {
+        throw new IllegalStateException("warmup packed infos THUNK proof mismatch at round " + i);
+      }
+      if (infos[2].kind != Abi.THUNK || infos[2].captureWordsFullWidth) {
+        throw new IllegalStateException("warmup packed infos THUNK plain mismatch at round " + i);
+      }
+      if (infos[3].kind != Abi.RETURN_POINT || infos[4].kind != Abi.JOIN) {
+        throw new IllegalStateException("warmup packed infos frame mismatch at round " + i);
+      }
+      if (infos[5].formalArity != 3 || !"Warm.pap".equals(infos[5].name)) {
+        throw new IllegalStateException("warmup packed infos arity mismatch at round " + i);
+      }
+      Info.initPackedInfos(code, shifted, packed, names, 3);
+      if (shifted[0] != null || shifted[1] != null || shifted[2] != null) {
+        throw new IllegalStateException("warmup packed infos base overwrite at round " + i);
+      }
+      if (shifted[3].label != 0 || shifted[8].formalArity != 3) {
+        throw new IllegalStateException("warmup packed infos base mismatch at round " + i);
+      }
+      Info.initPackedInfos(null, paps, "", papNames, 0);
+      if (paps[0] == null || paps[1] == null || paps[2] == null) {
+        throw new IllegalStateException("warmup packed pap null at round " + i);
+      }
+      if (!"Warm.pap/B".equals(paps[1].name) || paps[0].kind != Abi.PAP) {
+        throw new IllegalStateException("warmup packed pap mismatch at round " + i);
+      }
+      checksum += infos[0].formalArity + infos[1].label + paps[2].name.length();
+    }
+    if (checksum == 0) {
+      throw new IllegalStateException("Packed Info warmup checksum is zero");
+    }
+    return 1;
+  }
+
+  /**
    * W28F-3F: one counted {@code Integer} loop runner training call (16
    * rounds of accumulate-and-reduce): {@code acc = (acc + twolimb^2 +
    * (twolimb + fourth) + sel(r)) mod modulus} with a round-dependent
@@ -920,6 +995,12 @@ public final class AotWarmupMain {
     // Tier-0/C1, so -XX:AOTCache would keep BigNatOps lukewarm).
     if (trainBigNatOps(BIGNAT_WARMUP_ROUNDS) != 1) {
       throw new IllegalStateException("BigNatOps warmup turn mismatch");
+    }
+    // Wave 33E: packed Info descriptor-table decode training (past C2
+    // alongside the BigNat turn above), so the -XX:AOTCache keeps
+    // Info.initPackedInfos hot for class-load init on cold programs.
+    if (trainPackedInfos(PACKED_INFO_WARMUP_ROUNDS) != 1) {
+      throw new IllegalStateException("Packed Info warmup turn mismatch");
     }
     // Import/bootstrap seam round-trip (reset afterwards: the training JVM
     // must not leak registrations into any later in-process use).

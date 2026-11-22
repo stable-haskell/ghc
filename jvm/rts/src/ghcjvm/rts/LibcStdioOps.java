@@ -37,13 +37,34 @@ public final class LibcStdioOps {
 
   private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
 
-  private static final class Binding {
-    final MethodHandle[] handles;
-    final String library;
+  private static final FunctionDescriptor PUTCHAR_DESC =
+      FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+  private static final FunctionDescriptor FFLUSH_DESC =
+      FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
 
-    Binding(MethodHandle[] handles, String library) {
-      this.handles = handles;
+  private static FunctionDescriptor descriptor(int index) {
+    return switch (index) {
+      case PUTCHAR -> PUTCHAR_DESC;
+      case FFLUSH -> FFLUSH_DESC;
+      default -> throw new AssertionError("LibcStdioOps bad dispatch index " + index);
+    };
+  }
+
+  /**
+   * All-or-nothing native binding: eagerly validated symbol addresses plus
+   * the bound library path. Downcall handles are built lazily on first use
+   * (thread-safe per-handle init).
+   */
+  private static final class Binding {
+    final MemorySegment[] addresses;
+    final String library;
+    final Object handleLock = new Object();
+    volatile MethodHandle[] handles;
+
+    Binding(MemorySegment[] addresses, String library) {
+      this.addresses = addresses;
       this.library = library;
+      this.handles = new MethodHandle[2];
     }
   }
 
@@ -122,12 +143,41 @@ public final class LibcStdioOps {
       throw new IllegalStateException(
           "REFUSED: LibcStdioOps " + name + " requires the native profile");
     }
-    return binding.handles[index];
+    MethodHandle h = binding.handles[index];
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.handles[index];
+      if (h == null) {
+        h = linkHandle(binding, index);
+        MethodHandle[] next = binding.handles.clone();
+        next[index] = h;
+        binding.handles = next;
+      }
+      return h;
+    }
+  }
+
+  /** Lazily links (and memoizes) one downcall handle; thread-safe per handle. */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkHandle(Binding binding, int index) {
+    try {
+      return Linker.nativeLinker()
+          .downcallHandle(
+              binding.addresses[index],
+              descriptor(index),
+              Linker.Option.captureCallState("errno"));
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: LibcStdioOps native-profile selection denied while linking: " + e, e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("LibcStdioOps downcall linking failed: " + e, e);
+    }
   }
 
   @SuppressWarnings("restricted")
   private static Binding bind(String library) {
-    Linker linker = Linker.nativeLinker();
     SymbolLookup lookup = SymbolLookup.libraryLookup(library, Arena.global());
     var putcharAddress = lookup.find("putchar");
     var fflushAddress = lookup.find("fflush");
@@ -136,25 +186,10 @@ public final class LibcStdioOps {
           "LibcStdioOps binding failed: bound PosixFdOps library lacks putchar or fflush: "
               + library);
     }
-    try {
-      MethodHandle[] handles = new MethodHandle[2];
-      handles[PUTCHAR] =
-          linker.downcallHandle(
-              putcharAddress.get(),
-              FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-              Linker.Option.captureCallState("errno"));
-      handles[FFLUSH] =
-          linker.downcallHandle(
-              fflushAddress.get(),
-              FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-              Linker.Option.captureCallState("errno"));
-      return new Binding(handles, library);
-    } catch (IllegalCallerException e) {
-      throw new IllegalStateException(
-          "REFUSED: LibcStdioOps native-profile selection denied while linking: " + e, e);
-    } catch (RuntimeException e) {
-      throw new IllegalStateException("LibcStdioOps downcall linking failed: " + e, e);
-    }
+    MemorySegment[] addresses = new MemorySegment[2];
+    addresses[PUTCHAR] = putcharAddress.get();
+    addresses[FFLUSH] = fflushAddress.get();
+    return new Binding(addresses, library);
   }
 
   private static int capturedErrno(MemorySegment state) {

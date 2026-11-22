@@ -739,6 +739,114 @@ public final class Info {
   }
 
   /**
+   * Wave 33E packed descriptor-table fill: decodes one codegen {@code
+   * <init>} chunk into {@code dst} starting at {@code base}, in a tight
+   * loop with no splits, no boxing, and no per-entry allocation beyond the
+   * descriptors themselves.
+   *
+   * <p>Two modes, selected by {@code code}:
+   *
+   * <ul>
+   *   <li>Block mode ({@code code != null}): {@code packed} holds one
+   *       {@code label,kind,wordArgs,refArgs,formalArity,wordSlots,refSlots,flags;}
+   *       entry per descriptor (all values non-negative ASCII decimal), and
+   *       {@code names} holds the entry names joined with {@code '\0'}
+   *       (with a trailing separator). THUNK entries decode through {@link
+   *       #thunkBlock} ({@code flags != 0} is the full-width capture
+   *       proof), FUNCTION entries through {@link #blockWithFormal}, every
+   *       other kind through {@link #block}.</li>
+   *   <li>PAP-descriptor mode ({@code code == null}): {@code packed} is
+   *       ignored and each {@code '\0'}-separated name in {@code names}
+   *       decodes through {@link Pap#descriptor}. Generated {@code <init>}
+   *       code stays on the single allowlisted {@code Info} owner; the
+   *       {@code Pap} reference lives here, inside the RTS.</li>
+   * </ul>
+   *
+   * <p>Codegen keeps every {@code packed} and {@code names} chunk at or
+   * under 16,000 chars per {@code ldc}, well under the 65,535-byte JVM
+   * {@code CONSTANT_Utf8} limit even at maximum UTF-8 expansion.
+   */
+  public static void initPackedInfos(Code code, Info[] dst, String packed, String names, int base) {
+    int count = 0;
+    for (int i = 0, n = names.length(); i < n; i++) {
+      if (names.charAt(i) == '\0') {
+        count++;
+      }
+    }
+    if (count == 0) {
+      return;
+    }
+    if (base < 0 || base + count > dst.length) {
+      throw new IllegalArgumentException(
+          "initPackedInfos range [" + base + ", " + (base + count) + ") over dst length " + dst.length);
+    }
+    if (code == null) {
+      int s = 0;
+      for (int k = 0; k < count; k++) {
+        int e = names.indexOf('\0', s);
+        dst[base + k] = Pap.descriptor(names.substring(s, e));
+        s = e + 1;
+      }
+      return;
+    }
+    int p = 0;
+    int s = 0;
+    int plen = packed.length();
+    for (int k = 0; k < count; k++) {
+      int label = 0;
+      int kind = 0;
+      int wordArgs = 0;
+      int refArgs = 0;
+      int formalArity = 0;
+      int wordSlots = 0;
+      int refSlots = 0;
+      int flags = 0;
+      for (int f = 0; f < 8; f++) {
+        int acc = 0;
+        while (true) {
+          if (p >= plen) {
+            throw new IllegalArgumentException("initPackedInfos truncated at entry " + k);
+          }
+          char c = packed.charAt(p++);
+          if (c == ',' || c == ';') {
+            break;
+          }
+          acc = acc * 10 + (c - '0');
+        }
+        if (f == 0) {
+          label = acc;
+        } else if (f == 1) {
+          kind = acc;
+        } else if (f == 2) {
+          wordArgs = acc;
+        } else if (f == 3) {
+          refArgs = acc;
+        } else if (f == 4) {
+          formalArity = acc;
+        } else if (f == 5) {
+          wordSlots = acc;
+        } else if (f == 6) {
+          refSlots = acc;
+        } else {
+          flags = acc;
+        }
+      }
+      int e = names.indexOf('\0', s);
+      String name = names.substring(s, e);
+      s = e + 1;
+      Info info;
+      if (kind == Abi.THUNK) {
+        info = thunkBlock(code, label, name, wordArgs, refArgs, wordSlots, refSlots, flags != 0);
+      } else if (kind == Abi.FUNCTION) {
+        info = blockWithFormal(code, label, kind, name, wordArgs, refArgs, formalArity, wordSlots, refSlots);
+      } else {
+        info = block(code, label, kind, name, wordArgs, refArgs, wordSlots, refSlots);
+      }
+      dst[base + k] = info;
+    }
+  }
+
+  /**
    * Runtime re-enter descriptor for RC-2 option A (W0.7). Install into
    * {@link Fiber#next} before {@link Fiber#park}.
    */
