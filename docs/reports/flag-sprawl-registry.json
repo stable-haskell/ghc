@@ -14844,7 +14844,7 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 6,
-      "test_refs": 381,
+      "test_refs": 382,
       "override_refs": 51,
       "hot_reads": 70,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1566",
@@ -17488,8 +17488,8 @@
       "default": "false",
       "production_reads": 23,
       "production_mentions": 2,
-      "test_refs": 171,
-      "override_refs": 77,
+      "test_refs": 173,
+      "override_refs": 78,
       "hot_reads": 25,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -17562,19 +17562,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3656,
+          "line": 3684,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3797,
+          "line": 3825,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3804,
+          "line": 3832,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18063,12 +18063,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:6979",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:7025",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 6979,
+          "line": 7025,
           "role": "mention",
           "detail": "literal"
         }
@@ -18085,12 +18085,12 @@
       "test_refs": 2,
       "override_refs": 0,
       "hot_reads": 2,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:464",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:510",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 464,
+          "line": 510,
           "role": "mention",
           "detail": "literal"
         },
@@ -18125,12 +18125,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5613",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5659",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 5613,
+          "line": 5659,
           "role": "mention",
           "detail": "literal"
         }
@@ -18147,12 +18147,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5620",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5666",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 5620,
+          "line": 5666,
           "role": "mention",
           "detail": "literal"
         }
@@ -18902,25 +18902,25 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28CCountedArrayLoopCheck.java",
-          "line": 977,
+          "line": 979,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28CCountedArrayLoopCheck.java",
-          "line": 978,
-          "role": "mention",
-          "detail": "literal"
-        },
-        {
-          "file": "jvm/compiler/test/ghcjvm/compiler/Wave28CCountedArrayLoopCheck.java",
-          "line": 989,
+          "line": 980,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28CCountedArrayLoopCheck.java",
           "line": 991,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave28CCountedArrayLoopCheck.java",
+          "line": 993,
           "role": "mention",
           "detail": "literal"
         }
@@ -20827,30 +20827,30 @@
       "test_refs": 3,
       "override_refs": 1,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:3805",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:3833",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3798,
+          "line": 3826,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3805,
+          "line": 3833,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3808,
+          "line": 3836,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3813,
+          "line": 3841,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21695,12 +21695,12 @@
       "test_refs": 2,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:3014",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:3060",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 3014,
+          "line": 3060,
           "role": "mention",
           "detail": "literal"
         },
@@ -21787,30 +21787,30 @@
       "test_refs": 19,
       "override_refs": 8,
       "hot_reads": 7,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java:323",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java:325",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java",
-          "line": 318,
+          "line": 320,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java",
-          "line": 323,
+          "line": 325,
           "role": "read",
           "detail": "System.getProperty=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
-          "line": 616,
+          "line": 647,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ListIntrinsic.java",
-          "line": 621,
+          "line": 652,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -21864,13 +21864,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 611,
+          "line": 654,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 617,
+          "line": 660,
           "role": "read",
           "detail": "System.getProperty=false"
         },
