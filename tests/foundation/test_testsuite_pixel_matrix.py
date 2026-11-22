@@ -1,0 +1,420 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Unit and integration tests for the longitudinal testsuite pixel matrix."""
+
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = REPO / "scripts"
+CATALOG = REPO / "docs" / "testing" / "testsuite-catalog.json"
+LEDGER = REPO / "state" / "ghc-testsuite" / "ledger.json"
+CAMPAIGN = REPO / "docs" / "reports" / "ghc-testsuite-campaign.json"
+STOCK = REPO / "docs" / "reports" / "ghc-stock-runtests.json"
+PINNED = Path("/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source")
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / (name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+tpm = _load("testsuite_pixel_matrix")
+parser = _load("testsuite_t_parser")
+
+
+class ParserAccuracyTest(unittest.TestCase):
+    def test_multiline_and_modifiers(self):
+        src = ("test('T20735',\n"
+               "     [req_c, omit_ghci],\n"
+               "     multi_compile_and_run,\n"
+               "     ['T20735', [('T20735_c.c', '')], ''])\n")
+        parsed = parser.parse_t_source(src, t_relpath="x/all.T",
+                                       suite_relpath="codeGen/should_run")
+        self.assertEqual(len(parsed.records), 1)
+        rec = parsed.records[0]
+        self.assertEqual(rec["name"], "T20735")
+        self.assertEqual(rec["runner"], "multi_compile_and_run")
+        self.assertIn("req_c", rec["gates"])
+        self.assertIn("omit_ways", rec["gates"])
+        self.assertEqual(rec["c_sources"], ["T20735_c.c"])
+
+    def test_settestopts_and_commented(self):
+        src = ("setTestOpts(only_ways(['optasm']))\n"
+               "\n"
+               "test('T8425', normal, compile_and_run, [''])\n"
+               "#test('T99999', normal, compile, [''])\n")
+        parsed = parser.parse_t_source(src, t_relpath="x/all.T",
+                                       suite_relpath="dmdanal/should_run")
+        self.assertEqual(len(parsed.file_testopts), 1)
+        self.assertIn("only_ways", parsed.file_testopts[0]["src"])
+        self.assertEqual(len(parsed.commented), 1)
+        self.assertEqual(parsed.commented[0]["line"], 4)
+
+    def test_docstring_templates_excluded(self):
+        src = ('"""\ntest(\'\', normal, compile_fail, [\'\'])\n"""\n'
+               "test('ann01', [req_th], compile, ['-v0'])\n")
+        parsed = parser.parse_t_source(src, t_relpath="x/all.T",
+                                       suite_relpath="annotations/should_compile")
+        self.assertEqual([r["name"] for r in parsed.records], ["ann01"])
+
+    def test_loop_expansion_and_helper(self):
+        src = ("for name in ['loopA', 'loopB']:\n"
+               "    test(name, normal, compile, [''])\n"
+               "def wrap(nm):\n"
+               "    test(nm, normal, compile_and_run, [''])\n"
+               "wrap('helpA')\n")
+        parsed = parser.parse_t_source(src, t_relpath="x/all.T", suite_relpath="s")
+        names = sorted(r["name"] for r in parsed.records)
+        self.assertEqual(names, ["helpA", "loopA", "loopB"])
+
+    def test_expect_broken_for_gate(self):
+        src = ("test('T123', [expect_broken_for(123, ['ghci']), only_ways(['normal'])],\n"
+               "     compile, [''])\n")
+        parsed = parser.parse_t_source(src, t_relpath="x/all.T", suite_relpath="s")
+        self.assertIn("expect_broken_for", parsed.records[0]["gates"])
+        self.assertIn("only_ways", parsed.records[0]["gates"])
+
+    def test_c_header_classification(self):
+        self.assertEqual(parser.classify_c_source_text('#include "Rts.h"\n', ".c"),
+                         "ghc_rts_internal_c")
+        self.assertEqual(parser.classify_c_source_text("StgClosure *p;\n", ".c"),
+                         "ghc_rts_internal_c")
+        self.assertEqual(parser.classify_c_source_text("#include <stdio.h>\n", ".c"),
+                         "ordinary_c_ffi")
+        self.assertEqual(parser.classify_c_source_text("anything", ".cmm"),
+                         "handwritten_cmm")
+
+    def test_real_tricky_files(self):
+        cases = [
+            ("testsuite/tests/annotations/should_compile/all.T",
+             "annotations/should_compile", 3, 0),
+            ("testsuite/tests/dmdanal/should_run/T8425/all.T",
+             "dmdanal/should_run", 1, 0),
+            ("testsuite/tests/codeGen/should_run/T23146/all.T",
+             "codeGen/should_run", 4, 0),
+        ]
+        for rel, suite, nrec, ncom in cases:
+            with self.subTest(rel=rel):
+                parsed = parser.parse_t_file(PINNED / rel, t_relpath=rel,
+                                             suite_relpath=suite)
+                self.assertEqual(len(parsed.records), nrec)
+                self.assertEqual(len(parsed.commented), ncom)
+
+
+class CatalogSchemaTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        cls.tests = cls.catalog["tests"]
+
+    def test_all_t_files_accounted(self):
+        actual = {str(p.relative_to(PINNED)) for p in PINNED.glob("testsuite/tests/**/*.T")}
+        actual |= {str(p.relative_to(PINNED))
+                   for p in (PINNED / "libraries").glob("*/tests/**/*.T")}
+        covered = {t["f"] for t in self.tests}
+        accounted = set()
+        for f in actual - covered:
+            # A .T file with no active declarations is accounted for iff it
+            # is empty or parses to zero records (commented-only, e.g. the
+            # haddock flag file, which holds 3 commented declarations).
+            if (PINNED / f).stat().st_size == 0:
+                accounted.add(f)
+                continue
+            parsed = parser.parse_t_file(
+                PINNED / f, t_relpath=f,
+                suite_relpath=f.split("testsuite/tests/")[-1].rsplit("/", 1)[0])
+            if not [r for r in parsed.records
+                    if r["name"] and not r["disabled_template"]]:
+                accounted.add(f)
+        self.assertEqual(actual - covered - accounted, set(),
+                         "missing .T files: %s" % sorted(actual - covered - accounted)[:10])
+
+    def test_no_duplicate_ids_and_sorted_columns(self):
+        ids = [t["id"] for t in self.tests]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate canonical_ids")
+        cols = [t["col"] for t in self.tests]
+        self.assertEqual(cols, list(range(len(self.tests))))
+        keys = [(t["b"], t["s"], t["n"]) for t in self.tests]
+        self.assertEqual(keys, sorted(keys), "columns not in band/suite/name order")
+
+    def test_record_shape(self):
+        required = {"id", "b", "s", "f", "l", "n", "r", "col"}
+        for t in self.tests:
+            self.assertTrue(required <= set(t),
+                            "record missing keys: %s" % t.get("id"))
+            self.assertIn(t["b"], range(1, 17))
+            self.assertTrue(t["id"].startswith(t["s"] + ":"))
+        bands = {b["order"] for b in self.catalog["bands"]}
+        self.assertEqual(bands, set(range(1, 17)))
+
+    def test_reconciliation_with_campaign_suites(self):
+        # Campaign denominators count the top-level all.T per suite (live +
+        # commented lines); the catalog additionally holds per-test subdir
+        # all.T files missed by shard-10/shard-08.  Every campaign name must
+        # exist in the catalog; the documented extras are exact.
+        import collections
+        campaign = json.loads(
+            (REPO / "docs" / "reports" / "ghc-testsuite-campaign.json")
+            .read_text(encoding="utf-8"))
+        by_suite = collections.Counter(t["s"] for t in self.tests)
+        extra = {"codeGen/should_run": {"T20137", "T20735", "T23146",
+                                        "T23146_lifted", "T23146_liftedeq",
+                                        "T23146_lifted_unlifted", "T25374"},
+                 "simplCore/should_run": {"T16893"}}
+        for suite, per in campaign["per_suite"].items():
+            names = {r["test"] for r in per.get("results", [])}
+            mine = {t["n"] for t in self.tests if t["s"] == suite}
+            self.assertTrue(names <= mine, "%s: campaign names missing" % suite)
+            self.assertEqual(mine - names, extra.get(suite, set()),
+                             "%s unexpected delta" % suite)
+        # Denominators count live top-level declarations plus commented-out
+        # lines; only codeGen/should_run carries one (#test('T7319')).
+        decl = {"codeGen/should_run": (174, 1), "primops/should_run": (53, 0),
+                "numeric/should_run": (69, 0), "concurrent/should_run": (102, 0),
+                "ffi/should_run": (74, 0), "simplCore/should_run": (90, 0)}
+        for suite, (live, commented) in decl.items():
+            live_here = by_suite[suite] - len(extra.get(suite, ()))
+            self.assertEqual(live_here, live, suite)
+            _ = commented  # documented: codeGen denominator is 174 + 1
+
+    def test_reconciliation_with_stock_suites(self):
+        stock = json.loads(
+            (REPO / "docs" / "reports" / "ghc-stock-runtests.json")
+            .read_text(encoding="utf-8"))
+        self.assertEqual(len(stock["suites"]), 34)
+        self.assertEqual(stock["total_declarations"], 1174)
+        have_suites = {t["s"] for t in self.tests}
+        for suite in stock["suites"]:
+            self.assertIn(suite, have_suites, "stock suite missing: %s" % suite)
+        have_ids = {t["id"] for t in self.tests}
+        missing = {(r["suite"], r["test"]) for r in stock["tests"]
+                   if "%s:%s" % (r["suite"], r["test"]) not in have_ids}
+        self.assertEqual(missing, set())
+
+    def test_catalog_size_reasonable(self):
+        self.assertLess(CATALOG.stat().st_size, 4 * 1024 * 1024)
+
+
+class GatePolicyTest(unittest.TestCase):
+    def test_ledger_applies_gates_stock_keeps_source_verdict(self):
+        gated = {"id": "s:t", "g": ["expect_broken"]}
+        # ledger carries no expectation: gates decide
+        self.assertEqual(tpm.classify_ingested("FAIL", gated, "normal"),
+                         "EXPECTED_BROKEN")
+        self.assertEqual(tpm.classify_ingested("PASS", gated, "normal"),
+                         "UNEXPECTED_PASS")
+        # campaign/stock carry their own verdicts: never reclassified
+        self.assertEqual(tpm.classify_ingested("FAIL", gated, "normal",
+                                              apply_gates=False), "FAIL")
+        self.assertEqual(tpm.classify_ingested("expected_pass", gated,
+                                              "normal", apply_gates=False),
+                         "PASS")
+        self.assertEqual(tpm.classify_ingested("unexpected_pass", gated,
+                                              "normal", apply_gates=False),
+                         "UNEXPECTED_PASS")
+
+    def test_campaign_admission_failure_ignores_breakage_gates(self):
+        import tempfile
+        gated = {"id": "s:t", "n": "t", "g": ["expect_broken"]}
+        by_id = {"s:t": gated}
+        campaign = {"generated": "2026-01-01T00:00:00+00:00",
+                    "ghc_source": "", "total_declarations": 2,
+                    "summary": {"live_declarations": 2},
+                    "per_suite": {"s": {"results": [
+                        {"test": "t", "verdict": "FAIL:RUNTIME"}]}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "campaign.json"
+            p.write_text(json.dumps(campaign), encoding="utf-8")
+            runs = tpm.ingest_campaign(str(p), by_id)
+        # genuine backend failure reproduces the upstream expectation
+        self.assertEqual(runs[0]["outcomes"]["s:t"], "EXPECTED_BROKEN")
+        # structural non-admission is classified with gates off; re-ingest
+        # an admission-only campaign to pin FAIL
+        campaign["per_suite"]["s"]["results"] = [
+            {"test": "t", "verdict": "FAIL:ADMISSION"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "campaign.json"
+            p.write_text(json.dumps(campaign), encoding="utf-8")
+            runs = tpm.ingest_campaign(str(p), by_id)
+        self.assertEqual(runs[0]["outcomes"]["s:t"], "FAIL")
+
+
+class PngCodecTest(unittest.TestCase):
+    def test_roundtrip_exact_pixels(self):
+        rows = [[(0x22, 0xC5, 0x5E), (0xEF, 0x44, 0x44)],
+                [(0x0F, 0x17, 0x2A), (0x06, 0xB6, 0xD4)]]
+        blob = tpm.encode_png_rgb(2, 2, rows)
+        w, h, back = tpm.decode_png_rgb(blob)
+        self.assertEqual((w, h), (2, 2))
+        self.assertEqual(back, rows)
+
+    def test_status_palette_matches_spec(self):
+        self.assertEqual(tpm.RGB["PASS"], (0x22, 0xC5, 0x5E))
+        self.assertEqual(tpm.RGB["FAIL"], (0xEF, 0x44, 0x44))
+        self.assertEqual(tpm.RGB["EXPECTED_BROKEN"], (0xF5, 0x9E, 0x0B))
+        self.assertEqual(tpm.RGB["UNEXPECTED_PASS"], (0x06, 0xB6, 0xD4))
+        self.assertEqual(tpm.RGB["BLOCKED"], (0xA8, 0x55, 0xF7))
+        self.assertEqual(tpm.RGB["SKIPPED"], (0x33, 0x41, 0x55))
+        self.assertEqual(tpm.RGB["NOT_RUN"], (0x0F, 0x17, 0x2A))
+
+
+class FacetAndDiffTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        cls.by_id = {t["id"]: t for t in cls.catalog["tests"]}
+
+    def _mini(self):
+        catalog = {"bands": [], "tests": [
+            {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T", "l": 1,
+             "n": "a", "r": "compile", "col": 0},
+            {"id": "s:b", "b": 1, "s": "s", "f": "s/all.T", "l": 2,
+             "n": "b", "r": "ghci_script", "col": 1},
+        ]}
+        return catalog
+
+    def test_way_na_never_fail_or_not_run(self):
+        catalog = self._mini()
+        matrix = tpm.facet_matrix(catalog, [{"way": "normal", "outcomes": {}}])
+        self.assertEqual(matrix, [["NOT_RUN", "SKIPPED"]])
+        matrix_ghci = tpm.facet_matrix(
+            catalog, [{"way": "ghci", "outcomes": {}}])
+        self.assertEqual(matrix_ghci, [["NOT_RUN", "NOT_RUN"]])
+
+    def test_diff_regression_and_fix(self):
+        before = [["PASS", "FAIL", "PASS"]]
+        after = [["FAIL", "PASS", "PASS"]]
+        rows = tpm.diff_matrices(before, after)
+        self.assertEqual(rows[0][0], tpm.DIFF_RGB["regression"])
+        self.assertEqual(rows[0][1], tpm.DIFF_RGB["fix"])
+        self.assertEqual(rows[0][2], tpm.DIFF_RGB["same"])
+
+    def test_update_catalog_preserves_columns(self):
+        import copy
+        import shutil
+        import tempfile
+        catalog = copy.deepcopy(self.catalog)
+        before = {t["id"]: t["col"] for t in catalog["tests"]}
+        target = next(t for t in catalog["tests"]
+                      if t["s"] == "codeGen/should_run")
+        with tempfile.TemporaryDirectory() as tmp:
+            # mirror the real upstream file plus one appended declaration
+            p = Path(tmp) / target["f"]
+            p.parent.mkdir(parents=True, exist_ok=True)
+            real = (PINNED / target["f"]).read_text(encoding="utf-8")
+            p.write_text(real + "test('zznew999', normal, compile, [''])\n",
+                         encoding="utf-8")
+            updated, added, removed = tpm.update_catalog(
+                catalog, target["f"], target["s"], target["b"], "10-codegen",
+                source_root=tmp)
+            self.assertIn("codeGen/should_run:zznew999", added)
+            self.assertEqual(removed, [])
+            for t in updated["tests"]:
+                if t["id"] in before and t["id"] != "codeGen/should_run:zznew999":
+                    if t["b"] < target["b"]:
+                        self.assertEqual(t["col"], before[t["id"]])
+
+
+class IngestionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        cls.by_id = {t["id"]: t for t in cls.catalog["tests"]}
+
+    def test_ingest_real_sources_lossless(self):
+        ledger_runs = tpm.ingest_ledger(LEDGER, self.by_id)
+        ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
+        n_events = len(ledger["events"])
+        self.assertGreater(n_events, 0)
+        # every ledger event names a catalogued test; retries collapse to
+        # one cell (any FAIL wins) with full attempt accounting
+        self.assertEqual(sum(r["attempts"] for r in ledger_runs), n_events)
+        have_ids = set(self.by_id)
+        for ev in ledger["events"]:
+            self.assertIn("%s:%s" % (ev.get("suite"), ev.get("test")), have_ids)
+        flaky = {tid: r["flaky"][tid] for r in ledger_runs
+                 for tid in r["flaky"]}
+        self.assertIn("codeGen/should_run:cgrun004", flaky)
+        cgrun004 = next(r["outcomes"]["codeGen/should_run:cgrun004"]
+                        for r in ledger_runs
+                        if "codeGen/should_run:cgrun004" in r["outcomes"]
+                        and r["way"] == "normal"
+                        and r["commit"] == "a2d6623364273e068578c4ee10e78b866e537501")
+        self.assertEqual(cgrun004, "FAIL")
+        groups = {(e.get("implementation_commit"), e.get("way", "normal"))
+                  for e in ledger["events"]}
+        self.assertEqual(len(ledger_runs), len(groups))
+        for r in ledger_runs:
+            self.assertRegex(r["commit"], r"^(UNBOUND:|[0-9a-f]{40}|UNKNOWN:)")
+            self.assertIn("ghc_rev", r)
+
+        campaign_runs = tpm.ingest_campaign(CAMPAIGN, self.by_id)
+        self.assertEqual(len(campaign_runs), 1)
+        campaign = json.loads(CAMPAIGN.read_text(encoding="utf-8"))
+        live = sum(len(per.get("results", []))
+                   for per in campaign["per_suite"].values())
+        self.assertEqual(len(campaign_runs[0]["outcomes"]), live)
+
+        stock_runs = tpm.ingest_stock(STOCK, self.by_id)
+        self.assertEqual(len(stock_runs), 1)
+        stock = json.loads(STOCK.read_text(encoding="utf-8"))
+        self.assertEqual(len(stock_runs[0]["outcomes"]), len(stock["tests"]))
+        self.assertIn("denominator", stock_runs[0])
+
+    def test_build_runs_and_facet_render(self):
+        runs = tpm.build_runs(CATALOG, ledger_path=LEDGER,
+                             campaign_path=CAMPAIGN, stock_path=STOCK)
+        self.assertEqual(runs["catalog_sha256"],
+                         tpm._file_sha256(str(CATALOG)))
+        facets = {(r["target"], r["way"]) for r in runs["runs"]}
+        self.assertIn(("jvm", "normal"), facets)
+        self.assertIn(("stock-ghc-oracle", "normal"), facets)
+        fruns = tpm.facet_runs(runs["runs"], "stock-ghc-oracle", "normal")
+        blob = tpm.render_facet_png(self.catalog, fruns)
+        w, h, rows = tpm.decode_png_rgb(blob)
+        self.assertEqual(w, len(self.catalog["tests"]))
+        self.assertEqual(h, len(fruns))
+        # a known stock failure lands on a red pixel
+        idx = next(i for i, t in enumerate(self.catalog["tests"])
+                   if t["id"] == "codeGen/should_run:PopCnt")
+        self.assertEqual(rows[0][idx], tpm.RGB["FAIL"])
+        self.assertEqual(tpm.scoreboard(tpm.facet_matrix(self.catalog, fruns))["FAIL"],
+                         37)
+
+
+class HtmlViewerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+        cls.runs = tpm.build_runs(CATALOG, ledger_path=LEDGER,
+                                  campaign_path=CAMPAIGN, stock_path=STOCK)
+
+    def test_payload_integrity(self):
+        payload = tpm.viewer_payload(self.catalog, self.runs)
+        self.assertEqual(len(payload["columns"]), len(self.catalog["tests"]))
+        self.assertEqual(len(payload["runs"]), len(self.runs["runs"]))
+        col_ids = [c["id"] for c in payload["columns"]]
+        self.assertEqual(col_ids, [t["id"] for t in self.catalog["tests"]])
+        for run, prow in zip(self.runs["runs"], payload["runs"]):
+            self.assertEqual(len(prow["outcomes"]), len(run["outcomes"]))
+
+    def test_standalone_html(self):
+        doc = tpm.render_html(self.catalog, self.runs)
+        self.assertIn("image-rendering:pixelated", doc)
+        self.assertIn("imageSmoothingEnabled = false", doc)
+        self.assertIn("window.PIXEL_MATRIX", doc)
+        self.assertIn("difffacet", doc)
+        self.assertIn("score", doc)
+        # no external references: standalone file
+        self.assertNotIn("http://", doc)
+        self.assertNotIn("https://", doc)
+        self.assertNotIn('src="', doc)
+
+
+if __name__ == "__main__":
+    unittest.main()

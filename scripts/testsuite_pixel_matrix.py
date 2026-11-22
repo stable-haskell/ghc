@@ -1,0 +1,848 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Longitudinal upstream-GHC testsuite pixel matrix (``commits x tests``).
+
+One test is one pixel.  Facets of the ``(commits x tests x ways x targets)``
+hypercube are rendered as strictly 2D rasters indexed by ``(target, way)``.
+
+Subcommands: ``ingest``, ``render``, ``diff-facets``, ``diff-commits``,
+``render-html``, ``update-catalog``, ``stats``.  Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import gzip
+import hashlib
+import html
+import json
+import struct
+import sys
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from testsuite_t_parser import parse_t_file  # noqa: E402
+
+SCHEMA = 1
+
+# Pixel color semantics: 1 test x 1 commit = 1 RGB pixel.
+RGB = {
+    "PASS": (0x22, 0xC5, 0x5E),
+    "FAIL": (0xEF, 0x44, 0x44),
+    "EXPECTED_BROKEN": (0xF5, 0x9E, 0x0B),
+    "UNEXPECTED_PASS": (0x06, 0xB6, 0xD4),
+    "BLOCKED": (0xA8, 0x55, 0xF7),
+    "SKIPPED": (0x33, 0x41, 0x55),
+    "NOT_RUN": (0x0F, 0x17, 0x2A),
+}
+STATUSES = tuple(RGB)
+
+DIFF_RGB = {
+    "same": (0x1E, 0x29, 0x3B),
+    "regression": (0xFF, 0x2D, 0x78),   # PASS -> FAIL
+    "fix": (0x10, 0xB9, 0x81),          # FAIL -> PASS
+    "changed": (0xF5, 0x9E, 0x0B),      # any other status change
+    "uncovered": (0x33, 0x41, 0x55),    # involving NOT_RUN
+}
+
+TARGETS = ("jvm", "jvm-temurin25", "jvm-graal25", "jvm-pure", "clr-net10",
+           "clr-nativeaot", "llvm-bc", "ncg-x86_64", "ncg-aarch64",
+           "ncg-armv7a", "stock-ghc-oracle")
+
+GHCI_WAYS = ("ghci", "ghci-opt")
+
+
+# --------------------------------------------------------------------------
+# Catalog I/O
+# --------------------------------------------------------------------------
+
+def load_catalog(path):
+    """Load a catalog file; return ``(catalog, by_id)``."""
+    catalog = json.loads(Path(path).read_text(encoding="utf-8"))
+    by_id = {t["id"]: t for t in catalog["tests"]}
+    return catalog, by_id
+
+
+def column_index(catalog):
+    """Map ``canonical_id -> column_index`` in stored order."""
+    return {t["id"]: i for i, t in enumerate(catalog["tests"])}
+
+
+def catalog_columns(catalog):
+    """Column metadata parallel to raster x-axis: one entry per test."""
+    return catalog["tests"]
+
+
+# --------------------------------------------------------------------------
+# Pure-stdlib PNG codec (24-bit RGB, filter 0)
+# --------------------------------------------------------------------------
+
+def _chunk(ctype, data):
+    body = ctype + data
+    return struct.pack(">I", len(data)) + body + struct.pack(
+        ">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def encode_png_rgb(width, height, rows):
+    """Encode *rows* (height x width x 3 ints) as a 24-bit RGB PNG."""
+    if width <= 0 or height <= 0:
+        raise ValueError("raster dimensions must be positive")
+    if len(rows) != height:
+        raise ValueError("row count %d != height %d" % (len(rows), height))
+    raw = bytearray()
+    for row in rows:
+        if len(row) != width:
+            raise ValueError("row width %d != %d" % (len(row), width))
+        raw.append(0)
+        for px in row:
+            raw.extend(px)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr)
+            + _chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+            + _chunk(b"IEND", b""))
+
+
+def decode_png_rgb(blob):
+    """Decode a PNG written by :func:`encode_png_rgb`; return ``(w, h, rows)``."""
+    if blob[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, w, h, ctype, idat = 8, None, None, None, bytearray()
+    while pos < len(blob):
+        (length,) = struct.unpack(">I", blob[pos:pos + 4])
+        ctype = blob[pos + 4:pos + 8]
+        data = blob[pos + 8:pos + 8 + length]
+        if ctype == b"IHDR":
+            w, h, depth, c, comp, filt, inter = struct.unpack(">IIBBBBB", data)
+            if not (depth == 8 and c == 2 and comp == 0 and filt == 0
+                    and inter == 0):
+                raise ValueError("unsupported PNG header %r" % (data,))
+        elif ctype == b"IDAT":
+            idat.extend(data)
+        elif ctype == b"IEND":
+            break
+        pos += 12 + length
+    if w is None:
+        raise ValueError("missing IHDR")
+    raw = zlib.decompress(bytes(idat))
+    rows, p, stride = [], 0, w * 3
+    for _ in range(h):
+        f = raw[p]
+        if f != 0:
+            raise ValueError("unsupported filter %d" % f)
+        p += 1
+        row = [tuple(raw[p + i:p + i + 3]) for i in range(0, stride, 3)]
+        rows.append(row)
+        p += stride
+    return w, h, rows
+
+
+# --------------------------------------------------------------------------
+# Way/target applicability (WAY_NA -> SKIPPED, never FAIL or NOT_RUN)
+# --------------------------------------------------------------------------
+
+def way_excluded(test, way):
+    """Decide whether *way* is statically excluded for a catalog *test*.
+
+    Uses exact ``only_ways``/``omit_ways``/``extra_ways`` bindings when the
+    catalog carries them (``wl``), else the runner-based defaults from the
+    upstream driver matrix: ``ghci_script``-family runners only run under
+    ``ghci`` ways, and ``req_interp``-gated tests likewise.  Returns
+    ``(excluded, reason)``.
+    """
+    wl = test.get("wl") or {}
+    only, omit = wl.get("only"), wl.get("omit")
+    if omit and way in omit:
+        return True, "omit_ways"
+    if only is not None and way not in only:
+        return True, "only_ways"
+    runner = test.get("r") or ""
+    gates = test.get("g") or []
+    if runner.startswith("ghci") or "req_interp" in gates:
+        if way not in GHCI_WAYS:
+            return True, "ghci-way-only"
+    return False, ""
+
+
+def target_applicable(test, target):
+    """Conservative target check; unknown arch/os bindings never exclude."""
+    return True, ""
+
+
+# --------------------------------------------------------------------------
+# Evidence ingestion (read-only; never mutates the committed sources)
+# --------------------------------------------------------------------------
+
+def _canon(suite, name):
+    return "%s:%s" % (suite, name)
+
+
+def _expect_broken(test, way):
+    gates = test.get("g") or []
+    if "expect_broken_for" in gates:
+        return True
+    return "expect_broken" in gates
+
+
+def classify_ingested(raw_status, test, way, apply_gates=True):
+    """Map a raw source verdict to a matrix status for *test*.
+
+    Gate-based reclassification (FAIL on an ``expect_broken``-gated test
+    reproduces the upstream expectation as EXPECTED_BROKEN; PASS there is an
+    UNEXPECTED_PASS) applies only to sources that carry no expectation of
+    their own (the ledger).  Sources with their own verdict taxonomy
+    (campaign, stock oracle) keep the source verdict verbatim
+    (``INV-TEST-001``); their gates stay visible in the inspector payload.
+    """
+    if raw_status in ("PASS", "pass", "expected_pass"):
+        if apply_gates and _expect_broken(test, way):
+            return "UNEXPECTED_PASS"
+        return "PASS"
+    if raw_status in ("FAIL", "fail", "unexpected_failure"):
+        if apply_gates and _expect_broken(test, way):
+            return "EXPECTED_BROKEN"
+        return "FAIL"
+    if raw_status in ("fail_expected", "expected_fail", "EXPECTED_BROKEN"):
+        return "EXPECTED_BROKEN"
+    if raw_status in ("pass_unexpected", "unexpected_pass", "XPASS"):
+        return "UNEXPECTED_PASS"
+    if raw_status in ("BLOCKED", "blocked"):
+        return "BLOCKED"
+    if raw_status in ("SKIPPED", "skipped", "WAY_NA"):
+        return "SKIPPED"
+    return "NOT_RUN"
+
+
+def _cell_status(raw_outcomes, test, way):
+    """Collapse retry attempts to one cell: any FAIL wins, else first hit.
+
+    Priority ``FAIL > PASS > BLOCKED > SKIPPED`` keeps a flaky red pixel red
+    instead of letting the last retry decide; mixed groups are reported via
+    the run's ``flaky`` map so no verdict is silently dropped.
+    """
+    order = {"FAIL": 0, "PASS": 1, "BLOCKED": 2, "SKIPPED": 3}
+    ranked = sorted(((order.get(classify_ingested(o, test, way), 9), o)
+                     for o in raw_outcomes))
+    return classify_ingested(ranked[0][1], test, way)
+
+
+def ingest_ledger(ledger_path, by_id):
+    """Group ledger events into one run per ``implementation_commit``."""
+    ledger = json.loads(Path(ledger_path).read_text(encoding="utf-8"))
+    by_commit = {}
+    for ev in ledger.get("events", []):
+        by_commit.setdefault(ev.get("implementation_commit", "UNKNOWN"),
+                             []).append(ev)
+    runs = []
+    for commit in sorted(by_commit):
+        evs = by_commit[commit]
+        by_way = {}
+        for ev in evs:
+            by_way.setdefault(ev.get("way", "normal"), []).append(ev)
+        for way, wevs in sorted(by_way.items()):
+            attempts = {}
+            for ev in wevs:
+                tid = _canon(ev.get("suite", ""), ev.get("test", ""))
+                if tid in by_id:
+                    attempts.setdefault(tid, []).append(ev.get("outcome"))
+            outcomes = {tid: _cell_status(raws, by_id[tid], way)
+                        for tid, raws in attempts.items()}
+            flaky = {tid: sorted(set(raws)) for tid, raws in attempts.items()
+                     if len(set(raws)) > 1}
+            ts = sorted(e.get("executed_at_utc", "") for e in wevs)[0]
+            runs.append({
+                "run_id": "ledger:%s:%s" % (commit[:12], way),
+                "source": "ledger",
+                "commit": commit,
+                "timestamp": ts,
+                "target": "jvm",
+                "way": way,
+                "ghc_rev": wevs[0].get("ghc_source_rev", ""),
+                "outcomes": outcomes,
+                "attempts": sum(len(v) for v in attempts.values()),
+                "flaky": flaky,
+            })
+    return runs
+
+
+def ingest_campaign(campaign_path, by_id):
+    """Ingest the upstream admission-sweep campaign as a single run."""
+    campaign = json.loads(Path(campaign_path).read_text(encoding="utf-8"))
+    outcomes = {}
+    for suite, per in campaign.get("per_suite", {}).items():
+        for res in per.get("results", []):
+            tid = _canon(suite, res.get("test", ""))
+            test = by_id.get(tid)
+            if test is None:
+                continue
+            verdict = res.get("verdict", "")
+            if verdict == "PASS":
+                raw, gated = "PASS", True
+            elif verdict.startswith("FAIL:ADMISSION"):
+                # Structural non-admission (foreign build, multi-file,
+                # non-boot dep): a JVM-backend verdict of its own, never
+                # conflated with an upstream breakage expectation.
+                raw, gated = "FAIL", False
+            elif verdict.startswith("FAIL"):
+                raw, gated = "FAIL", True
+            else:
+                raw, gated = "SKIPPED", False
+            outcomes[tid] = classify_ingested(raw, test, "normal",
+                                             apply_gates=gated)
+    return [{
+        "run_id": "campaign:admission-sweep:normal",
+        "source": "campaign",
+        "commit": "UNBOUND:admission-sweep",
+        "timestamp": campaign.get("generated", ""),
+        "target": "jvm",
+        "way": "normal",
+        "ghc_rev": (campaign.get("ghc_source") or ""),
+        "outcomes": outcomes,
+        "denominator": {
+            "total_declarations": campaign.get("total_declarations", 0),
+            "live": campaign.get("summary", {}).get("live_declarations", 0),
+            "note": "562 live results + 1 commented-out #test('T7319') denominator line",
+        },
+    }]
+
+
+def ingest_stock(stock_path, by_id):
+    """Ingest the stock-GHC oracle report as a single run."""
+    stock = json.loads(Path(stock_path).read_text(encoding="utf-8"))
+    outcomes = {}
+    for row in stock.get("tests", []):
+        tid = _canon(row.get("suite", ""), row.get("test", ""))
+        test = by_id.get(tid)
+        if test is None:
+            continue
+        outcomes[tid] = classify_ingested(row.get("outcome", ""), test,
+                                          row.get("way", "normal"),
+                                          apply_gates=False)
+    summary = stock.get("summary", {})
+    return [{
+        "run_id": "stock:oracle:normal",
+        "source": "stock",
+        "commit": "UNBOUND:stock-oracle",
+        "timestamp": stock.get("generated_at_utc", ""),
+        "target": "stock-ghc-oracle",
+        "way": "normal",
+        "ghc_rev": "",
+        "outcomes": outcomes,
+        "denominator": {
+            "total_test_cases": summary.get("total_test_cases", 0),
+            "expected_passes": summary.get("expected_passes", 0),
+            "unexpected_failures": summary.get("unexpected_failures", 0),
+            "unexpected_passes": summary.get("unexpected_passes", 0),
+            "expected_failures": summary.get("expected_failures", 0),
+            "fragile": summary.get("fragile", 0),
+            "skipped": summary.get("skipped", 0),
+            "missing_libs": summary.get("missing_libs", 0),
+            "note": ("summary-only counts (expected_failures/skipped/fragile) "
+                     "have no per-test rows upstream and stay denominator-only"),
+        },
+    }]
+
+
+def build_runs(catalog_path, ledger_path=None, campaign_path=None,
+               stock_path=None):
+    """Ingest all evidence sources into a run store (lossless, read-only)."""
+    catalog, by_id = load_catalog(catalog_path)
+    runs = []
+    if ledger_path:
+        runs.extend(ingest_ledger(ledger_path, by_id))
+    if campaign_path:
+        runs.extend(ingest_campaign(campaign_path, by_id))
+    if stock_path:
+        runs.extend(ingest_stock(stock_path, by_id))
+    return {"schema": SCHEMA, "catalog_sha256": _file_sha256(catalog_path),
+            "runs": runs}
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for blk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+# --------------------------------------------------------------------------
+# Facet matrix assembly and 2D rasterizer
+# --------------------------------------------------------------------------
+
+def facet_runs(runs, target, way):
+    """Select runs for a ``(target, way)`` facet, oldest commit first."""
+    sel = [r for r in runs if r.get("target") == target and r.get("way") == way]
+    sel.sort(key=lambda r: (r.get("timestamp", ""), r.get("commit", ""),
+                            r.get("run_id", "")))
+    return sel
+
+
+def facet_matrix(catalog, runs):
+    """Build the status matrix for one facet: list of rows, one per run.
+
+    Each row has one status per catalog test (column order).  Tests with no
+    recorded outcome stay NOT_RUN; statically excluded ways become SKIPPED.
+    """
+    tests = catalog_columns(catalog)
+    way = runs[0]["way"] if runs else "normal"
+    matrix = []
+    for run in runs:
+        outcomes = run.get("outcomes", {})
+        row = []
+        for t in tests:
+            if t["id"] in outcomes:
+                row.append(outcomes[t["id"]])
+                continue
+            excluded, _reason = way_excluded(t, way)
+            row.append("SKIPPED" if excluded else "NOT_RUN")
+        matrix.append(row)
+    return matrix
+
+
+def render_facet_png(catalog, runs, commit_order="chronological"):
+    """Render one facet matrix to PNG bytes (width=N tests, height=M runs)."""
+    if commit_order not in ("chronological", "reverse"):
+        raise ValueError("commit_order must be chronological|reverse")
+    matrix = facet_matrix(catalog, runs)
+    if commit_order == "reverse":
+        matrix = matrix[::-1]
+    width = len(catalog_columns(catalog))
+    rows = [[RGB[status] for status in mrow] for mrow in matrix]
+    return encode_png_rgb(width, len(rows), rows)
+
+
+def diff_matrices(before, after):
+    """2D XOR comparison of two equal-shape status matrices -> RGB rows."""
+    if len(before) != len(after):
+        raise ValueError("diff needs equal row counts")
+    out = []
+    for brow, arow in zip(before, after):
+        if len(brow) != len(arow):
+            raise ValueError("diff needs equal row widths")
+        orow = []
+        for b, a in zip(brow, arow):
+            if b == a:
+                orow.append(DIFF_RGB["same"])
+            elif b == "PASS" and a == "FAIL":
+                orow.append(DIFF_RGB["regression"])
+            elif b == "FAIL" and a == "PASS":
+                orow.append(DIFF_RGB["fix"])
+            elif "NOT_RUN" in (a, b):
+                orow.append(DIFF_RGB["uncovered"])
+            else:
+                orow.append(DIFF_RGB["changed"])
+        out.append(orow)
+    return out
+
+
+def scoreboard(matrix):
+    """Count statuses over a facet matrix."""
+    counts = {s: 0 for s in STATUSES}
+    for row in matrix:
+        for status in row:
+            counts[status] += 1
+    return counts
+
+
+# --------------------------------------------------------------------------
+# Incremental catalog updates (column stability)
+# --------------------------------------------------------------------------
+
+def update_catalog(catalog, t_relpath, suite_relpath, band_order, band_id,
+                   source_root=None):
+    """Re-parse one ``.T`` file and merge it, preserving existing columns.
+
+    Returns ``(catalog, added, removed)``.  Existing
+    ``(band, canonical_id)`` bindings keep their column index; brand-new
+    tests are appended at the end of their band (columns of later bands
+    shift right, earlier bands never move).
+    """
+    root = Path(source_root) if source_root else None
+    path = (root / t_relpath) if root else Path(t_relpath)
+    parsed = parse_t_file(path, t_relpath=t_relpath, suite_relpath=suite_relpath)
+    existing = {t["id"]: t for t in catalog["tests"]}
+    added, seen = [], set()
+    for rec in parsed.records:
+        if rec["disabled_template"] or not rec["name"]:
+            continue
+        cid = "%s:%s" % (suite_relpath, rec["name"])
+        seen.add(cid)
+        if cid in existing:
+            continue
+        added.append({
+            "id": cid, "b": band_order, "s": suite_relpath, "f": t_relpath,
+            "l": rec["line"], "n": rec["name"], "r": rec["runner"],
+            **({"w": [g for g in rec["gates"] if "ways" in g]} if any(
+                "ways" in g for g in rec["gates"]) else {}),
+            **({"g": rec["gates"]} if rec["gates"] else {}),
+            "col": -1,
+        })
+    removed = sorted(t["id"] for t in catalog["tests"]
+                     if t["f"] == t_relpath and t["id"] not in seen)
+    kept = [t for t in catalog["tests"] if t["id"] not in set(removed)]
+    fresh = sorted(added, key=lambda r: (r["s"], r["n"]))
+    band_end = {}
+    for i, t in enumerate(kept):
+        band_end[t["b"]] = i
+    for rec in fresh:
+        pos = band_end.get(rec["b"], len(kept) + sum(
+            1 for r in kept if r["b"] < rec["b"]))
+        kept.insert(pos + 1, rec)
+        for b in list(band_end):
+            if b >= rec["b"]:
+                band_end[b] += 1
+    for i, t in enumerate(kept):
+        t["col"] = i
+    catalog["tests"] = kept
+    return catalog, [r["id"] for r in fresh], removed
+
+
+# --------------------------------------------------------------------------
+# Standalone HTML5 Canvas viewer (zero dependencies)
+# --------------------------------------------------------------------------
+
+_STATUS_CHAR = {"PASS": "P", "FAIL": "F", "EXPECTED_BROKEN": "E",
+                "UNEXPECTED_PASS": "U", "BLOCKED": "B", "SKIPPED": "S",
+                "NOT_RUN": "N"}
+_CHAR_STATUS = {v: k for k, v in _STATUS_CHAR.items()}
+
+VIEWER_JS = r"""
+'use strict';
+const PAY = window.PIXEL_MATRIX;
+const CHAR_RGB = {P:'#22c55e',F:'#ef4444',E:'#f59e0b',U:'#06b6d4',B:'#a855f7',S:'#334155',N:'#0f172a'};
+const CHAR_NAME = {P:'PASS',F:'FAIL',E:'EXPECTED_BROKEN',U:'UNEXPECTED_PASS',B:'BLOCKED',S:'SKIPPED',N:'NOT_RUN'};
+const cols = PAY.columns, runs = PAY.runs, bands = PAY.bands;
+let view = {facet: 0, x0: 0, x1: cols.length, y0: 0, y1: 0, diff: -1};
+const cv = document.getElementById('raster'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const bandbar = document.getElementById('bands'), info = document.getElementById('info'),
+      score = document.getElementById('score');
+function facets() {
+  const seen = [];
+  runs.forEach((r, i) => { if (!seen.some(s => s.t === r.target && s.w === r.way)) seen.push({t: r.target, w: r.way, i}); });
+  return seen;
+}
+function facetRuns(fi) {
+  const f = facets()[fi];
+  return runs.map((r, i) => ({r, i})).filter(o => o.r.target === f.t && o.r.way === f.w)
+    .sort((a, b) => (a.r.timestamp < b.r.timestamp ? -1 : 1));
+}
+function cellStatus(fr, c) { return (fr.r.outcomes[String(c)] || 'N'); }
+function render() {
+  const fr = facetRuns(view.facet);
+  const H = Math.max(fr.length, 1), W = cols.length;
+  view.y1 = H;
+  const off = document.createElement('canvas'); off.width = W; off.height = H;
+  const octx = off.getContext('2d');
+  const img = octx.createImageData(W, H);
+  const counts = {P:0,F:0,E:0,U:0,B:0,S:0,N:0};
+  for (let y = 0; y < H; y++) {
+    const row = fr[y];
+    for (let x = 0; x < W; x++) {
+      let ch = row ? cellStatus(row, x) : 'N';
+      if (view.diff >= 0) {
+        const or_ = facetRuns(view.diff)[y];
+        const oc = or_ ? cellStatus(or_, x) : 'N';
+        if (ch === oc) ch = 'N';
+        else if (ch === 'P' && oc === 'F') ch = 'U';
+        else if (ch === 'F' && oc === 'P') ch = 'F';
+      }
+      counts[ch]++;
+      const rgb = CHAR_RGB[ch];
+      const o = (y * W + x) * 4;
+      img.data[o] = parseInt(rgb.slice(1, 3), 16);
+      img.data[o+1] = parseInt(rgb.slice(3, 5), 16);
+      img.data[o+2] = parseInt(rgb.slice(5, 7), 16);
+      img.data[o+3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  const vw = Math.max(1, view.x1 - view.x0), vh = Math.max(1, view.y1 - view.y0);
+  cv.width = Math.min(vw, 1600); cv.height = Math.min(vh * 8, 640);
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(off, view.x0, view.y0, vw, vh, 0, 0, cv.width, cv.height);
+  score.textContent = 'Total ' + (W*H) + ' | ' + Object.keys(counts).map(k => CHAR_NAME[k] + ' ' + counts[k]).join(' | ');
+  return {fr, off};
+}
+let last = null;
+function inspect(ev) {
+  const r = cv.getBoundingClientRect();
+  const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+  const x = Math.floor(view.x0 + fx * (view.x1 - view.x0));
+  const fr = facetRuns(view.facet);
+  const y = Math.floor(view.y0 + fy * (view.y1 - view.y0));
+  if (x < 0 || x >= cols.length || y < 0 || y >= fr.length) return;
+  const c = cols[x], row = fr[y];
+  info.textContent = 'commit=' + row.r.commit + ' ts=' + row.r.timestamp + ' target=' + row.r.target +
+    ' way=' + row.r.way + ' col=' + x + ' band=' + c.b + ' suite=' + c.s + ' test=' + c.n +
+    ' runner=' + c.r + ' status=' + CHAR_NAME[cellStatus(row, x)] + ' elig=' + (c.e || 'eligible_now') +
+    ' gates=' + (c.g ? c.g.join(',') : '-') + ' tickets=' + (c.tickets ? c.tickets.join(',') : '-');
+}
+function buildBar() {
+  bandbar.innerHTML = '';
+  bands.forEach(b => {
+    const d = document.createElement('button');
+    d.textContent = b.id;
+    d.onclick = () => {
+      let x0 = cols.length, x1 = 0;
+      cols.forEach((c, i) => { if (c.b === b.order) { x0 = Math.min(x0, i); x1 = Math.max(x1, i + 1); } });
+      if (x1 > x0) { view.x0 = x0; view.x1 = x1; render(); }
+    };
+    bandbar.appendChild(d);
+  });
+}
+function buildFacets() {
+  const t = document.getElementById('facet'), d = document.getElementById('difffacet');
+  t.innerHTML = ''; d.innerHTML = '<option value="-1">no diff</option>';
+  facets().forEach((f, i) => {
+    const o = document.createElement('option'); o.value = i; o.textContent = f.t + ' / ' + f.w;
+    t.appendChild(o);
+    const o2 = document.createElement('option'); o2.value = i; o2.textContent = f.t + ' / ' + f.w;
+    d.appendChild(o2);
+  });
+  t.onchange = () => { view.facet = +t.value; render(); };
+  d.onchange = () => { view.diff = +d.value; render(); };
+}
+document.getElementById('search').onchange = (ev) => {
+  const q = ev.target.value;
+  const i = cols.findIndex(c => c.n === q || c.id === q);
+  if (i >= 0) { const w = Math.max(50, Math.floor(cols.length / 40)); view.x0 = Math.max(0, i - 8); view.x1 = Math.min(cols.length, view.x0 + w); render(); }
+};
+cv.addEventListener('mousemove', inspect);
+cv.addEventListener('click', inspect);
+cv.addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  const w = view.x1 - view.x0, cx = (view.x0 + view.x1) / 2;
+  const nw = Math.max(20, Math.min(cols.length, Math.floor(w * (ev.deltaY > 0 ? 1.25 : 0.8))));
+  view.x0 = Math.max(0, Math.floor(cx - nw / 2)); view.x1 = Math.min(cols.length, view.x0 + nw);
+  render();
+}, {passive: false});
+buildBar(); buildFacets(); render();
+"""
+
+
+def viewer_payload(catalog, runs_data):
+    """Compact JSON payload for the viewer: columns + per-run outcomes."""
+    index = {t["id"]: i for i, t in enumerate(catalog["tests"])}
+    columns = [{"id": t["id"], "b": t["b"], "s": t["s"], "f": t["f"],
+                "l": t.get("l"), "n": t["n"], "r": t.get("r"),
+                **({"e": t["e"]} if t.get("e") else {}),
+                **({"g": t["g"]} if t.get("g") else {}),
+                **({"tickets": t["tickets"]} if t.get("tickets") else {})}
+               for t in catalog["tests"]]
+    runs = []
+    for run in runs_data["runs"]:
+        outcomes = {}
+        for tid, status in run.get("outcomes", {}).items():
+            if tid in index:
+                outcomes[str(index[tid])] = _STATUS_CHAR.get(status, "N")
+        runs.append({"run_id": run.get("run_id"), "commit": run.get("commit"),
+                     "timestamp": run.get("timestamp", ""),
+                     "target": run.get("target"), "way": run.get("way"),
+                     "outcomes": outcomes})
+    return {"bands": catalog.get("bands", []), "columns": columns, "runs": runs}
+
+
+def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
+    """Render the standalone viewer HTML."""
+    payload = viewer_payload(catalog, runs_data)
+    data = json.dumps(payload, separators=(",", ":"))
+    doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+           "<title>" + html.escape(title) + "</title>\n<style>\n"
+           "body{background:#0f172a;color:#e2e8f0;font-family:sans-serif;margin:8px}\n"
+           "#raster{image-rendering:pixelated;border:1px solid #334155;cursor:crosshair;max-width:100%}\n"
+           "#bands button{margin:1px;font-size:11px}\n"
+           "#info{font-family:monospace;font-size:12px;margin:6px 0;min-height:2em}\n"
+           "#score{font-size:12px;margin:4px 0}\n"
+           "select,input{margin:2px}\n</style>\n</head>\n<body>\n"
+           "<h2>" + html.escape(title) + "</h2>\n"
+           "<div><label>Target x Way <select id=\"facet\"></select></label>\n"
+           "<label>XOR diff against <select id=\"difffacet\"></select></label>\n"
+           "<label>Search test <input id=\"search\" placeholder=\"T12345 or suite:name\"></label></div>\n"
+           "<div id=\"bands\"></div>\n<div id=\"score\"></div>\n"
+           "<canvas id=\"raster\"></canvas>\n<div id=\"info\"></div>\n"
+           "<script>\nwindow.PIXEL_MATRIX = " + data + ";\n</script>\n"
+           "<script>\n" + VIEWER_JS + "\n</script>\n</body>\n</html>\n")
+    return doc
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def cmd_ingest(args):
+    runs = build_runs(args.catalog, ledger_path=args.ledger,
+                      campaign_path=args.campaign, stock_path=args.stock)
+    Path(args.out).write_text(json.dumps(runs, separators=(",", ":")),
+                              encoding="utf-8")
+    print("runs=%d out=%s" % (len(runs["runs"]), args.out))
+
+
+def _load_both(args):
+    catalog, _by_id = load_catalog(args.catalog)
+    runs_data = json.loads(Path(args.runs).read_text(encoding="utf-8"))
+    if runs_data.get("catalog_sha256") != _file_sha256(args.catalog):
+        print("warning: runs were ingested from a different catalog "
+              "revision", file=sys.stderr)
+    return catalog, runs_data
+
+
+def cmd_render(args):
+    catalog, runs_data = _load_both(args)
+    fruns = facet_runs(runs_data["runs"], args.target, args.way)
+    if not fruns:
+        raise SystemExit("no runs for facet %s/%s" % (args.target, args.way))
+    blob = render_facet_png(catalog, fruns, commit_order=args.commit_order)
+    Path(args.out).write_bytes(blob)
+    print("facet=%s/%s rows=%d cols=%d out=%s"
+          % (args.target, args.way, len(fruns), len(catalog["tests"]), args.out))
+
+
+def cmd_diff_facets(args):
+    catalog, runs_data = _load_both(args)
+    a = facet_runs(runs_data["runs"], args.target_a, args.way_a)
+    b = facet_runs(runs_data["runs"], args.target_b, args.way_b)
+    if not a or not b:
+        raise SystemExit("both facets need at least one run")
+    n = min(len(a), len(b))
+    ma, mb = facet_matrix(catalog, a[:n]), facet_matrix(catalog, b[:n])
+    blob = encode_png_rgb(len(catalog["tests"]), n, diff_matrices(ma, mb))
+    Path(args.out).write_bytes(blob)
+    print("diff %s/%s vs %s/%s rows=%d out=%s"
+          % (args.target_a, args.way_a, args.target_b, args.way_b, n, args.out))
+
+
+def cmd_diff_commits(args):
+    catalog, runs_data = _load_both(args)
+    fruns = facet_runs(runs_data["runs"], args.target, args.way)
+    pick = {r["commit"]: r for r in fruns}
+    if args.before not in pick or args.after not in pick:
+        raise SystemExit("commit not found in facet %s/%s" % (args.target,
+                                                              args.way))
+    ma = facet_matrix(catalog, [pick[args.before]])
+    mb = facet_matrix(catalog, [pick[args.after]])
+    blob = encode_png_rgb(len(catalog["tests"]), 1, diff_matrices(ma, mb))
+    Path(args.out).write_bytes(blob)
+    print("diff %s -> %s out=%s" % (args.before[:12], args.after[:12],
+                                    args.out))
+
+
+def cmd_render_html(args):
+    catalog, runs_data = _load_both(args)
+    Path(args.out).write_text(render_html(catalog, runs_data,
+                                          title=args.title),
+                              encoding="utf-8")
+    print("facets=%d tests=%d runs=%d out=%s"
+          % (len({(r["target"], r["way"]) for r in runs_data["runs"]}),
+             len(catalog["tests"]), len(runs_data["runs"]), args.out))
+
+
+def cmd_update_catalog(args):
+    catalog, _by_id = load_catalog(args.catalog)
+    before = {t["id"]: t["col"] for t in catalog["tests"]}
+    catalog, added, removed = update_catalog(
+        catalog, args.t_file, args.suite, args.band_order, args.band_id,
+        source_root=args.source_root)
+    for t in catalog["tests"]:
+        if t["id"] in before and t["id"] not in added:
+            assert t["col"] == before[t["id"]] or t["b"] >= args.band_order, \
+                "column moved in an earlier band for %s" % t["id"]
+    out = args.out or args.catalog
+    Path(out).write_text(json.dumps(catalog, separators=(",", ":")),
+                         encoding="utf-8")
+    print("added=%d removed=%d total=%d out=%s"
+          % (len(added), len(removed), len(catalog["tests"]), out))
+
+
+def cmd_stats(args):
+    catalog, runs_data = _load_both(args)
+    facets = sorted({(r.get("target"), r.get("way"))
+                     for r in runs_data["runs"]})
+    print("tests=%d bands=%d runs=%d facets=%d"
+          % (len(catalog["tests"]), len(catalog.get("bands", [])),
+             len(runs_data["runs"]), len(facets)))
+    for target, way in facets:
+        fruns = facet_runs(runs_data["runs"], target, way)
+        counts = scoreboard(facet_matrix(catalog, fruns))
+        print("%s/%s rows=%d %s" % (target, way, len(fruns),
+                                    " ".join("%s=%d" % (k, counts[k])
+                                              for k in STATUSES)))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Longitudinal GHC testsuite pixel matrix (1 test = 1 px)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("ingest", help="ingest evidence into a run store")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--ledger", default=None)
+    p.add_argument("--campaign", default=None)
+    p.add_argument("--stock", default=None)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_ingest)
+
+    p = sub.add_parser("render", help="render one (target, way) facet to PNG")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--runs", required=True)
+    p.add_argument("--target", required=True)
+    p.add_argument("--way", required=True)
+    p.add_argument("--commit-order", default="chronological",
+                   choices=("chronological", "reverse"))
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_render)
+
+    p = sub.add_parser("diff-facets", help="2D XOR PNG between two facets")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--runs", required=True)
+    p.add_argument("--target-a", required=True)
+    p.add_argument("--way-a", required=True)
+    p.add_argument("--target-b", required=True)
+    p.add_argument("--way-b", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_diff_facets)
+
+    p = sub.add_parser("diff-commits", help="2D XOR PNG between two commits")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--runs", required=True)
+    p.add_argument("--target", required=True)
+    p.add_argument("--way", required=True)
+    p.add_argument("--before", required=True)
+    p.add_argument("--after", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_diff_commits)
+
+    p = sub.add_parser("render-html", help="render the standalone viewer")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--runs", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--title", default="Testsuite pixel matrix")
+    p.set_defaults(func=cmd_render_html)
+
+    p = sub.add_parser("update-catalog",
+                       help="merge one re-parsed .T file, keeping columns")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--t-file", required=True)
+    p.add_argument("--suite", required=True)
+    p.add_argument("--band-order", required=True, type=int)
+    p.add_argument("--band-id", required=True)
+    p.add_argument("--source-root", default=None)
+    p.add_argument("--out", default=None)
+    p.set_defaults(func=cmd_update_catalog)
+
+    p = sub.add_parser("stats", help="scoreboard per facet")
+    p.add_argument("--catalog", required=True)
+    p.add_argument("--runs", required=True)
+    p.set_defaults(func=cmd_stats)
+
+    args = parser.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
