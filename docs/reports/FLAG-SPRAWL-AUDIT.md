@@ -11,17 +11,17 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 
 | Bucket | Count | Meaning |
 | --- | --- | --- |
-| keep-user | 43 | Supported user-facing runtime/driver contract. |
+| keep-user | 44 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 58 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 57 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 213 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **371** | across 608 production references |
+| **total** | **372** | across 680 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 108 |
 | env | 252 |
-| compiler-flag | 11 |
+| compiler-flag | 12 |
 
 ## Priority Hot-Path Retirement Candidates
 
@@ -50,7 +50,8 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 11 | 0 | 13 |
-| `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 3 | 2 | 0 | 0 |
+| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 45 | 0 | 0 | 0 |
+| `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 28 | 2 | 0 | 0 |
 | `-fclr-main` | compiler-flag | keep-user | `unset (no explicit entry class)` | 4 | 2 | 0 | 0 |
 | `-fclr-ref` | compiler-flag | keep-user | `unset (no extra assembly references)` | 6 | 0 | 0 | 0 |
 | `-fclr-target` | compiler-flag | keep-user | `net10 (clr-unknown-net10; 8 accepted, 10 current)` | 8 | 0 | 0 | 0 |
@@ -292,7 +293,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_ORACLE` | env | keep-diagnostic | `unset` | 3 | 2 | 0 | 0 |
 | `GHC_ORACLE_OUT` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_PACKAGE_PATH` | env | keep-diagnostic | `unset` | 4 | 0 | 0 | 0 |
-| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 2 | 11 | 1 | 0 |
+| `GHC_PINNED_SRC` | env | keep-diagnostic | `unset` | 4 | 11 | 1 | 0 |
 | `GHC_PKG` | env | keep-diagnostic | `unset` | 1 | 0 | 0 | 0 |
 | `GHC_REV` | env | keep-diagnostic | `unset` | 4 | 15 | 3 | 0 |
 | `GHC_REVISION` | env | retire-dead | `unset` | 0 | 15 | 4 | 0 |

@@ -2963,7 +2963,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	OUTDIR="$(BUILD_ROOT)/native-cli/classfilewritercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/classfilewriter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/classfile-writer -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix classfile-writer-check \
 	  -main-is Main \
 	  native-hs/classfile-writer/ghcd_posix_ipc.c \
@@ -2971,7 +2971,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/classfile-writer -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
+	  -inative-hs/classfile-writer -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix jvm-unknown-java25-ghc \
 	  -main-is Main \
 	  native-hs/classfile-writer/ghcd_posix_ipc.c \
@@ -6889,14 +6889,14 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge
-check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover
+check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer + Post-TNTC GOT check suite (569 checks + 9 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package process -package unix \
-	  -inative-hs/image-writer -inative-hs/jstg-cas \
+	  -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/jstg-cas \
 	  -main-is Main native-hs/image-writer/DirectImageWriterCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check"; \
@@ -7008,8 +7008,8 @@ check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Inde
 	  -o "$(BUILD_ROOT)/native-cli/bin/got-info-table-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/got-info-table-check" +RTS -M384m -RTS
 
-check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver and zero-cast/NEON differential suite (-Wall -Werror)
-	@mkdir -p "$(BUILD_ROOT)/llvm-phase-b/obj-drv" "$(BUILD_ROOT)/llvm-phase-b/obj-chk" "$(BUILD_ROOT)/llvm-phase-b/bin"
+check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, differential check, and 8-kernel GOT benchmark suite (-Wall -Werror)
+	@mkdir -p "$(BUILD_ROOT)/llvm-phase-b/obj-drv" "$(BUILD_ROOT)/llvm-phase-b/obj-chk" "$(BUILD_ROOT)/llvm-phase-b/obj-suite" "$(BUILD_ROOT)/llvm-phase-b/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
@@ -7020,7 +7020,12 @@ check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver and 
 	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  native-hs/llvm-bitcode/MstgToLlvmBitcodeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-chk" \
-	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-check"
+	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-check"; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  native-hs/llvm-bitcode/MstgLlvmBenchSuite.hs \
+	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-suite" \
+	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-bench-suite"
 
 check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelope, driver pipeline, and JVM/CIL backend bridge suite (2,144 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" "$(BUILD_ROOT)/native-cli/bin"
@@ -7032,6 +7037,23 @@ check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelo
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check"; \
 	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check" +RTS -N4 -M2048m -RTS --java "$(JAVA_HOME)/bin/java" --javap "$(JAVA_HOME)/bin/javap"
+
+check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run the MSTG 3.0 Phase 0 unified driver cutover suite (1,742 assertions, zero java/python compile-time calls)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/phase0-cutover-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/classfile-writer -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main native-hs/classfile-writer/MstgPhase0CutoverCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/phase0-cutover-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-phase0-cutover-check"; \
+	timeout -k 10 420 "$(BUILD_ROOT)/native-cli/bin/mstg-phase0-cutover-check" \
+	  --driver "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc" \
+	  --boot-docs "$(BUILD_ROOT)/boot-archive/docs" \
+	  --java "$(JAVA_HOME)/bin/java" \
+	  --native-ghc "$(PINNED_GHC)" \
+	  --classfile-check "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" \
+	  +RTS -N4 -M2048m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")

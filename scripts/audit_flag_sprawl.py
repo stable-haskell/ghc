@@ -489,6 +489,7 @@ KEEP_USER_EXACT = frozenset(
         "-optjvm",
         "-optclr",
         "--link-mode",
+        "--opt-mstg",
     ]
 )
 
@@ -528,6 +529,7 @@ COMPILER_DEFAULTS = {
     "-optclr": "[] (no extra CLR flags forwarded)",
     "-dmstg-lint": "off (opt-in MSTG lint pass)",
     "--link-mode": "driver default linker (aot and cas-condy are the exercised modes)",
+    "--opt-mstg": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
 }
 
 
