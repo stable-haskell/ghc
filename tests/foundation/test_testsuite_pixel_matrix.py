@@ -55,6 +55,19 @@ class ParserAccuracyTest(unittest.TestCase):
         self.assertEqual(len(parsed.commented), 1)
         self.assertEqual(parsed.commented[0]["line"], 4)
 
+    def test_guarded_settestopts_not_file_wide(self):
+        src = ("setTestOpts(req_th)\n"
+               "if llvm_build():\n"
+               "    setTestOpts(fragile_for(16087, ['ext-interp']))\n"
+               "test('TH_mkName', normal, compile, ['-v0'])\n")
+        parsed = parser.parse_t_source(src, t_relpath="x/all.T",
+                                       suite_relpath="th")
+        self.assertEqual(len(parsed.file_testopts), 1)
+        self.assertIn("req_th", parsed.file_testopts[0]["src"])
+        rec = parsed.records[0]
+        self.assertEqual(rec["merged_opts_srcs"], ["req_th", "normal"])
+        self.assertEqual(parser.extract_markers(rec["merged_opts_srcs"]), [])
+
     def test_docstring_templates_excluded(self):
         src = ('"""\ntest(\'\', normal, compile_fail, [\'\'])\n"""\n'
                "test('ann01', [req_th], compile, ['-v0'])\n")
@@ -414,6 +427,32 @@ class HtmlViewerTest(unittest.TestCase):
         self.assertNotIn("http://", doc)
         self.assertNotIn("https://", doc)
         self.assertNotIn('src="', doc)
+
+
+class ViewerEncodingTest(unittest.TestCase):
+    def test_status_chars_cover_all_statuses(self):
+        self.assertEqual(set(tpm._STATUS_CHAR), set(tpm.STATUSES))
+        self.assertEqual(len(set(tpm._STATUS_CHAR.values())), len(tpm.STATUSES))
+        for status, char in tpm._STATUS_CHAR.items():
+            self.assertEqual(tpm._CHAR_STATUS[char], status)
+
+    def test_viewer_payload_maps_unknown_status_to_not_run(self):
+        catalog = {"bands": [], "tests": [
+            {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
+             "l": 1, "n": "a", "r": "compile", "col": 0}]}
+        runs_data = {"runs": [{"run_id": "r", "commit": "c",
+                               "timestamp": "", "target": "jvm", "way": "normal",
+                               "outcomes": {"s:a": "SOME_FUTURE_STATUS"}}]}
+        payload = tpm.viewer_payload(catalog, runs_data)
+        self.assertEqual(payload["runs"][0]["outcomes"], {"0": "N"})
+
+    def test_diff_uncovered_involves_not_run(self):
+        self.assertEqual(tpm.diff_matrices([["PASS"]], [["NOT_RUN"]]),
+                         [[tpm.DIFF_RGB["uncovered"]]])
+        self.assertEqual(tpm.diff_matrices([["NOT_RUN"]], [["FAIL"]]),
+                         [[tpm.DIFF_RGB["uncovered"]]])
+        self.assertEqual(tpm.scoreboard([]),
+                         {s: 0 for s in tpm.STATUSES})
 
 
 if __name__ == "__main__":

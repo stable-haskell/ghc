@@ -127,16 +127,15 @@ Non-exclusive `arch(`/`opsys(` guards that do not force exclusion are
 recorded in `g` while the record stays eligible (wordsize-only gates
 stay eligible: the 64-bit machine model is supported).
 
-(a) Marker-extraction gap, band 01: shard-01 observes `expect_broken`
-(`T10582`, `ListTuplePunsFamilies[Compat]`), `expect_broken_for`
-(`Overflow`), and `expect_fail` (`Test11018`, `Test17519`) in free-text
-record fields, but consolidation mapped only `feature_gates` to `g`, so
-band 01 shows zero extracted markers. Shard-wide, free text mentions
-171 `expect_broken`, 10 `expect_fail`, 113 `fragile` records vs 97 / 0 /
-40 extracted to catalog gates. The shard notes remain the marker oracle
-until those files are re-parsed with gate extraction fixed
-(`update-catalog`, Section 5). `expect_fail` is never a gate tag
-anywhere in the catalog.
+(a) Marker-extraction gap, band 01 — CLOSED: `update-catalog` gate
+extraction now covers `ways_modifiers`-style markers, so the shard-01
+observations (`expect_broken` on `T10582`,
+`ListTuplePunsFamilies[Compat]`; `expect_broken_for` on `Overflow`;
+`expect_fail` on `Test11018`, `Test17519`) are extracted to `g`/`xb`.
+Catalog-wide distinct records: 217 `expect_broken`/`expect_broken_for`,
+113 `fragile`/`fragile_for`, 19 `expect_fail`/`expect_fail_for`.
+Execution fields `hc`/`ro`/`ef`/`mm`/`mc`/`ec`/`io`/`go` are populated,
+and all 10,796/10,796 columns are preserved contiguous (`0..10795`).
 
 ## 4. Stratification design (`commits × tests × ways × targets`)
 
@@ -220,6 +219,21 @@ and the unit tests are the committed surface. `.T` parsing library:
 `scripts/testsuite_t_parser.py` (`parse_t_file`, `classify_opt_item`,
 C-source classification) — import-only, no CLI.
 
+Full-matrix execution (`scripts/run_full_testsuite_matrix.py`, stdlib
+only): runs every catalog test through compile and (where the runner
+demands it) run actions against a stock-GHC oracle or the JVM target,
+mirroring upstream `testlib.simple_build` — compiler stdout+stderr are
+compared combined against the `.stderr` golden (so `-ddump-*` output on
+stdout matches), under the errmsg + whitespace normalizers:
+
+```bash
+python3 -B scripts/run_full_testsuite_matrix.py \
+  --catalog docs/testing/testsuite-catalog.json \
+  --ghc-source /path/to/pinned-ghc --target stock-ghc-oracle \
+  --compiler /path/to/ghc --way normal --jobs 2 \
+  --out-dir .build/tmp/matrix-stock-normal
+```
+
 ## 6. Consolidation log (shard → catalog)
 
 Shard JSON record total is 10,794 (incl. the 2 tracked commented-out);
@@ -234,9 +248,9 @@ placeholder records with empty names/duplicate ids in
 `libraries/base/tests`). File paths were normalized to the
 `testsuite/tests/…` / `libraries/…` prefix form. The 639-file count
 reconciles as 637 catalogued + the 2 zero-active files (Section 1).
-Known limitation: the band-01 marker-extraction gap documented in
-Section 3(a); fix by re-parsing the affected files via `update-catalog`
-once gate extraction covers `ways_modifiers`-style markers.
+The band-01 marker-extraction gap noted in Section 3(a) is closed
+(re-parsed via `update-catalog` with `ways_modifiers`-style gate
+extraction); no consolidation adjustment remains open.
 
 ## 7. Evidence
 

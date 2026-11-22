@@ -181,6 +181,19 @@ def _canon(suite, name):
 
 
 def _expect_broken(test, way):
+    # Structured entries (xb) are way-precise: a bare ticket applies to
+    # every way, a [ticket, ways] entry only to its listed ways. Without
+    # structured entries, fall back to the legacy gate tags.
+    xb = test.get("xb")
+    if xb:
+        for entry in xb:
+            if isinstance(entry, list):
+                _ticket, ways = entry
+                if not ways or way in ways:
+                    return True
+            else:
+                return True
+        return False
     gates = test.get("g") or []
     if "expect_broken_for" in gates:
         return True
@@ -346,8 +359,111 @@ def ingest_stock(stock_path, by_id):
     }]
 
 
+def _as_shard_list(doc):
+    """Normalize one matrix-run shard file into a list of shard dicts."""
+    if isinstance(doc, list):
+        return doc
+    if isinstance(doc, dict) and isinstance(doc.get("shards"), list):
+        return doc["shards"]
+    return [doc]
+
+
+def ingest_matrix_runs(shard_paths, by_id):
+    """Merge sharded matrix-run files into one run per ``(commit, target, way)``.
+
+    Each shard file carries single-test outcomes for a subset of the catalog
+    columns (parallel execution shards); shards sharing ``(commit, target,
+    way)`` merge into one run whose matrix row spans all catalog columns
+    (unobserved tests render ``NOT_RUN`` via :func:`facet_matrix`).  Merging
+    is repeatable: shard files are processed in sorted-path order with a
+    content tiebreak, outcomes resolve deterministically (conflicting
+    duplicates collapse FAIL-wins via :func:`_cell_status`, mirroring ledger
+    retry accounting), and every distinct raw verdict survives in the run's
+    ``conflicts`` map.  No matched verdict is dropped; unmatched ids are
+    reported in ``unmatched``, never merged.
+    """
+    shards = []
+    for path in sorted(shard_paths, key=str):
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        for shard in _as_shard_list(doc):
+            if not isinstance(shard, dict):
+                raise ValueError("matrix-run shard must be an object: %s"
+                                 % path)
+            shards.append((str(path), shard))
+    shards.sort(key=lambda ps: (ps[0], json.dumps(ps[1], sort_keys=True,
+                                                 default=str)))
+    groups, order = {}, []
+    for path, shard in shards:
+        commit = shard.get("commit", "UNKNOWN")
+        target = shard.get("target", "jvm")
+        way = shard.get("way", "normal")
+        key = (commit, target, way)
+        group = groups.get(key)
+        if group is None:
+            group = groups[key] = {"labels": [], "raws": {},
+                                   "timestamps": [], "ghc_revs": [],
+                                   "extra_opts": {}, "extra_conflicts": {},
+                                   "unmatched": set()}
+            order.append(key)
+        label = shard.get("shard", path)
+        group["labels"].append(label)
+        if shard.get("timestamp"):
+            group["timestamps"].append(shard["timestamp"])
+        if shard.get("ghc_rev"):
+            group["ghc_revs"].append(shard["ghc_rev"])
+        for opt_key, opt_val in (shard.get("extra_opts") or {}).items():
+            seen = group["extra_opts"].setdefault(opt_key, [])
+            if opt_val not in seen:
+                seen.append(opt_val)
+                if len(seen) > 1:
+                    group["extra_conflicts"][opt_key] = sorted(
+                        seen, key=lambda v: json.dumps(v, sort_keys=True,
+                                                      default=str))
+        for tid, raw in (shard.get("outcomes") or {}).items():
+            if tid in by_id:
+                group["raws"].setdefault(tid, []).append(raw)
+            else:
+                group["unmatched"].add(tid)
+    runs = []
+    for key in sorted(order):
+        commit, target, way = key
+        group = groups[key]
+        outcomes = {}
+        conflicts = {}
+        for tid in sorted(group["raws"]):
+            raws = group["raws"][tid]
+            test = by_id[tid]
+            if len(set(raws)) > 1:
+                conflicts[tid] = sorted(set(raws))
+                outcomes[tid] = _cell_status(raws, test, way)
+            else:
+                outcomes[tid] = classify_ingested(raws[0], test, way)
+        timestamps = sorted(group["timestamps"])
+        ghc_revs = sorted(set(group["ghc_revs"]))
+        runs.append({
+            "run_id": "matrix:%s:%s:%s" % (commit[:12], target, way),
+            "source": "matrix",
+            "commit": commit,
+            "timestamp": timestamps[0] if timestamps else "",
+            "target": target,
+            "way": way,
+            "ghc_rev": ghc_revs[0] if ghc_revs else "",
+            "outcomes": outcomes,
+            "attempts": sum(len(v) for v in group["raws"].values()),
+            "shards": sorted(set(group["labels"])),
+            "conflicts": conflicts,
+            "unmatched": sorted(group["unmatched"]),
+            "extra_opts": {k: (v[0] if len(v) == 1 else v)
+                           for k, v in sorted(group["extra_opts"].items())},
+            "extra_opts_conflicts": {k: group["extra_conflicts"][k]
+                                     for k in sorted(
+                                         group["extra_conflicts"])},
+        })
+    return runs
+
+
 def build_runs(catalog_path, ledger_path=None, campaign_path=None,
-               stock_path=None):
+               stock_path=None, matrix_run_paths=None):
     """Ingest all evidence sources into a run store (lossless, read-only)."""
     catalog, by_id = load_catalog(catalog_path)
     runs = []
@@ -357,6 +473,8 @@ def build_runs(catalog_path, ledger_path=None, campaign_path=None,
         runs.extend(ingest_campaign(campaign_path, by_id))
     if stock_path:
         runs.extend(ingest_stock(stock_path, by_id))
+    if matrix_run_paths:
+        runs.extend(ingest_matrix_runs(matrix_run_paths, by_id))
     return {"schema": SCHEMA, "catalog_sha256": _file_sha256(catalog_path),
             "runs": runs}
 
@@ -567,7 +685,24 @@ function render() {
   ctx.clearRect(0, 0, cv.width, cv.height);
   ctx.drawImage(off, view.x0, view.y0, vw, vh, 0, 0, cv.width, cv.height);
   score.textContent = 'Total ' + (W*H) + ' | ' + Object.keys(counts).map(k => CHAR_NAME[k] + ' ' + counts[k]).join(' | ');
+  renderSparks(fr);
   return {fr, off};
+}
+function renderSparks(fr) {
+  const agg = {};
+  cols.forEach((c, x) => {
+    const o = agg[c.b] || (agg[c.b] = {p: 0, t: 0});
+    for (let y = 0; y < fr.length; y++) {
+      const ch = cellStatus(fr[y], x);
+      if (ch !== 'N') { o.t++; if (ch === 'P') o.p++; }
+    }
+  });
+  document.querySelectorAll('#sparkbars .spark').forEach(el => {
+    const o = agg[+el.getAttribute('data-band')];
+    const pct = o && o.t ? Math.round(100 * o.p / o.t) : 100;
+    el.style.background = 'linear-gradient(90deg,#22c55e ' + pct + '%,#ef4444 ' + pct + '%)';
+    el.title = el.textContent + ' | facet pass ' + pct + '%';
+  });
 }
 let last = null;
 function inspect(ev) {
@@ -633,6 +768,7 @@ def viewer_payload(catalog, runs_data):
                 "l": t.get("l"), "n": t["n"], "r": t.get("r"),
                 **({"e": t["e"]} if t.get("e") else {}),
                 **({"g": t["g"]} if t.get("g") else {}),
+                **({"w": t["w"]} if t.get("w") else {}),
                 **({"tickets": t["tickets"]} if t.get("tickets") else {})}
                for t in catalog["tests"]]
     runs = []
@@ -648,10 +784,42 @@ def viewer_payload(catalog, runs_data):
     return {"bands": catalog.get("bands", []), "columns": columns, "runs": runs}
 
 
+def catalog_badges(catalog):
+    """Count marker populations shown as viewer badges (deterministic)."""
+    broken = fragile = extra_opts = 0
+    for t in catalog["tests"]:
+        gates = t.get("g") or []
+        if "expect_broken" in gates or "expect_broken_for" in gates:
+            broken += 1
+        if "fragile" in gates or "fragile_for" in gates:
+            fragile += 1
+        if "extra_ways" in (t.get("w") or []) or "extra_ways" in gates:
+            extra_opts += 1
+    return {"broken": broken, "fragile": fragile, "extra_opts": extra_opts}
+
+
+def band_sizes(catalog):
+    """Per-band test counts in band order: ``[(order, id, count)]``."""
+    counts = {}
+    for t in catalog["tests"]:
+        counts[t["b"]] = counts.get(t["b"], 0) + 1
+    names = {b.get("order"): b.get("id", "") for b in catalog.get("bands", [])}
+    return [(o, names.get(o, ""), counts[o]) for o in sorted(counts)]
+
+
 def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
     """Render the standalone viewer HTML."""
     payload = viewer_payload(catalog, runs_data)
     data = json.dumps(payload, separators=(",", ":"))
+    badges = catalog_badges(catalog)
+    sizes = band_sizes(catalog)
+    peak = max((n for _, _, n in sizes), default=1)
+    sparks = "".join(
+        "<span class=\"spark\" data-band=\"%d\" style=\"width:%dpx\" "
+        "title=\"%s: %d tests\">%s</span>" % (
+            o, max(8, round(160 * n / peak)),
+            html.escape("%s" % bid), n, html.escape("%s" % bid))
+        for o, bid, n in sizes)
     doc = ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
            "<title>" + html.escape(title) + "</title>\n<style>\n"
            "body{background:#0f172a;color:#e2e8f0;font-family:sans-serif;margin:8px}\n"
@@ -659,8 +827,25 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
            "#bands button{margin:1px;font-size:11px}\n"
            "#info{font-family:monospace;font-size:12px;margin:6px 0;min-height:2em}\n"
            "#score{font-size:12px;margin:4px 0}\n"
+           "#badges{font-size:12px;margin:4px 0}\n"
+           ".badge{display:inline-block;margin:1px 2px;padding:1px 8px;border-radius:8px;font-size:11px}\n"
+           ".broken{background:#f59e0b;color:#0f172a}\n"
+           ".fragile{background:#a855f7;color:#fff}\n"
+           ".extra{background:#06b6d4;color:#0f172a}\n"
+           "#sparkbars{margin:4px 0}\n"
+           ".spark{display:inline-block;height:10px;margin:1px;background:#334155;overflow:hidden;"
+           "font-size:9px;color:#0f172a;vertical-align:middle}\n"
            "select,input{margin:2px}\n</style>\n</head>\n<body>\n"
            "<h2>" + html.escape(title) + "</h2>\n"
+           "<div id=\"badges\">"
+           "<span class=\"badge broken\" title=\"tests gated expect_broken/expect_broken_for\">"
+           "broken " + str(badges["broken"]) + "</span>"
+           "<span class=\"badge fragile\" title=\"tests gated fragile\">"
+           "fragile " + str(badges["fragile"]) + "</span>"
+           "<span class=\"badge extra\" title=\"tests with extra_ways markers\">"
+           "extra-opts " + str(badges["extra_opts"]) + "</span></div>\n"
+           "<div id=\"sparkbars\" title=\"per-band test counts; recolored by facet pass rate\">"
+           + sparks + "</div>\n"
            "<div><label>Target x Way <select id=\"facet\"></select></label>\n"
            "<label>XOR diff against <select id=\"difffacet\"></select></label>\n"
            "<label>Search test <input id=\"search\" placeholder=\"T12345 or suite:name\"></label></div>\n"
@@ -677,7 +862,8 @@ def render_html(catalog, runs_data, title="Testsuite pixel matrix"):
 
 def cmd_ingest(args):
     runs = build_runs(args.catalog, ledger_path=args.ledger,
-                      campaign_path=args.campaign, stock_path=args.stock)
+                      campaign_path=args.campaign, stock_path=args.stock,
+                      matrix_run_paths=args.matrix_run)
     Path(args.out).write_text(json.dumps(runs, separators=(",", ":")),
                               encoding="utf-8")
     print("runs=%d out=%s" % (len(runs["runs"]), args.out))
@@ -784,6 +970,9 @@ def main(argv=None):
     p.add_argument("--ledger", default=None)
     p.add_argument("--campaign", default=None)
     p.add_argument("--stock", default=None)
+    p.add_argument("--matrix-run", default=None, action="append",
+                   help="sharded matrix-run JSON file (repeatable); shards "
+                        "sharing commit/target/way merge into one row")
     p.add_argument("--out", required=True)
     p.set_defaults(func=cmd_ingest)
 

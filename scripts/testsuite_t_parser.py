@@ -8,6 +8,36 @@ Python loops, conditionals, and single-level helper wrappers.  Commented-out
 ``#test(...)`` lines are reported separately so declaration denominators keep
 matching upstream ground truth.
 
+Marker coverage: ``expect_broken`` / ``expect_broken_for``,
+``expect_fail`` / ``expect_fail_for``, and ``fragile`` / ``fragile_for``
+are extracted as *distinct* gate tags (the ``_for`` form always wins over
+the bare form for the same family) and additionally as structured
+``markers`` records ``{kind, ticket, ways, src}`` parsed from the opts
+source text, so nested ``when(...)``/``unless(...)`` wrappers and
+``expect_broken_for_<ticket>`` aliases are all counted.
+
+``setTestOpts(...)`` file-level setups compose file-wide in the upstream
+driver (``thisdir_settings`` applies to every test in the file), so each
+record carries the merged view: ``file_testopts`` (every file-level setup
+source, in source order) plus ``merged_opts_srcs`` (file-level sources
+followed by the record's own opts sources).
+
+Each record also carries a compact ``exec`` summary with short keys:
+
+``a`` runner action, ``hc`` static extra-HC opts, ``ro`` static extra
+run opts, ``ec`` expected exit code (or ``None``), ``io`` stdio flags,
+``ef`` static extra-files, ``multimod`` / ``multi_compile`` static module
+specs (or ``None``), ``c_src`` C/Cmm sources (mirrors ``c_sources``),
+``goldens`` implied stdout/stderr golden tokens plus explicit
+``*.stdout``/``*.stderr`` constants referenced by the call.
+
+Golden implication is conservative and documented, not filesystem
+verified: run-family runners imply ``stdout``, ``compile_fail``-family
+runners imply ``stderr``; ``ignore_stdout``/``ignore_stderr`` suppress the
+matching token; ``makefile_test``/``run_command`` imply nothing (custom
+harness).  Use :func:`classify_c_source_file` when filesystem checks of
+the test directory are wanted.
+
 Only the Python standard library is used.
 """
 
@@ -27,6 +57,17 @@ OS_TOKENS = ("mingw32", "msys", "cygwin", "darwin", "linux", "freebsd",
              "openbsd", "windows", "win32", "osx")
 ARCH_TOKENS = ("x86_64", "aarch64", "arm", "wasm32", "javascript", "js",
                "riscv", "ppc", "s390", "i386")
+
+# Structured marker extraction: specific ``_for`` forms first so the
+# alternation never misattributes a ``_for`` item to the bare kind.  The
+# negative lookahead rejects a trailing letter (e.g. ``..._forklift``)
+# while still matching ``expect_broken_for_<ticket>`` aliases.
+MARKER_RE = re.compile(
+    r"(expect_broken_for|expect_fail_for|fragile_for"
+    r"|expect_broken|expect_fail|fragile)(?![A-Za-z])"
+    r"(?:\(\s*(?P<ticket>\d+))?"
+)
+WAYS_RE = re.compile(r"\[\s*(?P<body>[^\]]*?)\s*\]")
 
 
 def _seg(source_lines, node):
@@ -58,7 +99,13 @@ def classify_opt_item(src):
         tags.append("expect_broken_for")
     elif "expect_broken" in s:
         tags.append("expect_broken")
-    if "fragile" in s:
+    if "expect_fail_for" in s:
+        tags.append("expect_fail_for")
+    elif "expect_fail" in s:
+        tags.append("expect_fail")
+    if "fragile_for" in s:
+        tags.append("fragile_for")
+    elif "fragile" in s:
         tags.append("fragile")
     if "req_th" in s or "TemplateHaskell" in s or "QuasiQuotes" in s:
         tags.append("req_th")
@@ -92,6 +139,12 @@ def _const_str(node):
     return None
 
 
+def _const_int(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        return node.value
+    return None
+
+
 def _static_str_list(node):
     """Return a list of constant strings if *node* is a static list/tuple of them."""
     if isinstance(node, (ast.List, ast.Tuple)):
@@ -103,6 +156,40 @@ def _static_str_list(node):
             vals.append(s)
         return vals
     return None
+
+
+def extract_markers(opts_srcs):
+    """Extract structured upstream markers from opts item sources.
+
+    Returns a list of ``{"kind", "ticket", "ways", "src"}`` dicts, one per
+    marker occurrence, in source order.  ``ticket`` is the issue number for
+    ``expect_broken*``/``fragile*`` call forms (else ``None``); ``ways``
+    is the static way list for ``*_for`` forms (else ``None`` when bare
+    or dynamic).  Pure regex over source text; never executes anything.
+    """
+    out = []
+    for src in opts_srcs:
+        for m in MARKER_RE.finditer(src):
+            kind = m.group(1)
+            ticket = None
+            if m.group("ticket") is not None:
+                try:
+                    ticket = int(m.group("ticket"))
+                except ValueError:
+                    ticket = None
+            ways = None
+            if kind.endswith("_for"):
+                wm = WAYS_RE.search(src, m.end())
+                if wm is not None:
+                    body = wm.group("body").strip()
+                    if body:
+                        ways = [p.strip().strip("'\"") for p in body.split(",")]
+                        ways = [w for w in ways if w]
+                    else:
+                        ways = []
+            out.append({"kind": kind, "ticket": ticket,
+                        "ways": ways, "src": src})
+    return out
 
 
 def find_commented_tests(source):
@@ -129,6 +216,8 @@ def _runner_src(source_lines, func_node):
 
 C_SOURCE_SUFFIXES = (".c", ".cpp", ".cc", ".h", ".cmm", ".s", ".S")
 
+GOLDEN_SUFFIXES = (".stdout", ".stderr")
+
 
 def referenced_c_sources(test_call, source_lines):
     """Collect filename-looking ``*.c``/``*.cmm``/``*.h`` constants from a test() call."""
@@ -140,6 +229,18 @@ def referenced_c_sources(test_call, source_lines):
                 if v not in out:
                     out.append(v)
     return out
+
+
+def referenced_goldens(test_call):
+    """Collect explicit ``*.stdout``/``*.stderr`` constants from a test() call."""
+    out = []
+    for node in ast.walk(test_call):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            v = node.value
+            base = v.split("/")[-1].split("\\")[-1]
+            if base.lower().endswith(GOLDEN_SUFFIXES) and base not in out:
+                out.append(base)
+    return sorted(out)
 
 
 def classify_c_source_text(head_text, suffix):
@@ -160,6 +261,154 @@ def classify_c_source_file(path):
     except OSError:
         return "missing"
     return classify_c_source_text(head, Path(path).suffix)
+
+
+def _setup_nodes(setup_node):
+    """Flatten the ``setup`` arg into individual opts nodes."""
+    if setup_node is None:
+        return []
+    if isinstance(setup_node, (ast.List, ast.Tuple)):
+        return list(setup_node.elts)
+    return [setup_node]
+
+
+def _call_name(node):
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node.func.id
+    return None
+
+
+def _exec_summary(runner, setup_node, call_node, c_sources):
+    """Build the compact ``exec`` summary for one ``test()`` call.
+
+    Pure static extraction; dynamic (non-constant) values become ``None``
+    rather than guessing.  See the module docstring for key meanings.
+    """
+    hc_parts = []
+    ro_parts = []
+    exit_code = None
+    stdin = None
+    ignore_stdout = False
+    ignore_stderr = False
+    combined = False
+    extra_files: list = []
+
+    for item in _setup_nodes(setup_node):
+        if isinstance(item, ast.Name):
+            nm = item.id
+            if nm == "ignore_stdout":
+                ignore_stdout = True
+            elif nm == "ignore_stderr":
+                ignore_stderr = True
+            elif nm == "combined_output":
+                combined = True
+            continue
+        if not isinstance(item, ast.Call):
+            continue
+        fname = _call_name(item)
+        if fname == "extra_hc_opts" and item.args:
+            s = _const_str(item.args[0])
+            if s is not None:
+                hc_parts.append(s)
+        elif fname == "extra_run_opts" and item.args:
+            s = _const_str(item.args[0])
+            if s is not None:
+                ro_parts.append(s)
+        elif fname == "exit_code" and item.args:
+            v = _const_int(item.args[0])
+            if v is not None:
+                exit_code = v
+        elif fname == "set_stdin" and item.args:
+            s = _const_str(item.args[0])
+            stdin = s if s is not None else None
+        elif fname == "extra_files" and item.args:
+            vals = _static_str_list(item.args[0])
+            if vals is not None:
+                for v in vals:
+                    if v not in extra_files:
+                        extra_files.append(v)
+        elif fname in ("ignore_stdout", "ignore_stderr", "combined_output"):
+            if fname == "ignore_stdout":
+                ignore_stdout = True
+            elif fname == "ignore_stderr":
+                ignore_stderr = True
+            else:
+                combined = True
+
+    # Intentionally no substring fallback: wrapped forms such as
+    # ``when(c, exit_code(1))`` stay visible in ``opts_srcs``/``gates``
+    # while ``ec``/``hc``/``ro`` only claim statically certain values.
+    #
+    # Runner args arrive as one list (``['top', 'flags']``), never as
+    # separate positional args: unwrap a single list/tuple first.
+    raw = call_node.args[3:] if len(call_node.args) > 3 else []
+    if len(raw) == 1 and isinstance(raw[0], (ast.List, ast.Tuple)):
+        args = list(raw[0].elts)
+    else:
+        args = list(raw)
+    arg_strs = [_const_str(a) for a in args]
+
+    multimod = None
+    multi_compile = None
+    if runner.startswith("multimod"):
+        top = _const_str(args[0]) if len(args) > 0 else None
+        hc = _const_str(args[1]) if len(args) > 1 else None
+        multimod = {"top": top, "hc": hc}
+        if hc is not None:
+            hc_parts.append(hc)
+    elif runner.startswith("multi_"):
+        top = _const_str(args[0]) if len(args) > 0 else None
+        mods = None
+        if len(args) > 1 and isinstance(args[1], (ast.List, ast.Tuple)):
+            mods = []
+            ok = True
+            for elt in args[1].elts:
+                if (isinstance(elt, (ast.List, ast.Tuple)) and len(elt.elts) == 2
+                        and _const_str(elt.elts[0]) is not None
+                        and _const_str(elt.elts[1]) is not None):
+                    mods.append({"mod": _const_str(elt.elts[0]),
+                                 "opts": _const_str(elt.elts[1])})
+                else:
+                    ok = False
+                    break
+            if not ok:
+                mods = None
+        hc = _const_str(args[2]) if len(args) > 2 else None
+        multi_compile = {"top": top, "mods": mods, "hc": hc}
+        if hc is not None:
+            hc_parts.append(hc)
+    else:
+        if len(arg_strs) > 0 and arg_strs[0] is not None:
+            hc_parts.append(arg_strs[0])
+
+    goldens: list = []
+    if "makefile_test" not in runner and "run_command" not in runner:
+        if "compile_fail" in runner:
+            goldens.append("stderr")
+        elif "and_run" in runner or runner in ("ghci_script",
+                                               "ghci_multiunit_script"):
+            goldens.append("stdout")
+    if "stderr" in goldens and ignore_stderr:
+        goldens.remove("stderr")
+    if "stdout" in goldens and ignore_stdout:
+        goldens.remove("stdout")
+    for g in referenced_goldens(call_node):
+        if g not in goldens:
+            goldens.append(g)
+
+    return {
+        "a": runner,
+        "hc": hc_parts,
+        "ro": ro_parts,
+        "ec": exit_code,
+        "io": {"stdin": stdin, "ignore_stdout": ignore_stdout,
+               "ignore_stderr": ignore_stderr, "combined": combined},
+        "ef": extra_files,
+        "multimod": multimod,
+        "multi_compile": multi_compile,
+        "c_src": list(c_sources),
+        "goldens": goldens,
+    }
 
 
 @dataclass
@@ -212,18 +461,16 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
                                 for n, t in find_commented_tests(source)])
     helpers = {}  # name -> FunctionDef for single-level wrapper expansion
 
-    def emit(call, origin, loop_values=None, guard=None):
+    def base_record(call, name, name_src, origin, loop_values=None, guard=None):
         args = call.args
-        name_src = _seg(source_lines, args[0]) if len(args) > 0 else ""
-        name = _const_str(args[0]) if len(args) > 0 else None
         runner = _runner_src(source_lines, args[2]) if len(args) > 2 else "<?>"
+        setup_node = args[1] if len(args) > 1 else None
         opts_srcs = []
-        if len(args) > 1:
-            opts_node = args[1]
-            if isinstance(opts_node, (ast.List, ast.Tuple)):
-                opts_srcs = [_seg(source_lines, e) for e in opts_node.elts]
+        if setup_node is not None:
+            if isinstance(setup_node, (ast.List, ast.Tuple)):
+                opts_srcs = [_seg(source_lines, e) for e in setup_node.elts]
             else:
-                opts_srcs = [_seg(source_lines, opts_node)]
+                opts_srcs = [_seg(source_lines, setup_node)]
         gates = []
         for item in opts_srcs:
             for tag in classify_opt_item(item):
@@ -238,8 +485,10 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
             "runner": runner,
             "opts_srcs": opts_srcs,
             "gates": gates,
+            "markers": extract_markers(opts_srcs),
             "args_src": args_src,
             "c_sources": c_sources,
+            "exec": _exec_summary(runner, setup_node, call, c_sources),
             "line": call.lineno,
             "end_line": getattr(call, "end_lineno", call.lineno),
             "origin": origin,
@@ -249,16 +498,28 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
             rec["loop_values"] = loop_values
         if guard is not None:
             rec["guard"] = guard
-        parsed.records.append(rec)
+        return rec
+
+    def emit(call, origin, loop_values=None, guard=None):
+        args = call.args
+        name_src = _seg(source_lines, args[0]) if len(args) > 0 else ""
+        name = _const_str(args[0]) if len(args) > 0 else None
+        parsed.records.append(
+            base_record(call, name, name_src, origin,
+                        loop_values=loop_values, guard=guard))
 
     def walk_stmt(stmt, origin="literal", guard=None, loop_ctx=None):
         if _is_test_call(stmt):
             emit(stmt.value, origin, guard=guard)
         elif _is_settestopts(stmt):
-            call = stmt.value
-            parsed.file_testopts.append(
-                {"line": stmt.lineno,
-                 "src": " ".join(_seg(source_lines, a) for a in call.args)})
+            # Only unconditional top-level setups compose file-wide in the
+            # driver (thisdir_settings).  Guarded (if/when) or loop-nested
+            # setups are conditional and must not leak onto every record.
+            if guard is None and origin == "literal":
+                call = stmt.value
+                parsed.file_testopts.append(
+                    {"line": stmt.lineno,
+                     "src": " ".join(_seg(source_lines, a) for a in call.args)})
         elif isinstance(stmt, ast.For):
             vals = _expand_iterable(stmt.iter)
             target = stmt.target.id if isinstance(stmt.target, ast.Name) else None
@@ -296,35 +557,13 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
                                   origin="helper:" + call.func.id)
 
     def emit_with_name(call, name, origin, loop_values=None, guard=None):
-        args = call.args
-        runner = _runner_src(source_lines, args[2]) if len(args) > 2 else "<?>"
-        opts_srcs = []
-        if len(args) > 1:
-            opts_node = args[1]
-            if isinstance(opts_node, (ast.List, ast.Tuple)):
-                opts_srcs = [_seg(source_lines, e) for e in opts_node.elts]
-            else:
-                opts_srcs = [_seg(source_lines, opts_node)]
-        gates = []
-        for item in opts_srcs:
-            for tag in classify_opt_item(item):
-                if tag not in gates:
-                    gates.append(tag)
-        parsed.records.append({
-            "name": name,
-            "name_src": repr(name),
-            "runner": runner,
-            "opts_srcs": opts_srcs,
-            "gates": gates,
-            "args_src": " ".join(
-                _seg(source_lines, a) for a in (args[3:] if len(args) > 3 else [])),
-            "c_sources": referenced_c_sources(call, source_lines),
-            "line": call.lineno,
-            "end_line": getattr(call, "end_lineno", call.lineno),
-            "origin": origin,
-            "loop_values": loop_values,
-            "disabled_template": False,
-        })
+        rec = base_record(call, name, repr(name), origin,
+                          loop_values=loop_values, guard=guard)
+        # Loop/helper expansion always yields a concrete name.
+        if "loop_values" not in rec and loop_values is not None:
+            rec["loop_values"] = loop_values
+        rec["disabled_template"] = False
+        parsed.records.append(rec)
 
     def expand_helper(site, funcdef, name, origin):
         for stmt in funcdef.body:
@@ -348,6 +587,12 @@ def parse_t_source(source, *, t_relpath, suite_relpath):
             walk_stmt(stmt, origin=origin, guard=guard)
 
     walk_stmt_list(tree.body)
+    # File-level setTestOpts composes file-wide in the driver, independent
+    # of its position relative to test() calls: merge into every record.
+    file_srcs = [t["src"] for t in parsed.file_testopts]
+    for rec in parsed.records:
+        rec["file_testopts"] = list(file_srcs)
+        rec["merged_opts_srcs"] = list(file_srcs) + list(rec["opts_srcs"])
     return parsed
 
 

@@ -1,0 +1,1193 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Full testsuite matrix runner: catalog x target x way.
+
+Runs every catalog test through compile and (where the runner demands it)
+run actions under a bounded sandbox, and emits a pixel-matrix-compatible
+run store. Standard library only.
+
+Usage:
+  python3 -B scripts/run_full_testsuite_matrix.py --catalog docs/testing/testsuite-catalog.json \\
+      --ghc-source /path/to/ghc --target stock-ghc-oracle --compiler /path/to/ghc \\
+      --out-dir .build/tmp/matrix-stock-normal [--way normal] [--band 01...]
+      [--suite <suite>...] [--shard I/M] [--limit N]
+      [--runner-types compile,compile_and_run] [--jobs 2]
+      [--test-timeout 30] [--resume] [--ingest-into runs.json]
+
+Filtering: --band/--suite select catalog subsets (repeatable and
+comma-separated; bands accept ``01``..``16``, plain order numbers, or
+band ids); --runner-types selects catalog runner actions (``r`` field
+values such as ``compile``, ``compile_and_run``,
+``multimod_compile_and_run``); --shard selects ``I/M`` (1-based,
+deterministic modulo interleave) of the filtered list; --limit caps
+the count. NOTE: shards are 1-based ``I/M``; ``0/M`` is rejected.
+
+Ways map to upstream GHC flags for native-oracle targets
+(``normal`` -> [], ``optasm`` -> [-O], ``O2`` -> [-O2],
+``threaded1`` -> [-threaded], ``threaded2`` -> [-threaded -O], plus
+``+RTS -N2 -RTS`` at program runtime for threaded ways). Upstream's
+``-debug`` threaded1 flag is intentionally not passed: the pinned
+oracle is not a debug build. Tests ineligible for --way via
+``only_ways``/``omit_ways`` (catalog ``wl``) or ghci-way confinement
+are reported ``SKIPPED:WAY_NA`` without invoking the compiler.
+
+Verdicts per test: PASS / FAIL:* / EXPECTED_BROKEN / UNEXPECTED_PASS /
+BLOCKED / SKIPPED. Runners this script cannot execute (ghci_script,
+makefile_test, unknown) are reported as ``BLOCKED:UNSUPPORTED_RUNNER``
+-- never a faked PASS. Native-oracle compiles mirror upstream
+``testlib.simple_build``: single-module ``compile``/``compile_fail`` pass
+``-c`` (never link), multi-module runners pass ``--make`` with the top
+module, and every invocation carries the ``TEST_HC_OPTS`` baseline
+(``-fno-diagnostics-show-caret``,
+``-fprint-error-index-links=never``, ``-no-user-package-db``, ``-v0``,
+...). Compile-only runners verdict on compilation (plus the ``.stderr``
+golden when one exists, matched against compiler stdout+stderr combined
+per testlib.simple_build under the errmsg + whitespace normalizers); run
+runners additionally execute and compare stdout/stderr/exit against the
+upstream oracle files selected in ``find_expected_file`` candidate order.
+
+Resume: every finished test is streamed immediately as one JSONL line
+to ``<out-dir>/outcomes.jsonl`` (crash-safe) alongside its per-test
+``result.json``; with --resume, tests already present in either are
+skipped, so an interrupted campaign resumes with zero wasted work.
+Ingest: ``<out-dir>/matrix-run.json`` is always written in
+``testsuite_pixel_matrix.py ingest --matrix-run`` shard schema
+(``commit``/``target``/``way``/``outcomes``); with --ingest-into PATH,
+this run's outcomes are additionally merged into the run store at PATH
+(created when missing) so ``testsuite_pixel_matrix.py render`` can
+consume it directly.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as futures
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+try:
+    from testsuite_pixel_matrix import (
+        load_catalog as _load_catalog,
+        classify_ingested as _classify_ingested,
+        way_excluded as _way_excluded,
+    )
+except Exception:  # noqa: BLE001 -- standalone fallback below
+    _load_catalog = None
+    _classify_ingested = None
+    _way_excluded = None
+
+SCHEMA = 1
+
+# Upstream GHC way flags for native-oracle targets (compile-time). The
+# interpreter pair (ghci/ghci-opt) has no meaning for batch compilation
+# and maps to no flags; ghci-way confinement is handled by way gating.
+WAY_HC_FLAGS = {
+    "normal": [],
+    "optasm": ["-O"],
+    "O2": ["-O2"],
+    "threaded1": ["-threaded"],
+    "threaded2": ["-threaded", "-O"],
+}
+# Runtime RTS flags appended to program argv for threaded ways.
+WAY_RTS_FLAGS = {
+    "threaded1": ["+RTS", "-N2", "-RTS"],
+    "threaded2": ["+RTS", "-N2", "-RTS"],
+}
+
+# Targets whose compiler is a plain GHC binary invoked natively.
+NATIVE_ORACLE_TARGETS = {"stock-ghc-oracle"}
+
+# Baseline GHC flags for native-oracle targets, mirroring upstream
+# ``testsuite/mk/test.mk`` TEST_HC_OPTS (which runtests.py feeds to every
+# TEST_HC invocation as ``compiler_always_flags``; see also the
+# ``TEST_HC_OPTS`` shim in ``scripts/run_stock_ghc_testsuite.py``). These
+# are stderr-golden relevant: without ``-fno-diagnostics-show-caret`` and
+# ``-fprint-error-index-links=never`` GHC >= 9.8 emits source carets and
+# hyperlink footers that upstream ``.stderr`` goldens omit. ``-O0`` from
+# the shim is intentionally absent: optimization level is way-controlled.
+NATIVE_BASELINE_FLAGS = [
+    "-dcore-lint", "-dstg-lint", "-dcmm-lint",
+    "-fno-dump-with-ways",
+    "-no-user-package-db",
+    "-rtsopts",
+    "-fno-warn-missed-specialisations",
+    "-fshow-warning-groups",
+    "-fdiagnostics-color=never",
+    "-fno-diagnostics-show-caret",
+    "-fprint-error-index-links=never",
+    "-Werror=compat",
+    "-dno-debug-output",
+    "-v0",
+]
+
+# Runners whose action is compilation only, success expected.
+COMPILE_OK = {"compile", "multimod_compile", "multi_compile", "compile_and_link",
+              "compile-only", "compile_artifact"}
+# Runners whose action is compilation only, failure expected.
+COMPILE_FAIL = {"compile_fail", "multimod_compile_fail", "multi_compile_fail",
+                "compile-fail"}
+# Runners whose action is compile then execute the linked program.
+RUNNERS_RUN = {"compile_and_run", "multimod_compile_and_run",
+               "multi_compile_and_run", "warn_and_run", "run", "compile_run"}
+COMPILE_ONLY = COMPILE_OK  # legacy alias
+
+
+# --------------------------------------------------------------------------
+# Normalizers (same contract as run_upstream_testsuite_campaign.py)
+# --------------------------------------------------------------------------
+
+def normalize_output(data: bytes) -> str:
+    """Decode subprocess bytes; CRLF -> LF."""
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def normalise_whitespace(s: str) -> str:
+    """Upstream ``testlib.normalise_whitespace``: squash all whitespace runs."""
+    return " ".join(s.split())
+
+
+def _modify_lines(s: str, f) -> str:
+    out = "\n".join(f(line) for line in s.splitlines())
+    if out and not out.endswith("\n"):
+        out += "\n"
+    return out
+
+
+def normalise_errmsg_lite(s: str) -> str:
+    """Portable subset of upstream ``testlib.normalise_errmsg``.
+
+    Covers the platform- and version-dependent noise that otherwise
+    breaks ``.stderr`` golden comparison: ``error:``/``Warning:``
+    spellings, backslash separators, ``.exe``/``.wasm``/``.jsexe``
+    suffixes, versioned/staged compiler names, and bullet separators.
+    """
+    s = _modify_lines(s, lambda line: re.sub(" error:", "", line))
+    s = _modify_lines(s, lambda line: re.sub(" Warning:", " warning:", line))
+    s = s.replace("\\", "/")
+    s = re.sub(r"([^\s])\.exe", r"\1", s)
+    s = re.sub(r"([^\s])\.wasm", r"\1", s)
+    s = re.sub(r"([^\s])\.jsexe", r"\1", s)
+    s = re.sub("ghc-stage[123]", "ghc", s)
+    s = re.sub(r"\w+(-\w+)*-ghc", "ghc", s)
+    s = re.sub(r"ghc-[0-9.]+", "ghc", s)
+    s = s.replace("\u2022", "")
+    return s
+
+
+def normalise_run_stdout_lite(s: str) -> str:
+    """Portable subset of upstream ``testlib.normalise_output`` (run stdout)."""
+    s = _modify_lines(s, lambda line: re.sub(" error:", "", line))
+    s = _modify_lines(s, lambda line: re.sub(" Warning:", " warning:", line))
+    s = re.sub(r"([^\s])\.exe", r"\1", s)
+    s = re.sub(r"([^\s])\.wasm", r"\1", s)
+    s = re.sub(r"([^\s])\.jsexe", r"\1", s)
+    s = re.sub(r"\w+(-\w+)*-ghc", "ghc", s)
+    return s
+
+
+def outputs_match(actual: str, expected: str) -> bool:
+    """True when outputs agree up to trailing newlines."""
+    if actual == expected:
+        return True
+    return actual.rstrip("\n") == expected.rstrip("\n")
+
+
+def stderr_match(actual: str, expected: str) -> bool:
+    """Upstream ``do_compile`` stderr contract: errmsg normalizer plus the
+    default ``normalise_whitespace`` comparison."""
+    return normalise_whitespace(
+        normalise_errmsg_lite(actual)) == normalise_whitespace(
+            normalise_errmsg_lite(expected))
+
+
+def stdout_match(actual: str, expected: str) -> bool:
+    """Upstream ``stdout_ok`` contract: ``normalise_output`` then exact
+    (trailing-newline tolerant) comparison."""
+    return outputs_match(normalise_run_stdout_lite(actual),
+                         normalise_run_stdout_lite(expected))
+
+
+def _host_platform() -> tuple[str, str, int]:
+    """Detect ``(wordsize, platform, opsys)`` in upstream config terms."""
+    import platform as _plat
+    machine = _plat.machine().lower()
+    wordsize = 32 if machine in ("i386", "i686", "armv7l") else 64
+    sysname = _plat.system().lower()
+    if sysname.startswith("darwin"):
+        opsys, arch = "darwin", "aarch64" if "arm" in machine else "x86_64"
+    elif sysname.startswith("win"):
+        opsys, arch = "mingw32", machine or "x86_64"
+    else:
+        opsys, arch = "linux", machine or "x86_64"
+    return wordsize, f"{arch}-{opsys}", opsys
+
+
+def expected_output(suite_dir: Path, name: str, stream: str,
+                    opsys: str | None = None, arch: str | None = None,
+                    wordsize: int | None = None) -> tuple[str, str | None]:
+    """Select the expected ``stream`` oracle in upstream candidate order.
+
+    Mirrors ``testlib.find_expected_file``: ``ws`` varies fastest, so
+    ``basename-ws-W-platform`` precedes ``basename-platform``, and the bare
+    ``basename`` is last. Platform triples default to host detection.
+    """
+    _ws, _plat, _os = _host_platform()
+    if wordsize is None:
+        wordsize = _ws
+    if opsys is None:
+        opsys = _os
+    if arch is None:
+        arch = _plat
+    else:
+        arch = f"{arch}-{opsys}" if "-" not in arch else arch
+    cands = [
+        f"{name}.{stream}-ws-{wordsize}-{arch}",
+        f"{name}.{stream}-ws-{wordsize}-{opsys}",
+        f"{name}.{stream}-ws-{wordsize}",
+        f"{name}.{stream}-{arch}",
+        f"{name}.{stream}-{opsys}",
+        f"{name}.{stream}",
+    ]
+    for cand in cands:
+        p = suite_dir / cand
+        if p.is_file():
+            return normalize_output(p.read_bytes()), cand
+    return "", None
+
+
+def snippet(text: str, limit: int = 300) -> str:
+    one = text.replace("\n", "\\n")
+    return one if len(one) <= limit else one[:limit] + "..."
+
+
+def _expect_broken(test: dict, way: str) -> bool:
+    # Structured entries (xb) are way-precise: a bare ticket applies to
+    # every way, a [ticket, ways] entry only to its listed ways. Without
+    # structured entries, fall back to the legacy gate tags.
+    xb = test.get("xb")
+    if xb:
+        for entry in xb:
+            if isinstance(entry, list):
+                _ticket, ways = entry
+                if not ways or way in ways:
+                    return True
+            else:
+                return True
+        return False
+    gates = test.get("g") or []
+    if "expect_broken_for" in gates:
+        return True
+    return "expect_broken" in gates
+
+
+def classify_result(raw: str, test: dict, way: str) -> str:
+    """Map a raw PASS/FAIL/BLOCKED/SKIPPED verdict to a matrix status."""
+    if _classify_ingested is not None:
+        try:
+            return _classify_ingested(raw, test, way, apply_gates=True)
+        except Exception:  # noqa: BLE001 -- fall through to local copy
+            pass
+    if raw in ("PASS", "pass", "expected_pass"):
+        return "UNEXPECTED_PASS" if _expect_broken(test, way) else "PASS"
+    if raw in ("FAIL", "fail", "unexpected_failure"):
+        return "EXPECTED_BROKEN" if _expect_broken(test, way) else "FAIL"
+    if raw in ("fail_expected", "expected_fail", "EXPECTED_BROKEN"):
+        return "EXPECTED_BROKEN"
+    if raw in ("pass_unexpected", "unexpected_pass", "XPASS"):
+        return "UNEXPECTED_PASS"
+    if raw in ("BLOCKED", "blocked"):
+        return "BLOCKED"
+    if raw in ("SKIPPED", "skipped", "WAY_NA"):
+        return "SKIPPED"
+    return "NOT_RUN"
+
+
+# --------------------------------------------------------------------------
+# Catalog
+# --------------------------------------------------------------------------
+
+def load_catalog(path: Path) -> dict:
+    if _load_catalog is not None:
+        catalog, _ = _load_catalog(str(path))
+        return catalog
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for blk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def split_csv(values: list[str]) -> list[str]:
+    """Flatten repeatable filters, also splitting comma-separated items."""
+    out = []
+    for v in values or []:
+        out.extend([p for p in str(v).split(",") if p != ""])
+    return out
+
+
+def _band_keys(test: dict, catalog: dict) -> set[str]:
+    """All matchable keys for a catalog test's band (order forms + ids)."""
+    keys = set()
+    order = test.get("b", test.get("band", ""))
+    try:
+        n = int(str(order))
+        keys.add(str(n))
+        keys.add("%02d" % n)
+    except (TypeError, ValueError):
+        keys.add(str(order))
+    for b in catalog.get("bands", []):
+        if b.get("order") == test.get("b", test.get("band")):
+            keys.add(str(b.get("id", "")))
+    return keys
+
+
+def select_tests(catalog: dict, bands: list[str], suites: list[str],
+                 runner_types: list[str]) -> list[dict]:
+    bands = split_csv(bands)
+    suites = split_csv(suites)
+    out = []
+    for t in catalog.get("tests", []):
+        # Bands accept "01".."16", plain order numbers, or band ids.
+        if bands and not (_band_keys(t, catalog) & set(bands)):
+            continue
+        if suites and str(t.get("s", "")) not in suites and str(t.get("suite", "")) not in suites:
+            continue
+        if runner_types and str(t.get("r", "")) not in runner_types:
+            continue
+        out.append(t)
+    return out
+
+
+def way_ineligible(test: dict, way: str) -> tuple[bool, str]:
+    """True when *test* must not run under *way* (SKIPPED, no compile)."""
+    if _way_excluded is not None:
+        try:
+            return _way_excluded(test, way)
+        except Exception:  # noqa: BLE001 -- fall through to local copy
+            pass
+    wl = test.get("wl") or {}
+    only, omit = wl.get("only"), wl.get("omit")
+    if omit and way in omit:
+        return True, "omit_ways"
+    if only is not None and way not in only:
+        return True, "only_ways"
+    runner = test.get("r") or ""
+    gates = test.get("g") or []
+    if runner.startswith("ghci") or "req_interp" in gates:
+        if way not in ("ghci", "ghci-opt"):
+            return True, "ghci-way-only"
+    return False, ""
+
+
+def apply_shard(tests: list[dict], shard: str | None) -> list[dict]:
+    if not shard:
+        return tests
+    m = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", shard)
+    if not m:
+        raise ValueError(f"bad --shard {shard!r}; want I/M (1-based)")
+    idx, total = int(m.group(1)), int(m.group(2))
+    if idx < 1 or idx > total or total < 1:
+        raise ValueError(f"bad --shard {shard!r}; want 1 <= I <= M")
+    return [t for i, t in enumerate(tests) if i % total == (idx - 1)]
+
+
+# --------------------------------------------------------------------------
+# Sandboxed subprocess (start_new_session + killpg + timeout)
+# --------------------------------------------------------------------------
+
+def run_bounded(argv: list[str], cwd: Path, timeout: int,
+                stdin_data: bytes | None = None,
+                env: dict | None = None) -> tuple[int | None, str, str]:
+    """Run argv; kill the whole process group on timeout. Returns (rc, out, err).
+
+    ``rc`` is 124 on timeout (never raises), ``None`` when the process
+    could not be spawned.
+    """
+    try:
+        proc = subprocess.Popen(
+            argv, cwd=str(cwd), stdin=subprocess.PIPE if stdin_data else None,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, start_new_session=True)
+    except OSError as exc:
+        return None, "", f"spawn failed: {exc}"
+    try:
+        out_b, err_b = proc.communicate(input=stdin_data, timeout=timeout)
+        return proc.returncode, normalize_output(out_b or b""), normalize_output(err_b or b"")
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            pass
+        try:
+            out_b, err_b = proc.communicate(timeout=10)
+        except Exception:  # noqa: BLE001
+            return 124, "", f"timeout after {timeout}s"
+        return 124, normalize_output(out_b or b""), normalize_output(err_b or b"")
+
+
+# --------------------------------------------------------------------------
+# Per-test execution
+# --------------------------------------------------------------------------
+
+def suite_dir_of(ghcsource: Path, test: dict) -> Path:
+    # Catalog "f" is the t-file path, either in-tree
+    # (testsuite/tests/<suite>/all.T) or out-of-tree
+    # (libraries/<pkg>/tests/all.T, testsuite/tests/... variants).
+    rel = test.get("f", "")
+    p = Path(rel)
+    if len(p.parts) >= 2 and p.name in ("all.T", "test.T"):
+        rel = str(p.parent)
+    base = ghcsource / "testsuite" / "tests"
+    rp = Path(rel)
+    if rp.parts[:2] == ("testsuite", "tests"):
+        cand = ghcsource / rp
+    elif rp.parts[:1] == ("testsuite",):
+        cand = ghcsource / rp
+    else:
+        # Out-of-tree suites (libraries/..., compiler/...) root at ghcsource.
+        cand = ghcsource / rel
+    if cand.is_dir():
+        return cand
+    # Fall back to the suite key "s".
+    return base / str(test.get("s", test.get("suite", "")))
+
+
+def _resolve_in(suite_dir: Path, stem: str) -> str | None:
+    """Resolve a module stem or filename to a suite-relative filename."""
+    if stem.endswith((".hs", ".lhs", ".bkp")):
+        return stem if (suite_dir / stem).is_file() else None
+    for ext in (".hs", ".lhs"):
+        if (suite_dir / f"{stem}{ext}").is_file():
+            return f"{stem}{ext}"
+    return None
+
+
+def stage_sources(suite_dir: Path, test: dict, staging: Path,
+                  ghcsource: Path | None = None) -> list[Path]:
+    name = str(test.get("n", test.get("name", "")))
+    # Enriched catalog keys ("mm"/"mc"/"ef") with legacy fallbacks.
+    # Upstream stages ``extra_files`` verbatim (any suffix: helpers, data,
+    # .stdin, C sources); the compile argv below selects which Haskell
+    # sources to pass, mirroring testlib's ``srcname`` choice.
+    # Upstream testlib links every suite-dir file sharing the test-name
+    # prefix (so `Cpr001_imp.hs` is visible to `Cpr001`), excluding build
+    # artifacts; extra_files and hc-referenced files join them below.
+    _DO_NOT_STAGE = (".hi", ".o", ".dyn_hi", ".dyn_o", ".out",
+                     ".hi-boot", ".o-boot", ".run")
+    wanted: list[str] = []
+    try:
+        siblings = sorted(os.listdir(suite_dir))
+    except OSError:
+        siblings = []
+    for entry in siblings:
+        if (entry.startswith(name) and entry != name
+                and not entry.endswith(".run")
+                and os.path.splitext(entry)[1] not in _DO_NOT_STAGE):
+            if entry not in wanted:
+                wanted.append(entry)
+    for stem in [name]:
+        resolved = _resolve_in(suite_dir, stem)
+        if resolved and resolved not in wanted:
+            wanted.append(resolved)
+    top = str(test.get("mm") or test.get("top_module", "") or "")
+    if top:
+        resolved = _resolve_in(suite_dir, top)
+        if resolved and resolved not in wanted:
+            wanted.append(resolved)
+    mc = test.get("mc")
+    mods: list[str] = []
+    if isinstance(mc, list):
+        mods = [str(m) for m in mc if m]
+    elif isinstance(mc, str) and mc:
+        mods = [mc]
+    for mod in mods:
+        resolved = _resolve_in(suite_dir, mod)
+        if resolved and resolved not in wanted:
+            wanted.append(resolved)
+    extras = list(test.get("ef") or []) + list(test.get("csrc") or [])
+    # Catalog "cs"/"c" carry testlib c_src entries (C/assembler/Cmm
+    # inputs compiled and linked with the test, e.g. CallConv .s files
+    # or T11076_prim.cmm). "c" may also hold a prose note, so every
+    # entry is file-existence guarded below.
+    for key in ("cs", "c"):
+        val = test.get(key)
+        if isinstance(val, list):
+            extras.extend(str(v) for v in val if v)
+        elif isinstance(val, str) and val:
+            extras.append(val)
+    for extra in extras:
+        extra = str(extra)
+        if extra not in wanted:
+            wanted.append(extra)
+    # Test-level flags (catalog "hc") may name suite files positionally
+    # (e.g. extra_hc_opts "T11076_prim.cmm" or "CCallConv_c.c"): anything
+    # that resolves to a real suite file must be staged so the sandbox
+    # invocation can reference it by relative name.
+    hc_raw = test.get("hc") if isinstance(test.get("hc"), str) else ""
+    for tok in (hc_raw or "").split():
+        if tok not in wanted:
+            wanted.append(tok)
+    staged: list[Path] = []
+    for filename in wanted:
+        cand = suite_dir / filename
+        if not cand.is_file() and ghcsource is not None:
+            # Catalog "c" entries may be ghcsource-rooted
+            # (e.g. codeGen/should_run/CallConv_x86_64.s).
+            alt = Path(ghcsource) / "testsuite" / "tests" / filename
+            if alt.is_file():
+                cand = alt
+        if cand.is_file():
+            dst = staging / cand.name
+            if not dst.exists():
+                shutil.copy2(cand, dst)
+            # Distinct suite paths can share a basename (ghcsource-rooted
+            # "c" entries resolving to an already-staged file): keep one.
+            if dst not in staged:
+                staged.append(dst)
+    # Upstream run fallback: ``<name>.stdin`` doubles as staged input.
+    stdin_cand = suite_dir / f"{name}.stdin"
+    if stdin_cand.is_file():
+        dst = staging / stdin_cand.name
+        if not dst.exists():
+            shutil.copy2(stdin_cand, dst)
+    return staged
+
+
+# Architecture tokens used in variant input filenames (upstream
+# ``when(arch(...))`` gates pick one per host; the catalog records all of
+# them under "cs"). A file naming a non-host arch is never a compiler input.
+_ARCH_TOKENS = ("x86_64", "amd64", "aarch64", "arm64", "i386", "i686",
+                "armv7", "powerpc", "ppc64", "ppc64le", "riscv64", "s390x",
+                "loongarch64", "wasm32", "javascript")
+
+
+def _host_arch_aliases() -> set[str]:
+    import platform as _plat
+    machine = _plat.machine().lower()
+    if machine in ("arm64", "aarch64"):
+        return {"aarch64", "arm64"}
+    if machine in ("x86_64", "amd64"):
+        return {"x86_64", "amd64"}
+    return {machine}
+
+
+def _arch_match(filename: str) -> bool:
+    """True when a variant input file applies to this host.
+
+    Files with no arch token always apply; files naming exactly the host
+    arch apply; files naming only foreign arches are dropped.
+    """
+    import re as _re
+    lowered = filename.lower()
+    hits = {tok for tok in _ARCH_TOKENS
+            if _re.search(r"(^|[^a-z0-9])" + tok + r"([^a-z0-9]|$)", lowered)}
+    if not hits:
+        return True
+    return bool(hits & _host_arch_aliases())
+
+
+def io_flags(test: dict) -> tuple[bool, bool, bool, bool]:
+    """Decode the catalog ``io`` compact flags: (has_stdin, ignore_stdout,
+    ignore_stderr, combined_output)."""
+    io = test.get("io") or ""
+    if isinstance(io, dict):
+        return (bool(io.get("stdin")), bool(io.get("ignore_stdout")),
+                bool(io.get("ignore_stderr")), bool(io.get("combined")))
+    flags = str(io)
+    return ("s" in flags, "S" in flags, "E" in flags, "C" in flags)
+
+
+def check_oracle(suite_dir: Path, name: str, actual_exit: int,
+                 actual_out: str, actual_err: str,
+                 expected_exit: int = 0,
+                 ignore_stdout: bool = False,
+                 ignore_stderr: bool = False) -> tuple[str, str]:
+    """Compare exit/stdout/stderr; return (verdict, detail).
+
+    Mirrors upstream ``stdout_ok``/``stderr_ok``: run-stdout uses the
+    ``normalise_output`` contract (exact after normalization),
+    run-stderr uses the errmsg normalizer plus whitespace squashing.
+    """
+    if actual_exit != expected_exit:
+        tail = (actual_err.strip().splitlines() or [""])[-3:]
+        return ("FAIL:RUNTIME",
+                f"exit {actual_exit} want {expected_exit}: {snippet(' | '.join(tail), 200)}")
+    if not ignore_stdout:
+        expected_out, oracle = expected_output(suite_dir, name, "stdout")
+        if not stdout_match(actual_out, expected_out):
+            return ("FAIL:OUTPUT_MISMATCH",
+                    f"stdout mismatch vs {oracle or '<empty>'}: want "
+                    f"{snippet(expected_out)} got {snippet(actual_out)}")
+    else:
+        oracle = None
+    if not ignore_stderr:
+        expected_err, err_oracle = expected_output(suite_dir, name, "stderr")
+        if not stderr_match(actual_err, expected_err):
+            return ("FAIL:OUTPUT_MISMATCH",
+                    f"stderr mismatch vs {err_oracle or '<empty>'}: want "
+                    f"{snippet(expected_err)} got {snippet(actual_err)}")
+    return ("PASS", f"exit {actual_exit}" + ("" if oracle else " (no stdout oracle)"))
+
+
+def check_compile_stderr(suite_dir: Path, name: str,
+                         actual_err: str,
+                         actual_out: str = "") -> tuple[str, str]:
+    """Upstream ``do_compile`` stderr contract for compile-only and
+    ``compile_fail`` tests: the actual stderr must match the expected
+    ``.stderr`` golden (when one exists) after errmsg + whitespace
+    normalization. Successful compiles may still carry warnings.
+    Mirrors ``testlib.simple_build`` (testlib.py:2295), which redirects
+    compiler stdout and stderr to the same ``comp.stderr`` file
+    (``stderr=subprocess.STDOUT``): ``-ddump-*`` output on stdout is part
+    of the ``.stderr`` golden, so match against stdout+stderr combined."""
+    expected_err, err_oracle = expected_output(suite_dir, name, "stderr")
+    if err_oracle is None:
+        return ("PASS", "no stderr oracle")
+    combined = (actual_out or "") + (actual_err or "")
+    if not stderr_match(combined, expected_err):
+        return ("FAIL:STDERR_MISMATCH",
+                f"stderr mismatch vs {err_oracle}: want "
+                f"{snippet(expected_err)} got {snippet(combined)}")
+    return ("PASS", f"stderr vs {err_oracle}")
+
+
+def run_one(test: dict, args, out_dir: Path) -> dict:
+    started = time.time()
+    tid = test["id"]
+    way = args.way
+
+    def done(status: str, detail: str = "", **extra) -> dict:
+        rec = {
+            "id": tid,
+            "suite": test.get("s", test.get("suite", "")),
+            "name": test.get("n", test.get("name", "")),
+            "runner": test.get("r", ""),
+            "target": args.target,
+            "way": way,
+            "status": status,
+            "detail": detail,
+            "elapsed_s": round(time.time() - started, 3),
+        }
+        rec.update(extra)
+        return rec
+
+    runner = str(test.get("r", ""))
+    if runner not in COMPILE_OK and runner not in COMPILE_FAIL and runner not in RUNNERS_RUN:
+        return done("BLOCKED", f"BLOCKED:UNSUPPORTED_RUNNER runner={runner or '<none>'}")
+
+    # Way gating comes after the runner-support check so unsupported
+    # runners stay BLOCKED (never silently SKIPPED), while executable
+    # runners that are ineligible for --way skip without compiling.
+    ineligible, why = way_ineligible(test, way)
+    if ineligible:
+        return done("SKIPPED", f"SKIPPED:WAY_NA {why} way={way}")
+
+    ghcsource = Path(args.ghcsource)
+    suite_dir = suite_dir_of(ghcsource, test)
+    if not suite_dir.is_dir():
+        return done("SKIPPED", f"SKIPPED:MISSING_SUITE_DIR {suite_dir}")
+
+    scratch = Path(tempfile.mkdtemp(prefix="matrix-", dir=str(out_dir / ".scratch")))
+    try:
+        staged = stage_sources(suite_dir, test, scratch, ghcsource)
+        name = str(test.get("n", test.get("name", "")))
+        hs_staged = [s for s in staged if s.suffix in (".hs", ".lhs")]
+        # Non-Haskell compiler inputs (testlib c_src: .c/.s/.cmm/.o) are
+        # staged verbatim and passed to GHC, which drives gcc/as for them.
+        # Files already named positionally in hc_extra are not duplicated.
+        # Arch-variant inputs (CallConv_x86_64.s vs CallConv_aarch64.s,
+        # selected upstream via when(arch(...))) are filtered to the host.
+        hc_names = set((test.get("hc") or "").split()
+                       if isinstance(test.get("hc"), str) else [])
+        c_inputs = [s for s in staged
+                    if s.suffix in (".c", ".s", ".S", ".cmm", ".o", ".a")
+                    and s.name not in hc_names
+                    and _arch_match(s.name)]
+        if not hs_staged:
+            return done("SKIPPED", "SKIPPED:NO_HASKELL_SOURCE staging found no .hs/.lhs")
+        # Test-level extra flags (catalog "hc") and extra run opts ("ro").
+        # Naive whitespace split; dynamic forms stay unexpanded and are
+        # ignored. For non-compile runners (ghci_script, ...) "hc" may name
+        # a script instead of flags, but those runners never reach argv
+        # construction (BLOCKED above).
+        hc_extra = [str(x) for x in ((test.get("hc") or "").split()
+                                     if isinstance(test.get("hc"), str) else [])]
+        ro_extra = [str(x) for x in ((test.get("ro") or "").split()
+                                     if isinstance(test.get("ro"), str) else [])]
+        has_stdin, ignore_stdout, ignore_stderr, combined = io_flags(test)
+
+        def primary_source() -> Path:
+            """The single-module source, mirroring testlib's srcname choice."""
+            for s in hs_staged:
+                if s.stem == name or s.name == name:
+                    return s
+            return hs_staged[0]
+
+        def top_source() -> Path | None:
+            """The multi-module top file (catalog "mm"), if it was staged."""
+            top = str(test.get("mm") or test.get("top_module", "") or "")
+            if not top:
+                return None
+            for s in hs_staged:
+                if s.name == top or s.stem == top or s.stem == Path(top).stem:
+                    return s
+            return None
+
+        def extra_mod_sources(exclude: Path | None) -> list[Path]:
+            mc = test.get("mc")
+            mods: list[str] = []
+            if isinstance(mc, list):
+                mods = [str(m) for m in mc if m]
+            elif isinstance(mc, str) and mc:
+                mods = [mc]
+            out = []
+            for mod in mods:
+                for s in hs_staged:
+                    if s.name == mod or s.stem == mod or s.stem == Path(mod).stem:
+                        if s != exclude and s not in out:
+                            out.append(s)
+            return out
+
+        native = args.target in NATIVE_ORACLE_TARGETS
+        way_flags = WAY_HC_FLAGS.get(way, [])
+        baseline = NATIVE_BASELINE_FLAGS if native else []
+        # The linked program is named after the test (upstream ``-o <name>``)
+        # so run-phase diagnostics carry the golden program-name prefix.
+        prog_name = name.replace("/", "_").replace("\\", "_")
+
+        def ghc_compile_argv(mode: str, sources: list[Path],
+                             link: bool) -> list[str]:
+            """Build the compile argv for one invocation.
+
+            ``mode`` mirrors testlib.simple_build's ``to_do``: ``-c`` for
+            single-module compile (never links, so non-``Main`` modules
+            emit ``.o``/``.hi`` instead of failing the link), ``--make``
+            for multi-module tops, and ``link`` for a plain link of the
+            named sources (``-o`` names the test-named program). ``--make``
+            without ``-o`` compiles without linking for non-``Main`` tops,
+            exactly like upstream ``multimod_compile``.
+            """
+            if native:
+                argv = ([args.compiler] + baseline + way_flags + hc_extra)
+            else:
+                argv = [args.compiler, "--target", args.target, "--way", way,
+                        *hc_extra]
+            if mode == "--make":
+                argv += ["--make"]
+            elif mode == "-c":
+                argv += ["-c"]
+            # Relative names with cwd=scratch: diagnostics show
+            # suite-relative paths like the goldens.
+            argv += [p.name for p in sources] + [p.name for p in c_inputs]
+            if link:
+                argv += ["-o", prog_name]
+            return argv
+
+        def run_compile(argv: list[str]) -> tuple[int | None, str, str] | dict:
+            env = {"TMPDIR": str(scratch), "HOME": str(scratch),
+                   "PATH": os.environ.get("PATH", "")}
+            rc, out, err = run_bounded(argv, scratch, args.test_timeout,
+                                       env=env)
+            if rc is None:
+                return done("BLOCKED", f"BLOCKED:SPAWN_FAILED {err}")
+            if rc == 124:
+                return done("FAIL:COMPILE_TIMEOUT",
+                            f"compile timeout after {args.test_timeout}s",
+                            actual_exit=124)
+            return (rc, out, err)
+
+        # -- compile action(s) --
+        top = top_source()
+        multi = top is not None or bool(extra_mod_sources(None))
+        if runner in COMPILE_FAIL or runner in COMPILE_OK:
+            link = runner in ("compile_and_link", "compile_artifact")
+            if multi:
+                # Mirror testlib extras_build: precompile helper modules
+                # with -c, then --make the top (or -c the primary source
+                # when no top module is recorded).
+                prim = primary_source()
+                for mod_src in extra_mod_sources(top or prim):
+                    res = run_compile(ghc_compile_argv("-c", [mod_src], False))
+                    if isinstance(res, dict):
+                        return res
+                    if res[0] != 0:
+                        tail = ((res[1] + res[2]).strip().splitlines()
+                                or ["helper compile failed"])[-1]
+                        return done("FAIL:COMPILE",
+                                    f"helper {mod_src.name}: {snippet(tail.strip(), 200)}",
+                                    actual_exit=res[0])
+                if top is not None:
+                    # Compile-only --make carries no -o: non-Main tops
+                    # compile to .o/.hi without linking, like upstream.
+                    res = run_compile(ghc_compile_argv("--make", [top], False))
+                else:
+                    res = run_compile(ghc_compile_argv("-c", [prim], False))
+            else:
+                # Single-module: -c (never link), so non-Main modules
+                # compile to .o/.hi like upstream testlib.simple_build.
+                res = run_compile(ghc_compile_argv("-c", [primary_source()], link))
+            if isinstance(res, dict):
+                return res
+            rc, out, err = res
+        else:
+            # -- run runners: link the program --
+            if multi:
+                prim = primary_source()
+                for mod_src in extra_mod_sources(top or prim):
+                    res = run_compile(ghc_compile_argv("-c", [mod_src], False))
+                    if isinstance(res, dict):
+                        return res
+                    if res[0] != 0:
+                        tail = ((res[1] + res[2]).strip().splitlines()
+                                or ["helper compile failed"])[-1]
+                        return done("FAIL:COMPILE",
+                                    f"helper {mod_src.name}: {snippet(tail.strip(), 200)}",
+                                    actual_exit=res[0])
+                link_srcs = [top] if top is not None else [prim]
+                res = run_compile(ghc_compile_argv("--make", link_srcs, True))
+            else:
+                # Plain link of the staged sources (no -c/--make flag),
+                # mirroring testlib's '-o <name>' to_do for run runners.
+                res = run_compile(
+                    ghc_compile_argv("link", hs_staged, True))
+            if isinstance(res, dict):
+                return res
+            rc, out, err = res
+        if runner in COMPILE_FAIL:
+            # Failure to compile is the expected outcome; an unexpected
+            # successful compile is the failure mode.
+            if rc == 0:
+                return done(classify_result("FAIL", test, way),
+                            "FAIL:UNEXPECTED_COMPILE_SUCCESS compiled cleanly",
+                            actual_exit=rc)
+            verdict, detail = check_compile_stderr(suite_dir, name, err, out)
+            if verdict != "PASS":
+                return done(classify_result("FAIL", test, way),
+                            f"FAIL:STDERR_MISMATCH {detail}",
+                            actual_exit=rc)
+            return done(classify_result("PASS", test, way),
+                        "correctly rejected: " + detail,
+                        actual_exit=rc)
+        if rc != 0:
+            tail = ((out + err).strip().splitlines() or ["compile failed"])[-1]
+            detail = snippet(tail.strip(), 200)
+            if classify_result("FAIL", test, way) == "EXPECTED_BROKEN":
+                return done("EXPECTED_BROKEN", detail, actual_exit=rc,
+                            raw_verdict="FAIL:COMPILE")
+            return done("FAIL:COMPILE", detail, actual_exit=rc)
+        if runner in COMPILE_OK:
+            verdict, detail = check_compile_stderr(suite_dir, name, err, out)
+            if verdict != "PASS":
+                return done(classify_result("FAIL", test, way),
+                            f"FAIL:STDERR_MISMATCH {detail}", actual_exit=rc)
+            return done(classify_result("PASS", test, way),
+                        "compile ok" + (f" ({detail})" if detail != "no stderr oracle" else ""),
+                        actual_exit=rc)
+        # -- run action --
+        if runner == "warn_and_run":
+            # Upstream checks the compile stderr against the .ghc.stderr
+            # golden in addition to running the program.
+            ghc_expected, ghc_oracle = expected_output(
+                suite_dir, name, "ghc.stderr")
+            if ghc_oracle is not None and not stderr_match(out + err, ghc_expected):
+                return done(classify_result("FAIL", test, way),
+                            f"FAIL:STDERR_MISMATCH vs {ghc_oracle}",
+                            actual_exit=rc)
+        prog = scratch / prog_name
+        if not prog.exists():
+            return done("FAIL:COMPILE", "no program emitted", actual_exit=rc)
+        stdin_data = None
+        stdin_path = scratch / f"{name}.stdin"
+        if stdin_path.is_file():
+            stdin_data = stdin_path.read_bytes()
+        elif has_stdin:
+            # Upstream feeds opts.stdin (often the named source itself,
+            # e.g. set_stdin("<name>.hs")); the catalog only records that
+            # stdin is set, so fall back to the primary source.
+            try:
+                stdin_data = primary_source().read_bytes()
+            except OSError:
+                stdin_data = None
+        # Upstream runs './<name>' with cwd=testdir; invoke the same way so
+        # the RTS program-name prefix in run stderr matches the goldens.
+        prog_argv = ["./" + prog_name] + ro_extra + WAY_RTS_FLAGS.get(way, [])
+        env = {"TMPDIR": str(scratch), "HOME": str(scratch),
+               "PATH": os.environ.get("PATH", "")}
+        if combined:
+            # Upstream merges run stderr into stdout (single stream).
+            rc2, out2, err2 = run_bounded(prog_argv, scratch, args.test_timeout,
+                                          stdin_data=stdin_data, env=env)
+            out2 = out2 + err2
+            err2 = ""
+        else:
+            rc2, out2, err2 = run_bounded(prog_argv, scratch, args.test_timeout,
+                                          stdin_data=stdin_data, env=env)
+        if rc2 is None:
+            return done("BLOCKED", f"BLOCKED:SPAWN_FAILED {err2}")
+        if rc2 == 124:
+            return done("FAIL:RUNTIME", f"runtime timeout after {args.test_timeout}s",
+                        actual_exit=124)
+        expect_exit = test.get("ec", 0)
+        try:
+            expect_exit = int(expect_exit)
+        except (TypeError, ValueError):
+            expect_exit = 0
+        verdict, detail = check_oracle(
+            suite_dir, name, rc2, out2, err2,
+            expected_exit=expect_exit,
+            ignore_stdout=ignore_stdout, ignore_stderr=ignore_stderr)
+        if verdict == "PASS":
+            status = classify_result("PASS", test, way)
+            # classify_result maps gated PASS -> UNEXPECTED_PASS.
+            return done(status, detail, actual_exit=rc2)
+        kind = verdict.split(":")[0]  # FAIL
+        status = classify_result(kind, test, way)
+        if status in ("EXPECTED_BROKEN", "UNEXPECTED_PASS"):
+            return done(status, detail, actual_exit=rc2, raw_verdict=verdict)
+        return done(verdict, detail, actual_exit=rc2)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------
+# Driver
+# --------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--catalog", required=True, help="catalog JSON path")
+    ap.add_argument("--ghcsource", "--ghc-source", dest="ghcsource", required=True,
+                    help="pinned GHC source root")
+    ap.add_argument("--target", required=True, help="matrix target (e.g. jvm)")
+    ap.add_argument("--compiler", required=True, help="compiler frontend command")
+    ap.add_argument("--way", default="normal", help="matrix way (default normal)")
+    ap.add_argument("--commit", default="UNBOUND",
+                    help="implementation commit key for matrix-run grouping")
+    ap.add_argument("--band", action="append", default=[],
+                    help="band filter (repeatable, comma-separated; 01..16, order, or id)")
+    ap.add_argument("--suite", action="append", default=[],
+                    help="suite filter (repeatable, comma-separated)")
+    ap.add_argument("--shard", default=None, help="shard I/M (1-based)")
+    ap.add_argument("--limit", type=int, default=None, help="max tests to run")
+    ap.add_argument("--runner-types", default=None,
+                    help="comma-separated catalog runner actions (r field)")
+    ap.add_argument("--out-dir", required=True, help="per-test result directory")
+    ap.add_argument("--jobs", type=int, default=2, help="parallel workers")
+    ap.add_argument("--test-timeout", type=int, default=30,
+                    help="seconds per compile/run action")
+    ap.add_argument("--resume", action="store_true",
+                    help="skip tests already in result.json/outcomes.jsonl")
+    ap.add_argument("--ingest-into", default=None,
+                    help="merge outcomes into this pixel-matrix run store JSON")
+    return ap
+
+
+def write_result(out_dir: Path, rec: dict) -> None:
+    d = out_dir / rec["id"].replace(":", "__")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "result.json").write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n",
+                                   encoding="utf-8")
+    # Crash-safe checkpoint stream: one JSONL line per finished test.
+    with open(out_dir / "outcomes.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"id": rec["id"], "status": rec.get("status", "NOT_RUN"),
+                             "detail": rec.get("detail", "")},
+                            sort_keys=True) + "\n")
+
+
+def read_outcomes_jsonl(out_dir: Path) -> dict[str, dict]:
+    """Map of test id -> checkpoint line for resumed runs (tolerates junk)."""
+    done: dict[str, dict] = {}
+    p = out_dir / "outcomes.jsonl"
+    if not p.is_file():
+        return done
+    try:
+        with open(p, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict) and obj.get("id"):
+                    done[obj["id"]] = obj
+    except OSError:
+        return done
+    return done
+
+
+def read_result(out_dir: Path, tid: str) -> dict | None:
+    p = out_dir / tid.replace(":", "__") / "result.json"
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def _commit_of(args) -> str:
+    return str(getattr(args, "commit", None) or "UNBOUND")
+
+
+def matrix_run_doc(catalog_path: Path, args, records: list[dict]) -> dict:
+    """Shard-shaped doc for ``ingest --matrix-run`` (commit/target/way)."""
+    outcomes = {}
+    for rec in records:
+        outcomes[rec["id"]] = rec.get("status", "NOT_RUN")
+    return {
+        "commit": _commit_of(args),
+        "target": args.target,
+        "way": args.way,
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ghc_rev": str(Path(args.ghcsource).name),
+        "shard": getattr(args, "shard", None) or "full",
+        "outcomes": outcomes,
+    }
+
+
+def merge_run_store(store_path: Path, catalog_path: Path, args,
+                    records: list[dict]) -> dict:
+    outcomes = {}
+    for rec in records:
+        status = rec.get("status", "NOT_RUN")
+        outcomes[rec["id"]] = status
+    commit = _commit_of(args)
+    run_id = (f"matrix:{args.target}:{args.way}" if commit == "UNBOUND"
+              else f"matrix:{commit[:12]}:{args.target}:{args.way}")
+    run = {
+        "run_id": run_id,
+        "source": "matrix",
+        "commit": commit if commit != "UNBOUND" else "UNBOUND:matrix",
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "target": args.target,
+        "way": args.way,
+        "ghc_rev": str(Path(args.ghcsource).name),
+        "outcomes": outcomes,
+    }
+    store: dict
+    if store_path.is_file():
+        try:
+            store = json.loads(store_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            store = {}
+    else:
+        store = {}
+    store.setdefault("schema", SCHEMA)
+    store["catalog_sha256"] = file_sha256(Path(catalog_path))
+    runs = store.setdefault("runs", [])
+    # Replace any previous run with the same run_id.
+    runs[:] = [r for r in runs if r.get("run_id") != run["run_id"]]
+    runs.append(run)
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    store_path.write_text(json.dumps(store, separators=(",", ":")), encoding="utf-8")
+    return store
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    catalog = load_catalog(Path(args.catalog))
+    runner_types = [s for s in (args.runner_types or "").split(",") if s] if args.runner_types else []
+    tests = select_tests(catalog, args.band or [], args.suite or [], runner_types)
+    try:
+        tests = apply_shard(tests, args.shard)
+    except ValueError as exc:
+        print(f"matrix: {exc}", file=sys.stderr)
+        return 2
+    if args.limit is not None:
+        tests = tests[:max(0, args.limit)]
+
+    out_dir = Path(args.out_dir)
+    (out_dir / ".scratch").mkdir(parents=True, exist_ok=True)
+
+    records: list[dict] = []
+    skipped_resume = 0
+    pending: list[dict] = []
+    if args.resume:
+        streamed = read_outcomes_jsonl(out_dir)
+        for t in tests:
+            prev = read_result(out_dir, t["id"])
+            if prev is not None:
+                records.append(prev)
+                skipped_resume += 1
+            elif t["id"] in streamed:
+                # Checkpoint line exists but result.json is gone/corrupt:
+                # count as resumed with the streamed status, no re-execute.
+                records.append({"id": t["id"], "suite": t.get("s", ""),
+                                "name": t.get("n", ""), "runner": t.get("r", ""),
+                                "target": args.target, "way": args.way,
+                                "status": streamed[t["id"]].get("status", "NOT_RUN"),
+                                "detail": streamed[t["id"]].get("detail", ""),
+                                "elapsed_s": 0.0})
+                skipped_resume += 1
+            else:
+                pending.append(t)
+    else:
+        pending = list(tests)
+        # Fresh run: drop any stale checkpoint stream from an older campaign.
+        try:
+            (out_dir / "outcomes.jsonl").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    if pending:
+        workers = max(1, args.jobs)
+        with futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = {pool.submit(run_one, t, args, out_dir): t for t in pending}
+            for fut in futures.as_completed(futs):
+                try:
+                    rec = fut.result()
+                except Exception as exc:  # noqa: BLE001 -- never fake PASS
+                    t = futs[fut]
+                    rec = {"id": t["id"], "suite": t.get("s", ""),
+                           "name": t.get("n", ""), "runner": t.get("r", ""),
+                           "target": args.target, "way": args.way,
+                           "status": "BLOCKED",
+                           "detail": f"BLOCKED:HARNESS_EXCEPTION {exc!r}",
+                           "elapsed_s": 0.0}
+                write_result(out_dir, rec)
+                records.append(rec)
+
+    by_id = {t["id"]: i for i, t in enumerate(catalog.get("tests", []))}
+    records.sort(key=lambda r: by_id.get(r["id"], 1 << 30))
+    summary: dict[str, int] = {}
+    for rec in records:
+        summary[rec.get("status", "NOT_RUN")] = summary.get(rec.get("status", "NOT_RUN"), 0) + 1
+    report = {"schema": SCHEMA, "target": args.target, "way": args.way,
+              "tests": len(records), "resumed": skipped_resume,
+              "summary": summary, "results": records}
+    (out_dir / "summary.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
+                                          encoding="utf-8")
+    # Shard-shaped doc consumed losslessly by `ingest --matrix-run`.
+    (out_dir / "matrix-run.json").write_text(
+        json.dumps(matrix_run_doc(Path(args.catalog), args, records),
+                   separators=(",", ":")) + "\n", encoding="utf-8")
+    if args.ingest_into:
+        merge_run_store(Path(args.ingest_into), Path(args.catalog), args, records)
+    total_fail = sum(n for s, n in summary.items()
+                     if s.startswith("FAIL") or s == "UNEXPECTED_PASS")
+    print(f"matrix: tests={len(records)} resumed={skipped_resume} "
+          f"summary={json.dumps(summary, sort_keys=True)} out={out_dir}")
+    return 0 if total_fail == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
