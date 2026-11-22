@@ -215,6 +215,12 @@ public final class TVar {
   }
 
   /**
+   * Abort sentinel returned by {@link #applyWriteSingleCap} when the version
+   * check fails. Never mutated (the caller returns immediately).
+   */
+  static final List<Watch> COMMIT_ABORTED = List.of();
+
+  /**
    * Wave 33I: single-capability unwatched/watched commit write without
    * acquiring {@link #commitLock}. Valid only while
    * {@link RtsSwitchPoints#isSingleCapability()} holds on the single mounted
@@ -224,41 +230,38 @@ public final class TVar {
    * invalidation observes every committed write in release order.
    */
   boolean applyWriteSingleCap(long expectedVersion, Object newValue, List<Watch> deferred) {
-    return applyWriteSingleCap(expectedVersion, newValue, deferred, true);
+    return applyWriteSingleCap(expectedVersion, newValue, deferred, 4) != COMMIT_ABORTED;
   }
 
   /**
-   * Wave 29W: single-capability commit write with a caller-observed watcher
-   * census. When {@code watchersPresent} is false the caller just observed
-   * {@link #hasWatchers()} as false on this same thread with no intervening
-   * safepoint, allocation, or lock release, so no watcher can have appeared
-   * (every production insertion holds this TVar's {@code commitLock}, and no
-   * second carrier runs while single-capability holds) and the second
-   * volatile {@code watcherCount} read is skipped. When {@code
-   * watchersPresent} is true (or the W29W fast path is disabled) the exact
-   * Wave 33I protocol runs, including the re-read and the {@link RtsLock}
-   * drain. Publication order and the version check are identical either way.
+   * Wave 29W: single-capability commit write returning the drain list. The
+   * watcher census ({@code watcherCount}) is read strictly AFTER
+   * {@code VERSION.setRelease}: a pre-release read could miss a watcher
+   * registered by an off-carrier callback that invalidates single-capability
+   * mid-method, losing the wakeup. When watchers are observed post-release
+   * and {@code deferred} is null, a cold list sized by {@code census} (the
+   * caller's single write-mask census) is allocated and returned; the hot
+   * no-watcher path allocates nothing and returns {@code deferred} as-is.
+   * Returns {@link #COMMIT_ABORTED} when the version check fails.
    */
-  boolean applyWriteSingleCap(
-      long expectedVersion, Object newValue, List<Watch> deferred, boolean watchersPresent) {
+  List<Watch> applyWriteSingleCap(
+      long expectedVersion, Object newValue, List<Watch> deferred, int census) {
     if (version != expectedVersion) {
-      return false;
+      return COMMIT_ABORTED;
     }
     VALUE.setRelease(this, newValue);
     VERSION.setRelease(this, expectedVersion + 1);
-    if (!watchersPresent) {
-      return true;
-    }
     if (watcherCount == 0) {
-      return true;
+      return deferred;
     }
+    List<Watch> out = deferred != null ? deferred : new ArrayList<>(census);
     synchronized (RtsLock.LOCK) {
       while (!watchers.isEmpty()) {
-        deferred.add(watchers.pollFirst());
+        out.add(watchers.pollFirst());
       }
       watcherCount = 0;
     }
-    return true;
+    return out;
   }
 
   /**

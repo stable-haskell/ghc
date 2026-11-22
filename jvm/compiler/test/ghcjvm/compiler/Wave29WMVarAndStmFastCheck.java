@@ -696,6 +696,58 @@ public final class Wave29WMVarAndStmFastCheck {
     }
   }
 
+  /**
+   * Single-cap commit to a watched TVar with a cold (null) drain list: the
+   * waiter must wake with the committed value (no NPE, no lost wakeup). The
+   * mid-commit invalidation race itself cannot interleave deterministically
+   * on one thread, so this pins the fixed protocol's observable behavior:
+   * post-release census, cold allocation, drain, wake.
+   */
+  private static void stmColdDrain() {
+    Scheduler s = capScheduler("single");
+    List<String> t = new ArrayList<>();
+    try {
+      String tag = "w29w-colddrain";
+      TVar tv = Stm.newTVar(0, t);
+      Fiber waiter = s.newFiber(0);
+      waiter.mountedCap = cap0(s);
+      StmTxn txn = new StmTxn(t);
+      txn.read(tv);
+      check(tag + ": waiter parks",
+          txn.finish(waiter, true) == StmTxn.Outcome.RETRY
+              && waiter.state == FiberState.BLOCKED,
+          "state=" + waiter.state);
+      Fiber committer = mounted(s, cap0(s));
+      List<String> nt = noTrace();
+      Stm.Result<?> r =
+          Stm.atomicallyValue(committer, nt, wtxn -> {
+            wtxn.write(tv, 1);
+            return null;
+          });
+      check(tag + ": commit with cold drain", r.outcome == StmTxn.Outcome.COMMITTED,
+          "out=" + r.outcome);
+      drain(s);
+      check(tag + ": waiter woken",
+          waiter.state == FiberState.READY && waiter.blockedOn == null,
+          "state=" + waiter.state + " blockedOn=" + waiter.blockedOn);
+      Stm.Result<Integer> back =
+          Stm.atomicallyValue(waiter, t, rtxn -> {
+            int e = (Integer) rtxn.read(tv);
+            if (e <= 0) {
+              Stm.retry();
+            }
+            return e;
+          });
+      check(tag + ": waiter reads 1",
+          back.outcome == StmTxn.Outcome.COMMITTED && back.value == 1,
+          "out=" + back.outcome + " value=" + back.value);
+    } catch (Throwable th) {
+      check("w29w-colddrain: round", false, String.valueOf(th));
+    } finally {
+      RtsSwitchPoints.resetForTests();
+    }
+  }
+
   // ------------------------------------------------------------ throwTo + blocked
 
   /** Async throwTo cancels a parked MVar waiter; the queue stays clean. */
@@ -954,6 +1006,7 @@ public final class Wave29WMVarAndStmFastCheck {
     threadRing("single");
     stmBank("single");
     stmRetryRound("single");
+    stmColdDrain();
     asyncThrowToCancelsWaiter();
     blockedIndefinitely();
     casControl("single");
