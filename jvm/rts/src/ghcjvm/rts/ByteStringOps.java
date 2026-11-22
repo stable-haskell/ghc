@@ -51,6 +51,13 @@ final class ByteStringOps {
       Info fptrInfo,
       Info w8Info,
       boolean unpackedBs) {
+    // Up-front safepoint: allocation limits and pending async exceptions
+    // must be delivered on the reference STG path, exactly like every
+    // allocating helper in ListOps.
+    if (f == null || w8Info == null
+        || ListOps.yieldNow(f) || f.allocLimitEnabled || f.fuel <= 0) {
+      return NO_PROGRESS;
+    }
     long i;
     if (idxBox instanceof Con.W1 w) {
       i = w.w0;
@@ -91,14 +98,21 @@ final class ByteStringOps {
     if (n < 0 || i >= n) {
       return NO_PROGRESS;
     }
+    // The ForeignPtr owner (`bs`, boxed `fp`) must stay reachable across
+    // the raw read (JLS 12.6.2, INV-HEAP-002): neither is referenced again
+    // below, so without a fence C2/Graal could finalize the owner before
+    // the read completes. Mirrors Haskell's `withForeignPtr` `touch#`.
     byte b;
     try {
       b = contents.readInt8Off(i);
     } catch (RuntimeException e) {
       return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
     }
     f.r[0] = new Con.W1(w8Info, b & 0xFFL);
     AllocationCharge.chargeAfterSuccess(f, w8Info.chargeBytes);
+    f.fuel--;
     return DONE;
   }
 }

@@ -1090,6 +1090,27 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
         true);
     check(qst == NO_PROGRESS && q.r[0] == "sentinel-r0", "w34q-bsindex-packed-as-unpacked",
         "st=" + qst);
+    // Safepoint guards decline so limits and async exceptions are delivered
+    // on the reference STG path; registers stay untouched.
+    Fiber m = freshFiber(s);
+    m.allocLimitEnabled = true;
+    int mst = ghcjvm.rts.ThreadObserveOps.byteStringIndexEvaluated(
+        m, b.bs, new Con.W1(b.idxInfo, 0L), b.bsInfo, b.fptrInfo, b.w8Info,
+        false);
+    check(mst == NO_PROGRESS && m.r[0] == "sentinel-r0",
+        "w34q-bsindex-alloc-limit", "st=" + mst);
+    Fiber z = freshFiber(s);
+    z.fuel = 0;
+    int zst = ghcjvm.rts.ThreadObserveOps.byteStringIndexEvaluated(
+        z, b.bs, new Con.W1(b.idxInfo, 0L), b.bsInfo, b.fptrInfo, b.w8Info,
+        false);
+    check(zst == NO_PROGRESS && z.r[0] == "sentinel-r0",
+        "w34q-bsindex-no-fuel", "st=" + zst);
+    // A successful read consumes exactly one fuel unit.
+    Fiber y = freshFiber(s);
+    long fuelBefore = y.fuel;
+    check(readByte(y, b, 1, false, b.bs) == 20L && y.fuel == fuelBefore - 1,
+        "w34q-bsindex-fuel-charge", "fuel=" + y.fuel);
     // Runtime kill switch declines even fully evaluated inputs.
     String prev = System.getProperty("ghcjvm.w34q.disable");
     System.setProperty("ghcjvm.w34q.disable", "true");
