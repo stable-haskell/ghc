@@ -6889,8 +6889,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7021,6 +7021,17 @@ check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver and 
 	  native-hs/llvm-bitcode/MstgToLlvmBitcodeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-chk" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-check"
+
+check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelope, driver pipeline, and JVM/CIL backend bridge suite (2,144 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check"; \
+	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check" +RTS -N4 -M2048m -RTS --java "$(JAVA_HOME)/bin/java" --javap "$(JAVA_HOME)/bin/javap"
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
