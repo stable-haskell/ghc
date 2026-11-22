@@ -1,0 +1,269 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Unit-wide Tarjan @DeclSCC@ builder: the file-dissolving heart of the
+-- frontend.
+--
+-- Two waves, mirroring what @GHC.Tc.Module@ already does inside one
+-- file, lifted across the whole unit:
+--
+-- * __Wave 1 (type\/class\/instance header graph):__ Tarjan SCCs over
+--   @data@\/@newtype@\/@type@ declarations across __all__ files, so
+--   @ModuleA.Tree@ referencing @ModuleB.Forest@ and back forms a single
+--   @TypeDeclSCC [ModuleA.Tree, ModuleB.Forest]@ with zero @.hs-boot@.
+-- * __Wave 2 (value 'DeclSCC' graph with type-signature cut-points):__
+--   both the __full__ value dependency DAG (needed for unfolding
+--   inlining and transitive Template Haskell splice cones) and the
+--   __typecheck cut-point__ graph, in which an edge @caller -> callee@
+--   is dropped whenever the callee carries an explicit top-level
+--   signature (the signature is published into the sealed signature
+--   environment up front, so the caller typechecks concurrently with
+--   the callee's right-hand side).
+--
+-- 'verifyBoot' checks legacy @.hs-boot@ files as redundant assertions:
+-- every boot signature must match the implementation, or the unit
+-- fails loudly.
+module DeclSccGraph
+  ( typeSccGraph
+  , valueGraphFull
+  , valueGraphCut
+  , sccsOf
+  , sccLayers
+  , condensationDepth
+  , typecheckDepth
+  , spliceCone
+  , BootMismatch (..)
+  , verifyBoot
+  ) where
+
+import Data.Graph (SCC (..), stronglyConnComp)
+import Data.List (nub, sort)
+import Data.Map.Strict (Map)
+import Data.Maybe (fromMaybe)
+import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
+
+import SurfaceSyntax
+import UnitSymbolResolver
+
+-- ------------------------------------------------------------ Wave 1: types
+
+-- | Resolve one surface type constructor occurring in 'ModName' to a
+-- unit type 'QName' ('Nothing' for primitives and parameters).
+resolveTypeRef :: ResolvedUnit -> ModName -> [Name] -> Name -> Maybe QName
+resolveTypeRef ru mo params n =
+  let (mq, occ) = splitQualLocal n
+  in case mq of
+    Just q
+      | Map.member (q, occ) (ruTypes ru) -> Just (q, occ)
+      | otherwise -> Nothing
+    Nothing
+      | occ `elem` ["Int", "Bool", "Char"] -> Nothing
+      | occ `elem` params -> Nothing
+      | Map.member (mo, occ) (ruTypes ru) -> Just (mo, occ)
+      | otherwise -> case [ q | q@(_, o) <- Map.keys (ruTypes ru), o == occ ] of
+          [q] -> Just q
+          _ -> Nothing
+
+-- | Type references of one type declaration (constructor argument
+-- types plus synonym bodies).
+typeDeclRefs :: ResolvedUnit -> QName -> [QName]
+typeDeclRefs ru q = case Map.lookup q (ruTypes ru) of
+  Nothing -> []
+  Just rt ->
+    let argTys = concatMap snd (rtCons rt)
+        synTys = case rtKind rt of
+          TkSynonym (Just t) -> [t]
+          _ -> []
+    in nub (concatMap (tyRefs (rtParams rt)) (argTys ++ synTys))
+  where
+    tyRefs params t = case t of
+      TVar _ -> []
+      TCon n -> maybe [] (: []) (resolveTypeRef ru (fst q) params n)
+      TApp a b -> tyRefs params a ++ tyRefs params b
+      TFun a b -> tyRefs params a ++ tyRefs params b
+      TList a -> tyRefs params a
+      TForall vs b -> tyRefs (vs ++ params) b
+
+-- | Wave-1 graph: every declared type maps to the types it mentions.
+-- Unknown type constructors fail loudly (they are 'ResError'-shaped
+-- 'String's so 'WorkStealingDriver' can report them uniformly).
+typeSccGraph :: ResolvedUnit -> Either String (Map QName [QName])
+typeSccGraph ru =
+  let keys = Map.keys (ruTypes ru)
+      known q = Map.member q (ruTypes ru)
+      edge q =
+        let refs = typeDeclRefs ru q
+            bad = filter (not . known) refs
+        in if null bad
+          then Right (q, refs)
+          else Left ("unknown type(s) " ++ show bad ++ " in declaration of " ++ show q)
+  in Map.fromList <$> mapM edge keys
+
+-- ------------------------------------------------------------ Wave 2: values
+
+-- | The full value dependency DAG: every reference, signatures
+-- ignored. Needed for unfolding\/inlining ('H_sem' summaries join at
+-- @Core2Core@ time) and for transitive splice cones.
+valueGraphFull :: ResolvedUnit -> Map QName [QName]
+valueGraphFull ru =
+  Map.map (\rv -> sort (nub (rvRefs rv ++ spliceDeps rv))) (ruValues ru)
+  where
+    spliceDeps rv = case rvSpliceTarget rv of
+      Nothing -> []
+      Just tq -> [tq]
+
+-- | The typecheck cut-point graph: edges into explicitly-signed
+-- callees are dropped, because the caller's checking only needs the
+-- already-sealed signature, never the callee's right-hand side.
+-- Splice edges survive the cut: @$(s)@ needs @s@'s evaluated code (a
+-- staging dependency), never just its type.
+valueGraphCut :: ResolvedUnit -> Map QName [QName]
+valueGraphCut ru =
+  let full = valueGraphFull ru
+      signed = Set.fromList [ q | (q, rv) <- Map.toList (ruValues ru)
+                                , hasSig rv ]
+      spliceOf q = case Map.lookup q (ruValues ru) of
+        Just rv -> case rvSpliceTarget rv of
+          Just tq -> [tq]
+          Nothing -> []
+        Nothing -> []
+  in Map.mapWithKey
+      (\q deps -> filter (\d -> Set.notMember d signed || d `elem` spliceOf q) deps)
+      full
+  where
+    hasSig rv = case rvSig rv of
+      Just _ -> True
+      Nothing -> False
+
+-- | Minimal Tarjan SCCs of a dependency graph. Singletons and cycles
+-- alike; each member list is sorted for determinism.
+sccsOf :: Map QName [QName] -> [[QName]]
+sccsOf graph =
+  [ sort members
+  | scc <- stronglyConnComp nodes
+  , let members = case scc of
+          AcyclicSCC v -> [v]
+          CyclicSCC vs -> vs
+  ]
+  where
+    nodes = [(v, v, deps) | (v, deps) <- Map.toList graph]
+
+-- | Kahn layering of the SCC condensation DAG: layer @0@ holds the
+-- SCCs with no dependencies; every later layer depends only on
+-- earlier ones. The layering is iterative (no lazy knot), so it
+-- cannot blackhole on deep graphs.
+sccLayers :: Map QName [QName] -> [[[QName]]]
+sccLayers graph = map (map (atSccList sccs)) (kahn deps idxs)
+  where
+    sccs = sccsOf graph
+    idxs = [0 .. length sccs - 1]
+    sccOf = Map.fromList [(v, i) | (i, vs) <- zip [0 :: Int ..] sccs, v <- vs]
+    atScc :: QName -> Int
+    atScc q = case Map.lookup q sccOf of
+      Just i -> i
+      Nothing -> 0
+    atSccList :: [a] -> Int -> a
+    atSccList xs i = case drop i xs of
+      (x : _) -> x
+      [] -> error "sccLayers: index out of range"
+    deps :: Int -> [Int]
+    deps i = nub
+      [ atScc d
+      | v <- atSccList sccs i
+      , d <- maybe [] id (Map.lookup v graph)
+      , Map.member d sccOf
+      , atScc d /= i
+      ]
+    kahn :: (Int -> [Int]) -> [Int] -> [[Int]]
+    kahn dep remaining
+      | null remaining = []
+      | null ready = error "sccLayers: cycle in condensation (impossible)"
+      | otherwise = ready : kahn dep [ i | i <- remaining, i `notElem` ready ]
+      where
+        ready = [ i | i <- remaining, all (`notElem` remaining) (dep i) ]
+
+-- | Longest path (in SCCs) through the condensation DAG of a
+-- dependency graph. A chain of @n@ singletons has depth @n@; @n@
+-- mutually independent singletons have depth @1@.
+condensationDepth :: Map QName [QName] -> Int
+condensationDepth graph = length (sccLayers graph)
+
+-- | Typecheck depth over the __cut__ graph: with an explicit signature
+-- on every binding the depth is @1@ (everything checks concurrently);
+-- with no signatures it is the full inference-chain depth.
+typecheckDepth :: ResolvedUnit -> Int
+typecheckDepth = condensationDepth . valueGraphCut
+
+-- | Transitive value cone of a splice target over the __full__ graph:
+-- the minimal set of 'DeclSCC's the splice fences on (never the whole
+-- module or unit). Includes the target itself.
+spliceCone :: ResolvedUnit -> QName -> Set QName
+spliceCone ru target = go Set.empty [target]
+  where
+    graph = valueGraphFull ru
+    go seen [] = seen
+    go seen (q : qs)
+      | q `Set.member` seen = go seen qs
+      | otherwise = go (Set.insert q seen) (fromMaybe [] (Map.lookup q graph) ++ qs)
+
+-- ------------------------------------------------------------ .hs-boot verifier
+
+-- | One legacy @.hs-boot@ incompatibility. Boot files are redundant
+-- compatibility assertions: any mismatch refuses the unit loudly.
+data BootMismatch = BootMismatch
+  { bmMod :: ModName
+  , bmMsg :: String
+  } deriving (Eq, Show)
+
+-- | Check every boot declaration against the implementation: abstract
+-- @data@ names must exist as @data@\/@newtype@, and boot signatures
+-- must be byte-identical (after canonical pretty-printing) to the
+-- implementation signatures. Missing implementation signatures fail:
+-- a boot assertion about an unsigned binding proves nothing.
+verifyBoot :: ResolvedUnit -> ModName -> [BootDecl] -> Either [BootMismatch] ()
+verifyBoot ru mo boots =
+  case concatMap check boots of
+    [] -> Right ()
+    es -> Left es
+  where
+    mism s = [BootMismatch mo s]
+    check (BData t) = case Map.lookup (mo, t) (ruTypes ru) of
+      Just rt -> case rtKind rt of
+        TkSynonym _ -> mism ("boot `data " ++ t ++ "` is a type synonym in " ++ mo)
+        _ -> []
+      Nothing -> mism ("boot `data " ++ t ++ "` has no implementation in " ++ mo)
+    check (BNewtype t) = case Map.lookup (mo, t) (ruTypes ru) of
+      Just rt -> case rtKind rt of
+        TkNewtype -> []
+        _ -> mism ("boot `newtype " ++ t ++ "` is not a newtype in " ++ mo)
+      Nothing -> mism ("boot `newtype " ++ t ++ "` has no implementation in " ++ mo)
+    check (BTypeSyn t) = case Map.lookup (mo, t) (ruTypes ru) of
+      Just rt -> case rtKind rt of
+        TkSynonym _ -> []
+        _ -> mism ("boot synonym `" ++ t ++ "` is not a synonym in " ++ mo)
+      Nothing -> mism ("boot synonym `" ++ t ++ "` has no implementation in " ++ mo)
+    check (BSig v t) = case Map.lookup (mo, v) (ruValues ru) of
+      Nothing -> mism ("boot signature `" ++ v ++ "` has no implementation in " ++ mo)
+      Just rv -> case rvSig rv of
+        Nothing -> mism ("boot signature `" ++ v ++ "` has no matching"
+          ++ " implementation signature in " ++ mo ++ " (unsigned binding)")
+        Just impl
+          | ppTy impl == ppTy t -> []
+          | otherwise -> mism ("boot signature mismatch for `" ++ v ++ "` in " ++ mo
+              ++ ": boot says `" ++ ppTy t ++ "`, implementation says `" ++ ppTy impl ++ "`")
+
+-- | Canonical pretty-printing for signature comparison (whitespace-
+-- and parenthesis-insensitive by construction: 'parseTy' never retains
+-- either).
+ppTy :: Ty -> String
+ppTy t = case t of
+  TVar v -> v
+  TCon c -> c
+  TApp a b -> ppTy a ++ " " ++ ppAtom b
+  TFun a b -> ppAtom a ++ " -> " ++ ppTy b
+  TList a -> "[" ++ ppTy a ++ "]"
+  TForall vs b -> "forall " ++ unwords vs ++ ". " ++ ppTy b
+  where
+    ppAtom x@(TFun _ _) = "(" ++ ppTy x ++ ")"
+    ppAtom x@(TForall _ _) = "(" ++ ppTy x ++ ")"
+    ppAtom x = ppTy x

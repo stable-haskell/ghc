@@ -1,0 +1,1347 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Multi-file Haskell subset lexer\/parser with a concurrent unit driver.
+--
+-- Parsing strategy: comments are stripped (preserving newlines and
+-- column positions), the file is split into top-level blocks (a block
+-- starts at every line whose first character is non-space), and each
+-- block is parsed independently. Multi-clause bindings are consecutive
+-- 'DVal' blocks with the same name, merged here. Indented continuations
+-- (constructor lists, @where@ method bodies, @case@ alternatives, @let@
+-- bindings) stay inside their block.
+--
+-- 'parseUnitParallel' parses every file of a unit on its own lightweight
+-- thread ('Control.Concurrent.forkIO') and returns results in input
+-- order, so a 400-file unit saturates all capabilities during @Parse@.
+module ParallelUnitParser
+  ( ParseError (..)
+  , parseModuleText
+  , parseBootText
+  , parseUnitParallel
+  ) where
+
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
+
+import SurfaceSyntax
+
+-- | A parse failure naming the file and the complaint.
+data ParseError = ParseError
+  { peFile :: String
+  , peMsg :: String
+  } deriving (Eq, Show)
+
+-- ------------------------------------------------------------ tokens
+
+data Tok
+  = TIdent String
+  | TSym String
+  | TInt Integer
+  | TChar Char
+  | TStr String
+  | TNewline
+  deriving (Eq, Show)
+
+keywords :: [String]
+keywords =
+  [ "module", "where", "import", "qualified", "as", "hiding"
+  , "data", "newtype", "type", "class", "instance", "deriving"
+  , "let", "in", "case", "of", "if", "then", "else"
+  , "forall", "infix", "infixl", "infixr"
+  ]
+
+-- | Strip @--@ and nestable @{- -}@ comments, preserving newlines and
+-- column positions (comment characters become spaces).
+stripComments :: String -> String
+stripComments = go (0 :: Int)
+  where
+    go _ [] = []
+    -- Pragma brackets are preserved literally; they are not comments.
+    go 0 ('{':'-':'#':cs) = '{' : '-' : '#' : go 0 cs
+    go d ('-':'-':cs) | d == 0 = ' ' : ' ' : goLine d cs
+    go d ('{':'-':cs) = ' ' : ' ' : go (d + 1) cs
+    go d ('-':'}':cs) | d > 0 = ' ' : ' ' : go (d - 1) cs
+    go d ('"':cs) | d == 0 = '"' : goStr cs
+    go d ('\'':cs) | d == 0 = '\'' : goChar cs
+    go d (c:cs)
+      | d > 0 = (if c == '\n' then '\n' else ' ') : go d cs
+      | otherwise = c : go d cs
+    goLine _ [] = []
+    goLine d ('\n':cs) = '\n' : go d cs
+    goLine d (_:cs) = ' ' : goLine d cs
+    goStr [] = []
+    goStr ('\\':c:cs) = '\\' : c : goStr cs
+    goStr ('"':cs) = '"' : stripComments cs
+    goStr ('\n':cs) = '\n' : goStr cs
+    goStr (c:cs) = c : goStr cs
+    goChar [] = []
+    goChar ('\\':c:cs) = '\\' : c : goChar cs
+    goChar ('\'':cs) = '\'' : stripComments cs
+    goChar ('\n':cs) = '\n' : goChar cs
+    goChar (c:cs) = c : goChar cs
+
+-- | Split into top-level blocks: a new block starts at each line whose
+-- first character is non-space. Blank lines attach to the current block.
+-- So does a column-0 line following an open @class@\/@instance ... where@
+-- header (the header's own line ends with the word @where@ and no body
+-- line has attached yet): layout-style column-0 method bodies belong to
+-- their header, exactly like indented ones. Anything else at column 0
+-- starts a new block.
+splitBlocks :: String -> [String]
+splitBlocks src = reverse (map (unlines . reverse) (go [] [] (lines src)))
+  where
+    go cur acc [] = (if null cur then acc else cur : acc)
+    go cur acc (l:ls)
+      | null cur && all isSpace l = go cur acc ls
+      | startsBlock l && not (attaches cur) =
+          go [l] (if null cur then acc else cur : acc) ls
+      | otherwise = go (l : cur) acc ls
+    startsBlock l = case l of
+      (c : _) -> not (isSpace c)
+      [] -> False
+    attaches cur = case (reverse cur, cur) of
+      ((firstLine : _), (prevLine : _)) ->
+        isClassInstLine firstLine && endsWithWhere prevLine
+      _ -> False
+    isClassInstLine l = case words l of
+      ("class" : _) -> True
+      ("instance" : _) -> True
+      _ -> False
+    endsWithWhere l = case reverse (words l) of
+      ("where" : _) -> True
+      _ -> False
+
+tokenize :: String -> [Tok]
+tokenize [] = []
+tokenize ('\n':cs) = TNewline : tokenize cs
+tokenize ('{':'-':'#':cs) = TSym "{-#" : tokenize cs
+tokenize ('#':'-':'}':cs) = TSym "#-}" : tokenize cs
+tokenize (c:cs)
+  | isSpace c = tokenize cs
+  | isAlpha c || c == '_' = lexIdent (c:cs)
+  | isDigit c = lexNum (c:cs)
+  | c == '"' = lexStr cs
+  | c == '\'' = lexChr cs
+  | c `elem` punct = TSym [c] : tokenize cs
+  | otherwise = lexSym (c:cs)
+  where
+    punct = "()[]{},;`" ++ "\\"
+
+lexNum :: String -> [Tok]
+lexNum s =
+  let (ds, rest) = span isDigit s
+  in TInt (foldl (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
+    : tokenize rest
+
+lexStr :: String -> [Tok]
+lexStr = go []
+  where
+    go acc [] = TStr (reverse acc) : []
+    go acc ('"':cs) = TStr (reverse acc) : tokenize cs
+    go acc ('\\':c:cs) = go (esc c : acc) cs
+    go acc ('\n':_) = TStr (reverse acc) : []
+    go acc (c:cs) = go (c : acc) cs
+    esc 'n' = '\n'
+    esc 't' = '\t'
+    esc c = c
+
+lexChr :: String -> [Tok]
+lexChr s = case s of
+  ('\\':c:'\'':cs) -> TChar (esc c) : tokenize cs
+  (c:'\'':cs) -> TChar c : tokenize cs
+  _ -> TSym "'" : tokenize s
+  where
+    esc 'n' = '\n'
+    esc 't' = '\t'
+    esc c = c
+
+symChars :: [Char]
+symChars = "!#$%&*+./<=>?@\\^|-~:"
+
+-- | @lexSym@ only ever sees a non-empty string starting at a
+-- symbol character (every other leading character is claimed by an
+-- earlier 'tokenize' equation), so the span below is non-empty.
+lexSym :: String -> [Tok]
+lexSym s =
+  let (w, rest) = span (`elem` symChars) s
+  in case w of
+    "{-#" -> TSym "{-#" : tokenize rest
+    "#-}" -> TSym "#-}" : tokenize rest
+    (_ : _) -> TSym w : tokenize rest
+    [] -> case s of
+      (c : cs) -> TSym [c] : tokenize cs
+      [] -> []
+
+-- ------------------------------------------------------------ parser core
+
+newtype P a = P { runP :: [Tok] -> Either String (a, [Tok]) }
+
+instance Functor P where
+  fmap f (P g) = P $ \ts -> case g ts of
+    Left e -> Left e
+    Right (a, ts') -> Right (f a, ts')
+
+instance Applicative P where
+  pure a = P $ \ts -> Right (a, ts)
+  P f <*> P g = P $ \ts -> case f ts of
+    Left e -> Left e
+    Right (h, ts') -> case g ts' of
+      Left e -> Left e
+      Right (a, ts'') -> Right (h a, ts'')
+
+instance Monad P where
+  P g >>= k = P $ \ts -> case g ts of
+    Left e -> Left e
+    Right (a, ts') -> runP (k a) ts'
+
+-- | Push one token back onto the input. Expression-level operator
+-- loops use this to preserve a newline they speculatively consumed:
+-- a newline NOT followed by an operator of the same level ends the
+-- expression but still separates @let@ bindings and @case@
+-- alternatives downstream.
+unnext :: Tok -> P ()
+unnext t = P $ \ts -> Right ((), t : ts)
+
+-- | Attempt a parse, restoring the input on failure. Separator-driven
+-- lists (@case@ alternatives, @let@ bindings, class\/instance members)
+-- use this to tell "another member follows" from "the block ended":
+-- the separator newline is consumed speculatively and given back when
+-- the member parse fails.
+tryP :: P a -> P (Maybe a)
+tryP (P g) = P $ \ts -> case g ts of
+  Left _ -> Right (Nothing, ts)
+  Right (x, ts') -> Right (Just x, ts')
+
+pfail :: String -> P a
+pfail e = P $ \_ -> Left e
+
+peek :: P (Maybe Tok)
+peek = P $ \ts -> Right (case ts of
+  [] -> Nothing
+  (t : _) -> Just t, ts)
+
+next :: P Tok
+next = P $ \ts -> case ts of
+  [] -> Left "unexpected end of input"
+  (t : rest) -> Right (t, rest)
+
+skipNewlines :: P ()
+skipNewlines = do
+  m <- peek
+  case m of
+    Just TNewline -> next >> skipNewlines
+    _ -> return ()
+
+expectSym :: String -> P ()
+expectSym s = do
+  skipNewlines
+  t <- next
+  case t of
+    TSym w | w == s -> return ()
+    _ -> pfail ("expected `" ++ s ++ "' but found " ++ show t)
+
+expectIdent :: String -> P ()
+expectIdent w = do
+  skipNewlines
+  t <- next
+  case t of
+    TIdent v | v == w -> return ()
+    _ -> pfail ("expected keyword `" ++ w ++ "' but found " ++ show t)
+
+anyIdent :: P String
+anyIdent = do
+  skipNewlines
+  t <- next
+  case t of
+    TIdent v -> return v
+    _ -> pfail ("expected identifier but found " ++ show t)
+
+-- | Split a possibly-qualified name into qualifier and occurrence.
+splitQual :: String -> (Maybe ModName, Name)
+splitQual w = case break (== '.') w of
+  (q, '.':rest) | not (null q) && not (null rest) ->
+    case splitQual rest of
+      (Nothing, n) -> (Just q, n)
+      (Just q2, n) -> (Just (q ++ "." ++ q2), n)
+  _ -> (Nothing, w)
+
+isConName :: String -> Bool
+isConName [] = False
+isConName (c : _) = c >= 'A' && c <= 'Z'
+
+-- ------------------------------------------------------------ types
+
+-- | Parse a surface type (no contexts; @=>@ is refused loudly).
+parseTy :: P Ty
+parseTy = do
+  qs <- parseForall
+  t <- parseFunTy
+  return (if null qs then t else TForall qs t)
+
+parseForall :: P [Name]
+parseForall = do
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TIdent "forall") -> do
+      _ <- next
+      vs <- many1 anyIdent
+      expectSym "."
+      return vs
+    _ -> return []
+  where
+    many1 p = do
+      a <- p
+      rest <- manyP p
+      return (a : rest)
+    manyP p = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | v `notElem` ["where", "of", "in", "then", "else", "let", "case", "if", "data", "instance"] -> do
+          a <- p
+          as <- manyP p
+          return (a : as)
+        _ -> return []
+
+parseFunTy :: P Ty
+parseFunTy = do
+  a <- parseAppTy
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "->") -> next >> (TFun a <$> parseFunTy)
+    _ -> return a
+
+parseAppTy :: P Ty
+parseAppTy = do
+  parts <- many1A parseAtomTy
+  case parts of
+    [] -> pfail "expected type application"
+    (x : xs) -> return (foldl TApp x xs)
+  where
+    many1A p = do
+      a <- p
+      rest <- manyA p
+      return (a : rest)
+    manyA p = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | isConName v || v `notElem` keywords -> do
+          a <- p
+          as <- manyA p
+          return (a : as)
+        Just (TSym "(") -> do
+          a <- p
+          as <- manyA p
+          return (a : as)
+        Just (TSym "[") -> do
+          a <- p
+          as <- manyA p
+          return (a : as)
+        _ -> return []
+
+parseAtomTy :: P Ty
+parseAtomTy = do
+  skipNewlines
+  t <- next
+  case t of
+    TIdent v
+      | v `elem` keywords -> pfail ("unexpected keyword in type: " ++ v)
+      | isConName (snd (splitQual v)) -> return (TCon v)
+      | otherwise -> return (TVar v)
+    TSym "(" -> do
+      t' <- parseTy
+      expectSym ")"
+      return t'
+    TSym "[" -> do
+      t' <- parseTy
+      expectSym "]"
+      return (TList t')
+    _ -> pfail ("expected type but found " ++ show t)
+
+-- ------------------------------------------------------------ patterns
+
+parsePat :: P Pat
+parsePat = parseConsPat
+  where
+    parseConsPat = do
+      a <- parseAppPat
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ":") -> next >> (PCon ":" . (a :) . (: []) <$> parseConsPat)
+        _ -> return a
+    parseAppPat = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | isConName (snd (splitQual v)) -> do
+          _ <- next
+          args <- manyAtomPat
+          return (PCon (snd (splitQual v)) args)
+        _ -> parseAtomPat
+    -- Constructor pattern arguments stay on the constructor's line:
+    -- crossing a newline would eat the next alternative as an argument.
+    manyAtomPat = do
+      m <- peek
+      case m of
+        Just (TIdent _) -> do
+          a <- parseAtomPat
+          as <- manyAtomPat
+          return (a : as)
+        Just (TInt _) -> do
+          a <- parseAtomPat
+          as <- manyAtomPat
+          return (a : as)
+        Just (TSym "(") -> do
+          a <- parseAtomPat
+          as <- manyAtomPat
+          return (a : as)
+        _ -> return []
+    parseAtomPat = do
+      skipNewlines
+      t <- next
+      case t of
+        TIdent "_" -> return PWild
+        TIdent "True" -> return (PBool True)
+        TIdent "False" -> return (PBool False)
+        TSym "[" -> do
+          skipNewlines
+          m <- peek
+          case m of
+            Just (TSym "]") -> next >> return (PCon "[]" [])
+            _ -> pfail "list patterns other than `[]` are outside the supported subset"
+        -- Qualified names are not binders: @M.x@ in pattern position
+        -- is refused loudly instead of binding a dotted name.
+        TIdent v | not (isConName (snd (splitQual v))) && '.' `notElem` v -> return (PVar v)
+        TInt n -> return (PLit n)
+        TSym "(" -> do
+          p <- parsePat
+          expectSym ")"
+          return p
+        _ -> pfail ("expected pattern but found " ++ show t)
+
+-- ------------------------------------------------------------ expressions
+
+-- | Entry: lowest precedence (@$@, right associative). A newline
+-- ends the expression unless @$@ follows it (in which case the
+-- application continues on the next line).
+parseExpr :: P Expr
+parseExpr = do
+  a <- parseOr
+  m <- peek
+  case m of
+    Just (TSym "$") -> next >> (EInfix "$" a <$> parseExpr)
+    Just TNewline -> do
+      _ <- next
+      m2 <- peek
+      case m2 of
+        Just (TSym "$") -> next >> (EInfix "$" a <$> parseExpr)
+        _ -> unnext TNewline >> return a
+    _ -> return a
+
+parseOr, parseAnd, parseEq, parseCons, parseAdd, parseMul :: P Expr
+parseOr = chainl1 parseAnd ["||"]
+parseAnd = chainl1 parseEq ["&&"]
+parseEq = chain1 parseCons ["==", "/=", "<", ">", "<=", ">="]
+parseCons = chainr1 parseAdd [":"]
+parseAdd = chainl1 parseMul ["+", "-"]
+parseMul = chainl1 parseApp ["*", "/"]
+
+-- | Left-associative operator chain. A newline continues the chain
+-- only when an operator of the same level follows it; otherwise the
+-- newline is pushed back so @let@\/@case@ separators still see it.
+chainl1 :: P Expr -> [String] -> P Expr
+chainl1 p ops = do
+  a <- p
+  loop a
+  where
+    loop acc = do
+      m <- peek
+      case m of
+        Just (TSym o) | o `elem` ops -> do
+          _ <- next
+          b <- p
+          loop (EInfix o acc b)
+        Just TNewline -> do
+          _ <- next
+          m2 <- peek
+          case m2 of
+            Just (TSym o) | o `elem` ops -> do
+              _ <- next
+              b <- p
+              loop (EInfix o acc b)
+            _ -> unnext TNewline >> return acc
+        _ -> return acc
+
+chain1 :: P Expr -> [String] -> P Expr
+chain1 = chainl1
+
+chainr1 :: P Expr -> [String] -> P Expr
+chainr1 p ops = do
+  a <- p
+  m <- peek
+  case m of
+    Just (TSym o) | o `elem` ops -> do
+      _ <- next
+      b <- p
+      return (EInfix o a b)
+    Just TNewline -> do
+      _ <- next
+      m2 <- peek
+      case m2 of
+        Just (TSym o) | o `elem` ops -> do
+          _ <- next
+          b <- p
+          return (EInfix o a b)
+        _ -> unnext TNewline >> return a
+    _ -> return a
+
+parseApp :: P Expr
+parseApp = do
+  f <- parseAtom
+  args <- manyArg
+  return (foldl EApp f args)
+  where
+    -- Application arguments stay on the callee's line: crossing a
+    -- newline here would eat the next @case@ alternative or the next
+    -- declaration as an argument.
+    manyArg = do
+      m <- peek
+      case m of
+        Just t | startsAtom t -> do
+          a <- parseAtom
+          as <- manyArg
+          return (a : as)
+        _ -> return []
+    startsAtom t = case t of
+      TIdent v -> v `notElem` reservedExpr
+      TInt _ -> True
+      TChar _ -> True
+      TStr _ -> True
+      TSym "(" -> True
+      TSym "[" -> True
+      TSym "\\" -> True
+      _ -> False
+    reservedExpr =
+      [ "let", "in", "case", "of", "if", "then", "else", "where"
+      , "module", "import", "data", "instance", "forall", "hiding"
+      , "qualified", "as", "do"
+      ]
+
+parseAtom :: P Expr
+parseAtom = do
+  skipNewlines
+  t <- next
+  case t of
+    TInt n -> return (ELit (LInt n))
+    TChar c -> return (ELit (LChar c))
+    TStr s -> return (ELit (LString s))
+    TSym "(" -> do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ")") -> next >> return (EVar Nothing "()")
+        _ -> do
+          e <- parseExpr
+          expectSym ")"
+          return e
+    TSym "[" -> parseListLit
+    TSym "\\" -> do
+      vs <- many1Lam
+      expectSym "->"
+      ELam vs <$> parseExpr
+    TIdent v | v == "let" -> parseLet
+    TIdent v | v == "case" -> parseCase
+    TIdent v | v == "if" -> parseIf
+    TIdent v -> return (uncurry EVar (splitQual v))
+    TSym "$" -> do
+      expectSym "("
+      n <- anyIdent
+      expectSym ")"
+      return (ESplice n)
+    TSym "-" -> do
+      a <- parseAtom
+      case a of
+        ELit (LInt n) -> return (ELit (LInt (negate n)))
+        _ -> return (EInfix "-" (ELit (LInt 0)) a)
+    _ -> pfail ("expected expression but found " ++ show t)
+  where
+    many1Lam = do
+      v <- anyIdent
+      vs <- manyLam
+      return (v : vs)
+    manyLam = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | v `notElem` ["->", "where", "of", "in", "then", "else"] -> do
+          _ <- next
+          vs <- manyLam
+          return (v : vs)
+        _ -> return []
+
+parseListLit :: P Expr
+parseListLit = do
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "]") -> next >> return (EVar Nothing "[]")
+    _ -> do
+      e <- parseExpr
+      rest e
+  where
+    rest acc = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ",") -> next >> (parseExpr >>= rest . EInfix ":" acc)
+        Just (TSym "]") -> next >> return (EInfix ":" acc (EVar Nothing "[]"))
+        _ -> pfail "expected `,` or `]` in list literal"
+
+parseLet :: P Expr
+parseLet = do
+  bs <- parseBindings
+  expectIdent "in"
+  ELet bs <$> parseExpr
+  where
+    parseBindings = do
+      skipSep
+      b <- parseOne
+      bs <- manyB
+      return (b : bs)
+    parseOne = do
+      v <- anyIdent
+      expectSym "="
+      e <- parseExpr
+      return (v, e)
+    manyB = do
+      m <- peekSep
+      case m of
+        True -> do
+          _ <- next
+          r <- tryP parseOne
+          case r of
+            Just b -> (b :) <$> manyB
+            Nothing -> return []
+        False -> return []
+    skipSep = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ";") -> next >> skipNewlines
+        _ -> return ()
+    peekSep = do
+      m <- peek
+      case m of
+        Just (TSym ";") -> return True
+        Just TNewline -> return True
+        _ -> return False
+
+parseCase :: P Expr
+parseCase = do
+  s <- parseExpr
+  expectIdent "of"
+  alts <- parseAlts
+  return (ECase s alts)
+  where
+    parseAlts = do
+      skipSep
+      a <- parseAlt
+      as <- manyAlt
+      return (a : as)
+    parseAlt = do
+      p <- parsePat
+      expectSym "->"
+      e <- parseExpr
+      return (p, e)
+    manyAlt = do
+      m <- peekSep
+      case m of
+        True -> do
+          _ <- next
+          r <- tryP parseAlt
+          case r of
+            Just a -> (a :) <$> manyAlt
+            Nothing -> return []
+        False -> return []
+    skipSep = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ";") -> next >> skipNewlines
+        _ -> return ()
+    peekSep = do
+      m <- peek
+      case m of
+        Just (TSym ";") -> return True
+        Just TNewline -> return True
+        _ -> return False
+
+parseIf :: P Expr
+parseIf = do
+  c <- parseExpr
+  expectIdent "then"
+  t <- parseExpr
+  expectIdent "else"
+  EIf c t <$> parseExpr
+
+-- ------------------------------------------------------------ module header
+
+parseHeader :: P (ModName, Maybe [ExportSpec])
+parseHeader = do
+  expectIdent "module"
+  m <- anyIdent
+  skipNewlines
+  me <- peek
+  exps <- case me of
+    Just (TSym "(") -> next >> Just <$> parseExports
+    _ -> return Nothing
+  expectIdent "where"
+  return (m, exps)
+
+parseExports :: P [ExportSpec]
+parseExports = do
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym ")") -> next >> return []
+    _ -> do
+      e <- parseOneExport
+      skipNewlines
+      m2 <- peek
+      case m2 of
+        Just (TSym ",") -> next >> (e :) <$> parseExports
+        Just (TSym ")") -> next >> return [e]
+        _ -> pfail "expected `,` or `)` in export list"
+  where
+    parseOneExport = do
+      skipNewlines
+      v <- anyIdent
+      if v == "module"
+        then XMod <$> anyIdent
+        else do
+          skipNewlines
+          m <- peek
+          case m of
+            Just (TSym "(") -> do
+              _ <- next
+              skipNewlines
+              m2 <- peek
+              case m2 of
+                Just (TSym "..") -> next >> expectSym ")" >> return (XData v Nothing)
+                _ -> do
+                  cs <- parseConList
+                  expectSym ")"
+                  return (XData v (Just cs))
+            _ -> return (XVar v)
+    parseConList = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ")") -> return []
+        _ -> do
+          c <- anyIdent
+          skipNewlines
+          m2 <- peek
+          case m2 of
+            Just (TSym ",") -> next >> (c :) <$> parseConList
+            _ -> return [c]
+
+-- ------------------------------------------------------------ imports
+
+parseImport :: P ImportDecl
+parseImport = do
+  expectIdent "import"
+  skipNewlines
+  m <- peek
+  qual <- case m of
+    Just (TIdent "qualified") -> next >> return True
+    _ -> return False
+  skipNewlines
+  m2 <- peek
+  src <- case m2 of
+    Just (TSym "{-#") -> do
+      _ <- next
+      expectIdent "SOURCE"
+      expectSym "#-}"
+      return True
+    _ -> return False
+  modN <- anyIdent
+  skipNewlines
+  m3 <- peek
+  alias <- case m3 of
+    Just (TIdent "as") -> next >> Just <$> anyIdent
+    _ -> return Nothing
+  skipNewlines
+  m4 <- peek
+  (hiding, specs) <- case m4 of
+    Just (TIdent "hiding") -> do
+      _ <- next
+      ss <- parseImpSpecs
+      return (True, Just ss)
+    Just (TSym "(") -> do
+      ss <- parseImpSpecs
+      return (False, Just ss)
+    _ -> return (False, Nothing)
+  return ImportDecl
+    { impQualified = qual
+    , impSource = src
+    , impMod = modN
+    , impAlias = alias
+    , impHiding = hiding
+    , impSpecs = specs
+    }
+
+parseImpSpecs :: P [ImpSpec]
+parseImpSpecs = do
+  expectSym "("
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym ")") -> next >> return []
+    _ -> do
+      i <- parseOneImp
+      skipNewlines
+      m2 <- peek
+      case m2 of
+        Just (TSym ",") -> next >> (i :) <$> parseImpSpecsTail
+        Just (TSym ")") -> next >> return [i]
+        _ -> pfail "expected `,` or `)` in import list"
+  where
+    parseImpSpecsTail = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ")") -> next >> return []
+        _ -> do
+          i <- parseOneImp
+          skipNewlines
+          m2 <- peek
+          case m2 of
+            Just (TSym ",") -> next >> (i :) <$> parseImpSpecsTail
+            Just (TSym ")") -> next >> return [i]
+            _ -> pfail "expected `,` or `)` in import list"
+    parseOneImp = do
+      skipNewlines
+      v <- anyIdent
+      if v == "module"
+        then IVar . ("module " ++) <$> anyIdent
+        else do
+          skipNewlines
+          m <- peek
+          case m of
+            Just (TSym "(") -> do
+              _ <- next
+              skipNewlines
+              m2 <- peek
+              case m2 of
+                Just (TSym "..") -> next >> expectSym ")" >> return (IData v Nothing)
+                _ -> do
+                  cs <- parseConListI
+                  expectSym ")"
+                  return (IData v (Just cs))
+            _ -> return (IVar v)
+    parseConListI = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ")") -> return []
+        _ -> do
+          c <- anyIdent
+          skipNewlines
+          m2 <- peek
+          case m2 of
+            Just (TSym ",") -> next >> (c :) <$> parseConListI
+            _ -> return [c]
+
+-- ------------------------------------------------------------ declarations
+
+-- | Parse one top-level block into declarations (a value block yields
+-- exactly one single-clause 'DVal'; consecutive same-name 'DVal's are
+-- merged by 'parseModuleText').
+parseBlock :: P [Decl]
+parseBlock = do
+  skipNewlines
+  m <- peek
+  case m of
+    Nothing -> return []
+    Just (TIdent "data") -> (: []) <$> parseData
+    Just (TIdent "newtype") -> (: []) <$> parseNewtype
+    Just (TIdent "type") -> (: []) <$> parseTypeSyn
+    Just (TIdent "class") -> (: []) <$> parseClass
+    Just (TIdent "instance") -> (: []) <$> parseInstance
+    Just (TSym "$") -> do
+      _ <- next
+      expectSym "("
+      n <- anyIdent
+      expectSym ")"
+      return [DSplice n]
+    Just (TIdent _) -> parseSigOrVal
+    Just t -> pfail ("unexpected top-level input: " ++ show t)
+
+parseSigOrVal :: P [Decl]
+parseSigOrVal = do
+  v <- anyIdent
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "::") -> do
+      _ <- next
+      t <- parseTy
+      -- Refuse contexts loudly: they are outside the supported subset.
+      skipNewlines
+      m2 <- peek
+      case m2 of
+        Just (TSym "=>") -> pfail "type contexts (`=>`) are outside the supported subset"
+        _ -> return [DSig v t]
+    _ -> do
+      pats <- manyClausePats
+      expectSym "="
+      e <- parseExpr
+      return [DVal v [(pats, e)]]
+  where
+    manyClausePats = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym "=") -> return []
+        Just _ -> do
+          p <- parsePat
+          ps <- manyClausePats
+          return (p : ps)
+        Nothing -> return []
+
+parseData :: P Decl
+parseData = do
+  expectIdent "data"
+  n <- anyIdent
+  params <- manyTyParams
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "=") -> do
+      _ <- next
+      ctors <- parseCtors
+      skipDeriving
+      return (DData n params ctors)
+    _ -> pfail "abstract `data` without `=` is only allowed in .hs-boot files"
+  where
+    manyTyParams = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | not (isConName v) && v `notElem` keywords -> do
+          _ <- next
+          vs <- manyTyParams
+          return (v : vs)
+        _ -> return []
+    parseCtors = do
+      c <- parseCtor
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym "|") -> next >> (c :) <$> parseCtors
+        _ -> return [c]
+    parseCtor = do
+      skipNewlines
+      c <- anyIdent
+      args <- manyCtorArgs
+      return (ConDecl c args)
+    -- Each constructor argument is one atomic type; parenthesize
+    -- applications such as @(Wrap a)@. (Bare @Wrap a@ would read as two
+    -- arguments; Haskell would need kind information to decide.)
+    manyCtorArgs = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | v `notElem` ("deriving" : keywords) -> do
+          a <- parseAtomTy
+          as <- manyCtorArgs
+          return (a : as)
+        Just (TSym "(") -> do
+          a <- parseAtomTy
+          as <- manyCtorArgs
+          return (a : as)
+        Just (TSym "[") -> do
+          a <- parseAtomTy
+          as <- manyCtorArgs
+          return (a : as)
+        _ -> return []
+    skipDeriving = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent "deriving") -> next >> skipDerivingBody
+        _ -> return ()
+
+parseNewtype :: P Decl
+parseNewtype = do
+  expectIdent "newtype"
+  n <- anyIdent
+  params <- manyTyParams
+  expectSym "="
+  skipNewlines
+  c <- anyIdent
+  args <- manyCtorArgs
+  skipDeriving
+  case args of
+    [a] -> return (DNewtype n params (ConDecl c [a]))
+    _ -> pfail "newtype constructor must take exactly one argument"
+  where
+    manyTyParams = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | not (isConName v) && v `notElem` keywords -> do
+          _ <- next
+          vs <- manyTyParams
+          return (v : vs)
+        _ -> return []
+    manyCtorArgs = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | v `notElem` ("deriving" : keywords) -> do
+          a <- parseAtomTy
+          as <- manyCtorArgs
+          return (a : as)
+        Just (TSym "(") -> do
+          a <- parseAtomTy
+          as <- manyCtorArgs
+          return (a : as)
+        Just (TSym "[") -> do
+          a <- parseAtomTy
+          as <- manyCtorArgs
+          return (a : as)
+        _ -> return []
+    skipDeriving = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent "deriving") -> next >> skipDerivingBody
+        _ -> return ()
+
+-- | Skip a @deriving@ clause body: either one atomic type or a
+-- balanced parenthesized list such as @(Eq, Show)@.
+skipDerivingBody :: P ()
+skipDerivingBody = do
+  skipNewlines
+  m <- peek
+  case m of
+    Just (TSym "(") -> next >> skipBalanced 1
+    Just (TIdent _) -> next >> return ()
+    Just t -> pfail ("expected deriving body but found " ++ show t)
+    Nothing -> pfail "expected deriving body but found end of input"
+  where
+    skipBalanced :: Int -> P ()
+    skipBalanced 0 = return ()
+    skipBalanced n = do
+      t <- next
+      case t of
+        TSym "(" -> skipBalanced (n + 1)
+        TSym ")" -> skipBalanced (n - 1)
+        _ -> skipBalanced n
+
+parseTypeSyn :: P Decl
+parseTypeSyn = do
+  expectIdent "type"
+  n <- anyIdent
+  params <- manyTyParams
+  expectSym "="
+  DTypeSyn n params <$> parseTy
+  where
+    manyTyParams = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent v) | not (isConName v) && v `notElem` keywords -> do
+          _ <- next
+          vs <- manyTyParams
+          return (v : vs)
+        _ -> return []
+
+parseClass :: P Decl
+parseClass = do
+  expectIdent "class"
+  n <- anyIdent
+  params <- manyTyParams
+  skipNewlines
+  m <- peek
+  ms <- case m of
+    Just (TIdent "where") -> next >> parseMethods
+    _ -> return []
+  return (DClass n params ms)
+  where
+    manyTyParams = do
+      skipNewlines
+      mm <- peek
+      case mm of
+        Just (TIdent v) | not (isConName v) && v `notElem` ("where" : keywords) -> do
+          _ <- next
+          vs <- manyTyParams
+          return (v : vs)
+        _ -> return []
+    parseMethods = do
+      skipSep
+      m <- peek
+      case m of
+        Nothing -> return []
+        Just _ -> do
+          v <- anyIdent
+          expectSym "::"
+          t <- parseTy
+          skipNewlines
+          m2 <- peek
+          case m2 of
+            Just (TSym "=>") -> pfail "method contexts (`=>`) are outside the supported subset"
+            _ -> return ()
+          rest <- parseMethodsRest
+          return ((v, t) : rest)
+    parseMethodsRest = do
+      m <- peekSep
+      case m of
+        True -> do
+          _ <- next
+          r <- tryP parseMethodsCont
+          case r of
+            Just ms -> return ms
+            Nothing -> return []
+        False -> return []
+    parseMethodsCont = do
+      skipNewlines
+      m <- peek
+      case m of
+        Nothing -> return []
+        Just _ -> do
+          v <- anyIdent
+          expectSym "::"
+          t <- parseTy
+          rest <- parseMethodsRest
+          return ((v, t) : rest)
+    skipSep = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ";") -> next >> skipNewlines
+        _ -> return ()
+    peekSep = do
+      m <- peek
+      case m of
+        Just (TSym ";") -> return True
+        Just TNewline -> return True
+        _ -> return False
+
+parseInstance :: P Decl
+parseInstance = do
+  expectIdent "instance"
+  cls <- anyIdent
+  skipNewlines
+  m <- peek
+  headTy <- case m of
+    Just (TIdent "where") -> pfail ("instance head type missing for class " ++ cls)
+    _ -> parseAppTy
+  skipNewlines
+  m2 <- peek
+  ms <- case m2 of
+    Just (TIdent "where") -> next >> parseMethods
+    _ -> return []
+  return (DInst cls headTy ms)
+  where
+    -- Consecutive clauses of one method merge, exactly like top-level
+    -- 'DVal' merging in 'parseModuleText'.
+    parseMethods = do
+      skipSep
+      m <- peek
+      case m of
+        Nothing -> return []
+        Just _ -> do
+          (v, c) <- parseMethodClause
+          rest <- parseMethodsRest
+          return (mergeMethod (v, c) rest)
+    parseMethodClause = do
+      v <- anyIdent
+      pats <- manyPats
+      expectSym "="
+      e <- parseExpr
+      return (v, (pats, e))
+    mergeMethod (v, c) [] = [(v, [c])]
+    mergeMethod (v, c) ((v2, cs) : rest)
+      | v == v2 = (v, c : cs) : rest
+      | otherwise = (v, [c]) : (v2, cs) : rest
+    manyPats = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym "=") -> return []
+        Just _ -> do
+          p <- parsePat
+          ps <- manyPats
+          return (p : ps)
+        Nothing -> return []
+    parseMethodsRest = do
+      m <- peekSep
+      case m of
+        True -> do
+          _ <- next
+          r <- tryP parseMethodsCont
+          case r of
+            Just ms -> return ms
+            Nothing -> return []
+        False -> return []
+    parseMethodsCont = do
+      skipNewlines
+      m <- peek
+      case m of
+        Nothing -> return []
+        Just _ -> do
+          (v, c) <- parseMethodClause
+          rest <- parseMethodsRest
+          return (mergeMethod (v, c) rest)
+    skipSep = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TSym ";") -> next >> skipNewlines
+        _ -> return ()
+    peekSep = do
+      m <- peek
+      case m of
+        Just (TSym ";") -> return True
+        Just TNewline -> return True
+        _ -> return False
+
+lexIdent :: String -> [Tok]
+lexIdent s =
+  let (w, rest) = span (\c -> isAlphaNum c || c == '_' || c == '\'') s
+  in case rest of
+    -- Unspaced dots join into qualified names (@M.x@); spaced dots
+    -- stay separate, so @(.)@ composition keeps lexing as an operator.
+    ('.' : r@(d : _)) | isAlpha d || d == '_' ->
+      case lexIdent r of
+        TIdent w2 : toks -> TIdent (w ++ "." ++ w2) : toks
+        toks -> TIdent w : TSym "." : toks
+    _ -> TIdent w : tokenize rest
+
+-- ------------------------------------------------------------ entry points
+
+runOnTokens :: P a -> [Tok] -> Either String a
+runOnTokens p toks = case runP p toks of
+  Left e -> Left e
+  Right (a, rest) ->
+    case dropNewlines rest of
+      [] -> Right a
+      extra -> Left ("trailing input: " ++ show (take 3 extra))
+  where
+    dropNewlines = dropWhile (== TNewline)
+
+-- | Parse one @.hs@ file. The first block must be the module header;
+-- leading blank\/comment-only lines are attached to it.
+parseModuleText :: String -> String -> Either ParseError Module
+parseModuleText fname src =
+  let noComments = stripComments src
+  in case splitBlocks noComments of
+    [] -> Left (ParseError fname "empty file")
+    (hdr : blocks) ->
+      case runP parseHeader (tokenize hdr) of
+        Left e -> Left (ParseError fname ("module header: " ++ e))
+        Right ((mname, exps), _) ->
+          case parseRest blocks [] [] of
+            Left e -> Left (ParseError fname e)
+            Right (imps, decls) -> Right Module
+              { modName = mname
+              , modExports = exps
+              , modImports = reverse imps
+              , modDecls = mergeDecls decls
+              }
+  where
+    parseRest [] imps decls = Right (imps, concat (reverse decls))
+    parseRest (b : bs) imps decls
+      | all isSpace b = parseRest bs imps decls
+      | otherwise = case dropWhile (== TNewline) (tokenize b) of
+          TIdent "import" : _ ->
+            case runOnTokens parseImport (tokenize b) of
+              Left e -> Left ("import: " ++ e)
+              Right imp -> parseRest bs (imp : imps) decls
+          toks -> case runOnTokens parseBlock toks of
+            Left e -> Left ("declaration: " ++ e)
+            Right ds -> parseRest bs imps (ds : decls)
+
+-- | Merge consecutive single-clause 'DVal's with the same name into one
+-- multi-clause binding. Signatures stay separate; the resolver attaches
+-- them.
+mergeDecls :: [Decl] -> [Decl]
+mergeDecls [] = []
+mergeDecls (DVal v cs : DVal v2 cs2 : rest) | v == v2 =
+  mergeDecls (DVal v (cs ++ cs2) : rest)
+mergeDecls (d : rest) = d : mergeDecls rest
+
+-- | Parse one legacy @.hs-boot@ file: an optional module header plus
+-- abstract @data@ declarations and signatures. Value bodies and
+-- @instance@ declarations are refused: a boot file must never
+-- contribute implementations.
+parseBootText :: String -> String -> Either ParseError [BootDecl]
+parseBootText fname src =
+  let noComments = stripComments src
+  in case splitBlocks noComments of
+    [] -> Right []
+    (hdr : blocks) ->
+      let bodyBlocks = case runP parseHeader (tokenize hdr) of
+            Left _ -> hdr : blocks
+            Right _ -> blocks
+      in concat <$> mapM parseBootBlock bodyBlocks
+  where
+    parseBootBlock b
+      | all isSpace b = Right []
+      | otherwise = case runOnTokens parseBootDecl (tokenize b) of
+          Left e -> Left (ParseError fname ("boot declaration: " ++ e))
+          Right d -> Right [d]
+    parseBootDecl = do
+      skipNewlines
+      m <- peek
+      case m of
+        Just (TIdent "data") -> do
+          _ <- next
+          n <- anyIdent
+          skipNewlines
+          m2 <- peek
+          case m2 of
+            Just (TSym "=") -> pfail "boot `data` must be abstract (no `=`)"
+            _ -> return (BData n)
+        Just (TIdent "newtype") -> BNewtype <$> (next >> anyIdent)
+        Just (TIdent "type") -> do
+          _ <- next
+          n <- anyIdent
+          _ <- manyParams
+          return (BTypeSyn n)
+          where
+            manyParams = do
+              skipNewlines
+              mm <- peek
+              case mm of
+                Just (TIdent v) | not (isConName v) && v `notElem` keywords -> do
+                  _ <- next
+                  vs <- manyParams
+                  return (v : vs)
+                _ -> return []
+        Just (TIdent "import") -> pfail "boot imports belong in the .hs file"
+        Just (TIdent _) -> do
+          v <- anyIdent
+          expectSym "::"
+          t <- parseTy
+          return (BSig v t)
+        Just t -> pfail ("unexpected boot input: " ++ show t)
+        Nothing -> pfail "empty boot block"
+
+-- | Parse every file of a unit concurrently (one lightweight thread
+-- per file) and return results in input order.
+parseUnitParallel :: [(String, String)] -> IO [Either ParseError Module]
+parseUnitParallel files = do
+  mvars <- mapM spawn files
+  mapM takeMVar mvars
+  where
+    spawn (fname, src) = do
+      mv <- newEmptyMVar
+      _ <- forkIO (putMVar mv (parseModuleText fname src))
+      return mv
