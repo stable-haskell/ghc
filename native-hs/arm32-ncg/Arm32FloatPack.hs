@@ -7,8 +7,10 @@
 --
 -- Hardware model: VFPv3 with 32 single-precision registers S0-S31 aliased
 -- onto 16 double-precision registers D0-D15, where @Dk = (S(2k), S(2k+1))@.
--- Two simultaneously-live FF32 virtuals pack into the even\/odd halves of
--- one Dk; one FF64 virtual claims both halves of a Dk atomically.
+-- Only the 12 STG-free Ds (@poolDRegs@) are allocated: @D8..D11@ hold STG
+-- registers @F1-F4@\/@D1-D2@ and are never assigned. Two simultaneously-live
+-- FF32 virtuals pack into the even\/odd halves of one Dk; one FF64 virtual
+-- claims both halves of a Dk atomically.
 module Arm32FloatPack
   ( FloatKind (..)
   , Virt (..)
@@ -29,6 +31,8 @@ module Arm32FloatPack
   ) where
 
 import qualified Data.Map.Strict as Map
+
+import Arm32Regs (freeDRegs)
 
 -- | Float virtual kinds: 32-bit single vs 64-bit double.
 data FloatKind = FF32 | FF64 deriving (Eq, Ord, Show)
@@ -56,9 +60,13 @@ data Packing = Packing
   , packUsedD :: ![Int]
   } deriving (Eq, Show)
 
--- | The 16 VFPv3 D registers shared with S0-S31.
-numDRegs :: Int
-numDRegs = 16
+-- | Allocatable D pool: 'freeDRegs False' (@[0..7] ++ [12..15]@), the 12
+-- D16 registers minus STG-reserved @D8..D11@ (@F1-F4@ in @S16-S19@,
+-- @D1-D2@ in @D10-D11@). VFPv3 single-precision @S0..S31@ alias @D0..D15@,
+-- so only these 12 Ds (24 S halves) have S-register halves, even on D32
+-- hardware: packing must never assign @D8..D11@.
+poolDRegs :: [Int]
+poolDRegs = freeDRegs False
 
 -- | Even\/odd S halves of Dk: @(2k, 2k+1)@.
 halvesOfD :: Int -> (Int, Int)
@@ -92,9 +100,9 @@ packFloats ranges = Packing assign (Map.keys usedD)
           , Map.insert k [r] ds
           )
       FF32 -> case shareD as ds r of
-        Just (k, s) ->
+        Just (k, s, survivor) ->
           ( Map.insert (vId (lrVirt r)) (SHalf s) as
-          , Map.insertWith (++) k [r] ds
+          , Map.insert k [survivor, r] ds
           )
         Nothing -> case freeD r ds of
           Nothing -> (as, ds)
@@ -102,14 +110,16 @@ packFloats ranges = Packing assign (Map.keys usedD)
             ( Map.insert (vId (lrVirt r)) (SHalf (2 * k)) as
             , Map.insert k [r] ds
             )
-    -- A Dk with exactly one FF32 occupant overlapping r: take its free half.
+    -- A Dk with exactly one still-live FF32 occupant: take its free half.
+    -- Occupants dead at r are pruned first, so a half vacated by a dead
+    -- range is reused and the occupant list is replaced (dead entries are
+    -- discarded, never carried forward to block later sharing).
     shareD as ds r =
       let cands =
             [ (k, other)
             | (k, occ) <- Map.toList ds
-            , [other] <- [occ]
+            , [other] <- [filter (overlaps r) occ]
             , vKind (lrVirt other) == FF32
-            , overlaps other r
             ]
       in case cands of
         ((k, other) : _) ->
@@ -118,10 +128,10 @@ packFloats ranges = Packing assign (Map.keys usedD)
                 _ -> 2 * k
               (evenS, oddS) = halvesOfD k
               freeS = if sOther == evenS then oddS else evenS
-          in Just (k, freeS)
+          in Just (k, freeS, other)
         [] -> Nothing
     -- A Dk with no occupants at all.
-    freeD r ds = case filter (`Map.notMember` ds) [0 .. numDRegs - 1] of
+    freeD r ds = case filter (`Map.notMember` ds) poolDRegs of
       (k : _) -> Just k
       [] -> findEvict r ds
     -- All Dks busy: reuse a Dk whose occupants are all dead at r's start
@@ -182,16 +192,16 @@ lowerFloatOp p op = case op of
       Just (SHalf s) -> Just s
       _ -> Nothing
 
--- | Baseline spill count: each live float occupies a whole D; only 16 D
--- registers exist.
+-- | Baseline spill count: each live float occupies a whole D; only the 12
+-- allocatable Ds exist (@D8..D11@ are STG-reserved).
 spillCountUnpacked :: Int -> Int
-spillCountUnpacked live = max 0 (live - numDRegs)
+spillCountUnpacked live = max 0 (live - length poolDRegs)
 
 -- | Packed spill count: two FF32 share one D, so @ceil(live\/2)@ Ds cover
 -- @live@ simultaneously-live singles; FF64-heavy mixes need more, hence this
 -- is the all-FF32 (best-case) bound the proof hook targets.
 spillCountPacked :: Int -> Int
-spillCountPacked live = max 0 ((live + 1) `div` 2 - numDRegs)
+spillCountPacked live = max 0 ((live + 1) `div` 2 - length poolDRegs)
 
 -- | Proof table over the 16..24-live-Float kernel: (live, unpacked, packed).
 packingProofTable :: [(Int, Int, Int)]

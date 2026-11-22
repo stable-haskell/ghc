@@ -1612,10 +1612,25 @@ gFloatPack =
   , ( "fp-lower-spill"
     , let pk = FPack.packFloats []
       in FPack.lowerFloatOp pk (FPack.VMov (FPack.Virt 0 FPack.FF32) (FPack.Virt 1 FPack.FF32)) == Nothing)
-  , ("fp-unpacked-24", FPack.spillCountUnpacked 24 == 8)
+  , ("fp-unpacked-24", FPack.spillCountUnpacked 24 == 12)
   , ("fp-packed-24", FPack.spillCountPacked 24 == 0)
-  , ("fp-proof-point", (20, 4, 0) `elem` FPack.packingProofTable)
+  , ("fp-proof-point", (20, 8, 0) `elem` FPack.packingProofTable)
   , ("fp-proof-hook", FPack.proofHookHolds)
+  , ( "fp-no-stg-d"
+    , let pk = FPack.packFloats
+                [FPack.LiveRange (FPack.Virt i FPack.FF32) 0 100 | i <- [0 .. 23]]
+      in all (`notElem` stgDReserved) (FPack.packUsedD pk))
+  , ( "fp-share-dead-half"
+    , let pk =
+            FPack.packFloats
+              [ FPack.LiveRange (FPack.Virt 0 FPack.FF32) 0 2
+              , FPack.LiveRange (FPack.Virt 1 FPack.FF32) 0 5
+              , FPack.LiveRange (FPack.Virt 2 FPack.FF32) 3 5
+              ]
+      in ( FPack.lookupAssign pk (FPack.Virt 0 FPack.FF32)
+         , FPack.lookupAssign pk (FPack.Virt 1 FPack.FF32)
+         , FPack.lookupAssign pk (FPack.Virt 2 FPack.FF32))
+          == (Just (FPack.SHalf 0), Just (FPack.SHalf 1), Just (FPack.SHalf 0)))
   ]
 
 -- ---------------------------------------------------------------------------
