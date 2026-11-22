@@ -197,12 +197,17 @@ loadProc base is externs hooks = do
     -- placeholders hold imm16 = 0; the canonical (movw, movt, .L, add)
     -- PIC sequence needs A = -16 at the movw site so that
     -- (S+A)-P+(add+8) = S. The movt sits one word later (P is 4 higher),
-    -- so its addend is -12 for the same logical value.
+    -- so its addend is -12 for the same logical value. Branch placeholders
+    -- likewise hold imm24 = 0, but a real producer (clang, GAS) emits the
+    -- AAELF32 4.6.1.1 PC-bias compensation in the addend (A = -8, i.e. a
+    -- 0x..FFFFFE site word), and applyReloc follows rts/linker/Elf.c with
+    -- result = (S+A)-P and no extra -8. Inject that producer bias here so
+    -- oracle-assembled branches execute exactly onto S, as before.
     siteAddend RK_MOVW_PREL_NC _ = -16
     siteAddend RK_MOVT_PREL _ = -12
     siteAddend k ph = siteAddendWord k ph
-    siteAddendWord RK_CALL w = decodeBranch w
-    siteAddendWord RK_JUMP24 w = decodeBranch w
+    siteAddendWord RK_CALL w = decodeBranch w - 8
+    siteAddendWord RK_JUMP24 w = decodeBranch w - 8
     siteAddendWord _ _ = 0
     decodeBranch w =
       let imm24 = fromIntegral (w .&. 0xFFFFFF) :: Int

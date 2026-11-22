@@ -64,16 +64,21 @@ siteAddend k w = case k of
 -- | Apply one AAELF32 relocation. @p@ is the place (for @*_PREL@, P comes
 -- from @site.exec@, the execute address, per the spec), @a@ the SIGNED
 -- addend and @site@ the existing site word (condition and Rd preserved).
+-- Branch math is exactly @rts/linker/Elf.c@ (@COMPAT_R_ARM_CALL@):
+-- @result = ((S + A) | T) - P@. The ARM PC+8 bias lives in the
+-- PRODUCER's addend (AAELF32 4.6.1.1: PC-bias compensation is the
+-- producer's job; @clang@ emits @R_ARM_CALL@ sites as @0x..FFFFFE@,
+-- i.e. @A = -8@), never as an extra @- 8@ in the linker.
 applyReloc :: RelocKind -> SymInfo -> Word32 -> Int -> Word32 -> LinkResult
 applyReloc kind sym p a site
   | (kind == RK_CALL || kind == RK_JUMP24) && symThumb sym = NeedsVeneer
   | otherwise = case kind of
       RK_ABS32 -> Patched (s + fromIntegral a)
       RK_REL32 -> Patched (s + fromIntegral a - p)
-      -- Branches execute with PC = site + 8, so the field holds
-      -- (S + A - (P + 8)) / 4. Data relocations below use P = site.
-      RK_CALL -> branchPatch (s + fromIntegral a - (p + 8)) (site .&. 0xFF000000)
-      RK_JUMP24 -> branchPatch (s + fromIntegral a - (p + 8)) (site .&. 0xFF000000)
+      -- (S + A - P) / 4: the PC+8 bias is already inside A (producer
+      -- job, see above). Data relocations below likewise use P = site.
+      RK_CALL -> branchPatch (s + fromIntegral a - p) (site .&. 0xFF000000)
+      RK_JUMP24 -> branchPatch (s + fromIntegral a - p) (site .&. 0xFF000000)
       RK_MOVW_ABS_NC -> Patched (withRd site (patchMovw 0 (lo16 (s + fromIntegral a))))
       RK_MOVT_ABS -> Patched (withRd site (patchMovt 0 (hi16 (s + fromIntegral a))))
       RK_MOVW_PREL_NC -> Patched (withRd site (patchMovw 0 (lo16 (s + fromIntegral a - p))))

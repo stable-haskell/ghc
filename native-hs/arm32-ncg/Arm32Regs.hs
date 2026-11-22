@@ -7,6 +7,7 @@ module Arm32Regs
   , regBase, regSp, regHp, regR1, regR2, regR3, regR4, regSpLim
   , regIp, regSpC, regLr, regPc
   , freeGprs
+  , freeGprsAudited
   , freeDRegs
   , stgDReserved
   , Shift (..)
@@ -18,6 +19,8 @@ module Arm32Regs
   ) where
 
 import Data.Word (Word32)
+
+import Arm32LrAudit (LrAuditVerdict, lrMayAllocate)
 
 -- | General-purpose register r0..r15.
 newtype Gpr = Gpr { gprNum :: Int } deriving (Eq, Ord, Show)
@@ -58,6 +61,13 @@ regPc = Gpr 15
 -- | Allocatable GPRs. @lr@ joins once the caller confirms the RTS audit.
 freeGprs :: Bool -> [Gpr]
 freeGprs withLr = map Gpr ([0, 1, 2, 3] ++ if withLr then [14] else [])
+
+-- | Phase-0 (Lane B) wiring: @lr@ (r14) joins the caller-saved pool as the
+-- 5th GPR exactly when the RTS @lr@ audit permits it. 'LrSafeToAllocate'
+-- yields @r0-r3@ plus @r14@; 'LrUnsafe' yields @r0-r3@ alone, so pre-audit
+-- callers are unaffected.
+freeGprsAudited :: LrAuditVerdict -> [Gpr]
+freeGprsAudited = freeGprs . lrMayAllocate
 
 -- | STG-reserved D-registers: F1..F4 live in s16..s19, D1..D2 in d10..d11,
 -- i.e. d8..d11 are never allocated.

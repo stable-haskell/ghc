@@ -52,6 +52,14 @@ import Arm32Ppr
 import Arm32Regs
 import Arm32SimOracle
 
+import qualified Arm32Dwarf as Dw
+import qualified Arm32ElfRelocLoader as EL
+import qualified Arm32FloatPack as FPack
+import qualified Arm32GraphColorRegAlloc as GC
+import qualified Arm32LrAudit as Lr
+import qualified Arm32Thumb2GotEval as TG
+import qualified Arm32ToolchainDetect as TD
+
 -- | One named check.
 type Check = (String, Bool)
 
@@ -1157,11 +1165,13 @@ gReloc =
   , ( "rel32"
     , applyReloc RK_REL32 (SymInfo 0x30000 False) 0x10000 5 0xE59F0000 == Patched 0x20005)
   , ( "call-fwd"
-    , applyReloc RK_CALL (SymInfo 0x30000 False) 0x10000 0 0xEB000000 == Patched 0xEB007FFE)
+    -- Oracle values: rts/linker/Elf.c result = ((S+A)|T)-P, so with A = 0
+    -- the field is (S-P)/4 (the producer owns the PC-bias compensation).
+    , applyReloc RK_CALL (SymInfo 0x30000 False) 0x10000 0 0xEB000000 == Patched 0xEB008000)
   , ( "jump24-cond"
-    , applyReloc RK_JUMP24 (SymInfo 0x30000 False) 0x10000 0 0x1A000000 == Patched 0x1A007FFE)
+    , applyReloc RK_JUMP24 (SymInfo 0x30000 False) 0x10000 0 0x1A000000 == Patched 0x1A008000)
   , ( "call-back"
-    , applyReloc RK_CALL (SymInfo 0x08000 False) 0x10000 0 0xEB000000 == Patched 0xEBFFDFFE)
+    , applyReloc RK_CALL (SymInfo 0x08000 False) 0x10000 0 0xEB000000 == Patched 0xEBFFE000)
   , ("call-thumb-needs-veneer", applyReloc RK_CALL (SymInfo 0x30001 True) 0x10000 0 0xEB000000 == NeedsVeneer)
   , ("jump24-thumb-needs-veneer", applyReloc RK_JUMP24 (SymInfo 0x30001 True) 0x10000 0 0xEB000000 == NeedsVeneer)
   , ( "call-far"
@@ -1439,6 +1449,254 @@ gCmmEnd =
     isVMov _ = False
 
 -- ---------------------------------------------------------------------------
+-- Lane A (Phase 0): pure toolchain macro-map detection.
+-- ---------------------------------------------------------------------------
+
+gToolchain :: [Check]
+gToolchain =
+  [ ("td-hard", TD.detectArmFloatAbi hardDefs == TD.ArmHard)
+  , ("td-softfp", TD.detectArmFloatAbi softfpD16Defs == TD.ArmSoftFp)
+  , ("td-soft", TD.detectArmFloatAbi softDefs == TD.ArmSoft)
+  , ("td-hard-fpu", TD.detectArmFpu hardDefs == [TD.ArmNeon, TD.ArmVFPv3])
+  , ("td-softfp-d16", TD.detectArmFpu softfpD16Defs == [TD.ArmVFPv3D16])
+  , ("td-soft-nofpu", TD.detectArmFpu softDefs == [])
+  , ("td-hard-dregs", TD.detectArmDRegs hardDefs == 32)
+  , ("td-softfp-dregs", TD.detectArmDRegs softfpD16Defs == 16)
+  , ("td-soft-dregs", TD.detectArmDRegs softDefs == 0)
+  , ("td-hard-idiv", TD.detectArmIdiv hardDefs)
+  , ("td-softfp-noidiv", not (TD.detectArmIdiv softfpD16Defs))
+  , ( "td-parse-lines"
+    , TD.macrosFromDefineLines ["#define __ARM_FP 0xc", "junk", "#define __SOFTFP__"]
+        == Map.fromList [("__ARM_FP", "0xc"), ("__SOFTFP__", "")])
+  , ("td-parse-abi", TD.parseArmFloatAbi "hard" == Right TD.ArmHard)
+  , ("td-parse-abi-reject", isLeft (TD.parseArmFloatAbi "bogus"))
+  , ("td-parse-fpu", TD.parseArmFpu "neon" == Right [TD.ArmNeon, TD.ArmVFPv3])
+  , ("td-parse-fpu-reject", isLeft (TD.parseArmFpu "bogus"))
+  , ( "td-override-ok"
+    , TD.applyArmOverrides hardDefs TD.NoFloatAbiOverride TD.NoFpuOverride TD.NoIdivOverride
+        == Right (TD.ArmTarget TD.ArmHard [TD.ArmNeon, TD.ArmVFPv3] 32 True))
+  , ( "td-override-soft-ok"
+    , TD.applyArmOverrides softDefs (TD.ForceFloatAbi TD.ArmSoft) (TD.ForceFpu []) TD.NoIdivOverride
+        == Right (TD.ArmTarget TD.ArmSoft [] 0 False))
+  , ( "td-override-abi-contra"
+    , isLeft (TD.applyArmOverrides softDefs (TD.ForceFloatAbi TD.ArmHard) TD.NoFpuOverride TD.NoIdivOverride))
+  , ( "td-override-fpu-contra"
+    , isLeft (TD.applyArmOverrides softfpD16Defs TD.NoFloatAbiOverride (TD.ForceFpu [TD.ArmNeon]) TD.NoIdivOverride))
+  , ( "td-override-idiv-contra"
+    , isLeft (TD.applyArmOverrides softfpD16Defs TD.NoFloatAbiOverride TD.NoFpuOverride TD.ForceIdiv))
+  ]
+  where
+    hardDefs = Map.fromList
+      [ ("__ARM_PCS_VFP", "1"), ("__ARM_FP", "0xc"), ("__ARM_NEON", "1")
+      , ("__ARM_FEATURE_IDIV", "1"), ("__VFP_FP__", "1")]
+    softfpD16Defs = Map.fromList [("__ARM_FP", "0xc"), ("__VFP_FP__", "1")]
+    softDefs = Map.fromList [("__SOFTFP__", "1"), ("__VFP_FP__", "1")]
+
+-- ---------------------------------------------------------------------------
+-- Lane B (Phase 0): RTS @lr@ audit and ELF loader units.
+-- ---------------------------------------------------------------------------
+
+gLr :: [Check]
+gLr =
+  [ ("lr-safe", case Lr.auditLrUses [("StgCRun.c", fullText)] of
+      (_, v) -> Lr.lrMayAllocate v)
+  , ("lr-unsafe-other", case Lr.auditLrUses [("f.c", "  mov r14, r0\n")] of
+      (_, v) -> not (Lr.lrMayAllocate v))
+  , ("lr-x86-blocked", Lr.scanLrUses "f.c" x86Text == [])
+  , ("lr-comment-quiet", Lr.scanLrUses "f.c" "// lr holds Haskell state\n" == [])
+  , ("lr-return-kind", all ((== Lr.LrReturn) . Lr.useKind) (Lr.scanLrUses "f.c" "  bx lr\n"))
+  , ("lr-config-safe", Lr.allowLrAlloc (Lr.lrAllocConfig (Lr.LrSafeToAllocate [])))
+  , ("lr-config-unsafe", not (Lr.allowLrAlloc (Lr.lrAllocConfig (Lr.LrUnsafe ["x"]))))
+  , ("lr-pool-5th", length (freeGprsAudited (Lr.LrSafeToAllocate [])) == 5
+      && Gpr 14 `elem` freeGprsAudited (Lr.LrSafeToAllocate []))
+  , ("lr-pool-hidden", freeGprsAudited (Lr.LrUnsafe ["x"]) == map Gpr [0, 1, 2, 3])
+  , ( "lr-pool-threads-config"
+    , freeGprs (Lr.allowLrAlloc (Lr.lrAllocConfig (Lr.LrSafeToAllocate [])))
+        == freeGprs True)
+  ]
+  where
+    fullText = unlines
+      [ "        \"stmfd sp!, {r4-r11, ip, lr}\\n\\t\""
+      , "        \"ldmfd sp!, {r4-r11, ip, lr}\\n\\t\""
+      , "      : \"%r4\", \"%lr\""
+      , "  bx lr"
+      ]
+    x86Text = unlines ["#ifdef x86_64_HOST_ARCH", "  mov r14, rax", "#endif"]
+
+gElfLoader :: [Check]
+gElfLoader =
+  [ ("el-machine", EL.emArm == 40)
+  , ("el-stt-func", EL.sttFunc == 2)
+  , ("el-name-abs", EL.relocTypeName 2 == "R_ARM_ABS32")
+  , ("el-name-movw", EL.relocTypeName 43 == "R_ARM_MOVW_ABS_NC")
+  , ("el-name-prel", EL.relocTypeName 45 == "R_ARM_MOVW_PREL_NC")
+  , ("el-name-got", EL.relocTypeName 96 == "R_ARM_GOT_PREL")
+  , ( "el-abs32"
+    , EL.linkObject absObj [(1, 0x10000)] (`Map.lookup` Map.fromList [("ext", 0x20000)]) (const Nothing)
+        == Right ([EL.AppliedPatch 1 0 0x20000], []))
+  , ( "el-veneer"
+    -- Defined Thumb symbol: S is section base + st_value (bit cleared),
+    -- so the veneer target is 0x10000 + 0x20000 with bit 0 set.
+    , EL.linkObject thumbCallObj [(1, 0x10000)] (const Nothing) (const Nothing)
+        == Right ([], [EL.VeneerRequest 1 0 0x30001]))
+  , ( "el-unknown-reloc"
+    , isLeft (EL.linkObject badRelObj [(1, 0x10000)] (const Nothing) (const Nothing)))
+  , ( "el-unresolved"
+    , isLeft (EL.linkObject absObj [(1, 0x10000)] (const Nothing) (const Nothing)))
+  , ( "el-got-missing"
+    , isLeft (EL.linkObject gotObj [(1, 0x10000)] (`Map.lookup` Map.fromList [("g", 0x30000)]) (const Nothing)))
+  , ("el-reject-short", isLeft (EL.parseElf32Object [0, 1, 2]))
+  , ("el-reject-magic", isLeft (EL.parseElf32Object (replicate 64 0)))
+  ]
+  where
+    textSec bytes = EL.ElfSection 1 ".text" 1 6 0 bytes 0 0
+    nullSym = EL.ElfSymbol "" 0 0 0 0 0
+    extSym = EL.ElfSymbol "ext" 0 0 1 0 0
+    absObj = EL.ParsedObject
+      [EL.ElfSection 0 "" 0 0 0 [] 0 0, textSec [0, 0, 0, 0]]
+      [nullSym, extSym]
+      [EL.ElfRel 1 0 1 2]
+    thumbSym = EL.ElfSymbol "tgt" 0x20001 0 1 2 1
+    thumbCallObj = EL.ParsedObject
+      [EL.ElfSection 0 "" 0 0 0 [] 0 0, textSec [0, 0, 0, 0xEB]]
+      [nullSym, thumbSym]
+      [EL.ElfRel 1 0 1 28]
+    badRelObj = EL.ParsedObject
+      [EL.ElfSection 0 "" 0 0 0 [] 0 0, textSec [0, 0, 0, 0]]
+      [nullSym, extSym]
+      [EL.ElfRel 1 0 1 99]
+    gotObj = EL.ParsedObject
+      [EL.ElfSection 0 "" 0 0 0 [] 0 0, textSec [0, 0, 0, 0]]
+      [nullSym, EL.ElfSymbol "g" 0 0 1 0 0]
+      [EL.ElfRel 1 0 1 96]
+
+-- ---------------------------------------------------------------------------
+-- Lane D (Phase 2): S-register float packing plan.
+-- ---------------------------------------------------------------------------
+
+gFloatPack :: [Check]
+gFloatPack =
+  [ ("fp-halves", FPack.halvesOfD 3 == (6, 7))
+  , ("fp-dof", FPack.dOfS 7 == 3)
+  , ( "fp-24-live"
+    , let rs = [FPack.LiveRange (FPack.Virt i FPack.FF32) 0 100 | i <- [0 .. 23]]
+          pk = FPack.packFloats rs
+      in all (\i -> FPack.lookupAssign pk (FPack.Virt i FPack.FF32) /= Nothing) [0 .. 23]
+          && length (FPack.packUsedD pk) == 12)
+  , ( "fp-pair"
+    , let pk = FPack.packFloats
+                [ FPack.LiveRange (FPack.Virt 0 FPack.FF32) 0 10
+                , FPack.LiveRange (FPack.Virt 1 FPack.FF32) 5 15]
+      in case ( FPack.lookupAssign pk (FPack.Virt 0 FPack.FF32)
+              , FPack.lookupAssign pk (FPack.Virt 1 FPack.FF32)) of
+          (Just (FPack.SHalf s0), Just (FPack.SHalf s1)) ->
+            FPack.dOfS s0 == FPack.dOfS s1 && s0 /= s1
+          _ -> False)
+  , ( "fp-64-atomic"
+    , let pk = FPack.packFloats
+                [ FPack.LiveRange (FPack.Virt 0 FPack.FF64) 0 20
+                , FPack.LiveRange (FPack.Virt 1 FPack.FF32) 0 10
+                , FPack.LiveRange (FPack.Virt 2 FPack.FF32) 5 15]
+      in case ( FPack.lookupAssign pk (FPack.Virt 0 FPack.FF64)
+              , FPack.lookupAssign pk (FPack.Virt 1 FPack.FF32)
+              , FPack.lookupAssign pk (FPack.Virt 2 FPack.FF32)) of
+          (Just (FPack.DWhole k), Just (FPack.SHalf s1), Just (FPack.SHalf s2)) ->
+            k == 0 && FPack.dOfS s1 == FPack.dOfS s2 && FPack.dOfS s1 /= 0 && s1 /= s2
+          _ -> False)
+  , ( "fp-lower-add"
+    , let pk = FPack.packFloats
+                [ FPack.LiveRange (FPack.Virt i FPack.FF32) i i | i <- [0 .. 2]]
+      in case FPack.lowerFloatOp pk (FPack.VAddF32 (FPack.Virt 0 FPack.FF32) (FPack.Virt 1 FPack.FF32) (FPack.Virt 2 FPack.FF32)) of
+          Just lw -> FPack.lowOddOk lw && "vadd.f32" `isInfixOf` FPack.lowAsm lw
+          Nothing -> False)
+  , ( "fp-lower-spill"
+    , let pk = FPack.packFloats []
+      in FPack.lowerFloatOp pk (FPack.VMov (FPack.Virt 0 FPack.FF32) (FPack.Virt 1 FPack.FF32)) == Nothing)
+  , ("fp-unpacked-24", FPack.spillCountUnpacked 24 == 8)
+  , ("fp-packed-24", FPack.spillCountPacked 24 == 0)
+  , ("fp-proof-point", (20, 4, 0) `elem` FPack.packingProofTable)
+  , ("fp-proof-hook", FPack.proofHookHolds)
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Lane C (Phase 2): graph-colouring allocator observables.
+-- ---------------------------------------------------------------------------
+
+gGraph :: [Check]
+gGraph =
+  [ ("gc-k-lr", GC.graphKGr (GC.defaultGraphConfig True 32) == 5)
+  , ("gc-k-nolr", GC.graphKGr (GC.defaultGraphConfig False 32) == 4)
+  , ("gc-fp-d32", GC.graphKFp (GC.defaultGraphConfig True 32) == 28)
+  , ("gc-fp-d16", GC.graphKFp (GC.defaultGraphConfig True 16) == 12)
+  , ("gc-fp-soft", GC.graphKFp (GC.defaultGraphConfig True 0) == 0)
+  , ("gc-ip-never", Gpr 12 `notElem` GC.gprPool (GC.defaultGraphConfig True 32))
+  , ( "gc-fp-hides-stg"
+    , all (`notElem` stgDReserved) (map dregNum (GC.fpPool (GC.defaultGraphConfig True 32))))
+  , ( "gc-target-wiring"
+    , GC.graphKGr (GC.graphConfigFromTarget (ArmTarget FPHard 32 True True) True) == 5)
+  , ("gc-trivial-small", GC.triviallyColorable (GC.defaultGraphConfig False 32) smallLane)
+  , ( "gc-trivial-pressure"
+    , not (GC.triviallyColorable (GC.defaultGraphConfig False 32) pressureLane))
+  , ("gc-lint-clean", null (GC.graphLint smallLane))
+  , ("gc-lint-ip", not (null (GC.graphLint ipAcross)))
+  , ("gc-alloc-deterministic", GC.allocateGraph cfgSmall smallLane == GC.allocateGraph cfgSmall smallLane)
+  , ( "gc-spill-slot8"
+    , let (_, a0) = GC.graphSpillAddr cfgSmall (Gpr 1) 0
+          (_, a1) = GC.graphSpillAddr cfgSmall (Gpr 1) 1
+      in memOff a1 - memOff a0 == 8)
+  , ( "gc-spill-large-ip"
+    , let (pre, addr) = GC.graphSpillAddr cfgSmall (Gpr 1) 600
+      in not (null pre) && memBase addr == regIp)
+  ]
+  where
+    cfgSmall = GC.defaultGraphConfig False 32
+    smallLane =
+      [ IMov False C_AL (Gpr 16) (OpReg (Gpr 0))
+      , IAdd False C_AL (Gpr 17) (Gpr 16) (OpReg (Gpr 0))
+      , IMov False C_AL (Gpr 1) (OpReg (Gpr 17))
+      ]
+    pressureLane =
+      [IMov False C_AL (Gpr (16 + i)) (OpReg (Gpr 0)) | i <- [0 .. 7]]
+      ++ [IAdd False C_AL (Gpr 1) (Gpr 1) (OpReg (Gpr (16 + i))) | i <- [0 .. 7]]
+    ipAcross =
+      [ IMov False C_AL regIp (OpImm 1)
+      , IB C_AL "t"
+      , ILabel "t"
+      , IAdd False C_AL (Gpr 0) regIp (OpReg (Gpr 1))
+      ]
+
+-- ---------------------------------------------------------------------------
+-- Lane E (Phase 5/6): DWARF CFI and A32-vs-Thumb-2 evaluation.
+-- ---------------------------------------------------------------------------
+
+gDwarfGot :: [Check]
+gDwarfGot =
+  [ ("dw-r14", Dw.dwarfRegGpr (Gpr 14) == Just 14)
+  , ("dw-r0", Dw.dwarfRegGpr (Gpr 0) == Just 0)
+  , ("dw-r16", Dw.dwarfRegGpr (Gpr 16) == Nothing)
+  , ("dw-d0", Dw.dwarfRegDReg (DReg 0) == Just 256)
+  , ("dw-d31", Dw.dwarfRegDReg (DReg 31) == Just 287)
+  , ("dw-d32", Dw.dwarfRegDReg (DReg 32) == Nothing)
+  , ("dw-ra", Dw.dwarfReturnAddress == 14)
+  , ("dw-startproc", Dw.pprCfi Dw.CfiStartProc == "\t.cfi_startproc")
+  , ("dw-offset", Dw.pprCfi (Dw.CfiOffset 14 (-4)) == "\t.cfi_offset 14, -4")
+  , ("dw-prologue-len", length Dw.framePrologue == 5)
+  , ("dw-prologue-lr", last Dw.framePrologue == Dw.CfiOffset 14 (-4))
+  , ( "dw-density"
+    , let p = TG.Proc "m" 60 40
+      in TG.procTextBytes TG.A32 p == 400 && TG.procTextBytes TG.T32 p == 280)
+  , ("dw-win", TG.densityWinPct (TG.Proc "m" 60 40) == 30.0)
+  , ( "dw-report"
+    , let r = TG.compareIsas (TG.Proc "m" 60 40)
+      in TG.repA32 r == 400 && TG.repT32 r == 280 && TG.repWinPct r == 30.0)
+  , ("dw-tag-arm", TG.tagProblem (TG.TntcEntry 0x1000 TG.Bit0Arm) == Nothing)
+  , ("dw-tag-thumb", TG.tagProblem (TG.TntcEntry 0x1001 TG.Bit0Thumb) /= Nothing)
+  , ("dw-got-cost", TG.gotBranchCost TG.A32 (TG.GotDecoupledEntry 7 True) == 4)
+  , ("dw-tntc-thumb", TG.tntcBranchCost TG.T32 (TG.TntcEntry 0x1001 TG.Bit0Thumb) == 6)
+  , ("dw-tntc-arm", TG.tntcBranchCost TG.A32 (TG.TntcEntry 0x1000 TG.Bit0Arm) == 4)
+  ]
+
+-- ---------------------------------------------------------------------------
 -- Runner.
 -- ---------------------------------------------------------------------------
 
@@ -1461,6 +1719,12 @@ allGroups =
   , ("interwork", gInterwork)
   , ("peephole", gPeephole)
   , ("cmmend", gCmmEnd)
+  , ("toolchain", gToolchain)
+  , ("lraudit", gLr)
+  , ("elfloader", gElfLoader)
+  , ("floatpack", gFloatPack)
+  , ("graph", gGraph)
+  , ("dwarfgot", gDwarfGot)
   ]
 
 main :: IO ()

@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 0002] RTS ARM32: soft-float (__ARM_FP) guards and ELF
+ PREL/MOVW/MOVT relocation fixes
+Date: Sat, 22 Nov 2026 00:00:00 +0000
+
+ARMv7-A soft-float builds (no VFP, __ARM_FP undefined) must not emit
+VFP register declarations or VFP save/restore instructions, and the
+in-tree ARM ELF linker mishandles MOVW/MOVT addends and lacks the
+PC-relative MOVW/MOVT relocations LLVM emits for -mfloat-abi=soft
+position-independent objects.
+
+ 1. rts-headers/include/stg/MachRegs/arm32.h: only declare REG_F1..F4
+    and REG_D1..D2 when the target has hardware FP (__ARM_FP) in
+    addition to the existing ARMv6+ check.  Soft-float toolchains leave
+    d8..d11 (s16..s19) unreserved, matching the NCG's stgDReserved
+    contract which applies under hardware FP only.
+
+ 2. rts/StgCRun.c (StgRun, arm_HOST_ARCH): guard the
+    "vstmdb sp!, {d8-d11}" / "vldmia sp!, {d8-d11}" strings with
+    defined(__ARM_FP) alongside the existing PRE_ARMv6 check, so a
+    soft-float assembler is never handed VFP instructions.  The
+    r4-r11/ip/lr save/restore is untouched: lr handling is covered by
+    the Phase-0 lr audit (native-hs/arm32-ncg/Arm32LrAudit.hs).
+
+ 3. rts/linker/Elf.c (do_Elf_Rel_relocations, arm_HOST_ARCH):
+    a. Sign-extend the 16-bit field addend of R_ARM_MOVW_ABS_NC (43)
+       and R_ARM_MOVT_ABS (44) per AAELF32 S5.6.1.1.  The old code
+       composed (imm4 << 12) | imm12 unsigned, so a negative addend
+       such as 0xFFFF was applied as +65535.
+    b. Handle R_ARM_MOVW_PREL_NC (45) and R_ARM_MOVT_PREL (46) with
+       P-based math: result = ((S + A) | T) - P, top half for MOVT.
+       T folds a Thumb STT_FUNC target bit into the value; these are
+       data relocations and need no veneer.
+    c. Preserve the Thumb state bit in the ARM CALL/JUMP24 veneer
+       path (S |= T before findStub/makeStub, mirroring the THM
+       path), so the ARM stub's "bx r12" interworks into Thumb
+       destinations instead of branching to the stripped address
+       in ARM state.
+
+Verified against: rts-headers/include/stg/MachRegs/arm32.h (REG_F1 at
+line 52, REG_D2 at line 59, guard at line 50), rts/StgCRun.c (stmfd at
+line 763, vstmdb guard at line 764, vldmia guard at line 799, ldmfd at
+line 802), rts/linker/Elf.c (MOVW_ABS block, THM veneer S |= T),
+rts/linker/ELFRelocs/ARM.def (0x2d/0x2e PREL numbers, 0x60 GOT_PREL),
+rts/linker/elf_plt_arm.c (makeStubArmArm bx r12 / makeStubArmThm,
+flags-selected), rts/linker/util.h (signExtend32).
+
+diff --git a/rts-headers/include/stg/MachRegs/arm32.h b/rts-headers/include/stg/MachRegs/arm32.h
+--- a/rts-headers/include/stg/MachRegs/arm32.h
++++ b/rts-headers/include/stg/MachRegs/arm32.h
+@@ -47,7 +47,9 @@
+ #define REG_R4          r10
+ #define REG_SpLim       r11
+ 
+-#if !defined(arm_HOST_ARCH_PRE_ARMv6)
++/* VFP register decls need hardware FP as well as ARMv6+: a soft-float
++   target (no __ARM_FP) has no d8..d11 to reserve. */
++#if !defined(arm_HOST_ARCH_PRE_ARMv6) && defined(__ARM_FP)
+ /* d8 */
+ #define REG_F1    s16
+ #define REG_F2    s17
+@@ -57,4 +57,4 @@
+ 
+ #define REG_D1    d10
+ #define REG_D2    d11
+-#endif
+\ No newline at end of file
++#endif /* VFP decls need hardware FP as well as ARMv6+ */
+diff --git a/rts/StgCRun.c b/rts/StgCRun.c
+--- a/rts/StgCRun.c
++++ b/rts/StgCRun.c
+@@ -761,7 +761,8 @@ StgRun(StgFunPtr f, StgRegTable *basereg) {
+          * save callee-saves registers on behalf of the STG code.
+          */
+         "stmfd sp!, {r4-r11, ip, lr}\n\t"
+-#if !defined(arm_HOST_ARCH_PRE_ARMv6)
++/* No VFP save/restore on soft-float targets: the assembler would reject it. */
++#if !defined(arm_HOST_ARCH_PRE_ARMv6) && defined(__ARM_FP)
+         "vstmdb sp!, {d8-d11}\n\t"
+ #endif
+         /*
+@@ -797,7 +797,7 @@ StgRun(StgFunPtr f, StgRegTable *basereg) {
+         /*
+          * restore callee-saves registers.
+          */
+-#if !defined(arm_HOST_ARCH_PRE_ARMv6)
++#if !defined(arm_HOST_ARCH_PRE_ARMv6) && defined(__ARM_FP)
+         "vldmia sp!, {d8-d11}\n\t"
+ #endif
+         "ldmfd sp!, {r4-r11, ip, lr}\n\t"
+diff --git a/rts/linker/Elf.c b/rts/linker/Elf.c
+--- a/rts/linker/Elf.c
++++ b/rts/linker/Elf.c
+@@ -1373,18 +1373,22 @@ do_Elf_Rel_relocations ( ObjectCode* oc, char* ehdrC,
+            if(needs_veneer) { /* overflow or thum interworking */
+                // Note [PC bias]
+                // ~~~~~~~~~~~~~~
+                // From the ELF for the ARM Architecture documentation:
+                // > 4.6.1.1 Addends and PC-bias compensation
+                // > A binary file may use REL or RELA relocations or a mixture
+                // > of the two (but multiple relocations for the same address
+                // > must use only one type).
+                // > If the relocation is pc-relative then compensation for the
+                // > PC bias (the PC value is 8 bytes ahead of the executing
+                // > instruction in ARM state and 4 bytes in Thumb state) must
+                // > be encoded in the relocation by the object producer.
+                int32_t bias = 8;
+ 
+                S += bias;
++               /* Preserve the Thumb state bit in the stub target so the
++                  ARM stub's "bx r12" interworks into Thumb destinations
++                  (the THM path below already does "S |= T"). */
++               S |= T;
+                /* try to locate an existing stub for this target */
+                if(findStub(&oc->sections[target_shndx], (void**)&S, 0)) {
+                    /* didn't find any. Need to create one */
+@@ -1424,17 +1424,44 @@ do_Elf_Rel_relocations ( ObjectCode* oc, char* ehdrC,
+            StgWord32 *word = (StgWord32 *)P;
+            StgWord32 imm12 = *word & 0xfff;
+            StgWord32 imm4 = (*word >> 16) & 0xf;
+-           StgInt32 offset = imm4 << 12 | imm12;
++           /* AAELF32 S5.6.1.1: the MOVW/MOVT addend (imm4:imm12) is a
++              SIGNED 16-bit value.  The old unsigned composition read a
++              negative addend such as 0xFFFF as +65535. */
++           StgInt32 offset = signExtend32(16, (imm4 << 12) | imm12);
+            StgWord32 result = (S + offset) | T;
+ 
+            if (reloc_type == COMPAT_R_ARM_MOVT_ABS)
+                result = (result & 0xffff0000) >> 16;
+ 
+            StgWord32 result12 = result & 0xfff;
+            StgWord32 result4 = (result >> 12) & 0xf;
+            *word = (*word & ~0xf0fff) | (result4 << 16) | result12;
+            break;
+        }
+ 
++       case COMPAT_R_ARM_MOVW_PREL_NC:
++       case COMPAT_R_ARM_MOVT_PREL:
++       {
++           /* AAELF32 Table 4-9:
++                R_ARM_MOVW_PREL_NC: result = ((S + A) | T) - P
++                R_ARM_MOVT_PREL:    result = (((S + A) | T) - P) >> 16.
++              A is the sign-extended 16-bit field addend (S5.6.1.1).
++              T folds a Thumb STT_FUNC target bit into the value, so
++              Thumb destinations need no veneer here (data, not code). */
++           StgWord32 *word = (StgWord32 *)P;
++           StgWord32 imm12 = *word & 0xfff;
++           StgWord32 imm4 = (*word >> 16) & 0xf;
++           StgInt32 offset = signExtend32(16, (imm4 << 12) | imm12);
++           StgWord32 result = ((S + offset) | T) - P;
++
++           if (reloc_type == COMPAT_R_ARM_MOVT_PREL)
++               result = (result & 0xffff0000) >> 16;
++
++           StgWord32 result12 = result & 0xfff;
++           StgWord32 result4 = (result >> 12) & 0xf;
++           *word = (*word & ~0xf0fff) | (result4 << 16) | result12;
++           break;
++       }
++
+        case COMPAT_R_ARM_THM_CALL:
+        case COMPAT_R_ARM_THM_JUMP24:

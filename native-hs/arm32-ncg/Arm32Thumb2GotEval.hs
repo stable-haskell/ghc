@@ -1,0 +1,144 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Pure A32-versus-Thumb-2 @.text@ size evaluator and post-TNTC
+-- GOT/info-table decoupling analysis.
+--
+-- Upstream GHC used to glue @StgInfoTable@ words into @.text@
+-- immediately before each entry label (TNTC: table-next-to-code) and
+-- index backwards via @entry_ptr[-1]@. 'GotInfoLayout' (post-TNTC,
+-- commit @00ac685d7@) decouples this: every closure carries a packed
+-- 64-bit header @(infoId << 32) | (conTag << 8) | closureKind@, indirect
+-- entry indexes a dense @__ghc_entry_got[infoId]@, and cold GC/SRT
+-- metadata lives in @__ghc_info_table[infoId]@ in @.rodata@, leaving
+-- @.text@ 100% pure instructions.
+--
+-- The bit-0 tag problem: ARM/Thumb-2 interworking steals bit 0 of a
+-- code address (0 = ARM, 1 = Thumb). A tagged entry pointer therefore
+-- cannot be branched to directly; the evaluator models the extra
+-- @bic@ required on the T32 path, and the analysis types below record
+-- why the decoupled GOT index (a plain @infoId@, never a tagged
+-- pointer) sidesteps the problem entirely.
+module Arm32Thumb2GotEval
+  ( Isa (..)
+  , InstrClass (..)
+  , Proc (..)
+  , procTextBytes
+  , densityWinPct
+  , DensityReport (..)
+  , compareIsas
+  , TagBit (..)
+  , TntcEntry (..)
+  , GotDecoupledEntry (..)
+  , tagProblem
+  , tntcBranchCost
+  , gotBranchCost
+  ) where
+
+-- | Instruction set selected for @.text@ emission.
+data Isa
+  = A32 -- ^ Classic 32-bit ARM instructions, 4 bytes each.
+  | T32 -- ^ Thumb-2 mixed 16/32-bit instructions.
+  deriving (Eq, Show)
+
+-- | Instruction width class used by the size model.
+data InstrClass
+  = Narrow -- ^ 16-bit Thumb-2 encoding.
+  | Wide -- ^ 32-bit encoding (all A32, some T32).
+  deriving (Eq, Show)
+
+-- | A procedure abstracted to its instruction mix.
+data Proc = Proc
+  { procName :: String
+  , procNarrow :: Int
+  -- ^ Count of instructions with a 16-bit T32 encoding.
+  , procWide :: Int
+  -- ^ Count of instructions needing 32 bits on either ISA.
+  } deriving (Eq, Show)
+
+-- | @.text@ bytes of a procedure under an ISA. A32 charges 4 bytes per
+-- instruction; T32 charges 2 bytes per narrow instruction and 4 per wide.
+procTextBytes :: Isa -> Proc -> Int
+procTextBytes isa p = case isa of
+  A32 -> 4 * (procNarrow p + procWide p)
+  T32 -> 2 * procNarrow p + 4 * procWide p
+
+-- | Percentage @.text@ saving of T32 over A32, @0@ when A32 size is 0.
+densityWinPct :: Proc -> Double
+densityWinPct p =
+  let a = procTextBytes A32 p
+      t = procTextBytes T32 p
+   in if a == 0 then 0 else 100 * fromIntegral (a - t) / fromIntegral a
+
+-- | Density comparison for one procedure.
+data DensityReport = DensityReport
+  { repProc :: String
+  , repA32 :: Int
+  , repT32 :: Int
+  , repWinPct :: Double
+  } deriving (Eq, Show)
+
+-- | Compare one procedure under both ISAs.
+compareIsas :: Proc -> DensityReport
+compareIsas p =
+  DensityReport (procName p) (procTextBytes A32 p) (procTextBytes T32 p) (densityWinPct p)
+
+-- | Which bit-0 convention an entry address follows.
+data TagBit
+  = Bit0Arm -- ^ Bit 0 clear: ARM-state entry, branch directly.
+  | Bit0Thumb -- ^ Bit 0 set: Thumb-state entry, must clear before use as data.
+  deriving (Eq, Show)
+
+-- | A TNTC entry pointer: the code address doubles as the info-table
+-- key (@entry_ptr[-1]@), so the tag bit travels with the address and
+-- must be stripped before any table load.
+data TntcEntry = TntcEntry
+  { tntcAddr :: Int
+  -- ^ Raw entry address including the bit-0 ISA tag.
+  , tntcTag :: TagBit
+  } deriving (Eq, Show)
+
+-- | A post-TNTC decoupled entry: control flows through
+-- @__ghc_entry_got[infoId]@ while GC metadata lives in
+-- @__ghc_info_table[infoId]@. Neither index carries an ISA tag bit.
+data GotDecoupledEntry = GotDecoupledEntry
+  { gotInfoId :: Int
+  -- ^ Dense index into both the entry GOT and the cold info table.
+  , gotThumbEntry :: Bool
+  -- ^ True when the GOT slot points at Thumb code; recorded in the
+  -- slot, never in the index.
+  } deriving (Eq, Show)
+
+-- | Why a raw TNTC entry address is unsafe as a table key: a Thumb
+-- entry arrives with bit 0 set, so @entry_ptr[-1]@ would point one
+-- byte past the table unless the tag is cleared first.
+tagProblem :: TntcEntry -> Maybe String
+tagProblem e = case tntcTag e of
+  Bit0Arm -> Nothing
+  Bit0Thumb ->
+    Just
+      ( "bit-0 set on Thumb entry 0x"
+          ++ showHexAddr (tntcAddr e)
+          ++ ": clear bit 0 (bic) before entry_ptr[-1] load"
+      )
+
+-- | Branch cost model for a TNTC indirect entry: Thumb targets pay one
+-- extra @bic@ (1 narrow instruction, 2 bytes) to clear bit 0.
+tntcBranchCost :: Isa -> TntcEntry -> Int
+tntcBranchCost isa e =
+  procTextBytes isa (Proc "tntc-branch" 0 1)
+    + case tntcTag e of
+      Bit0Arm -> 0
+      Bit0Thumb -> 2
+
+-- | Branch cost model for a decoupled GOT entry: a plain indexed load
+-- plus an indirect branch, with no tag stripping on either ISA,
+-- because the index is a tag-free @infoId@.
+gotBranchCost :: Isa -> GotDecoupledEntry -> Int
+gotBranchCost isa _ = procTextBytes isa (Proc "got-branch" 0 1)
+
+-- | Minimal hex renderer for diagnostics (no @Numeric@ dependency).
+showHexAddr :: Int -> String
+showHexAddr n = go n ""
+  where
+    digits = "0123456789abcdef"
+    go 0 acc = if null acc then "0" else acc
+    go m acc = go (m `div` 16) (digits !! (m `mod` 16) : acc)

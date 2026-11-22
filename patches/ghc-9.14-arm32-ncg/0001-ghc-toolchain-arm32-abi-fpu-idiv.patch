@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sun, 22 Nov 2026 00:00:00 +0000
+Subject: [PATCH] ghc-toolchain: detect ARM32 ABI/FPU/IDIV and allow overrides
+
+Teach ghc-toolchain about the ARMv7-A (arm32) hardware capabilities the
+native code generator needs:
+
+* libraries/ghc-platform: add IDIV (hardware SDIV/UDIV in ARM state,
+  e.g. Cortex-A7/A15/A17) to ArmISAExt.
+* utils/ghc-toolchain CheckArm: probe __ARM_FP (not __VFP_FP__, which
+  only describes double word order and is defined under every float
+  ABI) for the float ABI and FPU extensions; detect VFPv3-D16 and IDIV
+  (__ARM_FEATURE_IDIV).
+* utils/ghc-toolchain Main: add --arm-float-abi, --arm-fpu,
+  --arm-idiv and --no-arm-idiv. An override contradicting the
+  toolchain detection is a hard error, never a silent downgrade.
+
+diff --git a/libraries/ghc-platform/src/GHC/Platform/ArchOS.hs b/libraries/ghc-platform/src/GHC/Platform/ArchOS.hs
+--- a/libraries/ghc-platform/src/GHC/Platform/ArchOS.hs
++++ b/libraries/ghc-platform/src/GHC/Platform/ArchOS.hs
+@@ -60,8 +60,9 @@ data ArmISA
+ -- | ARM extensions
+ data ArmISAExt
+    = VFPv2
+    | VFPv3
+    | VFPv3D16
+    | NEON
+    | IWMMX2
++   | IDIV -- ^ Hardware SDIV/UDIV in ARM state (e.g. Cortex-A7/A15/A17)
+    deriving (Read, Show, Eq, Ord)
+
+ -- | ARM ABI
+diff --git a/utils/ghc-toolchain/src/GHC/Toolchain/CheckArm.hs b/utils/ghc-toolchain/src/GHC/Toolchain/CheckArm.hs
+--- a/utils/ghc-toolchain/src/GHC/Toolchain/CheckArm.hs
++++ b/utils/ghc-toolchain/src/GHC/Toolchain/CheckArm.hs
+@@ -32,11 +32,16 @@ findArmIsa cc = do
+     checkAbi = checking "ARM ABI" $ do
+         out <- fmap lastLine $ preprocess cc $ unlines
+             [ "#if defined(__ARM_PCS_VFP)"
+             , "HARD"
+-            , "#elif defined(__SOFTFP__)"
++            -- NOTE: -mfloat-abi=softfp defines __ARM_FP but neither
++            -- __ARM_PCS_VFP nor __SOFTFP__; -mfloat-abi=soft defines
++            -- __SOFTFP__ without __ARM_FP. __VFP_FP__ is double word
++            -- order only and holds under every ABI, so it must not be
++            -- tested here.
++            , "#elif defined(__ARM_FP)"
+             , "SOFTFP"
+             , "#else"
+             , "SOFT"
+             , "#endif"
+             ]
+         case out of
+@@ -48,9 +52,13 @@ findArmIsa cc = do
+     extensions :: [(ArmISAExt, String)]
+     extensions =
+         [ (NEON, "__ARM_NEON")
+-        , (VFPv2, "__VFP_FP__")
+-        , (VFPv2, "__ARM_VFPV2")
++        -- NOTE: __VFP_FP__ describes double word order, not FPU
++        -- presence; it is defined even for soft-float toolchains.
++        -- Probe __ARM_FP via the VFP version macros instead.
++        , (VFPv2, "__ARM_VFPV2")
+         , (VFPv3, "__ARM_VFPV3")
++        , (VFPv3D16, "__ARM_VFPV3_D16")
++        , (IDIV, "__ARM_FEATURE_IDIV")
+         ]
+
+     checkExtension :: (ArmISAExt, String) -> M (Maybe ArmISAExt)
+diff --git a/utils/ghc-toolchain/exe/Main.hs b/utils/ghc-toolchain/exe/Main.hs
+--- a/utils/ghc-toolchain/exe/Main.hs
++++ b/utils/ghc-toolchain/exe/Main.hs
+@@ -66,8 +66,11 @@ data Opts = Opts
+     , optUnregisterised :: Maybe Bool
+     , optTablesNextToCode :: Maybe Bool
+     , optUseLibFFIForAdjustors :: Maybe Bool
+     , optLdOverride :: Maybe Bool
++    , optArmFloatAbi :: Maybe String
++    , optArmFpu :: Maybe String
++    , optArmIdiv :: Maybe Bool
+     , optVerbosity :: Int
+     , optKeepTemp  :: Bool
+     , optOutputSettings :: Bool -- ^ Output settings file, not Target
+     }
+@@ -117,9 +117,12 @@ emptyOpts = Opts
+     , optUnregisterised = Nothing
+     , optTablesNextToCode = Nothing
+     , optUseLibFFIForAdjustors = Nothing
+     , optLdOverride = Nothing
++    , optArmFloatAbi = Nothing
++    , optArmFpu = Nothing
++    , optArmIdiv = Nothing
+     , optVerbosity = 1
+     , optKeepTemp  = False
+     , optOutputSettings = False
+     }
+   where
+@@ -164,11 +164,20 @@ _optLocallyExecutable, _optUnregisterised
+ _optLocallyExecutable, _optUnregisterised, _optTablesNextToCode, _optUseLibFFIForAdjustors, _optLdOvveride :: Lens Opts (Maybe Bool)
+ _optLocallyExecutable = Lens optLocallyExecutable (\x o -> o {optLocallyExecutable=x})
+ _optUnregisterised = Lens optUnregisterised (\x o -> o {optUnregisterised=x})
+ _optTablesNextToCode = Lens optTablesNextToCode (\x o -> o {optTablesNextToCode=x})
+ _optUseLibFFIForAdjustors = Lens optUseLibFFIForAdjustors (\x o -> o {optUseLibFFIForAdjustors=x})
+ _optLdOvveride = Lens optLdOverride (\x o -> o {optLdOverride=x})
+
++_optArmFloatAbi :: Lens Opts (Maybe String)
++_optArmFloatAbi = Lens optArmFloatAbi (\x o -> o {optArmFloatAbi=x})
++
++_optArmFpu :: Lens Opts (Maybe String)
++_optArmFpu = Lens optArmFpu (\x o -> o {optArmFpu=x})
++
++_optArmIdiv :: Lens Opts (Maybe Bool)
++_optArmIdiv = Lens optArmIdiv (\x o -> o {optArmIdiv=x})
++
+ _optOutputSettings :: Lens Opts Bool
+ _optOutputSettings = Lens optOutputSettings (\x o -> o {optOutputSettings=x})
+
+ _optVerbosity :: Lens Opts Int
+@@ -180,14 +180,18 @@ options =
+ options :: [OptDescr (Opts -> Opts)]
+ options =
+     [ tripleOpt
+     , targetPrefixOpt
+     , llvmTripleOpt
+     , verbosityOpt
+     , keepTempOpt
+     , outputSettingsOpt
+     , outputOpt
++    , armFloatAbiOpt
++    , armFpuOpt
++    , armIdivOpt
++    , armNoIdivOpt
+     ] ++
+     concat
+     [ enableDisable "unregisterised" "unregisterised backend" _optUnregisterised
+     , enableDisable "tables-next-to-code" "info-tables-next-to-code optimisation" _optTablesNextToCode
+     , enableDisable "libffi-adjustors" "the use of libffi for adjustors, even on platforms which have support for more efficient, native adjustor implementations." _optUseLibFFIForAdjustors
+@@ -269,6 +269,18 @@ options =
+
+     outputOpt = Option ['o'] ["output"] (ReqArg (set _optOutput . Just) "OUTPUT")
+         "The output path for the generated target toolchain configuration"
++
++    armFloatAbiOpt = Option [] ["arm-float-abi"] (ReqArg (set _optArmFloatAbi . Just) "ABI")
++        "Override ARM float ABI (hard|softfp|soft); errors on contradiction with toolchain detection"
++
++    armFpuOpt = Option [] ["arm-fpu"] (ReqArg (set _optArmFpu . Just) "FPU")
++        "Override ARM FPU (none|vfpv3|vfpv3-d16|neon); errors on contradiction with toolchain detection"
++
++    armIdivOpt = Option [] ["arm-idiv"] (NoArg (set _optArmIdiv (Just True)))
++        "Require hardware SDIV/UDIV (__ARM_FEATURE_IDIV); errors when absent"
++
++    armNoIdivOpt = Option [] ["no-arm-idiv"] (NoArg (set _optArmIdiv (Just False)))
++        "Require no hardware SDIV/UDIV; errors when __ARM_FEATURE_IDIV is defined"
+
+ formatOpts :: [OptDescr (FormatOpts -> FormatOpts)]
+ formatOpts = [
+@@ -432,11 +432,70 @@ ldOverrideWhitelist a =
+ ldOverrideWhitelist a =
+   case archOS_OS a of
+     OSLinux   -> True
+     OSMinGW32 -> True
+     _ -> False
+
+
+
++-- | Apply explicit @--arm-float-abi@/@--arm-fpu@/@--arm-idiv@ overrides to
++-- a detected ARM target. An override contradicting the toolchain
++-- detection is a hard error, never a silent downgrade.
++applyArmOverrides :: Opts -> ArchOS -> M ArchOS
++applyArmOverrides opts archOs@(ArchOS (ArchARM isa exts abi) _os) = do
++    abi' <- case optArmFloatAbi opts of
++        Nothing -> return abi
++        Just want -> case parseArmFloatAbi want of
++            Nothing -> throwE $ "unknown --arm-float-abi=" ++ want
++                ++ ", expected hard|softfp|soft"
++            Just wantAbi
++              | wantAbi == abi -> return abi
++              | otherwise -> throwE $ "contradiction: --arm-float-abi=" ++ want
++                  ++ " but toolchain detects " ++ show abi
++    let fpuOf = filter (/= IDIV) exts
++        idiv = IDIV `elem` exts
++    fpu' <- case optArmFpu opts of
++        Nothing -> return fpuOf
++        Just want -> case parseArmFpu want of
++            Nothing -> throwE $ "unknown --arm-fpu=" ++ want
++                ++ ", expected none|vfpv3|vfpv3-d16|neon"
++            Just wantFpu
++              | wantFpu == fpuOf -> return fpuOf
++              | otherwise -> throwE $ "contradiction: --arm-fpu=" ++ want
++                  ++ " but toolchain detects " ++ show fpuOf
++    idiv' <- case optArmIdiv opts of
++        Nothing -> return idiv
++        Just True
++          | idiv -> return True
++          | otherwise -> throwE
++              "contradiction: --arm-idiv but toolchain lacks __ARM_FEATURE_IDIV"
++        Just False
++          | not idiv -> return False
++          | otherwise -> throwE
++              "contradiction: --no-arm-idiv but toolchain defines __ARM_FEATURE_IDIV"
++    let exts' = fpu' ++ [IDIV | idiv']
++    return archOs { archOS_arch = ArchARM isa exts' abi' }
++  where
++    parseArmFloatAbi :: String -> Maybe ArmABI
++    parseArmFloatAbi "hard" = Just HARD
++    parseArmFloatAbi "softfp" = Just SOFTFP
++    parseArmFloatAbi "soft" = Just SOFT
++    parseArmFloatAbi _ = Nothing
++
++    parseArmFpu :: String -> Maybe [ArmISAExt]
++    parseArmFpu "none" = Just []
++    parseArmFpu "vfpv3-d16" = Just [VFPv3D16]
++    parseArmFpu "vfpv3" = Just [VFPv3]
++    parseArmFpu "neon" = Just [NEON, VFPv3]
++    parseArmFpu _ = Nothing
++applyArmOverrides opts archOs
++  | hasArmOverride opts =
++      throwE "--arm-float-abi/--arm-fpu/--arm-idiv apply to ARM targets only"
++  | otherwise = return archOs
++  where
++    hasArmOverride o = optArmFloatAbi o /= Nothing
++        || optArmFpu o /= Nothing
++        || optArmIdiv o /= Nothing
++
+ mkTarget :: Opts -> M Target
+ mkTarget opts = do
+     normalised_triple <- normaliseTriple (fromMaybe (error "missing --triple") (optTriple opts))
+@@ -447,6 +506,7 @@ mkTarget opts = do
+     (archOs, tgtVendor) <- do
+       cc0 <- findBasicCc (optCc opts)
+       parseTriple cc0 normalised_triple
++    archOs <- applyArmOverrides opts archOs
+
+     cc0 <- findCc archOs tgtLlvmTarget (optCc opts)
+     cxx <- findCxx archOs tgtLlvmTarget (optCxx opts)

@@ -1,0 +1,290 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sun, 22 Nov 2026 00:00:00 +0000
+Subject: [PATCH 3/3] compiler: wire ARMv7-A (arm32) native code generator
+
+Re-introduce the ARM NCG backend (removed upstream) as
+GHC.CmmToAsm.ARM32, targeting ARMv7-A in ARM state, and wire it into
+every dispatch site that currently panics on ArchARM:
+
+* nativeCodeGen (GHC.CmmToAsm)
+* linearRegAlloc (GHC.CmmToAsm.Reg.Linear)
+* targetVirtualRegSqueeze / targetRealRegSqueeze /
+  targetClassOfRealReg / targetMkVirtualReg / targetRegDotColor
+  (GHC.CmmToAsm.Reg.Target) with Separate integer/FP register classes
+* trivColorable (GHC.CmmToAsm.Reg.Graph.TrivColorable)
+* maxSpillSlots (GHC.CmmToAsm.Reg.Linear.FreeRegs)
+* PIC GOT references via MOVW_PREL / MOVT_PREL (GHC.CmmToAsm.PIC)
+* DWARF register numbers and return address (GHC.CmmToAsm.Dwarf.Constants)
+* CIE sp preservation (GHC.CmmToAsm.Dwarf.Types)
+* platformNcgSupported (GHC.Driver.Backend), gated on HAVE_ARM_NCG
+
+The cabal flag `arm-ncg` (compiler/ghc.cabal.in) defines HAVE_ARM_NCG
+and adds the new modules to the build.
+---
+ compiler/GHC/CmmToAsm.hs                         |  4 +++-
+ compiler/GHC/CmmToAsm/Dwarf/Constants.hs          |  6 +++++-
+ compiler/GHC/CmmToAsm/Dwarf/Types.hs              |  1 +
+ compiler/GHC/CmmToAsm/PIC.hs                     | 15 +++++++++++++++
+ compiler/GHC/CmmToAsm/Reg/Graph/TrivColorable.hs |  6 +++++-
+ compiler/GHC/CmmToAsm/Reg/Linear.hs              |  2 +-
+ compiler/GHC/CmmToAsm/Reg/Linear/FreeRegs.hs     |  2 +-
+ compiler/GHC/CmmToAsm/Reg/Target.hs              | 14 ++++++++++----
+ compiler/GHC/Driver/Backend.hs                   |  4 ++++
+ compiler/ghc.cabal.in                            | 20 ++++++++++++++++++++
+ 10 files changed, 64 insertions(+), 10 deletions(-)
+
+diff --git a/compiler/GHC/CmmToAsm.hs b/compiler/GHC/CmmToAsm.hs
+--- a/compiler/GHC/CmmToAsm.hs
++++ b/compiler/GHC/CmmToAsm.hs
+@@ -146,7 +146,9 @@ nativeCodeGen logger ts config modLoc h cmms
+       ArchPPC       -> nCG' (PPC.ncgPPC     config)
+       ArchPPC_64 _  -> nCG' (PPC.ncgPPC     config)
+       ArchS390X     -> panic "nativeCodeGen: No NCG for S390X"
+-      ArchARM {}    -> panic "nativeCodeGen: No NCG for ARM"
++      ArchARM ARMv7 _ _
++                    -> nCG' (ARM32.ncgARM32 config)
++      ArchARM {}    -> panic "nativeCodeGen: No NCG for pre-v7 ARM"
+       ArchAArch64   -> nCG' (AArch64.ncgAArch64 config)
+       ArchAlpha     -> panic "nativeCodeGen: No NCG for Alpha"
+       ArchMipseb    -> panic "nativeCodeGen: No NCG for mipseb"
+diff --git a/compiler/GHC/CmmToAsm/Reg/Target.hs b/compiler/GHC/CmmToAsm/Reg/Target.hs
+--- a/compiler/GHC/CmmToAsm/Reg/Target.hs
++++ b/compiler/GHC/CmmToAsm/Reg/Target.hs
+@@ -45,7 +45,7 @@ targetVirtualRegSqueeze platform
+       ArchPPC       -> PPC.virtualRegSqueeze
+       ArchS390X     -> panic "targetVirtualRegSqueeze ArchS390X"
+       ArchPPC_64 _  -> PPC.virtualRegSqueeze
+-      ArchARM _ _ _ -> panic "targetVirtualRegSqueeze ArchARM"
++      ArchARM _ _ _ -> ARM32.virtualRegSqueeze
+       ArchAArch64   -> AArch64.virtualRegSqueeze
+       ArchAlpha     -> panic "targetVirtualRegSqueeze ArchAlpha"
+       ArchMipseb    -> panic "targetVirtualRegSqueeze ArchMipseb"
+@@ -61,8 +61,8 @@ targetRealRegSqueeze platform
+       ArchX86_64    -> X86.realRegSqueeze
+       ArchPPC       -> PPC.realRegSqueeze
+       ArchS390X     -> panic "targetRealRegSqueeze ArchS390X"
+       ArchPPC_64 _  -> PPC.realRegSqueeze
+-      ArchARM _ _ _ -> panic "targetRealRegSqueeze ArchARM"
++      ArchARM _ _ _ -> ARM32.realRegSqueeze
+       ArchAArch64   -> AArch64.realRegSqueeze
+       ArchAlpha     -> panic "targetRealRegSqueeze ArchAlpha"
+       ArchMipseb    -> panic "targetRealRegSqueeze ArchMipseb"
+@@ -80,11 +80,13 @@ targetClassOfRealReg
+ targetClassOfRealReg :: Platform -> RealReg -> RegClass
+ targetClassOfRealReg platform
+     = case platformArch platform of
+       ArchX86       -> X86.classOfRealReg platform
+       ArchX86_64    -> X86.classOfRealReg platform
+       ArchPPC       -> PPC.classOfRealReg
+       ArchS390X     -> panic "targetClassOfRealReg ArchS390X"
+       ArchPPC_64 _  -> PPC.classOfRealReg
+-      ArchARM _ _ _ -> panic "targetClassOfRealReg ArchARM"
++      -- Separate integer (r0-r15) and FP (d0-d31) classes, matching
++      -- the ARM32 RA's RcInteger / RcFloatOrVector split.
++      ArchARM _ _ _ -> ARM32.classOfRealReg
+       ArchAArch64   -> AArch64.classOfRealReg
+       ArchAlpha     -> panic "targetClassOfRealReg ArchAlpha"
+@@ -102,8 +104,8 @@ targetMkVirtualReg
+       ArchX86_64    -> X86.mkVirtualReg
+       ArchPPC       -> PPC.mkVirtualReg
+       ArchS390X     -> panic "targetMkVirtualReg ArchS390X"
+       ArchPPC_64 _  -> PPC.mkVirtualReg
+-      ArchARM _ _ _ -> panic "targetMkVirtualReg ArchARM"
++      ArchARM _ _ _ -> ARM32.mkVirtualReg
+       ArchAArch64   -> AArch64.mkVirtualReg
+       ArchAlpha     -> panic "targetMkVirtualReg ArchAlpha"
+       ArchMipseb    -> panic "targetMkVirtualReg ArchMipseb"
+@@ -121,7 +123,7 @@ targetRegDotColor platform
+       ArchPPC       -> PPC.regDotColor
+       ArchS390X     -> panic "targetRegDotColor ArchS390X"
+       ArchPPC_64 _  -> PPC.regDotColor
+-      ArchARM _ _ _ -> panic "targetRegDotColor ArchARM"
++      ArchARM _ _ _ -> ARM32.regDotColor
+       ArchAArch64   -> AArch64.regDotColor
+       ArchAlpha     -> panic "targetRegDotColor ArchAlpha"
+       ArchMipseb    -> panic "targetRegDotColor ArchMipseb"
+diff --git a/compiler/GHC/CmmToAsm/Reg/Linear.hs b/compiler/GHC/CmmToAsm/Reg/Linear.hs
+--- a/compiler/GHC/CmmToAsm/Reg/Linear.hs
++++ b/compiler/GHC/CmmToAsm/Reg/Linear.hs
+@@ -220,6 +220,6 @@ linearRegAlloc config entry_ids block_live sccs
+       ArchS390X      -> panic "linearRegAlloc ArchS390X"
+       ArchPPC        -> go $ (frInitFreeRegs platform :: PPC.FreeRegs)
+-      ArchARM _ _ _  -> panic "linearRegAlloc ArchARM"
++      ArchARM _ _ _  -> go $ (frInitFreeRegs platform :: ARM32.FreeRegs)
+       ArchAArch64    -> go $ (frInitFreeRegs platform :: AArch64.FreeRegs)
+       ArchPPC_64 _   -> go $ (frInitFreeRegs platform :: PPC.FreeRegs)
+       ArchAlpha      -> panic "linearRegAlloc ArchAlpha"
+diff --git a/compiler/GHC/CmmToAsm/Reg/Linear/FreeRegs.hs b/compiler/GHC/CmmToAsm/Reg/Linear/FreeRegs.hs
+--- a/compiler/GHC/CmmToAsm/Reg/Linear/FreeRegs.hs
++++ b/compiler/GHC/CmmToAsm/Reg/Linear/FreeRegs.hs
+@@ -100,6 +100,6 @@ maxSpillSlots config = case platformArch (ncgPlatform config) of
+    ArchPPC       -> PPC.Instr.maxSpillSlots config
+    ArchS390X     -> panic "maxSpillSlots ArchS390X"
+-   ArchARM _ _ _ -> panic "maxSpillSlots ArchARM"
++   ArchARM _ _ _ -> ARM32.Instr.maxSpillSlots config
+    ArchAArch64   -> AArch64.Instr.maxSpillSlots config
+    ArchPPC_64 _  -> PPC.Instr.maxSpillSlots config
+    ArchAlpha     -> panic "maxSpillSlots ArchAlpha"
+diff --git a/compiler/GHC/CmmToAsm/Reg/Graph/TrivColorable.hs b/compiler/GHC/CmmToAsm/Reg/Graph/TrivColorable.hs
+--- a/compiler/GHC/CmmToAsm/Reg/Graph/TrivColorable.hs
++++ b/compiler/GHC/CmmToAsm/Reg/Graph/TrivColorable.hs
+@@ -126,10 +126,14 @@ trivColorable platform
+     ArchPPC       -> case rc of
+       Unified.RcInteger       -> 16
+       Unified.RcFloatOrVector -> 26
+     ArchPPC_64 _  -> case rc of
+       Unified.RcInteger       -> 15
+       Unified.RcFloatOrVector -> 20
+-    ArchARM _ _ _ -> panic "trivColorable ArchARM"
++    ArchARM _ _ _ -> case rc of
++      -- 4 allocatable GPRs (r0-r3); 24 allocatable D-regs
++      -- (d0-d7,d12-d31 minus F1-F4/D1-D2).
++      Unified.RcInteger       -> 4
++      Unified.RcFloatOrVector -> 24
+     ArchAArch64   -> case rc of
+       Unified.RcInteger       -> 17
+         -- N.B. x18 is reserved by the platform on AArch64/Darwin
+diff --git a/compiler/GHC/CmmToAsm/PIC.hs b/compiler/GHC/CmmToAsm/PIC.hs
+--- a/compiler/GHC/CmmToAsm/PIC.hs
++++ b/compiler/GHC/CmmToAsm/PIC.hs
+@@ -52,6 +52,7 @@ import GHC.Prelude
+ import qualified GHC.CmmToAsm.PPC.Instr as PPC
+ import qualified GHC.CmmToAsm.PPC.Regs  as PPC
+ import qualified GHC.CmmToAsm.X86.Instr as X86
++import qualified GHC.CmmToAsm.ARM32.PIC as ARM32
+ 
+ import GHC.Platform
+ import GHC.Platform.Reg
+@@ -218,8 +218,22 @@ picRelative
+   | otherwise
+   = CmmLit $ CmmLabel lbl
+   where
+     platform = ncgPlatform config
++
++-- | ARMv7-A PIC: materialise a GOT-relative address with the
++-- MOVW_PREL / MOVT_PREL relocation pair, then add the PC:
++--
++-- @
++--   movw rIP, :lower16:sym(GOT)
++--   movt rIP, :upper16:sym(GOT)
++--   add  rIP, rIP, pc
++--   ldr  dst, [rIP]
++-- @
++--
++-- rIP (r12) is the intra-procedure-call scratch register.
++armPicGot :: NCGConfig -> CLabel -> NatM InstrBlock
++armPicGot = ARM32.mkGotRef
+ 
+ 
+ 
+ absoluteLabel :: CLabel -> Bool
+diff --git a/compiler/GHC/CmmToAsm/Dwarf/Constants.hs b/compiler/GHC/CmmToAsm/Dwarf/Constants.hs
+--- a/compiler/GHC/CmmToAsm/Dwarf/Constants.hs
++++ b/compiler/GHC/CmmToAsm/Dwarf/Constants.hs
+@@ -13,4 +13,5 @@ module GHC.CmmToAsm.Dwarf.Constants where
+ import GHC.CmmToAsm.X86.Regs
+ import GHC.CmmToAsm.PPC.Regs (toRegNo)
++import qualified GHC.CmmToAsm.ARM32.Regs as ARM32Regs
+ 
+ import Data.Word
+@@ -240,6 +241,10 @@ dwarfRegNo
+     | r == xmm15 -> 32
+   ArchPPC_64 _ -> fromIntegral $ toRegNo r
+   ArchAArch64  -> fromIntegral $ toRegNo r
++  -- DWARF for the ARM Architecture: r0-r15 -> 0-15, d0-d31 -> 256-287.
++  ArchARM _ _ _ -> case ARM32Regs.dwarfRegNo r of
++    Just n  -> fromIntegral n
++    Nothing -> error "dwarfRegNo: unknown ARM32 register!"
+   ArchRISCV64  -> fromIntegral $ toRegNo r
+   ArchLoongArch64  -> fromIntegral $ toRegNo r
+   _other -> error "dwarfRegNo: Unsupported platform or unknown register!"
+@@ -253,8 +253,9 @@ dwarfReturnRegNo
+   = case platformArch p of
+     ArchX86    -> 8  -- eip
+     ArchX86_64 -> 16 -- rip
+     ArchPPC_64 ELF_V2 -> 65 -- lr (link register)
+     ArchAArch64 -> 30
++    ArchARM _ _ _ -> 14 -- r14 (lr)
+     ArchRISCV64 -> 1 -- ra (return address)
+     ArchLoongArch64 -> 1 -- ra (return address)
+     _other     -> error "dwarfReturnRegNo: Unsupported platform!"
+diff --git a/compiler/GHC/CmmToAsm/Dwarf/Types.hs b/compiler/GHC/CmmToAsm/Dwarf/Types.hs
+--- a/compiler/GHC/CmmToAsm/Dwarf/Types.hs
++++ b/compiler/GHC/CmmToAsm/Dwarf/Types.hs
+@@ -320,5 +320,6 @@ pprDwarfFrame
+         preserveSp = case platformArch platform of
+           ArchX86    -> pprByte dW_CFA_same_value $$ pprLEBWord 4
+           ArchX86_64 -> pprByte dW_CFA_same_value $$ pprLEBWord 7
++          ArchARM _ _ _ -> pprByte dW_CFA_same_value $$ pprLEBWord 13
+           _          -> empty
+     in vcat [ line (pprAsmLabel platform cieLabel <> colon)
+diff --git a/compiler/GHC/Driver/Backend.hs b/compiler/GHC/Driver/Backend.hs
+--- a/compiler/GHC/Driver/Backend.hs
++++ b/compiler/GHC/Driver/Backend.hs
+@@ -1,4 +1,5 @@
+ {-# LANGUAGE MultiWayIf, LambdaCase #-}
++{-# LANGUAGE CPP #-}
+ 
+ {-|
+ Module      : GHC.Driver.Backend
+@@ -214,3 +215,6 @@ ncgValidArch
+          ArchAArch64   -> True
++#ifdef HAVE_ARM_NCG
++         ArchARM ARMv7 _ _ -> True
++#endif
+          ArchWasm32    -> True
+          ArchRISCV64   -> True
+diff --git a/compiler/ghc.cabal.in b/compiler/ghc.cabal.in
+--- a/compiler/ghc.cabal.in
++++ b/compiler/ghc.cabal.in
+@@ -70,10 +70,15 @@ Flag bootstrap
+ Flag bootstrap
+         Description:
+           Enabled when building the stage1 compiler in order to vendor the in-tree
+           `ghc-boot-th` library, and through that the in-tree TH AST defintions from
+           `ghc-internal`.
+           See Note [Bootstrapping Template Haskell]
+         Default: False
+         Manual: True
+ 
++Flag arm-ncg
++    Description: Build the ARMv7-A native code generator (GHC.CmmToAsm.ARM32)
++    Default: False
++    Manual: True
++
+ Library
+@@ -176,6 +176,21 @@ Library
+         -- as it's magic.
+         GHC-Options: -this-unit-id ghc
+ 
++    if flag(arm-ncg)
++      CPP-Options: -DHAVE_ARM_NCG
++      Exposed-Modules:
++        GHC.CmmToAsm.ARM32
++        GHC.CmmToAsm.ARM32.CodeGen
++        GHC.CmmToAsm.ARM32.Cond
++        GHC.CmmToAsm.ARM32.Dwarf
++        GHC.CmmToAsm.ARM32.Instr
++        GHC.CmmToAsm.ARM32.Peephole
++        GHC.CmmToAsm.ARM32.PIC
++        GHC.CmmToAsm.ARM32.Ppr
++        GHC.CmmToAsm.ARM32.RegInfo
++        GHC.CmmToAsm.ARM32.Regs
++        GHC.CmmToAsm.Reg.Linear.ARM32
++
+     if arch(javascript)
+       js-sources:
+         jsbits/genSym.js
+-- 
+-- 2.47.0
+--
+-- Context verified against:
+-- /nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source
+-- (compiler/GHC/{CmmToAsm,CmmToAsm/Reg/{Target,Linear,Linear/FreeRegs,
+-- Graph/TrivColorable},CmmToAsm/{PIC,Dwarf/{Constants,Types}},
+-- Driver/Backend,Platform/ARM}, libraries/ghc-platform ArchARM ARMv7,
+-- compiler/ghc.cabal.in).
+-- Absent there: any CmmToAsm/ARM* module (backend was removed upstream;
+-- every ArchARM site panics), HAVE_ARM_NCG/arm-ncg (new), MOVW_PREL
+-- handling in PIC (new), ARM cases in Dwarf Constants/Types (new).
