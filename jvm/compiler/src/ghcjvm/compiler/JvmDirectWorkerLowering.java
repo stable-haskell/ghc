@@ -551,6 +551,370 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W29V: sequencing firewall for workers containing an irreversible op:
+   * an unsafe-scalar C downcall (C side effects) or an unconditionally
+   * mutating {@code MutableByteArray#} atomic (write/cas-win/fetch). Such
+   * an op must never be replayed by a later bounce in the same
+   * straight-line pass: every bounce-capable operation (reference-lane
+   * case dispatch, a non-tail call, a call after atomic dirt, a
+   * non-self call after foreign dirt, thunk force, ref-peeking or
+   * aborting primop) that follows an executed irreversible op in
+   * evaluation order refuses the worker, so the eager machine runs it
+   * exactly. Replay-safe word primops, word-lane cases, and further
+   * irreversible (non-bouncing) ops may follow freely, as may anything
+   * before the first irreversible op; self-tail transfers after foreign
+   * dirt are exempt (loop-back fuel/poll checks are the accepted
+   * speculation model, shared with every stateful loop). A losing CAS
+   * mutates nothing, so the mismatch arm of an {@code ==#} test over
+   * the bound CAS result replays safely from the pre-CAS state (see
+   * {@link #casWinLossSplit}). Returns true for workers without an
+   * irreversible op.
+   */
+  static boolean foreignUnsafeSequenceOk(String selfKey, Closure cl,
+      Function<String, String> resolve) {
+    if (cl == null || cl.body() == null || !mentionsIrreversibleOp(cl.body())) {
+      return true;
+    }
+    return seqState(cl.body(), selfKey, resolve, Seq.CLEAN, true) != Seq.BAD;
+  }
+
+  /** W29V: sequencing-walk states. */
+  private enum Seq {
+    CLEAN,
+    DIRTY_FOREIGN,
+    DIRTY_ATOMIC,
+    BAD
+  }
+
+  private static Seq seqJoin(Seq a, Seq b) {
+    if (a == Seq.BAD || b == Seq.BAD) {
+      return Seq.BAD;
+    }
+    if (a == Seq.DIRTY_ATOMIC || b == Seq.DIRTY_ATOMIC) {
+      return Seq.DIRTY_ATOMIC;
+    }
+    if (a == Seq.DIRTY_FOREIGN || b == Seq.DIRTY_FOREIGN) {
+      return Seq.DIRTY_FOREIGN;
+    }
+    return Seq.CLEAN;
+  }
+
+  /** W29V: whether a body contains a statically gated unsafe C downcall. */
+  private static boolean mentionsUserForeignOp(Expr e) {
+    if (e instanceof OpE op) {
+      return isDirectUserUnsafeForeignOp(op);
+    }
+    if (e instanceof TickE t) {
+      return mentionsUserForeignOp(t.body());
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && mentionsUserForeignOp(c.body())) {
+          return true;
+        }
+      }
+      return mentionsUserForeignOp(l.body());
+    }
+    if (e instanceof CaseE c) {
+      if (mentionsUserForeignOp(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (mentionsUserForeignOp(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  /** W29V: whether a body contains a statically gated irreversible op. */
+  private static boolean mentionsIrreversibleOp(Expr e) {
+    if (e instanceof OpE op) {
+      return isDirectUserUnsafeForeignOp(op) || isDirectMutatingAtomicOp(op);
+    }
+    if (e instanceof TickE t) {
+      return mentionsIrreversibleOp(t.body());
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && mentionsIrreversibleOp(c.body())) {
+          return true;
+        }
+      }
+      return mentionsIrreversibleOp(l.body());
+    }
+    if (e instanceof CaseE c) {
+      if (mentionsIrreversibleOp(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (mentionsIrreversibleOp(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  /**
+   * W29V: whether an equality case tests a CAS result for the win/loss
+   * split: a non-multi case scrutinizing {@code ==#} with one side
+   * naming the bound CAS result, and a positively identified winning
+   * arm (literal {@code 1}). Every other arm is a loss (a losing CAS
+   * returns a value different from the expected old value).
+   */
+  private static boolean isCasResultTest(CaseE eq, String resultKey) {
+    if (eq.altType() != null && "multi".equals(eq.altType().t())) {
+      return false;
+    }
+    if (!(eq.scrut() instanceof OpE sop) || sop.op() == null
+        || !"primop".equals(sop.op().k()) || !"==#".equals(sop.op().name())) {
+      return false;
+    }
+    if (sop.args() == null) {
+      return false;
+    }
+    boolean mentionsResult = false;
+    for (Arg arg : sop.args()) {
+      if (arg instanceof VarArg va && va.id() != null
+          && resultKey.equals(va.id().key())) {
+        mentionsResult = true;
+      }
+    }
+    if (!mentionsResult || eq.alts() == null) {
+      return false;
+    }
+    for (Alt a : eq.alts()) {
+      if (a != null && "lit".equals(a.c()) && a.lit() != null
+          && "1".equals(a.lit().value())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * W29V: walk an {@code ==#} CAS-result test. The winning arm ({@code
+   * 1}) runs after a mutating CAS, so no call may follow it; every
+   * other arm runs after a losing CAS (which mutated nothing), so it
+   * replays safely from the pre-CAS state. Neither arm inherits tail
+   * (the test sits in a multi-case arm position).
+   */
+  private static Seq casTestSplit(CaseE eq, String selfKey,
+      Function<String, String> resolve, Seq preCas) {
+    Seq out = preCas;
+    for (Alt a : eq.alts()) {
+      if (a != null && "lit".equals(a.c()) && a.lit() != null
+          && "1".equals(a.lit().value())) {
+        out = seqJoin(out, seqState(a.rhs(), selfKey, resolve, Seq.DIRTY_ATOMIC, false));
+      } else if (a != null) {
+        out = seqJoin(out, seqState(a.rhs(), selfKey, resolve, preCas, false));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * W29V: CAS win/loss split at a multi case scrutinizing a win/loss
+   * CAS op. When an arm body (through ticks) tests the bound result
+   * with {@code ==#}, the winning arm walks atomic-dirty and every
+   * other arm walks the pre-CAS state; arms without such a test walk
+   * atomic-dirty. Returns null when no arm carries a result test (the
+   * caller takes the normal conservative path).
+   */
+  private static Seq casWinLossSplit(CaseE c, String selfKey,
+      Function<String, String> resolve, Seq in) {
+    if (!(c.scrut() instanceof OpE op) || !isDirectCasWinLossOp(op)) {
+      return null;
+    }
+    if (c.alts() == null || c.alts().isEmpty()) {
+      return null;
+    }
+    boolean armTail = false;
+    Seq out = in;
+    boolean applied = false;
+    for (Alt a : c.alts()) {
+      if (a == null) {
+        return null;
+      }
+      Expr body = a.rhs();
+      while (body instanceof TickE t) {
+        body = t.body();
+      }
+      String resultKey = null;
+      if (a.binders() != null && a.binders().size() == 2
+          && a.binders().get(1) != null && a.binders().get(1).id() != null) {
+        resultKey = a.binders().get(1).id().key();
+      }
+      if (resultKey != null && body instanceof CaseE eq
+          && isCasResultTest(eq, resultKey)) {
+        out = seqJoin(out, casTestSplit(eq, selfKey, resolve, in));
+        applied = true;
+      } else {
+        out = seqJoin(out, seqState(a.rhs(), selfKey, resolve, Seq.DIRTY_ATOMIC, armTail));
+      }
+    }
+    return applied ? out : null;
+  }
+
+  /**
+   * W29V: the sequencing walk. {@code in} is the dirt accumulated
+   * earlier in the same straight-line pass (foreign C side effects vs
+   * atomic mutation, which differ in the calls they tolerate);
+   * {@code tail} marks the transfer-exempt tail position (mirroring
+   * {@link #collectTailApps}: multi arms never inherit tail).
+   * {@code selfKey}/{@code resolve} identify self-tail transfers
+   * through the lambda-lifted local alias scope.
+   */
+  private static Seq seqState(Expr e, String selfKey, Function<String, String> resolve,
+      Seq in, boolean tail) {
+    if (e instanceof LitE || e instanceof ConE) {
+      return in;
+    }
+    if (e instanceof TickE t) {
+      return seqState(t.body(), selfKey, resolve, in, tail);
+    }
+    if (e instanceof OpE op) {
+      if (isDirectUserUnsafeForeignOp(op)) {
+        // Back-to-back downcalls admit: no abort point sits between
+        // them (only the accepted raise-during-C race, shared with a
+        // single downcall). Atomic dirt first refuses below instead:
+        // a bounds-check abort would replay the mutation.
+        if (in == Seq.DIRTY_ATOMIC) {
+          return Seq.BAD;
+        }
+        return Seq.DIRTY_FOREIGN;
+      }
+      if (isDirectMutatingAtomicOp(op)) {
+        // An unconditional write/fetch mutates, and its own
+        // bounds-check abort would replay earlier dirt: only a clean
+        // pass may execute one.
+        if (in != Seq.CLEAN) {
+          return Seq.BAD;
+        }
+        return Seq.DIRTY_ATOMIC;
+      }
+      if (in != Seq.CLEAN && seqOpBounces(op)) {
+        return Seq.BAD;
+      }
+      return in;
+    }
+    if (e instanceof App app) {
+      if (in == Seq.DIRTY_ATOMIC) {
+        // After atomic dirt no call of any kind may follow: a nested
+        // abort unwinds through flagPropagate and the entry bridge
+        // replays the mutation, and even a self-tail backedge can take
+        // a fuel abort mid-loop.
+        return Seq.BAD;
+      }
+      if (in == Seq.DIRTY_FOREIGN) {
+        // After a C downcall only a self-tail transfer may follow: it
+        // loops within the same invocation, while any other call (even
+        // tail to a sibling) can unwind-and-replay the C side effect
+        // from the entry bridge. Self-tail loops rely on the entry
+        // fuel gate (see entryGates) against mid-loop quantum aborts.
+        if (tail && app.args() != null && !app.args().isEmpty() && app.fun() != null
+            && selfKey != null && resolve != null
+            && selfKey.equals(resolve.apply(app.fun().key()))) {
+          return in;
+        }
+        return Seq.BAD;
+      }
+      return in;
+    }
+    if (e instanceof LetE l) {
+      Seq cur = in;
+      for (Bind b : l.binds()) {
+        if (!(b.rhs() instanceof Closure tc)) {
+          continue;
+        }
+        if (tc.args() != null && !tc.args().isEmpty()) {
+          continue;
+        }
+        boolean speculative = b.binder() != null && b.binder().reps() != null
+            && b.binder().reps().equals(List.of(Rep.LIFTED));
+        if (!speculative) {
+          continue;
+        }
+        Seq r = seqState(tc.body(), selfKey, resolve, cur, false);
+        if (r == Seq.BAD) {
+          return Seq.BAD;
+        }
+        if (cur != Seq.CLEAN || r != Seq.CLEAN) {
+          return Seq.BAD;
+        }
+      }
+      return seqState(l.body(), selfKey, resolve, cur, tail);
+    }
+    if (e instanceof CaseE c) {
+      Seq split = casWinLossSplit(c, selfKey, resolve, in);
+      if (split != null) {
+        return split;
+      }
+      Seq s = seqState(c.scrut(), selfKey, resolve, in, false);
+      if (s == Seq.BAD) {
+        return Seq.BAD;
+      }
+      Seq after = in != Seq.CLEAN ? in : s;
+      Rep scrutRep = altRep(c);
+      if (after != Seq.CLEAN && scrutRep != null && scrutRep.isRef()
+          && (c.altType() == null || !"multi".equals(c.altType().t()))) {
+        return Seq.BAD;
+      }
+      Seq out = after;
+      // W29V: tail flows through foreign-multi arms (an MkSolo#/(##)
+      // downcall result case sequences a value, so the arm body carries
+      // the transfer exactly like a value case; the emitter lowers it
+      // via userForeignMulti/userForeignVoidMulti tail arms). Every
+      // other multi arm stays non-tail: state sequencing, CAS pairs,
+      // and atomic multis never transfer.
+      boolean foreignMulti = c.scrut() instanceof OpE fop
+          && isDirectUserUnsafeForeignOp(fop);
+      boolean armTail = tail && (foreignMulti
+          || c.altType() == null || !"multi".equals(c.altType().t()));
+      for (Alt a : c.alts()) {
+        out = seqJoin(out, seqState(a.rhs(), selfKey, resolve, after, armTail));
+      }
+      return out;
+    }
+    return in;
+  }
+
+  /**
+   * W29V: whether a value-position op can transfer to an abort/yield
+   * block (peek, bounds abort, call, guarded division): such an op
+   * following an executed downcall would replay it, so the sequencing
+   * walk refuses that order. Pure word arithmetic, tag reads, and
+   * pointer-identity tests never bounce.
+   */
+  private static boolean seqOpBounces(OpE op) {
+    if (op == null || op.op() == null) {
+      return true;
+    }
+    if (isThreadForeignOp(op) || isDirectUserUnsafeForeignOp(op)) {
+      return true;
+    }
+    if (!"primop".equals(op.op().k())) {
+      return true;
+    }
+    String name = op.op().name();
+    if ("tagToEnum#".equals(name) || "reallyUnsafePtrEquality#".equals(name)) {
+      return false;
+    }
+    if (MULTI_OPS.containsKey(name)) {
+      return false;
+    }
+    SDef def = SCALAR_OPS.get(name);
+    if (def != null) {
+      return def.cat() == SOp.DIV;
+    }
+    return true;
+  }
+
+  /**
    * Wave 31: dynamic calls in tail position of one node body (mirrors
    * {@code Emitter.tail}: applications are tail; {@code let} bodies and
    * value-case arms inherit; scrutinees, nested closure bodies, and
@@ -839,6 +1203,23 @@ final class JvmDirectWorkerLowering {
     }
     Map<String, Boolean> rec = admitAll(fns, lifted, alias, all, callers, pure, bodyLane,
         blocked, excluded, conFields, pureVerdicts, pureCalled, hoOn, hoCommit);
+    // W29V: sequencing firewall for workers containing an unsafe-scalar
+    // C downcall (covers every admission path above: roots, helpers,
+    // and lifted loops). Removing an admission is always sound for the
+    // call-target fixpoint (callers of a removed node deoptimize at the
+    // site, exactly like never-admitted callees).
+    for (String k : all.keySet()) {
+      if (Boolean.TRUE.equals(rec.get(k))) {
+        // W29V: self-tail resolution through the lambda-lifted local
+        // alias scope (mirrors Ctx.resolveKey for the emitter).
+        String owner = ownerOf(k, lifted);
+        Function<String, String> resolve =
+            q -> alias.getOrDefault(scopedLocalKey(owner, q), q);
+        if (!foreignUnsafeSequenceOk(k, all.get(k), resolve)) {
+          rec.put(k, false);
+        }
+      }
+    }
     Map<String, Verdict> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       out.put(k, new Verdict(rec.getOrDefault(k, false)));
@@ -2394,6 +2775,14 @@ final class JvmDirectWorkerLowering {
       // masked form exactly like the eager narrowValue paths.
       Map.entry("word8ToWord#", def(SOp.CONV, Rep.Kind.WORD8, Rep.Kind.WORD8, Rep.Kind.WORD)),
       Map.entry("wordToWord8#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD8)),
+      // W29V: remaining sub-word conversions (narrow edge lanes). Sign
+      // extension / masking mirrors the eager narrowValue paths.
+      Map.entry("int8ToInt#", def(SOp.CONV, Rep.Kind.INT8, Rep.Kind.INT8, Rep.Kind.INT)),
+      Map.entry("intToInt8#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT8)),
+      Map.entry("int16ToInt#", def(SOp.CONV, Rep.Kind.INT16, Rep.Kind.INT16, Rep.Kind.INT)),
+      Map.entry("intToInt16#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT16)),
+      Map.entry("word16ToWord#", def(SOp.CONV, Rep.Kind.WORD16, Rep.Kind.WORD16, Rep.Kind.WORD)),
+      Map.entry("wordToWord16#", def(SOp.CONV, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD16)),
       Map.entry("int32ToInt#", def(SOp.CONV, Rep.Kind.INT32, Rep.Kind.INT32, Rep.Kind.INT)),
       Map.entry("intToInt32#", def(SOp.CONV, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT32)),
       Map.entry("word32ToWord#", def(SOp.CONV, Rep.Kind.WORD32, Rep.Kind.WORD32, Rep.Kind.WORD)),
@@ -2456,6 +2845,47 @@ final class JvmDirectWorkerLowering {
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.INT))),
       Map.entry("writeIntArray#",
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of())),
+      // W29V: sequentially consistent ByteArray atomics (mirror
+      // ByteArrayAtomicFamily/NarrowByteArrayCasFamily lane shapes
+      // exactly). The idx lane is an element index carried as a long;
+      // the erased state token is last; results list the non-state
+      // component only. fetchNandIntArray# is deliberately absent: the
+      // eager Spec emitter refuses it (NandFamily handler-owned, D5),
+      // so there is no exact eager target to mirror.
+      Map.entry("atomicReadIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.INT))),
+      Map.entry("atomicWriteIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of())),
+      Map.entry("casIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT, Rep.VOID),
+              List.of(Rep.INT))),
+      Map.entry("casInt32Array#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT32, Rep.INT32, Rep.VOID),
+              List.of(Rep.INT32))),
+      Map.entry("casInt64Array#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT64, Rep.INT64, Rep.VOID),
+              List.of(Rep.INT64))),
+      Map.entry("casInt8Array#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT8, Rep.INT8, Rep.VOID),
+              List.of(Rep.INT8))),
+      Map.entry("casInt16Array#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT16, Rep.INT16, Rep.VOID),
+              List.of(Rep.INT16))),
+      Map.entry("fetchAddIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+              List.of(Rep.INT))),
+      Map.entry("fetchSubIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+              List.of(Rep.INT))),
+      Map.entry("fetchAndIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+              List.of(Rep.INT))),
+      Map.entry("fetchOrIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+              List.of(Rep.INT))),
+      Map.entry("fetchXorIntArray#",
+          sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID),
+              List.of(Rep.INT))),
       Map.entry("compareByteArrays#",
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.UNLIFTED, Rep.INT, Rep.INT),
               List.of(Rep.INT))),
@@ -2564,7 +2994,7 @@ final class JvmDirectWorkerLowering {
       return false;
     }
     switch (res.kind()) {
-      case INT, WORD, WORD8, INT32, WORD32, INT64, WORD64 -> {
+      case INT, WORD, WORD8, INT8, INT16, WORD16, INT32, WORD32, INT64, WORD64 -> {
       }
       default -> {
         return false;
@@ -2575,6 +3005,207 @@ final class JvmDirectWorkerLowering {
     }
     int n = op.args().size();
     return two ? (n == 2 || n == 3) : (n == 1 || n == 2);
+  }
+
+  /** W29V: kill switch for the {@code $jvmDirect} unsafe-FFI scalar downcall
+   * and atomic {@code MutableByteArray#} CAS lowering (default on: the
+   * property reads dynamically on every admission probe, so clean A/B
+   * differential testing flips one flag with no rebuild). */
+  static final String W29V_DISABLE_PROPERTY = "ghcjvm.w29v.disable";
+
+  static boolean w29vDisabled() {
+    return Boolean.parseBoolean(System.getProperty(W29V_DISABLE_PROPERTY, "false"));
+  }
+
+  /**
+   * W29V: labels owned by dedicated {@code Codegen.emitForeign} branches
+   * (every {@code Admission.*_LABEL} matched before the {@code
+   * ghcjvm.allowUserFfi} fallthrough to {@code emitUserForeign}, plus the
+   * pure RTS {@code ThreadId#} helpers routed inside {@code
+   * emitUserForeign} itself). A {@code $jvmDirect} unsafe downcall never
+   * takes these paths: the eager dedicated emitters keep their exact
+   * semantics and the worker falls back instead. Referenced (not copied)
+   * so a rename fails the build instead of silently changing routing.
+   */
+  static final Set<String> DEDICATED_FOREIGN_LABELS = Set.of(
+      Admission.H1_WRITE_LABEL,
+      Admission.MD5_INIT_LABEL, Admission.MD5_UPDATE_LABEL, Admission.MD5_FINAL_LABEL,
+      Admission.LIBDW_POOL_TAKE_LABEL, Admission.LIBDW_POOL_CLEAR_LABEL,
+      Admission.LIBDW_GET_BACKTRACE_LABEL, Admission.LIBDW_LOOKUP_LOCATION_LABEL,
+      Admission.IPE_LABEL,
+      Admission.ICONV_LOCALE_LABEL, Admission.ICONV_OPEN_LABEL,
+      Admission.ICONV_CLOSE_LABEL, Admission.ICONV_CONVERT_LABEL,
+      Admission.FD_ERRNO_LABEL, Admission.CLOCK_MONOTONIC_NSEC_LABEL,
+      Admission.FD_BOUND_LABEL, Admission.FD_STRERROR_LABEL,
+      Admission.FD_READ_UNSAFE_LABEL, Admission.FD_WRITE_UNSAFE_LABEL,
+      Admission.FD_READ_SAFE_LABEL, Admission.FD_WRITE_SAFE_LABEL,
+      Admission.FD_READY_LABEL, Admission.FD_DUP_LABEL, Admission.FD_UNLOCK_LABEL,
+      Admission.FD_CLOSE_LABEL, Admission.STDIO_PUTCHAR_LABEL,
+      Admission.FD_ISATTY_LABEL, Admission.FD_LSEEK_LABEL,
+      Admission.SEEK_SET_LABEL, Admission.SEEK_CUR_LABEL, Admission.SEEK_END_LABEL,
+      Admission.FD_FTRUNCATE_LABEL, Admission.FD_DUP2_LABEL,
+      Admission.SIG_INSTALL_LABEL, Admission.REPORT_STACK_OVERFLOW_LABEL,
+      Admission.ERROR_BELCH_LABEL, Admission.REPORT_HEAP_OVERFLOW_LABEL,
+      Admission.GET_PROG_ARGV_LABEL, Admission.GET_FULL_PROG_ARGV_LABEL,
+      Admission.FLOAT_WORD_DOUBLE_LABEL, Admission.FLOAT_INT_DOUBLE_LABEL,
+      Admission.FLOAT_WORD_FLOAT_LABEL, Admission.FLOAT_INT_FLOAT_LABEL,
+      Admission.RINT_DOUBLE_LABEL, Admission.RINT_FLOAT_LABEL,
+      Admission.SHUTDOWN_EXIT_LABEL, Admission.SHUTDOWN_SIGNAL_LABEL,
+      Admission.TERMIOS_LFLAG_LABEL, Admission.TERMIOS_POKE_LFLAG_LABEL,
+      Admission.TERMIOS_PTR_C_CC_LABEL, Admission.TERMIOS_ICANON_LABEL,
+      Admission.TERMIOS_ECHO_LABEL, Admission.TERMIOS_VMIN_LABEL,
+      Admission.TERMIOS_VTIME_LABEL, Admission.TERMIOS_TCSANOW_LABEL,
+      Admission.TERMIOS_SIGTTOU_LABEL, Admission.TERMIOS_SIG_BLOCK_LABEL,
+      Admission.TERMIOS_SIG_SETMASK_LABEL, Admission.TERMIOS_SIZEOF_TERMIOS_LABEL,
+      Admission.TERMIOS_SIZEOF_STAT_LABEL, Admission.TERMIOS_SIZEOF_SIGSET_LABEL,
+      Admission.TERMIOS_BUFSIZ_LABEL, Admission.TCGETATTR_WRAPPER_LABEL,
+      Admission.SIGEMPTYSET_WRAPPER_LABEL, Admission.SIGADDSET_WRAPPER_LABEL,
+      Admission.SIGPROCMASK_WRAPPER_LABEL, Admission.TCSETATTR_WRAPPER_LABEL,
+      Admission.SAVED_TERMIOS_GET_LABEL, Admission.SAVED_TERMIOS_SET_LABEL,
+      Admission.MALLOC_LABEL, Admission.FREE_LABEL, Admission.MEMMOVE_LABEL,
+      Admission.STRLEN_LABEL,
+      Admission.FLOAT_NAN_LABEL, Admission.FLOAT_INFINITE_LABEL,
+      Admission.FLOAT_DENORMAL_LABEL, Admission.FLOAT_NEGZERO_LABEL,
+      Admission.FLOAT_FINITE_LABEL, Admission.DOUBLE_NAN_LABEL,
+      Admission.DOUBLE_INFINITE_LABEL, Admission.DOUBLE_DENORMAL_LABEL,
+      Admission.DOUBLE_NEGZERO_LABEL, Admission.DOUBLE_FINITE_LABEL,
+      Admission.FSTAT_LABEL, Admission.ST_DEV_LABEL, Admission.ST_INO_LABEL,
+      Admission.ST_MODE_LABEL, Admission.ST_SIZE_LABEL,
+      Admission.S_ISDIR_LABEL, Admission.S_ISREG_LABEL, Admission.S_ISCHR_LABEL,
+      Admission.S_ISBLK_LABEL, Admission.S_ISFIFO_LABEL, Admission.S_ISSOCK_LABEL,
+      Admission.EVENT_MANAGER_STORE_LABEL, Admission.TIMER_MANAGER_STORE_LABEL,
+      Admission.SIGNAL_HANDLER_STORE_LABEL,
+      Admission.EVENT_IO_MANAGER_THREAD_STORE_LABEL,
+      Admission.TIMER_IO_MANAGER_THREAD_STORE_LABEL,
+      Admission.HS_FREE_STABLE_PTR_LABEL,
+      Admission.S0_REALM_LABEL, Admission.S0_CAPTURE_LABEL,
+      Admission.S0_WRITEBACK_LABEL, Admission.S0_RELEASE_LABEL,
+      Admission.PERFORM_MAJOR_GC_LABEL, Admission.PERFORM_BLOCKING_MAJOR_GC_LABEL,
+      Admission.PERFORM_GC_LABEL, Admission.SET_MAIN_THREAD_LABEL,
+      "eq_thread", "cmp_thread", "rts_getThreadId");
+
+  /**
+   * W29V: atomic state primops also admitted through {@code (#,#)} pair
+   * {@code multi} cases (the real frontend shape for stateful primops:
+   * {@code case casIntArray# ... of (# s', x #)}). Single-result
+   * prim-value cases and {@code (##)} void multis reuse the {@link
+   * #STATE_OPS} admission directly; only these names take the pair path.
+   */
+  static final Set<String> ATOMIC_PAIR_OPS = Set.of(
+      "atomicReadIntArray#", "casIntArray#", "casInt32Array#", "casInt64Array#",
+      "casInt8Array#", "casInt16Array#", "fetchAddIntArray#", "fetchSubIntArray#",
+      "fetchAndIntArray#", "fetchOrIntArray#", "fetchXorIntArray#");
+
+  /**
+   * W29V: the {@code STATE_OPS} atomic {@code MutableByteArray#} rows are
+   * W29V additions (every name mirrored in the emitter's {@code atomicOp}
+   * switch). The kill switch restores master behavior (refused) for these
+   * rows when disabled; every other state op is untouched.
+   */
+  static final Set<String> ATOMIC_STATE_OPS = Set.of(
+      "atomicReadIntArray#", "atomicWriteIntArray#",
+      "casIntArray#", "casInt32Array#", "casInt64Array#",
+      "casInt8Array#", "casInt16Array#",
+      "fetchAddIntArray#", "fetchSubIntArray#",
+      "fetchAndIntArray#", "fetchOrIntArray#", "fetchXorIntArray#");
+
+  /** W29V: atomic state-primop admission honors the kill switch. */
+  static boolean isDirectAtomicStateOp(String name) {
+    if (w29vDisabled()) {
+      return false;
+    }
+    return ATOMIC_STATE_OPS.contains(name);
+  }
+
+  /** W29V: atomic pair-case admission honors the kill switch. */
+  static boolean isDirectAtomicPairOp(OpE op) {
+    if (w29vDisabled()) {
+      return false;
+    }
+    return op != null && op.op() != null && "primop".equals(op.op().k())
+        && ATOMIC_PAIR_OPS.contains(op.op().name());
+  }
+
+  /**
+   * W29V: unconditionally mutating atomic ops (writes and read-modify-write
+   * fetches; a losing CAS is handled separately below). Atomic reads are
+   * replay-safe and stay out.
+   */
+  static boolean isDirectMutatingAtomicOp(OpE op) {
+    if (op == null || op.op() == null || !"primop".equals(op.op().k())) {
+      return false;
+    }
+    String name = op.op().name();
+    return !"atomicReadIntArray#".equals(name) && isDirectAtomicStateOp(name);
+  }
+
+  /**
+   * W29V: CAS ops with win/loss semantics (the swap took effect iff the
+   * returned previous value equals the expected old value). A losing CAS
+   * mutates nothing, so the mismatch arm of an {@code ==#} test over the
+   * bound result replays safely from the pre-CAS state.
+   */
+  static final Set<String> CAS_WIN_LOSS_OPS = Set.of(
+      "casIntArray#", "casInt32Array#", "casInt64Array#",
+      "casInt8Array#", "casInt16Array#");
+
+  /** W29V: win/loss CAS admission honors the kill switch. */
+  static boolean isDirectCasWinLossOp(OpE op) {
+    if (w29vDisabled()) {
+      return false;
+    }
+    return op != null && op.op() != null && "primop".equals(op.op().k())
+        && CAS_WIN_LOSS_OPS.contains(op.op().name());
+  }
+
+  /**
+   * W29V: whether an {@code OpE} is a {@code $jvmDirect} unsafe-scalar
+   * downcall candidate: {@code foreign} {@code ccall} {@code unsafe}
+   * {@code static} with {@code 0..6} scalar arguments, an erased trailing
+   * state token, and a {@code void} or single scalar-indy result. Mirrors
+   * the {@code indy} gate in {@code Codegen.emitUserForeign} exactly
+   * (label checks, arities, {@code isIndyWordRep} lanes); dedicated
+   * boot-archive RTS labels keep their dedicated emitters via {@link
+   * #DEDICATED_FOREIGN_LABELS}. Argument-lane resolution needs scope and
+   * runs in {@code Scan.userUnsafeForeignOp}; the trailing token and
+   * result shapes are scope-free and checked here so the emitter can
+   * reuse the same predicate.
+   */
+  static boolean isDirectUserUnsafeForeignOp(OpE op) {
+    if (w29vDisabled()) {
+      return false;
+    }
+    if (op == null || op.op() == null || !"foreign".equals(op.op().k())) {
+      return false;
+    }
+    Jstg.Op o = op.op();
+    if (!"ccall".equals(o.conv()) || !"unsafe".equals(o.safety())
+        || !"static".equals(o.target())) {
+      return false;
+    }
+    String label = o.name();
+    if (label == null || label.isEmpty()
+        || "wrapper".equals(label) || "<wrapper>".equals(label)
+        || label.startsWith("&") || label.startsWith("<")) {
+      return false;
+    }
+    if (DEDICATED_FOREIGN_LABELS.contains(label)) {
+      return false;
+    }
+    if (op.args() == null || op.args().size() < 1 || op.args().size() > 7) {
+      return false;
+    }
+    if (op.resultReps() == null || op.resultReps().size() > 1) {
+      return false;
+    }
+    if (op.resultReps().size() == 1) {
+      Rep res = op.resultReps().get(0);
+      if (res == null || res.isVoid() || res.isRef()
+          || !Codegen.isIndyWordRep(Admission.userFfiRepName(res))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -3341,6 +3972,11 @@ final class JvmDirectWorkerLowering {
       if (isThreadForeignOp(op)) {
         return threadOp(op, scope);
       }
+      // W29V: unsafe-scalar C downcalls sequence by value (and as
+      // prim-case scrutinees, which evaluate through the same path).
+      if (isDirectUserUnsafeForeignOp(op)) {
+        return userUnsafeForeignOp(op, scope);
+      }
       if (!"primop".equals(op.op().k())) {
         return false;
       }
@@ -3473,6 +4109,11 @@ final class JvmDirectWorkerLowering {
       if (def == null || op.args() == null) {
         return false;
       }
+      // W29V: the atomic MutableByteArray# rows are W29V additions; the
+      // kill switch restores master (refused) when disabled.
+      if (ATOMIC_STATE_OPS.contains(name) && !isDirectAtomicStateOp(name)) {
+        return false;
+      }
       if (op.resultReps() == null || !op.resultReps().equals(def.results())) {
         return false;
       }
@@ -3582,6 +4223,72 @@ final class JvmDirectWorkerLowering {
         }
       }
       return true;
+    }
+
+    /**
+     * W29V: admit a {@code $jvmDirect} unsafe-scalar downcall: the static
+     * {@link #isDirectUserUnsafeForeignOp} shape plus scope-resolved
+     * argument lanes. Every leading argument is an unboxed scalar lane
+     * whose {@code Admission.userFfiRepName} passes {@code
+     * Codegen.isIndyWordRep} (no {@code addr}/{@code ref}/{@code
+     * float}/{@code double}); the trailing argument is the erased state
+     * token (a scope-void formal, the global {@code void#}, or the global
+     * {@code realWorld#}, all of which carry no value and which the
+     * emitter skips). Value positions require the single scalar result;
+     * {@code void} results sequence through {@code multi} only (see {@link
+     * #userForeignVoidCase}).
+     */
+    boolean userUnsafeForeignOp(OpE op, Map<String, Rep> scope) {
+      if (!isDirectUserUnsafeForeignOp(op)) {
+        return false;
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        return false;
+      }
+      return userUnsafeForeignLanes(op, scope);
+    }
+
+    /**
+     * W29V: scope-resolved argument lanes of an unsafe-scalar downcall
+     * (shared by the value and both {@code multi} shapes): every leading
+     * argument an unboxed scalar-indy lane, the trailing argument the
+     * erased state token.
+     */
+    boolean userUnsafeForeignLanes(OpE op, Map<String, Rep> scope) {
+      int n = op.args().size() - 1;
+      if (!isErasedStateArg(op.args().get(n), scope)) {
+        return false;
+      }
+      for (int i = 0; i < n; i++) {
+        Rep got = argRep(op.args().get(i), scope);
+        if (got == null || got.isVoid() || got.isRef()
+            || !Codegen.isIndyWordRep(Admission.userFfiRepName(got))) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * W29V: whether an argument is the erased state token: the scope-void
+     * and global {@code void#} forms (see {@link #argIsVoid} and {@link
+     * #isStateToken}), plus the global {@code realWorld#} the real
+     * frontend threads as the trailing foreign-call token (same module
+     * check, carries no value, skipped by the emitter exactly like
+     * {@code void#}).
+     */
+    boolean isErasedStateArg(Arg a, Map<String, Rep> scope) {
+      if (argIsVoid(a, scope) || isStateToken(a)) {
+        return true;
+      }
+      if (a instanceof VarArg va) {
+        var id = va.id();
+        if ("realWorld#".equals(id.name())
+            && ("GHC.Internal.Prim".equals(id.module()) || "GHC.Prim".equals(id.module()))) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /**
@@ -4222,7 +4929,12 @@ final class JvmDirectWorkerLowering {
         return null;
       }
       Map<String, Rep> inner = new LinkedHashMap<>(scope);
-      if (!bindPairMulti(inner, c, a, scope)) {
+      // W29V: atomic state pairs bind through the atomic path.
+      if (c.scrut() instanceof OpE op && isDirectAtomicPairOp(op)) {
+        if (!bindAtomicPairMulti(inner, c, a, op, scope)) {
+          return null;
+        }
+      } else if (!bindPairMulti(inner, c, a, scope)) {
         return null;
       }
       return laneOf(a.rhs(), inner);
@@ -4252,6 +4964,11 @@ final class JvmDirectWorkerLowering {
       }
       if (isThreadForeignOp(op)) {
         bindThreadMulti(inner, c, a, op);
+        return;
+      }
+      // W29V: unsafe-scalar downcalls sequence like thread reads.
+      if (isDirectUserUnsafeForeignOp(op)) {
+        bindUserForeignMulti(inner, c, a, op);
         return;
       }
       if (!"primop".equals(op.op().k())) {
@@ -4331,6 +5048,101 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W29V: bind a {@code multi}-case arm over an unsafe-scalar downcall:
+     * the single arm binder carries the declared scalar result lane (and
+     * the case binder aliases it when it names the same lane), exactly
+     * like {@link #bindThreadMulti}. A {@code void} downcall binds
+     * nothing.
+     */
+    void bindUserForeignMulti(Map<String, Rep> inner, CaseE c, Alt a, OpE op) {
+      if (op.resultReps() == null || op.resultReps().size() > 1) {
+        return;
+      }
+      if (op.resultReps().isEmpty()) {
+        return;
+      }
+      Rep res = op.resultReps().get(0);
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && c.binder().reps().get(0).equals(res)) {
+        inner.put(c.binder().id().key(), res);
+      }
+      if (a.binders() != null && a.binders().size() == 1) {
+        List<Rep> breps = a.binders().get(0).reps();
+        if (breps != null && breps.size() == 1 && breps.get(0).equals(res)) {
+          inner.put(a.binders().get(0).id().key(), res);
+        }
+      }
+    }
+
+    /**
+     * W29V: admit a {@code multi} case sequencing an unsafe-scalar
+     * downcall with a scalar result (the real frontend shape for pure
+     * foreign calls: {@code case f x of wild { MkSolo# r -> ... }}). The
+     * single arm binds exactly the scalar result lane (matching the
+     * declared result), and the arm body carries the case value.
+     */
+    boolean userForeignCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!userUnsafeForeignOp(op, scope)) {
+        return false;
+      }
+      if (!"MkSolo#".equals(a.con().name())) {
+        return false;
+      }
+      Rep res = op.resultReps().get(0);
+      if (a.binders() == null || a.binders().size() != 1) {
+        return false;
+      }
+      List<Rep> breps = a.binders().get(0).reps();
+      if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      bindUserForeignMulti(inner, c, a, op);
+      for (String k : inner.keySet()) {
+        if (!scope.containsKey(k)) {
+          innerEval.add(k);
+        }
+      }
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
+     * W29V: admit a {@code multi} case sequencing a {@code void}
+     * unsafe-scalar downcall (the statement shape: {@code case f x of s
+     * { (##) -> ... }}). The single arm binds nothing; the arm body
+     * carries the case value.
+     */
+    boolean userForeignVoidCase(CaseE c, Alt a, OpE op, Map<String, Rep> scope,
+        Set<String> eval) {
+      if (!isDirectUserUnsafeForeignOp(op)) {
+        return false;
+      }
+      if (op.resultReps() == null || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      if (!userUnsafeForeignLanes(op, scope)) {
+        return false;
+      }
+      if (!"(##)".equals(a.con().name())) {
+        return false;
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        return false;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      Set<String> innerEval = new HashSet<>(eval);
+      if (!expr(a.rhs(), inner, innerEval)) {
+        return false;
+      }
+      return laneOf(a.rhs(), inner) != null;
+    }
+
+    /**
      * W24b: admit a {@code multi} case sequencing one stateful primop.
      * The scrutinee must be an admitted state op; the single arm binds
      * exactly the non-state results (in order, lanes matching) and the
@@ -4349,6 +5161,14 @@ final class JvmDirectWorkerLowering {
       // over MkSolo# with the scalar result lane bound to the single arm.
       if (isThreadForeignOp(op)) {
         return threadCase(c, a, op, scope, eval);
+      }
+      // W29V: unsafe-scalar C downcalls sequence through a multi case
+      // over MkSolo# (scalar result) or (##) (void result).
+      if (isDirectUserUnsafeForeignOp(op)) {
+        if (op.resultReps() != null && !op.resultReps().isEmpty()) {
+          return userForeignCase(c, a, op, scope, eval);
+        }
+        return userForeignVoidCase(c, a, op, scope, eval);
       }
       if (!"primop".equals(op.op().k())) {
         return false;
@@ -4385,6 +5205,46 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W29V: validate an atomic state-pair scrutinee and bind its
+     * components: the scrutinee is an admitted {@link #ATOMIC_PAIR_OPS}
+     * primop with the tabled {@link #STATE_OPS} lanes, the case binder
+     * (when present) names only the erased state, the first arm binder
+     * is the erased state token (empty or {@code [void]} reps, bound as
+     * {@code VOID} so downstream state positions resolve), and the
+     * second arm binder carries the single non-state result lane. The
+     * arm body carries the case value.
+     */
+    boolean bindAtomicPairMulti(Map<String, Rep> inner, CaseE c, Alt a, OpE op,
+        Map<String, Rep> scope) {
+      StateDef def = STATE_OPS.get(op.op().name());
+      if (def == null || def.results().size() != 1) {
+        return false;
+      }
+      if (!stateOp(op, scope, op.op().name())) {
+        return false;
+      }
+      Rep res = def.results().get(0);
+      if (c.binder() != null && c.binder().reps() != null && !c.binder().reps().isEmpty()
+          && !(c.binder().reps().size() == 1 && c.binder().reps().get(0).isVoid())) {
+        return false;
+      }
+      if (a.binders() == null || a.binders().size() != 2) {
+        return false;
+      }
+      List<Rep> s0 = a.binders().get(0).reps();
+      if (s0 != null && !s0.isEmpty() && !(s0.size() == 1 && s0.get(0).isVoid())) {
+        return false;
+      }
+      List<Rep> s1 = a.binders().get(1).reps();
+      if (s1 == null || s1.size() != 1 || !s1.get(0).equals(res)) {
+        return false;
+      }
+      inner.put(a.binders().get(0).id().key(), Rep.VOID);
+      inner.put(a.binders().get(1).id().key(), res);
+      return true;
+    }
+
+    /**
      * Wave 34A: admit a two-result {@code (#,#)} {@code multi} case over
      * an admitted carry/overflow primop or a {@code BigNatOps} pair
      * worker. Both result components bind into the inner scope (and the
@@ -4398,7 +5258,11 @@ final class JvmDirectWorkerLowering {
       }
       Map<String, Rep> inner = new LinkedHashMap<>(scope);
       Set<String> innerEval = new HashSet<>(eval);
-      if (!bindPairMulti(inner, c, a, scope)) {
+      if (c.scrut() instanceof OpE op && isDirectAtomicPairOp(op)) {
+        if (!bindAtomicPairMulti(inner, c, a, op, scope)) {
+          return false;
+        }
+      } else if (!bindPairMulti(inner, c, a, scope)) {
         return false;
       }
       for (String k : inner.keySet()) {
@@ -4786,7 +5650,7 @@ final class JvmDirectWorkerLowering {
     emitter.depthAbortLab = m.cb.newLabel();
     emitter.thunkAbortLab = m.cb.newLabel();
     emitter.yieldAbortLab = m.cb.newLabel();
-    emitter.entryGates();
+    emitter.entryGates(cl);
     emitter.steps = m.alloc(false);
     m.cb.lconst_0();
     emitter.storeLocal(emitter.steps);
@@ -6184,6 +7048,20 @@ final class JvmDirectWorkerLowering {
   private static final MethodTypeDesc MT_CON_TAG = MethodTypeDesc.of(CD_int);
   private static final MethodTypeDesc MT_BA_J = MethodTypeDesc.of(CD_long, CD_BA);
   private static final MethodTypeDesc MT_BAJ_J = MethodTypeDesc.of(CD_long, CD_BA, CD_long);
+  /** W29V: {@code (ByteArray, long, long, long) -> long} (word/cas atomics). */
+  private static final MethodTypeDesc MT_BAJJJJ_J =
+      MethodTypeDesc.of(CD_long, CD_BA, CD_long, CD_long, CD_long);
+  /** W29V: {@code (ByteArray, long, long) -> long} (fetch-* atomics). */
+  private static final MethodTypeDesc MT_BAJJJ_J =
+      MethodTypeDesc.of(CD_long, CD_BA, CD_long, CD_long);
+  /** W29V: narrow-CAS RTS entry points (element-indexed, like the word family). */
+  private static final ClassDesc CD_NARROW_BA_CAS = ClassDesc.of("ghcjvm.rts.NarrowByteArrayCasOps");
+  /** W29V: {@code (Object, long, long, long) -> long} (narrow CAS). */
+  private static final MethodTypeDesc MT_OJJJ_J =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_long, CD_long);
+  /** W29V: {@code (Fiber) -> int} ({@code MallocOps.checkPostCall} pre/post gates). */
+  private static final MethodTypeDesc MT_FIBER_I =
+      MethodTypeDesc.of(CD_int, CD_FIBER);
   private static final MethodTypeDesc MT_HS_READ = MethodTypeDesc.of(CD_Object, CD_int);
   private static final MethodTypeDesc MT_HS_LENGTH = MethodTypeDesc.of(CD_int);
 
@@ -6192,6 +7070,17 @@ final class JvmDirectWorkerLowering {
     final Codegen.Method m;
     final Ctx ctx;
     final Map<String, Codegen.Local> env;
+    /**
+     * W29V: lanes of body-bound scalar temps (case/alt binders, multi
+     * results, join formals, let temporaries). Method params (worker
+     * formals plus lifted frees) resolve through {@code m.repEnv}; a
+     * strict-let temp such as {@code case $sat = primop(...) of ...}
+     * lives only in {@code env}, so {@link #foreignArgRep} would refuse
+     * it even though Scan admitted the identical lane through its
+     * scope. Every site that binds a non-void temp records its true
+     * lane here with save/restore discipline; misses stay fail-closed.
+     */
+    final Map<String, Rep> laneEnv = new HashMap<>();
     /**
      * W31: cached admission flag for this emission (one {@code
      * System.getProperty} per worker instead of one per call site). The
@@ -6550,8 +7439,46 @@ final class JvmDirectWorkerLowering {
      * for the life of the process. Nested worker-to-worker calls run
      * mid-speculation under the root call's gate, so no gate is needed
      * there either.
+     *
+     * <p>W29V: pre-iteration fuel gate for workers that may execute an
+     * irreversible op (unsafe-scalar C downcall or mutating {@code
+     * MutableByteArray#} atomic). Once such an op has executed, a
+     * mid-loop quantum abort would unwind to the entry bridge and
+     * replay the side effect, so a worker entering in multi-fiber mode
+     * with low fiber fuel refuses entry cleanly — nothing has executed
+     * yet, so the eager fallback runs exactly once — and a bounded tile
+     * entering with ample fuel finishes without a mid-tile abort.
+     * Single-fiber keeps the zero-cost fast lane (the static guard
+     * folds); the check is one guard plus two field reads.
+     *
+     * <p>W29V [P1]: workers that may execute an unsafe C downcall take
+     * the strict lane — multi-fiber entry refuses with no fuel bypass.
+     * A self-tail {@code DIRTY_FOREIGN} loop of more than 4,096
+     * iterations would otherwise hit the round-robin quantum abort
+     * ({@link JvmDirectSupport#quantumSlowPath}) mid-loop and replay
+     * already-executed C side effects. Atomic-only workers keep the
+     * fuel bypass: {@code DIRTY_ATOMIC} forbids self-tail transfers,
+     * so the bounded tile finishes without a mid-tile abort.
      */
-    void entryGates() {
+    void entryGates(Closure cl) {
+      if (cl == null || cl.body() == null || !mentionsIrreversibleOp(cl.body())) {
+        return;
+      }
+      live = true;
+      refAbort();
+      m.cb.invokestatic(CD_INFO, "isSingleFiberUnbounded", MT_INFO_Z);
+      Label ok = m.cb.newLabel();
+      m.cb.ifne(ok);
+      if (!mentionsUserForeignOp(cl.body())) {
+        m.cb.aload(1);
+        m.cb.getfield(CD_FIBER, "fuel", CD_long);
+        m.cb.ldc(512L);
+        m.cb.lcmp();
+        m.cb.ifge(ok);
+      }
+      m.cb.goto_(abortLab);
+      terminal();
+      bind("entry-fuel-guard", ok, true);
     }
 
     /**
@@ -8091,6 +9018,17 @@ final class JvmDirectWorkerLowering {
     }
 
     void primOp(OpE op) throws Codegen.Failure {
+      // W29V/W29G: foreign ops evaluate through their dedicated emitters
+      // (pure ThreadId# reads stay replay-safe; admitted unsafe-scalar C
+      // downcalls execute inline with pre/post async gates).
+      if (op.op() != null && "foreign".equals(op.op().k())) {
+        if (isThreadForeignOp(op)) {
+          threadForeignOp(op);
+        } else {
+          userForeignOp(op);
+        }
+        return;
+      }
       String name = op.op().name();
       if (ARRAY_READ_RESULT.containsKey(name)) {
         arrayOp(op);
@@ -8166,6 +9104,31 @@ final class JvmDirectWorkerLowering {
           switch (name) {
             case "wordToWord8#" -> {
               m.cb.ldc(0xffL);
+              m.cb.land();
+            }
+            // W29V: remaining sub-word conversions (narrow edge lanes).
+            case "int8ToInt#" -> {
+              m.cb.l2i();
+              m.cb.i2b();
+              m.cb.i2l();
+            }
+            case "intToInt8#" -> {
+              m.cb.l2i();
+              m.cb.i2b();
+              m.cb.i2l();
+            }
+            case "int16ToInt#" -> {
+              m.cb.l2i();
+              m.cb.i2s();
+              m.cb.i2l();
+            }
+            case "intToInt16#" -> {
+              m.cb.l2i();
+              m.cb.i2s();
+              m.cb.i2l();
+            }
+            case "word16ToWord#", "wordToWord16#" -> {
+              m.cb.ldc(0xffffL);
               m.cb.land();
             }
             case "wordToWord32#", "word32ToWord#" -> {
@@ -8494,10 +9457,14 @@ final class JvmDirectWorkerLowering {
       threadForeignOp(op);
       List<String> added = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
+      // W29V: the arm/case result lanes ride laneEnv for later downcalls.
+      List<String> laneAdded = new ArrayList<>();
+      List<Rep> lanePrevs = new ArrayList<>();
       Codegen.Local resultTmp = tmp(res);
       storeLocal(resultTmp);
       added.add(a.binders().get(0).id().key());
       prevs.add(env.put(a.binders().get(0).id().key(), resultTmp));
+      putLane(a.binders().get(0).id().key(), res, laneAdded, lanePrevs);
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid() && c.binder().reps().get(0).equals(res)) {
         Codegen.Local t = tmp(res);
@@ -8505,6 +9472,7 @@ final class JvmDirectWorkerLowering {
         storeLocal(t);
         added.add(c.binder().id().key());
         prevs.add(env.put(c.binder().id().key(), t));
+        putLane(c.binder().id().key(), res, laneAdded, lanePrevs);
       }
       try {
         if (tail) {
@@ -8513,6 +9481,7 @@ final class JvmDirectWorkerLowering {
           value(a.rhs());
         }
       } finally {
+        restoreLanes(laneAdded, lanePrevs);
         for (int i = 0; i < added.size(); i++) {
           if (prevs.get(i) == null) {
             env.remove(added.get(i));
@@ -8581,6 +9550,261 @@ final class JvmDirectWorkerLowering {
         default -> {
         }
       }
+    }
+
+    /**
+     * W29V: execute an admitted unsafe-scalar C downcall inline through
+     * the same {@code invokedynamic FfiDowncallBootstrap} site the eager
+     * {@code emitUserForeign} indy path links (same label, same
+     * {@code (long, ...)->long} shape, same cached {@code DowncallPlan}),
+     * so committed answers are identical. A pending async
+     * exception/exit ({@code checkPostCall(f) != 0}) yields to the eager
+     * machine BEFORE the C function executes; the post-call gate mirrors
+     * the eager check. Narrow result lanes are masked to canonical form
+     * exactly like the thread-foreign paths (identity on the canonical
+     * values the adapters produce). Leaves the answer on the stack, or
+     * nothing for a {@code void} downcall.
+     */
+    void userForeignCall(OpE op) throws Codegen.Failure {
+      String label = op.op() == null ? null : op.op().name();
+      if (label == null || label.isEmpty() || !isDirectUserUnsafeForeignOp(op)) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign op");
+      }
+      if (op.args() == null || op.args().size() < 1 || op.args().size() > 7) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign arity " + label);
+      }
+      int n = op.args().size() - 1;
+      List<String> laneNames = new ArrayList<>(n);
+      for (int i = 0; i < n; i++) {
+        Rep r = foreignArgRep(op.args().get(i));
+        if (r == null || r.isVoid() || r.isRef()
+            || !Codegen.isIndyWordRep(Admission.userFfiRepName(r))) {
+          throw new Codegen.Failure("jvmDirect: bad user foreign lane " + label);
+        }
+        laneNames.add(Admission.userFfiRepName(r));
+      }
+      boolean hasResult = op.resultReps() != null && !op.resultReps().isEmpty();
+      Rep res = null;
+      String resName = "void";
+      if (hasResult) {
+        if (op.resultReps().size() != 1) {
+          throw new Codegen.Failure("jvmDirect: bad user foreign results " + label);
+        }
+        res = op.resultReps().get(0);
+        if (res == null || res.isVoid() || res.isRef()
+            || !Codegen.isIndyWordRep(Admission.userFfiRepName(res))) {
+          throw new Codegen.Failure("jvmDirect: bad user foreign results " + label);
+        }
+        resName = Admission.userFfiRepName(res);
+      }
+      StringBuilder sig = new StringBuilder();
+      for (int i = 0; i < n; i++) {
+        if (i > 0) {
+          sig.append(',');
+        }
+        sig.append(laneNames.get(i));
+      }
+      sig.append("->").append(resName);
+      // Pre-call gate: a pending async exception or scheduler exit takes
+      // the zero-cooldown yield block, so the C function never executes
+      // under a doomed speculation; the eager machine delivers it.
+      refYield();
+      m.cb.aload(1);
+      m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
+      m.cb.ifne(yieldAbortLab);
+      for (int i = 0; i < n; i++) {
+        loadArg(op.args().get(i));
+      }
+      ClassDesc[] indyParams = new ClassDesc[n];
+      java.util.Arrays.fill(indyParams, CD_long);
+      MethodTypeDesc indyMt = MethodTypeDesc.of(CD_long, indyParams);
+      m.cb.invokedynamic(java.lang.constant.DynamicCallSiteDesc.of(
+          Codegen.bsmForFfiArity(n), label, indyMt, sig.toString()));
+      Codegen.Local out = tmp(Rep.INT);
+      m.cb.lstore(out.slot());
+      // Post-call gate mirrors the eager check: a nonzero status yields
+      // so the eager machine delivers the pending exception or exit at
+      // this exact downcall point.
+      m.cb.aload(1);
+      m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
+      m.cb.ifne(yieldAbortLab);
+      if (!hasResult) {
+        return;
+      }
+      loadLocal(out);
+      canonicalizeForeignResult(res);
+    }
+
+    /**
+     * W29V: mask a downcall answer to its canonical narrow lane (identity
+     * on the canonical values the adapters produce), mirroring the
+     * thread-foreign narrow paths. Wide lanes ride the JVM long
+     * untouched.
+     */
+    void canonicalizeForeignResult(Rep res) throws Codegen.Failure {
+      if (res == null) {
+        throw new Codegen.Failure("jvmDirect: missing foreign result lane");
+      }
+      switch (res.kind()) {
+        case INT8 -> {
+          m.cb.l2i();
+          m.cb.i2b();
+          m.cb.i2l();
+        }
+        case WORD8 -> {
+          m.cb.ldc(0xFFL);
+          m.cb.land();
+        }
+        case INT16 -> {
+          m.cb.l2i();
+          m.cb.i2s();
+          m.cb.i2l();
+        }
+        case WORD16 -> {
+          m.cb.ldc(0xFFFFL);
+          m.cb.land();
+        }
+        case INT32 -> {
+          m.cb.l2i();
+          m.cb.i2l();
+        }
+        case WORD32 -> {
+          m.cb.ldc(0xFFFF_FFFFL);
+          m.cb.land();
+        }
+        default -> {
+        }
+      }
+    }
+
+    /**
+     * W29V: lane of a downcall argument: worker formals and lifted free
+     * variables via the method rep environment, body-bound scalar temps
+     * (case/alt binders, multi results, join formals, let temporaries)
+     * via {@link #laneEnv}, literals via their declared lane. Anything
+     * else (globals, untracked names) refuses fail-closed so the eager
+     * machine executes the call; admission already proved the lane
+     * scalar-indy, so refusal is a missed optimization, never a
+     * miscompile.
+     */
+    Rep foreignArgRep(Arg a) {
+      if (a instanceof LitArg la) {
+        return litLane(la.lit());
+      }
+      if (a instanceof VarArg va && va.id().isLocal()) {
+        Rep r = m.repEnv.get(va.id().key());
+        if (r == null) {
+          r = laneEnv.get(va.id().key());
+        }
+        return r;
+      }
+      return null;
+    }
+
+    /**
+     * W29V: sequence an unsafe-scalar downcall with a scalar result
+     * through its {@code multi} case over {@code MkSolo#} (the real
+     * frontend shape for pure foreign calls). The single arm binder
+     * carries the declared scalar result lane, and the case binder
+     * aliases it when it names the same lane, exactly like {@link
+     * #threadMulti}. The arm body carries the case value.
+     */
+    void userForeignMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: user foreign needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"MkSolo#".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign alternative");
+      }
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign results");
+      }
+      Rep res = op.resultReps().get(0);
+      if (a.binders() == null || a.binders().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign binders");
+      }
+      List<Rep> breps = a.binders().get(0).reps();
+      if (breps == null || breps.size() != 1 || !breps.get(0).equals(res)) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign binders");
+      }
+      userForeignCall(op);
+      List<String> added = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      // W29V: the arm/case result lanes ride laneEnv for later downcalls.
+      List<String> laneAdded = new ArrayList<>();
+      List<Rep> lanePrevs = new ArrayList<>();
+      Codegen.Local resultTmp = tmp(res);
+      storeLocal(resultTmp);
+      added.add(a.binders().get(0).id().key());
+      prevs.add(env.put(a.binders().get(0).id().key(), resultTmp));
+      putLane(a.binders().get(0).id().key(), res, laneAdded, lanePrevs);
+      if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
+          && !c.binder().reps().get(0).isVoid() && c.binder().reps().get(0).equals(res)) {
+        Codegen.Local t = tmp(res);
+        loadLocal(resultTmp);
+        storeLocal(t);
+        added.add(c.binder().id().key());
+        prevs.add(env.put(c.binder().id().key(), t));
+        putLane(c.binder().id().key(), res, laneAdded, lanePrevs);
+      }
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        restoreLanes(laneAdded, lanePrevs);
+        for (int i = 0; i < added.size(); i++) {
+          if (prevs.get(i) == null) {
+            env.remove(added.get(i));
+          } else {
+            env.put(added.get(i), prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /**
+     * W29V: sequence a {@code void} unsafe-scalar downcall through its
+     * {@code multi} statement case over {@code (##)}. The single arm
+     * binds nothing; the arm body carries the case value.
+     */
+    void userForeignVoidMulti(CaseE c, OpE op, boolean tail) throws Codegen.Failure {
+      if (c.alts() == null || c.alts().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: user foreign void needs one arm");
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null
+          || !"(##)".equals(a.con().name())) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign void alternative");
+      }
+      if (a.binders() != null && !a.binders().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign void binders");
+      }
+      if (op.resultReps() != null && !op.resultReps().isEmpty()) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign void results");
+      }
+      userForeignCall(op);
+      if (tail) {
+        tail(a.rhs());
+      } else {
+        value(a.rhs());
+      }
+    }
+
+    /**
+     * W29V: evaluate an unsafe-scalar downcall with a scalar result in
+     * value position (for example a prim-case scrutinee over the
+     * answer). Leaves the canonical answer on the stack.
+     */
+    void userForeignOp(OpE op) throws Codegen.Failure {
+      if (op.resultReps() == null || op.resultReps().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad user foreign value results");
+      }
+      userForeignCall(op);
     }
 
     /**
@@ -8764,8 +9988,183 @@ final class JvmDirectWorkerLowering {
             m.cb.invokestatic(CD_BA_OPS, "writeInt", MT_BAJJ_V);
           }
         }
+        // W29V: sequentially consistent MutableByteArray# atomics. The
+        // op name selects the exact RTS entry point the eager
+        // ByteArrayAtomicFamily/NarrowByteArrayCasFamily emitters call
+        // (same element-indexed lanes, same sign-extended witness), so
+        // committed results are identical. Bounds behave like the W34D
+        // element ops: the element index is pre-checked for negativity
+        // and byte-offset overflow, the byte window is pre-checked
+        // against sizeof, and violations abort to the eager machine,
+        // which raises through the exact RTS bounds path. Narrow
+        // results ride the long lane already canonical (helpers return
+        // sign-extended witnesses), exactly like the eager paths.
+        case "atomicReadIntArray#", "atomicWriteIntArray#",
+            "casIntArray#", "casInt64Array#",
+            "fetchAddIntArray#", "fetchSubIntArray#",
+            "fetchAndIntArray#", "fetchOrIntArray#", "fetchXorIntArray#" ->
+          atomicOp(op, 3, 8);
+        case "casInt32Array#" -> atomicOp(op, 2, 4);
+        case "casInt8Array#" -> atomicOp(op, 0, 1);
+        case "casInt16Array#" -> atomicOp(op, 1, 2);
         default -> throw new Codegen.Failure("jvmDirect: bad state primop " + name);
       }
+    }
+
+    /**
+     * W29V: emit one {@code MutableByteArray#} atomic through the exact
+     * RTS entry point the eager families call. {@code shift} is the
+     * base-2 log of the element size and {@code size} the byte window
+     * (8/4/2/1 for word/32/16/8 lanes). Value arguments are the op
+     * arguments between the element index and the trailing erased
+     * state token. Leaves the helper answer (word lane) on the stack;
+     * nothing for the pure-effect write.
+     */
+    void atomicOp(OpE op, int shift, long size) throws Codegen.Failure {
+      String name = op.op().name();
+      Codegen.Local arr = checkedBA(op.args().get(0));
+      Codegen.Local idx = intTmp(op.args().get(1));
+      elemBoundsCheck(arr, idx, shift, size);
+      // Value arguments sit between the element index and the trailing
+      // erased state token (which is skipped: it carries no value).
+      int values = op.args().size() - 3;
+      if (values < 0 || values > 2) {
+        throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+      }
+      String target;
+      ClassDesc owner;
+      MethodTypeDesc mt;
+      switch (name) {
+        case "atomicReadIntArray#" -> {
+          if (values != 0) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "atomicReadWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJ_J;
+        }
+        case "atomicWriteIntArray#" -> {
+          if (values != 1) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "atomicWriteWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJ_V;
+        }
+        case "casIntArray#" -> {
+          if (values != 2) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "casWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJJ_J;
+        }
+        case "casInt64Array#" -> {
+          if (values != 2) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "casInt64";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJJ_J;
+        }
+        case "casInt32Array#" -> {
+          if (values != 2) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "casInt32";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJJ_J;
+        }
+        case "casInt8Array#" -> {
+          if (values != 2) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "casInt8";
+          owner = CD_NARROW_BA_CAS;
+          mt = MT_OJJJ_J;
+        }
+        case "casInt16Array#" -> {
+          if (values != 2) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "casInt16";
+          owner = CD_NARROW_BA_CAS;
+          mt = MT_OJJJ_J;
+        }
+        case "fetchAddIntArray#" -> {
+          if (values != 1) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "fetchAddWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJ_J;
+        }
+        case "fetchSubIntArray#" -> {
+          if (values != 1) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "fetchSubWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJ_J;
+        }
+        case "fetchAndIntArray#" -> {
+          if (values != 1) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "fetchAndWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJ_J;
+        }
+        case "fetchOrIntArray#" -> {
+          if (values != 1) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "fetchOrWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJ_J;
+        }
+        case "fetchXorIntArray#" -> {
+          if (values != 1) {
+            throw new Codegen.Failure("jvmDirect: bad atomic arity " + name);
+          }
+          target = "fetchXorWord";
+          owner = CD_BA_OPS;
+          mt = MT_BAJJJ_J;
+        }
+        default -> throw new Codegen.Failure("jvmDirect: bad atomic " + name);
+      }
+      loadLocal(arr);
+      loadLocal(idx);
+      for (int i = 0; i < values; i++) {
+        loadArg(op.args().get(2 + i));
+      }
+      m.cb.invokestatic(owner, target, mt);
+    }
+
+    /**
+     * W29V: pre-check an element-indexed window {@code [idx << shift, +size)}
+     * against negativity, byte-offset overflow, and {@code sizeof}, exactly
+     * like the W34D element ops. Violations abort to the eager machine,
+     * which raises through the exact RTS bounds path.
+     */
+    void elemBoundsCheck(Codegen.Local arr, Codegen.Local idx, int shift, long size) {
+      refAbort();
+      loadLocal(idx);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.iflt(abortLab);
+      loadLocal(idx);
+      m.cb.ldc(Long.MAX_VALUE >>> shift);
+      m.cb.lcmp();
+      m.cb.ifgt(abortLab);
+      Codegen.Local byteOff = tmp(Rep.INT);
+      loadLocal(idx);
+      if (shift > 0) {
+        m.cb.ldc(shift);
+        m.cb.lshl();
+      }
+      storeLocal(byteOff);
+      boundsCheck(arr, byteOff, size);
     }
 
     /** W24b: evaluate an int argument into a fresh temp. */
@@ -8938,11 +10337,72 @@ final class JvmDirectWorkerLowering {
         multiPairPrim(c, a, op, tail);
         return;
       }
+      // W29V: single-result atomic state pairs (the real frontend shape
+      // for stateful primops) bind the state token to nothing and the
+      // single non-state result into scope, then lower the arm.
+      if (c.scrut() instanceof OpE op && isDirectAtomicPairOp(op)) {
+        multiAtomicPair(c, a, op, tail);
+        return;
+      }
       if (c.scrut() instanceof App app && isBignumPairCall(app.fun())) {
         multiPairApp(c, a, app, tail);
         return;
       }
       throw new Codegen.Failure("jvmDirect: bad multi pair scrutinee");
+    }
+
+    /**
+     * W29V: sequence one atomic state primop through its {@code (#,#)}
+     * pair case. The scrutinee is an admitted {@link #ATOMIC_PAIR_OPS}
+     * primop; the arm binds the erased state token (empty or
+     * {@code [void]} reps, bound to nothing since downstream state
+     * positions resolve without a value) and the single non-state
+     * result lane. The atomic executes inline and the arm lowers in
+     * tail or value position.
+     */
+    void multiAtomicPair(CaseE c, Alt a, OpE op, boolean tail) throws Codegen.Failure {
+      StateDef def = STATE_OPS.get(op.op().name());
+      if (def == null || def.results().size() != 1) {
+        throw new Codegen.Failure("jvmDirect: bad atomic pair " + op.op().name());
+      }
+      Rep res = def.results().get(0);
+      if (a.binders() == null || a.binders().size() != 2) {
+        throw new Codegen.Failure("jvmDirect: bad atomic pair binders");
+      }
+      List<Rep> s0 = a.binders().get(0).reps();
+      if (s0 != null && !s0.isEmpty() && !(s0.size() == 1 && s0.get(0).isVoid())) {
+        throw new Codegen.Failure("jvmDirect: bad atomic pair state binder");
+      }
+      List<Rep> s1 = a.binders().get(1).reps();
+      if (s1 == null || s1.size() != 1 || !s1.get(0).equals(res)) {
+        throw new Codegen.Failure("jvmDirect: bad atomic pair result binder");
+      }
+      stateOp(op);
+      Codegen.Local resultTmp = tmp(res);
+      storeLocal(resultTmp);
+      String k1 = a.binders().get(1).id().key();
+      Codegen.Local p1 = env.put(k1, resultTmp);
+      // W29V: the atomic result lane rides laneEnv for later downcalls.
+      boolean hadLane = laneEnv.containsKey(k1);
+      Rep prevLane = laneEnv.put(k1, res);
+      try {
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        if (hadLane) {
+          laneEnv.put(k1, prevLane);
+        } else {
+          laneEnv.remove(k1);
+        }
+        if (p1 == null) {
+          env.remove(k1);
+        } else {
+          env.put(k1, p1);
+        }
+      }
     }
 
     /**
@@ -9063,6 +10523,11 @@ final class JvmDirectWorkerLowering {
       String k1 = a.binders().get(1).id().key();
       Codegen.Local p0 = env.put(k0, r0);
       Codegen.Local p1 = env.put(k1, r1);
+      // W29V: pair component lanes ride laneEnv for later downcalls.
+      boolean hadLane0 = laneEnv.containsKey(k0);
+      Rep prevLane0 = laneEnv.put(k0, rep0.get(0));
+      boolean hadLane1 = laneEnv.containsKey(k1);
+      Rep prevLane1 = laneEnv.put(k1, rep1.get(0));
       try {
         if (tail) {
           tail(a.rhs());
@@ -9070,6 +10535,16 @@ final class JvmDirectWorkerLowering {
           value(a.rhs());
         }
       } finally {
+        if (hadLane0) {
+          laneEnv.put(k0, prevLane0);
+        } else {
+          laneEnv.remove(k0);
+        }
+        if (hadLane1) {
+          laneEnv.put(k1, prevLane1);
+        } else {
+          laneEnv.remove(k1);
+        }
         if (p0 == null) {
           env.remove(k0);
         } else {
@@ -9174,6 +10649,16 @@ final class JvmDirectWorkerLowering {
         threadMulti(c, op, tail);
         return;
       }
+      // W29V: admitted unsafe-scalar C downcalls sequence through a
+      // multi case over MkSolo# (scalar result) or (##) (void result).
+      if (isDirectUserUnsafeForeignOp(op)) {
+        if (op.resultReps() != null && !op.resultReps().isEmpty()) {
+          userForeignMulti(c, op, tail);
+        } else {
+          userForeignVoidMulti(c, op, tail);
+        }
+        return;
+      }
       if (!"primop".equals(op.op().k())) {
         throw new Codegen.Failure("jvmDirect: multi case needs a primop scrutinee");
       }
@@ -9200,6 +10685,9 @@ final class JvmDirectWorkerLowering {
       stateOp(op);
       List<String> added = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
+      // W29V: arm/case result lanes ride laneEnv for later downcalls.
+      List<String> laneAdded = new ArrayList<>();
+      List<Rep> lanePrevs = new ArrayList<>();
       List<Codegen.Local> resultTmps = new ArrayList<>();
       for (int i = 0; i < def.results().size(); i++) {
         Codegen.Local t = tmp(def.results().get(i));
@@ -9207,6 +10695,7 @@ final class JvmDirectWorkerLowering {
         resultTmps.add(t);
         added.add(a.binders().get(i).id().key());
         prevs.add(env.put(a.binders().get(i).id().key(), t));
+        putLane(a.binders().get(i).id().key(), def.results().get(i), laneAdded, lanePrevs);
       }
       if (c.binder() != null && c.binder().reps() != null && c.binder().reps().size() == 1
           && !c.binder().reps().get(0).isVoid() && !def.results().isEmpty()) {
@@ -9215,6 +10704,7 @@ final class JvmDirectWorkerLowering {
         storeLocal(t);
         added.add(c.binder().id().key());
         prevs.add(env.put(c.binder().id().key(), t));
+        putLane(c.binder().id().key(), def.results().get(0), laneAdded, lanePrevs);
       }
       try {
         if (tail) {
@@ -9223,6 +10713,7 @@ final class JvmDirectWorkerLowering {
           value(a.rhs());
         }
       } finally {
+        restoreLanes(laneAdded, lanePrevs);
         for (int i = 0; i < added.size(); i++) {
           if (prevs.get(i) == null) {
             env.remove(added.get(i));
@@ -9333,6 +10824,62 @@ final class JvmDirectWorkerLowering {
           env.remove(key);
         } else {
           env.put(key, prev);
+        }
+      }
+    }
+
+    /**
+     * W29V: record a body-bound temp's true lane for {@link #foreignArgRep}
+     * (which Scan already admitted through its scope). The lane lists
+     * parallel the {@code added}/{@code prevs} env lists; callers restore
+     * with {@link #restoreLanes} in the same {@code finally} that
+     * restores {@code env}. Void lanes are never recorded; misses stay
+     * fail-closed.
+     */
+    void putLane(String key, Rep rep, List<String> laneAdded, List<Rep> lanePrevs) {
+      if (rep == null || rep.isVoid()) {
+        return;
+      }
+      laneAdded.add(key);
+      lanePrevs.add(laneEnv.put(key, rep));
+    }
+
+    /** W29V: restore {@link #laneEnv} entries saved by {@link #putLane}. */
+    void restoreLanes(List<String> laneAdded, List<Rep> lanePrevs) {
+      for (int i = 0; i < laneAdded.size(); i++) {
+        if (lanePrevs.get(i) == null) {
+          laneEnv.remove(laneAdded.get(i));
+        } else {
+          laneEnv.put(laneAdded.get(i), lanePrevs.get(i));
+        }
+      }
+    }
+
+    /**
+     * W29V: {@link #scoped} plus the temp's true lane, for case binders
+     * whose value can flow into a later downcall argument in the same
+     * body (e.g. {@code case $sat = primop(...) of ...; ... f($sat)}).
+     */
+    void scopedLane(String key, Codegen.Local l, Rep rep, Body body)
+        throws Codegen.Failure {
+      Codegen.Local prev = env.put(key, l);
+      boolean record = rep != null && !rep.isVoid();
+      boolean hadLane = record && laneEnv.containsKey(key);
+      Rep prevLane = record ? laneEnv.put(key, rep) : null;
+      try {
+        body.run();
+      } finally {
+        if (prev == null) {
+          env.remove(key);
+        } else {
+          env.put(key, prev);
+        }
+        if (record) {
+          if (hadLane) {
+            laneEnv.put(key, prevLane);
+          } else {
+            laneEnv.remove(key);
+          }
         }
       }
     }
@@ -9762,6 +11309,9 @@ final class JvmDirectWorkerLowering {
       List<String> keys = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
       List<Codegen.Local> wordPrevs = new ArrayList<>();
+      // W29V: join-formal lanes ride laneEnv for later downcalls.
+      List<String> laneAdded = new ArrayList<>();
+      List<Rep> lanePrevs = new ArrayList<>();
       if (jc.args() != null) {
         for (int i = 0; i < jc.args().size(); i++) {
           Binder fb = jc.args().get(i);
@@ -9772,11 +11322,13 @@ final class JvmDirectWorkerLowering {
           keys.add(key);
           prevs.add(env.put(key, ij.formals().get(i)));
           wordPrevs.add(isWordEnv.remove(key));
+          putLane(key, fb.reps().get(0), laneAdded, lanePrevs);
         }
       }
       try {
         tail(jc.body());
       } finally {
+        restoreLanes(laneAdded, lanePrevs);
         for (int i = 0; i < keys.size(); i++) {
           if (prevs.get(i) == null) {
             env.remove(keys.get(i));
@@ -9870,6 +11422,9 @@ final class JvmDirectWorkerLowering {
       List<String> keys = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
       List<Codegen.Local> wordPrevs = new ArrayList<>();
+      // W29V: let-temp lanes ride laneEnv for later downcalls.
+      List<String> laneAdded = new ArrayList<>();
+      List<Rep> lanePrevs = new ArrayList<>();
       for (var b : l.binds()) {
         if (b.rhs() instanceof ConRhs cr) {
           // W28F-3E: single-use IS(w#) unboxing (see isWordEnv): a Con.W1
@@ -9927,6 +11482,8 @@ final class JvmDirectWorkerLowering {
         keys.add(b.binder().id().key());
         prevs.add(env.put(b.binder().id().key(), t));
         wordPrevs.add(null);
+        // W29V: the let temp's lane rides laneEnv for later downcalls.
+        putLane(b.binder().id().key(), b.binder().reps().get(0), laneAdded, lanePrevs);
       }
       // Wave 34A: an inner bind shadows any in-method join of the same
       // name inside this body (the analysis treats such occurrences as
@@ -9953,6 +11510,7 @@ final class JvmDirectWorkerLowering {
         if (hiddenJoins != null) {
           inlineJoins.putAll(hiddenJoins);
         }
+        restoreLanes(laneAdded, lanePrevs);
         for (int i = 0; i < keys.size(); i++) {
           if (prevs.get(i) == null) {
             env.remove(keys.get(i));
@@ -10286,10 +11844,14 @@ final class JvmDirectWorkerLowering {
         Codegen.Local t = tmp(c.binder().reps().get(0));
         loadLocal(scrut);
         storeLocal(t);
+        // W29V: the case binder's lane rides laneEnv so a later downcall
+        // in the arm (e.g. bench_transform($sat)) resolves the lane Scan
+        // admitted through its scope.
+        Rep caseRep = c.binder().reps().get(0);
         if (tail) {
-          scoped(c.binder().id().key(), t, () -> tail(a.rhs()));
+          scopedLane(c.binder().id().key(), t, caseRep, () -> tail(a.rhs()));
         } else {
-          scoped(c.binder().id().key(), t, () -> value(a.rhs()));
+          scopedLane(c.binder().id().key(), t, caseRep, () -> value(a.rhs()));
         }
         return;
       }
@@ -10773,6 +12335,9 @@ final class JvmDirectWorkerLowering {
       int ri = 0;
       List<String> added = new ArrayList<>();
       List<Codegen.Local> prevs = new ArrayList<>();
+      // W29V: field/case lanes ride laneEnv for later downcalls.
+      List<String> laneAdded = new ArrayList<>();
+      List<Rep> lanePrevs = new ArrayList<>();
       for (int i = 0; i < fields.size(); i++) {
         boolean ref = fields.get(i).isRef();
         int index = ref ? ri++ : wi++;
@@ -10788,6 +12353,7 @@ final class JvmDirectWorkerLowering {
         storeLocal(l);
         added.add(a.binders().get(i).id().key());
         prevs.add(env.put(a.binders().get(i).id().key(), l));
+        putLane(a.binders().get(i).id().key(), breps.get(0), laneAdded, lanePrevs);
       }
       // W24: the case binder names the peeked WHNF constructor (not the
       // raw scrutinee, which may have been an evaluated-thunk wrapper).
@@ -10798,6 +12364,7 @@ final class JvmDirectWorkerLowering {
         storeLocal(t);
         added.add(c.binder().id().key());
         prevs.add(env.put(c.binder().id().key(), t));
+        putLane(c.binder().id().key(), c.binder().reps().get(0), laneAdded, lanePrevs);
       }
       try {
         if (tail) {
@@ -10806,6 +12373,7 @@ final class JvmDirectWorkerLowering {
           value(a.rhs());
         }
       } finally {
+        restoreLanes(laneAdded, lanePrevs);
         for (int i = 0; i < added.size(); i++) {
           if (prevs.get(i) == null) {
             env.remove(added.get(i));
