@@ -1188,38 +1188,11 @@ public final class StmTxn {
   }
 
   /**
-   * W35B: carrier-safe flat lock-order scratch for 5-8 TVar transactions.
-   * The array is {@link ThreadLocal} (never migrates across carriers with a
-   * parked fiber: commit locks are only ever held across this synchronous
-   * commit, never across a park), nulled on release (INV-HEAP-002), and
-   * guarded by {@code inUse} so a reentrant commit transparently falls back
-   * to the allocating path instead of corrupting the array.
+   * W35B v2 (Gate-2): flat sort capacity for 5-8 TVar transactions. The
+   * array is a plain commit-local (see {@link #finishInner}); no
+   * {@code ThreadLocal}, no sharing, no release protocol.
    */
   private static final int FLAT_SORT_CAP = 8;
-
-  private static final class LockSortScratch {
-    final TVar[] tvs = new TVar[FLAT_SORT_CAP];
-    boolean inUse;
-  }
-
-  private static final ThreadLocal<LockSortScratch> LOCK_SORT_SCRATCH =
-      ThreadLocal.withInitial(LockSortScratch::new);
-
-  private static LockSortScratch acquireScratch() {
-    LockSortScratch s = LOCK_SORT_SCRATCH.get();
-    if (s.inUse) {
-      return null;
-    }
-    s.inUse = true;
-    return s;
-  }
-
-  private static void releaseScratch(LockSortScratch s, int n) {
-    for (int i = 0; i < n; i++) {
-      s.tvs[i] = null;
-    }
-    s.inUse = false;
-  }
 
   private static boolean containsRef(TVar[] out, int n, TVar tv) {
     for (int i = 0; i < n; i++) {
@@ -1306,59 +1279,59 @@ public final class StmTxn {
   }
 
   /**
-   * W35B: commit over a flat pre-sorted TVar array (5-8 TVar transactions):
-   * same ordered locking, optimistic revalidation, write application
-   * (payload-before-version) and deferred-wake protocol as
+   * W35B v2 (Gate-2): commit over a flat pre-sorted TVar array (5-8 TVar
+   * transactions): same ordered locking, optimistic revalidation, write
+   * application (payload-before-version) and deferred-wake protocol as
    * {@link #commitUnderLocks}, without the union-set/lock-order
-   * allocations. The scratch array is nulled and released in {@code finally}
-   * on every path (INV-HEAP-002).
+   * allocations. The array is a commit-local (never escapes, no release
+   * protocol, no pooled retention: INV-HEAP-002 holds by construction).
    */
-  private Outcome commitUnderLocksFlat(Fiber fiber, LockSortScratch scratch, int n) {
-    TVar[] order = scratch.tvs;
+  private Outcome commitUnderLocksFlat(Fiber fiber, TVar[] order, int n) {
+    // W35B v2 (Gate-2): optimistic pre-lock validation, gated on the
+    // overflow log — overflow transactions hold 5+ TVars, so skipping
+    // doomed multi-lock traffic is worth one scan. 1-4 TVar commits never
+    // reach this path (see finishInline) and never pay the double read.
+    // order is a commit-local array: it never escapes (lock/unlock/validate
+    // only read it), so no release protocol is needed.
+    if (overflowReads != null && readsStalePlain()) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
+    List<TVar.Watch> deferred = null;
+    lockAll(order, n);
+    List<MessageWakeup> pending = null;
     try {
-      // W35B optimistic pre-lock validation (see readsStalePlain).
-      if (readsStalePlain()) {
+      if (!readsValidLocked()) {
         note("stm-abort");
         return Outcome.ABORTED;
       }
-      List<TVar.Watch> deferred = null;
-      lockAll(order, n);
-      List<MessageWakeup> pending = null;
-      try {
-        if (!readsValidLocked()) {
+      for (int i = 0; i < n; i++) {
+        TVar tv = order[i];
+        if (!hasWrite(tv)) {
+          continue;
+        }
+        if (deferred == null && tv.hasWatchers()) {
+          deferred = new ArrayList<>(writeCount());
+        }
+        long expect = snapshotVersionOf(tv);
+        if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
           note("stm-abort");
           return Outcome.ABORTED;
         }
-        for (int i = 0; i < n; i++) {
-          TVar tv = order[i];
-          if (!hasWrite(tv)) {
-            continue;
-          }
-          if (deferred == null && tv.hasWatchers()) {
-            deferred = new ArrayList<>(writeCount());
-          }
-          long expect = snapshotVersionOf(tv);
-          if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
-            note("stm-abort");
-            return Outcome.ABORTED;
-          }
-        }
-        note("stm-commit");
-        if (deferred != null && !deferred.isEmpty()) {
-          pending = new ArrayList<>();
-          TVar.collectRetryWakes(deferred, pending);
-        }
-      } finally {
-        unlockAll(order, n);
       }
-      // D-028: owner wake posts only after the commit locks are released.
-      if (pending != null && !pending.isEmpty()) {
-        TVar.postRetryWakes(pending, trace);
+      note("stm-commit");
+      if (deferred != null && !deferred.isEmpty()) {
+        pending = new ArrayList<>();
+        TVar.collectRetryWakes(deferred, pending);
       }
-      return Outcome.COMMITTED;
     } finally {
-      releaseScratch(scratch, n);
+      unlockAll(order, n);
     }
+    // D-028: owner wake posts only after the commit locks are released.
+    if (pending != null && !pending.isEmpty()) {
+      TVar.postRetryWakes(pending, trace);
+    }
+    return Outcome.COMMITTED;
   }
 
   private boolean mergeReadsInternal(StmTxn child) {
@@ -1456,17 +1429,18 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return finishInline(fiber);
     }
-    // W35B: 5-8 TVar transactions commit over carrier-safe flat scratch
-    // (linear scan + insertion sort on lockOrderId) without the
-    // IdentityHashMap/ArrayList union-set/lock-order allocations; larger
-    // transactions keep the exact general path.
-    LockSortScratch scratch = acquireScratch();
-    if (scratch != null) {
-      int n = lockOrderFlat(scratch.tvs);
-      if (n >= 0) {
-        return commitUnderLocksFlat(fiber, scratch, n);
-      }
-      releaseScratch(scratch, FLAT_SORT_CAP);
+    // W35B v2 (Gate-2): 5-8 TVar transactions commit over a plain local
+    // flat array (linear scan + insertion sort on lockOrderId) without the
+    // IdentityHashMap/ArrayList union-set/lock-order allocations. The W35B
+    // ThreadLocal sort scratch is gone: on virtual-thread carriers
+    // ThreadLocal.get() hashes into a per-virtual-thread map and defeats
+    // escape analysis. A TLAB-allocated 8-element local is cheaper, never
+    // migrates across carriers, and cannot leak (no release protocol);
+    // larger transactions keep the exact general path.
+    TVar[] flat = new TVar[FLAT_SORT_CAP];
+    int n = lockOrderFlat(flat);
+    if (n >= 0) {
+      return commitUnderLocksFlat(fiber, flat, n);
     }
     List<TVar> locked = lockOrder();
     // W29F: the deferred list is allocated lazily inside commitUnderLocks
@@ -1487,12 +1461,11 @@ public final class StmTxn {
     if (singleCapMounted && trace == NO_TRACE && RtsSwitchPoints.isSingleCapability()) {
       return finishInlineSingleCap(n);
     }
-    // W35B: optimistic version validation before locking — a doomed commit
-    // aborts here without acquiring any commit lock.
-    if (readsStalePlain()) {
-      note("stm-abort");
-      return Outcome.ABORTED;
-    }
+    // W35B v2 (Gate-2): no optimistic pre-lock scan — first-try 1-4 TVar
+    // commits (the whole stm-contended-bank shape) go straight to the
+    // ordered commit locks and validate authoritatively under them. The
+    // pre-scan doubled volatile TVar version reads on every successful
+    // commit (the majority case) and widened the contention window.
     TVar a = null;
     TVar b = null;
     TVar c = null;
@@ -1667,8 +1640,11 @@ public final class StmTxn {
   }
 
   private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {
-    // W35B: optimistic version validation before locking (see readsStalePlain).
-    if (readsStalePlain()) {
+    // W35B v2 (Gate-2): optimistic version validation before locking, gated
+    // on the overflow log (see readsStalePlain). The general path always
+    // carries overflow, where skipping doomed multi-lock traffic is worth
+    // one scan; inline commits never reach this path (see finishInline).
+    if (overflowReads != null && readsStalePlain()) {
       note("stm-abort");
       return Outcome.ABORTED;
     }

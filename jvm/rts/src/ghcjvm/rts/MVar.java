@@ -46,7 +46,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * hysteresis bound (one sticky {@link Contended} episode per cell,
  * allocated at most once and reused across episodes).
  *
- * <p>Blocking uses {@link Fiber#park}; wakes go through {@link Waker#postToOwner}.
+ * <p>Blocking uses {@link Fiber#park}; wakes go through
+ * {@link Scheduler#postHandoffWake} (single-lock bypass-or-inbox).
  * Decision 1: re-check → link → BLOCKED under the lock (no wakeCredits).
  */
 public final class MVar implements Blocker {
@@ -683,14 +684,12 @@ public final class MVar implements Blocker {
   }
 
   private int putSlow(Fiber f, Object v) {
-    // W35B: volatile-gated monitor-only pre-claim. A flat EMPTY word implies
-    // waiter-free by the queue invariant, so one monitor acquisition publishes
-    // instead of RtsLock + monitor when the lock-free fast path lost a race
-    // but the cell is still flat. A Contended (or FULL) pre-read skips
-    // straight to the RtsLock loop — no extra monitor trip on the hot
-    // contended hand-off path. The CAS (never a blind store) keeps the zero
-    // lost-wakeup argument exact.
-    if (state == EMPTY) {
+    // W35B v2 (Gate-2): lean production path — the monitor-only pre-claim
+    // added an extra synchronized(this) trip on contended -N4 hand-off
+    // (losers of the lock-free CAS contended on the monitor, failed, then
+    // contended on RtsLock + monitor again). Restored trace-gated shape:
+    // production goes straight to the RtsLock loop.
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
         if (state == EMPTY && STATE.compareAndSet(this, EMPTY, v)) {
           note("mvar-put");
@@ -760,16 +759,14 @@ public final class MVar implements Blocker {
   }
 
   private int takeSlow(Fiber f) {
-    // W35B: volatile-gated monitor-only pre-claim, mirroring putSlow: a flat
-    // FULL word implies waiter-free, so one monitor acquisition takes instead
-    // of RtsLock + monitor. Contended/EMPTY pre-reads skip to the RtsLock
+    // W35B v2 (Gate-2): lean production path, mirroring putSlow — restored
+    // trace-gated shape so contended -N4 takes go straight to the RtsLock
     // loop with no extra monitor trip.
-    Object pre = state;
-    if (pre != EMPTY && !(pre instanceof Contended)) {
+    if (trace != StmTxn.NO_TRACE) {
       synchronized (this) {
-        Object s2 = state;
-        if (s2 != EMPTY && !(s2 instanceof Contended) && STATE.compareAndSet(this, s2, EMPTY)) {
-          f.r[0] = decode(s2);
+        Object s = state;
+        if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
+          f.r[0] = decode(s);
           f.r[1] = null;
           note("mvar-take");
           return Abi.CONTINUE;
@@ -867,7 +864,7 @@ public final class MVar implements Blocker {
   // INV-STACK-004: every synchronous step consumes one fuel unit; on
   // exhaustion the gate leaves fuel <= 0 so the slow path yields promptly.
   // INV-HEAP-002: no new roots; waiter wakes reuse the exact slow-path
-  // postToOwner protocol under the same locks. No frame is pushed and the
+  // postHandoffWake protocol under the same locks. No frame is pushed and the
   // caller fiber's f.r is never written, so a miss leaves the fiber exactly
   // as found (modulo fuel) for the slow path.
 
@@ -1701,9 +1698,10 @@ public final class MVar implements Blocker {
   /**
    * W35B: shared hand-off payload slot (register 0, boxed once). The old
    * per-wake {@code Integer.valueOf(0)} paid a static call + cache probe on
-   * every hand-off of the hottest wake path.
+   * every hand-off of the hottest wake path. Package-visible: the single-lock
+   * {@link Scheduler#postHandoffWake} allocates the fallback message.
    */
-  private static final Integer HANDOFF_SLOT_ZERO = 0;
+  static final Integer HANDOFF_SLOT_ZERO = 0;
 
   /** Existing token/owner wake, with its payload already published under the lock. */
   private void postWake(Waiter w) {
@@ -1711,15 +1709,11 @@ public final class MVar implements Blocker {
     Object token = w.edge;
     Scheduler sched = fiber.scheduler;
     if (sched != null) {
-      // W35B: allocation-free direct wake first — on the uncontended
-      // single-capability dispatch shape this applies onto the run queue
-      // with no MessageHandOffComplete allocation and no inbox round-trip
-      // (FIFO + async-scrub gates live inside tryDirectHandoffWake). Any
-      // other shape falls through to the exact historical post.
-      if (sched.tryDirectHandoffWake(fiber, token)) {
-        return;
-      }
-      sched.postToOwner(fiber, new MessageHandOffComplete(fiber, token, HANDOFF_SLOT_ZERO));
+      // W35B v2 (Gate-2): single-lock post — the bypass gate and the inbox
+      // fallback run inside ONE RtsLock acquisition (the old two-lock split
+      // acquired RtsLock twice on every -N4 wake since caps.size() == 4
+      // always failed the single-cap gate). Zero allocation on the bypass.
+      sched.postHandoffWake(fiber, token);
     } else {
       fiber.blockedOn = null;
       fiber.waitToken = null;

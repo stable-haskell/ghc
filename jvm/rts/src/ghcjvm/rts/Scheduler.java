@@ -98,6 +98,17 @@ public final class Scheduler implements Waker {
 
   public final List<Capability> caps = new ArrayList<>();
 
+  /**
+   * W35B v2 (Gate-2): {@code ghcjvm.fastRuntime} sampled once at scheduler
+   * construction. {@code JarMain} sets the property at startup before any
+   * {@code Scheduler} exists, so the MVar wake hot path ({@code postWake} →
+   * {@link #postHandoffWake} per hand-off) skips the per-call
+   * {@code System.getProperty} ({@code ConcurrentHashMap}) lookup. Mid-JVM
+   * {@code ghcjvm.allowUserFfi} toggles are still honoured live via
+   * {@link #isAllowUserFfi()} in the bypass gate.
+   */
+  private final boolean fastRuntimeAtInit;
+
   // Wave 29H: the D-014 per-capability ADMINISTRATIVE in-dispatch marker now
   // lives directly on Capability.dispatchingFiber (same record, same
   // RtsLock.LOCK guard, zero Integer boxing and zero hashing per dispatch).
@@ -451,10 +462,12 @@ public final class Scheduler implements Waker {
   /**
    * W35B: snapshot cache for {@code ghcjvm.fastRuntime} (same pattern as
    * {@link #allowUserFfiCache}): {@link #isFastRuntime} sits on the MVar
-   * wake hot path ({@code MVar.postWake} → {@code postToOwner} per
+   * wake hot path ({@code MVar.postWake} → {@link #postHandoffWake} per
    * hand-off), and {@link Boolean#getBoolean} re-reads + parses the system
    * property on every call. Steady state is one volatile read + reference
-   * compare; mid-JVM toggles are honoured on the next call.
+   * compare; mid-JVM toggles are honoured on the next call. W35B v2 adds
+   * {@link #fastRuntimeAtInit} so the bypass gate skips even this lookup
+   * when the JVM started with fast runtime enabled.
    */
   private record FastRuntimeSnap(String raw, boolean enabled) {}
 
@@ -904,6 +917,7 @@ public final class Scheduler implements Waker {
     if (ncaps < 1) {
       throw new IllegalArgumentException("ncaps");
     }
+    this.fastRuntimeAtInit = isFastRuntime();
     if (ncaps > 1) {
       // W13-0: starting with a second capability ends single-capability
       // speculation at a global safepoint (idempotent; later starts are free).
@@ -1716,10 +1730,6 @@ public final class Scheduler implements Waker {
     if (message.target() != fiber) {
       throw new IllegalArgumentException("postToOwner: message target mismatch");
     }
-    if (message instanceof MessageHandOffComplete hc
-        && tryDirectHandoffWake(fiber, hc.token())) {
-      return;
-    }
     synchronized (RtsLock.LOCK) {
       int id = fiber.capId;
       if (id < 0 || id >= caps.size()) {
@@ -1734,39 +1744,44 @@ public final class Scheduler implements Waker {
   }
 
   /**
-   * W35B: allocation-free direct same-cap owner-carrier handoff wake — the
-   * Wave 29S v2 bypass as a pre-post check. Conditions and apply are
-   * bit-for-bit the 29S v2 block: a hand-off for an MVar-parked fiber,
-   * posted by the sole capability's owning carrier while it is dispatching
-   * with an empty inbox and no pending migration, applies directly onto
-   * the run queue. MVar.postWake calls this <em>before</em> allocating the
-   * {@link MessageHandOffComplete}, so a taken bypass skips the record
-   * allocation, the second RtsLock acquisition, and the inbox /
-   * drainAtSafePoint / drainInbox round-trip. False (any shape, including
-   * a bad capId which the inbox path then rejects) means the caller falls
-   * back to {@link #postToOwner} — no wake is ever applied twice or lost,
-   * the empty-inbox gate keeps strict FIFO, and the token ABA check plus
-   * {@link #unlinkThrowToWaiter} keep async-scrub semantics. Reentrant:
-   * MVar wake paths already hold {@link RtsLock#LOCK}.
+   * W35B v2 (Gate-2): single-lock MVar hand-off wake. The Wave 29S v2 direct
+   * same-cap owner-carrier bypass and the inbox fallback run inside ONE
+   * {@link RtsLock#LOCK} acquisition: when the bypass gate holds, the wake
+   * applies directly onto the run queue with zero {@link
+   * MessageHandOffComplete} allocation and no inbox / drainAtSafePoint /
+   * drainInbox round-trip; otherwise the message is allocated and appended
+   * in that SAME lock section — never two acquisitions. Conditions and
+   * apply are the 29S v2 block (MVar-parked fiber, sole capability's owning
+   * carrier dispatching, empty inbox, no pending migration): no wake is
+   * ever applied twice or lost, the empty-inbox gate keeps strict FIFO,
+   * and the token ABA check plus {@link #unlinkThrowToWaiter} keep
+   * async-scrub semantics. Gate order is cheapest-first: {@code recordTrace}
+   * (final field) and {@code caps.size()} short-circuit multi-capability
+   * wakes before any property read; {@link #fastRuntimeAtInit} (sampled at
+   * construction) short-circuits the live {@link #isFastRuntime()} property
+   * re-check, which only runs when the JVM started without fast runtime
+   * (honouring mid-JVM {@code ghcjvm.allowUserFfi} toggles).
    */
-  boolean tryDirectHandoffWake(Fiber fiber, Object token) {
+  void postHandoffWake(Fiber fiber, Object token) {
+    if (fiber == null) {
+      throw new NullPointerException("postHandoffWake");
+    }
     synchronized (RtsLock.LOCK) {
-      if (!isFastRuntime() || recordTrace || caps.size() != 1) {
-        return false;
-      }
       int id = fiber.capId;
       if (id < 0 || id >= caps.size()) {
-        return false;
+        throw new IllegalArgumentException("postHandoffWake: bad capId " + id);
       }
       Capability c = caps.get(id);
-      if (c.carrier != Thread.currentThread()
-          || c.dispatchingFiber == null
-          || !c.inbox.isEmpty()
-          || c.inboxPending
-          || pendingMigrationCount != 0) {
-        return false;
-      }
-      if (fiber.state == FiberState.BLOCKED
+      if (!recordTrace
+          && caps.size() == 1
+          && RtsSwitchPoints.isSingleCapability()
+          && (fastRuntimeAtInit || isFastRuntime())
+          && c.carrier == Thread.currentThread()
+          && c.dispatchingFiber != null
+          && c.inbox.isEmpty()
+          && !c.inboxPending
+          && pendingMigrationCount == 0
+          && fiber.state == FiberState.BLOCKED
           && fiber.waitToken == token
           && fiber.blockedOn instanceof MVar) {
         if (token instanceof WaitEdge edge) {
@@ -1778,9 +1793,12 @@ public final class Scheduler implements Waker {
         fiber.state = FiberState.READY;
         unlinkThrowToWaiter(blocker, fiber);
         enqueueLocked(fiber);
-        return true;
+        return;
       }
-      return false;
+      c.inbox.addLast(new MessageHandOffComplete(fiber, token, MVar.HANDOFF_SLOT_ZERO));
+      if (recordTrace) {
+        trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
+      }
     }
   }
 

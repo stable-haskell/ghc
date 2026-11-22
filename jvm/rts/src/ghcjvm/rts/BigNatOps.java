@@ -7081,20 +7081,25 @@ public final class BigNatOps {
   }
 
   /**
-   * W35B: 3-4 limb signed divide for the zero-box `Integer` legs (the
-   * `integer-divmod` 192/256-bit diff-len shapes): unboxed magnitudes
-   * divide in pure registers via `quotRemSmall` (unrolled base-2^64 Knuth,
-   * no `long[][]`, no base-2^32 explosion), and the floor sign adjustment
-   * (`q - 1`, `r + d`) runs directly on the unboxed limbs
-   * (`addOneMag`/`subMag`) before `Con` construction — never a truncating
-   * `quotRem` pair of `Con`s adjusted via `integerSub`/`integerAdd`
-   * allocation. Same commit/charge discipline as
+   * W35B v2 (Gate-2): 3-4 limb signed divide for the zero-box `Integer` legs
+   * (the `integer-divmod` 192/256-bit diff-len shapes), fed directly from
+   * the caller-extracted `ma`/`mb` limb arrays. The W35B `quotRemSmallCon`
+   * re-extracted every limb from the `Con`s via `scalarLimb` (8
+   * constructor dispatches + `ByteArray` loads) and rebuilt `bmag` for the
+   * floor adjust — pure overhead over the arrays the caller already holds
+   * (often the unpinned backing, zero-copy). Unboxed magnitudes divide in
+   * pure registers via `quotRemSmall` (unrolled base-2^64 Knuth, no
+   * base-2^32 explosion), with the `bn == 1` leg running `Long.divideUnsigned`
+   * steps straight off `ma`; the floor sign adjustment (`q - 1`, `r + d`)
+   * runs directly on the unboxed limbs (`addOneMag`/`subMag` over `mb`) —
+   * never a truncating `quotRem` pair of `Con`s adjusted via
+   * `integerSub`/`integerAdd` allocation. Same commit/charge discipline as
    * `truncKnuthScalarCon`/`floorKnuthScalarCon` (only the `need` slots are
    * packed, one fresh constructor each); same-length shapes stay with
    * `divSameLenCon` and 5+-limb shapes with `quotRemMag` (both return
    * `null` here so the caller keeps them).
    */
-  private static Con[] quotRemSmallCon(Fiber f, Con a, Con b, int an, int bn,
+  private static Con[] quotRemSmallMagCon(Fiber f, long[] ma, int an, long[] mb, int bn,
       int aSign, int bSign, int need, boolean floor,
       Info infoIS, Info infoIP, Info infoIN) {
     if (an <= 2 && bn <= 2) {
@@ -7103,9 +7108,15 @@ public final class BigNatOps {
     if (an > 4 || bn > 4 || an == bn) {
       return null;
     }
-    long[][] qr = quotRemSmall(
-        scalarLimb(a, 0), scalarLimb(a, 1), scalarLimb(a, 2), scalarLimb(a, 3), an,
-        scalarLimb(b, 0), scalarLimb(b, 1), scalarLimb(b, 2), scalarLimb(b, 3), bn);
+    long a0 = ma[0];
+    long a1 = an > 1 ? ma[1] : 0L;
+    long a2 = an > 2 ? ma[2] : 0L;
+    long a3 = an > 3 ? ma[3] : 0L;
+    long b0 = mb[0];
+    long b1 = bn > 1 ? mb[1] : 0L;
+    long b2 = bn > 2 ? mb[2] : 0L;
+    long b3 = bn > 3 ? mb[3] : 0L;
+    long[][] qr = quotRemSmall(a0, a1, a2, a3, an, b0, b1, b2, b3, bn);
     long[] qm = qr[0];
     long[] rm = qr[1];
     if (!floor || rm.length == 0 || aSign == bSign) {
@@ -7121,11 +7132,7 @@ public final class BigNatOps {
     }
     Con r = null;
     if ((need & NEED_R) != 0) {
-      long[] bmag = new long[bn];
-      for (int i = 0; i < bn; i++) {
-        bmag[i] = scalarLimb(b, i);
-      }
-      r = packSignedLimbs(f, bSign, subMag(bmag, bn, rm, rm.length), infoIS, infoIP, infoIN);
+      r = packSignedLimbs(f, bSign, subMag(mb, bn, rm, rm.length), infoIS, infoIP, infoIN);
     }
     return new Con[]{q, r};
   }
@@ -8122,10 +8129,11 @@ public final class BigNatOps {
     if (aEff == bEff && aEff >= 2 && aEff < BIGINTEGER_QUOTREM_CROSSOVER) {
       return divSameLenCon(f, ma, mb, aEff, aSign, bSign, need, false, infoIS, infoIP, infoIN);
     }
-    // W35B: 3-4 limb diff-len shapes divide on unboxed limbs (no Knuth-D
-    // base-2^32 explosion, no `Con`-level adjust).
+    // W35B v2 (Gate-2): 3-4 limb diff-len shapes divide on the already
+    // extracted unboxed limbs (no Knuth-D base-2^32 explosion, no
+    // `Con`-level adjust, no `scalarLimb` re-extraction).
     if (aEff <= 4 && bEff <= 4) {
-      Con[] small = quotRemSmallCon(f, a, b, aEff, bEff, aSign, bSign, need, false,
+      Con[] small = quotRemSmallMagCon(f, ma, aEff, mb, bEff, aSign, bSign, need, false,
           infoIS, infoIP, infoIN);
       if (small != null) {
         return small;
@@ -8179,10 +8187,11 @@ public final class BigNatOps {
     if (aEff == bEff && aEff >= 2 && aEff < BIGINTEGER_QUOTREM_CROSSOVER) {
       return divSameLenCon(f, ma, mb, aEff, aSign, bSign, need, true, infoIS, infoIP, infoIN);
     }
-    // W35B: 3-4 limb diff-len shapes divide on unboxed limbs with the floor
-    // sign adjustment folded in before `Con` construction.
+    // W35B v2 (Gate-2): 3-4 limb diff-len shapes divide on the already
+    // extracted unboxed limbs with the floor sign adjustment folded in
+    // before `Con` construction (no `scalarLimb` re-extraction).
     if (aEff <= 4 && bEff <= 4) {
-      Con[] small = quotRemSmallCon(f, a, b, aEff, bEff, aSign, bSign, need, true,
+      Con[] small = quotRemSmallMagCon(f, ma, aEff, mb, bEff, aSign, bSign, need, true,
           infoIS, infoIP, infoIN);
       if (small != null) {
         return small;

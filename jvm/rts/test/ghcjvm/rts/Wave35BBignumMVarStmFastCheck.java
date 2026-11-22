@@ -16,8 +16,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * Wave 35B Gate-1 check: differential + concurrency coverage for the three
  * Wave 35B fast paths ({@link BigNatOps} counted-loop native-repr cache,
  * VarHandle {@code >= 32}-limb conversions, and 3-4 limb
- * {@code quotRemSmallCon}; {@code MVar} volatile-gated monitor pre-claims
- * and the allocation-free {@code postWake} direct handoff; {@link StmTxn}
+ * {@code quotRemSmallMagCon} on caller-extracted limbs; {@code MVar}
+ * single-lock {@code postWake} handoff; {@link StmTxn} overflow-gated
  * optimistic pre-lock validation and the 5-8 TVar flat commit).
  *
  * <ul>
