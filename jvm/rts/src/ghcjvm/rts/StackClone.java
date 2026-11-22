@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 
@@ -194,6 +195,16 @@ public final class StackClone {
       return refs.clone();
     }
 
+    /** Live word lanes without copying; caller must not mutate or retain. */
+    long[] wordsInternal() {
+      return words;
+    }
+
+    /** Live reference lanes without copying; caller must not mutate or retain. */
+    Object[] refsInternal() {
+      return refs;
+    }
+
     /** Cloned child segment for a spilled segment, else null. */
     public Segment child() {
       return child;
@@ -234,6 +245,11 @@ public final class StackClone {
       return words.clone();
     }
 
+    /** Word payload without copying; caller must not mutate or retain. */
+    long[] wordsInternal() {
+      return words;
+    }
+
     /**
      * Copied reference payload, bottom-first, original identities shared.
      * Defensive copy of the array; elements are shared. Empty for an
@@ -242,6 +258,11 @@ public final class StackClone {
      */
     public Object[] refs() {
       return refs.clone();
+    }
+
+    /** Reference payload without copying; caller must not mutate or retain. */
+    Object[] refsInternal() {
+      return refs;
     }
 
     /** Index into {@link Snapshot#segment(int)}, bottom-first. */
@@ -261,20 +282,51 @@ public final class StackClone {
   }
 
   /**
+   * Laziness holder for {@link Snapshot#framesBottom()}: every Snapshot
+   * field stays final while the mutable decode cache lives here.
+   */
+  private static final class FrameStore {
+    Frame[] bottomFirst;
+  }
+
+  /**
    * Immutable cold snapshot of one explicit stack. No resume, restore, or
    * enter operation exists by design (offline clone, never resumes).
    */
   public static final class Snapshot {
     private final Segment[] segments;
-    private final Frame[] frames;
+    private final FrameStore frameStore;
     private final int totalWords;
     private final int totalRefs;
 
-    private Snapshot(Segment[] segments, Frame[] frames, int totalWords, int totalRefs) {
+    private Snapshot(Segment[] segments, int totalWords, int totalRefs) {
       this.segments = segments;
-      this.frames = frames;
+      this.frameStore = new FrameStore();
       this.totalWords = totalWords;
       this.totalRefs = totalRefs;
+    }
+
+    /**
+     * Decoded frames, bottom-first, materialized once from the immutable
+     * segments on first access. Every Snapshot field stays final (the
+     * laziness lives in the separate {@link FrameStore} holder).
+     */
+    private Frame[] framesBottom() {
+      Frame[] f = frameStore.bottomFirst;
+      if (f == null) {
+        synchronized (frameStore) {
+          f = frameStore.bottomFirst;
+          if (f == null) {
+            try {
+              f = decodeFrames(segments);
+            } catch (CloneFailedException e) {
+              throw new IllegalStateException("validated snapshot no longer decodes", e);
+            }
+            frameStore.bottomFirst = f;
+          }
+        }
+      }
+      return f;
     }
 
     /** Cloned segments, bottom-first. */
@@ -289,11 +341,12 @@ public final class StackClone {
 
     /** Decoded frames, bottom-first (underflow links included in order). */
     public List<Frame> framesBottomFirst() {
-      return List.of(frames);
+      return List.of(framesBottom());
     }
 
     /** Decoded frames, top-first (underflow links included in order). */
     public List<Frame> framesTopFirst() {
+      Frame[] frames = framesBottom();
       ArrayList<Frame> out = new ArrayList<>(frames.length);
       for (int i = frames.length - 1; i >= 0; i--) {
         out.add(frames[i]);
@@ -334,7 +387,58 @@ public final class StackClone {
     if (maxSlots < 0) {
       throw new CloneFailedException(FailReason.ALLOC_FAILED, "negative budget");
     }
+    if (owner.isTopSegmentOnly()) {
+      Snapshot fast = tryFastSingleSegment(owner, maxSlots);
+      if (fast != null) {
+        return fast;
+      }
+    }
     return translateOom(() -> capture(owner, maxSlots));
+  }
+
+  /** Shared empty lanes for zero-live-slot segments on the fast path. Never mutated. */
+  private static final long[] EMPTY_WORDS = new long[0];
+
+  /** Shared empty lanes for zero-live-slot segments on the fast path. Never mutated. */
+  private static final Object[] EMPTY_REFS = new Object[0];
+
+  /**
+   * Single-segment fast path: validates with int-only locals, then copies
+   * only the live slice ({@link Arrays#copyOf}) into one new Segment plus one
+   * new Snapshot. No FiberView, lambda, ArrayList, or IdentityHashMap is
+   * allocated; the one {@link Fiber.StackView} comes from the frozen
+   * {@link Fiber#exportForClone} seam (Fiber itself is owned by another track
+   * and cannot grow a zero-alloc lane here). Frame decoding stays lazy.
+   *
+   * @return the snapshot, or null when the stack is not single-segment (the
+   *     caller falls back to {@link #capture}, which reproduces the exact
+   *     slow-path contracts for linked stacks).
+   */
+  private static Snapshot tryFastSingleSegment(Fiber owner, int maxSlots)
+      throws CloneFailedException {
+    try {
+      Fiber.StackView v = owner.exportForClone();
+      if (v.ws == null || v.rs == null) {
+        throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "null owner lanes");
+      }
+      if (v.wsp < 0 || v.wsp > v.ws.length || v.rsp < 0 || v.rsp > v.rs.length) {
+        throw new CloneFailedException(
+            FailReason.CORRUPT_EXTENT,
+            "owner wsp=" + v.wsp + "/" + v.ws.length + " rsp=" + v.rsp + "/" + v.rs.length);
+      }
+      if (v.committedW != 0 || v.committedR != 0 || baseIsUnderflow(v.rs, v.rsp)) {
+        return null;
+      }
+      if ((long) v.wsp + v.rsp > maxSlots) {
+        throw new CloneFailedException(FailReason.ALLOC_FAILED, "slot budget " + maxSlots);
+      }
+      validateSegmentFrames(v.ws, v.rs, v.wsp, v.rsp);
+      long[] wCopy = v.wsp == 0 ? EMPTY_WORDS : Arrays.copyOf(v.ws, v.wsp);
+      Object[] rCopy = v.rsp == 0 ? EMPTY_REFS : Arrays.copyOf(v.rs, v.rsp);
+      return new Snapshot(new Segment[] {new Segment(wCopy, rCopy, null)}, v.wsp, v.rsp);
+    } catch (OutOfMemoryError oom) {
+      throw outOfMemoryFault();
+    }
   }
 
   /** Capture body: every allocation below runs under {@link #translateOom}. */
@@ -406,9 +510,10 @@ public final class StackClone {
 
     // Publish bottom-first with underflow links rewired to cloned chunks.
     // Only the live extent is copied; stale capacity above the pointers is
-    // excluded so it cannot become a semantic root.
+    // excluded so it cannot become a semantic root. Frame decoding stays
+    // lazy (see Snapshot#framesBottom): the publish pass copies lanes only,
+    // never per-frame payloads a second time.
     Segment[] segments = new Segment[raw.size()];
-    ArrayList<Frame> framesBottom = new ArrayList<>();
     Segment child = null;
     // Raw list is tip-first; publish bottom-first (raw index size-1 is the bottom).
     for (int r = raw.size() - 1, s = 0; r >= 0; r--, s++) {
@@ -428,25 +533,39 @@ public final class StackClone {
         built = new Segment(wCopy, rCopy, null);
       }
       segments[s] = built;
-      // Raw frames were walked top-first; publish bottom-first.
-      for (int i = seg.frames.size() - 1; i >= 0; i--) {
-        RawFrame rf = seg.frames.get(i);
-        long[] fw = new long[rf.words.length];
-        System.arraycopy(rf.words, 0, fw, 0, rf.words.length);
+      child = built;
+    }
+    return new Snapshot(segments, sumW, sumR);
+  }
+
+  /**
+   * Decodes frames bottom-first across immutable cloned segments (segment 0
+   * first, frames within a segment bottom-first), matching the previous eager
+   * publish order. The per-frame payload arrays come straight from the walk,
+   * so no second copy is made. Underflow link frames carry an empty payload
+   * with the rewired cloned child as their target. Materializes the lazy
+   * frame view exactly once per snapshot.
+   */
+  private static Frame[] decodeFrames(Segment[] segments) throws CloneFailedException {
+    ArrayList<Frame> out = new ArrayList<>();
+    for (int s = 0; s < segments.length; s++) {
+      Segment seg = segments[s];
+      List<RawFrame> topFirst =
+          walkFrames(seg.wordsInternal(), seg.refsInternal(), seg.wordCount(), seg.refCount());
+      for (int i = topFirst.size() - 1; i >= 0; i--) {
+        RawFrame rf = topFirst.get(i);
         Object[] fr;
         Segment target = null;
         if (rf.info == UnderflowFrame.frame()) {
           fr = new Object[0];
-          target = child;
+          target = seg.child();
         } else {
-          fr = new Object[rf.refs.length];
-          System.arraycopy(rf.refs, 0, fr, 0, rf.refs.length);
+          fr = rf.refs;
         }
-        framesBottom.add(new Frame(rf.info, fw, fr, s, target));
+        out.add(new Frame(rf.info, rf.words, fr, s, target));
       }
-      child = built;
     }
-    return new Snapshot(segments, framesBottom.toArray(new Frame[0]), sumW, sumR);
+    return out.toArray(new Frame[0]);
   }
 
   private static boolean baseIsUnderflow(Object[] refs, int rsp) {
@@ -485,13 +604,14 @@ public final class StackClone {
   }
 
   /**
-   * Validates and decodes one segment's frames top-first. Stale slots above
-   * the pointers are never read. Any malformed shape fails clean; the stack
-   * summary's permissive stop is not a clone ABI.
+   * Zero-allocation validation of one segment's frames, enforcing exactly the
+   * checks {@link #walkFrames} enforces, with pure int locals and no frame or
+   * payload allocation. Stale slots above the pointers are never read. Any
+   * malformed shape fails clean; the stack summary's permissive stop is not a
+   * clone ABI.
    */
-  private static List<RawFrame> walkFrames(long[] words, Object[] refs, int wsp, int rsp)
+  static void validateSegmentFrames(long[] words, Object[] refs, int wsp, int rsp)
       throws CloneFailedException {
-    ArrayList<RawFrame> out = new ArrayList<>();
     int w = wsp;
     int r = rsp;
     while (r > 0) {
@@ -510,25 +630,48 @@ public final class StackClone {
             "frame " + info.name + " needs " + info.wordSlots + "w/" + info.refSlots
                 + "r, has " + w + "w/" + r + "r");
       }
-      long[] fw = new long[info.wordSlots];
-      System.arraycopy(words, w - info.wordSlots, fw, 0, info.wordSlots);
-      Object[] fr = new Object[info.refSlots];
-      System.arraycopy(refs, r - info.refSlots, fr, 0, info.refSlots);
       boolean underflow = info == UnderflowFrame.frame();
       if (underflow) {
         if (r - info.refSlots != 0) {
           throw new CloneFailedException(FailReason.MALFORMED_LINK, "underflow mid-segment");
         }
-        if (!(fr[0] instanceof Fiber.SavedSegment)) {
+        // Live links hold the SavedSegment; cloned links hold the rewired
+        // cloned child segment (publish rewires slot 0), so the lazy decode
+        // over immutable snapshots must accept both representations.
+        Object link = refs[r - info.refSlots];
+        if (!(link instanceof Fiber.SavedSegment) && !(link instanceof Segment)) {
           throw new CloneFailedException(FailReason.MALFORMED_LINK, "underflow slot is not a link");
         }
       }
-      out.add(new RawFrame(info, fw, fr));
       r -= info.refSlots;
       w -= info.wordSlots;
     }
     if (w != 0) {
       throw new CloneFailedException(FailReason.CORRUPT_EXTENT, "dangling word slots: " + w);
+    }
+  }
+
+  /**
+   * Validates and decodes one segment's frames top-first. Validation is
+   * exactly {@link #validateSegmentFrames}; the decode pass itself cannot
+   * fail after it.
+   */
+  private static List<RawFrame> walkFrames(long[] words, Object[] refs, int wsp, int rsp)
+      throws CloneFailedException {
+    validateSegmentFrames(words, refs, wsp, rsp);
+    ArrayList<RawFrame> out = new ArrayList<>();
+    int w = wsp;
+    int r = rsp;
+    while (r > 0) {
+      Info info = (Info) refs[r - 1];
+      r--;
+      long[] fw = new long[info.wordSlots];
+      System.arraycopy(words, w - info.wordSlots, fw, 0, info.wordSlots);
+      Object[] fr = new Object[info.refSlots];
+      System.arraycopy(refs, r - info.refSlots, fr, 0, info.refSlots);
+      out.add(new RawFrame(info, fw, fr));
+      r -= info.refSlots;
+      w -= info.wordSlots;
     }
     return out;
   }
