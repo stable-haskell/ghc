@@ -15,7 +15,7 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | keep-diagnostic | 62 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 60 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 212 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **379** | across 735 production references |
+| **total** | **379** | across 742 production references |
 
 | Kind | Count |
 | --- | --- |
@@ -50,9 +50,9 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 11 | 0 | 13 |
-| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 48 | 0 | 0 | 0 |
+| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 54 | 0 | 0 | 4 |
 | `--pure-jvm-backend` | compiler-flag | keep-user | `false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)` | 23 | 0 | 0 | 0 |
-| `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 28 | 2 | 0 | 0 |
+| `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 29 | 2 | 0 | 1 |
 | `-fclr-main` | compiler-flag | keep-user | `unset (no explicit entry class)` | 4 | 2 | 0 | 0 |
 | `-fclr-ref` | compiler-flag | keep-user | `unset (no extra assembly references)` | 6 | 0 | 0 | 0 |
 | `-fclr-target` | compiler-flag | keep-user | `net10 (clr-unknown-net10; 8 accepted, 10 current)` | 8 | 0 | 0 | 0 |

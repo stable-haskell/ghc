@@ -218,12 +218,12 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
-      "production_reads": 48,
+      "production_reads": 54,
       "production_mentions": 0,
       "test_refs": 0,
       "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
+      "hot_reads": 4,
+      "first_hot_read": "native-hs/stg-to-mstg/StgToMstgDriver.hs:11",
       "values_seen": [
         "bogus-pass",
         "list",
@@ -633,12 +633,12 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 28,
+      "production_reads": 29,
       "production_mentions": 0,
       "test_refs": 2,
       "override_refs": 0,
-      "hot_reads": 0,
-      "first_hot_read": "",
+      "hot_reads": 1,
+      "first_hot_read": "native-hs/stg-to-mstg/StgToMstgDriver.hs:24",
       "values_seen": [],
       "defining": [
         {
@@ -806,6 +806,12 @@
         {
           "file": "native-hs/mstg-ir/MstgPipeMain.hs",
           "line": 9,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/stg-to-mstg/StgToMstgDriver.hs",
+          "line": 24,
           "role": "read",
           "detail": "flag"
         },

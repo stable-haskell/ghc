@@ -7008,8 +7008,8 @@ check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Inde
 	  -o "$(BUILD_ROOT)/native-cli/bin/got-info-table-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/got-info-table-check" +RTS -M384m -RTS
 
-check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, differential check, and 8-kernel GOT benchmark suite (-Wall -Werror)
-	@mkdir -p "$(BUILD_ROOT)/llvm-phase-b/obj-drv" "$(BUILD_ROOT)/llvm-phase-b/obj-chk" "$(BUILD_ROOT)/llvm-phase-b/obj-suite" "$(BUILD_ROOT)/llvm-phase-b/bin"
+check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, differential check, 8-kernel GOT benchmark suite, and 12-program NoFib harness (-Wall -Werror)
+	@mkdir -p "$(BUILD_ROOT)/llvm-phase-b/obj-drv" "$(BUILD_ROOT)/llvm-phase-b/obj-chk" "$(BUILD_ROOT)/llvm-phase-b/obj-suite" "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" "$(BUILD_ROOT)/llvm-phase-b/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
@@ -7025,7 +7025,12 @@ check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, dif
 	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  native-hs/llvm-bitcode/MstgLlvmBenchSuite.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-suite" \
-	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-bench-suite"
+	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-bench-suite"; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  native-hs/llvm-bitcode/MstgLlvmNofibHarness.hs \
+	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" \
+	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-nofib"
 
 check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelope, driver pipeline, and JVM/CIL backend bridge suite (2,144 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" "$(BUILD_ROOT)/native-cli/bin"
@@ -7073,6 +7078,42 @@ check-mstg-direct-native: ## Build and run the General MSTG 3.0 -> CAS CodeAtom 
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native-check"; \
 	MSTG_DIRECT_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-direct-native" \
 	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native-check" +RTS -N4 -M1024m -RTS
+
+.PHONY: check-stg-to-mstg check-x86_64-codegen
+check-stg-to-mstg: ## Build and run the direct in-memory GHC.StgToMstg post-unarise producer & commutation suite (689 assertions across 16 real .hs fixtures)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/stg-to-mstg-drv-obj" "$(BUILD_ROOT)/native-cli/stg-to-mstg-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath \
+	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  -main-is Main native-hs/stg-to-mstg/StgToMstgDriver.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/stg-to-mstg-drv-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg"; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
+	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto -ifrontend/src \
+	  -main-is Main native-hs/stg-to-mstg/StgToMstgCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/stg-to-mstg-chk-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg-check"; \
+	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg-check" +RTS -N2 -M1024m -RTS
+
+check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeAtom -> direct ELF64 PIE / PE32+ compiler & X86_64SimOracle suite (677 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/x86_64-cli-obj" "$(BUILD_ROOT)/native-cli/x86_64-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
+	  -inative-hs/x86_64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	  -main-is Main native-hs/x86_64-codegen/X86_64DirectCompilerMain.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-cli-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native"; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
+	  -inative-hs/x86_64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	  -main-is Main native-hs/x86_64-codegen/X86_64CodegenCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-chk-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check"; \
+	MSTG_X86_64_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native" \
+	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check" +RTS -N2 -M1024m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
