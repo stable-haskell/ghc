@@ -10528,6 +10528,21 @@ final class Codegen {
           continue;
         }
       }
+      // CAS Slice 2: a lazy thunk is a Thunk reference, but a word-rep binder
+      // allocated a word slot, so the reference store and every word-lane use
+      // disagree and Loader.check refuses the class (lload of a Thunk slot).
+      // Thunk slots are always reference slots: rebind a non-recursive
+      // word-rep slot to a fresh ref temp and keep the value rep, so uses
+      // take reference lanes (applyRef/enter) instead of raw word loads.
+      // Recursive groups keep prior behavior (knot-tying reads sibling
+      // slots mid-loop).
+      if (!let.rec() && p.slot() != null && !p.slot().ref()) {
+        Local thunkSlot = m.alloc(true);
+        m.locals.put(bindKey, thunkSlot);
+        envLocals.put(bindKey, thunkSlot);
+        p = new ThunkPlan(p.bind(), p.spec(), thunkSlot, p.free(), p.envFilled());
+        plans.set(i, p);
+      }
       BlockSpec spec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
       // Wave 33B: cold-subtree propagation into the deferred thunk body.
       spec.inCallSiteFallback = m.inCallSiteFallback;
