@@ -6865,6 +6865,30 @@ native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF
 	  -o "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check" +RTS -M384m -RTS
 
+.PHONY: check-cil-writer check-artifact-abi
+.NOTPARALLEL: check-cil-writer check-artifact-abi
+check-cil-writer: ## Build and run the pure-Haskell CLR PE32+/CIL writer, GhcClr.Rts, JSTG lowerer, verifier, and oracle suite (11 suites + 11 kernels + boot-probe)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/cil-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/cil-writer/CilDllWriterCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/cil-writer-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/cil-writer-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/cil-writer-check" +RTS -M512m -RTS
+
+check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compiler-rebuild reuse suite (2,368 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/artifact-abi-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/artifact-abi -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/artifact-abi/ArtifactAbiCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/artifact-abi-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
+
 .PHONY: check-direct-image-writer
 .NOTPARALLEL: check-direct-image-writer
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF Image Writer check suite (187 checks + live empty-env Mach-O exec)
