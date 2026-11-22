@@ -31,8 +31,9 @@
 --   never evaluates to another thunk); the forcer is single-step.
 --   Closures with formals keep STG's zero-width @void@ formal, which
 --   carries no information and is never inspected: it lowers to a
---   dummy word slot ('argRepType'), the compiler-known @void#@
---   reference lowers to a dummy word constant ('isVoidPrim'), and a
+--   dummy word slot ('argRepType'), the compiler-known void reference
+--   (@void#@ or the frontend's @(##)@ spelling) lowers to a dummy
+--   word constant ('isVoidPrim'), and a
 --   void-formal @main@ entry receives dummy actuals. An all-void
 --   formal list never collapses into a thunk: functions stay direct
 --   calls, no-formal closures stay memoized.
@@ -110,7 +111,10 @@
 module MstgToLlvmBitcode
   ( lowerDoc
   , lowerDocWith
+  , lowerDocWithLayout
   , normalizeDocVersion
+  , InfoLayout (..)
+  , parseInfoLayout
   ) where
 
 import Jstg.Ast
@@ -2008,20 +2012,26 @@ argRepType binder
 voidDummy :: LlvmValue
 voidDummy = intConst i64 0
 
--- | The compiler-known unboxed-void value (@void#@): referenced, never
--- bound, wherever STG passes the dummy argument of a void-formal
--- function. The identity match is exact (unit, module, namespace and
--- name), so user code -- which lives in unit @main@ -- can never
--- collide with it. Anything else unbound is still refused loudly.
+-- | The compiler-known unboxed-void value: referenced, never bound,
+-- wherever STG passes the dummy argument of a void-formal function.
+-- The pinned frontend emits two spellings for the zero-width void
+-- actual: @void#@ (@GHC.Internal.Prim@) and @(##)@
+-- (@GHC.Internal.Types@, used for GHC-generated pattern-match
+-- fallthrough closures applied to a void argument). The identity match
+-- is exact (unit, module, namespace and name), so user code -- which
+-- lives in unit @main@ -- can never collide with it. Anything else
+-- unbound is still refused loudly.
 isVoidPrim :: AstIdent -> Bool
 isVoidPrim ident =
   identEntity ident == BindingEntity
     && identUnit ident == Just "ghc-internal"
-    && identModule ident == Just "GHC.Internal.Prim"
     && identNamespace ident == "v"
-    && identName ident == "void#"
     && identParent ident == Nothing
     && identOrdinal ident == Nothing
+    && case (identModule ident, identName ident) of
+      (Just "GHC.Internal.Prim", "void#") -> True
+      (Just "GHC.Internal.Types", "(##)") -> True
+      _ -> False
 
 -- | The compiler-known unlifted state token ('State# RealWorld').
 -- Like every state token in this lowering it is an opaque null
@@ -4297,9 +4307,104 @@ lowerDoc :: AstDoc -> Either String LlvmModule
 lowerDoc = lowerDocWith Nothing
 
 -- | Lower a whole document, calling the @mainOverride@ (or @"main"@)
--- binding as the @C@ entry point when present.
+-- binding as the @C@ entry point when present. The default info
+-- layout is the fat-slot heap model ('InfoFatSlot').
 lowerDocWith :: Maybe String -> AstDoc -> Either String LlvmModule
-lowerDocWith mainOverride doc =
+lowerDocWith = lowerDocWithLayout InfoFatSlot
+
+-- | Post-@TNTC@ info-table layout selector (see
+-- @docs\/architecture\/LLVM-BITCODE-AND-POST-STG-BACKEND-PLAN.md@ §4).
+--
+-- * 'InfoFatSlot': every heap object carries its tag inline as field 0
+--   of the fat-slot struct. No auxiliary tables are emitted.
+-- * 'InfoGot': indirect closure entry dispatches through a dense
+--   @__ghc_entry_got[infoId]@ table while GC\/arity\/tag metadata lives
+--   in split @.rodata@ @__ghc_info_table[infoId]@ rows. The heap object
+--   encoding is unchanged (the GOT supplements, never replaces, the
+--   fat-slot tag, so every @case@ fast path is identical); lowering
+--   additionally emits the two tables as typed opaque-@ptr@ globals
+--   with zero casts and zero LLVM @prefix@ data, keeping @.text@ 100%
+--   pure instructions.
+data InfoLayout
+  = InfoFatSlot
+  | InfoGot
+  deriving (Eq, Show)
+
+-- | Parse @--info-layout=got|fat-slot@ (also accepting @fat_slot@,
+-- @fatslot@, @tntc-free@ is refused: TNTC prefix data is never
+-- emitted by this backend).
+parseInfoLayout :: String -> Either String InfoLayout
+parseInfoLayout text = case text of
+  "fat-slot" -> Right InfoFatSlot
+  "fat_slot" -> Right InfoFatSlot
+  "fatslot" -> Right InfoFatSlot
+  "got" -> Right InfoGot
+  _ -> Left ("MstgToLlvmBitcode: unknown info layout: " ++ text
+    ++ " (want fat-slot|got)")
+
+-- | Post-@TNTC@ split info-table globals for one link unit.
+--
+-- Under 'InfoFatSlot' this is empty. Under 'InfoGot' every top-level
+-- function entry receives a dense 'InfoId' slot (document order):
+--
+-- * @__ghc_entry_got = constant [N x ptr]@ (external linkage, so
+--   @opt -O2@ GlobalDCE and @-Wl,-dead_strip@ keep the link-unit ABI)
+--   in @__DATA,__got@: direct 'ConstGlobalAddr' elements, so indirect
+--   closure entry is one GOT load plus an indirect @fastcc@ call with
+--   zero casts and zero @prefix@ data;
+-- * @__ghc_info_table = constant [N x { i64, i64 }]@ (likewise
+--   external) in @.rodata@: cold @(packedHeader, arityAndKind)@ rows, where
+--   @packedHeader = (infoId << 32) | kind@ uses the 'GotInfoLayout'
+--   codes (@KindFun = 3@; @conTag = 0@ for functions) and the second
+--   word carries the entry arity. Thunk tops are data, not code:
+--   they are forced through the uniform @mstg.forceThunk@ entry and
+--   need no GOT slot.
+--
+-- Both globals use only 'ConstGlobalAddr'\/'ConstInt' leaves, so the
+-- whole-module 'auditModuleQuality' zero-cast gate still passes, and
+-- every 'LlvmFunc' keeps @funPrefixData = Nothing@ ('mkFunc' never
+-- sets it), so @.text@ stays 100% pure instructions.
+gotTables :: InfoLayout -> [(AstIdent, EnvVal)] -> [LlvmGlobal]
+gotTables InfoFatSlot _ = []
+gotTables InfoGot tops = case entries of
+  [] -> []
+  _ -> [gotGlobal (fromIntegral (length entries)), infoGlobal (fromIntegral (length entries))]
+  where
+    entries :: [(String, Int)]
+    entries = [(code, length (sigParams sig)) | (_, EVFun code sig _) <- tops]
+    gotGlobal n = LlvmGlobal
+      { globName = "__ghc_entry_got"
+      , globLinkage = LExternal
+      , globVisibility = VDefault
+      , globIsConst = True
+      , globType = TyArray n TyPtr
+      , globInit = Just (ConstArray (map (ConstGlobalAddr . fst) entries))
+      , globSection = Just "__DATA,__got"
+      , globAlign = Just 8
+      , globUnnamedAddr = UANone
+      , globAttrs = []
+      }
+    infoRow :: Int -> Int -> LlvmConst
+    infoRow infoId arity = ConstStruct
+      [ ConstInt i64 (fromIntegral infoId * 4294967296 + 3)
+      , ConstInt i64 (fromIntegral arity)
+      ]
+    infoGlobal n = LlvmGlobal
+      { globName = "__ghc_info_table"
+      , globLinkage = LExternal
+      , globVisibility = VDefault
+      , globIsConst = True
+      , globType = TyArray n (TyStruct False [i64, i64])
+      , globInit = Just (ConstArray (zipWith infoRow [0 :: Int ..] (map snd entries)))
+      , globSection = Nothing
+      , globAlign = Just 8
+      , globUnnamedAddr = UANone
+      , globAttrs = []
+      }
+
+-- | Lower a whole document under an explicit 'InfoLayout'.
+lowerDocWithLayout :: InfoLayout -> Maybe String -> AstDoc -> Either String LlvmModule
+lowerDocWithLayout layout mainOverride doc =
   case unM assemble initSt of
     Left err -> Left err
     Right (modul, _) -> Right modul
@@ -4351,7 +4456,7 @@ lowerDocWith mainOverride doc =
               ++ stFuncs st
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule mstgTriple mstgDataLayout (astUnit doc ++ "." ++ astModule doc) (stGlobals st) [] funcs False
+            LlvmModule mstgTriple mstgDataLayout (astUnit doc ++ "." ++ astModule doc) (stGlobals st ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the

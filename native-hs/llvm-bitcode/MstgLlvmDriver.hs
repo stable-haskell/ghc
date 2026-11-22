@@ -12,8 +12,14 @@
 -- Usage:
 --
 -- > mstg-llvm-driver --from-jstg IN.jstg.json -o OUT.bc [--main NAME]
+-- >   [--info-layout fat-slot|got]
 -- >   [--compile-obj OUT.o] [--link-exe EXE] [--clang-bin CLANG]
 -- >   [--hs-producer TOK... --]
+--
+-- @--info-layout@ selects the post-@TNTC@ info-table model: @fat-slot@
+-- (default, inline tags only) or @got@ (dense @__ghc_entry_got@ entry
+-- table plus split @.rodata@ @__ghc_info_table@, zero casts, zero
+-- @prefix@ data).
 --
 -- @--from-jstg IN@ selects a @.jstg.json@ input document. A @.hs@
 -- input is accepted only together with @--hs-producer@: its tokens
@@ -28,10 +34,15 @@ module Main (main) where
 import Jstg.Ast (AstDoc, readAstDoc)
 import Jstg.Json (parseJson)
 import LlvmBitcodeWriter (encodeModule)
-import MstgToLlvmBitcode (lowerDocWith, normalizeDocVersion)
+import MstgToLlvmBitcode
+  ( InfoLayout (..)
+  , lowerDocWithLayout
+  , normalizeDocVersion
+  , parseInfoLayout
+  )
 
 import qualified Data.ByteString as BS
-import Data.List (isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf)
 import System.Directory (createDirectoryIfMissing, renameFile)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
@@ -51,6 +62,7 @@ data Opts = Opts
   , optLinkExe :: Maybe FilePath
   , optClangBin :: FilePath
   , optProducer :: [String]
+  , optInfoLayout :: InfoLayout
   }
 
 defaultOpts :: Opts
@@ -62,6 +74,7 @@ defaultOpts = Opts
   , optLinkExe = Nothing
   , optClangBin = "clang"
   , optProducer = []
+  , optInfoLayout = InfoFatSlot
   }
 
 parseOpts :: [String] -> Either String Opts
@@ -80,6 +93,15 @@ parseOpts = go defaultOpts
       go opts { optLinkExe = Just out } rest
     go opts ("--clang-bin" : bin : rest) =
       go opts { optClangBin = bin } rest
+    go opts ("--info-layout" : layout : rest) =
+      case parseInfoLayout layout of
+        Left err -> Left err
+        Right parsed -> go opts { optInfoLayout = parsed } rest
+    go opts (flag : rest)
+      | "--info-layout=" `isPrefixOf` flag =
+          case parseInfoLayout (drop (length "--info-layout=") flag) of
+            Left err -> Left err
+            Right parsed -> go opts { optInfoLayout = parsed } rest
     go opts ("--hs-producer" : rest)
       | not (null (optProducer opts)) = Left "--hs-producer given twice"
       | otherwise = case break (== "--") rest of
@@ -88,7 +110,7 @@ parseOpts = go defaultOpts
           _ -> Left "--hs-producer needs TOK... -- terminator"
     go _ (flag : _)
       | flag `elem` ["--from-jstg", "-o", "--main", "--compile-obj"
-                    , "--link-exe", "--clang-bin"] =
+                    , "--link-exe", "--clang-bin", "--info-layout"] =
           Left (flag ++ " needs an argument")
     go _ (flag : _) = Left ("unknown flag: " ++ flag)
 
@@ -98,6 +120,7 @@ usage msg = do
   hPutStrLn stderr (prog ++ ": " ++ msg)
   hPutStrLn stderr
     ("usage: " ++ prog ++ " --from-jstg IN.jstg.json -o OUT.bc [--main NAME]"
+      ++ " [--info-layout fat-slot|got]"
       ++ " [--compile-obj OUT.o] [--link-exe EXE] [--clang-bin CLANG]"
       ++ " [--hs-producer TOK... --]")
   exitWith (ExitFailure 2)
@@ -176,7 +199,7 @@ linkExe :: Opts -> [FilePath] -> FilePath -> IO ()
 linkExe opts inputs exePath = do
   (code, _out, err) <-
     readProcessWithExitCode (optClangBin opts)
-      (["-O2"] ++ inputs ++ ["-o", exePath]) ""
+      (["-O2", "-Wl,-dead_strip"] ++ inputs ++ ["-o", exePath]) ""
   case code of
     ExitSuccess -> pure ()
     ExitFailure n ->
@@ -191,12 +214,14 @@ main = do
     Just path -> pure path
   inputPath <- resolveInput opts
   doc <- readDocFile inputPath
-  modul <- case lowerDocWith (optMain opts) doc of
+  modul <- case lowerDocWithLayout (optInfoLayout opts) (optMain opts) doc of
     Left err -> fail ("lowering failed: " ++ err)
     Right modul -> pure modul
   createDirectoryIfMissing True (takeDirectory outPath)
   atomicWriteFile outPath (encodeModule modul)
-  hPutStrLn stderr ("mstg-llvm-driver: wrote " ++ outPath)
+  hPutStrLn stderr
+    ("mstg-llvm-driver: wrote " ++ outPath
+      ++ " [info-layout=" ++ show (optInfoLayout opts) ++ "]")
   case (optCompileObj opts, optLinkExe opts) of
     (Just obj, Just exe) -> do
       compileObj opts outPath obj

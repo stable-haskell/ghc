@@ -1,0 +1,1010 @@
+{-# LANGUAGE ScopedTypeVariables #-}
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Multi-backend LLVM Phase B benchmark suite ('MstgLlvmBenchSuite').
+--
+-- Compiles and benchmarks 8 real Haskell kernels (matching the
+-- longitudinal perf-dashboard cell keys) across three native pipelines
+-- on @aarch64-darwin@:
+--
+-- 1. Pinned native @ghc -O2@ (@-fasm@ NCG): the @1.00x@ baseline.
+-- 2. Zero-cast post-'TNTC' GOT-indexed @MSTG -> LLVM Phase B .bc@
+--    (@clang -O2 -Wl,-dead_strip@), fat-slot layout.
+-- 3. Phase B GOT layout (@--info-layout=got@) A/B against fat-slot,
+--    plus a cast-count comparison (both layouts must show @0@
+--    casts; a synthetic cast-heavy legacy-Cmm-style module is run
+--    through the same 'auditModuleQuality' gate to prove the gate
+--    rejects soup while accepting Phase B output).
+--
+-- Per kernel the suite verifies byte-identical stdout against the
+-- native oracle across all three pipelines, verifies @0@
+-- @ptrtoint@\/@inttoptr@\/pointer-@bitcast@ via @llvm-dis@ on both
+-- Phase B layouts, verifies NEON SIMD vectorization remarks on the
+-- counted loops, and emits a schema-valid JSON report ready for
+-- @python3 scripts\/perf_dashboard.py --ingest-llvm-bench-json@
+-- (@tests\/bench\/test_perf_dashboard_multibackend.py@ schema:
+-- @{"cells": [...]}@ with @benchmark@, @variant@, @mode@, @runtime@,
+-- @blocks@, @native_mean_ns@, @jvm_mean_ns@, @ratio@).
+--
+-- Usage:
+--
+-- > MstgLlvmBenchSuite <mstg-llvm-driver> [--out report.json] [--blocks N]
+--
+-- or set @BITCODE_DRIVER_BIN@. @MSTG_HS_PRODUCER@ (space-separated,
+-- required) is the JSTG producer template whose tokens substitute
+-- @{hs}@ and @{json}@. Tool paths default to the pinned @\/nix\/store@
+-- binaries (@LLVM21_BIN@, @LLVM16_BIN@, @LLC21_BIN@, @CLANG_BIN@,
+-- @NATIVE_GHC@ override them); @MSTG_DRIVER_ARGS@ carries extra driver
+-- flags. All scratch stays under @\/tmp\/wt-llvm-bench-suite@, never in
+-- the worktree. Exit @0@ iff every check passes.
+module Main (main) where
+
+import Control.Monad (unless, when)
+import Data.List (isInfixOf)
+import Data.Time.Clock (diffUTCTime, getCurrentTime)
+import LlvmBitcodeAst
+import LlvmIrQualityAudit (auditModuleQuality, prototypeAgreement, spuriousCastCount, noExemptions)
+import System.Directory
+  ( createDirectoryIfMissing
+  , doesDirectoryExist
+  , doesFileExist
+  , listDirectory
+  , removeDirectoryRecursive
+  )
+import System.Environment (getArgs, lookupEnv)
+import System.Exit (ExitCode (..), exitFailure, exitWith)
+import System.FilePath (takeExtension, (</>))
+import System.IO (hPutStrLn, stderr)
+import System.Process
+  ( CreateProcess (..)
+  , createProcess
+  , proc
+  , readProcessWithExitCode
+  , waitForProcess
+  )
+import System.Timeout (timeout)
+import Text.Printf (printf)
+
+-- ---------------------------------------------------------------------------
+-- * Configuration
+-- ---------------------------------------------------------------------------
+
+tmpRoot :: FilePath
+tmpRoot = "/tmp/wt-llvm-bench-suite"
+
+emptyPathEnv :: [(String, String)]
+emptyPathEnv = [("PATH", "")]
+
+envDefault :: String -> String -> IO String
+envDefault var def = do
+  found <- lookupEnv var
+  case found of
+    Just path -> return path
+    Nothing -> return def
+
+llvm21Bin :: IO FilePath
+llvm21Bin =
+  envDefault "LLVM21_BIN"
+    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin"
+
+llvm16Bin :: IO FilePath
+llvm16Bin =
+  envDefault "LLVM16_BIN"
+    "/nix/store/4hdk8caf4342i7y427c6rspy3ardijma-llvm-16.0.6/bin"
+
+llcBin :: IO FilePath
+llcBin =
+  envDefault "LLC21_BIN"
+    "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin/llc"
+
+clangBin :: IO FilePath
+clangBin =
+  envDefault "CLANG_BIN"
+    "/usr/bin/clang"
+
+nativeGhc :: IO FilePath
+nativeGhc =
+  envDefault "NATIVE_GHC"
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+
+driverFromArgs :: [String] -> IO (FilePath, [String])
+driverFromArgs args = case args of
+  (drv : rest) -> return (drv, rest)
+  [] -> do
+    found <- lookupEnv "BITCODE_DRIVER_BIN"
+    case found of
+      Just drv -> return (drv, [])
+      Nothing -> do
+        hPutStrLn stderr
+          "usage: MstgLlvmBenchSuite <mstg-llvm-driver> [--out FILE] [--blocks N] \
+          \(or set BITCODE_DRIVER_BIN)"
+        exitWith (ExitFailure 2)
+
+-- | Producer template for @--hs-producer@ (@MSTG_HS_PRODUCER@,
+-- space-separated, required). Tokens substitute @{hs}@ and @{json}@.
+hsProducer :: IO [String]
+hsProducer = do
+  found <- lookupEnv "MSTG_HS_PRODUCER"
+  case found of
+    Just flags
+      | not (null (words flags)) -> return (words flags)
+    _ -> do
+      hPutStrLn stderr
+        "MstgLlvmBenchSuite: MSTG_HS_PRODUCER is required \
+        \(space-separated --hs-producer template with {hs}/{json})"
+      exitWith (ExitFailure 2)
+
+-- | Extra driver flags (space-separated), appended in every driver
+-- invocation.
+extraDriverArgs :: IO [String]
+extraDriverArgs = do
+  found <- lookupEnv "MSTG_DRIVER_ARGS"
+  case found of
+    Just flags -> return (words flags)
+    Nothing -> return []
+
+-- ---------------------------------------------------------------------------
+-- * Harness
+-- ---------------------------------------------------------------------------
+
+report :: String -> Bool -> IO Bool
+report label ok = do
+  putStrLn ((if ok then "PASS " else "FAIL ") ++ label)
+  return ok
+
+check :: String -> IO Bool -> IO Bool
+check label action = do
+  ok <- action
+  _ <- report label ok
+  return ok
+
+requireFile :: String -> FilePath -> IO Bool
+requireFile label path = do
+  exists <- doesFileExist path
+  unless exists $
+    hPutStrLn stderr ("missing executable for " ++ label ++ ": " ++ path)
+  report ("tool present: " ++ label) exists
+
+-- | Run a tool with the ambient environment, capturing output. Prints
+-- stderr (truncated) on failure.
+runTool :: FilePath -> [String] -> IO Bool
+runTool cmd args = do
+  (code, _out, err) <- readProcessWithExitCode cmd args ""
+  case code of
+    ExitSuccess -> return True
+    ExitFailure n -> do
+      hPutStrLn stderr
+        ("command failed (" ++ show n ++ "): " ++ unwords (cmd : args))
+      hPutStrLn stderr (take 2000 err)
+      return False
+
+runCapture :: FilePath -> [String] -> IO (ExitCode, String, String)
+runCapture cmd args = readProcessWithExitCode cmd args ""
+
+-- | Run a command with a fully controlled environment (used for the
+-- empty-@PATH@ lowering proof). stdout\/stderr are inherited.
+runWithEnv :: [(String, String)] -> FilePath -> [String] -> IO ExitCode
+runWithEnv vars cmd args = do
+  (_, _, _, ph) <-
+    createProcess (proc cmd args) { env = Just vars }
+  waitForProcess ph
+
+isOk :: ExitCode -> Bool
+isOk code = case code of
+  ExitSuccess -> True
+  ExitFailure _ -> False
+
+resetDir :: FilePath -> IO ()
+resetDir dir = do
+  exists <- doesDirectoryExist dir
+  when exists (removeDirectoryRecursive dir)
+  createDirectoryIfMissing True dir
+
+walkFiles :: FilePath -> IO [FilePath]
+walkFiles dir = do
+  entries <- listDirectory dir
+  fmap concat (mapM (walkEntry dir) entries)
+
+walkEntry :: FilePath -> String -> IO [FilePath]
+walkEntry dir entry = do
+  let path = dir </> entry
+  isDir <- doesDirectoryExist path
+  if isDir
+    then walkFiles path
+    else return [path]
+
+-- ---------------------------------------------------------------------------
+-- * Benchmark kernels (dashboard cell keys in 'kernelCell')
+-- ---------------------------------------------------------------------------
+
+-- | One benchmark kernel: dashboard @(benchmark, variant)@ key, file
+-- stem, source, and whether the counted loops must show NEON
+-- vectorization.
+data Kernel = Kernel
+  { kBench :: !String
+  , kVariant :: !String
+  , kStem :: !String
+  , kSrc :: !String
+  , kNeon :: !Bool
+  }
+
+-- | @fib:default@: naive exponential recursion (call overhead probe).
+fibSrc :: String
+fibSrc = unlines
+  [ "module Main (main) where"
+  , ""
+  , "fib :: Int -> Int"
+  , "fib 0 = 0"
+  , "fib 1 = 1"
+  , "fib n = fib (n - 1) + fib (n - 2)"
+  , ""
+  , "main :: IO ()"
+  , "main = print (fib 35)"
+  ]
+
+-- | @tak:default@: Takeuchi (deep call tree, data-dependent branches).
+takSrc :: String
+takSrc = unlines
+  [ "module Main (main) where"
+  , ""
+  , "tak :: Int -> Int -> Int -> Int"
+  , "tak x y z"
+  , "  | x <= y    = z"
+  , "  | otherwise = tak (tak (x - 1) y z) (tak (y - 1) z x) (tak (z - 1) x y)"
+  , ""
+  , "main :: IO ()"
+  , "main = print (tak 24 16 8)"
+  ]
+
+-- | @collatz:default@: counted tail-recursive loop over a range.
+collatzSrc :: String
+collatzSrc = unlines
+  [ "module Main (main) where"
+  , ""
+  , "collatz :: Int -> Int"
+  , "collatz = go 0"
+  , "  where"
+  , "    go acc 1 = acc"
+  , "    go acc n"
+  , "      | even n    = go (acc + 1) (n `div` 2)"
+  , "      | otherwise = go (acc + 1) (3 * n + 1)"
+  , ""
+  , "total :: Int -> Int -> Int"
+  , "total 0 acc = acc"
+  , "total n acc = total (n - 1) (acc + collatz n)"
+  , ""
+  , "main :: IO ()"
+  , "main = print (total 200000 0)"
+  ]
+
+-- | @nqueens:default@: ADT + list-comprehension search.
+nqueensSrc :: String
+nqueensSrc = unlines
+  [ "module Main (main) where"
+  , ""
+  , "queens :: Int -> Int"
+  , "queens n = go 0 []"
+  , "  where"
+  , "    go r placed"
+  , "      | r == n = 1"
+  , "      | otherwise = sum [ go (r + 1) (c : placed) | c <- [0 .. n - 1], safe c r placed ]"
+  , "    safe c r placed = and [ c /= p && abs (c - p) /= r - r' | (r', p) <- zip [0..] (reverse placed) ]"
+  , ""
+  , "main :: IO ()"
+  , "main = print (queens 11)"
+  ]
+
+-- | Shared @ByteArray#@ loop prelude (fill + tail-recursive word sum).
+loopsPrelude :: [String]
+loopsPrelude =
+  [ "{-# LANGUAGE MagicHash #-}"
+  , "{-# LANGUAGE UnboxedTuples #-}"
+  , "module Main (main) where"
+  , ""
+  , "import GHC.Exts"
+  , "import GHC.IO (IO (..))"
+  , ""
+  , "bufWords :: Int"
+  , "bufWords = 1000000"
+  , ""
+  , "benchReps :: Int"
+  , "benchReps = 100"
+  , ""
+  , "sizeBytes :: Int"
+  , "sizeBytes = bufWords * 8"
+  , ""
+  , "fillBuf :: MutableByteArray# s -> Int# -> Int# -> State# s -> State# s"
+  , "fillBuf marr i end s = case i ==# end of"
+  , "  1# -> s"
+  , "  _ -> case writeWordArray# marr i (int2Word# i) s of"
+  , "    s1 -> fillBuf marr (i +# 1#) end s1"
+  , ""
+  , "sumBuf :: ByteArray# -> Int# -> Int# -> Word# -> Word#"
+  , "sumBuf arr i end acc = case i ==# end of"
+  , "  1# -> acc"
+  , "  _ -> sumBuf arr (i +# 1#) end (acc `plusWord#` indexWordArray# arr i)"
+  , ""
+  , "unIO :: IO a -> State# RealWorld -> (# State# RealWorld, a #)"
+  , "unIO (IO f) = f"
+  ]
+
+-- | @tail-sum:int64@: 100M-iteration counted @ByteArray#@ word sum
+-- (NEON loop-vectorization probe).
+tailSumSrc :: String
+tailSumSrc = unlines (loopsPrelude ++
+  [ ""
+  , "tailSum :: ByteArray# -> Int# -> Int -> Word -> Word"
+  , "tailSum arr end = go"
+  , "  where"
+  , "    go r acc"
+  , "      | r <= 0 = acc"
+  , "      | otherwise = case sumBuf arr 0# end (int2Word# 0#) of"
+  , "          w -> go (r - 1) (acc + W# w)"
+  , ""
+  , "main :: IO ()"
+  , "main = IO $ \\s0 ->"
+  , "  case newByteArray# size# s0 of"
+  , "    (# s1, marr #) -> case fillBuf marr 0# end# s1 of"
+  , "      s2 -> case unsafeFreezeByteArray# marr s2 of"
+  , "        (# s3, arr #) ->"
+  , "          let tot = tailSum arr end# benchReps 0"
+  , "          in case unIO (print tot) s3 of"
+  , "            (# s4, () #) -> (# s4, () #)"
+  , "  where"
+  , "    I# end# = bufWords"
+  , "    I# size# = sizeBytes"
+  ])
+
+-- | @word-bitops:direct@: 100M-iteration xor\/rotate\/add word pass
+-- (NEON loop-vectorization probe).
+wordBitopsSrc :: String
+wordBitopsSrc = unlines (loopsPrelude ++
+  [ ""
+  , "bitopPass :: MutableByteArray# s -> Int# -> Int# -> State# s -> State# s"
+  , "bitopPass marr i end s = case i ==# end of"
+  , "  1# -> s"
+  , "  _ -> case readWordArray# marr i s of"
+  , "    (# s1, w #) ->"
+  , "      let w1 = w `xor#` timesWord# (int2Word# i) 0x9E3779B97F4A7C15##"
+  , "          w2 = (w1 `uncheckedShiftL#` 13#) `or#` (w1 `uncheckedShiftRL#` 51#)"
+  , "          w3 = w2 `plusWord#` int2Word# i"
+  , "      in case writeWordArray# marr i w3 s1 of"
+  , "        s2 -> bitopPass marr (i +# 1#) end s2"
+  , ""
+  , "bitopOuter :: MutableByteArray# s -> Int# -> Int -> State# s -> State# s"
+  , "bitopOuter marr end r s"
+  , "  | r <= 0 = s"
+  , "  | otherwise = case bitopPass marr 0# end s of"
+  , "      s1 -> bitopOuter marr end (r - 1) s1"
+  , ""
+  , "main :: IO ()"
+  , "main = IO $ \\s0 ->"
+  , "  case newByteArray# size# s0 of"
+  , "    (# s1, marr #) -> case fillBuf marr 0# end# s1 of"
+  , "      s2 -> case bitopOuter marr end# benchReps s2 of"
+  , "        s3 -> case unsafeFreezeByteArray# marr s3 of"
+  , "          (# s4, arr #) ->"
+  , "            case sumBuf arr 0# end# (int2Word# 0#) of"
+  , "              chk -> case unIO (print (W# chk)) s4 of"
+  , "                (# s5, () #) -> (# s5, () #)"
+  , "  where"
+  , "    I# end# = bufWords"
+  , "    I# size# = sizeBytes"
+  ])
+
+-- | @bytearray-compare-copy:eq@: fill, copy, and equality loops over
+-- @ByteArray#@ buffers (counted-loop NEON probe + GC-rooted buffers).
+bytearrayCmpSrc :: String
+bytearrayCmpSrc = unlines
+  [ "{-# LANGUAGE MagicHash #-}"
+  , "{-# LANGUAGE UnboxedTuples #-}"
+  , "module Main (main) where"
+  , ""
+  , "import GHC.Exts"
+  , "import GHC.IO (IO (..))"
+  , ""
+  , "nWords :: Int"
+  , "nWords = 200000"
+  , ""
+  , "fillBuf :: MutableByteArray# s -> Int# -> Int# -> State# s -> State# s"
+  , "fillBuf marr i end s = case i ==# end of"
+  , "  1# -> s"
+  , "  _ -> case writeWordArray# marr i (int2Word# i) s of"
+  , "    s1 -> fillBuf marr (i +# 1#) end s1"
+  , ""
+  , "copyBuf :: MutableByteArray# s -> ByteArray# -> Int# -> Int# -> State# s -> State# s"
+  , "copyBuf dst src i end s = case i ==# end of"
+  , "  1# -> s"
+  , "  _ -> case writeWordArray# dst i (indexWordArray# src i) s of"
+  , "    s1 -> copyBuf dst src (i +# 1#) end s1"
+  , ""
+  , "eqBuf :: ByteArray# -> ByteArray# -> Int# -> Int# -> Int#"
+  , "eqBuf a1 a2 i end = case i ==# end of"
+  , "  1# -> 1#"
+  , "  _ -> case (indexWordArray# a1 i) `eqWord#` (indexWordArray# a2 i) of"
+  , "    1# -> eqBuf a1 a2 (i +# 1#) end"
+  , "    _ -> 0#"
+  , ""
+  , "sumBuf :: ByteArray# -> Int# -> Int# -> Word# -> Word#"
+  , "sumBuf arr i end acc = case i ==# end of"
+  , "  1# -> acc"
+  , "  _ -> sumBuf arr (i +# 1#) end (acc `plusWord#` indexWordArray# arr i)"
+  , ""
+  , "unIO :: IO a -> State# RealWorld -> (# State# RealWorld, a #)"
+  , "unIO (IO f) = f"
+  , ""
+  , "main :: IO ()"
+  , "main = IO $ \\s0 ->"
+  , "  case newByteArray# size# s0 of"
+  , "    (# s1, m1 #) -> case fillBuf m1 0# end# s1 of"
+  , "      s2 -> case unsafeFreezeByteArray# m1 s2 of"
+  , "        (# s3, a1 #) -> case newByteArray# size# s3 of"
+  , "          (# s4, m2 #) -> case copyBuf m2 a1 0# end# s4 of"
+  , "            s5 -> case unsafeFreezeByteArray# m2 s5 of"
+  , "              (# s6, a2 #) ->"
+  , "                let e1 = I# (eqBuf a1 a2 0# end#)"
+  , "                in case writeWordArray# m2 7# 12345## s6 of"
+  , "                  s7 -> case unsafeFreezeByteArray# m2 s7 of"
+  , "                    (# s8, a3 #) ->"
+  , "                      let e2 = I# (eqBuf a1 a3 0# end#)"
+  , "                          chk = W# (sumBuf a2 0# end# (int2Word# 0#))"
+  , "                      in case unIO (print e1) s8 of"
+  , "                        (# s9, () #) -> case unIO (print e2) s9 of"
+  , "                          (# s10, () #) -> case unIO (print chk) s10 of"
+  , "                            (# s11, () #) -> (# s11, () #)"
+  , "  where"
+  , "    I# end# = nWords"
+  , "    I# size# = nWords * 8"
+  ]
+
+-- | @rb-tree-map:default@: Okasaki red-black insertion over 20000
+-- keys plus lookup and fold (ADT dispatch + sharing probe: the built
+-- map is forced once and traversed\/probed six times).
+rbTreeSrc :: String
+rbTreeSrc = unlines
+  [ "module Main (main) where"
+  , ""
+  , "data Color = R | B"
+  , ""
+  , "data T = E | N Color T Int Int T"
+  , ""
+  , "balance :: Color -> T -> Int -> Int -> T -> T"
+  , "balance B (N R (N R a x vx b) y vy c) z vz d = N R (N B a x vx b) y vy (N B c z vz d)"
+  , "balance B (N R a x vx (N R b y vy c)) z vz d = N R (N B a x vx b) y vy (N B c z vz d)"
+  , "balance B a x vx (N R (N R b y vy c) z vz d) = N R (N B a x vx b) y vy (N B c z vz d)"
+  , "balance B a x vx (N R b y vy (N R c z vz d)) = N R (N B a x vx b) y vy (N B c z vz d)"
+  , "balance c l x vx r = N c l x vx r"
+  , ""
+  , "ins :: Int -> Int -> T -> T"
+  , "ins x v E = N R E x v E"
+  , "ins x v (N c l kx kv r)"
+  , "  | x < kx = balance c (ins x v l) kx kv r"
+  , "  | x > kx = balance c l kx kv (ins x v r)"
+  , "  | otherwise = N c l x v r"
+  , ""
+  , "blacken :: T -> T"
+  , "blacken E = E"
+  , "blacken (N _ l x v r) = N B l x v r"
+  , ""
+  , "insert :: Int -> Int -> T -> T"
+  , "insert x v t = blacken (ins x v t)"
+  , ""
+  , "build :: Int -> T -> T"
+  , "build 0 t = t"
+  , "build n t = build (n - 1) (insert n n t)"
+  , ""
+  , "tsum :: T -> Int"
+  , "tsum E = 0"
+  , "tsum (N _ l _ v r) = tsum l + v + tsum r"
+  , ""
+  , "tsize :: T -> Int"
+  , "tsize E = 0"
+  , "tsize (N _ l _ _ r) = tsize l + 1 + tsize r"
+  , ""
+  , "lkp :: Int -> T -> Int"
+  , "lkp _ E = -1"
+  , "lkp x (N _ l kx kv r)"
+  , "  | x < kx = lkp x l"
+  , "  | x > kx = lkp x r"
+  , "  | otherwise = kv"
+  , ""
+  , "main :: IO ()"
+  , "main = do"
+  , "  let t = build 20000 E"
+  , "  print (tsize t)"
+  , "  print (tsum t)"
+  , "  print (lkp 1 t)"
+  , "  print (lkp 15000 t)"
+  , "  print (lkp 20000 t)"
+  , "  print (lkp 20001 t)"
+  ]
+
+-- | The 8 benchmark kernels in dashboard order.
+kernels :: [Kernel]
+kernels =
+  [ Kernel "collatz" "default" "collatz" collatzSrc False
+  , Kernel "fib" "default" "fib" fibSrc False
+  , Kernel "tak" "default" "tak" takSrc False
+  , Kernel "nqueens" "default" "nqueens" nqueensSrc False
+  , Kernel "tail-sum" "int64" "tail-sum" tailSumSrc True
+  , Kernel "word-bitops" "direct" "word-bitops" wordBitopsSrc True
+  , Kernel "bytearray-compare-copy" "eq" "bytearray-compare-copy" bytearrayCmpSrc True
+  , Kernel "rb-tree-map" "default" "rb-tree-map" rbTreeSrc False
+  ]
+
+-- ---------------------------------------------------------------------------
+-- * Measurement
+-- ---------------------------------------------------------------------------
+
+-- | Timed result of one binary: mean wall milliseconds plus stdout.
+data Timed = Timed
+  { tMeanMs :: !Double
+  , tStdout :: !String
+  } deriving (Show)
+
+-- | Run a binary @blocks@ times (each a fresh process, 300 s cap) and
+-- report the mean wall time. Fails on any nonzero exit or timeout.
+timeBinary :: String -> FilePath -> Int -> IO (Either String Timed)
+timeBinary label app blocks = go blocks [] Nothing
+  where
+    go 0 dts out0 = case out0 of
+      Nothing -> return (Left (label ++ ": no successful runs"))
+      Just out -> do
+        let mean = sum dts / fromIntegral (length dts)
+        return (Right (Timed mean out))
+    go n dts out0 = do
+      t0 <- getCurrentTime
+      mres <- timeout (300 * 1000000) (readProcessWithExitCode app [] "")
+      t1 <- getCurrentTime
+      let dtMs = realToFrac (diffUTCTime t1 t0) * 1000 :: Double
+      case mres of
+        Nothing ->
+          return (Left (label ++ ": timed out after 300s"))
+        Just (ExitFailure c, _stdoutStr, err) ->
+          return (Left (label ++ ": exit " ++ show c ++ ": " ++ take 500 err))
+        Just (ExitSuccess, stdoutStr, _err) -> case out0 of
+          Just prev
+            | prev /= stdoutStr ->
+                return (Left (label ++ ": stdout drifted across blocks"))
+          _ -> go (n - 1) (dtMs : dts) (Just stdoutStr)
+
+-- | Cast counts from disassembly text: @(ptrtoint, inttoptr, ptr-bitcast)@.
+castCounts :: String -> (Int, Int, Int)
+castCounts ll =
+  ( count "ptrtoint"
+  , count "inttoptr"
+  , length (filter (\l -> "bitcast" `isInfixOf` l && "ptr" `isInfixOf` l) lns)
+  )
+  where
+    lns = lines ll
+    count needle = length (filter (needle `isInfixOf`) lns)
+
+-- | IR quality gate over disassembled text: the whole-module contract
+-- demands zero pointer\/integer laundering and zero pointer bitcasts
+-- in every emitted @.bc@.
+auditZeroPtrIntCasts :: FilePath -> FilePath -> String -> IO Bool
+auditZeroPtrIntCasts llvmDis bc label = do
+  (code, ll, err) <- readProcessWithExitCode llvmDis ["-o", "-", bc] ""
+  if not (isOk code)
+    then do
+      hPutStrLn stderr ("llvm-dis failed on " ++ bc ++ ": " ++ take 500 err)
+      report (label ++ ": disassembles for cast audit") False
+    else do
+      let (ptoI, itoP, pbc) = castCounts ll
+      printf "  %s casts: ptrtoint=%d inttoptr=%d ptr-bitcast=%d\n"
+        label ptoI itoP pbc
+      ok1 <- report (label ++ ": zero ptrtoint") (ptoI == 0)
+      ok2 <- report (label ++ ": zero inttoptr") (itoP == 0)
+      ok3 <- report (label ++ ": zero pointer bitcasts") (pbc == 0)
+      return (ok1 && ok2 && ok3)
+
+-- | NEON vector types accepted as LoopVectorize evidence in @-O2@ IR.
+vecTypes :: [String]
+vecTypes =
+  [ "<2 x i64>", "<2 x double>"
+  , "<4 x i32>", "<4 x float>"
+  , "<8 x i16>", "<16 x i8>"
+  ]
+
+-- | ARM64 SIMD suffixes accepted as NEON evidence in @llc@ assembly.
+neonSuffixes :: [String]
+neonSuffixes = [".2d", ".4s", ".8h", ".16b", ".1d", ".2s", ".4h", ".8b"]
+
+-- | Verify NEON SIMD vectorization of one @.bc@: @opt -O2@ remarks must
+-- fire, the @-O2@ disassembly must carry a native vector type, and
+-- @llc@ assembly must show NEON instructions.
+neonChecks :: FilePath -> FilePath -> FilePath -> String -> IO Bool
+neonChecks l21 llc bc label = do
+  let optLl = bc ++ ".opt.ll"
+      optS = bc ++ ".opt.s"
+  ok1 <- check (label ++ ": loop-vectorize remarks fire") $ do
+    (rcode, _out, err) <- readProcessWithExitCode (l21 </> "opt")
+      ["-passes=default<O2>", "-pass-remarks=loop-vectorize"
+      , "-disable-output", bc] ""
+    return (isOk rcode && "vectorized loop" `isInfixOf` err)
+  ok2 <- check (label ++ ": opt -O2 emits textual .ll") $
+    runTool (l21 </> "opt")
+      ["-passes=verify,default<O2>", "-S", "-o", optLl, bc]
+  ok3 <- check (label ++ ": LoopVectorize vector type in -O2 IR") $ do
+    ll <- readFile optLl
+    return (any (`isInfixOf` ll) vecTypes)
+  ok4 <- check (label ++ ": llc compiles -O2 IR") $
+    runTool llc ["-o", optS, optLl]
+  ok5 <- check (label ++ ": NEON vector instruction in llc asm") $ do
+    asm <- readFile optS
+    return (any (`isInfixOf` asm) neonSuffixes)
+  return (and [ok1, ok2, ok3, ok4, ok5])
+
+-- ---------------------------------------------------------------------------
+-- * Legacy cast-soup comparison anchor
+-- ---------------------------------------------------------------------------
+
+i64 :: LlvmType
+i64 = TyInt 64
+
+i32 :: LlvmType
+i32 = TyInt 32
+
+-- | A synthetic cast-heavy legacy-Cmm-style module: a @ptrtoint@, an
+-- @inttoptr@ over integer arithmetic, a pointer @bitcast@, and a
+-- direct call whose 'TyFun' disagrees with its callee. The same
+-- 'auditModuleQuality' gate that Phase B output must pass has to
+-- reject this module loudly.
+legacySoupDemo :: LlvmModule
+legacySoupDemo = LlvmModule
+  { modTriple = "aarch64-apple-darwin"
+  , modDataLayout = ""
+  , modSourceFile = "legacy-soup-demo"
+  , modGlobals = []
+  , modAliases = []
+  , modFuncs = [callee, caller]
+  , modThinLtoSummary = False
+  }
+  where
+    callee = LlvmFunc
+      { funName = "legacy.add"
+      , funLinkage = LInternal
+      , funVisibility = VDefault
+      , funCallConv = CCFast
+      , funRetType = i64
+      , funParams = [(i64, [])]
+      , funRetAttrs = []
+      , funAttrs = [ANounwind]
+      , funSection = Nothing
+      , funAlign = Nothing
+      , funUnnamedAddr = UANone
+      , funPrefixData = Nothing
+      , funBody = Just [LlvmBlock "entry" [IRet (Just (i64, ValArg 0))]]
+      }
+    caller = LlvmFunc
+      { funName = "legacy.caller"
+      , funLinkage = LInternal
+      , funVisibility = VDefault
+      , funCallConv = CCFast
+      , funRetType = i64
+      , funParams = [(TyPtr, [])]
+      , funRetAttrs = []
+      , funAttrs = [ANounwind]
+      , funSection = Nothing
+      , funAlign = Nothing
+      , funUnnamedAddr = UANone
+      , funPrefixData = Nothing
+      , funBody = Just [LlvmBlock "entry"
+          [ ICast CPtrToInt (ValArg 0) i64
+          , IBinop BAdd [] i64 (ValTmp 0) (ValConst (ConstInt i64 8))
+          , ICast CIntToPtr (ValTmp 1) TyPtr
+          , ICast CBitCast (ValTmp 2) TyPtr
+          , ICall TailNone CCFast (TyFun i64 [i32] False)
+              (ValGlobal "legacy.add") [ValConst (ConstInt i32 1)] []
+          , IRet (Just (i64, ValTmp 4))
+          ]
+        ]
+      }
+
+-- | The gate must reject the soup: at least one issue of each class,
+-- zero prototype agreement on the mismatched call.
+legacySoupCheck :: IO Bool
+legacySoupCheck = do
+  let castN = spuriousCastCount noExemptions legacySoupDemo
+      (agree, total) = prototypeAgreement legacySoupDemo
+      rejected = case auditModuleQuality legacySoupDemo of
+        Left _ -> True
+        Right () -> False
+  printf "  legacy soup: spuriousCasts=%d protoAgree=%d/%d rejected=%s\n"
+    castN agree total (show rejected :: String)
+  ok1 <- report "legacy soup: gate rejects cast-heavy IR" rejected
+  ok2 <- report "legacy soup: spurious casts counted" (castN >= 3)
+  ok3 <- report "legacy soup: prototype mismatch detected" (agree < total)
+  return (and [ok1, ok2, ok3])
+
+-- ---------------------------------------------------------------------------
+-- * Per-kernel three-pipeline run
+-- ---------------------------------------------------------------------------
+
+-- | Measured result for one kernel.
+data KernelResult = KernelResult
+  { krKernel :: !Kernel
+  , krNative :: !Timed
+  , krFat :: !Timed
+  , krGot :: !Timed
+  , krFatCasts :: !(Int, Int, Int)
+  , krGotCasts :: !(Int, Int, Int)
+  }
+
+-- | Compile one kernel with native @ghc -O2@ and time it.
+nativeBuildTime :: FilePath -> Kernel -> FilePath -> FilePath -> Int -> IO (Either String Timed)
+nativeBuildTime ghc kernel srcHs workDir blocks = do
+  createDirectoryIfMissing True workDir
+  let app = workDir </> "native-app"
+  (code, _out, err) <- readProcessWithExitCode ghc
+    ["-O2", "-outputdir", workDir </> "ghc-obj", srcHs, "-o", app] ""
+  case code of
+    ExitFailure n ->
+      return (Left ("native ghc -O2 failed (" ++ show n ++ "): " ++ take 500 err))
+    ExitSuccess -> timeBinary (kStem kernel ++ ":native") app blocks
+
+-- | Lower one kernel through the Phase B driver under one info layout
+-- (empty-@PATH@ lowering proof, like the differential check), link
+-- with @clang -O2 -Wl,-dead_strip@, and time the binary.
+phaseBBuildTime
+  :: FilePath -> [String] -> [String] -> FilePath -> Kernel -> FilePath -> FilePath
+  -> String -> FilePath -> Int -> IO (Either String (Timed, FilePath))
+phaseBBuildTime drv prod extra l21 kernel srcHs workDir layout clang blocks = do
+  let out = workDir </> ("out-" ++ layout)
+      linkDir = workDir </> ("link-" ++ layout)
+      bc = out </> "Main.bc"
+      linkBc = linkDir </> "Main.bc"
+      app = linkDir </> "app"
+      layoutArgs = ["--info-layout=" ++ layout]
+      baseArgs =
+        ["--from-jstg", srcHs, "--hs-producer"] ++ prod ++ ["--"] ++ extra ++ layoutArgs
+  createDirectoryIfMissing True out
+  createDirectoryIfMissing True linkDir
+  codeLower <- runWithEnv emptyPathEnv drv (baseArgs ++ ["-o", bc])
+  bcExists <- doesFileExist bc
+  if not (isOk codeLower && bcExists)
+    then return (Left (kStem kernel ++ ":" ++ layout ++ ": lowering failed"))
+    else do
+      noLl <- check (kStem kernel ++ ":" ++ layout ++ ": zero .ll text") $ do
+        files <- walkFiles workDir
+        return (null (filter ((== ".ll") . takeExtension) files))
+      if not noLl
+        then return (Left (kStem kernel ++ ":" ++ layout ++ ": stray .ll emitted"))
+        else do
+          okBc <- runTool (l21 </> "llvm-bcanalyzer") [bc]
+          okOpt <- runTool (l21 </> "opt")
+            ["-passes=verify,default<O2>", "-disable-output", bc]
+          if not (okBc && okOpt)
+            then return (Left (kStem kernel ++ ":" ++ layout ++ ": LLVM 21 verify failed"))
+            else do
+              codeLink <- runWithEnv emptyPathEnv drv
+                (baseArgs ++ ["-o", linkBc, "--link-exe", app, "--clang-bin", clang])
+              appExists <- doesFileExist app
+              if not (isOk codeLink && appExists)
+                then return (Left (kStem kernel ++ ":" ++ layout ++ ": link failed"))
+                else do
+                  timed <- timeBinary (kStem kernel ++ ":" ++ layout) app blocks
+                  case timed of
+                    Left err -> return (Left err)
+                    Right t -> return (Right (t, bc))
+
+-- | Run one kernel end to end across all three pipelines, verifying
+-- byte-identical stdout, zero casts on both layouts, GOT-table
+-- presence in the GOT disassembly, and NEON on counted loops.
+runKernel
+  :: FilePath -> [String] -> [String] -> FilePath -> FilePath -> FilePath -> FilePath
+  -> Kernel -> Int -> IO (Either String KernelResult)
+runKernel drv prod extra l21 l16 clang ghc kernel blocks = do
+  let dir = tmpRoot </> kStem kernel
+      srcDir = dir </> "src"
+      workDir = dir </> "work"
+      mainHs = srcDir </> "Main.hs"
+  resetDir dir
+  resetDir srcDir
+  resetDir workDir
+  writeFile mainHs (kSrc kernel)
+  nativeE <- nativeBuildTime ghc kernel mainHs (workDir </> "native") blocks
+  case nativeE of
+    Left err -> return (Left err)
+    Right nativeT -> do
+      fatE <- phaseBBuildTime drv prod extra l21 kernel mainHs
+        (workDir </> "fat") "fat-slot" clang blocks
+      case fatE of
+        Left err -> return (Left err)
+        Right (fatT, fatBc) ->
+          if tStdout fatT /= tStdout nativeT
+            then return (Left (kStem kernel ++ ": fat-slot stdout mismatch"))
+            else do
+              gotE <- phaseBBuildTime drv prod extra l21 kernel mainHs
+                (workDir </> "got") "got" clang blocks
+              case gotE of
+                Left err -> return (Left err)
+                Right (gotT, gotBc) ->
+                  if tStdout gotT /= tStdout nativeT
+                    then return (Left (kStem kernel ++ ": GOT stdout mismatch"))
+                    else do
+                      (fatCode, fatDis, _) <-
+                        runCapture (l16 </> "llvm-dis") ["-o", "-", fatBc]
+                      (gotCode, gotDis, _) <-
+                        runCapture (l16 </> "llvm-dis") ["-o", "-", gotBc]
+                      if not (isOk fatCode && isOk gotCode)
+                        then return (Left (kStem kernel ++ ": llvm-dis failed"))
+                        else do
+                          let fatC = castCounts fatDis
+                              gotC = castCounts gotDis
+                          _ <- printf "  %s wall ms: native=%.1f fat=%.1f got=%.1f\n"
+                            (kStem kernel :: String)
+                            (tMeanMs nativeT) (tMeanMs fatT) (tMeanMs gotT)
+                          _ <- printf "  %s casts fat=%s got=%s\n"
+                            (kStem kernel :: String)
+                            (show fatC :: String) (show gotC :: String)
+                          return (Right (KernelResult kernel nativeT fatT gotT fatC gotC))
+
+-- ---------------------------------------------------------------------------
+-- * Dashboard JSON
+-- ---------------------------------------------------------------------------
+
+jsonStr :: String -> String
+jsonStr s = show s
+
+-- | JSON array rendering of a cast-count triple (Haskell 'show' would
+-- emit @"(0,0,0)"@, which is not valid JSON).
+castsJson :: (Int, Int, Int) -> String
+castsJson (a, b, c) = "[" ++ show a ++ "," ++ show b ++ "," ++ show c ++ "]"
+
+-- | One dashboard cell for the @llvm_phaseb@ warm series: the post-TNTC
+-- GOT-indexed Phase B time is the headline target (fat-slot A/B rides along
+-- as extras).
+classifyRatio :: Double -> String
+classifyRatio r
+  | r < 0.95 = "improvement"
+  | r > 1.05 = "regression"
+  | otherwise = "neutral"
+
+kernelCell :: KernelResult -> Int -> String
+kernelCell kr blocks =
+  let fatRatio = tMeanMs (krFat kr) / tMeanMs (krNative kr)
+      gotRatio = tMeanMs (krGot kr) / tMeanMs (krNative kr)
+   in "    {"
+        ++ "\"benchmark\":" ++ jsonStr (kBench (krKernel kr)) ++ ","
+        ++ "\"variant\":" ++ jsonStr (kVariant (krKernel kr)) ++ ","
+        ++ "\"mode\":\"warm-jit\","
+        ++ "\"runtime\":\"llvm_phaseb\","
+        ++ "\"blocks\":" ++ show blocks ++ ","
+        ++ "\"native_blocks\":" ++ show blocks ++ ","
+        ++ "\"jvm_blocks\":" ++ show blocks ++ ","
+        ++ "\"native_mean_ns\":" ++ show (tMeanMs (krNative kr) * 1e6) ++ ","
+        ++ "\"jvm_mean_ns\":" ++ show (tMeanMs (krGot kr) * 1e6) ++ ","
+        ++ "\"llvm_mean_ns\":" ++ show (tMeanMs (krGot kr) * 1e6) ++ ","
+        ++ "\"ratio\":" ++ show gotRatio ++ ","
+        ++ "\"classification\":" ++ jsonStr (classifyRatio gotRatio) ++ ","
+        ++ "\"fat_mean_ns\":" ++ show (tMeanMs (krFat kr) * 1e6) ++ ","
+        ++ "\"fat_ratio\":" ++ show fatRatio ++ ","
+        ++ "\"got_mean_ns\":" ++ show (tMeanMs (krGot kr) * 1e6) ++ ","
+        ++ "\"got_ratio\":" ++ show gotRatio ++ ","
+        ++ "\"got_vs_fat\":" ++ show (tMeanMs (krGot kr) / tMeanMs (krFat kr)) ++ ","
+        ++ "\"fat_casts\":" ++ castsJson (krFatCasts kr) ++ ","
+        ++ "\"got_casts\":" ++ castsJson (krGotCasts kr)
+        ++ "}"
+
+-- | Schema-valid report object: @{"cells": [...]}@ plus provenance.
+benchReport :: [KernelResult] -> Int -> String
+benchReport results blocks =
+  "{\n"
+    ++ "\"tool\":\"mstg-llvm-bench-suite\",\n"
+    ++ "\"backend\":\"llvm_phaseb\",\n"
+    ++ "\"pipelines\":[\"ghc-o2-baseline\",\"phaseb-fat-slot\",\"phaseb-got\"],\n"
+    ++ "\"cells\":[\n"
+    ++ concatLines (map (`kernelCell` blocks) results)
+    ++ "\n]\n}\n"
+  where
+    concatLines [] = ""
+    concatLines [c] = c
+    concatLines (c : cs) = c ++ ",\n" ++ concatLines cs
+
+-- ---------------------------------------------------------------------------
+-- * Main
+-- ---------------------------------------------------------------------------
+
+parseSuiteOpts :: [String] -> (Maybe FilePath, Int)
+parseSuiteOpts = go (Nothing, 3)
+  where
+    go acc [] = acc
+    go (_, blocks) ("--out" : path : rest) = go (Just path, blocks) rest
+    go (out, _) ("--blocks" : n : rest) = case reads n of
+      [(k, "")] -> go (out, k) rest
+      _ -> go (out, 3) rest
+    go acc (_ : rest) = go acc rest
+
+main :: IO ()
+main = do
+  (drv, restArgs) <- driverFromArgs =<< getArgs
+  let (outPath, blocks) = parseSuiteOpts restArgs
+  prod <- hsProducer
+  extra <- extraDriverArgs
+  l21 <- llvm21Bin
+  l16 <- llvm16Bin
+  llc <- llcBin
+  clang <- clangBin
+  ghc <- nativeGhc
+  createDirectoryIfMissing True tmpRoot
+  prodOk <- case prod of
+    (bin : _) -> requireFile "hs producer" bin
+    [] -> report "hs producer present" False
+  toolsOk <- fmap and (sequence
+    [ requireFile "mstg-llvm-driver" drv
+    , requireFile "llvm-bcanalyzer (21)" (l21 </> "llvm-bcanalyzer")
+    , requireFile "opt (21)" (l21 </> "opt")
+    , requireFile "llvm-dis (16)" (l16 </> "llvm-dis")
+    , requireFile "llc (21)" llc
+    , requireFile "clang" clang
+    , requireFile "native ghc" ghc
+    ])
+  unless (prodOk && toolsOk) exitFailure
+  okSoup <- legacySoupCheck
+  unless okSoup exitFailure
+  results <- mapM (runOne drv prod extra l21 l16 clang ghc blocks) kernels
+  case sequence results of
+    Left err -> do
+      _ <- report ("kernel failed: " ++ err) False
+      _ <- report "OVERALL" False
+      exitFailure
+    Right krs -> do
+      -- Zero-cast gate on both layouts for every kernel (independent
+      -- llvm-dis oracle; the driver already enforces the same gate at
+      -- lowering time and fails loudly otherwise).
+      castOks <- mapM (checkCasts l16) krs
+      neonOks <- mapM (checkNeon l21 llc) krs
+      gotOks <- mapM (checkGot l16) krs
+      let ok = and (castOks ++ neonOks ++ gotOks)
+      -- A/B + baseline table.
+      putStrLn "kernel,variant,native_ms,phaseb_fat_ms,phaseb_got_ms,ratio_fat,ratio_got,got_vs_fat"
+      mapM_ printRow krs
+      case outPath of
+        Nothing -> return ()
+        Just path -> do
+          writeFile path (benchReport krs blocks)
+          putStrLn ("wrote " ++ path)
+      _ <- report "OVERALL" ok
+      unless ok exitFailure
+  where
+    runOne drv prod extra l21 l16 clang ghc blocks kernel = do
+      res <- runKernel drv prod extra l21 l16 clang ghc kernel blocks
+      case res of
+        Left err -> return (Left err)
+        Right kr -> do
+          _ <- report (kStem kernel ++ ": three-pipeline stdout identical") True
+          return (Right kr)
+    checkCasts l16 kr = do
+      let name = kStem (krKernel kr)
+          bcFat = tmpRoot </> name </> "work" </> "fat" </> "out-fat-slot" </> "Main.bc"
+          bcGot = tmpRoot </> name </> "work" </> "got" </> "out-got" </> "Main.bc"
+      ok1 <- auditZeroPtrIntCasts (l16 </> "llvm-dis") bcFat (name ++ ":fat")
+      ok2 <- auditZeroPtrIntCasts (l16 </> "llvm-dis") bcGot (name ++ ":got")
+      return (ok1 && ok2)
+    checkNeon l21 llc kr
+      | not (kNeon (krKernel kr)) = return True
+      | otherwise = do
+          let name = kStem (krKernel kr)
+              bcFat = tmpRoot </> name </> "work" </> "fat" </> "out-fat-slot" </> "Main.bc"
+          neonChecks l21 llc bcFat (name ++ ":fat-neon")
+    checkGot l16 kr = do
+      let name = kStem (krKernel kr)
+          bcGot = tmpRoot </> name </> "work" </> "got" </> "out-got" </> "Main.bc"
+      check (name ++ ":got tables present, no prefix") $ do
+        (code, ll, _) <- readProcessWithExitCode (l16 </> "llvm-dis") ["-o", "-", bcGot] ""
+        return
+          ( isOk code
+            && "__ghc_entry_got" `isInfixOf` ll
+            && "__ghc_info_table" `isInfixOf` ll
+            && not ("prefix" `isInfixOf` ll)
+          )
+    printRow kr = printf "%s,%s,%.1f,%.1f,%.1f,%.2f,%.2f,%.2f\n"
+      (kBench (krKernel kr) :: String)
+      (kVariant (krKernel kr) :: String)
+      (tMeanMs (krNative kr))
+      (tMeanMs (krFat kr))
+      (tMeanMs (krGot kr))
+      (tMeanMs (krFat kr) / tMeanMs (krNative kr))
+      (tMeanMs (krGot kr) / tMeanMs (krNative kr))
+      (tMeanMs (krGot kr) / tMeanMs (krFat kr))
