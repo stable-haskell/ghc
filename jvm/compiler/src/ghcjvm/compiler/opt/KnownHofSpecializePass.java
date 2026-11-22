@@ -63,10 +63,21 @@ import java.util.TreeMap;
  * non-local free variables inlines {@code g}'s body with formals bound to
  * the actuals (again via {@link Substitution}, fail-closed). Actuals are
  * always {@code Arg}s (variables or literals), so no work duplicates.
- * This exposes the wrapped operation (for example a foreign-import worker
- * closure applied by a looping combinator such as the
- * {@code ffi-downcall-upcall} {@code downcalls} loop) directly to the
+ * Before substitution every bound local {@code Binder} inside the wrapper
+ * body (including its formals) is alpha-renamed to a fresh
+ * {@code hof_inl_} identity: frontend local names reset per top-level
+ * function, so inlining without renaming would let wrapper binders
+ * clobber same-keyed clone locals that share one JVM local slot in
+ * {@code Codegen}. This exposes the wrapped operation (for example a
+ * foreign-import worker closure applied by a looping combinator such as
+ * the {@code ffi-downcall-upcall} {@code downcalls} loop) directly to the
  * downstream pipeline and {@code lambda-lift}.
+ *
+ * <p>Clone recursion is tracked exactly: after every rewrite round each
+ * single-binding group whose body references its own binder is repaired to
+ * {@code rec = true} (with its {@code TopFun} marked non-single), so a
+ * self-recursive clone is never mistaken for a non-recursive wrapper or
+ * lifted as one.
  *
  * <p>Never matches benchmark-specific names, labels, or modules: matching
  * is purely structural over binding shape, saturation, and node budgets,
@@ -99,6 +110,7 @@ public final class KnownHofSpecializePass implements JstgPass {
   private record TopFun(Bind bind, Closure closure, boolean singleNonRec) {}
 
   private int cloneSeq;
+  private int inlSeq;
   private String unit;
   private String module;
   private Set<String> taken;
@@ -115,6 +127,7 @@ public final class KnownHofSpecializePass implements JstgPass {
   @Override
   public Doc apply(OptCtx ctx, Doc doc) {
     cloneSeq = 0;
+    inlSeq = 0;
     totalClones = 0;
     tops.clear();
     clonesPerHof.clear();
@@ -127,6 +140,11 @@ public final class KnownHofSpecializePass implements JstgPass {
     for (int round = 0; round < MAX_ROUNDS; round++) {
       List<BindGroup> pending = new ArrayList<>();
       List<Item> next = rewriteItems(ctx, items, pending);
+      List<Item> fixed = fixSelfRecursion(next);
+      if (fixed != next) {
+        next = fixed;
+        changed = true;
+      }
       if (pending.isEmpty()) {
         if (next != items) {
           items = next;
@@ -206,6 +224,33 @@ public final class KnownHofSpecializePass implements JstgPass {
       } else {
         out.add(item);
       }
+    }
+    return any ? out : items;
+  }
+
+  /**
+   * Repair self-recursion flags after a rewrite round. A clone whose body
+   * was rewritten to call the clone itself (the recursive HOF's own call
+   * sites carry the same known-function mapping) is genuinely recursive:
+   * keep it {@code rec = true} and mark its {@code TopFun} non-single so
+   * {@link #tryInlineWrapper} never inlines it as a wrapper. Returns the
+   * input list unchanged when nothing is self-recursive.
+   */
+  private List<Item> fixSelfRecursion(List<Item> items) {
+    boolean any = false;
+    List<Item> out = new ArrayList<>(items.size());
+    for (Item item : items) {
+      if (item instanceof BindGroup g && g.binds().size() == 1 && !g.rec()) {
+        Bind b = g.binds().get(0);
+        if (b.rhs() instanceof Closure c
+            && PeepholeLicmPass.occursFree(c.body(), b.binder().id().key(), new HashSet<>())) {
+          out.add(new BindGroup(true, g.binds()));
+          tops.put(b.binder().id().key(), new TopFun(b, c, false));
+          any = true;
+          continue;
+        }
+      }
+      out.add(item);
     }
     return any ? out : items;
   }
@@ -355,7 +400,12 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (body == null) {
       return null;
     }
-    body = betaReduceWrappers(body);
+    Set<String> avoid = new HashSet<>(taken);
+    collectLocalKeys(body, avoid);
+    for (Binder k : keptArgs) {
+      avoid.add(k.id().key());
+    }
+    body = betaReduceWrappers(body, avoid);
     if (body == null) {
       return null;
     }
@@ -384,10 +434,10 @@ public final class KnownHofSpecializePass implements JstgPass {
    * eligible saturated call in pre-order; any failed substitution simply
    * ends the loop, leaving earlier steps in place.
    */
-  private Expr betaReduceWrappers(Expr body) {
+  private Expr betaReduceWrappers(Expr body, Set<String> avoid) {
     Expr cur = body;
     for (int i = 0; i < MAX_BETA_STEPS; i++) {
-      Expr next = betaOnce(cur);
+      Expr next = betaOnce(cur, avoid);
       if (next == null) {
         return cur;
       }
@@ -397,22 +447,22 @@ public final class KnownHofSpecializePass implements JstgPass {
   }
 
   /** One beta-reduction step, or null when no eligible wrapper call exists. */
-  private Expr betaOnce(Expr e) {
+  private Expr betaOnce(Expr e, Set<String> avoid) {
     if (e instanceof App a) {
-      Expr inlined = tryInlineWrapper(a);
+      Expr inlined = tryInlineWrapper(a, avoid);
       if (inlined != null) {
         return inlined;
       }
       return null;
     }
     if (e instanceof CaseE c) {
-      Expr scrut = betaOnce(c.scrut());
+      Expr scrut = betaOnce(c.scrut(), avoid);
       if (scrut != null) {
         return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(c.alts()));
       }
       for (int i = 0; i < c.alts().size(); i++) {
         Alt alt = c.alts().get(i);
-        Expr rhs = betaOnce(alt.rhs());
+        Expr rhs = betaOnce(alt.rhs(), avoid);
         if (rhs != null) {
           List<Alt> alts = new ArrayList<>(c.alts());
           alts.set(i, new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs));
@@ -424,7 +474,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     if (e instanceof LetE l) {
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure c) {
-          Expr rhs = betaOnce(c.body());
+          Expr rhs = betaOnce(c.body(), avoid);
           if (rhs != null) {
             List<Bind> binds = new ArrayList<>();
             for (Bind x : l.binds()) {
@@ -435,14 +485,14 @@ public final class KnownHofSpecializePass implements JstgPass {
           }
         }
       }
-      Expr body = betaOnce(l.body());
+      Expr body = betaOnce(l.body(), avoid);
       if (body != null) {
         return new LetE(l.noEscape(), l.rec(), List.copyOf(l.binds()), body);
       }
       return null;
     }
     if (e instanceof TickE t) {
-      Expr body = betaOnce(t.body());
+      Expr body = betaOnce(t.body(), avoid);
       return body == null ? null : new TickE(t.tick(), body);
     }
     return null;
@@ -452,7 +502,7 @@ public final class KnownHofSpecializePass implements JstgPass {
    * Inline one saturated call to a small known wrapper. Returns the
    * inlined body, or null when the callee is not an eligible wrapper.
    */
-  private Expr tryInlineWrapper(App a) {
+  private Expr tryInlineWrapper(App a, Set<String> avoid) {
     TopFun g = tops.get(a.fun().key());
     if (g == null || !g.singleNonRec() || !isFunction(g.closure())) {
       return null;
@@ -472,11 +522,251 @@ public final class KnownHofSpecializePass implements JstgPass {
         return null;
       }
     }
+    // Alpha-rename every bound local in the wrapper body (formals included)
+    // to fresh hof_inl_ identities before substituting the actuals. Local
+    // names reset per top-level function, so without this the inlined
+    // binders would alias same-keyed clone locals sharing one Codegen slot.
+    RenamedBody ren = alphaRenameLocals(gc, avoid);
     Map<String, Arg> sub = new LinkedHashMap<>();
-    for (int i = 0; i < gc.args().size(); i++) {
-      sub.put(gc.args().get(i).id().key(), a.args().get(i));
+    for (int i = 0; i < ren.args().size(); i++) {
+      sub.put(ren.args().get(i).id().key(), a.args().get(i));
     }
-    return Substitution.apply(sub, gc.body());
+    return Substitution.apply(sub, ren.body());
+  }
+
+  /** Wrapper body with all bound locals freshened, plus its renamed formals. */
+  private record RenamedBody(List<Binder> args, Expr body) {}
+
+  /**
+   * Rename every bound local {@code Binder} in a wrapper closure (formals,
+   * case binders, alt binders, let binders, nested closure formals) to a
+   * fresh {@code hof_inl_} identity, rewriting all bound references and
+   * nested {@code free} lists consistently. Shadowing is preserved exactly:
+   * each binding occurrence mints its own fresh identity with scope-aware
+   * reference resolution. Minted keys avoid {@code avoid} (clone body keys
+   * plus previously minted names), so repeated inlinings stay pairwise
+   * disjoint. Non-local binders are kept verbatim.
+   */
+  private RenamedBody alphaRenameLocals(Closure gc, Set<String> avoid) {
+    Map<String, Ident> env = new LinkedHashMap<>();
+    List<Binder> newArgs = new ArrayList<>(gc.args().size());
+    for (Binder a : gc.args()) {
+      if (a.id().isLocal()) {
+        Ident fresh = freshInlIdent(avoid);
+        env.put(a.id().key(), fresh);
+        newArgs.add(new Binder(fresh, a.reps(), a.exported()));
+      } else {
+        newArgs.add(a);
+      }
+    }
+    return new RenamedBody(List.copyOf(newArgs), renameExpr(gc.body(), env, avoid));
+  }
+
+  /** Fresh local identity disjoint from {@code avoid} (mutates the set). */
+  private Ident freshInlIdent(Set<String> avoid) {
+    for (int i = 0; ; i++) {
+      String name = "hof_inl_" + (inlSeq + i);
+      int ord = 3_000_000 + inlSeq + i;
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("entity", "binding");
+      m.put("name", name);
+      m.put("ns", "v");
+      m.put("ord", ord);
+      Ident id = new Ident(Json.render(m), "binding", null, null, "v", name, null, ord);
+      if (avoid.add(id.key())) {
+        inlSeq += i + 1;
+        return id;
+      }
+    }
+  }
+
+  private static Ident renameIdent(Ident id, Map<String, Ident> env) {
+    if (!id.isLocal()) {
+      return id;
+    }
+    Ident fresh = env.get(id.key());
+    return fresh != null ? fresh : id;
+  }
+
+  private static List<Arg> renameArgs(List<Arg> args, Map<String, Ident> env) {
+    List<Arg> out = new ArrayList<>(args.size());
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v) {
+        out.add(new VarArg(renameIdent(v.id(), env)));
+      } else {
+        out.add(arg);
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  private Expr renameExpr(Expr e, Map<String, Ident> env, Set<String> avoid) {
+    if (e instanceof App a) {
+      return new App(renameIdent(a.fun(), env), renameArgs(a.args(), env));
+    }
+    if (e instanceof ConE c) {
+      return new ConE(c.con(), renameArgs(c.args(), env), c.argReps());
+    }
+    if (e instanceof OpE o) {
+      return new OpE(o.op(), renameArgs(o.args(), env), o.resultReps(), o.resultTycon());
+    }
+    if (e instanceof LitE) {
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = renameExpr(c.scrut(), env, avoid);
+      Map<String, Ident> inner = new LinkedHashMap<>(env);
+      Binder binder = c.binder();
+      if (binder.id().isLocal()) {
+        Ident fresh = freshInlIdent(avoid);
+        inner.put(binder.id().key(), fresh);
+        binder = new Binder(fresh, binder.reps(), binder.exported());
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      for (Alt a : c.alts()) {
+        Map<String, Ident> altEnv = new LinkedHashMap<>(inner);
+        List<Binder> binders = new ArrayList<>(a.binders().size());
+        for (Binder b : a.binders()) {
+          if (b.id().isLocal()) {
+            Ident fresh = freshInlIdent(avoid);
+            altEnv.put(b.id().key(), fresh);
+            binders.add(new Binder(fresh, b.reps(), b.exported()));
+          } else {
+            binders.add(b);
+          }
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(binders),
+            renameExpr(a.rhs(), altEnv, avoid)));
+      }
+      return new CaseE(scrut, binder, c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> cur = new LinkedHashMap<>(env);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          if (b.binder().id().isLocal() && !cur.containsKey(b.binder().id().key())) {
+            cur.put(b.binder().id().key(), freshInlIdent(avoid));
+          }
+        }
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      for (Bind b : l.binds()) {
+        Rhs renamedRhs = renameRhs(b.rhs(), cur, avoid);
+        Binder binder = b.binder();
+        if (binder.id().isLocal()) {
+          Ident fresh;
+          if (l.rec()) {
+            fresh = cur.get(binder.id().key());
+          } else {
+            fresh = freshInlIdent(avoid);
+            cur.put(binder.id().key(), fresh);
+          }
+          binder = new Binder(fresh, binder.reps(), binder.exported());
+        }
+        binds.add(new Bind(binder, renamedRhs));
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds),
+          renameExpr(l.body(), cur, avoid));
+    }
+    if (e instanceof TickE t) {
+      return new TickE(t.tick(), renameExpr(t.body(), env, avoid));
+    }
+    return e;
+  }
+
+  private Rhs renameRhs(Rhs rhs, Map<String, Ident> env, Set<String> avoid) {
+    if (rhs instanceof Closure c) {
+      Map<String, Ident> inner = new LinkedHashMap<>(env);
+      List<Binder> args = new ArrayList<>(c.args().size());
+      for (Binder a : c.args()) {
+        if (a.id().isLocal()) {
+          Ident fresh = freshInlIdent(avoid);
+          inner.put(a.id().key(), fresh);
+          args.add(new Binder(fresh, a.reps(), a.exported()));
+        } else {
+          args.add(a);
+        }
+      }
+      List<Ident> free = new ArrayList<>(c.free().size());
+      for (Ident f : c.free()) {
+        free.add(renameIdent(f, env));
+      }
+      return new Closure(c.update(), c.ccs(), List.copyOf(free), List.copyOf(args),
+          renameExpr(c.body(), inner, avoid), c.typeReps(), c.deadEnd());
+    }
+    if (rhs instanceof ConRhs c) {
+      return new ConRhs(c.ccs(), c.con(), renameArgs(c.args(), env), c.ticks());
+    }
+    return rhs;
+  }
+
+  /** Every local {@code Ident} key occurring in {@code e} (binders and references). */
+  private static void collectLocalKeys(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      if (a.fun().isLocal()) {
+        out.add(a.fun().key());
+      }
+      collectLocalArgs(a.args(), out);
+      return;
+    }
+    if (e instanceof ConE c) {
+      collectLocalArgs(c.args(), out);
+      return;
+    }
+    if (e instanceof OpE o) {
+      collectLocalArgs(o.args(), out);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      if (c.binder().id().isLocal()) {
+        out.add(c.binder().id().key());
+      }
+      collectLocalKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          if (b.id().isLocal()) {
+            out.add(b.id().key());
+          }
+        }
+        collectLocalKeys(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().isLocal()) {
+          out.add(b.binder().id().key());
+        }
+        if (b.rhs() instanceof Closure c) {
+          for (Binder a : c.args()) {
+            if (a.id().isLocal()) {
+              out.add(a.id().key());
+            }
+          }
+          for (Ident f : c.free()) {
+            if (f.isLocal()) {
+              out.add(f.key());
+            }
+          }
+          collectLocalKeys(c.body(), out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          collectLocalArgs(cr.args(), out);
+        }
+      }
+      collectLocalKeys(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectLocalKeys(t.body(), out);
+    }
+  }
+
+  private static void collectLocalArgs(List<Arg> args, Set<String> out) {
+    for (Arg arg : args) {
+      if (arg instanceof VarArg v && v.id().isLocal()) {
+        out.add(v.id().key());
+      }
+    }
   }
 
   /** Fresh top-level identity for a clone, or null when exhausted. */
