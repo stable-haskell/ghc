@@ -278,6 +278,16 @@ public final class CharBuilderSinkPass implements JstgPass {
   private Ident eqTakeWorker;
   /** Flipped-argument prefix-match worker, minted once per module (see below). */
   private Ident eqTakeRWorker;
+  /** Wave 34P: substring prefix-replace worker, minted once per module (see below). */
+  private Ident prefixReplaceWorker;
+  /** Wave 34P: eq-take worker the prefix-replace worker was minted for. */
+  private Ident prefixReplaceEqFun;
+  /** Wave 34P: drop worker applied by the prefix-replace worker. */
+  private Ident prefixReplaceDropFun;
+  /** Wave 34P: append function applied by the prefix-replace worker. */
+  private Ident prefixReplaceAppendFun;
+  /** Wave 34P: eq-take worker installed by the dynamic take-eq-prefix rewrite. */
+  private Ident lastDynamicEqTakeFun;
   /** Monomorphic dropWhile-elem workers, keyed by predicate binding key. */
   private Map<String, Ident> dropWhileWorkers;
   /** W29G: ThreadId constructor for the elem-threadid rule (see below). */
@@ -383,6 +393,11 @@ public final class CharBuilderSinkPass implements JstgPass {
     pendingSinks = new ArrayList<>();
     eqTakeWorker = null;
     eqTakeRWorker = null;
+    prefixReplaceWorker = null;
+    prefixReplaceEqFun = null;
+    prefixReplaceDropFun = null;
+    prefixReplaceAppendFun = null;
+    lastDynamicEqTakeFun = null;
     dropWhileWorkers = new LinkedHashMap<>();
     threadElemWorker = null;
     threadElemLoopWorker = null;
@@ -470,25 +485,70 @@ public final class CharBuilderSinkPass implements JstgPass {
     }
     if (!pendingSinks.isEmpty()) {
       List<Item> grown = new ArrayList<>();
-      for (Item item : items) {
+      for (int itemIdx = 0; itemIdx < items.size(); itemIdx++) {
+        Item item = items.get(itemIdx);
         if (item instanceof BindGroup g) {
-          List<Bind> binds = new ArrayList<>(g.binds());
-          boolean rec = g.rec();
+          List<PendingSink> groupSinks = new ArrayList<>();
+          Set<String> groupSinkKeys = new LinkedHashSet<>();
           for (PendingSink p : pendingSinks) {
-            if (p.groupIdx() == grown.size()) {
-              binds.add(p.bind());
-              rec = true;
+            if (p.groupIdx() == itemIdx) {
+              groupSinks.add(p);
+              groupSinkKeys.add(p.bind().binder().id().key());
             }
           }
-          grown.add(new BindGroup(rec, List.copyOf(binds)));
+          if (groupSinks.isEmpty()) {
+            grown.add(g);
+          } else {
+            List<Bind> merged = new ArrayList<>(g.binds());
+            boolean rec = g.rec();
+            List<Bind> standalone = new ArrayList<>();
+            for (PendingSink p : groupSinks) {
+              String pk = p.bind().binder().id().key();
+              boolean mutual = false;
+              for (Bind gb : g.binds()) {
+                if (gb.rhs() instanceof Closure gc && countUses(gc.body(), pk) > 0) {
+                  mutual = true;
+                  break;
+                }
+              }
+              if (!mutual && p.bind().rhs() instanceof Closure pc) {
+                for (String sk : groupSinkKeys) {
+                  if (!sk.equals(pk) && countUses(pc.body(), sk) > 0) {
+                    mutual = true;
+                    break;
+                  }
+                }
+              }
+              if (!mutual) {
+                for (PendingSink q : groupSinks) {
+                  String qk = q.bind().binder().id().key();
+                  if (!qk.equals(pk) && q.bind().rhs() instanceof Closure qc
+                      && countUses(qc.body(), pk) > 0) {
+                    mutual = true;
+                    break;
+                  }
+                }
+              }
+              if (mutual) {
+                merged.add(p.bind());
+                rec = true;
+              } else {
+                standalone.add(p.bind());
+              }
+            }
+            grown.add(new BindGroup(rec, List.copyOf(merged)));
+            for (Bind sb : standalone) {
+              grown.add(new BindGroup(true, List.of(sb)));
+            }
+          }
         } else {
           grown.add(item);
         }
       }
       items = grown;
     }
-    if (!pendingTopWorkers.isEmpty()) {
-      items.add(new BindGroup(true, List.copyOf(pendingTopWorkers)));
+    for (Bind w : pendingTopWorkers) {
+      items.add(new BindGroup(true, List.of(w)));
     }
     // Wave 34N: prepend newly interned C# binds as non-recursive groups so
     // every module-wide reference is in scope before all user BindGroups.
@@ -704,6 +764,10 @@ public final class CharBuilderSinkPass implements JstgPass {
       Expr takeEq = tryTakeEqPrefixLet(ctx, rebuilt, nilVars);
       if (takeEq != null) {
         return takeEq;
+      }
+      Expr prefixLift = tryPrefixReplaceLift(ctx, rebuilt);
+      if (prefixLift != null) {
+        return prefixLift;
       }
       return rebuilt;
     }
@@ -4320,6 +4384,7 @@ public final class CharBuilderSinkPass implements JstgPass {
     if (worker == null) {
       return null;
     }
+    lastDynamicEqTakeFun = worker;
     ctx.recordRewrite(NAME, "take-eq-prefix");
     // Wave 34M: the dynamic worker path is the eq-take-prefix fusion family
     // (zero-allocation recursive worker for a computed needle/length), so it
@@ -4463,6 +4528,1200 @@ public final class CharBuilderSinkPass implements JstgPass {
       return rewriteExpr(ctx, out, nilVars);
     }
     return null;
+  }
+
+  // --------------------------------------- rule: prefix-replace lift (W34P)
+  //
+  // <p>Structural prefix-replace lambda-lifting. GHC derives a local
+  // recursive pair from {@code replace s@(c : cs) | take n s == needle =
+  // replacement ++ replace (drop n s) | otherwise = c : replace cs}: {@code
+  // replace(ds)} (one {@code LIFTED} argument) plus the cons-specialized
+  // {@code $sreplace(c, cs)} (two {@code LIFTED} arguments) in the same
+  // recursive group. After the dynamic take-eq-prefix rule has rewritten the
+  // guard to a shared {@code cbs_eqTakePrefix} worker call, the cons arm has
+  // this shape (single-use jumped-to joins collect the two outcomes):
+  // <ul>
+  // <li>scrutinee {@code ds} cased on {@code []} (returns {@code []}) and
+  // {@code c : cs};</li>
+  // <li>{@code $j1 = let next = replace(cs) in ':' c next} (the {@code
+  // False} outcome);</li>
+  // <li>{@code $j2 = let rest = case lvl42 of {False -> case n of {I# ww ->
+  // replace($w$s$wunsafeDrop(cs, ww))}; True -> $sreplace(c, cs)} in
+  // ++ replacement rest} (the {@code True} outcome);</li>
+  // <li>dispatch {@code case lvl43 of {False -> case lvl49 of {False -> $j1;
+  // True -> $j2}; True -> case n of {I# ww -> case cbs_eqTakePrefix(ww,
+  // dsVal, needle) of {True -> $j2; False -> $j1}}}}.</li>
+  // </ul>
+  // <p>On an exact structural match this mints the closed top-level
+  // recursive worker {@code cbs_replacePrefix(len :: Int#, needle,
+  // replacement, ds)} with the reference body {@code case ds of {[] -> [];
+  // c : cs -> case cbs_eqTakePrefix len ds needle of {True -> let dropped =
+  // single-entry ($wunsafeDrop len ds); rest = updatable
+  // (cbs_replacePrefix len needle replacement dropped) in ++ replacement
+  // rest; False -> let next = updatable (cbs_replacePrefix len needle
+  // replacement cs) in ':' c next}}} and rewrites the locals to plain
+  // forwards. Matching is purely structural (constructor/primop/external
+  // identities, arities, binder roles); no binder or source function name is
+  // consulted, except this pass's own minted worker and the unflipped
+  // eq-take worker recorded in {@link #lastDynamicEqTakeFun} (which only the
+  // dynamic take-eq-prefix rewrite sets, so the flipped worker can never be
+  // confused for it).
+  //
+  // <p>Fail-closed: any deviation (extra binds, missing layers, unexpected
+  // arities or reps, an unresolvable drop worker, inconsistent statics
+  // across the pair) refuses the rewrite.
+  private Expr tryPrefixReplaceLift(OptCtx ctx, LetE l) {
+    if (!l.rec() || (l.binds().size() != 1 && l.binds().size() != 2)) {
+      return null;
+    }
+    if (consColon == null || consNilCon == null || conTrue == null || conFalse == null
+        || conIntBox == null || tyList == null || tyBool == null) {
+      return null;
+    }
+    if (lastDynamicEqTakeFun == null) {
+      return null;
+    }
+    PrefixReplaceMatch m = matchPrefixReplaceGroup(l);
+    if (m == null) {
+      return null;
+    }
+    Ident worker = ensurePrefixReplaceWorker(m.eqFun(), m.dropInnerFun(), m.appendFun());
+    if (worker == null) {
+      return null;
+    }
+    List<Bind> out = new ArrayList<>();
+    for (Bind b : l.binds()) {
+      Bind nb = b.binder().id().key().equals(m.rKey())
+          ? forwardReplaceBind(m, b, worker)
+          : forwardSpecializedBind(m, b, worker);
+      if (nb == null) {
+        return null;
+      }
+      out.add(nb);
+    }
+    ctx.recordMatch(NAME, "prefix-replace-lift");
+    ctx.recordRewrite(NAME, "prefix-replace-lift");
+    return new LetE(l.noEscape(), l.rec(), List.copyOf(out), l.body());
+  }
+
+  /** Flattened single-bind non-recursive lets around a trailing expression. */
+  private record FlatLets(List<Bind> lets, Expr rest) {}
+
+  /** Collect leading single-bind non-recursive lets, outermost first. */
+  private FlatLets flattenLets(Expr e) {
+    List<Bind> lets = new ArrayList<>();
+    Expr cur = unwrapTick(e);
+    while (cur instanceof LetE l && !l.rec() && l.binds().size() == 1) {
+      lets.add(l.binds().get(0));
+      cur = unwrapTick(l.body());
+    }
+    return new FlatLets(List.copyOf(lets), cur);
+  }
+
+  /** Drop tail {@code case (force tail) of _ -> rKey(dropped)} with its worker. */
+  private record DropSeq(Ident droppedVar, Ident dropInner) {}
+
+  /** Unboxed-length case {@code case nFun of {I# ww -> cont}}. */
+  private record NCase(Ident nFun, Binder wild, AltType altType, Ident wwVar, Expr cont) {}
+
+  /** Append outcome: {@code let r = core in ++ repl r}. */
+  private record AppendStep(Ident replVar, Ident appendFun, Ident ref42, NCase nCase,
+      DropSeq dropSeq) {}
+
+  /** Direct eq-take dispatch with its scrutinee identities. */
+  private record DispatchInfo(Ident eqFun, Ident needleVar, NCase nCase, Ident dsValVar,
+      Ident ref43, Ident ref49) {}
+
+  /** One matched cons-arm (post-ds-case remainder for R, whole body for S). */
+  private record PrefixReplaceArm(DispatchInfo dispatch, AppendStep append) {}
+
+  /** Whole matched local replace group. */
+  private record PrefixReplaceMatch(
+      String rKey, Binder dsBinder,
+      String sKey, Binder scBinder, Binder scTailBinder,
+      PrefixReplaceArm rArm, PrefixReplaceArm sArm,
+      Ident eqFun, Ident dropInnerFun, Ident appendFun,
+      List<Rep> nWildReps, AltType nAltType, Ident nFun,
+      Ident soloLenVar) {}
+
+  /** Classify the binds of a recursive group into replace / cons-specialized. */
+  private PrefixReplaceMatch matchPrefixReplaceGroup(LetE l) {
+    Bind rBind = null;
+    Bind sBind = null;
+    for (Bind b : l.binds()) {
+      if (!(b.rhs() instanceof Closure c)) {
+        return null;
+      }
+      boolean allLifted = true;
+      for (Binder a : c.args()) {
+        if (!a.reps().equals(List.of(Rep.LIFTED))) {
+          allLifted = false;
+          break;
+        }
+      }
+      if (!allLifted) {
+        return null;
+      }
+      if (c.args().size() == 1) {
+        if (rBind != null) {
+          return null;
+        }
+        rBind = b;
+      } else if (c.args().size() == 2) {
+        if (sBind != null) {
+          return null;
+        }
+        sBind = b;
+      } else {
+        return null;
+      }
+    }
+    if (rBind == null) {
+      return null;
+    }
+    Closure rc = (Closure) rBind.rhs();
+    String rKey = rBind.binder().id().key();
+    if (sBind == null) {
+      return matchSoloGroup(rc, rKey);
+    }
+    Closure sc = (Closure) sBind.rhs();
+    String sKey = sBind.binder().id().key();
+    PrefixReplaceArm rArm = matchRArm(rc, rKey, sKey);
+    if (rArm == null) {
+      return null;
+    }
+    PrefixReplaceArm sArm = matchSArm(sc, rKey, sKey);
+    if (sArm == null) {
+      return null;
+    }
+    if (!rArm.append().dropSeq().dropInner().key()
+        .equals(sArm.append().dropSeq().dropInner().key())) {
+      return null;
+    }
+    if (!rArm.append().appendFun().key().equals(sArm.append().appendFun().key())) {
+      return null;
+    }
+    if (!rArm.append().nCase().nFun().key().equals(sArm.append().nCase().nFun().key())) {
+      return null;
+    }
+    if (!rArm.append().ref42().key().equals(sArm.append().ref42().key())) {
+      return null;
+    }
+    if (!rArm.dispatch().ref43().key().equals(sArm.dispatch().ref43().key())) {
+      return null;
+    }
+    if (!rArm.dispatch().ref49().key().equals(sArm.dispatch().ref49().key())) {
+      return null;
+    }
+    if (!rArm.append().replVar().key().equals(sArm.append().replVar().key())) {
+      return null;
+    }
+    if (!rArm.dispatch().needleVar().key().equals(sArm.dispatch().needleVar().key())) {
+      return null;
+    }
+    if (!rArm.dispatch().nCase().nFun().key().equals(rArm.append().nCase().nFun().key())) {
+      return null;
+    }
+    if (!sArm.dispatch().nCase().nFun().key().equals(sArm.append().nCase().nFun().key())) {
+      return null;
+    }
+    NCase nCase = rArm.dispatch().nCase();
+    return new PrefixReplaceMatch(rKey, rc.args().get(0), sKey, sc.args().get(0),
+        sc.args().get(1), rArm, sArm, rArm.dispatch().eqFun(),
+        rArm.append().dropSeq().dropInner(), rArm.append().appendFun(),
+        List.copyOf(nCase.wild().reps()), nCase.altType(), nCase.nFun(), null);
+  }
+
+  /** Ds-case wrapper: {@code case ds of {[] -> []; c : cs -> arm}}. */
+  private record DsCase(String dsParam, CaseE dsCase, Alt nilAlt, Alt consAlt) {}
+
+  /** Match the ds-case wrapper shared by the replace closure shapes. */
+  private DsCase matchDsCase(Closure c) {
+    if (c.args().size() != 1
+        || !c.args().get(0).reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    String dsParam = c.args().get(0).id().key();
+    if (!(unwrapTick(c.body()) instanceof CaseE dsCase)) {
+      return null;
+    }
+    if (!(unwrapTick(dsCase.scrut()) instanceof App s) || !s.args().isEmpty()
+        || !s.fun().key().equals(dsParam)) {
+      return null;
+    }
+    if (!dsCase.binder().reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    Alt nilAlt = null;
+    Alt consAlt = null;
+    for (Alt a : dsCase.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return null;
+      }
+      if (isNilCon(a.con())) {
+        if (nilAlt != null || !a.binders().isEmpty()) {
+          return null;
+        }
+        nilAlt = a;
+      } else if (a.con().key().equals(consColon.key())) {
+        if (consAlt != null || a.binders().size() != 2) {
+          return null;
+        }
+        consAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (nilAlt == null || consAlt == null) {
+      return null;
+    }
+    if (!isNilExpr(unwrapTick(nilAlt.rhs()))) {
+      return null;
+    }
+    if (!consAlt.binders().get(0).reps().equals(List.of(Rep.LIFTED))
+        || !consAlt.binders().get(1).reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    return new DsCase(dsParam, dsCase, nilAlt, consAlt);
+  }
+
+  /** Match the one-argument replace closure (ds-case wrapper + cons arm). */
+  private PrefixReplaceArm matchRArm(Closure c, String rKey, String sKey) {
+    DsCase dc = matchDsCase(c);
+    if (dc == null) {
+      return null;
+    }
+    PrefixReplaceArm arm = matchPairedArmRest(unwrapTick(dc.consAlt().rhs()), rKey, sKey,
+        dc.consAlt().binders().get(0).id().key(),
+        dc.consAlt().binders().get(1).id().key(), dc.dsCase().binder().id(), false);
+    if (arm == null) {
+      return null;
+    }
+    Set<String> bound = new LinkedHashSet<>();
+    bound.add(dc.dsParam());
+    armBinderKeys(c.body(), bound);
+    if (bound.contains(arm.append().replVar().key())
+        || bound.contains(arm.dispatch().needleVar().key())) {
+      return null;
+    }
+    return arm;
+  }
+
+  /** Match the two-argument cons-specialized closure (direct cons arm). */
+  private PrefixReplaceArm matchSArm(Closure c, String rKey, String sKey) {
+    if (c.args().size() != 2
+        || !c.args().get(0).reps().equals(List.of(Rep.LIFTED))
+        || !c.args().get(1).reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    PrefixReplaceArm arm = matchPairedArmRest(unwrapTick(c.body()), rKey, sKey,
+        c.args().get(0).id().key(), c.args().get(1).id().key(), null, true);
+    if (arm == null) {
+      return null;
+    }
+    Set<String> bound = new LinkedHashSet<>();
+    armBinderKeys(c.body(), bound);
+    if (bound.contains(arm.append().replVar().key())
+        || bound.contains(arm.dispatch().needleVar().key())) {
+      return null;
+    }
+    return arm;
+  }
+
+  /**
+   * Match one paired cons-arm remainder: exactly two single-bind
+   * non-recursive join lets (one cons-step, one append-step) around the
+   * level dispatch.
+   */
+  private PrefixReplaceArm matchPairedArmRest(Expr rest, String rKey, String sKey,
+      String headKey, String tailKey, Ident dsValKnown, boolean needConsTmp) {
+    FlatLets fl = flattenLets(rest);
+    if (fl.lets().size() != 2) {
+      return null;
+    }
+    String consKey = null;
+    String appendKey = null;
+    AppendStep append = null;
+    for (Bind j : fl.lets()) {
+      if (!(j.rhs() instanceof Closure jc) || !jc.args().isEmpty()) {
+        return null;
+      }
+      if (matchConsStep(jc.body(), headKey, tailKey, rKey)) {
+        if (consKey != null) {
+          return null;
+        }
+        consKey = j.binder().id().key();
+      } else {
+        AppendStep st = matchAppendStep(jc.body(), headKey, tailKey, rKey, sKey, true,
+            null, dsValKnown == null ? null : dsValKnown.key());
+        if (st == null || append != null) {
+          return null;
+        }
+        append = st;
+        appendKey = j.binder().id().key();
+      }
+    }
+    if (consKey == null || append == null) {
+      return null;
+    }
+    DispatchInfo d = matchPairedDispatch(fl.rest(), consKey, appendKey, headKey, tailKey,
+        dsValKnown, needConsTmp);
+    if (d == null) {
+      return null;
+    }
+    if (!d.nCase().nFun().key().equals(append.nCase().nFun().key())) {
+      return null;
+    }
+    return new PrefixReplaceArm(d, append);
+  }
+
+  /** Cons outcome: {@code let next = rKey(tail) in ':' head next}. */
+  private boolean matchConsStep(Expr body, String headKey, String tailKey, String rKey) {
+    if (!(unwrapTick(body) instanceof LetE le) || le.rec() || le.binds().size() != 1) {
+      return false;
+    }
+    Bind sat = le.binds().get(0);
+    if (!(sat.rhs() instanceof Closure sc) || !sc.args().isEmpty()
+        || !isTransparentThunk(sc)) {
+      return false;
+    }
+    if (!(unwrapTick(sc.body()) instanceof App rec) || rec.args().size() != 1) {
+      return false;
+    }
+    if (!rec.fun().key().equals(rKey)) {
+      return false;
+    }
+    if (!(rec.args().get(0) instanceof VarArg tv) || !tv.id().key().equals(tailKey)) {
+      return false;
+    }
+    if (!(unwrapTick(le.body()) instanceof ConE ce) || ce.con() == null
+        || !ce.con().key().equals(consColon.key())) {
+      return false;
+    }
+    if (ce.args().size() != 2) {
+      return false;
+    }
+    if (!(ce.args().get(0) instanceof VarArg hv) || !hv.id().key().equals(headKey)) {
+      return false;
+    }
+    if (!(ce.args().get(1) instanceof VarArg sv)
+        || !sv.id().key().equals(sat.binder().id().key())) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Append outcome: {@code let r = core in ++ repl r} where {@code core} is
+   * either the level-42 dispatch (paired) or a bare drop sequence (solo).
+   */
+  private AppendStep matchAppendStep(Expr body, String headKey, String tailKey, String rKey,
+      String specKey, boolean needLvl42, String lenKey, String dsValKey) {
+    if (!(unwrapTick(body) instanceof LetE le) || le.rec() || le.binds().size() != 1) {
+      return null;
+    }
+    Bind r = le.binds().get(0);
+    if (!(r.rhs() instanceof Closure rc) || !rc.args().isEmpty()) {
+      return null;
+    }
+    if (!(unwrapTick(le.body()) instanceof App plus) || plus.args().size() != 2) {
+      return null;
+    }
+    if (!isAppendFun(plus)) {
+      return null;
+    }
+    if (!(plus.args().get(0) instanceof VarArg rp)) {
+      return null;
+    }
+    if (!(plus.args().get(1) instanceof VarArg rv)
+        || !rv.id().key().equals(r.binder().id().key())) {
+      return null;
+    }
+    Expr core = unwrapTick(rc.body());
+    if (!needLvl42) {
+      DropSeq ds = matchDropSeq(core, tailKey, rKey, lenKey, dsValKey);
+      if (ds == null) {
+        return null;
+      }
+      return new AppendStep(rp.id(), plus.fun(), null, null, ds);
+    }
+    if (specKey == null || !(core instanceof CaseE lvl)) {
+      return null;
+    }
+    if (!(unwrapTick(lvl.scrut()) instanceof App s42) || !s42.args().isEmpty()) {
+      return null;
+    }
+    if (lvl.alts().size() != 2) {
+      return null;
+    }
+    Alt f = null;
+    Alt t = null;
+    for (Alt a : lvl.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null || !a.binders().isEmpty()) {
+        return null;
+      }
+      if (a.con().key().equals(conFalse.key())) {
+        if (f != null) {
+          return null;
+        }
+        f = a;
+      } else if (a.con().key().equals(conTrue.key())) {
+        if (t != null) {
+          return null;
+        }
+        t = a;
+      } else {
+        return null;
+      }
+    }
+    if (f == null || t == null) {
+      return null;
+    }
+    if (!(unwrapTick(t.rhs()) instanceof App spec) || spec.args().size() != 2) {
+      return null;
+    }
+    if (!spec.fun().key().equals(specKey)) {
+      return null;
+    }
+    if (!(spec.args().get(0) instanceof VarArg h0) || !h0.id().key().equals(headKey)) {
+      return null;
+    }
+    if (!(spec.args().get(1) instanceof VarArg t0) || !t0.id().key().equals(tailKey)) {
+      return null;
+    }
+    NCase nCase = matchNCase(f.rhs());
+    if (nCase == null) {
+      return null;
+    }
+    DropSeq ds = matchDropSeq(nCase.cont(), tailKey, rKey, nCase.wwVar().key(), dsValKey);
+    if (ds == null) {
+      return null;
+    }
+    return new AppendStep(rp.id(), plus.fun(), s42.fun(), nCase, ds);
+  }
+
+  /** Unboxed-length case {@code case nFun of {I# ww -> cont}}. */
+  private NCase matchNCase(Expr e) {
+    if (!(unwrapTick(e) instanceof CaseE nCase)) {
+      return null;
+    }
+    if (!(unwrapTick(nCase.scrut()) instanceof App s) || !s.args().isEmpty()) {
+      return null;
+    }
+    if (nCase.alts().size() != 1) {
+      return null;
+    }
+    Alt a = nCase.alts().get(0);
+    if (!"data".equals(a.c()) || a.con() == null
+        || !a.con().key().equals(conIntBox.key())) {
+      return null;
+    }
+    if (a.binders().size() != 1
+        || !a.binders().get(0).reps().equals(List.of(Rep.INT))) {
+      return null;
+    }
+    return new NCase(s.fun(), nCase.binder(), nCase.altType(), a.binders().get(0).id(),
+        a.rhs());
+  }
+
+  /**
+   * Drop sequence {@code case (case tail of _ -> dropF(..)) of dropped ->
+   * rKey(dropped)} with a single default alt at each level.
+   */
+  private DropSeq matchDropSeq(Expr e, String tailKey, String rKey, String lenKey,
+      String dsValKey) {
+    if (!(unwrapTick(e) instanceof CaseE outer)) {
+      return null;
+    }
+    if (outer.alts().size() != 1) {
+      return null;
+    }
+    Alt a = outer.alts().get(0);
+    if (!"default".equals(a.c()) || a.con() != null || !a.binders().isEmpty()) {
+      return null;
+    }
+    if (!(unwrapTick(a.rhs()) instanceof App rec) || rec.args().size() != 1) {
+      return null;
+    }
+    if (!rec.fun().key().equals(rKey)) {
+      return null;
+    }
+    if (!(rec.args().get(0) instanceof VarArg dv)
+        || !dv.id().key().equals(outer.binder().id().key())) {
+      return null;
+    }
+    if (!outer.binder().reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    if (!(unwrapTick(outer.scrut()) instanceof CaseE inner)) {
+      return null;
+    }
+    if (!(unwrapTick(inner.scrut()) instanceof App f) || !f.args().isEmpty()) {
+      return null;
+    }
+    // The force case pins the forced value to the cons tail (the $w$s$
+    // form drops the forced tail) or to the whole list (a direct worker
+    // call drops the scrutinee value itself).
+    if (!f.fun().key().equals(tailKey)
+        && (dsValKey == null || !f.fun().key().equals(dsValKey))) {
+      return null;
+    }
+    if (!inner.binder().reps().equals(List.of(Rep.LIFTED))) {
+      return null;
+    }
+    if (inner.alts().size() != 1) {
+      return null;
+    }
+    Alt ia = inner.alts().get(0);
+    if (!"default".equals(ia.c()) || ia.con() != null || !ia.binders().isEmpty()) {
+      return null;
+    }
+    if (!(unwrapTick(ia.rhs()) instanceof App dropApp)) {
+      return null;
+    }
+    // The drop consumes the forced value (the inner case binder). The $w$s$
+    // form additionally requires that value to be the cons tail (only then
+    // does it denote the whole-list drop).
+    Ident spec = matchDropSpec(dropApp, lenKey, inner.binder().id().key(),
+        f.fun().key().equals(tailKey), dsValKey);
+    if (spec == null) {
+      return null;
+    }
+    return new DropSeq(outer.binder().id(), spec);
+  }
+
+  /**
+   * Resolve the drop call to the plain {@code (Int#, [Char])} worker the
+   * synthesized worker applies to {@code (len, ds)}: either a direct call of
+   * such a worker on {@code (lenKey, dsValKey)}, or a call of a
+   * {@code $w$s$}-shaped specialization on the forced tail value (allowed
+   * only when the force case pinned that value to the cons tail, in which
+   * case it denotes the same whole-list drop and unwraps to the same plain
+   * worker).
+   */
+  private Ident matchDropSpec(App dropApp, String lenKey, String forcedKey,
+      boolean forcedIsTail, String dsValKey) {
+    if (dropApp.args().size() != 2) {
+      return null;
+    }
+    if (!(dropApp.args().get(0) instanceof VarArg a0)
+        || !(dropApp.args().get(1) instanceof VarArg a1)) {
+      return null;
+    }
+    if (lenKey != null && forcedIsTail && a0.id().key().equals(forcedKey)
+        && a1.id().key().equals(lenKey)) {
+      return unwrapDropWrapper(dropApp.fun());
+    }
+    if (lenKey != null && dsValKey != null && a0.id().key().equals(lenKey)
+        && a1.id().key().equals(dsValKey) && isDirectDropWorker(dropApp.fun())) {
+      return dropApp.fun();
+    }
+    return null;
+  }
+
+  /**
+   * Unwrap a {@code $w$s$}-shaped drop specialization {@code (xs :: [Char],
+   * n :: Int#)} whose body is {@code case n of {1# -> xs; _ -> inner (n -#
+   * 1#) xs}} to the plain worker {@code inner}.
+   */
+  private Ident unwrapDropWrapper(Ident wrapper) {
+    Bind b = currentTop(wrapper.key());
+    if (b == null || !(b.rhs() instanceof Closure c) || c.args().size() != 2) {
+      return null;
+    }
+    if (!c.args().get(0).reps().equals(List.of(Rep.LIFTED))
+        || !c.args().get(1).reps().equals(List.of(Rep.INT))) {
+      return null;
+    }
+    Ident xsVar = c.args().get(0).id();
+    Ident nVar = c.args().get(1).id();
+    if (!(unwrapTick(c.body()) instanceof CaseE kase)) {
+      return null;
+    }
+    if (!(unwrapTick(kase.scrut()) instanceof App s) || !s.args().isEmpty()
+        || !s.fun().key().equals(nVar.key())) {
+      return null;
+    }
+    if (kase.alts().size() != 2) {
+      return null;
+    }
+    Alt litAlt = null;
+    Alt defAlt = null;
+    for (Alt a : kase.alts()) {
+      if ("lit".equals(a.c()) && a.binders().isEmpty() && a.lit() != null
+          && "1".equals(a.lit().value())) {
+        if (litAlt != null) {
+          return null;
+        }
+        litAlt = a;
+      } else if ("default".equals(a.c()) && a.binders().isEmpty() && a.con() == null) {
+        if (defAlt != null) {
+          return null;
+        }
+        defAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (litAlt == null || defAlt == null) {
+      return null;
+    }
+    if (!(unwrapTick(litAlt.rhs()) instanceof App hit) || !hit.args().isEmpty()
+        || !hit.fun().key().equals(xsVar.key())) {
+      return null;
+    }
+    // JSTG binds unboxed primops via a single-default-alt CaseE
+    // ({@code case -# n 1# of d -> inner d xs}); also accept LetE for
+    // synthetic tests.
+    Expr defBody = unwrapTick(defAlt.rhs());
+    String decKey = null;
+    if (defBody instanceof CaseE dc && dc.alts().size() == 1
+        && "default".equals(dc.alts().get(0).c())
+        && dc.alts().get(0).binders().isEmpty()
+        && unwrapTick(dc.scrut()) instanceof OpE dec
+        && "primop".equals(dec.op().k()) && "-#".equals(dec.op().name())
+        && dec.args().size() == 2
+        && dec.args().get(0) instanceof VarArg nv
+        && (nv.id().key().equals(kase.binder().id().key())
+            || nv.id().key().equals(nVar.key()))
+        && dec.args().get(1) instanceof LitArg one && one.lit() != null
+        && "1".equals(one.lit().value())) {
+      decKey = dc.binder().id().key();
+      defBody = unwrapTick(dc.alts().get(0).rhs());
+    } else if (defBody instanceof LetE dl && !dl.rec() && dl.binds().size() == 1) {
+      Bind db = dl.binds().get(0);
+      if (db.rhs() instanceof Closure dc && dc.args().isEmpty()
+          && unwrapTick(dc.body()) instanceof OpE dec
+          && "primop".equals(dec.op().k()) && "-#".equals(dec.op().name())
+          && dec.args().size() == 2
+          && dec.args().get(0) instanceof VarArg nv
+          && (nv.id().key().equals(kase.binder().id().key())
+              || nv.id().key().equals(nVar.key()))
+          && dec.args().get(1) instanceof LitArg one && one.lit() != null
+          && "1".equals(one.lit().value())) {
+        decKey = db.binder().id().key();
+        defBody = unwrapTick(dl.body());
+      }
+    }
+    if (decKey == null) {
+      return null;
+    }
+    if (!(defBody instanceof App rec) || rec.args().size() != 2) {
+      return null;
+    }
+    Ident inner = rec.fun();
+    if (!(rec.args().get(1) instanceof VarArg xv) || !xv.id().key().equals(xsVar.key())) {
+      return null;
+    }
+    if (!(rec.args().get(0) instanceof VarArg dv) || !dv.id().key().equals(decKey)) {
+      return null;
+    }
+    if (!isDirectDropWorker(inner)) {
+      return null;
+    }
+    return inner;
+  }
+
+  /** Plain drop worker: closed two-argument {@code (Int#, [Char])} list consumer. */
+  private boolean isDirectDropWorker(Ident fun) {
+    Bind b = currentTop(fun.key());
+    if (b == null || !(b.rhs() instanceof Closure c) || c.args().size() != 2) {
+      return false;
+    }
+    if (!c.args().get(0).reps().equals(List.of(Rep.INT))
+        || !c.args().get(1).reps().equals(List.of(Rep.LIFTED))) {
+      return false;
+    }
+    Ident listVar = c.args().get(1).id();
+    if (!(unwrapTick(c.body()) instanceof CaseE kase)) {
+      return false;
+    }
+    if (!(unwrapTick(kase.scrut()) instanceof App s) || !s.args().isEmpty()
+        || !s.fun().key().equals(listVar.key())) {
+      return false;
+    }
+    if (kase.alts().size() != 2) {
+      return false;
+    }
+    boolean nil = false;
+    boolean cons = false;
+    for (Alt a : kase.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null) {
+        return false;
+      }
+      if (isNilCon(a.con()) && a.binders().isEmpty()) {
+        nil = true;
+      } else if (a.con().key().equals(consColon.key()) && a.binders().size() == 2) {
+        cons = true;
+      } else {
+        return false;
+      }
+    }
+    return nil && cons;
+  }
+
+  /**
+   * Level dispatch {@code case lvl43 of {False -> case lvl49 of
+   * {False -> cons; True -> append}; True -> case n of {I# ww -> [let dsTmp
+   * = ':' head tail in] case eqTake(ww, dsVal, needle) of {False -> cons;
+   * True -> append}}}}.
+   */
+  private DispatchInfo matchPairedDispatch(Expr dispatch, String consKey, String appendKey,
+      String headKey, String tailKey, Ident dsValKnown, boolean needConsTmp) {
+    if (!(unwrapTick(dispatch) instanceof CaseE d43)) {
+      return null;
+    }
+    if (!(unwrapTick(d43.scrut()) instanceof App s43) || !s43.args().isEmpty()) {
+      return null;
+    }
+    Alt f43 = null;
+    Alt t43 = null;
+    for (Alt a : d43.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null || !a.binders().isEmpty()) {
+        return null;
+      }
+      if (a.con().key().equals(conFalse.key())) {
+        if (f43 != null) {
+          return null;
+        }
+        f43 = a;
+      } else if (a.con().key().equals(conTrue.key())) {
+        if (t43 != null) {
+          return null;
+        }
+        t43 = a;
+      } else {
+        return null;
+      }
+    }
+    if (f43 == null || t43 == null) {
+      return null;
+    }
+    if (!(unwrapTick(f43.rhs()) instanceof CaseE d49)) {
+      return null;
+    }
+    if (!(unwrapTick(d49.scrut()) instanceof App s49) || !s49.args().isEmpty()) {
+      return null;
+    }
+    if (!checkJoinCall(d49, consKey, appendKey)) {
+      return null;
+    }
+    NCase nCase = matchNCase(t43.rhs());
+    if (nCase == null) {
+      return null;
+    }
+    Expr cont = nCase.cont();
+    Ident dsVal;
+    Expr eqRhs;
+    if (needConsTmp) {
+      if (!(unwrapTick(cont) instanceof LetE tle) || tle.rec() || tle.binds().size() != 1) {
+        return null;
+      }
+      Bind tmp = tle.binds().get(0);
+      if (!(tmp.rhs() instanceof ConRhs cr) || cr.con() == null
+          || !cr.con().key().equals(consColon.key())) {
+        return null;
+      }
+      if (cr.args().size() != 2) {
+        return null;
+      }
+      if (!(cr.args().get(0) instanceof VarArg h0) || !h0.id().key().equals(headKey)) {
+        return null;
+      }
+      if (!(cr.args().get(1) instanceof VarArg t0) || !t0.id().key().equals(tailKey)) {
+        return null;
+      }
+      dsVal = tmp.binder().id();
+      eqRhs = tle.body();
+    } else {
+      if (dsValKnown == null) {
+        return null;
+      }
+      dsVal = dsValKnown;
+      eqRhs = cont;
+    }
+    if (!(unwrapTick(eqRhs) instanceof CaseE eq)) {
+      return null;
+    }
+    if (!(unwrapTick(eq.scrut()) instanceof App call) || call.args().size() != 3) {
+      return null;
+    }
+    if (!call.fun().key().equals(lastDynamicEqTakeFun.key())) {
+      return null;
+    }
+    if (!(call.args().get(0) instanceof VarArg w0)
+        || !w0.id().key().equals(nCase.wwVar().key())) {
+      return null;
+    }
+    if (!(call.args().get(1) instanceof VarArg d0) || !d0.id().key().equals(dsVal.key())) {
+      return null;
+    }
+    if (!(call.args().get(2) instanceof VarArg n0)) {
+      return null;
+    }
+    if (!checkJoinCall(eq, consKey, appendKey)) {
+      return null;
+    }
+    if (countUses(dispatch, consKey) != 2 || countUses(dispatch, appendKey) != 2) {
+      return null;
+    }
+    return new DispatchInfo(call.fun(), n0.id(), nCase, dsVal, s43.fun(), s49.fun());
+  }
+
+  /** Both Bool arms jump to the expected 0-argument joins. */
+  private boolean checkJoinCall(Expr e, String falseKey, String trueKey) {
+    if (!(unwrapTick(e) instanceof CaseE c)) {
+      return false;
+    }
+    if (c.alts().size() != 2) {
+      return false;
+    }
+    boolean f = false;
+    boolean t = false;
+    for (Alt a : c.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null || !a.binders().isEmpty()) {
+        return false;
+      }
+      if (!(unwrapTick(a.rhs()) instanceof App u) || !u.args().isEmpty()) {
+        return false;
+      }
+      if (a.con().key().equals(conFalse.key())) {
+        if (f || !u.fun().key().equals(falseKey)) {
+          return false;
+        }
+        f = true;
+      } else if (a.con().key().equals(conTrue.key())) {
+        if (t || !u.fun().key().equals(trueKey)) {
+          return false;
+        }
+        t = true;
+      } else {
+        return false;
+      }
+    }
+    return f && t;
+  }
+
+  /** Nil test for the empty-list arm result. */
+  private boolean isNilExpr(Expr e) {
+    if (e instanceof ConE ce) {
+      return isNilCon(ce.con()) && ce.args().isEmpty();
+    }
+    if (e instanceof App a) {
+      return a.args().isEmpty() && isNilRef(a.fun().key());
+    }
+    return false;
+  }
+
+  /** Every binder key declared inside an arm expression. */
+  private static void armBinderKeys(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      armBinderKeys(c.scrut(), out);
+      out.add(c.binder().id().key());
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.add(b.id().key());
+        }
+        armBinderKeys(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder p : cl.args()) {
+            out.add(p.id().key());
+          }
+          armBinderKeys(cl.body(), out);
+        }
+      }
+      armBinderKeys(l.body(), out);
+    } else if (e instanceof TickE t) {
+      armBinderKeys(t.body(), out);
+    }
+  }
+
+  /**
+   * Solo replace group (no cons-specialized companion): the cons arm
+   * dispatches directly on the eq-take worker, without the static-Bool level
+   * scaffolding. Each outcome may be a single-use join or inline.
+   */
+  private PrefixReplaceMatch matchSoloGroup(Closure c, String rKey) {
+    DsCase dc = matchDsCase(c);
+    if (dc == null) {
+      return null;
+    }
+    String headKey = dc.consAlt().binders().get(0).id().key();
+    String tailKey = dc.consAlt().binders().get(1).id().key();
+    String dsWildKey = dc.dsCase().binder().id().key();
+    FlatLets fl = flattenLets(unwrapTick(dc.consAlt().rhs()));
+    if (fl.lets().size() > 2) {
+      return null;
+    }
+    if (!(unwrapTick(fl.rest()) instanceof CaseE eq)) {
+      return null;
+    }
+    if (!(unwrapTick(eq.scrut()) instanceof App call) || call.args().size() != 3) {
+      return null;
+    }
+    if (!call.fun().key().equals(lastDynamicEqTakeFun.key())) {
+      return null;
+    }
+    if (!(call.args().get(0) instanceof VarArg w0)
+        || !(call.args().get(1) instanceof VarArg d0)
+        || !(call.args().get(2) instanceof VarArg n0)) {
+      return null;
+    }
+    if (!d0.id().key().equals(dsWildKey)) {
+      return null;
+    }
+    String lenKey = w0.id().key();
+    Alt fAlt = null;
+    Alt tAlt = null;
+    for (Alt a : eq.alts()) {
+      if (!"data".equals(a.c()) || a.con() == null || !a.binders().isEmpty()) {
+        return null;
+      }
+      if (a.con().key().equals(conFalse.key())) {
+        if (fAlt != null) {
+          return null;
+        }
+        fAlt = a;
+      } else if (a.con().key().equals(conTrue.key())) {
+        if (tAlt != null) {
+          return null;
+        }
+        tAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (fAlt == null || tAlt == null) {
+      return null;
+    }
+    String consKey = null;
+    String appendKey = null;
+    AppendStep append = null;
+    for (Bind j : fl.lets()) {
+      if (!(j.rhs() instanceof Closure jc) || !jc.args().isEmpty()) {
+        return null;
+      }
+      if (matchConsStep(jc.body(), headKey, tailKey, rKey)) {
+        if (consKey != null) {
+          return null;
+        }
+        consKey = j.binder().id().key();
+      } else {
+        AppendStep st = matchAppendStep(jc.body(), headKey, tailKey, rKey, null, false,
+            lenKey, dsWildKey);
+        if (st == null || append != null) {
+          return null;
+        }
+        append = st;
+        appendKey = j.binder().id().key();
+      }
+    }
+    if (unwrapTick(fAlt.rhs()) instanceof App fj && fj.args().isEmpty()) {
+      if (consKey == null || !fj.fun().key().equals(consKey)) {
+        return null;
+      }
+    } else if (matchConsStep(fAlt.rhs(), headKey, tailKey, rKey)) {
+      if (consKey != null) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    AppendStep tAppend;
+    if (unwrapTick(tAlt.rhs()) instanceof App tj && tj.args().isEmpty()) {
+      if (append == null || !tj.fun().key().equals(appendKey)) {
+        return null;
+      }
+      tAppend = append;
+    } else {
+      tAppend = matchAppendStep(tAlt.rhs(), headKey, tailKey, rKey, null, false, lenKey,
+          dsWildKey);
+      if (tAppend == null || append != null) {
+        return null;
+      }
+    }
+    if (consKey != null && countUses(eq, consKey) != 1) {
+      return null;
+    }
+    if (appendKey != null && countUses(eq, appendKey) != 1) {
+      return null;
+    }
+    Set<String> bound = new LinkedHashSet<>();
+    bound.add(dc.dsParam());
+    armBinderKeys(c.body(), bound);
+    if (bound.contains(lenKey) || bound.contains(n0.id().key())
+        || bound.contains(tAppend.replVar().key())) {
+      return null;
+    }
+    DispatchInfo d = new DispatchInfo(call.fun(), n0.id(), null, d0.id(), null, null);
+    PrefixReplaceArm arm = new PrefixReplaceArm(d, tAppend);
+    return new PrefixReplaceMatch(rKey, c.args().get(0), null, null, null, arm, null,
+        call.fun(), tAppend.dropSeq().dropInner(), tAppend.appendFun(), null, null, null,
+        w0.id());
+  }
+
+  /**
+   * Mint (once per module) the closed recursive worker {@code
+   * cbs_replacePrefix(len :: Int#, needle, replacement, ds)}, denoting
+   * {@code replace} on an evaluated spine: {@code []} maps to {@code []}; a
+   * cons cell whose {@code len}-prefix equals {@code needle} maps to {@code
+   * replacement ++ rec(drop len ds)}; any other cons cell {@code c : cs}
+   * maps to {@code ':' c (rec cs)}. Closed and reentrant, so direct lowering
+   * admits it without allocation.
+   */
+  private Ident ensurePrefixReplaceWorker(Ident eqFun, Ident dropInner, Ident appendFun) {
+    if (prefixReplaceWorker != null) {
+      if (eqFun.key().equals(prefixReplaceEqFun.key())
+          && dropInner.key().equals(prefixReplaceDropFun.key())
+          && appendFun.key().equals(prefixReplaceAppendFun.key())) {
+        return prefixReplaceWorker;
+      }
+      return null;
+    }
+    if (consColon == null || consNilCon == null || conTrue == null || conFalse == null
+        || tyList == null || tyBool == null) {
+      return null;
+    }
+    Ident worker = freshTop("cbs_replacePrefix");
+    Binder lenB = new Binder(freshLocal("cbs_rpLen"), List.of(Rep.INT), false);
+    Binder needleB = new Binder(freshLocal("cbs_rpNeedle"), List.of(Rep.LIFTED), false);
+    Binder replB = new Binder(freshLocal("cbs_rpRepl"), List.of(Rep.LIFTED), false);
+    Binder dsB = new Binder(freshLocal("cbs_rpDs"), List.of(Rep.LIFTED), false);
+    Expr body = buildPrefixReplaceBody(worker, lenB.id(), needleB.id(), replB.id(),
+        dsB.id(), eqFun, dropInner, appendFun);
+    Closure cl = new Closure("reentrant", "current", List.of(),
+        List.of(lenB, needleB, replB, dsB), body, List.of(Rep.LIFTED), false);
+    pendingTopWorkers.add(new Bind(new Binder(worker, List.of(Rep.LIFTED), false), cl));
+    prefixReplaceWorker = worker;
+    prefixReplaceEqFun = eqFun;
+    prefixReplaceDropFun = dropInner;
+    prefixReplaceAppendFun = appendFun;
+    return worker;
+  }
+
+  /**
+   * Reference STG body for {@link #ensurePrefixReplaceWorker}: {@code case
+   * ds of {[] -> []; c : cs -> case cbs_eqTakePrefix len ds needle of {True
+   * -> let dropped = single-entry ($wunsafeDrop len ds); rest = updatable
+   * (cbs_replacePrefix len needle replacement dropped) in ++ replacement
+   * rest; False -> let next = updatable (cbs_replacePrefix len needle
+   * replacement cs) in ':' c next}}}.
+   */
+  private Expr buildPrefixReplaceBody(Ident worker, Ident len, Ident needle, Ident repl,
+      Ident ds, Ident eqFun, Ident dropInner, Ident appendFun) {
+    List<Rep> lifted = List.of(Rep.LIFTED);
+    Ident wildDs = freshLocal("cbs_rpW");
+    Ident cB = freshLocal("cbs_rpC");
+    Ident csB = freshLocal("cbs_rpCs");
+    Ident wildEq = freshLocal("cbs_rpW");
+    Ident nextB = freshLocal("cbs_rpNext");
+    Ident dropB = freshLocal("cbs_rpDrop");
+    Ident restB = freshLocal("cbs_rpRest");
+    Expr recCs = new App(worker, List.of(new VarArg(len), new VarArg(needle),
+        new VarArg(repl), new VarArg(csB)));
+    Closure nextCl = new Closure("updatable", "current",
+        captureFor(List.of(len, needle, repl, csB)), List.of(), recCs, lifted, false);
+    Expr falseArm = new LetE(false, false,
+        List.of(new Bind(new Binder(nextB, lifted, false), nextCl)),
+        new ConE(consColon, List.of(new VarArg(cB), new VarArg(nextB)), List.of()));
+    Expr recDrop = new App(worker, List.of(new VarArg(len), new VarArg(needle),
+        new VarArg(repl), new VarArg(dropB)));
+    Closure dropCl = new Closure("single-entry", "current", captureFor(List.of(len, ds)),
+        List.of(), new App(dropInner, List.of(new VarArg(len), new VarArg(ds))),
+        lifted, false);
+    Closure restCl = new Closure("updatable", "current",
+        captureFor(List.of(len, needle, repl, dropB)), List.of(), recDrop, lifted, false);
+    Expr trueArm = new LetE(false, false,
+        List.of(new Bind(new Binder(dropB, lifted, false), dropCl)),
+        new LetE(false, false, List.of(new Bind(new Binder(restB, lifted, false), restCl)),
+            new App(appendFun, List.of(new VarArg(repl), new VarArg(restB)))));
+    Expr eqCase = new CaseE(
+        new App(eqFun, List.of(new VarArg(len), new VarArg(ds), new VarArg(needle))),
+        new Binder(wildEq, lifted, false), algAlt(tyBool),
+        List.of(new Alt("data", conTrue, null, List.of(), trueArm),
+            new Alt("data", conFalse, null, List.of(), falseArm)));
+    return new CaseE(new App(ds, List.of()), new Binder(wildDs, lifted, false),
+        algAlt(tyList),
+        List.of(new Alt("data", consNilCon, null, List.of(),
+            new ConE(consNilCon, List.of(), List.of())),
+            new Alt("data", consColon, null,
+                List.of(new Binder(cB, lifted, false), new Binder(csB, lifted, false)),
+                eqCase)));
+  }
+
+  /** Rewrite the replace body to forward to the worker (unboxing n first). */
+  private Bind forwardReplaceBind(PrefixReplaceMatch m, Bind b, Ident worker) {
+    if (!(b.rhs() instanceof Closure c) || c.args().size() != 1) {
+      return null;
+    }
+    Binder dsBinder = c.args().get(0);
+    Ident needle = m.rArm().dispatch().needleVar();
+    Ident repl = m.rArm().append().replVar();
+    Expr call;
+    if (m.soloLenVar() != null) {
+      call = new App(worker, List.of(new VarArg(m.soloLenVar()), new VarArg(needle),
+          new VarArg(repl), new VarArg(dsBinder.id())));
+    } else {
+      Ident ww = freshLocal("cbs_rpW");
+      call = new CaseE(new App(m.nFun(), List.of()),
+          new Binder(freshLocal("cbs_rpW"), m.nWildReps(), false), m.nAltType(),
+          List.of(new Alt("data", conIntBox, null,
+              List.of(new Binder(ww, List.of(Rep.INT), false)),
+              new App(worker, List.of(new VarArg(ww), new VarArg(needle),
+                  new VarArg(repl), new VarArg(dsBinder.id()))))));
+    }
+    List<Ident> free = new ArrayList<>();
+    for (Ident id : freeIdents(call)) {
+      if (!id.key().equals(dsBinder.id().key())) {
+        free.add(id);
+      }
+    }
+    Closure nc = new Closure(c.update(), c.ccs(), captureFor(free), List.copyOf(c.args()),
+        call, c.typeReps(), c.deadEnd());
+    return new Bind(b.binder(), nc);
+  }
+
+  /**
+   * Rewrite the cons-specialized body to rebuild {@code ':' c cs} and forward
+   * to the worker (unboxing n first).
+   */
+  private Bind forwardSpecializedBind(PrefixReplaceMatch m, Bind b, Ident worker) {
+    if (m.sKey() == null || m.soloLenVar() != null) {
+      return null;
+    }
+    if (!(b.rhs() instanceof Closure c) || c.args().size() != 2) {
+      return null;
+    }
+    Binder scB = c.args().get(0);
+    Binder scTailB = c.args().get(1);
+    Ident needle = m.sArm().dispatch().needleVar();
+    Ident repl = m.sArm().append().replVar();
+    Ident tmp = freshLocal("cbs_rpDs");
+    Ident ww = freshLocal("cbs_rpW");
+    Expr call = new CaseE(new App(m.nFun(), List.of()),
+        new Binder(freshLocal("cbs_rpW"), m.nWildReps(), false), m.nAltType(),
+        List.of(new Alt("data", conIntBox, null,
+            List.of(new Binder(ww, List.of(Rep.INT), false)),
+            new App(worker, List.of(new VarArg(ww), new VarArg(needle), new VarArg(repl),
+                new VarArg(tmp))))));
+    Expr body = new LetE(false, false,
+        List.of(new Bind(new Binder(tmp, List.of(Rep.LIFTED), false),
+            new ConRhs("current", consColon,
+                List.of(new VarArg(scB.id()), new VarArg(scTailB.id())), List.of()))),
+        call);
+    List<Ident> free = new ArrayList<>();
+    for (Ident id : freeIdents(body)) {
+      if (!id.key().equals(scB.id().key()) && !id.key().equals(scTailB.id().key())) {
+        free.add(id);
+      }
+    }
+    Closure nc = new Closure(c.update(), c.ccs(), captureFor(free), List.copyOf(c.args()),
+        body, c.typeReps(), c.deadEnd());
+    return new Bind(b.binder(), nc);
   }
 
   /**

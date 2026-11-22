@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.util.Arrays;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Guarded evaluated-spine list loops behind {@link ThreadObserveOps} (PERF-WAVE W9-2,
@@ -1450,5 +1451,712 @@ final class ListOps {
       return h3;
     }
     return extraHeads[i - 4];
+  }
+
+  /**
+   * Maximum evaluated-spine cells one {@link #charEscapeSinkEvaluated}
+   * preamble walks (Wave 34P {@code json-parse-render} lane: whole JSON
+   * strings/keys are already-evaluated {@code [Char]} spines). A longer run
+   * falls back to STG.
+   */
+  static final int MAX_ESCAPE_SPINE = 8192;
+
+  /**
+   * Maximum evaluated-spine cells one {@link #replacePrefixEvaluated}
+   * preamble scans (Wave 34P {@code json-parse-render} lane: covers the 1 MB
+   * {@code jstg-sample.json} template with 2x headroom). A longer run falls
+   * back to STG.
+   */
+  static final int MAX_REPLACE_SPINE = 2_097_152;
+
+  /**
+   * Cap for {@link #noteListOpsCooldownLong} (Wave 34P): the shared {@link
+   * #noteListOpsCooldown} caps at {@link #MAX_SHORT_SPINE} (64), which is
+   * correct for the short lanes but would re-scan a wide lazy fallthrough
+   * (e.g. {@code replicate 50000 'a' ++ undefined}) O(N^2) times. The wide
+   * {@link #replacePrefixEvaluated} scan therefore cools down for up to this
+   * many entries instead.
+   */
+  private static final int MAX_LONG_COOLDOWN = 65536;
+
+  /**
+   * Wave 34P: exit half of the ListOps anti-rewalk cooldown for the wide
+   * {@link #replacePrefixEvaluated} scan. Arms the counter to {@code min(k,
+   * 65536)} when {@code k >= 64} and leaves short prefix probes cold so an
+   * unevaluated {@code replacement} forced at a nearby match does not suppress
+   * the immediately following suffix call.
+   */
+  private static void noteListOpsCooldownLong(Fiber f, int k) {
+    if (k >= 64) {
+      f.listOpsCooldown = Math.min(k, MAX_LONG_COOLDOWN);
+    }
+  }
+
+  /**
+   * Resolve the {@code C#} box descriptor, preferring the explicitly passed
+   * one (authoritative, exactly like the {@code $wspan}/{@code eqString}
+   * lanes) and falling back to the link-canonical descriptor. Null when
+   * neither exists: the caller refuses into STG (fail-closed).
+   */
+  private static Info resolveCharInfo(Info infoChar) {
+    if (infoChar != null) {
+      return infoChar;
+    }
+    return canonicalCharInfo();
+  }
+
+  /**
+   * Parsed {@code charEscapeSinkEvaluated} rule table (Wave 34P).
+   *
+   * <p>Wire format (defined here; the compiler encoder in {@code
+   * ListIntrinsic} emits exactly this, ASCII-safe for {@code ldc}):
+   * {@code "v1;nil=<hex>;(cp=<hex>;)*} where {@code <hex>} is an even-length
+   * run of hex digits (two digits per codepoint, each codepoint {@code <=
+   * 127}), {@code nil} holds the {@code []}-arm static chars (0..64), and
+   * each decimal {@code cp} (0..127, last wins) maps to its 1..64-char
+   * expansion. A missing table entry (null) means passthrough of the
+   * original {@code C#} box. Malformed specs never throw: the parser
+   * returns null and the caller refuses into STG.
+   */
+  static final class EscapeSpec {
+    /** Static chars consed onto the tail when {@code xs} is {@code []}. */
+    final int[] nilChars;
+    /**
+     * 128-entry ASCII expansion table: {@code null} means passthrough of
+     * the original {@code C#} box, otherwise the replacement codepoints
+     * (each {@code <= 127}).
+     */
+    final byte[][] asciiExpansions;
+    /**
+     * Minimum codepoint eligible for default passthrough; any input character
+     * {@code cp < minPassthrough} without an explicit {@link #asciiExpansions}
+     * entry refuses to {@link #NO_PROGRESS} so STG runs the cold control-char
+     * handler.
+     */
+    final int minPassthrough;
+
+    EscapeSpec(int minPassthrough, int[] nilChars, byte[][] asciiExpansions) {
+      this.minPassthrough = minPassthrough;
+      this.nilChars = nilChars;
+      this.asciiExpansions = asciiExpansions;
+    }
+  }
+
+  /** Bounded cache of parsed {@link EscapeSpec}s (at most 512 entries). */
+  private static final ConcurrentHashMap<String, EscapeSpec> ESCAPE_SPEC_CACHE =
+      new ConcurrentHashMap<>();
+
+  /** Maximum {@link #ESCAPE_SPEC_CACHE} entries; overflow parses directly. */
+  private static final int MAX_ESCAPE_SPEC_CACHE = 512;
+
+  /**
+   * Parse and cache {@code spec} per the {@link EscapeSpec} wire format.
+   * Returns null on any malformed input (fail-closed: the caller runs STG).
+   * Specs beyond the bound are parsed directly without caching.
+   */
+  static EscapeSpec parseEscapeSpec(String spec) {
+    if (spec == null) {
+      return null;
+    }
+    EscapeSpec hit = ESCAPE_SPEC_CACHE.get(spec);
+    if (hit != null) {
+      return hit;
+    }
+    EscapeSpec parsed = parseEscapeSpecUncached(spec);
+    if (parsed == null) {
+      return null;
+    }
+    if (ESCAPE_SPEC_CACHE.size() >= MAX_ESCAPE_SPEC_CACHE) {
+      return parsed;
+    }
+    EscapeSpec prev = ESCAPE_SPEC_CACHE.putIfAbsent(spec, parsed);
+    return (prev != null) ? prev : parsed;
+  }
+
+  /** Uncached {@link EscapeSpec} parse; null on any malformed input. */
+  private static EscapeSpec parseEscapeSpecUncached(String spec) {
+    if (!spec.startsWith("v1;")) {
+      return null;
+    }
+    int minPassthrough = 0;
+    boolean seenMin = false;
+    int[] nilChars = new int[0];
+    byte[][] expansions = new byte[128][];
+    boolean seenNil = false;
+    int n = spec.length();
+    int i = 3;
+    while (i < n) {
+      int semi = spec.indexOf(';', i);
+      if (semi < 0 || semi == i) {
+        return null;
+      }
+      int eq = spec.indexOf('=', i);
+      if (eq < 0 || eq > semi) {
+        return null;
+      }
+      String key = spec.substring(i, eq);
+      String hex = spec.substring(eq + 1, semi);
+      if (key.equals("min")) {
+        if (seenMin || hex.isEmpty()) {
+          return null;
+        }
+        seenMin = true;
+        int mp;
+        try {
+          mp = Integer.parseInt(hex);
+        } catch (NumberFormatException bad) {
+          return null;
+        }
+        if (mp < 0 || mp > 128) {
+          return null;
+        }
+        minPassthrough = mp;
+      } else if (key.equals("nil")) {
+        if (seenNil) {
+          return null;
+        }
+        seenNil = true;
+        int[] parsed = parseAsciiHexChars(hex);
+        if (parsed == null || parsed.length > 64) {
+          return null;
+        }
+        nilChars = parsed;
+      } else {
+        int cp;
+        try {
+          cp = Integer.parseInt(key);
+        } catch (NumberFormatException bad) {
+          return null;
+        }
+        if (cp < 0 || cp > 127) {
+          return null;
+        }
+        int[] parsed = parseAsciiHexChars(hex);
+        if (parsed == null || parsed.length == 0 || parsed.length > 64) {
+          return null;
+        }
+        byte[] exp = new byte[parsed.length];
+        for (int j = 0; j < parsed.length; j++) {
+          exp[j] = (byte) parsed[j];
+        }
+        expansions[cp] = exp;
+      }
+      i = semi + 1;
+    }
+    return new EscapeSpec(minPassthrough, nilChars, expansions);
+  }
+
+  /**
+   * Parse an even-length hex run into codepoints; null when the length is
+   * odd, a digit is invalid, or any codepoint exceeds 127.
+   */
+  private static int[] parseAsciiHexChars(String hex) {
+    if ((hex.length() & 1) != 0) {
+      return null;
+    }
+    int[] out = new int[hex.length() / 2];
+    for (int j = 0; j < out.length; j++) {
+      int hi = Character.digit(hex.charAt(2 * j), 16);
+      int lo = Character.digit(hex.charAt(2 * j + 1), 16);
+      if (hi < 0 || lo < 0) {
+        return null;
+      }
+      int cp = (hi << 4) | lo;
+      if (cp > 127) {
+        return null;
+      }
+      out[j] = cp;
+    }
+    return out;
+  }
+
+  /**
+   * Guarded evaluated-spine character-escape sink (Wave 34P {@code
+   * json-parse-render} lane: {@code concatMap escapeChar} sinks (such as
+   * {@code cbs_sink_144} and {@code go1})): map every {@code C#} head of an
+   * already-evaluated
+   * {@code [Char]} spine through the {@link EscapeSpec} rule table, sharing
+   * {@code tail} by reference.
+   *
+   * <p>Exactness contract: never forces (spine cells and {@code Char} heads
+   * resolve through {@link #unwrapIndirection} only; {@code tail} is shared
+   * by reference, never evaluated except for the empty-spine WHNF check);
+   * {@code allocLimitEnabled} refuses up front; the guest charge lands
+   * exactly once, after success, via {@link
+   * AllocationCharge#chargeAfterSuccess}; fuel is debited {@code max(1, k
+   * >>> 4)} (one unit per 16 input cells). The identity lane ({@code []}
+   * rules, {@code []} tail, clean links, zero escapes) reuses {@code xs}
+   * with zero allocation; unescaped heads reuse their original {@code C#}
+   * boxes (zero {@code C#} allocation). Anything unevaluated,
+   * non-canonical, or longer than {@link #MAX_ESCAPE_SPINE} cells returns
+   * {@link #NO_PROGRESS} with registers untouched so STG runs the reference
+   * sink (which preserves exact per-cell laziness, e.g. {@code take 5
+   * (escapeSink ("ab\"c" ++ error "boom") tailThunk)} never forces the
+   * raise or the tail thunk).
+   *
+   * <p>Note: {@code Char} boxes are {@link Con.W1} word boxes in this
+   * codebase (see the {@code $wspan}/{@code eqString} lanes); the
+   * "P1" shape named in the work order does not exist.
+   *
+   * @return {@link #DONE} with the escaped list in {@code f.r[0]}; {@link
+   *     #NO_PROGRESS} with registers untouched otherwise (this lane never
+   *     advances)
+   */
+  static int charEscapeSinkEvaluated(Fiber f, Object xs, Object tail, String spec,
+      Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
+    if (f == null || xs == null || tail == null || spec == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || f.allocLimitEnabled) {
+      return NO_PROGRESS;
+    }
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
+    Info charInfo = resolveCharInfo(infoChar);
+    if (charInfo == null) {
+      return NO_PROGRESS;
+    }
+    EscapeSpec es = parseEscapeSpec(spec);
+    if (es == null) {
+      return NO_PROGRESS;
+    }
+    Con.W1 b0 = null;
+    Con.W1 b1 = null;
+    Con.W1 b2 = null;
+    Con.W1 b3 = null;
+    Object[] extra = null;
+    int extraUsed = 0;
+    Con.W1[] overflow = null;
+    int k = 0;
+    boolean cleanLinks = true;
+    boolean anyEscape = false;
+    try {
+      Object cur = xs;
+      while (true) {
+        if ((k & 63) == 0 && f.pollFlags != 0) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        Object cell = unwrapIndirection(cur);
+        if (cell == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (isNil(cell, infoNil, nilCon)) {
+          if (cur != nilCon) {
+            cleanLinks = false;
+          }
+          break;
+        }
+        Con.R2 cons = asCons(cell, infoCons);
+        if (cons == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (k == MAX_ESCAPE_SPINE) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (cur != cons) {
+          cleanLinks = false;
+        }
+        Object h = unwrapIndirection(cons.r0);
+        if (!(h instanceof Con.W1 w) || w.info != charInfo) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        long cpL = w.w0;
+        if (cpL < 0L || cpL > 0x10FFFFL) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        int cp = (int) cpL;
+        byte[] expRule = (cp < 128) ? es.asciiExpansions[cp] : null;
+        if (cp < es.minPassthrough && expRule == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (cons.r0 != w) {
+          cleanLinks = false;
+        }
+        if (k == 0) {
+          b0 = w;
+        } else if (k == 1) {
+          b1 = w;
+        } else if (k == 2) {
+          b2 = w;
+        } else if (k == 3) {
+          b3 = w;
+        } else {
+          if (extra == null) {
+            extra = f.acquireListOpsScratch();
+          }
+          int ei = k - 4;
+          if (ei < extra.length) {
+            extra[ei] = w;
+            extraUsed = ei + 1;
+          } else {
+            int oi = ei - extra.length;
+            if (overflow == null) {
+              overflow = new Con.W1[256];
+            } else if (oi == overflow.length) {
+              overflow = Arrays.copyOf(overflow,
+                  Math.min(overflow.length * 2, MAX_ESCAPE_SPINE));
+            }
+            overflow[oi] = w;
+          }
+        }
+        if (expRule != null) {
+          anyEscape = true;
+        }
+        k++;
+        cur = cons.r1;
+      }
+      if (k == 0 && es.nilChars.length == 0) {
+        Object tailVal = unwrapIndirection(tail);
+        if (!(tailVal instanceof Con) && !(tailVal instanceof Pap)) {
+          // [] with an unevaluated tail returns the tail as the WHNF result:
+          // a Thunk must fall through so STG enters it on the explicit
+          // stack instead of publishing a non-WHNF closure in f.r[0].
+          return NO_PROGRESS;
+        }
+        f.fuel--;
+        f.r[0] = tailVal;
+        return DONE;
+      }
+      if (es.nilChars.length == 0 && !anyEscape && cleanLinks
+          && isNil(unwrapIndirection(tail), infoNil, nilCon)) {
+        // Identity zero-alloc lane: nothing escapes and the tail is [].
+        f.fuel = Math.max(1L, f.fuel - Math.max(1, k >>> 4));
+        f.r[0] = xs;
+        return DONE;
+      }
+      if (f.fuel <= (k >>> 4)) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      Object acc = tail;
+      long consBuilt = 0L;
+      long charsBuilt = 0L;
+      boolean cachedChars = charInfo.isCharLikeCon;
+      for (int i = es.nilChars.length - 1; i >= 0; i--) {
+        acc = new Con.R2(infoCons, Con.boxCharW1(charInfo, es.nilChars[i]), acc);
+        consBuilt++;
+        if (!cachedChars) {
+          charsBuilt++;
+        }
+      }
+      int scratchLen = extra == null ? 0 : extra.length;
+      for (int i = k - 1; i >= 0; i--) {
+        Con.W1 box;
+        if (i == 0) {
+          box = b0;
+        } else if (i == 1) {
+          box = b1;
+        } else if (i == 2) {
+          box = b2;
+        } else if (i == 3) {
+          box = b3;
+        } else if (i - 4 < scratchLen) {
+          box = (Con.W1) extra[i - 4];
+        } else {
+          box = overflow[i - 4 - scratchLen];
+        }
+        int cp = (int) box.w0;
+        byte[] exp = (cp < 128) ? es.asciiExpansions[cp] : null;
+        if (exp == null) {
+          acc = new Con.R2(infoCons, box, acc);
+          consBuilt++;
+        } else {
+          for (int j = exp.length - 1; j >= 0; j--) {
+            acc = new Con.R2(infoCons, Con.boxCharW1(charInfo, exp[j] & 0xFF), acc);
+            consBuilt++;
+            if (!cachedChars) {
+              charsBuilt++;
+            }
+          }
+        }
+      }
+      AllocationCharge.chargeAfterSuccess(
+          f, consBuilt * infoCons.chargeBytes + charsBuilt * charInfo.chargeBytes);
+      f.fuel = Math.max(1L, f.fuel - Math.max(1, k >>> 4));
+      f.r[0] = acc;
+      return DONE;
+    } finally {
+      if (extraUsed > 0) {
+        Arrays.fill(extra, 0, extraUsed, null);
+      }
+    }
+  }
+
+  /**
+   * Guarded evaluated-spine substring prefix-replace (Wave 34P {@code
+   * json-parse-render} lane: the local {@code replace} lifted to {@code
+   * cbs_replacePrefix}): greedy non-overlapping replacement of {@code
+   * needle} (exact length {@code (int) len}) by {@code replacement} over an
+   * already-evaluated {@code [Char]} spine, sharing the post-match suffix by
+   * reference.
+   *
+   * <p>Exactness contract: never forces (needle, replacement, and {@code
+   * ds} resolve through {@link #unwrapIndirection} only); {@code
+   * allocLimitEnabled} refuses up front; the guest charge lands exactly
+   * once, after success, via {@link AllocationCharge#chargeAfterSuccess}
+   * (only fresh {@code (:)} cells: {@code replacement} and literal heads
+   * are shared by reference); fuel is debited {@code max(1, n >>> 6)} (one
+   * unit per 64 scanned cells, plus the {@code f.fuel > 16} up-front
+   * admission). The zero-match lane reuses {@code consNodes[0]} (or {@code
+   * nilCon} for empty input) with zero allocation; the match lane shares
+   * {@code consNodes[endLast]} — itself an evaluated {@code Con.R2} whose
+   * tail is the exact suffix {@code drop endLast ds} — with zero
+   * allocations for the shared tail. Anything unevaluated, non-canonical,
+   * over-long, or length-mismatched returns {@link #NO_PROGRESS} with
+   * registers untouched so STG runs the reference worker (which preserves
+   * exact laziness, e.g. {@code take 6 (replacePrefix 2 "xy" "ZZ"
+   * ("abxycd" ++ error "boom"))} never forces the raise).
+   *
+   * <p>Cooldown: a refused wide scan arms {@link #noteListOpsCooldownLong}
+   * for {@code min(max(64, scanned), 4096)} entries (NOT the 64-capped
+   * short-lane cooldown), so a lazy fallthrough like {@code replicate 5000
+   * 'a' ++ undefined} never re-scans O(N^2).
+   *
+   * @return {@link #DONE} with the replaced list in {@code f.r[0]}; {@link
+   *     #NO_PROGRESS} with registers untouched otherwise (this lane never
+   *     advances)
+   */
+  static int replacePrefixEvaluated(Fiber f, long len, Object needle, Object replacement,
+      Object ds, Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
+    if (f == null || needle == null || replacement == null || ds == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (len <= 0L || len > 4096L) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || f.allocLimitEnabled) {
+      return NO_PROGRESS;
+    }
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
+    if (f.fuel <= 16L) {
+      return NO_PROGRESS;
+    }
+    Info charInfo = resolveCharInfo(infoChar);
+    if (charInfo == null) {
+      return NO_PROGRESS;
+    }
+    int needleLen = (int) len;
+    int[] needleCps = new int[needleLen];
+    Object cur = needle;
+    for (int i = 0; i < needleLen; i++) {
+      Object cell = unwrapIndirection(cur);
+      if (cell == null) {
+        return NO_PROGRESS;
+      }
+      Con.R2 cons = asCons(cell, infoCons);
+      if (cons == null) {
+        return NO_PROGRESS;
+      }
+      Object h = unwrapIndirection(cons.r0);
+      if (!(h instanceof Con.W1 w) || w.info != charInfo) {
+        return NO_PROGRESS;
+      }
+      long cpL = w.w0;
+      if (cpL < 0L || cpL > 0x10FFFFL) {
+        return NO_PROGRESS;
+      }
+      needleCps[i] = (int) cpL;
+      cur = cons.r1;
+    }
+    Object needleEnd = unwrapIndirection(cur);
+    if (needleEnd == null || !isNil(needleEnd, infoNil, nilCon)) {
+      return NO_PROGRESS;
+    }
+    Object[] replBoxes = null;
+    int replLen = 0;
+    Object firstCons = null;
+    int matchCount = 0;
+    int endLast = 0;
+    Object endLastTail = null;
+    int nextMatchAllowed = 0;
+    int scanned = 0;
+    cur = ds;
+    while (true) {
+      if ((scanned & 63) == 0 && f.pollFlags != 0) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      Object cell = unwrapIndirection(cur);
+      if (cell == null) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      if (isNil(cell, infoNil, nilCon)) {
+        break;
+      }
+      Con.R2 cons = asCons(cell, infoCons);
+      if (cons == null) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      if (scanned == MAX_REPLACE_SPINE) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      Object h = unwrapIndirection(cons.r0);
+      if (!(h instanceof Con.W1 w) || w.info != charInfo) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      long cpL = w.w0;
+      if (cpL < 0L || cpL > 0x10FFFFL) {
+        noteListOpsCooldownLong(f, scanned);
+        return NO_PROGRESS;
+      }
+      if (scanned == 0) {
+        firstCons = cons;
+      }
+      if (scanned >= nextMatchAllowed && (int) cpL == needleCps[0]) {
+        boolean matched = true;
+        Object afterMatch = cons.r1;
+        for (int j = 1; j < needleLen; j++) {
+          Object pCell = unwrapIndirection(afterMatch);
+          if (pCell == null) {
+            noteListOpsCooldownLong(f, scanned + j);
+            return NO_PROGRESS;
+          }
+          if (isNil(pCell, infoNil, nilCon)) {
+            matched = false;
+            break;
+          }
+          Con.R2 pCons = asCons(pCell, infoCons);
+          if (pCons == null) {
+            noteListOpsCooldownLong(f, scanned + j);
+            return NO_PROGRESS;
+          }
+          Object ph = unwrapIndirection(pCons.r0);
+          if (!(ph instanceof Con.W1 pw) || pw.info != charInfo) {
+            noteListOpsCooldownLong(f, scanned + j);
+            return NO_PROGRESS;
+          }
+          long pcp = pw.w0;
+          if (pcp < 0L || pcp > 0x10FFFFL) {
+            noteListOpsCooldownLong(f, scanned + j);
+            return NO_PROGRESS;
+          }
+          if ((int) pcp != needleCps[j]) {
+            matched = false;
+            break;
+          }
+          afterMatch = pCons.r1;
+        }
+        if (matched) {
+          if (scanned + needleLen > MAX_REPLACE_SPINE) {
+            noteListOpsCooldownLong(f, scanned);
+            return NO_PROGRESS;
+          }
+          if (replBoxes == null) {
+            Object[] rb = new Object[16];
+            int rl = 0;
+            Object rCur = replacement;
+            while (true) {
+              Object rCell = unwrapIndirection(rCur);
+              if (rCell == null) {
+                noteListOpsCooldownLong(f, scanned);
+                return NO_PROGRESS;
+              }
+              if (isNil(rCell, infoNil, nilCon)) {
+                break;
+              }
+              Con.R2 rCons = asCons(rCell, infoCons);
+              if (rCons == null || rl == 4096) {
+                noteListOpsCooldownLong(f, scanned);
+                return NO_PROGRESS;
+              }
+              Object rh = unwrapIndirection(rCons.r0);
+              if (!(rh instanceof Con.W1 rw) || rw.info != charInfo) {
+                noteListOpsCooldownLong(f, scanned);
+                return NO_PROGRESS;
+              }
+              if (rl == rb.length) {
+                rb = Arrays.copyOf(rb, rb.length * 2);
+              }
+              rb[rl++] = rw;
+              rCur = rCons.r1;
+            }
+            replBoxes = rb;
+            replLen = rl;
+          }
+          matchCount++;
+          endLast = scanned + needleLen;
+          endLastTail = afterMatch;
+          nextMatchAllowed = endLast;
+        }
+      }
+      scanned++;
+      cur = cons.r1;
+    }
+    int n = scanned;
+    if (matchCount == 0) {
+      if (n == 0) {
+        f.fuel--;
+        f.r[0] = nilCon;
+        return DONE;
+      }
+      // Zero-match: the input spine IS the output (0 bytes allocated).
+      f.fuel = Math.max(1L, f.fuel - Math.max(1, n >>> 6));
+      f.r[0] = firstCons;
+      return DONE;
+    }
+    Con.W1[] prefixBoxes = new Con.W1[endLast];
+    Object pCur = firstCons;
+    for (int i = 0; i < endLast; i++) {
+      Con.R2 pCons = (Con.R2) unwrapIndirection(pCur);
+      prefixBoxes[i] = (Con.W1) unwrapIndirection(pCons.r0);
+      pCur = pCons.r1;
+    }
+    int[] matchStarts = new int[matchCount];
+    int mc = 0;
+    int pos = 0;
+    while (pos + needleLen <= endLast && mc < matchCount) {
+      boolean eq = true;
+      for (int j = 0; j < needleLen; j++) {
+        if ((int) prefixBoxes[pos + j].w0 != needleCps[j]) {
+          eq = false;
+          break;
+        }
+      }
+      if (eq) {
+        matchStarts[mc++] = pos;
+        pos += needleLen;
+      } else {
+        pos++;
+      }
+    }
+    Object suffixCell = unwrapIndirection(endLastTail);
+    Object acc = isNil(suffixCell, infoNil, nilCon) ? nilCon : suffixCell;
+    long consBuilt = 0L;
+    int mi = matchCount - 1;
+    int j = endLast - 1;
+    while (j >= 0) {
+      if (mi >= 0 && j == matchStarts[mi] + needleLen - 1) {
+        for (int t = replLen - 1; t >= 0; t--) {
+          acc = new Con.R2(infoCons, replBoxes[t], acc);
+          consBuilt++;
+        }
+        j = matchStarts[mi] - 1;
+        mi--;
+      } else {
+        acc = new Con.R2(infoCons, prefixBoxes[j], acc);
+        consBuilt++;
+        j--;
+      }
+    }
+    AllocationCharge.chargeAfterSuccess(f, consBuilt * infoCons.chargeBytes);
+    f.fuel = Math.max(1L, f.fuel - Math.max(1, n >>> 6));
+    f.r[0] = acc;
+    return DONE;
   }
 }
