@@ -6889,8 +6889,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -6957,6 +6957,18 @@ check-llvm-proto: ## Build and run the Whole-Module LLVM Prototype Canonicalizer
 	  -outputdir "$(BUILD_ROOT)/native-cli/llvm-proto-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/llvm-proto-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/llvm-proto-check" +RTS -M512m -RTS
+
+check-decl-scc-frontend: ## Build and run the Module-Free Declaration-SCC Frontend suite (.hs-boot-free cycles, cut-point depth=1, -N4 god-module sharding, 137 checks)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/decl-scc-frontend-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package stm \
+	  -inative-hs/decl-scc-frontend -inative-hs/core-sem-cas -inative-hs/jstg-cas -inative-hs/cil-writer \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/decl-scc-frontend/DeclSccFrontendCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/decl-scc-frontend-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check" +RTS -N4 -M512m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
