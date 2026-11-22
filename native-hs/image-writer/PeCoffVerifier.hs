@@ -14,12 +14,17 @@
 -- trip exactly one of these checks.
 module PeCoffVerifier
   ( PeInfo (..)
+  , PeGotInfo (..)
+  , peRelocRange
   , verifyPe
+  , verifyPeWithGot
   ) where
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Word (Word32, Word64)
+import GotImageSection (ghcColdTableSymbol, ghcEntryGotSymbol)
+import GotInfoLayout (ColdInfoEntry, coldTableFromBytes)
 import PeCoffWriter (PeArch (..), PeKind (..))
 
 -- | Facts extracted from a verified image.
@@ -167,6 +172,7 @@ checkSect bs s = do
   let wantChars = case sName s of
         ".text" -> 0x60000020
         ".rdata" -> 0x40000040
+        ".data" -> 0xC0000040
         ".reloc" -> 0x42000040
         _ -> 0
   expectEq ("characteristics " ++ sName s) wantChars (sChars s)
@@ -433,3 +439,213 @@ parseReloc bs secs sizeImage rva size =
             entries
           let nDir = length (filter (\e -> e `shiftR` 12 == 10) entries)
           go (off + fromIntegral sz) (remaining - fromIntegral sz) (count + nDir)
+
+-- | File range of the @.reloc@ section: @(raw file offset, raw size)@.
+-- Exposed so suites can plant base-relocation corruptions at exact bytes
+-- (the first @DIR64@ entry of the single-page GOT block starts 8 bytes in).
+peRelocRange :: B.ByteString -> Either String (Int, Int)
+peRelocRange bs = do
+  if B.length bs < 64 then Left "pe: file too small" else Right ()
+  magic <- getBytes bs 0 2
+  expectEq "DOS magic" (B.pack [0x4D, 0x5A]) magic
+  lfanew <- getU32 bs 0x3C
+  let coff = fromIntegral lfanew :: Int
+  if coff < 64 || coff + 6 > B.length bs
+    then Left "pe: e_lfanew out of bounds"
+    else Right ()
+  nSecs <- getU16 bs (coff + 6)
+  optSize <- getU16 bs (coff + 20)
+  let shOff = coff + 4 + 20 + fromIntegral optSize
+      nSecsI = fromIntegral nSecs :: Int
+  if shOff + nSecsI * 40 > B.length bs
+    then Left "pe: section headers out of bounds"
+    else Right ()
+  secs <- mapM (readSect bs shOff) [0 .. nSecsI - 1]
+  sec <- maybe (Left "pe: no .reloc section") Right (findSect ".reloc" secs)
+  Right (fromIntegral (sRawPtr sec), fromIntegral (sRawSize sec))
+
+-- ------------------------------------------------------------ GOT images
+
+-- | Facts extracted from a verified 'emitPeWithGot' image: the base
+-- 'PeInfo', the decoded cold @__ghc_info_table@ entries (dense 'InfoId's
+-- from 0), and the resolved @__ghc_entry_got@ slot VMAs in slot order.
+data PeGotInfo = PeGotInfo
+  { pgiBase :: PeInfo
+  , pgiCold :: [(Word32, ColdInfoEntry)]
+  , pgiGotSlots :: [Word64]
+  }
+  deriving (Eq, Show)
+
+-- | Verify an @emitPeWithGot@ image: every 'verifyPe' structural check
+-- (over @.text@\/@.rdata@\/@.data@, plus @.reloc@ when present), plus the
+-- direct-@GOT@ contract: the @__ghc_entry_got@ export must equal the
+-- @.data@ section address with every slot VMA resolving inside @.text@,
+-- the @__ghc_info_table@ export must delimit cold @.rdata@ bytes that
+-- decode via 'GotInfoLayout.coldTableFromBytes' (truncated tables are
+-- rejected), and @.reloc@ must carry an @IMAGE_REL_BASED_DIR64@ entry
+-- covering every GOT slot. Plain @emitPe@ images fail here (no @.data@
+-- section).
+verifyPeWithGot :: PeArch -> PeKind -> B.ByteString -> Either String PeGotInfo
+verifyPeWithGot arch kind bs = do
+  if B.length bs < 64 then Left "pe: file too small" else Right ()
+  magic <- getBytes bs 0 2
+  expectEq "DOS magic" (B.pack [0x4D, 0x5A]) magic
+  lfanew <- getU32 bs 0x3C
+  let coff = fromIntegral lfanew :: Int
+  if coff < 64 || coff + 6 > B.length bs
+    then Left "pe: e_lfanew out of bounds"
+    else Right ()
+  sig <- getBytes bs coff 4
+  expectEq "PE signature" (B.pack [0x50, 0x45, 0, 0]) sig
+  machine <- getU16 bs (coff + 4)
+  expectEq "machine" (case arch of PeArm64 -> 0xAA64; PeAmd64 -> 0x8664) machine
+  nSecs <- getU16 bs (coff + 6)
+  if nSecs < 3 || nSecs > 4
+    then Left "pe: unexpected NumberOfSections"
+    else Right ()
+  optSize <- getU16 bs (coff + 20)
+  expectEq "SizeOfOptionalHeader" 240 optSize
+  chars <- getU16 bs (coff + 22)
+  expectEq "Characteristics" (case kind of PeExe -> 0x22; PeDll -> 0x2022) chars
+  let opt = coff + 24
+  if opt + 240 > B.length bs
+    then Left "pe: optional header out of bounds"
+    else Right ()
+  optMagic <- getU16 bs opt
+  expectEq "optional magic" 0x20B optMagic
+  entry <- getU32 bs (opt + 16)
+  sectAlign <- getU32 bs (opt + 32)
+  expectEq "SectionAlignment" 0x1000 sectAlign
+  fileAlign <- getU32 bs (opt + 36)
+  expectEq "FileAlignment" 0x200 fileAlign
+  sizeImage <- getU32 bs (opt + 56)
+  sizeHeaders <- getU32 bs (opt + 60)
+  subSys <- getU16 bs (opt + 68)
+  expectEq "SubSystem" 3 subSys
+  dllChars <- getU16 bs (opt + 70)
+  expectEq "DllCharacteristics" 0x160 dllChars
+  numDirs <- getU32 bs (opt + 108)
+  expectEq "NumberOfRvaAndSizes" 16 numDirs
+  expRVA <- getU32 bs (opt + 112)
+  expSize <- getU32 bs (opt + 116)
+  impRVA <- getU32 bs (opt + 120)
+  impSize <- getU32 bs (opt + 124)
+  relRVA <- getU32 bs (opt + 152)
+  relSize <- getU32 bs (opt + 156)
+  imgBase <- getU64 bs (opt + 24)
+  let shOff = opt + 240
+      nSecsI = fromIntegral nSecs :: Int
+  if shOff + nSecsI * 40 > B.length bs
+    then Left "pe: section headers out of bounds"
+    else Right ()
+  secs <- mapM (readSect bs shOff) [0 .. nSecsI - 1]
+  expectEq "section names" (take nSecsI [".text", ".rdata", ".data", ".reloc"]) (map sName secs)
+  mapM_ (checkSect bs) secs
+  let hdrEnd = coff + 4 + 20 + 240 + nSecsI * 40
+      expectHeaders = ((hdrEnd + 0x200 - 1) `div` 0x200) * 0x200
+  expectEq "SizeOfHeaders" (fromIntegral expectHeaders :: Word32) sizeHeaders
+  let maxEnd = foldr max 0 [sVAddr s + sVSize s | s <- secs]
+      expectImage = ((maxEnd + 0xFFF) `div` 0x1000) * 0x1000
+  expectEq "SizeOfImage" expectImage sizeImage
+  case secs of
+    (textSec : _) -> do
+      if entry < sVAddr textSec || entry >= sVAddr textSec + sVSize textSec
+        then Left "pe: entry outside .text"
+        else Right ()
+      exports <- parseExports bs secs sizeImage expRVA expSize
+      imports <- parseImports bs secs sizeImage impRVA impSize
+      dir64s <- parseRelocSites bs secs sizeImage relRVA relSize
+      gotRVA <- maybe (Left "pe: missing __ghc_entry_got export") Right (lookup ghcEntryGotSymbol exports)
+      coldRVA <- maybe (Left "pe: missing __ghc_info_table export") Right (lookup ghcColdTableSymbol exports)
+      dataSec <- maybe (Left "pe: no .data section") Right (findSect ".data" secs)
+      rdSec <- maybe (Left "pe: no .rdata section") Right (findSect ".rdata" secs)
+      expectEq "GOT section address" (sVAddr dataSec) gotRVA
+      let gotSize = sVSize dataSec
+      if gotSize `mod` 8 /= 0
+        then Left "pe: GOT size is not a multiple of 8"
+        else Right ()
+      let nSlots = fromIntegral (gotSize `div` 8) :: Int
+      slots <- mapM (\i -> getU64rva bs secs (gotRVA + fromIntegral i * 8)) [0 .. nSlots - 1]
+      mapM_ (requireSlotInText imgBase sizeImage textSec) slots
+      if expRVA < coldRVA
+        then Left "pe: cold table after export directory"
+        else Right ()
+      let coldLen = expRVA - coldRVA
+      if not (within (sVAddr rdSec) (sVSize rdSec) coldRVA coldLen)
+        then Left "pe: cold table outside .rdata"
+        else Right ()
+      coldOff <- rvaToOff secs (B.length bs) coldRVA (fromIntegral coldLen)
+      coldBytes <- getBytes bs coldOff (fromIntegral coldLen)
+      cold <- case coldTableFromBytes coldBytes 0 of
+        Left e -> Left ("pe: cold info-table undecodable: " ++ e)
+        Right es -> Right es
+      case findSect ".reloc" secs of
+        Nothing ->
+          if nSlots == 0
+            then Right ()
+            else Left "pe: GOT slots without relocations"
+        Just _ -> Right ()
+      mapM_ (requireSlotRelocated dir64s gotRVA) [0 .. nSlots - 1]
+      Right (PeGotInfo (PeInfo arch kind entry exports imports (length dir64s)) cold slots)
+    [] -> Left "pe: no sections"
+  where
+    -- | A GOT slot VMA must resolve inside @.text@ (pure code target).
+    requireSlotInText base imgSize textSec vma = do
+      if vma < base || vma - base >= fromIntegral imgSize
+        then Left "pe: GOT slot VMA out of image"
+        else Right ()
+      let rva = fromIntegral (vma - base) :: Word32
+      if within (sVAddr textSec) (sVSize textSec) rva 8
+        then Right ()
+        else Left "pe: GOT slot outside .text"
+    -- | Every GOT slot RVA must be covered by a @DIR64@ base relocation.
+    requireSlotRelocated dir64s gotRVA i =
+      let rva = gotRVA + fromIntegral i * 8
+       in if rva `elem` dir64s
+            then Right ()
+            else Left "pe: GOT slot without base relocation"
+
+-- | Like 'parseReloc' but returning the @DIR64@ target RVAs, so GOT slot
+-- coverage can be checked per slot. Same framing checks, same errors.
+parseRelocSites :: B.ByteString -> [Sect] -> Word32 -> Word32 -> Word32 -> Either String [Word32]
+parseRelocSites bs secs sizeImage rva size =
+  case findSect ".reloc" secs of
+    Nothing ->
+      if rva == 0 && size == 0
+        then Right []
+        else Left "pe: reloc directory without section"
+    Just sec -> do
+      expectEq "basereloc RVA" (sVAddr sec) rva
+      if size == 0 then Left "pe: empty basereloc directory" else Right ()
+      if size > sRawSize sec
+        then Left "pe: basereloc directory exceeds section"
+        else Right ()
+      base <- rvaToOff secs (B.length bs) rva (fromIntegral size)
+      go base (fromIntegral size :: Int) []
+  where
+    go off remaining acc
+      | remaining == 0 = Right acc
+      | otherwise = do
+          va <- getU32 bs off
+          sz <- getU32 bs (off + 4)
+          if sz < 8 then Left "pe: bad reloc block size" else Right ()
+          if sz `mod` 2 /= 0 then Left "pe: bad reloc block size" else Right ()
+          if fromIntegral sz > remaining
+            then Left "pe: reloc block overruns directory"
+            else Right ()
+          if va `mod` 0x1000 /= 0 then Left "pe: reloc block not page-aligned" else Right ()
+          if not (within 0 sizeImage va sz)
+            then Left "pe: reloc block outside image"
+            else Right ()
+          let nEntries = (fromIntegral sz - 8) `div` 2 :: Int
+          entries <- mapM (\i -> getU16 bs (off + 8 + i * 2)) [0 .. nEntries - 1]
+          mapM_
+            ( \e ->
+                let ty = e `shiftR` 12
+                 in if ty == 0 || ty == 10
+                      then Right ()
+                      else Left "pe: bad reloc entry type"
+            )
+            entries
+          let dirSites = [va + (e .&. 0x0FFF) | e <- entries, e `shiftR` 12 == 10]
+          go (off + fromIntegral sz) (remaining - fromIntegral sz) (acc ++ dirSites)

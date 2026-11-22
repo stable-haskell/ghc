@@ -29,8 +29,12 @@ module CodeAtom
   , linkAtoms
   , patchAtomInImage
   , resolveSymbol
+  , GotPlan (..)
+  , attachGotPlan
+  , placeAndPatchWithOverrides
   ) where
 
+import GotImageSection (buildGotSlots)
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL, shiftR)
 import Data.Char (ord)
@@ -237,6 +241,17 @@ data LinkedImage = LinkedImage
   , liCode :: B.ByteString
   , liRodata :: B.ByteString
   , liSymbols :: [(String, Word64, SymKind)]
+  , liGot :: Maybe GotPlan
+  }
+  deriving (Eq, Show)
+
+-- | GOT/cold-table plan attached after linking: cold @__ghc_info_table@
+-- bytes plus the ordered entry symbols whose VMAs fill @__ghc_entry_got@
+-- slots (see 'GotImageSection.buildGotSlots'). Kept out of the hot
+-- patched blobs; only read by the image writers.
+data GotPlan = GotPlan
+  { gpColdBytes :: B.ByteString
+  , gpEntrySyms :: [String]
   }
   deriving (Eq, Show)
 
@@ -330,26 +345,53 @@ buildBlob total pieces = go 0 (sortBy (comparing fst) pieces)
     go pos ((off, bs) : rest) =
       B.concat [B.replicate (off - pos) 0, bs, go (off + B.length bs) rest]
 
--- | Patch every reloc of one atom against the symbol map.
-patchOne :: Map String (Word64, SymKind) -> Word64 -> (CodeAtom, Int) -> Either String B.ByteString
-patchOne symMap codeBase (atom, coff) = foldl' apply (Right (atomCode atom)) (atomRelocs atom)
+-- | Patch every reloc of one atom against the symbol map, returning the
+-- patched @(code, rodata)@ pair. Relocs addressing below the code length use
+-- the existing code rules; an 'Abs64' at or past the code length addresses
+-- the atom's rodata at @rfOffset - codeLen@, so a table-carrying atom can
+-- have its slots resolved at link time while staying out of the hot code.
+patchBoth :: Map String (Word64, SymKind) -> Word64 -> (CodeAtom, Int, Int) -> Either String (B.ByteString, B.ByteString)
+patchBoth symMap codeBase (atom, coff, _) = foldl' apply (Right (atomCode atom, atomRodata atom)) (atomRelocs atom)
   where
+    codeLen = B.length (atomCode atom)
     apply ebs r = do
-      bs <- ebs
+      (code, ro) <- ebs
       (vma, _) <- maybe (Left ("placeAndPatch: unresolved reloc target: " ++ rfTarget r)) Right (Map.lookup (rfTarget r) symMap)
       let target = vma + fromIntegral (rfAddend r)
-          place = codeBase + fromIntegral (coff + rfOffset r)
-      case rfKind r of
-        Abs64 -> patchAbs64 bs (rfOffset r) target
-        k -> do
-          w <- readWord32LE bs (rfOffset r)
-          w' <- applyCodeReloc place k target w
-          writeWord32LE bs (rfOffset r) w'
+      if rfKind r == Abs64 && rfOffset r >= codeLen
+        then do
+          ro' <- patchAbs64 ro (rfOffset r - codeLen) target
+          Right (code, ro')
+        else do
+          let place = codeBase + fromIntegral (coff + rfOffset r)
+          case rfKind r of
+            Abs64 -> do
+              code' <- patchAbs64 code (rfOffset r) target
+              Right (code', ro)
+            k -> do
+              w <- readWord32LE code (rfOffset r)
+              w' <- applyCodeReloc place k target w
+              code' <- writeWord32LE code (rfOffset r) w'
+              Right (code', ro)
 
 -- | Assign absolute VMAs and patch all relocations.
 placeAndPatch :: ArchABI -> Word64 -> Word64 -> String -> AtomLayout -> Either String LinkedImage
-placeAndPatch arch codeBase rodataBase entry lay = do
-  let syms = symbolTable codeBase rodataBase lay
+placeAndPatch arch codeBase rodataBase entry lay =
+  placeAndPatchWithOverrides arch codeBase rodataBase entry lay []
+
+-- | Like 'placeAndPatch', but same-named override symbols win over linked
+-- symbols at their original positions (new names are appended in order), so
+-- a @__ghc_entry_got@\/@__ghc_info_table@ section VMA resolves every
+-- PC-relative reference even when a table-carrying atom exports that name.
+-- With no overrides the result is identical to 'placeAndPatch'.
+placeAndPatchWithOverrides :: ArchABI -> Word64 -> Word64 -> String -> AtomLayout -> [(String, Word64, SymKind)] -> Either String LinkedImage
+placeAndPatchWithOverrides arch codeBase rodataBase entry lay overrides = do
+  let baseSyms = symbolTable codeBase rodataBase lay
+      overMap = Map.fromList [(n, (v, k)) | (n, v, k) <- overrides]
+      repl (n, v, k) = case Map.lookup n overMap of
+        Just (v', k') -> (n, v', k')
+        Nothing -> (n, v, k)
+      syms = map repl baseSyms ++ [(n, v, k) | (n, v, k) <- overrides, n `notElem` [m | (m, _, _) <- baseSyms]]
       symMap = Map.fromList [(n, (v, k)) | (n, v, k) <- syms]
   mapM_
     ( \a ->
@@ -358,22 +400,31 @@ placeAndPatch arch codeBase rodataBase entry lay = do
           else mapM_ (checkOff a) (atomRelocs a)
     )
     (alAtoms lay)
-  patched <- mapM (patchOne symMap codeBase) (zip (alAtoms lay) (alCodeOffs lay))
+  patched <- mapM (patchBoth symMap codeBase) (zip3 (alAtoms lay) (alCodeOffs lay) (alRodataOffs lay))
   entryVma <- maybe (Left ("placeAndPatch: entry symbol missing: " ++ entry)) Right (lookup entry [(n, v) | (n, v, _) <- syms])
   let placed =
         [ PlacedAtom a (codeBase + fromIntegral co) co (rodataBase + fromIntegral ro) ro
           | (a, co, ro) <- zip3 (alAtoms lay) (alCodeOffs lay) (alRodataOffs lay)
         ]
-      code = buildBlob (alCodeSize lay) (zip (alCodeOffs lay) patched)
-      rodata = buildBlob (alRodataSize lay) (zip (alRodataOffs lay) (map atomRodata (alAtoms lay)))
-  Right (LinkedImage arch codeBase rodataBase entry entryVma lay placed code rodata syms)
+      code = buildBlob (alCodeSize lay) (zip (alCodeOffs lay) (map fst patched))
+      rodata = buildBlob (alRodataSize lay) (zip (alRodataOffs lay) (map snd patched))
+  Right (LinkedImage arch codeBase rodataBase entry entryVma lay placed code rodata syms Nothing)
   where
     checkOff a r = do
-      let need = if rfKind r == Abs64 then 8 else 4
-          have = B.length (atomCode a) - rfOffset r
-      if rfOffset r < 0 || have < need
-        then Left ("placeAndPatch: reloc out of bounds in atom: " ++ atomId a)
-        else Right ()
+      let codeLen = B.length (atomCode a)
+          roLen = B.length (atomRodata a)
+      if rfKind r == Abs64 && rfOffset r >= codeLen
+        then
+          let off = rfOffset r - codeLen
+           in if off < 0 || off + 8 > roLen
+                then Left ("placeAndPatch: reloc out of bounds (rodata) in atom: " ++ atomId a)
+                else Right ()
+        else do
+          let need = if rfKind r == Abs64 then 8 else 4
+              have = codeLen - rfOffset r
+          if rfOffset r < 0 || have < need
+            then Left ("placeAndPatch: reloc out of bounds in atom: " ++ atomId a)
+            else Right ()
 
 -- | Full link: reachable DAG, layout, VMA assignment, and patching.
 linkAtoms :: ArchABI -> Word64 -> Word64 -> Store -> String -> Either String LinkedImage
@@ -446,3 +497,21 @@ indexAt (_ : xs) n = indexAt xs (n - 1)
 -- | Total store lookup.
 lookupAtom :: Store -> String -> Either String CodeAtom
 lookupAtom store i = maybe (Left ("linkReachable: atom id not in store: " ++ i)) Right (Map.lookup i store)
+
+-- ------------------------------------------------------------ GOT plan
+
+-- | Attach a GOT plan to an already-linked image: resolve every entry
+-- symbol to its linked VMA ('Left' on the first missing symbol), render
+-- the slot image with 'buildGotSlots' (length-checked against the symbol
+-- list), and record the plan. Patched code/rodata blobs are untouched.
+attachGotPlan :: LinkedImage -> B.ByteString -> [String] -> Either String LinkedImage
+attachGotPlan img cold syms = do
+  vmas <- mapM resolve syms
+  let slots = buildGotSlots vmas
+  if B.length slots /= 8 * length syms
+    then Left "attachGotPlan: GOT slot image has unexpected length"
+    else Right (img {liGot = Just (GotPlan cold syms)})
+  where
+    resolve s = case resolveSymbol img s of
+      Nothing -> Left ("attachGotPlan: missing GOT symbol: " ++ s)
+      Just (v, _) -> Right v

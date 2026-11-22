@@ -10,6 +10,7 @@ module ElfWriter
   , ElfMachine (..)
   , emitElf
   , emitElfShared
+  , emitElfWithGot
   , elfBase
   ) where
 
@@ -19,6 +20,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
 import Data.Word (Word8, Word32, Word64)
 import CodeAtom
+import GotImageSection (buildGotSlots, ghcColdTableSymbol, ghcEntryGotSymbol)
 
 -- | Canonical link base (the kernel slides @ET_DYN@ images).
 elfBase :: Word64
@@ -537,3 +539,238 @@ emitElfShared machine atoms entry = do
       if atomArch a /= want
         then Left ("emitElfShared: arch mismatch in atom: " ++ atomId a)
         else Right ()
+
+-- ------------------------------------------------------------ GOT images
+
+-- | Emit an executable carrying the direct-@GOT@ contract sections.
+--
+-- Like 'emitElf' (same base, same text\/rodata placement, same symbol
+-- table), plus three sections for the @__ghc_entry_got@ \/
+-- @__ghc_info_table@ split:
+--
+-- * @.rodata.ghc_info@ (@PROGBITS@, @SHF_ALLOC@, never executable) holds
+--   the @coldBytes@ cold-table image verbatim;
+-- * @.got@ (@PROGBITS@, @SHF_ALLOC|SHF_WRITE@, @sh_entsize = 8@) holds
+--   one resolved 8-byte slot VMA per ordered @gotSyms@ name (@Left@ on
+--   the first unresolvable name);
+-- * @.rela.dyn@ carries one @R_AARCH64_RELATIVE@ (aarch64) or
+--   @R_X86_64_RELATIVE@ (x86_64) entry per GOT slot so PIE loaders slide
+--   every slot.
+--
+-- Program headers mirror 'emitElf' (@PT_PHDR@, @PT_LOAD@ RX text,
+-- @PT_LOAD@ R covering rodata through @.rela.dyn@) plus one @PT_LOAD@ RW
+-- covering @.got@. 'emitElf' and 'emitElfShared' are unchanged.
+emitElfWithGot :: ElfKind -> ElfMachine -> [CodeAtom] -> String -> B.ByteString -> [String] -> Either String B.ByteString
+emitElfWithGot kind machine atoms entry coldBytes gotSyms = do
+  let want = case machine of
+        ElfAarch64 -> LinuxArm64
+        ElfX86_64 -> LinuxX86_64
+  mapM_ (requireArch want) atoms
+  lay <- layoutAtoms atoms
+  let codeLen = alCodeSize lay
+      rodataLen = alRodataSize lay
+      coldLen = B.length coldBytes
+      nGot = length gotSyms
+      gotLen = nGot * 8
+      relaLen = nGot * 24
+      -- The linked symbol table also carries the table-section overrides
+      -- (replaced positionally, missing names appended), so the section
+      -- names must list them in exactly that order for the offsets to line
+      -- up; 'placeAndPatchWithOverrides' below resolves them to the section
+      -- VMAs either way.
+      atomNames = concatMap atomExports atoms
+      names = atomNames ++ [s | s <- [ghcEntryGotSymbol, ghcColdTableSymbol], s `notElem` atomNames]
+      strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- names])
+      strLen = B.length strtab
+      nsyms = 1 + length names -- null + globals
+      nph = 4 -- PT_PHDR, PT_LOAD RX, PT_LOAD R, PT_LOAD RW (.got)
+      ehSize = 64
+      phSize = nph * 56
+      textOff = alignUp (ehSize + phSize) 16
+      textVma = elfBase + fromIntegral textOff
+      rodataOff = alignUp (textOff + codeLen) 0x1000
+      rodataVma = elfBase + fromIntegral rodataOff
+      ghcInfoOff = alignUp (rodataOff + rodataLen) 8
+      ghcInfoVma = elfBase + fromIntegral ghcInfoOff
+      relaOff = alignUp (ghcInfoOff + coldLen) 8
+      relaVma = elfBase + fromIntegral relaOff
+      gotOff = alignUp (relaOff + relaLen) 8
+      gotVma = elfBase + fromIntegral gotOff
+      loadRLen = (relaOff + relaLen) - rodataOff
+      symOff = alignUp (gotOff + gotLen) 8
+      strOff = symOff + nsyms * 24
+      shstrContent = B.pack (map (fromIntegral . fromEnum) "\0.text\0.rodata\0.rodata.ghc_info\0.got\0.rela.dyn\0.symtab\0.strtab\0.shstrtab\0")
+      shstrLen = B.length shstrContent
+      shstrOff = alignUp (strOff + strLen) 8
+      shOff = alignUp (shstrOff + shstrLen) 8
+      shNum = 9 :: Int
+      shStrNdx = 8 :: Int
+      fileLen = shOff + shNum * 64
+  -- Table-section overrides win over any table-carrying atom with the same
+  -- name, so every @ADRP@\/@ADD@ reference resolves to @.got@ even though
+  -- the atoms still carry their own (identically ordered) slot image for
+  -- the plain emission path.
+  img <- placeAndPatchWithOverrides want textVma rodataVma entry lay [(ghcEntryGotSymbol, gotVma, SymCode), (ghcColdTableSymbol, ghcInfoVma, SymRodata)]
+  symtab <- buildElfSymtab img
+  gotVmas <- mapM (resolveGot img) gotSyms
+  let gotBlob = buildGotSlots gotVmas
+      relType = relaRelType machine
+      relaBlob =
+        B.concat
+          [ encodeRela (gotVma + fromIntegral (8 * i)) (fromIntegral relType) v
+          | (i, v) <- zip ([0 ..] :: [Int]) gotVmas
+          ]
+  if B.length gotBlob /= gotLen
+    then Left "emitElfWithGot: GOT slot image has unexpected length"
+    else Right ()
+  let eType = case kind of
+        ElfPie -> 3 -- ET_DYN
+        ElfExec -> 2 -- ET_EXEC
+      eMachine = case machine of
+        ElfAarch64 -> 183 -- EM_AARCH64
+        ElfX86_64 -> 62 -- EM_X86_64
+      hdr =
+        BL.toStrict
+          ( BB.toLazyByteString
+              ( mconcat
+                  [ BB.byteString (B.pack [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])
+                  , BB.byteString (B.replicate 8 0) -- e_ident pad
+                  , BB.word16LE eType
+                  , BB.word16LE eMachine
+                  , BB.word32LE 1 -- e_version
+                  , BB.word64LE (liEntryVma img) -- e_entry
+                  , BB.word64LE (fromIntegral ehSize) -- e_phoff
+                  , BB.word64LE (fromIntegral shOff) -- e_shoff
+                  , BB.word32LE 0 -- e_flags
+                  , BB.word16LE (fromIntegral ehSize) -- e_ehsize
+                  , BB.word16LE 56 -- e_phentsize
+                  , BB.word16LE (fromIntegral nph) -- e_phnum
+                  , BB.word16LE 64 -- e_shentsize
+                  , BB.word16LE (fromIntegral shNum) -- e_shnum
+                  , BB.word16LE (fromIntegral shStrNdx) -- e_shstrndx
+                  -- PT_PHDR
+                  , BB.word32LE 6 -- p_type PT_PHDR
+                  , BB.word32LE 4 -- p_flags R
+                  , BB.word64LE (fromIntegral ehSize) -- p_offset
+                  , BB.word64LE (elfBase + fromIntegral ehSize) -- p_vaddr
+                  , BB.word64LE (elfBase + fromIntegral ehSize) -- p_paddr
+                  , BB.word64LE (fromIntegral phSize) -- p_filesz
+                  , BB.word64LE (fromIntegral phSize) -- p_memsz
+                  , BB.word64LE 8 -- p_align
+                  -- PT_LOAD RX (.text)
+                  , BB.word32LE 1 -- p_type PT_LOAD
+                  , BB.word32LE 5 -- p_flags R-X
+                  , BB.word64LE (fromIntegral textOff) -- p_offset
+                  , BB.word64LE textVma -- p_vaddr
+                  , BB.word64LE textVma -- p_paddr
+                  , BB.word64LE (fromIntegral codeLen) -- p_filesz
+                  , BB.word64LE (fromIntegral codeLen) -- p_memsz
+                  , BB.word64LE 0x1000 -- p_align
+                  -- PT_LOAD R (.rodata through .rela.dyn)
+                  , BB.word32LE 1 -- p_type PT_LOAD
+                  , BB.word32LE 4 -- p_flags R--
+                  , BB.word64LE (fromIntegral rodataOff) -- p_offset
+                  , BB.word64LE rodataVma -- p_vaddr
+                  , BB.word64LE rodataVma -- p_paddr
+                  , BB.word64LE (fromIntegral loadRLen) -- p_filesz
+                  , BB.word64LE (fromIntegral loadRLen) -- p_memsz
+                  , BB.word64LE 0x1000 -- p_align
+                  -- PT_LOAD RW (.got)
+                  , BB.word32LE 1 -- p_type PT_LOAD
+                  , BB.word32LE 6 -- p_flags RW-
+                  , BB.word64LE (fromIntegral gotOff) -- p_offset
+                  , BB.word64LE gotVma -- p_vaddr
+                  , BB.word64LE gotVma -- p_paddr
+                  , BB.word64LE (fromIntegral gotLen) -- p_filesz
+                  , BB.word64LE (fromIntegral gotLen) -- p_memsz
+                  , BB.word64LE 8 -- p_align
+                  ]
+              )
+          )
+      shSection :: String -> Word32 -> Word64 -> Word64 -> Int -> Int -> Int -> Int -> Int -> Int -> BB.Builder
+      shSection name stype sflags addr off size link info sAlign sEntsize =
+        mconcat
+          [ BB.word32LE (fromIntegral (shNameOff name)) -- sh_name
+          , BB.word32LE stype -- sh_type
+          , BB.word64LE sflags -- sh_flags
+          , BB.word64LE addr -- sh_addr
+          , BB.word64LE (fromIntegral off) -- sh_offset
+          , BB.word64LE (fromIntegral size) -- sh_size
+          , BB.word32LE (fromIntegral link) -- sh_link
+          , BB.word32LE (fromIntegral info) -- sh_info
+          , BB.word64LE (fromIntegral sAlign) -- sh_addralign
+          , BB.word64LE (fromIntegral sEntsize) -- sh_entsize
+          ]
+      shNameOff :: String -> Int
+      shNameOff n = case n of
+        ".text" -> 1
+        ".rodata" -> 7
+        ".rodata.ghc_info" -> 15
+        ".got" -> 32
+        ".rela.dyn" -> 37
+        ".symtab" -> 47
+        ".strtab" -> 55
+        ".shstrtab" -> 63
+        _ -> 0
+      shdrs =
+        BL.toStrict
+          ( BB.toLazyByteString
+              ( mconcat
+                  [ -- 0: null
+                    shSection "" 0 0 0 0 0 0 0 0 0
+                  , -- 1: .text
+                    shSection ".text" 1 6 textVma textOff codeLen 0 0 16 0
+                  , -- 2: .rodata
+                    shSection ".rodata" 1 2 rodataVma rodataOff rodataLen 0 0 (if rodataLen > 0 then 8 else 1) 0
+                  , -- 3: .rodata.ghc_info (ALLOC, never executable)
+                    shSection ".rodata.ghc_info" 1 2 ghcInfoVma ghcInfoOff coldLen 0 0 (if coldLen > 0 then 8 else 1) 0
+                  , -- 4: .got (ALLOC|WRITE, one 8-byte slot per entry symbol)
+                    shSection ".got" 1 3 gotVma gotOff gotLen 0 0 8 8
+                  , -- 5: .rela.dyn (link=.symtab)
+                    shSection ".rela.dyn" 4 2 relaVma relaOff relaLen 6 0 8 24
+                  , -- 6: .symtab (link=.strtab, info=first global)
+                    shSection ".symtab" 2 0 0 symOff (nsyms * 24) 7 1 8 24
+                  , -- 7: .strtab
+                    shSection ".strtab" 3 0 0 strOff strLen 0 0 1 0
+                  , -- 8: .shstrtab
+                    shSection ".shstrtab" 3 0 0 shstrOff shstrLen 0 0 1 0
+                  ]
+              )
+          )
+      gap n = B.replicate n 0
+      body =
+        B.concat
+          [ hdr
+          , gap (textOff - B.length hdr)
+          , liCode img
+          , gap (rodataOff - textOff - B.length (liCode img))
+          , liRodata img
+          , gap (ghcInfoOff - rodataOff - B.length (liRodata img))
+          , coldBytes
+          , gap (relaOff - ghcInfoOff - coldLen)
+          , relaBlob
+          , gap (gotOff - relaOff - B.length relaBlob)
+          , gotBlob
+          , gap (symOff - gotOff - B.length gotBlob)
+          , symtab
+          , strtab
+          , gap (shstrOff - strOff - strLen)
+          , shstrContent
+          , gap (shOff - shstrOff - shstrLen)
+          , shdrs
+          ]
+  if B.length hdr /= ehSize + phSize
+    then Left "emitElfWithGot: header size mismatch"
+    else Right ()
+  if B.length body /= fileLen
+    then Left "emitElfWithGot: file size mismatch"
+    else Right ()
+  Right body
+  where
+    requireArch want a =
+      if atomArch a /= want
+        then Left ("emitElfWithGot: arch mismatch in atom: " ++ atomId a)
+        else Right ()
+    resolveGot img s = case lookup s [(n, v) | (n, v, _) <- liSymbols img] of
+      Just v -> Right v
+      Nothing -> Left ("emitElfWithGot: unresolvable " ++ ghcEntryGotSymbol ++ " symbol: " ++ s)

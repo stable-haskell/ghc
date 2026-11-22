@@ -21,6 +21,7 @@ module PeCoffWriter
   ( PeArch (..)
   , PeKind (..)
   , emitPe
+  , emitPeWithGot
   , peImageBase
   , peSectionAlign
   , peFileAlign
@@ -34,6 +35,7 @@ import Data.List (nub, sort)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word16, Word32, Word64)
 import CodeAtom
+import GotImageSection (buildGotSlots, ghcColdTableSymbol, ghcEntryGotSymbol)
 
 -- | Target architecture.
 data PeArch = PeArm64 | PeAmd64
@@ -101,6 +103,10 @@ rdataChars = 0x40000040
 -- | @CNT_INITIALIZED_DATA | READ | DISCARDABLE@.
 relocChars :: Word32
 relocChars = 0x42000040
+
+-- | @CNT_INITIALIZED_DATA | READ | WRITE@ for the @__ghc_entry_got@ slot table.
+dataChars :: Word32
+dataChars = 0xC0000040
 
 -- | Base-relocation type for 64-bit absolute addresses.
 relTypeDir64 :: Int
@@ -235,6 +241,145 @@ emitPe arch kind atoms entry imports = do
               ++ [extend relocRawSize relocBytes | hasReloc]
           )
   Right body
+
+-- ------------------------------------------------------------ GOT images
+
+-- | Emit a PE32+ image carrying the direct-@GOT@ contract sections.
+--
+-- Like 'emitPe' (same base, same @.text@\/@.rdata@ code and rodata
+-- placement, same export\/import directories), plus:
+--
+-- * the @coldBytes@ cold-table image is appended to @.rdata@ just before
+--   the export directory and exported as @__ghc_info_table@;
+-- * a @.data@ section (@CNT_INITIALIZED_DATA | READ | WRITE@) holds one
+--   resolved 8-byte slot VMA per ordered @gotSyms@ name ('Left' on the
+--   first unresolvable name) and is exported as @__ghc_entry_got@;
+-- * @.reloc@ carries @IMAGE_REL_BASED_DIR64@ entries covering every GOT
+--   slot (plus any 'Abs64' sites) so loaders slide every slot under ASLR.
+--
+-- 'emitPe' is unchanged.
+emitPeWithGot :: PeArch -> PeKind -> [CodeAtom] -> String -> [(String, [String])] -> B.ByteString -> [String] -> Either String B.ByteString
+emitPeWithGot arch kind atoms entry imports coldBytes gotSyms = do
+  let want = case arch of
+        PeArm64 -> DarwinArm64
+        PeAmd64 -> LinuxX86_64
+  mapM_ (requireArch want) atoms
+  lay <- layoutAtoms atoms
+  atomExps <- sortedExports atoms
+  mapM_ (rejectTableClash atomExps) [ghcEntryGotSymbol, ghcColdTableSymbol]
+  let expNames = sort (atomExps ++ [ghcEntryGotSymbol, ghcColdTableSymbol])
+  normImps <- normImports imports
+  if null atomExps then Left "emitPeWithGot: no exported symbols" else Right ()
+  let base = peImageBase kind
+      codeLen = alCodeSize lay
+      rodataLen = alRodataSize lay
+      coldLen = B.length coldBytes
+      nGot = length gotSyms
+      gotLen = nGot * 8
+      nExp = length expNames
+      edataLen = 40 + 10 * nExp + sum [length n + 1 | n <- expNames]
+      idataLen = importSize normImps
+      rdataVSize = rodataLen + coldLen + edataLen + idataLen
+      hasAbs = any (any (\r -> rfKind r == Abs64) . atomRelocs) atoms
+      hasReloc = hasAbs || nGot > 0
+      nSecs = if hasReloc then 4 else 3
+      hdrEnd = eLfanew + 4 + 20 + optHeaderSize + sectHeaderSize * nSecs
+      sizeHeaders = alignUp hdrEnd peFileAlign
+      textRVA = alignUp sizeHeaders peSectionAlign
+      textVma = base + fromIntegral textRVA
+      rdataRVA = alignUp (textRVA + codeLen) peSectionAlign
+      rdataVma = base + fromIntegral rdataRVA
+      dataRVA = alignUp (rdataRVA + rdataVSize) peSectionAlign
+  -- Table-section overrides win over any table-carrying atom with the same
+  -- name (callers hitting 'rejectTableClash' pass the atoms without them, in
+  -- which case the overrides simply add the names), so every @ADRP@\/@ADD@
+  -- reference resolves to @.data@ even though linked atoms may still carry
+  -- their own (identically ordered) slot image for the plain path.
+  let coldRVA0 = rdataRVA + rodataLen
+  img <- placeAndPatchWithOverrides want textVma rdataVma entry lay [(ghcEntryGotSymbol, base + fromIntegral dataRVA, SymCode), (ghcColdTableSymbol, base + fromIntegral coldRVA0, SymRodata)]
+  gotVmas <- mapM (resolveGot img) gotSyms
+  let gotBlob = buildGotSlots gotVmas
+  if B.length gotBlob /= gotLen
+    then Left "emitPeWithGot: GOT slot image has unexpected length"
+    else Right ()
+  let entryRVA = liEntryVma img - base
+      coldRVA = coldRVA0
+  funcRVAs <- mapM (funcRVA' base (liSymbols img) dataRVA coldRVA) expNames
+  let sites =
+        sort
+          ( [ textRVA + paCodeOff p + rfOffset r
+            | p <- liPlaced img
+            , r <- atomRelocs (paAtom p)
+            , rfKind r == Abs64
+            ]
+              ++ [dataRVA + 8 * i | i <- [0 .. nGot - 1]]
+          )
+      relocBytes = buildRelocBlocks sites
+      relocVSize = B.length relocBytes
+      relocRVA = alignUp (dataRVA + gotLen) peSectionAlign
+      lastEnd = if hasReloc then relocRVA + relocVSize else dataRVA + gotLen
+      sizeImage = alignUp lastEnd peSectionAlign
+      textRawSize = alignUp codeLen peFileAlign
+      rdataRawSize = alignUp rdataVSize peFileAlign
+      dataRawSize = alignUp gotLen peFileAlign
+      relocRawSize = alignUp relocVSize peFileAlign
+      textRaw = sizeHeaders
+      rdataRaw = textRaw + textRawSize
+      dataRaw = rdataRaw + rdataRawSize
+      relocRaw = dataRaw + dataRawSize
+      edataOff = rodataLen + coldLen
+      idataOff = rodataLen + coldLen + edataLen
+      expDir = (rdataRVA + edataOff, edataLen)
+      impDir = if null normImps then (0, 0) else (rdataRVA + idataOff, idataLen)
+      relDir = if hasReloc then (relocRVA, relocVSize) else (0, 0)
+      secs =
+        [ SectDesc ".text" codeLen textRVA textRawSize textRaw textChars
+        , SectDesc ".rdata" rdataVSize rdataRVA rdataRawSize rdataRaw rdataChars
+        , SectDesc ".data" gotLen dataRVA dataRawSize dataRaw dataChars
+        ]
+          ++ [SectDesc ".reloc" relocVSize relocRVA relocRawSize relocRaw relocChars | hasReloc]
+  edata <- buildExport rdataRVA edataOff funcRVAs expNames
+  let idata = buildImport rdataRVA idataOff normImps
+  if B.length edata /= edataLen then Left "emitPeWithGot: export size drift" else Right ()
+  if B.length idata /= idataLen then Left "emitPeWithGot: import size drift" else Right ()
+  let hdr =
+        buildHeaders
+          arch
+          kind
+          sizeHeaders
+          sizeImage
+          (fromIntegral entryRVA)
+          textRawSize
+          (rdataRawSize + dataRawSize + (if hasReloc then relocRawSize else 0))
+          textRVA
+          base
+          expDir
+          impDir
+          relDir
+          secs
+  if B.length hdr /= hdrEnd then Left "emitPeWithGot: header size drift" else Right ()
+  let body =
+        B.concat
+          ( [ extend sizeHeaders hdr
+            , extend textRawSize (liCode img)
+            , extend rdataRawSize (B.concat [liRodata img, coldBytes, edata, idata])
+            , extend dataRawSize gotBlob
+            ]
+              ++ [extend relocRawSize relocBytes | hasReloc]
+          )
+  Right body
+  where
+    rejectTableClash exps t =
+      if t `elem` exps
+        then Left ("emitPeWithGot: table symbol already exported: " ++ t)
+        else Right ()
+    resolveGot li s = case lookup s [(n, v) | (n, v, _) <- liSymbols li] of
+      Just v -> Right v
+      Nothing -> Left ("emitPeWithGot: unresolvable " ++ ghcEntryGotSymbol ++ " symbol: " ++ s)
+    funcRVA' b syms gotRVA coldRVA n
+      | n == ghcEntryGotSymbol = Right (fromIntegral gotRVA)
+      | n == ghcColdTableSymbol = Right (fromIntegral coldRVA)
+      | otherwise = funcRVA b syms n
 
 -- | Reject atoms of the wrong architecture.
 requireArch :: ArchABI -> CodeAtom -> Either String ()

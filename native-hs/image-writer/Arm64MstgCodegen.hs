@@ -39,6 +39,10 @@ module Arm64MstgCodegen
   , encStrb
   , encLsr64
   , encLsl64
+  , encUbfx64
+  , encLdrReg64
+  , encBlr
+  , encBr
   , encRet
   , encSvc
   , encNop
@@ -51,6 +55,11 @@ module Arm64MstgCodegen
   , linuxX86_64ExitAtoms
   , entryNames
   , printSym
+  , diaForceSym
+  , homAdd3Sym
+  , fibGotW20Sym
+  , fibGotW21Sym
+  , lowerFibGot
   ) where
 
 import qualified Data.ByteString as B
@@ -59,6 +68,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word8, Word32)
 import CodeAtom
+import GotImageSection (ghcEntryGotSymbol)
 
 -- ------------------------------------------------------------ conditions
 
@@ -194,6 +204,32 @@ encLsl64 rd rn sh =
       imms = (63 - s) .&. 0x3F
    in 0xD3400000 .|. (immr `shiftL` 16) .|. (imms `shiftL` 10) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rd .&. 0x1F)
 
+-- | @UBFX Xd, Xn, #lsb, #width@ (unsigned bitfield extract, @UBFM@ with
+-- @immr = lsb@ and @imms = lsb + width - 1@). The header-tag fast path:
+-- @UBFX Xtag, Xhdr, #8, #16@ reads the inline @(conTag, arity)@ field
+-- with zero info-table loads.
+encUbfx64 :: Word8 -> Word8 -> Word32 -> Word32 -> Word32
+encUbfx64 rd rn lsb width =
+  0xD3400000
+    .|. ((fromIntegral lsb .&. 0x3F) `shiftL` 16)
+    .|. (((fromIntegral lsb + fromIntegral width - 1) .&. 0x3F) `shiftL` 10)
+    .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5)
+    .|. (fromIntegral rd .&. 0x1F)
+
+-- | @LDR Xt, [Xn, Xm, LSL #3]@ (64-bit register offset): the GOT-indirect
+-- load once @Xm@ holds the dense 'InfoId' slot index.
+encLdrReg64 :: Word8 -> Word8 -> Word8 -> Word32
+encLdrReg64 rt rn rm =
+  0xF8607800 .|. ((fromIntegral rm .&. 0x1F) `shiftL` 16) .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5) .|. (fromIntegral rt .&. 0x1F)
+
+-- | @BLR Xn@ (indirect call through a GOT-loaded code pointer).
+encBlr :: Word8 -> Word32
+encBlr rn = 0xD63F0000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5)
+
+-- | @BR Xn@ (indirect tail jump through a GOT-loaded code pointer).
+encBr :: Word8 -> Word32
+encBr rn = 0xD61F0000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5)
+
 -- | @RET Xn@.
 encRet :: Word8 -> Word32
 encRet rn = 0xD65F0000 .|. ((fromIntegral rn .&. 0x1F) `shiftL` 5)
@@ -279,8 +315,10 @@ finishBuilder b = do
 -- 'ProgTak' general recursion with an explicit stack frame, 'ProgCollatz27'
 -- an ADT-tag-style even\/odd case split, 'ProgTailSum100000' a
 -- zero-stack 64-bit tail loop, 'ProgTreeSum' heap-allocated ADT
--- construction plus recursive tree summation over a bump arena, and
--- 'ProgNQueens8' heap-allocated list backtracking search.
+-- construction plus recursive tree summation over a bump arena,
+-- 'ProgNQueens8' heap-allocated list backtracking search, 'ProgDiamondGot'
+-- a GOT-indirect memoized thunk, and 'ProgHigherOrderMap' a GOT-indirect
+-- higher-order map over a heap list.
 data JstgScalarProg
   = ProgHello
   | ProgFib20
@@ -289,6 +327,8 @@ data JstgScalarProg
   | ProgTailSum100000
   | ProgTreeSum
   | ProgNQueens8
+  | ProgDiamondGot
+  | ProgHigherOrderMap
   deriving (Eq, Show, Enum, Bounded)
 
 -- | Stable program name (also the Mach-O code-directory identity).
@@ -300,6 +340,8 @@ progName ProgCollatz27 = "collatz27"
 progName ProgTailSum100000 = "tailsum100000"
 progName ProgTreeSum = "treesum"
 progName ProgNQueens8 = "nqueens8"
+progName ProgDiamondGot = "diamondgot"
+progName ProgHigherOrderMap = "highermap"
 
 -- | Exact stdout the live-executed image must print.
 progExpected :: JstgScalarProg -> String
@@ -316,6 +358,8 @@ progExpected ProgCollatz27 = "111\n"
 progExpected ProgTailSum100000 = "5000050000\n"
 progExpected ProgTreeSum = "128\n"
 progExpected ProgNQueens8 = "92\n"
+progExpected ProgDiamondGot = "84\n1\n"
+progExpected ProgHigherOrderMap = "85\n"
 
 -- | Symbols every entry atom exports (Mach-O wants @_main@, ELF @main@).
 entryNames :: [String]
@@ -344,6 +388,26 @@ nqSolveSym = "nqueens.solve"
 -- | Worker symbols of the heap programs (self- and cross-atom calls).
 nqSafeSym :: String
 nqSafeSym = "nqueens.safe"
+
+-- | GOT entry symbol of the diamond thunk-forcing worker (@InfoId@ 1:
+-- @__ghc_entry_got[1]@; slot 0 stays reserved).
+diaForceSym :: String
+diaForceSym = "diamond.force"
+
+-- | GOT entry symbol of the higher-order @(+3)@ worker (@InfoId@ 2:
+-- @__ghc_entry_got[2]@; slots 0-1 stay reserved).
+homAdd3Sym :: String
+homAdd3Sym = "homap.add3"
+
+-- | GOT entry symbol of the @fib(20)@ worker (@InfoId@ 1:
+-- @__ghc_entry_got[1]@; slot 0 stays reserved for the entry).
+fibGotW20Sym :: String
+fibGotW20Sym = "fibgot.w20"
+
+-- | GOT entry symbol of the @fib(21)@ worker (pre-linked but uncalled until
+-- a GOT hot-swap retargets slot 1 at it).
+fibGotW21Sym :: String
+fibGotW21Sym = "fibgot.w21"
 
 -- | Raw @mmap@ syscall number per OS (XNU class bits added by 'emitMovSys').
 mmapNumber :: ArchABI -> Either String Word32
@@ -482,16 +546,21 @@ buildHello arch = do
 
 -- | @fib20@: iterative @(a, b) = (b, a+b)@, 20 steps from @(0, 1)@.
 buildFib :: Builder
-buildFib =
+buildFib = buildFibN 20
+
+-- | Iterative @(a, b) = (b, a+b)@ loop of @n@ steps from @(0, 1)@: on exit
+-- @x0@ holds @fib(n)@. @buildFib@ is @buildFibN 20@, byte for byte.
+buildFibN :: Word32 -> Builder
+buildFibN n =
   let b0 = emptyBuilder
       b1 = emitW (encMovz 0 0 0) b0 -- a = 0
       b2 = emitW (encMovz 1 1 0) b1 -- b = 1
       b3 = emitW (encMovz 2 0 0) b2 -- i = 0
-      b4 = emitW (encMovz 3 20 0) b3 -- n = 20
+      b4 = emitW (encMovz 3 n 0) b3 -- n (dead: the loop compares an immediate)
       (lLoop, b5) = newLabel b4
       (lDone, b6) = newLabel b5
       b7 = defLabel lLoop b6
-      b8 = emitW (encCmpImm64 2 20) b7
+      b8 = emitW (encCmpImm64 2 n) b7
       b9 = branchLocal (encBCond CondGE) Arm64CondBranch19 lDone b8
       b10 = emitW (encAddReg64 4 0 1) b9 -- c = a + b
       b11 = emitW (encOrr64 0 31 1) b10 -- a = b
@@ -775,6 +844,203 @@ buildNqSolve =
       b52 = emitW (encRet 30) b51
    in b52
 
+-- | @diamondgot@ force worker @(closure pointer in x0 -> value in x0)@.
+-- Heap thunk layout (bump arena @x28@, 8-byte fields): @[header, value,
+-- count]@ (24 bytes). The header packs @(infoId = 1, conTag = 0,
+-- kind)@ per @GotInfoLayout.packClosureHeader@: @0x100000001@ while
+-- unevaluated ('KindThunk') and @0x100000002@ once memoized
+-- ('KindInd'). First entry evaluates @42@, memoizes it, rewrites the
+-- header, and bumps the count; later entries take the @Ind@ fast path.
+-- @UBFX@ extracts the tag, @LSR #32@ the @InfoId@, @UBFX #0 #3@ the kind.
+buildDiaForce :: Builder
+buildDiaForce =
+  let b0 = emptyBuilder
+      b1 = emitW (encLdr64 1 0 0) b0 -- x1 = header
+      b2 = emitW (encUbfx64 2 1 8 16) b1 -- x2 = tag
+      b3 = emitW (encLsr64 3 1 32) b2 -- x3 = infoId
+      b4 = emitW (encUbfx64 4 1 0 3) b3 -- x4 = kind
+      b5 = emitW (encCmpImm64 4 1) b4 -- KindThunk?
+      (lMemo, b6) = newLabel b5
+      b7 = branchLocal (encBCond CondNE) Arm64CondBranch19 lMemo b6
+      b8 = emitW (encMovz 5 42 0) b7 -- evaluate: 42
+      b9 = emitW (encStr64 5 0 8) b8 -- memoize value
+      b10 = emitW (encLdr64 6 0 16) b9 -- count
+      b11 = emitW (encAddImm64 6 6 1) b10 -- count++
+      b12 = emitW (encStr64 6 0 16) b11
+      -- NOTE: the caller keeps the closure in @x7@ across the call, so the
+      -- rewritten header goes in @x2@ (tag and infoId are dead past the
+      -- kind compare), never @x7@.
+      b13 = emitW (encMovz 2 2 0) b12 -- Ind header 0x100000002
+      b14 = emitW (encMovk 2 1 2) b13
+      b15 = emitW (encStr64 2 0 0) b14 -- rewrite header
+      b16 = emitW (encOrr64 0 31 5) b15 -- return 42
+      b17 = emitW (encRet 30) b16
+      b18 = defLabel lMemo b17
+      b19 = emitW (encLdr64 0 0 8) b18 -- memoized value
+      b20 = emitW (encRet 30) b19
+   in b20
+
+-- | @diamondgot@ entry: allocate one thunk, force it twice through
+-- @__ghc_entry_got[1]@ (@ADRP@\/@ADD@ relocs plus @LDR@-register and
+-- @BLR@), print @42 + 42 = 84@, then print the evaluation count (@1@:
+-- the second force took the memoized path).
+buildDiamondEntry :: ArchABI -> Either String Builder
+buildDiamondEntry arch = do
+  (_, wExit) <- sysNumbers arch
+  pre <- buildMmapPrelude arch emptyBuilder
+  let b0 = emitW (encMovz 1 1 0) pre -- thunk header 0x100000001
+      b1 = emitW (encMovk 1 1 2) b0
+      b2 = emitW (encStr64 1 28 0) b1
+      b3 = emitW (encStr64 31 28 8) b2 -- value = 0
+      b4 = emitW (encStr64 31 28 16) b3 -- count = 0
+      b5 = emitW (encOrr64 7 31 28) b4 -- x7 = closure (printer-safe)
+      b6 = emitW (encAddImm64 28 28 24) b5 -- bump 24
+      b7 = emitRelocW (encAdrp 9) Arm64Page21 ghcEntryGotSymbol 0 b6
+      b8 = emitRelocW (encAddImm64 9 9 0) Arm64PageOff12 ghcEntryGotSymbol 0 b7
+      b9 = emitW (encMovz 10 1 0) b8 -- InfoId 1
+      b10 = emitW (encLdrReg64 11 9 10) b9
+      b11 = emitW (encOrr64 0 31 7) b10 -- x0 = closure
+      b12 = emitW (encBlr 11) b11 -- force #1
+      b13 = emitW (encOrr64 8 31 0) b12 -- x8 = 42 (printer-safe)
+      b14 = emitRelocW (encAdrp 9) Arm64Page21 ghcEntryGotSymbol 0 b13
+      b15 = emitRelocW (encAddImm64 9 9 0) Arm64PageOff12 ghcEntryGotSymbol 0 b14
+      b16 = emitW (encMovz 10 1 0) b15 -- InfoId 1
+      b17 = emitW (encLdrReg64 11 9 10) b16
+      b18 = emitW (encOrr64 0 31 7) b17 -- x0 = closure
+      b19 = emitW (encBlr 11) b18 -- force #2 (memoized)
+      b20 = emitW (encAddReg64 0 8 0) b19 -- 84
+      b21 = emitRelocW encBl Arm64Branch26 printSym 0 b20
+      b22 = emitW (encLdr64 0 7 16) b21 -- evaluation count
+      b23 = emitRelocW encBl Arm64Branch26 printSym 0 b22
+      b24 = emitW (encMovz 0 0 0) b23
+      b25 = emitMovSys arch 16 wExit b24
+  Right (emitW (encSvc 0) b25)
+
+-- | @highermap@ @(+3)@ worker @(fun closure in x0, argument in x1)@.
+-- Dispatches on the header tag via @UBFX@ (@tag 3@ selects @(+3)@) and
+-- returns @x1 + 3@; any other tag takes the failure path (@0@).
+buildHomAdd3 :: Builder
+buildHomAdd3 =
+  let b0 = emptyBuilder
+      b1 = emitW (encLdr64 2 0 0) b0 -- x2 = fun header
+      b2 = emitW (encUbfx64 3 2 8 16) b1 -- x3 = tag
+      b3 = emitW (encLsr64 4 2 32) b2 -- x4 = infoId
+      b4 = emitW (encCmpImm64 3 3) b3 -- tag 3?
+      (lOk, b5) = newLabel b4
+      (lDone, b6) = newLabel b5
+      b7 = branchLocal (encBCond CondEQ) Arm64CondBranch19 lOk b6
+      b8 = emitW (encMovz 0 0 0) b7 -- wrong closure: 0
+      b9 = branchLocal encB Arm64Branch26 lDone b8
+      b10 = defLabel lOk b9
+      b11 = emitW (encAddImm64 0 1 3) b10 -- x0 = x1 + 3
+      b12 = defLabel lDone b11
+      b13 = emitW (encRet 30) b12
+   in b13
+
+-- | @highermap@ entry: allocate a @KindFun@ closure (@InfoId@ 2, tag 3,
+-- header @0x200000303@) and the heap list @[1..10]@ of @KindCon@ cons
+-- cells (@InfoId@ 1: @Nil@ tag 0 header @0x100000000@, @Cons@ tag 1
+-- header @0x100000100@) in the @x28@ bump arena, then walk the list with
+-- @UBFX@ tag dispatch, applying the worker through @__ghc_entry_got[2]@
+-- (@ADRP@\/@ADD@ relocs plus @LDR@-register and @BLR@) and summing to
+-- @(1+3) + ... + (10+3) = 85@.
+buildHomEntry :: ArchABI -> Either String Builder
+buildHomEntry arch = do
+  (_, wExit) <- sysNumbers arch
+  pre <- buildMmapPrelude arch emptyBuilder
+  let b0 = emitW (encMovz 5 0x303 0) pre -- fun header 0x200000303
+      b1 = emitW (encMovk 5 2 2) b0
+      b2 = emitW (encStr64 5 28 0) b1
+      b3 = emitW (encOrr64 7 31 28) b2 -- x7 = fun closure (printer-safe)
+      b4 = emitW (encAddImm64 28 28 8) b3 -- bump 8
+      b5 = emitW (encMovz 5 0 0) b4 -- Nil header 0x100000000
+      b6 = emitW (encMovk 5 1 2) b5
+      b7 = emitW (encStr64 5 28 0) b6
+      b8 = emitW (encOrr64 20 31 28) b7 -- x20 = list (printer-safe)
+      b9 = emitW (encAddImm64 28 28 8) b8 -- bump 8
+      b10 = emitW (encMovz 1 1 0) b9 -- i = 1
+      (lBuild, b11) = newLabel b10
+      (lBuilt, b12) = newLabel b11
+      (lWalk, b13) = newLabel b12
+      (lPrint, b14) = newLabel b13
+      b15 = defLabel lBuild b14
+      b16 = emitW (encCmpImm64 1 11) b15
+      b17 = branchLocal (encBCond CondGE) Arm64CondBranch19 lBuilt b16
+      b18 = emitW (encMovz 5 0x100 0) b17 -- Cons header 0x100000100
+      b19 = emitW (encMovk 5 1 2) b18
+      b20 = emitW (encStr64 5 28 0) b19
+      b21 = emitW (encStr64 1 28 8) b20 -- head = i
+      b22 = emitW (encStr64 20 28 16) b21 -- tail = prev
+      b23 = emitW (encOrr64 20 31 28) b22 -- x20 = new cell
+      b24 = emitW (encAddImm64 28 28 24) b23 -- bump 24
+      b25 = emitW (encAddImm64 1 1 1) b24 -- i++
+      b26 = branchLocal encB Arm64Branch26 lBuild b25
+      b27 = defLabel lBuilt b26
+      b28 = emitW (encMovz 8 0 0) b27 -- acc = 0 (printer-safe)
+      b29 = defLabel lWalk b28
+      b30 = emitW (encLdr64 2 20 0) b29 -- x2 = cell header
+      b31 = emitW (encUbfx64 3 2 8 16) b30 -- x3 = tag
+      b32 = branchLocal (encCbz64 3) Arm64CondBranch19 lPrint b31 -- Nil: done
+      b33 = emitW (encLdr64 4 20 8) b32 -- head
+      b34 = emitW (encLdr64 22 20 16) b33 -- tail (x22 survives BLR)
+      b35 = emitW (encOrr64 0 31 7) b34 -- x0 = fun closure
+      b36 = emitW (encOrr64 1 31 4) b35 -- x1 = head
+      b37 = emitRelocW (encAdrp 9) Arm64Page21 ghcEntryGotSymbol 0 b36
+      b38 = emitRelocW (encAddImm64 9 9 0) Arm64PageOff12 ghcEntryGotSymbol 0 b37
+      b39 = emitW (encMovz 10 2 0) b38 -- InfoId 2
+      b40 = emitW (encLdrReg64 11 9 10) b39
+      b41 = emitW (encBlr 11) b40 -- x0 = head + 3
+      b42 = emitW (encAddReg64 8 8 0) b41 -- acc += x0
+      b43 = emitW (encOrr64 20 31 22) b42 -- x20 = tail
+      b44 = branchLocal encB Arm64Branch26 lWalk b43
+      b45 = defLabel lPrint b44
+      b46 = emitW (encOrr64 0 31 8) b45 -- print acc
+      b47 = emitRelocW encBl Arm64Branch26 printSym 0 b46
+      b48 = emitW (encMovz 0 0 0) b47
+      b49 = emitMovSys arch 16 wExit b48
+  Right (emitW (encSvc 0) b49)
+
+-- | @fibgot@ dispatch entry: call the @InfoId@-1 worker through
+-- @__ghc_entry_got[1]@ (@ADRP@\/@ADD@ relocs plus @LDR@-register and @BLR@),
+-- print the result (@fib(20) = 6765@), and exit. The dead @BL@ after the
+-- exit @SVC@ is a pre-link anchor, never executed: it keeps the @fib(21)@
+-- worker reachable so its VMA is assigned and a later GOT hot-swap can
+-- retarget slot 1 at it (printing @10946@) without touching @__TEXT@.
+buildFibGotEntry :: ArchABI -> Either String Builder
+buildFibGotEntry arch = do
+  (_, wExit) <- sysNumbers arch
+  let b0 = emptyBuilder
+      b1 = emitRelocW (encAdrp 9) Arm64Page21 ghcEntryGotSymbol 0 b0
+      b2 = emitRelocW (encAddImm64 9 9 0) Arm64PageOff12 ghcEntryGotSymbol 0 b1
+      b3 = emitW (encMovz 10 1 0) b2 -- InfoId 1
+      b4 = emitW (encLdrReg64 11 9 10) b3
+      b5 = emitW (encBlr 11) b4 -- x0 = fib(20)
+  b6 <- emitPrintAndExit arch wExit b5
+  -- Dead pre-link anchor (post-exit, never executed).
+  Right (emitRelocW encBl Arm64Branch26 fibGotW21Sym 0 b6)
+
+-- | Lower the @fibgot@ GOT-dispatch image: dispatch entry plus @fib(20)@
+-- and @fib(21)@ workers, a two-slot table atom, and the shared printer.
+-- Deliberately not a 'JstgScalarProg': the hot-swap suite drives it
+-- directly, so the scalar-program loops keep their exact coverage.
+lowerFibGot :: ArchABI -> Either String [CodeAtom]
+lowerFibGot arch = case arch of
+  LinuxX86_64 -> Left "lowerFibGot: x86_64 is not an ARM64 target"
+  _ -> do
+    printAtom <- lowerPrint arch
+    bEntry <- buildFibGotEntry arch
+    (entryCode, entryRelocs) <- finishBuilder bEntry
+    (w20Code, w20Relocs) <- finishBuilder (emitW (encRet 30) (buildFibN 20))
+    (w21Code, w21Relocs) <- finishBuilder (emitW (encRet 30) (buildFibN 21))
+    let entry = mkAtom arch "prog.fibgot.entry" entryCode B.empty 4 entryRelocs entryNames []
+        w20 = mkAtom arch "prog.fibgot.w20" w20Code B.empty 4 w20Relocs [fibGotW20Sym] []
+        w21 = mkAtom arch "prog.fibgot.w21" w21Code B.empty 4 w21Relocs [fibGotW21Sym] []
+        -- Slot image in link order (slot 0 the entry, slot 1 the @fib(20)@
+        -- worker); the @fib(21)@ worker stays out of the emitted table until
+        -- a hot-swap retargets slot 1 at its pre-linked VMA.
+        got = mkAtom arch "prog.fibgot.got" B.empty (B.replicate 16 0) 8 [RelocFixup 0 Abs64 "_main" 0, RelocFixup 8 Abs64 fibGotW20Sym 0] [ghcEntryGotSymbol] []
+    Right [entry, w20, w21, got, printAtom]
+
 -- | Lower one scalar program to its atoms (entry first, then helpers).
 lowerScalar :: ArchABI -> JstgScalarProg -> Either String [CodeAtom]
 lowerScalar arch prog = case arch of
@@ -843,6 +1109,31 @@ lowerScalar arch prog = case arch of
         let solveW = mkAtom arch "prog.nqueens.solve" solveCode B.empty 4 solveRelocs [nqSolveSym] []
             safeW = mkAtom arch "prog.nqueens.safe" safeCode B.empty 4 safeRelocs [nqSafeSym] []
         Right [entry, solveW, safeW, printAtom]
+      ProgDiamondGot -> do
+        printAtom <- lowerPrint arch
+        bEntry <- buildDiamondEntry arch
+        (entryCode, entryRelocs) <- finishBuilder bEntry
+        (forceCode, forceRelocs) <- finishBuilder buildDiaForce
+        let entry = mkAtom arch "prog.diamondgot.entry" entryCode B.empty 4 entryRelocs entryNames []
+            worker = mkAtom arch "prog.diamondgot.force" forceCode B.empty 4 forceRelocs [diaForceSym] []
+            -- Slot image in link order (slot 0 reserved for the entry, slot 1
+            -- the force worker): 'Abs64' rodata fixups resolved by
+            -- 'CodeAtom.placeAndPatch', so plain images execute without any
+            -- emitter-side table. The 'WithGot' emitters render the same slot
+            -- order into their @__DATA@\/@.got@\/@.data@ sections.
+            got = mkAtom arch "prog.diamondgot.got" B.empty (B.replicate 16 0) 8 [RelocFixup 0 Abs64 "_main" 0, RelocFixup 8 Abs64 diaForceSym 0] [ghcEntryGotSymbol] []
+        Right [entry, worker, got, printAtom]
+      ProgHigherOrderMap -> do
+        printAtom <- lowerPrint arch
+        bEntry <- buildHomEntry arch
+        (entryCode, entryRelocs) <- finishBuilder bEntry
+        (add3Code, add3Relocs) <- finishBuilder buildHomAdd3
+        let entry = mkAtom arch "prog.highermap.entry" entryCode B.empty 4 entryRelocs entryNames []
+            worker = mkAtom arch "prog.highermap.add3" add3Code B.empty 4 add3Relocs [homAdd3Sym] []
+            -- Slot image in link order (slot 0 the entry, slot 1 the printer,
+            -- slot 2 the @(+3)@ worker); see the diamond case for the scheme.
+            got = mkAtom arch "prog.highermap.got" B.empty (B.replicate 24 0) 8 [RelocFixup 0 Abs64 "_main" 0, RelocFixup 8 Abs64 printSym 0, RelocFixup 16 Abs64 homAdd3Sym 0] [ghcEntryGotSymbol] []
+        Right [entry, worker, got, printAtom]
   where
     strBytes s = B.pack (map (fromIntegral . fromEnum) s)
 

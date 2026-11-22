@@ -20,7 +20,9 @@ module MachOWriter
   , buildTrie
   , buildTrieMulti
   , emitMachODylib
+  , emitMachOWithGot
   , patchMachOAtomInPlace
+  , patchGotSlotInMachO
   ) where
 
 import qualified Data.ByteString as B
@@ -31,6 +33,7 @@ import Data.List (sortOn)
 import Data.Word (Word8, Word32, Word64)
 import System.CPUTime (getCPUTime)
 import CodeAtom
+import GotImageSection (buildGotSlots, ghcColdTableSymbol, ghcEntryGotSymbol)
 import MstgCasHasher (sha256)
 
 -- | Canonical ARM64 macOS image base.
@@ -988,3 +991,552 @@ findSigInfo bs = do
               dataoff <- getL32 bs (off + 8)
               datasize <- getL32 bs (off + 12)
               Right (dataoff, datasize)
+
+-- ------------------------------------------------------------ GOT/cold-table emission
+
+-- | Emit a complete Mach-O executable with a cold @__ghc_info_table@ side
+-- array and a @__ghc_entry_got@ slot table for split info-table dispatch.
+--
+-- Arguments: linked-order atoms (entry first, as 'linkReachable' returns),
+-- the entry symbol, the code-directory identity (program name), the
+-- cold-table image (carried verbatim in @__TEXT,__const@ as @S_REGULAR@,
+-- non-executable bytes), and the ordered GOT entry symbols. Every GOT symbol
+-- resolves against the placed symbol table (plus the two synthetic base
+-- symbols); the first unresolvable symbol fails with 'Left'.
+--
+-- @__TEXT@ holds @__text@, @__cstring@ (when rodata is present), and
+-- @__const@; @__DATA@ holds @__got@ (8-byte slot VMAs in the given order,
+-- exported as @__ghc_entry_got@); @LC_DYLD_INFO_ONLY@ carries
+-- @REBASE_TYPE_POINTER@ opcodes covering every GOT slot so dyld applies the
+-- ASLR slide without touching @__TEXT@. Fails on non-Darwin atoms, missing
+-- entries, oversized GOTs, or trie-size drift.
+emitMachOWithGot :: [CodeAtom] -> String -> String -> B.ByteString -> [String] -> Either String B.ByteString
+emitMachOWithGot atoms entry ident coldBytes gotSyms = do
+  mapM_ requireDarwin atoms
+  lay <- layoutAtoms atoms
+  let codeLen = alCodeSize lay
+      rodataLen = alRodataSize lay
+      coldLen = B.length coldBytes
+      hasRodata = rodataLen > 0
+      nsectsText = (if hasRodata then 2 else 1) + 1
+      linkNames = concatMap atomExports atoms
+      extraNames = [s | s <- [ghcEntryGotSymbol, ghcColdTableSymbol], s `notElem` linkNames]
+      fullNames = linkNames ++ extraNames
+      strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- fullNames])
+      strLen = B.length strtab
+      nsyms = length fullNames
+      nGot = length gotSyms
+      gotSize = 8 * nGot
+      trieLenGuess = length entry + 12
+  if gotSize > machOSegAlign
+    then Left "emitMachOWithGot: GOT exceeds one __DATA page"
+    else Right ()
+  let pagezeroSize = 72
+      segTextSize = 72 + 80 * nsectsText
+      segDataSize = 72 + 80
+      segLinkeditSize = 72
+      dyldInfoSize = 48
+      exportsTrieSize = 16
+      symtabSize = 24
+      dysymtabSize = 80
+      dylinkerSize = 12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8
+      uuidSize = 24
+      buildVerSize = 24
+      mainSize = 24
+      dylibPath = "/usr/lib/libSystem.B.dylib" :: String
+      dylibSize = 24 + alignUp (length dylibPath + 1) 8
+      codesigSize = 16
+      sizeofcmds =
+        pagezeroSize + segTextSize + segDataSize + segLinkeditSize + dyldInfoSize + exportsTrieSize + symtabSize + dysymtabSize + dylinkerSize + uuidSize + buildVerSize + mainSize + dylibSize + codesigSize
+      hdrSize = 32 + sizeofcmds
+      textOff = alignUp hdrSize 16
+      textVma = machOBase + fromIntegral textOff
+      rodataOff = alignUp (textOff + codeLen) 8
+      rodataVma = machOBase + fromIntegral rodataOff
+      constOff = alignUp (rodataOff + rodataLen) 8
+      constVma = machOBase + fromIntegral constOff
+      dataOff = alignUp (constOff + coldLen) machOSegAlign
+      gotVma = machOBase + fromIntegral dataOff
+      sigOff = dataOff + machOSegAlign
+      nSlots = (sigOff + 4095) `div` 4096
+      identBytes = B.pack (map (fromIntegral . fromEnum) (ident ++ "\0"))
+      identPad = alignUp (B.length identBytes) 8
+      cdLen = 88 + identPad + 32 * nSlots
+      sigSize = 20 + cdLen
+      rebase = gotRebaseBytesFor nGot
+      rebaseLen = B.length rebase
+      symOff = alignUp trieLenGuess 8
+      strOff = symOff + 16 * nsyms
+      sigDataOff = alignUp (strOff + strLen) 8
+      rebaseAbs = sigOff + sigDataOff + sigSize
+      linkeditLen = sigDataOff + sigSize + rebaseLen
+  -- Table-section overrides win over any table-carrying atom with the same
+  -- name, so every @ADRP@\/@ADD@ reference resolves to @__DATA@\/@__TEXT__const@
+  -- even though the atoms still carry their own (identically ordered) slot
+  -- image for the plain emission path.
+  img <- placeAndPatchWithOverrides DarwinArm64 textVma rodataVma entry lay [(ghcEntryGotSymbol, gotVma, SymCode), (ghcColdTableSymbol, constVma, SymRodata)]
+  let trie = buildTrie entry (liEntryVma img)
+  if B.length trie /= trieLenGuess
+    then Left "emitMachOWithGot: exports-trie size drift (address width changed)"
+    else Right ()
+  entryCodeOff <- maybe (Left "emitMachOWithGot: entry atom missing") Right (lookup entry [(e, paCodeOff p) | p <- liPlaced img, e <- atomExports (paAtom p)])
+  let liNames = [n | (n, _, _) <- liSymbols img]
+      toSect n v k
+        | n == ghcEntryGotSymbol = (n, gotVma, nsectsText + 1)
+        | n == ghcColdTableSymbol = (n, constVma, if hasRodata then 3 else 2)
+        | k == SymRodata = (n, v, 2)
+        | otherwise = (n, v, 1)
+      fullSyms =
+        [toSect n v k | (n, v, k) <- liSymbols img]
+          ++ [(ghcEntryGotSymbol, gotVma, nsectsText + 1) | ghcEntryGotSymbol `notElem` liNames]
+          ++ [(ghcColdTableSymbol, constVma, if hasRodata then 3 else 2) | ghcColdTableSymbol `notElem` liNames]
+  if map (\(n, _, _) -> n) fullSyms /= fullNames
+    then Left "emitMachOWithGot: symbol order drift"
+    else Right ()
+  slotVmas <- mapM (\s -> maybe (Left ("emitMachOWithGot: unresolvable GOT symbol: " ++ s)) Right (lookup s [(n, v) | (n, v, _) <- fullSyms])) gotSyms
+  let gotBytes = buildGotSlots slotVmas
+      symtab = buildSymtabGot fullSyms strtab
+      linkPrefix =
+        B.concat
+          [ trie
+          , B.replicate (symOff - B.length trie) 0
+          , symtab
+          , strtab
+          , B.replicate (sigDataOff - strOff - strLen) 0
+          ]
+      hdr0 =
+        buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rodataLen coldLen gotSize textVma rodataVma constVma gotVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLenGuess (entryCodeOff + textOff) rebaseAbs rebaseLen linkeditLen B.empty
+  if B.length hdr0 /= hdrSize
+    then Left "emitMachOWithGot: header size mismatch (load-command accounting drift)"
+    else Right ()
+  let preSig0 =
+        B.concat
+          [ hdr0
+          , B.replicate (textOff - B.length hdr0) 0
+          , liCode img
+          , B.replicate (rodataOff - textOff - B.length (liCode img)) 0
+          , liRodata img
+          , B.replicate (constOff - rodataOff - B.length (liRodata img)) 0
+          , coldBytes
+          , B.replicate (dataOff - constOff - coldLen) 0
+          , gotBytes
+          , B.replicate (machOSegAlign - gotSize) 0
+          ]
+      uuid = B.take 16 (sha256 preSig0)
+      hdr =
+        buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rodataLen coldLen gotSize textVma rodataVma constVma gotVma nsyms (symOff + sigOff) (strOff + sigOff) strLen (sigDataOff + sigOff) sigSize trieLenGuess (entryCodeOff + textOff) rebaseAbs rebaseLen linkeditLen uuid
+      preSig =
+        B.concat
+          [ hdr
+          , B.replicate (textOff - B.length hdr) 0
+          , liCode img
+          , B.replicate (rodataOff - textOff - B.length (liCode img)) 0
+          , liRodata img
+          , B.replicate (constOff - rodataOff - B.length (liRodata img)) 0
+          , coldBytes
+          , B.replicate (dataOff - constOff - coldLen) 0
+          , gotBytes
+          , B.replicate (machOSegAlign - gotSize) 0
+          ]
+  if B.length preSig /= sigOff
+    then Left "emitMachOWithGot: pre-signature size mismatch"
+    else Right ()
+  let hashes = [sha256 (B.take 4096 (B.drop (4096 * i) preSig)) | i <- [0 .. nSlots - 1]]
+      cd = buildCodedir sigOff identBytes identPad nSlots hashes
+      -- NOTE: code-signing blobs are big-endian (Apple network order) even
+      -- though the surrounding Mach-O structures are little-endian.
+      superblob = B.concat [word32be csMagicSuperblob, word32be (fromIntegral (20 + B.length cd)), word32be 1, word32be 0, word32be 20, cd]
+  Right (B.concat [preSig, linkPrefix, superblob, rebase])
+  where
+    requireDarwin a =
+      if atomArch a /= DarwinArm64
+        then Left ("emitMachOWithGot: non-DarwinArm64 atom: " ++ atomId a)
+        else Right ()
+    word32be = BL.toStrict . BB.toLazyByteString . BB.word32BE
+
+-- | @LC_SYMTAB@ contents over an explicit @(name, vma, section)@ table (the
+-- section is the 1-based consecutive section number across segments).
+buildSymtabGot :: [(String, Word64, Int)] -> B.ByteString -> B.ByteString
+buildSymtabGot syms _ = B.concat (go 1 syms)
+  where
+    go _ [] = []
+    go off ((n, v, s) : rest) =
+      B.concat [word32le (fromIntegral off), B.pack [0x0F, fromIntegral s, 0, 0], word64le v]
+        : go (off + length n + 1) rest
+    word32le w = BL.toStrict (BB.toLazyByteString (BB.word32LE w))
+    word64le w = BL.toStrict (BB.toLazyByteString (BB.word64LE w))
+
+-- | Classic @LC_DYLD_INFO_ONLY@ pointer-rebase opcodes covering @n@
+-- contiguous 8-byte @__got@ slots at @__DATA@ offset 0:
+-- @SET_TYPE(pointer)@, @SET_SEGMENT_AND_OFFSET(2, 0)@, one
+-- @DO_REBASE_IMM_TIMES@ (or @DO_REBASE_ULEB_TIMES@ past 15 slots), @DONE@.
+-- dyld adds the ASLR slide at load, so the absolute entry addresses in the
+-- slots stay correct under PIE without touching @__TEXT@. Segment index 2
+-- is @__DATA@ (@__PAGEZERO@ = 0, @__TEXT@ = 1).
+gotRebaseBytesFor :: Int -> B.ByteString
+gotRebaseBytesFor n
+  | n <= 0 = B.singleton 0x00
+  | n < 16 = B.pack [0x11, 0x22, 0x00, 0x50 .|. fromIntegral n, 0x00]
+  | otherwise = B.concat [B.pack [0x11, 0x22, 0x00, 0x60], uleb128 (fromIntegral n), B.singleton 0x00]
+
+-- | All 14 load commands plus the 32-byte header for 'emitMachOWithGot':
+-- identical to 'buildHeaders' except @__TEXT@ carries @__const@, a second
+-- @__DATA@ segment carries @__got@, and @LC_DYLD_INFO_ONLY@ points at the
+-- pointer-rebase opcodes. Kept as a deliberate copy so 'buildHeaders' (and
+-- hence 'emitMachO') stays byte-identical.
+buildHeadersGot
+  :: Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Word64 -> Word64 -> Word64 -> Word64 -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> B.ByteString -> B.ByteString
+buildHeadersGot nsectsText textOff rodataOff constOff dataOff sigOff codeLen rodataLen coldLen gotSize textVma rodataVma constVma gotVma nsyms symAbs strAbs strLen sigAbs sigSize trieLen entryOff rebaseAbs rebaseSize linkeditLen uuid =
+  BL.toStrict
+    ( BB.toLazyByteString
+        ( mconcat
+            [ BB.word32LE mhMagic64
+            , BB.word32LE cpuArm64
+            , BB.word32LE 0 -- cpusubtype: CPU_SUBTYPE_ARM64_ALL
+            , BB.word32LE mhExecute
+            , BB.word32LE (fromIntegral ncmds)
+            , BB.word32LE (fromIntegral sizeofcmds)
+            , BB.word32LE mhFlags
+            , BB.word32LE 0 -- reserved
+            -- LC_SEGMENT_64 __PAGEZERO
+            , BB.word32LE lcSegment64
+            , BB.word32LE 72
+            , putStrPadded 16 "__PAGEZERO"
+            , BB.word64LE 0
+            , BB.word64LE machOBase -- vmsize 0x100000000
+            , BB.word64LE 0
+            , BB.word64LE 0
+            , BB.word32LE 0
+            , BB.word32LE 0
+            , BB.word32LE 0
+            , BB.word32LE 0
+            -- LC_SEGMENT_64 __TEXT
+            , BB.word32LE lcSegment64
+            , BB.word32LE (fromIntegral (72 + 80 * nsectsText))
+            , putStrPadded 16 "__TEXT"
+            , BB.word64LE machOBase
+            , BB.word64LE (fromIntegral dataOff) -- vmsize
+            , BB.word64LE 0 -- fileoff
+            , BB.word64LE (fromIntegral dataOff) -- filesize
+            , BB.word32LE 5 -- maxprot R-X
+            , BB.word32LE 5 -- initprot R-X
+            , BB.word32LE (fromIntegral nsectsText)
+            , BB.word32LE 0 -- flags
+            -- section_64 __text
+            , putStrPadded 16 "__text"
+            , putStrPadded 16 "__TEXT"
+            , BB.word64LE textVma
+            , BB.word64LE (fromIntegral codeLen)
+            , BB.word32LE (fromIntegral textOff)
+            , BB.word32LE 2 -- align: 2^2
+            , BB.word32LE 0 -- reloff
+            , BB.word32LE 0 -- nreloc
+            , BB.word32LE 0x80000400 -- PURE_INSTRUCTIONS | SOME_INSTRUCTIONS
+            , BB.word32LE 0
+            , BB.word32LE 0
+            , BB.word32LE 0
+            -- section_64 __cstring (only when rodata is present)
+            , if rodataLen > 0
+                then
+                  mconcat
+                    [ putStrPadded 16 "__cstring"
+                    , putStrPadded 16 "__TEXT"
+                    , BB.word64LE rodataVma
+                    , BB.word64LE (fromIntegral rodataLen)
+                    , BB.word32LE (fromIntegral rodataOff)
+                    , BB.word32LE 0 -- align: 2^0
+                    , BB.word32LE 0
+                    , BB.word32LE 0
+                    , BB.word32LE 0x2 -- S_CSTRING_LITERALS
+                    , BB.word32LE 0
+                    , BB.word32LE 0
+                    , BB.word32LE 0
+                    ]
+                else mempty
+            -- section_64 __const (cold info-table side array, never executed)
+            , putStrPadded 16 "__const"
+            , putStrPadded 16 "__TEXT"
+            , BB.word64LE constVma
+            , BB.word64LE (fromIntegral coldLen)
+            , BB.word32LE (fromIntegral constOff)
+            , BB.word32LE 3 -- align: 2^3
+            , BB.word32LE 0 -- reloff
+            , BB.word32LE 0 -- nreloc
+            , BB.word32LE 0x0 -- S_REGULAR
+            , BB.word32LE 0
+            , BB.word32LE 0
+            , BB.word32LE 0
+            -- LC_SEGMENT_64 __DATA
+            , BB.word32LE lcSegment64
+            , BB.word32LE (72 + 80)
+            , putStrPadded 16 "__DATA"
+            , BB.word64LE (machOBase + fromIntegral dataOff)
+            , BB.word64LE (fromIntegral machOSegAlign) -- vmsize one page
+            , BB.word64LE (fromIntegral dataOff) -- fileoff
+            , BB.word64LE (fromIntegral machOSegAlign) -- filesize one page
+            , BB.word32LE 3 -- maxprot RW-
+            , BB.word32LE 3 -- initprot RW-
+            , BB.word32LE 1 -- nsects
+            , BB.word32LE 0 -- flags
+            -- section_64 __got
+            , putStrPadded 16 "__got"
+            , putStrPadded 16 "__DATA"
+            , BB.word64LE gotVma
+            , BB.word64LE (fromIntegral gotSize)
+            , BB.word32LE (fromIntegral dataOff)
+            , BB.word32LE 3 -- align: 2^3
+            , BB.word32LE 0 -- reloff
+            , BB.word32LE 0 -- nreloc
+            , BB.word32LE 0x0 -- S_REGULAR
+            , BB.word32LE 0
+            , BB.word32LE 0
+            , BB.word32LE 0
+            -- LC_SEGMENT_64 __LINKEDIT
+            , BB.word32LE lcSegment64
+            , BB.word32LE 72
+            , putStrPadded 16 "__LINKEDIT"
+            , BB.word64LE (machOBase + fromIntegral sigOff)
+            , BB.word64LE (fromIntegral (alignUp linkeditLen machOSegAlign)) -- vmsize
+            , BB.word64LE (fromIntegral sigOff) -- fileoff
+            , BB.word64LE (fromIntegral linkeditLen) -- filesize
+            , BB.word32LE 1 -- maxprot R--
+            , BB.word32LE 1 -- initprot R--
+            , BB.word32LE 0 -- nsects
+            , BB.word32LE 0 -- flags
+            -- LC_DYLD_INFO_ONLY (pointer rebase for the __got slots only)
+            , BB.word32LE lcDyldInfoOnly
+            , BB.word32LE 48
+            , BB.word32LE (fromIntegral rebaseAbs)
+            , BB.word32LE (fromIntegral rebaseSize)
+            , putZeros 32
+            -- LC_DYLD_EXPORTS_TRIE
+            , BB.word32LE lcDyldExportsTrie
+            , BB.word32LE 16
+            , BB.word32LE (fromIntegral sigOff) -- dataoff (LINKEDIT start)
+            , BB.word32LE (fromIntegral trieLen) -- datasize
+            -- LC_SYMTAB
+            , BB.word32LE lcSymtab
+            , BB.word32LE 24
+            , BB.word32LE (fromIntegral symAbs)
+            , BB.word32LE (fromIntegral nsyms)
+            , BB.word32LE (fromIntegral strAbs)
+            , BB.word32LE (fromIntegral strLen)
+            -- LC_DYSYMTAB (all symbols are external definitions)
+            , BB.word32LE lcDysymtab
+            , BB.word32LE 80
+            , BB.word32LE 0 -- ilocalsym
+            , BB.word32LE 0 -- nlocalsym
+            , BB.word32LE 0 -- iextdefsym
+            , BB.word32LE (fromIntegral nsyms) -- nextdefsym
+            , BB.word32LE (fromIntegral nsyms) -- iundefsym
+            , BB.word32LE 0 -- nundefsym
+            , putZeros 48
+            -- LC_LOAD_DYLINKER
+            , BB.word32LE lcLoadDylinker
+            , BB.word32LE (fromIntegral (12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8))
+            , BB.word32LE 12
+            , putStrPadded (alignUp (length ("/usr/lib/dyld" :: String) + 1) 8) "/usr/lib/dyld"
+            -- LC_UUID (content-hash derived; zero while hashing)
+            , BB.word32LE lcUuid
+            , BB.word32LE 24
+            , BB.byteString (B.take 16 (B.concat [uuid, B.replicate 16 0]))
+            -- LC_BUILD_VERSION (macOS 11.0 min, 14.0 SDK)
+            , BB.word32LE lcBuildVersion
+            , BB.word32LE 24
+            , BB.word32LE 1 -- PLATFORM_MACOS
+            , BB.word32LE 0x0B0000 -- minos 11.0.0
+            , BB.word32LE 0x0E0000 -- sdk 14.0.0
+            , BB.word32LE 0 -- ntools
+            -- LC_MAIN
+            , BB.word32LE lcMain
+            , BB.word32LE 24
+            , BB.word64LE (fromIntegral entryOff)
+            , BB.word64LE 0 -- stacksize
+            -- LC_LOAD_DYLIB libSystem
+            , BB.word32LE lcLoadDylib
+            , BB.word32LE (fromIntegral (24 + alignUp (length ("/usr/lib/libSystem.B.dylib" :: String) + 1) 8))
+            , BB.word32LE 24
+            , BB.word32LE 2 -- timestamp
+            , BB.word32LE ((1345 `shiftL` 16) .|. (0 `shiftL` 8) .|. 0) -- current_version
+            , BB.word32LE ((1 `shiftL` 16) .|. (0 `shiftL` 8) .|. 0) -- compatibility_version
+            , putStrPadded (alignUp (length ("/usr/lib/libSystem.B.dylib" :: String) + 1) 8) "/usr/lib/libSystem.B.dylib"
+            -- LC_CODE_SIGNATURE
+            , BB.word32LE lcCodeSignature
+            , BB.word32LE 16
+            , BB.word32LE (fromIntegral sigAbs)
+            , BB.word32LE (fromIntegral sigSize)
+            ]
+        )
+    )
+  where
+    dylinkerSize = 12 + alignUp (length ("/usr/lib/dyld" :: String) + 1) 8
+    dylibSize = 24 + alignUp (length ("/usr/lib/libSystem.B.dylib" :: String) + 1) 8
+    ncmds = (14 :: Int)
+    sizeofcmds =
+      72 + (72 + 80 * nsectsText) + (72 + 80) + 72 + 48 + 16 + 24 + 80
+        + dylinkerSize
+        + 24
+        + 24
+        + 24
+        + dylibSize
+        + 16
+
+-- ------------------------------------------------------------ GOT slot hot-swap
+
+-- | Rewrite one 8-byte @__DATA,__got@ slot of an 'emitMachOWithGot' image
+-- and re-sign ONLY the affected 4 KB @LC_CODE_SIGNATURE@ page with
+-- 'MstgCasHasher.sha256'. @__TEXT@ bytes are never modified, so entry
+-- dispatch can be retargeted in well under half a millisecond. 'Left' on a
+-- bad magic, a missing @__DATA,__got@ or signature, an out-of-bounds slot,
+-- a non-multiple-of-8 section size, or a slot outside the signed prefix.
+patchGotSlotInMachO :: Int -> Word64 -> B.ByteString -> Either String B.ByteString
+patchGotSlotInMachO idx vma img = do
+  (gotOff, gotSize) <- findGotSection img
+  if gotSize `mod` 8 /= 0
+    then Left "patchGotSlotInMachO: __got size is not a multiple of 8"
+    else Right ()
+  if idx < 0 || idx * 8 + 8 > gotSize
+    then Left "patchGotSlotInMachO: slot out of bounds"
+    else Right ()
+  (hashBase, nSlots, codeLimit) <- findGotSigInfo img
+  let slotOff = gotOff + idx * 8
+      page = slotOff `div` 4096
+  if slotOff + 8 > codeLimit
+    then Left "patchGotSlotInMachO: slot outside codeLimit"
+    else Right ()
+  if page < 0 || page >= nSlots
+    then Left "patchGotSlotInMachO: page outside code slots"
+    else Right ()
+  spliced <- spliceGot img slotOff (buildGotSlots [vma])
+  let pageStart = page * 4096
+      pageEnd = min (pageStart + 4096) codeLimit
+      digest = sha256 (B.take (pageEnd - pageStart) (B.drop pageStart spliced))
+  spliceGot spliced (hashBase + page * 32) digest
+
+-- | File offset and byte size of @__DATA,__got@.
+findGotSection :: B.ByteString -> Either String (Int, Int)
+findGotSection bs = do
+  magic <- gotL32 bs 0
+  if magic /= 0xFEEDFACF
+    then Left "patchGotSlotInMachO: bad magic"
+    else Right ()
+  ncmds <- gotL32 bs 16
+  goSeg 32 ncmds
+  where
+    goSeg _ 0 = Left "patchGotSlotInMachO: no __DATA segment"
+    goSeg off n = do
+      cmd <- gotL32 bs off
+      size <- gotL32 bs (off + 4)
+      if size < 8 || off + size > B.length bs
+        then Left "patchGotSlotInMachO: bad load-command size"
+        else
+          if cmd /= 0x19
+            then goSeg (off + size) (n - 1)
+            else do
+              name <- gotBs bs (off + 8) 16
+              nsects <- gotL32 bs (off + 64)
+              if B.take 6 name /= B.pack (map (fromIntegral . fromEnum) ("__DATA" :: String))
+                then goSeg (off + size) (n - 1)
+                else goSect (off + 72) nsects
+    goSect _ 0 = Left "patchGotSlotInMachO: no __got section"
+    goSect off n = do
+      name <- gotBs bs off 16
+      if B.take 5 name /= B.pack (map (fromIntegral . fromEnum) ("__got" :: String))
+        then goSect (off + 80) (n - 1)
+        else do
+          fileOff <- gotL32 bs (off + 48)
+          size <- gotL64 bs (off + 40)
+          Right (fileOff, fromIntegral size)
+
+-- | @(hashBase, nSlots, codeLimit)@ of the @LC_CODE_SIGNATURE@ blob:
+-- absolute file offset of the first page digest, slot count, and covered
+-- prefix length. Same shape as 'findSigInfo', tagged for this entry point.
+findGotSigInfo :: B.ByteString -> Either String (Int, Int, Int)
+findGotSigInfo bs = do
+  ncmds <- gotL32 bs 16
+  (dataoff, datasize) <- go 32 ncmds
+  if dataoff < 0 || datasize < 20 || dataoff + datasize > B.length bs
+    then Left "patchGotSlotInMachO: signature blob out of bounds"
+    else Right ()
+  superMagic <- gotB32 bs dataoff
+  if superMagic /= 0xFADE0CC0
+    then Left "patchGotSlotInMachO: bad SuperBlob magic"
+    else Right ()
+  slotType <- gotB32 bs (dataoff + 12)
+  if slotType /= 0
+    then Left "patchGotSlotInMachO: expected CodeDirectory at slot 0"
+    else Right ()
+  slotOff <- gotB32 bs (dataoff + 16)
+  let cd = dataoff + slotOff
+  cdMagic <- gotB32 bs cd
+  if cdMagic /= 0xFADE0C02
+    then Left "patchGotSlotInMachO: bad CodeDirectory magic"
+    else Right ()
+  hashOff <- gotB32 bs (cd + 16)
+  nSlots <- gotB32 bs (cd + 28)
+  codeLimit <- gotB32 bs (cd + 32)
+  let hashBase = cd + hashOff
+  if hashBase < 0 || hashBase + nSlots * 32 > B.length bs
+    then Left "patchGotSlotInMachO: page hashes out of bounds"
+    else Right ()
+  if nSlots <= 0 || codeLimit <= 0
+    then Left "patchGotSlotInMachO: implausible code slots"
+    else Right ()
+  Right (hashBase, nSlots, codeLimit)
+  where
+    go _ 0 = Left "patchGotSlotInMachO: no LC_CODE_SIGNATURE"
+    go off n = do
+      cmd <- gotL32 bs off
+      size <- gotL32 bs (off + 4)
+      if size < 8 || off + size > B.length bs
+        then Left "patchGotSlotInMachO: bad load-command size"
+        else
+          if cmd /= 0x1D
+            then go (off + size) (n - 1)
+            else do
+              dataoff <- gotL32 bs (off + 8)
+              datasize <- gotL32 bs (off + 12)
+              Right (dataoff, datasize)
+
+-- | Little-endian 32-bit reader for GOT-image header parsing.
+gotL32 :: B.ByteString -> Int -> Either String Int
+gotL32 bs off
+  | off < 0 || off + 4 > B.length bs = Left "patchGotSlotInMachO: header out of bounds (u32)"
+  | otherwise =
+      Right
+        ( fromIntegral (B.index bs off)
+            + fromIntegral (B.index bs (off + 1)) * 256
+            + fromIntegral (B.index bs (off + 2)) * 65536
+            + fromIntegral (B.index bs (off + 3)) * 16777216
+        )
+
+-- | Big-endian 32-bit reader (code-signing blobs are network order).
+gotB32 :: B.ByteString -> Int -> Either String Int
+gotB32 bs off
+  | off < 0 || off + 4 > B.length bs = Left "patchGotSlotInMachO: header out of bounds (u32be)"
+  | otherwise =
+      Right
+        ( fromIntegral (B.index bs off) * 16777216
+            + fromIntegral (B.index bs (off + 1)) * 65536
+            + fromIntegral (B.index bs (off + 2)) * 256
+            + fromIntegral (B.index bs (off + 3))
+        )
+
+-- | Little-endian 64-bit reader for GOT-image header parsing.
+gotL64 :: B.ByteString -> Int -> Either String Word64
+gotL64 bs off = do
+  lo <- gotL32 bs off
+  hi <- gotL32 bs (off + 4)
+  Right (fromIntegral lo + fromIntegral hi * 4294967296)
+
+-- | Raw byte-range reader for GOT-image header parsing.
+gotBs :: B.ByteString -> Int -> Int -> Either String B.ByteString
+gotBs bs off len
+  | off < 0 || len < 0 || off + len > B.length bs = Left "patchGotSlotInMachO: header out of bounds (bytes)"
+  | otherwise = Right (B.take len (B.drop off bs))
+
+-- | Overwrite @chunk@ bytes at @off@ (must match in length).
+spliceGot :: B.ByteString -> Int -> B.ByteString -> Either String B.ByteString
+spliceGot bs off chunk
+  | off < 0 || off + B.length chunk > B.length bs = Left "patchGotSlotInMachO: splice out of bounds"
+  | otherwise = Right (B.concat [B.take off bs, chunk, B.drop (off + B.length chunk) bs])

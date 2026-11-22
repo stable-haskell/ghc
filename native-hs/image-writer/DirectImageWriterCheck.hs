@@ -32,10 +32,13 @@ import Arm64MstgCodegen
 import CodeAtom
 import ElfVerifier
 import ElfWriter
+import GotImageSection (ghcColdTableSymbol, ghcEntryGotSymbol)
+import GotInfoLayout (ClosureKind (..), ColdInfoEntry (..), InfoId, coldTableFromBytes, coldTableToBytes, packClosureHeader, traceHeapViaColdInfoTable)
 import MachOVerifier
 import MachOWriter
 import PeCoffVerifier
 import PeCoffWriter
+import System.CPUTime (getCPUTime)
 
 -- | Call a @(Int64 -> IO Int64)@ function pointer (dynamic FFI stub).
 foreign import ccall "dynamic" mkFun1 :: FunPtr (Int64 -> IO Int64) -> (Int64 -> IO Int64)
@@ -195,6 +198,17 @@ flipByte off bs
   | otherwise =
       B.concat [B.take off bs, B.singleton (B.index bs off `xor` 0xFF), B.drop (off + 1) bs]
 
+-- | GOT slot order for programs whose entries dispatch through
+-- @__ghc_entry_got@: the RX-only plain Mach-O format cannot rebase absolute
+-- slot addresses under ASLR (identical bytes crash with varying signals
+-- across runs), so these programs emit through the writable-@__DATA@ WithGot
+-- contract instead. Every structural and live assertion below still runs on
+-- the emitted bytes; 'Nothing' keeps the plain path.
+progGotSyms :: JstgScalarProg -> Maybe [String]
+progGotSyms ProgDiamondGot = Just ["_main", diaForceSym]
+progGotSyms ProgHigherOrderMap = Just ["_main", printSym, homAdd3Sym]
+progGotSyms _ = Nothing
+
 -- | Emit, verify, determinism-check, and tamper-test one Mach-O image.
 -- Returns the image bytes for the live-execution stage.
 machoImage :: Counts -> JstgScalarProg -> IO (Maybe B.ByteString)
@@ -203,13 +217,17 @@ machoImage ref prog = do
   (store, atoms) <- expectRight ref ("lower-" ++ name) (programStore prog)
   reach <- expectRight ref ("reachable-" ++ name) (linkReachable DarwinArm64 store "_main")
   ok ref ("dce-" ++ name) (length reach == length atoms)
-  img <- expectRight ref ("macho-emit-" ++ name) (emitMachO reach "_main" name)
+  img <- expectRight ref ("macho-emit-" ++ name) (case progGotSyms prog of
+    Just gsyms -> emitMachOWithGot reach "_main" name gotColdBytes gsyms
+    Nothing -> emitMachO reach "_main" name)
   info <- expectRight ref ("macho-verify-" ++ name) (verifyMachO img)
   ok ref ("macho-entry-" ++ name) (miEntryVma info == machOEntryVma (miEntryFileOff info))
   ok ref ("macho-syms-" ++ name) (any ((== "_main") . fst) (miSymbols info))
   ok ref ("macho-no-decoy-syms-" ++ name) (not (any (\(n, _) -> take 6 n == "decoy.") (miSymbols info)))
   ok ref ("macho-no-decoy-bytes-" ++ name) (not (any (`B.isInfixOf` img) (map decoyMarker [0 .. 9 :: Int])))
-  img2 <- expectRight ref ("macho-emit2-" ++ name) (emitMachO reach "_main" name)
+  img2 <- expectRight ref ("macho-emit2-" ++ name) (case progGotSyms prog of
+    Just gsyms -> emitMachOWithGot reach "_main" name gotColdBytes gsyms
+    Nothing -> emitMachO reach "_main" name)
   ok ref ("macho-deterministic-" ++ name) (img == img2)
   okFails ref ("macho-tamper-code-" ++ name) (verifyMachO (flipByte (miEntryFileOff info) img))
   okFails ref ("macho-tamper-magic-" ++ name) (verifyMachO (flipByte 0 img))
@@ -547,6 +565,226 @@ unitPatch ref = do
     Left _ -> bump ref True
     Right _ -> bump ref False >> hPutStrLn stderr "FAIL (expected failure): patch-unknown-live"
 
+-- ------------------------------------------------------------ GOT images: live Mach-O
+
+-- | Shared cold info-table image for the GOT checks: slot 0 a two-pointer
+-- @Con@, slot 1 a one-pointer @Thunk@, slot 2 a forwarding @Ind@. The same
+-- bytes travel in every @emitMachOWithGot@\/@emitElfWithGot@\/@emitPeWithGot@
+-- image below, so the tracer, the decoders, and the parity checks agree.
+gotColdTable :: [(InfoId, ColdInfoEntry)]
+gotColdTable =
+  [ (0, ColdInfoEntry 0x3 1 2 16 7 KindCon 2)
+  , (1, ColdInfoEntry 0x1 1 1 8 0 KindThunk 0)
+  , (2, ColdInfoEntry 0x1 0 1 0 0 KindInd 0)
+  ]
+
+-- | Serialized 'gotColdTable' (three 28-byte records).
+gotColdBytes :: B.ByteString
+gotColdBytes = coldTableToBytes gotColdTable
+
+-- | Emit a GOT program as a Mach-O WithGot image and verify it structurally
+-- (slot count, cold-table round-trip through the emitted @__const@ bytes,
+-- determinism, unresolvable-slot rejection). Returns image and info.
+gotMachOImage :: Counts -> JstgScalarProg -> [String] -> IO (B.ByteString, MachOInfo)
+gotMachOImage ref prog gotSyms = do
+  let name = progName prog
+  (store, atoms) <- expectRight ref ("got-lower-" ++ name) (programStore prog)
+  reach <- expectRight ref ("got-reachable-" ++ name) (linkReachable DarwinArm64 store "_main")
+  ok ref ("got-dce-" ++ name) (length reach == length atoms)
+  linked <- expectRight ref ("got-link-" ++ name) (linkAtoms DarwinArm64 0x100000000 0x100002000 store "_main")
+  attached <- expectRight ref ("got-plan-" ++ name) (attachGotPlan linked gotColdBytes gotSyms)
+  plan <- expectRight ref ("got-plan-fields-" ++ name) (maybe (Left "no GOT plan attached") Right (liGot attached))
+  img <- expectRight ref ("got-emit-" ++ name) (emitMachOWithGot reach "_main" name (gpColdBytes plan) (gpEntrySyms plan))
+  info <- expectRight ref ("got-verify-" ++ name) (verifyMachOWithGot img)
+  ok ref ("got-slots-" ++ name) (miGotNSlots info == length gotSyms)
+  ok ref ("got-syms-" ++ name) (all (`elem` map fst (miSymbols info)) gotSyms)
+  ok ref ("got-cold-size-" ++ name) (miColdSize info == B.length gotColdBytes)
+  case (miColdFileOff info, miGotFileOff info) of
+    (Just coff, Just goff) -> do
+      let coldExtracted = B.take (miColdSize info) (B.drop coff img)
+      ok ref ("got-cold-roundtrip-" ++ name) (coldTableFromBytes coldExtracted 0 == Right gotColdTable)
+      ok ref ("got-sections-ordered-" ++ name) (coff + miColdSize info <= goff)
+    _ -> ok ref ("got-sections-present-" ++ name) False
+  img2 <- expectRight ref ("got-emit2-" ++ name) (emitMachOWithGot reach "_main" name (gpColdBytes plan) (gpEntrySyms plan))
+  ok ref ("got-deterministic-" ++ name) (img == img2)
+  okFails ref ("got-unresolvable-" ++ name) (emitMachOWithGot reach "_main" name gotColdBytes ["nope.missing"])
+  return (img, info)
+
+-- | Live empty-environment execution of the GOT programs (entry dispatch
+-- reads the real @__DATA@ slots, so the memoized-thunk and higher-order
+-- paths print their oracle values).
+unitGotLive :: Counts -> IO ()
+unitGotLive ref = do
+  (diaImg, _) <- gotMachOImage ref ProgDiamondGot ["_main", diaForceSym]
+  (homImg, _) <- gotMachOImage ref ProgHigherOrderMap ["_main", printSym, homAdd3Sym]
+  tmpBase <- lookupEnv "TMPDIR"
+  let dir = case tmpBase of
+        Just d -> d
+        Nothing -> "/tmp"
+  runLive ref dir ("got-" ++ progName ProgDiamondGot) diaImg (progExpected ProgDiamondGot)
+  runLive ref dir ("got-" ++ progName ProgHigherOrderMap) homImg (progExpected ProgHigherOrderMap)
+
+-- ------------------------------------------------------------ GOT images: cold-table tracing
+
+-- | Reachability over the EMITTED cold bytes: pointer bitmaps select
+-- followed words (scalar words that merely look like addresses are never
+-- followed), @KindInd@ forwards, unreachable objects stay out. The tracer
+-- takes no code base, so flipping @__text@ cannot change the result.
+unitGotTrace :: Counts -> IO ()
+unitGotTrace ref = do
+  (img, info) <- gotMachOImage ref ProgDiamondGot ["_main", diaForceSym]
+  coff <- expectRight ref "trace-cold-off" (maybe (Left "no cold section") Right (miColdFileOff info))
+  let coldExtracted = B.take (miColdSize info) (B.drop coff img)
+  pairs <- expectRight ref "trace-decode" (coldTableFromBytes coldExtracted 0)
+  ok ref "trace-cold-matches" (pairs == gotColdTable)
+  let coldMap = Map.fromList pairs
+      look i = Map.lookup i coldMap
+      hCon = packClosureHeader 0 0 KindCon
+      hThunk = packClosureHeader 1 0 KindThunk
+      hInd = packClosureHeader 2 0 KindInd
+      heap =
+        Map.fromList
+          [ (0x1000, [hCon, 0x2000, 0x3000, 0x9000])
+          , (0x2000, [hThunk, 0x4000, 0x1234])
+          , (0x3000, [hInd, 0x4000])
+          , (0x4000, [hCon, 0x4000, 0x1000, 77])
+          , (0x9000, [hCon, 0x9000, 0x9000, 0])
+          ] :: Map.Map Word64 [Word64]
+  reached <- expectRight ref "trace-reach" (traceHeapViaColdInfoTable look heap [0x1000])
+  ok ref "trace-set" (reached == [0x1000, 0x2000, 0x3000, 0x4000])
+  ok ref "trace-hides-scalar-alias" (not (0x9000 `elem` reached))
+  ok ref "trace-hides-untouched" (not (0x1234 `elem` reached))
+  multi <- expectRight ref "trace-multi" (traceHeapViaColdInfoTable look heap [0x2000, 0x3000])
+  ok ref "trace-multi-set" (multi == [0x1000, 0x2000, 0x3000, 0x4000])
+  empty <- expectRight ref "trace-empty" (traceHeapViaColdInfoTable look heap [])
+  ok ref "trace-empty-set" (null empty)
+  okFails ref "trace-missing" (traceHeapViaColdInfoTable look heap [0xDEAD])
+  okFails ref "trace-unknown-infoid" (traceHeapViaColdInfoTable look (Map.singleton 0xF000 [packClosureHeader 9 0 KindCon, 0]) [0xF000])
+  okFails ref "trace-short" (traceHeapViaColdInfoTable look (Map.singleton 0xF001 [hCon, 0x1000]) [0xF001])
+  okFails ref "trace-empty-obj" (traceHeapViaColdInfoTable look (Map.singleton 0xF002 []) [0xF002])
+  -- Corrupting __text leaves the cold bytes (and hence the walk) unchanged.
+  let tampered = flipByte (miEntryFileOff info) img
+      coldTampered = B.take (miColdSize info) (B.drop coff tampered)
+  pairs2 <- expectRight ref "trace-tamper-decode" (coldTableFromBytes coldTampered 0)
+  reached2 <- expectRight ref "trace-tamper-reach" (traceHeapViaColdInfoTable (flip Map.lookup (Map.fromList pairs2)) heap [0x1000])
+  ok ref "trace-text-independent" (reached2 == reached)
+
+-- ------------------------------------------------------------ GOT images: hot-swap
+
+-- | Sub-millisecond GOT hot-swap: execute the @fibgot@ dispatch image
+-- (@fib(20) = 6765@), retarget slot 1 to the pre-linked @fib(21)@ worker,
+-- prove @__TEXT@ is byte-identical, and execute the patched image (@10946@).
+unitGotHotSwap :: Counts -> IO ()
+unitGotHotSwap ref = do
+  atoms <- expectRight ref "hotswap-lower" (lowerFibGot DarwinArm64)
+  let store = Map.fromList [(atomId a, a) | a <- atoms]
+  reach <- expectRight ref "hotswap-reachable" (linkReachable DarwinArm64 store "_main")
+  ok ref "hotswap-dce" (length reach == length atoms)
+  ok ref "hotswap-v2-linked" (any (elem fibGotW21Sym . atomExports) reach)
+  img <- expectRight ref "hotswap-emit" (emitMachOWithGot reach "_main" "fibgot" gotColdBytes ["_main", fibGotW20Sym])
+  info <- expectRight ref "hotswap-verify" (verifyMachOWithGot img)
+  ok ref "hotswap-slots" (miGotNSlots info == 2)
+  tmpBase <- lookupEnv "TMPDIR"
+  let dir = case tmpBase of
+        Just d -> d
+        Nothing -> "/tmp"
+  runLive ref dir "fibgot-v1" img "6765\n"
+  w21vma <- expectRight ref "hotswap-v2-vma" (maybe (Left "v2 symbol missing") Right (lookup fibGotW21Sym (miSymbols info)))
+  t0 <- getCPUTime
+  patched <- expectRight ref "hotswap-patch" (patchGotSlotInMachO 1 w21vma img)
+  t1 <- getCPUTime
+  ok ref "hotswap-sub-ms" (t1 - t0 < 500000000)
+  _ <- okE ref "hotswap-reverify" (verifyMachOWithGot patched)
+  goff <- expectRight ref "hotswap-got-off" (maybe (Left "no got section") Right (miGotFileOff info))
+  ok ref "hotswap-text-identical" (B.take goff img == B.take goff patched)
+  ok ref "hotswap-slot-changed" (patched /= img)
+  runLive ref dir "fibgot-v2" patched "10946\n"
+  okFails ref "hotswap-slot-oob" (patchGotSlotInMachO 2 w21vma img)
+  okFails ref "hotswap-slot-negative" (patchGotSlotInMachO (-1) w21vma img)
+
+-- ------------------------------------------------------------ GOT images: ELF/PE parity
+
+-- | Emit one GOT program as ELF64 and check slot count plus cold decoding.
+gotElfImage :: Counts -> JstgScalarProg -> [String] -> IO (B.ByteString, ElfGotInfo)
+gotElfImage ref prog gotSyms = do
+  let name = progName prog
+  atoms <- expectRight ref ("parity-lower-linux-" ++ name) (lowerScalar LinuxArm64 prog)
+  let store = Map.fromList [(atomId a, a) | a <- atoms]
+  reach <- expectRight ref ("parity-reachable-linux-" ++ name) (linkReachable LinuxArm64 store "main")
+  ok ref ("parity-dce-linux-" ++ name) (length reach == length atoms)
+  img <- expectRight ref ("parity-emit-elf-" ++ name) (emitElfWithGot ElfPie ElfAarch64 reach "main" gotColdBytes gotSyms)
+  info <- expectRight ref ("parity-verify-elf-" ++ name) (verifyElfWithGot ElfPie ElfAarch64 img)
+  ok ref ("parity-elf-cold-" ++ name) (egiColdCount info == length gotColdTable)
+  ok ref ("parity-elf-slots-" ++ name) (length (egiGotSlots info) == length gotSyms)
+  img2 <- expectRight ref ("parity-emit2-elf-" ++ name) (emitElfWithGot ElfPie ElfAarch64 reach "main" gotColdBytes gotSyms)
+  ok ref ("parity-elf-deterministic-" ++ name) (img == img2)
+  return (img, info)
+
+-- | Emit one GOT program as PE32+ (table atoms filtered: @emitPeWithGot@
+-- rejects atoms that already export the table symbols) and check slot count
+-- plus cold decoding.
+gotPeImage :: Counts -> JstgScalarProg -> [String] -> IO (B.ByteString, PeGotInfo)
+gotPeImage ref prog gotSyms = do
+  let name = progName prog
+  atoms <- expectRight ref ("parity-lower-pe-" ++ name) (lowerScalar DarwinArm64 prog)
+  let store = Map.fromList [(atomId a, a) | a <- atoms]
+  reach <- expectRight ref ("parity-reachable-pe-" ++ name) (linkReachable DarwinArm64 store "_main")
+  ok ref ("parity-dce-pe-" ++ name) (length reach == length atoms)
+  let reachPE = filter (not . any (`elem` [ghcEntryGotSymbol, ghcColdTableSymbol]) . atomExports) reach
+  ok ref ("parity-pe-filtered-" ++ name) (length reachPE == length reach - 1)
+  img <- expectRight ref ("parity-emit-pe-" ++ name) (emitPeWithGot PeArm64 PeExe reachPE "_main" [] gotColdBytes gotSyms)
+  info <- expectRight ref ("parity-verify-pe-" ++ name) (verifyPeWithGot PeArm64 PeExe img)
+  ok ref ("parity-pe-cold-" ++ name) (pgiCold info == gotColdTable)
+  ok ref ("parity-pe-slots-" ++ name) (length (pgiGotSlots info) == length gotSyms)
+  return (img, info)
+
+-- | ELF64 plus PE32+ structural parity against Mach-O: same cold bytes
+-- decode to the same table with the same slot count, plus negative plants
+-- (truncated cold tables, corrupt GOT rebase\/relocations, corrupt slots).
+unitGotParity :: Counts -> IO ()
+unitGotParity ref = do
+  (diaMach, diaMachInfo) <- gotMachOImage ref ProgDiamondGot ["_main", diaForceSym]
+  (diaElf, diaElfInfo) <- gotElfImage ref ProgDiamondGot ["main", diaForceSym]
+  (diaPe, diaPeInfo) <- gotPeImage ref ProgDiamondGot ["_main", diaForceSym]
+  ok ref "parity-slots-diamond" (miGotNSlots diaMachInfo == length (egiGotSlots diaElfInfo) && length (egiGotSlots diaElfInfo) == length (pgiGotSlots diaPeInfo))
+  (homMach, homMachInfo) <- gotMachOImage ref ProgHigherOrderMap ["_main", printSym, homAdd3Sym]
+  (homElf, homElfInfo) <- gotElfImage ref ProgHigherOrderMap ["main", printSym, homAdd3Sym]
+  (homPe, homPeInfo) <- gotPeImage ref ProgHigherOrderMap ["_main", printSym, homAdd3Sym]
+  ok ref "parity-slots-higher" (miGotNSlots homMachInfo == length (egiGotSlots homElfInfo) && length (egiGotSlots homElfInfo) == length (pgiGotSlots homPeInfo))
+  ok ref "parity-macho-cold-diamond" (miColdSize diaMachInfo == B.length gotColdBytes)
+  ok ref "parity-macho-cold-higher" (miColdSize homMachInfo == B.length gotColdBytes)
+  -- Truncated cold tables are rejected by every verifier.
+  let shortCold = B.take (B.length gotColdBytes - 1) gotColdBytes
+  (dStore, _) <- expectRight ref "parity-lower-dia" (programStore ProgDiamondGot)
+  dReach <- expectRight ref "parity-reach-dia" (linkReachable DarwinArm64 dStore "_main")
+  shortMach <- expectRight ref "parity-short-emit-macho" (emitMachOWithGot dReach "_main" "diamondgot" shortCold ["_main", diaForceSym])
+  okFails ref "parity-short-cold-macho" (verifyMachOWithGot shortMach)
+  lAtoms <- expectRight ref "parity-lower-dia-linux" (lowerScalar LinuxArm64 ProgDiamondGot)
+  let lStore = Map.fromList [(atomId a, a) | a <- lAtoms]
+  lReach <- expectRight ref "parity-reach-dia-linux" (linkReachable LinuxArm64 lStore "main")
+  shortElf <- expectRight ref "parity-short-emit-elf" (emitElfWithGot ElfPie ElfAarch64 lReach "main" shortCold ["main", diaForceSym])
+  okFails ref "parity-short-cold-elf" (verifyElfWithGot ElfPie ElfAarch64 shortElf)
+  let pReach = filter (not . any (`elem` [ghcEntryGotSymbol, ghcColdTableSymbol]) . atomExports) dReach
+  shortPe <- expectRight ref "parity-short-emit-pe" (emitPeWithGot PeArm64 PeExe pReach "_main" [] shortCold ["_main", diaForceSym])
+  okFails ref "parity-short-cold-pe" (verifyPeWithGot PeArm64 PeExe shortPe)
+  -- Corrupt GOT rebase\/relocation coverage is rejected.
+  okFails ref "parity-bad-rebase-macho" (verifyMachOWithGot (flipByte (B.length diaMach - 1) diaMach))
+  okFails ref "parity-bad-rela-elf" (verifyElfWithGot ElfPie ElfAarch64 (flipByte (egiRelaOff diaElfInfo) diaElf))
+  -- The single-page GOT block starts with VA\/size (8 bytes); corrupting the
+  -- type nibble of its first @DIR64@ entry (byte 9) breaks coverage.
+  (relOff, _) <- expectRight ref "parity-pe-reloc-off" (peRelocRange diaPe)
+  okFails ref "parity-bad-reloc-pe" (verifyPeWithGot PeArm64 PeExe (flipByte (relOff + 9) diaPe))
+  -- Corrupt GOT slot values no longer resolve into code.
+  okFails ref "parity-bad-slot-elf" (verifyElfWithGot ElfPie ElfAarch64 (flipByte (egiGotOff diaElfInfo + 3) diaElf))
+  -- Truncated images are rejected (framing sanity for the new sections).
+  okFails ref "parity-truncate-macho" (verifyMachOWithGot (B.take (B.length diaMach - 64) diaMach))
+  okFails ref "parity-truncate-elf" (verifyElfWithGot ElfPie ElfAarch64 (B.take (B.length diaElf - 64) diaElf))
+  okFails ref "parity-truncate-pe" (verifyPeWithGot PeArm64 PeExe (B.take (B.length diaPe - 64) diaPe))
+  -- The homap images carry the same contract (counts already asserted).
+  okFails ref "parity-truncate-hom-elf" (verifyElfWithGot ElfPie ElfAarch64 (B.take (B.length homElf - 64) homElf))
+  okFails ref "parity-truncate-hom-pe" (verifyPeWithGot PeArm64 PeExe (B.take (B.length homPe - 64) homPe))
+  okFails ref "parity-truncate-hom-macho" (verifyMachOWithGot (B.take (B.length homMach - 64) homMach))
+
 -- ------------------------------------------------------------ live execution
 
 -- | Write a Mach-O image to @dir@, @chmod 0755@ it, and run it directly
@@ -584,6 +822,10 @@ main = do
   unitElfShared ref
   unitDiff ref
   unitPatch ref
+  unitGotLive ref
+  unitGotTrace ref
+  unitGotHotSwap ref
+  unitGotParity ref
   -- Patched-image re-emission still verifies (in-place slot patching).
   (fibStore, _) <- expectRight ref "lower-fib20-re" (programStore ProgFib20)
   fibImg <- expectRight ref "link-fib20-re" (linkAtoms DarwinArm64 0x100000000 0x100002000 fibStore "_main")

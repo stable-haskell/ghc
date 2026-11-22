@@ -9,8 +9,10 @@
 module ElfVerifier
   ( ElfInfo (..)
   , ElfSharedInfo (..)
+  , ElfGotInfo (..)
   , verifyElf
   , verifyElfShared
+  , verifyElfWithGot
   ) where
 
 import qualified Data.ByteString as B
@@ -517,3 +519,257 @@ verifyElfShared machine bs = do
       t <- getU64 bs (base + j * 16)
       v <- getU64 bs (base + j * 16 + 8)
       Right (t, v)
+
+-- ------------------------------------------------------------ GOT images
+
+-- | Facts extracted from a verified GOT image. In addition to the entry
+-- VMA and symbols, the cold-table record count, the decoded @.got@ slot
+-- VMAs, and the file offsets plus entry count of @.rela.dyn@ are exposed
+-- so tamper probes can target the cold table and RELA coverage.
+data ElfGotInfo = ElfGotInfo
+  { egiEntry :: Word64
+  , egiSymbols :: [(String, Word64)]
+  , egiColdCount :: Int
+  , egiGotSlots :: [Word64]
+  , egiGotOff :: Int
+  , egiRelaOff :: Int
+  , egiRelaCount :: Int
+  }
+  deriving (Eq, Show)
+
+-- | Verify an executable produced by 'emitElfWithGot'.
+--
+-- Checks the shared executable skeleton (@PT_PHDR@, RX text @PT_LOAD@, R
+-- @PT_LOAD@ covering rodata through @.rela.dyn@, plus one RW @PT_LOAD@
+-- covering @.got@), the nine section headers, @.symtab@\/@.strtab@
+-- linkage, and entry containment in @.text@; then the GOT contract:
+--
+-- * @.rodata.ghc_info@ (@PROGBITS@, @SHF_ALLOC@) decodes record-wise as a
+--   cold info table (28 bytes per record, kind code 0-5, zero pad byte) --
+--   the same acceptance @coldTableFromBytes@ enforces, so a truncated
+--   cold table is rejected;
+-- * every @.got@ slot (@sh_entsize@ 8) resolves to a VMA inside @.text@;
+-- * @.rela.dyn@ carries exactly one @R_AARCH64_RELATIVE@ (aarch64) or
+--   @R_X86_64_RELATIVE@ (x86_64) entry per GOT slot, with @r_offset@
+--   equal to the slot address and @r_addend@ equal to the slot VMA --
+--   so any corrupt entry is rejected.
+verifyElfWithGot :: ElfKind -> ElfMachine -> B.ByteString -> Either String ElfGotInfo
+verifyElfWithGot kind machine bs = do
+  magic <- getBytes bs 0 4
+  expectEq "magic" (B.pack [0x7F, 0x45, 0x4C, 0x46]) magic
+  expectEq "class ELF64" 2 (B.index bs 4)
+  expectEq "data LSB" 1 (B.index bs 5)
+  expectEq "version" 1 (B.index bs 6)
+  eType <- getU16 bs 16
+  expectEq "e_type" (case kind of ElfPie -> 3; ElfExec -> 2) eType
+  eMachine <- getU16 bs 18
+  expectEq "e_machine" (case machine of ElfAarch64 -> 183; ElfX86_64 -> 62) eMachine
+  eEntry <- getU64 bs 24
+  ePhoff <- getU64 bs 32
+  eShoff <- getU64 bs 40
+  ePhentsize <- getU16 bs 54
+  ePhnum <- getU16 bs 56
+  eShentsize <- getU16 bs 58
+  eShnum <- getU16 bs 60
+  eShstrndx <- getU16 bs 62
+  expectEq "e_phentsize" 56 ePhentsize
+  expectEq "e_phnum" 4 ePhnum
+  expectEq "e_shentsize" 64 eShentsize
+  expectEq "e_shnum" 9 eShnum
+  expectEq "e_shstrndx" 8 eShstrndx
+  let totalLen = B.length bs
+      phAt i = fromIntegral ePhoff + i * 56
+      shAt i = fromIntegral eShoff + i * 64
+  if fromIntegral ePhoff + fromIntegral ePhnum * 56 > totalLen
+    then Left "elf-got: phdrs out of bounds"
+    else Right ()
+  if fromIntegral eShoff + fromIntegral eShnum * 64 > totalLen
+    then Left "elf-got: shdrs out of bounds"
+    else Right ()
+  -- Program headers: PT_PHDR, PT_LOAD RX, PT_LOAD R, PT_LOAD RW (.got).
+  phdrType <- getU32 bs (phAt 0)
+  expectEq "PT_PHDR" 6 phdrType
+  lrxType <- getU32 bs (phAt 1)
+  lrxFlags <- getU32 bs (phAt 1 + 4)
+  lrxOff <- getU64 bs (phAt 1 + 8)
+  lrxVma <- getU64 bs (phAt 1 + 16)
+  lrxFilesz <- getU64 bs (phAt 1 + 32)
+  lrxAlign <- getU64 bs (phAt 1 + 48)
+  expectEq "PT_LOAD text" 1 lrxType
+  expectEq "text flags R-X" 5 lrxFlags
+  expectEq "text p_align" 0x1000 lrxAlign
+  if lrxOff `mod` lrxAlign /= lrxVma `mod` lrxAlign
+    then Left "elf-got: text offset/vaddr misaligned"
+    else Right ()
+  lrType <- getU32 bs (phAt 2)
+  lrFlags <- getU32 bs (phAt 2 + 4)
+  lrOff <- getU64 bs (phAt 2 + 8)
+  lrVma <- getU64 bs (phAt 2 + 16)
+  lrFilesz <- getU64 bs (phAt 2 + 32)
+  lrAlign <- getU64 bs (phAt 2 + 48)
+  expectEq "PT_LOAD rodata" 1 lrType
+  expectEq "rodata flags R--" 4 lrFlags
+  expectEq "rodata p_align" 0x1000 lrAlign
+  if lrOff `mod` lrAlign /= lrVma `mod` lrAlign
+    then Left "elf-got: rodata offset/vaddr misaligned"
+    else Right ()
+  gotPtType <- getU32 bs (phAt 3)
+  gotPtFlags <- getU32 bs (phAt 3 + 4)
+  gotPtOff <- getU64 bs (phAt 3 + 8)
+  gotPtVma <- getU64 bs (phAt 3 + 16)
+  gotPtFilesz <- getU64 bs (phAt 3 + 32)
+  gotPtMemsz <- getU64 bs (phAt 3 + 40)
+  expectEq "PT_LOAD got" 1 gotPtType
+  expectEq "got flags RW-" 6 gotPtFlags
+  expectEq "got filesz==memsz" gotPtFilesz gotPtMemsz
+  if gotPtOff + gotPtFilesz > fromIntegral totalLen
+    then Left "elf-got: PT_LOAD RW out of bounds"
+    else Right ()
+  -- Section headers.
+  shNames <- mapM (readGotShName bs (fromIntegral eShoff)) [0 .. 8]
+  expectEq "section names" ["", ".text", ".rodata", ".rodata.ghc_info", ".got", ".rela.dyn", ".symtab", ".strtab", ".shstrtab"] shNames
+  textShOff <- getU64 bs (shAt 1 + 24)
+  textShSize <- getU64 bs (shAt 1 + 32)
+  expectEq "text file range" (lrxOff, lrxFilesz) (textShOff, textShSize)
+  textShAddr <- getU64 bs (shAt 1 + 16)
+  expectEq "text vaddr" lrxVma textShAddr
+  if eEntry < textShAddr || eEntry >= textShAddr + textShSize
+    then Left "elf-got: entry outside .text"
+    else Right ()
+  let withinLoad what shOff shVma shSize = do
+        if shOff < lrOff || shOff + shSize > lrOff + lrFilesz
+          then Left ("elf-got: " ++ what ++ " outside PT_LOAD R")
+          else Right ()
+        expectEq (what ++ " vaddr") (lrVma + (shOff - lrOff)) shVma
+  roShOff <- getU64 bs (shAt 2 + 24)
+  roShSize <- getU64 bs (shAt 2 + 32)
+  roShAddr <- getU64 bs (shAt 2 + 16)
+  withinLoad ".rodata" roShOff roShAddr roShSize
+  -- .rodata.ghc_info: PROGBITS, SHF_ALLOC, decodes as a cold table.
+  coldType <- getU32 bs (shAt 3 + 4)
+  coldFlags <- getU64 bs (shAt 3 + 8)
+  coldAddr <- getU64 bs (shAt 3 + 16)
+  coldOff <- getU64 bs (shAt 3 + 24)
+  coldSize <- getU64 bs (shAt 3 + 32)
+  expectEq ".rodata.ghc_info type" 1 coldType
+  expectEq ".rodata.ghc_info flags" 2 coldFlags
+  withinLoad ".rodata.ghc_info" coldOff coldAddr coldSize
+  coldBlob <- getBytes bs (fromIntegral coldOff) (fromIntegral coldSize)
+  coldCount <- checkColdTable coldBlob
+  -- .got: PROGBITS, SHF_ALLOC|SHF_WRITE, 8-byte slots inside .text.
+  gotType <- getU32 bs (shAt 4 + 4)
+  gotFlags <- getU64 bs (shAt 4 + 8)
+  gotAddr <- getU64 bs (shAt 4 + 16)
+  gotOff <- getU64 bs (shAt 4 + 24)
+  gotSize <- getU64 bs (shAt 4 + 32)
+  gotEntsize <- getU64 bs (shAt 4 + 56)
+  expectEq ".got type" 1 gotType
+  expectEq ".got flags" 3 gotFlags
+  expectEq ".got entsize" 8 gotEntsize
+  if gotOff < gotPtOff || gotOff + gotSize > gotPtOff + gotPtFilesz
+    then Left "elf-got: .got outside PT_LOAD RW"
+    else Right ()
+  expectEq ".got vaddr" (gotPtVma + (gotOff - gotPtOff)) gotAddr
+  if gotSize `mod` 8 /= 0
+    then Left "elf-got: bad .got size"
+    else Right ()
+  if gotOff + gotSize > fromIntegral totalLen
+    then Left "elf-got: .got out of bounds"
+    else Right ()
+  let nGot = fromIntegral (gotSize `div` 8) :: Int
+  slots <- mapM (getU64 bs . (fromIntegral gotOff +) . (* 8)) [0 .. nGot - 1]
+  mapM_ (checkGotSlot textShAddr textShSize) slots
+  -- .rela.dyn: one RELATIVE entry per GOT slot, covering every slot.
+  relaType <- getU32 bs (shAt 5 + 4)
+  relaFlags <- getU64 bs (shAt 5 + 8)
+  relaAddr <- getU64 bs (shAt 5 + 16)
+  relaOff <- getU64 bs (shAt 5 + 24)
+  relaSize <- getU64 bs (shAt 5 + 32)
+  relaLink <- getU32 bs (shAt 5 + 40)
+  relaInfo <- getU32 bs (shAt 5 + 44)
+  relaEntsize <- getU64 bs (shAt 5 + 56)
+  expectEq ".rela.dyn type" 4 relaType
+  expectEq ".rela.dyn flags" 2 relaFlags
+  expectEq ".rela.dyn link" 6 relaLink
+  expectEq ".rela.dyn info" 0 relaInfo
+  expectEq ".rela.dyn entsize" 24 relaEntsize
+  withinLoad ".rela.dyn" relaOff relaAddr relaSize
+  if relaSize `mod` 24 /= 0
+    then Left "elf-got: bad .rela.dyn size"
+    else Right ()
+  if relaOff + relaSize > fromIntegral totalLen
+    then Left "elf-got: .rela.dyn out of bounds"
+    else Right ()
+  let nRela = fromIntegral (relaSize `div` 24) :: Int
+      wantRel = case machine of
+        ElfAarch64 -> 1027 -- R_AARCH64_RELATIVE
+        ElfX86_64 -> 8 -- R_X86_64_RELATIVE
+  expectEq ".rela.dyn count" nGot nRela
+  mapM_ (checkGotRela (fromIntegral relaOff) gotAddr wantRel slots) [0 .. nRela - 1]
+  -- .symtab/.strtab linkage (link=.strtab, info=first global).
+  symShType <- getU32 bs (shAt 6 + 4)
+  expectEq ".symtab type" 2 symShType
+  symLink <- getU32 bs (shAt 6 + 40)
+  expectEq ".symtab link" 7 symLink
+  symInfo <- getU32 bs (shAt 6 + 44)
+  expectEq ".symtab info" 1 symInfo
+  symOff <- getU64 bs (shAt 6 + 24)
+  symSize <- getU64 bs (shAt 6 + 32)
+  strOff <- getU64 bs (shAt 7 + 24)
+  strSize <- getU64 bs (shAt 7 + 32)
+  let nSyms = symSize `div` 24
+  if symSize `mod` 24 /= 0 || nSyms < 2
+    then Left "elf-got: bad .symtab size"
+    else Right ()
+  if strOff + strSize > fromIntegral totalLen
+    then Left "elf-got: .strtab out of bounds"
+    else Right ()
+  syms <- mapM (readElfSym bs (fromIntegral symOff) (fromIntegral strOff)) [1 .. fromIntegral nSyms - 1]
+  if null syms then Left "elf-got: empty symtab" else Right ()
+  Right (ElfGotInfo eEntry syms coldCount slots (fromIntegral gotOff) (fromIntegral relaOff) nRela)
+  where
+    readGotShName :: B.ByteString -> Int -> Int -> Either String String
+    readGotShName b shoff i = do
+      shstrndx <- getU16 b 62
+      shstrOff <- getU64 b (shoff + fromIntegral shstrndx * 64 + 24)
+      nameOff <- getU32 b (shoff + fromIntegral i * 64)
+      getCString b (fromIntegral shstrOff + fromIntegral nameOff)
+    -- Cold-table acceptance mirrors @coldTableFromBytes@: the image must
+    -- hold whole 28-byte records, each with a kind code 0-5 and a zero
+    -- pad byte. Returns the record count.
+    checkColdTable :: B.ByteString -> Either String Int
+    checkColdTable blob = do
+      let len = B.length blob
+      if len `mod` 28 /= 0
+        then Left "elf-got: cold table length not a multiple of 28"
+        else Right ()
+      mapM_ (checkColdRecord blob) [0 .. len `div` 28 - 1]
+      Right (len `div` 28)
+    checkColdRecord :: B.ByteString -> Int -> Either String ()
+    checkColdRecord blob i = do
+      let kindByte = B.index blob (i * 28 + 24)
+          padByte = B.index blob (i * 28 + 27)
+      if kindByte > 5
+        then Left "elf-got: cold table has bad closure kind"
+        else Right ()
+      if padByte /= 0
+        then Left "elf-got: cold table has nonzero pad byte"
+        else Right ()
+    -- One @.got@ slot must point at code inside @.text@.
+    checkGotSlot :: Word64 -> Word64 -> Word64 -> Either String ()
+    checkGotSlot textAddr textSize slot =
+      if slot >= textAddr && slot < textAddr + textSize
+        then Right ()
+        else Left "elf-got: GOT slot outside .text"
+    -- @.rela.dyn@ entry @j@ must be the RELATIVE relocation of slot @j@.
+    checkGotRela :: Int -> Word64 -> Word64 -> [Word64] -> Int -> Either String ()
+    checkGotRela base gotVma wantRel slots j = do
+      ro <- getU64 bs (base + j * 24)
+      ri <- getU64 bs (base + j * 24 + 8)
+      addend <- getU64 bs (base + j * 24 + 16)
+      let sym = ri `shiftR` 32
+          rtype = ri .&. 0xFFFFFFFF
+      expectEq "elf-got: rela sym" 0 sym
+      expectEq "elf-got: rela type" wantRel rtype
+      expectEq "elf-got: rela offset" (gotVma + fromIntegral (j * 8)) ro
+      expectEq "elf-got: rela addend" (slots !! j) addend

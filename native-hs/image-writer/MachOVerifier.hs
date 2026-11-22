@@ -10,14 +10,19 @@ module MachOVerifier
   ( MachOInfo (..)
   , verifyMachO
   , verifyMachODylib
+  , verifyMachOWithGot
   ) where
 
 import qualified Data.ByteString as B
 import Data.Bits ((.&.), (.|.), shiftL)
 import Data.Word (Word32, Word64)
+import GotImageSection (ghcColdTableSymbol, ghcEntryGotSymbol)
+import GotInfoLayout (coldTableFromBytes)
 import MstgCasHasher (sha256)
 
--- | Facts extracted from a verified image.
+-- | Facts extracted from a verified image. The @miGot*@\/@miCold*@ fields
+-- are populated only by 'verifyMachOWithGot' (GOT images); plain
+-- 'verifyMachO' and 'verifyMachODylib' images report @Nothing@\/@0@.
 data MachOInfo = MachOInfo
   { miEntryFileOff :: Int
   , miEntryVma :: Word64
@@ -25,6 +30,10 @@ data MachOInfo = MachOInfo
   , miCodeLimit :: Int
   , miSymbols :: [(String, Word64)]
   , miUuid :: B.ByteString
+  , miGotFileOff :: Maybe Int
+  , miGotNSlots :: Int
+  , miColdFileOff :: Maybe Int
+  , miColdSize :: Int
   }
   deriving (Eq, Show)
 
@@ -250,6 +259,10 @@ verifyMachO bs = do
         , miCodeLimit = sigCodeLimit sig
         , miSymbols = syms
         , miUuid = uuid
+        , miGotFileOff = Nothing
+        , miGotNSlots = 0
+        , miColdFileOff = Nothing
+        , miColdSize = 0
         }
     )
 
@@ -400,6 +413,10 @@ verifyMachODylib bs = do
         , miCodeLimit = sigCodeLimit sig
         , miSymbols = syms
         , miUuid = uuid
+        , miGotFileOff = Nothing
+        , miGotNSlots = 0
+        , miColdFileOff = Nothing
+        , miColdSize = 0
         }
     )
 
@@ -574,3 +591,224 @@ verifySignature bs sigOff sigSize = do
       if want == got
         then Right ()
         else Left ("verifier: page hash mismatch at slot " ++ show i)
+
+-- ------------------------------------------------------------ GOT/cold-table images
+
+-- | One parsed @LC_SEGMENT_64@ plus its section-table base.
+data SegLayout = SegLayout
+  { sgIndex :: Int
+  , sgName :: String
+  , sgVmaddr :: Word64
+  , sgFileoff :: Int
+  , sgFilesize :: Int
+  , sgNSects :: Int
+  , sgSectBase :: Int
+  }
+  deriving (Eq, Show)
+
+-- | Verify a 'MachOWriter.emitMachOWithGot' image: all 'verifyMachO' checks
+-- plus @__DATA,__got@ bounds, @LC_DYLD_INFO_ONLY@ pointer-rebase coverage
+-- of every GOT slot, cold-table decodability via
+-- 'GotInfoLayout.coldTableFromBytes', and proof that @__TEXT,__text@ holds
+-- no info-table prefix data (pure-instructions section flags with the cold
+-- bytes living strictly outside @__text@). Populates the @miGot*@\/@miCold*@
+-- fields; plain 'verifyMachO' images fail here (no @__DATA@ segment).
+verifyMachOWithGot :: B.ByteString -> Either String MachOInfo
+verifyMachOWithGot bs = do
+  info <- verifyMachO bs
+  segs <- segListV bs
+  dataSeg <- findSegV segs "__DATA"
+  textSeg <- findSegV segs "__TEXT"
+  (gotSect, gotFlags) <- findSectV bs dataSeg "__got"
+  (constSect, constFlags) <- findSectV bs textSeg "__const"
+  (textSect, textFlags) <- findSectV bs textSeg "__text"
+  let gotOff = ssOff gotSect
+      gotSize = ssSize gotSect
+      constOff = ssOff constSect
+      constSize = ssSize constSect
+      textOff = ssOff textSect
+      textSize = ssSize textSect
+  if gotOff < sgFileoff dataSeg || gotOff + gotSize > sgFileoff dataSeg + sgFilesize dataSeg
+    then Left "verifier: __got outside __DATA segment bounds"
+    else Right ()
+  expectEq "__got vma mirror" (machTextBase + fromIntegral gotOff) (ssAddr gotSect)
+  if gotOff `mod` 4 /= 0 && gotSize > 0
+    then Left "verifier: __got misaligned"
+    else Right ()
+  if gotFlags .&. 0x80000400 /= 0
+    then Left "verifier: __got must not be executable"
+    else Right ()
+  if gotSize `mod` 8 /= 0
+    then Left "verifier: __got size is not a multiple of 8"
+    else Right ()
+  checkSect (sgFilesize textSeg) constSect
+  if constFlags .&. 0xFF /= 0
+    then Left "verifier: __const unexpected section type"
+    else Right ()
+  if constFlags .&. 0x80000400 /= 0
+    then Left "verifier: __const must not be executable"
+    else Right ()
+  if textFlags .&. 0xFF /= 0
+    then Left "verifier: __text unexpected section type"
+    else Right ()
+  if textFlags .&. 0x80000400 /= 0x80000400
+    then Left "verifier: __text is not pure instructions"
+    else Right ()
+  if constOff + constSize <= textOff || textOff + textSize <= constOff
+    then Right ()
+    else Left "verifier: cold info-table bytes overlap __text"
+  (rebaseOff, rebaseSize) <- findRebaseV bs
+  rebased <- decodeRebaseV bs rebaseOff rebaseSize
+  mapM_ (requireRebasedV rebased (sgIndex dataSeg)) [0 .. gotSize `div` 8 - 1]
+  coldBytes <- getBytes bs constOff constSize
+  case coldTableFromBytes coldBytes 0 of
+    Left e -> Left ("verifier: cold info-table undecodable: " ++ e)
+    Right _ -> Right ()
+  checkNamedSymV (miSymbols info) ghcEntryGotSymbol (ssAddr gotSect)
+  checkNamedSymV (miSymbols info) ghcColdTableSymbol (ssAddr constSect)
+  Right
+    ( info
+        { miGotFileOff = Just gotOff
+        , miGotNSlots = gotSize `div` 8
+        , miColdFileOff = Just constOff
+        , miColdSize = constSize
+        }
+    )
+
+-- | Every @LC_SEGMENT_64@ in file order (the index counts segments only).
+segListV :: B.ByteString -> Either String [SegLayout]
+segListV bs = do
+  ncmds <- getU32 bs 16
+  cmds <- scanCmds bs 32 (fromIntegral ncmds) (\off cmd size -> Right (off, cmd, size))
+  let segs = [(off, size) | (off, cmd, size) <- cmds, cmd == 0x19]
+  mapM readSeg (zip [0 ..] segs)
+  where
+    readSeg (i, (off, _)) = do
+      nameBytes <- getBytes bs (off + 8) 16
+      vmaddr <- getU64 bs (off + 24)
+      fileoff <- getU32 bs (off + 40)
+      filesize <- getU64 bs (off + 48)
+      nsects <- getU32 bs (off + 64)
+      Right
+        ( SegLayout
+            i
+            (cname nameBytes)
+            vmaddr
+            (fromIntegral fileoff)
+            (fromIntegral filesize)
+            (fromIntegral nsects)
+            (off + 72)
+        )
+    cname = takeWhile (/= '\0') . map (toEnum . fromIntegral) . B.unpack
+
+-- | Find a segment by name.
+findSegV :: [SegLayout] -> String -> Either String SegLayout
+findSegV segs want = case [s | s <- segs, sgName s == want] of
+  (s : _) -> Right s
+  [] -> Left ("verifier: no " ++ want ++ " segment")
+
+-- | One section of a segment plus its raw flags word.
+readSectV :: B.ByteString -> Int -> Int -> Either String (SectInfo, Word32)
+readSectV bs base i = do
+  s <- readSect bs base i
+  f <- getU32 bs (base + i * 80 + 64)
+  Right (s, f)
+
+-- | Find a section by name within a segment.
+findSectV :: B.ByteString -> SegLayout -> String -> Either String (SectInfo, Word32)
+findSectV bs seg want = do
+  sects <- mapM (readSectV bs (sgSectBase seg)) [0 .. sgNSects seg - 1]
+  case [s | s <- sects, ssName (fst s) == want] of
+    (s : _) -> Right s
+    [] -> Left ("verifier: no " ++ want ++ " section")
+
+-- | Locate the @LC_DYLD_INFO_ONLY@ rebase opcodes: @(file offset, size)@.
+findRebaseV :: B.ByteString -> Either String (Int, Int)
+findRebaseV bs = do
+  ncmds <- getU32 bs 16
+  cmds <- scanCmds bs 32 (fromIntegral ncmds) (\off cmd size -> Right (off, cmd, size))
+  case [(off, size) | (off, cmd, size) <- cmds, cmd == 0x22] of
+    [] -> Left "verifier: missing LC_DYLD_INFO_ONLY"
+    ((off, _) : _) -> do
+      roff <- getU32 bs (off + 8)
+      rsize <- getU32 bs (off + 12)
+      let o = fromIntegral roff :: Int
+          s = fromIntegral rsize :: Int
+      if o + s > B.length bs
+        then Left "verifier: rebase opcodes out of bounds"
+        else Right (o, s)
+
+-- | Simulate the @LC_DYLD_INFO_ONLY@ rebase stream; returns every rebased
+-- @(segmentIndex, segmentOffset)@ performed with @REBASE_TYPE_POINTER@.
+decodeRebaseV :: B.ByteString -> Int -> Int -> Either String [(Int, Int)]
+decodeRebaseV bs start size = go start (0 :: Int) (0 :: Int) (0 :: Int) []
+  where
+    end = start + size
+    go pos ty seg off acc
+      | pos >= end = Left "verifier: rebase stream missing DONE"
+      | otherwise = case B.index bs pos of
+          0x00 -> Right acc
+          b -> case b .&. 0xF0 of
+            0x10 -> go (pos + 1) (fromIntegral (b .&. 0x0F)) seg off acc
+            0x20 -> do
+              (u, p1) <- getUleb bs (pos + 1)
+              checkEnd p1
+              go p1 ty (fromIntegral (b .&. 0x0F)) (fromIntegral u) acc
+            0x30 -> do
+              (u, p1) <- getUleb bs (pos + 1)
+              checkEnd p1
+              go p1 ty seg (off + fromIntegral u) acc
+            0x40 -> go (pos + 1) ty seg (off + fromIntegral (b .&. 0x0F) * 8) acc
+            0x50 ->
+              let n = fromIntegral (b .&. 0x0F) :: Int
+               in go (pos + 1) ty seg (off + 8 * n) (reps n seg off acc ty)
+            0x60 -> do
+              (count, p1) <- getUleb bs (pos + 1)
+              checkEnd p1
+              if count > 65536
+                then Left "verifier: implausible rebase count"
+                else
+                  let n = fromIntegral count :: Int
+                   in go p1 ty seg (off + 8 * n) (reps n seg off acc ty)
+            0x70 -> do
+              (u, p1) <- getUleb bs (pos + 1)
+              checkEnd p1
+              go p1 ty seg (off + fromIntegral u + 8) (rep1 seg off acc ty)
+            0x80 -> do
+              (count, p1) <- getUleb bs (pos + 1)
+              (skip, p2) <- getUleb bs p1
+              checkEnd p2
+              if count > 65536
+                then Left "verifier: implausible rebase count"
+                else
+                  let n = fromIntegral count :: Int
+                      sk = fromIntegral skip :: Int
+                   in go p2 ty seg (off + (sk + 8) * n) (repsSkip n seg off sk acc ty)
+            _ -> Left "verifier: unknown rebase opcode"
+    checkEnd p
+      | p <= end = Right ()
+      | otherwise = Left "verifier: rebase stream truncated"
+    rep1 s o a t
+      | t == 1 = (s, o) : a
+      | otherwise = a
+    reps n s o a t = goRep n o a
+      where
+        goRep 0 _ x = x
+        goRep m o' x = goRep (m - 1) (o' + 8) (if t == 1 then (s, o') : x else x)
+    repsSkip n s o sk a t = goRep n o a
+      where
+        goRep 0 _ x = x
+        goRep m o' x = goRep (m - 1) (o' + sk + 8) (if t == 1 then (s, o') : x else x)
+
+-- | Require one GOT slot (by index) to carry pointer-rebase coverage.
+requireRebasedV :: [(Int, Int)] -> Int -> Int -> Either String ()
+requireRebasedV rebased segIdx k =
+  if (segIdx, 8 * k) `elem` rebased
+    then Right ()
+    else Left ("verifier: GOT slot without rebase coverage: " ++ show k)
+
+-- | Require a named symbol to exist with an exact VMA.
+checkNamedSymV :: [(String, Word64)] -> String -> Word64 -> Either String ()
+checkNamedSymV syms name want = case lookup name syms of
+  Nothing -> Left ("verifier: missing symbol " ++ name)
+  Just got -> expectEq ("symbol " ++ name) want got
