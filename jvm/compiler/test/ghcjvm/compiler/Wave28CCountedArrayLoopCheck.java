@@ -23,6 +23,7 @@ import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.opt.JstgOpt;
 import ghcjvm.compiler.opt.JstgVerify;
@@ -88,6 +89,7 @@ public final class Wave28CCountedArrayLoopCheck {
       gate1RealWorkloads();
       gate2Differential();
       gate3Refusals();
+      gate4NegShiftFold();
     } catch (Throwable t) {
       t.printStackTrace(System.out);
       failures.add("threw: " + t);
@@ -1243,5 +1245,234 @@ public final class Wave28CCountedArrayLoopCheck {
     check(runCountedArrayLoopAlone(
         refusalDoc(List.of(joinStoreEntry("sAsInt", true))), "asint-store") == 0,
         "w28c.asint-store-refused");
+  }
+
+  // ------------------------------------------------- Gate 4: W34Q fold
+  //
+  // WO-W34Q regression: PeepholeLicmPass.tryFoldNegSignShift folds the
+  // positive-divisor `mod` sign-negation triple
+  // (c0 = x <# 0; c1 = c0 & 1; c2 = 0 -# c1) into a single
+  // uncheckedIShiftRA#(x, 63), which matchAffineMod must still recognize.
+  // Runs the two passes in pipeline order over (i * 31 + seed) `mod` 251
+  // fills into both MutableByteArray# and Addr# and asserts the fold fires,
+  // the strength-reduced AffineMod fill still fires (one preheader remInt#
+  // per site, none replicated into the 8-byte word loop body), and scalar
+  // vs optimized execution agrees across zero/positive/negative seeds.
+
+  private static final long[] W34Q_SEEDS = {-1000, -251, -1, 0, 1, 42, 251, 999};
+
+  private static final long[] W34Q_LENGTHS = {0, 1, 7, 8, 9, 16, 65, 4099};
+
+  /** True when the expression subtree applies the named primop. */
+  private static boolean subtreeHasOp(Expr e, String op) {
+    if (e instanceof OpE o) {
+      return o.op().name().equals(op);
+    }
+    if (e instanceof CaseE ce) {
+      if (subtreeHasOp(ce.scrut(), op)) {
+        return true;
+      }
+      for (Alt a : ce.alts()) {
+        if (subtreeHasOp(a.rhs(), op)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && subtreeHasOp(cl.body(), op)) {
+          return true;
+        }
+      }
+      return subtreeHasOp(l.body(), op);
+    }
+    return false;
+  }
+
+  /**
+   * Bodies of the 8-byte word-loop joins: closures whose body performs a
+   * whole-word store ({@code writeWordArray#}/{@code writeWordOffAddr#}).
+   * Scalar byte loops store through {@code writeWord8Array#} instead.
+   */
+  private static List<Expr> wordLoopBodies(Doc doc) {
+    List<Expr> out = new ArrayList<>();
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          collectWordLoops(b.rhs(), out);
+        }
+      }
+    }
+    return out;
+  }
+
+  private static void collectWordLoops(Rhs rhs, List<Expr> out) {
+    if (!(rhs instanceof Closure cl)) {
+      return;
+    }
+    collectWordLoopsIn(cl.body(), out);
+  }
+
+  private static void collectWordLoopsIn(Expr e, List<Expr> out) {
+    collectWordLoopsFound(e, out);
+  }
+
+  /**
+   * Collect innermost closures performing a whole-word store. Returns true
+   * when a word loop was collected in this subtree, so an outer closure that
+   * merely contains the word-loop join (e.g. the rebuilt scalar loop holding
+   * the dispatch nest) is never mistaken for the word loop itself.
+   */
+  private static boolean collectWordLoopsFound(Expr e, List<Expr> out) {
+    if (e instanceof CaseE ce) {
+      boolean found = false;
+      for (Alt a : ce.alts()) {
+        found |= collectWordLoopsFound(a.rhs(), out);
+      }
+      return found;
+    } else if (e instanceof LetE l) {
+      boolean found = false;
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          int before = out.size();
+          collectWordLoopsFound(cl.body(), out);
+          if (out.size() == before
+              && (subtreeHasOp(cl.body(), "writeWordArray#")
+                  || subtreeHasOp(cl.body(), "writeWordOffAddr#"))) {
+            out.add(cl.body());
+            found = true;
+          } else {
+            found |= out.size() > before;
+          }
+        }
+      }
+      return collectWordLoopsFound(l.body(), out) || found;
+    }
+    return false;
+  }
+
+  private static Map<String, Info> linkGate4(Map<String, byte[]> entries, String tag) {
+    try {
+      String internal = "hs/" + UNIT + "/" + MODULE;
+      Map<String, byte[]> byInternal = new LinkedHashMap<>();
+      for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+        if (e.getKey().endsWith(".class")) {
+          String key = e.getKey().substring(0, e.getKey().length() - ".class".length());
+          byInternal.put(key, e.getValue());
+        }
+      }
+      new Loader(byInternal).verify(internal, internal);
+      ok("w34q.loader-" + tag);
+      Map<String, Info> out = new LinkedHashMap<>();
+      for (String e : List.of("w34qBa", "w34qAd")) {
+        out.put(e, new Linker(entries).link(MODULE, e, 2,
+            List.of("int", "int"), List.of("int")));
+      }
+      ok("w34q.link-" + tag);
+      return out;
+    } catch (Throwable t) {
+      check(false, "w34q.link-" + tag, String.valueOf(t));
+      return null;
+    }
+  }
+
+  private static void gate4NegShiftFold() throws Exception {
+    uqSeq = 0;
+    Doc raw = refusalDoc(List.of(
+        fillChecksumEntry("w34qBa", ValueMode.MUL, false),
+        fillChecksumEntry("w34qAd", ValueMode.MUL, true)));
+    try {
+      JstgVerify.verify(raw);
+      ok("w34q.raw-verify");
+    } catch (Exception e) {
+      check(false, "w34q.raw-verify", String.valueOf(e.getMessage()));
+      return;
+    }
+    // Stage 1: peephole-licm alone folds both sign-mask triples.
+    OptCtx licmCtx = new OptCtx(true, 4);
+    Doc folded;
+    try {
+      folded = JstgOpt.runPasses(raw, List.of(JstgOpt.forName("peephole-licm")), licmCtx);
+    } catch (Exception e) {
+      check(false, "w34q.fold-opt", String.valueOf(e));
+      return;
+    }
+    try {
+      JstgVerify.verify(folded);
+      ok("w34q.folded-verify");
+    } catch (Exception e) {
+      check(false, "w34q.folded-verify", String.valueOf(e.getMessage()));
+      return;
+    }
+    long folds = licmCtx.statsFor("peephole-licm").counters()
+        .getOrDefault("rewrote/neg-sign-shift-fold", 0L);
+    check(folds == 2, "w34q.neg-fold-fires",
+        "rewrote/neg-sign-shift-fold=" + folds + " want 2");
+    check(Writer.write(folded).contains("uncheckedIShiftRA#"),
+        "w34q.folded-shift-present");
+    // Stage 2: counted-array-loop on the folded doc still strength-reduces
+    // both fills: exactly one remInt# per site (the preheader division),
+    // none replicated into the inner 8-byte word loop body.
+    OptCtx calCtx = new OptCtx(true, 4);
+    Doc opt;
+    try {
+      opt = JstgOpt.runPasses(
+          folded, List.of(JstgOpt.forName("counted-array-loop")), calCtx);
+    } catch (Exception e) {
+      check(false, "w34q.cal-opt", String.valueOf(e));
+      return;
+    }
+    try {
+      JstgVerify.verify(opt);
+      ok("w34q.opt-verify");
+    } catch (Exception e) {
+      check(false, "w34q.opt-verify", String.valueOf(e.getMessage()));
+      return;
+    }
+    long fills = calCtx.statsFor("counted-array-loop").counters()
+        .getOrDefault("rewrote/fill", 0L);
+    check(fills == 2, "w34q.fill-fires-folded", "rewrote/fill=" + fills + " want 2");
+    List<Expr> wordLoops = wordLoopBodies(opt);
+    check(wordLoops.size() == 2, "w34q.word-loops-present",
+        "word-loop joins=" + wordLoops.size() + " want 2");
+    boolean wordClean = true;
+    for (Expr w : wordLoops) {
+      wordClean &= !subtreeHasOp(w, "remInt#");
+    }
+    check(wordClean, "w34q.no-rem-in-word-loop",
+        "each 8-byte word-loop body must use modular addition, not remInt#");
+    // Stage 3: scalar vs optimized execution parity across seeds.
+    Map<String, byte[]> noneEntries = compileDoc(raw, "w34q-none", "--opt-jstg=none");
+    Map<String, byte[]> optEntries = compileDoc(opt, "w34q-opt", "--opt-jstg=none");
+    if (noneEntries == null || optEntries == null) {
+      return;
+    }
+    Map<String, Info> noneInfos = linkGate4(noneEntries, "none");
+    Map<String, Info> optInfos = linkGate4(optEntries, "opt");
+    if (noneInfos == null || optInfos == null) {
+      return;
+    }
+    for (String e : List.of("w34qBa", "w34qAd")) {
+      boolean addr = e.equals("w34qAd");
+      for (long len : W34Q_LENGTHS) {
+        for (long seed : W34Q_SEEDS) {
+          long want = refChecksum(len, seed, ValueMode.MUL, false, addr);
+          long pre;
+          long post;
+          try {
+            pre = runEntry(noneInfos.get(e), len, seed);
+            post = runEntry(optInfos.get(e), len, seed);
+          } catch (Exception ex) {
+            check(false, "w34q.parity-" + e + "-len" + len + "-seed" + seed,
+                String.valueOf(ex));
+            continue;
+          }
+          check(pre == want && post == want,
+              "w34q.parity-" + e + "-len" + len + "-seed" + seed,
+              "want=" + want + " none=" + pre + " opt=" + post);
+        }
+      }
+    }
   }
 }

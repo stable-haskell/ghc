@@ -2301,44 +2301,65 @@ public final class CountedArrayLoopPass implements JstgPass {
     }
     // Match default: c0 = x <# 0; c1 = c0 & 1; c2 = 0 -# c1; c3 = c2 & mod;
     // v = r +# c3 -> App(v, []).
+    // W34Q: PeepholeLicmPass.tryFoldNegSignShift folds the c0/c1/c2 triple
+    // into a single arithmetic shift c2 = uncheckedIShiftRA#(x, 63); accept
+    // that folded form as well as the unfolded 3-step form.
     Expr d = defAlt.rhs();
-    if (!isSinglePrimIntCase(d, "<#", 2)) {
-      return null;
+    String c2Key;
+    Expr d3;
+    if (isSinglePrimIntCase(d, "uncheckedIShiftRA#", 2)
+        && ((CaseE) d).scrut() instanceof OpE sh
+        && isVarWithKey(sh.args().get(0), xKey)
+        && isIntLit(sh.args().get(1), "63")) {
+      CaseE ss = (CaseE) d;
+      c2Key = ss.binder().id().key();
+      d3 = ss.alts().get(0).rhs();
+    } else {
+      if (!isSinglePrimIntCase(d, "<#", 2)) {
+        return null;
+      }
+      CaseE s0 = (CaseE) d;
+      OpE o0 = (OpE) s0.scrut();
+      if (!isVarWithKey(o0.args().get(0), xKey) || !isIntLit(o0.args().get(1), "0")) {
+        return null;
+      }
+      String c0Key = s0.binder().id().key();
+      Expr d1 = s0.alts().get(0).rhs();
+      if (!isSinglePrimIntCase(d1, "andI#", 2)) {
+        return null;
+      }
+      CaseE s1 = (CaseE) d1;
+      OpE o1 = (OpE) s1.scrut();
+      boolean c1Ok = (isVarWithKey(o1.args().get(0), c0Key)
+              && isIntLit(o1.args().get(1), "1"))
+          || (isIntLit(o1.args().get(0), "1")
+              && isVarWithKey(o1.args().get(1), c0Key));
+      if (!c1Ok) {
+        return null;
+      }
+      String c1Key = s1.binder().id().key();
+      Expr d2 = s1.alts().get(0).rhs();
+      if (!isSinglePrimIntCase(d2, "-#", 2)) {
+        return null;
+      }
+      CaseE s2 = (CaseE) d2;
+      OpE o2 = (OpE) s2.scrut();
+      if (!isIntLit(o2.args().get(0), "0") || !isVarWithKey(o2.args().get(1), c1Key)) {
+        return null;
+      }
+      c2Key = s2.binder().id().key();
+      d3 = s2.alts().get(0).rhs();
     }
-    CaseE s0 = (CaseE) d;
-    OpE o0 = (OpE) s0.scrut();
-    if (!isVarWithKey(o0.args().get(0), xKey) || !isIntLit(o0.args().get(1), "0")) {
-      return null;
-    }
-    String c0Key = s0.binder().id().key();
-    Expr d1 = s0.alts().get(0).rhs();
-    if (!isSinglePrimIntCase(d1, "andI#", 2)) {
-      return null;
-    }
-    CaseE s1 = (CaseE) d1;
-    OpE o1 = (OpE) s1.scrut();
-    if (!isVarWithKey(o1.args().get(0), c0Key) || !isIntLit(o1.args().get(1), "1")) {
-      return null;
-    }
-    String c1Key = s1.binder().id().key();
-    Expr d2 = s1.alts().get(0).rhs();
-    if (!isSinglePrimIntCase(d2, "-#", 2)) {
-      return null;
-    }
-    CaseE s2 = (CaseE) d2;
-    OpE o2 = (OpE) s2.scrut();
-    if (!isIntLit(o2.args().get(0), "0") || !isVarWithKey(o2.args().get(1), c1Key)) {
-      return null;
-    }
-    String c2Key = s2.binder().id().key();
-    Expr d3 = s2.alts().get(0).rhs();
     if (!isSinglePrimIntCase(d3, "andI#", 2)) {
       return null;
     }
     CaseE s3 = (CaseE) d3;
     OpE o3 = (OpE) s3.scrut();
-    if (!isVarWithKey(o3.args().get(0), c2Key)
-        || intLitValue(o3.args().get(1), -1) != mod) {
+    boolean c3Ok = (isVarWithKey(o3.args().get(0), c2Key)
+            && intLitValue(o3.args().get(1), -1) == mod)
+        || (intLitValue(o3.args().get(0), -1) == mod
+            && isVarWithKey(o3.args().get(1), c2Key));
+    if (!c3Ok) {
       return null;
     }
     String c3Key = s3.binder().id().key();
