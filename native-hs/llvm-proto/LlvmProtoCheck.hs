@@ -1089,8 +1089,14 @@ checkDirtyExt out tools = do
             ["-o", out ++ "/f1-solo-dirty-opt.ll"
             , out ++ "/f1-solo-dirty-opt.bc"]
           optText <- readFile (out ++ "/f1-solo-dirty-opt.ll")
+          -- The call carries its mismatched @i32@-lane @varargs@
+          -- prototype, which a faithful writer preserves, so
+          -- @llvm-dis@ renders the full call-site type (@call i64
+          -- (i32, ...) @@f1_adder@): match the surviving call with
+          -- its argument instead of the bare callee spelling, which
+          -- can never occur in faithful output.
           report "f1-dirty inline blocked"
-            ("call i64 @f1_adder" `isInfixOf` optText
+            ("@f1_adder(i32 41)" `isInfixOf` optText
               && not ("ret i32 42" `isInfixOf` optText))
         _ -> report "f1-dirty opt refuses mismatch" True
     _ -> do
