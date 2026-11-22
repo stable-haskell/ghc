@@ -247,6 +247,8 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/ImportBootstrap",
       "ghcjvm/rts/CafBootstrap",
       "ghcjvm/rts/LinkerCondyBootstrap",
+      // Slice 2 (ADR 0031): content-addressed condy/indy cross-SCC linking.
+      "ghcjvm/rts/CasLinkBootstrap",
       "ghcjvm/rts/BigNatOps",
       // Wave 33F: synchronous evaluated-IS/IP/IN helpers called by the
       // emitIntegerCallSite medium path (pure Java, no new capabilities).
@@ -575,6 +577,17 @@ public final class Loader extends ClassLoader {
                   + arg.getClass().getSimpleName());
             }
           }
+        } else if ("ghcjvm/rts/CasLinkBootstrap".equals(bsmOwner)) {
+          // Slice 2 (ADR 0031): CAS bootstraps take exactly one
+          // CONSTANT_Integer (the linkage-table depSlot). MethodHandle,
+          // MethodType, Class, String, and Dynamic bootstrap arguments are
+          // refused: no guest-supplied handle constant can reach a bootstrap.
+          if (bsm.arguments().size() != 1
+              || !(bsm.arguments().get(0) instanceof IntegerEntry)) {
+            throw new Rejected(internalName
+                + ": CAS bootstrap argument must be a single CONSTANT_Integer, got "
+                + importArgKinds(bsm.arguments()));
+          }
         } else {
           for (var arg : bsm.arguments()) {
             if (!(arg instanceof IntegerEntry)) {
@@ -586,6 +599,8 @@ public final class Loader extends ClassLoader {
       }
       // Wave 22B: a LinkerCondyBootstrap entry is condy-only and a
       // CafBootstrap entry is invokedynamic-only; cross-use refuses fail-closed.
+      // Slice 2 (ADR 0031): CasLinkBootstrap condy*/indyDirect are likewise
+      // type-locked per entry (condy-only vs indy-only by bootstrap name).
       for (InvokeDynamicEntry indy : indys) {
         int idx = indy.bootstrapMethodIndex();
         BootstrapMethodEntry bsm = bsmAttr.get().bootstrapMethods().get(idx);
@@ -597,6 +612,14 @@ public final class Loader extends ClassLoader {
             && !"()Ljava/lang/Object;".equals(indy.nameAndType().type().stringValue())) {
           throw new Rejected(internalName + ": CafBootstrap call-site type must be ()Ljava/lang/Object;, got "
               + indy.nameAndType().type().stringValue());
+        }
+        if ("ghcjvm/rts/CasLinkBootstrap".equals(bsmOwner)) {
+          String bsmName = bsm.bootstrapMethod().reference().name().stringValue();
+          if (!"indyDirect".equals(bsmName)) {
+            throw new Rejected(internalName + ": CasLinkBootstrap " + bsmName
+                + " is CONSTANT_Dynamic-only, not invokedynamic");
+          }
+          checkCasIndyEntry(internalName, bsm, indy);
         }
       }
     }
@@ -610,15 +633,26 @@ public final class Loader extends ClassLoader {
    * non-CAF statics), {@code Con} (nullary singletons), or {@code Info}
    * (descriptors). Mutable CAFs never resolve here (INV-RTS-003): they have
    * no entry and refuse fail-closed instead of caching a sticky failure.
+   *
+   * <p>Slice 2 (ADR 0031): a {@code CONSTANT_Dynamic} entry may instead
+   * resolve through {@code ghcjvm.rts.CasLinkBootstrap} ({@code condyInfo} /
+   * {@code condyClosure}, exact {@code (Lookup, String, Class, int) Object}
+   * descriptor) with exactly one {@code CONSTANT_Integer} static argument (the
+   * linkage-table depSlot) and the same {@code Object} / {@code Con} /
+   * {@code Info} value-type gate. Anything else refuses fail-closed.
    */
   private static void checkDynamicEntry(
       String internalName, BootstrapMethodEntry bsm, DynamicConstantPoolEntry dyn)
       throws Rejected {
     checkBootstrapHandle(internalName, bsm.bootstrapMethod());
     String bsmOwner = bsm.bootstrapMethod().reference().owner().asInternalName();
+    if ("ghcjvm/rts/CasLinkBootstrap".equals(bsmOwner)) {
+      checkCasDynamicEntry(internalName, bsm, dyn);
+      return;
+    }
     if (!"ghcjvm/rts/LinkerCondyBootstrap".equals(bsmOwner)) {
       throw new Rejected(internalName + ": CONSTANT_Dynamic must resolve through "
-          + "ghcjvm/rts/LinkerCondyBootstrap, got " + bsmOwner);
+          + "ghcjvm/rts/LinkerCondyBootstrap or ghcjvm/rts/CasLinkBootstrap, got " + bsmOwner);
     }
     if (bsm.arguments().size() != 3) {
       throw new Rejected(internalName + ": CONSTANT_Dynamic takes exactly 3 static arguments, got "
@@ -636,6 +670,62 @@ public final class Loader extends ClassLoader {
         && !"Lghcjvm/rts/Info;".equals(type)) {
       throw new Rejected(
           internalName + ": CONSTANT_Dynamic type must be Object, Con, or Info, got " + type);
+    }
+  }
+
+  /**
+   * Slice 2 (ADR 0031): the accepted {@code CONSTANT_Dynamic} entry through
+   * {@code ghcjvm.rts.CasLinkBootstrap} ({@code condyInfo} / {@code
+   * condyClosure}, exact {@code (Lookup, String, Class, int) Object}
+   * descriptor) carries exactly one {@code CONSTANT_Integer} static argument
+   * (the linkage-table depSlot) and resolves to {@code Object}, {@code Con},
+   * or {@code Info}. {@code indyDirect} is {@code invokedynamic}-only and
+   * refuses here; guest {@code MethodHandle} / {@code MethodType} /
+   * {@code Class} / {@code String} / nested {@code Dynamic} bootstrap
+   * arguments refuse in the shared {@code BootstrapMethods} gate above.
+   */
+  private static void checkCasDynamicEntry(
+      String internalName, BootstrapMethodEntry bsm, DynamicConstantPoolEntry dyn)
+      throws Rejected {
+    checkBootstrapHandle(internalName, bsm.bootstrapMethod());
+    String name = bsm.bootstrapMethod().reference().name().stringValue();
+    if (!"condyInfo".equals(name) && !"condyClosure".equals(name)) {
+      throw new Rejected(internalName + ": CasLinkBootstrap " + name
+          + " is invokedynamic-only, not CONSTANT_Dynamic");
+    }
+    if (bsm.arguments().size() != 1 || !(bsm.arguments().get(0) instanceof IntegerEntry)) {
+      throw new Rejected(internalName + ": CAS CONSTANT_Dynamic takes exactly 1 "
+          + "CONSTANT_Integer static argument, got " + importArgKinds(bsm.arguments()));
+    }
+    String type = dyn.nameAndType().type().stringValue();
+    if (!"Ljava/lang/Object;".equals(type)
+        && !"Lghcjvm/rts/Con;".equals(type)
+        && !"Lghcjvm/rts/Info;".equals(type)) {
+      throw new Rejected(
+          internalName + ": CAS CONSTANT_Dynamic type must be Object, Con, or Info, got " + type);
+    }
+  }
+
+  /**
+   * Slice 2 (ADR 0031): the accepted {@code invokedynamic} entry through
+   * {@code ghcjvm.rts.CasLinkBootstrap.indyDirect} (exact {@code (Lookup,
+   * String, MethodType, int) CallSite} descriptor) carries exactly one {@code
+   * CONSTANT_Integer} static argument and a {@code Fiber}-led lane call-site
+   * descriptor returning {@code int}. The class-level {@link #check} loop
+   * already validated the descriptor's classes; this gate pins the lane shape.
+   */
+  private static void checkCasIndyEntry(
+      String internalName, BootstrapMethodEntry bsm, InvokeDynamicEntry indy)
+      throws Rejected {
+    checkBootstrapHandle(internalName, bsm.bootstrapMethod());
+    if (bsm.arguments().size() != 1 || !(bsm.arguments().get(0) instanceof IntegerEntry)) {
+      throw new Rejected(internalName + ": CAS invokedynamic takes exactly 1 "
+          + "CONSTANT_Integer static argument, got " + importArgKinds(bsm.arguments()));
+    }
+    String site = indy.nameAndType().type().stringValue();
+    if (!site.startsWith("(Lghcjvm/rts/Fiber;") || !site.endsWith(")I")) {
+      throw new Rejected(internalName + ": CAS invokedynamic call-site type must be "
+          + "(Fiber, long/Object lanes...) int, got " + site);
     }
   }
 
@@ -1154,8 +1244,9 @@ public final class Loader extends ClassLoader {
    * {@code ghcjvm/rts/ApplyBootstrap} (unknown application PIC),
    * {@code ghcjvm/rts/FfiDowncallBootstrap} (FFM downcalls),
    * {@code ghcjvm/rts/ImportBootstrap} (cross-module {@code $direct} calls),
-   * {@code ghcjvm/rts/CafBootstrap} (mutable CAF loads), or
-   * {@code ghcjvm/rts/LinkerCondyBootstrap} (settled immutable condy),
+   * {@code ghcjvm/rts/CafBootstrap} (mutable CAF loads),
+   * {@code ghcjvm/rts/LinkerCondyBootstrap} (settled immutable condy), or
+   * {@code ghcjvm/rts/CasLinkBootstrap} (CAS cross-SCC condy/indy, ADR 0031),
    * each with an allowlisted name and one of the exact bootstrap
    * descriptors. Anything else (LambdaMetafactory, JDK/RTS methods, guest
    * methods, virtual/interface/special kinds) is refused.
@@ -1213,9 +1304,18 @@ public final class Loader extends ClassLoader {
       }
       return;
     }
+    if ("ghcjvm/rts/CasLinkBootstrap".equals(handleOwner)) {
+      if (!CasLinkBootstrap.ALLOWED_BOOTSTRAPS.contains(name)) {
+        throw new Rejected(owner + ": method handle names unknown CAS bootstrap " + name);
+      }
+      if (!CAS_BOOTSTRAP_DESCS.contains(desc)) {
+        throw new Rejected(owner + ": method handle has bad CAS bootstrap descriptor " + desc);
+      }
+      return;
+    }
     throw new Rejected(owner + ": method handle owner must be ghcjvm/rts/ApplyBootstrap, "
-        + "ghcjvm/rts/FfiDowncallBootstrap, ghcjvm/rts/ImportBootstrap, ghcjvm/rts/CafBootstrap, or "
-        + "ghcjvm/rts/LinkerCondyBootstrap, got " + handleOwner);
+        + "ghcjvm/rts/FfiDowncallBootstrap, ghcjvm/rts/ImportBootstrap, ghcjvm/rts/CafBootstrap, "
+        + "ghcjvm/rts/LinkerCondyBootstrap, or ghcjvm/rts/CasLinkBootstrap, got " + handleOwner);
   }
 
   /** The two exact bootstrap descriptors (zero or one int shape flag). */
@@ -1262,6 +1362,16 @@ public final class Loader extends ClassLoader {
   private static final Set<String> CONDY_BOOTSTRAP_DESCS = Set.of(
       LinkerCondyBootstrap.BOOTSTRAP_DESC);
 
+  /**
+   * Slice 2 (ADR 0031): the two exact CAS bootstrap descriptors ({@code
+   * (Lookup, String, Class, int) Object} for {@code condyInfo} / {@code
+   * condyClosure}, {@code (Lookup, String, MethodType, int) CallSite} for
+   * {@code indyDirect}). The single sources of truth are {@link
+   * CasLinkBootstrap#CONDY_DESC} and {@link CasLinkBootstrap#INDY_DESC}.
+   */
+  private static final Set<String> CAS_BOOTSTRAP_DESCS = Set.of(
+      CasLinkBootstrap.CONDY_DESC, CasLinkBootstrap.INDY_DESC);
+
   private static void descriptor(String owner, String prefix, String desc) throws Rejected {
     // ADR 0012 §1a/§1c plus Wave 22B: the exact bootstrap descriptors name
     // only the bootstrap linkage types (Lookup/String/MethodType/int/Class/
@@ -1274,7 +1384,7 @@ public final class Loader extends ClassLoader {
     // allowlisting java/lang/invoke or java/lang/Class.
     if (BOOTSTRAP_DESCS.contains(desc) || FFI_BOOTSTRAP_DESCS.contains(desc)
         || IMPORT_BOOTSTRAP_DESCS.contains(desc) || CAF_BOOTSTRAP_DESCS.contains(desc)
-        || CONDY_BOOTSTRAP_DESCS.contains(desc)) {
+        || CONDY_BOOTSTRAP_DESCS.contains(desc) || CAS_BOOTSTRAP_DESCS.contains(desc)) {
       return;
     }
     try {
