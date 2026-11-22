@@ -164,13 +164,34 @@ def _modify_lines(s: str, f) -> str:
     return out
 
 
+# Boot packages whose versions vary between the pinned source goldens
+# and the oracle compiler (upstream spells this per test as e.g.
+# ``normalise_version('ghc-internal', 'base')`` on T18406b, which the
+# catalog does not record). Package versions are environmental noise,
+# so the lite normalizers canonicalize them exactly the way upstream
+# ``normalise_version_`` does (``pkg-<VERSION>-<HASH>``). Longer names
+# come first so ``ghc-prim``/``ghc-internal`` win over bare ``ghc``.
+_VERSION_NORMALIZED_PKGS = (
+    "ghc-internal", "ghc-prim", "template-haskell", "transformers",
+    "containers", "bytestring", "deepseq", "process", "text", "base",
+    "ghc",
+)
+
+
+def _normalise_pkg_versions(s: str) -> str:
+    pkgs = "|".join(re.escape(p) for p in _VERSION_NORMALIZED_PKGS)
+    return re.sub("(" + pkgs + r")-[0-9.]+(?:-[0-9a-zA-Z+]+)?(?:-[0-9a-zA-Z+]+)?",
+                  r"\1-<VERSION>-<HASH>", s)
+
+
 def normalise_errmsg_lite(s: str) -> str:
     """Portable subset of upstream ``testlib.normalise_errmsg``.
 
     Covers the platform- and version-dependent noise that otherwise
     breaks ``.stderr`` golden comparison: ``error:``/``Warning:``
     spellings, backslash separators, ``.exe``/``.wasm``/``.jsexe``
-    suffixes, versioned/staged compiler names, and bullet separators.
+    suffixes, versioned/staged compiler names, boot-package versions,
+    and bullet separators.
     """
     s = _modify_lines(s, lambda line: re.sub(" error:", "", line))
     s = _modify_lines(s, lambda line: re.sub(" Warning:", " warning:", line))
@@ -182,6 +203,7 @@ def normalise_errmsg_lite(s: str) -> str:
     s = re.sub(r"\w+(-\w+)*-ghc", "ghc", s)
     s = re.sub(r"ghc-[0-9.]+", "ghc", s)
     s = s.replace("\u2022", "")
+    s = _normalise_pkg_versions(s)
     return s
 
 
@@ -193,6 +215,7 @@ def normalise_run_stdout_lite(s: str) -> str:
     s = re.sub(r"([^\s])\.wasm", r"\1", s)
     s = re.sub(r"([^\s])\.jsexe", r"\1", s)
     s = re.sub(r"\w+(-\w+)*-ghc", "ghc", s)
+    s = _normalise_pkg_versions(s)
     return s
 
 

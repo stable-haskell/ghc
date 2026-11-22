@@ -224,7 +224,9 @@ only): runs every catalog test through compile and (where the runner
 demands it) run actions against a stock-GHC oracle or the JVM target,
 mirroring upstream `testlib.simple_build` — compiler stdout+stderr are
 compared combined against the `.stderr` golden (so `-ddump-*` output on
-stdout matches), under the errmsg + whitespace normalizers:
+stdout matches), under the errmsg + whitespace normalizers plus
+upstream-style `normalise_version` canonicalization of boot-package
+versions (e.g. `base-4.21.0.0` vs the oracle's `base-4.22.0.0`):
 
 ```bash
 python3 -B scripts/run_full_testsuite_matrix.py \

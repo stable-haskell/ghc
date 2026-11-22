@@ -491,6 +491,29 @@ class ExpectedBrokenTest(unittest.TestCase):
                                  _out_dir(tmp))
             self.assertEqual(rec["status"], "UNEXPECTED_PASS")
 
+    def test_compile_stderr_ignores_boot_package_versions(self):
+        # Upstream covers oracle/source version skew per test with e.g.
+        # normalise_version('ghc-internal', 'base') (T18406b -ddump-tc:
+        # golden base-4.21.0.0 vs oracle base-4.22.0.0). The runner
+        # canonicalizes boot-package versions the same way, so the
+        # version-skewed dump still PASSes.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _ghcsource_with(tmp, "s", ["V"])
+            suite_dir = src / "testsuite" / "tests" / "s"
+            (suite_dir / "V.stderr").write_text(
+                "Dependent packages: [(normal, base-4.21.0.0)]\n",
+                encoding="utf-8")
+            comp = _executable(
+                Path(tmp) / "compiler",
+                "#!/bin/sh\n"
+                "echo 'Dependent packages: [(normal, base-9.99.9.9)]'\n"
+                "exit 0\n")
+            catalog = _mini_catalog([("V", "compile", [], None)])
+            rec = runner.run_one(catalog["tests"][0], _args(tmp, comp,
+                                                             ghcsource=src),
+                                 _out_dir(tmp))
+            self.assertEqual(rec["status"], "PASS")
+
     def test_compile_stderr_matches_stdout_dump(self):
         # Upstream testlib.simple_build redirects compiler stdout+stderr to
         # the same comp.stderr file, so -ddump-* output on stdout is part
