@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Longitudinal JVM/Native performance dashboard (log10 scale).
+"""Longitudinal Managed/Native performance dashboard (log10 scale).
 
 Maintains ``docs/reports/perf-history.json`` (a time-series ledger of
 benchmark snapshots), ingests the historical Markdown baseline
@@ -11,7 +11,7 @@ from ``scripts/run_nofib.py`` (``nofib-baseline.json``), and renders:
 - ``docs/reports/PERF-DASHBOARD.md`` (log-scale ASCII charts + mermaid)
 - ``docs/reports/perf-dashboard.html`` (self-contained interactive SVG)
 
-Scale invariant: every ratio axis is ``log10(JVM/Native)`` so that 1.5x
+Scale invariant: every ratio axis is ``log10(Target/Native)`` so that 1.5x
 and 800x cells stay legible on the same chart. Parity (1x) is 0.0.
 
 Zero/negative runtimes, ``n/a`` / ``unresolved`` cells, and
@@ -1631,7 +1631,7 @@ BACKENDS: dict[str, dict[str, str]] = {
 BACKEND_FAMILIES: dict[str, str] = {
     "jvm": "JVM (Temurin / GraalVM)",
     "clr": "CLR (CoreCLR 10 / R2R / NativeAOT)",
-    "llvm": "Native LLVM Phase B",
+    "llvm": "LLVM Phase B",
 }
 
 # Per-backend summary metric keys recorded on snapshots (warm/cold geomeans
@@ -3543,6 +3543,28 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
         series.append(("warm-jit", [float(v) for v in warm]))
     if cold and all(isinstance(v, (int, float)) for v in cold):
         series.append(("cold-e2e", [float(v) for v in cold]))
+    has_mb = any(
+        isinstance(s, dict) and snapshot_has_multibackend(s) for s in snapshots
+    )
+    sparse_notes: list[str] = []
+    if has_mb:
+        for summary_key, _backend, label, _dashed in _MULTIBACKEND_TREND_SERIES:
+            if summary_key == "suite_warm":
+                continue
+            mb_vals = [_multibackend_series_value(s, summary_key) for s in snapshots]
+            present = [(i, v) for i, v in enumerate(mb_vals) if isinstance(v, float)]
+            if not present:
+                continue
+            if len(present) == len(snapshots):
+                series.append((label, [math.log10(v) for _, v in present]))
+            else:
+                last_idx, last_val = present[-1]
+                cells_txt = _multibackend_series_cells(snapshots[last_idx], summary_key)
+                sparse_notes.append(
+                    f"{label} `{fmt_ratio(last_val)}` "
+                    f"(`log10 {math.log10(last_val):+.3f}`, {cells_txt} cells "
+                    f"@ `{labels[last_idx]}`)"
+                )
     nums = [v for _, vals in series for v in vals]
     if not nums:
         return "```mermaid\nxychart-beta\n    title \"no paired data\"\n```"
@@ -3551,9 +3573,9 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
     lines = [
         "```mermaid",
         "xychart-beta",
-        '    title "JVM/Native geomean ratio trend (log10; parity = 0.0)"',
+        '    title "Managed/Native geomean ratio trend (log10; parity = 0.0)"',
         "    x-axis [" + ", ".join(f'"{l}"' for l in labels) + "]",
-        f'    y-axis "log10(JVM/Native)" {lo:.1f} --> {hi:.1f}',
+        f'    y-axis "log10(Target/Native)" {lo:.1f} --> {hi:.1f}',
     ]
     for _, vals in series:
         lines.append("    line [" + ", ".join(f"{v:.3f}" for v in vals) + "]")
@@ -3561,6 +3583,11 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
     names = ", ".join(f"{i + 1}={name}" for i, (name, _) in enumerate(series))
     if names:
         lines.append(f"_Lines in order: {names}._")
+    if sparse_notes:
+        lines.append(
+            "_Additional multi-backend longitudinal points (plotted on the "
+            "interactive SVG trend chart): " + "; ".join(sparse_notes) + "._"
+        )
     return "\n".join(lines)
 
 
@@ -3605,7 +3632,7 @@ def mermaid_cell_chart(
     lines = [
         "```mermaid",
         "xychart-beta",
-        f'    title "Per-cell log10(JVM/Native) warm: {old_label} vs {new_label}"',
+        f'    title "Per-cell log10(Target/Native) warm: {old_label} vs {new_label}"',
         "    x-axis [" + ", ".join(f'"{_mermaid_short(c)}"' for c in paired) + "]",
         f'    y-axis "log10 ratio" {lo} --> {hi}',
         "    bar [" + ", ".join(f"{v:.3f}" for v in old_vals) + "]",
@@ -3706,9 +3733,9 @@ def render_markdown(history: dict) -> str:
     """Render the full PERF-DASHBOARD.md from the history ledger."""
     snapshots = history.get("snapshots", [])
     out = [
-        "# JVM/Native Performance Dashboard (log10 scale)",
+        "# Managed/Native Performance Dashboard (log10 scale)",
         "",
-        "_All ratio axes are `log10(JVM/Native)`: parity `1x` is `0.0`, "
+        "_All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, "
         "`10x` is `1.0`, `100x` is `2.0`. Both `1.5x` and `800x` cells stay "
         "legible on the same chart._",
         "",
@@ -4106,13 +4133,26 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     descent) bounding box of the longest visible label, keeping every
     rotated corner inside 0..width/height even for "W"*64.
     """
+    has_mb = any(
+        isinstance(s, dict) and snapshot_has_multibackend(s) for s in snapshots
+    )
     warm = [
         (s.get("suite_summary") or {}).get("geomean_warm_ratio") for s in snapshots
     ]
     cold = [
         (s.get("suite_summary") or {}).get("geomean_cold_ratio") for s in snapshots
     ]
+    mb_series: list[tuple[str, str, str, bool, list[float | None]]] = []
+    if has_mb:
+        for summary_key, backend, label, dashed in _MULTIBACKEND_TREND_SERIES:
+            if summary_key == "suite_warm":
+                continue
+            vals = [_multibackend_series_value(s, summary_key) for s in snapshots]
+            if any(isinstance(v, float) for v in vals):
+                mb_series.append((summary_key, backend, label, dashed, vals))
     nums = [v for v in warm + cold if isinstance(v, (int, float)) and v > 0]
+    for _, _, _, _, vals in mb_series:
+        nums.extend(v for v in vals if isinstance(v, float) and v > 0)
     if not nums:
         return "<svg><text>No paired data</text></svg>"
     # Visible display strings: ultra-short wave labels, truncated to a
@@ -4202,15 +4242,21 @@ def svg_trend(snapshots: list[dict], width: int = 880,
             f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
         )
     n = len(snapshots)
-    for series, color, name in (
-        (warm, "#0f766e", "warm-jit geomean"),
-        (cold, "#6b7280", "cold-e2e geomean"),
+    for series, color, name, summary_key in (
+        (warm, "#0f766e", "warm-jit geomean", "suite_warm"),
+        (cold, "#6b7280", "cold-e2e geomean", "suite_cold"),
     ):
         indexed = [
             (i, v)
             for i, v in enumerate(series)
             if isinstance(v, (int, float)) and v > 0
         ]
+        if not indexed:
+            continue
+        if has_mb:
+            parts.append(
+                f'<g data-backend="{summary_key}" data-family="jvm">'
+            )
         pts = [(x_of(i, n), y_of(v)) for i, v in indexed]
         if len(pts) >= 2:
             path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
@@ -4240,6 +4286,61 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{color}">'
                 f"<title>{xml_escape(name)}: {fmt_ratio(v)}</title></circle>"
             )
+        if has_mb:
+            parts.append("</g>")
+    for summary_key, backend, label, dashed, values in mb_series:
+        color = BACKENDS[backend]["color"]
+        family = BACKENDS[backend]["family"]
+        dash_attr = ' stroke-dasharray="6,4"' if dashed else ""
+        indexed = [(i, v) for i, v in enumerate(values) if isinstance(v, float)]
+        runs: list[list[tuple[int, float]]] = []
+        for i, v in indexed:
+            if runs and i == runs[-1][-1][0] + 1:
+                runs[-1].append((i, v))
+            else:
+                runs.append([(i, v)])
+        parts.append(
+            f'<g data-backend="{xml_escape(summary_key)}" '
+            f'data-family="{xml_escape(family)}">'
+        )
+        for run in runs:
+            if len(run) >= 2:
+                path = "M" + " L".join(
+                    f"{x_of(i, n):.1f},{y_of(v):.1f}" for i, v in run
+                )
+                parts.append(
+                    f'<path d="{path}" fill="none" stroke="{color}" '
+                    f'stroke-width="2"{dash_attr}/>'
+                )
+        if len(indexed) >= 2:
+            slope, intercept = _trend_line_fit(indexed)
+            i_first = indexed[0][0]
+            i_last = indexed[-1][0]
+            if i_last > i_first:
+                fit_first = 10 ** (intercept + slope * i_first)
+                fit_last = 10 ** (intercept + slope * i_last)
+                per_wave_pct = (10 ** slope - 1.0) * 100.0
+                parts.append(
+                    f'<line class="trendline" '
+                    f'x1="{x_of(i_first, n):.1f}" '
+                    f'y1="{y_of(max(0.0, fit_first)):.1f}" '
+                    f'x2="{x_of(i_last, n):.1f}" '
+                    f'y2="{y_of(max(0.0, fit_last)):.1f}" '
+                    f'stroke="{color}" stroke-width="1.4" stroke-dasharray="4,4" '
+                    f'opacity="0.65">'
+                    f"<title>{xml_escape(label)} trendline: "
+                    f"{fmt_ratio(fit_first)} -&gt; {fmt_ratio(fit_last)} "
+                    f"({per_wave_pct:+.1f}%/wave)</title></line>"
+                )
+        for i, v in indexed:
+            cells_txt = _multibackend_series_cells(snapshots[i], summary_key)
+            parts.append(
+                f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
+                f'fill="{color}">'
+                f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
+                f"({xml_escape(cells_txt)} cells)</title></circle>"
+            )
+        parts.append("</g>")
     y_lab = base_y + 10
     parts.append(
         f'<line x1="{margin["l"]}" y1="{base_y:.1f}" '
@@ -4323,7 +4424,7 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
     parts.append(
         f'<text x="{margin["l"]}" y="{height - 8}" font-size="11" '
         f'fill="#4b5563">&lt;1x faster than native (left) \u00b7 1x parity '
-        f"(dashed) \u2192 slower on JVM (right), log scale</text>"
+        f"(dashed) \u2192 slower on target (right), log scale</text>"
     )
     for i, cell_id in enumerate(cell_ids):
         y = margin["t"] + i * row_h + 10.0
@@ -5684,24 +5785,11 @@ def render_multibackend_table_html(history: dict) -> str:
     )
 
 
-def render_multibackend_html(history: dict) -> str:
-    """Backend filter pills + trend chart + head-to-head table (HTML)."""
+def render_multibackend_filter_pills_html(history: dict) -> str:
+    """Interactive backend-family filter checkboxes for the primary trend SVG."""
     if not history_has_multibackend(history):
         return ""
-    snapshots = history.get("snapshots", [])
-    legend_items = []
-    for summary_key, backend, label, dashed in _MULTIBACKEND_TREND_SERIES:
-        if not any(isinstance(
-                _multibackend_series_value(s, summary_key), float)
-                for s in snapshots):
-            continue
-        color = BACKENDS[backend]["color"]
-        swatch = (f'<span class="swatch" style="background:{color}"></span>'
-                  if not dashed else
-                  f'<span class="swatch" style="border:2px dashed {color}; '
-                  'background:#fff"></span>')
-        legend_items.append(f"{swatch}{xml_escape(label)}")
-    pills = (
+    return (
         '<div class="backend-filters" role="group" '
         'aria-label="Backend family filter">'
         '<label><input type="checkbox" data-filter-family="jvm" checked> '
@@ -5709,7 +5797,7 @@ def render_multibackend_html(history: dict) -> str:
         '<label><input type="checkbox" data-filter-family="clr" checked> '
         'CLR (CoreCLR 10 / R2R / NativeAOT)</label>'
         '<label><input type="checkbox" data-filter-family="llvm" checked> '
-        'Native LLVM Phase B</label>'
+        'LLVM Phase B</label>'
         '<label><input type="checkbox" data-filter-family="all" checked> '
         'All Backends</label>'
         '</div>'
@@ -5725,15 +5813,35 @@ def render_multibackend_html(history: dict) -> str:
         '["jvm","clr","llvm"].forEach(function(f){setFamily(f,box.checked);});}'
         'else{setFamily(family,box.checked);}});});})();</script>'
     )
-    table = render_multibackend_table_html(history)
-    return (
-        "<h2>Multi-backend trend (log10 y-axis, shared native baseline)</h2>"
-        + pills
-        + svg_multibackend_trend(snapshots)
-        + ('<p class="legend">' + " ".join(legend_items) + "</p>"
-           if legend_items else "")
-        + table
-    )
+
+
+def _multibackend_legend_swatches_html(history: dict) -> str:
+    """Extra legend swatches for active multi-backend series on svg_trend."""
+    if not history_has_multibackend(history):
+        return ""
+    snapshots = history.get("snapshots", [])
+    items: list[str] = []
+    for summary_key, backend, label, dashed in _MULTIBACKEND_TREND_SERIES:
+        if summary_key == "suite_warm":
+            continue
+        if not any(isinstance(
+                _multibackend_series_value(s, summary_key), float)
+                for s in snapshots):
+            continue
+        color = BACKENDS[backend]["color"]
+        swatch = (f'<span class="swatch" style="background:{color}"></span>'
+                  if not dashed else
+                  f'<span class="swatch" style="border:2px dashed {color}; '
+                  'background:#fff"></span>')
+        items.append(f"{swatch}{xml_escape(label)}")
+    return (" " + " ".join(items)) if items else ""
+
+
+def render_multibackend_html(history: dict) -> str:
+    """Matched-cells head-to-head table (trend is unified in Section 1)."""
+    if not history_has_multibackend(history):
+        return ""
+    return render_multibackend_table_html(history)
 
 
 def render_multibackend_markdown(history: dict) -> str:
@@ -5797,21 +5905,24 @@ def render_multibackend_markdown(history: dict) -> str:
 def render_html(history: dict) -> str:
     """Render the self-contained perf-dashboard.html."""
     snapshots = history.get("snapshots", [])
+    pills_html = render_multibackend_filter_pills_html(history)
+    extra_swatches = _multibackend_legend_swatches_html(history)
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
-        "<title>JVM/Native Performance Dashboard (log10)</title>",
+        "<title>Managed/Native Performance Dashboard (log10)</title>",
         f"<style>{_HTML_CSS}</style></head><body><main>",
-        "<h1>JVM/Native Performance Dashboard</h1>",
-        '<p class="sub">All ratio axes are log10(JVM/Native): '
+        "<h1>Managed/Native Performance Dashboard</h1>",
+        '<p class="sub">All ratio axes are log10(Target/Native): '
         "parity 1x is 0.0, 10x is 1.0, 100x is 2.0. "
         "Hover any mark for exact values.</p>",
         "<h2>1 · Longitudinal geomean trend (log10 y-axis)</h2>",
+        *([pills_html] if pills_html else []),
         svg_trend(snapshots),
         '<p class="legend"><span class="swatch" style="background:#0f766e"></span>'
         "warm-jit geomean"
         '<span class="swatch" style="background:#6b7280"></span>'
-        "cold-e2e geomean · y-axis: 0x floor, 1x parity (dashed), "
+        f"cold-e2e geomean{extra_swatches} · y-axis: 0x floor, 1x parity (dashed), "
         "log10 scale above 1x · dashed = log-linear trendline</p>",
     ]
     if host_provenance_html_items(snapshots):

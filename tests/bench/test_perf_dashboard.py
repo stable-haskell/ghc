@@ -3741,7 +3741,7 @@ class TrendZeroFloorTests(unittest.TestCase):
     def test_mermaid_trend_starts_at_zero(self) -> None:
         block = dash.mermaid_trend_chart(self._snaps())
         y_lines = [line for line in block.splitlines()
-                   if 'y-axis "log10(JVM/Native)"' in line]
+                   if 'y-axis "log10(Target/Native)"' in line]
         self.assertEqual(len(y_lines), 1)
         lo = float(y_lines[0].split('"')[2].split("-->")[0].strip())
         self.assertLessEqual(lo, 0.0)

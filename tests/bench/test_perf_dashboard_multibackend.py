@@ -515,11 +515,21 @@ class InteractiveHtmlTests(unittest.TestCase):
 
     def test_filter_pills_cover_all_families(self) -> None:
         html = dash.render_html(self._two_snap_history())
+        self.assertIn("<h1>Managed/Native Performance Dashboard</h1>", html)
+        self.assertIn("All ratio axes are log10(Target/Native)", html)
         self.assertIn("backend-filters", html)
         self.assertIn("All Backends", html)
         self.assertIn("JVM (Temurin / GraalVM)", html)
         self.assertIn("CLR (CoreCLR 10 / R2R / NativeAOT)", html)
-        self.assertIn("Native LLVM Phase B", html)
+        self.assertIn("LLVM Phase B", html)
+        self.assertNotIn("<h2>Multi-backend trend", html)
+        # Filter pills + multi-backend series sit directly inside Section 1
+        # (Longitudinal geomean trend) before Section 2.
+        sec1 = html.index("<h2>1 · Longitudinal geomean trend")
+        sec2 = html.index("<h2>2 · Per-cell warm ratios")
+        self.assertLess(sec1, html.index("backend-filters"))
+        self.assertLess(html.index("backend-filters"), sec2)
+        self.assertLess(html.index("CoreCLR 10 warm: 3.00x (2/39 cells)"), sec2)
         self.assertIn('data-filter-family="jvm"', html)
         self.assertIn('data-filter-family="clr"', html)
         self.assertIn('data-filter-family="llvm"', html)
@@ -554,6 +564,8 @@ class MarkdownReportTests(unittest.TestCase):
     def test_multibackend_markdown_sections(self) -> None:
         history = InteractiveHtmlTests._two_snap_history(self)
         md = dash.render_markdown(history)
+        self.assertIn("# Managed/Native Performance Dashboard (log10 scale)", md)
+        self.assertIn("All ratio axes are `log10(Target/Native)`", md)
         self.assertIn("## Multi-backend summary", md)
         self.assertIn("## Matched-cells head-to-head", md)
         self.assertIn("CoreCLR 10 warm", md)
