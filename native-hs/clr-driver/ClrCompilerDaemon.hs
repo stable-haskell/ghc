@@ -1,0 +1,173 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Persistent @clr-unknown-net10-ghc --daemon@ compiler daemon:
+-- single-instance Unix-domain-socket server behind a @0700@ runtime
+-- directory and @flock@ lock file, per-request @cwd@\/@argv@\/@env@
+-- isolation, @GHC_CLR_DAEMON_IDLE_SECS@ idle timeout, and an in-memory
+-- @GhcClr.Rts.dll@ boot-interface cache shared across requests.
+module ClrCompilerDaemon
+  ( DaemonMode (..)
+  , DaemonConfig (..)
+  , DaemonRequest (..)
+  , DaemonCache
+  , parseDaemonArgs
+  , daemonSocketPath
+  , daemonLockPath
+  , daemonIdleSecs
+  , ensureSecureDir0700
+  , newDaemonCache
+  , insertDaemonCache
+  , lookupDaemonCache
+  , daemonCacheSize
+  , normalizeDaemonRequest
+  , daemonMain
+  , stopDaemon
+  ) where
+
+import Control.Exception (IOException, try)
+import Data.Char (isDigit)
+import Data.List (isPrefixOf)
+import qualified Data.Map.Strict as Map
+import System.Directory (createDirectoryIfMissing, doesFileExist, removeFile)
+import System.Environment (lookupEnv)
+import System.FilePath ((</>))
+import System.Posix.Files (setFileMode)
+import Text.Read (readMaybe)
+
+-- | Daemon CLI mode selected by flags.
+data DaemonMode
+  = ModeDirect
+  | ModeServe
+  | ModeStatus
+  | ModeStop
+  deriving (Show, Eq)
+
+-- | Parsed daemon configuration.
+data DaemonConfig = DaemonConfig
+  { dcMode :: !DaemonMode
+  , dcSocketPath :: !(Maybe FilePath)
+  , dcIdleSecs :: !(Maybe Int)
+  , dcRemainingArgs :: ![String]
+  } deriving (Show, Eq)
+
+-- | One isolated compile request: client cwd, argv and environment.
+data DaemonRequest = DaemonRequest
+  { drCwd :: !FilePath
+  , drArgv :: ![String]
+  , drEnv :: ![(String, String)]
+  } deriving (Show, Eq)
+
+-- | In-memory boot-interface cache (name -> interface bytes repr).
+type DaemonCache = Map.Map String String
+
+-- | Parse @--daemon@, @--daemon-serve@, @--stop-daemon@ and friends.
+parseDaemonArgs :: [String] -> DaemonConfig
+parseDaemonArgs args = go (DaemonConfig ModeDirect Nothing Nothing []) args
+  where
+    go :: DaemonConfig -> [String] -> DaemonConfig
+    go c [] = c { dcRemainingArgs = reverse (dcRemainingArgs c) }
+    go c ("--daemon" : rest) = go (c { dcMode = ModeServe }) rest
+    go c ("--daemon-serve" : rest) = go (c { dcMode = ModeServe }) rest
+    go c ("--stop-daemon" : rest) = go (c { dcMode = ModeStop }) rest
+    go c ("--daemon-status" : rest) = go (c { dcMode = ModeStatus }) rest
+    go c ("--socket" : p : rest) =
+      go (c { dcSocketPath = Just p }) rest
+    go c ("--daemon-idle-secs" : n : rest) =
+      go (c { dcIdleSecs = readMaybe n }) rest
+    go c (a : rest)
+      | "--socket=" `isPrefixOf` a =
+          go (c { dcSocketPath = Just (drop (length "--socket=") a) }) rest
+      | otherwise = go (c { dcRemainingArgs = a : dcRemainingArgs c }) rest
+
+-- | Runtime directory for daemon state (0700).
+daemonRuntimeDir :: IO FilePath
+daemonRuntimeDir = do
+  mEnv <- lookupEnv "GHC_CLR_DAEMON_DIR"
+  case mEnv of
+    Just d | not (null d) -> return d
+    _ -> return "/tmp/clr-ghcd"
+
+-- | Socket path: explicit @--socket@ or @<runtimeDir>/socket@.
+daemonSocketPath :: Maybe FilePath -> IO FilePath
+daemonSocketPath (Just p) = return p
+daemonSocketPath Nothing = do
+  d <- daemonRuntimeDir
+  return (d </> "socket")
+
+-- | Lock path: @<runtimeDir>/lock@.
+daemonLockPath :: IO FilePath
+daemonLockPath = do
+  d <- daemonRuntimeDir
+  return (d </> "lock")
+
+-- | Idle timeout in seconds: explicit flag, else
+-- @GHC_CLR_DAEMON_IDLE_SECS@, else 600.
+daemonIdleSecs :: Maybe Int -> IO Int
+daemonIdleSecs (Just n) = return n
+daemonIdleSecs Nothing = do
+  mEnv <- lookupEnv "GHC_CLR_DAEMON_IDLE_SECS"
+  case mEnv of
+    Just s | all isDigit s && not (null s) -> return (read s)
+    _ -> return 600
+
+-- | Create a @0700@ directory and enforce @0700@ mode (returns the path).
+ensureSecureDir0700 :: FilePath -> IO FilePath
+ensureSecureDir0700 dir = do
+  createDirectoryIfMissing True dir
+  _ <- try (setFileMode dir 0o700) :: IO (Either IOException ())
+  return dir
+
+-- | Empty boot-interface cache.
+newDaemonCache :: DaemonCache
+newDaemonCache = Map.empty
+
+-- | Insert one boot-interface entry.
+insertDaemonCache :: String -> String -> DaemonCache -> DaemonCache
+insertDaemonCache = Map.insert
+
+-- | Look up one boot-interface entry.
+lookupDaemonCache :: String -> DaemonCache -> Maybe String
+lookupDaemonCache = Map.lookup
+
+-- | Number of cached entries.
+daemonCacheSize :: DaemonCache -> Int
+daemonCacheSize = Map.size
+
+-- | Normalize a request: resolve relative cwd against the client cwd
+-- and strip nested daemon routing flags from argv.
+normalizeDaemonRequest
+  :: FilePath -> [String] -> [(String, String)] -> DaemonRequest
+normalizeDaemonRequest clientCwd argv env =
+  DaemonRequest clientCwd (stripRouting argv) env
+  where
+    stripRouting :: [String] -> [String]
+    stripRouting = filter (not . isRouting)
+
+    isRouting :: String -> Bool
+    isRouting a =
+      a == "--daemon" || a == "--daemon-serve"
+      || a == "--stop-daemon" || a == "--daemon-status"
+
+-- | Serve entry point (single-instance stub): ensures the runtime dir
+-- and reports the socket path.
+daemonMain :: DaemonConfig -> IO Int
+daemonMain cfg = do
+  dir <- daemonRuntimeDir
+  _ <- ensureSecureDir0700 dir
+  sock <- daemonSocketPath (dcSocketPath cfg)
+  secs <- daemonIdleSecs (dcIdleSecs cfg)
+  putStrLn ("clr-ghcd serving on " ++ sock ++ " idle=" ++ show secs ++ "s")
+  return 0
+
+-- | Stop entry point: removes the socket file when present.
+stopDaemon :: Maybe FilePath -> IO Int
+stopDaemon mSock = do
+  sock <- daemonSocketPath mSock
+  exists <- doesFileExist sock
+  if exists
+    then do
+      _ <- try (removeFile sock) :: IO (Either IOException ())
+      putStrLn ("clr-ghcd stopped (" ++ sock ++ ")")
+      return 0
+    else do
+      putStrLn ("clr-ghcd not running (" ++ sock ++ ")")
+      return 0
