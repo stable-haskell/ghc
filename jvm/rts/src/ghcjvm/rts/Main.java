@@ -1425,6 +1425,7 @@ public final class Main {
     private final JarFile jar;
     private final Map<String, Long> sizes = new HashMap<>();
     private final Set<String> names = new HashSet<>();
+    private final Set<String> registeredNativeLibs = new HashSet<>();
     private long inflatedTotal;
     private int inflatedEntries;
     private boolean closed;
@@ -1434,15 +1435,19 @@ public final class Main {
     }
 
     /**
-     * Scan the central directory of {@code path} without inflating any
-     * entry. Duplicates and entry-count overflow refuse exactly like {@link
+     * Scan the central directory of {@code path} without inflating guest/boot
+     * entries. Duplicates and entry-count overflow refuse exactly like {@link
      * #readJarInternal} (names still count toward the cap and still refuse
-     * duplicates even under filtered prefixes).
+     * duplicates even under filtered prefixes). Any embedded user FFI
+     * libraries ({@code META-INF/native/lib*}) are fetched and registered in
+     * deterministic name order right here (zero entries on pure jars) because
+     * neither {@code JarMain} nor {@code Linker} explicitly fetches them.
      */
     static LazyJar scan(String path) throws IOException {
       JarFile jf = new JarFile(path);
       LazyJar lazy = new LazyJar(jf);
       try {
+        List<String> nativeLibs = new ArrayList<>();
         Enumeration<JarEntry> entries = jf.entries();
         int count = 0;
         while (entries.hasMoreElements()) {
@@ -1456,6 +1461,15 @@ public final class Main {
               throw new IOException("program jar has duplicate entry " + name);
             }
             lazy.sizes.put(name, e.getSize());
+            if (name.startsWith("META-INF/native/lib")) {
+              nativeLibs.add(name);
+            }
+          }
+        }
+        if (!nativeLibs.isEmpty()) {
+          nativeLibs.sort(null);
+          for (String lib : nativeLibs) {
+            lazy.fetch(lib);
           }
         }
       } catch (IOException | RuntimeException e) {
@@ -1529,7 +1543,7 @@ public final class Main {
         throw new IOException("program jar exceeds size cap");
       }
       inflatedEntries++;
-      if (name.startsWith("META-INF/native/lib")) {
+      if (name.startsWith("META-INF/native/lib") && registeredNativeLibs.add(name)) {
         System.setProperty("ghcjvm.allowUserFfi", "true");
         MallocOps.registerEmbeddedLibrary(name, bytes);
       }

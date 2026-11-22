@@ -788,6 +788,28 @@ public final class Wave35CColdWiredImageCheck {
         check("lazy.absent-fetch-refuses", true, e.getMessage());
       }
     }
+    // Embedded user FFI dylibs (META-INF/native/lib*) must be inflated and
+    // registered during scan() itself (nobody calls fetch on them directly).
+    String savedAllow = System.getProperty("ghcjvm.allowUserFfi");
+    System.clearProperty("ghcjvm.allowUserFfi");
+    try {
+      Map<String, byte[]> ffiFiles = programFiles(0, new byte[0]);
+      ffiFiles.put("META-INF/native/libwave35c_invalid.dylib", new byte[] {4, 5, 6, 7});
+      Path ffiJar = writeJar(ffiFiles);
+      try (Main.LazyJar ignored = Main.LazyJar.scan(ffiJar.toString())) {
+        check("lazy.scan-registers-native-lib", false, "invalid embedded dylib was ignored");
+      } catch (RuntimeException expectedFromDlopen) {
+        check("lazy.scan-registers-native-lib",
+            "true".equals(System.getProperty("ghcjvm.allowUserFfi")),
+            "allowUserFfi=" + System.getProperty("ghcjvm.allowUserFfi"));
+      }
+    } finally {
+      if (savedAllow == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", savedAllow);
+      }
+    }
   }
 
   private static void nativeCacheLegs() throws Exception {
