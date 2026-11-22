@@ -6889,8 +6889,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -6929,6 +6929,34 @@ check-mstg-ir: ## Build and run the MSTG 3.0 closed IR, binary/text codec, MstgL
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-check"; \
 	timeout -k 5 120 "$(BUILD_ROOT)/native-cli/bin/mstg-check" --mstg-opt "$(BUILD_ROOT)/native-cli/bin/mstg-opt" +RTS -M512m -RTS
+
+check-resumable-irs: ## Build and run the Resumable Round-Trippable IRs (Core/STG/USTG/Cmm), ghc-ir-pipe CLI, commutation, and sub-2ms bisector suite (362 checks)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/resumable-ir-pipe-obj" "$(BUILD_ROOT)/native-cli/resumable-ir-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/resumable-irs -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/resumable-irs/ResumableIrPipeMain.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/resumable-ir-pipe-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-ir-pipe"; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/resumable-irs -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/resumable-irs/ResumableIrCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/resumable-ir-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/resumable-ir-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/resumable-ir-check" +RTS -M512m -RTS
+
+check-llvm-proto: ## Build and run the Whole-Module LLVM Prototype Canonicalizer, Cast-Soup Eliminator, and IR-Quality Gate suite (123 assertions + LLVM 21 O2 IPO/GVN proof)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/llvm-proto-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/llvm-proto -inative-hs/llvm-bitcode \
+	  -main-is Main native-hs/llvm-proto/LlvmProtoCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/llvm-proto-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/llvm-proto-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/llvm-proto-check" +RTS -M512m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
