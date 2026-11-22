@@ -62,6 +62,14 @@ public final class Linker {
   private record Binding(String module, Map<String, Object> entry) {}
 
   /**
+   * Wave 35D v2: a plan-carried auxiliary extra root. Unlike {@link
+   * Binding}, this carries no manifest map — the module, key, label,
+   * kind, and name were recorded at emit time from digest-verified bytes,
+   * so the cold fork registers extras without inflating any manifest.
+   */
+  private record FastExtraLink(String module, String key, int label, String kind, String name) {}
+
+  /**
    * Wave 22B: the link-published symbol for a module's {@code Code} singleton
    * instance (see {@link #defineModule}). Must equal {@code
    * ghcjvm.compiler.Codegen#codeSingletonSymbol}: the internal class name is
@@ -240,12 +248,64 @@ public final class Linker {
   /** Wave 35C: exact manifest bytes by module (wired digest + emit). */
   private final Map<String, byte[]> linkJsonByModule = new HashMap<>();
   /**
+   * Wave 35D v2: manifest entry path by module (e.g. {@code
+   * hs/main/Main.link.json}), recorded at ingest for the wired-image
+   * manifest-path table and the fast-path digest verification.
+   */
+  private final Map<String, String> manifestEntryByModule = new HashMap<>();
+  /**
+   * Wave 35D v2: IPE provenance per constructor key, captured at index
+   * time (the link-time {@link Info} retains only a lazy supplier whose
+   * captured strings are not readable, so the emitter needs its own copy).
+   * Each value is {@code [unit, module, name]} with nulls as "".
+   */
+  private final Map<String, String[]> constructorIpeByKey = new HashMap<>();
+  /**
    * Wave 35C pre-linked boot wiring (null when the jar carries no {@code
    * META-INF/ghcjvm/wired-image.bin}): per-module digests verified before
    * {@link Loader#check}, integer import-wiring cross-checks, and the
    * pre-verified boot-class fast path in {@link #defineModule}.
    */
   private final WiredImage.Image wired;
+  /**
+   * Wave 35D v2 fast-plan root context, recorded by a successful
+   * validating {@code linkRoot}/{@code linkCafRoot} for {@link
+   * #emitWiredImage} (null fields when the last link was not a
+   * {@code linkRoot} run, or was a fast-plan run that reconstructed the
+   * context from the image instead).
+   */
+  private String fastRootDeclaringModule = null;
+  private String fastRootIdKey = null;
+  private boolean fastRootIsCaf;
+  private int fastEntryArity;
+  private List<String> fastEntryArgReps = List.of();
+  private List<String> fastEntryResultReps = List.of();
+  private String fastEntryModule = null;
+  private int fastEntryLabel;
+  private String fastEntryKey = null;
+  private String fastSecondModule = null;
+  private int fastSecondLabel;
+  /** Wave 35D v2: recorded extras (module names; indices resolved at emit). */
+  private List<FastExtraLink> fastExtras = List.of();
+  /**
+   * Wave 35D v2: true while this linker's plans were populated from the
+   * wired fast plan (no manifest parse, no {@link #reach}, no Tarjan
+   * {@code planStarts}). {@link #checkFormalArity} and the lazy
+   * materialization waves consult the recorded directs instead of the
+   * (empty) binding/reachable indexes.
+   */
+  private boolean fastPlanActive = false;
+  /** Wave 35D v2: recorded import directs for {@link #checkFormalArity}. */
+  private List<WiredImage.FastDirect> fastDirects = List.of();
+  /** Wave 35D v2: static key to owning module (lazy fill-skip equivalence). */
+  private final Map<String, String> fastStaticHome = new HashMap<>();
+  /**
+   * Wave 35D v2: stashed fast extras whose owner is deferred in lazy mode
+   * (the {@link Binding}-carrying {@link #pendingAuxExtras} equivalent for
+   * plan-carried extras; fast extras never name foreign exports, so a
+   * foreign-exporting jar always takes the v1 manifest path instead).
+   */
+  private final List<FastExtraLink> pendingFastExtras = new ArrayList<>();
   private final Set<String> reachable = new HashSet<>();
   private final Map<String, Plan> plans = new HashMap<>();
   private final Map<String, Integer> sccOf = new HashMap<>();
@@ -612,6 +672,7 @@ public final class Linker {
     }
     manifests.put(module, m);
     linkJsonByModule.put(module, bytes);
+    manifestEntryByModule.put(module, name);
     return module;
   }
 
@@ -685,6 +746,9 @@ public final class Linker {
           BigNatOps.noteConstructorInfo(fresh);
           constructorReps.put(k, reps);
           attachHeapInfo(fresh, cm);
+          // Wave 35D v2: retain the IPE provenance triple for the fast-plan
+          // emitter (the Info keeps only an opaque lazy supplier).
+          constructorIpeByKey.put(k, ipeTriple(cm));
         }
       }
     }
@@ -868,9 +932,28 @@ public final class Linker {
     }
   }
 
+  /** Wave 35D v2: drop any recorded {@code linkRoot} context (a later {@link #emitWiredImage} then renders plan-less v2 rows). */
+  private void clearFastContext() {
+    fastRootDeclaringModule = null;
+    fastRootIdKey = null;
+    fastRootIsCaf = false;
+    fastEntryArity = 0;
+    fastEntryArgReps = List.of();
+    fastEntryResultReps = List.of();
+    fastEntryModule = null;
+    fastEntryLabel = 0;
+    fastEntryKey = null;
+    fastSecondModule = null;
+    fastSecondLabel = -1;
+    fastExtras = List.of();
+    fastPlanActive = false;
+    fastDirects = List.of();
+  }
+
   /** Link the program whose entry is {@code module.name} and return the entry Info. */
   public Info link(String module, String name, int arity, List<String> argReps, List<String> resultReps)
       throws Refused, Loader.Rejected, Json.Refused {
+    clearFastContext();
     Binding entry = findEntry(module, name);
     if (entry == null) {
       throw new Refused("no exported binding " + module + "." + name);
@@ -1051,6 +1134,131 @@ public final class Linker {
   }
 
   /**
+   * Wave 35D v2: register one plan-carried auxiliary extra root. Mirrors
+   * {@link #registerOneExtra} exactly (same CAF cells, same foreign-export
+   * publication, same stashing contract), but resolves from the recorded
+   * key, label, kind, and name instead of a parsed manifest map.
+   */
+  private void registerOneFastExtra(FastExtraLink e) throws Refused {
+    if ("caf".equals(e.kind())) {
+      Object cell = cafCell("rts extra root " + e.module(), e.module(), e.key(), e.label());
+      if (e.name().startsWith("$fstableZC")) {
+        MallocOps.registerForeignExport(e.name(), cell);
+      }
+    } else if ("function".equals(e.kind()) && e.name().startsWith("$fstableZC")) {
+      Code code = instances.get(e.module());
+      if (code == null) {
+        throw new Refused("foreign export module " + e.module() + " not instantiated");
+      }
+      MallocOps.registerForeignExport(e.name(), code.info(e.label()));
+    }
+  }
+
+  /**
+   * Wave 35D v2: stage one plan-carried extra without publishing to
+   * {@code MallocOps}. Mirrors {@link #stageOneExtra} (same resolution,
+   * same staging map); the caller publishes only after validation and
+   * commit succeed.
+   */
+  private void stageOneFastExtra(FastExtraLink e, Map<String, Object> staged) throws Refused {
+    if ("caf".equals(e.kind())) {
+      Object cell = cafCell("rts extra root " + e.module(), e.module(), e.key(), e.label());
+      if (e.name().startsWith("$fstableZC")) {
+        staged.put(e.name(), cell);
+      }
+    } else if ("function".equals(e.kind()) && e.name().startsWith("$fstableZC")) {
+      Code code = instances.get(e.module());
+      if (code == null) {
+        throw new Refused("foreign export module " + e.module() + " not instantiated");
+      }
+      Info info;
+      try {
+        info = code.info(e.label());
+      } catch (RuntimeException ex) {
+        throw new Refused("foreign export " + e.name() + " has no Info at label " + e.label());
+      }
+      if (info == null) {
+        throw new Refused("foreign export " + e.name() + " has no Info at label " + e.label());
+      }
+      staged.put(e.name(), info);
+    }
+  }
+
+  /** Wave 35D v2: whether a plan-carried extra would publish a foreign export. */
+  private static boolean isForeignExportFastExtra(FastExtraLink e) {
+    return ("function".equals(e.kind()) || "caf".equals(e.kind()))
+        && e.name().startsWith("$fstableZC");
+  }
+
+  /**
+   * Wave 35D v2: register plan-carried auxiliary extras. Mirrors {@link
+   * #registerAuxExtras} (same eager/lazy split, same clear-once contract):
+   * eager links register immediately; lazy links register materialized
+   * owners now and stash the rest in {@link #pendingFastExtras}.
+   */
+  private void registerFastExtras(List<FastExtraLink> extras) throws Refused {
+    if (lazyEager == null) {
+      if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+        MallocOps.clearForeignExports();
+      }
+      for (FastExtraLink e : extras) {
+        registerOneFastExtra(e);
+      }
+      return;
+    }
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      MallocOps.clearForeignExports();
+    }
+    for (FastExtraLink e : extras) {
+      if (instances.containsKey(e.module())) {
+        registerOneFastExtra(e);
+      } else {
+        pendingFastExtras.add(e);
+      }
+    }
+  }
+
+  /**
+   * Wave 35D v2: verify and publish the recorded import directs. The
+   * validating link already checked every manifest arity on these exact
+   * bytes; this re-checks each recorded arity against the live {@link
+   * Info} (fail-closed on any skew) and publishes into {@link
+   * ImportBootstrap}, replacing the reachable-and-bindings scan.
+   */
+  private void publishWiredImportDirects() throws Refused {
+    for (WiredImage.FastDirect d : fastDirects) {
+      String owner;
+      try {
+        owner = wired.moduleAt(d.owner);
+      } catch (Refused refused) {
+        throw new Refused("wired-image: bad direct owner");
+      }
+      Code code = instances.get(owner);
+      if (code == null) {
+        throw new Refused(
+            "import " + d.module + "." + d.name + " owner " + owner + " was never instantiated");
+      }
+      Info info;
+      try {
+        info = code.info(d.label);
+      } catch (RuntimeException e) {
+        throw new Refused("import " + d.module + "." + d.name + " has no Info at label " + d.label);
+      }
+      if (info == null) {
+        throw new Refused("import " + d.module + "." + d.name + " has no Info at label " + d.label);
+      }
+      if (info.kind != Abi.FUNCTION) {
+        throw new Refused("import " + d.module + "." + d.name + " is not a FUNCTION info");
+      }
+      if (info.formalArity != d.arity) {
+        throw new Refused("import " + d.module + "." + d.name + " has formal arity "
+            + info.formalArity + " but manifest arity " + d.arity);
+      }
+      ImportBootstrap.register(d.unit, d.module, d.name, info);
+    }
+  }
+
+  /**
    * Scope auxiliary registration to the lazy mode (W15-4). Eager mode keeps
    * the exact {@link #registerExtraExceptionRoots} behavior. Lazy mode
    * clears foreign exports once at initial link (as before), registers
@@ -1127,6 +1335,14 @@ public final class Linker {
         return true;
       }
     }
+    // Wave 35D v2: plan-carried stashed extras (never foreign in a fast
+    // plan — a foreign-exporting link takes the v1 manifest path — but
+    // checked for the same contract).
+    for (FastExtraLink e : pendingFastExtras) {
+      if (isForeignExportFastExtra(e)) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -1167,7 +1383,8 @@ public final class Linker {
    * exports is a no-op.
    */
   private void armDemandHookIfDeferred() {
-    if (!isLazyShards() || deferredShards().isEmpty() && pendingAuxExtras.isEmpty()) {
+    if (!isLazyShards()
+        || deferredShards().isEmpty() && pendingAuxExtras.isEmpty() && pendingFastExtras.isEmpty()) {
       MallocOps.clearDemandMaterializer();
       return;
     }
@@ -1192,7 +1409,8 @@ public final class Linker {
         throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
       } finally {
         try {
-          if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()) {
+          if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()
+              && l.pendingFastExtras.isEmpty()) {
             MallocOps.clearDemandMaterializer();
           }
         } catch (Throwable ignored) {
@@ -1205,6 +1423,7 @@ public final class Linker {
       String module, String name, int arity, List<String> argReps, List<String> resultReps,
       String module2, String name2, int arity2, List<String> argReps2, List<String> resultReps2)
       throws Refused, Loader.Rejected, Json.Refused {
+    clearFastContext();
     Binding entry = findEntry(module, name);
     if (entry == null) {
       throw new Refused("no exported binding " + module + "." + name);
@@ -1342,6 +1561,34 @@ public final class Linker {
   }
 
   /**
+   * Wave 35D v2: whether the wired fast plan covers this {@code linkRoot}
+   * call. Every condition is checked against strings and integers only —
+   * no manifest is parsed. A mismatch (different program, entry, or call
+   * shape) falls through to the validating legacy path, which parses and
+   * refuses exactly as before.
+   */
+  private boolean fastRootMatches(Map<String, Object> rootId, String declaringModule,
+      int arity, List<String> argReps, List<String> resultReps) {
+    if (wired == null || !wired.hasFastPlan() || wired.hasForeignExports()) {
+      return false;
+    }
+    WiredImage.FastPlan plan = wired.fastPlan();
+    if (plan == null || !plan.rootDeclaringModule.equals(declaringModule)
+        || plan.entryArity != arity
+        || !plan.entryArgReps.equals(argReps)
+        || !plan.entryResultReps.equals(resultReps)) {
+      return false;
+    }
+    String idKey;
+    try {
+      idKey = key(rootId);
+    } catch (Refused refused) {
+      return false;
+    }
+    return plan.rootIdKey.equals(idKey);
+  }
+
+  /**
    * Link the program whose entry is the recorded root identity declared
    * in the given manifest module (Goal 0028 packaging), with UNION
    * reachability over the optional compiled flush root in a single
@@ -1358,6 +1605,10 @@ public final class Linker {
       Map<String, Object> rootId, String declaringModule,
       int arity, List<String> argReps, List<String> resultReps)
       throws Refused, Loader.Rejected, Json.Refused {
+    if (fastRootMatches(rootId, declaringModule, arity, argReps, resultReps)) {
+      return linkRootFast(rootId, declaringModule, arity, argReps, resultReps);
+    }
+    clearFastContext();
     Binding entry = findRoot(rootId, declaringModule);
     if (entry == null) {
       throw new Refused(
@@ -1417,6 +1668,10 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
     armDemandHookIfDeferred();
+    // Wave 35D v2: the validating link succeeded; record its root context
+    // so emitWiredImage can serialize the pre-computed fast plan.
+    captureFastContext(rootId, declaringModule, entry, second, extraExc,
+        arity, argReps, resultReps, false);
     Info first = entryCode.info(Json.num(e.get("label"), "label"));
     if (second == null) {
       return new Info[] {first, null};
@@ -1426,6 +1681,193 @@ public final class Linker {
       throw new Refused("flushStdHandles module not instantiated");
     }
     return new Info[] {first, code2.info(Json.num(second.entry().get("label"), "label"))};
+  }
+
+  /**
+   * Wave 35D v2: record a successful validating {@code linkRoot} run's
+   * root context for {@link #emitWiredImage}. All key strings are the
+   * validating link's own rendered keys, so the cold fork rebuilds
+   * identical registry cells, fills, and directs from digest-verified
+   * bytes alone.
+   */
+  private void captureFastContext(Map<String, Object> rootId, String declaringModule,
+      Binding entry, Binding second, List<Binding> extras,
+      int arity, List<String> argReps, List<String> resultReps, boolean isCaf)
+      throws Refused, Json.Refused {
+    fastRootDeclaringModule = declaringModule;
+    fastRootIdKey = key(rootId);
+    fastRootIsCaf = isCaf;
+    fastEntryArity = arity;
+    fastEntryArgReps = List.copyOf(argReps);
+    fastEntryResultReps = List.copyOf(resultReps);
+    fastEntryModule = entry.module();
+    fastEntryLabel = Json.num(entry.entry().get("label"), "label");
+    fastEntryKey = key(entry.entry().get("id"));
+    if (second == null) {
+      fastSecondModule = null;
+      fastSecondLabel = -1;
+    } else {
+      fastSecondModule = second.module();
+      fastSecondLabel = Json.num(second.entry().get("label"), "label");
+    }
+    List<FastExtraLink> out = new ArrayList<>(extras.size());
+    for (Binding b : extras) {
+      Map<String, Object> id = Json.obj(b.entry().get("id"), "id");
+      Object name = id.get("name");
+      out.add(new FastExtraLink(b.module(),
+          key(b.entry().get("id")), Json.num(b.entry().get("label"), "label"),
+          String.valueOf(b.entry().get("kind")), name instanceof String s ? s : ""));
+    }
+    fastExtras = List.copyOf(out);
+  }
+
+  /**
+   * Wave 35D v2 fast {@code linkRoot}: the wired image already carries the
+   * validating link's complete execution plan, so this verifies every
+   * row's digests (zero {@code .link.json} inflation for shared-boot
+   * modules, zero {@code Json.parse} anywhere), rebuilds the link state
+   * from the plan, and runs the exact same begin-lazy-scope, define,
+   * fill, extras, commit, publish, and demand-hook sequence as the
+   * validating path.
+   */
+  private Info[] linkRootFast(Map<String, Object> rootId, String declaringModule,
+      int arity, List<String> argReps, List<String> resultReps)
+      throws Refused, Loader.Rejected, Json.Refused {
+    WiredImage.FastPlan plan = wired.fastPlan();
+    if (plan == null) {
+      throw new Refused("wired-image: fast plan missing");
+    }
+    if (!plan.rootDeclaringModule.equals(declaringModule)) {
+      throw new Refused("wired-image: fast plan root mismatch");
+    }
+    clearFastContext();
+    verifyFastRows(plan);
+    List<FastExtraLink> extras = populateFastPlan(plan);
+    fastPlanActive = true;
+    String entryModule;
+    String secondModule;
+    entryModule = wired.moduleAt(plan.entryModule);
+    secondModule = plan.secondModule == -1 ? null : wired.moduleAt(plan.secondModule);
+    // The validating link recorded this same context for a later emit;
+    // a fast link re-records it so emit-after-fast stays exact.
+    fastRootDeclaringModule = declaringModule;
+    try {
+      fastRootIdKey = key(rootId);
+    } catch (Refused refused) {
+      throw new Refused("wired-image: fast plan root mismatch");
+    }
+    fastRootIsCaf = plan.isCafRoot;
+    fastEntryArity = arity;
+    fastEntryArgReps = List.copyOf(argReps);
+    fastEntryResultReps = List.copyOf(resultReps);
+    fastEntryModule = entryModule;
+    fastEntryLabel = plan.entryLabel;
+    fastEntryKey = plan.entryKey;
+    fastSecondModule = secondModule;
+    fastSecondLabel = plan.secondLabel;
+    fastExtras = List.copyOf(extras);
+    List<String> seeds = secondModule == null
+        ? List.of(entryModule)
+        : List.of(entryModule, secondModule);
+    beginLazyScope(seeds);
+    // W15-FIX3: drop any prior linker's demand hook before opening this
+    // link's CAF stage, exactly like the validating path.
+    MallocOps.clearDemandMaterializer();
+    Code entryCode;
+    CafRegistry.beginLinkStage();
+    try {
+      entryCode = instance(entryModule);
+      fillCafs();
+      registerFastExtras(extras);
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStageIfActive();
+      throw t;
+    }
+    checkFormalArity();
+    // W15-FIX3: arm only after commit and export registration complete.
+    armDemandHookIfDeferred();
+    if (plan.isCafRoot) {
+      int label = plan.entryLabel;
+      Object cell = cafCell(
+          "program entry root " + pretty(rootId), entryModule, plan.entryKey, label);
+      if (!(cell instanceof Thunk)) {
+        throw new Refused("program entry root " + pretty(rootId) + " declared in "
+            + declaringModule + " has a non-thunk registry resident: "
+            + cell.getClass().getName());
+      }
+      Info first = CafEntryOps.entry(
+          cell, pretty(rootId) + " declared in " + declaringModule);
+      if (secondModule == null) {
+        return new Info[] {first, null};
+      }
+      Code code2 = instances.get(secondModule);
+      if (code2 == null) {
+        throw new Refused("flushStdHandles module not instantiated");
+      }
+      return new Info[] {first, fastInfoAt(code2, plan.secondLabel, "second root")};
+    }
+    Info first = fastInfoAt(entryCode, plan.entryLabel, "program entry");
+    if (secondModule == null) {
+      return new Info[] {first, null};
+    }
+    Code code2 = instances.get(secondModule);
+    if (code2 == null) {
+      throw new Refused("flushStdHandles module not instantiated");
+    }
+    return new Info[] {first, fastInfoAt(code2, plan.secondLabel, "second root")};
+  }
+
+  /**
+   * Wave 35D v2: verify every wired row before any class is defined. A
+   * shared-boot row covered by the Leyden digest table marks its shards
+   * verified with zero inflation; every other row fetches exactly its own
+   * manifest bytes (duplicate candidates refuse, like the validating
+   * ingest) and runs the same class verification as the validating path.
+   * No manifest is ever parsed here.
+   */
+  private void verifyFastRows(WiredImage.FastPlan plan)
+      throws Refused, Loader.Rejected, Json.Refused {
+    List<String> table = wired.modules();
+    if (plan.modules.size() != table.size()) {
+      throw new Refused("wired-image: fast plan module count mismatch");
+    }
+    for (int i = 0; i < table.size(); i++) {
+      String module = table.get(i);
+      WiredImage.Row row = wired.row(module);
+      WiredImage.FastModule fast = plan.modules.get(i);
+      if (row == null || fast == null) {
+        throw new Refused("wired-image: module " + module + " missing from fast plan");
+      }
+      // Same namespace confinement the validating link enforced (RC-16):
+      // the row's class must live under the plan's module prefix.
+      if (!row.className.equals(fast.modulePrefix)
+          && !row.className.startsWith(fast.modulePrefix + "$")) {
+        throw new Refused("wired-image: fast plan mismatch for module " + module);
+      }
+      if (bootParentForTests == null && matchesTrustedSharedBoot(module, row)) {
+        verifiedShards.add(module);
+        bootVerified.add(module);
+        trustedSharedBoot.add(module);
+        continue;
+      }
+      if (lazyJar != null && !linkJsonByModule.containsKey(module)) {
+        List<String> candidates = manifestCandidates.get(module);
+        if (candidates == null || candidates.isEmpty()) {
+          throw new Refused("no manifest for module " + module);
+        }
+        if (candidates.size() > 1) {
+          throw new Refused(candidates.get(0) + ": duplicate manifest for module " + module);
+        }
+        try {
+          linkJsonByModule.put(module, lazyJar.fetch(candidates.get(0)));
+        } catch (java.io.IOException e) {
+          throw new Json.Refused(
+              candidates.get(0) + ": cannot read manifest: " + e.getMessage());
+        }
+      }
+      verifyClassBytes(module, row.className, fast.modulePrefix);
+    }
   }
 
   /**
@@ -1481,6 +1923,11 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
     armDemandHookIfDeferred();
+    // Wave 35D v2: record the validating CAF-root link for emitWiredImage
+    // (the CAF-root call shape is fixed: arity 1, no physical args, one
+    // lifted result — enforced by the caller before delegating here).
+    captureFastContext(rootId, declaringModule, entry, second, extraExc, 1,
+        List.of(), List.of("lifted"), true);
     int label = Json.num(entry.entry().get("label"), "label");
     Object cell = cafCell(
         "program entry root " + pretty(rootId), entry.module(), entryKey, label);
@@ -1502,6 +1949,258 @@ public final class Linker {
   }
 
   /**
+   * Wave 35D v2: rebuild the complete link state from a verified fast
+   * plan — constructors (published exactly like the validating link),
+   * immediate static values, validated static definitions, deferred
+   * fills, SCC order, and auxiliary extras. The validating link already
+   * ran every manifest check on these exact bytes (digest-verified
+   * above), so this replays its outcome without re-parsing anything.
+   * Returns the plan-carried extras with runtime owner names.
+   */
+  private List<FastExtraLink> populateFastPlan(WiredImage.FastPlan plan)
+      throws Refused, Loader.Rejected, Json.Refused {
+    List<String> table = wired.modules();
+    for (int i = 0; i < table.size(); i++) {
+      WiredImage.FastModule fast = plan.modules.get(i);
+      for (WiredImage.FastCon c : fast.constructors) {
+        byte[] rb = new byte[c.sem.size()];
+        for (int f = 0; f < rb.length; f++) {
+          rb[f] = repCode(c.sem.get(f));
+        }
+        String[] sem = c.sem.toArray(new String[0]);
+        Info fresh = Info.constructor(c.pretty, c.tag, rb, sem);
+        constructors.put(c.conKey, fresh);
+        LinkerCondyBootstrap.publishInfo(c.conKey, fresh);
+        constructorReps.put(c.conKey, List.<Object>copyOf(c.sem));
+        attachHeapInfoFromParts(fresh, c.ipeUnit, c.ipeModule, c.ipeName);
+      }
+    }
+    for (WiredImage.FastStaticDef d : plan.staticDefs) {
+      Info info = constructors.get(d.conKey);
+      if (info == null) {
+        throw new Refused("static " + prettyKey(d.staticKey) + " names unknown constructor "
+            + prettyKey(d.conKey));
+      }
+      List<StaticArg> resolved = new ArrayList<>(d.args.size());
+      for (WiredImage.FastArg a : d.args) {
+        resolved.add(fastStaticArg(a, table));
+      }
+      if (staticPlans.put(d.staticKey, new StaticPlan(info, List.copyOf(resolved), d.conKey))
+          != null) {
+        throw new Refused("wired-image: duplicate static " + prettyKey(d.staticKey));
+      }
+    }
+    for (int i = 0; i < table.size(); i++) {
+      String module = table.get(i);
+      WiredImage.FastModule fast = plan.modules.get(i);
+      Object[] statics = new Object[fast.statics.size()];
+      for (int s = 0; s < statics.length; s++) {
+        WiredImage.FastStatic slot = fast.statics.get(s);
+        if (slot.flavor == WiredImage.FastStatic.ADDR) {
+          Addr value = Addr.staticBytes(slot.addrBytes.clone());
+          staticValues.put(slot.key, value);
+          statics[s] = value;
+        } else if (slot.flavor == WiredImage.FastStatic.NULLARY) {
+          statics[s] = nullaryValue(slot.key);
+        } else {
+          statics[s] = null;
+        }
+      }
+      // Every fill slot indexes this module's own statics array (a
+      // corrupt image refuses here instead of faulting at fill time).
+      List<CafFill> cafFills = new ArrayList<>(fast.cafFills.size());
+      for (WiredImage.FastFill f : fast.cafFills) {
+        checkFastSlot(module, fast.statics.size(), f.slot, "fill");
+        cafFills.add(new CafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label));
+      }
+      List<OwnCaf> ownCafs = new ArrayList<>(fast.ownCafs.size());
+      for (WiredImage.FastFill f : fast.ownCafs) {
+        checkFastSlot(module, fast.statics.size(), f.slot, "fill");
+        ownCafs.add(new OwnCaf(f.slot, f.key, f.label));
+      }
+      List<ClosureFunctionFill> closureFunctions = new ArrayList<>(fast.closureFunctions.size());
+      for (WiredImage.FastFill f : fast.closureFunctions) {
+        checkFastSlot(module, fast.statics.size(), f.slot, "fill");
+        closureFunctions.add(
+            new ClosureFunctionFill(f.slot, wired.moduleAt(f.owner), f.key, f.label));
+      }
+      List<ClosureCafFill> closureCafs = new ArrayList<>(fast.closureCafs.size());
+      for (WiredImage.FastFill f : fast.closureCafs) {
+        checkFastSlot(module, fast.statics.size(), f.slot, "fill");
+        closureCafs.add(new ClosureCafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label));
+      }
+      List<String> owners = new ArrayList<>(fast.staticOwners.size());
+      for (int owner : fast.staticOwners) {
+        owners.add(wired.moduleAt(owner));
+      }
+      owners.sort(null);
+      WiredImage.Row row = wired.row(module);
+      if (row == null) {
+        throw new Refused("wired-image: module " + module + " is not in the wired image");
+      }
+      String[] importModules = new String[row.importTargets.length];
+      if (row.importTargets.length != row.importLabels.length) {
+        throw new Refused("wired-image: import wiring mismatch for module " + module);
+      }
+      int[] importLabels = new int[row.importTargets.length];
+      for (int j = 0; j < importModules.length; j++) {
+        int target = row.importTargets[j];
+        importModules[j] = target == -1 ? null : wired.moduleAt(target);
+        importLabels[j] = row.importLabels[j];
+      }
+      Info[] cons = new Info[fast.constructors.size()];
+      for (int c = 0; c < cons.length; c++) {
+        Info info = constructors.get(fast.constructors.get(c).conKey);
+        if (info == null) {
+          throw new Refused("wired-image: constructor missing for module " + module);
+        }
+        cons[c] = info;
+        LinkerCondyBootstrap.publishInfo(fast.constructors.get(c).conKey, info);
+        BigNatOps.noteConstructorInfo(info);
+      }
+      plans.put(module, new Plan(row.className, fast.modulePrefix, importModules, importLabels,
+          statics, cons, List.copyOf(cafFills), List.copyOf(ownCafs),
+          List.copyOf(closureFunctions), List.copyOf(closureCafs), List.copyOf(owners)));
+    }
+    sccOrder.clear();
+    sccOf.clear();
+    for (int[] scc : plan.sccOrder) {
+      List<String> members = new ArrayList<>(scc.length);
+      for (int idx : scc) {
+        members.add(wired.moduleAt(idx));
+      }
+      int sccId = sccOrder.size();
+      for (String member : members) {
+        sccOf.put(member, sccId);
+        Plan memberPlan = plans.get(member);
+        if (memberPlan == null) {
+          throw new Refused("wired-image: SCC member " + member + " not planned");
+        }
+      }
+      sccOrder.add(members);
+    }
+    staticSlots.clear();
+    buildOrder.clear();
+    fastStaticHome.clear();
+    for (WiredImage.FastSlotList list : plan.staticSlots) {
+      List<Slot> slots = new ArrayList<>(list.slots.size());
+      for (WiredImage.FastSlot s : list.slots) {
+        String ownerModule = wired.moduleAt(s.module);
+        Plan ownerPlan = plans.get(ownerModule);
+        if (ownerPlan == null) {
+          throw new Refused("wired-image: static slot owner " + ownerModule + " not planned");
+        }
+        checkFastSlot(ownerModule, ownerPlan.statics().length, s.slot, "static use");
+        slots.add(new Slot(ownerModule, s.slot));
+      }
+      if (staticSlots.put(list.key, slots) != null) {
+        throw new Refused("wired-image: duplicate static slot list");
+      }
+    }
+    for (WiredImage.FastBuildGroup group : plan.buildOrder) {
+      String homeModule = group.home == -1 ? null : wired.moduleAt(group.home);
+      List<String> keys = new ArrayList<>(group.keys);
+      // Every group member must have a recorded definition; a corrupt
+      // image refuses here instead of faulting the fill.
+      for (String k : keys) {
+        if (!staticPlans.containsKey(k)) {
+          throw new Refused("wired-image: static " + prettyKey(k) + " built but not defined");
+        }
+      }
+      buildOrder.add(List.copyOf(keys));
+      for (String k : keys) {
+        if (homeModule == null) {
+          // Unplanned home: the lazy home-materialized check skips this
+          // group exactly like the validating link; eager links build it
+          // unconditionally, also exactly like the validating link.
+          continue;
+        }
+        if (fastStaticHome.put(k, homeModule) != null) {
+          throw new Refused("wired-image: static " + prettyKey(k) + " built twice in plan");
+        }
+      }
+    }
+    fastDirects = List.copyOf(plan.directs);
+    boolean allowFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
+    List<FastExtraLink> extras = new ArrayList<>(plan.extras.size());
+    if (allowFfi) {
+      for (WiredImage.FastExtra e : plan.extras) {
+        extras.add(new FastExtraLink(
+            wired.moduleAt(e.module), e.key, e.label, e.kind, e.name));
+      }
+    }
+    return extras;
+  }
+
+  /**
+   * Wave 35D v2: range-check one plan-carried slot index against its
+   * owning statics array. A corrupt image refuses here instead of
+   * faulting the fill with an array-bounds crash.
+   */
+  private static void checkFastSlot(String module, int length, int slot, String what)
+      throws Refused {
+    if (slot < 0 || slot >= length) {
+      throw new Refused(
+          "wired-image: " + what + " slot " + slot + " out of range for module " + module);
+    }
+  }
+
+  /**
+   * Wave 35D v2: resolve one plan-carried {@link Info} label, refusing
+   * loudly on a missing label, a foreign exception from the class, or a
+   * null carrier (the validating link's manifest labels always resolve).
+   */
+  private static Info fastInfoAt(Code code, int label, String what) throws Refused {
+    Info info;
+    try {
+      info = code.info(label);
+    } catch (RuntimeException e) {
+      throw new Refused("wired-image: " + what + " has no Info at label " + label);
+    }
+    if (info == null) {
+      throw new Refused("wired-image: " + what + " has no Info at label " + label);
+    }
+    return info;
+  }
+
+  /**
+   * Wave 35D v2: one validated static-constructor argument from plan
+   * data. Reference flavors resolve exactly like the validating link's
+   * {@code firstVisit} outcomes (same keys, owners, labels); the
+   * validating link already ran every range, flavor, cycle, and
+   * reachability check on these exact bytes.
+   */
+  private StaticArg fastStaticArg(WiredImage.FastArg a, List<String> table) throws Refused {
+    try {
+      return switch (a.flavor) {
+        case WiredImage.FastArg.WORD -> StaticArg.word(a.word);
+        case WiredImage.FastArg.NULLARY -> {
+          if (constructors.get(a.key) == null) {
+            throw new Refused("static names unknown constructor " + prettyKey(a.key));
+          }
+          yield StaticArg.target(StaticArg.NULLARY, a.key, null, -1);
+        }
+        case WiredImage.FastArg.ADDR -> {
+          Addr value = Addr.staticBytes(a.addrBytes.clone());
+          staticValues.putIfAbsent(a.key, value);
+          yield StaticArg.target(StaticArg.ADDR, a.key, null, -1);
+        }
+        case WiredImage.FastArg.FUNC -> StaticArg.target(StaticArg.FUNC, a.key,
+            table.get(a.owner), a.label);
+        case WiredImage.FastArg.CAF -> StaticArg.target(StaticArg.CAF, a.key,
+            table.get(a.owner), a.label);
+        case WiredImage.FastArg.STATIC -> StaticArg.target(StaticArg.STATIC, a.key,
+            table.get(a.owner), -1);
+        case WiredImage.FastArg.LABEL -> StaticArg.label(a.name, a.what);
+        case WiredImage.FastArg.NULL_ADDR -> StaticArg.target(StaticArg.NULL_ADDR, null, null, -1);
+        default -> throw new Refused("wired-image: bad static arg flavor " + a.flavor);
+      };
+    } catch (IndexOutOfBoundsException e) {
+      throw new Refused("wired-image: static arg owner out of range");
+    }
+  }
+
+  /**
    * R-7 (ADR 0018 §1) plus W17-1 export publication (ADR 0012 §1c):
    * cross-check every reachable function binding's {@link Info#formalArity}
    * against its manifest {@code arity}, then publish every reachable
@@ -1515,6 +2214,10 @@ public final class Linker {
    * linkage resolves exclusively through RTS-validated registrations.
    */
   private void checkFormalArity() throws Refused, Json.Refused {
+    if (fastPlanActive) {
+      publishWiredImportDirects();
+      return;
+    }
     for (String k : reachable) {
       Binding b = bindings.get(k);
       if (b == null) {
@@ -1629,16 +2332,21 @@ public final class Linker {
       for (Object r : Json.arr(b.entry().get("refs"), "refs")) {
         Map<String, Object> rm = Json.obj(r, "ref");
         String rk = key(rm);
+        // Wave 35D: parse the referenced module's manifest on demand so
+        // the walk only inflates manifests of reachable modules. This
+        // runs BEFORE the constructor check below: the walk pops refs in
+        // reverse list order, so a constructor ref listed after its
+        // module's binding refs must not refuse merely because the
+        // module is not parsed yet (the validating outcome is identical —
+        // a genuinely unknown constructor still refuses below).
+        if (rm.get("module") instanceof String refModule) {
+          ensureManifestParsed(refModule);
+        }
         if ("constructor".equals(rm.get("entity"))) {
           if (!constructors.containsKey(rk)) {
             throw new Refused("missing constructor " + pretty(rm));
           }
           continue;
-        }
-        // Wave 35D: parse the referenced module's manifest on demand so
-        // the walk only inflates manifests of reachable modules.
-        if (rm.get("module") instanceof String refModule) {
-          ensureManifestParsed(refModule);
         }
         work.push(rk);
       }
@@ -2038,17 +2746,34 @@ public final class Linker {
   private final Set<String> bootVerified = new LinkedHashSet<>();
   private final Set<String> trustedSharedBoot = new HashSet<>();
 
-  private static boolean matchesTrustedSharedBoot(String internalName, WiredImage.Row row) {
+  /**
+   * Wave 35D v2: whether the shared-boot digest table (Leyden {@code
+   * -XX:AOTCache} training verified) covers this wired row's class,
+   * manifest, and companion bytes. v4 table keys are exact ZIP entry
+   * paths for both {@code hs/**.class} and {@code hs/**.link.json}; a
+   * null {@code linkJsonKey} (v1 images predate manifest paths) declines
+   * the trusted path so the caller falls back to fetch-and-verify.
+   */
+  private static boolean matchesTrustedSharedBoot(
+      String internalName, WiredImage.Row row, String linkJsonKey) {
     Map<String, byte[]> bootShas = WiredImage.sharedBootDigests();
     if (bootShas.isEmpty()) {
       return false;
     }
-    byte[] mainSha = bootShas.get(internalName);
+    byte[] mainSha = bootShas.get(internalName + ".class");
     if (mainSha == null || !java.security.MessageDigest.isEqual(mainSha, row.classSha)) {
       return false;
     }
+    if (linkJsonKey == null) {
+      return false;
+    }
+    byte[] manifestSha = bootShas.get(linkJsonKey);
+    if (manifestSha == null
+        || !java.security.MessageDigest.isEqual(manifestSha, row.linkJsonSha)) {
+      return false;
+    }
     for (int i = 0; i < row.companionSuffixes.size(); i++) {
-      byte[] compSha = bootShas.get(internalName + row.companionSuffixes.get(i));
+      byte[] compSha = bootShas.get(internalName + row.companionSuffixes.get(i) + ".class");
       if (compSha == null
           || !java.security.MessageDigest.isEqual(compSha, row.companionShas.get(i))) {
         return false;
@@ -2057,9 +2782,107 @@ public final class Linker {
     return true;
   }
 
+  private boolean matchesTrustedSharedBoot(String module, WiredImage.Row row) {
+    if (wired == null) {
+      return false;
+    }
+    return matchesTrustedSharedBoot(row.className, row, wired.linkJsonPath(module));
+  }
+
   /** Whether this link carries a parsed wired image. */
   public boolean hasWiredImage() {
     return wired != null;
+  }
+
+  /**
+   * Wave 35D Leyden training entry: link {@code
+   * GHC.Internal.TopHandler.flushStdHandles} as a {@code linkRoot} program
+   * (exact recorded identity, FFI-superset polarity set by the caller) so
+   * the record run precompiles the real link path — {@code reach}, Tarjan
+   * {@code planStarts}, {@code defineModule}, {@code fillCafs}, the CAF
+   * registry, and the boot {@code Code} constructors — into the AOT cache.
+   * The caller resets {@link CafRegistry#RUNTIME} between iterations.
+   */
+  Info[] linkTrainTopHandlerRoot() throws Refused, Loader.Rejected, Json.Refused {
+    Binding entry = findEntry("GHC.Internal.TopHandler", "flushStdHandles");
+    if (entry == null) {
+      throw new Refused("no training root GHC.Internal.TopHandler.flushStdHandles");
+    }
+    @SuppressWarnings("unchecked")
+    Map<String, Object> rootId =
+        new java.util.LinkedHashMap<>((Map<String, Object>) entry.entry().get("id"));
+    return linkRoot(rootId, entry.module(), 1, List.of(), List.of("lifted"));
+  }
+
+  /**
+   * Wave 35D test seam: modules whose manifests were parsed (proves the
+   * fast path inflates zero {@code .link.json} for shared-boot modules).
+   */
+  Set<String> parsedManifestModules() {
+    return new HashSet<>(manifests.keySet());
+  }
+
+  /**
+   * Wave 35D test seam: modules whose exact manifest bytes were fetched
+   * for digest verification (shared-boot modules verified through the
+   * Leyden table never appear here).
+   */
+  Set<String> linkJsonFetchedModules() {
+    return new HashSet<>(linkJsonByModule.keySet());
+  }
+
+  /**
+   * Wave 35D test seam: deterministic constructor dump (key, name, tag,
+   * reps) for fast-plan parity checks.
+   */
+  List<String> debugConstructors() {
+    List<String> out = new ArrayList<>();
+    for (Map.Entry<String, Info> e : constructors.entrySet()) {
+      List<Object> reps = constructorReps.get(e.getKey());
+      out.add(e.getKey() + "|" + e.getValue().name + "|" + e.getValue().tag + "|"
+          + (reps == null ? "?" : reps.toString()));
+    }
+    out.sort(null);
+    return out;
+  }
+
+  /**
+   * Wave 35D test seam: deterministic static-definition dump
+   * (key, constructor key, arg flavors) for fast-plan parity checks.
+   */
+  List<String> debugStaticPlans() {
+    List<String> out = new ArrayList<>();
+    for (Map.Entry<String, StaticPlan> e : staticPlans.entrySet()) {
+      StringBuilder sb = new StringBuilder();
+      sb.append(e.getKey()).append("|").append(e.getValue().conKey()).append("|");
+      for (StaticArg a : e.getValue().args()) {
+        sb.append(switch (a.flavor) {
+          case StaticArg.WORD -> "W" + a.word;
+          case StaticArg.NULLARY -> "N" + a.key;
+          case StaticArg.ADDR -> "A" + a.key;
+          case StaticArg.FUNC -> "F" + a.owner + ":" + a.label;
+          case StaticArg.CAF -> "C" + a.owner + ":" + a.label;
+          case StaticArg.STATIC -> "S" + a.key;
+          case StaticArg.LABEL -> "L" + a.key;
+          case StaticArg.NULL_ADDR -> "Z";
+          default -> "?";
+        }).append(",");
+      }
+      out.add(sb.toString());
+    }
+    out.sort(null);
+    return out;
+  }
+
+  /** Wave 35D test seam: topological SCC order dump for parity checks. */
+  List<String> debugSccOrder() {
+    List<String> out = new ArrayList<>();
+    for (List<String> scc : sccOrder) {
+      List<String> sorted = new ArrayList<>(scc);
+      sorted.sort(null);
+      out.add(String.join(",", sorted));
+    }
+    return out;
   }
 
   /**
@@ -2095,10 +2918,10 @@ public final class Linker {
       }
       // Wave 35D shared-Leyden fast path: when JarMain's own shared JAR carries
       // pre-verified boot digests (trained + statically checked via Main --train-boot)
-      // and both the main class and all companions match this wired row's SHA-256,
+      // and the class, manifest, and all companions match this wired row's SHA-256,
       // resolve straight from AppClassLoader's Leyden AOTCache with zero bytecode
       // inflation and zero Loader.check re-parsing.
-      if (bootParentForTests == null && matchesTrustedSharedBoot(internalName, row)) {
+      if (bootParentForTests == null && matchesTrustedSharedBoot(module, row)) {
         verifiedShards.add(module);
         bootVerified.add(module);
         trustedSharedBoot.add(module);
@@ -2364,8 +3187,9 @@ public final class Linker {
 
   /**
    * Emit the wired image for the just-completed link from this linker's own
-   * verified state: sorted module table, exact-byte digests, and
-   * pre-resolved integer import wiring. Packaging stores the result at
+   * verified state: sorted module table, exact-byte digests,
+   * pre-resolved integer import wiring, and (for {@code linkRoot} links)
+   * the pre-computed execution plan. Packaging stores the result at
    * {@code META-INF/ghcjvm/wired-image.bin} (STORED, deterministic); the
    * next cold start verifies against it before any {@code defineClass}.
    */
@@ -2380,6 +3204,7 @@ public final class Linker {
       index.put(table.get(i), i);
     }
     List<WiredImage.Row> rows = new ArrayList<>(table.size());
+    Map<String, String> paths = new HashMap<>();
     for (String module : table) {
       Plan plan = plans.get(module);
       byte[] classBytes = classBytesByInternal.get(plan.className());
@@ -2387,6 +3212,11 @@ public final class Linker {
       if (classBytes == null || linkJson == null) {
         throw new Refused("wired-image: missing bytes for module " + module);
       }
+      String entryPath = manifestEntryByModule.get(module);
+      if (entryPath == null) {
+        throw new Refused("wired-image: missing manifest path for module " + module);
+      }
+      paths.put(module, entryPath);
       int[] targets = new int[plan.importModules().length];
       for (int j = 0; j < targets.length; j++) {
         String dep = plan.importModules()[j];
@@ -2400,22 +3230,361 @@ public final class Linker {
           targets[j] = at;
         }
       }
-      List<String> suffixes = new ArrayList<>();
-      List<byte[]> shas = new ArrayList<>();
-      for (Map.Entry<String, byte[]> e : classBytesByInternal.entrySet()) {
-        if (e.getKey().startsWith(plan.modulePrefix() + "$")) {
-          suffixes.add(e.getKey().substring(plan.modulePrefix().length()));
-          shas.add(WiredImage.sha256(e.getValue()));
+      // Companion order is sorted for deterministic bytes (the legacy
+      // HashMap walk order was never observable: only the digest table
+      // reads these entries).
+      List<String> companionKeys = new ArrayList<>();
+      for (String internal : classBytesByInternal.keySet()) {
+        if (internal.startsWith(plan.modulePrefix() + "$")) {
+          companionKeys.add(internal);
         }
+      }
+      companionKeys.sort(null);
+      List<String> suffixes = new ArrayList<>(companionKeys.size());
+      List<byte[]> shas = new ArrayList<>(companionKeys.size());
+      for (String internal : companionKeys) {
+        suffixes.add(internal.substring(plan.modulePrefix().length()));
+        shas.add(WiredImage.sha256(classBytesByInternal.get(internal)));
       }
       rows.add(new WiredImage.Row(module, plan.className(), WiredImage.sha256(classBytes),
           WiredImage.sha256(linkJson), targets, plan.importLabels().clone(), suffixes, shas));
     }
     try {
-      return WiredImage.render(rows);
+      if (fastRootDeclaringModule == null) {
+        return WiredImage.render(rows);
+      }
+      return emitWiredImageWithPlan(rows, paths, table, index);
     } catch (java.io.IOException e) {
       throw new Refused("wired-image: cannot render: " + e.getMessage());
+    } catch (Json.Refused e) {
+      throw new Refused("wired-image: cannot plan: " + e.getMessage());
     }
+  }
+
+  /**
+   * Wave 35D v2: render rows plus the pre-computed {@code linkRoot} plan
+   * from this linker's own validated state. Foreign-exporting links
+   * (rare FFI jars) record no plan — the cold fork keeps the exact v1
+   * manifest path for foreign-export discovery instead.
+   */
+  private byte[] emitWiredImageWithPlan(List<WiredImage.Row> rows,
+      Map<String, String> paths, List<String> table, Map<String, Integer> index)
+      throws Refused, Json.Refused, java.io.IOException {
+    boolean foreign = false;
+    for (FastExtraLink extra : fastExtras) {
+      if (extra.name().startsWith("$fstableZC")) {
+        foreign = true;
+        break;
+      }
+    }
+    if (foreign) {
+      return WiredImage.render(rows, paths, null, true);
+    }
+    List<WiredImage.FastExtra> extras = new ArrayList<>(fastExtras.size());
+    for (FastExtraLink extra : fastExtras) {
+      Integer at = index.get(extra.module());
+      if (at == null) {
+        throw new Refused("wired-image: extra owner " + extra.module() + " not planned");
+      }
+      if (!"caf".equals(extra.kind()) && !"function".equals(extra.kind())) {
+        throw new Refused("wired-image: extra " + extra.module() + " has kind " + extra.kind());
+      }
+      extras.add(new WiredImage.FastExtra(at, extra.key(), extra.label(), extra.kind(), extra.name()));
+    }
+    List<WiredImage.FastDirect> directs = collectFastDirects(index);
+    List<WiredImage.FastModule> fastModules = new ArrayList<>(table.size());
+    for (String module : table) {
+      fastModules.add(emitFastModule(module, index));
+    }
+    List<String> slotKeys = new ArrayList<>(staticSlots.keySet());
+    slotKeys.sort(null);
+    List<WiredImage.FastSlotList> slotLists = new ArrayList<>(slotKeys.size());
+    for (String slotKey : slotKeys) {
+      List<Slot> slots = staticSlots.get(slotKey);
+      List<WiredImage.FastSlot> out = new ArrayList<>(slots.size());
+      for (Slot s : slots) {
+        out.add(new WiredImage.FastSlot(requireTableIndex(index, s.module(), "slot owner"),
+            s.index()));
+      }
+      out.sort((a, b) -> a.module != b.module
+          ? Integer.compare(a.module, b.module)
+          : Integer.compare(a.slot, b.slot));
+      slotLists.add(new WiredImage.FastSlotList(slotKey, out));
+    }
+    List<WiredImage.FastBuildGroup> groups = new ArrayList<>(buildOrder.size());
+    for (List<String> group : buildOrder) {
+      Binding home = bindings.get(group.get(0));
+      if (home == null) {
+        throw new Refused(
+            "wired-image: static " + prettyKey(group.get(0)) + " has no home module");
+      }
+      // The home module is not necessarily planned: a static's home is
+      // where its binding is declared, but planning follows import and
+      // static-owner edges, so the home can stay unvisited while the
+      // static itself is built from another module's group. The cold
+      // fork mirrors the validating link's lazy skip (unmaterialized
+      // home builds nothing); -1 records the unplanned home exactly.
+      Integer homeIndex = index.get(home.module());
+      List<String> keys = new ArrayList<>(group);
+      keys.sort(null);
+      groups.add(new WiredImage.FastBuildGroup(homeIndex == null ? -1 : homeIndex, keys));
+    }
+    int[][] sccOrder = new int[this.sccOrder.size()][];
+    for (int i = 0; i < sccOrder.length; i++) {
+      List<String> scc = this.sccOrder.get(i);
+      int[] order = new int[scc.size()];
+      for (int j = 0; j < order.length; j++) {
+        Integer at = index.get(scc.get(j));
+        if (at == null) {
+          throw new Refused("wired-image: SCC member " + scc.get(j) + " not planned");
+        }
+        order[j] = at;
+      }
+      sccOrder[i] = order;
+    }
+    int entryModule = requireTableIndex(index, fastEntryModule, "entry");
+    int secondModule = fastSecondModule == null ? -1 : requireTableIndex(index, fastSecondModule, "second");
+    List<WiredImage.FastStaticDef> staticDefs = emitFastStaticDefs(index);
+    WiredImage.FastPlan plan = new WiredImage.FastPlan(
+        fastRootDeclaringModule, fastRootIdKey, fastRootIsCaf,
+        fastEntryArity, fastEntryArgReps, fastEntryResultReps,
+        entryModule, fastEntryLabel, fastEntryKey, secondModule, fastSecondLabel,
+        sccOrder, fastModules, slotLists, groups, staticDefs, extras, directs);
+    return WiredImage.render(rows, paths, plan, false);
+  }
+
+  /** Resolve a planned module to its table index (fail-closed internal check). */
+  private static int requireTableIndex(Map<String, Integer> index, String module, String what)
+      throws Refused {
+    Integer at = index.get(module);
+    if (at == null) {
+      throw new Refused("wired-image: " + what + " module " + module + " not planned");
+    }
+    return at;
+  }
+
+  /**
+   * Wave 35D v2: collect the import-direct publications the validating
+   * link made, as data. Mirrors {@link #publishImportDirects}' scan
+   * exactly (same bindings, same skips), plus the manifest arity the
+   * cold fork re-checks against the live {@link Info}. Sorted for
+   * deterministic bytes (publication order was never observable).
+   */
+  private List<WiredImage.FastDirect> collectFastDirects(Map<String, Integer> index)
+      throws Refused, Json.Refused {
+    List<WiredImage.FastDirect> directs = new ArrayList<>();
+    for (String k : reachable) {
+      Binding b = bindings.get(k);
+      if (b == null) {
+        continue;
+      }
+      Map<String, Object> e = b.entry();
+      if (!"function".equals(e.get("kind"))) {
+        continue;
+      }
+      Object idRaw = e.get("id");
+      if (!(idRaw instanceof Map)) {
+        continue;
+      }
+      @SuppressWarnings("unchecked")
+      Map<String, Object> id = (Map<String, Object>) idRaw;
+      if (id.containsKey("ord")) {
+        continue;
+      }
+      Object unit = id.get("unit");
+      Object mod = id.get("module");
+      Object name = id.get("name");
+      if (!(unit instanceof String u) || !(mod instanceof String m) || !(name instanceof String n)) {
+        continue;
+      }
+      if (!b.module().equals(m)) {
+        continue;
+      }
+      Object labelRaw = e.get("label");
+      if (!(labelRaw instanceof Number)) {
+        continue;
+      }
+      int label = ((Number) labelRaw).intValue();
+      int arity = Json.num(e.get("arity"), "arity");
+      directs.add(new WiredImage.FastDirect(u, m, n,
+          requireTableIndex(index, b.module(), "direct owner"), label, arity));
+    }
+    directs.sort((a, b) ->
+        (a.unit + "\0" + a.module + "\0" + a.name).compareTo(b.unit + "\0" + b.module + "\0" + b.name));
+    return directs;
+  }
+
+  /**
+   * Wave 35D v2: serialize one planned module's link state from the
+   * validating link's own tables. Immediate static slots and static
+   * arguments are re-derived from the manifest maps (present in every
+   * validating link), so the emitter needs no new link-time bookkeeping.
+   */
+  private WiredImage.FastModule emitFastModule(String module, Map<String, Integer> index)
+      throws Refused, Json.Refused {
+    Plan plan = plans.get(module);
+    if (plan == null) {
+      throw new Refused("wired-image: module " + module + " not planned");
+    }
+    List<WiredImage.FastCon> cons = new ArrayList<>();
+    for (Object c : Json.arr(manifests.get(module).get("constructors"), "constructors")) {
+      Map<String, Object> cm = Json.obj(c, "constructor");
+      String conKey = key(cm.get("id"));
+      Info info = constructors.get(conKey);
+      if (info == null) {
+        throw new Refused("wired-image: constructor " + pretty(cm.get("id")) + " not linked");
+      }
+      List<Object> reps = constructorReps.get(conKey);
+      if (reps == null) {
+        throw new Refused("wired-image: constructor " + pretty(cm.get("id")) + " has no reps");
+      }
+      List<String> sem = new ArrayList<>(reps.size());
+      for (Object rep : reps) {
+        sem.add(Json.str(rep, "rep"));
+      }
+      String[] ipe = constructorIpeByKey.get(conKey);
+      if (ipe == null) {
+        ipe = new String[] {"", "", ""};
+      }
+      cons.add(new WiredImage.FastCon(conKey, info.name, info.tag, sem, ipe[0], ipe[1], ipe[2]));
+    }
+    // Wave 35D v2: immediacy is derived from the manifest slot kind plus
+    // the validating link's reachability — never from plan.statics(),
+    // whose deferred slots fillCafs already overwrote with built values.
+    // This mirrors visit() exactly: address slots are immediate only for
+    // reachable addrs, constructor slots always hold the canonical
+    // nullary carrier, everything else defers to fillCafs.
+    List<Object> manifestStatics = Json.arr(manifests.get(module).get("statics"), "statics");
+    if (manifestStatics.size() != plan.statics().length) {
+      throw new Refused("wired-image: statics length mismatch for module " + module);
+    }
+    List<WiredImage.FastStatic> statics = new ArrayList<>(plan.statics().length);
+    for (int i = 0; i < plan.statics().length; i++) {
+      Map<String, Object> sm = Json.obj(manifestStatics.get(i), "static");
+      String kind = Json.str(sm.get("kind"), "kind");
+      String slotKey = key(sm.get("id"));
+      if ("addr".equals(kind) && reachable.contains(slotKey)) {
+        statics.add(new WiredImage.FastStatic(
+            WiredImage.FastStatic.ADDR, slotKey, addrBytesOf(slotKey)));
+      } else if ("constructor".equals(kind)) {
+        statics.add(new WiredImage.FastStatic(WiredImage.FastStatic.NULLARY, slotKey, null));
+      } else {
+        statics.add(new WiredImage.FastStatic(WiredImage.FastStatic.DEFERRED, "", null));
+      }
+    }
+    List<Integer> owners = new ArrayList<>(plan.staticOwners().size());
+    for (String owner : plan.staticOwners()) {
+      owners.add(requireTableIndex(index, owner, "static owner"));
+    }
+    return new WiredImage.FastModule(plan.modulePrefix(), cons, statics,
+        emitFastFills(plan.cafFills(), module, index), emitFastFills(plan.ownCafs(), module, index),
+        emitFastFills(plan.closureFunctions(), module, index),
+        emitFastFills(plan.closureCafs(), module, index),
+        owners);
+  }
+
+  /**
+   * Wave 35D v2: every validated static definition, resolved through its
+   * home module's manifest (a definition's home is where its binding is
+   * declared, which need not be a planned module). Sorted by key for
+   * deterministic bytes. Unvalidated manifest defs are dead weight the
+   * validating link never filled, so only validated defs are recorded.
+   */
+  private List<WiredImage.FastStaticDef> emitFastStaticDefs(Map<String, Integer> index)
+      throws Refused, Json.Refused {
+    List<String> keys = new ArrayList<>(staticPlans.keySet());
+    keys.sort(null);
+    List<WiredImage.FastStaticDef> out = new ArrayList<>(keys.size());
+    for (String defKey : keys) {
+      StaticPlan washing = staticPlans.get(defKey);
+      Binding home = bindings.get(defKey);
+      if (home == null) {
+        throw new Refused("wired-image: static " + prettyKey(defKey) + " has no home module");
+      }
+      Map<String, Map<String, Object>> defs = moduleStaticDefs(home.module());
+      if (!defs.containsKey(defKey)) {
+        throw new Refused("wired-image: static " + prettyKey(defKey)
+            + " has no static_def in " + home.module());
+      }
+      List<WiredImage.FastArg> args = new ArrayList<>(washing.args().size());
+      for (StaticArg a : washing.args()) {
+        args.add(emitFastArg(a, index));
+      }
+      out.add(new WiredImage.FastStaticDef(defKey, washing.conKey(), args));
+    }
+    return out;
+  }
+
+  /** Wave 35D v2: raw bytes of one addr binding (mirrors {@link #addrValue}). */
+  private byte[] addrBytesOf(String key) throws Refused {
+    Binding b = bindings.get(key);
+    if (b == null || !"addr".equals(b.entry().get("kind"))) {
+      throw new Refused("wired-image: static address " + prettyKey(key) + " is not an addr binding");
+    }
+    Object raw = b.entry().get("bytes");
+    if (!(raw instanceof String hex)) {
+      throw new Refused("wired-image: static address " + prettyKey(key) + " has no bytes");
+    }
+    if ((hex.length() & 1) != 0 || !hex.equals(hex.toLowerCase(java.util.Locale.ROOT))) {
+      throw new Refused(
+          "wired-image: static address " + prettyKey(key) + " has malformed bytes");
+    }
+    try {
+      return HexFormat.of().parseHex(hex);
+    } catch (IllegalArgumentException ex) {
+      throw new Refused(
+          "wired-image: static address " + prettyKey(key) + " has malformed bytes");
+    }
+  }
+
+  /**
+   * Wave 35D v2: one deferred fill with its owner resolved to a table
+   * index. Own-CAF fills name their home module through {@code home}.
+   */
+  private List<WiredImage.FastFill> emitFastFills(
+      List<?> fills, String home, Map<String, Integer> index) throws Refused {
+    List<WiredImage.FastFill> out = new ArrayList<>(fills.size());
+    for (Object f : fills) {
+      if (f instanceof CafFill fill) {
+        out.add(new WiredImage.FastFill(fill.index(), fill.key(), fill.label(),
+            requireTableIndex(index, fill.module(), "fill owner")));
+      } else if (f instanceof OwnCaf own) {
+        out.add(new WiredImage.FastFill(own.index(), own.key(), own.label(),
+            requireTableIndex(index, home, "fill owner")));
+      } else if (f instanceof ClosureFunctionFill fun) {
+        out.add(new WiredImage.FastFill(fun.index(), fun.key(), fun.label(),
+            requireTableIndex(index, fun.owner(), "fill owner")));
+      } else if (f instanceof ClosureCafFill caf) {
+        out.add(new WiredImage.FastFill(caf.index(), caf.key(), caf.label(),
+            requireTableIndex(index, caf.owner(), "fill owner")));
+      } else {
+        throw new Refused("wired-image: unknown fill");
+      }
+    }
+    return out;
+  }
+
+  /** Wave 35D v2: one validated static argument with owner names resolved. */
+  private WiredImage.FastArg emitFastArg(StaticArg a, Map<String, Integer> index) throws Refused {
+    return switch (a.flavor) {
+      case StaticArg.WORD -> new WiredImage.FastArg(WiredImage.FastArg.WORD, a.word,
+          "", -1, -1, "", null, null);
+      case StaticArg.NULLARY -> new WiredImage.FastArg(WiredImage.FastArg.NULLARY, 0,
+          a.key, -1, -1, "", null, null);
+      case StaticArg.ADDR -> new WiredImage.FastArg(WiredImage.FastArg.ADDR, 0,
+          a.key, -1, -1, "", null, addrBytesOf(a.key));
+      case StaticArg.FUNC -> new WiredImage.FastArg(WiredImage.FastArg.FUNC, 0,
+          a.key, requireTableIndex(index, a.owner, "static arg owner"), a.label, "", null, null);
+      case StaticArg.CAF -> new WiredImage.FastArg(WiredImage.FastArg.CAF, 0,
+          a.key, requireTableIndex(index, a.owner, "static arg owner"), a.label, "", null, null);
+      case StaticArg.STATIC -> new WiredImage.FastArg(WiredImage.FastArg.STATIC, 0,
+          a.key, requireTableIndex(index, a.owner, "static arg owner"), -1, "", null, null);
+      case StaticArg.LABEL -> new WiredImage.FastArg(WiredImage.FastArg.LABEL, 0,
+          "", -1, -1, a.key, a.what, null);
+      case StaticArg.NULL_ADDR -> new WiredImage.FastArg(WiredImage.FastArg.NULL_ADDR, 0,
+          "", -1, -1, "", null, null);
+      default -> throw new Refused("wired-image: bad static arg flavor");
+    };
   }
 
   /**
@@ -2490,7 +3659,8 @@ public final class Linker {
     // covers eager links and lazy links whose entry closure was everything).
     Set<String> deferred = deferredShards();
     List<Binding> pending = new ArrayList<>(pendingAuxExtras);
-    if (deferred.isEmpty() && pending.isEmpty()) {
+    List<FastExtraLink> pendingFast = new ArrayList<>(pendingFastExtras);
+    if (deferred.isEmpty() && pending.isEmpty() && pendingFast.isEmpty()) {
       return 0;
     }
     int before = definedShards.size();
@@ -2517,6 +3687,10 @@ public final class Linker {
       fillCafs();
       for (Binding b : pending) {
         stageOneExtra(b, stagedExports);
+      }
+      // Wave 35D v2: plan-carried stashed extras join the full wave.
+      for (FastExtraLink e : pendingFast) {
+        stageOneFastExtra(e, stagedExports);
       }
       checkFormalArity();
       CafRegistry.commitLinkStage();
@@ -2557,6 +3731,7 @@ public final class Linker {
       throw e;
     }
     pendingAuxExtras.removeAll(pending);
+    pendingFastExtras.removeAll(pendingFast);
     // Wave 22B: lazy-burst completion gets the same single batched seal
     // fence as the eager burst in instance().
     CafBootstrap.flushPendingSeals();
@@ -2588,13 +3763,19 @@ public final class Linker {
       rethrowLatchedAuxFailure();
     }
     Set<String> deferred = deferredShards();
-    if (deferred.isEmpty() && pendingAuxExtras.isEmpty()) {
+    if (deferred.isEmpty() && pendingAuxExtras.isEmpty() && pendingFastExtras.isEmpty()) {
       return 0;
     }
     Set<String> exportOwners = new HashSet<>();
     for (Binding b : pendingAuxExtras) {
       if (deferred.contains(b.module()) && isForeignExportExtra(b)) {
         exportOwners.add(b.module());
+      }
+    }
+    // Wave 35D v2: plan-carried stashed extras join the selective wave.
+    for (FastExtraLink e : pendingFastExtras) {
+      if (deferred.contains(e.module()) && isForeignExportFastExtra(e)) {
+        exportOwners.add(e.module());
       }
     }
     if (!deferred.isEmpty()) {
@@ -2618,6 +3799,12 @@ public final class Linker {
         pending.add(b);
       }
     }
+    List<FastExtraLink> pendingFast = new ArrayList<>();
+    for (FastExtraLink e : pendingFastExtras) {
+      if (selective.contains(e.module())) {
+        pendingFast.add(e);
+      }
+    }
     int before = definedShards.size();
     Map<String, Object> stagedExports = new java.util.LinkedHashMap<>();
     CafRegistry.beginLinkStage();
@@ -2639,6 +3826,10 @@ public final class Linker {
       fillCafs();
       for (Binding b : pending) {
         stageOneExtra(b, stagedExports);
+      }
+      // Wave 35D v2: plan-carried stashed extras join the selective wave.
+      for (FastExtraLink e : pendingFast) {
+        stageOneFastExtra(e, stagedExports);
       }
       checkFormalArity();
       CafRegistry.commitLinkStage();
@@ -2679,6 +3870,7 @@ public final class Linker {
       throw e;
     }
     pendingAuxExtras.removeAll(pending);
+    pendingFastExtras.removeAll(pendingFast);
     // Wave 22B: lazy-burst completion gets the same single batched seal
     // fence as the eager burst in instance().
     CafBootstrap.flushPendingSeals();
@@ -2809,9 +4001,17 @@ public final class Linker {
       // W15-4: build only groups owned by materialized modules (a hot group
       // can never name a deferred static: that edge would pull the owner
       // into the eager closure; eager mode: all groups build as before).
+      // Wave 35D v2: fast-plan links resolve the home module from the
+      // recorded plan (bindings stay empty when no manifest was parsed).
       if (lazyEager != null) {
-        Binding home = bindings.get(group.get(0));
-        if (home == null || !instances.containsKey(home.module())) {
+        String homeModule;
+        if (fastPlanActive) {
+          homeModule = fastStaticHome.get(group.get(0));
+        } else {
+          Binding home = bindings.get(group.get(0));
+          homeModule = home == null ? null : home.module();
+        }
+        if (homeModule == null || !instances.containsKey(homeModule)) {
           continue;
         }
       }
@@ -3409,6 +4609,37 @@ public final class Linker {
    * ordinary nullary carries one payload word.
    */
   private static void attachHeapInfo(Info info, Map<String, Object> cm) {
+    String[] triple = ipeTriple(cm);
+    attachHeapInfoFromParts(info, triple[0], triple[1], triple[2]);
+  }
+
+  /**
+   * Wave 35D v2: structured IPE identity of one constructor manifest map,
+   * as {@code [unit, module, name]} with unparseable parts as "".
+   */
+  private static String[] ipeTriple(Map<String, Object> cm) {
+    String unit = "";
+    String module = "";
+    String name = "";
+    try {
+      Map<String, Object> id = Json.obj(cm.get("id"), "id");
+      unit = Json.str(id.get("unit"), "unit");
+      module = Json.str(id.get("module"), "module");
+      name = Json.str(id.get("name"), "name");
+    } catch (IllegalStateException | Json.Refused ignored) {
+      // Provenance unavailable; the deferred descriptor stands alone.
+    }
+    return new String[] {unit, module, name};
+  }
+
+  /**
+   * Wave 35D v2: attach the deferred heap-info descriptor from explicit
+   * parts (the fast-plan cold fork has no manifest map, only the recorded
+   * triple). Geometry comes from the descriptor itself, exactly like the
+   * manifest path; only the provenance strings are carried.
+   */
+  private static void attachHeapInfoFromParts(
+      Info info, String ipeUnit, String ipeModule, String ipeName) {
     final int ptrs;
     final int nonptrWords;
     final int[] offsets;
@@ -3441,20 +4672,9 @@ public final class Linker {
     // images for unreachable constructors. Only cheap Java layout facts
     // are computed here; structured IPE identity is extracted eagerly so
     // the deferred factory retains small strings, never the manifest map.
-    String ipeUnit = null;
-    String ipeModule = null;
-    String ipeName = null;
-    try {
-      Map<String, Object> id = Json.obj(cm.get("id"), "id");
-      ipeUnit = Json.str(id.get("unit"), "unit");
-      ipeModule = Json.str(id.get("module"), "module");
-      ipeName = Json.str(id.get("name"), "name");
-    } catch (IllegalStateException | Json.Refused ignored) {
-      // Provenance unavailable; the deferred descriptor stands alone.
-    }
-    final String fUnit = ipeUnit;
-    final String fModule = ipeModule;
-    final String fName = ipeName;
+    final String fUnit = ipeUnit == null || ipeUnit.isEmpty() ? null : ipeUnit;
+    final String fModule = ipeModule == null || ipeModule.isEmpty() ? null : ipeModule;
+    final String fName = ipeName == null || ipeName.isEmpty() ? null : ipeName;
     final int[] fOffsets = offsets;
     try {
       info.attachHeapInfoLazy(() -> {

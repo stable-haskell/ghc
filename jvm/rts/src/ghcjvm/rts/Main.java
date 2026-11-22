@@ -108,6 +108,7 @@ public final class Main {
         return Abi.EXIT_LOAD;
       }
       Map<String, byte[]> files = readOwnBootClasses();
+      Map<String, byte[]> linkJsons = readOwnBootLinkJsons();
       List<String> mains = new ArrayList<>();
       for (String name : files.keySet()) {
         if (!name.contains("$")) {
@@ -139,13 +140,26 @@ public final class Main {
           return Abi.EXIT_LOAD;
         }
       }
+      // Wave 35D v4: verify BOTH the hs/**.class and hs/**.link.json
+      // entries against the shared boot-digest table (exact ZIP entry
+      // paths as keys). A count or digest mismatch is a loud load
+      // failure, never a partial training run.
       Map<String, byte[]> bootDigests = WiredImage.readBootDigestsFromSameCodeSource(Main.class);
       if (!bootDigests.isEmpty()) {
-        if (bootDigests.size() != files.size()) {
+        if (bootDigests.size() != files.size() + linkJsons.size()) {
           System.err.println("ghc-jvm: aot-train refused: boot-digests count mismatch");
           return Abi.EXIT_LOAD;
         }
         for (Map.Entry<String, byte[]> e : files.entrySet()) {
+          byte[] recorded = bootDigests.get(e.getKey() + ".class");
+          if (recorded == null
+              || !java.security.MessageDigest.isEqual(WiredImage.sha256(e.getValue()), recorded)) {
+            System.err.println(
+                "ghc-jvm: aot-train refused: boot-digests digest mismatch for " + e.getKey());
+            return Abi.EXIT_LOAD;
+          }
+        }
+        for (Map.Entry<String, byte[]> e : linkJsons.entrySet()) {
           byte[] recorded = bootDigests.get(e.getKey());
           if (recorded == null
               || !java.security.MessageDigest.isEqual(WiredImage.sha256(e.getValue()), recorded)) {
@@ -155,8 +169,26 @@ public final class Main {
           }
         }
       }
+      // Wave 35D linker warmup: when the TopHandler manifest ships in this
+      // code source, run the real linkRoot + emitWiredImage + parse loop so
+      // HotSpot C2 compiles Linker, WiredImage, the CAF registry, the
+      // condy bootstraps, and the boot Code constructors into the AOT
+      // cache. Each iteration relinks from scratch with a fresh registry.
+      if (hasBootTopHandler(files, linkJsons)) {
+        int trained = trainLinkerWarmup();
+        if (trained < 0) {
+          return Abi.EXIT_LOAD;
+        }
+        System.out.println("aot-link-ok iters=" + trained);
+      }
+      // Run AotWarmupMain.trainRts() so JEP 515 archives Tier-4 C2 profiles
+      // for Dispatcher, Fiber, RtsSwitchPoints (single-capability /
+      // single-fiber speculation), and BigNatOps (12,000 arithmetic/show +
+      // 16,000 counted-loop rounds) alongside the pre-verified boot classes
+      // and C2-compiled Linker/WiredImage path above.
+      int rts = AotWarmupMain.trainRts();
       long sum = AotWarmupMain.WARMUP_N * (AotWarmupMain.WARMUP_N + 1) / 2;
-      System.out.println("aot-warmup-ok rts=1 boot=" + files.size() + " sum=" + sum);
+      System.out.println("aot-warmup-ok rts=" + rts + " boot=" + files.size() + " sum=" + sum);
       return Abi.EXIT_OK;
     } catch (Loader.Rejected | IOException | ClassNotFoundException | LinkageError e) {
       System.err.println("ghc-jvm: aot-train load failed: " + e.getMessage());
@@ -167,6 +199,112 @@ public final class Main {
     } catch (RuntimeException e) {
       System.err.println("ghc-jvm: aot-train failed: " + e);
       return Abi.EXIT_LOAD;
+    }
+  }
+
+  /**
+   * Wave 35D: whether this code source carries the TopHandler boot
+   * manifest (class plus {@code .link.json}) for the linker warmup.
+   */
+  private static boolean hasBootTopHandler(
+      Map<String, byte[]> files, Map<String, byte[]> linkJsons) {
+    for (String prefix : files.keySet()) {
+      if (prefix.endsWith("GHC/Internal/TopHandler")
+          && linkJsons.containsKey(prefix + ".link.json")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Wave 35D: link {@code GHC.Internal.TopHandler.flushStdHandles} in a
+   * warmup loop so the record run C2-compiles the link path. Returns the
+   * iteration count, or -1 after printing a loud load failure.
+   */
+  private static int trainLinkerWarmup() {
+    Path root;
+    try {
+      root = Path.of(
+          Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    } catch (URISyntaxException | RuntimeException e) {
+      System.err.println("ghc-jvm: aot-train load failed: cannot locate code source");
+      return -1;
+    }
+    boolean isJar = Files.isRegularFile(root);
+    String savedFfi = System.getProperty("ghcjvm.allowUserFfi");
+    // The validating emit runs under the FFI-superset polarity (like
+    // WiredImage.emit at packaging), so the warmup trains the same shape.
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      if (isJar) {
+        try (LazyJar lazy = LazyJar.scan(root.toString())) {
+          for (int i = 0; i < 10; i++) {
+            CafRegistry.RUNTIME.resetForTest();
+            try {
+              Linker linker = new Linker(lazy);
+              linker.linkTrainTopHandlerRoot();
+              byte[] image = linker.emitWiredImage();
+              WiredImage.Image parsed = WiredImage.parse(image);
+              if (parsed.modules().isEmpty()) {
+                System.err.println("ghc-jvm: aot-train refused: empty wired image");
+                return -1;
+              }
+            } catch (Linker.Refused | Json.Refused | Loader.Rejected e) {
+              System.err.println("ghc-jvm: aot-train link warmup failed: " + e.getMessage());
+              return -1;
+            } finally {
+              CafRegistry.RUNTIME.resetForTest();
+              ImportBootstrap.resetForTests();
+            }
+          }
+        } catch (IOException e) {
+          System.err.println("ghc-jvm: aot-train link warmup failed: " + e.getMessage());
+          return -1;
+        }
+        return 10;
+      }
+      // Development classes directory: eager files map (same entry names).
+      Map<String, byte[]> files = new HashMap<>();
+      try (var walk = Files.walk(root)) {
+        for (Path p : walk.filter(Files::isRegularFile).sorted().toList()) {
+          String rel = root.relativize(p).toString();
+          if (rel.startsWith("hs/") && (rel.endsWith(".class") || rel.endsWith(".link.json"))) {
+            files.put(rel, Files.readAllBytes(p));
+          }
+        }
+      } catch (IOException e) {
+        System.err.println("ghc-jvm: aot-train link warmup failed: " + e.getMessage());
+        return -1;
+      }
+      for (int i = 0; i < 10; i++) {
+        CafRegistry.RUNTIME.resetForTest();
+        try {
+          Linker linker = new Linker(files);
+          linker.linkTrainTopHandlerRoot();
+          byte[] image = linker.emitWiredImage();
+          WiredImage.Image parsed = WiredImage.parse(image);
+          if (parsed.modules().isEmpty()) {
+            System.err.println("ghc-jvm: aot-train refused: empty wired image");
+            return -1;
+          }
+        } catch (Linker.Refused | Json.Refused | Loader.Rejected e) {
+          System.err.println("ghc-jvm: aot-train link warmup failed: " + e.getMessage());
+          return -1;
+        } finally {
+          CafRegistry.RUNTIME.resetForTest();
+          ImportBootstrap.resetForTests();
+        }
+      }
+      return 10;
+    } finally {
+      if (savedFfi == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", savedFfi);
+      }
+      CafRegistry.RUNTIME.resetForTest();
+      ImportBootstrap.resetForTests();
     }
   }
 
@@ -208,6 +346,50 @@ public final class Main {
           try (InputStream in = jf.getInputStream(e)) {
             files.put(e.getName().substring(0, e.getName().length() - ".class".length()),
                 in.readAllBytes());
+          }
+        }
+      }
+    }
+    return files;
+  }
+
+  /**
+   * Read every {@code hs/**.link.json} entry from this code source (jar
+   * or classes directory), keyed by exact entry path. Empty when the code
+   * source carries no boot manifests; the digest check then covers classes
+   * only when the embedded table is likewise class-only.
+   */
+  private static Map<String, byte[]> readOwnBootLinkJsons() throws IOException {
+    Map<String, byte[]> files = new HashMap<>();
+    Path root;
+    try {
+      root = Path.of(
+          Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    } catch (URISyntaxException | RuntimeException e) {
+      throw new IOException("cannot locate code source: " + e.getMessage());
+    }
+    if (Files.isDirectory(root)) {
+      List<Path> paths;
+      try (var walk = Files.walk(root)) {
+        paths = walk.filter(Files::isRegularFile).sorted().toList();
+      }
+      for (Path p : paths) {
+        String rel = root.relativize(p).toString();
+        if (!rel.startsWith("hs/") || !rel.endsWith(".link.json")) {
+          continue;
+        }
+        files.put(rel, Files.readAllBytes(p));
+      }
+    } else {
+      try (JarFile jf = new JarFile(root.toFile())) {
+        Enumeration<JarEntry> entries = jf.entries();
+        while (entries.hasMoreElements()) {
+          JarEntry e = entries.nextElement();
+          if (e.isDirectory() || !e.getName().startsWith("hs/") || !e.getName().endsWith(".link.json")) {
+            continue;
+          }
+          try (InputStream in = jf.getInputStream(e)) {
+            files.put(e.getName(), in.readAllBytes());
           }
         }
       }

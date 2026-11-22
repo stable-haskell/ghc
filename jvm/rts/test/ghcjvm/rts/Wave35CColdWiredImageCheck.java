@@ -46,6 +46,15 @@ import java.util.jar.JarOutputStream;
  * native-asset cache hits, tamper recovery, permission pins, and the new
  * bind counters.
  *
+ * <p>Wave 35D v2 legs: (10) fast-plan round-trip parity on functions,
+ * CAFs, constructors, imports, and statics (eager and lazy zero-parse
+ * relinks reproduce the validating link exactly, with five inflations);
+ * (11) trusted shared-boot modules verify with zero {@code .link.json}
+ * inflation; (12) tampered user manifests/classes refuse before
+ * {@code defineClass}, and a skewed digest table degrades to
+ * fetch-and-verify; (13) a mismatched call shape falls back to the
+ * validating legacy path and refuses.
+ *
  * <p>Run: {@code java -cp <rts>:<rts-test>
  * ghcjvm.rts.Wave35CColdWiredImageCheck}. Exits nonzero on any failure.
  * All fixtures are owned temp dirs; {@code CafRegistry.RUNTIME}, the boot
@@ -89,6 +98,10 @@ public final class Wave35CColdWiredImageCheck {
       wiredAbsentLegacy();
       ffiDiscoveryBounded();
       bootParentPath();
+      fastPlanParity();
+      fastSharedBootZeroJson();
+      fastTamperRefuses();
+      fastShapeFallsBack();
       lazyRefusals();
       nativeCacheLegs();
     } finally {
@@ -128,13 +141,54 @@ public final class Wave35CColdWiredImageCheck {
 
   private static byte[] manifest(String module, String klass, List<Map<String, Object>> bindings,
       List<Map<String, Object>> imports) {
+    return manifestFull(module, klass, bindings, imports, List.of(), List.of(), List.of());
+  }
+
+  private static byte[] manifestFull(String module, String klass, List<Map<String, Object>> bindings,
+      List<Map<String, Object>> imports, List<Map<String, Object>> statics,
+      List<Map<String, Object>> constructors, List<Map<String, Object>> staticDefs) {
     return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
         Map.entry("module", module), Map.entry("class", klass),
         Map.entry("bindings", bindings), Map.entry("imports", imports),
-        Map.entry("statics", List.of()), Map.entry("constructors", List.of()),
-        Map.entry("static_defs", List.of())))
+        Map.entry("statics", statics), Map.entry("constructors", constructors),
+        Map.entry("static_defs", staticDefs)))
         .getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static Map<String, Object> conId(String module, String name) {
+    return Map.of("entity", "constructor", "module", module, "name", name, "ns", "d",
+        "unit", "main");
+  }
+
+  private static Map<String, Object> staticBinding(String module, String name, int label) {
+    return Map.of("id", bindingId(module, name), "refs", List.of(), "kind", "static",
+        "label", label);
+  }
+
+  private static Map<String, Object> cafBinding(String module, String name, int label) {
+    return Map.of("id", bindingId(module, name), "refs", List.of(), "kind", "caf",
+        "label", label);
+  }
+
+  private static Map<String, Object> addrBinding(String module, String name, int label,
+      String hex) {
+    return Map.of("id", bindingId(module, name), "refs", List.of(), "kind", "addr",
+        "label", label, "bytes", hex);
+  }
+
+  private static Map<String, Object> constructor(String module, String name, int tag,
+      List<String> reps) {
+    return Map.of("id", conId(module, name), "tag", tag, "field_reps", reps);
+  }
+
+  private static Map<String, Object> staticDef(Map<String, Object> id, Map<String, Object> con,
+      List<Map<String, Object>> args) {
+    return Map.of("id", id, "con", con, "args", args);
+  }
+
+  private static Map<String, Object> staticSlot(Map<String, Object> id, String kind) {
+    return Map.of("id", id, "kind", kind);
   }
 
   /** Minimal linkable module class: no clinit, no foreign refs, DONE run. */
@@ -181,6 +235,122 @@ public final class Wave35CColdWiredImageCheck {
   }
 
   /**
+   * Linkable module class with per-label descriptors. {@code kinds} maps
+   * label to {@link Abi} kind ({@code FUNCTION} answered with arity 1 and
+   * {@code names} entry, {@code THUNK} answered with its name); labels
+   * absent from the map answer a default arity-1 {@code FUNCTION}. When
+   * {@code ownCafKey} is non-null, the constructor writes the canonical
+   * own-CAF resident ({@code CafRegistry.RUNTIME.putIfAbsent}) into
+   * {@code statics[ownCafSlot]}, exactly like the compiler emits.
+   */
+  private static byte[] moduleClassEx(String internal, Map<Integer, Integer> kinds,
+      Map<Integer, String> names, String ownCafKey, int ownCafSlot) {
+    ClassDesc self = ClassDesc.ofInternalName(internal);
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc thunk = ClassDesc.of("ghcjvm.rts.Thunk");
+    ClassDesc registry = ClassDesc.of("ghcjvm.rts.CafRegistry");
+    ClassDesc fiber = ClassDesc.of("ghcjvm.rts.Fiber");
+    MethodTypeDesc init = MethodTypeDesc.of(ConstantDescs.CD_void, info.arrayType(),
+        ConstantDescs.CD_Object.arrayType(), info.arrayType());
+    MethodTypeDesc thunkInfo =
+        MethodTypeDesc.of(info, code, ConstantDescs.CD_int, ConstantDescs.CD_String);
+    return ClassFile.of().build(self, clb -> {
+      clb.withSuperclass(code);
+      clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+      if (ownCafKey != null) {
+        clb.withField("statics", ConstantDescs.CD_Object.arrayType(),
+            ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL);
+      }
+      clb.withMethodBody("<init>", init, ClassFile.ACC_PUBLIC, cb -> {
+        cb.aload(0);
+        cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+        if (ownCafKey != null) {
+          cb.aload(0);
+          cb.aload(2);
+          cb.putfield(self, "statics", ConstantDescs.CD_Object.arrayType());
+          cb.aload(2);
+          cb.ldc(ownCafSlot);
+          cb.getstatic(registry, "RUNTIME", registry);
+          cb.ldc(ownCafKey);
+          cb.new_(thunk);
+          cb.dup();
+          cb.aload(0);
+          cb.ldc(0);
+          cb.ldc("caf");
+          cb.invokestatic(info, "thunk", thunkInfo);
+          cb.invokespecial(thunk, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void, info));
+          cb.invokevirtual(registry, "putIfAbsent",
+              MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_String,
+                  ConstantDescs.CD_Object));
+          cb.aastore();
+        }
+        cb.return_();
+      });
+      clb.withMethodBody("run",
+          MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int, fiber),
+          ClassFile.ACC_PUBLIC, cb -> {
+            cb.ldc(Abi.DONE);
+            cb.ireturn();
+          });
+      clb.withMethodBody("info", MethodTypeDesc.of(info, ConstantDescs.CD_int),
+          ClassFile.ACC_PUBLIC, cb -> {
+            List<Integer> labels = new ArrayList<>(kinds.keySet());
+            labels.sort(null);
+            List<java.lang.classfile.Label> nexts = new ArrayList<>();
+            for (int i = 0; i < labels.size(); i++) {
+              nexts.add(cb.newLabel());
+            }
+            java.lang.classfile.Label dflt = cb.newLabel();
+            for (int i = 0; i < labels.size(); i++) {
+              cb.iload(1);
+              cb.ldc(labels.get(i));
+              cb.if_icmpne(nexts.get(i));
+              if (kinds.get(labels.get(i)) == Abi.THUNK) {
+                cb.aload(0);
+                cb.iload(1);
+                cb.ldc(names.getOrDefault(labels.get(i), "caf"));
+                cb.invokestatic(info, "thunk", thunkInfo);
+              } else {
+                cb.aload(0);
+                cb.iload(1);
+                cb.ldc(Abi.FUNCTION);
+                cb.ldc(names.getOrDefault(labels.get(i), internal.replace('/', '.')));
+                cb.iconst_0();
+                cb.iconst_0();
+                cb.iconst_1();
+                cb.iconst_0();
+                cb.iconst_0();
+                cb.invokestatic(ClassDesc.of("ghcjvm.rts.Info"), "blockWithFormal",
+                    MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Info"),
+                        ClassDesc.of("ghcjvm.rts.Code"), ConstantDescs.CD_int, ConstantDescs.CD_int,
+                        ConstantDescs.CD_String, ConstantDescs.CD_int, ConstantDescs.CD_int,
+                        ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int));
+              }
+              cb.areturn();
+              cb.labelBinding(nexts.get(i));
+            }
+            cb.labelBinding(dflt);
+            cb.aload(0);
+            cb.iload(1);
+            cb.ldc(Abi.FUNCTION);
+            cb.ldc(internal.replace('/', '.'));
+            cb.iconst_0();
+            cb.iconst_0();
+            cb.iconst_1();
+            cb.iconst_0();
+            cb.iconst_0();
+            cb.invokestatic(ClassDesc.of("ghcjvm.rts.Info"), "blockWithFormal",
+                MethodTypeDesc.of(ClassDesc.of("ghcjvm.rts.Info"), ClassDesc.of("ghcjvm.rts.Code"),
+                    ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_String,
+                    ConstantDescs.CD_int, ConstantDescs.CD_int, ConstantDescs.CD_int,
+                    ConstantDescs.CD_int, ConstantDescs.CD_int));
+            cb.areturn();
+          });
+    });
+  }
+
+  /**
    * Two-module program (Main imports Dep.main) plus {@code decoys}
    * unreachable modules with valid manifests. Decoy class bytes are
    * unreachable filler the lazy path must never inflate or verify.
@@ -206,6 +376,152 @@ public final class Wave35CColdWiredImageCheck {
           manifest(mod, "hs/main/" + mod, List.of(fnBinding(mod, "f", 0)), List.of()));
     }
     return files;
+  }
+
+  /**
+   * Wave 35D fast-plan fixture: {@code Main} imports {@code Dep.dep} and
+   * fills CAF, address, constructor, and static slots across the link,
+   * exercising every static-argument flavor (word, nullary, address,
+   * function, CAF, static, label, null address) plus a cross-module static
+   * chain ({@code depStat3} builds on {@code depStat}).
+   */
+  private static Map<String, byte[]> fastFiles() {
+    Map<String, Object> depDepId = bindingId("Dep", "dep");
+    List<Map<String, Object>> depBindings = List.of(
+        fnBinding("Dep", "dep", 0),
+        cafBinding("Dep", "depCaf", 1),
+        addrBinding("Dep", "depAddr", 2, "6869"),
+        staticBinding("Dep", "depStat", 3),
+        staticBinding("Dep", "depWord", 4),
+        staticBinding("Dep", "depMix", 5),
+        staticBinding("Dep", "depStat2", 6),
+        staticBinding("Dep", "depStat3", 7),
+        staticBinding("Dep", "depLbl", 8),
+        staticBinding("Dep", "depNull", 9),
+        staticBinding("Dep", "depWrap", 10));
+    List<Map<String, Object>> depStatics =
+        List.of(staticSlot(bindingId("Dep", "depCaf"), "caf"));
+    List<Map<String, Object>> depCons = List.of(
+        constructor("Dep", "MkDep", 1, List.of("lifted")),
+        constructor("Dep", "MkUnit", 2, List.of()),
+        constructor("Dep", "MkWord", 3, List.of("int")),
+        constructor("Dep", "MkMix", 4, List.of("double", "word")),
+        constructor("Dep", "MkCafRef", 5, List.of("lifted")),
+        constructor("Dep", "MkWrap", 6, List.of("lifted")),
+        constructor("Dep", "MkLbl", 7, List.of("lifted")),
+        constructor("Dep", "MkAddr", 8, List.of("addr")));
+    List<Map<String, Object>> depDefs = List.of(
+        staticDef(bindingId("Dep", "depStat"), conId("Dep", "MkDep"),
+            List.of(Map.of("kind", "function", "static", depDepId))),
+        staticDef(bindingId("Dep", "depWord"), conId("Dep", "MkWord"),
+            List.of(Map.of("word", "7"))),
+        staticDef(bindingId("Dep", "depMix"), conId("Dep", "MkMix"),
+            List.of(Map.of("word", "4607182418800017408"), Map.of("word", "42"))),
+        staticDef(bindingId("Dep", "depStat2"), conId("Dep", "MkCafRef"),
+            List.of(Map.of("kind", "caf", "static", bindingId("Dep", "depCaf")))),
+        staticDef(bindingId("Dep", "depStat3"), conId("Dep", "MkWrap"),
+            List.of(Map.of("kind", "static", "static", bindingId("Dep", "depStat")))),
+        staticDef(bindingId("Dep", "depLbl"), conId("Dep", "MkLbl"),
+            List.of(Map.of("label", "libdwPoolRelease"))),
+        staticDef(bindingId("Dep", "depNull"), conId("Dep", "MkAddr"),
+            List.of(Map.of("null_addr", Boolean.TRUE))),
+        staticDef(bindingId("Dep", "depWrap"), conId("Dep", "MkWrap"),
+            List.of(Map.of("kind", "constructor", "static", conId("Dep", "MkUnit")))));
+    Map<String, byte[]> files = new HashMap<>();
+    String depCafKey = "Dep." + Json.render(bindingId("Dep", "depCaf"));
+    files.put("hs/main/Dep.class",
+        moduleClassEx("hs/main/Dep", Map.of(0, Abi.FUNCTION, 1, Abi.THUNK),
+            Map.of(0, "Dep.dep", 1, "Dep.depCaf"), depCafKey, 0));
+    files.put("hs/main/Dep.link.json", manifestFull("Dep", "hs/main/Dep", depBindings,
+        List.of(), depStatics, depCons, depDefs));
+    Map<String, Object> depRef = Map.of("id", depDepId, "arity", 1,
+        "arg_reps", List.of(), "result_reps", List.of("lifted"));
+    List<Object> mainRefs = new ArrayList<>(List.of(
+        depDepId, bindingId("Dep", "depCaf"), bindingId("Dep", "depAddr"),
+        bindingId("Dep", "depStat"), bindingId("Dep", "depWord"), bindingId("Dep", "depMix"),
+        bindingId("Dep", "depStat2"), bindingId("Dep", "depStat3"), bindingId("Dep", "depLbl"),
+        bindingId("Dep", "depNull"), bindingId("Dep", "depWrap"), conId("Dep", "MkUnit")));
+    Map<String, Object> rootFn =
+        Map.of("id", bindingId(":Main", "main"), "refs", mainRefs,
+            "kind", "function", "label", 0, "arity", 1, "arg_reps", List.of(),
+            "result_reps", List.of("lifted"));
+    List<Map<String, Object>> mainStatics = List.of(
+        staticSlot(bindingId("Dep", "depCaf"), "caf"),
+        staticSlot(bindingId("Dep", "depAddr"), "addr"),
+        staticSlot(conId("Dep", "MkUnit"), "constructor"),
+        staticSlot(bindingId("Dep", "depStat"), "binding"),
+        staticSlot(bindingId("Dep", "depWord"), "binding"),
+        staticSlot(bindingId("Dep", "depMix"), "binding"),
+        staticSlot(bindingId("Dep", "depStat2"), "binding"),
+        staticSlot(bindingId("Dep", "depStat3"), "binding"),
+        staticSlot(bindingId("Dep", "depLbl"), "binding"),
+        staticSlot(bindingId("Dep", "depNull"), "binding"),
+        staticSlot(bindingId("Dep", "depWrap"), "binding"));
+    files.put("hs/main/Main.class",
+        moduleClassEx("hs/main/Main", Map.of(0, Abi.FUNCTION), Map.of(0, ":Main.main"),
+            null, 0));
+    files.put("hs/main/Main.link.json", manifestFull("Main", "hs/main/Main",
+        List.of(rootFn), List.of(depRef), mainStatics, List.of(), List.of()));
+    return files;
+  }
+
+  /** Structural projection of a link's static snapshot (identity-free). */
+  private static List<String> snapshotProjection(Linker linker) {
+    List<String> out = new ArrayList<>();
+    for (Object o : linker.staticsSnapshot()) {
+      if (o instanceof Con c) {
+        out.add("Con:" + c.info.name + "#" + c.tag());
+      } else if (o instanceof Addr) {
+        out.add("Addr");
+      } else if (o instanceof Pap) {
+        out.add("Pap");
+      } else {
+        out.add(o == null ? "null" : o.getClass().getSimpleName());
+      }
+    }
+    out.sort(null);
+    return out;
+  }
+
+  /** White-box read of one linked module's statics slot array. */
+  private static Object[] fastSlotArray(Linker linker, String module) throws Exception {
+    java.lang.reflect.Field plansF = Linker.class.getDeclaredField("plans");
+    plansF.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> plans = (Map<String, Object>) plansF.get(linker);
+    Object plan = plans.get(module);
+    if (plan == null) {
+      throw new AssertionError("no plan for " + module);
+    }
+    java.lang.reflect.Method staticsM = plan.getClass().getDeclaredMethod("statics");
+    staticsM.setAccessible(true);
+    return (Object[]) staticsM.invoke(plan);
+  }
+
+  private static void checkSameFastLink(String tag, Linker expect, Linker got,
+      Info[] expectRoots, Info[] gotRoots) {
+    check(tag + ".entry-kind", gotRoots[0] != null && gotRoots[0].kind == expectRoots[0].kind,
+        "got=" + (gotRoots[0] == null ? "null" : gotRoots[0].kind));
+    check(tag + ".entry-arity",
+        gotRoots[0] != null && gotRoots[0].formalArity == expectRoots[0].formalArity,
+        "got=" + (gotRoots[0] == null ? "null" : gotRoots[0].formalArity));
+    check(tag + ".entry-name",
+        gotRoots[0] != null && gotRoots[0].name.equals(expectRoots[0].name),
+        "got=" + (gotRoots[0] == null ? "null" : gotRoots[0].name));
+    check(tag + ".defined", got.definedShards().equals(expect.definedShards()),
+        "got=" + got.definedShards() + " expect=" + expect.definedShards());
+    check(tag + ".verified",
+        new java.util.HashSet<>(got.verifiedShards())
+            .equals(new java.util.HashSet<>(expect.verifiedShards())),
+        "got=" + got.verifiedShards() + " expect=" + expect.verifiedShards());
+    check(tag + ".constructors", got.debugConstructors().equals(expect.debugConstructors()),
+        "got=" + got.debugConstructors());
+    check(tag + ".statics", got.debugStaticPlans().equals(expect.debugStaticPlans()),
+        "got=" + got.debugStaticPlans());
+    check(tag + ".scc", got.debugSccOrder().equals(expect.debugSccOrder()),
+        "got=" + got.debugSccOrder() + " expect=" + expect.debugSccOrder());
+    check(tag + ".snapshot", snapshotProjection(got).equals(snapshotProjection(expect)),
+        "got=" + snapshotProjection(got) + " expect=" + snapshotProjection(expect));
   }
 
   private static Path writeJar(Map<String, byte[]> files) throws Exception {
@@ -746,6 +1062,270 @@ public final class Wave35CColdWiredImageCheck {
       end.putShort((short) 0);
       all.write(end.array(), 0, end.position());
       Files.write(jar, all.toByteArray());
+    }
+  }
+
+  /**
+   * Wave 35D v2 fast-plan parity: a validating {@code linkRoot} emits a
+   * plan-carrying image (deterministic bytes), and both the eager and the
+   * lazy fast relinks reproduce the validating link exactly — entry,
+   * defined/verified shards, constructors, static defs, SCC order, and the
+   * static snapshot — while the lazy relink inflates zero manifests and
+   * only the two reachable modules' bytes.
+   */
+  private static void fastPlanParity() throws Exception {
+    Map<String, byte[]> files = fastFiles();
+    Map<String, Object> rootId = packagedRootId();
+    Linker legacy = new Linker(files);
+    Info[] legacyRoots;
+    CafRegistry.RUNTIME.resetForTest();
+    try {
+      legacyRoots = legacy.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+    check("fast.legacy-links",
+        legacyRoots[0] != null && legacyRoots[0].kind == Abi.FUNCTION, "roots");
+    byte[] image = legacy.emitWiredImage();
+    byte[] image2 = legacy.emitWiredImage();
+    check("fast.deterministic", Arrays.equals(image, image2), "emit differs");
+    WiredImage.Image parsed = WiredImage.parse(image);
+    check("fast.has-plan", parsed.hasFastPlan() && !parsed.hasForeignExports(),
+        "plan=" + parsed.hasFastPlan() + " foreign=" + parsed.hasForeignExports());
+    // Fast relink over the eager map.
+    Map<String, byte[]> wiredFiles = new HashMap<>(files);
+    wiredFiles.put(WiredImage.ENTRY, image);
+    Linker fast = new Linker(wiredFiles);
+    Info[] fastRoots;
+    CafRegistry.RUNTIME.resetForTest();
+    try {
+      fastRoots = fast.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+    checkSameFastLink("fast.eager", legacy, fast, legacyRoots, fastRoots);
+    // The validating link and the fast link fill identical slot arrays.
+    Object[] expectMain = fastSlotArray(legacy, "Main");
+    Object[] gotMain = fastSlotArray(fast, "Main");
+    check("fast.slots-length", gotMain.length == expectMain.length,
+        "got=" + gotMain.length + " expect=" + expectMain.length);
+    boolean slotsSame = gotMain.length == expectMain.length;
+    if (slotsSame) {
+      for (int i = 0; i < gotMain.length; i++) {
+        Object g = gotMain[i];
+        Object e = expectMain[i];
+        slotsSame &= (g == null) == (e == null)
+            && (g == null || g.getClass() == e.getClass());
+      }
+    }
+    check("fast.slots-shape", slotsSame, "slot classes differ");
+    // Fast relink over the lazy jar: zero manifest parses, five inflations
+    // (image + two manifests + two classes).
+    Path jar = writeJar(wiredFiles);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+      Linker lazyLinker = new Linker(lazy);
+      Info[] lazyRoots;
+      CafRegistry.RUNTIME.resetForTest();
+      try {
+        lazyRoots = lazyLinker.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+      checkSameFastLink("fast.lazy", legacy, lazyLinker, legacyRoots, lazyRoots);
+      check("fast.lazy-no-manifest-parse", lazyLinker.parsedManifestModules().isEmpty(),
+          "parsed=" + lazyLinker.parsedManifestModules());
+      check("fast.lazy-linkjson-fetched",
+          lazyLinker.linkJsonFetchedModules().equals(java.util.Set.of("Main", "Dep")),
+          "fetched=" + lazyLinker.linkJsonFetchedModules());
+      check("fast.lazy-inflated-five", lazy.inflatedEntries() == 5,
+          "inflated=" + lazy.inflatedEntries());
+    }
+  }
+
+  /**
+   * Wave 35D trusted shared-boot path: with the Leyden digest table
+   * covering the boot module, the fast relink verifies it with zero
+   * {@code .link.json} inflation (the program jar does not even carry the
+   * boot manifest) and still refuses nothing it should not.
+   */
+  private static void fastSharedBootZeroJson() throws Exception {
+    Map<String, byte[]> files = fastFiles();
+    Map<String, Object> rootId = packagedRootId();
+    Linker legacy = new Linker(files);
+    Info[] legacyRoots;
+    CafRegistry.RUNTIME.resetForTest();
+    try {
+      legacyRoots = legacy.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+    byte[] image = legacy.emitWiredImage();
+    // Shared-cache program shape: user modules plus the image, no boot
+    // manifest and no boot class bytes needed for verification.
+    Map<String, byte[]> program = new HashMap<>();
+    program.put("hs/main/Main.class", files.get("hs/main/Main.class"));
+    program.put("hs/main/Main.link.json", files.get("hs/main/Main.link.json"));
+    program.put("hs/main/Dep.class", files.get("hs/main/Dep.class"));
+    program.put(WiredImage.ENTRY, image);
+    Map<String, byte[]> table = Map.of(
+        "hs/main/Dep.class", WiredImage.sha256(files.get("hs/main/Dep.class")),
+        "hs/main/Dep.link.json", WiredImage.sha256(files.get("hs/main/Dep.link.json")));
+    WiredImage.sharedBootDigestsForTests = table;
+    try {
+      Path jar = writeJar(program);
+      try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+        Linker linker = new Linker(lazy);
+        Info[] roots;
+        CafRegistry.RUNTIME.resetForTest();
+        try {
+          roots = linker.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+        } finally {
+          CafRegistry.RUNTIME.resetForTest();
+        }
+        check("fast.trusted-links", roots[0] != null && roots[0].kind == Abi.FUNCTION,
+            "roots");
+        check("fast.trusted-boot-verified", linker.bootVerifiedModules().contains("Dep"),
+            "bootVerified=" + linker.bootVerifiedModules());
+        check("fast.trusted-no-manifest-parse", linker.parsedManifestModules().isEmpty(),
+            "parsed=" + linker.parsedManifestModules());
+        check("fast.trusted-no-boot-linkjson",
+            !linker.linkJsonFetchedModules().contains("Dep"),
+            "fetched=" + linker.linkJsonFetchedModules());
+        check("fast.trusted-inflated-four", lazy.inflatedEntries() == 4,
+            "inflated=" + lazy.inflatedEntries());
+        checkSameFastLink("fast.trusted", legacy, linker, legacyRoots, roots);
+      }
+    } finally {
+      WiredImage.sharedBootDigestsForTests = null;
+      CafRegistry.RUNTIME.resetForTest();
+    }
+  }
+
+  /**
+   * Wave 35D fast-plan refusals: a tampered user manifest or class refuses
+   * before any {@code defineClass}, and a skewed digest table degrades to
+   * fetch-and-verify (still linking the digest-verified bytes) instead of
+   * trusting blindly.
+   */
+  private static void fastTamperRefuses() throws Exception {
+    Map<String, byte[]> files = fastFiles();
+    Map<String, Object> rootId = packagedRootId();
+    Linker legacy = new Linker(files);
+    CafRegistry.RUNTIME.resetForTest();
+    try {
+      legacy.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+    byte[] image = legacy.emitWiredImage();
+    // Tampered user manifest.
+    Map<String, byte[]> tamperedJson = new HashMap<>(files);
+    tamperedJson.put(WiredImage.ENTRY, image);
+    byte[] mj = tamperedJson.get("hs/main/Main.link.json").clone();
+    mj[mj.length - 2] = (byte) (mj[mj.length - 2] ^ 0xFF);
+    tamperedJson.put("hs/main/Main.link.json", mj);
+    Path jarJson = writeJar(tamperedJson);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jarJson.toString())) {
+      Linker linker = new Linker(lazy);
+      int definedBefore = linker.definedShards().size();
+      CafRegistry.RUNTIME.resetForTest();
+      try {
+        linker.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+        check("fast.json-tamper-refuses", false, "linked tampered manifest");
+      } catch (Loader.Rejected | Linker.Refused e) {
+        check("fast.json-tamper-refuses", true, e.getMessage());
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+      check("fast.json-tamper-before-define",
+          linker.definedShards().size() == definedBefore
+              && !linker.definedShards().contains("Main"),
+          "defined=" + linker.definedShards());
+    }
+    // Tampered user class bytes.
+    Map<String, byte[]> tamperedClass = new HashMap<>(files);
+    tamperedClass.put(WiredImage.ENTRY, image);
+    byte[] cl = tamperedClass.get("hs/main/Main.class").clone();
+    cl[cl.length - 1] = (byte) (cl[cl.length - 1] ^ 0xFF);
+    tamperedClass.put("hs/main/Main.class", cl);
+    Path jarClass = writeJar(tamperedClass);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jarClass.toString())) {
+      Linker linker = new Linker(lazy);
+      CafRegistry.RUNTIME.resetForTest();
+      try {
+        linker.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+        check("fast.class-tamper-refuses", false, "linked tampered class");
+      } catch (Loader.Rejected | Linker.Refused e) {
+        check("fast.class-tamper-refuses", true, e.getMessage());
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+      check("fast.class-tamper-before-define", !linker.definedShards().contains("Main"),
+          "defined=" + linker.definedShards());
+    }
+    // Skewed digest table: the boot row no longer matches, so the link
+    // falls back to fetch-and-verify and still links verified bytes.
+    Map<String, byte[]> program = new HashMap<>(files);
+    program.put(WiredImage.ENTRY, image);
+    byte[] wrong = WiredImage.sha256(files.get("hs/main/Dep.class")).clone();
+    wrong[0] = (byte) (wrong[0] ^ 0xFF);
+    Map<String, byte[]> skewed = Map.of(
+        "hs/main/Dep.class", wrong,
+        "hs/main/Dep.link.json", WiredImage.sha256(files.get("hs/main/Dep.link.json")));
+    WiredImage.sharedBootDigestsForTests = skewed;
+    try {
+      Path jar = writeJar(program);
+      try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+        Linker linker = new Linker(lazy);
+        Info[] roots;
+        CafRegistry.RUNTIME.resetForTest();
+        try {
+          roots = linker.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+        } finally {
+          CafRegistry.RUNTIME.resetForTest();
+        }
+        check("fast.skew-falls-back", roots[0] != null && roots[0].kind == Abi.FUNCTION,
+            "roots");
+        check("fast.skew-fetched",
+            linker.linkJsonFetchedModules().contains("Dep")
+                && !linker.bootVerifiedModules().contains("Dep"),
+            "fetched=" + linker.linkJsonFetchedModules() + " boot="
+                + linker.bootVerifiedModules());
+      }
+    } finally {
+      WiredImage.sharedBootDigestsForTests = null;
+      CafRegistry.RUNTIME.resetForTest();
+    }
+  }
+
+  /**
+   * Wave 35D: a {@code linkRoot} call whose shape does not match the
+   * recorded plan (wrong arity here) takes the validating legacy path and
+   * refuses exactly as before — never a fast mis-link.
+   */
+  private static void fastShapeFallsBack() throws Exception {
+    Map<String, byte[]> files = fastFiles();
+    Linker legacy = new Linker(files);
+    CafRegistry.RUNTIME.resetForTest();
+    try {
+      legacy.linkRoot(packagedRootId(), "Main", 1, List.of(), List.of("lifted"));
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+    Map<String, byte[]> wiredFiles = new HashMap<>(files);
+    wiredFiles.put(WiredImage.ENTRY, legacy.emitWiredImage());
+    Path jar = writeJar(wiredFiles);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+      Linker linker = new Linker(lazy);
+      CafRegistry.RUNTIME.resetForTest();
+      try {
+        linker.linkRoot(packagedRootId(), "Main", 2, List.of(), List.of("lifted"));
+        check("fast.shape-falls-back", false, "linked mismatched shape");
+      } catch (Linker.Refused e) {
+        check("fast.shape-falls-back", true, e.getMessage());
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
     }
   }
 

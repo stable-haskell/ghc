@@ -171,8 +171,16 @@ public final class WiredImage {
   /** Wire magic: {@code GHCJWIMG}. */
   private static final long MAGIC = 0x4748434A57494D47L;
 
-  /** Only image version this runtime reads. */
-  private static final int VERSION = 1;
+  /**
+   * Newest image version this runtime emits (v2 adds the pre-planned
+   * {@code linkRoot} execution plan after the per-module rows, so cold
+   * forks skip {@code .link.json} inflation and {@code Json.parse}
+   * entirely). The parser still reads v1 (rows only, legacy link path).
+   */
+  private static final int VERSION = 2;
+
+  /** Oldest image version this runtime reads (v1: rows only). */
+  private static final int MIN_VERSION = 1;
 
   /** One pre-linked module row. */
   public static final class Row {
@@ -214,10 +222,21 @@ public final class WiredImage {
   public static final class Image {
     private final List<String> modules;
     private final Map<String, Row> rows;
+    private final Map<String, String> linkJsonPaths;
+    private final FastPlan fastPlan;
+    private final boolean foreignExports;
 
     Image(List<String> modules, Map<String, Row> rows) {
+      this(modules, rows, Map.of(), null, false);
+    }
+
+    Image(List<String> modules, Map<String, Row> rows,
+        Map<String, String> linkJsonPaths, FastPlan fastPlan, boolean foreignExports) {
       this.modules = List.copyOf(modules);
       this.rows = Map.copyOf(rows);
+      this.linkJsonPaths = Map.copyOf(linkJsonPaths);
+      this.fastPlan = fastPlan;
+      this.foreignExports = foreignExports;
     }
 
     /** Sorted module table. */
@@ -242,14 +261,363 @@ public final class WiredImage {
       }
       return modules.get(index);
     }
+
+    /**
+     * Manifest entry path for {@code module} (v2 only, e.g. {@code
+     * hs/main/Main.link.json}), or null when the image predates paths.
+     * Callers use it to locate the manifest bytes (or the shared
+     * boot-digest entry) without a manifest parse.
+     */
+    public String linkJsonPath(String module) {
+      return linkJsonPaths.get(module);
+    }
+
+    /** True when the image carries a pre-computed {@code linkRoot} plan. */
+    public boolean hasFastPlan() {
+      return fastPlan != null;
+    }
+
+    /** True when the emitting link saw foreign-export roots (v2 only). */
+    public boolean hasForeignExports() {
+      return foreignExports;
+    }
+
+    /** The pre-computed plan, or null for plan-less images. */
+    public FastPlan fastPlan() {
+      return fastPlan;
+    }
+  }
+
+  /**
+   * Wave 35D v2 pre-planned {@code linkRoot} execution data.
+   *
+   * <p>Recorded by {@link Linker#emitWiredImage} after a successful
+   * validating {@code linkRoot}: the exact link state the cold fork needs
+   * to define, fill, and publish every module without inflating or
+   * parsing a single {@code .link.json}. All module references are
+   * table indices; all binding/static/constructor keys are the exact
+   * rendered key strings the validating link used, so the cold fork
+   * rebuilds identical plans, CAF fills, static constructors, import
+   * directs, and auxiliary extras from digest-verified bytes alone.
+   */
+  public static final class FastCon {
+    /** Canonical constructor key (the validating link's map key). */
+    public final String conKey;
+    /** Descriptor name ({@code Info.name}, e.g. {@code A.Nul}). */
+    public final String pretty;
+    /** Manifest tag (1-based). */
+    public final int tag;
+    /** Manifest {@code field_reps} strings (lane geometry + semantics). */
+    public final List<String> sem;
+    /** IPE provenance unit (possibly empty). */
+    public final String ipeUnit;
+    /** IPE provenance module (possibly empty). */
+    public final String ipeModule;
+    /** IPE provenance name (possibly empty). */
+    public final String ipeName;
+
+    public FastCon(String conKey, String pretty, int tag, List<String> sem,
+        String ipeUnit, String ipeModule, String ipeName) {
+      this.conKey = conKey;
+      this.pretty = pretty;
+      this.tag = tag;
+      this.sem = List.copyOf(sem);
+      this.ipeUnit = ipeUnit == null ? "" : ipeUnit;
+      this.ipeModule = ipeModule == null ? "" : ipeModule;
+      this.ipeName = ipeName == null ? "" : ipeName;
+    }
+  }
+
+  /** One manifest {@code statics} slot: deferred (null) or immediate. */
+  public static final class FastStatic {
+    /** Deferred/null slot: filled by {@code fillCafs}, never immediate. */
+    public static final int DEFERRED = 0;
+    /** Immediate static address: {@link #key} is the addr binding key. */
+    public static final int ADDR = 1;
+    /** Immediate nullary constructor: {@link #key} is the constructor key. */
+    public static final int NULLARY = 2;
+
+    public final int flavor;
+    /** Slot key (addr binding key, or constructor key for nullary). */
+    public final String key;
+    /** Raw address bytes (ADDR only, null otherwise). */
+    public final byte[] addrBytes;
+
+    public FastStatic(int flavor, String key, byte[] addrBytes) {
+      this.flavor = flavor;
+      this.key = key == null ? "" : key;
+      this.addrBytes = addrBytes == null ? null : addrBytes.clone();
+    }
+  }
+
+  /** One deferred fill: statics slot fed from another module's instance. */
+  public static final class FastFill {
+    /** Statics slot index in the owning module. */
+    public final int slot;
+    /** Binding key. */
+    public final String key;
+    /** Manifest label in the owner. */
+    public final int label;
+    /** Owner module-table index. */
+    public final int owner;
+
+    public FastFill(int slot, String key, int label, int owner) {
+      this.slot = slot;
+      this.key = key;
+      this.label = label;
+      this.owner = owner;
+    }
+  }
+
+  /** One validated static-constructor argument (field order). */
+  public static final class FastArg {
+    public static final int WORD = 0;
+    public static final int NULLARY = 1;
+    public static final int ADDR = 2;
+    public static final int FUNC = 3;
+    public static final int CAF = 4;
+    public static final int STATIC = 5;
+    public static final int LABEL = 6;
+    public static final int NULL_ADDR = 7;
+
+    public final int flavor;
+    public final long word;
+    /** Reference key (constructor/addr/binding/static key per flavor). */
+    public final String key;
+    /** Owner module-table index (FUNC/CAF/STATIC, -1 otherwise). */
+    public final int owner;
+    /** Manifest label (FUNC/CAF, -1 otherwise). */
+    public final int label;
+    /** Label literal name (LABEL only). */
+    public final String name;
+    /** Label literal discriminator ({@code function}/{@code data}, LABEL only). */
+    public final String what;
+    /** Raw address bytes (ADDR only). */
+    public final byte[] addrBytes;
+
+    public FastArg(int flavor, long word, String key, int owner, int label,
+        String name, String what, byte[] addrBytes) {
+      this.flavor = flavor;
+      this.word = word;
+      this.key = key == null ? "" : key;
+      this.owner = owner;
+      this.label = label;
+      this.name = name == null ? "" : name;
+      this.what = what;
+      this.addrBytes = addrBytes == null ? null : addrBytes.clone();
+    }
+  }
+
+  /** One validated static definition. */
+  public static final class FastStaticDef {
+    /** Static binding key. */
+    public final String staticKey;
+    /** Constructor key. */
+    public final String conKey;
+    /** Arguments in field order. */
+    public final List<FastArg> args;
+
+    public FastStaticDef(String staticKey, String conKey, List<FastArg> args) {
+      this.staticKey = staticKey;
+      this.conKey = conKey;
+      this.args = List.copyOf(args);
+    }
+  }
+
+  /** Per-module plan data (module-table order). */
+  public static final class FastModule {
+    public final String modulePrefix;
+    public final List<FastCon> constructors;
+    /** Statics slots in manifest order. */
+    public final List<FastStatic> statics;
+    public final List<FastFill> cafFills;
+    public final List<FastFill> ownCafs;
+    public final List<FastFill> closureFunctions;
+    public final List<FastFill> closureCafs;
+    /** Static-owner module-table indices. */
+    public final List<Integer> staticOwners;
+
+    public FastModule(String modulePrefix, List<FastCon> constructors,
+        List<FastStatic> statics, List<FastFill> cafFills, List<FastFill> ownCafs,
+        List<FastFill> closureFunctions, List<FastFill> closureCafs,
+        List<Integer> staticOwners) {
+      this.modulePrefix = modulePrefix;
+      this.constructors = List.copyOf(constructors);
+      this.statics = List.copyOf(statics);
+      this.cafFills = List.copyOf(cafFills);
+      this.ownCafs = List.copyOf(ownCafs);
+      this.closureFunctions = List.copyOf(closureFunctions);
+      this.closureCafs = List.copyOf(closureCafs);
+      this.staticOwners = List.copyOf(staticOwners);
+    }
+  }
+
+  /** One auxiliary extra root (exception CAF or foreign export). */
+  public static final class FastExtra {
+    /** Owner module-table index. */
+    public final int module;
+    /** Binding key. */
+    public final String key;
+    /** Manifest label. */
+    public final int label;
+    /** Binding kind ({@code caf} or {@code function}). */
+    public final String kind;
+    /** Binding name (foreign-export match). */
+    public final String name;
+
+    public FastExtra(int module, String key, int label, String kind, String name) {
+      this.module = module;
+      this.key = key;
+      this.label = label;
+      this.kind = kind;
+      this.name = name;
+    }
+  }
+
+  /** One import-direct publication (arity already checked at emit). */
+  public static final class FastDirect {
+    public final String unit;
+    public final String module;
+    public final String name;
+    /** Owner module-table index. */
+    public final int owner;
+    /** Manifest label. */
+    public final int label;
+    /** Manifest arity. */
+    public final int arity;
+
+    public FastDirect(String unit, String module, String name, int owner, int label, int arity) {
+      this.unit = unit;
+      this.module = module;
+      this.name = name;
+      this.owner = owner;
+      this.label = label;
+      this.arity = arity;
+    }
+  }
+
+  /** One static-constructor use site: owning module-table index and slot. */
+  public static final class FastSlot {
+    public final int module;
+    public final int slot;
+
+    public FastSlot(int module, int slot) {
+      this.module = module;
+      this.slot = slot;
+    }
+  }
+
+  /** Every statics slot naming one static constructor, in slot order. */
+  public static final class FastSlotList {
+    public final String key;
+    public final List<FastSlot> slots;
+
+    public FastSlotList(String key, List<FastSlot> slots) {
+      this.key = key;
+      this.slots = List.copyOf(slots);
+    }
+  }
+
+  /**
+   * One dependency-first static build group with its home module index
+   * ({@code -1} when the home module was never planned; the cold fork
+   * then skips the group exactly like the validating link's lazy
+   * home-materialized check).
+   */
+  public static final class FastBuildGroup {
+    public final int home;
+    public final List<String> keys;
+
+    public FastBuildGroup(int home, List<String> keys) {
+      this.home = home;
+      this.keys = List.copyOf(keys);
+    }
+  }
+
+  /** The v2 pre-computed {@code linkRoot} plan. */
+  public static final class FastPlan {
+    public final String rootDeclaringModule;
+    public final String rootIdKey;
+    public final boolean isCafRoot;
+    public final int entryArity;
+    public final List<String> entryArgReps;
+    public final List<String> entryResultReps;
+    public final int entryModule;
+    public final int entryLabel;
+    public final String entryKey;
+    public final int secondModule;
+    public final int secondLabel;
+    /** Topological SCC order (module-table indices). */
+    public final int[][] sccOrder;
+    /** Per-module data in module-table order. */
+    public final List<FastModule> modules;
+    /** Static-constructor use sites by static key (sorted, deterministic). */
+    public final List<FastSlotList> staticSlots;
+    /** Dependency-first static build groups with home modules. */
+    public final List<FastBuildGroup> buildOrder;
+    /**
+     * Every validated static definition by key (sorted, deterministic).
+     * A definition's home module is where its binding is declared, which
+     * is not necessarily a planned module, so definitions live here
+     * rather than in the per-module records.
+     */
+    public final List<FastStaticDef> staticDefs;
+    public final List<FastExtra> extras;
+    public final List<FastDirect> directs;
+
+    public FastPlan(String rootDeclaringModule, String rootIdKey, boolean isCafRoot,
+        int entryArity, List<String> entryArgReps, List<String> entryResultReps,
+        int entryModule, int entryLabel, String entryKey,
+        int secondModule, int secondLabel,
+        int[][] sccOrder, List<FastModule> modules,
+        List<FastSlotList> staticSlots, List<FastBuildGroup> buildOrder,
+        List<FastStaticDef> staticDefs, List<FastExtra> extras, List<FastDirect> directs) {
+      this.rootDeclaringModule = rootDeclaringModule;
+      this.rootIdKey = rootIdKey;
+      this.isCafRoot = isCafRoot;
+      this.entryArity = entryArity;
+      this.entryArgReps = List.copyOf(entryArgReps);
+      this.entryResultReps = List.copyOf(entryResultReps);
+      this.entryModule = entryModule;
+      this.entryLabel = entryLabel;
+      this.entryKey = entryKey;
+      this.secondModule = secondModule;
+      this.secondLabel = secondLabel;
+      int[][] order = new int[sccOrder.length][];
+      for (int i = 0; i < order.length; i++) {
+        order[i] = sccOrder[i].clone();
+      }
+      this.sccOrder = order;
+      this.modules = List.copyOf(modules);
+      this.staticSlots = List.copyOf(staticSlots);
+      this.buildOrder = List.copyOf(buildOrder);
+      this.staticDefs = List.copyOf(staticDefs);
+      this.extras = List.copyOf(extras);
+      this.directs = List.copyOf(directs);
+    }
   }
 
   /**
    * Render an image. {@code rows} must be in sorted module order with
    * import targets already resolved to module-table indices. Deterministic:
-   * the same link state renders byte-identical output.
+   * the same link state renders byte-identical output. Renders the newest
+   * version with no fast plan (for links without a recorded
+   * {@code linkRoot} context).
    */
   static byte[] render(List<Row> rows) throws IOException {
+    return render(rows, Map.of(), null, false);
+  }
+
+  /**
+   * Render an image with Wave 35D v2 metadata. {@code linkJsonPaths} maps
+   * every row module to its manifest entry path (required for v2 rows).
+   * {@code plan} is the pre-computed {@code linkRoot} plan (null when the
+   * emitting link was not a {@code linkRoot} run); {@code foreign} marks
+   * images whose emitting link saw foreign-export roots (which take the
+   * v1 manifest path at link time, so no plan bytes are recorded).
+   */
+  static byte[] render(List<Row> rows, Map<String, String> linkJsonPaths,
+      FastPlan plan, boolean foreign) throws IOException {
     ByteArrayOutputStream buf = new ByteArrayOutputStream();
     try (DataOutputStream out = new DataOutputStream(buf)) {
       out.writeLong(MAGIC);
@@ -280,10 +648,270 @@ public final class WiredImage {
           }
           out.write(sha);
         }
+        // Plan-less v2 rows (links without a recorded linkRoot context)
+        // carry no manifest path; the trusted shared-boot path then
+        // declines and the link falls back to fetch-and-verify.
+        String path = linkJsonPaths.get(r.module);
+        if (path != null && path.isEmpty()) {
+          throw new IOException("wired-image: missing manifest path for module " + r.module);
+        }
+        out.writeUTF(path == null ? "" : path);
+      }
+      boolean hasPlan = plan != null && !foreign;
+      if (plan != null && foreign) {
+        throw new IOException("wired-image: foreign images carry no fast plan");
+      }
+      out.writeByte(hasPlan ? 1 : 0);
+      out.writeByte(foreign ? 1 : 0);
+      if (hasPlan) {
+        writeFastPlan(out, plan, rows.size());
       }
       out.flush();
     }
     return buf.toByteArray();
+  }
+
+  /** Write one length-prefixed string list. */
+  private static void writeStrings(DataOutputStream out, List<String> values) throws IOException {
+    if (values.size() > 100_000) {
+      throw new IOException("wired-image: too many strings");
+    }
+    out.writeInt(values.size());
+    for (String v : values) {
+      out.writeUTF(v);
+    }
+  }
+
+  /** Read one length-prefixed string list (bounded, fail-closed). */
+  private static List<String> readStrings(DataInputStream in, String what) throws Linker.Refused {
+    int count;
+    try {
+      count = in.readInt();
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: truncated " + what);
+    }
+    if (count < 0 || count > 100_000) {
+      throw new Linker.Refused("wired-image: bad " + what + " count " + count);
+    }
+    List<String> out = new ArrayList<>(count);
+    try {
+      for (int i = 0; i < count; i++) {
+        out.add(in.readUTF());
+      }
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: truncated " + what + ": " + e.getMessage());
+    }
+    return out;
+  }
+
+  /** Serialize the v2 fast plan (deterministic field order). */
+  private static void writeFastPlan(DataOutputStream out, FastPlan plan, int tableSize)
+      throws IOException {
+    out.writeUTF(plan.rootDeclaringModule);
+    out.writeUTF(plan.rootIdKey);
+    out.writeByte(plan.isCafRoot ? 1 : 0);
+    out.writeInt(plan.entryArity);
+    writeStrings(out, plan.entryArgReps);
+    writeStrings(out, plan.entryResultReps);
+    out.writeInt(plan.entryModule);
+    out.writeInt(plan.entryLabel);
+    out.writeUTF(plan.entryKey);
+    out.writeInt(plan.secondModule);
+    out.writeInt(plan.secondLabel);
+    if (plan.modules.size() != tableSize) {
+      throw new IOException("wired-image: fast plan module count mismatch");
+    }
+    out.writeInt(plan.sccOrder.length);
+    for (int[] scc : plan.sccOrder) {
+      if (scc.length > 100_000) {
+        throw new IOException("wired-image: SCC too large");
+      }
+      out.writeInt(scc.length);
+      for (int idx : scc) {
+        if (idx < 0 || idx >= tableSize) {
+          throw new IOException("wired-image: SCC index out of range");
+        }
+        out.writeInt(idx);
+      }
+    }
+    for (FastModule m : plan.modules) {
+      out.writeUTF(m.modulePrefix);
+      if (m.constructors.size() > 100_000) {
+        throw new IOException("wired-image: too many constructors");
+      }
+      out.writeInt(m.constructors.size());
+      for (FastCon c : m.constructors) {
+        out.writeUTF(c.conKey);
+        out.writeUTF(c.pretty);
+        out.writeInt(c.tag);
+        writeStrings(out, c.sem);
+        out.writeUTF(c.ipeUnit);
+        out.writeUTF(c.ipeModule);
+        out.writeUTF(c.ipeName);
+      }
+      if (m.statics.size() > 100_000) {
+        throw new IOException("wired-image: too many statics");
+      }
+      out.writeInt(m.statics.size());
+      for (FastStatic s : m.statics) {
+        if (s.flavor < FastStatic.DEFERRED || s.flavor > FastStatic.NULLARY) {
+          throw new IOException("wired-image: bad static flavor");
+        }
+        out.writeByte(s.flavor);
+        if (s.flavor != FastStatic.DEFERRED) {
+          out.writeUTF(s.key);
+          if (s.flavor == FastStatic.ADDR) {
+            if (s.addrBytes == null) {
+              throw new IOException("wired-image: addr slot without bytes");
+            }
+            out.writeInt(s.addrBytes.length);
+            out.write(s.addrBytes);
+          }
+        }
+      }
+      writeFills(out, m.cafFills, tableSize);
+      writeFills(out, m.ownCafs, tableSize);
+      writeFills(out, m.closureFunctions, tableSize);
+      writeFills(out, m.closureCafs, tableSize);
+      if (m.staticOwners.size() > 100_000) {
+        throw new IOException("wired-image: too many static owners");
+      }
+      out.writeInt(m.staticOwners.size());
+      for (int owner : m.staticOwners) {
+        if (owner < 0 || owner >= tableSize) {
+          throw new IOException("wired-image: static owner out of range");
+        }
+        out.writeInt(owner);
+      }
+    }
+    if (plan.staticSlots.size() > 100_000 || plan.buildOrder.size() > 100_000) {
+      throw new IOException("wired-image: too many static slots or groups");
+    }
+    out.writeInt(plan.staticSlots.size());
+    for (FastSlotList list : plan.staticSlots) {
+      out.writeUTF(list.key);
+      if (list.slots.size() > 100_000) {
+        throw new IOException("wired-image: too many slots for static");
+      }
+      out.writeInt(list.slots.size());
+      for (FastSlot s : list.slots) {
+        if (s.module < 0 || s.module >= tableSize || s.slot < 0) {
+          throw new IOException("wired-image: static slot out of range");
+        }
+        out.writeInt(s.module);
+        out.writeInt(s.slot);
+      }
+    }
+    out.writeInt(plan.buildOrder.size());
+    for (FastBuildGroup group : plan.buildOrder) {
+      if (group.home < -1 || group.home >= tableSize) {
+        throw new IOException("wired-image: build group home out of range");
+      }
+      out.writeInt(group.home);
+      writeStrings(out, group.keys);
+    }
+    if (plan.staticDefs.size() > 100_000) {
+      throw new IOException("wired-image: too many static defs");
+    }
+    out.writeInt(plan.staticDefs.size());
+    for (FastStaticDef d : plan.staticDefs) {
+      out.writeUTF(d.staticKey);
+      out.writeUTF(d.conKey);
+      if (d.args.size() > 100_000) {
+        throw new IOException("wired-image: too many static args");
+      }
+      out.writeInt(d.args.size());
+      for (FastArg a : d.args) {
+        writeFastArg(out, a, tableSize);
+      }
+    }
+    if (plan.extras.size() > 100_000 || plan.directs.size() > 100_000) {
+      throw new IOException("wired-image: too many extras or directs");
+    }
+    out.writeInt(plan.extras.size());
+    for (FastExtra e : plan.extras) {
+      if (e.module < 0 || e.module >= tableSize) {
+        throw new IOException("wired-image: extra module out of range");
+      }
+      out.writeInt(e.module);
+      out.writeUTF(e.key);
+      out.writeInt(e.label);
+      out.writeUTF(e.kind);
+      out.writeUTF(e.name);
+    }
+    out.writeInt(plan.directs.size());
+    for (FastDirect d : plan.directs) {
+      out.writeUTF(d.unit);
+      out.writeUTF(d.module);
+      out.writeUTF(d.name);
+      if (d.owner < 0 || d.owner >= tableSize) {
+        throw new IOException("wired-image: direct owner out of range");
+      }
+      out.writeInt(d.owner);
+      out.writeInt(d.label);
+      out.writeInt(d.arity);
+    }
+  }
+
+  /** Write one static-constructor argument with range-checked owners. */
+  private static void writeFastArg(DataOutputStream out, FastArg a, int tableSize)
+      throws IOException {
+    if (a.flavor < FastArg.WORD || a.flavor > FastArg.NULL_ADDR) {
+      throw new IOException("wired-image: bad static arg flavor");
+    }
+    out.writeByte(a.flavor);
+    switch (a.flavor) {
+      case FastArg.WORD -> out.writeLong(a.word);
+      case FastArg.NULLARY -> out.writeUTF(a.key);
+      case FastArg.ADDR -> {
+        out.writeUTF(a.key);
+        out.writeInt(a.addrBytes.length);
+        out.write(a.addrBytes);
+      }
+      case FastArg.FUNC, FastArg.CAF -> {
+        out.writeUTF(a.key);
+        if (a.owner < 0 || a.owner >= tableSize) {
+          throw new IOException("wired-image: static arg owner out of range");
+        }
+        out.writeInt(a.owner);
+        out.writeInt(a.label);
+      }
+      case FastArg.STATIC -> {
+        out.writeUTF(a.key);
+        if (a.owner < 0 || a.owner >= tableSize) {
+          throw new IOException("wired-image: static arg owner out of range");
+        }
+        out.writeInt(a.owner);
+      }
+      case FastArg.LABEL -> {
+        out.writeUTF(a.name);
+        out.writeByte(a.what == null ? 0 : 1);
+        if (a.what != null) {
+          out.writeUTF(a.what);
+        }
+      }
+      case FastArg.NULL_ADDR -> {
+      }
+      default -> throw new IOException("wired-image: bad static arg flavor");
+    }
+  }
+
+  /** Write one deferred-fill list with range-checked owner indices. */
+  private static void writeFills(DataOutputStream out, List<FastFill> fills, int tableSize)
+      throws IOException {
+    if (fills.size() > 100_000) {
+      throw new IOException("wired-image: too many fills");
+    }
+    out.writeInt(fills.size());
+    for (FastFill f : fills) {
+      out.writeInt(f.slot);
+      out.writeUTF(f.key);
+      out.writeInt(f.label);
+      if (f.owner < 0 || f.owner >= tableSize) {
+        throw new IOException("wired-image: fill owner out of range");
+      }
+      out.writeInt(f.owner);
+    }
   }
 
   /**
@@ -301,7 +929,7 @@ public final class WiredImage {
         throw new Linker.Refused("wired-image: bad magic");
       }
       int version = in.readUnsignedShort();
-      if (version != VERSION) {
+      if (version < MIN_VERSION || version > VERSION) {
         throw new Linker.Refused("wired-image: unsupported version " + version);
       }
       int count = in.readInt();
@@ -310,6 +938,7 @@ public final class WiredImage {
       }
       List<String> modules = new ArrayList<>(count);
       Map<String, Row> rows = new LinkedHashMap<>();
+      Map<String, String> paths = new LinkedHashMap<>();
       for (int i = 0; i < count; i++) {
         String module = in.readUTF();
         String className = in.readUTF();
@@ -355,6 +984,41 @@ public final class WiredImage {
         modules.add(module);
         rows.put(module, new Row(module, className, classSha, linkJsonSha,
             targets, labels, suffixes, shas));
+        if (version >= 2) {
+          String path = in.readUTF();
+          if (!path.isEmpty()) {
+            paths.put(module, path);
+          }
+        }
+      }
+      if (version == 1) {
+        if (in.read() != -1) {
+          throw new Linker.Refused("wired-image: trailing bytes");
+        }
+        for (Row r : rows.values()) {
+          for (int t : r.importTargets) {
+            if (t >= modules.size()) {
+              throw new Linker.Refused("wired-image: import index out of range for " + r.module);
+            }
+          }
+        }
+        modules.sort(null);
+        return new Image(modules, rows);
+      }
+      int planBit = in.readUnsignedByte();
+      if (planBit != 0 && planBit != 1) {
+        throw new Linker.Refused("wired-image: bad plan bit");
+      }
+      int foreignBit = in.readUnsignedByte();
+      if (foreignBit != 0 && foreignBit != 1) {
+        throw new Linker.Refused("wired-image: bad foreign bit");
+      }
+      FastPlan fastPlan = null;
+      if (planBit == 1) {
+        if (foreignBit == 1) {
+          throw new Linker.Refused("wired-image: foreign images carry no fast plan");
+        }
+        fastPlan = readFastPlan(in, count);
       }
       if (in.read() != -1) {
         throw new Linker.Refused("wired-image: trailing bytes");
@@ -366,12 +1030,342 @@ public final class WiredImage {
           }
         }
       }
+      if (fastPlan != null && fastPlan.modules.size() != modules.size()) {
+        throw new Linker.Refused("wired-image: fast plan module count mismatch");
+      }
       modules.sort(null);
-      return new Image(modules, rows);
+      return new Image(modules, rows, paths, fastPlan, foreignBit == 1);
     } catch (EOFException e) {
       throw new Linker.Refused("wired-image: truncated: " + e.getMessage());
     } catch (IOException e) {
       throw new Linker.Refused("wired-image: unreadable: " + e.getMessage());
+    }
+  }
+
+  /** Parse the v2 fast plan (bounds-checked, fail-closed). */
+  private static FastPlan readFastPlan(DataInputStream in, int tableSize) throws Linker.Refused {
+    try {
+      String rootDeclaringModule = in.readUTF();
+      String rootIdKey = in.readUTF();
+      int cafBit = in.readUnsignedByte();
+      if (cafBit != 0 && cafBit != 1) {
+        throw new Linker.Refused("wired-image: bad caf bit");
+      }
+      int entryArity = in.readInt();
+      List<String> entryArgReps = readStrings(in, "entry arg_reps");
+      List<String> entryResultReps = readStrings(in, "entry result_reps");
+      int entryModule = in.readInt();
+      int entryLabel = in.readInt();
+      String entryKey = in.readUTF();
+      int secondModule = in.readInt();
+      int secondLabel = in.readInt();
+      if (rootDeclaringModule.isEmpty() || rootIdKey.isEmpty() || entryKey.isEmpty()) {
+        throw new Linker.Refused("wired-image: empty fast plan root");
+      }
+      if (entryModule < 0 || entryModule >= tableSize
+          || (secondModule != -1 && (secondModule < 0 || secondModule >= tableSize))) {
+        throw new Linker.Refused("wired-image: fast plan root module out of range");
+      }
+      int sccCount = in.readInt();
+      if (sccCount < 0 || sccCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad SCC count " + sccCount);
+      }
+      int[][] sccOrder = new int[sccCount][];
+      for (int i = 0; i < sccCount; i++) {
+        int size = in.readInt();
+        if (size < 0 || size > 100_000) {
+          throw new Linker.Refused("wired-image: bad SCC size");
+        }
+        int[] scc = new int[size];
+        for (int j = 0; j < size; j++) {
+          int idx = in.readInt();
+          if (idx < 0 || idx >= tableSize) {
+            throw new Linker.Refused("wired-image: SCC index out of range");
+          }
+          scc[j] = idx;
+        }
+        sccOrder[i] = scc;
+      }
+      List<FastModule> fastModules = new ArrayList<>(tableSize);
+      for (int m = 0; m < tableSize; m++) {
+        fastModules.add(readFastModule(in, tableSize));
+      }
+      int slotKeyCount = in.readInt();
+      if (slotKeyCount < 0 || slotKeyCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad static slot count " + slotKeyCount);
+      }
+      List<FastSlotList> slotLists = new ArrayList<>(slotKeyCount);
+      for (int i = 0; i < slotKeyCount; i++) {
+        String key = in.readUTF();
+        int slotCount = in.readInt();
+        if (key.isEmpty() || slotCount < 0 || slotCount > 100_000) {
+          throw new Linker.Refused("wired-image: bad static slot list");
+        }
+        List<FastSlot> slots = new ArrayList<>(slotCount);
+        for (int j = 0; j < slotCount; j++) {
+          int module = in.readInt();
+          int slot = in.readInt();
+          if (module < 0 || module >= tableSize || slot < 0) {
+            throw new Linker.Refused("wired-image: static slot out of range");
+          }
+          slots.add(new FastSlot(module, slot));
+        }
+        slotLists.add(new FastSlotList(key, slots));
+      }
+      int groupCount = in.readInt();
+      if (groupCount < 0 || groupCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad build group count " + groupCount);
+      }
+      List<FastBuildGroup> groups = new ArrayList<>(groupCount);
+      for (int i = 0; i < groupCount; i++) {
+        int home = in.readInt();
+        List<String> keys = readStrings(in, "build group");
+        if (home < -1 || home >= tableSize || keys.isEmpty()) {
+          throw new Linker.Refused("wired-image: bad build group");
+        }
+        for (String k : keys) {
+          if (k.isEmpty()) {
+            throw new Linker.Refused("wired-image: bad build group key");
+          }
+        }
+        groups.add(new FastBuildGroup(home, keys));
+      }
+      int defCount = in.readInt();
+      if (defCount < 0 || defCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad static def count " + defCount);
+      }
+      List<FastStaticDef> defs = new ArrayList<>(defCount);
+      for (int i = 0; i < defCount; i++) {
+        String staticKey = in.readUTF();
+        String conKey = in.readUTF();
+        int argCount = in.readInt();
+        if (staticKey.isEmpty() || conKey.isEmpty() || argCount < 0 || argCount > 100_000) {
+          throw new Linker.Refused("wired-image: bad static def");
+        }
+        List<FastArg> args = new ArrayList<>(argCount);
+        for (int j = 0; j < argCount; j++) {
+          args.add(readFastArg(in, tableSize));
+        }
+        defs.add(new FastStaticDef(staticKey, conKey, args));
+      }
+      int extraCount = in.readInt();
+      if (extraCount < 0 || extraCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad extra count " + extraCount);
+      }
+      List<FastExtra> extras = new ArrayList<>(extraCount);
+      for (int i = 0; i < extraCount; i++) {
+        int module = in.readInt();
+        String key = in.readUTF();
+        int label = in.readInt();
+        String kind = in.readUTF();
+        String name = in.readUTF();
+        if (module < 0 || module >= tableSize || key.isEmpty()
+            || (!"caf".equals(kind) && !"function".equals(kind))) {
+          throw new Linker.Refused("wired-image: bad fast extra");
+        }
+        extras.add(new FastExtra(module, key, label, kind, name));
+      }
+      int directCount = in.readInt();
+      if (directCount < 0 || directCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad direct count " + directCount);
+      }
+      List<FastDirect> directs = new ArrayList<>(directCount);
+      for (int i = 0; i < directCount; i++) {
+        String unit = in.readUTF();
+        String module = in.readUTF();
+        String name = in.readUTF();
+        int owner = in.readInt();
+        int label = in.readInt();
+        int arity = in.readInt();
+        if (unit.isEmpty() || module.isEmpty() || name.isEmpty()
+            || owner < 0 || owner >= tableSize) {
+          throw new Linker.Refused("wired-image: bad fast direct");
+        }
+        directs.add(new FastDirect(unit, module, name, owner, label, arity));
+      }
+      return new FastPlan(rootDeclaringModule, rootIdKey, cafBit == 1,
+          entryArity, entryArgReps, entryResultReps, entryModule, entryLabel, entryKey,
+          secondModule, secondLabel, sccOrder, fastModules, slotLists, groups, defs,
+          extras, directs);
+    } catch (EOFException e) {
+      throw new Linker.Refused("wired-image: truncated fast plan: " + e.getMessage());
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: unreadable fast plan: " + e.getMessage());
+    }
+  }
+
+  /** Parse one per-module plan record (bounds-checked, fail-closed). */
+  private static FastModule readFastModule(DataInputStream in, int tableSize) throws Linker.Refused {
+    try {
+      String modulePrefix = in.readUTF();
+      if (modulePrefix.isEmpty()) {
+        throw new Linker.Refused("wired-image: empty module prefix");
+      }
+      int conCount = in.readInt();
+      if (conCount < 0 || conCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad constructor count " + conCount);
+      }
+      List<FastCon> cons = new ArrayList<>(conCount);
+      for (int i = 0; i < conCount; i++) {
+        String conKey = in.readUTF();
+        String pretty = in.readUTF();
+        int tag = in.readInt();
+        List<String> sem = readStrings(in, "field_reps");
+        String ipeUnit = in.readUTF();
+        String ipeModule = in.readUTF();
+        String ipeName = in.readUTF();
+        if (conKey.isEmpty() || pretty.isEmpty()) {
+          throw new Linker.Refused("wired-image: bad fast constructor");
+        }
+        cons.add(new FastCon(conKey, pretty, tag, sem, ipeUnit, ipeModule, ipeName));
+      }
+      int staticCount = in.readInt();
+      if (staticCount < 0 || staticCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad static count " + staticCount);
+      }
+      List<FastStatic> statics = new ArrayList<>(staticCount);
+      for (int i = 0; i < staticCount; i++) {
+        int flavor = in.readUnsignedByte();
+        if (flavor != FastStatic.DEFERRED && flavor != FastStatic.ADDR
+            && flavor != FastStatic.NULLARY) {
+          throw new Linker.Refused("wired-image: bad static flavor");
+        }
+        if (flavor == FastStatic.DEFERRED) {
+          statics.add(new FastStatic(flavor, "", null));
+          continue;
+        }
+        String key = in.readUTF();
+        if (key.isEmpty()) {
+          throw new Linker.Refused("wired-image: bad immediate static");
+        }
+        byte[] addrBytes = null;
+        if (flavor == FastStatic.ADDR) {
+          int len = in.readInt();
+          if (len < 0 || len > 10_000_000) {
+            throw new Linker.Refused("wired-image: bad addr length");
+          }
+          addrBytes = new byte[len];
+          in.readFully(addrBytes);
+        }
+        statics.add(new FastStatic(flavor, key, addrBytes));
+      }
+      List<FastFill> cafFills = readFills(in, tableSize);
+      List<FastFill> ownCafs = readFills(in, tableSize);
+      List<FastFill> closureFunctions = readFills(in, tableSize);
+      List<FastFill> closureCafs = readFills(in, tableSize);
+      int ownerCount = in.readInt();
+      if (ownerCount < 0 || ownerCount > 100_000) {
+        throw new Linker.Refused("wired-image: bad static owner count " + ownerCount);
+      }
+      List<Integer> staticOwners = new ArrayList<>(ownerCount);
+      for (int i = 0; i < ownerCount; i++) {
+        int owner = in.readInt();
+        if (owner < 0 || owner >= tableSize) {
+          throw new Linker.Refused("wired-image: static owner out of range");
+        }
+        staticOwners.add(owner);
+      }
+      return new FastModule(modulePrefix, cons, statics, cafFills, ownCafs,
+          closureFunctions, closureCafs, staticOwners);
+    } catch (EOFException e) {
+      throw new Linker.Refused("wired-image: truncated fast module: " + e.getMessage());
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: unreadable fast module: " + e.getMessage());
+    }
+  }
+
+  /** Parse one deferred-fill list (bounds-checked, fail-closed). */
+  private static List<FastFill> readFills(DataInputStream in, int tableSize) throws Linker.Refused {
+    int count;
+    try {
+      count = in.readInt();
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: truncated fills");
+    }
+    if (count < 0 || count > 100_000) {
+      throw new Linker.Refused("wired-image: bad fill count " + count);
+    }
+    List<FastFill> out = new ArrayList<>(count);
+    try {
+      for (int i = 0; i < count; i++) {
+        int slot = in.readInt();
+        String key = in.readUTF();
+        int label = in.readInt();
+        int owner = in.readInt();
+        if (slot < 0 || key.isEmpty() || owner < 0 || owner >= tableSize) {
+          throw new Linker.Refused("wired-image: bad fast fill");
+        }
+        out.add(new FastFill(slot, key, label, owner));
+      }
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: truncated fills: " + e.getMessage());
+    }
+    return out;
+  }
+
+  /** Parse one static-constructor argument (bounds-checked, fail-closed). */
+  private static FastArg readFastArg(DataInputStream in, int tableSize) throws Linker.Refused {
+    try {
+      int flavor = in.readUnsignedByte();
+      switch (flavor) {
+        case FastArg.WORD -> {
+          return new FastArg(flavor, in.readLong(), "", -1, -1, "", null, null);
+        }
+        case FastArg.NULLARY -> {
+          String key = in.readUTF();
+          if (key.isEmpty()) {
+            throw new Linker.Refused("wired-image: bad nullary arg");
+          }
+          return new FastArg(flavor, 0, key, -1, -1, "", null, null);
+        }
+        case FastArg.ADDR -> {
+          String key = in.readUTF();
+          int len = in.readInt();
+          if (key.isEmpty() || len < 0 || len > 10_000_000) {
+            throw new Linker.Refused("wired-image: bad addr arg");
+          }
+          byte[] bytes = new byte[len];
+          in.readFully(bytes);
+          return new FastArg(flavor, 0, key, -1, -1, "", null, bytes);
+        }
+        case FastArg.FUNC, FastArg.CAF -> {
+          String key = in.readUTF();
+          int owner = in.readInt();
+          int label = in.readInt();
+          if (key.isEmpty() || owner < 0 || owner >= tableSize) {
+            throw new Linker.Refused("wired-image: bad function/caf arg");
+          }
+          return new FastArg(flavor, 0, key, owner, label, "", null, null);
+        }
+        case FastArg.STATIC -> {
+          String key = in.readUTF();
+          int owner = in.readInt();
+          if (key.isEmpty() || owner < 0 || owner >= tableSize) {
+            throw new Linker.Refused("wired-image: bad static arg");
+          }
+          return new FastArg(flavor, 0, key, owner, -1, "", null, null);
+        }
+        case FastArg.LABEL -> {
+          String name = in.readUTF();
+          int hasWhat = in.readUnsignedByte();
+          if (hasWhat != 0 && hasWhat != 1) {
+            throw new Linker.Refused("wired-image: bad label marker");
+          }
+          String what = hasWhat == 1 ? in.readUTF() : null;
+          if (name.isEmpty()) {
+            throw new Linker.Refused("wired-image: bad label arg");
+          }
+          return new FastArg(flavor, 0, "", -1, -1, name, what, null);
+        }
+        case FastArg.NULL_ADDR -> {
+          return new FastArg(flavor, 0, "", -1, -1, "", null, null);
+        }
+        default -> throw new Linker.Refused("wired-image: bad static arg flavor " + flavor);
+      }
+    } catch (EOFException e) {
+      throw new Linker.Refused("wired-image: truncated static arg: " + e.getMessage());
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: unreadable static arg: " + e.getMessage());
     }
   }
 
@@ -389,13 +1383,27 @@ public final class WiredImage {
     }
   }
 
-  /** Shared Leyden JAR entry carrying sorted {@code hs/**.class} SHA-256 digests. */
+  /**
+   * Shared Leyden JAR entry carrying sorted SHA-256 digests. Wave 35D v4
+   * keys are exact ZIP entry paths for BOTH {@code hs/**.class} and
+   * {@code hs/**.link.json} (e.g. {@code hs/ghc-internal/GHC/Internal/Base.class}
+   * and {@code hs/ghc-internal/GHC/Internal/Base.link.json}), so the cold
+   * fork verifies a wired row's class, manifest, and companion bytes with
+   * zero inflation from the program jar.
+   */
   static final String BOOT_DIGESTS_ENTRY = "META-INF/ghcjvm/boot-digests.bin";
 
   /** Magic + v1 header for {@link #BOOT_DIGESTS_ENTRY}: {@code "GJBD\0\0\0\1"}. */
   private static final long BOOT_DIGESTS_MAGIC = 0x474A4244_00000001L;
 
   private static volatile Map<String, byte[]> cachedSharedBootDigests;
+
+  /**
+   * Wave 35D test seam: when non-null, {@link #sharedBootDigests()}
+   * returns this table instead of reading the code-source JAR. Tests set
+   * and clear it around one link; production never sets it.
+   */
+  static volatile Map<String, byte[]> sharedBootDigestsForTests = null;
 
   /**
    * Read {@link #BOOT_DIGESTS_ENTRY} from {@code anchor}'s own code-source JAR
@@ -461,6 +1469,10 @@ public final class WiredImage {
    * or development-directory runs.
    */
   static Map<String, byte[]> sharedBootDigests() {
+    Map<String, byte[]> testSeam = sharedBootDigestsForTests;
+    if (testSeam != null) {
+      return testSeam;
+    }
     String appJar = System.getProperty("ghcjvm.app.jar");
     if (appJar == null || appJar.isEmpty()) {
       return Map.of();

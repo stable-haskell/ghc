@@ -300,12 +300,14 @@ AOT_NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
 AOT_LOG_STDERR = "-Xlog:aot:stderr"
 
 #: Key domain separator (bump when the training workload changes shape).
-#: v3 (Wave 35D): the record run loads every ``hs/*`` boot-archive class
-#: + companion through ``AppClassLoader`` (``Class.forName``) and embeds
-#: ``META-INF/ghcjvm/boot-digests.bin`` so ``Linker`` resolves unchanged
-#: boot modules directly from the Leyden AOT cache without re-inflating or
-#: re-verifying ~45 MB of boot bytecode per fork.
-SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v3"
+#: v5 (Wave 35D): the record run loads every ``hs/*`` boot-archive class
+#: + companion through ``AppClassLoader`` (``Class.forName``), verifies
+#: both ``hs/**.class`` and ``hs/**.link.json`` digests from
+#: ``META-INF/ghcjvm/boot-digests.bin``, runs the ``Linker`` ->
+#: ``link`` + ``emitWiredImage`` + ``parse`` warmup loop, AND runs
+#: ``AotWarmupMain.trainRts()`` so both Cold-e2e and Warm-JIT preserve
+#: Tier-4 C2 profiles for ``Dispatcher``, ``RtsSwitchPoints``, and ``BigNatOps``.
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v5"
 
 #: Fixed ZIP timestamp for deterministic shared-JAR bytes.
 _SHARED_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
@@ -557,23 +559,30 @@ def _read_rts_entries(rts_source: Path) -> dict[str, bytes]:
 
 
 def _encode_boot_digests(boot_entries: dict[str, bytes]) -> bytes:
-    """Encode sorted ``hs/**/*.class`` SHA-256 digests for ``WiredImage``."""
+    """Encode sorted ``hs/**`` SHA-256 digests for ``WiredImage`` (v4).
+
+    Wave 35D v4 keys are exact ZIP entry paths for BOTH ``hs/**/*.class``
+    and ``hs/**/*.link.json`` so ``Linker`` verifies a wired row's class,
+    manifest, and companion bytes with zero inflation from the program jar.
+    """
     import hashlib
     import struct
 
     rows: list[tuple[bytes, bytes]] = []
     for name in sorted(boot_entries):
-        if not name.startswith("hs/") or not name.endswith(".class"):
+        if not name.startswith("hs/"):
             continue
-        internal_utf8 = name[:-6].encode("utf-8")
-        if len(internal_utf8) > 0xFFFF:
-            raise ValueError(f"boot class internal name too long: {name}")
-        rows.append((internal_utf8, hashlib.sha256(boot_entries[name]).digest()))
+        if not (name.endswith(".class") or name.endswith(".link.json")):
+            continue
+        key_utf8 = name.encode("utf-8")
+        if len(key_utf8) > 0xFFFF:
+            raise ValueError(f"boot entry name too long: {name}")
+        rows.append((key_utf8, hashlib.sha256(boot_entries[name]).digest()))
     buf = bytearray(b"GJBD\x00\x00\x00\x01")
     buf.extend(struct.pack(">I", len(rows)))
-    for internal_utf8, sha in rows:
-        buf.extend(struct.pack(">H", len(internal_utf8)))
-        buf.extend(internal_utf8)
+    for key_utf8, sha in rows:
+        buf.extend(struct.pack(">H", len(key_utf8)))
+        buf.extend(key_utf8)
         buf.extend(sha)
     return bytes(buf)
 
