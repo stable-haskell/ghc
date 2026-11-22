@@ -1,0 +1,1063 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE LambdaCase #-}
+
+-- | Direct in-memory translation of GHC post-unarise codegen-input STG
+-- (@[CgStgTopBinding]@ plus @[TyCon]@) into an 'MstgModule', with zero JSON.
+--
+-- This is a line-for-line port of @GhcJvm.Frontend.Export@'s @Ex@-monad
+-- structure, replacing @J@ constructors with 'MstgAst' constructors. For
+-- every module the commutation goal holds:
+--
+-- @exportMstgModule profile input == (fromJstgDoc profile <=< readAstDocWithEnvelope bootArchiveAstEnvelope <=< normalize <=< parseJson <=< render) (exportModule (toExportInput input))@
+--
+-- where @normalize@ is 'Note [Direct MSTG emission normalizations]'.
+module StgToMstg
+  ( StgInput (..)
+  , EmptyCaseTrigger
+  , exportMstgModule
+  , exportBmstgBytes
+  , exportMstgTextBytes
+  , neverEmptyCase
+  ) where
+
+import Control.Monad (forM, when)
+import qualified Data.ByteString as BS
+import Data.Char (ord)
+import Data.List (sortOn)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+import Data.Word (Word64)
+import GHC.Float (castDoubleToWord64, castFloatToWord32)
+import Numeric (showHex)
+
+import GHC.Builtin.PrimOps (PrimCall (..), PrimOp, primOpOcc)
+import GHC.Core (AltCon (..))
+import GHC.Core.DataCon
+  ( DataCon
+  , dataConInstArgTys
+  , dataConName
+  , dataConRepArgTys
+  , dataConRepArity
+  , dataConTag
+  , dataConTyCon
+  , isUnboxedSumDataCon
+  , isUnboxedTupleDataCon
+  )
+import GHC.Core.Type (splitForAllTyVars, splitFunTy_maybe, splitTyConApp_maybe)
+import GHC.Core.TyCo.FVs (tyCoVarsOfType)
+import GHC.Core.TyCo.Rep (Type, scaledThing)
+import GHC.Core.TyCon
+  ( PrimElemRep (..)
+  , PrimRep (..)
+  , TyCon
+  , isAlgTyCon
+  , isClassTyCon
+  , isEnumerationTyCon
+  , isNewTyCon
+  , isUnboxedTupleTyCon
+  , tyConDataCons
+  , tyConName
+  )
+import GHC.Data.FastString (unpackFS)
+import GHC.Stg.Syntax
+import GHC.StgToCmm.Types (LambdaFormInfo (..))
+import GHC.Types.Basic (FunctionOrData (..), Levity (..))
+import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
+import GHC.Types.Demand (isDeadEndAppSig)
+import GHC.Types.ForeignCall
+  ( CCallConv (..)
+  , CCallSpec (..)
+  , CCallTarget (..)
+  , ForeignCall (..)
+  , Safety (..)
+  )
+import GHC.Types.Id (Id, idArity, idDetails, idDmdSig, idFunRepArity, idLFInfo_maybe, idName, idType, isExportedId)
+import GHC.Types.Id.Info (IdDetails (..))
+import GHC.Types.Literal (LitNumType (..), Literal (..))
+import GHC.Types.Name (Name, isExternalName, nameModule_maybe, nameOccName)
+import GHC.Types.Name.Occurrence
+  ( OccName
+  , fieldOcc_maybe
+  , isDataConNameSpace
+  , isTcClsNameSpace
+  , isTvNameSpace
+  , isVarNameSpace
+  , mkVarOcc
+  , occNameSpace
+  , occNameString
+  )
+import GHC.Types.RepType (runtimeRepPrimRep_maybe, typePrimRep_maybe)
+import GHC.Types.Tickish (GenTickish (..), StgTickish)
+import GHC.Types.Unique (getKey, getUnique)
+import GHC.Types.Var.Set (DIdSet, dVarSetElems, isEmptyVarSet)
+import GHC.Unit.Module (Module, moduleName, moduleNameString, moduleUnit)
+import GHC.Unit.Types (unitString)
+
+import Jstg.Json (JVal (..))
+import MstgAst
+  ( MstgAlt (..)
+  , MstgAltCon (..)
+  , MstgAltType (..)
+  , MstgArg (..)
+  , MstgBind (..)
+  , MstgBinder (..)
+  , MstgConLayout (..)
+  , MstgDataCon (..)
+  , MstgExpr (..)
+  , MstgExternal (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgLit (..)
+  , MstgModule (..)
+  , MstgOp (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  , MstgTyCon (..)
+  , TargetProfile (..)
+  , localIdent
+  )
+import MstgCodec (freezeBinary, freezeText)
+
+-- Note [Direct MSTG emission normalizations]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- This library must agree with the JSON round trip
+-- @exportModule@, 'GhcJvm.Frontend.Json.render', 'Jstg.Json.parseJson',
+-- @normalize@, 'Jstg.Ast.readAstDocWithEnvelope',
+-- 'MstgBridge.fromJstgDoc'. Two normalizations bridge the 2.3-draft
+-- document and the 2.2 reader contract; both are applied at construction:
+--
+-- (a) Versions: the module carries @mstgJstgVersion "2.2-draft"@ (not
+--     @2.3-draft@) and @profile.jstg_abi "jstg-2.2-draft"@ (not
+--     @jstg-2.3-draft@), because the reader admits exactly @2.2-draft@.
+-- (b) Advisory facts: the per-@binds[]@ 2.3 keys @tag_sig@, @cpr@,
+--     @one_shot@ and @strictness@ are dropped (the @optFactsFields@ family
+--     of @GhcJvm.Frontend.Export@ is not ported), because the reader
+--     admits exactly @binder@+@rhs@ per binding, so those keys are
+--     unobservable through 'MstgBridge.fromJstgDoc'.
+
+data StgInput = StgInput
+  { siModule :: Module
+  , siOpt :: String
+  -- ^ The last @-O@ argument as given, or @-O0@ when none was.
+  , siOptFlags :: [String]
+  -- ^ The optimisation switches from 'optLevelFlags' that are on, sorted.
+  , siGhcVersion :: String
+  , siFrontendVersion :: String
+  , siTyCons :: [TyCon]
+  , siBinds :: [CgStgTopBinding]
+  }
+
+-- ---------------------------------------------------------------------------
+-- A small state monad. The ghc package exposes no mtl to a -package ghc build.
+
+-- | SHOW-A1 D3: what the P1-P5 trigger needs about an intra-document
+-- callee: its emitted (post-unarise) formal count, its closure result
+-- type, and whether it has the admission FUNCTION shape (reentrant).
+data CalleeInfo = CalleeInfo
+  { ciFormals :: !Int
+  , ciResTy :: Type
+  , ciReentrant :: !Bool
+  }
+
+data St = St
+  { stTop :: !(M.Map Word64 MstgIdent)
+  , stLocal :: !(M.Map Word64 MstgIdent)
+  , stLocalOrd :: !(M.Map String Int)
+  , stExt :: !(M.Map String MstgExternal)
+  , stCons :: !(M.Map String MstgDataCon)
+  , stTyCons :: !(M.Map String MstgTyCon)
+  , stFeat :: !(S.Set String)
+  , stErr :: ![String]
+  , stCallee :: !(M.Map Word64 CalleeInfo)
+  }
+
+newtype Ex a = Ex {runEx :: St -> (a, St)}
+
+instance Functor Ex where
+  fmap f (Ex g) = Ex $ \s -> let (a, s') = g s in (f a, s')
+
+instance Applicative Ex where
+  pure a = Ex $ \s -> (a, s)
+  Ex f <*> Ex g = Ex $ \s -> let (h, s1) = f s; (a, s2) = g s1 in (h a, s2)
+
+instance Monad Ex where
+  Ex g >>= k = Ex $ \s -> let (a, s1) = g s in runEx (k a) s1
+
+getsSt :: (St -> a) -> Ex a
+getsSt f = Ex $ \s -> (f s, s)
+
+modifySt :: (St -> St) -> Ex ()
+modifySt f = Ex $ \s -> ((), f s)
+
+feature :: String -> Ex ()
+feature x = modifySt $ \s -> s {stFeat = S.insert x (stFeat s)}
+
+failWith :: String -> Ex ()
+failWith msg = modifySt $ \s -> s {stErr = msg : stErr s}
+
+-- | Placeholder identity used only on error paths; a recorded error
+-- always turns the whole export into @Left@, so it never escapes.
+errorIdent :: MstgIdent
+errorIdent = MstgIdent Nothing Nothing "v" "<error>" Nothing Nothing
+
+-- ---------------------------------------------------------------------------
+-- Canonical identity keys. Tables are keyed by strings that EQUAL
+-- @GhcJvm.Frontend.Json.render@ output for the corresponding identity
+-- objects, so 'M.elems' replicates the render-key order of the JSON path.
+
+data K
+  = KStr String
+  | KNum Int
+  | KBool Bool
+  | KArr [K]
+  | KObj [(String, K)]
+
+-- | Verbatim copy of the canonical rendering (sorted keys, @\"@ and @\\@
+-- escapes, @\<0x20@ as @\\u00xx@ lowercase, @JNum@ unquoted decimal).
+renderK :: K -> String
+renderK v = go v ""
+  where
+    go (KStr s) = str s
+    go (KNum n)
+      | n < 0 || n >= 2 ^ (31 :: Int) = error ("MSTG key: number out of range: " ++ show n)
+      | otherwise = showString (show n)
+    go (KBool b) = showString (if b then "true" else "false")
+    go (KArr xs) = showChar '[' . commas (map go xs) . showChar ']'
+    go (KObj kvs) =
+      let sorted = sortOn fst kvs
+       in if distinct (map fst sorted)
+            then showChar '{' . commas [str k . showChar ':' . go x | (k, x) <- sorted] . showChar '}'
+            else error ("MSTG key: duplicate key in " ++ show (map fst sorted))
+    commas [] = id
+    commas (y : ys) = y . foldr (\z acc -> showChar ',' . z . acc) id ys
+    str s = showChar '"' . foldr (\c acc -> esc c . acc) id s . showChar '"'
+    esc '"' = showString "\\\""
+    esc '\\' = showString "\\\\"
+    esc c
+      | ord c < 0x20 = showString "\\u00" . showString (pad2 (showHex (ord c) ""))
+      | otherwise = showChar c
+    pad2 h = replicate (2 - length h) '0' ++ h
+    distinct (a : b : rest) = a /= b && distinct (b : rest)
+    distinct _ = True
+
+-- | The canonical key of one identity object: the render of the exact
+-- field set the reader admits for that entity.
+identKey :: String -> MstgIdent -> String
+identKey entity ident =
+  renderK
+    ( KObj
+        ( [ ("entity", KStr entity)
+          , ("name", KStr (miName ident))
+          , ("ns", KStr (miNamespace ident))
+          ]
+            ++ maybe [] (\u -> [("unit", KStr u)]) (miUnit ident)
+            ++ maybe [] (\m -> [("module", KStr m)]) (miModule ident)
+            ++ maybe [] (\p -> [("parent", KStr p)]) (miParent ident)
+            ++ maybe [] (\o -> [("ord", KNum (fromIntegral o))]) (miOrdinal ident)
+        )
+    )
+
+exportMstgModule :: TargetProfile -> StgInput -> Either [String] MstgModule
+exportMstgModule profile si = case reverse (stErr final) of
+  [] -> Right mm
+  errs -> Left errs
+  where
+    (mm, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty)
+    unit = unitString (moduleUnit (siModule si))
+    modName = moduleNameString (moduleName (siModule si))
+
+    build = do
+      assignTop (M.empty :: M.Map String Int) (concatMap topIds (siBinds si))
+      mapM_ recordCallee (siBinds si)
+      mapM_ localTyCon (siTyCons si)
+      items <- mapM topItem (siBinds si)
+      s <- getsSt id
+      pure $
+        MstgModule
+          unit
+          modName
+          (tpName profile)
+          "2.2-draft"
+          (headerVals (stFeat s))
+          []
+          (M.elems (stCons s))
+          (M.elems (stTyCons s))
+          (M.elems (stExt s))
+          items
+
+    -- See Note [Direct MSTG emission normalizations]: @version@ and
+    -- @profile.jstg_abi@ are the normalized 2.2 spellings. Keys are in
+    -- ascending code-point order at every level, matching what the JSON
+    -- bridge path observes after 'render' sorts object keys; the
+    -- @interface@ header is completed post-load by the driver on both
+    -- sides (see @GhcJvm.Frontend.Export@ consumers), slotting in
+    -- between @format@ and @opt@.
+    headerVals feat =
+      [ ("format", JStr "jstg")
+      , ("opt", JStr (siOpt si))
+      , ("opt_flags", JArr (map JStr (siOptFlags si)))
+      , ("producer", JObj [("frontend", JStr (siFrontendVersion si)), ("ghc", JStr (siGhcVersion si))])
+      , ( "profile"
+        , JObj
+            [ ("jstg_abi", JStr "jstg-2.2-draft")
+            , ("machine_model", JStr "jvm64")
+            , ("profile_id", JStr "stable-ghc-9.14")
+            , ("source_profile", JStr "stable-ghc-9.14")
+            , ("word_bits", JNum "64")
+            ]
+        )
+      , ("requires", JArr (map JStr (S.toAscList feat)))
+      , ("version", JStr "2.2-draft")
+      ]
+
+    -- Top-level identities are fixed before any body is read, so a use that
+    -- precedes its definition in document order still resolves.
+    assignTop _ [] = pure ()
+    assignTop counts (i : is) = do
+      let n = idName i
+          occ = nameOccName n
+      if isExternalName n
+        then do
+          j <- globalId "binding" n
+          modifySt $ \s -> s {stTop = M.insert (key i) j (stTop s)}
+          assignTop counts is
+        else do
+          let (ns, parent) = nsPair occ
+              k = M.findWithDefault 0 (nsKey occ) counts
+              j = MstgIdent (Just unit) (Just modName) ns (occNameString occ) parent (Just (fromIntegral k))
+          modifySt $ \s -> s {stTop = M.insert (key i) j (stTop s)}
+          assignTop (M.insert (nsKey occ) (k + 1) counts) is
+
+    -- SHOW-A1 D3: pre-scan every top-level closure for the P1-P5
+    -- trigger (P2/P3/P4 read the callee side from here).
+    recordCallee = \case
+      StgTopLifted b -> mapM_ recordPair (snd (groupPairs b))
+      StgTopStringLit _ _ -> pure ()
+      where
+        recordPair (i, StgRhsClosure _ _ upd args _ ty) =
+          modifySt $ \s -> s {stCallee = M.insert (key i) (CalleeInfo (length args) ty (isReEntr upd)) (stCallee s)}
+        recordPair _ = pure ()
+        isReEntr = \case
+          ReEntrant -> True
+          _ -> False
+
+    localTyCon tc
+      | isAlgTyCon tc && not (isClassTyCon tc) && not (isNewTyCon tc) = do
+          _ <- tyConRef tc
+          mapM_ conRef (tyConDataCons tc)
+      | otherwise = pure ()
+
+    topItem = \case
+      StgTopStringLit i bs -> do
+        j <- topRef i
+        reps <- idReps i
+        pure (MStringItem (MstgBinder j reps (Just (isExportedId i))) (hexBytes bs))
+      StgTopLifted b -> do
+        let (isRec, ps) = groupPairs b
+        binds <- forM ps $ \(i, r) -> do
+          resetLocals
+          j <- topRef i
+          reps <- idReps i
+          rj <- rhsTop i r
+          -- No optFactsFields: see Note [Direct MSTG emission normalizations].
+          pure (MstgBind (MstgBinder j reps (Just (isExportedId i))) rj)
+        pure (MBindGroup isRec binds)
+
+    topRef i = do
+      m <- getsSt (M.lookup (key i) . stTop)
+      case m of
+        Just j -> pure j
+        Nothing -> failWith ("top-level binder not assigned: " ++ occOf i) >> pure errorIdent
+
+-- ---------------------------------------------------------------------------
+-- Identity
+
+key :: Id -> Word64
+key = getKey . getUnique
+
+occOf :: Id -> String
+occOf = occNameString . nameOccName . idName
+
+-- | Namespace and field parent of an occurrence, mirroring the reader's
+-- identity contract.
+nsPair :: OccName -> (String, Maybe String)
+nsPair occ = case fieldOcc_maybe occ of
+  Just parent -> ("f", Just (unpackFS parent))
+  Nothing -> (nsOf occ, Nothing)
+  where
+    sp = occNameSpace occ
+    nsOf _
+      | isDataConNameSpace sp = "d"
+      | isTcClsNameSpace sp = "t"
+      | isTvNameSpace sp = "tv"
+      | isVarNameSpace sp = "v"
+      | otherwise = "?"
+
+-- | The ordinal counter key: namespace (and field parent) plus name.
+nsKey :: OccName -> String
+nsKey occ =
+  renderK
+    ( KObj
+        ( ("name", KStr (occNameString occ))
+            : ("ns", KStr ns)
+            : maybe [] (\p -> [("parent", KStr p)]) parent
+        )
+    )
+  where
+    (ns, parent) = nsPair occ
+
+globalId :: String -> Name -> Ex MstgIdent
+globalId _entity n = case nameModule_maybe n of
+  Nothing -> failWith ("external name without a module: " ++ occNameString occ) >> pure errorIdent
+  Just m ->
+    let (ns, parent) = nsPair occ
+     in pure (MstgIdent (Just (unitString (moduleUnit m))) (Just (moduleNameString (moduleName m))) ns (occNameString occ) parent Nothing)
+  where
+    occ = nameOccName n
+
+resetLocals :: Ex ()
+resetLocals = modifySt $ \s -> s {stLocal = M.empty, stLocalOrd = M.empty}
+
+-- | Run a lexically scoped emission, restoring the local map afterwards.
+-- Only 'stLocal' is restored: ordinal allocation, accumulated globals,
+-- features, and errors are preserved exactly.
+withSavedLocals :: Ex a -> Ex a
+withSavedLocals m = do
+  saved <- getsSt stLocal
+  a <- m
+  modifySt $ \s -> s {stLocal = saved}
+  pure a
+
+-- | Introduce a local binder, in pre-order, and return its binder.
+introLocal :: Id -> Ex MstgBinder
+introLocal i = do
+  j <- allocLocal i
+  reps <- idReps i
+  pure (MstgBinder j reps Nothing)
+
+-- | Allocate the identity half of a local binder ('introLocal'): the
+-- pre-order ordinal entry, without any representation derivation.
+allocLocal :: Id -> Ex MstgIdent
+allocLocal i = do
+  let occ = nameOccName (idName i)
+      nk = nsKey occ
+      (ns, parent) = nsPair occ
+  k <- getsSt (M.findWithDefault 0 nk . stLocalOrd)
+  let j = MstgIdent Nothing Nothing ns (occNameString occ) parent (Just (fromIntegral k))
+  modifySt $ \s -> s {stLocal = M.insert (key i) j (stLocal s), stLocalOrd = M.insert nk (k + 1) (stLocalOrd s)}
+  pure j
+
+-- | Introduce a @let@/@let-no-escape@ binder, in pre-order, and return its
+-- binder. Every STG @let@ binder is a heap closure, so its representation
+-- is @["lifted"]@ when the whole-type derivation fails (a 0-argument
+-- closure with a representation-polymorphic result type).
+introLetBinder :: Id -> CgStgRhs -> Ex MstgBinder
+introLetBinder i (StgRhsClosure _ _ _ args _ _)
+  | null args
+  , Nothing <- typePrimRep_maybe (idType i) = do
+      j <- allocLocal i
+      pure (MstgBinder j [MstgRep "lifted"] Nothing)
+introLetBinder i _ = introLocal i
+
+-- | Resolve a use: local, then this module's top level, then external.
+useId :: Id -> Ex MstgIdent
+useId i = do
+  loc <- getsSt (M.lookup (key i) . stLocal)
+  top <- getsSt (M.lookup (key i) . stTop)
+  case (loc, top) of
+    (Just j, _) -> pure j
+    (Nothing, Just j) -> pure j
+    (Nothing, Nothing)
+      | isExternalName (idName i) -> do
+          j <- globalId "binding" (idName i)
+          external i j
+          pure j
+      | otherwise -> failWith ("unbound internal binder: " ++ occOf i) >> pure errorIdent
+
+external :: Id -> MstgIdent -> Ex ()
+external i j = do
+  let k = identKey "binding" j
+  seen <- getsSt (M.member k . stExt)
+  when (not seen) $ do
+    det <- details (idDetails i)
+    repsField <- case typePrimRep_maybe (idType i) of
+      Just rs -> Just <$> mapM repJ rs
+      Nothing -> pure Nothing
+    dj <- deadEndFieldExt i
+    let entry = MstgExternal j (fromIntegral (idArity i)) (lfName (idLFInfo_maybe i)) det repsField dj
+    modifySt $ \s -> s {stExt = M.insert k entry (stExt s)}
+  where
+    details = \case
+      DataConWorkId dc -> conRef dc >> pure "con-worker"
+      DataConWrapId _ -> pure "con-wrapper"
+      RecSelId {} -> pure "record-selector"
+      ClassOpId {} -> pure "class-op"
+      PrimOpId {} -> pure "primop"
+      FCallId {} -> pure "foreign"
+      _ -> pure "other"
+    lfName = \case
+      Nothing -> "absent"
+      Just LFReEntrant {} -> "function"
+      Just LFThunk {} -> "thunk"
+      Just LFCon {} -> "constructor"
+      Just LFUnknown {} -> "unknown"
+      Just LFUnlifted {} -> "unlifted"
+      Just LFLetNoEscape {} -> "let-no-escape"
+
+conRef :: DataCon -> Ex MstgIdent
+conRef dc = do
+  cid <- globalId "constructor" (dataConName dc)
+  let k = identKey "constructor" cid
+  seen <- getsSt (M.member k . stCons)
+  when (not seen) $ do
+    -- Insert first, so a type that refers back to this constructor terminates.
+    modifySt $ \s -> s {stCons = M.insert k (MstgDataCon cid errorIdent 0 0 (FieldReps [])) (stCons s)}
+    tc <- tyConRef (dataConTyCon dc)
+    shape <-
+      if isUnboxedTupleDataCon dc
+        then pure (UnboxedLayout "tuple")
+        else
+          if isUnboxedSumDataCon dc
+            then pure (UnboxedLayout "sum")
+            else do
+              fields <- forM (dataConRepArgTys dc) $ \st ->
+                case typePrimRep_maybe (scaledThing st) of
+                  Just rs -> mapM repJ rs
+                  Nothing -> failWith ("constructor field representation not known: " ++ k) >> pure []
+              pure (FieldReps (concat fields))
+    let entry = MstgDataCon cid tc (fromIntegral (dataConTag dc)) (fromIntegral (dataConRepArity dc)) shape
+    modifySt $ \s -> s {stCons = M.insert k entry (stCons s)}
+  pure cid
+
+tyConRef :: TyCon -> Ex MstgIdent
+tyConRef tc = do
+  tid <- globalId "tycon" (tyConName tc)
+  let k = identKey "tycon" tid
+  seen <- getsSt (M.member k . stTyCons)
+  when (not seen) $ do
+    cons <- forM (tyConDataCons tc) $ \dc -> do
+      cid <- globalId "constructor" (dataConName dc)
+      pure (cid, fromIntegral (dataConTag dc))
+    modifySt $ \s -> s {stTyCons = M.insert k (MstgTyCon tid cons) (stTyCons s)}
+  pure tid
+
+-- ---------------------------------------------------------------------------
+-- Representations
+
+repJ :: PrimRep -> Ex MstgRep
+repJ = \case
+  BoxedRep (Just Lifted) -> s "lifted"
+  BoxedRep (Just Unlifted) -> s "unlifted"
+  BoxedRep Nothing -> s "boxed"
+  Int8Rep -> s "int8"
+  Int16Rep -> s "int16"
+  Int32Rep -> s "int32"
+  Int64Rep -> s "int64"
+  IntRep -> s "int"
+  Word8Rep -> s "word8"
+  Word16Rep -> s "word16"
+  Word32Rep -> s "word32"
+  Word64Rep -> s "word64"
+  WordRep -> s "word"
+  AddrRep -> s "addr"
+  FloatRep -> s "float"
+  DoubleRep -> s "double"
+  VecRep n e -> feature "vec" >> s ("vec:" ++ show n ++ ":" ++ elemName e)
+  where
+    s = pure . MstgRep
+    elemName = \case
+      Int8ElemRep -> "int8"
+      Int16ElemRep -> "int16"
+      Int32ElemRep -> "int32"
+      Int64ElemRep -> "int64"
+      Word8ElemRep -> "word8"
+      Word16ElemRep -> "word16"
+      Word32ElemRep -> "word32"
+      Word64ElemRep -> "word64"
+      FloatElemRep -> "float"
+      DoubleElemRep -> "double"
+
+repsOf :: String -> Type -> Ex [MstgRep]
+repsOf what t = case typePrimRep_maybe t of
+  Just rs -> mapM repJ rs
+  Nothing -> failWith ("representation not known: " ++ what) >> pure []
+
+idReps :: Id -> Ex [MstgRep]
+idReps i = repsOf ("binder " ++ occOf i) (idType i)
+
+-- See Note [Representation-polymorphic operation results] in
+-- @GhcJvm.Frontend.Export@: a closed result type keeps the whole-type
+-- derivation, a type mentioning variables splits into unboxed-tuple lanes,
+-- and only the five never-returning raise primops may use the @"lifted"@
+-- placeholder for an unknowable lane.
+opResultReps :: StgOp -> Type -> Ex [MstgRep]
+opResultReps (StgPrimOp p) ty
+  | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
+      Just rs -> mapM repJ rs
+      Nothing -> failWith "representation not known: operation result" >> pure []
+  | otherwise = concat <$> mapM (laneReps p) (laneTypes ty)
+opResultReps _ ty = repsOf "operation result" ty
+
+-- | The unboxed-tuple lanes of a result type, recursively; any other type
+-- is its own single lane.
+laneTypes :: Type -> [Type]
+laneTypes t = case splitTyConApp_maybe t of
+  Just (tc, args)
+    | isUnboxedTupleTyCon tc
+    , [dc] <- tyConDataCons tc ->
+        concatMap (laneTypes . scaledThing) (dataConInstArgTys dc args)
+  _ -> [t]
+
+-- | The primops that may use the @"lifted"@ representative for an
+-- unknowable result lane: exactly the five never-returning raise primops.
+neverReturningRaisePrimops :: [String]
+neverReturningRaisePrimops =
+  [ "raise#"
+  , "raiseIO#"
+  , "raiseUnderflow#"
+  , "raiseOverflow#"
+  , "raiseDivZero#"
+  ]
+
+laneReps :: PrimOp -> Type -> Ex [MstgRep]
+laneReps p t = case typePrimRep_maybe t of
+  Just rs -> mapM repJ rs
+  Nothing
+    | occNameString (primOpOcc p) `elem` neverReturningRaisePrimops ->
+        pure [MstgRep "lifted"]
+    | otherwise ->
+        failWith "representation not known: operation result" >> pure []
+
+-- | The primops whose sites carry @result_tycon@: exactly @tagToEnum#@.
+resultTyconPrimops :: [String]
+resultTyconPrimops =
+  [ "tagToEnum#"
+  ]
+
+-- | The result tycon of an operation expression: the head type constructor
+-- of the @StgOpApp@ result type. Present exactly on @tagToEnum#@ applied
+-- to an enumeration, with every constructor registered.
+resultTyconField :: StgOp -> Type -> Ex (Maybe MstgIdent)
+resultTyconField (StgPrimOp p) ty
+  | occNameString (primOpOcc p) `elem` resultTyconPrimops =
+      case splitTyConApp_maybe ty of
+        Just (tc, _)
+          | isEnumerationTyCon tc -> do
+              tid <- tyConRef tc
+              mapM_ conRef (tyConDataCons tc)
+              pure (Just tid)
+          | otherwise ->
+              failWith
+                ( "tagToEnum# result type "
+                    ++ occNameString (nameOccName (tyConName tc))
+                    ++ " is not an enumeration"
+                )
+                >> pure Nothing
+        Nothing ->
+          failWith "tagToEnum# applied to a non-concrete result type" >> pure Nothing
+resultTyconField _ _ = pure Nothing
+
+-- | The @type_reps@ of a closure RHS: the exact derivation when every lane
+-- is known, omitted otherwise.
+closureTypeReps :: Type -> Ex (Maybe [MstgRep])
+closureTypeReps = closureTypeRepsAtoms
+
+-- | The same derivation as 'closureTypeReps' as bare rep atoms, for the
+-- SHOW-A1 P4 comparison (which reads what the callee emits).
+closureTypeRepsAtoms :: Type -> Ex (Maybe [MstgRep])
+closureTypeRepsAtoms ty
+  | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
+      Just rs -> Just <$> mapM repJ rs
+      Nothing -> pure Nothing
+  | otherwise = case mapM typePrimRep_maybe (laneTypes ty) of
+      Just rss -> Just <$> mapM repJ (concat rss)
+      Nothing -> pure Nothing
+
+-- ---------------------------------------------------------------------------
+-- Bindings and expressions
+
+-- | SHOW-A1 trigger deciding whether a tail call is GHC's erased empty
+-- case. 'Nothing' keeps the bare use; @Just reps@ wraps it, with @reps@
+-- the callee's concrete result-rep atoms. The live trigger is
+-- 'a1EmptyCaseTrigger'; the parameter stays for the never-reconstruct
+-- mutant.
+type EmptyCaseTrigger = CgStgExpr -> Type -> Ex (Maybe [MstgRep])
+
+-- | Fail-closed default trigger: never reconstruct. Kept for the
+-- never-reconstruct mutant; the live wiring is 'a1EmptyCaseTrigger'.
+neverEmptyCase :: EmptyCaseTrigger
+neverEmptyCase _ _ = pure Nothing
+
+-- | The SHOW-A1 P1-P5 trigger: reconstruct the erased empty case iff the
+-- tail is a saturated call to a known dead-ending function whose concrete
+-- result reps mismatch the tail's.
+a1EmptyCaseTrigger :: EmptyCaseTrigger
+a1EmptyCaseTrigger (StgApp f args) ty = do
+  callee <- getsSt (M.lookup (key f) . stCallee)
+  isLocal <- getsSt (M.member (key f) . stLocal)
+  -- P2 excludes local join/function binders (never in stTop).
+  if isLocal
+    then pure Nothing
+    else case callee of
+      Just ci -> intraTrigger f args ty ci
+      Nothing
+        | isExternalName (idName f) -> importTrigger f args ty
+        | otherwise -> pure Nothing
+a1EmptyCaseTrigger _ _ = pure Nothing
+
+-- | P1-P5 with the callee side from the intra-document pre-scan.
+intraTrigger :: Id -> [StgArg] -> Type -> CalleeInfo -> Ex (Maybe [MstgRep])
+intraTrigger f args ty ci
+  -- P2: the admission FUNCTION shape (reentrant, at least one formal).
+  | not (ciReentrant ci && ciFormals ci >= 1) = pure Nothing
+  -- P3: saturated on the post-unarise formal count the callee emits.
+  | length args /= ciFormals ci = pure Nothing
+  | otherwise = do
+      mHave <- closureTypeRepsAtoms (ciResTy ci)
+      p4p5 f args ty mHave
+
+-- | P1-P5 with the callee side derived from the interface.
+importTrigger :: Id -> [StgArg] -> Type -> Ex (Maybe [MstgRep])
+importTrigger f args ty
+  -- P2: interface type/arity plus the FUNCTION shape.
+  | idArity f < 1 = pure Nothing
+  | not (isFunLf (idLFInfo_maybe f)) = pure Nothing
+  -- P3: saturated on the RepArity (void counts 1).
+  | length args /= idFunRepArity f = pure Nothing
+  | otherwise = do
+      mHave <- closureTypeRepsAtoms (stripResultTy (idArity f) (idType f))
+      p4p5 f args ty mHave
+  where
+    isFunLf = \case
+      Just LFReEntrant {} -> True
+      _ -> False
+
+-- | P4 (concrete rep mismatch on emitted reps, both sides present,
+-- non-empty, @boxed@-free, differing) then P5 (GHC confirms divergence
+-- at this arity). Either failing keeps the bare use.
+p4p5 :: Id -> [StgArg] -> Type -> Maybe [MstgRep] -> Ex (Maybe [MstgRep])
+p4p5 f args ty mHave = do
+  mWant <- closureTypeRepsAtoms ty
+  case (mHave, mWant) of
+    (Just have, Just want)
+      | not (null have)
+      , not (null want)
+      , all (not . isBoxedAtom) have
+      , all (not . isBoxedAtom) want
+      , repAtomsDiffer have want
+      , isDeadEndAppSig (idDmdSig f) (length args) -> pure (Just have)
+    _ -> pure Nothing
+
+-- | Rep atoms compare by spelling; that is exactly what comparing the
+-- canonical renders of the corresponding string arrays compares.
+repAtomsDiffer :: [MstgRep] -> [MstgRep] -> Bool
+repAtomsDiffer a b = map repSpelling a /= map repSpelling b
+
+isBoxedAtom :: MstgRep -> Bool
+isBoxedAtom r = repSpelling r == "boxed"
+
+-- | Strip @forall@s and @n@ arrows (Core arity) to reach a result type.
+stripResultTy :: Int -> Type -> Type
+stripResultTy n t
+  | n <= 0 = snd (splitForAllTyVars t)
+  | otherwise = case splitFunTy_maybe (snd (splitForAllTyVars t)) of
+      Just (_, _, _, res) -> stripResultTy (n - 1) res
+      Nothing -> snd (splitForAllTyVars t)
+
+-- | Wrap the already-built node in the reconstructed empty-case marker
+-- when the trigger fires. The trigger is offered every tail call, with the
+-- expected tail type threaded down by 'exprExp'.
+reconstructEmptyCase :: CgStgExpr -> Type -> MstgExpr -> Ex MstgExpr
+reconstructEmptyCase = reconstructEmptyCaseWith a1EmptyCaseTrigger
+
+reconstructEmptyCaseWith :: EmptyCaseTrigger -> CgStgExpr -> Type -> MstgExpr -> Ex MstgExpr
+reconstructEmptyCaseWith trigger body ty appJ = do
+  decision <- trigger body ty
+  case decision of
+    Nothing -> pure appJ
+    Just reps -> emitEmptyCase reps appJ
+
+-- | Emit the reconstructed marker @case \<app> of \<binder> { alts: [] }@.
+-- The binder carries the callee's concrete result reps.
+emitEmptyCase :: [MstgRep] -> MstgExpr -> Ex MstgExpr
+emitEmptyCase reps scrut = do
+  bid <- emptyCaseBinderId
+  let binder = MstgBinder bid reps Nothing
+  pure (MCase scrut binder (emptyCaseAltType reps) [])
+
+-- | The length rule: 2+ lanes -> @multi@, one @lifted@ lane -> @poly@,
+-- one other lane -> @prim@ with that rep.
+emptyCaseAltType :: [MstgRep] -> MstgAltType
+emptyCaseAltType [r]
+  | repSpelling r == "lifted" = MPolyAlt
+  | otherwise = MPrimAlt r
+emptyCaseAltType rs = MMultiAlt (fromIntegral (length rs))
+
+-- | The @$jvm_empty_case@ binder id: per-top-level-binding pre-order
+-- ordinal under the reserved name, allocated through 'stLocalOrd' exactly
+-- like 'allocLocal'. No 'stLocal' entry: nothing references the binder.
+emptyCaseBinderId :: Ex MstgIdent
+emptyCaseBinderId = do
+  let occ = mkVarOcc "$jvm_empty_case"
+      nk = nsKey occ
+  k <- getsSt (M.findWithDefault 0 nk . stLocalOrd)
+  modifySt $ \s -> s {stLocalOrd = M.insert nk (k + 1) (stLocalOrd s)}
+  pure (localIdent "$jvm_empty_case" (fromIntegral k))
+
+groupPairs :: GenStgBinding pass -> (Bool, [(BinderP pass, GenStgRhs pass)])
+groupPairs (StgNonRec i r) = (False, [(i, r)])
+groupPairs (StgRec ps) = (True, ps)
+
+topIds :: CgStgTopBinding -> [Id]
+topIds (StgTopStringLit i _) = [i]
+topIds (StgTopLifted b) = map fst (snd (groupPairs b))
+
+-- | 'CostCentreStack' is abstract; a CAF singleton stack of its CAF cost
+-- centre is "caf" and declares no feature, any other singleton means
+-- profiling.
+ccsJ :: CostCentreStack -> Ex String
+ccsJ ccs
+  | isCurrentCCS ccs = pure "current"
+  | isCafCCS ccs = pure "caf"
+  | Just _ <- maybeSingletonCCS ccs = feature "profiling" >> pure "singleton"
+  | otherwise = pure "dont-care"
+
+-- | Top-level 'rhs' with the F1 @dead_end@ fact.
+rhsTop :: Id -> CgStgRhs -> Ex MstgRhs
+rhsTop i r = do
+  rj <- rhs r
+  dj <- deadEndFieldTop i r
+  pure (addDeadEnd dj rj)
+  where
+    addDeadEnd Nothing x = x
+    addDeadEnd (Just True) (MClosure u c free args body tyReps _) =
+      MClosure u c free args body tyReps (Just True)
+    addDeadEnd (Just _) x = x
+
+-- | The F1 @dead_end@ fact for a top-level closure: reentrant, with
+-- formals, whose demand signature dead-ends at its saturated arity.
+deadEndFieldTop :: Id -> CgStgRhs -> Ex (Maybe Bool)
+deadEndFieldTop i (StgRhsClosure _ _ ReEntrant args _ _)
+  | not (null args)
+  , isDeadEndAppSig (idDmdSig i) (length args) = pure (Just True)
+deadEndFieldTop _ _ = pure Nothing
+
+-- | The F1 @dead_end@ fact for an @externals[]@ entry: an interface Id
+-- with the FUNCTION shape and a dead-ending signature at its RepArity.
+deadEndFieldExt :: Id -> Ex (Maybe Bool)
+deadEndFieldExt i = case idLFInfo_maybe i of
+  Just LFReEntrant {}
+    | isDeadEndAppSig (idDmdSig i) (idFunRepArity i) -> pure (Just True)
+  _ -> pure Nothing
+
+rhs :: CgStgRhs -> Ex MstgRhs
+rhs = \case
+  StgRhsClosure fvs ccs upd args body ty ->
+    closureJ fvs ccs upd args body ty (Just ty)
+  StgRhsCon ccs dc _ ticks args _ -> do
+    c <- ccsJ ccs
+    cid <- conRef dc
+    as <- mapM arg args
+    tickField <- if null ticks then pure Nothing else feature "ticks" >> pure (Just (map tickName ticks))
+    pure (MConRhs c cid as tickField)
+
+-- | LNE-bound RHS: the expected tail is the ENCLOSING tail, never the
+-- closure's own 'ty'. 'Nothing' (the let sits outside any tail position)
+-- disables the trigger throughout the closure.
+rhsLne :: Maybe Type -> CgStgRhs -> Ex MstgRhs
+rhsLne mTail = \case
+  StgRhsClosure fvs ccs upd args body ty ->
+    closureJ fvs ccs upd args body ty mTail
+  r -> rhs r
+
+-- | Closure RHS with the expected tail threaded to 'exprExp': the
+-- closure's own result type, except for let-no-escape-bound closures,
+-- where the caller passes the enclosing tail.
+closureJ :: DIdSet -> CostCentreStack -> UpdateFlag -> [Id] -> CgStgExpr -> Type -> Maybe Type -> Ex MstgRhs
+closureJ fvs ccs upd args body ty mTail = do
+  c <- ccsJ ccs
+  free <- mapM useId (dVarSetElems fvs)
+  (as, b) <- withSavedLocals $ do
+    as <- mapM introLocal args
+    b <- exprExp mTail body
+    pure (as, b)
+  tyReps <- closureTypeReps ty
+  pure (MClosure (updName upd) c free as b tyReps Nothing)
+  where
+    updName = \case
+      ReEntrant -> "reentrant"
+      Updatable -> "updatable"
+      SingleEntry -> "single-entry"
+      JumpedTo -> "jumped-to"
+
+expr :: CgStgExpr -> Ex MstgExpr
+expr = exprExp Nothing
+
+-- | 'expr' with the expected tail type: 'Just' at tail positions
+-- (closure bodies, alt rhs, let bodies, through ticks), 'Nothing'
+-- elsewhere (scrutinees). A tail 'StgApp' is offered to the
+-- reconstruction trigger.
+exprExp :: Maybe Type -> CgStgExpr -> Ex MstgExpr
+exprExp mTail = \case
+  StgApp f as -> do
+    fj <- useId f
+    aj <- mapM arg as
+    let base = case as of
+          [] -> MVar fj
+          _ -> MApp fj aj
+    case mTail of
+      Nothing -> pure base
+      Just ty -> reconstructEmptyCase (StgApp f as) ty base
+  StgLit l -> do
+    lj <- lit l
+    pure (MLit lj)
+  StgConApp dc _ as _ -> do
+    cj <- conRef dc
+    aj <- mapM arg as
+    conAppReps dc
+    pure (MCon cj aj)
+  StgOpApp op as ty -> do
+    oj <- opJ op
+    aj <- mapM arg as
+    rr <- opResultReps op ty
+    tc <- resultTyconField op ty
+    pure (MOp oj aj rr tc)
+  StgCase scrut b at alts -> do
+    sj <- expr scrut
+    atj <- altType at
+    (bj, aj) <- withSavedLocals $ do
+      bj <- introLocal b
+      aj <- mapM (alt mTail) alts
+      pure (bj, aj)
+    pure (MCase sj bj atj aj)
+  StgLet _ b body -> letExpr "let" rhs b body mTail
+  StgLetNoEscape _ b body -> letExpr "let-no-escape" (rhsLne mTail) b body mTail
+  StgTick t body -> do
+    feature "ticks"
+    bj <- exprExp mTail body
+    pure (MTick (tickName t) bj)
+  where
+    letExpr tag rhsB b body mTailLet = do
+      let (isRec, ps) = groupPairs b
+      (binders, rhss, bj) <- withSavedLocals $ do
+        binders <- mapM (uncurry introLetBinder) ps
+        rhss <- mapM (rhsB . snd) ps
+        bj <- exprExp mTailLet body
+        pure (binders, rhss, bj)
+      let binds = zipWith MstgBind binders rhss
+      -- No optFactsFields: see Note [Direct MSTG emission normalizations].
+      pure (if tag == "let" then MLet isRec binds bj else MLetNoEscape isRec binds bj)
+    alt mTailAlt (GenStgAlt con bs r) = do
+      cj <- altCon con
+      (bjs, rj) <- withSavedLocals $ do
+        bjs <- mapM introLocal bs
+        rj <- exprExp mTailAlt r
+        pure (bjs, rj)
+      pure (MstgAlt cj bjs rj)
+
+arg :: StgArg -> Ex MstgArg
+arg = \case
+  StgVarArg i -> (\j -> MVarArg j) <$> useId i
+  StgLitArg l -> (\j -> MLitArg j) <$> lit l
+
+-- | The channel for a constructor application is always empty: unarise
+-- writes @[]@ at every 'StgConApp' it builds, and only unboxed sums ever
+-- carry a non-empty field, which unarise eliminates before codegen input.
+conAppReps :: DataCon -> Ex ()
+conAppReps dc
+  | isUnboxedSumDataCon dc = failWith "unboxed sum application in codegen-input STG"
+  | otherwise = pure ()
+
+altType :: AltType -> Ex MstgAltType
+altType = \case
+  PolyAlt -> pure MPolyAlt
+  MultiValAlt n -> pure (MMultiAlt (fromIntegral n))
+  AlgAlt tc -> (\j -> MAlgAlt j) <$> tyConRef tc
+  PrimAlt r -> (\j -> MPrimAlt j) <$> repJ r
+
+altCon :: AltCon -> Ex MstgAltCon
+altCon = \case
+  DEFAULT -> pure MDefaultAlt
+  DataAlt dc -> (\j -> MDataAlt j) <$> conRef dc
+  LitAlt l -> (\j -> MLitAlt j) <$> lit l
+
+lit :: Literal -> Ex MstgLit
+lit = \case
+  LitChar c -> pure (CharLit (show (fromEnum c)))
+  LitNumber nt n -> do
+    when (nt == LitNumBigNat) (feature "bignat")
+    pure (NumberLit (numType nt) (show n))
+  LitString bs -> pure (StringLit (hexBytes bs))
+  LitNullAddr -> pure NullAddrLit
+  LitRubbish _ rr -> do
+    feature "rubbish"
+    reps <- case runtimeRepPrimRep_maybe rr of
+      Just rs -> mapM repJ rs
+      Nothing -> failWith "rubbish literal representation not known" >> pure []
+    pure (RubbishLit reps)
+  LitFloat r -> pure (FloatBits (hexN 8 (fromIntegral (castFloatToWord32 (fromRational r)))))
+  LitDouble r -> pure (DoubleBits (hexN 16 (castDoubleToWord64 (fromRational r))))
+  LitLabel fs fod -> do
+    feature "ffi"
+    pure (LabelLit (unpackFS fs) (case fod of IsFunction -> "function"; IsData -> "data"))
+  where
+    numType = \case
+      LitNumBigNat -> "bignat"
+      LitNumInt -> "int"
+      LitNumInt8 -> "int8"
+      LitNumInt16 -> "int16"
+      LitNumInt32 -> "int32"
+      LitNumInt64 -> "int64"
+      LitNumWord -> "word"
+      LitNumWord8 -> "word8"
+      LitNumWord16 -> "word16"
+      LitNumWord32 -> "word32"
+      LitNumWord64 -> "word64"
+
+opJ :: StgOp -> Ex MstgOp
+opJ = \case
+  StgPrimOp p -> pure (MPrimOp (occNameString (primOpOcc p)))
+  StgPrimCallOp (PrimCall lbl u) -> do
+    feature "prim-call"
+    pure (MPrimCall (unpackFS lbl) (unitString u))
+  StgFCallOp (CCall (CCallSpec target conv safety)) _ -> do
+    feature "ffi"
+    pure (mForeign target conv safety)
+  where
+    mForeign target conv safety = case target of
+      StaticTarget _ lbl _ isFun -> MForeignStatic (convName conv) (safetyName safety) (unpackFS lbl) isFun
+      DynamicTarget -> MForeignDynamic (convName conv) (safetyName safety)
+    convName = \case
+      CCallConv -> "ccall"
+      CApiConv -> "capi"
+      StdCallConv -> "stdcall"
+      PrimCallConv -> "prim"
+      JavaScriptCallConv -> "javascript"
+    safetyName = \case
+      PlaySafe -> "safe"
+      PlayInterruptible -> "interruptible"
+      PlayRisky -> "unsafe"
+
+tickName :: StgTickish -> String
+tickName = \case
+  ProfNote {} -> "prof"
+  HpcTick {} -> "hpc"
+  Breakpoint {} -> "breakpoint"
+  SourceNote {} -> "source"
+
+hexBytes :: BS.ByteString -> String
+hexBytes = concatMap (hexN 2 . fromIntegral) . BS.unpack
+
+hexN :: Int -> Word64 -> String
+hexN width w = let h = showHex w "" in replicate (width - length h) '0' ++ h
+
+-- ---------------------------------------------------------------------------
+-- Wire projections.
+
+-- | Deterministic binary freeze of the translated module.
+exportBmstgBytes :: TargetProfile -> StgInput -> Either [String] BS.ByteString
+exportBmstgBytes profile si = freezeBinary <$> exportMstgModule profile si
+
+-- | Canonical S-expression text freeze of the translated module.
+exportMstgTextBytes :: TargetProfile -> StgInput -> Either [String] BS.ByteString
+exportMstgTextBytes profile si = freezeText <$> exportMstgModule profile si

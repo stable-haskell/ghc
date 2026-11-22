@@ -1,0 +1,614 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE GADTs #-}
+
+-- | ghc-stg-to-mstg: the pinned-GHC STG to MSTG 3.0 export driver.
+--
+-- Usage:
+--
+-- > ghc-stg-to-mstg [--ghc-libdir DIR] [--mstg-out DIR] [--bmstg-out DIR]
+-- >   [-ddump-mstg-core] [--opt-mstg] [--dmstg-lint | --no-dmstg-lint]
+-- >   [--verify-commute] [--target jvm25|clr10|llvm-phaseB|wasmgc]
+-- >   GHC-FLAGS... FILES...
+--
+-- It drives the pinned GHC 9.14 over the sources through the same
+-- Parse->Rename->Typecheck->Desugar->SimplCore->CorePrep->CoreToStg->stg2stg
+-- (unarise) pipeline as @ghc-jvm-frontend@, capturing the codegen-input STG
+-- with an @stgToCmmHook@ that calls @StgToMstg.exportMstgModule@ directly in
+-- memory on the hook's @(tycons, binds)@ plus module\/opt\/optFlags metadata
+-- and returns empty Cmm (the @--jstg-only@ route: no @codeGen@, only
+-- @stgLFInfos@-or-empty @ModuleLFInfos@). All GHC file artifacts are isolated
+-- to scratch dirs under the output dir, exactly like the @--jstg-only@ route.
+--
+-- Per module: @-dmstg-lint@ (default on) runs @lintModule@ on the direct
+-- output (fail-closed); @--opt-mstg@ runs @runMstgPipeline@ with the default
+-- pipeline in memory; @-ddump-mstg-core@ prints the module's @MstgModule@
+-- via @show@ to stderr; @--verify-commute@ additionally runs
+-- @GhcJvm.Frontend.Export.exportModule@ on the same hook inputs and checks
+-- the render->parse->normalize->read->lift bridge round trip equals the
+-- direct @MstgModule@. It writes @DIR/<Module>.mstg@ (@freezeText@ bytes)
+-- and @DIR/<Module>.bmstg@ (@freezeBinary@ bytes) atomically (tmp+rename).
+--
+-- Exit status: 0 success; 1 compilation failed; 2 usage error, refused flag
+-- or missing input file; 3 a module failed to lint, optimize, commute or
+-- serialize. Haskell+GHC API+file IO only: no subprocesses.
+module Main (main) where
+
+import Control.Monad (filterM, forM_, unless, when)
+import Control.Monad.IO.Class (liftIO)
+import qualified Data.ByteString as BS
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.List (group, intercalate, isInfixOf, isSuffixOf, sort)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (isNothing, maybeToList)
+import qualified Data.Set as Set
+import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitWith)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+
+import qualified GHC as G
+import GHC.Driver.Backend (backendName)
+import GHC.Driver.Backend.Internal (BackendName (..))
+import GHC.Driver.Env (hsc_HUG, hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
+import qualified GHC.Driver.Make as Make
+import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
+import GHC.Driver.Hooks (Hooks (..))
+import GHC.Driver.Monad (getSession, modifySession)
+import GHC.Driver.Pipeline (runPhase)
+import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
+import GHC.Driver.Session
+  ( DynFlags (..)
+  , GeneralFlag (..)
+  , ParMakeCount (..)
+  , addGlobalInclude
+  , gopt
+  , gopt_set
+  , isNoLink
+  , xopt
+  )
+import qualified GHC.LanguageExtensions.Type as LangExt
+import GHC.Platform (Platform)
+import GHC.Platform.Ways (Way (..), hasWay)
+import GHC.Types.SourceFile (HscSource (..))
+import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
+import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
+import GHC.StgToCmm.Layout (mkArgDescr)
+import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
+import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Types.Basic (TopLevelFlag (TopLevel))
+import GHC.Types.Id (Id, idName, idType)
+import GHC.Types.Name.Env (mkNameEnv)
+import GHC.Types.Unique.Supply (initUniqSupply)
+import GHC.Types.Var.Set (isEmptyDVarSet)
+import GHC.Utils.Outputable (ppr, text, (<+>))
+import GHC.Utils.Panic (assertPpr)
+import GHC.Utils.TmpFs (TempDir (..))
+import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
+import GHC.Unit.Home.ModInfo (hm_iface)
+import GHC.Unit.Module (Module, mkModule, moduleName, moduleNameString, moduleUnit)
+import GHC.Unit.Module.ModIface (mi_mod_hash)
+import GHC.Unit.Module.Graph (mgModSummaries)
+import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
+import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.SourceError (throwErrors)
+import GHC.Unit.Module.ModSummary (ModSummary, ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_mod, ms_mod_name)
+import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
+import GHC.Version (cProjectVersion)
+
+import GhcJvm.Frontend.Export (ExportInput (..), exportModule)
+import qualified GhcJvm.Frontend.Json as FJ
+import qualified GhcJvm.Frontend.Paths as Paths
+import Jstg.Ast (bootArchiveAstEnvelope, readAstDocWithEnvelope)
+import Jstg.Json (JVal (..), parseJson)
+import MstgAst (MstgModule (..), TargetProfile, targetProfileFor)
+import MstgBridge (fromJstgDoc)
+import MstgCodec (freezeBinary, freezeText)
+import MstgLint (LintError (..), lintModule)
+import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
+import StgToMstg (StgInput (..), exportMstgModule)
+
+driverVersion :: String
+driverVersion = "ghc-stg-to-mstg 0.1"
+
+-- | Supported @--target@ ids (anything else is a usage error; 'MstgAst'
+-- would silently fall back to the JVM profile, which must not happen here).
+validTargets :: [String]
+validTargets = ["jvm25", "clr10", "llvm-phaseB", "wasmgc"]
+
+data Opts = Opts
+  { optLibdir :: Maybe FilePath
+  , optMstgOut :: Maybe FilePath
+  , optBmstgOut :: Maybe FilePath
+  , optDump :: Bool
+  , optMstgOpt :: Bool
+  , optLint :: Bool
+  , optVerify :: Bool
+  , optTarget :: String
+  , optRest :: [String]
+  }
+
+parseOpts :: [String] -> Either String Opts
+parseOpts = go (Opts Nothing Nothing Nothing False False True False "jvm25" [])
+  where
+    go o = \case
+      [] -> Right o {optRest = reverse (optRest o)}
+      "--ghc-libdir" : d : xs -> go o {optLibdir = Just d} xs
+      "--mstg-out" : d : xs -> go o {optMstgOut = Just d} xs
+      "--bmstg-out" : d : xs -> go o {optBmstgOut = Just d} xs
+      "--target" : t : xs
+        | t `elem` validTargets -> go o {optTarget = t} xs
+        | otherwise -> Left ("unknown --target: " ++ t ++ " (want jvm25|clr10|llvm-phaseB|wasmgc)")
+      "-ddump-mstg-core" : xs -> go o {optDump = True} xs
+      "--opt-mstg" : xs -> go o {optMstgOpt = True} xs
+      "--dmstg-lint" : xs -> go o {optLint = True} xs
+      "--no-dmstg-lint" : xs -> go o {optLint = False} xs
+      "--verify-commute" : xs -> go o {optVerify = True} xs
+      [flag] | flag `elem` ["--ghc-libdir", "--mstg-out", "--bmstg-out", "--target"] -> Left (flag ++ " needs an argument")
+      x : xs -> go o {optRest = x : optRest o} xs
+
+usage :: String -> IO a
+usage msg = do
+  hPutStrLn stderr ("ghc-stg-to-mstg: " ++ msg)
+  hPutStrLn stderr "usage: ghc-stg-to-mstg [--ghc-libdir DIR] [--mstg-out DIR] [--bmstg-out DIR]"
+  hPutStrLn stderr "       [-ddump-mstg-core] [--opt-mstg] [--dmstg-lint | --no-dmstg-lint]"
+  hPutStrLn stderr "       [--verify-commute] [--target jvm25|clr10|llvm-phaseB|wasmgc]"
+  hPutStrLn stderr "       GHC-FLAGS... FILES..."
+  exitWith (ExitFailure 2)
+
+-- | Flags whose effect on the hook path has not been measured. Mirrors the
+-- @--jstg-only@ refusal set of @ghc-jvm-frontend@, always on.
+refusedFlags :: DynFlags -> [String]
+refusedFlags df =
+  concat
+    [ ["-fobject-determinism" | gopt Opt_ObjectDeterminism df]
+    , ["-prof" | hasWay (targetWays_ df) WayProf]
+    , ["-g" | debugLevel df > 0]
+    , ["-fhpc" | gopt Opt_Hpc df]
+    , ["-j (more than one job)" | parallel (parMakeCount df)]
+    , ["stg-to-mstg requires effective -no-link" | not (isNoLink (ghcLink df))]
+    , ["-dcmm-lint is unsupported" | gopt Opt_DoCmmLinting df]
+    , ["home-module Template Haskell/QuasiQuotes are unsupported"
+      | xopt LangExt.TemplateHaskell df || xopt LangExt.QuasiQuotes df]
+    , ["-fbyte-code-and-object-code is unsupported"
+      | gopt Opt_ByteCodeAndObjectCode df]
+    , ["stg-to-mstg refuses byte-code interpreter backend (effective -fbyte-code)"
+      | gopt Opt_ByteCode df]
+    , ["-keep-s-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepSFiles df]
+    , ["-keep-hc-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepHcFiles df]
+    , ["-keep-hscpp-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepHscppFiles df]
+    , ["-keep-llvm-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepLlvmFiles df]
+    ]
+  where
+    parallel = \case
+      Nothing -> False
+      Just (ParMakeThisMany n) -> n > 1
+      Just _ -> True
+
+-- | Effective-backend boundary: the literal @-fno-code@ argv guard misses
+-- pragma and effective settings, so any effective backend other than the
+-- oracle default object backend captured before user flags is refused loudly.
+refusedTargetBackend :: BackendName -> DynFlags -> [String]
+refusedTargetBackend allowed df =
+  case backendName (backend df) of
+    name
+      | name == allowed -> []
+      | name == NoBackend ->
+          ["stg-to-mstg refuses effective no-code backend (effective -fno-code)"]
+      | name == Interpreter ->
+          ["stg-to-mstg refuses byte-code interpreter backend (effective -fbyte-code)"]
+      | otherwise ->
+          [ "stg-to-mstg refuses effective backend "
+              ++ show name
+              ++ " (expected "
+              ++ show allowed
+              ++ ")"
+          ]
+
+-- | Per-module output-path boundary: session dirs are forced to owned scratch
+-- (see 'isolateArtifacts'); a module pragma that redirects any output path
+-- outside owned scratch is refused loudly, naming the module.
+refusedArtifactPaths :: FilePath -> DynFlags -> [String]
+refusedArtifactPaths outDir df =
+  concat
+    [ ["-odir escapes owned scratch" | objectDir df /= Just objDir]
+    , ["-hidir escapes owned scratch" | hiDir df /= Just hi]
+    , ["-hiedir escapes owned scratch" | hieDir df /= Just hie]
+    , ["-stubdir escapes owned scratch" | stubDir df /= Just stub]
+    , ["-dumpdir escapes owned scratch" | dumpDir df /= Just dump]
+    , ["-tmpdir escapes owned scratch" | tmpPath /= tmp]
+    , ["-hpcdir escapes owned scratch" | hpcDir df /= hpc]
+    , ["-o escapes owned scratch" | outputFile_ df /= Nothing]
+    , ["-dyno escapes owned scratch" | dynOutputFile_ df /= Nothing]
+    , ["-ohi escapes owned scratch" | outputHi df /= Nothing]
+    , ["-dynohi escapes owned scratch" | dynOutputHi df /= Nothing]
+    , ["-ddump-file-prefix escapes owned scratch" | dumpPrefixForce df /= Nothing]
+    ]
+  where
+    root = outDir </> "ghc-artifacts"
+    objDir = root </> "obj"
+    hi = root </> "hi"
+    hie = root </> "hie"
+    stub = root </> "stub"
+    dump = root </> "dump"
+    tmp = root </> "tmp"
+    hpc = root </> "hpc"
+    tmpPath = case tmpDir df of TempDir p -> p
+
+-- | Force all GHC file outputs to owned scratch dirs under the output dir,
+-- never the source tree or shared build dirs. Explicit @-outputdir@/@-odir@/
+-- @-hidir@/@-stubdir@/@-dumpdir@/@-tmpdir@/@-hpcdir@/@-o@/@-ohi@/
+-- @-ddump-file-prefix@ are overridden, not honored.
+isolateArtifacts :: FilePath -> DynFlags -> IO DynFlags
+isolateArtifacts outDir df = do
+  let root = outDir </> "ghc-artifacts"
+      objDir = root </> "obj"
+      hi = root </> "hi"
+      hie = root </> "hie"
+      stub = root </> "stub"
+      dump = root </> "dump"
+      tmp = root </> "tmp"
+      hpc = root </> "hpc"
+  forM_ [root, objDir, hi, hie, stub, dump, tmp, hpc] $ \d ->
+    createDirectoryIfMissing True d
+  pure
+    df
+      { objectDir = Just objDir
+      , hiDir = Just hi
+      , hieDir = Just hie
+      , stubDir = Just stub
+      , includePaths = addGlobalInclude (includePaths df) [stub]
+      , dumpDir = Just dump
+      , tmpDir = TempDir tmp
+      , hpcDir = hpc
+      , outputFile_ = Nothing
+      , dynOutputFile_ = Nothing
+      , outputHi = Nothing
+      , dynOutputHi = Nothing
+      , dumpPrefixForce = Nothing
+      , prelinkCacheDir = Nothing
+      }
+
+-- | Pre-depanal enforcement via @runPhaseHook@. Wraps @T_FileArgs@:
+-- delegates to the prior captured hook (or 'runPhase' when none), inspects
+-- the returned effective 'DynFlags', enforces the backend/path/keep boundary,
+-- then returns the tuple unchanged. Installed before 'G.depanal' so pragma
+-- tmpdir/keep/backend writes can never precede refusal.
+installArtifactPhaseHook :: BackendName -> FilePath -> G.Ghc ()
+installArtifactPhaseHook allowed outDir = do
+  env <- getSession
+  let prior = runPhaseHook (hsc_hooks env)
+      runPrior :: TPhase a -> IO a
+      runPrior tp = case prior of
+        Nothing -> runPhase tp
+        Just (PhaseHook h) -> h tp
+      hooked :: TPhase a -> IO a
+      hooked tp = case tp of
+        T_FileArgs hsc_env inp_path -> do
+          r@(dflags', _, _) <- runPrior (T_FileArgs hsc_env inp_path)
+          let refused =
+                refusedFlags dflags'
+                  ++ refusedTargetBackend allowed dflags'
+                  ++ refusedArtifactPaths outDir dflags'
+          unless (null refused) $
+            usage (inp_path ++ ": refused file-args: " ++ unwords refused)
+          pure r
+        _ -> runPrior tp
+  modifySession $ \e ->
+    e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}}
+
+-- | JSTG 2.3-draft to 2.2-draft normalization for the commute check: the
+-- pinned reader only admits 2.2, so the top-level version, the profile ABI
+-- and the per-@binds[]@ 2.3 advisory facts (@tag_sig@, @cpr@, @one_shot@,
+-- @strictness@) are rewritten or dropped. Structurally fail-open: anything
+-- that does not match is left alone for the decoder to judge.
+normalizeCommuted :: JVal -> JVal
+normalizeCommuted = walk
+  where
+    walk (JObj kvs) = dropAdvisory (JObj (map (fmap walk) kvs))
+    walk (JArr vs) = JArr (map walk vs)
+    walk v = v
+    -- Any @binds[]@ entry (top-level or nested in a @let@) drops the 2.3
+    -- advisory facts; the reader admits exactly @binder@+@rhs@ there, so
+    -- they are unobservable through @fromJstgDoc@ at any depth.
+    dropAdvisory (JObj bfs)
+      | any ((== "binder") . fst) bfs && any ((== "rhs") . fst) bfs =
+          JObj [normField kv | kv@(k, _) <- bfs, k `notElem` ["tag_sig", "cpr", "one_shot", "strictness"]]
+      | otherwise = JObj (map normField bfs)
+    dropAdvisory v = v
+    normField ("version", JStr "2.3-draft") = ("version", JStr "2.2-draft")
+    normField ("jstg_abi", JStr "jstg-2.3-draft") = ("jstg_abi", JStr "jstg-2.2-draft")
+    normField (k, v) = (k, v)
+
+-- | The commute check: @Export.exportModule@ on the same hook inputs, mapped
+-- through render->parse->normalize->read->lift, must equal the direct module.
+-- Both sides carry the post-load @interface@ header (ABI hash plus sorted
+-- home imports, exactly as @ghc-jvm-frontend@ completes its documents after
+-- 'Make.load''): the reader requires the key, so the comparison would be
+-- vacuous without it.
+verifyCommute :: TargetProfile -> ExportInput -> MstgModule -> String -> [(String, String)] -> Either String ()
+verifyCommute profile einput direct ownHash deps =
+  case exportModule einput of
+    Left msgs -> Left ("commute export failed: " ++ intercalate "; " msgs)
+    Right doc -> case parseJson (FJ.render (withInterfaceF ownHash sortedDeps doc)) of
+      Left err -> Left ("commute parse failed: " ++ err)
+      Right val ->
+        case readAstDocWithEnvelope bootArchiveAstEnvelope (normalizeCommuted val) of
+          Left err -> Left ("commute read failed: " ++ err)
+          Right ast -> case fromJstgDoc profile ast of
+            Left err -> Left ("commute lift failed: " ++ err)
+            Right back
+              | back == addIface direct ownHash sortedDeps -> Right ()
+              | otherwise ->
+                  Left "commute mismatch: bridge module differs from direct module"
+  where
+    sortedDeps = nubSort deps
+
+-- | The post-load document completion (spec V2.7, mirroring
+-- @ghc-jvm-frontend@): prepend the @interface@ header. 'render' sorts keys,
+-- so the reader observes it between @format@ and @opt@.
+withInterfaceF :: String -> [(String, String)] -> FJ.J -> FJ.J
+withInterfaceF h deps (FJ.JObj kvs) =
+  FJ.JObj
+    ( ( "interface"
+      , FJ.obj
+          [ ("hash", FJ.JStr h)
+          , ("imports", FJ.JArr [FJ.obj [("hash", FJ.JStr dh), ("module", FJ.JStr dm)] | (dm, dh) <- deps])
+          ]
+      )
+        : kvs
+    )
+withInterfaceF _ _ other = other
+
+-- | The direct-side post-load completion: insert the @interface@ header
+-- value (reader 'JVal' form) into the sorted header between @format@ and
+-- @opt@, mirroring 'withInterfaceF' through render->parse.
+addIface :: MstgModule -> String -> [(String, String)] -> MstgModule
+addIface mm h deps = mm {mstgHeader = before ++ [("interface", ifaceVal)] ++ after}
+  where
+    ifaceVal =
+      JObj
+        [ ("hash", JStr h)
+        , ("imports", JArr [JObj [("hash", JStr dh), ("module", JStr dm)] | (dm, dh) <- deps])
+        ]
+    (before, after) = span ((< "interface") . fst) (mstgHeader mm)
+
+-- | A home module's ABI hash, as 32 lowercase hexadecimal digits; Nothing
+-- for a module that is not in the home unit graph.
+hashOf :: HomeUnitGraph -> Module -> IO (Maybe String)
+hashOf hug m = fmap (show . mi_mod_hash . hm_iface) <$> lookupHugByModule m hug
+
+fmtLint :: LintError -> String
+fmtLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err
+
+installHook :: TargetProfile -> Opts -> String -> Map.Map Module [ModSummary] -> IORef [(String, Module, [Module], ExportInput, MstgModule, MstgModule)] -> IORef [(String, [String])] -> G.Ghc ()
+installHook profile opts optArg summaryIndex pending failures =
+  modifySession $ \e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}}
+  where
+    hook cfg _ipm tycons _ccs binds = do
+      let this = stgToCmmThisModule cfg
+          name = moduleNameString (moduleName this)
+      liftIO $ case Map.findWithDefault [] this summaryIndex of
+        [ms] -> processModule name this (ms_hspp_opts ms) [mkModule (moduleUnit this) (unLoc n) | (_, _, n) <- ms_home_imps ms] tycons binds
+        found ->
+          modifyIORef' failures ((name, ["expected one module summary, found " ++ show (length found)]) :)
+      pure $ if stgToCmmOmitIfPragmas cfg
+        then mkNameEnv []
+        else stgLFInfos (stgToCmmPlatform cfg) binds
+    processModule name this df imports tcs cbs = do
+      let flags = generalFlagsOn df
+          sinput =
+            StgInput
+              { siModule = this
+              , siOpt = optArg
+              , siOptFlags = flags
+              , siGhcVersion = cProjectVersion
+              , siFrontendVersion = driverVersion
+              , siTyCons = tcs
+              , siBinds = cbs
+              }
+          einput =
+            ExportInput
+              { eiModule = this
+              , eiOpt = optArg
+              , eiOptFlags = flags
+              , eiGhcVersion = cProjectVersion
+              , eiFrontendVersion = driverVersion
+              , eiTyCons = tcs
+              , eiBinds = cbs
+              }
+      case exportMstgModule profile sinput of
+        Left msgs -> modifyIORef' failures ((name, msgs) :)
+        Right direct -> case checkLint direct of
+          Left msgs -> modifyIORef' failures ((name, msgs) :)
+          Right checked -> case runOpt checked of
+            Left msgs -> modifyIORef' failures ((name, msgs) :)
+            -- Commute verification is deferred to the post-load completion
+            -- below: the @interface@ header only exists after compilation.
+            Right final -> modifyIORef' pending ((name, this, imports, einput, direct, final) :)
+    checkLint mm
+      | optLint opts = case lintModule mm of
+          Left errs -> Left (map (("lint: " ++) . fmtLint) errs)
+          Right () -> Right mm
+      | otherwise = Right mm
+    runOpt mm
+      | optMstgOpt opts =
+          case runMstgPipeline ((defaultOptEnv profile) {envLint = optLint opts}) defaultPipeline mm of
+            Left errs -> Left (map (("opt: " ++) . fmtLint) errs)
+            Right mm2 -> Right mm2
+      | otherwise = Right mm
+
+writeModule :: FilePath -> String -> BS.ByteString -> IO ()
+writeModule dir file bytes = do
+  let final = dir </> file
+      tmp = final ++ ".tmp"
+  BS.writeFile tmp bytes
+  renameFile tmp final
+
+-- | The batch progress messager 'G.load' uses: per-module @[n of m]@
+-- Compiling lines stay identical to the frontend driver.
+batchMessager :: G.Ghc Messager
+batchMessager = do
+  env <- getSession
+  pure
+    ( if Set.size (hsc_all_home_unit_ids env) > 1
+        then batchMultiMsg
+        else batchMsg
+    )
+
+main :: IO ()
+main = do
+  opts <- either usage pure . parseOpts =<< getArgs
+  when (isNothing (optMstgOut opts) && isNothing (optBmstgOut opts) && not (optDump opts)) $
+    usage "at least one of --mstg-out, --bmstg-out or -ddump-mstg-core is required"
+  let linkFlags = filter (`elem` ["-link", "-no-link"]) (optRest opts)
+  when (null linkFlags || last linkFlags /= "-no-link") $
+    usage "stg-to-mstg requires explicit -no-link"
+  when ("-fno-code" `elem` optRest opts) $
+    usage "stg-to-mstg is incompatible with -fno-code"
+  libdir <- maybe (usage "--ghc-libdir is required for a development build") pure (maybe Paths.ghcLibdir Just (optLibdir opts))
+  let profile = targetProfileFor (optTarget opts)
+      isoRoot = case (optMstgOut opts, optBmstgOut opts) of
+        (Just dir, _) -> dir
+        (_, Just dir) -> dir
+        _ -> "stg-to-mstg-artifacts"
+  written <- newIORef []
+  pending <- newIORef []
+  failures <- newIORef []
+  (ok, compiled) <- G.runGhc (Just libdir) $ do
+    env0 <- getSession
+    df0 <- G.getSessionDynFlags
+    let allowedBackend = backendName (backend df0)
+    (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc (optRest opts))
+    let refused = refusedFlags df1
+    unless (null refused) $ liftIO (usage ("refused flags: " ++ unwords refused))
+    let refusedBackend = refusedTargetBackend allowedBackend df1
+    unless (null refusedBackend) $ liftIO (usage ("refused backend: " ++ unwords refusedBackend))
+    -- As ghc/Main.hs does after parsing flags: without this, -dinitial-unique
+    -- and -dunique-increment are silently ignored.
+    liftIO $ initUniqSupply (initialUnique df1) (uniqueIncrement df1)
+    dfIsolated <- liftIO (isolateArtifacts isoRoot df1)
+    _ <- G.setSessionDynFlags (gopt_set dfIsolated Opt_ForceRecomp)
+    let optArg = last ("-O0" : filter isOptArg (optRest opts))
+    forM_ (maybeToList (optMstgOut opts) ++ maybeToList (optBmstgOut opts)) $ \dir ->
+      liftIO (createDirectoryIfMissing True dir)
+    missing <- liftIO (filterM (fmap not . doesFileExist) (filter looksFileish (map unLoc files)))
+    unless (null missing) $ liftIO (usage ("missing input files: " ++ unwords missing))
+    targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) files
+    G.setTargets targets
+    -- Pre-depanal boundary: pragma flags are applied by T_FileArgs before
+    -- CPP/HsPp, so refuse there, before any pragma-driven preprocessing write.
+    installArtifactPhaseHook allowedBackend isoRoot
+    -- An OPTIONS_GHC pragma sets a refused flag in its module's own flags,
+    -- which the command line never shows. A module that does not parse is
+    -- left to the 'load'' error path below, which reports it.
+    --
+    -- Single dependency-analysis pass: 'G.depanalE' with diagnostics enabled
+    -- runs the downsweep once; 'Make.load'' below compiles that graph
+    -- directly instead of 'G.load' re-running the whole downsweep.
+    messager <- batchMessager
+    (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
+    let graph0 = if isEmptyMessages depErrs then Just graph else Nothing
+        -- Home file summaries indexed by module for the codegen hook:
+        -- one 'Map' lookup per compiled module instead of a linear graph scan.
+        summaryIndex =
+          Map.fromListWith (flip (++))
+            [(ms_mod ms, [ms]) | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
+    forM_ (maybe [] mgModSummaries graph0) $ \ms -> do
+      let refusedHere = refusedFlags (ms_hspp_opts ms)
+      unless (null refusedHere) $
+        liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused flags: " ++ unwords refusedHere))
+      let refusedBackendHere = refusedTargetBackend allowedBackend (ms_hspp_opts ms)
+      unless (null refusedBackendHere) $
+        liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused backend: " ++ unwords refusedBackendHere))
+      let refusedPathsHere = refusedArtifactPaths isoRoot (ms_hspp_opts ms)
+      unless (null refusedPathsHere) $
+        liftIO (usage (moduleNameString (ms_mod_name ms) ++ ": refused paths: " ++ unwords refusedPathsHere))
+    -- The codegen hook reads the same graph 'load'' compiles, so it
+    -- is installed after dependency analysis with the summary index.
+    installHook profile opts optArg summaryIndex pending failures
+    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
+    unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
+    -- The final MSTG documents are completed and written here, after the
+    -- whole batch compiled: one atomic write per requested projection.
+    when (G.succeeded res) $ do
+      hug <- hsc_HUG <$> getSession
+      held <- liftIO (readIORef pending)
+      forM_ (reverse held) $ \(name, this, imports, einput, direct, final) -> do
+        own <- liftIO (hashOf hug this)
+        deps <-
+          liftIO $
+            concat
+              <$> mapM
+                (\m -> maybe [] (\h -> [(moduleNameString (moduleName m), h)]) <$> hashOf hug m)
+                imports
+        case own of
+          Nothing -> liftIO (modifyIORef' failures ((name, ["no interface after compilation"]) :))
+          Just h -> do
+            let sortedDeps = nubSort deps
+                finalI = addIface final h sortedDeps
+            case (if optVerify opts then verifyCommute profile einput direct h deps else Right ()) of
+              Left msg -> liftIO (modifyIORef' failures ((name, [msg]) :))
+              Right () -> liftIO $ do
+                wroteMstg <- case optMstgOut opts of
+                  Just dir -> writeModule dir (name ++ ".mstg") (freezeText finalI) >> pure True
+                  Nothing -> pure False
+                wroteBmstg <- case optBmstgOut opts of
+                  Just dir -> writeModule dir (name ++ ".bmstg") (freezeBinary finalI) >> pure True
+                  Nothing -> pure False
+                when (optDump opts) (hPutStrLn stderr (show finalI))
+                when (wroteMstg || wroteBmstg || optDump opts) (modifyIORef' written (name :))
+    finalGraph <- G.getModuleGraph
+    pure (res, map (moduleNameString . ms_mod_name) (mgModSummaries finalGraph))
+  unless (G.succeeded ok) (exitWith (ExitFailure 1))
+  fails <- readIORef failures
+  forM_ (reverse fails) $ \(m, msgs) -> forM_ msgs $ \msg -> hPutStrLn stderr ("ghc-stg-to-mstg: " ++ m ++ ": " ++ msg)
+  docs <- readIORef written
+  let doneSet = Set.fromList docs `Set.union` Set.fromList (map fst fails)
+      missing = filter (`Set.notMember` doneSet) compiled
+  forM_ missing $ \m -> hPutStrLn stderr ("ghc-stg-to-mstg: " ++ m ++ ": no MSTG module was written")
+  when (not (null fails) || not (null missing)) (exitWith (ExitFailure 3))
+  hPutStrLn stderr ("ghc-stg-to-mstg: wrote " ++ show (length docs) ++ " modules: " ++ unwords (sort docs))
+
+-- | @-O@, @-O0@, @-O1@, @-O2@: the arguments that select an optimisation level.
+isOptArg :: String -> Bool
+isOptArg a = a == "-O" || (take 2 a == "-O" && all (`elem` ['0' .. '9']) (drop 2 a) && length a > 2)
+
+-- | A leftover target that names a file (rather than a module): it must exist.
+looksFileish :: String -> Bool
+looksFileish f = "/" `isInfixOf` f || any (`isSuffixOf` f) [".hs", ".lhs", ".hsig", ".hs-boot"]
+
+nubSort :: Ord a => [a] -> [a]
+nubSort = concatMap (take 1) . group . sort
+
+-- | Every general flag that is on, by GHC's Show name, sorted.
+-- GeneralFlag has Show and Enum but no Ord in the pinned GHC: sort by name.
+generalFlagsOn :: DynFlags -> [String]
+generalFlagsOn df = nubSort [show f | f <- [toEnum 0 ..], gopt f df]
+
+-- | The module's LFInfo derived from the actual post-STG bindings using the
+-- pinned pure STG-to-Cmm helpers, exactly like the @--jstg-only@ route. Cmm
+-- lowering is still skipped, so CAF/SRT/IPE facts remain conservative.
+stgLFInfos :: Platform -> [CgStgTopBinding] -> ModuleLFInfos
+stgLFInfos platform = mkNameEnv . concatMap lfInfos
+  where
+    lfInfos = \case
+      StgTopLifted (StgNonRec binder rhs) -> [(idName binder, stgRhsLFInfo platform binder rhs)]
+      StgTopLifted (StgRec bindings) ->
+        [(idName binder, stgRhsLFInfo platform binder rhs) | (binder, rhs) <- bindings]
+      StgTopStringLit binder _ -> [(idName binder, mkLFStringLit)]
+
+stgRhsLFInfo :: Platform -> Id -> CgStgRhs -> LambdaFormInfo
+stgRhsLFInfo platform binder = \case
+  StgRhsClosure fvs _ update args _ _ ->
+    assertPpr (isEmptyDVarSet fvs) (text "fvs:" <+> ppr fvs) $
+      if null args
+        then mkLFThunk (idType binder) TopLevel [] update
+        else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
+  StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
