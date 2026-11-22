@@ -91,6 +91,7 @@ usageString :: String
 usageString =
   "usage: jvm-unknown-java25-ghc [--daemon|--no-daemon|--daemon-serve|--daemon-status|--daemon-stop]"
     ++ " [--socket PATH] [--daemon-cores K] [--idle-timeout-ms MS]"
+    ++ " [--eval-cas --cas-dir DIR [--sandbox DIR] [--fuel N] [--alloc BYTES] [--wall-ms MS] < requests.txt]"
     ++ " [--prune] [-O0|-O1|-O2] [--frontend-cotune|--no-frontend-cotune] [-E | -c] [-cpp] [-DDEF ...] [-UUND ...] [-optPARG ...]"
     ++ " [-x LANG] [-fjvm-target=N] [-fjvm-cp PATH]"
     ++ " [--cabal-jvm-sources F.cabal | --cabal-file F.cabal]"
@@ -2812,10 +2813,47 @@ main = do
                 then runDaemonClientCompile findRepoRoot (daemonCfg { dcRemainingArgs = normRemArgs })
                 else runDirectCli normRemArgs
 
+-- | Slice 2 (ADR 0031): @--eval-cas@ hot-evaluation forwarding.
+-- True when the client asks for the persistent CAS hot evaluator instead
+-- of a one-shot compilation.
+isEvalCas :: [String] -> Bool
+isEvalCas = ("--eval-cas" `elem`)
+
+-- | Slice 2 (ADR 0031): forward to the JVM hot-evaluation worker
+-- (@ghcjvm.compiler.cas.CasHotEvalWorker@), inheriting stdin so the
+-- persistent @DOC_PATH [TARGET] [ARGS...]@ request loop stays alive.
+-- The classpath defaults to the worktree @.build@ outputs and honours
+-- @GHC_JVM_CP@ when set.
+runEvalCas :: [String] -> IO ()
+runEvalCas args = do
+  let rest = filter (/= "--eval-cas") args
+  mJava <- findExecutable "java"
+  case mJava of
+    Nothing -> die "jvm-unknown-java25-ghc: --eval-cas needs a `java` executable on PATH"
+    Just java -> do
+      mCp <- lookupEnv "GHC_JVM_CP"
+      cwd <- getCurrentDirectory
+      let defCp = cwd </> ".build" </> "jvm" </> "rts"
+            ++ ":" ++ cwd </> ".build" </> "jvm" </> "compiler"
+          cp = case mCp of
+            Just v | not (null v) -> v
+            _ -> defCp
+          spec = (Process.proc java
+            ("-cp" : cp : "ghcjvm.compiler.cas.CasHotEvalWorker" : rest))
+            { Process.std_in = Process.Inherit
+            , Process.std_out = Process.Inherit
+            , Process.std_err = Process.Inherit
+            }
+      (_, _, _, h) <- Process.createProcess spec
+      code <- Process.waitForProcess h
+      case code of
+        ExitSuccess -> return ()
+        ExitFailure n -> exitWith (ExitFailure n)
+
 runDirectCli :: [String] -> IO ()
 runDirectCli args = do
   normArgs <- applyFrontendCotuneEnv args
-  case parseArgs normArgs of
+  if isEvalCas normArgs then runEvalCas normArgs else case parseArgs normArgs of
     Left "__help__" -> do
       putStrLn usageString
       exitSuccess

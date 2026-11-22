@@ -208,6 +208,9 @@ normalizeDaemonArgv ("--no-daemon" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--daemon-serve" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--daemon-status" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--daemon-stop" : rest) = normalizeDaemonArgv rest
+-- Slice 2 (ADR 0031): @--eval-cas@ is a direct-compile hot-evaluation mode,
+-- never a daemon-routed compile flag.
+normalizeDaemonArgv ("--eval-cas" : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ("--socket" : _ : rest) = normalizeDaemonArgv rest
 normalizeDaemonArgv ["--socket"] = []
 normalizeDaemonArgv ("--daemon-cores" : _ : rest) = normalizeDaemonArgv rest

@@ -7,6 +7,8 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.StringItem;
+import ghcjvm.compiler.cas.CasCondyEmitter;
+import ghcjvm.compiler.cas.CasStore;
 import ghcjvm.compiler.opt.JstgOpt;
 import ghcjvm.compiler.opt.OptCtx;
 import ghcjvm.rts.Json;
@@ -316,9 +318,10 @@ public final class Main {
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
       if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--cp")
-              || argv[i].equals("--emit-opt-jstg") || argv[i].equals("--stats-json"))
+              || argv[i].equals("--emit-opt-jstg") || argv[i].equals("--stats-json")
+              || argv[i].equals("--cas-dir"))
           && i + 1 < argv.length) {
-        i++; // An output filename, boot-docs directory, --cp, or opt output path is not an option.
+        i++; // An output filename, boot-docs directory, --cp, opt output path, or CAS dir is not an option.
       } else if (argv[i].equals("--trace-phases")) {
         trace = new Trace(System.err);
         break;
@@ -339,6 +342,10 @@ public final class Main {
     List<Path> cpEntries = new ArrayList<>();
     boolean requireEntry = false;
     Path recordTargets = null;
+    // Slice 2 (ADR 0031): linkage mode (default aot: zero change to the JAR
+    // path) plus the content-addressed store directory for cas-condy.
+    String linkMode = "aot";
+    Path casDir = null;
     // Wave 28B: CLI overrides over the ghcjvm.opt.* properties.
     OptSettings base = OptSettings.current();
     String optSpec = base.spec;
@@ -395,6 +402,22 @@ public final class Main {
           return usage("--stats-json needs a file");
         }
         statsJson = Path.of(value);
+      } else if (argv[i].startsWith("--link-mode=")) {
+        String value = argv[i].substring("--link-mode=".length());
+        if (!value.equals("aot") && !value.equals("cas-condy")) {
+          return usage("--link-mode wants aot or cas-condy, got " + value);
+        }
+        linkMode = value;
+      } else if (argv[i].equals("--link-mode")) {
+        return usage("--link-mode needs a value (aot or cas-condy)");
+      } else if (argv[i].equals("--cas-dir") && i + 1 < argv.length) {
+        casDir = Path.of(argv[++i]);
+      } else if (argv[i].startsWith("--cas-dir=")) {
+        String value = argv[i].substring("--cas-dir=".length());
+        if (value.isEmpty()) {
+          return usage("--cas-dir needs a directory");
+        }
+        casDir = Path.of(value);
       } else if (argv[i].startsWith("--")) {
         return usage("unknown option " + argv[i]);
       } else {
@@ -403,6 +426,14 @@ public final class Main {
     }
     if (jar == null || docs.isEmpty()) {
       return usage("--jar and at least one document are required");
+    }
+    // Slice 2 (ADR 0031): cas-condy populates the content-addressed store in
+    // addition to the identical JAR; it needs an explicit store directory.
+    if (linkMode.equals("cas-condy") && casDir == null) {
+      return usage("--link-mode=cas-condy needs --cas-dir <DIR>");
+    }
+    if (casDir != null && linkMode.equals("aot")) {
+      return usage("--cas-dir needs --link-mode=cas-condy");
     }
     if (recordTargets != null) {
       String collision = findRecordCollision(jar, docs, bootDirs, recordTargets);
@@ -443,6 +474,13 @@ public final class Main {
         }
         Files.writeString(statsJson, stats.renderJson(), StandardCharsets.UTF_8);
       }
+      // Slice 2 (ADR 0031): cas-condy populates the content-addressed store
+      // after the identical JAR write. The JAR path above is untouched by the
+      // mode flag, so --link-mode=aot and --link-mode=cas-condy emit
+      // byte-identical JARs for identical inputs.
+      if (linkMode.equals("cas-condy")) {
+        populateCasStore(bootDirs, docs, casDir, opt);
+      }
       return 0;
     } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
       System.err.println("ghc-jvm-compiler: " + e.getMessage());
@@ -463,8 +501,113 @@ public final class Main {
     System.err.println("ghc-jvm-compiler: " + message);
     System.err.println(
         "usage: ghcjvm.compiler.Main [--require-entry] [--opt-jstg[=SPEC]] [--emit-opt-jstg=DIR]"
-            + " [--stats-json=FILE] [--cp CP] --jar OUT.jar DOC.jstg.json...");
+            + " [--stats-json=FILE] [--cp CP] [--link-mode=aot|cas-condy] [--cas-dir=DIR]"
+            + " --jar OUT.jar DOC.jstg.json...");
     return 2;
+  }
+
+  /**
+   * Slice 2 (ADR 0031): compile one self-contained SCC mini-{@link Doc} to
+   * its JAR entries through the untouched {@code Codegen} path. This is the
+   * public seam {@code ghcjvm.compiler.cas} uses: {@code Codegen} stays
+   * package-private, and {@code Codegen.Failure} (also package-private) is
+   * mapped to {@link Json.Refused} here so callers outside this package can
+   * handle it. The single-module program keeps admission semantics identical
+   * to full-module compilation.
+   */
+  public static Map<String, byte[]> compileSccMiniDoc(Doc miniDoc)
+      throws IOException, Json.Refused {
+    java.util.Objects.requireNonNull(miniDoc, "miniDoc");
+    Map<String, Doc> program = new LinkedHashMap<>();
+    program.put(miniDoc.module(), miniDoc);
+    return compileSccMiniDocs(program).get(miniDoc.module());
+  }
+
+  /**
+   * Slice 2 (ADR 0031): compile a family of SCC mini-{@link Doc}s against one
+   * shared admission program, returning per-module JAR entries. Cross-SCC
+   * references resolve as ordinary cross-module imports (admitted, never
+   * refused), so every SCC emits its faithful code plus the import linkage
+   * the weaver then re-roots to {@code CasLinkBootstrap}. Additive seam:
+   * {@code Codegen} itself is untouched.
+   */
+  public static Map<String, Map<String, byte[]>> compileSccMiniDocs(
+      Map<String, Doc> program) throws IOException, Json.Refused {
+    java.util.Objects.requireNonNull(program, "program");
+    return compileSccMiniDocs(program, program.keySet());
+  }
+
+  /**
+   * Slice 2 (ADR 0031): admit the whole mini-doc family as one program but
+   * run {@code Codegen} for {@code targets} only. Incremental links admit
+   * recompiled SCCs against the full family (hits included), so a
+   * downstream mutation still resolves its unchanged dependencies; cache hits
+   * skip {@code Codegen} completely.
+   */
+  public static Map<String, Map<String, byte[]>> compileSccMiniDocs(
+      Map<String, Doc> program, java.util.Set<String> targets)
+      throws IOException, Json.Refused {
+    java.util.Objects.requireNonNull(program, "program");
+    java.util.Objects.requireNonNull(targets, "targets");
+    Admission admission;
+    try {
+      admission = Admission.forFrozenProgram(new LinkedHashMap<>(program));
+    } catch (Admission.Inconsistent e) {
+      throw new Json.Refused("cas scc program: " + e.getMessage());
+    }
+    Map<String, Map<String, byte[]>> out = new LinkedHashMap<>();
+    for (Doc miniDoc : program.values()) {
+      if (!targets.contains(miniDoc.module())) {
+        continue;
+      }
+      try {
+        out.put(miniDoc.module(),
+            compileModule(admission, miniDoc, null, null, null, null, null, null));
+      } catch (Codegen.Failure f) {
+        throw new Json.Refused("cas scc " + miniDoc.module() + ": " + f.getMessage());
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Slice 2 (ADR 0031): populate the content-addressed store for
+   * {@code --link-mode=cas-condy} after the identical JAR write. Reads the
+   * same boot plus user documents through the same {@code JstgOpt} seam as
+   * compilation, then links each document per-SCC into {@code casDir}.
+   * Linking is per document: cross-document references carry no DepSlot and
+   * refuse admission in the mini-doc loudly but non-fatally (the identical
+   * JAR path is unaffected); single-document candidate families link fully.
+   */
+  static void populateCasStore(
+      List<Path> bootDirs, List<Path> docs, Path casDir, OptSettings opt)
+      throws IOException, Json.Refused {
+    CasStore store = CasStore.at(casDir);
+    List<Path> all = new ArrayList<>();
+    for (Path bootDir : bootDirs) {
+      try (var stream = Files.list(bootDir)) {
+        stream
+            .filter(p -> p.getFileName().toString().endsWith(".jstg.json"))
+            .sorted()
+            .forEach(all::add);
+      }
+    }
+    all.addAll(docs);
+    OptCtx ctx = opt == null ? new OptCtx(false, 4) : opt.newCtx();
+    String spec = opt == null ? "default" : opt.spec;
+    for (Path p : all) {
+      Doc d = Reader.read(Files.readAllBytes(p));
+      try {
+        d = JstgOpt.run(d, spec, ctx);
+      } catch (RuntimeException e) {
+        throw new Json.Refused(p.getFileName() + ": opt " + spec + " refused: " + e.getMessage());
+      }
+      try {
+        CasCondyEmitter.linkDoc(d, store);
+      } catch (IOException e) {
+        throw new Json.Refused(p.getFileName() + ": cas link failed: " + e.getMessage());
+      }
+    }
   }
 
   /** Compile documents to JAR entries: entry name to bytes. */

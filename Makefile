@@ -1092,6 +1092,10 @@ check-cas-slice1: rts-build-fast compiler-build-fast compiler-test-build-fast ch
 	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.WaveCasSlice1MstgHasherCheck
 	@"$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check" --java-cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test"
 
+.PHONY: check-cas-slice2
+check-cas-slice2: rts-build-fast compiler-build-fast compiler-test-build-fast ## CAS Slice 2: ADR 0031 Loader.check, --link-mode=cas-condy parity, 5000-mutation weak hidden-class GC unloading, and AOT byte-identity
+	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.cas.WaveCasSlice2CondyHotEvalCheck
+
 .PHONY: check-cas-slice3
 check-cas-slice3: rts-build-fast rts-test-build-fast ## CAS Slice 3: Info.lexicalCostCenterId (0B/Thunk), Fiber causal JFR telemetry, and pre-claim SpaceLeakDetectedEvent (default + fastRuntime)
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WaveCasSlice3CausalJfrCheck
