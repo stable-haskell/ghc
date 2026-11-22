@@ -52,7 +52,8 @@
 --   float\/double bits ride the word lane (numeric float conversions
 --   use 'CBitCast', which is not a pointer cast); heap references
 --   ride the pointer lane as first-class opaque 'TyPtr'. The idle lane
---   is zeroed, so uninitialized malloc memory is never observable.
+--   is zeroed, so uninitialized nursery-slab memory is never observable
+--   (every slab and large object comes from zeroed 'calloc').
 -- * No instruction or constant ever converts between pointers and
 --   integers for heap traffic: 'CPtrToInt'\/'CIntToPtr' survive only in
 --   the explicit user-primop paths (@minusAddr#@, @addr2Int#@,
@@ -496,6 +497,7 @@ rtsInterface = Map.fromList
   , entry "llvm.trap" TyVoid [] CCC
   , entry "mstg.abort" TyVoid [] CCFast
   , entry "mstg.alloc" TyPtr [i64] CCFast
+  , entry "mstg.allocSlow" TyPtr [i64] CCFast
   , entry "mstg.forceThunk" TyPtr [TyPtr] CCFast
   , entry "mstg.itos" TyPtr [i64, TyPtr] CCFast
   , entry "mstg.showWord" TyPtr [i64, TyPtr] CCFast
@@ -1881,8 +1883,14 @@ lowerVal ctx expr = case expr of
   AstApp callee [] -> do
     found <- lookupEnv callee
     case found of
-      Just (EVFun name sig [])
-        | null (sigParams sig) -> callWith ctx name sig []
+      -- A zero-argument call supplies only the callee's captured
+      -- leading parameters (no explicit actuals): this is exactly a
+      -- jump to a nullary local function or join point. Anything else
+      -- (a function expecting explicit arguments) stays a loud
+      -- 'lowerVar' refusal, as before.
+      Just (EVFun name sig freevals)
+        | sigParams sig == map snd freevals ->
+            callWith ctx name sig freevals
       _ -> lowerVar callee
   AstApp callee args -> lowerApp ctx callee args
   AstLit lit -> eitherFail (litConst lit)
@@ -2115,13 +2123,19 @@ checkNonRecSelf binder free =
     else pure ()
 
 -- | Nonrecursive single binding: functions become callable references,
--- thunks are allocated, constructors are built inline.
+-- thunks are allocated, constructors are built inline. A nullary
+-- @jumped-to@ closure is a join point (never a heap value: every
+-- occurrence jumps to it), so it lowers exactly like a function --
+-- direct @fastcc@ code with captured free variables as leading
+-- parameters, zero heap allocation -- instead of a thunk object. Any
+-- value-position use of such a binder still fails loudly in
+-- 'lowerVar', so a non-jump occurrence can never miscompile.
 lowerLocalBind :: Ctx -> AstBind -> M ()
 lowerLocalBind ctx (AstBind binder rhs) = case rhs of
-  AstClosure _ _ free args body _ _ -> do
+  AstClosure update _ free args body _ _ -> do
     checkNonRecSelf binder free
     resultTys <- rhsTypes ctx [] rhs
-    if null args
+    if null args && update /= "jumped-to"
       then do
         codeName <- fresh "let.thunk"
         caps <- resolveCaptured ctx free
@@ -2224,13 +2238,18 @@ memberInfo ctx members types (AstBind binder rhs) = do
     Nothing ->
       lowerFail "MstgToLlvmBitcode: internal: member type lost"
   case rhs of
-    AstClosure _ _ free args body _ _ -> do
+    AstClosure update _ free args body _ _ -> do
       codeName <- fresh "let.rec"
       caps <- resolveCaptured ctx [f | f <- free, f `notElem` members]
       paramTys <- mapM argRepType args
       let sig = Sig (concatMap captureTypes caps ++ paramTys) (tupleOf resultTys)
+      -- A nullary @jumped-to@ member is a (possibly recursive) join
+      -- point, not a thunk: it becomes a direct function, so
+      -- recursive join loops lower to direct calls with zero heap
+      -- allocation. Any value-position use still fails loudly.
       pure
-        (Member binder codeName sig resultTys caps args body (null args))
+        (Member binder codeName sig resultTys caps args body
+          (null args && update /= "jumped-to"))
     AstConRhs {} ->
       lowerFail "MstgToLlvmBitcode: internal: recursive constructor survived"
 
@@ -3990,25 +4009,130 @@ mstgAbort = mkFunc "mstg.abort" LInternal CCFast TyVoid [] [] [ANoreturn] blocks
           ]
       ]
 
--- | Checked fresh allocator: @noalias@ return, traps on exhaustion.
--- The only call sites carrying @noalias@ in generated code.
+-- | Bump-pointer nursery inline fast path (@alwaysinline@, @noalias@
+-- return): align the request up to 8 bytes with pure @i64@ arithmetic,
+-- refuse the @null@ nursery without ever forming a @null@-based GEP,
+-- then bump @mstg.hp@ toward @mstg.hp_lim@ with 100% opaque-@ptr@
+-- operations (zero @ptrtoint@\/@inttoptr@\/pointer-@bitcast@). The
+-- slow path delegates to the @noinline@ cold refiller
+-- '@mstg.allocSlow@, which LLVM's inliner + @SROA@ + @GVN@ + @LICM@
+-- inline directly into recursive and loop bodies.
+-- The only call sites carrying @noalias@ in generated code are this
+-- fast path's return and the slow path's return (fresh objects).
 mstgAlloc :: LlvmFunc
-mstgAlloc = mkFunc "mstg.alloc" LInternal CCFast TyPtr [(i64, [])] [ANoAlias] [] blocks
+mstgAlloc =
+  mkFunc "mstg.alloc" LInternal CCFast TyPtr [(i64, [])] [ANoAlias]
+    [AAlwaysInline] blocks
   where
-    mallocTy = TyFun TyPtr [i64] False
     nullPtr = ValConstTy TyPtr ConstNull
+    slowTy = TyFun TyPtr [i64] False
     blocks =
       [ LlvmBlock "entry"
-          [ ICall TailNone CCC mallocTy (ValGlobal "malloc") [ValArg 0] []
-          , ICmp ICmpEq TyPtr (ValTmp 0) nullPtr
-          , ICondBr (ValTmp 1) "fail" "ok"
+          [ IBinop BAdd [] i64 (ValArg 0) (intConst i64 7)
+          , IBinop BAnd [] i64 (ValTmp 0) (intConst i64 (-8))
+          , ILoad TyPtr (ValGlobal "mstg.hp") (Just 8) False
+          , ILoad TyPtr (ValGlobal "mstg.hp_lim") (Just 8) False
+          , ICmp ICmpEq TyPtr (ValTmp 2) nullPtr
+          , ICondBr (ValTmp 4) "slow" "notnull"
           ]
-      , LlvmBlock "fail"
-          [ ICall TailNone CCFast (TyFun TyVoid [] False) (ValGlobal "mstg.abort") [] []
+      , LlvmBlock "notnull"
+          [ IGetElementPtr True (TyInt 8) (ValTmp 2)
+              [ValTmp 1]
+          , ICmp ICmpUgt TyPtr (ValTmp 5) (ValTmp 3)
+          , ICondBr (ValTmp 6) "slow" "fast"
+          ]
+      , LlvmBlock "fast"
+          [ IStore (ValTmp 5) (ValGlobal "mstg.hp") (Just 8) False
+          , IRet (Just (TyPtr, ValTmp 2))
+          ]
+      , LlvmBlock "slow"
+          [ ICall TailNone CCFast slowTy (ValGlobal "mstg.allocSlow")
+              [ValTmp 1] []
+          , IRet (Just (TyPtr, ValTmp 7))
+          ]
+      ]
+
+-- | Nursery slab size (8 MiB, zeroed via @calloc@) and large-object
+-- cutoff (1 MiB, allocated directly without disturbing the slab).
+nurserySlabBytes, nurseryLargeCutoff :: Integer
+nurserySlabBytes = 8388608
+nurseryLargeCutoff = 1048576
+
+-- | Module-internal bump-nursery cursor and limit (@dso_local global
+-- ptr null, align 8@). Mutable globals holding opaque pointers with
+-- @null@ initializers: zero casts, zero prefix data.
+nurseryHp, nurseryHpLim :: LlvmGlobal
+nurseryHp = LlvmGlobal
+  { globName = "mstg.hp"
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyPtr
+  , globInit = Just ConstNull
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+nurseryHpLim = LlvmGlobal
+  { globName = "mstg.hp_lim"
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyPtr
+  , globInit = Just ConstNull
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
+-- | Cold block refiller (@noinline@, @noalias@ return): large objects
+-- (> 1 MiB) allocate directly via @calloc@ without disturbing the
+-- current slab; otherwise a fresh zeroed 8 MiB slab is installed as
+-- the new nursery and its base returned. Every pointer stays opaque
+-- (@getelementptr i8@ + @load@\/@store ptr@ only); exhaustion traps
+-- via '@mstg.abort@. Zeroed slabs preserve the module's existing
+-- zero-init invariant (uninitialized memory is never observable).
+mstgAllocSlow :: LlvmFunc
+mstgAllocSlow =
+  mkFunc "mstg.allocSlow" LInternal CCFast TyPtr [(i64, [])] [ANoAlias]
+    [ANoInline] blocks
+  where
+    nullPtr = ValConstTy TyPtr ConstNull
+    callocTy = TyFun TyPtr [i64, i64] False
+    abortTy = TyFun TyVoid [] False
+    blocks =
+      [ LlvmBlock "entry"
+          [ ICmp ICmpUgt i64 (ValArg 0) (intConst i64 nurseryLargeCutoff)
+          , ICondBr (ValTmp 0) "large" "refill"
+          ]
+      , LlvmBlock "large"
+          [ ICall TailNone CCC callocTy (ValGlobal "calloc")
+              [intConst i64 1, ValArg 0] []
+          , ICmp ICmpEq TyPtr (ValTmp 1) nullPtr
+          , ICondBr (ValTmp 2) "abort" "large.ok"
+          ]
+      , LlvmBlock "large.ok"
+          [ IRet (Just (TyPtr, ValTmp 1)) ]
+      , LlvmBlock "refill"
+          [ ICall TailNone CCC callocTy (ValGlobal "calloc")
+              [intConst i64 1, intConst i64 nurserySlabBytes] []
+          , ICmp ICmpEq TyPtr (ValTmp 3) nullPtr
+          , ICondBr (ValTmp 4) "abort" "refill.ok"
+          ]
+      , LlvmBlock "refill.ok"
+          [ IGetElementPtr True (TyInt 8) (ValTmp 3) [ValArg 0]
+          , IGetElementPtr True (TyInt 8) (ValTmp 3)
+              [intConst i64 nurserySlabBytes]
+          , IStore (ValTmp 5) (ValGlobal "mstg.hp") (Just 8) False
+          , IStore (ValTmp 6) (ValGlobal "mstg.hp_lim") (Just 8) False
+          , IRet (Just (TyPtr, ValTmp 3))
+          ]
+      , LlvmBlock "abort"
+          [ ICall TailNone CCFast abortTy (ValGlobal "mstg.abort") [] []
           , IUnreachable
           ]
-      , LlvmBlock "ok"
-          [ IRet (Just (TyPtr, ValTmp 0)) ]
       ]
 
 -- | Single-threaded memoizing thunk forcing with update-on-first-force.
@@ -4452,11 +4576,11 @@ lowerDocWithLayout layout mainOverride doc =
       st <- M $ \s -> Right (s, s)
       let funcs =
             [mallocDecl, trapDecl, putcharDecl, callocDecl, ecvtDecl, strtodDecl]
-              ++ [mstgAbort, mstgAlloc, mstgForce, printU64, printI64]
+              ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
               ++ stFuncs st
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule mstgTriple mstgDataLayout (astUnit doc ++ "." ++ astModule doc) (stGlobals st ++ gotTables layout bindTops) [] funcs False
+            LlvmModule mstgTriple mstgDataLayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the

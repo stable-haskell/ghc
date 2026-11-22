@@ -44,7 +44,7 @@ module Main (main) where
 
 import Control.Monad (unless, when)
 import Data.Either (isLeft)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import Jstg.Json (JVal (..))
 import MstgToLlvmBitcode (normalizeDocVersion)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
@@ -665,6 +665,62 @@ benchTest l21 llc = do
       return (and [ok1, ok2, ok3, ok4, ok5, ok6])
 
 -- ---------------------------------------------------------------------------
+-- * Nursery bump-allocator check (zero-cast inline fast path)
+-- ---------------------------------------------------------------------------
+
+-- | The bump nursery must lower to module-internal @mstg.hp@ /
+-- @mstg.hp_lim@ globals, an @alwaysinline mstg.alloc@ fast path that
+-- calls the @noinline mstg.allocSlow@ refiller (never @malloc@
+-- per-object), with pure opaque-@ptr@ arithmetic only. This is the
+-- regression that pins WO32: per-object @malloc@ must never return.
+nurseryCheck :: FilePath -> FilePath -> IO Bool
+nurseryCheck llvmDis bc = do
+  exists <- doesFileExist bc
+  haveBc <- check "nursery: scalar .bc exists" (return exists)
+  if not haveBc
+    then return False
+    else do
+      (code, ll, err) <- readProcessWithExitCode llvmDis ["-o", "-", bc] ""
+      if not (isOk code)
+        then do
+          hPutStrLn stderr ("llvm-dis failed on " ++ bc ++ ": " ++ take 500 err)
+          report "nursery: disassembles" False
+        else do
+          let has needle = needle `isInfixOf` ll
+              allocBody = takeWhile (not . isDefine) . drop 1 . dropWhile (not . isAllocDefine) $ lines ll
+              isAllocDefine l = "define " `isInfixOf` l && "@mstg.alloc(" `isInfixOf` l
+              isDefine l = "define " `isInfixOf` l
+              noMallocInAlloc = not (any ("@malloc" `isInfixOf`) allocBody)
+              callsSlowInAlloc = any ("@mstg.allocSlow" `isInfixOf`) allocBody
+          ok1 <- check "nursery: @mstg.hp global present" $
+            return (has "@mstg.hp =" && has "@mstg.hp_lim =")
+          ok2 <- check "nursery: mstg.alloc is alwaysinline" $
+            return (hasAttrFor "mstg.alloc" "alwaysinline" (lines ll))
+          ok3 <- check "nursery: mstg.allocSlow is noinline" $
+            return (hasAttrFor "mstg.allocSlow" "noinline" (lines ll))
+          ok4 <- check "nursery: mstg.alloc calls allocSlow, never malloc" $
+            return (callsSlowInAlloc && noMallocInAlloc)
+          ok5 <- check "nursery: opaque-ptr bump arithmetic present" $
+            return (has "getelementptr inbounds i8, ptr" && has "icmp ugt ptr")
+          return (and [ok1, ok2, ok3, ok4, ok5])
+  where
+    -- | True iff @define ... @fname(...) #n@ names a group whose
+    -- @attributes #n = { ... }@ line mentions @attr@ (this is how
+    -- @llvm-dis@ renders function attributes).
+    hasAttrFor :: String -> String -> [String] -> Bool
+    hasAttrFor fname attr lns = case [n | l <- lns, Just n <- [defineGroup l]] of
+      (n : _) ->
+        any (\l -> ("attributes #" ++ n ++ " =") `isPrefixOf` l && attr `isInfixOf` l) lns
+      [] -> False
+      where
+        defineGroup l
+          | "define " `isInfixOf` l && ("@" ++ fname ++ "(") `isInfixOf` l =
+              case reverse (words l) of
+                ("{":tok:_) -> Just (dropWhile (== '#') tok)
+                _ -> Nothing
+          | otherwise = Nothing
+
+-- ---------------------------------------------------------------------------
 -- * Main
 -- ---------------------------------------------------------------------------
 
@@ -705,7 +761,8 @@ main = do
   okSharing <- differentialTest drv extra prod l21 l16 clang
     "sharing" "Main.hs" sharingSrc sharingExpected
   okBench <- benchTest l21 llc
-  let ok = and [okVer, okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench]
+  okNursery <- nurseryCheck (l16 </> "llvm-dis") (tmpRoot </> "scalar" </> "out" </> "Main.bc")
+  let ok = and [okVer, okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery]
   _ <- report "OVERALL" ok
   if ok
     then exitSuccess
