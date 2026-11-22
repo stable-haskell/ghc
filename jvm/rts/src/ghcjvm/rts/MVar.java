@@ -683,7 +683,14 @@ public final class MVar implements Blocker {
   }
 
   private int putSlow(Fiber f, Object v) {
-    if (trace != StmTxn.NO_TRACE) {
+    // W35B: volatile-gated monitor-only pre-claim. A flat EMPTY word implies
+    // waiter-free by the queue invariant, so one monitor acquisition publishes
+    // instead of RtsLock + monitor when the lock-free fast path lost a race
+    // but the cell is still flat. A Contended (or FULL) pre-read skips
+    // straight to the RtsLock loop — no extra monitor trip on the hot
+    // contended hand-off path. The CAS (never a blind store) keeps the zero
+    // lost-wakeup argument exact.
+    if (state == EMPTY) {
       synchronized (this) {
         if (state == EMPTY && STATE.compareAndSet(this, EMPTY, v)) {
           note("mvar-put");
@@ -753,11 +760,16 @@ public final class MVar implements Blocker {
   }
 
   private int takeSlow(Fiber f) {
-    if (trace != StmTxn.NO_TRACE) {
+    // W35B: volatile-gated monitor-only pre-claim, mirroring putSlow: a flat
+    // FULL word implies waiter-free, so one monitor acquisition takes instead
+    // of RtsLock + monitor. Contended/EMPTY pre-reads skip to the RtsLock
+    // loop with no extra monitor trip.
+    Object pre = state;
+    if (pre != EMPTY && !(pre instanceof Contended)) {
       synchronized (this) {
-        Object s = state;
-        if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
-          f.r[0] = decode(s);
+        Object s2 = state;
+        if (s2 != EMPTY && !(s2 instanceof Contended) && STATE.compareAndSet(this, s2, EMPTY)) {
+          f.r[0] = decode(s2);
           f.r[1] = null;
           note("mvar-take");
           return Abi.CONTINUE;
@@ -1160,11 +1172,16 @@ public final class MVar implements Blocker {
   }
 
   private int readSlow(Fiber f) {
-    if (trace != StmTxn.NO_TRACE) {
+    // W35B: volatile-gated monitor-only pre-read for production as well as
+    // traced cells: a flat FULL word delivers with one monitor instead of
+    // RtsLock + monitor (reads never consume, so no CAS is needed). Same
+    // trace lines and bank writes.
+    Object pre = state;
+    if (pre != EMPTY && !(pre instanceof Contended)) {
       synchronized (this) {
-        Object s = state;
-        if (s != EMPTY && !(s instanceof Contended)) {
-          f.r[0] = decode(s);
+        Object s2 = state;
+        if (s2 != EMPTY && !(s2 instanceof Contended)) {
+          f.r[0] = decode(s2);
           f.r[1] = null;
           note("mvar-read");
           return Abi.CONTINUE;
@@ -1243,17 +1260,23 @@ public final class MVar implements Blocker {
   }
 
   private int tryPutSlow(Fiber f, Object v) {
-    if (trace != StmTxn.NO_TRACE) {
+    // W35B: volatile-gated monitor-only pre-claim for production as well as
+    // traced cells. Flat FULL fails without installing a Contended episode
+    // (the RtsLock loop would install one just to report failure); flat EMPTY
+    // claims with one monitor instead of RtsLock + monitor. Same trace lines
+    // and result-bank writes as the loop on every path.
+    Object pre = state;
+    if (pre == EMPTY || !(pre instanceof Contended)) {
       synchronized (this) {
-        Object s = state;
-        if (s == EMPTY) {
+        Object s2 = state;
+        if (s2 == EMPTY) {
           if (STATE.compareAndSet(this, EMPTY, v)) {
             consumePut(f);
             f.w[0] = 1;
             note("mvar-try-put");
             return Abi.CONTINUE;
           }
-        } else if (!(s instanceof Contended)) {
+        } else if (!(s2 instanceof Contended)) {
           consumePut(f);
           f.w[0] = 0;
           note("mvar-try-put-fail");
@@ -1365,16 +1388,20 @@ public final class MVar implements Blocker {
   }
 
   private int tryTakeSlow(Fiber f) {
-    if (trace != StmTxn.NO_TRACE) {
+    // W35B: volatile-gated monitor-only pre-claim for production as well as
+    // traced cells: flat EMPTY fails and flat FULL claims with one monitor
+    // instead of RtsLock + monitor. Same trace lines and bank writes.
+    Object pre = state;
+    if (pre == EMPTY || !(pre instanceof Contended)) {
       synchronized (this) {
-        Object s = state;
-        if (s == EMPTY) {
+        Object s2 = state;
+        if (s2 == EMPTY) {
           f.w[0] = 0;
           note("mvar-try-take-fail");
           return Abi.CONTINUE;
         }
-        if (!(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
-          f.r[0] = decode(s);
+        if (!(s2 instanceof Contended) && STATE.compareAndSet(this, s2, EMPTY)) {
+          f.r[0] = decode(s2);
           f.w[0] = 1;
           note("mvar-try-take");
           return Abi.CONTINUE;
@@ -1671,13 +1698,28 @@ public final class MVar implements Blocker {
     postWake(w);
   }
 
+  /**
+   * W35B: shared hand-off payload slot (register 0, boxed once). The old
+   * per-wake {@code Integer.valueOf(0)} paid a static call + cache probe on
+   * every hand-off of the hottest wake path.
+   */
+  private static final Integer HANDOFF_SLOT_ZERO = 0;
+
   /** Existing token/owner wake, with its payload already published under the lock. */
   private void postWake(Waiter w) {
     Fiber fiber = w.fiber;
     Object token = w.edge;
-    if (fiber.scheduler != null) {
-      fiber.scheduler.postToOwner(
-          fiber, new MessageHandOffComplete(fiber, token, Integer.valueOf(0)));
+    Scheduler sched = fiber.scheduler;
+    if (sched != null) {
+      // W35B: allocation-free direct wake first — on the uncontended
+      // single-capability dispatch shape this applies onto the run queue
+      // with no MessageHandOffComplete allocation and no inbox round-trip
+      // (FIFO + async-scrub gates live inside tryDirectHandoffWake). Any
+      // other shape falls through to the exact historical post.
+      if (sched.tryDirectHandoffWake(fiber, token)) {
+        return;
+      }
+      sched.postToOwner(fiber, new MessageHandOffComplete(fiber, token, HANDOFF_SLOT_ZERO));
     } else {
       fiber.blockedOn = null;
       fiber.waitToken = null;

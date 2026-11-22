@@ -995,6 +995,11 @@ public final class StmTxn {
 
   /** Read-set validation under the ordered commit locks (no condemned check). */
   boolean validateReads() {
+    // W35B: optimistic pre-lock validation (see readsStalePlain); a stale
+    // observation here implies the locked check would fail too.
+    if (readsStalePlain()) {
+      return false;
+    }
     if (overflowReads == null) {
       TVar a = null;
       TVar b = null;
@@ -1061,6 +1066,31 @@ public final class StmTxn {
     } finally {
       unlockAll(locked);
     }
+  }
+
+  /**
+   * W35B: lock-free staleness pre-check. True when a read snapshot already
+   * disagrees with the live version. TVar versions increase monotonically
+   * (every commit writes {@code expectedVersion + 1}, never reset), so a
+   * stale observation here implies the under-lock validation would fail too:
+   * aborting early only skips lock traffic, never a commit that could
+   * succeed. Callers still validate under the commit locks afterward
+   * (TOCTOU: a passing pre-check proves nothing).
+   */
+  private boolean readsStalePlain() {
+    for (int i = 0; i < inlineSize; i++) {
+      if (keyAt(i).version() != snapVerAt(i)) {
+        return true;
+      }
+    }
+    if (overflowReads != null) {
+      for (Map.Entry<TVar, TVar.Snapshot> e : overflowReads.entrySet()) {
+        if (e.getKey().version() != e.getValue().version) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Caller holds the ordered commit locks. True when every read snapshot still matches. */
@@ -1154,6 +1184,180 @@ public final class StmTxn {
   private static void unlockAll(List<TVar> order) {
     for (int i = order.size() - 1; i >= 0; i--) {
       order.get(i).commitLock.unlock();
+    }
+  }
+
+  /**
+   * W35B: carrier-safe flat lock-order scratch for 5-8 TVar transactions.
+   * The array is {@link ThreadLocal} (never migrates across carriers with a
+   * parked fiber: commit locks are only ever held across this synchronous
+   * commit, never across a park), nulled on release (INV-HEAP-002), and
+   * guarded by {@code inUse} so a reentrant commit transparently falls back
+   * to the allocating path instead of corrupting the array.
+   */
+  private static final int FLAT_SORT_CAP = 8;
+
+  private static final class LockSortScratch {
+    final TVar[] tvs = new TVar[FLAT_SORT_CAP];
+    boolean inUse;
+  }
+
+  private static final ThreadLocal<LockSortScratch> LOCK_SORT_SCRATCH =
+      ThreadLocal.withInitial(LockSortScratch::new);
+
+  private static LockSortScratch acquireScratch() {
+    LockSortScratch s = LOCK_SORT_SCRATCH.get();
+    if (s.inUse) {
+      return null;
+    }
+    s.inUse = true;
+    return s;
+  }
+
+  private static void releaseScratch(LockSortScratch s, int n) {
+    for (int i = 0; i < n; i++) {
+      s.tvs[i] = null;
+    }
+    s.inUse = false;
+  }
+
+  private static boolean containsRef(TVar[] out, int n, TVar tv) {
+    for (int i = 0; i < n; i++) {
+      if (out[i] == tv) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * W35B: fill {@code out} with the union read set (inline slots in insertion
+   * order, then overflow keys, deduped by {@code ==} — every write has a read
+   * entry) and insertion-sort it by {@code lockOrderId}. Flat linear scan,
+   * no map/set/list allocation. Returns the count, or -1 when more than
+   * {@code out.length} distinct TVars are present (caller keeps the general
+   * path; {@code out} may hold partial references — the caller nulls the
+   * whole array on release).
+   */
+  private int lockOrderFlat(TVar[] out) {
+    int n = 0;
+    int cap = out.length;
+    for (int i = 0; i < inlineSize; i++) {
+      if (n >= cap) {
+        return -1;
+      }
+      out[n++] = keyAt(i);
+    }
+    if (overflowReads != null) {
+      for (TVar tv : overflowReads.keySet()) {
+        if (containsRef(out, n, tv)) {
+          continue;
+        }
+        if (n >= cap) {
+          return -1;
+        }
+        out[n++] = tv;
+      }
+    }
+    if (overflowWrites != null) {
+      for (TVar tv : overflowWrites.keySet()) {
+        if (containsRef(out, n, tv)) {
+          continue;
+        }
+        if (n >= cap) {
+          return -1;
+        }
+        out[n++] = tv;
+      }
+    }
+    for (int i = 1; i < n; i++) {
+      TVar t = out[i];
+      long id = t.lockOrderId;
+      int j = i - 1;
+      while (j >= 0 && out[j].lockOrderId > id) {
+        out[j + 1] = out[j];
+        j--;
+      }
+      out[j + 1] = t;
+    }
+    return n;
+  }
+
+  /** Array variant of {@link #lockAll(List)}: same order, same unwind. */
+  private static void lockAll(TVar[] order, int n) {
+    int locked = 0;
+    try {
+      for (; locked < n; locked++) {
+        order[locked].commitLock.lock();
+      }
+    } catch (Throwable t) {
+      for (int i = locked - 1; i >= 0; i--) {
+        order[i].commitLock.unlock();
+      }
+      throw t;
+    }
+  }
+
+  /** Array variant of {@link #unlockAll(List)}. */
+  private static void unlockAll(TVar[] order, int n) {
+    for (int i = n - 1; i >= 0; i--) {
+      order[i].commitLock.unlock();
+    }
+  }
+
+  /**
+   * W35B: commit over a flat pre-sorted TVar array (5-8 TVar transactions):
+   * same ordered locking, optimistic revalidation, write application
+   * (payload-before-version) and deferred-wake protocol as
+   * {@link #commitUnderLocks}, without the union-set/lock-order
+   * allocations. The scratch array is nulled and released in {@code finally}
+   * on every path (INV-HEAP-002).
+   */
+  private Outcome commitUnderLocksFlat(Fiber fiber, LockSortScratch scratch, int n) {
+    TVar[] order = scratch.tvs;
+    try {
+      // W35B optimistic pre-lock validation (see readsStalePlain).
+      if (readsStalePlain()) {
+        note("stm-abort");
+        return Outcome.ABORTED;
+      }
+      List<TVar.Watch> deferred = null;
+      lockAll(order, n);
+      List<MessageWakeup> pending = null;
+      try {
+        if (!readsValidLocked()) {
+          note("stm-abort");
+          return Outcome.ABORTED;
+        }
+        for (int i = 0; i < n; i++) {
+          TVar tv = order[i];
+          if (!hasWrite(tv)) {
+            continue;
+          }
+          if (deferred == null && tv.hasWatchers()) {
+            deferred = new ArrayList<>(writeCount());
+          }
+          long expect = snapshotVersionOf(tv);
+          if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
+            note("stm-abort");
+            return Outcome.ABORTED;
+          }
+        }
+        note("stm-commit");
+        if (deferred != null && !deferred.isEmpty()) {
+          pending = new ArrayList<>();
+          TVar.collectRetryWakes(deferred, pending);
+        }
+      } finally {
+        unlockAll(order, n);
+      }
+      // D-028: owner wake posts only after the commit locks are released.
+      if (pending != null && !pending.isEmpty()) {
+        TVar.postRetryWakes(pending, trace);
+      }
+      return Outcome.COMMITTED;
+    } finally {
+      releaseScratch(scratch, n);
     }
   }
 
@@ -1252,6 +1456,18 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return finishInline(fiber);
     }
+    // W35B: 5-8 TVar transactions commit over carrier-safe flat scratch
+    // (linear scan + insertion sort on lockOrderId) without the
+    // IdentityHashMap/ArrayList union-set/lock-order allocations; larger
+    // transactions keep the exact general path.
+    LockSortScratch scratch = acquireScratch();
+    if (scratch != null) {
+      int n = lockOrderFlat(scratch.tvs);
+      if (n >= 0) {
+        return commitUnderLocksFlat(fiber, scratch, n);
+      }
+      releaseScratch(scratch, FLAT_SORT_CAP);
+    }
     List<TVar> locked = lockOrder();
     // W29F: the deferred list is allocated lazily inside commitUnderLocks
     // only when a committed TVar actually has watchers to drain.
@@ -1270,6 +1486,12 @@ public final class StmTxn {
     int n = inlineSize;
     if (singleCapMounted && trace == NO_TRACE && RtsSwitchPoints.isSingleCapability()) {
       return finishInlineSingleCap(n);
+    }
+    // W35B: optimistic version validation before locking — a doomed commit
+    // aborts here without acquiring any commit lock.
+    if (readsStalePlain()) {
+      note("stm-abort");
+      return Outcome.ABORTED;
     }
     TVar a = null;
     TVar b = null;
@@ -1445,6 +1667,11 @@ public final class StmTxn {
   }
 
   private Outcome commitUnderLocks(Fiber fiber, List<TVar> locked, List<TVar.Watch> deferred) {
+    // W35B: optimistic version validation before locking (see readsStalePlain).
+    if (readsStalePlain()) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
     lockAll(locked);
     List<MessageWakeup> pending = null;
     try {
@@ -1650,12 +1877,16 @@ public final class StmTxn {
       // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
       // edge.resource each), but ONE canonical protocol token — the first
       // edge — shared by every registration of this retry.
+      //
+      // <p>W35B: the canonical edge and group are created up front (pure
+      // allocations, no locks); member edges are created at registration
+      // time inside the RtsLock section. No transient per-park edge list:
+      // the read sequence (insertion order, the merged set) is walked twice
+      // over the same indices, so the resource set, order, and canonical
+      // identity are identical to the listed path.
       int total = readCount();
-      List<WaitEdge> parked = new ArrayList<>(total);
-      for (int i = 0; i < total; i++) {
-        parked.add(edgeFor(fiber, readKeyAt(i), token));
-      }
-      StmRetryGroup group = new StmRetryGroup(fiber, parked.get(0));
+      WaitEdge canonical = edgeFor(fiber, readKeyAt(0), token);
+      StmRetryGroup group = new StmRetryGroup(fiber, canonical);
       // D-028 cancel boundary: group link and watchlist appends happen
       // together under RtsLock while the ordered TVar commit locks are
       // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
@@ -1664,8 +1895,9 @@ public final class StmTxn {
       synchronized (RtsLock.LOCK) {
         for (int i = 0; i < total; i++) {
           TVar tv = readKeyAt(i);
-          tv.watchGrouped(fiber, parked.get(i), parked.get(0), group);
-          fiber.stmWatchTokens.add(new StmWatch(tv, token, parked.get(i), group));
+          WaitEdge e = i == 0 ? canonical : edgeFor(fiber, tv, token);
+          tv.watchGrouped(fiber, e, canonical, group);
+          fiber.stmWatchTokens.add(new StmWatch(tv, token, e, group));
         }
         // Grouped-park identity: every link overwrites blockedOn, leaving the
         // last TVar, while the protocol token is the canonical first edge.

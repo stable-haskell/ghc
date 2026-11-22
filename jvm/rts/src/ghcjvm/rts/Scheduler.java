@@ -449,6 +449,34 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * W35B: snapshot cache for {@code ghcjvm.fastRuntime} (same pattern as
+   * {@link #allowUserFfiCache}): {@link #isFastRuntime} sits on the MVar
+   * wake hot path ({@code MVar.postWake} → {@code postToOwner} per
+   * hand-off), and {@link Boolean#getBoolean} re-reads + parses the system
+   * property on every call. Steady state is one volatile read + reference
+   * compare; mid-JVM toggles are honoured on the next call.
+   */
+  private record FastRuntimeSnap(String raw, boolean enabled) {}
+
+  private static volatile FastRuntimeSnap fastRuntimeCache = freshFastRuntimeSnap();
+
+  private static FastRuntimeSnap freshFastRuntimeSnap() {
+    String raw = System.getProperty("ghcjvm.fastRuntime");
+    return new FastRuntimeSnap(raw, "true".equalsIgnoreCase(raw));
+  }
+
+  static boolean isFastRuntimeCached() {
+    String cur = System.getProperty("ghcjvm.fastRuntime");
+    FastRuntimeSnap snap = fastRuntimeCache;
+    String raw = snap.raw();
+    if (cur != raw && (cur == null || !cur.equals(raw))) {
+      snap = new FastRuntimeSnap(cur, "true".equalsIgnoreCase(cur));
+      fastRuntimeCache = snap;
+    }
+    return snap.enabled();
+  }
+
+  /**
    * Pure-performance fast path (Perf Wave 9-6 Part A): true when the
    * harness grants user FFI OR the packaged {@code JarMain} fast runtime
    * is enabled. Preserves 100% of {@link #isAllowUserFfi} behavior when
@@ -459,7 +487,7 @@ public final class Scheduler implements Waker {
    * {@code ghcjvm.allowUserFfi} alone.
    */
   static boolean isFastRuntime() {
-    return isAllowUserFfi() || Boolean.getBoolean("ghcjvm.fastRuntime");
+    return isAllowUserFfi() || isFastRuntimeCached();
   }
 
   /**
@@ -1688,53 +1716,71 @@ public final class Scheduler implements Waker {
     if (message.target() != fiber) {
       throw new IllegalArgumentException("postToOwner: message target mismatch");
     }
+    if (message instanceof MessageHandOffComplete hc
+        && tryDirectHandoffWake(fiber, hc.token())) {
+      return;
+    }
     synchronized (RtsLock.LOCK) {
       int id = fiber.capId;
       if (id < 0 || id >= caps.size()) {
         throw new IllegalArgumentException("postToOwner: bad capId " + id);
       }
       Capability c = caps.get(id);
-      // Wave 29S v2 direct same-cap owner-carrier wake bypass: a
-      // MessageHandOffComplete for an MVar-parked fiber, posted by the
-      // sole capability's owning carrier while it is dispatching with an
-      // empty inbox and no pending migration, applies directly onto the
-      // run queue. MVar.postWake already unlinked the waiter from its
-      // queues under RtsLock + MVar monitor and MVar.afterWake is a
-      // no-op, the empty inbox keeps strict FIFO, and this thread owns
-      // the sole capability — so the already-committed wake skips the
-      // c.inbox / drainAtSafePoint / drainInbox round-trip. RtsLock is
-      // already held; no MVar monitor and no Blocker hook is touched
-      // (zero lock-order risk). Any other shape falls through bit-for-bit
-      // to the inbox append below.
-      if (isFastRuntime()
-          && !recordTrace
-          && caps.size() == 1
-          && c.carrier == Thread.currentThread()
-          && c.dispatchingFiber != null
-          && c.inbox.isEmpty()
-          && !c.inboxPending
-          && pendingMigrationCount == 0
-          && message instanceof MessageHandOffComplete hc) {
-        Object token = hc.token();
-        if (fiber.state == FiberState.BLOCKED
-            && fiber.waitToken == token
-            && fiber.blockedOn instanceof MVar) {
-          if (token instanceof WaitEdge edge) {
-            edge.tryAwake();
-          }
-          Object blocker = fiber.blockedOn;
-          fiber.blockedOn = null;
-          fiber.waitToken = null;
-          fiber.state = FiberState.READY;
-          unlinkThrowToWaiter(blocker, fiber);
-          enqueueLocked(fiber);
-          return;
-        }
-      }
       c.inbox.addLast(message);
       if (recordTrace) {
         trace.add("post " + message.getClass().getSimpleName() + " " + fiber.id);
       }
+    }
+  }
+
+  /**
+   * W35B: allocation-free direct same-cap owner-carrier handoff wake — the
+   * Wave 29S v2 bypass as a pre-post check. Conditions and apply are
+   * bit-for-bit the 29S v2 block: a hand-off for an MVar-parked fiber,
+   * posted by the sole capability's owning carrier while it is dispatching
+   * with an empty inbox and no pending migration, applies directly onto
+   * the run queue. MVar.postWake calls this <em>before</em> allocating the
+   * {@link MessageHandOffComplete}, so a taken bypass skips the record
+   * allocation, the second RtsLock acquisition, and the inbox /
+   * drainAtSafePoint / drainInbox round-trip. False (any shape, including
+   * a bad capId which the inbox path then rejects) means the caller falls
+   * back to {@link #postToOwner} — no wake is ever applied twice or lost,
+   * the empty-inbox gate keeps strict FIFO, and the token ABA check plus
+   * {@link #unlinkThrowToWaiter} keep async-scrub semantics. Reentrant:
+   * MVar wake paths already hold {@link RtsLock#LOCK}.
+   */
+  boolean tryDirectHandoffWake(Fiber fiber, Object token) {
+    synchronized (RtsLock.LOCK) {
+      if (!isFastRuntime() || recordTrace || caps.size() != 1) {
+        return false;
+      }
+      int id = fiber.capId;
+      if (id < 0 || id >= caps.size()) {
+        return false;
+      }
+      Capability c = caps.get(id);
+      if (c.carrier != Thread.currentThread()
+          || c.dispatchingFiber == null
+          || !c.inbox.isEmpty()
+          || c.inboxPending
+          || pendingMigrationCount != 0) {
+        return false;
+      }
+      if (fiber.state == FiberState.BLOCKED
+          && fiber.waitToken == token
+          && fiber.blockedOn instanceof MVar) {
+        if (token instanceof WaitEdge edge) {
+          edge.tryAwake();
+        }
+        Object blocker = fiber.blockedOn;
+        fiber.blockedOn = null;
+        fiber.waitToken = null;
+        fiber.state = FiberState.READY;
+        unlinkThrowToWaiter(blocker, fiber);
+        enqueueLocked(fiber);
+        return true;
+      }
+      return false;
     }
   }
 
