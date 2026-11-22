@@ -316,6 +316,21 @@ public final class Fiber implements Stack {
    */
   private int lowestCatchRsp = Integer.MAX_VALUE;
   /**
+   * Wave 29X incremental nearest-catch hint: side-stack index of a recorded
+   * {@code CatchFrame} entry, or -1 when unknown. Unlike {@link
+   * #lowestCatchRsp} (a depth bound), this names an entry, so the {@link
+   * #unwindRangeFast} handler-presence check can probe it in O(1) instead of
+   * scanning the side stack on every re-raise of a nested {@code bracket_} /
+   * {@code catch} nest. The probe validates the entry against the current
+   * side-stack state (bounds plus catch identity) and falls back to the
+   * exact scan on any mismatch, so a stale hint can only cost a scan, never
+   * change the verdict: probe-positive implies the pure scan would find the
+   * very same entry. Recorded where catch entries land (first-catch
+   * transitions); an int index pins no heap reference (INV-HEAP-002) and
+   * needs no reset hook — invalidation is by validation at use.
+   */
+  int syncCatchHint = -1;
+  /**
    * W17-4 observability: number of bulk-skip jumps executed by {@link
    * #unwindRangeFast} on this fiber. Nonzero proves the range-unwind fast
    * path engaged (a frame-by-frame unwind never touches this). Package
@@ -1434,6 +1449,7 @@ public final class Fiber implements Stack {
     // MAX when postPushRsp == MAX is a same-value no-op).
     if (low == Integer.MAX_VALUE) {
       lowestCatchRsp = postPushRsp;
+      syncCatchHint = top;
     }
   }
 
@@ -1538,6 +1554,7 @@ public final class Fiber implements Stack {
         specialInfo[0] = i;
         specialTop = 1;
         lowestCatchRsp = postPushRsp;
+        syncCatchHint = 0;
         return;
       }
       specialInfo[0] = null;
@@ -1581,6 +1598,7 @@ public final class Fiber implements Stack {
     specialTop = top + 1;
     if (i.unwindKind == Info.UNWIND_CATCH && postPushRsp < low) {
       lowestCatchRsp = postPushRsp;
+      syncCatchHint = top;
     }
   }
 
@@ -2720,7 +2738,17 @@ public final class Fiber implements Stack {
     // needs no bound repair: the trimmed top above is already written back.
     int idx = top - 1;
     Info topInfo = sInfo[idx];
-    if ((topInfo != catchDirect && topInfo != catchCompiled)
+    // Wave 29X sync-catch hint: a recorded catch entry, validated against
+    // the current side stack (bounds plus catch identity). A hit proves the
+    // exact scan below would find that very entry (same array, pure
+    // existence check), so it skips the O(top) scan on nested re-raises; a
+    // miss runs the exact scan. The verdict never differs from the scan.
+    int hint = syncCatchHint;
+    boolean hintHit = hint >= 0
+        && hint < top
+        && (sInfo[hint] == catchDirect || sInfo[hint] == catchCompiled);
+    if (!hintHit
+        && topInfo != catchDirect && topInfo != catchCompiled
         && !unwindRangeFastScanCatch(sInfo, top, catchDirect, catchCompiled)) {
       // Handler-less trajectory: leave the stack fully untouched for the
       // frame-by-frame loop (manual unwind drivers observe the armed
