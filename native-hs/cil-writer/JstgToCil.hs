@@ -2384,7 +2384,10 @@ varRef ident = do
               || Ast.identName ident == "realWorld#" ->
                 return (TObject, [ILdNull])
             | otherwise -> case Map.lookup key (leCallees env) of
-            Just _
+            Just cal
+              | null (calParams cal) ->
+                  let site = CallSite (calHome cal) (calWrapper cal) False [] (calRet cal) []
+                   in return (calRet cal, [ICall site])
               | leLenient env -> case Map.lookup ("top:" ++ key) (lePaps env) of
                   Just tgt -> emitPap tgt []
                   -- Declared externals (CAF-like handles such as

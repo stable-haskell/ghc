@@ -1,0 +1,703 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE LambdaCase #-}
+
+-- | Pure-Haskell in-memory multi-target pipeline over @MSTG 3.0@ modules:
+-- @[MstgModule] -> MstgLint -> [optional 6-pass MstgOpt] -> 5-target backend@
+-- with zero JSON anywhere on the path.
+--
+-- The pipeline links one or more 'MstgModule's (e.g. @Lib@ + @Main@, in
+-- any order) into a single closed module, prunes every binding,
+-- constructor, tycon and external that is not reachable from the uniform
+-- @--entry@ binder (this drops GHC-generated @$tc*\/@$trModule*@ metadata
+-- and unrelated top-level code such as an @IO@ @main@ when the entry is a
+-- pure numeric worker, so pure numeric\/ADT programs lower cleanly across
+-- all targets), then compiles the pruned module once per target:
+--
+-- * @jvm-jar@: 'MstgToJvmClass' to executable @ClassFile v69@ JAR,
+-- * @cil-dll@: 'MstgToCilDll' to verified ECMA-335 @PE32+@ @.dll@,
+-- * @arm64-macho@: 'MstgToArm64Atoms' + @MachOWriter@ (ad-hoc SHA-256
+--   @LC_CODE_SIGNATURE@ included by the writer),
+-- * @arm64-elf@: 'MstgToArm64Atoms' + @ElfWriter@ (@ELF64@ PIE),
+-- * @x86_64-elf@: 'MstgToX86_64Atoms' + 'emitX86Elf' (@ELF64@ PIE),
+-- * @x86_64-pe@: 'MstgToX86_64Atoms' + 'emitX86Pe' (@PE32+@).
+--
+-- Every backend emission is structurally verified in pure Haskell before
+-- the bytes are returned (JVM @PK@ magic, CIL internal verification,
+-- Mach-O\/ELF\/PE verifier round trip). No subprocess is ever spawned
+-- (@INV-COMP-006@); no @.jstg.json@ is read or written.
+--
+-- Link constraints (fail-closed): after pruning to the entry slice,
+-- top-level @miName@s must be unique (every backend keys its symbol
+-- tables by binder name), and exactly one top-level binder must carry
+-- the entry name. Entry contract: GHC rejects top-level unlifted
+-- bindings, so sources offer @entry :: Int = I# \<kernel\>@; the
+-- pipeline unboxes that one shape ('unboxIntEntry') to the integer
+-- entry every backend invokes, and fails closed on anything else.
+module StgMultiTargetPipeline
+  ( MultiTarget (..)
+  , allTargets
+  , parseTargets
+  , targetName
+  , targetSuffix
+  , targetProfile
+  , PipelineOpts (..)
+  , defaultPipelineOpts
+  , TargetArtifact (..)
+  , compileModulesToTargets
+  , mergeMstgModules
+  , normalizeAltOrder
+  , unboxIntEntry
+  , pruneDeadFromEntry
+  , checkUniqueTopNames
+  ) where
+
+import qualified Data.ByteString as BS
+import Data.List (intercalate, nub, sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import CodeAtom (ArchABI (..), linkReachable)
+import ElfVerifier (verifyElfWithGot)
+import ElfWriter (ElfKind (..), ElfMachine (..), emitElfWithGot)
+import MachOVerifier (verifyMachOWithGot)
+import MachOWriter (emitMachOWithGot)
+import MstgAst
+import MstgLint (LintError (..), lintModule)
+import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgToArm64Atoms (CompiledNative (..), compileMstgModuleWithEntry)
+import MstgToCilDll (mstgToDll)
+import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
+import MstgToX86_64Atoms (compileX86ModuleWithEntry)
+import PeCoffVerifier (verifyPeWithGot)
+import PeCoffWriter (PeArch (..), PeKind (..))
+import X86_64ImageEmit (emitX86Elf, emitX86Pe)
+
+-- ---------------------------------------------------------------------------
+-- Targets
+-- ---------------------------------------------------------------------------
+
+-- | The five backend target families (ARM64 and x86-64 each cover two
+-- object formats, so @all@ emits six artifacts).
+data MultiTarget
+  = TargetJvmJar
+  | TargetCilDll
+  | TargetArm64Macho
+  | TargetArm64Elf
+  | TargetX86_64Elf
+  | TargetX86_64Pe
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Every target, in stable emission order.
+allTargets :: [MultiTarget]
+allTargets = [minBound .. maxBound]
+
+-- | CLI spelling of one target.
+targetName :: MultiTarget -> String
+targetName = \case
+  TargetJvmJar -> "jvm-jar"
+  TargetCilDll -> "cil-dll"
+  TargetArm64Macho -> "arm64-macho"
+  TargetArm64Elf -> "arm64-elf"
+  TargetX86_64Elf -> "x86_64-elf"
+  TargetX86_64Pe -> "x86_64-pe"
+
+-- | Artifact filename suffix (including the dot) for @--target=all@ mode.
+targetSuffix :: MultiTarget -> String
+targetSuffix = \case
+  TargetJvmJar -> ".jar"
+  TargetCilDll -> ".dll"
+  TargetArm64Macho -> ".macho"
+  TargetArm64Elf -> ".arm64.elf"
+  TargetX86_64Elf -> ".x86_64.elf"
+  TargetX86_64Pe -> ".x86_64.exe"
+
+-- | Parse @--target@: one concrete name or @all@.
+parseTargets :: String -> Either String [MultiTarget]
+parseTargets "all" = Right allTargets
+parseTargets name =
+  case [t | t <- allTargets, targetName t == name] of
+    [t] -> Right [t]
+    _ -> Left ("unknown --target: " ++ name ++ " (want jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|all)")
+
+-- | Optimizer profile per target. JVM and CLR keep their managed
+-- profiles; both native families optimize under the LLVM Phase B
+-- profile, matching @mstg-direct-native@ and @mstg-x86_64-native@.
+targetProfile :: MultiTarget -> TargetProfile
+targetProfile TargetJvmJar = jvm25Profile
+targetProfile TargetCilDll = clr10Profile
+targetProfile _ = llvmPhaseBProfile
+
+-- ---------------------------------------------------------------------------
+-- Options and artifacts
+-- ---------------------------------------------------------------------------
+
+-- | Pipeline options: uniform entry binder, selected targets, optional
+-- 6-pass 'MstgOpt', and the @-dmstg-lint@ boundary switch.
+data PipelineOpts = PipelineOpts
+  { poEntry :: String
+  , poTargets :: [MultiTarget]
+  , poOptMstg :: Bool
+  , poLint :: Bool
+  } deriving (Eq, Show)
+
+-- | Defaults: @entry@, all targets, 0-pass, lint on.
+defaultPipelineOpts :: PipelineOpts
+defaultPipelineOpts = PipelineOpts "entry" allTargets False True
+
+-- | One emitted artifact: the target, its verified image bytes, and the
+-- exact per-target (profiled, linted, optimized) module that was
+-- emitted, so differential suites can evaluate it directly.
+data TargetArtifact = TargetArtifact
+  { taTarget :: MultiTarget
+  , taBytes :: BS.ByteString
+  , taModule :: MstgModule
+  } deriving (Eq, Show)
+
+-- ---------------------------------------------------------------------------
+-- Link: merge several modules into one closed module
+-- ---------------------------------------------------------------------------
+
+-- | Merge modules (e.g. @Lib@ + @Main@) into a single closed module.
+-- Items, data constructors, tycons and externals concatenate; externals
+-- that resolve to a home top-level binder in the merged scope are dropped
+-- (uses address the home binder first), as are duplicate constructor,
+-- tycon and external rows. Name collisions are deliberately tolerated
+-- here: GHC emits synthetic same-named binders (e.g. the @:Main@ program
+-- @main@ next to the user's @Main.main@) that dead-code pruning removes
+-- before any backend sees the module. The merged module keeps the first
+-- module's unit, name, target, header and advisory rows.
+mergeMstgModules :: [MstgModule] -> Either String MstgModule
+mergeMstgModules [] = Left "link: no input modules"
+mergeMstgModules mms@(first : _) = do
+  let tops = [(binderIdent b, b) | mm <- mms, item <- mstgItems mm, b <- boundBindersOf item]
+      topSet = Set.fromList [ident | (ident, _) <- tops]
+      externals =
+        [ e
+        | mm <- mms
+        , e@(MstgExternal ident _ _ _ _ _) <- mstgExternals mm
+        , ident `Set.notMember` topSet
+        ]
+      cons = dedupeOn conIdent (concatMap mstgDataCons mms)
+      tycons = dedupeOn tyconIdent (concatMap mstgTyCons mms)
+  Right
+    ( first
+        { mstgItems = concatMap mstgItems mms
+        , mstgDataCons = cons
+        , mstgTyCons = tycons
+        , mstgExternals = dedupeOn extIdent externals
+        }
+    )
+  where
+    boundBindersOf (MBindGroup _ binds) = [b | MstgBind b _ <- binds]
+    boundBindersOf (MStringItem _ _) = []
+    conIdent (MstgDataCon ident _ _ _ _) = ident
+    tyconIdent (MstgTyCon ident _) = ident
+    extIdent (MstgExternal ident _ _ _ _ _) = ident
+
+-- | Fail closed when two distinct top-level identities share one
+-- binder name in the module the backends will see: every backend keys
+-- its symbol table by name, so survivors of pruning can never link
+-- ambiguously. Runs after 'pruneDeadFromEntry', never at merge time,
+-- so GHC-synthesized same-named binders that pruning removes (e.g.
+-- the @:Main@ program @main@ shadowing the user's @Main.main@) do not
+-- fail the link.
+checkUniqueTopNames :: MstgModule -> Either String ()
+checkUniqueTopNames mm = case collidingNames [(ident, ident) | ident <- tops] of
+  (name : _) -> Left ("link: top-level name collision after pruning: " ++ name)
+  [] -> Right ()
+  where
+    tops = [binderIdent b | item <- mstgItems mm, MstgBind b _ <- bindsOf item]
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+
+-- | Names claimed by two distinct identities: every backend keys its
+-- symbol table by binder name, so these can never link.
+collidingNames :: [(MstgIdent, MstgIdent)] -> [String]
+collidingNames pairs =
+  [ name
+  | (name, idents) <- Map.toList groups
+  , Set.size (Set.fromList idents) > 1
+  ]
+  where
+    groups = Map.fromListWith (++) [(miName ident, [ident]) | (ident, _) <- pairs]
+
+-- | First occurrence wins; order-preserving.
+dedupeOn :: Ord k => (a -> k) -> [a] -> [a]
+dedupeOn key = go Set.empty
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | key x `Set.member` seen = go seen xs
+      | otherwise = x : go (Set.insert (key x) seen) xs
+
+-- ---------------------------------------------------------------------------
+-- Normalize: default alternatives last in every case
+-- ---------------------------------------------------------------------------
+
+-- | Move default alternatives last in every @MCase@ in the module.
+-- GHC STG prints @__DEFAULT@ first, but STG tries it after all
+-- specific alternatives (native execution proves it); every backend
+-- requires the default last. The rewrite is semantics-preserving:
+-- specific arms match exactly the same values in the same order, and
+-- the default still catches precisely the unmatched remainder.
+-- Runs before lint\/optimize\/emit so every consumer sees one shape.
+normalizeAltOrder :: MstgModule -> MstgModule
+normalizeAltOrder mm = mm {mstgItems = map normItem (mstgItems mm)}
+  where
+    normItem (MBindGroup rec binds) = MBindGroup rec (map normBind binds)
+    normItem item = item
+    normBind (MstgBind b rhs) = MstgBind b (normRhs rhs)
+    normRhs = \case
+      MClosure u c free args body ty dd -> MClosure u c free args (normExpr body) ty dd
+      MThunk body -> MThunk (normExpr body)
+      MSingleEntry body -> MSingleEntry (normExpr body)
+      r -> r
+    normAlt (MstgAlt con bs body) = MstgAlt con bs (normExpr body)
+    isDefault (MstgAlt MDefaultAlt _ _) = True
+    isDefault _ = False
+    defaultsLast alts = map normAlt [a | a <- alts, not (isDefault a)] ++ map normAlt [a | a <- alts, isDefault a]
+    normExpr = \case
+      MCase scrut b ty alts -> MCase (normExpr scrut) b ty (defaultsLast alts)
+      MLet rec binds body -> MLet rec (map normBind binds) (normExpr body)
+      MLetNoEscape rec binds body -> MLetNoEscape rec (map normBind binds) (normExpr body)
+      MTick s body -> MTick s (normExpr body)
+      MSpeculativeEval n fast fallback -> MSpeculativeEval n (normExpr fast) (normExpr fallback)
+      MTmcLoop hole input nil cons fun tl -> MTmcLoop hole input (normExpr nil) cons fun tl
+      MSimdCountedLoop n idx bound body -> MSimdCountedLoop n idx bound (normExpr body)
+      MChargeBytes n body -> MChargeBytes n (normExpr body)
+      e -> e
+
+-- ---------------------------------------------------------------------------
+-- Unbox: turn a boxed-Int entry thunk into an int entry
+-- ---------------------------------------------------------------------------
+
+-- | Rewrite the named entry when it is a 0-argument closure whose
+-- result position case-returns a boxed @I#@: the unwrapping pushes
+-- through result cases, @let@\/tick wrappers and a direct @I#@
+-- construction, and every unwrapped arm becomes the bare @arg@ with
+-- the binder and result reps reset to @int@. Total and fail-soft: any
+-- other shape is returned unchanged (prune and the backends then fail
+-- closed with their honest errors).
+--
+-- Rationale: GHC rejects top-level unlifted bindings, so real Haskell
+-- sources can only offer @entry :: Int = I# \<unboxed kernel\>@, which
+-- STG keeps as a @case \<kernel\> of v -> I# v@ thunk. Every backend
+-- invokes the entry as an integer-returning function, and 'MstgEval'
+-- agrees on the unboxed value, so the pipeline performs exactly this
+-- one unwrapping. @I#@ is pure boxing: dropping it preserves the value.
+unboxIntEntry :: String -> MstgModule -> MstgModule
+unboxIntEntry entry mm = case entryBinders of
+  [target] -> mm {mstgItems = map (unboxItem target) (mstgItems mm)}
+  _ -> mm
+  where
+    entryBinders =
+      [ binder
+      | item <- mstgItems mm
+      , MBindGroup _ binds <- [item]
+      , MstgBind binder _ <- binds
+      , miName (binderIdent binder) == entry
+      ]
+    unboxItem target (MBindGroup rec binds) = MBindGroup rec (map (unboxBind target) binds)
+    unboxItem _ item = item
+    unboxBind target b@(MstgBind binder rhs)
+      | binderIdent binder == binderIdent target = case rhs of
+          MClosure u c free [] body _ dd -> case unboxBody body of
+            Just body' -> MstgBind (binder {binderReps = [MstgRep "int"]}) (MClosure u c free [] body' (Just [MstgRep "int"]) dd)
+            Nothing -> b
+          _ -> b
+      | otherwise = b
+    unboxBody = unboxResult
+    -- Push the unwrapping through the result position: a result case
+    -- unboxes when every arm does, wrappers recurse, and a direct @I#@
+    -- construction unwraps. Anything else (in particular a genuinely
+    -- lifted result) fails soft so prune and the backends refuse
+    -- honestly.
+    unboxResult = \case
+      MCase s b ty alts
+        | not (null alts)
+        , Just alts' <- mapM unboxArmResult alts ->
+            Just (MCase s b ty alts')
+      MLet rec binds body -> MLet rec binds <$> unboxResult body
+      MLetNoEscape rec binds body -> MLetNoEscape rec binds <$> unboxResult body
+      MTick s body -> MTick s <$> unboxResult body
+      MCon con [arg]
+        | miName con == "I#" -> Just (argToExpr arg)
+      _ -> Nothing
+    unboxArmResult (MstgAlt con bs body) = MstgAlt con bs <$> unboxResult body
+    argToExpr (MVarArg i) = MVar i
+    argToExpr (MLitArg l) = MLit l
+
+-- ---------------------------------------------------------------------------
+-- Prune: keep exactly what the entry can reach
+-- ---------------------------------------------------------------------------
+
+-- | Prune a merged module down to the entry-reachable slice: the named
+-- entry binder plus every top-level binding it transitively references,
+-- the referenced constructors\/tycons\/externals, and the string items
+-- the reachable slice references. Everything else -- GHC-generated
+-- @$tc*\/@$trModule*@ metadata, unrelated top-level code such as an
+-- @IO@ @main@ when the entry is a pure numeric worker, unreferenced
+-- string rodata (outside the JVM runnable subset), and unreferenced
+-- externals -- is dropped, so pure numeric\/ADT programs lower cleanly
+-- across all targets. Exactly one top-level binder must carry the entry
+-- name; the entry right-hand side must be a closure (every backend
+-- invokes it as a function).
+pruneDeadFromEntry :: String -> MstgModule -> Either String MstgModule
+pruneDeadFromEntry entry mm = do
+  entryIdent <- case [ident | (ident, _) <- topBinds, miName ident == entry] of
+    [] ->
+      Left
+        ( "prune: unknown entry "
+            ++ entry
+            ++ " (top-level: "
+            ++ intercalate ", " (sort (nub [miName ident | (ident, _) <- topBinds]))
+            ++ ")"
+        )
+    [ident] -> Right ident
+    _ -> Left ("prune: ambiguous entry name across modules: " ++ entry)
+  case Map.lookup entryIdent rhsByIdent of
+    Just (MClosure {}) -> Right ()
+    Just _ -> Left ("prune: entry right-hand side is not a function: " ++ entry)
+    Nothing -> Left ("prune: entry has no right-hand side: " ++ entry)
+  let reach = reachable topSet rhsByIdent entryIdent
+      reachCons = Set.unions [conIdentsOf rhs | (ident, rhs) <- topBinds, ident `Set.member` reach]
+      keepBind ident = ident `Set.member` reach
+      -- Every identity the reachable slice mentions, including string
+      -- rodata binders (never in 'topSet', so 'reachable' ignores them).
+      allFree = Set.unions [freeVarsRhsSet rhs | (ident, rhs) <- topBinds, ident `Set.member` reach]
+      keepStr ident = ident `Set.member` allFree
+      items =
+        [ group
+        | item <- mstgItems mm
+        , group <- pruneItem keepBind keepStr item
+        ]
+      conSet = Set.fromList [con | MstgDataCon con _ _ _ _ <- mstgDataCons mm, con `Set.member` reachCons]
+      tyconSet = Set.fromList [tc | MstgDataCon _ tc _ _ _ <- mstgDataCons mm, tc `Set.member` reachConsTcs conSet]
+      extSet = Set.fromList [ident | ident <- Set.toList reach, ident `Set.notMember` topSet]
+  Right
+    ( mm
+        { mstgItems = items
+        , mstgDataCons = [dc | dc@(MstgDataCon con _ _ _ _) <- mstgDataCons mm, con `Set.member` conSet]
+        , mstgTyCons = [tc | tc@(MstgTyCon ident _) <- mstgTyCons mm, ident `Set.member` tyconSet]
+        , mstgExternals = [e | e@(MstgExternal ident _ _ _ _ _) <- mstgExternals mm, ident `Set.member` extSet]
+        }
+    )
+  where
+    topBinds = [(ident, rhs) | item <- mstgItems mm, MstgBind binder rhs <- bindsOf item, let ident = binderIdent binder]
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+    topSet = Set.fromList [ident | (ident, _) <- topBinds]
+    rhsByIdent = Map.fromList topBinds
+    reachConsTcs cons = Set.fromList [tc | MstgDataCon con tc _ _ _ <- mstgDataCons mm, con `Set.member` cons]
+    pruneItem keep _ (MBindGroup rec binds) =
+      let kept = [MstgBind b rhs | MstgBind b rhs <- binds, keep (binderIdent b)]
+       in [MBindGroup rec kept | not (null kept)]
+    pruneItem _ keepStr (MStringItem b s) = [MStringItem b s | keepStr (binderIdent b)]
+
+-- | Fixpoint of top-level binders reachable from the entry through
+-- 'freeVarsRhs' (locals never intersect the top set, so they are
+-- ignored here).
+reachable :: Set.Set MstgIdent -> Map.Map MstgIdent MstgRhs -> MstgIdent -> Set.Set MstgIdent
+reachable topSet rhss entry = go (Set.singleton entry)
+  where
+    go known =
+      let step = Set.unions (Set.singleton entry : [deps ident | ident <- Set.toList known])
+       in if step == known then known else go step
+    deps ident = case Map.lookup ident rhss of
+      Nothing -> Set.empty
+      Just rhs -> Set.intersection (freeVarsRhsSet rhs) topSet
+
+-- | Constructor identities referenced by one right-hand side (tycons
+-- resolve through the constructor table in 'pruneDeadFromEntry').
+conIdentsOf :: MstgRhs -> Set.Set MstgIdent
+conIdentsOf = \case
+  MClosure _ _ _ _ body _ _ -> conIdentsOfExpr body
+  MConRhs _ con args _ -> Set.insert con (Set.unions (map conIdentsOfArg args))
+  MThunk body -> conIdentsOfExpr body
+  MSingleEntry body -> conIdentsOfExpr body
+  MSelector _ con scrut -> Set.insert con (conIdentsOfArg scrut)
+
+conIdentsOfExpr :: MstgExpr -> Set.Set MstgIdent
+conIdentsOfExpr = \case
+  MApp _ _ -> Set.empty
+  MVar _ -> Set.empty
+  MLit _ -> Set.empty
+  MCon con args -> Set.insert con (Set.unions (map conIdentsOfArg args))
+  MOp _ _ _ _ -> Set.empty
+  MCase scrut _ _ alts ->
+    Set.unions (conIdentsOfExpr scrut : [Set.unions (conIdentsOfAlt alt) | alt <- alts])
+  MLet _ binds body -> Set.unions (conIdentsOfExpr body : [conIdentsOf rhs | MstgBind _ rhs <- binds])
+  MLetNoEscape _ binds body -> Set.unions (conIdentsOfExpr body : [conIdentsOf rhs | MstgBind _ rhs <- binds])
+  MTick _ body -> conIdentsOfExpr body
+  MDirectCall _ _ _ -> Set.empty
+  MPureRecCall _ _ _ _ -> Set.empty
+  MUnboxedReturn con args -> Set.insert con (Set.unions (map conIdentsOfArg args))
+  MAllocCon _ con args -> Set.insert con (Set.unions (map conIdentsOfArg args))
+  MAllocSelector _ con scrut -> Set.insert con (conIdentsOfArg scrut)
+  MSpeculativeEval _ fast fallback -> Set.union (conIdentsOfExpr fast) (conIdentsOfExpr fallback)
+  MRegionVirtualCon con args -> Set.insert con (Set.unions (map conIdentsOfArg args))
+  MTmcLoop _ _ nil con _ _ -> Set.insert con (conIdentsOfExpr nil)
+  MManagedSlice _ _ _ -> Set.empty
+  MSimdCountedLoop _ _ _ body -> conIdentsOfExpr body
+  MMakeHaskellWeak _ _ _ -> Set.empty
+  MChargeBytes _ body -> conIdentsOfExpr body
+  where
+    conIdentsOfAlt (MstgAlt MDefaultAlt _ rhs) = [conIdentsOfExpr rhs]
+    conIdentsOfAlt (MstgAlt (MLitAlt _) _ rhs) = [conIdentsOfExpr rhs]
+    conIdentsOfAlt (MstgAlt (MDataAlt con) _ rhs) = [Set.insert con (conIdentsOfExpr rhs)]
+
+conIdentsOfArg :: MstgArg -> Set.Set MstgIdent
+conIdentsOfArg (MVarArg _) = Set.empty
+conIdentsOfArg (MLitArg _) = Set.empty
+
+-- ---------------------------------------------------------------------------
+-- Full pipeline: link, prune, lint, optimize, emit, verify
+-- ---------------------------------------------------------------------------
+
+-- | Link, prune to the entry, then compile the pruned module once per
+-- target (per-target profile, lint boundary, optional 6-pass 'MstgOpt',
+-- backend emission, structural verification). Zero JSON on the path.
+compileModulesToTargets :: PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
+compileModulesToTargets opts mms = do
+  merged <- mergeMstgModules mms
+  let normed = normalizeAltOrder merged
+      unboxed = unboxIntEntry (poEntry opts) normed
+  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
+  checkUniqueTopNames pruned
+  mapM (compileOne pruned) (poTargets opts)
+  where
+    compileOne base target = do
+      let prof = targetProfile target
+          scoped = base {mstgTarget = tpName prof}
+      linted <-
+        if poLint opts
+          then case lintModule scoped of
+            Left errs -> Left (targetName target ++ ": lint: " ++ unlines (take 3 (map fmtLint errs)))
+            Right () -> Right scoped
+          else Right scoped
+      optimized <-
+        if poOptMstg opts
+          then case runMstgPipeline (defaultOptEnv prof) defaultPipeline linted of
+            Left errs -> Left (targetName target ++ ": opt: " ++ unlines (take 3 (map fmtLint errs)))
+            Right mm2 -> Right mm2
+          else Right linted
+      bytes <- emitForTarget target optimized (poEntry opts)
+      Right (TargetArtifact target bytes optimized)
+
+fmtLint :: LintError -> String
+fmtLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err
+
+-- | Backend emission plus pure-Haskell structural verification. Every
+-- branch fails closed with a target-prefixed reason; no subprocess runs.
+emitForTarget :: MultiTarget -> MstgModule -> String -> Either String BS.ByteString
+emitForTarget target mm entry = atTarget target $ case target of
+  TargetJvmJar -> do
+    prog <- mstgToJvmProgram mm entry []
+    jar <- jvmAssembleJar prog
+    if take 4 (BS.unpack jar) == [0x50, 0x4B, 0x03, 0x04]
+      then Right jar
+      else Left "jvm: emitted JAR lacks PK magic"
+  TargetCilDll -> mstgToDll mm
+  TargetArm64Macho -> do
+    cn <- compileMstgModuleWithEntry DarwinArm64 entry (lowerNativeUnboxedTuples mm)
+    reach <- linkReachable DarwinArm64 (cnStore cn) (cnEntry cn)
+    img <- emitMachOWithGot reach (cnEntry cn) "stg-multitarget" (cnColdBytes cn) (cnGotSyms cn)
+    _ <- verifyMachOWithGot img
+    Right img
+  TargetArm64Elf -> do
+    cn <- compileMstgModuleWithEntry LinuxArm64 entry (lowerNativeUnboxedTuples mm)
+    reach <- linkReachable LinuxArm64 (cnStore cn) (cnEntry cn)
+    img <- emitElfWithGot ElfPie ElfAarch64 reach "main" (cnColdBytes cn) (cnGotSyms cn)
+    _ <- verifyElfWithGot ElfPie ElfAarch64 img
+    Right img
+  TargetX86_64Elf -> do
+    cn <- compileX86ModuleWithEntry LinuxX86_64 entry (lowerNativeUnboxedTuples mm)
+    img <- emitX86Elf cn
+    _ <- verifyElfWithGot ElfPie ElfX86_64 img
+    Right img
+  TargetX86_64Pe -> do
+    cn <- compileX86ModuleWithEntry LinuxX86_64 entry (lowerNativeUnboxedTuples mm)
+    img <- emitX86Pe cn
+    _ <- verifyPeWithGot PeAmd64 PeExe img
+    Right img
+  where
+    atTarget t action = case action of
+      Left err -> Left (targetName t ++ ": " ++ err)
+      Right x -> Right x
+
+-- | Normalize pinned-GHC STG shapes for the register-lane native codegens
+-- ('MstgToArm64Atoms' and 'MstgToX86_64Atoms'):
+--
+-- 1. Top-level static constructors ('MConRhs') and bare thunks ('MThunk',
+--    'MSingleEntry') become 0-argument 'MClosure' entries.
+-- 2. Uses of 0-argument top-level CAFs\/static constructors in expression
+--    ('MVar') or argument ('MVarArg') position lower to explicit 0-arg
+--    calls ('MApp top []'), spilled to a fresh strict local slot when in
+--    argument position.
+-- 3. Unboxed-tuple returns ('MCon' on an 'UnboxedLayout' constructor or
+--    wired-in @(#...#)@) and single-arm 'MMultiAlt' data alternatives
+--    become 'MUnboxedReturn' and 'MDefaultAlt'.
+lowerNativeUnboxedTuples :: MstgModule -> MstgModule
+lowerNativeUnboxedTuples mm = mm {mstgItems = map goTopItem (mstgItems mm)}
+  where
+    unboxedCons =
+      Set.fromList
+        [ con
+        | MstgDataCon con _ _ _ (UnboxedLayout _) <- mstgDataCons mm
+        ]
+    isUnboxedCon con =
+      con `Set.member` unboxedCons
+        || take 2 (miName con) == "(#"
+        || miName con == "MkSolo#"
+    topZeroArgs =
+      Set.fromList
+        [ binderIdent b
+        | MBindGroup _ binds <- mstgItems mm
+        , MstgBind b rhs <- binds
+        , isZeroArgTop rhs
+        ]
+    isZeroArgTop = \case
+      MClosure _ _ _ [] _ _ _ -> True
+      MConRhs {} -> True
+      MThunk {} -> True
+      MSingleEntry {} -> True
+      _ -> False
+    goTopItem (MBindGroup rec binds) = MBindGroup rec [MstgBind b (goTopRhs r) | MstgBind b r <- binds]
+    goTopItem item = item
+    goTopRhs = \case
+      MClosure u c free args body ty dd ->
+        MClosure u c free args (snd (goExpr 900000 body)) ty dd
+      MConRhs _ con args _ ->
+        MClosure "single-entry" "dont-care" [] [] (snd (goExpr 900000 (MCon con args))) (Just [MstgRep "lifted"]) Nothing
+      MThunk body ->
+        MClosure "single-entry" "dont-care" [] [] (snd (goExpr 900000 body)) (Just [MstgRep "lifted"]) Nothing
+      MSingleEntry body ->
+        MClosure "single-entry" "dont-care" [] [] (snd (goExpr 900000 body)) (Just [MstgRep "lifted"]) Nothing
+      MSelector idx con scrut ->
+        MClosure "single-entry" "dont-care" [] [] (snd (goExpr 900000 (MAllocSelector idx con scrut))) (Just [MstgRep "word"]) Nothing
+    mkTmp :: Int -> MstgBinder
+    mkTmp k =
+      MstgBinder
+        (MstgIdent Nothing Nothing "v" "$topcaf" Nothing (Just (fromIntegral k)))
+        [MstgRep "word"]
+        Nothing
+    liftArgs :: Int -> [MstgArg] -> (Int, [MstgBind], [MstgArg])
+    liftArgs k [] = (k, [], [])
+    liftArgs k (arg : rest) = case arg of
+      MVarArg i
+        | i `Set.member` topZeroArgs ->
+            let tmpB = mkTmp k
+                bind = MstgBind tmpB (MClosure "single-entry" "dont-care" [] [] (MApp i []) (Just [MstgRep "word"]) Nothing)
+                (k2, bs, as) = liftArgs (k + 1) rest
+             in (k2, bind : bs, MVarArg (binderIdent tmpB) : as)
+      _ ->
+        let (k2, bs, as) = liftArgs k rest
+         in (k2, bs, arg : as)
+    wrapBinds :: [MstgBind] -> MstgExpr -> MstgExpr
+    wrapBinds [] e = e
+    wrapBinds bs e = MLet False bs e
+    goLocalBind :: Int -> MstgBind -> (Int, MstgBind)
+    goLocalBind k (MstgBind b rhs) = case rhs of
+      MClosure u c free args body ty dd ->
+        let (k1, body') = goExpr k body
+         in (k1, MstgBind b (MClosure u c free args body' ty dd))
+      MThunk body ->
+        let (k1, body') = goExpr k body
+         in (k1, MstgBind b (MThunk body'))
+      MSingleEntry body ->
+        let (k1, body') = goExpr k body
+         in (k1, MstgBind b (MSingleEntry body'))
+      MConRhs bar con args ty ->
+        let (k1, bs, args') = liftArgs k args
+         in case bs of
+              [] -> (k1, MstgBind b (MConRhs bar con args' ty))
+              _ -> (k1, MstgBind b (MClosure "single-entry" "dont-care" [] [] (wrapBinds bs (MCon con args')) (Just [MstgRep "lifted"]) Nothing))
+      MSelector idx con scrut ->
+        let (k1, bs, sList) = liftArgs k [scrut]
+            scrut' = case sList of (a : _) -> a; [] -> scrut
+         in case bs of
+              [] -> (k1, MstgBind b (MSelector idx con scrut'))
+              _ -> (k1, MstgBind b (MClosure "single-entry" "dont-care" [] [] (wrapBinds bs (MAllocSelector idx con scrut')) (Just [MstgRep "word"]) Nothing))
+    goLocalBinds :: Int -> [MstgBind] -> (Int, [MstgBind])
+    goLocalBinds k [] = (k, [])
+    goLocalBinds k (b : bs) =
+      let (k1, b') = goLocalBind k b
+          (k2, bs') = goLocalBinds k1 bs
+       in (k2, b' : bs')
+    goAlts :: Int -> [MstgAlt] -> (Int, [MstgAlt])
+    goAlts k [] = (k, [])
+    goAlts k (MstgAlt con bs body : rest) =
+      let (k1, body') = goExpr k body
+          (k2, rest') = goAlts k1 rest
+       in (k2, MstgAlt con bs body' : rest')
+    goExpr :: Int -> MstgExpr -> (Int, MstgExpr)
+    goExpr k = \case
+      MVar i
+        | i `Set.member` topZeroArgs -> (k, MApp i [])
+      MCon con args ->
+        let (k1, bs, args') = liftArgs k args
+            core = if isUnboxedCon con then MUnboxedReturn con args' else MCon con args'
+         in (k1, wrapBinds bs core)
+      MAllocCon bar con args ->
+        let (k1, bs, args') = liftArgs k args
+            core = if isUnboxedCon con then MUnboxedReturn con args' else MAllocCon bar con args'
+         in (k1, wrapBinds bs core)
+      MRegionVirtualCon con args ->
+        let (k1, bs, args') = liftArgs k args
+            core = if isUnboxedCon con then MUnboxedReturn con args' else MRegionVirtualCon con args'
+         in (k1, wrapBinds bs core)
+      MUnboxedReturn con args ->
+        let (k1, bs, args') = liftArgs k args
+         in (k1, wrapBinds bs (MUnboxedReturn con args'))
+      MApp fun args ->
+        let (k1, bs, args') = liftArgs k args
+         in (k1, wrapBinds bs (MApp fun args'))
+      MDirectCall fun args reps ->
+        let (k1, bs, args') = liftArgs k args
+         in (k1, wrapBinds bs (MDirectCall fun args' reps))
+      MPureRecCall fun args d reps ->
+        let (k1, bs, args') = liftArgs k args
+         in (k1, wrapBinds bs (MPureRecCall fun args' d reps))
+      MOp op args reps tc ->
+        let (k1, bs, args') = liftArgs k args
+         in (k1, wrapBinds bs (MOp op args' reps tc))
+      MAllocSelector idx con scrut ->
+        let (k1, bs, sList) = liftArgs k [scrut]
+            scrut' = case sList of (a : _) -> a; [] -> scrut
+         in (k1, wrapBinds bs (MAllocSelector idx con scrut'))
+      MCase scrut b ty@(MMultiAlt _) [MstgAlt (MDataAlt _) bs rhs] ->
+        let (k1, scrut') = goExpr k scrut
+            (k2, rhs') = goExpr k1 rhs
+         in (k2, MCase scrut' b ty [MstgAlt MDefaultAlt bs rhs'])
+      MCase scrut b ty alts ->
+        let (k1, scrut') = goExpr k scrut
+            (k2, alts') = goAlts k1 alts
+         in (k2, MCase scrut' b ty alts')
+      MLet rec binds body ->
+        let (k1, binds') = goLocalBinds k binds
+            (k2, body') = goExpr k1 body
+         in (k2, MLet rec binds' body')
+      MLetNoEscape rec binds body ->
+        let (k1, binds') = goLocalBinds k binds
+            (k2, body') = goExpr k1 body
+         in (k2, MLetNoEscape rec binds' body')
+      MTick s body ->
+        let (k1, body') = goExpr k body
+         in (k1, MTick s body')
+      MSpeculativeEval n fast fallback ->
+        let (k1, fast') = goExpr k fast
+            (k2, fallback') = goExpr k1 fallback
+         in (k2, MSpeculativeEval n fast' fallback')
+      MTmcLoop hole input nil cons fun tl ->
+        let (k1, bs, iList) = liftArgs k [input]
+            inp' = case iList of (a : _) -> a; [] -> input
+            (k2, nil') = goExpr k1 nil
+         in (k2, wrapBinds bs (MTmcLoop hole inp' nil' cons fun tl))
+      MSimdCountedLoop n idx bound body ->
+        let (k1, bs, bList) = liftArgs k [bound]
+            bnd' = case bList of (a : _) -> a; [] -> bound
+            (k2, body') = goExpr k1 body
+         in (k2, wrapBinds bs (MSimdCountedLoop n idx bnd' body'))
+      MChargeBytes n body ->
+        let (k1, body') = goExpr k body
+         in (k1, MChargeBytes n body')
+      e -> (k, e)

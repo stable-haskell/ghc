@@ -206,6 +206,7 @@ evalGlobalArg target = do
     Just (GThunk expr) -> do
       addr <- allocThunk (Unevaluated expr [])
       return (VThunkRef addr)
+    Just (GCon con conArgs) -> fmap (VCon con) (mapM (evalArg []) conArgs)
     Just (GBytes bytes) -> return (VBytes bytes)
     Just _ -> throwE "global function or constructor used as argument"
     Nothing -> throwE "unknown global in argument"
@@ -216,7 +217,7 @@ bindArg env arg = case arg of
   MLitArg lit -> fmap BVal (litValue lit)
   MVarArg ident -> case lookup ident env of
     Just binding -> return binding
-    Nothing -> throwE "unbound variable in call argument"
+    Nothing -> fmap toBinding (evalGlobalArg ident)
 
 -- | Apply with pre-bound argument bindings (sharing-preserving).
 applyBindings :: [MstgBinder] -> MstgExpr -> LocalEnv -> [Binding] -> Eval EvalValue
