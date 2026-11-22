@@ -1,0 +1,690 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
+-- | 'ptrtoint'\/'inttoptr'\/'bitcast' cast-soup elimination with pointer
+-- provenance recovery ('LlvmModule -> LlvmModule').
+--
+-- Upstream @GHC.CmmToLlvm@ launders heap\/code pointers through @i64@
+-- (@ptrtoint@, @[N x i64]@ tables, 'ConstPtrToInt', 'inttoptr'), which
+-- destroys LLVM @BasicAA@ provenance and blinds @SROA@\/@GVN@. This
+-- pass restores it:
+--
+-- * folds @inttoptr (ptrtoint p)@ to @p@ and @ptrtoint (inttoptr x)@
+--   to @x@, including across @phi@ nodes and inter-block SSA edges
+--   (a @phi i64@ whose every incoming arm is @ptrtoint ptr_i@ is
+--   rewritten to @phi ptr@ first, so downstream @inttoptr@s fold);
+-- * rewrites @inttoptr (add (ptrtoint p, off))@ pointer arithmetic to
+--   @getelementptr i8, ptr p, off@;
+-- * drops @inttoptr@ applied to an already-@ptr@-typed value,
+--   identity @T -> T@ and opaque @TyPtr -> TyPtr@ 'CBitCast's;
+-- * folds constant casts ('ConstIntToPtr'\/'ConstPtrToInt' round-trips,
+--   @bitcast (global -> ptr)@);
+-- * re-types static closure\/info-table globals (@[N x i64]@ holding
+--   'ConstPtrToInt' entries) into typed heterogenous
+--   @TyStruct [i64, TyPtr, ...]@ globals holding direct
+--   'ConstGlobalAddr' entries, and rewrites @getelementptr@+@load@+
+--   @inttoptr@ consumers into direct typed @TyPtr@ struct-field loads.
+--
+-- The rewrite renumbers positional 'ValTmp' references, so dropped
+-- instructions never leave dangling indices. Processing iterates to a
+-- fixpoint (bounded) so cross-block forward references resolve.
+module LlvmCastEliminator
+  ( eliminateCastSoup
+  , retypeStaticTables
+  , TableMap
+  , castCount
+  , constTypeOf
+  , instResultTypeOf
+  , producesResult
+  ) where
+
+import LlvmBitcodeAst
+
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (mapMaybe)
+import Data.Set (Set)
+import qualified Data.Set as Set
+
+-- ---------------------------------------------------------------------------
+-- * Static table re-typing
+-- ---------------------------------------------------------------------------
+
+-- | Retyped globals: name to (struct type, element types).
+type TableMap = Map String (LlvmType, [LlvmType])
+
+-- | True when a constant entry is a laundered pointer.
+isLaunderedPtr :: LlvmConst -> Bool
+isLaunderedPtr (ConstPtrToInt _ (ConstGlobalAddr _)) = True
+isLaunderedPtr (ConstBitCast _ (ConstGlobalAddr _)) = True
+isLaunderedPtr _ = False
+
+-- | Direct pointer payload of a laundered entry.
+unlaunder :: LlvmConst -> LlvmConst
+unlaunder (ConstPtrToInt _ c) = c
+unlaunder (ConstBitCast _ c) = c
+unlaunder c = c
+
+-- | True when a constant is a plain integer tag entry.
+isTagEntry :: LlvmConst -> Bool
+isTagEntry (ConstInt (TyInt 64) _) = True
+isTagEntry _ = False
+
+-- | Re-type @[N x i64]@ globals whose every element is an @i64@ tag
+-- or a laundered pointer (with at least one of the latter) into typed
+-- heterogenous @TyStruct@ globals holding direct pointer entries.
+-- Returns the rewritten module plus the retype map for consumer
+-- rewriting.
+retypeStaticTables :: LlvmModule -> (LlvmModule, TableMap)
+retypeStaticTables m = (m { modGlobals = map retype (modGlobals m) }, tbl)
+  where
+    tbl = Map.fromList (mapMaybe entry (modGlobals m))
+    entry g = case globInit g of
+      Just (ConstArray cs)
+        | TyArray _ (TyInt 64) <- globType g
+        , all (\c -> isTagEntry c || isLaunderedPtr c) cs
+        , any isLaunderedPtr cs ->
+            let tys = map elemTy cs
+            in Just (globName g, (TyStruct False tys, tys))
+      _ -> Nothing
+    elemTy c
+      | isLaunderedPtr c = TyPtr
+      | otherwise = TyInt 64
+    retype g = case Map.lookup (globName g) tbl of
+      Just (sty, tys) -> case globInit g of
+        Just (ConstArray cs) -> g
+          { globType = sty
+          , globInit = Just (ConstStruct (zipWith fixElem tys cs))
+          }
+        _ -> g
+      Nothing -> g
+    fixElem ty c
+      | ty == TyPtr = unlaunder c
+      | otherwise = c
+
+-- ---------------------------------------------------------------------------
+-- * Constant folding
+-- ---------------------------------------------------------------------------
+
+-- | Best-known type of a constant, when it carries one.
+constTypeOf :: LlvmConst -> Maybe LlvmType
+constTypeOf (ConstInt t _) = Just t
+constTypeOf (ConstFloat _) = Just TyFloat
+constTypeOf (ConstDouble _) = Just TyDouble
+constTypeOf (ConstGlobalAddr _) = Just TyPtr
+constTypeOf (ConstArray (c : _)) = case constTypeOf c of
+  Just t -> Just t
+  Nothing -> Nothing
+constTypeOf (ConstArray []) = Nothing
+constTypeOf (ConstVector (c : _)) = constTypeOf c
+constTypeOf (ConstVector []) = Nothing
+constTypeOf (ConstStruct _) = Nothing
+constTypeOf (ConstDataArray t _) = Just t
+constTypeOf _ = Nothing
+
+-- | Fold constant casts; 'TableMap' repairs 'ConstGep' source element
+-- types over retyped globals.
+constFold :: TableMap -> LlvmConst -> LlvmConst
+constFold tbl c = case c of
+  ConstIntToPtr _ (ConstPtrToInt _ inner) -> constFold tbl inner
+  ConstPtrToInt _ (ConstIntToPtr _ inner) -> constFold tbl inner
+  ConstBitCast t inner ->
+    let inner' = constFold tbl inner
+    in case inner' of
+      ConstGlobalAddr _ | isPtrTy t -> ConstGlobalAddr (globalName inner')
+      _ | constTypeOf inner' == Just t -> inner'
+        | otherwise -> ConstBitCast t inner'
+  ConstGep inb st base idxs
+    | ConstGlobalAddr g <- base
+    , Just (sty, _) <- Map.lookup g tbl ->
+        ConstGep inb sty (constFold tbl base) (map (constFold tbl) idxs)
+    | otherwise ->
+        ConstGep inb st (constFold tbl base) (map (constFold tbl) idxs)
+  ConstArray cs -> ConstArray (map (constFold tbl) cs)
+  ConstVector cs -> ConstVector (map (constFold tbl) cs)
+  ConstStruct cs -> ConstStruct (map (constFold tbl) cs)
+  ConstTrunc t inner -> ConstTrunc t (constFold tbl inner)
+  ConstAdd a b -> ConstAdd (constFold tbl a) (constFold tbl b)
+  ConstSub a b -> ConstSub (constFold tbl a) (constFold tbl b)
+  ConstIntToPtr t inner -> ConstIntToPtr t (constFold tbl inner)
+  ConstPtrToInt t inner -> ConstPtrToInt t (constFold tbl inner)
+  _ -> c
+  where
+    isPtrTy TyPtr = True
+    isPtrTy (TyPtrAddr _) = True
+    isPtrTy _ = False
+    globalName (ConstGlobalAddr g) = g
+    globalName x = error ("constFold: unreachable " ++ show x)
+
+-- ---------------------------------------------------------------------------
+-- * Per-function SSA rewrite
+-- ---------------------------------------------------------------------------
+
+-- | Resolve a value through a fold map (transitively, cycle-safe).
+resolveFold :: Map Int LlvmValue -> LlvmValue -> LlvmValue
+resolveFold fm = go (1000000 :: Int)
+  where
+    go 0 v = v
+    go _ v@(ValTmp k) = case Map.lookup k fm of
+      Just v' | v' /= v -> go 999999 v'
+      _ -> v
+    go _ v = v
+
+-- | Best-known type of a value given argument types, known function
+-- names and already-assigned instruction types.
+valTypeOf :: [LlvmType] -> Map String () -> Map Int (Maybe LlvmType)
+          -> LlvmValue -> Maybe LlvmType
+valTypeOf argTys funcNames instTys v = case v of
+  ValArg i
+    | i < length argTys -> Just (argTys !! i)
+    | otherwise -> Nothing
+  ValTmp k -> case Map.lookup k instTys of
+    Just t -> t
+    Nothing -> Nothing
+  ValGlobal g
+    | Map.member g funcNames -> Just TyPtr
+    | otherwise -> Nothing
+  ValConst c -> constTypeOf c
+  ValConstTy t _ -> Just t
+
+-- | True when a value statically carries an opaque pointer.
+isPtrVal :: [LlvmType] -> Map String () -> Map Int (Maybe LlvmType)
+         -> LlvmValue -> Bool
+isPtrVal argTys funcNames instTys v =
+  case valTypeOf argTys funcNames instTys v of
+    Just TyPtr -> True
+    Just (TyPtrAddr _) -> True
+    _ -> case v of
+      ValConst (ConstGlobalAddr _) -> True
+      _ -> False
+
+-- | Mirror of the writer's result-type assignment, total: unknown
+-- resolutions yield 'Nothing' instead of failing. Shared with the
+-- quality audit so both passes classify redundant casts identically.
+instResultTypeOf :: (LlvmValue -> Maybe LlvmType) -> LlvmInst
+                 -> Maybe LlvmType
+instResultTypeOf r i = case i of
+  IBinop _ _ ty _ _ -> Just ty
+  IFNeg ty _ -> Just ty
+  ICast _ _ dt -> Just dt
+  ICmp _ _ _ _ -> Just (TyInt 1)
+  FCmp _ _ _ _ -> Just (TyInt 1)
+  ISelect ty _ _ _ -> Just ty
+  IAlloca _ _ _ -> Just TyPtr
+  IGetElementPtr _ _ _ _ -> Just TyPtr
+  ILoad ty _ _ _ -> Just ty
+  ILoadAtomic ty _ _ _ _ -> Just ty
+  ICmpXchg _ _ c _ _ _ _ _ -> case r c of
+    Just ct -> Just (TyStruct False [ct, TyInt 1])
+    Nothing -> Nothing
+  IAtomicRMW _ _ v _ _ _ _ -> r v
+  IPhi ty _ -> Just ty
+  IExtractValue a idxs -> case r a of
+    Just t -> Just (descend idxs t)
+    Nothing -> Nothing
+  IInsertValue a _ _ -> r a
+  IExtractElement v _ -> case r v of
+    Just (TyVector _ et) -> Just et
+    _ -> Nothing
+  IInsertElement v _ _ -> r v
+  IShuffleVector v1 _ msk -> case (r v1, maskLen msk) of
+    (Just (TyVector _ et), Just n) -> Just (TyVector n et)
+    _ -> Nothing
+  ICall _ _ ft _ _ _ -> case ft of
+    TyFun TyVoid _ _ -> Nothing
+    TyFun rt _ _ -> Just rt
+    _ -> Nothing
+  _ -> Nothing
+  where
+    descend [] t = t
+    descend (k : ks) (TyStruct _ ts)
+      | k < length ts = descend ks (ts !! k)
+    descend _ t = t
+    maskLen (ValConst (ConstVector cs)) = Just (fromIntegral (length cs))
+    maskLen _ = Nothing
+
+-- | Substitute constants inside a value.
+substConst :: TableMap -> LlvmValue -> LlvmValue
+substConst tbl (ValConst c) = ValConst (constFold tbl c)
+substConst tbl (ValConstTy t c) = ValConstTy t (constFold tbl c)
+substConst _ v = v
+
+-- | Substitute all value operands of an instruction.
+substInst :: (LlvmValue -> LlvmValue) -> LlvmInst -> LlvmInst
+substInst s i = case i of
+  IBinop op fl ty a b -> IBinop op fl ty (s a) (s b)
+  IFNeg ty a -> IFNeg ty (s a)
+  ICast op a dt -> ICast op (s a) dt
+  ICmp pr ty a b -> ICmp pr ty (s a) (s b)
+  FCmp pr ty a b -> FCmp pr ty (s a) (s b)
+  ISelect ty c t e -> ISelect ty (s c) (s t) (s e)
+  IAlloca ty n al -> IAlloca ty (s n) al
+  IGetElementPtr inb st b idxs -> IGetElementPtr inb st (s b) (map s idxs)
+  ILoad ty p al vo -> ILoad ty (s p) al vo
+  IStore v p al vo -> IStore (s v) (s p) al vo
+  ILoadAtomic ty p al ord sc -> ILoadAtomic ty (s p) al ord sc
+  IStoreAtomic v p al ord sc -> IStoreAtomic (s v) (s p) al ord sc
+  IFence ord sc -> IFence ord sc
+  ICmpXchg wk p c n s1 s2 sc al ->
+    ICmpXchg wk (s p) (s c) (s n) s1 s2 sc al
+  IAtomicRMW op p v ord sc vo al -> IAtomicRMW op (s p) (s v) ord sc vo al
+  IPhi ty arms -> IPhi ty [(s v, bb) | (v, bb) <- arms]
+  IExtractValue a idxs -> IExtractValue (s a) idxs
+  IInsertValue a v idxs -> IInsertValue (s a) (s v) idxs
+  IExtractElement v ix -> IExtractElement (s v) (s ix)
+  IInsertElement v e ix -> IInsertElement (s v) (s e) (s ix)
+  IShuffleVector a b msk -> IShuffleVector (s a) (s b) (s msk)
+  ICall tk cc ft callee args attrs ->
+    ICall tk cc ft (s callee) (map s args) attrs
+  IRet Nothing -> IRet Nothing
+  IRet (Just (ty, v)) -> IRet (Just (ty, s v))
+  IBr d -> IBr d
+  ICondBr c t e -> ICondBr (s c) t e
+  ISwitch ty c d cases -> ISwitch ty (s c) d cases
+  IUnreachable -> IUnreachable
+
+-- | Analysis context for one function.
+data Ctx = Ctx
+  { ctxArgs  :: ![LlvmType]
+  , ctxFuncs :: !(Map String ())
+  , ctxTbl   :: !TableMap
+  }
+
+-- | True when an instruction produces a positional 'ValTmp' result.
+-- This mirrors the writer's numbering exactly: 'ValTmp' counts
+-- result-producing instructions function-wide in emission order, never
+-- raw instruction positions (stores, branches and @void@ calls consume
+-- no index).
+producesResult :: LlvmInst -> Bool
+producesResult i = case i of
+  IStore _ _ _ _ -> False
+  IStoreAtomic _ _ _ _ _ -> False
+  IFence _ _ -> False
+  IRet _ -> False
+  IBr _ -> False
+  ICondBr _ _ _ -> False
+  ISwitch _ _ _ _ -> False
+  IUnreachable -> False
+  ICall _ _ ft _ _ _ -> case ft of
+    TyFun TyVoid _ _ -> False
+    _ -> True
+  _ -> True
+
+-- | Function layout: flat instruction list, flat-index to result-index
+-- assignment for producers, and per-block lengths.
+layout :: [LlvmBlock] -> ([LlvmInst], Map Int Int, [Int])
+layout blocks = (flat, Map.fromList rids, lens)
+  where
+    flats = map blockInsts blocks
+    flat = concat flats
+    lens = map length flats
+    rids = goRid 0 0 flat
+    goRid _ _ [] = []
+    goRid fi rid (inst : rest)
+      | producesResult inst = (fi, rid) : goRid (fi + 1) (rid + 1) rest
+      | otherwise = goRid (fi + 1) rid rest
+
+-- | All 'ValTmp' result indices referenced by an instruction's
+-- operands (for use-counting in dead-code sweeping).
+usesOf :: LlvmInst -> [Int]
+usesOf i = [k | ValTmp k <- operandsOf i]
+  where
+    operandsOf j = case j of
+      IBinop _ _ _ a b -> [a, b]
+      IFNeg _ a -> [a]
+      ICast _ a _ -> [a]
+      ICmp _ _ a b -> [a, b]
+      FCmp _ _ a b -> [a, b]
+      ISelect _ c t e -> [c, t, e]
+      IAlloca _ n _ -> [n]
+      IGetElementPtr _ _ b idxs -> b : idxs
+      ILoad _ p _ _ -> [p]
+      IStore v p _ _ -> [v, p]
+      ILoadAtomic _ p _ _ _ -> [p]
+      IStoreAtomic v p _ _ _ -> [v, p]
+      IFence _ _ -> []
+      ICmpXchg _ p c n _ _ _ _ -> [p, c, n]
+      IAtomicRMW _ p v _ _ _ _ -> [p, v]
+      IPhi _ arms -> map fst arms
+      IExtractValue a _ -> [a]
+      IInsertValue a v _ -> [a, v]
+      IExtractElement v ix -> [v, ix]
+      IInsertElement v e ix -> [v, e, ix]
+      IShuffleVector a b ms -> [a, b, ms]
+      ICall _ _ _ c args _ -> c : args
+      IRet Nothing -> []
+      IRet (Just (_, v)) -> [v]
+      IBr _ -> []
+      ICondBr c _ _ -> [c]
+      ISwitch _ c _ _ -> [c]
+      IUnreachable -> []
+
+-- | Look up the (already substituted) instruction behind a value.
+instBehind :: Map Int LlvmInst -> LlvmValue -> Maybe LlvmInst
+instBehind im (ValTmp k) = Map.lookup k im
+instBehind _ _ = Nothing
+
+-- | Phase A: compute the fold map (keyed by result index) and
+-- index-preserving rewrites (keyed by flat index) for the current
+-- instruction list. Operands resolve through the in-progress fold map,
+-- so forward (cross-block) references settle at the fixpoint.
+-- Fuel-bounded: at most one new map entry per round can stick, so
+-- @2 * n + 8@ rounds always suffice.
+phaseA :: Ctx -> [LlvmInst] -> Map Int Int -> Map Int (Maybe LlvmType)
+       -> (Map Int LlvmValue, Map Int LlvmInst)
+phaseA ctx flat ridOf tys = go (2 * length flat + 8) Map.empty Map.empty
+  where
+    im = Map.fromList [(rid, flat !! fi) | (fi, rid) <- Map.toList ridOf]
+    go 0 fm rw = (fm, rw)
+    go fuel fm rw =
+      let step (fmAcc, rwAcc, chg) (fi, inst) =
+            let subst v = case resolveFold fmAcc v of
+                  ValTmp _ -> resolveFold fmAcc v
+                  x -> substConst (ctxTbl ctx) x
+                sub = substInst subst inst
+            in case Map.lookup fi ridOf of
+              Just rid -> case foldInst ctx tys im fmAcc sub of
+                Just v
+                  | Map.lookup rid fmAcc /= Just v ->
+                      (Map.insert rid v fmAcc, rwAcc, True)
+                  | otherwise -> (fmAcc, rwAcc, chg)
+                Nothing -> case rewriteInst ctx im fmAcc sub of
+                  Just inst'
+                    | Map.lookup fi rwAcc /= Just inst' ->
+                        (fmAcc, Map.insert fi inst' rwAcc, True)
+                    | otherwise -> (fmAcc, rwAcc, chg)
+                  Nothing -> (fmAcc, rwAcc, chg)
+              Nothing -> (fmAcc, rwAcc, chg)
+          (fm', rw', changed) =
+            foldl step (fm, rw, False) (zip [0 ..] flat)
+      in if changed then go (fuel - 1) fm' rw' else (fm', rw')
+
+-- | Decide whether an instruction (operands already resolved) folds
+-- to a forwarded value. Returns the replacement value. The
+-- @inttoptr (add ...)@ arithmetic case is handled by 'rewriteInst'
+-- (it needs a fresh 'IGetElementPtr', not a forward), so this
+-- function returns 'Nothing' for it.
+foldInst :: Ctx -> Map Int (Maybe LlvmType) -> Map Int LlvmInst
+         -> Map Int LlvmValue -> LlvmInst -> Maybe LlvmValue
+foldInst ctx tys im fm inst = case inst of
+  ICast CIntToPtr v _
+    | Just (ICast CPtrToInt p _) <- instBehind im rv ->
+        Just (resolveFold fm p)
+    | isPtrVal (ctxArgs ctx) (ctxFuncs ctx) tys rv ->
+        Just rv
+    | otherwise -> Nothing
+    where rv = resolveFold fm v
+  ICast CPtrToInt v _
+    | Just (ICast CIntToPtr p _) <- instBehind im (resolveFold fm v) ->
+        Just (resolveFold fm p)
+    | otherwise -> Nothing
+  ICast CBitCast v dt ->
+    let rv = resolveFold fm v
+    in case valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys rv of
+      Just t | t == dt -> Just rv
+      _ -> case rv of
+        ValConst c
+          | constTypeOf (constFold (ctxTbl ctx) c) == Just dt -> Just rv
+        _ -> Nothing
+  _ -> Nothing
+
+-- | Index-preserving rewrites: phi re-typing, GEP source-type repair
+-- over retyped globals, typed struct-field loads, and
+-- @inttoptr(add)@ to @getelementptr@ lowering.
+rewriteInst :: Ctx -> Map Int LlvmInst
+            -> Map Int LlvmValue -> LlvmInst -> Maybe LlvmInst
+rewriteInst ctx im fm inst = case inst of
+  IPhi (TyInt _) arms ->
+    let armsR = [(resolveFold fm v, bb) | (v, bb) <- arms]
+        unwrap (ValTmp j) = case Map.lookup j im of
+          Just (ICast CPtrToInt p _) -> Just (resolveFold fm p)
+          _ -> Nothing
+        unwrap _ = Nothing
+    in case mapM (\(v, bb) -> fmap (, bb) (unwrap v)) armsR of
+      Just ptrArms -> Just (IPhi TyPtr ptrArms)
+      Nothing -> Nothing
+  IGetElementPtr inb st b idxs
+    | ValGlobal g <- resolveFold fm b
+    , Just (sty, _) <- Map.lookup g (ctxTbl ctx) ->
+        let idxs' = normStructIdxs sty idxs
+        in if sty /= st || idxs' /= idxs
+           then Just (IGetElementPtr inb sty b idxs')
+           else Nothing
+    | TyStruct _ _ <- st ->
+        let idxs' = normStructIdxs st idxs
+        in if idxs' /= idxs
+           then Just (IGetElementPtr inb st b idxs')
+           else Nothing
+    | otherwise -> Nothing
+  ILoad (TyInt _) p al vo ->
+    case fieldTy (resolveFold fm p) of
+      Just TyPtr -> Just (ILoad TyPtr p al vo)
+      _ -> Nothing
+  ICast CIntToPtr v _ ->
+    let rv = resolveFold fm v
+    in case instBehind im rv of
+      Just (IBinop BAdd _ _ a b) -> gepFor a b
+      _ -> Nothing
+  _ -> Nothing
+  where
+    -- Field type of a GEP into a retyped struct global with a
+    -- constant final index.
+    fieldTy (ValTmp j) = case Map.lookup j im of
+      Just (IGetElementPtr _ _ (ValGlobal g) idxs) ->
+        case Map.lookup g (ctxTbl ctx) of
+          Just (_, tys')
+            | not (null idxs)
+            , ValConst (ConstInt _ k) <- last idxs
+            , k >= 0
+            , fromIntegral k < length tys' ->
+                Just (tys' !! fromIntegral k)
+          _ -> Nothing
+      _ -> Nothing
+    fieldTy _ = Nothing
+    ptrBase x = case instBehind im (resolveFold fm x) of
+      Just (ICast CPtrToInt p _) -> Just (resolveFold fm p)
+      _ -> Nothing
+    gepFor a b = case (ptrBase a, ptrBase b) of
+      (Just p, _) -> Just (IGetElementPtr False (TyInt 8) p [b])
+      (_, Just p) -> Just (IGetElementPtr False (TyInt 8) p [a])
+      _ -> Nothing
+
+-- | Normalize struct field indices: LLVM requires every index after
+-- the first (the pointer step) to be an @i32@ constant when the
+-- source element type is a struct. Array retyping (@[N x i64]@ with
+-- @i64@ indices) into heterogenous structs must rewrite them, or the
+-- module fails verification.
+normStructIdxs :: LlvmType -> [LlvmValue] -> [LlvmValue]
+normStructIdxs (TyStruct _ _) (i0 : rest) = i0 : map toI32 rest
+  where
+    toI32 (ValConst (ConstInt _ k)) = ValConst (ConstInt (TyInt 32) k)
+    toI32 v = v
+normStructIdxs _ idxs = idxs
+
+-- | Rebuild: renumber and re-emit block by block. Folded result
+-- indices forward through @fm@, dead result indices in @drops@
+-- vanish, rewritten flat indices emit their replacement, and
+-- everything kept is re-emitted with substituted operands.
+rebuild :: Ctx -> [LlvmBlock] -> [Int] -> Map Int LlvmValue -> Set Int
+        -> Map Int LlvmInst -> ([LlvmBlock], Bool)
+rebuild ctx blocks _lens fm drops rw = (newBlocks, changed)
+  where
+    flat = concatMap blockInsts blocks
+    (_, ridOf, _) = layout blocks
+    kept fi = case Map.lookup fi ridOf of
+      Just rid -> not (Map.member rid fm || Set.member rid drops)
+      Nothing -> True
+    keptRids = [rid | (fi, rid) <- Map.toAscList ridOf, kept fi]
+    newRid = Map.fromList (zip keptRids [0 ..])
+    resolve v = case resolveFold fm v of
+      ValTmp k -> case Map.lookup k newRid of
+        -- Fold targets always resolve to kept values (folds only
+        -- point at existing values, never at dropped ones).
+        Just nk -> ValTmp nk
+        -- Unreachable without a resolution cycle; keep the stale
+        -- reference defensively rather than inventing one.
+        Nothing -> ValTmp k
+      x -> substConst (ctxTbl ctx) x
+    build fi = substInst resolve base
+      where
+        base = case Map.lookup fi rw of
+          Just inst' -> inst'
+          Nothing -> flat !! fi
+    buildBlocks _ [] = []
+    buildBlocks start (blk : rest) =
+      let len = length (blockInsts blk)
+          fis = [start .. start + len - 1]
+          blk' = blk { blockInsts = [build fi | fi <- fis, kept fi] }
+      in blk' : buildBlocks (start + len) rest
+    newBlocks = buildBlocks 0 blocks
+    changed = not (Map.null fm && Set.null drops && Map.null rw)
+
+-- | Drop unused side-effect-free instructions (casts, arithmetic,
+-- comparisons, selects, GEPs): the cleanup leftovers that feed
+-- nothing. Loads, stores and control flow are never dropped.
+deadPure :: Ctx -> [LlvmBlock] -> ([LlvmBlock], Bool)
+deadPure ctx blocks
+  | Set.null drops = (blocks, False)
+  | otherwise =
+      let (_, _, lens) = layout blocks
+      in rebuild ctx blocks lens Map.empty drops Map.empty
+  where
+    flat = concatMap blockInsts blocks
+    (_, ridOf, _) = layout blocks
+    used = Map.fromListWith (+)
+      [(k, 1 :: Int) | i <- flat, k <- usesOf i]
+    drops = Set.fromList
+      [ rid | (fi, rid) <- Map.toList ridOf
+            , Map.findWithDefault 0 rid used == 0
+            , pureInst (flat !! fi) ]
+    pureInst (ICast _ _ _) = True
+    pureInst (IBinop _ _ _ _ _) = True
+    pureInst (ICmp _ _ _ _) = True
+    pureInst (FCmp _ _ _ _) = True
+    pureInst (ISelect _ _ _ _) = True
+    pureInst (IGetElementPtr _ _ _ _) = True
+    pureInst _ = False
+
+-- | Rewrite one function's blocks to the fixpoint (bounded).
+elimBlocks :: Ctx -> [LlvmBlock] -> [LlvmBlock]
+elimBlocks ctx = go (10 :: Int)
+  where
+    go 0 blocks = blocks
+    go n blocks =
+      let (flat, ridOf, lens) = layout blocks
+          tys = blockTypes ctx flat ridOf
+          (fm, rw) = phaseA ctx flat ridOf tys
+          (b1, c1) = rebuild ctx blocks lens fm Set.empty rw
+          (b2, c2) = deadPure ctx b1
+      in if c1 || c2 then go (n - 1) b2 else b2
+
+-- | Declared result types per result index. Types resolve against
+-- earlier indices only; forward references yield 'Nothing'
+-- (conservative, never wrong).
+blockTypes :: Ctx -> [LlvmInst] -> Map Int Int
+           -> Map Int (Maybe LlvmType)
+blockTypes ctx flat ridOf = Map.fromList (go Map.empty (zip [0 ..] flat))
+  where
+    argTys = ctxArgs ctx
+    go :: Map Int (Maybe LlvmType) -> [(Int, LlvmInst)]
+       -> [(Int, Maybe LlvmType)]
+    go _ [] = []
+    go env ((fi, i) : rest) =
+      let r (ValArg n)
+            | n < length argTys = Just (argTys !! n)
+            | otherwise = Nothing
+          r (ValTmp k) = case Map.lookup k env of
+            Just mt -> mt
+            Nothing -> Nothing
+          r (ValConst c) = constTypeOf c
+          r (ValConstTy t0 _) = Just t0
+          r (ValGlobal g)
+            | Map.member g (ctxFuncs ctx) = Just TyPtr
+            | otherwise = Nothing
+          t = instResultTypeOf r i
+      in case Map.lookup fi ridOf of
+        Just rid -> (rid, t) : go (Map.insert rid t env) rest
+        Nothing -> go env rest
+
+-- | Rewrite one function body.
+elimFunc :: Map String () -> TableMap -> LlvmFunc -> LlvmFunc
+elimFunc funcNames tbl f = case funBody f of
+  Nothing -> f
+  Just blocks ->
+    let ctx = Ctx (map fst (funParams f)) funcNames tbl
+    in f { funBody = Just (elimBlocks ctx blocks) }
+
+-- | Top-level pass: re-type static tables, then eliminate cast soup
+-- function by function to a fixpoint.
+eliminateCastSoup :: LlvmModule -> LlvmModule
+eliminateCastSoup m = m
+  { modGlobals = map foldGlobal (modGlobals m')
+  , modFuncs = map (elimFunc funcNames tbl) (modFuncs m')
+  }
+  where
+    (m', tbl) = retypeStaticTables m
+    funcNames = Map.fromList [(funName f, ()) | f <- modFuncs m']
+    foldGlobal g = g { globInit = fmap (constFold tbl) (globInit g) }
+
+-- | Count remaining pointer\/integer laundering casts (instructions
+-- and constants alike): 'CPtrToInt', 'CIntToPtr', 'ConstPtrToInt',
+-- 'ConstIntToPtr' and redundant 'TyPtr -> TyPtr' 'CBitCast's.
+castCount :: LlvmModule -> Int
+castCount m =
+  sum (map countFunc (modFuncs m)) + sum (map countGlob (modGlobals m))
+  where
+    countGlob g = case globInit g of
+      Just c -> countConst c
+      Nothing -> 0
+    countFunc f = case funBody f of
+      Just blocks -> sum (map countInst (concatMap blockInsts blocks))
+      Nothing -> 0
+    countInst i = case i of
+      ICast CPtrToInt _ _ -> 1
+      ICast CIntToPtr _ _ -> 1
+      ICast CBitCast (ValConst (ConstGlobalAddr _)) TyPtr -> 1
+      ICast CBitCast _ _ -> 0
+      ICall _ _ _ c args _ ->
+        countVal c + sum (map countVal args)
+      _ -> sum (map countVal (operands i))
+    operands i = case i of
+      IBinop _ _ _ a b -> [a, b]
+      IFNeg _ a -> [a]
+      ICast _ a _ -> [a]
+      ICmp _ _ a b -> [a, b]
+      FCmp _ _ a b -> [a, b]
+      ISelect _ c t e -> [c, t, e]
+      IAlloca _ n _ -> [n]
+      IGetElementPtr _ _ b idxs -> b : idxs
+      ILoad _ p _ _ -> [p]
+      IStore v p _ _ -> [v, p]
+      ILoadAtomic _ p _ _ _ -> [p]
+      IStoreAtomic v p _ _ _ -> [v, p]
+      ICmpXchg _ p c n _ _ _ _ -> [p, c, n]
+      IAtomicRMW _ p v _ _ _ _ -> [p, v]
+      IPhi _ arms -> map fst arms
+      IExtractValue a _ -> [a]
+      IInsertValue a v _ -> [a, v]
+      IExtractElement v ix -> [v, ix]
+      IInsertElement v e ix -> [v, e, ix]
+      IShuffleVector a b ms -> [a, b, ms]
+      IRet (Just (_, v)) -> [v]
+      IRet Nothing -> []
+      ICondBr c _ _ -> [c]
+      ISwitch _ c _ _ -> [c]
+      _ -> []
+    countVal (ValConst c) = countConst c
+    countVal (ValConstTy _ c) = countConst c
+    countVal _ = 0
+    countConst c = case c of
+      ConstPtrToInt _ _ -> 1
+      ConstIntToPtr _ _ -> 1
+      ConstBitCast TyPtr (ConstGlobalAddr _) -> 1
+      ConstBitCast _ inner -> countConst inner
+      ConstArray cs -> sum (map countConst cs)
+      ConstVector cs -> sum (map countConst cs)
+      ConstStruct cs -> sum (map countConst cs)
+      ConstGep _ _ b idxs -> countConst b + sum (map countConst idxs)
+      ConstAdd a b -> countConst a + countConst b
+      ConstSub a b -> countConst a + countConst b
+      ConstTrunc _ x -> countConst x
+      _ -> 0
