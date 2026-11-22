@@ -155,11 +155,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    * {@code handler} to the exception (W1.10 / Goal 0007 frame protocol).
    *
    * <p>Stack (bottom→top): optional continuation return frame; compiled catch
-   * frame (saved mask word; handler closure and trampoline Info refs); pop-catch
-   * return point declaring the actual incoming lanes. Success returns through
-   * pop-catch into the continuation. Raise unwinds pop-catch then the compiled
-   * frame, which installs the trampoline with the exception in {@code r[0]} and
-   * the handler closure in {@code r[1]}.
+   * frame (saved mask word; handler closure and canonical trampoline-marker
+   * Info refs); pop-catch return point declaring the actual incoming lanes.
+   * Success returns through pop-catch into the continuation. Raise unwinds
+   * pop-catch then the compiled frame; the dispatcher recognizes the marker
+   * by reference and applies the handler directly with the exception in
+   * {@code r[0]}, while any legacy install runs the marker itself with the
+   * exception in {@code r[0]} and the handler closure in {@code r[1]}.
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -181,7 +183,6 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 512);
 
-    int trampoline = ctx.catchHandlerTrampoline();
     int popCatch = ctx.catchPopFrame(op.resultReps());
     // Non-tail: push the real continuation frame first (results come from IO registers).
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
@@ -191,8 +192,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // return point (0W1R) under ONE atomic reserve(1, 4): either both frames
     // land or neither does, halving reserve checks with identical overflow
     // behavior.
+    // Wave 35E: the trampoline slot carries the canonical marker (a fully
+    // functional standard trampoline), so the dispatcher unwind recognizes
+    // the standard shape by reference instead of scanning the per-site
+    // block name on every raise; no per-site trampoline block is emitted.
     cb.aload(1);
-    ctx.infoLoad(trampoline).accept(cb);
+    cb.invokestatic(Codegen.CD_CATCH_FRAME, "standardTrampoline",
+        MethodTypeDesc.of(Codegen.CD_INFO));
     cb.aload(handler.local().slot());
     cb.aload(1);
     cb.getfield(Codegen.CD_FIBER, "mask", CD_int);

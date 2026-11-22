@@ -62,6 +62,31 @@ public final class CatchFrame extends Code {
   private static final Info COMPILED =
       Info.block(COMPILED_CODE, 0, Abi.RETURN_POINT, "<catch-compiled>", 0, 0, 1, 2);
 
+  /**
+   * Wave 35E: canonical standard-trampoline marker. Every codegen-emitted
+   * {@code catch#} site stores this singleton (instead of its own
+   * per-site trampoline block) in the compiled frame's trampoline slot,
+   * so the dispatcher unwind recognizes the standard shape by a single
+   * reference compare instead of a per-unwind {@code String.endsWith}
+   * scan (the sync bracket_ chain rethrows through this path 128 times
+   * per round). The marker is a fully functional trampoline: its
+   * {@code run} performs the exact generated-block transfer (handler
+   * from {@code r[1]} with consumer-clear, exception from {@code r[0]},
+   * {@link Apply#applyRefVoid}), so any legacy install (fuel exhaustion,
+   * armed async delivery, checking, overflow rethrow, custom-unwind
+   * decline) that installs the slot value behaves exactly as with a
+   * per-site block. Direct {@link #pushCompiled} pushers keep working:
+   * their real trampoline Infos take the structural check as before.
+   */
+  private static final StandardTrampoline STANDARD_CODE = new StandardTrampoline();
+  private static final Info STANDARD_TRAMPOLINE =
+      Info.block(STANDARD_CODE, 0, Abi.FUNCTION, "<catch-handler>", 0, 2, 0, 0);
+
+  /** Canonical standard-trampoline marker for codegen-emitted catches. */
+  public static Info standardTrampoline() {
+    return STANDARD_TRAMPOLINE;
+  }
+
   public static Info frame() {
     return FRAME;
   }
@@ -723,14 +748,17 @@ public final class CatchFrame extends Code {
       // bootstrap hops, zero extra poll refreshes per level. Custom
       // trampolines (synthetic RTS tests whose names do not end in
       // "<catch-handler>") keep the exact legacy install path below.
-      if (!f.deliveringAsync
+      // Wave 35E: codegen-emitted sites store the canonical marker, so the
+      // identity compare short-circuits the suffix scan; the structural
+      // check stays for direct pushers with real per-site blocks.
+      if ((trampoline == STANDARD_TRAMPOLINE || isStandardCompiledTrampoline(trampoline))
+          && !f.deliveringAsync
           && allowUserFfi
           && !f.checking
           && f.pollFlags == 0
           && f.fuel > 1
           && (raised == null
-              || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))
-          && isStandardCompiledTrampoline(trampoline)) {
+              || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
         // Exact mask transition of installHandler above.
         int raiseMask = f.mask;
         if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
@@ -794,6 +822,32 @@ public final class CatchFrame extends Code {
     @Override
     public Info info(int label) {
       return COMPILED;
+    }
+  }
+
+  /**
+   * Wave 35E: the canonical marker's code. Performs the exact generated
+   * {@code <catch-handler>} block transfer (handler from {@code r[1]} with
+   * consumer-clear, exception from {@code r[0]}, one {@link Apply#applyRefVoid}
+   * transfer), so a legacy install of the marker behaves exactly like a
+   * legacy install of a per-site block. Reached only through the legacy
+   * path; the standard path applies the handler closure directly without
+   * entering this code.
+   */
+  private static final class StandardTrampoline extends Code {
+    private StandardTrampoline() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object handler = f.r[1];
+      f.r[1] = null;
+      Object ex = f.r[0];
+      return Apply.applyRefVoid(f, handler, ex);
+    }
+
+    @Override
+    public Info info(int label) {
+      return STANDARD_TRAMPOLINE;
     }
   }
 }
