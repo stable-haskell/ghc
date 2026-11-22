@@ -273,15 +273,18 @@ AOT_DISABLE_ENV = "GHC_JVM_NO_AOT"
 AOT_CACHE_DIR_ENV = "GHC_JVM_AOT_CACHE_DIR"
 AOT_PROPERTY_OFF = "-Dghcjvm.aot=false"
 
-#: Cache training entrypoint (Wave 35D): the RTS turn plus every
-#: ``hs/*`` boot-archive class through the real ``Loader`` path.
-#: ``ghcjvm.rts.AotWarmupMain --expect-boot`` was the Wave 19-5 entry
-#: (RTS turn + two pinned boot classes); the shared JAR still ships it,
-#: but record/create train the fuller shape below.
+#: Cache training entrypoint (Wave 35D cold-e2e default): the RTS turn plus
+#: every ``hs/*`` boot-archive class through ``AppClassLoader``.
 AOT_TRAIN_MAIN = "ghcjvm.rts.Main"
 #: Training args for :data:`AOT_TRAIN_MAIN` (no program; prints the
 #: ``aot-warmup-ok`` marker and refuses loudly without boot classes).
 AOT_TRAIN_ARGS = ["--train-boot"]
+#: Warm-JIT RTS-only training entrypoint: archives Tier-4 C2 profiles for
+#: ``Dispatcher``, ``RtsSwitchPoints``, and ``BigNatOps`` without preloading
+#: all 207 un-executed ``hs/*`` boot classes (and zero-invocation JEP 515
+#: MDOs / 207-subclass ``Code`` CHA) into ``AppClassLoader``.
+AOT_WARMUP_MAIN = "ghcjvm.rts.AotWarmupMain"
+AOT_WARMUP_ARGS: list[str] = []
 #: Program entrypoint for cached ``-cp`` launches.
 AOT_JAR_MAIN = "ghcjvm.rts.JarMain"
 
@@ -305,9 +308,10 @@ AOT_LOG_STDERR = "-Xlog:aot:stderr"
 #: both ``hs/**.class`` and ``hs/**.link.json`` digests from
 #: ``META-INF/ghcjvm/boot-digests.bin``, runs the ``Linker`` ->
 #: ``link`` + ``emitWiredImage`` + ``parse`` warmup loop, AND runs
-#: ``AotWarmupMain.trainRts()`` so both Cold-e2e and Warm-JIT preserve
-#: Tier-4 C2 profiles for ``Dispatcher``, ``RtsSwitchPoints``, and ``BigNatOps``.
+#: ``AotWarmupMain.trainRts()``.
 SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v5"
+#: Warm-JIT RTS-only key domain (no ``hs/*`` boot classes in ``shared.jar``).
+SHARED_WARM_KEY_DOMAIN = "ghc-jvm-shared-leyden-warm-v1"
 
 #: Fixed ZIP timestamp for deterministic shared-JAR bytes.
 _SHARED_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
@@ -444,6 +448,7 @@ def shared_cache_key(
     *,
     compact: bool,
     extra_jvm_flags: list[str] | None = None,
+    training_profile: str = "cold",
 ) -> str:
     """Content-hash key binding JDK identity + shared-JAR bytes + headers/GC.
 
@@ -454,12 +459,15 @@ def shared_cache_key(
     """
     import hashlib
 
+    if training_profile not in ("cold", "warm"):
+        raise ValueError(f"unsupported AOT training_profile: {training_profile!r}")
+    domain = SHARED_WARM_KEY_DOMAIN if training_profile == "warm" else SHARED_KEY_DOMAIN
     fingerprint = java_fullversion(java)
     if not fingerprint:
         raise ValueError(f"cannot fingerprint JDK for AOT key: {java!r}")
     jar_hash = sha256_file(shared_jar)
     parts = [
-        SHARED_KEY_DOMAIN,
+        domain,
         fingerprint,
         jar_hash,
         "compact=1" if compact else "compact=0",
@@ -592,24 +600,32 @@ def assemble_shared_jar(
     boot_archive_jar: Path,
     bcprov_jar: Path,
     out_path: Path,
+    *,
+    include_boot: bool = True,
 ) -> Path:
-    """Assemble the deterministic shared RTS+boot+bcprov JAR (atomic write).
+    """Assemble the deterministic shared RTS[+boot]+bcprov JAR (atomic write).
 
     Layout mirrors :mod:`ExecutableJarAssembler`: every entry is kept under
     its own path (duplicate paths across sources refuse); the manifest is
     minimal with no ``Main-Class`` (the shared JAR is only ever the
     ``-cp`` prefix, never ``-jar`` — executing it refuses loudly).
+    When ``include_boot=False`` (``training_profile="warm"``), ``hs/**`` and
+    ``boot-digests.bin`` are omitted so warm-JIT benchmarks load only their
+    pruned reachable ``hs/*`` classes with unpolluted MDOs and narrow CHA.
     Returns ``out_path``.
     """
     import zipfile
 
-    boot_entries = _read_boot_entries(boot_archive_jar)
-    entries: dict[str, bytes] = {}
-    for source_name, source_entries in (
+    sources: list[tuple[str, dict[str, bytes]]] = [
         ("rts", _read_rts_entries(rts_source)),
-        ("boot", boot_entries),
-        ("dep", _read_dep_entries(bcprov_jar)),
-    ):
+    ]
+    boot_entries: dict[str, bytes] | None = None
+    if include_boot:
+        boot_entries = _read_boot_entries(boot_archive_jar)
+        sources.append(("boot", boot_entries))
+    sources.append(("dep", _read_dep_entries(bcprov_jar)))
+    entries: dict[str, bytes] = {}
+    for source_name, source_entries in sources:
         for name, data in source_entries.items():
             if name in entries:
                 raise ValueError(
@@ -617,7 +633,8 @@ def assemble_shared_jar(
                 )
             entries[name] = data
     boot_digests_entry = "META-INF/ghcjvm/boot-digests.bin"
-    entries[boot_digests_entry] = _encode_boot_digests(boot_entries)
+    if boot_entries is not None:
+        entries[boot_digests_entry] = _encode_boot_digests(boot_entries)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_path.with_name(out_path.name + ".tmp")
     manifest = b"Manifest-Version: 1.0\r\nCreated-By: ghc-jvm-leyden-shared\r\n\r\n"
@@ -677,13 +694,14 @@ def ensure_shared_cache(
     *,
     extra_jvm_flags: list[str] | None = None,
     timeout_s: float = 600.0,
+    training_profile: str = "cold",
 ) -> Path:
     """Build (once, atomically) and return the shared ``.aot`` cache path.
 
     No-op fast path when the content-hashed cache already exists. Record
-    and create both train ``ghcjvm.rts.Main --train-boot`` (the RTS turn
-    plus every ``hs/*`` boot-archive class through the real ``Loader``
-    path) on exactly ``-cp <shared.jar>`` with the compact-headers
+    and create both train ``ghcjvm.rts.Main --train-boot`` for ``"cold"``
+    (or ``ghcjvm.rts.AotWarmupMain`` for ``"warm"``) on
+    exactly ``-cp <shared.jar>`` with the compact-headers
     polarity baked into the key, so use-time flags MUST match (the argv
     builders below enforce this). Concurrent processes serialize on a
     lockfile; the final cache lands via temp file + atomic rename so
@@ -693,7 +711,10 @@ def ensure_shared_cache(
     """
     extra = list(extra_jvm_flags or [])
     compact = _compact_headers_enabled(extra)
-    key = shared_cache_key(java, shared_jar, compact=compact, extra_jvm_flags=extra)
+    key = shared_cache_key(
+        java, shared_jar, compact=compact, extra_jvm_flags=extra,
+        training_profile=training_profile,
+    )
     aot_path = shared_aot_path(cache_dir, key)
     if _check_aot_usable(aot_path):
         return aot_path
@@ -728,11 +749,13 @@ def ensure_shared_cache(
                 stale.unlink()
             except OSError:
                 pass
+        train_main = AOT_WARMUP_MAIN if training_profile == "warm" else AOT_TRAIN_MAIN
+        train_args = AOT_WARMUP_ARGS if training_profile == "warm" else AOT_TRAIN_ARGS
         prefix = [java, *train_flags]
         record = [*prefix,
                   "-XX:AOTMode=record",
                   f"-XX:AOTConfiguration={tmp_conf}",
-                  "-cp", str(shared_jar), AOT_TRAIN_MAIN, *AOT_TRAIN_ARGS]
+                  "-cp", str(shared_jar), train_main, *train_args]
         _run_training(record, timeout_s, "record", expect_marker=True)
         if not _check_aot_usable(tmp_conf):
             raise RuntimeError(f"Leyden record produced no configuration: {tmp_conf}")
@@ -740,7 +763,7 @@ def ensure_shared_cache(
                   "-XX:AOTMode=create",
                   f"-XX:AOTConfiguration={tmp_conf}",
                   f"-XX:AOTCache={tmp_aot}",
-                  "-cp", str(shared_jar), AOT_TRAIN_MAIN, *AOT_TRAIN_ARGS]
+                  "-cp", str(shared_jar), train_main, *train_args]
         # Create mode assembles the archive from the recorded
         # configuration (HotSpot reports creation on stdout instead of
         # running the training main), so only exit 0 + artifact count.
@@ -788,6 +811,7 @@ def resolve_shared_cache(
     cache_dir: Path,
     *,
     extra_jvm_flags: list[str] | None = None,
+    training_profile: str = "cold",
 ) -> Path | None:
     """Return the usable shared ``.aot`` path, or None (graceful fallback).
 
@@ -812,7 +836,10 @@ def resolve_shared_cache(
         return None
     try:
         compact = _compact_headers_enabled(extra)
-        key = shared_cache_key(java, shared_jar, compact=compact, extra_jvm_flags=extra)
+        key = shared_cache_key(
+            java, shared_jar, compact=compact, extra_jvm_flags=extra,
+            training_profile=training_profile,
+        )
     except (ValueError, OSError):
         return None
     candidate = shared_aot_path(cache_dir, key)

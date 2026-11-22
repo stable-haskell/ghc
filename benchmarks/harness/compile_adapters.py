@@ -1212,6 +1212,7 @@ def suite_aot_state(
     cache_dir=None,
     extra_jvm_flags: list[str] | None = None,
     disabled: bool = False,
+    training_profile: str = "cold",
 ):
     """Resolve the shared AOT cache for a campaign (None when not usable).
 
@@ -1249,8 +1250,12 @@ def suite_aot_state(
         # probe of inputs first so unchanged suites skip reassembly fast.
         import hashlib as _hashlib
 
+        include_boot = training_profile != "warm"
         digest = _hashlib.sha256()
-        for probe in (boot_jar, bc_jar):
+        if not include_boot:
+            digest.update(b"warm-rts-only\0")
+        probes = (boot_jar, bc_jar) if include_boot else (bc_jar,)
+        for probe in probes:
             with open(probe, "rb") as handle:
                 while True:
                     chunk = handle.read(1 << 20)
@@ -1264,11 +1269,15 @@ def suite_aot_state(
         else:
             digest.update(rts_source.read_bytes())
         inputs_key = digest.hexdigest()
-        shared_jar = out_dir / f"ghc-jvm-shared-inputs-{inputs_key}.jar"
+        prefix = "ghc-jvm-shared-inputs-" if include_boot else "ghc-jvm-shared-warm-inputs-"
+        shared_jar = out_dir / f"{prefix}{inputs_key}.jar"
         if not shared_jar.is_file():
-            helper.assemble_shared_jar(rts_source, boot_jar, bc_jar, shared_jar)
+            helper.assemble_shared_jar(
+                rts_source, boot_jar, bc_jar, shared_jar, include_boot=include_boot
+            )
         aot_path = helper.ensure_shared_cache(
-            java, shared_jar, out_dir, extra_jvm_flags=extra_jvm_flags
+            java, shared_jar, out_dir, extra_jvm_flags=extra_jvm_flags,
+            training_profile=training_profile,
         )
         return helper, shared_jar, aot_path
     except Exception:  # noqa: BLE001 - AOT is an optimization, never a gate

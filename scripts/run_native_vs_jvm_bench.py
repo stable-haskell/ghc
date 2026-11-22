@@ -2997,9 +2997,11 @@ def main(argv: list[str] | None = None) -> int:
     # forks map it on the appended -cp prefix; every other shape falls
     # back to plain -jar launches with zero warnings).
     _aot_variant = "temurin" if args.jvm in ("temurin", "both") else "graalvm"
+    _aot_profile = "warm" if mode == "warm-jit" else "cold"
     _aot_helper, _aot_shared, _aot_cache = suite_aot_state(
         java=args.java, variant=_aot_variant,
         extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
+        training_profile=_aot_profile,
     )
     suite_aot = (_aot_helper, _aot_shared, _aot_cache)
     if _aot_cache is not None:

@@ -197,6 +197,14 @@ class SharedCacheKeyTests(unittest.TestCase):
         self.assertNotEqual(
             k1, k_zgc, "collector/oop-layout change (-XX:+UseZGC) must miss the G1 cache"
         )
+        k_warm = leyden.shared_cache_key(
+            java, jar, compact=True, training_profile="warm"
+        )
+        self.assertNotEqual(
+            k1, k_warm, "warm RTS-only profile must miss the cold boot-preloaded cache"
+        )
+        with self.assertRaises(ValueError):
+            leyden.shared_cache_key(java, jar, compact=True, training_profile="bogus")
 
     def test_key_follows_jdk_and_jar(self) -> None:
         jar = self.base / "s.jar"
