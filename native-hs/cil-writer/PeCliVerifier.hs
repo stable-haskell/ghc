@@ -1,0 +1,2564 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Independent structural verifier for ECMA-335 PE32+/metadata/CIL DLLs.
+--
+-- This module is a from-scratch binary decoder: it shares no code with the
+-- writer. Every parse step is bounds-checked and total; any malformed
+-- input is reported as @Left@ with a precise offset, table, row, or reason,
+-- never an exception. Coverage:
+--
+-- * DOS (@MZ@) + @PE\\0\\0@ magics, COFF @Machine == 0x8664@ (AMD64),
+--   @OptionalMagic == 0x20b@ (PE32+), @NumberOfRvaAndSizes >= 16@.
+-- * CLI header (@cb == 72@) reached through the data directory and backed
+--   by a section; MetaData RVA/size inside the CLI range.
+-- * Metadata root: @BSJB@ signature, version string, 4-aligned stream
+--   headers inside bounds; required streams @#~@, @#Strings@, @#US@,
+--   @#GUID@, @#Blob@.
+-- * @#~@ heap: version @(2,0)@ or @(1,1)@ (recorded), HeapSizes flag
+--   consistency, Valid mask limited to the twelve implemented tables,
+--   sane row counts (@Module@, @Assembly@, @TypeDef@ non-empty), coded
+--   index widths derived from row counts, per-row length parse,
+--   ECMA-335 II.22 sort checks for @TypeDef@/@TypeRef@/@MemberRef@ where
+--   the Sorted bit claims them.
+-- * Heap checks: @#Strings[0]@ empty, @#US@/@#Blob@ compressed-length
+--   walks, @#GUID@ size a multiple of 16, full signature round-trip
+--   decode (@MethodDefSig@/@MethodRefSig@/@MemberRefSig@/@FieldSig@,
+--   @LocalVarSig@, @TypeSpec@ types, @MethodSpec@ instantiations).
+-- * Method bodies: RVA must land in @.text@, Tiny/Fat header decode, fat
+--   flag rejection, @MoreSects@ exception-section validation (Tiny+EH is
+--   unrepresentable and therefore rejected by construction), locals-token
+--   resolution, full Day-1 CIL opcode decode with absolute branch targets
+--   checked against method bounds and instruction boundaries.
+module PeCliVerifier
+  ( verifyDll
+  , maxStackVerify
+  , listMethods
+  , DllSummary (..)
+  , SectionInfo (..)
+  , CliHeaderInfo (..)
+  , StreamInfo (..)
+  , MethodBodyInfo (..)
+  , DecodedInstr (..)
+  , EhClauseInfo (..)
+  , OpEffect (..)
+  ) where
+
+import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
+import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
+import Data.Char (chr)
+import qualified Data.Map.Strict as Map
+import Data.Map.Strict (Map)
+import Data.Word (Word8, Word16, Word32)
+import Numeric (showHex)
+
+-- ---------------------------------------------------------------------------
+-- Summary types
+-- ---------------------------------------------------------------------------
+
+-- | One COFF section header.
+data SectionInfo = SectionInfo
+  { secName :: String
+  , secRva :: Word32
+  , secVSize :: Word32
+  , secRawPtr :: Word32
+  , secRawSize :: Word32
+  } deriving (Eq, Show)
+
+-- | ECMA-335 II.25.3 CLI header fields.
+data CliHeaderInfo = CliHeaderInfo
+  { cliCb :: Word32
+  , cliMajorRt :: Word16
+  , cliMinorRt :: Word16
+  , cliFlags :: Word32
+  , cliEntryPoint :: Word32
+  , cliMetadataRva :: Word32
+  , cliMetadataSize :: Word32
+  } deriving (Eq, Show)
+
+-- | One metadata stream header: name plus offset/size relative to the
+-- metadata root.
+data StreamInfo = StreamInfo
+  { streamName :: String
+  , streamOffset :: Word32
+  , streamSize :: Word32
+  } deriving (Eq, Show)
+
+-- | One exception-handler clause (small or fat form, normalized).
+data EhClauseInfo = EhClauseInfo
+  { ehcFlags :: Int
+  , ehcTryOff :: Int
+  , ehcTryLen :: Int
+  , ehcHandlerOff :: Int
+  , ehcHandlerLen :: Int
+  , ehcClass :: Word32
+  } deriving (Eq, Show)
+
+-- | Abstract stack effect of one decoded instruction.
+data OpEffect
+  = EffFixed Int Int
+  | EffCall
+  | EffCalli
+  | EffNewObj
+  | EffJmp
+  | EffRet
+  | EffThrow Int
+  | EffLeave
+  deriving (Eq, Show)
+
+-- | One decoded CIL instruction. Branch targets are absolute method-body
+-- offsets; @diFallsThrough@ tells whether control continues at
+-- @diOffset + diSize@.
+data DecodedInstr = DecodedInstr
+  { diOffset :: Int
+  , diName :: String
+  , diSize :: Int
+  , diToken :: Maybe Word32
+  , diTargets :: [Int]
+  , diFallsThrough :: Bool
+  , diEffect :: OpEffect
+  } deriving (Eq, Show)
+
+-- | One parsed method body.
+data MethodBodyInfo = MethodBodyInfo
+  { mbiRva :: Word32
+  , mbiTiny :: Bool
+  , mbiCodeSize :: Int
+  , mbiMaxStack :: Int
+  , mbiLocalsToken :: Word32
+  , mbiInstrs :: [DecodedInstr]
+  , mbiHandlers :: [EhClauseInfo]
+  } deriving (Eq, Show)
+
+-- | Full structural summary of a verified DLL.
+data DllSummary = DllSummary
+  { dsSections :: [SectionInfo]
+  , dsCli :: CliHeaderInfo
+  , dsMetadataVersion :: String
+  , dsTablesVersion :: (Word8, Word8)
+  , dsHeapSizes :: Word8
+  , dsStreams :: [StreamInfo]
+  , dsTableRowCounts :: [(String, Int)]
+  , dsBlobHeap :: ByteString
+  , dsMethodDefs :: [(Int, Word32, Word32, String)]
+  , dsMemberRefs :: [(Int, Word32, Word32, String)]
+  , dsStandAloneSigs :: [(Int, Word32)]
+  , dsMethodSpecs :: [(Int, Word32, Word32)]
+  , dsMethodBodies :: [MethodBodyInfo]
+  } deriving (Eq, Show)
+
+-- ---------------------------------------------------------------------------
+-- Bounds-checked byte readers (total: every failure is Left)
+-- ---------------------------------------------------------------------------
+
+getU8 :: ByteString -> Int -> Either String Word8
+getU8 bs o
+  | o < 0 =
+      Left ("byte offset " ++ show o ++ " is negative")
+  | o >= BS.length bs =
+      Left ("unexpected end of file reading 1 byte at offset "
+        ++ show o ++ " (file size " ++ show (BS.length bs) ++ ")")
+  | otherwise = Right (BS.index bs o)
+
+getSlice :: ByteString -> Int -> Int -> Either String ByteString
+getSlice bs o n
+  | o < 0 || n < 0 =
+      Left ("bad slice offset=" ++ show o ++ " length=" ++ show n)
+  | o + n > BS.length bs =
+      Left ("unexpected end of file reading " ++ show n ++ " bytes at offset "
+        ++ show o ++ " (file size " ++ show (BS.length bs) ++ ")")
+  | otherwise = Right (BS.take n (BS.drop o bs))
+
+getU16le :: ByteString -> Int -> Either String Word16
+getU16le bs o = do
+  b0 <- getU8 bs o
+  b1 <- getU8 bs (o + 1)
+  let w0 = fromIntegral b0 :: Word16
+      w1 = fromIntegral b1 :: Word16
+  Right (w0 .|. (w1 `shiftL` 8))
+
+getU32le :: ByteString -> Int -> Either String Word32
+getU32le bs o = do
+  b0 <- getU8 bs o
+  b1 <- getU8 bs (o + 1)
+  b2 <- getU8 bs (o + 2)
+  b3 <- getU8 bs (o + 3)
+  let w0 = fromIntegral b0 :: Word32
+      w1 = fromIntegral b1 :: Word32
+      w2 = fromIntegral b2 :: Word32
+      w3 = fromIntegral b3 :: Word32
+  Right (w0 .|. (w1 `shiftL` 8) .|. (w2 `shiftL` 16) .|. (w3 `shiftL` 24))
+
+-- | ECMA-335 II.23.2 compressed unsigned integer.
+readCompressed :: ByteString -> Int -> Either String (Word32, Int)
+readCompressed bs o = do
+  b0 <- getU8 bs o
+  if b0 .&. 0x80 == 0
+    then Right (fromIntegral b0 :: Word32, o + 1)
+    else if b0 .&. 0xC0 == 0x80
+      then do
+        b1 <- getU8 bs (o + 1)
+        let hi = fromIntegral (b0 .&. 0x3F) :: Word32
+            lo = fromIntegral b1 :: Word32
+        Right ((hi `shiftL` 8) .|. lo, o + 2)
+      else if b0 .&. 0xE0 == 0xC0
+        then do
+          b1 <- getU8 bs (o + 1)
+          b2 <- getU8 bs (o + 2)
+          b3 <- getU8 bs (o + 3)
+          let w0 = fromIntegral (b0 .&. 0x1F) :: Word32
+              w1 = fromIntegral b1 :: Word32
+              w2 = fromIntegral b2 :: Word32
+              w3 = fromIntegral b3 :: Word32
+          Right ((w0 `shiftL` 24) .|. (w1 `shiftL` 16)
+            .|. (w2 `shiftL` 8) .|. w3, o + 4)
+        else Left ("invalid compressed integer first byte 0x"
+          ++ showHex b0 "" ++ " at offset " ++ show o)
+
+-- | NUL-terminated ASCII name with a hard length bound; returns the string
+-- and the offset just past the terminator.
+getCString :: ByteString -> Int -> Int -> Either String (String, Int)
+getCString bs o maxLen = go o 0 []
+  where
+    go :: Int -> Int -> [Char] -> Either String (String, Int)
+    go p n acc
+      | n > maxLen =
+          Left ("unterminated name at offset " ++ show o
+            ++ " (no NUL within " ++ show maxLen ++ " bytes)")
+      | otherwise = do
+          b <- getU8 bs p
+          if b == 0
+            then Right (reverse acc, p + 1)
+            else go (p + 1) (n + 1) (chr (fromIntegral b) : acc)
+
+align4 :: Int -> Int
+align4 x = (x + 3) `div` 4 * 4
+
+hex8 :: Word32 -> String
+hex8 w =
+  let s = showHex w ""
+  in replicate (8 - length s) '0' ++ s
+
+hex2 :: Word8 -> String
+hex2 w =
+  let s = showHex w ""
+  in replicate (2 - length s) '0' ++ s
+
+-- ---------------------------------------------------------------------------
+-- PE32+ / COFF / CLI header parse
+-- ---------------------------------------------------------------------------
+
+readSections :: ByteString -> Int -> Int -> Either String [SectionInfo]
+readSections bs sectOff numSecs = go 0 []
+  where
+    go :: Int -> [SectionInfo] -> Either String [SectionInfo]
+    go i acc
+      | i >= numSecs = Right (reverse acc)
+      | otherwise = do
+          let e = sectOff + i * 40
+          nameBytes <- getSlice bs e 8
+          vsize <- getU32le bs (e + 8)
+          vaddr <- getU32le bs (e + 12)
+          rawSize <- getU32le bs (e + 16)
+          rawPtr <- getU32le bs (e + 20)
+          let rawName = BS.unpack nameBytes
+              trimmed = takeWhile (/= 0) rawName
+              sname = map (chr . fromIntegral) trimmed
+          if rawSize > 0
+            then do
+              let rEnd = fromIntegral rawPtr + fromIntegral rawSize :: Int
+              if rEnd > BS.length bs
+                then Left ("section '" ++ sname ++ "' raw data ["
+                  ++ show rawPtr ++ "," ++ show rEnd
+                  ++ ") extends past end of file (size "
+                  ++ show (BS.length bs) ++ ")")
+                else Right ()
+            else Right ()
+          go (i + 1) (SectionInfo sname vaddr vsize rawPtr rawSize : acc)
+
+-- | Map an RVA to a file offset. The RVA must sit in raw-data-backed bytes
+-- of some section (BSS-only tails are rejected: no code or metadata may
+-- live there).
+rvaToFile :: [SectionInfo] -> Word32 -> String -> Either String Int
+rvaToFile secs rva what = case filter inRange secs of
+  [] -> Left (what ++ " RVA 0x" ++ hex8 rva
+    ++ " is not inside any section")
+  (s : _) ->
+    let delta = rva - secRva s
+    in if delta >= secRawSize s
+      then Left (what ++ " RVA 0x" ++ hex8 rva ++ " lies in section '"
+        ++ secName s ++ "' beyond its raw data (BSS-only range)")
+      else Right (fromIntegral (secRawPtr s) + fromIntegral delta)
+  where
+    inRange :: SectionInfo -> Bool
+    inRange s =
+      let top = secRva s + max (secVSize s) (secRawSize s)
+      in rva >= secRva s && rva < top
+
+data PeHeaders = PeHeaders
+  { phSections :: [SectionInfo]
+  , phCliRva :: Word32
+  , phCliSize :: Word32
+  }
+
+parsePeHeaders :: ByteString -> Either String PeHeaders
+parsePeHeaders bs = do
+  _ <- getSlice bs 0 64
+  b0 <- getU8 bs 0
+  b1 <- getU8 bs 1
+  if b0 /= 0x4D || b1 /= 0x5A
+    then Left ("missing MZ magic at offset 0 (found 0x"
+      ++ hex2 b0 ++ " 0x" ++ hex2 b1 ++ ")")
+    else Right ()
+  eLfanew <- getU32le bs 0x3C
+  let pe = fromIntegral eLfanew :: Int
+  _ <- getSlice bs pe 6
+  p0 <- getU8 bs pe
+  p1 <- getU8 bs (pe + 1)
+  p2 <- getU8 bs (pe + 2)
+  p3 <- getU8 bs (pe + 3)
+  if p0 /= 0x50 || p1 /= 0x45 || p2 /= 0x00 || p3 /= 0x00
+    then Left ("bad PE signature at offset " ++ show pe
+      ++ " (expected 50 45 00 00)")
+    else Right ()
+  let coff = pe + 4
+  machine <- getU16le bs coff
+  if machine /= 0x8664
+    then Left ("COFF Machine is 0x" ++ showHex machine ""
+      ++ " (expected 0x8664 AMD64)")
+    else Right ()
+  numSecsW <- getU16le bs (coff + 2)
+  sizeOptW <- getU16le bs (coff + 16)
+  let numSecs = fromIntegral numSecsW :: Int
+      sizeOpt = fromIntegral sizeOptW :: Int
+      opt = coff + 20
+  if numSecs < 1 || numSecs > 96
+    then Left ("COFF NumberOfSections is " ++ show numSecs
+      ++ " (expected 1..96)")
+    else Right ()
+  if sizeOpt < 240
+    then Left ("SizeOfOptionalHeader is " ++ show sizeOpt
+      ++ " (need >= 240 for 16 data directories)")
+    else Right ()
+  _ <- getSlice bs opt 240
+  optMagic <- getU16le bs opt
+  if optMagic /= 0x20B
+    then Left ("OptionalMagic is 0x" ++ showHex optMagic ""
+      ++ " (expected 0x20b PE32+)")
+    else Right ()
+  nRva <- getU32le bs (opt + 108)
+  if nRva < 16
+    then Left ("NumberOfRvaAndSizes is " ++ show nRva
+      ++ " (need >= 16 for the CLI directory)")
+    else Right ()
+  cliRva <- getU32le bs (opt + 112 + 14 * 8)
+  cliSize <- getU32le bs (opt + 112 + 14 * 8 + 4)
+  if cliSize < 72
+    then Left ("CLI data directory size is " ++ show cliSize
+      ++ " (need >= 72)")
+    else Right ()
+  secs <- readSections bs (opt + sizeOpt) numSecs
+  Right (PeHeaders secs cliRva cliSize)
+
+parseCliHeader :: ByteString -> [SectionInfo] -> Word32 -> Word32
+  -> Either String (CliHeaderInfo, Int)
+parseCliHeader bs secs cliRva _cliSize = do
+  coff <- rvaToFile secs cliRva "CLI header"
+  c <- getSlice bs coff 72
+  if BS.length c /= 72
+    then Left "internal: CLI slice wrong length"
+    else Right ()
+  cb <- getU32le bs coff
+  if cb /= 72
+    then Left ("CLI header cb is " ++ show cb ++ " (expected 72)")
+    else Right ()
+  majRt <- getU16le bs (coff + 4)
+  minRt <- getU16le bs (coff + 6)
+  mdRva <- getU32le bs (coff + 8)
+  mdSize <- getU32le bs (coff + 12)
+  flags <- getU32le bs (coff + 16)
+  entryTok <- getU32le bs (coff + 20)
+  mdFile <- rvaToFile secs mdRva "CLI MetaData"
+  let mdEnd = fromIntegral mdFile + fromIntegral mdSize :: Int
+  if mdEnd > BS.length bs
+    then Left ("CLI MetaData range [0x" ++ hex8 mdRva ++ ",+"
+      ++ show mdSize ++ ") extends past end of file")
+    else Right ()
+  Right (CliHeaderInfo cb majRt minRt flags entryTok mdRva mdSize, mdFile)
+
+-- ---------------------------------------------------------------------------
+-- Metadata root + stream headers
+-- ---------------------------------------------------------------------------
+
+data MetadataRoot = MetadataRoot
+  { mrVersion :: String
+  , mrStreams :: [StreamInfo]
+  , _mrFileOff :: Int
+  , _mrSize :: Int
+  }
+
+parseMetadataRoot :: ByteString -> Int -> Word32
+  -> Either String MetadataRoot
+parseMetadataRoot bs mdFile mdSize = do
+  sig <- getU32le bs mdFile
+  if sig /= 0x424A5342
+    then Left ("bad metadata signature 0x" ++ hex8 sig
+      ++ " at offset " ++ show mdFile ++ " (expected 0x424A5342 'BSJB')")
+    else Right ()
+  _majV <- getU16le bs (mdFile + 4)
+  _minV <- getU16le bs (mdFile + 6)
+  verLenW <- getU32le bs (mdFile + 12)
+  let verLen = fromIntegral verLenW :: Int
+  if verLen < 1 || verLen > 512
+    then Left ("metadata version length is " ++ show verLen
+      ++ " (expected 1..512)")
+    else Right ()
+  verBytes <- getSlice bs (mdFile + 16) verLen
+  let verStr = map (chr . fromIntegral) (BS.unpack verBytes)
+      verShown = takeWhile (/= '\0') verStr
+      afterVer = align4 (mdFile + 16 + verLen)
+  _mFlags <- getU16le bs afterVer
+  nStreamsW <- getU16le bs (afterVer + 2)
+  let nStreams = fromIntegral nStreamsW :: Int
+      mdSizeI = fromIntegral mdSize :: Int
+  if nStreams < 1 || nStreams > 64
+    then Left ("metadata stream count is " ++ show nStreams
+      ++ " (expected 1..64)")
+    else Right ()
+  (streams, _endPos) <- readStreamHeaders bs mdFile mdSizeI
+    (afterVer + 4) nStreams []
+  Right (MetadataRoot verShown streams mdFile mdSizeI)
+
+readStreamHeaders :: ByteString -> Int -> Int -> Int -> Int -> [StreamInfo]
+  -> Either String ([StreamInfo], Int)
+readStreamHeaders bs mdFile mdSize pos n acc
+  | n <= 0 = Right (reverse acc, pos)
+  | pos + 8 > mdFile + mdSize =
+      Left ("metadata stream header " ++ show (length acc)
+        ++ " at offset " ++ show pos ++ " runs past the metadata range")
+  | otherwise = do
+      soff <- getU32le bs pos
+      ssize <- getU32le bs (pos + 4)
+      (sname, afterName) <- getCString bs (pos + 8) 32
+      let next = align4 afterName
+          ioff = fromIntegral soff :: Int
+          isize = fromIntegral ssize :: Int
+      if ioff + isize > mdSize
+        then Left ("stream '" ++ sname ++ "' range ["
+          ++ show soff ++ ",+" ++ show ssize
+          ++ ") exceeds metadata size " ++ show mdSize)
+        else Right ()
+      if mdFile + ioff + isize > BS.length bs
+        then Left ("stream '" ++ sname ++ "' data extends past end of file")
+        else Right ()
+      readStreamHeaders bs mdFile mdSize next (n - 1)
+        (StreamInfo sname soff ssize : acc)
+
+findStream :: String -> [StreamInfo] -> Either String StreamInfo
+findStream want ss = case filter (\s -> streamName s == want) ss of
+  [] -> Left ("missing required metadata stream '" ++ want ++ "'")
+  (s : _) -> Right s
+
+streamBytes :: ByteString -> Int -> StreamInfo -> Either String ByteString
+streamBytes bs mdFile s =
+  getSlice bs (mdFile + fromIntegral (streamOffset s))
+    (fromIntegral (streamSize s))
+
+-- ---------------------------------------------------------------------------
+-- #~ metadata tables
+-- ---------------------------------------------------------------------------
+
+knownTableNames :: [(Word8, String)]
+knownTableNames =
+  [ (0, "Module"), (1, "TypeRef"), (2, "TypeDef"), (4, "Field")
+  , (6, "MethodDef"), (8, "Param"), (10, "MemberRef")
+  , (12, "CustomAttribute")
+  , (17, "StandAloneSig"), (27, "TypeSpec"), (32, "Assembly")
+  , (35, "AssemblyRef"), (43, "MethodSpec")
+  ]
+
+-- | ECMA-335 II.24.2.6 @HasCustomAttribute@ coded-index targets in
+-- tag order (5 tag bits).
+hasCustomAttributeTables :: [Word8]
+hasCustomAttributeTables =
+  [6, 4, 1, 2, 8, 9, 10, 0, 14, 23, 20, 17, 26, 27, 32, 33, 39, 40, 38, 41, 43]
+
+-- | ECMA-335 II.24.2.7 @CustomAttributeType@ member tables (used for
+-- the column-width heuristic; tag decoding is dedicated in
+-- 'ingestCustomAttrRow' because tags 2\/3 are not dense indices).
+customAttributeTypeTables :: [Word8]
+customAttributeTypeTables = [6, 10]
+
+tableIdName :: Word8 -> String
+tableIdName t = case lookup t knownTableNames of
+  Just n -> n
+  Nothing -> case lookup t otherTables of
+    Just n -> n
+    Nothing -> "reserved-" ++ show t
+  where
+    otherTables :: [(Word8, String)]
+    otherTables =
+      [ (3, "ModuleRef"), (5, "FieldPtr"), (7, "MethodPtr")
+      , (9, "InterfaceImpl"), (11, "Constant")
+      , (13, "FieldMarshal"), (14, "DeclSecurity"), (15, "ClassLayout")
+      , (16, "FieldLayout"), (18, "EventMap"), (19, "Event")
+      , (20, "PropertyMap"), (21, "Property"), (22, "MethodSemantics")
+      , (23, "MethodImpl"), (24, "FieldRVA"), (25, "ENCLog")
+      , (26, "ENCMap"), (28, "AssemblyProcessor"), (29, "AssemblyOS")
+      , (30, "AssemblyRefProcessor"), (31, "AssemblyRefOS"), (33, "File")
+      , (34, "ExportedType"), (36, "ManifestResource")
+      , (37, "NestedClass"), (38, "GenericParam"), (39, "MethodSpec-x")
+      , (40, "GenericParamConstraint")
+      ]
+
+validHas :: Word32 -> Word32 -> Word8 -> Bool
+validHas lo hi t
+  | t < 32 = lo .&. ((1 :: Word32) `shiftL` fromIntegral t) /= 0
+  | otherwise = hi .&. ((1 :: Word32) `shiftL` fromIntegral (t - 32)) /= 0
+
+-- | Parsed table contents needed by later stages. Row field lists keep raw
+-- column values; indexes into heaps are validated at parse time.
+data TablesEnv = TablesEnv
+  { teStrings :: ByteString
+  , teUs :: ByteString
+  , teGuidSize :: Int
+  , teBlob :: ByteString
+  , teRowCounts :: [(Word8, Int)]
+  , teTypeDefs :: [(Word32, Word32, Word32)]
+  , teTypeRefs :: [(Word32, Word32, Word32)]
+  , teMethodDefs :: [(Int, Word32, Word32, Word32)]
+  , teMemberRefs :: [(Int, Word32, Word32, Word32)]
+  , teStandAloneSigs :: [(Int, Word32)]
+  , teTypeSpecs :: [(Int, Word32)]
+  , teMethodSpecs :: [(Int, Word32, Word32)]
+  , teFields :: [Word32]
+  , teParams :: [(Word16, Word32)]
+  , teAssemblyNames :: [Word32]
+  , teAssemblyRefNames :: [Word32]
+  , teTablesVersion :: (Word8, Word8)
+  , teHeapSizes :: Word8
+  } deriving (Eq, Show)
+
+lookupRows :: TablesEnv -> Word8 -> Int
+lookupRows env t = case lookup t (teRowCounts env) of
+  Just n -> n
+  Nothing -> 0
+
+resolveString :: TablesEnv -> Word32 -> Either String String
+resolveString env idx = do
+  let heap = teStrings env
+  if fromIntegral idx >= BS.length heap
+    then Left ("#Strings index " ++ show idx
+      ++ " out of bounds (heap size " ++ show (BS.length heap) ++ ")")
+    else Right ()
+  (s, _) <- getCString heap (fromIntegral idx) (BS.length heap)
+  Right s
+
+-- | Read one table row: a list of little-endian column values with the
+-- given byte widths.
+readRow :: ByteString -> Int -> [Int] -> Either String ([Word32], Int)
+readRow bs pos widths = go pos widths []
+  where
+    go :: Int -> [Int] -> [Word32] -> Either String ([Word32], Int)
+    go p [] acc = Right (reverse acc, p)
+    go p (w : ws) acc
+      | w == 2 = do
+          v <- getU16le bs p
+          go (p + 2) ws (fromIntegral v : acc)
+      | w == 4 = do
+          v <- getU32le bs p
+          go (p + 4) ws (v : acc)
+      | otherwise = Left ("internal: bad column width " ++ show w)
+
+checkStrIdx :: String -> TablesEnv -> Int -> Word32 -> Either String ()
+checkStrIdx ctx env row idx =
+  if fromIntegral idx >= BS.length (teStrings env)
+    then Left (ctx ++ " row " ++ show row ++ ": #Strings index "
+      ++ show idx ++ " out of bounds (heap size "
+      ++ show (BS.length (teStrings env)) ++ ")")
+    else Right ()
+
+checkBlobIdx :: String -> TablesEnv -> Int -> Word32 -> Either String ()
+checkBlobIdx ctx env row idx =
+  if fromIntegral idx >= BS.length (teBlob env)
+    then Left (ctx ++ " row " ++ show row ++ ": #Blob index "
+      ++ show idx ++ " out of bounds (heap size "
+      ++ show (BS.length (teBlob env)) ++ ")")
+    else Right ()
+
+checkGuidIdx :: String -> TablesEnv -> Int -> Word32 -> Either String ()
+checkGuidIdx ctx env row g =
+  if g == 0
+    then Right ()
+    else
+      let need = (fromIntegral g - 1) * 16 + 16 :: Int
+      in if need > teGuidSize env
+        then Left (ctx ++ " row " ++ show row ++ ": #GUID index "
+          ++ show g ++ " out of bounds (heap size "
+          ++ show (teGuidSize env) ++ ")")
+        else Right ()
+
+checkRid :: String -> TablesEnv -> Int -> Word8 -> Word32 -> Either String ()
+checkRid ctx env row t r =
+  let mx = lookupRows env t + 1
+  in if fromIntegral r > mx
+    then Left (ctx ++ " row " ++ show row ++ ": row index "
+      ++ show r ++ " into " ++ tableIdName t ++ " exceeds "
+      ++ show mx)
+    else Right ()
+
+-- | Decode a coded index; validates the tag target has enough rows.
+-- Returns (target table id, row id).
+decodeCoded :: String -> TablesEnv -> Int -> Int -> [Word8] -> Word32
+  -> Either String (Word8, Word32)
+decodeCoded ctx env row tagBits targets v =
+  let tagMask = ((1 :: Word32) `shiftL` tagBits) - 1
+      tag = fromIntegral (v .&. tagMask) :: Int
+      rid = v `shiftR` tagBits
+  in if tag < 0 || tag >= length targets
+    then Left (ctx ++ " row " ++ show row ++ ": coded index 0x"
+      ++ hex8 v ++ " has bad tag " ++ show tag)
+    else
+      let t = targets !! tag
+          mx = lookupRows env t
+      in if rid /= 0 && fromIntegral rid > mx
+        then Left (ctx ++ " row " ++ show row ++ ": coded index 0x"
+          ++ hex8 v ++ " points at " ++ tableIdName t ++ " row "
+          ++ show rid ++ " (only " ++ show mx ++ " rows)")
+        else Right (t, rid)
+
+readTableRows :: ByteString -> Int -> Int -> [Int]
+  -> Either String ([[Word32]], Int)
+readTableRows bs pos count widths = go pos count []
+  where
+    go :: Int -> Int -> [[Word32]] -> Either String ([[Word32]], Int)
+    go p 0 acc = Right (reverse acc, p)
+    go p n acc = do
+      (vals, p2) <- readRow bs p widths
+      go p2 (n - 1) (vals : acc)
+
+-- | Validate one #Blob index points at a well-formed compressed
+-- length prefix; returns the blob payload bytes.
+resolveBlob :: ByteString -> Word32 -> Either String ByteString
+resolveBlob heap idx = do
+  (len, p) <- readCompressed heap (fromIntegral idx)
+  let need = p + fromIntegral len :: Int
+  if need > BS.length heap
+    then Left ("#Blob index " ++ show idx ++ ": declared length "
+      ++ show len ++ " overruns heap (size " ++ show (BS.length heap)
+      ++ ")")
+    else Right (BS.take (fromIntegral len) (BS.drop p heap))
+
+-- | Walk a length-prefixed heap (#US or #Blob), checking every entry.
+walkLengthHeap :: String -> ByteString -> Either String ()
+walkLengthHeap what heap = go 0
+  where
+    go :: Int -> Either String ()
+    go p
+      | p == BS.length heap = Right ()
+      | p > BS.length heap = Left ("internal: " ++ what ++ " walk overflow")
+      | otherwise = do
+          (len, p2) <- readCompressed heap p
+          let need = p2 + fromIntegral len :: Int
+          if need > BS.length heap
+            then Left (what ++ " entry at offset " ++ show p
+              ++ ": declared length " ++ show len
+              ++ " overruns heap (size " ++ show (BS.length heap) ++ ")")
+            else go need
+
+parseTables :: ByteString -> ByteString -> ByteString -> Int -> ByteString
+  -> Either String TablesEnv
+parseTables heapT strings us guidSize blob = do
+  _ <- getSlice heapT 0 24
+  reserved <- getU32le heapT 0
+  if reserved /= 0
+    then Left ("#~ heap Reserved field is " ++ show reserved
+      ++ " (expected 0)")
+    else Right ()
+  major <- getU8 heapT 4
+  minor <- getU8 heapT 5
+  if (major, minor) /= (2, 0) && (major, minor) /= (1, 1)
+    then Left ("#~ heap version is " ++ show major ++ "." ++ show minor
+      ++ " (expected 2.0 or 1.1)")
+    else Right ()
+  heapSizes <- getU8 heapT 6
+  if heapSizes .&. 0xF8 /= 0
+    then Left ("#~ HeapSizes has unknown bits set: 0x" ++ hex2 heapSizes)
+    else Right ()
+  validLo <- getU32le heapT 8
+  validHi <- getU32le heapT 12
+  sortedLo <- getU32le heapT 16
+  sortedHi <- getU32le heapT 20
+  let present = [t | t <- [0 .. 63], validHas validLo validHi t]
+  case filter (\t -> lookup t knownTableNames == Nothing) present of
+    (t : _) -> Left ("metadata table bit " ++ show t ++ " ("
+      ++ tableIdName t ++ ") is set but not implemented by this verifier; "
+      ++ "present tables must be among Module TypeRef TypeDef Field "
+      ++ "MethodDef Param MemberRef CustomAttribute StandAloneSig "
+      ++ "TypeSpec Assembly AssemblyRef MethodSpec")
+    [] -> Right ()
+  let setBits = [t | t <- [0 .. 63], validHas validLo validHi t]
+  counts <- mapM (\t -> do
+    c <- getU32le heapT (24 + tablePos setBits t * 4)
+    let n = fromIntegral c :: Int
+    if n < 0 || n > 0x00FFFFFF
+      then Left ("table " ++ tableIdName t ++ " row count " ++ show n
+        ++ " is insane")
+      else Right (t, n)) setBits
+  let rowsOf t = case lookup t counts of
+        Just n -> n
+        Nothing -> 0
+  if rowsOf 0 < 1
+    then Left "table Module has 0 rows (expected >= 1)"
+    else Right ()
+  if rowsOf 32 < 1
+    then Left "table Assembly has 0 rows (expected >= 1)"
+    else Right ()
+  if rowsOf 2 < 1
+    then Left "table TypeDef has 0 rows (expected >= 1)"
+    else Right ()
+  let strW = if heapSizes .&. 0x01 /= 0 then 4 else 2
+      guidW = if heapSizes .&. 0x02 /= 0 then 4 else 2
+      blobW = if heapSizes .&. 0x04 /= 0 then 4 else 2
+      ridW t = if rowsOf t < 65536 then 2 else 4
+      codedW :: Int -> [Word8] -> Int
+      codedW tagBits ts =
+        let mx = maximum (0 : map rowsOf ts)
+        in if mx * (2 ^ tagBits) < 65536 then 2 else 4
+      wTypeDefOrRef = codedW 2 [2, 1, 27]
+      wResScope = codedW 2 [0, 3, 35, 1]
+      wMemRefParent = codedW 3 [2, 1, 3, 6, 27]
+      wMethodDefOrRef = codedW 1 [6, 10]
+      wHasCustomAttr = codedW 5 hasCustomAttributeTables
+      wCustomAttrType = codedW 3 customAttributeTypeTables
+      colWidths t = case t of
+        0 -> [2, strW, guidW, guidW, guidW]
+        1 -> [wResScope, strW, strW]
+        2 -> [4, strW, strW, wTypeDefOrRef, ridW 4, ridW 6]
+        4 -> [2, strW, blobW]
+        6 -> [4, 2, 2, strW, blobW, ridW 8]
+        8 -> [2, 2, strW]
+        10 -> [wMemRefParent, strW, blobW]
+        12 -> [wHasCustomAttr, wCustomAttrType, blobW]
+        17 -> [blobW]
+        27 -> [blobW]
+        32 -> [4, 2, 2, 2, 2, 4, blobW, strW, strW]
+        35 -> [2, 2, 2, 2, 4, blobW, strW, strW, blobW]
+        43 -> [wMethodDefOrRef, blobW]
+        _ -> []
+  (env0, tableEnd) <- parseAllRows heapT (24 + 4 * length setBits)
+    setBits counts colWidths
+    (TablesEnv strings us guidSize blob counts
+      [] [] [] [] [] [] [] [] [] [] [] (major, minor) heapSizes)
+  _ <- checkTailPadding heapT tableEnd
+  env1 <- checkSortInvariants env0 sortedLo sortedHi
+  checkSignatures env1
+  where
+    tablePos :: [Word8] -> Word8 -> Int
+    tablePos bits t = length (takeWhile (/= t) bits)
+
+parseAllRows :: ByteString -> Int -> [Word8] -> [(Word8, Int)]
+  -> (Word8 -> [Int]) -> TablesEnv -> Either String (TablesEnv, Int)
+parseAllRows heapT rowsOff setBits counts colWidths env =
+  go rowsOff setBits env
+  where
+    go :: Int -> [Word8] -> TablesEnv -> Either String (TablesEnv, Int)
+    go p [] e = Right (e, p)
+    go p (t : ts) e = do
+      let n = case lookup t counts of
+            Just c -> c
+            Nothing -> 0
+      (rows, p2) <- readTableRows heapT p n (colWidths t)
+      e2 <- ingestRows e t rows
+      go p2 ts e2
+
+checkTailPadding :: ByteString -> Int -> Either String ()
+checkTailPadding heapT tableEnd = do
+  rest <- getSlice heapT tableEnd (BS.length heapT - tableEnd)
+  if BS.all (== 0) rest
+    then Right ()
+    else Left ("#~ heap has "
+      ++ show (BS.length rest - BS.length (BS.takeWhile (== 0) rest))
+      ++ " trailing bytes after tables that are not zero padding")
+
+ingestRows :: TablesEnv -> Word8 -> [[Word32]]
+  -> Either String TablesEnv
+ingestRows env t rows = case t of
+  0 -> do
+    mapM_ (ingestModuleRow env) (zip [1 ..] rows)
+    Right env
+  1 -> do
+    tds <- mapM (ingestTypeRefRow env) (zip [1 ..] rows)
+    Right env { teTypeRefs = teTypeRefs env ++ tds }
+  2 -> do
+    tds <- mapM (ingestTypeDefRow env) (zip [1 ..] rows)
+    Right env { teTypeDefs = teTypeDefs env ++ tds }
+  4 -> do
+    fns <- mapM (ingestFieldRow env) (zip [1 ..] rows)
+    Right env { teFields = teFields env ++ fns }
+  6 -> do
+    mds <- mapM (ingestMethodDefRow env) (zip [1 ..] rows)
+    Right env { teMethodDefs = teMethodDefs env ++ mds }
+  8 -> do
+    pms <- mapM (ingestParamRow env) (zip [1 ..] rows)
+    Right env { teParams = teParams env ++ pms }
+  10 -> do
+    mrs <- mapM (ingestMemberRefRow env) (zip [1 ..] rows)
+    Right env { teMemberRefs = teMemberRefs env ++ mrs }
+  12 -> do
+    mapM_ (ingestCustomAttrRow env) (zip [1 ..] rows)
+    Right env
+  17 -> do
+    ss <- mapM (ingestSingleColBlob env "StandAloneSig") (zip [1 ..] rows)
+    let withRid = zip [length (teStandAloneSigs env) + 1 ..] ss
+    Right env { teStandAloneSigs = teStandAloneSigs env ++ withRid }
+  27 -> do
+    ss <- mapM (ingestSingleColBlob env "TypeSpec") (zip [1 ..] rows)
+    let withRid = zip [length (teTypeSpecs env) + 1 ..] ss
+    Right env { teTypeSpecs = teTypeSpecs env ++ withRid }
+  32 -> do
+    ans <- mapM (ingestAssemblyRow env) (zip [1 ..] rows)
+    Right env { teAssemblyNames = teAssemblyNames env ++ ans }
+  35 -> do
+    ans <- mapM (ingestAssemblyRefRow env) (zip [1 ..] rows)
+    Right env { teAssemblyRefNames = teAssemblyRefNames env ++ ans }
+  43 -> do
+    mss <- mapM (ingestMethodSpecRow env) (zip [1 ..] rows)
+    Right env { teMethodSpecs = teMethodSpecs env ++ mss }
+  _ -> Left ("internal: ingest for table " ++ show t)
+
+ingestModuleRow :: TablesEnv -> (Int, [Word32]) -> Either String ()
+ingestModuleRow env (r, cols) = case cols of
+  [_gen, nameI, mvid, encId, encBase] -> do
+    checkStrIdx "Module" env r nameI
+    checkGuidIdx "Module" env r mvid
+    checkGuidIdx "Module" env r encId
+    checkGuidIdx "Module" env r encBase
+  _ -> Left ("Module row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 5)")
+
+ingestTypeRefRow :: TablesEnv -> (Int, [Word32])
+  -> Either String (Word32, Word32, Word32)
+ingestTypeRefRow env (r, cols) = case cols of
+  [scope, nameI, nsI] -> do
+    _ <- decodeCoded "TypeRef" env r 2 [0, 3, 35, 1] scope
+    checkStrIdx "TypeRef" env r nameI
+    checkStrIdx "TypeRef" env r nsI
+    Right (scope, nameI, nsI)
+  _ -> Left ("TypeRef row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 3)")
+
+ingestTypeDefRow :: TablesEnv -> (Int, [Word32])
+  -> Either String (Word32, Word32, Word32)
+ingestTypeDefRow env (r, cols) = case cols of
+  [flags, nameI, nsI, ext, fieldList, methodList] -> do
+    _ <- decodeCoded "TypeDef" env r 2 [2, 1, 27] ext
+    checkStrIdx "TypeDef" env r nameI
+    checkStrIdx "TypeDef" env r nsI
+    checkRid "TypeDef" env r 4 fieldList
+    checkRid "TypeDef" env r 6 methodList
+    Right (flags, nameI, nsI)
+  _ -> Left ("TypeDef row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 6)")
+
+ingestFieldRow :: TablesEnv -> (Int, [Word32]) -> Either String Word32
+ingestFieldRow env (r, cols) = case cols of
+  [_flags, nameI, sigI] -> do
+    checkStrIdx "Field" env r nameI
+    checkBlobIdx "Field" env r sigI
+    Right nameI
+  _ -> Left ("Field row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 3)")
+
+ingestMethodDefRow :: TablesEnv -> (Int, [Word32])
+  -> Either String (Int, Word32, Word32, Word32)
+ingestMethodDefRow env (r, cols) = case cols of
+  [rva, _impl, _fl, nameI, sigI, paramList] -> do
+    checkStrIdx "MethodDef" env r nameI
+    checkBlobIdx "MethodDef" env r sigI
+    checkRid "MethodDef" env r 8 paramList
+    Right (r, rva, nameI, sigI)
+  _ -> Left ("MethodDef row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 6)")
+
+ingestParamRow :: TablesEnv -> (Int, [Word32])
+  -> Either String (Word16, Word32)
+ingestParamRow env (r, cols) = case cols of
+  [_flags, seq_, nameI] -> do
+    checkStrIdx "Param" env r nameI
+    Right (fromIntegral seq_, nameI)
+  _ -> Left ("Param row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 3)")
+
+ingestMemberRefRow :: TablesEnv -> (Int, [Word32])
+  -> Either String (Int, Word32, Word32, Word32)
+ingestMemberRefRow env (r, cols) = case cols of
+  [cls, nameI, sigI] -> do
+    _ <- decodeCoded "MemberRef" env r 3 [2, 1, 3, 6, 27] cls
+    checkStrIdx "MemberRef" env r nameI
+    checkBlobIdx "MemberRef" env r sigI
+    Right (r, cls, nameI, sigI)
+  _ -> Left ("MemberRef row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 3)")
+
+-- | Validate one CustomAttribute row (ECMA-335 II.22.10): the
+-- parent must resolve through @HasCustomAttribute@, the type through
+-- @CustomAttributeType@, and the value must sit inside #Blob.
+ingestCustomAttrRow :: TablesEnv -> (Int, [Word32]) -> Either String ()
+ingestCustomAttrRow env (r, cols) = case cols of
+  [parent, typ, valI] -> do
+    _ <- decodeCoded "CustomAttribute" env r 5 hasCustomAttributeTables parent
+    -- @CustomAttributeType@ tags (MethodDef = 2, MemberRef = 3) are
+    -- not dense indices, so they decode outside 'decodeCoded'.
+    _ <- case typ .&. 7 of
+      2 -> checkRid "CustomAttribute" env r 6 (typ `shiftR` 3)
+      3 -> checkRid "CustomAttribute" env r 10 (typ `shiftR` 3)
+      t -> Left ("CustomAttribute row " ++ show r
+        ++ ": CustomAttributeType tag " ++ show t
+        ++ " is not MethodDef (2) or MemberRef (3)")
+    checkBlobIdx "CustomAttribute" env r valI
+  _ -> Left ("CustomAttribute row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 3)")
+
+ingestSingleColBlob :: TablesEnv -> String -> (Int, [Word32])
+  -> Either String Word32
+ingestSingleColBlob env ctx (r, cols) = case cols of
+  [sigI] -> do
+    checkBlobIdx ctx env r sigI
+    Right sigI
+  _ -> Left (ctx ++ " row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 1)")
+
+ingestAssemblyRow :: TablesEnv -> (Int, [Word32]) -> Either String Word32
+ingestAssemblyRow env (r, cols) = case cols of
+  [_hash, _maj, _min, _bld, _rev, _fl, pkI, nameI, _cult] -> do
+    checkBlobIdx "Assembly" env r pkI
+    checkStrIdx "Assembly" env r nameI
+    Right nameI
+  _ -> Left ("Assembly row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 9)")
+
+ingestAssemblyRefRow :: TablesEnv -> (Int, [Word32]) -> Either String Word32
+ingestAssemblyRefRow env (r, cols) = case cols of
+  [_maj, _min, _bld, _rev, _fl, pkI, nameI, _cult, _hash] -> do
+    checkBlobIdx "AssemblyRef" env r pkI
+    checkStrIdx "AssemblyRef" env r nameI
+    Right nameI
+  _ -> Left ("AssemblyRef row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 9)")
+
+ingestMethodSpecRow :: TablesEnv -> (Int, [Word32])
+  -> Either String (Int, Word32, Word32)
+ingestMethodSpecRow env (r, cols) = case cols of
+  [meth, instI] -> do
+    _ <- decodeCoded "MethodSpec" env r 1 [6, 10] meth
+    checkBlobIdx "MethodSpec" env r instI
+    Right (r, meth, instI)
+  _ -> Left ("MethodSpec row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 2)")
+
+-- ---------------------------------------------------------------------------
+-- ECMA-335 II.22 sort invariants (only where the Sorted bit claims them)
+-- ---------------------------------------------------------------------------
+
+checkSortedPairs :: String -> TablesEnv -> [(String, Int)] -> Either String ()
+checkSortedPairs what _env pairs = go pairs
+  where
+    go :: [(String, Int)] -> Either String ()
+    go [] = Right ()
+    go [_] = Right ()
+    go ((k1, r1) : rest@((k2, _r2) : _)) =
+      if k1 <= k2
+        then go rest
+        else Left ("table " ++ what ++ " claims Sorted but row " ++ show r1
+          ++ " sorts after row " ++ show (r1 + 1))
+
+-- | Resolve (namespace, name) keys for TypeDef/TypeRef rows in row order.
+nsNameKeys :: TablesEnv -> [(Word32, Word32, Word32)] -> String
+  -> Either String [(String, Int)]
+nsNameKeys env rows what = mapM key (zip [1 ..] rows)
+  where
+    key :: (Int, (Word32, Word32, Word32)) -> Either String (String, Int)
+    key (r, (_scope, nameI, nsI)) = do
+      ns <- resolveString env nsI
+      nm <- resolveString env nameI
+      if null nm && what == "TypeDef" && r == 1
+        then Right ("\0module", r)
+        else Right (ns ++ "\0" ++ nm, r)
+
+checkSortInvariants :: TablesEnv -> Word32 -> Word32 -> Either String TablesEnv
+checkSortInvariants env sortedLo sortedHi = do
+  if validHas sortedLo sortedHi 2
+    then do
+      keys <- nsNameKeys env (teTypeDefs env) "TypeDef"
+      checkSortedPairs "TypeDef" env keys
+    else Right ()
+  if validHas sortedLo sortedHi 1
+    then do
+      keys <- nsNameKeys env (teTypeRefs env) "TypeRef"
+      checkSortedPairs "TypeRef" env keys
+    else Right ()
+  if validHas sortedLo sortedHi 10
+    then do
+      keys <- mapM memberKey (zip [1 ..] (teMemberRefs env))
+      checkSortedPairs "MemberRef" env keys
+    else Right ()
+  Right env
+  where
+    memberKey :: (Int, (Int, Word32, Word32, Word32))
+      -> Either String (String, Int)
+    memberKey (r, (_rid, cls, nameI, _sig)) = do
+      nm <- resolveString env nameI
+      Right (show cls ++ "\0" ++ nm, r)
+
+-- ---------------------------------------------------------------------------
+-- Blob signatures: parse + canonical re-encode (round-trip check)
+-- ---------------------------------------------------------------------------
+
+data SigType
+  = STVoid
+  | STBool
+  | STChar
+  | STI1
+  | STU1
+  | STI2
+  | STU2
+  | STI4
+  | STU4
+  | STI8
+  | STU8
+  | STR4
+  | STR8
+  | STString
+  | STObject
+  | STTypedRef
+  | STInt
+  | STUInt
+  | STPtr SigType
+  | STByRef SigType
+  | STValueType Word32
+  | STClass Word32
+  | STVar Word32
+  | STMVar Word32
+  | STSzArray SigType
+  | STArray SigType Word32 [Word32] [Int]
+  | STGenericInst Bool Word32 Word32 [SigType]
+  | STFnPtr MethodSig
+  | STMod Bool Word32 SigType
+  deriving (Eq, Show)
+
+data RetType
+  = RetVoid
+  | RetTypedRef
+  | RetByRef SigType
+  | RetType SigType
+  deriving (Eq, Show)
+
+data SigParam
+  = SPSentinel
+  | SPType SigType
+  deriving (Eq, Show)
+
+data MethodSig = MethodSig
+  { msCc :: Word8
+  , msGenParams :: Word32
+  , msRet :: RetType
+  , msParams :: [SigParam]
+  } deriving (Eq, Show)
+
+data LocalVar = LocalVar
+  { lvPinned :: Bool
+  , lvByRef :: Bool
+  , lvType :: SigType
+  } deriving (Eq, Show)
+
+-- Compressed unsigned integer over a byte list.
+decComp :: [Word8] -> Either String (Word32, [Word8])
+decComp [] = Left "truncated compressed integer in signature"
+decComp (b0 : rest)
+  | b0 .&. 0x80 == 0 = Right (fromIntegral b0 :: Word32, rest)
+  | b0 .&. 0xC0 == 0x80 = case rest of
+      (b1 : rest2) ->
+        let hi = fromIntegral (b0 .&. 0x3F) :: Word32
+            lo = fromIntegral b1 :: Word32
+        in Right ((hi `shiftL` 8) .|. lo, rest2)
+      [] -> Left "truncated 2-byte compressed integer in signature"
+  | b0 .&. 0xE0 == 0xC0 = case rest of
+      (b1 : b2 : b3 : rest4) ->
+        let w0 = fromIntegral (b0 .&. 0x1F) :: Word32
+            w1 = fromIntegral b1 :: Word32
+            w2 = fromIntegral b2 :: Word32
+            w3 = fromIntegral b3 :: Word32
+        in Right ((w0 `shiftL` 24) .|. (w1 `shiftL` 16)
+          .|. (w2 `shiftL` 8) .|. w3, rest4)
+      _ -> Left "truncated 4-byte compressed integer in signature"
+  | otherwise = Left "invalid compressed integer first byte in signature"
+
+-- Compressed signed integer (ECMA-335 II.23.2 zigzag-ish form).
+decCompSigned :: [Word8] -> Either String (Int, [Word8])
+decCompSigned bs = do
+  (u, rest) <- decComp bs
+  let v = fromIntegral (u `shiftR` 1) :: Int
+  if u .&. 1 == 0
+    then Right (v, rest)
+    else Right (-v, rest)
+
+isCustomMod :: Word8 -> Bool
+isCustomMod b = b == 0x1F || b == 0x20
+
+decCustomMods :: [Word8] -> Either String ([(Bool, Word32)], [Word8])
+decCustomMods bs = go bs []
+  where
+    go :: [Word8] -> [(Bool, Word32)] -> Either String ([(Bool, Word32)], [Word8])
+    go [] acc = Right (reverse acc, [])
+    go allBs@(b : rest) acc
+      | isCustomMod b = case rest of
+          [] -> Left "truncated CustomMod in signature"
+          _ -> do
+            (coded, rest2) <- decComp rest
+            go rest2 ((b == 0x20, coded) : acc)
+      | otherwise = Right (reverse acc, allBs)
+
+applyMods :: [(Bool, Word32)] -> SigType -> SigType
+applyMods [] t = t
+applyMods ((req, c) : ms) t = STMod req c (applyMods ms t)
+
+-- | Parse one type, consuming CustomMod* prefixes.
+decType :: [Word8] -> Either String (SigType, [Word8])
+decType bs = do
+  (mods, rest0) <- decCustomMods bs
+  (base, rest1) <- decTypeBase rest0
+  Right (applyMods mods base, rest1)
+
+decTypeBase :: [Word8] -> Either String (SigType, [Word8])
+decTypeBase [] = Left "truncated type in signature"
+decTypeBase (b : rest) = case b of
+  0x01 -> Right (STVoid, rest)
+  0x02 -> Right (STBool, rest)
+  0x03 -> Right (STChar, rest)
+  0x04 -> Right (STI1, rest)
+  0x05 -> Right (STU1, rest)
+  0x06 -> Right (STI2, rest)
+  0x07 -> Right (STU2, rest)
+  0x08 -> Right (STI4, rest)
+  0x09 -> Right (STU4, rest)
+  0x0A -> Right (STI8, rest)
+  0x0B -> Right (STU8, rest)
+  0x0C -> Right (STR4, rest)
+  0x0D -> Right (STR8, rest)
+  0x0E -> Right (STString, rest)
+  0x0F -> do
+    (t, r) <- decType rest
+    Right (STPtr t, r)
+  0x10 -> do
+    (t, r) <- decType rest
+    Right (STByRef t, r)
+  0x11 -> do
+    (c, r) <- decComp rest
+    Right (STValueType c, r)
+  0x12 -> do
+    (c, r) <- decComp rest
+    Right (STClass c, r)
+  0x13 -> do
+    (n, r) <- decComp rest
+    Right (STVar n, r)
+  0x14 -> do
+    (t, r1) <- decType rest
+    (rank, r2) <- decComp r1
+    (nSizes, r3) <- decComp r2
+    (sizes, r4) <- decN nSizes r3
+    (nLo, r5) <- decComp r4
+    (los, r6) <- decNSigned nLo r5
+    Right (STArray t rank sizes los, r6)
+  0x15 -> do
+    -- ECMA-335 II.23.2.12 @GENERICINST@: CLASS\/VALUETYPE marker,
+    -- then the generic type's own @TypeDefOrRefOrSpecEncoded@ token,
+    -- then the argument count and arguments. The token is
+    -- load-bearing (it names the generic type), so it is kept.
+    (kind, r1) <- decComp rest
+    _ <- if kind == 0x11 || kind == 0x12
+      then Right ()
+      else Left ("GENERICINST has bad CLASS/VALUETYPE marker "
+        ++ show kind ++ " (expected 0x11 or 0x12)")
+    (headCoded, r2) <- decComp r1
+    (genArgCount, r3) <- decComp r2
+    (args, r4) <- decNTypes genArgCount r3
+    Right (STGenericInst (kind == 0x11) kind headCoded args, r4)
+  0x16 -> Right (STTypedRef, rest)
+  0x18 -> Right (STInt, rest)
+  0x19 -> Right (STUInt, rest)
+  0x1A -> do
+    (ms, r) <- decMethodSig rest
+    Right (STFnPtr ms, r)
+  0x1B -> Right (STObject, rest)
+  0x1C -> do
+    (t, r) <- decType rest
+    Right (STSzArray t, r)
+  -- ECMA-335 II.23.2.12: 0x1D is unused; @MVAR@ is 0x1E.
+  0x1E -> do
+    (n, r) <- decComp rest
+    Right (STMVar n, r)
+  _ -> Left ("unknown ELEMENT_TYPE 0x" ++ hex2 b ++ " in signature")
+
+decN :: Word32 -> [Word8] -> Either String ([Word32], [Word8])
+decN 0 bs = Right ([], bs)
+decN n bs = do
+  (v, r1) <- decComp bs
+  (vs, r2) <- decN (n - 1) r1
+  Right (v : vs, r2)
+
+decNSigned :: Word32 -> [Word8] -> Either String ([Int], [Word8])
+decNSigned 0 bs = Right ([], bs)
+decNSigned n bs = do
+  (v, r1) <- decCompSigned bs
+  (vs, r2) <- decNSigned (n - 1) r1
+  Right (v : vs, r2)
+
+decNTypes :: Word32 -> [Word8] -> Either String ([SigType], [Word8])
+decNTypes 0 bs = Right ([], bs)
+decNTypes n bs = do
+  (t, r1) <- decType bs
+  (ts, r2) <- decNTypes (n - 1) r1
+  Right (t : ts, r2)
+
+-- | Parse a return type. CustomMod* prefixes are consumed exactly once;
+-- the plain-type fallback uses decTypeBase (not decType) so the same mod
+-- bytes are never parsed twice (which would break re-encoding).
+decRetType :: [Word8] -> Either String (RetType, [Word8])
+decRetType bs = do
+  (mods, rest0) <- decCustomMods bs
+  case rest0 of
+    [] -> Left "truncated return type in signature"
+    (0x01 : r) ->
+      Right (if null mods then RetVoid else RetType (applyMods mods STVoid), r)
+    (0x16 : r) ->
+      Right (if null mods then RetTypedRef
+        else RetType (applyMods mods STTypedRef), r)
+    (0x10 : r) -> do
+      (t, r2) <- decType r
+      Right (RetByRef (applyMods mods t), r2)
+    _ -> do
+      (base, r) <- decTypeBase rest0
+      Right (RetType (applyMods mods base), r)
+
+decMethodSig :: [Word8] -> Either String (MethodSig, [Word8])
+decMethodSig [] = Left "truncated method signature"
+decMethodSig (cc : rest0) = do
+  let low = cc .&. 0x0F
+  if low /= 0x00 && low /= 0x05
+    then Left ("bad method calling convention 0x" ++ hex2 cc)
+    else Right ()
+  (genP, rest1) <-
+    if cc .&. 0x10 /= 0
+      then decComp rest0
+      else Right (0, rest0)
+  (paramCount, rest2) <- decComp rest1
+  (ret, rest3) <- decRetType rest2
+  (params, rest4) <- decParams paramCount (low == 0x05) rest3
+  Right (MethodSig cc genP ret params, rest4)
+
+decParams :: Word32 -> Bool -> [Word8]
+  -> Either String ([SigParam], [Word8])
+decParams 0 _ bs = Right ([], bs)
+decParams n _ [] = Left ("method signature declares " ++ show n
+  ++ " more parameter(s) than present")
+decParams n vararg (0x41 : rest)
+  | n > 0 =
+      if vararg
+        then do
+          (ps, r) <- decParams (n - 1) vararg rest
+          Right (SPSentinel : ps, r)
+        else Left "SENTINEL marker in non-vararg method signature"
+decParams n vararg bs = do
+  (t, r1) <- decType bs
+  (ps, r2) <- decParams (n - 1) vararg r1
+  Right (SPType t : ps, r2)
+
+decFieldSig :: [Word8] -> Either String (SigType, [Word8])
+decFieldSig [] = Left "truncated field signature"
+decFieldSig (0x06 : rest) = decType rest
+decFieldSig _ = Left "field signature does not start with 0x06"
+
+decLocalVar :: [Word8] -> Either String (LocalVar, [Word8])
+decLocalVar bs = do
+  (mods, rest0) <- decCustomMods bs
+  let (pinned, rest1) = case rest0 of
+        (0x45 : r) -> (True, r)
+        _ -> (False, rest0)
+      (byref, rest2) = case rest1 of
+        (0x10 : r) -> (True, r)
+        _ -> (False, rest1)
+  (t, rest3) <- decType rest2
+  Right (LocalVar pinned byref (applyMods mods t), rest3)
+
+decNLocals :: Word32 -> [Word8] -> Either String ([LocalVar], [Word8])
+decNLocals 0 bs = Right ([], bs)
+decNLocals n bs = do
+  (l, r1) <- decLocalVar bs
+  (ls, r2) <- decNLocals (n - 1) r1
+  Right (l : ls, r2)
+
+decLocalVarSig :: [Word8] -> Either String ([LocalVar], [Word8])
+decLocalVarSig [] = Left "truncated local-var signature"
+decLocalVarSig (0x07 : rest) = do
+  (count, r1) <- decComp rest
+  decNLocals count r1
+decLocalVarSig _ = Left "local-var signature does not start with 0x07"
+
+decInstantiation :: [Word8] -> Either String ([SigType], [Word8])
+decInstantiation [] = Left "truncated generic instantiation"
+decInstantiation (0x0A : rest) = do
+  (count, r1) <- decComp rest
+  decNTypes count r1
+decInstantiation _ = Left "generic instantiation does not start with 0x0A"
+
+-- ---------------------------------------------------------------------------
+-- Canonical signature re-encoding (byte-exact round-trip)
+-- ---------------------------------------------------------------------------
+
+-- | Canonical minimal compressed-unsigned encoding.
+encComp :: Word32 -> Either String [Word8]
+encComp v
+  | v < 0x80 = Right [fromIntegral v]
+  | v < 0x4000 = Right
+      [ fromIntegral (0x80 .|. (v `shiftR` 8) :: Word32)
+      , fromIntegral (v .&. 0xFF :: Word32) ]
+  | v < 0x20000000 = Right
+      [ fromIntegral (0xC0 .|. (v `shiftR` 24) :: Word32)
+      , fromIntegral ((v `shiftR` 16) .&. 0xFF :: Word32)
+      , fromIntegral ((v `shiftR` 8) .&. 0xFF :: Word32)
+      , fromIntegral (v .&. 0xFF :: Word32) ]
+  | otherwise = Left ("value " ++ show v
+    ++ " out of range for compressed integer")
+
+encCompSigned :: Int -> Either String [Word8]
+encCompSigned v
+  | v >= 0 =
+      if v > 0x1FFFFFFF
+        then Left ("signed value " ++ show v
+          ++ " out of range for compressed integer")
+        else encComp (fromIntegral v * 2)
+  | otherwise =
+      if v < -0x20000000
+        then Left ("signed value " ++ show v
+          ++ " out of range for compressed integer")
+        else encComp (fromIntegral (-v) * 2 + 1)
+
+encMods :: [(Bool, Word32)] -> Either String [Word8]
+encMods [] = Right []
+encMods ((req, c) : ms) = do
+  rest <- encMods ms
+  ci <- encComp c
+  Right ((if req then 0x20 else 0x1F) : ci ++ rest)
+
+splitMods :: SigType -> ([(Bool, Word32)], SigType)
+splitMods (STMod req c t) =
+  let (ms, base) = splitMods t
+  in ((req, c) : ms, base)
+splitMods t = ([], t)
+
+encType :: SigType -> Either String [Word8]
+encType t = do
+  let (mods, base) = splitMods t
+  mp <- encMods mods
+  bp <- encTypeBase base
+  Right (mp ++ bp)
+
+encTypeBase :: SigType -> Either String [Word8]
+encTypeBase t = case t of
+  STVoid -> Right [0x01]
+  STBool -> Right [0x02]
+  STChar -> Right [0x03]
+  STI1 -> Right [0x04]
+  STU1 -> Right [0x05]
+  STI2 -> Right [0x06]
+  STU2 -> Right [0x07]
+  STI4 -> Right [0x08]
+  STU4 -> Right [0x09]
+  STI8 -> Right [0x0A]
+  STU8 -> Right [0x0B]
+  STR4 -> Right [0x0C]
+  STR8 -> Right [0x0D]
+  STString -> Right [0x0E]
+  STObject -> Right [0x1B]
+  STTypedRef -> Right [0x16]
+  STInt -> Right [0x18]
+  STUInt -> Right [0x19]
+  STPtr e -> do
+    ep <- encType e
+    Right (0x0F : ep)
+  STByRef e -> do
+    ep <- encType e
+    Right (0x10 : ep)
+  STValueType c -> do
+    cp <- encComp c
+    Right (0x11 : cp)
+  STClass c -> do
+    cp <- encComp c
+    Right (0x12 : cp)
+  STVar n -> do
+    np <- encComp n
+    Right (0x13 : np)
+  STMVar n -> do
+    np <- encComp n
+    Right (0x1E : np)
+  STSzArray e -> do
+    ep <- encType e
+    Right (0x1C : ep)
+  STArray e rank sizes los -> do
+    ep <- encType e
+    rp <- encComp rank
+    sp <- encComp (fromIntegral (length sizes) :: Word32)
+    sps <- mapM encComp sizes
+    lp <- encComp (fromIntegral (length los) :: Word32)
+    lps <- mapM encCompSigned los
+    Right (0x14 : ep ++ rp ++ sp ++ concat sps ++ lp ++ concat lps)
+  STGenericInst _ kind headCoded args -> do
+    kp <- encComp kind
+    hp <- encComp headCoded
+    ap <- encComp (fromIntegral (length args) :: Word32)
+    aps <- mapM encType args
+    Right (0x15 : kp ++ hp ++ ap ++ concat aps)
+  STFnPtr ms -> do
+    mp <- encMethodSig ms
+    Right (0x1A : mp)
+  STMod req c inner -> do
+    mp <- encMods [(req, c)]
+    ip <- encType inner
+    Right (mp ++ ip)
+
+encRetType :: RetType -> Either String [Word8]
+encRetType r = case r of
+  RetVoid -> Right [0x01]
+  RetTypedRef -> Right [0x16]
+  RetByRef t -> do
+    tp <- encType t
+    Right (0x10 : tp)
+  RetType t -> encType t
+
+encSigParam :: SigParam -> Either String [Word8]
+encSigParam SPSentinel = Right [0x41]
+encSigParam (SPType t) = encType t
+
+encMethodSig :: MethodSig -> Either String [Word8]
+encMethodSig ms = do
+  gp <- if msCc ms .&. 0x10 /= 0
+    then encComp (msGenParams ms)
+    else Right []
+  pc <- encComp (fromIntegral (length (msParams ms)) :: Word32)
+  rp <- encRetType (msRet ms)
+  pps <- mapM encSigParam (msParams ms)
+  Right ([msCc ms] ++ gp ++ pc ++ rp ++ concat pps)
+
+encFieldSig :: SigType -> Either String [Word8]
+encFieldSig t = do
+  tp <- encType t
+  Right (0x06 : tp)
+
+encLocalVar :: LocalVar -> Either String [Word8]
+encLocalVar lv = do
+  let (mods, base) = splitMods (lvType lv)
+  mp <- encMods mods
+  bp <- encTypeBase base
+  Right (mp
+    ++ (if lvPinned lv then [0x45] else [])
+    ++ (if lvByRef lv then [0x10] else [])
+    ++ bp)
+
+encLocalVarSig :: [LocalVar] -> Either String [Word8]
+encLocalVarSig lvs = do
+  cp <- encComp (fromIntegral (length lvs) :: Word32)
+  lps <- mapM encLocalVar lvs
+  Right (0x07 : cp ++ concat lps)
+
+encInstantiation :: [SigType] -> Either String [Word8]
+encInstantiation args = do
+  cp <- encComp (fromIntegral (length args) :: Word32)
+  aps <- mapM encType args
+  Right (0x0A : cp ++ concat aps)
+
+-- | Decode a blob fully and require the canonical re-encoding to match
+-- byte-for-byte, with no trailing bytes.
+fullDecode :: String -> ([Word8] -> Either String (a, [Word8]))
+  -> (a -> Either String [Word8]) -> ByteString -> Either String ()
+fullDecode what dec enc raw = do
+  let bytes = BS.unpack raw
+  (ast, rest) <- case dec bytes of
+    Left err -> Left (what ++ ": " ++ err)
+    Right parsed -> Right parsed
+  if not (null rest)
+    then Left (what ++ ": " ++ show (length rest)
+      ++ " trailing byte(s) after signature")
+    else Right ()
+  encBytes <- enc ast
+  if encBytes == bytes
+    then Right ()
+    else Left (what ++ ": signature does not round-trip "
+      ++ "(decode/re-encode mismatch)")
+
+checkSignatures :: TablesEnv -> Either String TablesEnv
+checkSignatures env = do
+  mapM_ (checkMethodDefSigBlob env) (teMethodDefs env)
+  mapM_ (checkMemberRefSigBlob env) (teMemberRefs env)
+  mapM_ (checkStandAloneSigBlob env) (teStandAloneSigs env)
+  mapM_ (checkTypeSpecSigBlob env) (teTypeSpecs env)
+  mapM_ (checkMethodSpecBlob env) (teMethodSpecs env)
+  Right env
+
+checkMethodDefSigBlob :: TablesEnv -> (Int, Word32, Word32, Word32)
+  -> Either String ()
+checkMethodDefSigBlob env (rid, _rva, _name, sigI) = do
+  raw <- resolveBlob (teBlob env) sigI
+  fullDecode ("MethodDef row " ++ show rid ++ " MethodDefSig")
+    decMethodSig encMethodSig raw
+
+checkMemberRefSigBlob :: TablesEnv -> (Int, Word32, Word32, Word32)
+  -> Either String ()
+checkMemberRefSigBlob env (rid, _cls, _name, sigI) = do
+  raw <- resolveBlob (teBlob env) sigI
+  let ctx = "MemberRef row " ++ show rid ++ " signature"
+  case BS.unpack raw of
+    (0x06 : _) -> fullDecode ctx decFieldSig encFieldSig raw
+    _ -> fullDecode ctx decMethodSig encMethodSig raw
+
+checkStandAloneSigBlob :: TablesEnv -> (Int, Word32) -> Either String ()
+checkStandAloneSigBlob env (rid, sigI) = do
+  raw <- resolveBlob (teBlob env) sigI
+  let ctx = "StandAloneSig row " ++ show rid ++ " signature"
+  case BS.unpack raw of
+    (0x07 : _) -> fullDecode ctx decLocalVarSig encLocalVarSig raw
+    (0x06 : _) -> fullDecode ctx decFieldSig encFieldSig raw
+    _ -> fullDecode ctx decMethodSig encMethodSig raw
+
+checkTypeSpecSigBlob :: TablesEnv -> (Int, Word32) -> Either String ()
+checkTypeSpecSigBlob env (rid, sigI) = do
+  raw <- resolveBlob (teBlob env) sigI
+  fullDecode ("TypeSpec row " ++ show rid ++ " type") decType encType raw
+
+checkMethodSpecBlob :: TablesEnv -> (Int, Word32, Word32) -> Either String ()
+checkMethodSpecBlob env (rid, _meth, instI) = do
+  raw <- resolveBlob (teBlob env) instI
+  fullDecode ("MethodSpec row " ++ show rid ++ " instantiation")
+    decInstantiation encInstantiation raw
+
+-- ---------------------------------------------------------------------------
+-- CIL opcode table (grounded against ECMA-335 III; unassigned bytes are
+-- rejected, never guessed)
+-- ---------------------------------------------------------------------------
+
+data Operand
+  = OpNone
+  | OpU8
+  | OpI8
+  | OpU16
+  | OpI32
+  | OpI64
+  | OpF32
+  | OpF64
+  | OpToken
+  | OpBr8
+  | OpBr32
+  | OpSwitch
+  deriving (Eq, Show)
+
+data OpFlow
+  = FNext
+  | FJump
+  | FCondJump
+  | FSwitch
+  | FReturn
+  | FLeave
+  deriving (Eq, Show)
+
+-- | Full opcode info keyed by (firstByte * 256 + secondByte) for 0xFE
+-- prefixes, or just the single byte value.
+opInfo :: Word16 -> Maybe (String, Operand, OpEffect, OpFlow)
+opInfo w = case w of
+  0x00 -> Just ("nop", OpNone, EffFixed 0 0, FNext)
+  0x01 -> Just ("break", OpNone, EffFixed 0 0, FNext)
+  0x02 -> Just ("ldarg.0", OpNone, EffFixed 0 1, FNext)
+  0x03 -> Just ("ldarg.1", OpNone, EffFixed 0 1, FNext)
+  0x04 -> Just ("ldarg.2", OpNone, EffFixed 0 1, FNext)
+  0x05 -> Just ("ldarg.3", OpNone, EffFixed 0 1, FNext)
+  0x06 -> Just ("ldloc.0", OpNone, EffFixed 0 1, FNext)
+  0x07 -> Just ("ldloc.1", OpNone, EffFixed 0 1, FNext)
+  0x08 -> Just ("ldloc.2", OpNone, EffFixed 0 1, FNext)
+  0x09 -> Just ("ldloc.3", OpNone, EffFixed 0 1, FNext)
+  0x0A -> Just ("stloc.0", OpNone, EffFixed 1 0, FNext)
+  0x0B -> Just ("stloc.1", OpNone, EffFixed 1 0, FNext)
+  0x0C -> Just ("stloc.2", OpNone, EffFixed 1 0, FNext)
+  0x0D -> Just ("stloc.3", OpNone, EffFixed 1 0, FNext)
+  0x0E -> Just ("ldarg.s", OpU8, EffFixed 0 1, FNext)
+  0x0F -> Just ("ldarga.s", OpU8, EffFixed 0 1, FNext)
+  0x10 -> Just ("starg.s", OpU8, EffFixed 1 0, FNext)
+  0x11 -> Just ("ldloc.s", OpU8, EffFixed 0 1, FNext)
+  -- ECMA-335 overloads 0x12\/0x13\/0x14 as the @unaligned.\/@volatile.\/
+  -- @tail.@ prefixes. The Day-1 emitter never produces those prefixes
+  -- (@volatile.@ is invalid on @call@, and no Day-1 body needs
+  -- @unaligned.\/@tail.@), so these bytes always decode as the base
+  -- instructions here. A future emitter change would fail loudly in
+  -- branch validation, not silently.
+  0x12 -> Just ("ldloca.s", OpU8, EffFixed 0 1, FNext)
+  0x13 -> Just ("stloc.s", OpU8, EffFixed 1 0, FNext)
+  0x14 -> Just ("ldnull", OpNone, EffFixed 0 1, FNext)
+  0x15 -> Just ("ldc.i4.m1", OpNone, EffFixed 0 1, FNext)
+  0x16 -> Just ("ldc.i4.0", OpNone, EffFixed 0 1, FNext)
+  0x17 -> Just ("ldc.i4.1", OpNone, EffFixed 0 1, FNext)
+  0x18 -> Just ("ldc.i4.2", OpNone, EffFixed 0 1, FNext)
+  0x19 -> Just ("ldc.i4.3", OpNone, EffFixed 0 1, FNext)
+  0x1A -> Just ("ldc.i4.4", OpNone, EffFixed 0 1, FNext)
+  0x1B -> Just ("ldc.i4.5", OpNone, EffFixed 0 1, FNext)
+  0x1C -> Just ("ldc.i4.6", OpNone, EffFixed 0 1, FNext)
+  0x1D -> Just ("ldc.i4.7", OpNone, EffFixed 0 1, FNext)
+  0x1E -> Just ("ldc.i4.8", OpNone, EffFixed 0 1, FNext)
+  0x1F -> Just ("ldc.i4.s", OpI8, EffFixed 0 1, FNext)
+  0x20 -> Just ("ldc.i4", OpI32, EffFixed 0 1, FNext)
+  0x21 -> Just ("ldc.i8", OpI64, EffFixed 0 1, FNext)
+  0x22 -> Just ("ldc.r4", OpF32, EffFixed 0 1, FNext)
+  0x23 -> Just ("ldc.r8", OpF64, EffFixed 0 1, FNext)
+  0x25 -> Just ("dup", OpNone, EffFixed 0 1, FNext)
+  0x26 -> Just ("pop", OpNone, EffFixed 1 0, FNext)
+  0x27 -> Just ("jmp", OpToken, EffJmp, FReturn)
+  0x28 -> Just ("call", OpToken, EffCall, FNext)
+  0x29 -> Just ("calli", OpToken, EffCalli, FNext)
+  0x2A -> Just ("ret", OpNone, EffRet, FReturn)
+  0x2B -> Just ("br.s", OpBr8, EffFixed 0 0, FJump)
+  0x2C -> Just ("brfalse.s", OpBr8, EffFixed 1 0, FCondJump)
+  0x2D -> Just ("brtrue.s", OpBr8, EffFixed 1 0, FCondJump)
+  0x2E -> Just ("beq.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x2F -> Just ("bge.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x30 -> Just ("bgt.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x31 -> Just ("ble.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x32 -> Just ("blt.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x33 -> Just ("bne.un.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x34 -> Just ("bge.un.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x35 -> Just ("bgt.un.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x36 -> Just ("ble.un.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x37 -> Just ("blt.un.s", OpBr8, EffFixed 2 0, FCondJump)
+  0x38 -> Just ("br", OpBr32, EffFixed 0 0, FJump)
+  0x39 -> Just ("brfalse", OpBr32, EffFixed 1 0, FCondJump)
+  0x3A -> Just ("brtrue", OpBr32, EffFixed 1 0, FCondJump)
+  0x3B -> Just ("beq", OpBr32, EffFixed 2 0, FCondJump)
+  0x3C -> Just ("bge", OpBr32, EffFixed 2 0, FCondJump)
+  0x3D -> Just ("bgt", OpBr32, EffFixed 2 0, FCondJump)
+  0x3E -> Just ("ble", OpBr32, EffFixed 2 0, FCondJump)
+  0x3F -> Just ("blt", OpBr32, EffFixed 2 0, FCondJump)
+  0x40 -> Just ("bne.un", OpBr32, EffFixed 2 0, FCondJump)
+  0x41 -> Just ("bge.un", OpBr32, EffFixed 2 0, FCondJump)
+  0x42 -> Just ("bgt.un", OpBr32, EffFixed 2 0, FCondJump)
+  0x43 -> Just ("ble.un", OpBr32, EffFixed 2 0, FCondJump)
+  0x44 -> Just ("blt.un", OpBr32, EffFixed 2 0, FCondJump)
+  0x45 -> Just ("switch", OpSwitch, EffFixed 1 0, FSwitch)
+  0x46 -> Just ("ldind.i1", OpNone, EffFixed 1 1, FNext)
+  0x47 -> Just ("ldind.u1", OpNone, EffFixed 1 1, FNext)
+  0x48 -> Just ("ldind.i2", OpNone, EffFixed 1 1, FNext)
+  0x49 -> Just ("ldind.u2", OpNone, EffFixed 1 1, FNext)
+  0x4A -> Just ("ldind.i4", OpNone, EffFixed 1 1, FNext)
+  0x4B -> Just ("ldind.u4", OpNone, EffFixed 1 1, FNext)
+  0x4C -> Just ("ldind.i8", OpNone, EffFixed 1 1, FNext)
+  0x4D -> Just ("ldind.i", OpNone, EffFixed 1 1, FNext)
+  0x4E -> Just ("ldind.r4", OpNone, EffFixed 1 1, FNext)
+  0x4F -> Just ("ldind.r8", OpNone, EffFixed 1 1, FNext)
+  0x50 -> Just ("ldind.ref", OpNone, EffFixed 1 1, FNext)
+  0x51 -> Just ("stind.ref", OpNone, EffFixed 2 0, FNext)
+  0x52 -> Just ("stind.i1", OpNone, EffFixed 2 0, FNext)
+  0x53 -> Just ("stind.i2", OpNone, EffFixed 2 0, FNext)
+  0x54 -> Just ("stind.i4", OpNone, EffFixed 2 0, FNext)
+  0x55 -> Just ("stind.i8", OpNone, EffFixed 2 0, FNext)
+  0x56 -> Just ("stind.r4", OpNone, EffFixed 2 0, FNext)
+  0x57 -> Just ("stind.r8", OpNone, EffFixed 2 0, FNext)
+  0x58 -> Just ("add", OpNone, EffFixed 2 1, FNext)
+  0x59 -> Just ("sub", OpNone, EffFixed 2 1, FNext)
+  0x5A -> Just ("mul", OpNone, EffFixed 2 1, FNext)
+  0x5B -> Just ("div", OpNone, EffFixed 2 1, FNext)
+  0x5C -> Just ("div.un", OpNone, EffFixed 2 1, FNext)
+  0x5D -> Just ("rem", OpNone, EffFixed 2 1, FNext)
+  0x5E -> Just ("rem.un", OpNone, EffFixed 2 1, FNext)
+  0x5F -> Just ("and", OpNone, EffFixed 2 1, FNext)
+  0x60 -> Just ("or", OpNone, EffFixed 2 1, FNext)
+  0x61 -> Just ("xor", OpNone, EffFixed 2 1, FNext)
+  0x62 -> Just ("shl", OpNone, EffFixed 2 1, FNext)
+  0x63 -> Just ("shr", OpNone, EffFixed 2 1, FNext)
+  0x64 -> Just ("shr.un", OpNone, EffFixed 2 1, FNext)
+  0x65 -> Just ("neg", OpNone, EffFixed 1 1, FNext)
+  0x66 -> Just ("not", OpNone, EffFixed 1 1, FNext)
+  0x67 -> Just ("conv.i1", OpNone, EffFixed 1 1, FNext)
+  0x68 -> Just ("conv.i2", OpNone, EffFixed 1 1, FNext)
+  0x69 -> Just ("conv.i4", OpNone, EffFixed 1 1, FNext)
+  0x6A -> Just ("conv.i8", OpNone, EffFixed 1 1, FNext)
+  0x6B -> Just ("conv.r4", OpNone, EffFixed 1 1, FNext)
+  0x6C -> Just ("conv.r8", OpNone, EffFixed 1 1, FNext)
+  0x6D -> Just ("conv.u4", OpNone, EffFixed 1 1, FNext)
+  0x6E -> Just ("conv.u8", OpNone, EffFixed 1 1, FNext)
+  0x6F -> Just ("callvirt", OpToken, EffCall, FNext)
+  0x70 -> Just ("cpobj", OpToken, EffFixed 2 0, FNext)
+  0x71 -> Just ("ldobj", OpToken, EffFixed 1 1, FNext)
+  0x72 -> Just ("ldstr", OpToken, EffFixed 0 1, FNext)
+  0x73 -> Just ("newobj", OpToken, EffNewObj, FNext)
+  0x74 -> Just ("castclass", OpToken, EffFixed 1 1, FNext)
+  0x75 -> Just ("isinst", OpToken, EffFixed 1 1, FNext)
+  0x76 -> Just ("conv.r.un", OpNone, EffFixed 1 1, FNext)
+  0x79 -> Just ("unbox", OpToken, EffFixed 1 1, FNext)
+  0x7A -> Just ("throw", OpNone, EffThrow 1, FReturn)
+  0x7B -> Just ("ldfld", OpToken, EffFixed 1 1, FNext)
+  0x7C -> Just ("ldflda", OpToken, EffFixed 1 1, FNext)
+  0x7D -> Just ("stfld", OpToken, EffFixed 2 0, FNext)
+  0x7E -> Just ("ldsfld", OpToken, EffFixed 0 1, FNext)
+  0x7F -> Just ("ldsflda", OpToken, EffFixed 0 1, FNext)
+  0x80 -> Just ("stsfld", OpToken, EffFixed 1 0, FNext)
+  0x81 -> Just ("stobj", OpToken, EffFixed 2 0, FNext)
+  0x82 -> Just ("conv.ovf.i1.un", OpNone, EffFixed 1 1, FNext)
+  0x83 -> Just ("conv.ovf.i2.un", OpNone, EffFixed 1 1, FNext)
+  0x84 -> Just ("conv.ovf.i4.un", OpNone, EffFixed 1 1, FNext)
+  0x85 -> Just ("conv.ovf.i8.un", OpNone, EffFixed 1 1, FNext)
+  0x86 -> Just ("conv.ovf.u1.un", OpNone, EffFixed 1 1, FNext)
+  0x87 -> Just ("conv.ovf.u2.un", OpNone, EffFixed 1 1, FNext)
+  0x88 -> Just ("conv.ovf.u4.un", OpNone, EffFixed 1 1, FNext)
+  0x89 -> Just ("conv.ovf.u8.un", OpNone, EffFixed 1 1, FNext)
+  0x8A -> Just ("conv.ovf.i.un", OpNone, EffFixed 1 1, FNext)
+  0x8B -> Just ("conv.ovf.u.un", OpNone, EffFixed 1 1, FNext)
+  0x8C -> Just ("box", OpToken, EffFixed 1 1, FNext)
+  0x8D -> Just ("newarr", OpToken, EffFixed 1 1, FNext)
+  0x8E -> Just ("ldlen", OpNone, EffFixed 1 1, FNext)
+  0x8F -> Just ("ldelema", OpToken, EffFixed 2 1, FNext)
+  0x90 -> Just ("ldelem.i1", OpNone, EffFixed 2 1, FNext)
+  0x91 -> Just ("ldelem.u1", OpNone, EffFixed 2 1, FNext)
+  0x92 -> Just ("ldelem.i2", OpNone, EffFixed 2 1, FNext)
+  0x93 -> Just ("ldelem.u2", OpNone, EffFixed 2 1, FNext)
+  0x94 -> Just ("ldelem.i4", OpNone, EffFixed 2 1, FNext)
+  0x95 -> Just ("ldelem.u4", OpNone, EffFixed 2 1, FNext)
+  0x96 -> Just ("ldelem.i8", OpNone, EffFixed 2 1, FNext)
+  0x97 -> Just ("ldelem.i", OpNone, EffFixed 2 1, FNext)
+  0x98 -> Just ("ldelem.r4", OpNone, EffFixed 2 1, FNext)
+  0x99 -> Just ("ldelem.r8", OpNone, EffFixed 2 1, FNext)
+  0x9A -> Just ("ldelem.ref", OpNone, EffFixed 2 1, FNext)
+  0x9B -> Just ("stelem.i", OpNone, EffFixed 3 0, FNext)
+  0x9C -> Just ("stelem.i1", OpNone, EffFixed 3 0, FNext)
+  0x9D -> Just ("stelem.i2", OpNone, EffFixed 3 0, FNext)
+  0x9E -> Just ("stelem.i4", OpNone, EffFixed 3 0, FNext)
+  0x9F -> Just ("stelem.i8", OpNone, EffFixed 3 0, FNext)
+  0xA0 -> Just ("stelem.r4", OpNone, EffFixed 3 0, FNext)
+  0xA1 -> Just ("stelem.r8", OpNone, EffFixed 3 0, FNext)
+  0xA2 -> Just ("stelem.ref", OpNone, EffFixed 3 0, FNext)
+  0xA3 -> Just ("ldelem", OpToken, EffFixed 2 1, FNext)
+  0xA4 -> Just ("stelem", OpToken, EffFixed 3 0, FNext)
+  0xA5 -> Just ("unbox.any", OpToken, EffFixed 1 1, FNext)
+  0xB3 -> Just ("conv.ovf.i1", OpNone, EffFixed 1 1, FNext)
+  0xB4 -> Just ("conv.ovf.u1", OpNone, EffFixed 1 1, FNext)
+  0xB5 -> Just ("conv.ovf.i2", OpNone, EffFixed 1 1, FNext)
+  0xB6 -> Just ("conv.ovf.u2", OpNone, EffFixed 1 1, FNext)
+  0xB7 -> Just ("conv.ovf.i4", OpNone, EffFixed 1 1, FNext)
+  0xB8 -> Just ("conv.ovf.u4", OpNone, EffFixed 1 1, FNext)
+  0xB9 -> Just ("conv.ovf.i8", OpNone, EffFixed 1 1, FNext)
+  0xBA -> Just ("conv.ovf.u8", OpNone, EffFixed 1 1, FNext)
+  0xC2 -> Just ("refanyval", OpToken, EffFixed 1 1, FNext)
+  0xC3 -> Just ("ckfinite", OpNone, EffFixed 1 1, FNext)
+  0xC6 -> Just ("mkrefany", OpToken, EffFixed 1 1, FNext)
+  0xD0 -> Just ("ldtoken", OpToken, EffFixed 0 1, FNext)
+  0xD1 -> Just ("conv.u2", OpNone, EffFixed 1 1, FNext)
+  0xD2 -> Just ("conv.u1", OpNone, EffFixed 1 1, FNext)
+  0xD3 -> Just ("conv.i", OpNone, EffFixed 1 1, FNext)
+  0xD4 -> Just ("conv.ovf.i", OpNone, EffFixed 1 1, FNext)
+  0xD5 -> Just ("conv.ovf.u", OpNone, EffFixed 1 1, FNext)
+  0xD6 -> Just ("add.ovf", OpNone, EffFixed 2 1, FNext)
+  0xD7 -> Just ("add.ovf.un", OpNone, EffFixed 2 1, FNext)
+  0xD8 -> Just ("mul.ovf", OpNone, EffFixed 2 1, FNext)
+  0xD9 -> Just ("mul.ovf.un", OpNone, EffFixed 2 1, FNext)
+  0xDA -> Just ("sub.ovf", OpNone, EffFixed 2 1, FNext)
+  0xDB -> Just ("sub.ovf.un", OpNone, EffFixed 2 1, FNext)
+  0xDC -> Just ("endfinally", OpNone, EffFixed 0 0, FReturn)
+  0xDD -> Just ("leave", OpBr32, EffFixed 0 0, FLeave)
+  0xDE -> Just ("leave.s", OpBr8, EffFixed 0 0, FLeave)
+  0xDF -> Just ("stind.i", OpNone, EffFixed 2 0, FNext)
+  0xE0 -> Just ("conv.u", OpNone, EffFixed 1 1, FNext)
+  0xFE00 -> Just ("arglist", OpNone, EffFixed 0 1, FNext)
+  0xFE01 -> Just ("ceq", OpNone, EffFixed 2 1, FNext)
+  0xFE02 -> Just ("cgt", OpNone, EffFixed 2 1, FNext)
+  0xFE03 -> Just ("cgt.un", OpNone, EffFixed 2 1, FNext)
+  0xFE04 -> Just ("clt", OpNone, EffFixed 2 1, FNext)
+  0xFE05 -> Just ("clt.un", OpNone, EffFixed 2 1, FNext)
+  0xFE06 -> Just ("ldftn", OpToken, EffFixed 0 1, FNext)
+  0xFE07 -> Just ("ldvirtftn", OpToken, EffFixed 1 1, FNext)
+  0xFE09 -> Just ("ldarg", OpU16, EffFixed 0 1, FNext)
+  0xFE0A -> Just ("ldarga", OpU16, EffFixed 0 1, FNext)
+  0xFE0B -> Just ("starg", OpU16, EffFixed 1 0, FNext)
+  0xFE0C -> Just ("ldloc", OpU16, EffFixed 0 1, FNext)
+  0xFE0D -> Just ("ldloca", OpU16, EffFixed 0 1, FNext)
+  0xFE0E -> Just ("stloc", OpU16, EffFixed 1 0, FNext)
+  0xFE0F -> Just ("localloc", OpNone, EffFixed 1 1, FNext)
+  0xFE11 -> Just ("endfilter", OpNone, EffFixed 1 0, FReturn)
+  0xFE12 -> Just ("unaligned.", OpU8, EffFixed 0 0, FNext)
+  0xFE13 -> Just ("volatile.", OpNone, EffFixed 0 0, FNext)
+  0xFE14 -> Just ("tail.", OpNone, EffFixed 0 0, FNext)
+  0xFE15 -> Just ("initobj", OpToken, EffFixed 1 0, FNext)
+  0xFE16 -> Just ("constrained.", OpToken, EffFixed 0 0, FNext)
+  0xFE17 -> Just ("cpblk", OpNone, EffFixed 3 0, FNext)
+  0xFE18 -> Just ("initblk", OpNone, EffFixed 3 0, FNext)
+  0xFE19 -> Just ("no.", OpU8, EffFixed 0 0, FNext)
+  0xFE1A -> Just ("rethrow", OpNone, EffThrow 0, FReturn)
+  0xFE1C -> Just ("sizeof", OpToken, EffFixed 0 1, FNext)
+  0xFE1D -> Just ("refanytype", OpNone, EffFixed 1 1, FNext)
+  0xFE1E -> Just ("readonly.", OpNone, EffFixed 0 0, FNext)
+  _ -> Nothing
+
+-- | Validate one metadata token operand against the tables present.
+checkToken :: TablesEnv -> Word32 -> Int -> Word32 -> Either String ()
+checkToken env rva off tok =
+  case tok `shiftR` 24 of
+    0x70 ->
+      let uoff = fromIntegral (tok .&. 0x00FFFFFF) :: Int
+      in if uoff < BS.length (teUs env)
+        then Right ()
+        else Left ("CIL at body RVA 0x" ++ hex8 rva ++ " offset " ++ show off
+          ++ ": ldstr #US offset " ++ show uoff ++ " out of bounds (heap size "
+          ++ show (BS.length (teUs env)) ++ ")")
+    tb -> case tokenTable tb of
+      Nothing -> Left ("CIL at body RVA 0x" ++ hex8 rva ++ " offset "
+        ++ show off ++ ": bad metadata token 0x" ++ hex8 tok)
+      Just t ->
+        let rid = tok .&. 0x00FFFFFF
+            n = lookupRows env t
+        in if rid >= 1 && fromIntegral rid <= n
+          then Right ()
+          else Left ("CIL at body RVA 0x" ++ hex8 rva ++ " offset "
+            ++ show off ++ ": token 0x" ++ hex8 tok ++ " row " ++ show rid
+            ++ " out of range (" ++ tableIdName t ++ " has " ++ show n
+            ++ " rows)")
+  where
+    tokenTable :: Word32 -> Maybe Word8
+    tokenTable tb = case tb of
+      0x01 -> Just 1
+      0x02 -> Just 2
+      0x04 -> Just 4
+      0x06 -> Just 6
+      0x08 -> Just 8
+      0x0A -> Just 10
+      0x11 -> Just 17
+      0x1B -> Just 27
+      0x20 -> Just 32
+      0x23 -> Just 35
+      0x2B -> Just 43
+      _ -> Nothing
+
+sext8 :: Word8 -> Int
+sext8 v =
+  let d = fromIntegral v :: Int
+  in if d < 128 then d else d - 256
+
+sext32 :: Word32 -> Int
+sext32 w =
+  let d = fromIntegral w :: Int
+  in if d < 0x80000000 then d else d - 0x100000000
+
+-- | Decode one full method body code range.
+decodeCode :: TablesEnv -> Word32 -> ByteString -> Int
+  -> Either String [DecodedInstr]
+decodeCode env rva code size = go 0 []
+  where
+    go :: Int -> [DecodedInstr] -> Either String [DecodedInstr]
+    go off acc
+      | off == size = do
+          let instrs = reverse acc
+          checkBoundaries instrs
+          checkTailCalls instrs
+          Right instrs
+      | off > size = Left "internal: decode offset overshoot"
+      | otherwise = do
+          b <- getByte off
+          (key, hdrLen) <-
+            if b == 0xFE
+              then do
+                b2 <- getByte (off + 1)
+                Right ((0xFE00 :: Word16) .|. fromIntegral b2, 2)
+              else Right (fromIntegral b :: Word16, 1)
+          (name, operand, eff, flow) <- case opInfo key of
+            Nothing -> Left ("unknown CIL opcode 0x"
+              ++ showHex key "" ++ " at body RVA 0x" ++ hex8 rva
+              ++ " offset " ++ show off)
+            Just info -> Right info
+          (opSize, mTok, targets) <- decodeOperand operand off hdrLen
+          let total = hdrLen + opSize
+              falls = case flow of
+                FNext -> True
+                FCondJump -> True
+                FSwitch -> True
+                FJump -> False
+                FReturn -> False
+                FLeave -> False
+          case mTok of
+            Just tok -> checkToken env rva off tok
+            Nothing -> Right ()
+          go (off + total) (DecodedInstr off name total mTok targets
+            falls eff : acc)
+
+    getByte :: Int -> Either String Word8
+    getByte p =
+      if p < 0 || p >= BS.length code
+        then Left ("truncated CIL operand at body RVA 0x" ++ hex8 rva
+          ++ " offset " ++ show p ++ " (code size " ++ show size ++ ")")
+        else Right (BS.index code p)
+
+    need :: Int -> Int -> Either String ()
+    need p n =
+      if p + n <= size
+        then Right ()
+        else Left ("truncated CIL operand at body RVA 0x" ++ hex8 rva
+          ++ " offset " ++ show p ++ " (need " ++ show n
+          ++ " byte(s), code size " ++ show size ++ ")")
+
+    getU32c :: Int -> Either String Word32
+    getU32c p = do
+      _ <- need p 4
+      b0 <- getByte p
+      b1 <- getByte (p + 1)
+      b2 <- getByte (p + 2)
+      b3 <- getByte (p + 3)
+      Right ((fromIntegral b0 :: Word32)
+        .|. ((fromIntegral b1 :: Word32) `shiftL` 8)
+        .|. ((fromIntegral b2 :: Word32) `shiftL` 16)
+        .|. ((fromIntegral b3 :: Word32) `shiftL` 24))
+
+    checkTarget :: Int -> Int -> Either String Int
+    checkTarget off t =
+      if t < 0 || t > size
+        then Left ("branch target " ++ show t ++ " at body RVA 0x"
+          ++ hex8 rva ++ " offset " ++ show off
+          ++ " is outside the method body (code size " ++ show size ++ ")")
+        else Right t
+
+    decodeOperand :: Operand -> Int -> Int
+      -> Either String (Int, Maybe Word32, [Int])
+    decodeOperand operand off hdrLen = case operand of
+      OpNone -> Right (0, Nothing, [])
+      OpU8 -> do
+        _ <- need (off + hdrLen) 1
+        Right (1, Nothing, [])
+      OpI8 -> do
+        _ <- need (off + hdrLen) 1
+        Right (1, Nothing, [])
+      OpU16 -> do
+        _ <- need (off + hdrLen) 2
+        Right (2, Nothing, [])
+      OpI32 -> do
+        _ <- need (off + hdrLen) 4
+        Right (4, Nothing, [])
+      OpI64 -> do
+        _ <- need (off + hdrLen) 8
+        Right (8, Nothing, [])
+      OpF32 -> do
+        _ <- need (off + hdrLen) 4
+        Right (4, Nothing, [])
+      OpF64 -> do
+        _ <- need (off + hdrLen) 8
+        Right (8, Nothing, [])
+      OpToken -> do
+        tok <- getU32c (off + hdrLen)
+        Right (4, Just tok, [])
+      OpBr8 -> do
+        _ <- need (off + hdrLen) 1
+        v <- getByte (off + hdrLen)
+        t <- checkTarget off (off + hdrLen + 1 + sext8 v)
+        Right (1, Nothing, [t])
+      OpBr32 -> do
+        w <- getU32c (off + hdrLen)
+        t <- checkTarget off (off + hdrLen + 4 + sext32 w)
+        Right (4, Nothing, [t])
+      OpSwitch -> do
+        nW <- getU32c (off + hdrLen)
+        let n = fromIntegral nW :: Int
+        if n < 0 || n > 0x10000
+          then Left ("switch at body RVA 0x" ++ hex8 rva ++ " offset "
+            ++ show off ++ " declares insane case count " ++ show n)
+          else Right ()
+        _ <- need (off + hdrLen + 4) (n * 4)
+        let base = off + hdrLen + 4 + n * 4
+        deltas <- mapM (\i -> getU32c (off + hdrLen + 4 + i * 4))
+          [0 .. n - 1]
+        targets <- mapM (checkTarget off . (base +) . sext32) deltas
+        Right (4 + n * 4, Nothing, targets)
+
+    checkBoundaries :: [DecodedInstr] -> Either String ()
+    checkBoundaries instrs = do
+      let starts = map diOffset instrs
+      mapM_ (checkInstr starts) instrs
+      where
+        checkInstr :: [Int] -> DecodedInstr -> Either String ()
+        checkInstr sts i = mapM_ (checkOne sts i) (diTargets i)
+        checkOne :: [Int] -> DecodedInstr -> Int -> Either String ()
+        checkOne sts i t =
+          if t == size || t `elem` sts
+            then Right ()
+            else Left ("branch target " ++ show t ++ " of " ++ diName i
+              ++ " at body RVA 0x" ++ hex8 rva ++ " offset "
+              ++ show (diOffset i)
+              ++ " is not an instruction boundary (code size "
+              ++ show size ++ ")")
+
+    checkTailCalls :: [DecodedInstr] -> Either String ()
+    checkTailCalls instrs = mapM_ checkOne (zip [0 ..] instrs)
+      where
+        isPrefix :: DecodedInstr -> Bool
+        isPrefix i = diName i `elem` ["volatile.", "unaligned.", "tail.",
+          "constrained.", "no.", "readonly."]
+        checkOne :: (Int, DecodedInstr) -> Either String ()
+        checkOne (idx, i) =
+          if diName i /= "tail."
+            then Right ()
+            else case dropWhile isPrefix (drop (idx + 1) instrs) of
+              (nxt : _) ->
+                if diName nxt `elem` ["call", "calli", "callvirt"]
+                  then Right ()
+                  else Left ("tail. prefix at body RVA 0x" ++ hex8 rva
+                    ++ " offset " ++ show (diOffset i) ++ " is followed by "
+                    ++ diName nxt ++ " (need call/calli/callvirt)")
+              [] -> Left ("tail. prefix at body RVA 0x" ++ hex8 rva
+                ++ " offset " ++ show (diOffset i)
+                ++ " has no following call")
+
+-- ---------------------------------------------------------------------------
+-- Method bodies (Tiny/Fat headers + exception sections)
+-- ---------------------------------------------------------------------------
+
+-- | Containing section name for a file offset, if any.
+sectionAt :: [SectionInfo] -> Int -> Maybe SectionInfo
+sectionAt secs foff = case filter inSec secs of
+  [] -> Nothing
+  (s : _) -> Just s
+  where
+    inSec :: SectionInfo -> Bool
+    inSec s =
+      let start = fromIntegral (secRawPtr s) :: Int
+          end_ = start + fromIntegral (secRawSize s) :: Int
+      in foff >= start && foff < end_
+
+parseEhClause :: Bool -> ByteString -> Int -> Int
+  -> Either String EhClauseInfo
+parseEhClause isFat bs pos codeSize = do
+  (flagsW, tryOffW, tryLenW, hOffW, hLenW, cls) <-
+    if isFat
+      then do
+        f <- getU32le bs pos
+        t <- getU32le bs (pos + 4)
+        tl <- getU32le bs (pos + 8)
+        h <- getU32le bs (pos + 12)
+        hl <- getU32le bs (pos + 16)
+        c <- getU32le bs (pos + 20)
+        Right (f, t, tl, h, hl, c)
+      else do
+        f <- getU16le bs pos
+        t <- getU16le bs (pos + 2)
+        tl <- getU8 bs (pos + 4)
+        h <- getU16le bs (pos + 5)
+        hl <- getU8 bs (pos + 7)
+        c <- getU32le bs (pos + 8)
+        Right (fromIntegral f, fromIntegral t, fromIntegral tl,
+          fromIntegral h, fromIntegral hl, c)
+  let flags = fromIntegral flagsW :: Int
+      tryOff = fromIntegral tryOffW :: Int
+      tryLen = fromIntegral tryLenW :: Int
+      hOff = fromIntegral hOffW :: Int
+      hLen = fromIntegral hLenW :: Int
+  if flags `notElem` [0, 1, 2, 4]
+    then Left ("bad EH clause flags " ++ show flags
+      ++ " at offset " ++ show pos ++ " (expected 0/1/2/4)")
+    else Right ()
+  if tryOff + tryLen > codeSize
+    then Left ("EH try range [" ++ show tryOff ++ ",+"
+      ++ show tryLen ++ ") exceeds code size " ++ show codeSize)
+    else Right ()
+  if hOff + hLen > codeSize
+    then Left ("EH handler range [" ++ show hOff ++ ",+"
+      ++ show hLen ++ ") exceeds code size " ++ show codeSize)
+    else Right ()
+  Right (EhClauseInfo flags tryOff tryLen hOff hLen cls)
+
+-- | Parse one method data section (EH table only) plus any chained
+-- MoreSects sections. Returns the clauses and the end offset.
+parseMethodSections :: ByteString -> Int -> Int
+  -> Either String ([EhClauseInfo], Int)
+parseMethodSections bs pos codeSize = do
+  kind <- getU8 bs pos
+  let isFat = kind .&. 0x40 /= 0
+      more = kind .&. 0x80 /= 0
+      tag = kind .&. 0x3F
+  if tag /= 0x01
+    then Left ("unknown method data section kind 0x" ++ hex2 kind
+      ++ " at offset " ++ show pos
+      ++ " (only EHTable 0x01 is accepted)")
+    else Right ()
+  (dataSize, hdrLen) <-
+    if isFat
+      then do
+        b1 <- getU8 bs (pos + 1)
+        b2 <- getU8 bs (pos + 2)
+        b3 <- getU8 bs (pos + 3)
+        Right (fromIntegral b1 + fromIntegral b2 * 256
+          + fromIntegral b3 * 65536 :: Int, 4)
+      else do
+        d <- getU8 bs (pos + 1)
+        _ <- getU16le bs (pos + 2)
+        Right (fromIntegral d :: Int, 4)
+  if dataSize < hdrLen
+    then Left ("method data section at offset " ++ show pos
+      ++ " has size " ++ show dataSize ++ " smaller than its header")
+    else Right ()
+  _ <- getSlice bs pos dataSize
+  let clauseSize = if isFat then 24 else 12
+      area = dataSize - hdrLen
+      (nClauses, rem_) = area `divMod` clauseSize
+  if rem_ /= 0
+    then Left ("method data section at offset " ++ show pos
+      ++ " has a clause area of " ++ show area
+      ++ " bytes (not a multiple of " ++ show clauseSize ++ ")")
+    else Right ()
+  clauses <- mapM (\i -> parseEhClause isFat bs
+    (pos + hdrLen + i * clauseSize) codeSize) [0 .. nClauses - 1]
+  if more
+    then do
+      (rest, endPos) <- parseMethodSections bs (align4 (pos + dataSize))
+        codeSize
+      Right (clauses ++ rest, endPos)
+    else Right (clauses, pos + dataSize)
+
+-- | Parse one method body at the given RVA.
+parseBody :: ByteString -> [SectionInfo] -> TablesEnv -> Word32
+  -> Either String MethodBodyInfo
+parseBody bs secs env rva = do
+  fileOff <- rvaToFile secs rva "method body"
+  case sectionAt secs fileOff of
+    Nothing -> Left ("method body RVA 0x" ++ hex8 rva
+      ++ " is not backed by any section")
+    Just s ->
+      if secName s /= ".text"
+        then Left ("method body RVA 0x" ++ hex8 rva ++ " is in section '"
+          ++ secName s ++ "' (expected .text)")
+        else Right ()
+  b <- getU8 bs fileOff
+  if b .&. 0x3 == 0x2
+    then parseTiny fileOff (fromIntegral (b `shiftR` 2) :: Int)
+    else if b .&. 0x3 == 0x3
+      then parseFat fileOff
+      else Left ("invalid method header byte 0x" ++ hex2 b
+        ++ " at body RVA 0x" ++ hex8 rva ++ " (low bits must be 10 or 11)")
+  where
+    checkContained :: Int -> Int -> Either String ()
+    checkContained start end_ =
+      case sectionAt secs start of
+        Nothing -> Left ("method body RVA 0x" ++ hex8 rva
+          ++ " is not backed by any section")
+        Just s ->
+          let sStart = fromIntegral (secRawPtr s) :: Int
+              sEnd = sStart + fromIntegral (secRawSize s) :: Int
+          in if end_ <= sEnd
+            then Right ()
+            else Left ("method body RVA 0x" ++ hex8 rva ++ " range ["
+              ++ show start ++ "," ++ show end_ ++ ") overruns section '"
+              ++ secName s ++ "'")
+
+    parseTiny :: Int -> Int -> Either String MethodBodyInfo
+    parseTiny foff codeSize = do
+      -- ECMA-335 II.25.4.2: Tiny format bodies are under 64 bytes.
+      -- (The placeholder maxStack 8 below is only a tag: Tiny
+      -- headers declare no maxstack, so 'maxStackVerify' checks the
+      -- computed height against the Tiny limit instead of agreeing
+      -- it with a declaration.)
+      if codeSize >= 64
+        then Left ("tiny method header at body RVA 0x" ++ hex8 rva
+          ++ " claims code size " ++ show codeSize ++ " (>= 64)")
+        else Right ()
+      code <- getSlice bs (foff + 1) codeSize
+      checkContained foff (foff + 1 + codeSize)
+      instrs <- decodeCode env rva code codeSize
+      -- A Tiny header has no flags field, so MoreSects/EH is
+      -- unrepresentable: Tiny+EH is rejected by construction.
+      Right (MethodBodyInfo rva True codeSize 8 0 instrs [])
+
+    parseFat :: Int -> Either String MethodBodyInfo
+    parseFat foff = do
+      flags <- getU16le bs foff
+      -- Mask out the header-size nibble (bits 12-15): it is layout,
+      -- not flags. ECMA-335 II.25.4.3 puts the DWORD count there.
+      if (flags .&. 0x0FFF) .&. complement 0x1B /= 0
+        then do
+          glimpse <- getSlice bs foff (min 16 (BS.length bs - foff))
+          Left ("fat method header at body RVA 0x" ++ hex8 rva
+            ++ " has unknown flags 0x" ++ showHex flags ""
+            ++ " (allowed: 0x3 format, 0x8 MoreSects, 0x10 InitLocals)"
+            ++ "; bytes: " ++ show (BS.unpack glimpse))
+        else Right ()
+      maxStackW <- getU16le bs (foff + 2)
+      codeSizeW <- getU32le bs (foff + 4)
+      localsTok <- getU32le bs (foff + 8)
+      let codeSize = fromIntegral codeSizeW :: Int
+          maxStack = fromIntegral maxStackW :: Int
+          codeOff = foff + 12
+      code <- getSlice bs codeOff codeSize
+      checkContained foff (codeOff + codeSize)
+      (handlers, _endPos) <-
+        if flags .&. 0x8 /= 0
+          then parseMethodSections bs (align4 (codeOff + codeSize)) codeSize
+          else Right ([], codeOff + codeSize)
+      _ <- checkLocalsToken localsTok
+      instrs <- decodeCode env rva code codeSize
+      Right (MethodBodyInfo rva False codeSize maxStack localsTok
+        instrs handlers)
+
+    checkLocalsToken :: Word32 -> Either String ()
+    checkLocalsToken tok
+      | tok == 0 = Right ()
+      | tok `shiftR` 24 /= 0x11 =
+          Left ("method body RVA 0x" ++ hex8 rva ++ " has locals token 0x"
+            ++ hex8 tok ++ " (expected StandAloneSig 0x11......)")
+      | otherwise = do
+          let rid = fromIntegral (tok .&. 0x00FFFFFF) :: Int
+              n = length (teStandAloneSigs env)
+          if rid < 1 || rid > n
+            then Left ("method body RVA 0x" ++ hex8 rva
+              ++ " has locals token 0x" ++ hex8 tok ++ " (StandAloneSig has "
+              ++ show n ++ " rows)")
+            else Right ()
+          sigI <- case lookup rid (teStandAloneSigs env) of
+            Nothing -> Left ("internal: StandAloneSig row " ++ show rid
+              ++ " missing")
+            Just s -> Right s
+          raw <- resolveBlob (teBlob env) sigI
+          fullDecode ("method body RVA 0x" ++ hex8 rva ++ " LocalVarSig")
+            decLocalVarSig encLocalVarSig raw
+
+-- ---------------------------------------------------------------------------
+-- Top-level entry points
+-- ---------------------------------------------------------------------------
+
+-- | Full structural parse. Never crashes: every malformed input is @Left@
+-- with a precise offset/table/row reason.
+verifyDll :: ByteString -> Either String DllSummary
+verifyDll bs = do
+  ph <- parsePeHeaders bs
+  let secs = phSections ph
+  (cli, mdFile) <- parseCliHeader bs secs (phCliRva ph) (phCliSize ph)
+  root <- parseMetadataRoot bs mdFile (cliMetadataSize cli)
+  let streams = mrStreams root
+  sHash <- findStream "#~" streams
+  sStrings <- findStream "#Strings" streams
+  sUs <- findStream "#US" streams
+  sGuid <- findStream "#GUID" streams
+  sBlob <- findStream "#Blob" streams
+  heapT <- streamBytes bs mdFile sHash
+  heapS <- streamBytes bs mdFile sStrings
+  heapU <- streamBytes bs mdFile sUs
+  heapG <- streamBytes bs mdFile sGuid
+  heapB <- streamBytes bs mdFile sBlob
+  if BS.length heapS < 1
+    then Left "#Strings stream is empty"
+    else Right ()
+  b0 <- getU8 heapS 0
+  if b0 /= 0
+    then Left "#Strings index 0 is not empty (first byte must be 0)"
+    else Right ()
+  walkLengthHeap "#US" heapU
+  if BS.length heapG `mod` 16 /= 0
+    then Left ("#GUID heap size " ++ show (BS.length heapG)
+      ++ " is not a multiple of 16")
+    else Right ()
+  walkLengthHeap "#Blob" heapB
+  env <- parseTables heapT heapS heapU (BS.length heapG) heapB
+  let bodyRvas = [rva | (_, rva, _, _) <- teMethodDefs env, rva /= 0]
+  bodies <- mapM (parseBody bs secs env) bodyRvas
+  mNames <- mapM (resolveMethodName env) (teMethodDefs env)
+  mrNames <- mapM (resolveMemberName env) (teMemberRefs env)
+  let methodRows = zipWith (\(rid, rva, _, sigI) nm -> (rid, rva, sigI, nm))
+        (teMethodDefs env) mNames
+      memberRows = zipWith (\(rid, cls, _, sigI) nm -> (rid, cls, sigI, nm))
+        (teMemberRefs env) mrNames
+  Right DllSummary
+    { dsSections = secs
+    , dsCli = cli
+    , dsMetadataVersion = mrVersion root
+    , dsTablesVersion = teTablesVersion env
+    , dsHeapSizes = teHeapSizes env
+    , dsStreams = streams
+    , dsTableRowCounts = [(tableIdName t, n) | (t, n) <- teRowCounts env]
+    , dsBlobHeap = heapB
+    , dsMethodDefs = methodRows
+    , dsMemberRefs = memberRows
+    , dsStandAloneSigs = teStandAloneSigs env
+    , dsMethodSpecs = teMethodSpecs env
+    , dsMethodBodies = bodies
+    }
+  where
+    resolveMethodName :: TablesEnv -> (Int, Word32, Word32, Word32)
+      -> Either String String
+    resolveMethodName env (_, _, nameI, _) = resolveString env nameI
+    resolveMemberName :: TablesEnv -> (Int, Word32, Word32, Word32)
+      -> Either String String
+    resolveMemberName env (_, _, nameI, _) = do
+      nm <- resolveString env nameI
+      Right nm
+
+-- | Best-effort (name, token) list for MethodDef and MemberRef rows.
+-- Never fails: odd names fall back to a placeholder.
+listMethods :: DllSummary -> [(String, Word32)]
+listMethods ds =
+  [(nm, (0x06000000 :: Word32) .|. fromIntegral rid)
+    | (rid, _, _, nm) <- dsMethodDefs ds]
+  ++ [(nm, (0x0A000000 :: Word32) .|. fromIntegral rid)
+    | (rid, _, _, nm) <- dsMemberRefs ds]
+
+-- ---------------------------------------------------------------------------
+-- Abstract stack-height verification
+-- ---------------------------------------------------------------------------
+
+data CallEnv = CallEnv
+  { ceBlob :: ByteString
+  , ceMethodSigs :: [(Int, Word32)]
+  , ceMemberSigs :: [(Int, Word32)]
+  , ceStandAlone :: [(Int, Word32)]
+  , ceMethodSpecs :: [(Int, Word32, Word32)]
+  }
+
+callEnvOf :: DllSummary -> CallEnv
+callEnvOf ds = CallEnv
+  { ceBlob = dsBlobHeap ds
+  , ceMethodSigs = [(rid, sigI) | (rid, _, sigI, _) <- dsMethodDefs ds]
+  , ceMemberSigs = [(rid, sigI) | (rid, _, sigI, _) <- dsMemberRefs ds]
+  , ceStandAlone = dsStandAloneSigs ds
+  , ceMethodSpecs = dsMethodSpecs ds
+  }
+
+lookupSig :: String -> [(Int, Word32)] -> Int -> Either String Word32
+lookupSig what assocs rid = case lookup rid assocs of
+  Nothing -> Left (what ++ " row " ++ show rid ++ " does not exist")
+  Just s -> Right s
+
+-- | Pops/pushes for a resolved method signature (excluding the sentinel
+-- marker, which pushes nothing).
+sigPopsPushes :: MethodSig -> Bool -> (Int, Int)
+sigPopsPushes ms isNewObj =
+  let nParams = length [() | SPType _ <- msParams ms]
+      pops = nParams + (if msCc ms .&. 0x20 /= 0 && not isNewObj then 1 else 0)
+      pushes = case msRet ms of
+        RetVoid -> 0
+        _ -> 1
+  in (pops, pushes)
+
+parseMethodSigBlob :: ByteString -> Word32 -> String
+  -> Either String MethodSig
+parseMethodSigBlob blob sigI what = do
+  raw <- resolveBlob blob sigI
+  let bytes = BS.unpack raw
+  (ms, rest) <- decMethodSig bytes
+  if not (null rest)
+    then Left (what ++ ": " ++ show (length rest)
+      ++ " trailing byte(s) after signature")
+    else Right ms
+
+-- | Resolve a call/calli/newobj/jmp token to (pops, pushes).
+resolveCall :: CallEnv -> Bool -> Word32 -> Either String (Int, Int)
+resolveCall ce isNewObj tok =
+  let rid = fromIntegral (tok .&. 0x00FFFFFF) :: Int
+  in case tok `shiftR` 24 of
+    0x06 -> do
+      sigI <- lookupSig "MethodDef" (ceMethodSigs ce) rid
+      ms <- parseMethodSigBlob (ceBlob ce) sigI
+        ("call target MethodDef row " ++ show rid)
+      Right (sigPopsPushes ms isNewObj)
+    0x0A -> do
+      sigI <- lookupSig "MemberRef" (ceMemberSigs ce) rid
+      raw <- resolveBlob (ceBlob ce) sigI
+      case BS.unpack raw of
+        (0x06 : _) -> Left ("call target MemberRef row " ++ show rid
+          ++ " has a field signature (not a method)")
+        _ -> do
+          ms <- parseMethodSigBlob (ceBlob ce) sigI
+            ("call target MemberRef row " ++ show rid)
+          Right (sigPopsPushes ms isNewObj)
+    0x2B -> do
+      (methCoded, _inst) <- case lookup rid
+          [(r, (m, i)) | (r, m, i) <- ceMethodSpecs ce] of
+        Nothing -> Left ("MethodSpec row " ++ show rid ++ " does not exist")
+        Just p -> Right p
+      let tag = methCoded .&. 0x01
+          r2 = methCoded `shiftR` 1
+          inner = (if tag == 0 then 0x06 else 0x0A) `shiftL` 24 .|. r2
+      resolveCall ce isNewObj inner
+    0x11 | not isNewObj -> do
+      sigI <- lookupSig "StandAloneSig" (ceStandAlone ce) rid
+      raw <- resolveBlob (ceBlob ce) sigI
+      case BS.unpack raw of
+        (0x07 : _) -> Left ("calli target StandAloneSig row " ++ show rid
+          ++ " is a LocalVarSig (need a callsite signature)")
+        (0x06 : _) -> Left ("calli target StandAloneSig row " ++ show rid
+          ++ " is a FieldSig (need a callsite signature)")
+        _ -> do
+          ms <- parseMethodSigBlob (ceBlob ce) sigI
+            ("calli target StandAloneSig row " ++ show rid)
+          let (pops, pushes) = sigPopsPushes ms False
+          Right (pops + 1, pushes)
+    _ -> Left ("call target token 0x" ++ hex8 tok
+      ++ " is not a MethodDef/MemberRef/MethodSpec"
+      ++ " (or StandAloneSig for calli)")
+
+-- | Abstract-interpret one method body, returning the computed max stack.
+runStack :: CallEnv -> Bool -> [DecodedInstr] -> [EhClauseInfo] -> Int
+  -> Word32 -> Either String Int
+runStack ce hasRet instrs handlers codeSize rva = do
+  let imap = Map.fromList [(diOffset i, i) | i <- instrs]
+  case Map.lookup 0 imap of
+    Nothing -> Left ("method body RVA 0x" ++ hex8 rva
+      ++ " has no instruction at offset 0")
+    Just _ -> Right ()
+  seeds <- fmap concat (mapM handlerSeed handlers)
+  let startHeights = Map.fromList ((0, 0) : seeds)
+      work = (0, 0) : seeds
+  go imap work startHeights 0
+  where
+    handlerSeed :: EhClauseInfo -> Either String [(Int, Int)]
+    handlerSeed eh = do
+      let starts = [diOffset i | i <- instrs]
+          atBoundary :: String -> Int -> Either String (Maybe (Int, Int))
+          atBoundary what off
+            | off == codeSize = Right Nothing
+            | off < 0 || off > codeSize =
+                Left ("EH " ++ what ++ " offset " ++ show off
+                  ++ " is outside the method body (code size "
+                  ++ show codeSize ++ ") at body RVA 0x" ++ hex8 rva)
+            | off `elem` starts = Right (Just (off, 1))
+            | otherwise = Left ("EH " ++ what ++ " offset " ++ show off
+                ++ " is not an instruction boundary at body RVA 0x"
+                ++ hex8 rva)
+      hSeed <- atBoundary "handler" (ehcHandlerOff eh)
+      fSeed <-
+        if ehcFlags eh == 1
+          then atBoundary "filter" (fromIntegral (ehcClass eh) :: Int)
+          else Right Nothing
+      Right [s | Just s <- [hSeed, fSeed]]
+
+    go :: Map Int DecodedInstr -> [(Int, Int)] -> Map Int Int -> Int
+      -> Either String Int
+    go _imap [] _ maxH = Right maxH
+    go imap ((off, h) : wl) heights maxH = do
+      i <- case Map.lookup off imap of
+        Nothing -> Left ("internal: no instruction at offset " ++ show off
+          ++ " in body RVA 0x" ++ hex8 rva)
+        Just x -> Right x
+      (pops, pushes, succs) <- stepInstr imap i h
+      if h < pops
+        then Left ("stack underflow at " ++ diName i ++ " (body RVA 0x"
+          ++ hex8 rva ++ " offset " ++ show off ++ "): needs " ++ show pops
+          ++ " slot(s), has " ++ show h ++ ")")
+        else Right ()
+      let h2 = h - pops + pushes
+          maxH2 = max maxH (max h h2)
+      (wl2, heights2) <- addSuccs succs wl heights
+      go imap wl2 heights2 maxH2
+
+    addSuccs :: [(Int, Int)] -> [(Int, Int)] -> Map Int Int
+      -> Either String ([(Int, Int)], Map Int Int)
+    addSuccs [] wl heights = Right (wl, heights)
+    addSuccs ((t, th) : rest) wl heights
+      | t == codeSize = addSuccs rest wl heights
+      | otherwise = case Map.lookup t heights of
+          Just h0 ->
+            if h0 == th
+              then addSuccs rest wl heights
+              else Left ("unbalanced stack at body RVA 0x" ++ hex8 rva
+                ++ " offset " ++ show t ++ ": " ++ show h0
+                ++ " vs " ++ show th)
+          Nothing -> addSuccs rest ((t, th) : wl)
+            (Map.insert t th heights)
+
+    stepInstr :: Map Int DecodedInstr -> DecodedInstr -> Int
+      -> Either String (Int, Int, [(Int, Int)])
+    stepInstr imap i h = do
+      (pops, pushes) <- effPopsPushes i
+      case diEffect i of
+        EffRet -> do
+          let want = if hasRet then 1 else 0
+          if h /= want
+            then Left ("ret at body RVA 0x" ++ hex8 rva ++ " offset "
+              ++ show (diOffset i) ++ " with stack height " ++ show h
+              ++ " (expected " ++ show want ++ ")")
+            else Right ()
+          Right (pops, pushes, [])
+        EffThrow _ -> Right (pops, pushes, [])
+        EffLeave -> Right (pops, pushes,
+          [(t, 0) | t <- diTargets i])
+        _ -> do
+          succs <- nextSuccs imap i h pops pushes
+          Right (pops, pushes, succs)
+
+    effPopsPushes :: DecodedInstr -> Either String (Int, Int)
+    effPopsPushes i = case diEffect i of
+      EffFixed p q -> Right (p, q)
+      EffCall -> case diToken i of
+        Nothing -> Left "internal: call without token"
+        Just tok -> resolveCall ce False tok
+      EffCalli -> case diToken i of
+        Nothing -> Left "internal: calli without token"
+        Just tok -> resolveCall ce False tok
+      EffNewObj -> case diToken i of
+        Nothing -> Left "internal: newobj without token"
+        Just tok -> do
+          -- Constructors return void in their signature, but @newobj@
+          -- itself pushes the new object reference (ECMA-335 III.4.21).
+          (pops, _) <- resolveCall ce True tok
+          Right (pops, 1)
+      EffJmp -> case diToken i of
+        Nothing -> Left "internal: jmp without token"
+        Just tok -> resolveCall ce False tok
+      EffRet -> Right (if hasRet then 1 else 0, 0)
+      EffThrow n -> Right (n, 0)
+      EffLeave -> Right (0, 0)
+
+    nextSuccs :: Map Int DecodedInstr -> DecodedInstr -> Int -> Int -> Int
+      -> Either String [(Int, Int)]
+    nextSuccs imap i h pops pushes = do
+      let h2 = h - pops + pushes
+          fall = diOffset i + diSize i
+      fallSuccs <-
+        if diFallsThrough i
+          then
+            if fall == codeSize
+              then Left ("control falls off the end of the method body "
+                ++ "(body RVA 0x" ++ hex8 rva ++ " offset "
+                ++ show (diOffset i) ++ ")")
+              else case Map.lookup fall imap of
+                Nothing -> Left ("internal: no instruction at offset "
+                  ++ show fall ++ " in body RVA 0x" ++ hex8 rva)
+                Just _ -> Right [(fall, h2)]
+          else Right []
+      Right (fallSuccs ++ [(t, h2) | t <- diTargets i])
+
+-- | Compute max stack per method body: (RVA, computed, declared).
+maxStackVerify :: ByteString -> Either String [(Word32, Int, Int)]
+maxStackVerify bs = do
+  ds <- verifyDll bs
+  let ce = callEnvOf ds
+  mapM (checkOne ce ds) (dsMethodBodies ds)
+  where
+    checkOne :: CallEnv -> DllSummary -> MethodBodyInfo
+      -> Either String (Word32, Int, Int)
+    checkOne ce2 ds2 body = do
+      let rva = mbiRva body
+      sigI <- case [s | (_, r, s, _) <- dsMethodDefs ds2, r == rva] of
+        (s : _) -> Right s
+        [] -> Left ("internal: no MethodDef row for body RVA 0x"
+          ++ hex8 rva)
+      ms <- parseMethodSigBlob (ceBlob ce2) sigI
+        ("MethodDef signature for body RVA 0x" ++ hex8 rva)
+      let hasRet = case msRet ms of
+            RetVoid -> False
+            _ -> True
+      computed <- runStack ce2 hasRet (mbiInstrs body)
+        (mbiHandlers body) (mbiCodeSize body) rva
+      -- Tiny headers declare no maxstack: the computed height must
+      -- fit the Tiny limit (8) instead of agreeing with a field.
+      if mbiTiny body
+        then if computed <= 8
+          then Right (rva, computed, computed)
+          else Left ("tiny method body at RVA 0x" ++ hex8 rva
+            ++ " needs stack " ++ show computed ++ " (> 8)")
+        else Right (rva, computed, mbiMaxStack body)
+
+
+

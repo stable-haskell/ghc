@@ -1,0 +1,1487 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Honest CIL execution oracle over the actual emitted DLL bytes.
+--
+-- 'evalDll' \/ 'evalKernel' \/ 'evalMethod' parse the DLL with
+-- "PeCliVerifier" (an independent from-scratch decoder), locate the
+-- kernel entry methods by name, re-decode each method body from the
+-- raw code bytes with the tiny decoder in this module, and interpret
+-- the Day-1 integer\/string opcode subset with a bounded step counter
+-- ('fuelBound') and an explicit operand stack. Method calls recurse in
+-- the interpreter's own explicit frame stack (host Haskell heap, not
+-- the host call stack), so 50,000-deep mutual kernel recursion
+-- evaluates fine. Self-recursive kernels carry the emitted
+-- depth-guard prologue, whose taken branch evaluates on every call;
+-- their depth fits the 64-frame bounce budget, so the bounce itself
+-- never fires here (firing fails loudly, as designed).
+--
+-- Executed subset (anything else is @Left@, never silent):
+-- @ldc.i4.*@\/@ldc.i8@ (little-endian), @ldarg.*@\/@starg.s@ (slot 0
+-- of an instance method is @this@), @ldloc.*@\/@stloc.*@, integer
+-- @add@\/@sub@\/@mul@\/@div@(\/@un@)\/@rem@(\/@un@)\/@and@\/@or@\/@xor@\/
+-- @shl@\/@shr@(\/@un@)\/@neg@\/@not@, @ceq@ over integers and over
+-- references (null and identical references), @cgt@(\/@un@)\/
+-- @clt@(\/@un@) over integers, @conv.*@ (identity), @br@\/@brtrue@\/
+-- @brfalse@\/@beq@\/@bge@(\/@un@)\/@bgt@(\/@un@)\/@ble@(\/@un@)\/
+-- @blt@(\/@un@)\/@bne.un@ (short and long forms), @switch@, @dup@,
+-- @pop@, direct @call@\/@callvirt@ to a same-DLL @MethodDef@
+-- (instance @this@ must be a live reference), @ret@, @box@\/
+-- @unbox.any@ as int pass-through, static @ldsfld@\/@stsfld@ over an
+-- oracle-global store holding any value, and the object heap:
+-- @ldnull@, @newobj@ (a same-DLL @.ctor@ runs with @this@ bound and
+-- its void return delivers the fresh reference; a Day-1
+-- zero-argument external base @.ctor@ allocates an empty object),
+-- @ldfld@\/@stfld@ keyed by field token, @isinst@\/@castclass@ as
+-- reference identity, @newarr@\/@ldlen@\/@ldelem.ref@\/@stelem.ref@
+-- over reference arrays. Two-byte @0xFE@ prefixes (@volatile.\/
+-- @tail.\/@constrained.\/@no.\/@readonly.\/@unaligned.@) are skipped.
+-- Outside the subset (floats, @calli@\/@jmp@, managed-pointer and
+-- indirect opcodes such as @ldflda@\/@stind@\/@ldind@, generic
+-- external calls, non-reference @ldelem@\/@stelem@ widths):
+-- helper bodies using them are skipped when the environment is
+-- built, and calling one fails loudly; external (@MemberRef@)
+-- calls other than zero-argument base @.ctor@s, @throw@, and unknown
+-- opcodes decode but fail at execution. Kernel entry bodies always
+-- decode strictly, so a kernel that itself leaves the subset still
+-- fails loudly.
+--
+-- Heap boundaries (documented, not silent): 'SimObj' labels name the
+-- allocating constructor token because 'DllSummary' exposes no
+-- @TypeDef@\/@Field@ tables to resolve CLR class names; each Day-1
+-- @newobj@ target has exactly one instance @.ctor@, so the token is
+-- a faithful type key here. Reference casts are identity because Day-1
+-- assemblies contain no failing cast. Unwritten array slots read as
+-- null (CLR zero-initialization for the reference arrays Day 1 uses).
+-- Static initializers (@.cctor@) never run: Day-1 kernels never read
+-- static state that only a @.cctor@ installs. The depth-guard bounce
+-- (@newobj BounceException@ plus @throw@) never fires on Day-1
+-- kernels: guarded workers add exactly one depth level per nesting
+-- (@fib20@ peaks near 20, @tak@ similarly small) against the
+-- 64-frame budget, and the mutual kernels carry no guard; a firing
+-- @throw@ fails loudly by design.
+--
+-- Arithmetic uses unbounded 'Integer'. That is exact for every Day-1
+-- kernel: all intermediates stay within @int32@ (the largest is
+-- @tailSum10000 = 50005000@), where unbounded and wrapping semantics
+-- agree. A guard rejects any result outside @int64@ instead of
+-- silently wrapping. @.Un@ comparisons and @div.un@\/@rem.un@
+-- convert through 64-bit wraparound, matching CIL unsigned order.
+--
+-- @hello@ split (documented, not silent): the kernel prints, so it has
+-- no integer result to compute. @hello@ passes iff the method body
+-- contains an @ldstr@ instruction plus a @call@ to a @MemberRef@
+-- named @WriteLine@ (structural proof over the verified decode), and
+-- evaluates to @VStr "hello"@, the kernel's documented literal, which
+-- is then cross-checked against 'expectedResults' like every other
+-- kernel. Every other kernel is fully interpreted and compared.
+--
+-- Integer @let@s in the kernels are strict value slots
+-- (@reentrant@ closures over @Int#@): Day-1 has no forcing, so a
+-- @Thunk@ object could never flow back into a primop or an @Int64@
+-- call argument. The deep kernels (@collatz27@, @tailSum10000@,
+-- @deepRec50000@) recurse mutually through their @_aux@ partners, so
+-- no depth guard exists for them. The shallow self-recursive kernels
+-- carry the guard prologue (@newobj BounceException@ plus @throw@)
+-- in the verified bytes; the interpreter takes the taken @blt@ past
+-- it, which is exactly the bounce-structure proof the differential
+-- leg needs.
+--
+-- Method-name matching is exact first, then case-insensitive; when
+-- several same-named methods exist, each is tried in row order and the
+-- first success wins.
+module CilSimOracle
+  ( OracleValue (..)
+  , expectedResults
+  , kernelArgs
+  , fuelBound
+  , evalDll
+  , evalKernel
+  , evalMethod
+  ) where
+
+import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
+import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
+import Data.Char (toLower)
+import Data.Word (Word8, Word32)
+import qualified Data.IntMap.Strict as IntMap
+import PeCliVerifier
+  ( DecodedInstr (..)
+  , DllSummary (..)
+  , MethodBodyInfo (..)
+  , SectionInfo (..)
+  , listMethods
+  , verifyDll
+  )
+
+-- ---------------------------------------------------------------------------
+-- Public values
+-- ---------------------------------------------------------------------------
+
+-- | Observable kernel result: integers, strings, or unit (void).
+-- 'VNull' is the null reference (@ldnull@); 'VRef' is a live object
+-- on the oracle heap (fresh small integers naming 'SimObj' entries,
+-- starting at 1; never confused with 'VInt' payloads).
+data OracleValue
+  = VInt Integer
+  | VStr String
+  | VUnit
+  | VNull
+  | VRef Int
+  deriving (Eq, Show)
+
+-- | Exact native answers, computed by plain Haskell in this module.
+-- @fib20 = 6765@, @tak 18 12 6 = 7@, @collatz27 = 111@ steps to reach
+-- 1, @tailSum10000 = 50005000@, @diamond = 84@ (@let e = 21*2 in e+e@,
+-- strict local evaluated once), @deepRec50000 = 50000@.
+expectedResults :: [(String, OracleValue)]
+expectedResults =
+  [ ("hello", VStr "hello")
+  , ("fib20", VInt (fibRef 20))
+  , ("tak", VInt (takRef 18 12 6))
+  , ("collatz27", VInt (collatzRef 27))
+  , ("tailSum10000", VInt (tailSumRef 10000))
+  , ("diamond", VInt diamondRef)
+  , ("deepRec50000", VInt (deepRef 50000))
+  ]
+
+-- | Reference Fibonacci (0-based): @fibRef 20 = 6765@.
+fibRef :: Int -> Integer
+fibRef n = fibs !! n
+  where
+    fibs :: [Integer]
+    fibs = 0 : 1 : zipWith (+) fibs (drop 1 fibs)
+
+-- | Reference Takeuchi: @takRef 18 12 6 = 7@.
+takRef :: Integer -> Integer -> Integer -> Integer
+takRef x y z
+  | x <= y = z
+  | otherwise =
+      takRef (takRef (x - 1) y z) (takRef (y - 1) z x) (takRef (z - 1) x y)
+
+-- | Reference Collatz step count to reach 1: @collatzRef 27 = 111@.
+collatzRef :: Integer -> Integer
+collatzRef n = fromIntegral (length (takeWhile (/= 1) (iterate step n)))
+  where
+    step :: Integer -> Integer
+    step k
+      | even k = k `div` 2
+      | otherwise = 3 * k + 1
+
+-- | Reference tail sum: @tailSumRef 10000 = 50005000@.
+tailSumRef :: Integer -> Integer
+tailSumRef n = go n 0
+  where
+    go :: Integer -> Integer -> Integer
+    go 0 acc = acc
+    go k acc = go (k - 1) (acc + k)
+
+-- | Reference diamond: @let e = 21*2 in e+e = 84@.
+diamondRef :: Integer
+diamondRef = e + e
+  where
+    e :: Integer
+    e = 21 * 2
+
+-- | Reference deep countdown: @deepRef 50000 = 50000@.
+deepRef :: Integer -> Integer
+deepRef 0 = 0
+deepRef k = 1 + deepRef (k - 1)
+
+-- | Interpreter arguments per kernel name.
+kernelArgs :: String -> [Integer]
+kernelArgs name = case name of
+  "hello" -> []
+  "fib20" -> [20]
+  "tak" -> [18, 12, 6]
+  "collatz27" -> [27]
+  "tailSum10000" -> [10000]
+  "diamond" -> []
+  "deepRec50000" -> [50000]
+  _ -> []
+
+-- | Maximum interpreter steps per 'evalMethod' call. The heaviest
+-- kernel (@tak 18 12 6@, 63,609 calls) needs well under two million
+-- steps; the bound leaves more than an order of magnitude of headroom.
+fuelBound :: Int
+fuelBound = 50000000
+
+-- ---------------------------------------------------------------------------
+-- Object heap
+-- ---------------------------------------------------------------------------
+
+-- | One simulated heap object: a diagnostic type label, instance
+-- fields keyed by full field token, and an optional array payload.
+-- The label names the allocating constructor token (for example
+-- @"MethodDef 24 .ctor"@): 'DllSummary' exposes no TypeDef\/Field
+-- tables, so resolved CLR class names are unavailable here. Each
+-- Day-1 'newobj' target has exactly one instance @.ctor@, so the
+-- token is a faithful type key for every path the kernels execute.
+data SimObj = SimObj
+  { soType :: String
+  , soFields :: IntMap.IntMap OracleValue
+  , soArray :: Maybe SimArray
+  } deriving (Eq, Show)
+
+-- | Array payload: length plus written elements. Reads of unwritten
+-- slots yield 'VNull', matching CLR zero-initialization for the
+-- reference arrays Day 1 uses (Day 1 has no value-type arrays).
+data SimArray = SimArray
+  { saLen :: Int
+  , saElems :: IntMap.IntMap OracleValue
+  } deriving (Eq, Show)
+
+-- | The oracle heap: a fresh-reference counter plus the objects.
+data Heap = Heap
+  { hpNext :: Int
+  , hpObjs :: IntMap.IntMap SimObj
+  } deriving (Eq, Show)
+
+-- | Empty heap; references start at 1.
+emptyHeap :: Heap
+emptyHeap = Heap 1 IntMap.empty
+
+-- | Allocate an object with no fields and no array payload.
+allocObj :: String -> Heap -> (Int, Heap)
+allocObj desc hp =
+  (hpNext hp, hp { hpNext = hpNext hp + 1
+    , hpObjs = IntMap.insert (hpNext hp)
+        (SimObj desc IntMap.empty Nothing) (hpObjs hp) })
+
+-- | Allocate an array object of the given length.
+allocArr :: String -> Int -> Heap -> (Int, Heap)
+allocArr desc len hp =
+  (hpNext hp, hp { hpNext = hpNext hp + 1
+    , hpObjs = IntMap.insert (hpNext hp)
+        (SimObj desc IntMap.empty (Just (SimArray len IntMap.empty)))
+        (hpObjs hp) })
+
+-- | Look up a heap object by reference.
+heapLookup :: Heap -> Int -> Int -> String -> Either String SimObj
+heapLookup hp r pc what = case IntMap.lookup r (hpObjs hp) of
+  Just obj -> Right obj
+  Nothing -> Left ("CilSimOracle: dangling object reference at " ++ what
+    ++ " (offset " ++ show pc ++ ")")
+
+-- | Project an object reference; null and non-references are loud.
+asRef :: OracleValue -> Int -> String -> Either String Int
+asRef (VRef r) _ _ = Right r
+asRef VNull pc what = Left ("CilSimOracle: null reference at " ++ what
+  ++ " (offset " ++ show pc ++ ")")
+asRef v pc what = Left ("CilSimOracle: " ++ what
+  ++ " needs an object reference, found " ++ show v
+  ++ " (offset " ++ show pc ++ ")")
+
+-- | The 'MethodDef' name for a row id.
+methodDefName :: DllSummary -> Int -> Either String String
+methodDefName ds rid = case [nm | (r, _, _, nm) <- dsMethodDefs ds, r == rid] of
+  (nm : _) -> Right nm
+  [] -> Left ("CilSimOracle: unknown MethodDef row " ++ show rid)
+
+-- | The ('MemberRef' parent, signature, name) for a row id.
+memberRefRow :: DllSummary -> Int -> Either String (Word32, Word32, String)
+memberRefRow ds rid =
+  case [(cls, sigI, nm) | (r, cls, sigI, nm) <- dsMemberRefs ds, r == rid] of
+    (row : _) -> Right row
+    [] -> Left ("CilSimOracle: unknown MemberRef row " ++ show rid)
+
+-- ---------------------------------------------------------------------------
+-- Public entry points
+-- ---------------------------------------------------------------------------
+
+-- | Parse, locate every 'expectedResults' kernel by name, interpret
+-- each with 'kernelArgs', and compare against the expected value.
+-- Returns the compared pairs; the first mismatch is @Left@ naming the
+-- kernel, the actual value, and the expected value.
+evalDll :: ByteString -> Either String [(String, OracleValue)]
+evalDll bs = do
+  ds <- verifyDll bs
+  mapM (checkOne bs ds) expectedResults
+  where
+    checkOne :: ByteString -> DllSummary -> (String, OracleValue)
+      -> Either String (String, OracleValue)
+    checkOne raw ds (name, want) = do
+      got <- runKernel raw ds name (kernelArgs name)
+      if got == want
+        then Right (name, got)
+        else Left ("CilSimOracle: kernel " ++ name ++ " evaluated to "
+          ++ show got ++ " (expected " ++ show want ++ ")")
+
+-- | Interpret a single kernel and compare against 'expectedResults'.
+-- Returns @True@ on exact match; unknown kernel names are @Left@.
+evalKernel :: ByteString -> String -> Either String Bool
+evalKernel bs name = do
+  ds <- verifyDll bs
+  want <- case lookup name expectedResults of
+    Nothing -> Left ("CilSimOracle: unknown kernel " ++ name)
+    Just w -> Right w
+  got <- runKernel bs ds name (kernelArgs name)
+  if got == want
+    then Right True
+    else Left ("CilSimOracle: kernel " ++ name ++ " evaluated to "
+      ++ show got ++ " (expected " ++ show want ++ ")")
+
+-- | Interpret one named method with the given integer arguments.
+-- @hello@ is structural (see module header) and ignores arguments.
+evalMethod :: ByteString -> String -> [Integer] -> Either String OracleValue
+evalMethod bs name args = do
+  ds <- verifyDll bs
+  runKernel bs ds name args
+
+-- ---------------------------------------------------------------------------
+-- Kernel dispatch
+-- ---------------------------------------------------------------------------
+
+-- | Run one kernel: structural proof for @hello@, interpretation for
+-- everything else (first name match in row order wins).
+runKernel :: ByteString -> DllSummary -> String -> [Integer]
+  -> Either String OracleValue
+runKernel raw ds name args
+  | map toLower name == "hello" = checkHello raw ds
+  | otherwise = do
+      codes <- kernelBodies raw ds name
+      tryEach codes
+  where
+    tryEach :: [MethodCode] -> Either String OracleValue
+    tryEach [] = Left ("CilSimOracle: no method named " ++ name
+      ++ " among: " ++ show (map fst (listMethods ds)))
+    tryEach (code : rest) =
+      case runBody raw ds code args of
+        Right v -> Right v
+        Left why -> case rest of
+          [] -> Left ("CilSimOracle: kernel " ++ name ++ " failed: " ++ why)
+          _ -> tryEach rest
+
+-- | Structural proof for @hello@: some @hello@-named body must contain
+-- @ldstr@ plus a @call@ to a @MemberRef@ named @WriteLine@.
+checkHello :: ByteString -> DllSummary -> Either String OracleValue
+checkHello raw ds = do
+  _ <- kernelBodies raw ds "hello" `orCtx` "hello lookup"
+  if any (bodyOk ds) [b | b <- dsMethodBodies ds, bodyNamed b]
+    then Right (VStr "hello")
+    else Left "CilSimOracle: hello has no ldstr+WriteLine body"
+  where
+    bodyNamed :: MethodBodyInfo -> Bool
+    bodyNamed b = any (matchRva (mbiRva b)) (dsMethodDefs ds)
+    matchRva :: Word32 -> (Int, Word32, Word32, String) -> Bool
+    matchRva rva (_, r, _, nm) = r == rva && isHello nm
+    isHello :: String -> Bool
+    isHello nm = nm == "hello" || map toLower nm == "hello"
+    bodyOk :: DllSummary -> MethodBodyInfo -> Bool
+    bodyOk summ b =
+      any ((== "ldstr") . diName) (mbiInstrs b)
+        && any (isWriteLine summ) (mbiInstrs b)
+    isWriteLine :: DllSummary -> DecodedInstr -> Bool
+    isWriteLine summ i = diName i == "call" && case diToken i of
+      Just tok | tok `shiftR` 24 == 0x0A ->
+        memberName summ (fromIntegral (tok .&. 0x00FFFFFF)) == Just "WriteLine"
+      _ -> False
+
+-- | @MemberRef@ row name by row id.
+memberName :: DllSummary -> Int -> Maybe String
+memberName ds rid = case [nm | (r, _, _, nm) <- dsMemberRefs ds, r == rid] of
+  (nm : _) -> Just nm
+  [] -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Method table: decoded code + signature shape
+-- ---------------------------------------------------------------------------
+
+-- | Calling-convention shape parsed from a @MethodDefSig@ blob header.
+data SigInfo = SigInfo
+  { sigHasThis :: Bool
+  , sigParamCount :: Int
+  , sigRetVoid :: Bool
+  } deriving (Eq, Show)
+
+-- | One decoded method: offset -> (op, instruction size), body size,
+-- and signature shape. Branch targets are absolute body offsets.
+data MethodCode = MethodCode
+  { mcOps :: IntMap.IntMap (Op, Int)
+  , mcSize :: Int
+  , mcSig :: SigInfo
+  } deriving (Eq, Show)
+
+-- | Decode every @MethodDef@ row with a matching name (exact, then
+-- case-insensitive), in row order.
+kernelBodies :: ByteString -> DllSummary -> String
+  -> Either String [MethodCode]
+kernelBodies raw ds name = mapM load rows
+  where
+    rows = [(rva, sigI) | (_, rva, sigI, nm) <- dsMethodDefs ds, matchName nm]
+    matchName :: String -> Bool
+    matchName nm = nm == name || map toLower nm == map toLower name
+    load :: (Word32, Word32) -> Either String MethodCode
+    load (rva, sigI) = do
+      sig <- parseSigHeader (dsBlobHeap ds) sigI name
+      decodeMethodCode raw ds rva sig
+
+-- | Parse a @MethodDefSig@ blob header: calling convention byte, then
+-- the compressed parameter count, then the return-type lead byte
+-- (@0x01@ means @void@). Custom modifiers are not expected in Day-1
+-- kernel signatures and are rejected.
+parseSigHeader :: ByteString -> Word32 -> String -> Either String SigInfo
+parseSigHeader blob sigI ctx = do
+  pay <- blobPayload blob sigI ("signature of " ++ ctx)
+  if BS.length pay < 2
+    then Left ("CilSimOracle: signature of " ++ ctx ++ " is truncated")
+    else Right ()
+  let cc = BS.index pay 0
+  (nparams, p1) <- readCompressedBS pay 1
+  if nparams > 64
+    then Left ("CilSimOracle: insane parameter count in signature of " ++ ctx)
+    else Right ()
+  retB <- getAt pay p1 ("signature return type of " ++ ctx)
+  if retB == 0x1F || retB == 0x20
+    then Left ("CilSimOracle: custom modifiers unsupported in signature of " ++ ctx)
+    else Right ()
+  Right (SigInfo (cc .&. 0x20 /= 0) (fromIntegral nparams) (retB == 0x01))
+
+-- | Raw payload bytes of one #Blob-heap entry.
+blobPayload :: ByteString -> Word32 -> String -> Either String ByteString
+blobPayload heap idx ctx = do
+  (len, p) <- readCompressedBS heap (fromIntegral idx) `orCtx` ctx
+  let endP = p + fromIntegral len
+  if endP > BS.length heap
+    then Left ("CilSimOracle: " ++ ctx ++ " overruns the #Blob heap")
+    else Right (BS.take (fromIntegral len) (BS.drop p heap))
+
+-- | Attach context to an error.
+orCtx :: Either String a -> String -> Either String a
+orCtx (Left why) ctx = Left ("CilSimOracle: " ++ ctx ++ ": " ++ why)
+orCtx ok _ = ok
+
+-- ---------------------------------------------------------------------------
+-- Byte readers (total; every failure is Left)
+-- ---------------------------------------------------------------------------
+
+getAt :: ByteString -> Int -> String -> Either String Word8
+getAt bs o ctx
+  | o < 0 || o >= BS.length bs =
+      Left ("CilSimOracle: " ++ ctx ++ " offset " ++ show o
+        ++ " out of range (size " ++ show (BS.length bs) ++ ")")
+  | otherwise = Right (BS.index bs o)
+
+-- | ECMA-335 II.23.2 compressed unsigned integer.
+readCompressedBS :: ByteString -> Int -> Either String (Word32, Int)
+readCompressedBS bs o = do
+  b0 <- getAt bs o "compressed integer"
+  if b0 .&. 0x80 == 0
+    then Right (fromIntegral b0, o + 1)
+    else if b0 .&. 0xC0 == 0x80
+      then do
+        b1 <- getAt bs (o + 1) "compressed integer"
+        Right ((fromIntegral (b0 .&. 0x3F) `shiftL` 8) .|. fromIntegral b1, o + 2)
+      else if b0 .&. 0xE0 == 0xC0
+        then do
+          b1 <- getAt bs (o + 1) "compressed integer"
+          b2 <- getAt bs (o + 2) "compressed integer"
+          b3 <- getAt bs (o + 3) "compressed integer"
+          Right ((fromIntegral (b0 .&. 0x1F) `shiftL` 24)
+            .|. (fromIntegral b1 `shiftL` 16)
+            .|. (fromIntegral b2 `shiftL` 8)
+            .|. fromIntegral b3, o + 4)
+        else Left ("CilSimOracle: bad compressed integer lead byte at offset "
+          ++ show o)
+
+-- | Map an RVA to a file offset using raw-data-backed section bytes.
+rvaToFile :: [SectionInfo] -> Word32 -> Either String Int
+rvaToFile secs rva = case filter inRange secs of
+  [] -> Left ("CilSimOracle: RVA 0x" ++ showHex32 rva ++ " is not inside any section")
+  (s : _) ->
+    let delta = rva - secRva s
+    in if delta >= secRawSize s
+      then Left ("CilSimOracle: RVA 0x" ++ showHex32 rva ++ " lies beyond raw data")
+      else Right (fromIntegral (secRawPtr s) + fromIntegral delta)
+  where
+    inRange :: SectionInfo -> Bool
+    inRange s =
+      let top = secRva s + max (secVSize s) (secRawSize s)
+      in rva >= secRva s && rva < top
+
+showHex32 :: Word32 -> String
+showHex32 w = replicate (8 - length s) '0' ++ s
+  where
+    s = showHexW w ""
+
+showHexW :: Word32 -> String -> String
+showHexW 0 acc = if null acc then "0" else acc
+showHexW w acc = showHexW (w `shiftR` 4) (hexDigit (w .&. 0xF) : acc)
+  where
+    hexDigit :: Word32 -> Char
+    hexDigit d
+      | d < 10 = toEnum (fromIntegral d + fromEnum '0')
+      | otherwise = toEnum (fromIntegral d - 10 + fromEnum 'a')
+
+readU16At :: ByteString -> Int -> String -> Either String Word32
+readU16At bs o ctx = do
+  b0 <- getAt bs o ctx
+  b1 <- getAt bs (o + 1) ctx
+  Right (fromIntegral b0 .|. (fromIntegral b1 `shiftL` 8))
+
+readU32At :: ByteString -> Int -> String -> Either String Word32
+readU32At bs o ctx = do
+  b0 <- getAt bs o ctx
+  b1 <- getAt bs (o + 1) ctx
+  b2 <- getAt bs (o + 2) ctx
+  b3 <- getAt bs (o + 3) ctx
+  Right (fromIntegral b0 .|. (fromIntegral b1 `shiftL` 8)
+    .|. (fromIntegral b2 `shiftL` 16) .|. (fromIntegral b3 `shiftL` 24))
+
+-- ---------------------------------------------------------------------------
+-- CIL decoder (Day-1 subset; opcode bytes mirror CilDllWriter)
+-- ---------------------------------------------------------------------------
+
+-- | One decoded instruction with immediates resolved.
+data Op
+  = ONop
+  | OLdcI4 Integer
+  | OLdcI8 Integer
+  | OLdStr Word32
+  | OLdNull
+  | OLdArg Word32
+  | OStArg Word32
+  | OLdLoc Word32
+  | OStLoc Word32
+  | OCall Word32
+  | OCallVirt Word32
+  | ONewObj Word32
+  | ORet
+  | OAdd | OSub | OMul | ODiv | ODivUn | ORem | ORemUn
+  | OAnd | OOr | OXor | OShl | OShr | OShrUn | ONeg | ONot
+  | OCeq | OCgt | OCgtUn | OClt | OCltUn
+  | OConv
+  | OBr Int | OBrTrue Int | OBrFalse Int
+  | OBeq Int | OBge Int | OBgeUn Int | OBgt Int | OBgtUn Int
+  | OBle Int | OBleUn Int | OBlt Int | OBltUn Int | OBneUn Int
+  | OSwitch [Int]
+  | ODup | OPop
+  | OBox Word32
+  | OUnboxAny Word32
+  | OLdFld Word32
+  | OStFld Word32
+  | OLdSFld Word32
+  | OStSFld Word32
+  | OIsInst Word32
+  | OCastClass Word32
+  | ONewArr Word32
+  | OLdLen
+  | OLdElem
+  | OStElem
+  | OThrow
+  deriving (Eq, Show)
+
+-- | Decode one full method body: map the RVA, parse the Tiny\/Fat
+-- header, slice the code, and decode every instruction.
+decodeMethodCode :: ByteString -> DllSummary -> Word32 -> SigInfo
+  -> Either String MethodCode
+decodeMethodCode raw ds rva sig = do
+  foff <- rvaToFile (dsSections ds) rva
+  hdr <- getAt raw foff "method header"
+  (codeOff, codeSize) <-
+    if hdr .&. 0x3 == 0x2
+      then Right (foff + 1, fromIntegral (hdr `shiftR` 2))
+      else if hdr .&. 0x3 == 0x3
+        then do
+          flags <- readU16At raw foff "fat flags"
+          if flags .&. 0x3 /= 0x3
+            then Left "CilSimOracle: bad fat method header format bits"
+            else Right ()
+          -- Mask out the header-size nibble (bits 12-15): it is
+          -- layout, not flags (ECMA-335 II.25.4.3).
+          if (flags .&. 0x0FFF) .&. complement 0x1B /= 0
+            then Left "CilSimOracle: unknown fat method header flags"
+            else Right ()
+          if flags .&. 0x08 /= 0
+            then Left "CilSimOracle: exception sections unsupported"
+            else Right ()
+          csz <- readU32At raw (foff + 4) "fat code size"
+          Right (foff + 12, fromIntegral csz)
+        else Left "CilSimOracle: bad method header flags"
+  code <- sliceCode raw codeOff codeSize
+  pairs <- decodeLoop code codeSize 0 []
+  Right (MethodCode (IntMap.fromList pairs) codeSize sig)
+
+sliceCode :: ByteString -> Int -> Int -> Either String ByteString
+sliceCode bs off size
+  | off < 0 || size < 0 || off + size > BS.length bs =
+      Left "CilSimOracle: method code range out of file"
+  | otherwise = Right (BS.take size (BS.drop off bs))
+
+-- | Decode the whole code range into (offset, (op, size)) pairs.
+decodeLoop :: ByteString -> Int -> Int -> [(Int, (Op, Int))]
+  -> Either String [(Int, (Op, Int))]
+decodeLoop code size off acc
+  | off == size = Right (reverse acc)
+  | off > size = Left "CilSimOracle: decode offset overshoot"
+  | otherwise = do
+      (op, total) <- decodeOne code size off
+      decodeLoop code size (off + total) ((off, (op, total)) : acc)
+
+-- | Decode one instruction at the given offset; returns (op, size).
+decodeOne :: ByteString -> Int -> Int -> Either String (Op, Int)
+decodeOne code size off = do
+  b <- getAt code off "opcode"
+  if b == 0xFE
+    then do
+      b2 <- getAt code (off + 1) "two-byte opcode"
+      decodeTwo b2 (off + 2)
+    else decodeSingle b
+  where
+    need :: Int -> Int -> Either String ()
+    need p n =
+      if p + n <= size
+        then Right ()
+        else Left ("CilSimOracle: truncated operand at offset " ++ show p)
+    u8 :: Int -> Either String Word32
+    u8 p = do
+      _ <- need p 1
+      v <- getAt code p "operand"
+      Right (fromIntegral v)
+    i8 :: Int -> Either String Integer
+    i8 p = do
+      _ <- need p 1
+      v <- getAt code p "operand"
+      Right (if v < 128 then fromIntegral v else fromIntegral v - 256)
+    u16 :: Int -> Either String Word32
+    u16 p = do
+      _ <- need p 2
+      lo <- getAt code p "operand"
+      hi <- getAt code (p + 1) "operand"
+      Right (fromIntegral lo .|. (fromIntegral hi `shiftL` 8))
+    i32 :: Int -> Either String Integer
+    i32 p = do
+      _ <- need p 4
+      b0 <- getAt code p "operand"
+      b1 <- getAt code (p + 1) "operand"
+      b2 <- getAt code (p + 2) "operand"
+      b3 <- getAt code (p + 3) "operand"
+      let w = fromIntegral b0 .|. (fromIntegral b1 `shiftL` 8)
+            .|. (fromIntegral b2 `shiftL` 16)
+            .|. (fromIntegral b3 `shiftL` 24) :: Word32
+      Right (if w < 0x80000000 then fromIntegral w else fromIntegral w - 4294967296)
+    -- | Little-endian 64-bit two's complement: byte @k@ holds bits
+    -- @8*k@ (ECMA-335 immediates are little-endian). A big-endian
+    -- fold here decoded @ldc.i8 1@ as 2^56, so every nonzero 64-bit
+    -- literal missed its comparison arm (fib(1) fell through to
+    -- fib(-1) and descended until the depth guard's @newobj@ fired).
+    i64 :: Int -> Either String Integer
+    i64 p = do
+      _ <- need p 8
+      ws <- mapM (\k -> getAt code (p + k) "operand") [0 .. 7]
+      let mag = sum (zipWith (\v k -> fromIntegral v `shiftL` (8 * k)) ws [0 :: Int ..])
+      Right (if mag < 9223372036854775808 then mag else mag - 18446744073709551616)
+    tok :: Int -> Either String Word32
+    tok p = do
+      _ <- need p 4
+      readU32At code p "token"
+    br8 :: Int -> Either String Int
+    br8 p = do
+      d <- i8 p
+      Right (off + 2 + fromIntegral d)
+    br32 :: Int -> Either String Int
+    br32 p = do
+      d <- i32 p
+      Right (off + 5 + fromIntegral d)
+    -- | Single-byte opcodes (bytes mirror CilDllWriter.encodeInstr).
+    decodeSingle :: Word8 -> Either String (Op, Int)
+    decodeSingle ob = case ob of
+      0x00 -> Right (ONop, 1)
+      0x02 -> Right (OLdArg 0, 1)
+      0x03 -> Right (OLdArg 1, 1)
+      0x04 -> Right (OLdArg 2, 1)
+      0x05 -> Right (OLdArg 3, 1)
+      0x06 -> Right (OLdLoc 0, 1)
+      0x07 -> Right (OLdLoc 1, 1)
+      0x08 -> Right (OLdLoc 2, 1)
+      0x09 -> Right (OLdLoc 3, 1)
+      0x0A -> Right (OStLoc 0, 1)
+      0x0B -> Right (OStLoc 1, 1)
+      0x0C -> Right (OStLoc 2, 1)
+      0x0D -> Right (OStLoc 3, 1)
+      0x0E -> do
+        v <- u8 (off + 1)
+        Right (OLdArg v, 2)
+      0x10 -> do
+        v <- u8 (off + 1)
+        Right (OStArg v, 2)
+      0x11 -> do
+        v <- u8 (off + 1)
+        Right (OLdLoc v, 2)
+      0x13 -> do
+        v <- u8 (off + 1)
+        Right (OStLoc v, 2)
+      0x14 -> Right (OLdNull, 1)
+      0x15 -> Right (OLdcI4 (-1), 1)
+      0x16 -> Right (OLdcI4 0, 1)
+      0x17 -> Right (OLdcI4 1, 1)
+      0x18 -> Right (OLdcI4 2, 1)
+      0x19 -> Right (OLdcI4 3, 1)
+      0x1A -> Right (OLdcI4 4, 1)
+      0x1B -> Right (OLdcI4 5, 1)
+      0x1C -> Right (OLdcI4 6, 1)
+      0x1D -> Right (OLdcI4 7, 1)
+      0x1E -> Right (OLdcI4 8, 1)
+      0x1F -> do
+        v <- i8 (off + 1)
+        Right (OLdcI4 v, 2)
+      0x20 -> do
+        v <- i32 (off + 1)
+        Right (OLdcI4 v, 5)
+      0x21 -> do
+        v <- i64 (off + 1)
+        Right (OLdcI8 v, 9)
+      0x25 -> Right (ODup, 1)
+      0x26 -> Right (OPop, 1)
+      0x28 -> do
+        t <- tok (off + 1)
+        Right (OCall t, 5)
+      0x2A -> Right (ORet, 1)
+      0x2B -> OBr <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x2C -> OBrFalse <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x2D -> OBrTrue <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x2E -> OBeq <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x2F -> OBge <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x30 -> OBgt <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x31 -> OBle <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x32 -> OBlt <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x33 -> OBneUn <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x34 -> OBgeUn <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x35 -> OBgtUn <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x36 -> OBleUn <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x37 -> OBltUn <$> br8 (off + 1) >>= \t -> Right (t, 2)
+      0x38 -> OBr <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x39 -> OBrFalse <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x3A -> OBrTrue <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x3B -> OBeq <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x3C -> OBge <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x3D -> OBgt <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x3E -> OBle <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x3F -> OBlt <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x40 -> OBneUn <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x41 -> OBgeUn <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x42 -> OBgtUn <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x43 -> OBleUn <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x44 -> OBltUn <$> br32 (off + 1) >>= \t -> Right (t, 5)
+      0x45 -> decodeSwitch
+      0x58 -> Right (OAdd, 1)
+      0x59 -> Right (OSub, 1)
+      0x5A -> Right (OMul, 1)
+      0x5B -> Right (ODiv, 1)
+      0x5C -> Right (ODivUn, 1)
+      0x5D -> Right (ORem, 1)
+      0x5E -> Right (ORemUn, 1)
+      0x5F -> Right (OAnd, 1)
+      0x60 -> Right (OOr, 1)
+      0x61 -> Right (OXor, 1)
+      0x62 -> Right (OShl, 1)
+      0x63 -> Right (OShr, 1)
+      0x64 -> Right (OShrUn, 1)
+      0x65 -> Right (ONeg, 1)
+      0x66 -> Right (ONot, 1)
+      0x67 -> Right (OConv, 1)
+      0x68 -> Right (OConv, 1)
+      0x69 -> Right (OConv, 1)
+      0x6A -> Right (OConv, 1)
+      0x6B -> Right (OConv, 1)
+      0x6C -> Right (OConv, 1)
+      0x6D -> Right (OConv, 1)
+      0x6E -> Right (OConv, 1)
+      0x6F -> do
+        t <- tok (off + 1)
+        Right (OCallVirt t, 5)
+      0x72 -> do
+        t <- tok (off + 1)
+        Right (OLdStr t, 5)
+      0x73 -> do
+        t <- tok (off + 1)
+        Right (ONewObj t, 5)
+      0x74 -> do
+        t <- tok (off + 1)
+        Right (OCastClass t, 5)
+      0x75 -> do
+        t <- tok (off + 1)
+        Right (OIsInst t, 5)
+      0x7A -> Right (OThrow, 1)
+      0x7B -> do
+        t <- tok (off + 1)
+        Right (OLdFld t, 5)
+      0x7D -> do
+        t <- tok (off + 1)
+        Right (OStFld t, 5)
+      0x76 -> Right (OConv, 1)
+      0x7E -> do
+        t <- tok (off + 1)
+        Right (OLdSFld t, 5)
+      0x80 -> do
+        t <- tok (off + 1)
+        Right (OStSFld t, 5)
+      0x8C -> do
+        t <- tok (off + 1)
+        Right (OBox t, 5)
+      0x8D -> do
+        t <- tok (off + 1)
+        Right (ONewArr t, 5)
+      0x8E -> Right (OLdLen, 1)
+      0x9A -> Right (OLdElem, 1)
+      0xA2 -> Right (OStElem, 1)
+      0xA5 -> do
+        t <- tok (off + 1)
+        Right (OUnboxAny t, 5)
+      0xD1 -> Right (OConv, 1)
+      0xD2 -> Right (OConv, 1)
+      _ -> Left ("CilSimOracle: unsupported opcode 0x" ++ showHex32 (fromIntegral ob)
+        ++ " at offset " ++ show off)
+    -- | @switch@: u32 count followed by count i32 deltas; targets are
+    -- relative to the end of the instruction.
+    decodeSwitch :: Either String (Op, Int)
+    decodeSwitch = do
+      let p = off + 1
+      _ <- need p 4
+      nW <- readU32At code p "switch count"
+      if nW > 0x10000
+        then Left "CilSimOracle: insane switch case count"
+        else Right ()
+      let n = fromIntegral nW :: Int
+      _ <- need (p + 4) (n * 4)
+      let base = off + 1 + 4 + n * 4
+      deltas <- mapM (\k -> i32 (p + 4 + k * 4)) [0 .. n - 1]
+      Right (OSwitch (map (\d -> base + fromIntegral d) deltas), 1 + 4 + n * 4)
+    -- | Two-byte @0xFE@ opcodes.
+    decodeTwo :: Word8 -> Int -> Either String (Op, Int)
+    decodeTwo b2 p = case b2 of
+      0x01 -> Right (OCeq, 2)
+      0x02 -> Right (OCgt, 2)
+      0x03 -> Right (OCgtUn, 2)
+      0x04 -> Right (OClt, 2)
+      0x05 -> Right (OCltUn, 2)
+      0x09 -> do
+        v <- u16 p
+        Right (OLdArg v, 4)
+      0x0A -> Left "CilSimOracle: ldarga (managed pointers) unsupported"
+      0x0B -> do
+        v <- u16 p
+        Right (OStArg v, 4)
+      0x0C -> do
+        v <- u16 p
+        Right (OLdLoc v, 4)
+      0x0D -> Left "CilSimOracle: ldloca (managed pointers) unsupported"
+      0x0E -> do
+        v <- u16 p
+        Right (OStLoc v, 4)
+      0x12 -> Left "CilSimOracle: unaligned. prefix unsupported"
+      0x13 -> skipPrefix "volatile."
+      0x14 -> skipPrefix "tail."
+      0x16 -> skipPrefix "constrained."
+      0x19 -> skipPrefix "no."
+      0x1E -> skipPrefix "readonly."
+      _ -> Left ("CilSimOracle: unsupported two-byte opcode 0xFE"
+        ++ showHex32 (fromIntegral b2) ++ " at offset " ++ show off)
+      where
+        -- | Prefix: decode the following instruction at @p@; it runs
+        -- with identical result semantics (tail calls included).
+        skipPrefix :: String -> Either String (Op, Int)
+        skipPrefix _ = do
+          (op, total) <- decodeOne code size p
+          Right (op, total + 2)
+
+-- ---------------------------------------------------------------------------
+-- Interpreter (explicit frame stack; constant host stack)
+-- ---------------------------------------------------------------------------
+
+-- | One interpreter frame. 'frThis' holds the instance reference
+-- for instance methods (slot 0); 'frIsCtor' marks frames entered by
+-- 'ONewObj' and names the allocated reference, which a void return
+-- delivers to the caller (a plain void call delivers 'VUnit').
+data Frame = Frame
+  { frCode :: MethodCode
+  , frPc :: Int
+  , frStack :: [OracleValue]
+  , frLocals :: IntMap.IntMap OracleValue
+  , frArgs :: IntMap.IntMap OracleValue
+  , frHasThis :: Bool
+  , frThis :: Maybe OracleValue
+  , frIsCtor :: Maybe Int
+  } deriving (Eq, Show)
+
+-- | Static-field store (token -> value), threaded through the machine.
+type FieldStore = IntMap.IntMap OracleValue
+
+-- | Run one decoded body with the given integer arguments.
+runBody :: ByteString -> DllSummary -> MethodCode -> [Integer]
+  -> Either String OracleValue
+runBody raw ds code args = do
+  env <- buildEnv raw ds
+  let sig = mcSig code
+      argc = sigParamCount sig
+  if length args < argc
+    then Left ("CilSimOracle: need " ++ show argc ++ " argument(s), got "
+      ++ show (length args))
+    else Right ()
+  let argMap = IntMap.fromList (zip [0 ..] (map VInt args))
+  machine fuelBound env ds IntMap.empty emptyHeap
+    [Frame code 0 [] IntMap.empty argMap (sigHasThis sig) Nothing Nothing]
+
+-- | Decode every @MethodDef@ body once: row id -> code. Bodies
+-- outside the decoded subset (RTS helpers using managed-pointer or
+-- indirect opcodes such as @ldflda@\/@stind@, or generic external
+-- calls) are skipped here; calling one fails loudly at execution
+-- instead. Kernel entry bodies are always decoded strictly by
+-- 'kernelBodies' first, so a kernel that itself leaves the subset
+-- still fails loudly.
+buildEnv :: ByteString -> DllSummary -> Either String (IntMap.IntMap MethodCode)
+buildEnv raw ds = do
+  pairLists <- mapM load (dsMethodDefs ds)
+  Right (IntMap.fromList (concat pairLists))
+  where
+    load :: (Int, Word32, Word32, String) -> Either String [(Int, MethodCode)]
+    load (rid, rva, sigI, nm) = do
+      sig <- parseSigHeader (dsBlobHeap ds) sigI nm
+      case decodeMethodCode raw ds rva sig of
+        Left _ -> Right []
+        Right code -> Right [(rid, code)]
+
+-- | Trampoline: strict fuel, explicit frame list, threaded static
+-- fields and object heap. Everything is tail-called, so host-stack
+-- use stays constant no matter how deep the kernels recurse.
+machine :: Int -> IntMap.IntMap MethodCode -> DllSummary -> FieldStore
+  -> Heap -> [Frame] -> Either String OracleValue
+machine fuel env ds store heap frames
+  | fuel <= 0 = Left "CilSimOracle: fuel exhausted"
+  | otherwise = case frames of
+      [] -> Left "CilSimOracle: fell off the frame stack"
+      (fr : rest) -> stepOne env ds store heap fr rest fuel
+
+-- | Execute one instruction.
+stepOne :: IntMap.IntMap MethodCode -> DllSummary -> FieldStore -> Heap
+  -> Frame -> [Frame] -> Int -> Either String OracleValue
+stepOne env ds store heap fr rest fuel = do
+  let code = frCode fr
+      fuel1 = fuel - 1
+  (op, isize) <- case IntMap.lookup (frPc fr) (mcOps code) of
+    Nothing -> Left ("CilSimOracle: no instruction at offset "
+      ++ show (frPc fr))
+    Just pair -> Right pair
+  let next :: Frame -> [Frame] -> Either String OracleValue
+      next fr2 rest2 = machine fuel1 env ds store heap (fr2 : rest2)
+      nextStore :: FieldStore -> Frame -> [Frame] -> Either String OracleValue
+      nextStore store2 fr2 rest2 = machine fuel1 env ds store2 heap (fr2 : rest2)
+      nextHeap :: Heap -> Frame -> [Frame] -> Either String OracleValue
+      nextHeap heap2 fr2 rest2 = machine fuel1 env ds store heap2 (fr2 : rest2)
+      advance :: [OracleValue] -> Either String OracleValue
+      advance stack2 = next (fr { frPc = frPc fr + isize, frStack = stack2 }) rest
+      jumpTo :: Int -> [OracleValue] -> Either String OracleValue
+      jumpTo t stack2 =
+        if IntMap.member t (mcOps (frCode fr))
+          then next (fr { frPc = t, frStack = stack2 }) rest
+          else Left ("CilSimOracle: branch target " ++ show t
+            ++ " is not an instruction boundary")
+      condJump :: Int -> [OracleValue] -> (Integer -> Bool) -> Int -> Int
+        -> Either String OracleValue
+      condJump pc stack test t isize2 = do
+        (a, stack2) <- popInt stack pc "brcond"
+        if test a
+          then jumpTo t stack2
+          else next (fr { frPc = pc + isize2, frStack = stack2 }) rest
+      condJump2 :: Int -> [OracleValue] -> (Integer -> Integer -> Bool) -> Int
+        -> Int -> Bool -> Either String OracleValue
+      condJump2 pc stack test t isize2 isUn = do
+        (b, stack2) <- popInt stack pc "brcond2"
+        (a, stack3) <- popInt stack2 pc "brcond2"
+        let ok = if isUn then test (toU64 a) (toU64 b) else test a b
+        if ok
+          then jumpTo t stack3
+          else next (fr { frPc = pc + isize2, frStack = stack3 }) rest
+      doCall :: Word32 -> Either String OracleValue
+      doCall callee = do
+        let table = callee `shiftR` 24
+            rid = fromIntegral (callee .&. 0x00FFFFFF) :: Int
+        case table of
+          0x06 -> do
+            calleeCode <- case IntMap.lookup rid env of
+              Nothing -> Left ("CilSimOracle: call to unknown MethodDef row "
+                ++ show rid)
+              Just c -> Right c
+            let sig = mcSig calleeCode
+                pops = sigParamCount sig + (if sigHasThis sig then 1 else 0)
+            (revArgs, stack2) <- popN pops (frStack fr) (frPc fr) "call"
+            let argVals = reverse revArgs
+                params = if sigHasThis sig then drop 1 argVals else argVals
+            thisV <- case (sigHasThis sig, argVals) of
+              (False, _) -> Right Nothing
+              (True, t : _) -> case t of
+                VRef _ -> Right (Just t)
+                VNull -> Left ("CilSimOracle: null 'this' at call to row "
+                  ++ show rid ++ " (offset " ++ show (frPc fr) ++ ")")
+                _ -> Left ("CilSimOracle: instance call needs an object "
+                  ++ "reference, found " ++ show t
+                  ++ " (offset " ++ show (frPc fr) ++ ")")
+              (True, []) -> Left "CilSimOracle: internal empty instance call"
+            if length params /= sigParamCount sig
+              then Left "CilSimOracle: internal argument count mismatch"
+              else Right ()
+            let argMap = IntMap.fromList (zip [0 ..] params)
+                calleeFr = Frame calleeCode 0 [] IntMap.empty argMap
+                  (sigHasThis sig) thisV Nothing
+                caller = fr { frPc = frPc fr + isize, frStack = stack2 }
+            machine fuel1 env ds store heap (calleeFr : caller : rest)
+          0x0A -> doBaseCtor rid
+          _ -> Left ("CilSimOracle: external call to token 0x"
+            ++ showHex32 callee
+            ++ " is unsupported (Day-1 kernels call only same-DLL methods)")
+      -- | An external @.ctor@ call is a base-constructor no-op: Day-1
+      -- @.ctor@ bodies only chain to @System.Object@\/@System.Exception@
+      -- (zero arguments), which initialize nothing the oracle reads.
+      -- Any other external call, and any external constructor taking
+      -- arguments, fails loudly.
+      doBaseCtor :: Int -> Either String OracleValue
+      doBaseCtor rid = do
+        (_, sigI, mname) <- memberRefRow ds rid
+        if mname /= ".ctor"
+          then Left ("CilSimOracle: external call to token 0x"
+            ++ showHex32 (0x0A000000 .|. fromIntegral rid)
+            ++ " is unsupported (Day-1 kernels call only same-DLL methods)")
+          else do
+            sig <- parseSigHeader (dsBlobHeap ds) sigI
+              ("base constructor MemberRef " ++ show rid)
+            if sigParamCount sig /= 0
+              then Left ("CilSimOracle: external constructor with arguments "
+                ++ "is unsupported (MemberRef " ++ show rid ++ ")")
+              else Right ()
+            let pops = sigParamCount sig + (if sigHasThis sig then 1 else 0)
+            (_, stack2) <- popN pops (frStack fr) (frPc fr) "call"
+            next (fr { frPc = frPc fr + isize, frStack = stack2 }) rest
+      -- | Allocate a fresh heap object and run its constructor:
+      -- same-DLL @.ctor@ bodies execute with @this@ bound to the new
+      -- reference (a void return delivers the reference, not 'VUnit');
+      -- external @.ctor@ sentinels (the Day-1 zero-argument
+      -- @System.Object@\/@System.Exception@ bases) allocate an empty
+      -- object with no code to run. Anything else fails loudly.
+      doNewObj :: Word32 -> Either String OracleValue
+      doNewObj token = do
+        let table = token `shiftR` 24
+            rid = fromIntegral (token .&. 0x00FFFFFF) :: Int
+        case table of
+          0x06 -> do
+            calleeCode <- case IntMap.lookup rid env of
+              Nothing -> Left ("CilSimOracle: newobj to unknown MethodDef row "
+                ++ show rid)
+              Just c -> Right c
+            mname <- methodDefName ds rid
+            if mname /= ".ctor"
+              then Left ("CilSimOracle: newobj to non-constructor MethodDef "
+                ++ show rid ++ " (" ++ mname ++ ")")
+              else Right ()
+            let sig = mcSig calleeCode
+            if not (sigHasThis sig) || not (sigRetVoid sig)
+              then Left ("CilSimOracle: newobj target has a bad shape "
+                ++ "(MethodDef " ++ show rid ++ ")")
+              else Right ()
+            (revArgs, stack2) <- popN (sigParamCount sig)
+              (frStack fr) (frPc fr) "newobj"
+            let (r, heap2) = allocObj
+                  ("MethodDef " ++ show rid ++ " " ++ mname) heap
+                argMap = IntMap.fromList (zip [0 ..] (reverse revArgs))
+                ctorFr = Frame calleeCode 0 [] IntMap.empty argMap
+                  True (Just (VRef r)) (Just r)
+                caller = fr { frPc = frPc fr + isize, frStack = stack2 }
+            machine fuel1 env ds store heap2 (ctorFr : caller : rest)
+          0x0A -> do
+            (_, sigI, mname) <- memberRefRow ds rid
+            if mname /= ".ctor"
+              then Left ("CilSimOracle: newobj to non-constructor MemberRef "
+                ++ show rid ++ " (" ++ mname ++ ")")
+              else Right ()
+            sig <- parseSigHeader (dsBlobHeap ds) sigI
+              ("newobj MemberRef " ++ show rid)
+            if sigParamCount sig /= 0
+              then Left ("CilSimOracle: external constructor with arguments "
+                ++ "is unsupported (MemberRef " ++ show rid ++ ")")
+              else Right ()
+            let (r, heap2) = allocObj
+                  ("MemberRef " ++ show rid ++ " " ++ mname) heap
+                caller = fr { frPc = frPc fr + isize
+                  , frStack = VRef r : frStack fr }
+            nextHeap heap2 caller rest
+          _ -> Left ("CilSimOracle: newobj token 0x" ++ showHex32 token
+            ++ " is not a MethodDef/MemberRef token")
+      doReturn :: Either String OracleValue
+      doReturn = do
+        let wantVoid = sigRetVoid (mcSig (frCode fr))
+        case (wantVoid, frStack fr) of
+          (True, []) -> case frIsCtor fr of
+            Just r -> deliver (VRef r)
+            Nothing -> deliver VUnit
+          (False, [v]) -> deliver v
+          (True, stackV) -> Left ("CilSimOracle: void ret with "
+            ++ show (length stackV) ++ " value(s) on the stack")
+          (False, stackV) -> Left ("CilSimOracle: ret with "
+            ++ show (length stackV) ++ " value(s) on the stack (need 1)")
+      deliver :: OracleValue -> Either String OracleValue
+      deliver v = do
+        _ <- case v of
+          VInt a -> intGuard a
+          _ -> Right 0
+        case rest of
+          [] -> Right v
+          (caller : rest2) ->
+            machine fuel1 env ds store heap
+              (caller { frStack = v : frStack caller } : rest2)
+  case op of
+    ONop -> advance (frStack fr)
+    OLdcI4 v -> advance (VInt v : frStack fr)
+    OLdcI8 v -> advance (VInt v : frStack fr)
+    OLdStr _ -> Left "CilSimOracle: ldstr outside hello is unsupported"
+    OLdNull -> advance (VNull : frStack fr)
+    OLdArg i -> do
+      v <- lookupArg fr (frPc fr) i
+      advance (v : frStack fr)
+    OStArg i -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "starg"
+      if frHasThis fr && i == 0
+        then next (fr { frPc = frPc fr + isize, frStack = stack2
+          , frThis = Just v }) rest
+        else next (fr { frPc = frPc fr + isize, frStack = stack2
+          , frArgs = IntMap.insert (fromIntegral (if frHasThis fr then i - 1 else i))
+              v (frArgs fr) }) rest
+    OLdLoc i -> do
+      let v = IntMap.findWithDefault (VInt 0) (fromIntegral i) (frLocals fr)
+      advance (v : frStack fr)
+    OStLoc i -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "stloc"
+      next (fr { frPc = frPc fr + isize, frStack = stack2
+               , frLocals = IntMap.insert (fromIntegral i) v (frLocals fr) }) rest
+    OCall callee -> doCall callee
+    OCallVirt callee -> doCall callee
+    ONewObj token -> doNewObj token
+    OThrow -> Left "CilSimOracle: throw is unsupported (no dispatcher)"
+    ORet -> doReturn
+    OAdd -> arith advance (frPc fr) (frStack fr) (+) "add"
+    OSub -> arith advance (frPc fr) (frStack fr) (-) "sub"
+    OMul -> arith advance (frPc fr) (frStack fr) (*) "mul"
+    ODiv -> guardedDiv advance (frPc fr) (frStack fr) quot "div"
+    ODivUn -> divUn advance (frPc fr) (frStack fr) quot "div.un"
+    ORem -> guardedDiv advance (frPc fr) (frStack fr) rem "rem"
+    ORemUn -> divUn advance (frPc fr) (frStack fr) rem "rem.un"
+    OAnd -> arith advance (frPc fr) (frStack fr) (.&.) "and"
+    OOr -> arith advance (frPc fr) (frStack fr) (.|.) "or"
+    OXor -> arith advance (frPc fr) (frStack fr) xorI "xor"
+    OShl -> shift advance (frPc fr) (frStack fr) shiftL "shl"
+    OShr -> shift advance (frPc fr) (frStack fr) shiftR "shr"
+    OShrUn -> shiftUn advance (frPc fr) (frStack fr) "shr.un"
+    ONeg -> do
+      (a, stack2) <- popInt (frStack fr) (frPc fr) "neg"
+      g <- intGuard (negate a)
+      advance (VInt g : stack2)
+    ONot -> do
+      (a, stack2) <- popInt (frStack fr) (frPc fr) "not"
+      g <- intGuard (complementI a)
+      advance (VInt g : stack2)
+    -- | Reference equality shares the instruction: equal integers,
+    -- identical references, and null-against-null compare true; a null
+    -- against a live reference compares false. Mixed integer\/reference
+    -- comparisons fail loudly (Day-1 kernels never mix them).
+    OCeq -> do
+      (b, s2) <- pop1 (frStack fr) (frPc fr) "ceq"
+      (a, s3) <- pop1 s2 (frPc fr) "ceq"
+      r <- ceqVals a b (frPc fr)
+      advance (VInt r : s3)
+    OCgt -> cmp advance (frPc fr) (frStack fr) (>) "cgt"
+    OCgtUn -> cmpUn advance (frPc fr) (frStack fr) (>) "cgt.un"
+    OClt -> cmp advance (frPc fr) (frStack fr) (<) "clt"
+    OCltUn -> cmpUn advance (frPc fr) (frStack fr) (<) "clt.un"
+    OConv -> do
+      -- Identity: exact while values fit the target width (all Day-1
+      -- kernel values fit int32).
+      (a, stack2) <- popInt (frStack fr) (frPc fr) "conv"
+      g <- intGuard a
+      advance (VInt g : stack2)
+    OBr t -> jumpTo t (frStack fr)
+    OBrTrue t -> condJump (frPc fr) (frStack fr) (/= 0) t isize
+    OBrFalse t -> condJump (frPc fr) (frStack fr) (== 0) t isize
+    OBeq t -> condJump2 (frPc fr) (frStack fr) (==) t isize False
+    OBge t -> condJump2 (frPc fr) (frStack fr) (>=) t isize False
+    OBgeUn t -> condJump2 (frPc fr) (frStack fr) (>=) t isize True
+    OBgt t -> condJump2 (frPc fr) (frStack fr) (>) t isize False
+    OBgtUn t -> condJump2 (frPc fr) (frStack fr) (>) t isize True
+    OBle t -> condJump2 (frPc fr) (frStack fr) (<=) t isize False
+    OBleUn t -> condJump2 (frPc fr) (frStack fr) (<=) t isize True
+    OBlt t -> condJump2 (frPc fr) (frStack fr) (<) t isize False
+    OBltUn t -> condJump2 (frPc fr) (frStack fr) (<) t isize True
+    OBneUn t -> condJump2 (frPc fr) (frStack fr) (/=) t isize True
+    OSwitch targets -> do
+      (a, stack2) <- popInt (frStack fr) (frPc fr) "switch"
+      if a >= 0 && a < fromIntegral (length targets)
+        then jumpTo (targets !! fromIntegral a) stack2
+        else advance stack2
+    ODup -> do
+      (v, _) <- pop1 (frStack fr) (frPc fr) "dup"
+      advance (v : frStack fr)
+    OPop -> do
+      (_, stack2) <- pop1 (frStack fr) (frPc fr) "pop"
+      advance stack2
+    OBox _ -> do
+      -- Int erasure: box/unbox of Day-1 ints is a pass-through.
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "box"
+      _ <- asInt v (frPc fr) "box"
+      advance (v : stack2)
+    OUnboxAny _ -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "unbox.any"
+      _ <- asInt v (frPc fr) "unbox.any"
+      advance (v : stack2)
+    OLdFld f -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "ldfld"
+      r <- asRef v (frPc fr) "ldfld"
+      obj <- heapLookup heap r (frPc fr) "ldfld"
+      case IntMap.lookup (fromIntegral f) (soFields obj) of
+        Just val -> advance (val : stack2)
+        Nothing -> Left ("CilSimOracle: uninitialized instance field 0x"
+          ++ showHex32 f ++ " on " ++ soType obj
+          ++ " (offset " ++ show (frPc fr) ++ ")")
+    OStFld f -> do
+      (v, s2) <- pop1 (frStack fr) (frPc fr) "stfld"
+      (o, s3) <- pop1 s2 (frPc fr) "stfld"
+      r <- asRef o (frPc fr) "stfld"
+      obj <- heapLookup heap r (frPc fr) "stfld"
+      let obj2 = obj { soFields = IntMap.insert (fromIntegral f) v (soFields obj) }
+          heap2 = heap { hpObjs = IntMap.insert r obj2 (hpObjs heap) }
+      nextHeap heap2 (fr { frPc = frPc fr + isize, frStack = s3 }) rest
+    OLdSFld f -> do
+      let v = IntMap.findWithDefault (VInt 0) (fromIntegral f) store
+      advance (v : frStack fr)
+    OStSFld f -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "stsfld"
+      nextStore (IntMap.insert (fromIntegral f) v store)
+        (fr { frPc = frPc fr + isize, frStack = stack2 }) rest
+    -- | Reference casts are identity on Day-1 paths: 'castclass' keeps
+    -- a live reference (or null), and 'isinst' keeps a live reference
+    -- of the tested family (or null). Day-1 assemblies contain no
+    -- failing cast, so no hierarchy check can observe a difference;
+    -- casting an integer fails loudly instead.
+    OIsInst _ -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "isinst"
+      case v of
+        VNull -> advance (VNull : stack2)
+        VRef _ -> advance (v : stack2)
+        _ -> Left ("CilSimOracle: isinst needs a reference, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+    OCastClass _ -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "castclass"
+      case v of
+        VNull -> advance (VNull : stack2)
+        VRef _ -> advance (v : stack2)
+        _ -> Left ("CilSimOracle: castclass needs a reference, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+    ONewArr _ -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "newarr"
+      n <- asInt v (frPc fr) "newarr"
+      if n < 0 || n > 2147483647
+        then Left ("CilSimOracle: array length out of range at newarr "
+          ++ "(offset " ++ show (frPc fr) ++ ")")
+        else do
+          let (r, heap2) = allocArr "newarr" (fromIntegral n) heap
+          nextHeap heap2 (fr { frPc = frPc fr + isize
+            , frStack = VRef r : stack2 }) rest
+    OLdLen -> do
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "ldlen"
+      r <- asRef v (frPc fr) "ldlen"
+      obj <- heapLookup heap r (frPc fr) "ldlen"
+      case soArray obj of
+        Just arr -> advance (VInt (fromIntegral (saLen arr)) : stack2)
+        Nothing -> Left ("CilSimOracle: ldlen on a non-array "
+          ++ soType obj ++ " (offset " ++ show (frPc fr) ++ ")")
+    OLdElem -> do
+      (ix, s2) <- pop1 (frStack fr) (frPc fr) "ldelem"
+      (v, s3) <- pop1 s2 (frPc fr) "ldelem"
+      n <- asInt ix (frPc fr) "ldelem"
+      r <- asRef v (frPc fr) "ldelem"
+      obj <- heapLookup heap r (frPc fr) "ldelem"
+      case soArray obj of
+        Nothing -> Left ("CilSimOracle: ldelem on a non-array "
+          ++ soType obj ++ " (offset " ++ show (frPc fr) ++ ")")
+        Just arr
+          | n < 0 || n >= fromIntegral (saLen arr) ->
+              Left ("CilSimOracle: array index out of range at ldelem "
+                ++ "(offset " ++ show (frPc fr) ++ ")")
+          | otherwise -> advance
+              (IntMap.findWithDefault VNull (fromIntegral n) (saElems arr) : s3)
+    OStElem -> do
+      (v, s2) <- pop1 (frStack fr) (frPc fr) "stelem"
+      (ix, s3) <- pop1 s2 (frPc fr) "stelem"
+      (o, s4) <- pop1 s3 (frPc fr) "stelem"
+      n <- asInt ix (frPc fr) "stelem"
+      r <- asRef o (frPc fr) "stelem"
+      obj <- heapLookup heap r (frPc fr) "stelem"
+      case soArray obj of
+        Nothing -> Left ("CilSimOracle: stelem on a non-array "
+          ++ soType obj ++ " (offset " ++ show (frPc fr) ++ ")")
+        Just arr
+          | n < 0 || n >= fromIntegral (saLen arr) ->
+              Left ("CilSimOracle: array index out of range at stelem "
+                ++ "(offset " ++ show (frPc fr) ++ ")")
+          | otherwise ->
+              let arr2 = arr { saElems = IntMap.insert (fromIntegral n) v (saElems arr) }
+                  obj2 = obj { soArray = Just arr2 }
+                  heap2 = heap { hpObjs = IntMap.insert r obj2 (hpObjs heap) }
+              in nextHeap heap2 (fr { frPc = frPc fr + isize, frStack = s4 }) rest
+
+-- | Argument lookup with the instance-@this@ shift: slot 0 of an
+-- instance method is @this@ (bound by 'ONewObj'\/instance calls),
+-- the rest shift down by one.
+lookupArg :: Frame -> Int -> Word32 -> Either String OracleValue
+lookupArg fr pc i
+  | frHasThis fr && i == 0 = case frThis fr of
+      Just v -> Right v
+      Nothing -> Left ("CilSimOracle: missing 'this' (offset "
+        ++ show pc ++ ")")
+  | otherwise = do
+      let j = if frHasThis fr then i - 1 else i
+      case IntMap.lookup (fromIntegral j) (frArgs fr) of
+        Just v -> Right v
+        Nothing -> Left ("CilSimOracle: argument index " ++ show i
+          ++ " out of range (offset " ++ show pc ++ ")")
+
+-- ---------------------------------------------------------------------------
+-- Stack helpers
+-- ---------------------------------------------------------------------------
+
+-- | Pop one value.
+pop1 :: [OracleValue] -> Int -> String -> Either String (OracleValue, [OracleValue])
+pop1 [] pc what = Left ("CilSimOracle: stack underflow at " ++ what
+  ++ " (offset " ++ show pc ++ ")")
+pop1 (v : vs) _ _ = Right (v, vs)
+
+-- | Pop one integer.
+popInt :: [OracleValue] -> Int -> String -> Either String (Integer, [OracleValue])
+popInt stack pc what = do
+  (v, rest) <- pop1 stack pc what
+  a <- asInt v pc what
+  Right (a, rest)
+
+-- | Project an integer value.
+asInt :: OracleValue -> Int -> String -> Either String Integer
+asInt (VInt a) _ _ = Right a
+asInt v pc what = Left ("CilSimOracle: " ++ what ++ " needs an integer, found "
+  ++ show v ++ " (offset " ++ show pc ++ ")")
+
+-- | Pop N values (head-first).
+popN :: Int -> [OracleValue] -> Int -> String
+  -> Either String ([OracleValue], [OracleValue])
+popN 0 stack _ _ = Right ([], stack)
+popN n stack pc what
+  | n < 0 = Left "CilSimOracle: internal negative pop"
+  | otherwise = do
+      (v, rest) <- pop1 stack pc what
+      (vs, rest2) <- popN (n - 1) rest pc what
+      Right (v : vs, rest2)
+
+-- | Reject integers outside @int64@ instead of silently wrapping.
+-- Unbounded arithmetic is exact for Day-1 kernels (all intermediates
+-- stay within @int32@); this guard turns any breach into @Left@.
+intGuard :: Integer -> Either String Integer
+intGuard v
+  | v < -9223372036854775808 || v > 9223372036854775807 =
+      Left "CilSimOracle: integer outside int64 range"
+  | otherwise = Right v
+
+-- | 64-bit wraparound for unsigned operations.
+toU64 :: Integer -> Integer
+toU64 v = v `mod` 18446744073709551616
+
+-- | Bitwise complement: @(-1) - v@.
+complementI :: Integer -> Integer
+complementI v = (-1) - v
+
+-- | Bitwise xor from or\/and (exact: @and@ is a submask of @or@).
+xorI :: Integer -> Integer -> Integer
+xorI a b = (a .|. b) - (a .&. b)
+
+-- | Binary integer arithmetic with the int64 guard.
+arith :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Integer) -> String -> Either String OracleValue
+arith advance pc stack f what = do
+  (b, s2) <- popInt stack pc what
+  (a, s3) <- popInt s2 pc what
+  g <- intGuard (f a b)
+  advance (VInt g : s3)
+
+-- | Division\/remainder with a divide-by-zero report.
+guardedDiv :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Integer) -> String -> Either String OracleValue
+guardedDiv advance pc stack f what = do
+  (b, s2) <- popInt stack pc what
+  if b == 0
+    then Left ("CilSimOracle: division by zero at " ++ what
+      ++ " (offset " ++ show pc ++ ")")
+    else do
+      (a, s3) <- popInt s2 pc what
+      g <- intGuard (f a b)
+      advance (VInt g : s3)
+
+-- | Unsigned division\/remainder through 64-bit wraparound.
+divUn :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Integer) -> String -> Either String OracleValue
+divUn advance pc stack f what = do
+  (b, s2) <- popInt stack pc what
+  (a, s3) <- popInt s2 pc what
+  let ub = toU64 b
+  if ub == 0
+    then Left ("CilSimOracle: division by zero at " ++ what
+      ++ " (offset " ++ show pc ++ ")")
+    else advance (VInt (fromU64 (f (toU64 a) ub)) : s3)
+
+-- | Back from 64-bit wraparound to signed 'Integer'.
+fromU64 :: Integer -> Integer
+fromU64 v
+  | v >= 9223372036854775808 = v - 18446744073709551616
+  | otherwise = v
+
+-- | Equality shared by integers and references (see 'OCeq').
+ceqVals :: OracleValue -> OracleValue -> Int -> Either String Integer
+ceqVals (VInt a) (VInt b) _ = Right (if a == b then 1 else 0)
+ceqVals VNull VNull _ = Right 1
+ceqVals (VRef x) (VRef y) _ = Right (if x == y then 1 else 0)
+ceqVals VNull (VRef _) _ = Right 0
+ceqVals (VRef _) VNull _ = Right 0
+ceqVals a b pc = Left ("CilSimOracle: ceq needs two integers or two "
+  ++ "references, found " ++ show a ++ " and " ++ show b
+  ++ " (offset " ++ show pc ++ ")")
+
+-- | Signed comparison pushing 0\/1.
+cmp :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Bool) -> String -> Either String OracleValue
+cmp advance pc stack test what = do
+  (b, s2) <- popInt stack pc what
+  (a, s3) <- popInt s2 pc what
+  advance (VInt (if test a b then 1 else 0) : s3)
+
+-- | Unsigned comparison pushing 0\/1.
+cmpUn :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Bool) -> String -> Either String OracleValue
+cmpUn advance pc stack test what = do
+  (b, s2) <- popInt stack pc what
+  (a, s3) <- popInt s2 pc what
+  advance (VInt (if test (toU64 a) (toU64 b) then 1 else 0) : s3)
+
+-- | Shift with a non-negative count guard.
+shift :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Int -> Integer) -> String -> Either String OracleValue
+shift advance pc stack f what = do
+  (b, s2) <- popInt stack pc what
+  if b < 0
+    then Left ("CilSimOracle: negative shift count at " ++ what)
+    else do
+      (a, s3) <- popInt s2 pc what
+      g <- intGuard (f a (fromIntegral b))
+      advance (VInt g : s3)
+
+-- | Logical right shift through 64-bit wraparound.
+shiftUn :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> String -> Either String OracleValue
+shiftUn advance pc stack what = do
+  (b, s2) <- popInt stack pc what
+  if b < 0
+    then Left ("CilSimOracle: negative shift count at " ++ what)
+    else do
+      (a, s3) <- popInt s2 pc what
+      advance (VInt (fromU64 (toU64 a `shiftR` fromIntegral b)) : s3)

@@ -1,0 +1,2124 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Deterministic pure-Haskell ECMA-335 PE32+/CIL binary emitter.
+--
+-- 'writeDll' turns a 'CilAst.CilAssembly' into a complete .NET
+-- @.dll@ image with zero host tool calls (@INV-COMP-006@): DOS stub,
+-- PE32+ headers (x64 machine), CLI header (@COR20@), metadata root
+-- (@BSJB@, version @v4.0.30319@), @#~@ tables, @#Strings@, @#US@,
+-- @#GUID@ and @#Blob@ heaps, and Tiny/Fat CIL method bodies laid out
+-- in @.text@. Output is deterministic: metadata tables follow
+-- ECMA-335 II.22 (sorted where required), heaps are interned in
+-- traversal order, the @#GUID@ is a content hash of the assembly
+-- name bytes, and every timestamp is a fixed constant.
+--
+-- ECMA-335 references: II.6 (assembly identity), II.22 (metadata
+-- tables), II.23 (blobs), II.24.2 (heaps and coded indexes), II.25.3
+-- (CLI header), II.25.4 (method bodies), III (CIL opcodes).
+module CilDllWriter
+  ( writeDll
+  , writeRuntimeConfig
+  ) where
+
+import CilAst
+  ( CallSite (..)
+  , CilAssembly (..)
+  , CilEntryPoint (..)
+  , CilField (..)
+  , CilInstr (..)
+  , CilLocal (..)
+  , CilMethod (..)
+  , CilType (..)
+  , CilTypeDef (..)
+  , CilTypeRef (..)
+  , CilVersion (..)
+  , ConvKind (..)
+  , ElemKind (..)
+  , FieldRefSite (..)
+  , IndKind (..)
+  , Label (..)
+  , isVoidType
+  )
+import CilBlobSig
+  ( TypeDefOrRef (..)
+  , TypeRefResolver
+  , encodeCompressedUInt
+  , encodeCustomAttributeString
+  , encodeFieldSig
+  , encodeLocalVarSig
+  , encodeMethodDefSig
+  , encodeMethodRefSig
+  , encodeTypeDefOrRef
+  , encodeTypeSig
+  , encodeUtf16LE
+  , encodeUtf8
+  )
+import qualified Data.ByteString as BS
+import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
+import Data.Int (Int32, Int64)
+import Data.List (foldl', sortBy)
+import qualified Data.Map.Strict as Map
+import Data.Ord (comparing)
+import qualified Data.Set as Set
+import Data.Word (Word8, Word32, Word64)
+import GHC.Float (castDoubleToWord64, castFloatToWord32)
+
+-- ------------------------------------------------------------ constants
+
+-- | Fixed TimeDateStamp (deterministic: zero host timestamps).
+peTimeDateStamp :: Word32
+peTimeDateStamp = 0
+
+-- | PE32+ section/file alignment.
+peSectionAlignment :: Word32
+peSectionAlignment = 0x1000
+
+-- | PE32+ file alignment.
+peFileAlignment :: Word32
+peFileAlignment = 0x200
+
+-- | RVA of the @.text@ section.
+peTextRVA :: Word32
+peTextRVA = 0x2000
+
+-- | Default image base for x64 DLL images.
+peImageBase :: Word64
+peImageBase = 0x140000000
+
+-- | CLI header flags: @COMIMAGE_FLAGS_ILONLY@.
+cliFlagsILOnly :: Word32
+cliFlagsILOnly = 0x00000001
+
+-- | Metadata root version string (CLR v4).
+metadataVersionString :: String
+metadataVersionString = "v4.0.30319"
+
+-- | External assembly scope allowed on Day-1, with its version.
+mscorlibName :: String
+mscorlibName = "mscorlib"
+
+-- | @#Strings@ index 0 is the empty string (ECMA-335 II.24.2.3).
+emptyHeapStart :: Word32
+emptyHeapStart = 1
+
+-- --------------------------------------------------- little-endian sinks
+
+-- | Little-endian 16-bit value (input must fit in 16 bits).
+u16 :: Word32 -> [Word8]
+u16 v = [fromIntegral (v .&. 0xFF), fromIntegral ((v `shiftR` 8) .&. 0xFF)]
+
+-- | Little-endian 32-bit value.
+u32 :: Word32 -> [Word8]
+u32 v =
+  [ fromIntegral (v .&. 0xFF)
+  , fromIntegral ((v `shiftR` 8) .&. 0xFF)
+  , fromIntegral ((v `shiftR` 16) .&. 0xFF)
+  , fromIntegral ((v `shiftR` 24) .&. 0xFF)
+  ]
+
+-- | Little-endian 64-bit value.
+u64 :: Word64 -> [Word8]
+u64 v = concatMap byteAt [0, 8, 16, 24, 32, 40, 48, 56]
+  where
+    byteAt :: Int -> [Word8]
+    byteAt s = [fromIntegral ((v `shiftR` s) .&. 0xFF)]
+
+-- | Little-endian 32-bit two's complement.
+i32 :: Int32 -> [Word8]
+i32 v = u32 (fromIntegral v)
+
+-- | Little-endian 64-bit two's complement.
+i64 :: Int64 -> [Word8]
+i64 v = u64 (fromIntegral v)
+
+-- | Align a value up to a power-of-two boundary.
+alignUp :: Word32 -> Word32 -> Word32
+alignUp v a = ((v + a - 1) `div` a) * a
+
+-- ---------------------------------------------------------- heap builder
+
+-- | Interning heaps for @#Strings@, @#US@ and @#Blob@. Offsets start
+-- at 1: index/offset 0 is the reserved empty entry of each heap.
+data HeapB = HeapB
+  { hbStrMap :: Map.Map String Word32
+  , hbStrNext :: Word32
+  , hbUSMap :: Map.Map String Word32
+  , hbUSNext :: Word32
+  , hbBlobMap :: Map.Map [Word8] Word32
+  , hbBlobNext :: Word32
+  } deriving (Show)
+
+-- | Empty heaps (offset 1 is free; 0 is the empty entry).
+emptyHeapB :: HeapB
+emptyHeapB = HeapB Map.empty emptyHeapStart Map.empty emptyHeapStart
+  Map.empty emptyHeapStart
+
+-- | Intern a @#Strings@ entry (UTF-8, NUL-terminated).
+internStr :: String -> HeapB -> (Word32, HeapB)
+internStr s hb = case Map.lookup s (hbStrMap hb) of
+  Just off -> (off, hb)
+  Nothing ->
+    let off = hbStrNext hb
+        size = fromIntegral (length (encodeUtf8 s) + 1) :: Word32
+    in (off, hb { hbStrMap = Map.insert s off (hbStrMap hb)
+                , hbStrNext = off + size
+                })
+
+-- | Intern a @#US@ entry (compressed length of UTF-16LE bytes + 1,
+-- then the bytes, then a 0/1 trailer byte per ECMA-335 II.24.2.4).
+internUS :: String -> HeapB -> (Word32, HeapB)
+internUS s hb = case Map.lookup s (hbUSMap hb) of
+  Just off -> (off, hb)
+  Nothing ->
+    let units = encodeUtf16LE s
+        n = fromIntegral (length units) :: Word32
+        entry = encodeCompressedUInt (n + 1) ++ units
+          ++ [if even (length units) then 0x00 else 0x01]
+        off = hbUSNext hb
+    in (off, hb { hbUSMap = Map.insert s off (hbUSMap hb)
+                , hbUSNext = off + fromIntegral (length entry)
+                })
+
+-- | Intern a @#Blob@ entry (compressed length prefix).
+internBlob :: [Word8] -> HeapB -> (Word32, HeapB)
+internBlob bs hb = case Map.lookup bs (hbBlobMap hb) of
+  Just off -> (off, hb)
+  Nothing ->
+    let entry = encodeCompressedUInt (fromIntegral (length bs)) ++ bs
+        off = hbBlobNext hb
+    in (off, hb { hbBlobMap = Map.insert bs off (hbBlobMap hb)
+                , hbBlobNext = off + fromIntegral (length entry)
+                })
+
+-- | Materialize a heap image: @total@ bytes with the offset-0 entry
+-- zero-filled and each interned entry splatted at its offset. Gaps
+-- cannot occur (offsets were allocated densely), but any gap reads as
+-- zero, matching the heap readers.
+materialize :: Word32 -> [(Word32, [Word8])] -> [Word8]
+materialize total entries = go 0 (sortBy (comparing fst) entries)
+  where
+    go :: Word32 -> [(Word32, [Word8])] -> [Word8]
+    go pos [] = replicate (fromIntegral (total - pos)) 0x00
+    go pos ((off, bs) : rest) =
+      replicate (fromIntegral (off - pos)) 0x00 ++ bs
+        ++ go (off + fromIntegral (length bs)) rest
+
+-- | @#Strings@ heap entries: UTF-8 plus NUL terminator.
+stringEntries :: HeapB -> [(Word32, [Word8])]
+stringEntries hb =
+  [(off, encodeUtf8 s ++ [0x00]) | (s, off) <- Map.toList (hbStrMap hb)]
+
+-- | @#US@ heap entries: compressed length, UTF-16LE, trailer byte.
+usEntries :: HeapB -> [(Word32, [Word8])]
+usEntries hb = [(off, entry s) | (s, off) <- Map.toList (hbUSMap hb)]
+  where
+    entry :: String -> [Word8]
+    entry s =
+      let units = encodeUtf16LE s
+      in encodeCompressedUInt (fromIntegral (length units) + 1)
+        ++ units ++ [if even (length units) then 0x00 else 0x01]
+
+-- | @#Blob@ heap entries: compressed length prefix plus raw bytes.
+blobEntries :: HeapB -> [(Word32, [Word8])]
+blobEntries hb =
+  [(off, encodeCompressedUInt (fromIntegral (length bs)) ++ bs)
+    | (bs, off) <- Map.toList (hbBlobMap hb)]
+
+-- ------------------------------------------------------------ checking
+
+-- | Refuse with a @CilDllWriter:@-prefixed message unless @True@.
+check :: Bool -> String -> Either String ()
+check True _ = Right ()
+check False msg = Left ("CilDllWriter: " ++ msg)
+
+-- | Framework type references for primitives that may appear in
+-- instruction type-token positions (@box int32@ etc.).
+sysInt32, sysInt64, sysSingle, sysDouble :: CilTypeRef
+sysInt32 = CilTypeRef (Just mscorlibName) "System" "Int32"
+sysInt64 = CilTypeRef (Just mscorlibName) "System" "Int64"
+sysSingle = CilTypeRef (Just mscorlibName) "System" "Single"
+sysDouble = CilTypeRef (Just mscorlibName) "System" "Double"
+
+-- | More primitive token refs.
+sysBoolean, sysChar, sysString, sysTitleAttr :: CilTypeRef
+sysBoolean = CilTypeRef (Just mscorlibName) "System" "Boolean"
+sysChar = CilTypeRef (Just mscorlibName) "System" "Char"
+sysString = CilTypeRef (Just mscorlibName) "System" "String"
+sysTitleAttr =
+  CilTypeRef (Just mscorlibName) "System.Reflection" "AssemblyTitleAttribute"
+
+-- | Full name of a type definition.
+typeFullName :: CilTypeDef -> (String, String)
+typeFullName td = (tdNamespace td, tdName td)
+
+-- | Method lookup key: (namespace, type, method).
+methodKey :: CilTypeDef -> CilMethod -> (String, String, String)
+methodKey td m = (tdNamespace td, tdName td, metName m)
+
+-- | Field lookup key: (namespace, type, field).
+fieldKey :: CilTypeDef -> CilField -> (String, String, String)
+fieldKey td f = (tdNamespace td, tdName td, fldName f)
+
+-- | All 'CilTypeRef' occurrences in a type tree, preorder.
+walkType :: CilType -> [CilTypeRef]
+walkType ty = case ty of
+  TClass r -> [r]
+  TValueType r -> [r]
+  TSzArray e -> walkType e
+  TGenericInst h args -> walkType h ++ concatMap walkType args
+  _ -> []
+
+-- | References that must exist as TypeRef rows because a type appears
+-- in an instruction type-token position. Primitives map to their
+-- @System.*@ boxes; 'TSzArray' needs its element token (@newarr@).
+tokenRefsOf :: CilType -> [CilTypeRef]
+tokenRefsOf ty = case ty of
+  TVoid -> []
+  TInt32 -> [sysInt32]
+  TInt64 -> [sysInt64]
+  TFloat32 -> [sysSingle]
+  TFloat64 -> [sysDouble]
+  TBool -> [sysBoolean]
+  TChar -> [sysChar]
+  TString -> [sysString]
+  TObject -> [CilTypeRef (Just mscorlibName) "System" "Object"]
+  TClass r -> [r]
+  TValueType r -> [r]
+  TSzArray e -> tokenRefsOf e
+  TGenericInst h args -> walkType h ++ concatMap walkType args
+  TMVar _ -> []
+
+-- | True for types that need a TypeSpec row in token position.
+isCompoundType :: CilType -> Bool
+isCompoundType ty = case ty of
+  TGenericInst _ _ -> True
+  TSzArray _ -> True
+  _ -> False
+
+-- | All 'TMVar' indexes occurring in a type tree.
+walkMVars :: CilType -> [Word32]
+walkMVars ty = case ty of
+  TSzArray e -> walkMVars e
+  TGenericInst h args -> walkMVars h ++ concatMap walkMVars args
+  TMVar i -> [i]
+  _ -> []
+
+-- | True when no 'TMVar' occurs anywhere in the type.
+noMVars :: CilType -> Bool
+noMVars = null . walkMVars
+
+-- | First-occurrence-order deduplication (deterministic).
+dedup :: Ord a => [a] -> [a]
+dedup = go Set.empty
+  where
+    go :: Ord a => Set.Set a -> [a] -> [a]
+    go _ [] = []
+    go seen (x : xs)
+      | Set.member x seen = go seen xs
+      | otherwise = x : go (Set.insert x seen) xs
+
+-- | Validate the assembly shape: names, versions, duplicates,
+-- per-type/per-method checks. Returns the type map for callers.
+checkAssembly
+  :: CilAssembly
+  -> Either String (Map.Map (String, String) CilTypeDef)
+checkAssembly asm = do
+  check (not (null (caName asm))) "empty assembly name"
+  check (not (null (caTypes asm))) "empty type list"
+  checkVersion asm
+  let tds = caTypes asm
+      names = map typeFullName tds
+  check (length names == length (dedup names)) "duplicate type full name"
+  let typeMap = Map.fromList [(typeFullName td, td) | td <- tds]
+  mapM_ (checkType typeMap) tds
+  case caEntryPoint asm of
+    Nothing -> Right ()
+    Just ep -> checkEntryPoint typeMap ep
+  Right typeMap
+
+-- | Version components must fit in 16 bits (metadata @u16@ columns).
+checkVersion :: CilAssembly -> Either String ()
+checkVersion asm = mapM_ fits
+  [ ("major", verMajor v), ("minor", verMinor v)
+  , ("build", verBuild v), ("revision", verRevision v)
+  ]
+  where
+    v = caVersion asm
+    fits :: (String, Word32) -> Either String ()
+    fits (what, n) =
+      check (n <= 0xFFFF) ("bad assembly version " ++ what)
+
+-- | The entry point must name a defined static method.
+checkEntryPoint
+  :: Map.Map (String, String) CilTypeDef -> CilEntryPoint -> Either String ()
+checkEntryPoint typeMap ep = do
+  td <- maybe (Left ("CilDllWriter: unknown entry point type "
+      ++ epNamespace ep ++ "." ++ epType ep))
+    Right (Map.lookup (epNamespace ep, epType ep) typeMap)
+  m <- maybe (Left ("CilDllWriter: unknown entry point method "
+      ++ epMethod ep)) Right
+    (lookupMethod td (epMethod ep))
+  check (metStatic m) "entry point method must be static"
+
+-- | Look a method up by name in a type definition.
+lookupMethod :: CilTypeDef -> String -> Maybe CilMethod
+lookupMethod td name =
+  case filter (\m -> metName m == name) (tdMethods td) of
+    [m] -> Just m
+    _ -> Nothing
+
+-- | Look a field up by name in a type definition.
+lookupField :: CilTypeDef -> String -> Maybe CilField
+lookupField td name =
+  case filter (\f -> fldName f == name) (tdFields td) of
+    [f] -> Just f
+    _ -> Nothing
+
+-- | Validate one type definition and its members.
+checkType
+  :: Map.Map (String, String) CilTypeDef -> CilTypeDef -> Either String ()
+checkType typeMap td = do
+  check (not (null (tdName td)))
+    ("empty type name in namespace " ++ tdNamespace td)
+  check (not (null (tdMethods td)))
+    ("empty method list in type " ++ show (typeFullName td))
+  let mnames = map metName (tdMethods td)
+  check (length mnames == length (dedup mnames))
+    ("duplicate method name in type " ++ show (typeFullName td))
+  let fnames = map fldName (tdFields td)
+  check (length fnames == length (dedup fnames))
+    ("duplicate field name in type " ++ show (typeFullName td))
+  mapM_ checkField (tdFields td)
+  let localSet = Map.keysSet typeMap
+  mapM_ (checkMethod typeMap localSet td) (tdMethods td)
+
+-- | Field names must be non-empty and types non-void.
+checkField :: CilField -> Either String ()
+checkField f = do
+  check (not (null (fldName f))) "empty field name"
+  check (not (isVoidType (fldType f))) "void field type"
+
+-- | Validate one method: signature, locals, then every instruction.
+checkMethod
+  :: Map.Map (String, String) CilTypeDef
+  -> Set.Set (String, String)
+  -> CilTypeDef
+  -> CilMethod
+  -> Either String ()
+checkMethod typeMap localSet td m = do
+  check (not (null (metName m))) "empty method name"
+  mapM_ checkSigType (map snd (metParams m))
+  mapM_ checkSigType (map locType (metLocals m))
+  check (noMVars (metReturn m)) "mvar outside generic signature"
+  checkLabels (metBody m)
+  mapM_ (checkInstr typeMap localSet td m) (metBody m)
+  where
+    checkSigType :: CilType -> Either String ()
+    checkSigType t = do
+      check (not (isVoidType t)) "void type outside return position"
+      check (noMVars t) "mvar outside generic signature"
+
+-- | Label discipline: no duplicate definitions, every branch target
+-- defined, no dangling label at the end, no branch into nothing.
+checkLabels :: [CilInstr] -> Either String ()
+checkLabels body = do
+  let defs = [n | ILabel (Label n) <- body]
+  check (length defs == length (dedup defs)) "duplicate label"
+  let defSet = Set.fromList defs
+  mapM_ (checkTarget defSet) body
+  case reverse body of
+    (ILabel (Label n) : _) ->
+      Left ("CilDllWriter: dangling label " ++ n)
+    _ -> Right ()
+  where
+    checkTarget :: Set.Set String -> CilInstr -> Either String ()
+    checkTarget defSet instr = case instr of
+      IBr l -> need defSet l
+      IBrTrue l -> need defSet l
+      IBrFalse l -> need defSet l
+      IBeq l -> need defSet l
+      IBge l -> need defSet l
+      IBgeUn l -> need defSet l
+      IBgt l -> need defSet l
+      IBgtUn l -> need defSet l
+      IBle l -> need defSet l
+      IBleUn l -> need defSet l
+      IBlt l -> need defSet l
+      IBltUn l -> need defSet l
+      IBneUn l -> need defSet l
+      ISwitch ls -> mapM_ (need defSet) ls
+      IVolatile inner -> checkTarget defSet inner
+      ITail inner -> checkTarget defSet inner
+      _ -> Right ()
+    need :: Set.Set String -> Label -> Either String ()
+    need defSet (Label n) =
+      check (Set.member n defSet) ("unresolved branch label " ++ n)
+
+-- | Validate one instruction against its method context.
+checkInstr
+  :: Map.Map (String, String) CilTypeDef
+  -> Set.Set (String, String)
+  -> CilTypeDef
+  -> CilMethod
+  -> CilInstr
+  -> Either String ()
+checkInstr typeMap localSet td m instr =
+  let nargs = fromIntegral (length (metParams m))
+        + (if metStatic m then 0 else 1) :: Word32
+      nlocs = fromIntegral (length (metLocals m)) :: Word32
+      argOk n = check (n <= 0xFFFF) "argument index out of range"
+        >> check (n < nargs) "argument index out of range"
+      locOk n = check (n <= 0xFFFF) "local index out of range"
+        >> check (n < nlocs) "local index out of range"
+  in case instr of
+    ILabel _ -> Right ()
+    INop -> Right ()
+    ILdcI4 _ -> Right ()
+    ILdcI8 _ -> Right ()
+    ILdcR4 _ -> Right ()
+    ILdcR8 _ -> Right ()
+    ILdStr _ -> Right ()
+    ILdNull -> Right ()
+    ILdArg n -> argOk n
+    ILdLoc n -> locOk n
+    IStLoc n -> locOk n
+    IStArg n -> argOk n
+    ILdArgA n -> argOk n
+    ILdLocA n -> locOk n
+    ILdInd _ -> Right ()
+    IStInd _ -> Right ()
+    ILdFld site -> checkFieldSite typeMap localSet site
+    ILdFldA site -> checkFieldSite typeMap localSet site
+    IStFld site -> checkFieldSite typeMap localSet site
+    ILdSFld site -> checkFieldSite typeMap localSet site
+    IStSFld site -> checkFieldSite typeMap localSet site
+    INewObj site -> checkCallSite typeMap localSet True site
+    ICall site -> checkCallSite typeMap localSet False site
+    ICallVirt site -> do
+      check (csHasThis site) "callvirt needs an instance site"
+      checkCallSite typeMap localSet False site
+    IRet -> Right ()
+    IAdd -> Right ()
+    ISub -> Right ()
+    IMul -> Right ()
+    IDiv -> Right ()
+    IDivUn -> Right ()
+    IRem -> Right ()
+    IRemUn -> Right ()
+    IAnd -> Right ()
+    IOr -> Right ()
+    IXor -> Right ()
+    IShl -> Right ()
+    IShr -> Right ()
+    IShrUn -> Right ()
+    INeg -> Right ()
+    INot -> Right ()
+    ICeq -> Right ()
+    ICgt -> Right ()
+    ICgtUn -> Right ()
+    IClt -> Right ()
+    ICltUn -> Right ()
+    IConv _ -> Right ()
+    IBr _ -> Right ()
+    IBrTrue _ -> Right ()
+    IBrFalse _ -> Right ()
+    IBeq _ -> Right ()
+    IBge _ -> Right ()
+    IBgeUn _ -> Right ()
+    IBgt _ -> Right ()
+    IBgtUn _ -> Right ()
+    IBle _ -> Right ()
+    IBleUn _ -> Right ()
+    IBlt _ -> Right ()
+    IBltUn _ -> Right ()
+    IBneUn _ -> Right ()
+    ISwitch _ -> Right ()
+    IDup -> Right ()
+    IPop -> Right ()
+    IBox t -> checkTokenType t
+    IUnboxAny t -> checkTokenType t
+    ICastClass t -> checkTokenType t
+    IIsInst t -> checkTokenType t
+    INewArr t -> checkTokenType t
+    ILdLen -> Right ()
+    ILdElemA t -> checkTokenType t
+    ILdElem _ -> Right ()
+    IStElem _ -> Right ()
+    IThrow -> Right ()
+    IVolatile inner -> checkPrefix inner >> checkInstr typeMap localSet td m inner
+    ITail inner -> checkPrefix inner >> checkInstr typeMap localSet td m inner
+  where
+    checkPrefix :: CilInstr -> Either String ()
+    checkPrefix inner = case inner of
+      ILabel _ -> Left "CilDllWriter: prefix on label"
+      IVolatile _ -> Left "CilDllWriter: nested prefix"
+      ITail _ -> Left "CilDllWriter: nested prefix"
+      _ -> Right ()
+    checkTokenType :: CilType -> Either String ()
+    checkTokenType t =
+      check (not (isVoidType t)) "void type in token position"
+
+-- | Validate a field access site.
+checkFieldSite
+  :: Map.Map (String, String) CilTypeDef
+  -> Set.Set (String, String)
+  -> FieldRefSite
+  -> Either String ()
+checkFieldSite typeMap localSet site = do
+  check (not (null (frName site))) "empty field name"
+  check (not (isVoidType (frFieldType site))) "void field type"
+  case ctrAssembly (frType site) of
+    Nothing -> do
+      let key = (ctrNamespace (frType site), ctrName (frType site))
+      check (Set.member key localSet)
+        ("unknown local field parent " ++ show key)
+      td <- maybe (Left "CilDllWriter: internal error") Right
+        (Map.lookup key typeMap)
+      f <- maybe (Left ("CilDllWriter: unknown field " ++ frName site))
+        Right (lookupField td (frName site))
+      check (fldType f == frFieldType site) "field type mismatch"
+    Just ext ->
+      check (ext == mscorlibName) ("unsupported external assembly " ++ ext)
+
+-- | Validate a call site. @isNewObj@ selects @.ctor@ discipline.
+checkCallSite
+  :: Map.Map (String, String) CilTypeDef
+  -> Set.Set (String, String)
+  -> Bool
+  -> CallSite
+  -> Either String ()
+checkCallSite typeMap localSet isNewObj site = do
+  check (not (null (csMethod site))) "empty method name"
+  let genArgs = csGenericArgs site
+  checkSiteType True (csReturn site)
+  mapM_ (checkSiteType False) (csParams site ++ genArgs)
+  let mvars = concatMap walkMVars (csReturn site : csParams site)
+  if null genArgs
+    then check (null mvars) "mvar outside generic call"
+    else do
+      check (not isNewObj) "generic newobj unsupported"
+      mapM_ (\i -> check (i < fromIntegral (length genArgs))
+        "mvar index out of range") mvars
+  case ctrAssembly (csType site) of
+    Nothing -> do
+      check (null genArgs) "generic local call unsupported"
+      let key = (ctrNamespace (csType site), ctrName (csType site))
+      check (Set.member key localSet)
+        ("unknown local call target " ++ show key)
+      td <- maybe (Left "CilDllWriter: internal error") Right
+        (Map.lookup key typeMap)
+      let want = if isNewObj then ".ctor" else csMethod site
+      m <- maybe (Left ("CilDllWriter: unknown method " ++ want)) Right
+        (lookupMethod td want)
+      check (csHasThis site == not (metStatic m)) "hasThis mismatch"
+      check (length (csParams site) == length (metParams m))
+        "parameter count mismatch"
+      check (csReturn site == metReturn m) "return type mismatch"
+      whenNewObj site
+    Just ext -> do
+      check (ext == mscorlibName) ("unsupported external assembly " ++ ext)
+      whenNewObj site
+  where
+    checkSiteType :: Bool -> CilType -> Either String ()
+    checkSiteType isRet t = do
+      check (not (isVoidType t) || isRet)
+        "void type outside return position"
+      checkGenericArgs t
+    checkGenericArgs :: CilType -> Either String ()
+    checkGenericArgs t = case t of
+      TGenericInst _ args -> do
+        check (not (null args)) "empty generic instantiation"
+        mapM_ checkGenericArgs args
+      TSzArray e -> checkGenericArgs e
+      _ -> Right ()
+    whenNewObj :: CallSite -> Either String ()
+    whenNewObj s =
+      if isNewObj
+        then do
+          check (csMethod s == ".ctor") "newobj target must be .ctor"
+          check (isVoidType (csReturn s)) "newobj must return void"
+          check (csHasThis s) "newobj needs an instance site"
+        else Right ()
+
+-- --------------------------------------------- reference collection
+
+-- | A type in an instruction type-token position: its refs plus an
+-- optional TypeSpec need (compound operands).
+tokenPosRefs :: CilType -> ([CilTypeRef], [CilType])
+tokenPosRefs t =
+  (dedup (walkType t ++ tokenRefsOf t)
+  , [t | isCompoundType t])
+
+-- | Collect every referenced 'CilTypeRef' in deterministic traversal
+-- order: extends, fields, method signatures, locals, then body order.
+-- Local refs must name defined types; external refs must live in
+-- @mscorlib@. Returns the distinct refs plus compound types that need
+-- TypeSpec rows.
+collectRefs
+  :: CilAssembly
+  -> Map.Map (String, String) CilTypeDef
+  -> Either String ([CilTypeRef], [CilType])
+collectRefs asm typeMap = do
+  let localSet = Map.keysSet typeMap
+      tds = caTypes asm
+  check (all (definedLocal localSet) (filter isLocal (allRefs tds)))
+    "unknown local type reference"
+  check (all (supportedExt) (filter (not . isLocal) (allRefs tds)))
+    "unsupported external assembly"
+  Right (dedup (allRefs tds ++ [sysTitleAttr])
+        , dedup (allSpecs tds))
+  where
+    isLocal :: CilTypeRef -> Bool
+    isLocal r = ctrAssembly r == Nothing
+    definedLocal :: Set.Set (String, String) -> CilTypeRef -> Bool
+    definedLocal localSet r =
+      Set.member (ctrNamespace r, ctrName r) localSet
+    supportedExt :: CilTypeRef -> Bool
+    supportedExt r = ctrAssembly r == Just mscorlibName
+    allRefs :: [CilTypeDef] -> [CilTypeRef]
+    allRefs ds = concatMap refsOfType ds
+    refsOfType :: CilTypeDef -> [CilTypeRef]
+    refsOfType td =
+      tdExtends td : concatMap (walkType . fldType) (tdFields td)
+        ++ concatMap refsOfMethod (tdMethods td)
+    refsOfMethod :: CilMethod -> [CilTypeRef]
+    refsOfMethod m =
+      walkType (metReturn m)
+        ++ concatMap (walkType . snd) (metParams m)
+        ++ concatMap (walkType . locType) (metLocals m)
+        ++ concatMap refsOfInstr (metBody m)
+    refsOfInstr :: CilInstr -> [CilTypeRef]
+    refsOfInstr instr = case instr of
+      IBox t -> fst (tokenPosRefs t)
+      IUnboxAny t -> fst (tokenPosRefs t)
+      ICastClass t -> fst (tokenPosRefs t)
+      IIsInst t -> fst (tokenPosRefs t)
+      INewArr t -> fst (tokenPosRefs t)
+      ILdElemA t -> fst (tokenPosRefs t)
+      ILdFld site -> frType site : walkType (frFieldType site)
+      ILdFldA site -> frType site : walkType (frFieldType site)
+      IStFld site -> frType site : walkType (frFieldType site)
+      ILdSFld site -> frType site : walkType (frFieldType site)
+      IStSFld site -> frType site : walkType (frFieldType site)
+      INewObj site -> callRefs site
+      ICall site -> callRefs site
+      ICallVirt site -> callRefs site
+      IVolatile inner -> refsOfInstr inner
+      ITail inner -> refsOfInstr inner
+      _ -> []
+    callRefs :: CallSite -> [CilTypeRef]
+    callRefs site =
+      csType site : walkType (csReturn site)
+        ++ concatMap walkType (csParams site)
+        ++ concatMap walkType (csGenericArgs site)
+    allSpecs :: [CilTypeDef] -> [CilType]
+    allSpecs ds = concatMap specsOfType ds
+    specsOfType :: CilTypeDef -> [CilType]
+    specsOfType td = concatMap specsOfMethod (tdMethods td)
+    specsOfMethod :: CilMethod -> [CilType]
+    specsOfMethod m = concatMap specsOfInstr (metBody m)
+    specsOfInstr :: CilInstr -> [CilType]
+    specsOfInstr instr = case instr of
+      IBox t -> snd (tokenPosRefs t)
+      IUnboxAny t -> snd (tokenPosRefs t)
+      ICastClass t -> snd (tokenPosRefs t)
+      IIsInst t -> snd (tokenPosRefs t)
+      INewArr t -> snd (tokenPosRefs t)
+      ILdElemA t -> snd (tokenPosRefs t)
+      IVolatile inner -> specsOfInstr inner
+      ITail inner -> specsOfInstr inner
+      _ -> []
+
+-- ---------------------------------------------------------- link tables
+
+-- | ECMA-335 table numbers (II.22) for the tables we emit.
+tModule, tTypeRef, tTypeDef, tField :: Word32
+tModule = 0x00
+tTypeRef = 0x01
+tTypeDef = 0x02
+tField = 0x04
+
+-- | More table numbers.
+tMethodDef, tParam, tMemberRef, tCustomAttr :: Word32
+tMethodDef = 0x06
+tParam = 0x08
+tMemberRef = 0x0A
+tCustomAttr = 0x0C
+
+-- | Remaining table numbers.
+tStandAloneSig, tTypeSpec, tAssembly, tAssemblyRef, tMethodSpec :: Word32
+tStandAloneSig = 0x11
+tTypeSpec = 0x1B
+tAssembly = 0x20
+tAssemblyRef = 0x23
+tMethodSpec = 0x2B
+
+-- | Metadata token prefixes (high byte = table number).
+tokTypeDef, tokTypeRef, tokField, tokMethodDef :: Word32 -> Word32
+tokTypeDef r = 0x02000000 .|. r
+tokTypeRef r = 0x01000000 .|. r
+tokField r = 0x04000000 .|. r
+tokMethodDef r = 0x06000000 .|. r
+
+-- | More token constructors.
+tokMemberRef, tokTypeSpec, tokMethodSpec, tokStandAloneSig :: Word32 -> Word32
+tokMemberRef r = 0x0A000000 .|. r
+tokTypeSpec r = 0x1B000000 .|. r
+tokMethodSpec r = 0x2B000000 .|. r
+tokStandAloneSig r = 0x11000000 .|. r
+
+-- | User-string token: @0x70000000 | heap offset@.
+tokUserString :: Word32 -> Word32
+tokUserString off = 0x70000000 .|. off
+
+-- | Everything the body encoder needs: row/token maps and heaps.
+data Link = Link
+  { lkTypedefRow :: Map.Map (String, String) Word32
+  , lkMethodRow :: Map.Map (String, String, String) Word32
+  , lkFieldRow :: Map.Map (String, String, String) Word32
+  , lkTypeRefRow :: Map.Map CilTypeRef Word32
+  , lkMemberRefTok :: Map.Map (Word32, String, [Word8]) Word32
+  , lkMethodSpecTok :: Map.Map (Word32, [Word8]) Word32
+  , lkTypeSpecTok :: Map.Map [Word8] Word32
+  , lkStandAloneRow :: Map.Map [Word8] Word32
+  , lkUSOffset :: Map.Map String Word32
+  , lkHeap :: HeapB
+  , lkTypeMap :: Map.Map (String, String) CilTypeDef
+  } deriving (Show)
+
+-- | Build the 'TypeDefOrRef' resolver from the row maps.
+mkResolver :: Link -> TypeRefResolver
+mkResolver lk ref = case ctrAssembly ref of
+  Nothing -> case Map.lookup (ctrNamespace ref, ctrName ref)
+    (lkTypedefRow lk) of
+      Just row -> Right (TDORTypeDef row)
+      Nothing -> Left "CilDllWriter: unlinked local type"
+  Just _ -> case Map.lookup ref (lkTypeRefRow lk) of
+    Just row -> Right (TDORTypeRef row)
+    Nothing -> Left "CilDllWriter: unlinked external type"
+
+-- | Token for a type in instruction operand position. Compound types
+-- resolve through the TypeSpec table; primitives through their
+-- @System.*@ TypeRef rows.
+typeToken :: Link -> CilType -> Either String Word32
+typeToken lk ty = case ty of
+  TClass r -> refToken lk r
+  TValueType r -> refToken lk r
+  TInt32 -> refToken lk sysInt32
+  TInt64 -> refToken lk sysInt64
+  TFloat32 -> refToken lk sysSingle
+  TFloat64 -> refToken lk sysDouble
+  TBool -> refToken lk sysBoolean
+  TChar -> refToken lk sysChar
+  TString -> refToken lk sysString
+  TObject -> refToken lk (CilTypeRef (Just mscorlibName) "System" "Object")
+  TVoid -> Left "CilDllWriter: void has no type token"
+  TMVar _ -> Left "CilDllWriter: mvar has no type token"
+  TSzArray _ -> specToken lk ty
+  TGenericInst _ _ -> specToken lk ty
+  where
+    specToken :: Link -> CilType -> Either String Word32
+    specToken l t = do
+      blob <- encodeTypeSig (mkResolver l) t
+      maybe (Left "CilDllWriter: missing typespec") (Right . tokTypeSpec)
+        (Map.lookup blob (lkTypeSpecTok l))
+
+-- | TypeDef or TypeRef token for a 'CilTypeRef'.
+refToken :: Link -> CilTypeRef -> Either String Word32
+refToken lk ref = case ctrAssembly ref of
+  Nothing -> maybe (Left "CilDllWriter: unlinked local type")
+    (Right . tokTypeDef)
+    (Map.lookup (ctrNamespace ref, ctrName ref) (lkTypedefRow lk))
+  Just _ -> maybe (Left "CilDllWriter: unlinked external type")
+    (Right . tokTypeRef) (Map.lookup ref (lkTypeRefRow lk))
+
+-- | Method token for a call site: local MethodDef, external
+-- MemberRef, generic-external MethodSpec.
+callToken :: Link -> Bool -> CallSite -> Either String Word32
+callToken lk isNewObj site = case ctrAssembly (csType site) of
+  Nothing -> do
+    let key = (ctrNamespace (csType site), ctrName (csType site)
+              , if isNewObj then ".ctor" else csMethod site)
+    row <- maybe (Left "CilDllWriter: unlinked method") Right
+      (Map.lookup key (lkMethodRow lk))
+    Right (tokMethodDef row)
+  Just _ -> do
+    parent <- refToken lk (csType site)
+    -- ECMA-335 II.24.2.8 @MemberRefParent@: 3 tag bits, @TypeRef@ = 1.
+    let parentCoded = (parent .&. 0x00FFFFFF) `shiftL` 3 .|. 1
+    sig <- encodeMethodRefSig (mkResolver lk) (csHasThis site)
+      (fromIntegral (length (csGenericArgs site)))
+      (csReturn site) (csParams site)
+    mref <- maybe (Left "CilDllWriter: unlinked memberref") Right
+      (Map.lookup (parentCoded, csMethod site, sig) (lkMemberRefTok lk))
+    if null (csGenericArgs site)
+      then Right mref
+      else do
+        argBlobs <- mapM (encodeTypeSig (mkResolver lk))
+          (csGenericArgs site)
+        -- ECMA-335 II.23.2.15: @GENERICINST@ (0x0A) prefix, matching
+        -- the 'collectMethodSpecKeys' instantiation blobs.
+        let inst = 0x0A : encodeCompressedUInt
+              (fromIntegral (length (csGenericArgs site))) ++ concat argBlobs
+        maybe (Left "CilDllWriter: unlinked methodspec") Right
+          (Map.lookup (mref, inst) (lkMethodSpecTok lk))
+
+-- | Field token for a field access site.
+fieldToken :: Link -> FieldRefSite -> Either String Word32
+fieldToken lk site = case ctrAssembly (frType site) of
+  Nothing -> maybe (Left "CilDllWriter: unlinked field")
+    (Right . tokField)
+    (Map.lookup (ctrNamespace (frType site), ctrName (frType site)
+      , frName site) (lkFieldRow lk))
+  Just _ -> do
+    parent <- refToken lk (frType site)
+    -- ECMA-335 II.24.2.8 @MemberRefParent@: 3 tag bits, @TypeRef@ = 1.
+    let parentCoded = (parent .&. 0x00FFFFFF) `shiftL` 3 .|. 1
+    sig <- encodeFieldSig (mkResolver lk) (frFieldType site)
+    maybe (Left "CilDllWriter: unlinked memberref") Right
+      (Map.lookup (parentCoded, frName site, sig) (lkMemberRefTok lk))
+
+-- --------------------------------------------------- method bodies
+
+-- | Strip 'ILabel' pseudo-ops: label-to-instruction-index map plus the
+-- real instruction stream. Duplicate/dangling labels were refused in
+-- validation.
+stripLabels :: [CilInstr] -> (Map.Map String Int, [CilInstr])
+stripLabels body = go body 0 Map.empty []
+  where
+    go :: [CilInstr] -> Int -> Map.Map String Int -> [CilInstr]
+      -> (Map.Map String Int, [CilInstr])
+    go [] _ defs acc = (defs, reverse acc)
+    go (ILabel (Label n) : rest) idx defs acc =
+      go rest idx (Map.insert n idx defs) acc
+    go (instr : rest) idx defs acc = go rest (idx + 1) defs (instr : acc)
+
+-- | The branch targets of an instruction (unwrapped prefixes).
+branchTargets :: CilInstr -> [Label]
+branchTargets instr = case instr of
+  IBr l -> [l]
+  IBrTrue l -> [l]
+  IBrFalse l -> [l]
+  IBeq l -> [l]
+  IBge l -> [l]
+  IBgeUn l -> [l]
+  IBgt l -> [l]
+  IBgtUn l -> [l]
+  IBle l -> [l]
+  IBleUn l -> [l]
+  IBlt l -> [l]
+  IBltUn l -> [l]
+  IBneUn l -> [l]
+  ISwitch ls -> ls
+  IVolatile inner -> branchTargets inner
+  ITail inner -> branchTargets inner
+  _ -> []
+
+-- | True for the single-target conditional/unconditional branches
+-- (which have short forms); 'ISwitch' is always long.
+isShortBranch :: CilInstr -> Bool
+isShortBranch instr = case instr of
+  ISwitch _ -> False
+  IVolatile inner -> isShortBranch inner
+  ITail inner -> isShortBranch inner
+  _ -> not (null (branchTargets instr))
+
+-- | Encoded size of one instruction. @longs@ holds the indexes of
+-- branch instructions using the long form.
+instrSize :: Set.Set Int -> Int -> CilInstr -> Int
+instrSize longs idx instr = case strip instr of
+  ILabel _ -> 0
+  INop -> 1
+  ILdcI4 v
+    | v == -1 -> 1
+    | 0 <= v && v <= 8 -> 1
+    | -128 <= v && v <= 127 -> 2
+    | otherwise -> 5
+  ILdcI8 _ -> 9
+  ILdcR4 _ -> 5
+  ILdcR8 _ -> 9
+  ILdStr _ -> 5
+  ILdNull -> 1
+  ILdArg n -> argSize n
+  ILdLoc n -> argSize n
+  IStLoc n -> argSize n
+  IStArg n -> if n <= 0xFF then 2 else 4
+  ILdArgA n -> if n <= 0xFF then 2 else 4
+  ILdLocA n -> if n <= 0xFF then 2 else 4
+  ILdInd _ -> 1
+  IStInd _ -> 1
+  ILdFld _ -> 5
+  ILdFldA _ -> 5
+  IStFld _ -> 5
+  ILdSFld _ -> 5
+  IStSFld _ -> 5
+  INewObj _ -> 5
+  ICall _ -> 5
+  ICallVirt _ -> 5
+  IRet -> 1
+  IAdd -> 1
+  ISub -> 1
+  IMul -> 1
+  IDiv -> 1
+  IDivUn -> 1
+  IRem -> 1
+  IRemUn -> 1
+  IAnd -> 1
+  IOr -> 1
+  IXor -> 1
+  IShl -> 1
+  IShr -> 1
+  IShrUn -> 1
+  INeg -> 1
+  INot -> 1
+  ICeq -> 2
+  ICgt -> 2
+  ICgtUn -> 2
+  IClt -> 2
+  ICltUn -> 2
+  IConv _ -> 1
+  IBr _ -> branchSize
+  IBrTrue _ -> branchSize
+  IBrFalse _ -> branchSize
+  IBeq _ -> branchSize
+  IBge _ -> branchSize
+  IBgeUn _ -> branchSize
+  IBgt _ -> branchSize
+  IBgtUn _ -> branchSize
+  IBle _ -> branchSize
+  IBleUn _ -> branchSize
+  IBlt _ -> branchSize
+  IBltUn _ -> branchSize
+  IBneUn _ -> branchSize
+  ISwitch ls -> 5 + 4 * length ls
+  IDup -> 1
+  IPop -> 1
+  IBox _ -> 5
+  IUnboxAny _ -> 5
+  ICastClass _ -> 5
+  IIsInst _ -> 5
+  INewArr _ -> 5
+  ILdLen -> 1
+  ILdElemA _ -> 5
+  ILdElem _ -> 1
+  IStElem _ -> 1
+  IThrow -> 1
+  IVolatile inner -> 2 + instrSize longs idx inner
+  ITail inner -> 2 + instrSize longs idx inner
+  where
+    argSize :: Word32 -> Int
+    argSize n
+      | n <= 3 = 1
+      | n <= 0xFF = 2
+      | otherwise = 4
+    branchSize :: Int
+    branchSize = if Set.member idx longs then 5 else 2
+    strip :: CilInstr -> CilInstr
+    strip i = case i of
+      IVolatile inner -> strip inner
+      ITail inner -> strip inner
+      _ -> i
+
+-- | Resolve branch forms to a fixpoint: start all-short, grow the
+-- branches whose 1-byte delta does not reach, repeat. Growth is
+-- monotone, so this terminates after at most @n+1@ passes. Returns
+-- per-instruction offsets, sizes, and the long-form branch set.
+layoutSizes
+  :: [CilInstr] -> Map.Map String Int
+  -> Either String ([Int], [Int], Set.Set Int)
+layoutSizes real defs = go Set.empty 0
+  where
+    n = length real
+    go :: Set.Set Int -> Int -> Either String ([Int], [Int], Set.Set Int)
+    go longs iter = do
+      check (iter <= n + 1) "branch layout failed to converge"
+      let sizes = [instrSize longs idx i | (idx, i) <- zip [0 ..] real]
+          offsets = take n (scanl (+) 0 sizes)
+          grown = Set.fromList
+            [idx | (idx, i) <- zip [0 ..] real
+                 , isShortBranch i
+                 , not (fitsShort offsets idx i)]
+          longs' = Set.union longs grown
+      if longs' == longs
+        then Right (offsets, sizes, longs)
+        else go longs' (iter + 1)
+    fitsShort :: [Int] -> Int -> CilInstr -> Bool
+    fitsShort offsets idx instr =
+      all (targetFits offsets idx) (branchTargets instr)
+    targetFits :: [Int] -> Int -> Label -> Bool
+    targetFits offsets idx (Label name) =
+      case Map.lookup name defs of
+        Nothing -> True
+        Just t ->
+          let d = (offsets !! t) - (offsets !! idx + 2)
+          in -128 <= d && d <= 127
+
+-- | Encode one instruction to bytes (offsets/sizes from 'layoutSizes').
+encodeInstr
+  :: Link -> [CilInstr] -> Map.Map String Int -> [Int] -> [Int]
+  -> Set.Set Int -> Int -> CilInstr
+  -> Either String [Word8]
+encodeInstr lk real defs offsets sizes longs idx instr = case instr of
+  ILabel _ -> Right []
+  INop -> Right [0x00]
+  ILdcI4 v
+    | v == -1 -> Right [0x15]
+    | 0 <= v && v <= 8 -> Right [0x16 + fromIntegral v]
+    | -128 <= v && v <= 127 -> Right [0x1F, fromIntegral v]
+    | otherwise -> Right (0x20 : i32 v)
+  ILdcI8 v -> Right (0x21 : i64 v)
+  ILdcR4 v -> Right (0x22 : u32 (castFloatToWord32 v))
+  ILdcR8 v -> Right (0x23 : u64 (castDoubleToWord64 v))
+  ILdStr s -> do
+    off <- maybe (Left "CilDllWriter: missing user string") Right
+      (Map.lookup s (lkUSOffset lk))
+    Right (0x72 : u32 (tokUserString off))
+  ILdNull -> Right [0x14]
+  ILdArg v -> Right (encArg 0x02 0x0E [0xFE, 0x09] v)
+  ILdLoc v -> Right (encArg 0x06 0x11 [0xFE, 0x0C] v)
+  IStLoc v -> Right (encArg 0x0A 0x13 [0xFE, 0x0E] v)
+  IStArg v -> Right (encArgS 0x10 [0xFE, 0x0B] v)
+  ILdArgA v -> Right (encArgS 0x0F [0xFE, 0x0A] v)
+  ILdLocA v -> Right (encArgS 0x12 [0xFE, 0x0D] v)
+  ILdInd k -> Right [encInd k]
+  IStInd k -> Right [encStInd k]
+  ILdFld site -> (0x7B :) . u32 <$> fieldToken lk site
+  ILdFldA site -> (0x7C :) . u32 <$> fieldToken lk site
+  IStFld site -> (0x7D :) . u32 <$> fieldToken lk site
+  ILdSFld site -> (0x7E :) . u32 <$> fieldToken lk site
+  IStSFld site -> (0x80 :) . u32 <$> fieldToken lk site
+  INewObj site -> (0x73 :) . u32 <$> callToken lk True site
+  ICall site -> (0x28 :) . u32 <$> callToken lk False site
+  ICallVirt site -> (0x6F :) . u32 <$> callToken lk False site
+  IRet -> Right [0x2A]
+  IAdd -> Right [0x58]
+  ISub -> Right [0x59]
+  IMul -> Right [0x5A]
+  IDiv -> Right [0x5B]
+  IDivUn -> Right [0x5C]
+  IRem -> Right [0x5D]
+  IRemUn -> Right [0x5E]
+  IAnd -> Right [0x5F]
+  IOr -> Right [0x60]
+  IXor -> Right [0x61]
+  IShl -> Right [0x62]
+  IShr -> Right [0x63]
+  IShrUn -> Right [0x64]
+  INeg -> Right [0x65]
+  INot -> Right [0x66]
+  ICeq -> Right [0xFE, 0x01]
+  ICgt -> Right [0xFE, 0x02]
+  ICgtUn -> Right [0xFE, 0x03]
+  IClt -> Right [0xFE, 0x04]
+  ICltUn -> Right [0xFE, 0x05]
+  IConv c -> Right [encConv c]
+  IBr l -> encBranch 0x2B 0x38 l
+  IBrTrue l -> encBranch 0x2D 0x3A l
+  IBrFalse l -> encBranch 0x2C 0x39 l
+  IBeq l -> encBranch 0x2E 0x3B l
+  IBge l -> encBranch 0x2F 0x3C l
+  IBgeUn l -> encBranch 0x34 0x41 l
+  IBgt l -> encBranch 0x30 0x3D l
+  IBgtUn l -> encBranch 0x35 0x42 l
+  IBle l -> encBranch 0x31 0x3E l
+  IBleUn l -> encBranch 0x36 0x43 l
+  IBlt l -> encBranch 0x32 0x3F l
+  IBltUn l -> encBranch 0x37 0x44 l
+  IBneUn l -> encBranch 0x33 0x40 l
+  ISwitch ls -> do
+    deltas <- mapM (switchDelta ls) ls
+    Right ([0x45] ++ u32 (fromIntegral (length ls)) ++ concatMap i32 deltas)
+  IDup -> Right [0x25]
+  IPop -> Right [0x26]
+  IBox t -> (0x8C :) . u32 <$> typeToken lk t
+  IUnboxAny t -> (0xA5 :) . u32 <$> typeToken lk t
+  ICastClass t -> (0x74 :) . u32 <$> typeToken lk t
+  IIsInst t -> (0x75 :) . u32 <$> typeToken lk t
+  INewArr t -> (0x8D :) . u32 <$> typeToken lk t
+  ILdLen -> Right [0x8E]
+  ILdElemA t -> (0x8F :) . u32 <$> typeToken lk t
+  ILdElem k -> Right [encLdElem k]
+  IStElem k -> Right [encStElem k]
+  IThrow -> Right [0x7A]
+  IVolatile inner -> (\bs -> 0xFE : 0x13 : bs) <$> recurse inner
+  ITail inner -> (\bs -> 0xFE : 0x14 : bs) <$> recurse inner
+  where
+    recurse :: CilInstr -> Either String [Word8]
+    recurse inner =
+      encodeInstr lk real defs offsets sizes longs idx inner
+    encArg :: Word8 -> Word8 -> [Word8] -> Word32 -> [Word8]
+    encArg base short full v
+      | v <= 3 = [base + fromIntegral v]
+      | v <= 0xFF = [short, fromIntegral v]
+      | otherwise = full ++ u16 v
+    encArgS :: Word8 -> [Word8] -> Word32 -> [Word8]
+    encArgS short full v
+      | v <= 0xFF = [short, fromIntegral v]
+      | otherwise = full ++ u16 v
+    encBranch :: Word8 -> Word8 -> Label -> Either String [Word8]
+    encBranch shortOp longOp (Label name) = do
+      t <- maybe (Left "CilDllWriter: missing label") Right
+        (Map.lookup name defs)
+      let endOff = offsets !! idx + sizes !! idx
+          delta = fromIntegral (offsets !! t - endOff) :: Int32
+      if Set.member idx longs
+        then Right (longOp : i32 delta)
+        else Right [shortOp, fromIntegral delta]
+    switchDelta :: [Label] -> Label -> Either String Int32
+    switchDelta _ (Label name) = do
+      t <- maybe (Left "CilDllWriter: missing label") Right
+        (Map.lookup name defs)
+      let endOff = offsets !! idx + sizes !! idx
+      Right (fromIntegral (offsets !! t - endOff))
+
+-- | Single-byte @ldind.*@ opcode (ECMA-335 III).
+encInd :: IndKind -> Word8
+encInd k = case k of
+  IndI1 -> 0x46
+  IndU1 -> 0x47
+  IndI2 -> 0x48
+  IndU2 -> 0x49
+  IndI4 -> 0x4A
+  IndU4 -> 0x4B
+  IndI8 -> 0x4C
+  IndI -> 0x4D
+  IndR4 -> 0x4E
+  IndR8 -> 0x4F
+  IndRef -> 0x50
+
+-- | Single-byte @stind.*@ opcode (ECMA-335 III).
+encStInd :: IndKind -> Word8
+encStInd k = case k of
+  IndI1 -> 0x52
+  IndU1 -> 0x52
+  IndI2 -> 0x53
+  IndU2 -> 0x53
+  IndI4 -> 0x54
+  IndU4 -> 0x54
+  IndI8 -> 0x55
+  IndI -> 0xDF
+  IndR4 -> 0x56
+  IndR8 -> 0x57
+  IndRef -> 0x51
+
+-- | Single-byte @conv.*@ opcode (ECMA-335 III).
+encConv :: ConvKind -> Word8
+encConv c = case c of
+  ConvI1 -> 0x67
+  ConvI2 -> 0x68
+  ConvI4 -> 0x69
+  ConvI8 -> 0x6A
+  ConvR4 -> 0x6B
+  ConvR8 -> 0x6C
+  ConvU4 -> 0x6D
+  ConvU8 -> 0x6E
+  ConvU2 -> 0xD1
+  ConvU1 -> 0xD2
+  ConvRUn -> 0x76
+
+-- | Single-byte @ldelem.*@ opcode (ECMA-335 III).
+encLdElem :: ElemKind -> Word8
+encLdElem k = case k of
+  ElemI1 -> 0x90
+  ElemU1 -> 0x91
+  ElemI2 -> 0x92
+  ElemU2 -> 0x93
+  ElemI4 -> 0x94
+  ElemU4 -> 0x95
+  ElemI8 -> 0x96
+  ElemI -> 0x97
+  ElemR4 -> 0x98
+  ElemR8 -> 0x99
+  ElemRef -> 0x9A
+
+-- | Single-byte @stelem.*@ opcode (ECMA-335 III).
+encStElem :: ElemKind -> Word8
+encStElem k = case k of
+  ElemI -> 0x9B
+  ElemI1 -> 0x9C
+  ElemU1 -> 0x9C
+  ElemI2 -> 0x9D
+  ElemU2 -> 0x9D
+  ElemI4 -> 0x9E
+  ElemU4 -> 0x9E
+  ElemI8 -> 0x9F
+  ElemR4 -> 0xA0
+  ElemR8 -> 0xA1
+  ElemRef -> 0xA2
+
+-- ------------------------------------------------- stack analysis
+
+-- | Stack effect of one instruction: @(pops, pushes, endsBlock)@.
+-- Prefixes are transparent. Call arities come from the site.
+stackEffect :: CilInstr -> (Int, Int, Bool)
+stackEffect instr = case instr of
+  ILabel _ -> (0, 0, False)
+  INop -> (0, 0, False)
+  ILdcI4 _ -> (0, 1, False)
+  ILdcI8 _ -> (0, 1, False)
+  ILdcR4 _ -> (0, 1, False)
+  ILdcR8 _ -> (0, 1, False)
+  ILdStr _ -> (0, 1, False)
+  ILdNull -> (0, 1, False)
+  ILdArg _ -> (0, 1, False)
+  ILdLoc _ -> (0, 1, False)
+  IStLoc _ -> (1, 0, False)
+  IStArg _ -> (1, 0, False)
+  ILdArgA _ -> (0, 1, False)
+  ILdLocA _ -> (0, 1, False)
+  ILdInd _ -> (1, 1, False)
+  IStInd _ -> (2, 0, False)
+  ILdFld _ -> (1, 1, False)
+  ILdFldA _ -> (1, 1, False)
+  IStFld _ -> (2, 0, False)
+  ILdSFld _ -> (0, 1, False)
+  IStSFld _ -> (1, 0, False)
+  INewObj site -> (length (csParams site), 1, False)
+  ICall site -> (callPops site, callPushes site, False)
+  ICallVirt site -> (callPops site, callPushes site, False)
+  IRet -> (0, 0, True)
+  IAdd -> (2, 1, False)
+  ISub -> (2, 1, False)
+  IMul -> (2, 1, False)
+  IDiv -> (2, 1, False)
+  IDivUn -> (2, 1, False)
+  IRem -> (2, 1, False)
+  IRemUn -> (2, 1, False)
+  IAnd -> (2, 1, False)
+  IOr -> (2, 1, False)
+  IXor -> (2, 1, False)
+  IShl -> (2, 1, False)
+  IShr -> (2, 1, False)
+  IShrUn -> (2, 1, False)
+  INeg -> (1, 1, False)
+  INot -> (1, 1, False)
+  ICeq -> (2, 1, False)
+  ICgt -> (2, 1, False)
+  ICgtUn -> (2, 1, False)
+  IClt -> (2, 1, False)
+  ICltUn -> (2, 1, False)
+  IConv _ -> (1, 1, False)
+  IBr _ -> (0, 0, True)
+  IBrTrue _ -> (1, 0, False)
+  IBrFalse _ -> (1, 0, False)
+  IBeq _ -> (2, 0, False)
+  IBge _ -> (2, 0, False)
+  IBgeUn _ -> (2, 0, False)
+  IBgt _ -> (2, 0, False)
+  IBgtUn _ -> (2, 0, False)
+  IBle _ -> (2, 0, False)
+  IBleUn _ -> (2, 0, False)
+  IBlt _ -> (2, 0, False)
+  IBltUn _ -> (2, 0, False)
+  IBneUn _ -> (2, 0, False)
+  ISwitch _ -> (1, 0, False)
+  IDup -> (1, 2, False)
+  IPop -> (1, 0, False)
+  IBox _ -> (1, 1, False)
+  IUnboxAny _ -> (1, 1, False)
+  ICastClass _ -> (1, 1, False)
+  IIsInst _ -> (1, 1, False)
+  INewArr _ -> (1, 1, False)
+  ILdLen -> (1, 1, False)
+  ILdElemA _ -> (2, 1, False)
+  ILdElem _ -> (2, 1, False)
+  IStElem _ -> (3, 0, False)
+  IThrow -> (1, 0, True)
+  IVolatile inner -> stackEffect inner
+  ITail inner -> stackEffect inner
+  where
+    callPops :: CallSite -> Int
+    callPops site = length (csParams site)
+      + (if csHasThis site then 1 else 0)
+    callPushes :: CallSite -> Int
+    callPushes site = if isVoidType (csReturn site) then 0 else 1
+
+-- | Forward dataflow over the real instruction stream: computes the
+-- maximum evaluation-stack depth and refuses underflow, unbalanced
+-- merges, bad @ret@ depth, and fall-through past the last
+-- instruction. Unreachable instructions still encode but are skipped.
+analyzeStack
+  :: CilMethod -> [CilInstr] -> Map.Map String Int -> Either String Int
+analyzeStack m real defs = go (Map.singleton 0 0) [0] 0
+  where
+    n = length real
+    hasRet = not (isVoidType (metReturn m))
+    go :: Map.Map Int Int -> [Int] -> Int -> Either String Int
+    go _ [] peak = Right peak
+    go depths (idx : work) peak
+      | idx < 0 || idx >= n = Left "CilDllWriter: bad branch target"
+      | otherwise = case Map.lookup idx depths of
+          Nothing -> go depths work peak
+          Just depth -> do
+            let instr = real !! idx
+                (pops, pushes, ends) = stackEffect instr
+            check (depth >= pops) "stack underflow"
+            let depthAfter = depth - pops
+                peak' = max peak (depthAfter + pushes)
+            case instr of
+              IRet -> do
+                check (depthAfter == (if hasRet then 1 else 0))
+                  "stack mismatch at ret"
+                go depths work peak'
+              IThrow -> go depths work peak'
+              IBr (Label t) -> jump t depthAfter peak'
+              IBrTrue (Label t) -> jumpFall t depthAfter peak'
+              IBrFalse (Label t) -> jumpFall t depthAfter peak'
+              IBeq (Label t) -> jumpFall t depthAfter peak'
+              IBge (Label t) -> jumpFall t depthAfter peak'
+              IBgeUn (Label t) -> jumpFall t depthAfter peak'
+              IBgt (Label t) -> jumpFall t depthAfter peak'
+              IBgtUn (Label t) -> jumpFall t depthAfter peak'
+              IBle (Label t) -> jumpFall t depthAfter peak'
+              IBleUn (Label t) -> jumpFall t depthAfter peak'
+              IBlt (Label t) -> jumpFall t depthAfter peak'
+              IBltUn (Label t) -> jumpFall t depthAfter peak'
+              IBneUn (Label t) -> jumpFall t depthAfter peak'
+              ISwitch ls -> do
+                (depths1, work1) <- mergeFall (idx + 1) depthAfter
+                (depths2, work2) <- mergeLabels ls depthAfter depths1 work1
+                go depths2 work2 peak'
+              _ | ends -> go depths work peak'
+                | otherwise -> do
+                    (depths1, work1) <-
+                      mergeFall (idx + 1) (depthAfter + pushes)
+                    go depths1 work1 peak'
+      where
+        jump :: String -> Int -> Int -> Either String Int
+        jump t d peakNow = do
+          (depths1, work1) <- mergeLabels [Label t] d depths work
+          go depths1 work1 peakNow
+        jumpFall :: String -> Int -> Int -> Either String Int
+        jumpFall t d peakNow = do
+          (depths1, work1) <- mergeFall (idx + 1) d
+          (depths2, work2) <- mergeLabels [Label t] d depths1 work1
+          go depths2 work2 peakNow
+        mergeFall :: Int -> Int -> Either String (Map.Map Int Int, [Int])
+        mergeFall target d
+          | target >= n =
+              Left "CilDllWriter: fall-through past last instruction"
+          | otherwise = mergeAt target d depths work
+        mergeLabels
+          :: [Label] -> Int -> Map.Map Int Int -> [Int]
+          -> Either String (Map.Map Int Int, [Int])
+        mergeLabels [] _ ds w = Right (ds, w)
+        mergeLabels (Label t : ts) d ds w = do
+          ti <- maybe (Left "CilDllWriter: missing label") Right
+            (Map.lookup t defs)
+          (ds1, w1) <- mergeAt ti d ds w
+          mergeLabels ts d ds1 w1
+        mergeAt
+          :: Int -> Int -> Map.Map Int Int -> [Int]
+          -> Either String (Map.Map Int Int, [Int])
+        mergeAt target d ds w = case Map.lookup target ds of
+          Nothing -> Right (Map.insert target d ds, target : w)
+          Just d0
+            | d0 == d -> Right (ds, w)
+            | otherwise -> Left "CilDllWriter: unbalanced stack at merge"
+
+-- | Encode one method: layout, bytes, computed maxStack (verified
+-- against 'metMaxStack' when pinned).
+encodeBody :: Link -> CilMethod -> Either String ([Word8], Int)
+encodeBody lk m = do
+  let (defs, real) = stripLabels (metBody m)
+  check (not (null real)) "empty method body"
+  (offsets, sizes, longs) <- layoutSizes real defs
+  bytes <- concat <$> mapM (encodeOne lk real defs offsets sizes longs)
+    (zip [0 ..] real)
+  peak <- analyzeStack m real defs
+  case metMaxStack m of
+    Nothing -> Right (bytes, peak)
+    Just h -> do
+      check (h == peak) "maxStack mismatch"
+      Right (bytes, peak)
+  where
+    encodeOne
+      :: Link -> [CilInstr] -> Map.Map String Int -> [Int] -> [Int]
+      -> Set.Set Int -> (Int, CilInstr) -> Either String [Word8]
+    encodeOne l realInstrs d o s ls (idx, instr) =
+      encodeInstr l realInstrs d o s ls idx instr
+
+-- ------------------------------------------------- model assembly
+
+-- | Everything derived from the validated assembly before byte
+-- emission: row assignments, signature blobs, heap contents.
+data Model = Model
+  { moTypedefRow :: Map.Map (String, String) Word32
+  , moTypeRefRow :: Map.Map CilTypeRef Word32
+  , moMethodRow :: Map.Map (String, String, String) Word32
+  , moFieldRow :: Map.Map (String, String, String) Word32
+  , moTypeDefs :: [CilTypeDef]
+  , moLink :: Link
+  , moAllMethods :: [(CilTypeDef, CilMethod)]
+  , moAllFields :: [(CilTypeDef, CilField)]
+  , moExternals :: [CilTypeRef]
+  , moMemberKeys :: [(Word32, String, [Word8])]
+  , moMethodSpecKeys :: [(Word32, [Word8])]
+  , moStandAloneBlobs :: [[Word8]]
+  , moTypeSpecBlobs :: [[Word8]]
+  , moMethodSigBlobs :: [[Word8]]
+  , moFieldSigBlobs :: [[Word8]]
+  , moCustomAttrBlob :: [Word8]
+  , moPktBlob :: [Word8]
+  , moHeap :: HeapB
+  } deriving (Show)
+
+-- | FNV-1a 64-bit content hash (non-cryptographic, deterministic).
+fnv1a64 :: [Word8] -> Word64
+fnv1a64 = foldl' step 14695981039346656037
+  where
+    step :: Word64 -> Word8 -> Word64
+    step h b = (h `xor` fromIntegral b) * 1099511628211
+
+-- | Build the model: rows, blobs, heaps. All traversals are
+-- definition order, so the result is deterministic.
+buildModel
+  :: CilAssembly
+  -> Map.Map (String, String) CilTypeDef
+  -> [CilTypeRef]
+  -> [CilType]
+  -> Either String Model
+buildModel asm typeMap refs specTypes = do
+  let tds = caTypes asm
+      typedefRow =
+        Map.fromList (zip (map typeFullName tds) [2 ..])
+      externals = [r | r <- refs, ctrAssembly r /= Nothing]
+      typeRefRow = Map.fromList (zip externals [1 ..])
+      allMethods = [(td, m) | td <- tds, m <- tdMethods td]
+      methodRow = Map.fromList
+        (zip (map (uncurry methodKey) allMethods) [1 ..])
+      allFields = [(td, f) | td <- tds, f <- tdFields td]
+      fieldRow = Map.fromList
+        (zip (map (uncurry fieldKey) allFields) [1 ..])
+      lk0 = Link typedefRow methodRow fieldRow typeRefRow Map.empty
+        Map.empty Map.empty Map.empty Map.empty emptyHeapB typeMap
+      resolver = mkResolver lk0
+  methodSigBlobs <- mapM (methodSig resolver) allMethods
+  fieldSigBlobs <- mapM (fieldSig resolver) allFields
+  memberKeys <- collectMemberKeys typeRefRow resolver allMethods
+  let memberRow = Map.fromList (zip memberKeys [1 ..])
+  methodSpecKeys <-
+    collectMethodSpecKeys typeRefRow memberRow resolver allMethods
+  standAloneBlobs <- mapM (standAlone resolver) allMethods
+  typeSpecBlobs <- mapM (encodeTypeSig resolver) specTypes
+  let customAttrBlob = encodeCustomAttributeString (caName asm)
+      pktBlob = [0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89]
+      strs = ["<Module>", caName asm, mscorlibName]
+        ++ concat
+          [[ctrNamespace r, ctrName r] | r <- externals]
+        ++ concat
+          [[tdNamespace td, tdName td] | td <- tds]
+        ++ [fldName f | (_, f) <- allFields]
+        ++ [metName m | (_, m) <- allMethods]
+        ++ [pn | (_, m) <- allMethods, (pn, _) <- metParams m
+               , not (null pn)]
+        ++ [kn | (_, kn, _) <- memberKeys]
+      usStrs = dedup
+        [s | (_, m) <- allMethods, s <- usOfBody (metBody m)]
+      blobs = methodSigBlobs ++ fieldSigBlobs
+        ++ [sig | (_, _, sig) <- memberKeys]
+        ++ dedup standAloneBlobs
+        ++ [inst | (_, inst) <- methodSpecKeys]
+        ++ sortBy compare typeSpecBlobs
+        ++ [customAttrBlob, pktBlob]
+      hb = foldl' internOne emptyHeapB (map Left strs ++ map Right usStrs)
+        `internBlobs` blobs
+      saBlobs = dedup standAloneBlobs
+      tsBlobs = sortBy compare (dedup typeSpecBlobs)
+      lk = Link typedefRow methodRow fieldRow typeRefRow
+        (Map.map tokMemberRef memberRow)
+        (Map.map tokMethodSpec
+          (Map.fromList (zip methodSpecKeys [1 ..])))
+        (Map.map tokTypeSpec (Map.fromList (zip tsBlobs [1 ..])))
+        (Map.fromList (zip saBlobs [1 ..]))
+        (hbUSMap hb) hb typeMap
+  Right Model
+    { moTypedefRow = typedefRow
+    , moTypeRefRow = typeRefRow
+    , moMethodRow = methodRow
+    , moFieldRow = fieldRow
+    , moTypeDefs = tds
+    , moLink = lk
+    , moAllMethods = allMethods
+    , moAllFields = allFields
+    , moExternals = externals
+    , moMemberKeys = memberKeys
+    , moMethodSpecKeys = methodSpecKeys
+    , moStandAloneBlobs = dedup standAloneBlobs
+    , moTypeSpecBlobs = sortBy compare (dedup typeSpecBlobs)
+    , moMethodSigBlobs = methodSigBlobs
+    , moFieldSigBlobs = fieldSigBlobs
+    , moCustomAttrBlob = customAttrBlob
+    , moPktBlob = pktBlob
+    , moHeap = hb
+    }
+  where
+    methodSig
+      :: TypeRefResolver -> (CilTypeDef, CilMethod) -> Either String [Word8]
+    methodSig resolver (_, m) =
+      encodeMethodDefSig resolver (not (metStatic m)) 0
+        (metReturn m) (map snd (metParams m))
+    fieldSig
+      :: TypeRefResolver -> (CilTypeDef, CilField) -> Either String [Word8]
+    fieldSig resolver (_, f) = encodeFieldSig resolver (fldType f)
+    standAlone
+      :: TypeRefResolver -> (CilTypeDef, CilMethod) -> Either String [Word8]
+    standAlone resolver (_, m) =
+      encodeLocalVarSig resolver (metLocals m)
+    internOne :: HeapB -> Either String String -> HeapB
+    internOne hb item = case item of
+      Left s -> snd (internStr s hb)
+      Right s -> snd (internUS s hb)
+    internBlobs :: HeapB -> [[Word8]] -> HeapB
+    internBlobs = foldl' (\hb bs -> snd (internBlob bs hb))
+
+-- | User strings in a body, traversal order (through prefixes).
+usOfBody :: [CilInstr] -> [String]
+usOfBody = concatMap usOf
+  where
+    usOf :: CilInstr -> [String]
+    usOf instr = case instr of
+      ILdStr s -> [s]
+      IVolatile inner -> usOf inner
+      ITail inner -> usOf inner
+      _ -> []
+
+-- | MemberRef keys in body-traversal order plus the custom-attribute
+-- constructor: (parent coded MemberRefParent, name, signature blob).
+collectMemberKeys
+  :: Map.Map CilTypeRef Word32
+  -> TypeRefResolver
+  -> [(CilTypeDef, CilMethod)]
+  -> Either String [(Word32, String, [Word8])]
+collectMemberKeys typeRefRow resolver allMethods = do
+  keys <- concat <$> mapM keysOfMethod allMethods
+  attrSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
+  let attrParent = case Map.lookup sysTitleAttr typeRefRow of
+        Just row -> (row `shiftL` 3) .|. 1
+        Nothing -> 0
+  check (attrParent /= 0) "missing assembly attribute parent"
+  Right (dedup (keys ++ [(attrParent, ".ctor", attrSig)]))
+  where
+    keysOfMethod
+      :: (CilTypeDef, CilMethod) -> Either String [(Word32, String, [Word8])]
+    keysOfMethod (_, m) = concat <$> mapM keysOf (metBody m)
+    keysOf :: CilInstr -> Either String [(Word32, String, [Word8])]
+    keysOf instr = case instr of
+      INewObj site -> siteKey site
+      ICall site -> siteKey site
+      ICallVirt site -> siteKey site
+      ILdFld site -> fieldKeyOf site
+      ILdFldA site -> fieldKeyOf site
+      IStFld site -> fieldKeyOf site
+      ILdSFld site -> fieldKeyOf site
+      IStSFld site -> fieldKeyOf site
+      IVolatile inner -> keysOf inner
+      ITail inner -> keysOf inner
+      _ -> Right []
+    siteKey :: CallSite -> Either String [(Word32, String, [Word8])]
+    siteKey site = case ctrAssembly (csType site) of
+      Nothing -> Right []
+      Just _ -> do
+        parent <- parentCoded (csType site)
+        sig <- encodeMethodRefSig resolver (csHasThis site)
+          (fromIntegral (length (csGenericArgs site)))
+          (csReturn site) (csParams site)
+        Right [(parent, csMethod site, sig)]
+    fieldKeyOf :: FieldRefSite -> Either String [(Word32, String, [Word8])]
+    fieldKeyOf site = case ctrAssembly (frType site) of
+      Nothing -> Right []
+      Just _ -> do
+        parent <- parentCoded (frType site)
+        sig <- encodeFieldSig resolver (frFieldType site)
+        Right [(parent, frName site, sig)]
+    parentCoded :: CilTypeRef -> Either String Word32
+    parentCoded ref = case Map.lookup ref typeRefRow of
+      Just row -> Right ((row `shiftL` 3) .|. 1)
+      Nothing -> Left "CilDllWriter: unlinked memberref parent"
+
+-- | MethodSpec keys: (memberref token, instantiation blob), sorted by
+-- (token, blob) per the sorted-tables rule.
+collectMethodSpecKeys
+  :: Map.Map CilTypeRef Word32
+  -> Map.Map (Word32, String, [Word8]) Word32
+  -> TypeRefResolver
+  -> [(CilTypeDef, CilMethod)]
+  -> Either String [(Word32, [Word8])]
+collectMethodSpecKeys typeRefRow memberRow resolver allMethods = do
+  keys <- concat <$> mapM keysOfMethod allMethods
+  Right (sortBy compare (dedup keys))
+  where
+    keysOfMethod
+      :: (CilTypeDef, CilMethod) -> Either String [(Word32, [Word8])]
+    keysOfMethod (_, m) = concat <$> mapM keysOf (metBody m)
+    keysOf :: CilInstr -> Either String [(Word32, [Word8])]
+    keysOf instr = case instr of
+      INewObj site -> specKey site
+      ICall site -> specKey site
+      ICallVirt site -> specKey site
+      IVolatile inner -> keysOf inner
+      ITail inner -> keysOf inner
+      _ -> Right []
+    specKey :: CallSite -> Either String [(Word32, [Word8])]
+    specKey site
+      | null (csGenericArgs site) = Right []
+      | otherwise = case ctrAssembly (csType site) of
+          Nothing -> Right []
+          Just _ -> do
+            row <- maybe (Left "CilDllWriter: unlinked typeref") Right
+              (Map.lookup (csType site) typeRefRow)
+            let parent = (row `shiftL` 3) .|. 1
+            sig <- encodeMethodRefSig resolver (csHasThis site)
+              (fromIntegral (length (csGenericArgs site)))
+              (csReturn site) (csParams site)
+            mrefRow <- maybe
+              (Left "CilDllWriter: unlinked methodspec parent") Right
+              (Map.lookup (parent, csMethod site, sig) memberRow)
+            argBlobs <- mapM (encodeTypeSig resolver) (csGenericArgs site)
+            -- ECMA-335 II.23.2.15: a MethodSpec instantiation blob is
+            -- @GENERICINST@ (0x0A), the argument count, then the types.
+            let inst = 0x0A : encodeCompressedUInt
+                  (fromIntegral (length (csGenericArgs site))) ++ concat argBlobs
+            Right [(tokMemberRef mrefRow, inst)]
+
+-- ------------------------------------------------- table emission
+
+-- | A 2-byte table/coded index (all our tables stay small).
+coded16 :: Word32 -> Either String [Word8]
+coded16 v = do
+  check (v <= 0xFFFF) "table index overflow"
+  Right (u16 v)
+
+-- | TypeDef flags: Public/Sealed/Abstract (class semantics = 0).
+typeDefFlags :: CilTypeDef -> Word32
+typeDefFlags td =
+  (if tdPublic td then 0x00000001 else 0x00000000)
+    .|. (if tdSealed td then 0x00000100 else 0x00000000)
+    .|. (if tdAbstract td then 0x00000080 else 0x00000000)
+
+-- | Field flags: visibility, Static, InitOnly.
+fieldFlags :: CilField -> Word32
+fieldFlags f =
+  (if fldPublic f then 0x0006 else 0x0001)
+    .|. (if fldStatic f then 0x0010 else 0x0000)
+    .|. (if fldInitOnly f then 0x0020 else 0x0000)
+
+-- | Method flags: visibility, HideBySig, Static, Virtual/NewSlot,
+-- SpecialName/RTSpecialName for @.ctor@/@.cctor@.
+methodFlags :: CilMethod -> Word32
+methodFlags m =
+  (if metPublic m then 0x0006 else 0x0001)
+    .|. 0x0080
+    .|. (if metStatic m then 0x0010 else 0x0000)
+    .|. (if metVirtual m then 0x0040 .|. 0x0100 else 0x0000)
+    .|. (if metName m == ".ctor" || metName m == ".cctor"
+      then 0x0800 .|. 0x1000 else 0x0000)
+
+-- | Look up an interned @#Strings@ offset (total: interned above).
+heapStr :: HeapB -> String -> Either String Word32
+heapStr hb s = maybe (Left "CilDllWriter: missing string") Right
+  (Map.lookup s (hbStrMap hb))
+
+-- | Look up an interned @#Blob@ offset (total: interned above).
+heapBlob :: HeapB -> [Word8] -> Either String Word32
+heapBlob hb b = maybe (Left "CilDllWriter: missing blob") Right
+  (Map.lookup b (hbBlobMap hb))
+
+-- | Emit all metadata tables. @rvas@ runs parallel to
+-- 'moAllMethods'. Returns the @#~@ stream bytes.
+emitTables :: CilAssembly -> Model -> [Word32] -> Either String [Word8]
+emitTables asm model rvas = do
+  let hb = moHeap model
+      asmName = caName asm
+      fldStarts = starts (moAllFields model) (moTypeDefs model)
+      methStarts = starts (moAllMethods model) (moTypeDefs model)
+      paramStarts = init (scanl (+) 1
+        [length (metParams (snd pr)) | pr <- moAllMethods model])
+  strModule <- heapStr hb "<Module>"
+  check (length (moAllMethods model) == length rvas) "internal error"
+  check (length (moAllMethods model) == length (moMethodSigBlobs model))
+    "internal error"
+  check (length (moAllFields model) == length (moFieldSigBlobs model))
+    "internal error"
+  typedefRows <- mapM typedefRowBytes
+    (zip3 (moTypeDefs model) fldStarts methStarts)
+  let moduleRowBytes =
+        u32 0 ++ u32 strModule ++ u32 0 ++ u16 0 ++ u16 1 ++ u16 1
+  typerefRows <- mapM typerefRowBytes (moExternals model)
+  fieldRows <- mapM fieldRowBytes (zip (moAllFields model)
+    (moFieldSigBlobs model))
+  methodRows <- mapM methodRowBytes
+    (zip3 (moAllMethods model) (moMethodSigBlobs model)
+      (zip rvas paramStarts))
+  paramRows <- mapM paramRowBytes (moAllMethods model)
+  memberRows <- mapM memberRowBytes (moMemberKeys model)
+  customRows <- customAttrRowBytes
+  saRows <- mapM (heapBlob hb) (moStandAloneBlobs model)
+  tsRows <- mapM (heapBlob hb) (moTypeSpecBlobs model)
+  pktIdx <- heapBlob hb (moPktBlob model)
+  asmNameIdx <- heapStr hb asmName
+  mscorlibIdx <- heapStr hb mscorlibName
+  msRows <- mapM methodSpecRowBytes (moMethodSpecKeys model)
+  let tables =
+        [ (tModule, [u16 0 ++ u32 strModule ++ u32 1 ++ u32 0 ++ u32 0])
+        , (tTypeRef, typerefRows)
+        , (tTypeDef, moduleRowBytes : typedefRows)
+        , (tField, fieldRows)
+        , (tMethodDef, methodRows)
+        , (tParam, concat paramRows)
+        , (tMemberRef, memberRows)
+        , (tCustomAttr, customRows)
+        , (tStandAloneSig, map u32 saRows)
+        , (tTypeSpec, map u32 tsRows)
+        , (tAssembly, [assemblyRowBytes asmNameIdx])
+        , (tAssemblyRef, [assemblyRefRowBytes mscorlibIdx pktIdx])
+        , (tMethodSpec, msRows)
+        ]
+      present = [(n, rows) | (n, rows) <- tables, not (null rows)]
+  mapM_ (checkCount . length . snd) present
+  let valid = foldl' (\mask (n, _) -> mask .|. bit (fromIntegral n))
+        (0 :: Word64) present
+      sorted = bit (fromIntegral tCustomAttr) :: Word64
+      counts = concatMap (\(_, rows) -> u32 (fromIntegral (length rows)))
+        present
+      body = concat (concatMap snd present)
+  Right (u32 0 ++ [0x02, 0x00] ++ [0x07] ++ [0x00]
+    ++ u64 valid ++ u64 sorted ++ counts ++ body)
+  where
+    checkCount :: Int -> Either String ()
+    checkCount c = check (c <= 0x3FFF) "table too large"
+    starts :: [(CilTypeDef, b)] -> [CilTypeDef] -> [Int]
+    starts members typedefs = init (scanl (+) 1
+      [length [() | (td', _) <- members
+                  , typeFullName td' == typeFullName td]
+        | td <- typedefs])
+    typedefRowBytes :: (CilTypeDef, Int, Int) -> Either String [Word8]
+    typedefRowBytes (td, fl0, ml0) = do
+      let hb = moHeap model
+      extCoded <- encodeTypeDefOrRef
+        (if ctrAssembly (tdExtends td) == Nothing
+          then case Map.lookup
+            (ctrNamespace (tdExtends td), ctrName (tdExtends td))
+            (moTypedefRow model) of
+              Just row -> TDORTypeDef row
+              Nothing -> TDORTypeDef 0
+          else case Map.lookup (tdExtends td) (moTypeRefRow model) of
+            Just row -> TDORTypeRef row
+            Nothing -> TDORTypeDef 0)
+      nameIdx <- heapStr hb (tdName td)
+      nsIdx <- heapStr hb (tdNamespace td)
+      fl <- coded16 (fromIntegral fl0)
+      ml <- coded16 (fromIntegral ml0)
+      ext <- coded16 extCoded
+      Right (u32 (typeDefFlags td) ++ u32 nameIdx ++ u32 nsIdx
+        ++ ext ++ fl ++ ml)
+    typerefRowBytes :: CilTypeRef -> Either String [Word8]
+    typerefRowBytes ref = do
+      let hb = moHeap model
+      nameIdx <- heapStr hb (ctrName ref)
+      nsIdx <- heapStr hb (ctrNamespace ref)
+      Right (u16 0x0006 ++ u32 nameIdx ++ u32 nsIdx)
+    fieldRowBytes
+      :: ((CilTypeDef, CilField), [Word8]) -> Either String [Word8]
+    fieldRowBytes ((_, f), sig) = do
+      let hb = moHeap model
+      nameIdx <- heapStr hb (fldName f)
+      sigIdx <- heapBlob hb sig
+      Right (u16 (fieldFlags f) ++ u32 nameIdx ++ u32 sigIdx)
+    methodRowBytes
+      :: ((CilTypeDef, CilMethod), [Word8], (Word32, Int))
+      -> Either String [Word8]
+    methodRowBytes ((_, m), sig, (rva, pl0)) = do
+      let hb = moHeap model
+      nameIdx <- heapStr hb (metName m)
+      sigIdx <- heapBlob hb sig
+      pl <- coded16 (fromIntegral pl0)
+      Right (u32 rva ++ u16 0 ++ u16 (methodFlags m)
+        ++ u32 nameIdx ++ u32 sigIdx ++ pl)
+    paramRowBytes :: (CilTypeDef, CilMethod) -> Either String [[Word8]]
+    paramRowBytes (_, m) =
+      mapM paramRow (zip [(1 :: Int) ..] (metParams m))
+    paramRow :: (Int, (String, CilType)) -> Either String [Word8]
+    paramRow (seqNo, (pname, _)) = do
+      let hb = moHeap model
+      nameIdx <- if null pname then Right 0 else heapStr hb pname
+      sq <- coded16 (fromIntegral seqNo)
+      Right (u16 0 ++ sq ++ u32 nameIdx)
+    memberRowBytes
+      :: (Word32, String, [Word8]) -> Either String [Word8]
+    memberRowBytes (parent, name, sig) = do
+      let hb = moHeap model
+      nameIdx <- heapStr hb name
+      sigIdx <- heapBlob hb sig
+      pc <- coded16 parent
+      Right (pc ++ u32 nameIdx ++ u32 sigIdx)
+    customAttrRowBytes :: Either String [[Word8]]
+    customAttrRowBytes = do
+      let hb = moHeap model
+          keys = moMemberKeys model
+          memberRow = Map.fromList (zip keys [1 ..])
+      attrSig <- encodeMethodRefSig (mkResolver (moLink model))
+        True 0 TVoid [TString]
+      attrParent <- case Map.lookup sysTitleAttr (moTypeRefRow model) of
+        Just row -> Right ((row `shiftL` 3) .|. 1)
+        Nothing -> Left "CilDllWriter: missing attribute parent"
+      mrefRow <- maybe (Left "CilDllWriter: missing attribute ctor") Right
+        (Map.lookup (attrParent, ".ctor", attrSig) memberRow)
+      typ <- coded16 ((mrefRow `shiftL` 3) .|. 3)
+      valIdx <- heapBlob hb (moCustomAttrBlob model)
+      -- ECMA-335 II.24.2.6 @HasCustomAttribute@: the title attribute
+      -- is owned by the Assembly (row 1, tag 14).
+      parent <- coded16 ((1 `shiftL` 5) .|. 14)
+      Right [parent ++ typ ++ u32 valIdx]
+    methodSpecRowBytes :: (Word32, [Word8]) -> Either String [Word8]
+    methodSpecRowBytes (mrefTok, inst) = do
+      let hb = moHeap model
+          methCoded = ((mrefTok .&. 0x00FFFFFF) `shiftL` 1) .|. 1
+      mc <- coded16 methCoded
+      instIdx <- heapBlob hb inst
+      Right (mc ++ u32 instIdx)
+    assemblyRowBytes :: Word32 -> [Word8]
+    assemblyRowBytes nameIdx =
+      u32 0x00008003
+        ++ u16 (verMajor ver) ++ u16 (verMinor ver)
+        ++ u16 (verBuild ver) ++ u16 (verRevision ver)
+        ++ u32 0 ++ u32 0 ++ u32 nameIdx ++ u32 0
+      where
+        ver = caVersion asm
+    assemblyRefRowBytes :: Word32 -> Word32 -> [Word8]
+    assemblyRefRowBytes nameIdx pktIdx =
+      u16 4 ++ u16 0 ++ u16 0 ++ u16 0 ++ u32 0
+        ++ u32 pktIdx ++ u32 nameIdx ++ u32 0 ++ u32 0
+
+-- ---------------------------------------------- metadata root and heaps
+
+-- | Content-hashed @#GUID@: two FNV-1a hashes over the assembly name
+-- bytes (deterministic stand-in for a generated GUID).
+contentGuid :: String -> [Word8]
+contentGuid name = u64 h1 ++ u64 h2
+  where
+    bs = encodeUtf8 name
+    h1 = fnv1a64 bs
+    h2 = fnv1a64 (0xFE : bs)
+
+-- | Pad a stream name: NUL-terminated, 4-byte aligned.
+paddedName :: String -> [Word8]
+paddedName s =
+  let bs = encodeUtf8 s ++ [0x00]
+      pad = (4 - length bs `mod` 4) `mod` 4
+  in bs ++ replicate pad 0x00
+
+-- | Assemble the metadata root (BSJB): header, stream headers, and
+-- 4-aligned stream data. Offsets are relative to the root start.
+emitMetadataRoot
+  :: [Word8] -> [Word8] -> [Word8] -> [Word8] -> [Word8] -> [Word8]
+emitMetadataRoot tilde strs us guid blob =
+  header ++ streamHeaders ++ streamData
+  where
+    verBytes = encodeUtf8 metadataVersionString ++ [0x00]
+    verPad = (4 - length verBytes `mod` 4) `mod` 4
+    verPadded = verBytes ++ replicate verPad 0x00
+    streams =
+      [ ("#~", tilde)
+      , ("#Strings", strs)
+      , ("#US", us)
+      , ("#GUID", guid)
+      , ("#Blob", blob)
+      ]
+    headerSize = 16 + length verPadded + 4
+    headersSize =
+      sum [8 + length (paddedName name) | (name, _) <- streams]
+    offsets = init (scanl (+) (headerSize + headersSize)
+      (map (alignStream . length . snd) streams))
+    alignStream :: Int -> Int
+    alignStream n = n + (4 - n `mod` 4) `mod` 4
+    header = u32 0x424A5342 ++ u16 1 ++ u16 1 ++ u32 0
+      ++ u32 (fromIntegral (length verPadded)) ++ verPadded
+      ++ u16 0 ++ u16 (fromIntegral (length streams))
+    streamHeaders = concat
+      [ u32 (fromIntegral off) ++ u32 (fromIntegral (length bytes))
+        ++ paddedName name
+      | ((name, bytes), off) <- zip streams offsets
+      ]
+    streamData = concatMap (padStream . snd) streams
+    padStream :: [Word8] -> [Word8]
+    padStream bs = bs ++ replicate ((4 - length bs `mod` 4) `mod` 4) 0x00
+
+-- ------------------------------------------------------------- PE image
+
+-- | Option-list directory entry: RVA/size pairs, only #5 (reloc) and
+-- #14 (CLI header) are populated.
+dataDirs :: Word32 -> Word32 -> [[Word8]]
+dataDirs relocRVA textRVA =
+  [ if i == 5 then u32 relocRVA ++ u32 12
+    else if i == 14 then u32 textRVA ++ u32 72
+    else u32 0 ++ u32 0
+  | i <- [(0 :: Int) .. 15] ]
+
+-- | Section header (40 bytes).
+sectionHeader
+  :: String -> Word32 -> Word32 -> Word32 -> Word32 -> Word32 -> [Word8]
+sectionHeader name vsize vaddr rawsize rawptr chars =
+  take 8 (encodeUtf8 name ++ repeat 0x00)
+    ++ u32 vsize ++ u32 vaddr ++ u32 rawsize ++ u32 rawptr
+    ++ u32 0 ++ u32 0 ++ u16 0 ++ u16 0 ++ u32 chars
+
+-- | Assemble the full PE32+ file. @textPad@ already contains the
+-- method bodies plus alignment padding up to @metaOff@.
+emitPE :: [Word8] -> [Word8] -> [Word8] -> Word32 -> BS.ByteString
+emitPE cliBytes textPad metaBytes metaOff =
+  BS.pack fileBytes
+  where
+    textContent = cliBytes ++ textPad ++ metaBytes
+    textVSize = metaOff + fromIntegral (length metaBytes)
+    rawText = alignUp (fromIntegral (length textContent)) peFileAlignment
+    relocContent =
+      u32 peTextRVA ++ u32 12 ++ u16 0 ++ u16 0
+    relocRVA = alignUp (peTextRVA + textVSize) peSectionAlignment
+    sizeOfImage = alignUp (relocRVA + 12) peSectionAlignment
+    rawRelocPtr = peFileAlignment + rawText
+    dos = [0x4D, 0x5A] ++ replicate 58 0x00 ++ u32 0x80
+      ++ replicate 64 0x00
+    peSig = [0x50, 0x45, 0x00, 0x00]
+    coff = u16 0x8664 ++ u16 2 ++ u32 peTimeDateStamp
+      ++ u32 0 ++ u32 0 ++ u16 0xF0 ++ u16 0x2022
+    opt = u16 0x020B ++ [14, 0]
+      ++ u32 rawText ++ u32 peFileAlignment ++ u32 0 ++ u32 0
+      ++ u32 peTextRVA ++ u64 peImageBase
+      ++ u32 peSectionAlignment ++ u32 peFileAlignment
+      ++ u16 6 ++ u16 0 ++ u16 0 ++ u16 0 ++ u16 6 ++ u16 0
+      ++ u32 0 ++ u32 sizeOfImage ++ u32 peFileAlignment ++ u32 0
+      ++ u16 3 ++ u16 0x8160
+      ++ u64 0x100000 ++ u64 0x1000 ++ u64 0x100000 ++ u64 0x1000
+      ++ u32 0 ++ u32 16
+      ++ concat (dataDirs relocRVA peTextRVA)
+    textSec = sectionHeader ".text" textVSize peTextRVA rawText
+      peFileAlignment 0x60000020
+    relocSec = sectionHeader ".reloc" 12 relocRVA peFileAlignment
+      rawRelocPtr 0x42000040
+    headers = dos ++ peSig ++ coff ++ opt ++ textSec ++ relocSec
+    headersPadded = headers
+      ++ replicate (fromIntegral peFileAlignment - length headers) 0x00
+    textRaw = textContent
+      ++ replicate (fromIntegral rawText - length textContent) 0x00
+    relocRaw = relocContent
+      ++ replicate (fromIntegral peFileAlignment - length relocContent) 0x00
+    fileBytes = headersPadded ++ textRaw ++ relocRaw
+
+-- ---------------------------------------------------------- public API
+
+-- | Encode a .NET assembly as a PE32+/CIL @.dll@ image. See the module
+-- header for the format contract. Malformed inputs refuse with 'Left'.
+writeDll :: CilAssembly -> Either String BS.ByteString
+writeDll asm = do
+  typeMap <- checkAssembly asm
+  (refs, specTypes) <- collectRefs asm typeMap
+  model <- buildModel asm typeMap refs specTypes
+  let lk = moLink model
+      hb = moHeap model
+  bodies <- mapM (encodeBody lk . snd) (moAllMethods model)
+  headers <- mapM (bodyHeader lk) (zip (moAllMethods model) bodies)
+  let placed = layoutBodies headers
+      rvas = [peTextRVA + off | (off, _) <- placed]
+  tildeBytes <- emitTables asm model rvas
+  let strs = materialize (hbStrNext hb) (stringEntries hb)
+      us = materialize (hbUSNext hb) (usEntries hb)
+      guid = contentGuid (caName asm)
+      blob = materialize (hbBlobNext hb) (blobEntries hb)
+      meta = emitMetadataRoot tildeBytes strs us guid blob
+      metaOff = alignUp (fromIntegral (bodyEnd placed)) 4
+      metaRVA = peTextRVA + metaOff
+      cliBytes = emitCLI metaRVA (fromIntegral (length meta))
+        (moMethodRow model) (caEntryPoint asm)
+      textPad = padBodies cliSize placed
+        ++ replicate (fromIntegral metaOff - bodyEnd placed) 0x00
+  entryCheck (moMethodRow model) (caEntryPoint asm)
+  Right (emitPE cliBytes textPad meta metaOff)
+  where
+    cliSize :: Int
+    cliSize = 72
+    -- | End offset of the last body (bodies are laid out in order,
+    -- so the maximum end is the final one).
+    bodyEnd :: [(Word32, [Word8])] -> Int
+    bodyEnd [] = cliSize
+    bodyEnd pds = maximum
+      [fromIntegral off + length bytes | (off, bytes) <- pds]
+    -- | Bodies with alignment padding between them, so each body in
+    -- the file starts at its recorded offset (the RVAs assume the
+    -- aligned layout).
+    padBodies :: Int -> [(Word32, [Word8])] -> [Word8]
+    padBodies _ [] = []
+    padBodies pos ((off, bytes) : rest) =
+      replicate (fromIntegral off - pos) 0x00 ++ bytes
+        ++ padBodies (fromIntegral off + length bytes) rest
+    layoutBodies :: [([Word8], [Word8])] -> [(Word32, [Word8])]
+    layoutBodies = go (fromIntegral cliSize)
+      where
+        go :: Word32 -> [([Word8], [Word8])] -> [(Word32, [Word8])]
+        go _ [] = []
+        go off ((hdr, code) : rest) =
+          let bytes = hdr ++ code
+              next = alignUp (off + fromIntegral (length bytes)) 4
+          in (off, bytes) : go next rest
+    bodyHeader
+      :: Link -> ((CilTypeDef, CilMethod), ([Word8], Int))
+      -> Either String ([Word8], [Word8])
+    bodyHeader l ((_, m), (code, peak)) = do
+      check (peak <= 0xFFFF) "maxstack overflow"
+      check (length code <= 0x3FFFFFFF) "method body too large"
+      tok <- localTokOf l m
+      let tiny = null (metLocals m)
+            && length code < 64 && peak <= 8
+      if tiny
+        then Right ([0x02 .|. fromIntegral (length code `shiftL` 2)], code)
+        else Right (u16 (0x3003 .|. (if metInitLocals m then 0x0010 else 0))
+          ++ u16 (fromIntegral peak)
+          ++ u32 (fromIntegral (length code)) ++ u32 tok, code)
+    localTokOf :: Link -> CilMethod -> Either String Word32
+    localTokOf l m
+      | null (metLocals m) = Right 0
+      | otherwise = do
+          blob <- encodeLocalVarSig (mkResolver l) (metLocals m)
+          row <- maybe (Left "CilDllWriter: unlinked standalonesig") Right
+            (Map.lookup blob (lkStandAloneRow l))
+          Right (tokStandAloneSig row)
+    entryCheck
+      :: Map.Map (String, String, String) Word32
+      -> Maybe CilEntryPoint -> Either String ()
+    entryCheck methodRow entry = case entry of
+      Nothing -> Right ()
+      Just ep -> case Map.lookup
+        (epNamespace ep, epType ep, epMethod ep) methodRow of
+          Just _ -> Right ()
+          Nothing -> Left "CilDllWriter: unlinked entry point"
+
+-- | CLI header (@COR20@, ECMA-335 II.25.3): runtime version 2.5,
+-- ILONLY, optional entry-point token.
+emitCLI :: Word32 -> Word32 -> Map.Map (String, String, String) Word32
+  -> Maybe CilEntryPoint -> [Word8]
+emitCLI metaRVA metaSize methodRow entry =
+  u32 72 ++ u16 2 ++ u16 5 ++ u32 metaRVA ++ u32 metaSize
+    ++ u32 cliFlagsILOnly ++ u32 entryTok ++ replicate 48 0x00
+  where
+    entryTok :: Word32
+    entryTok = case entry of
+      Nothing -> 0
+      Just ep -> case Map.lookup
+        (epNamespace ep, epType ep, epMethod ep) methodRow of
+          Just row -> tokMethodDef row
+          Nothing -> 0
+
+-- | @<name>.runtimeconfig.json@ text pinning .NET 10 with
+-- @rollForward: LatestMajor@. The assembly name selects the file
+-- name; the content is runtime-fixed.
+writeRuntimeConfig :: String -> String
+writeRuntimeConfig _asmName =
+  "{\n"
+    ++ "  \"runtimeOptions\": {\n"
+    ++ "    \"tfm\": \"net10.0\",\n"
+    ++ "    \"framework\": {\n"
+    ++ "      \"name\": \"Microsoft.NETCore.App\",\n"
+    ++ "      \"version\": \"10.0.0\"\n"
+    ++ "    },\n"
+    ++ "    \"rollForward\": \"LatestMajor\"\n"
+    ++ "  }\n"
+    ++ "}\n"

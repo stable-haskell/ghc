@@ -1,0 +1,504 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | ECMA-335 signature-blob encoding and decoding over 'CilAst' types.
+--
+-- Covers ECMA-335 II.23.2 (compressed integers, @Type@,
+-- @MethodDefSig@/@MethodRefSig@, @FieldSig@, @PropertySig@,
+-- @LocalVarSig@) plus the custom-attribute blob shape used for the
+-- assembly-level attribute (II.23.3: @0x0001@ prolog, @SerString@,
+-- @NumNamed@) and the UTF-8/UTF-16LE text encodings needed for the
+-- @#Strings@ and @#US@ heaps.
+--
+-- 'CilTypeRef' values resolve to metadata-table coded indexes through
+-- a caller-supplied 'TypeRefResolver'; 'decodeTypeSig' inverts the
+-- mapping through a caller-supplied 'TypeRefUnresolver', so
+-- @decode . encode == id@ holds for every matching resolver pair.
+-- The writer ('CilDllWriter') builds both sides from one table
+-- assignment, which makes its blobs round-trip by construction.
+module CilBlobSig
+  ( encodeCompressedUInt
+  , decodeCompressedUInt
+  , encodeCompressedInt
+  , decodeCompressedInt
+  , TypeDefOrRef (..)
+  , encodeTypeDefOrRef
+  , TypeRefResolver
+  , TypeRefUnresolver
+  , encodeTypeSig
+  , decodeTypeSig
+  , encodeMethodDefSig
+  , decodeMethodDefSig
+  , encodeMethodRefSig
+  , decodeMethodRefSig
+  , encodeFieldSig
+  , decodeFieldSig
+  , encodePropertySig
+  , decodePropertySig
+  , encodeLocalVarSig
+  , decodeLocalVarSig
+  , encodeCustomAttributeString
+  , encodeUtf8
+  , encodeUtf16LE
+  ) where
+
+import CilAst
+  ( CilLocal (..)
+  , CilType (..)
+  , CilTypeRef (..)
+  )
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.Char (ord)
+import Data.Int (Int32)
+import Data.Word (Word8, Word32)
+
+-- ------------------------------------------------- compressed integers
+
+-- | ECMA-335 II.23.2 compressed unsigned integer: 1 byte for values
+-- @<= 0x7F@, 2 bytes for @<= 0x3FFF@, 4 bytes for @<= 0x1FFFFFFF@.
+-- Larger values use a 5-byte @0xFF@-prefixed little-endian form
+-- (writer extension: II.23.2 only defines the 29-bit range).
+encodeCompressedUInt :: Word32 -> [Word8]
+encodeCompressedUInt v
+  | v <= 0x7F = [fromIntegral v]
+  | v <= 0x3FFF =
+      [ 0x80 .|. fromIntegral (v `shiftR` 8)
+      , fromIntegral (v .&. 0xFF)
+      ]
+  | v <= 0x1FFFFFFF =
+      [ 0xC0 .|. fromIntegral (v `shiftR` 24)
+      , fromIntegral ((v `shiftR` 16) .&. 0xFF)
+      , fromIntegral ((v `shiftR` 8) .&. 0xFF)
+      , fromIntegral (v .&. 0xFF)
+      ]
+  | otherwise = 0xFF : word32LE v
+
+-- | Decode II.23.2 compressed unsigned integer, returning the value
+-- and the unconsumed tail.
+decodeCompressedUInt :: [Word8] -> Either String (Word32, [Word8])
+decodeCompressedUInt bytes = case bytes of
+  [] -> Left "blob: truncated compressed integer"
+  (b0 : rest)
+    | b0 .&. 0x80 == 0 -> Right (fromIntegral b0, rest)
+    | b0 .&. 0xC0 == 0x80 -> case rest of
+        (b1 : rest1) ->
+          Right ((fromIntegral (b0 .&. 0x3F) `shiftL` 8)
+            .|. fromIntegral b1, rest1)
+        [] -> Left "blob: truncated 2-byte compressed integer"
+    | b0 .&. 0xE0 == 0xC0 -> case rest of
+        (b1 : b2 : b3 : rest3) ->
+          Right ((fromIntegral (b0 .&. 0x1F) `shiftL` 24)
+            .|. (fromIntegral b1 `shiftL` 16)
+            .|. (fromIntegral b2 `shiftL` 8)
+            .|. fromIntegral b3, rest3)
+        _ -> Left "blob: truncated 4-byte compressed integer"
+    | b0 == 0xFF -> case rest of
+        (b1 : b2 : b3 : b4 : rest4) ->
+          Right (fromIntegral b1
+            .|. (fromIntegral b2 `shiftL` 8)
+            .|. (fromIntegral b3 `shiftL` 16)
+            .|. (fromIntegral b4 `shiftL` 24), rest4)
+        _ -> Left "blob: truncated 5-byte compressed integer"
+    | otherwise -> Left "blob: invalid compressed integer prefix"
+
+-- | ECMA-335 II.23.2 compressed signed integer: 1 byte for
+-- @-64..63@, 2 bytes for @-8192..8191@, 4 bytes for
+-- @-2^28..2^28-1@. Values outside the 29-bit range refuse.
+encodeCompressedInt :: Int32 -> Either String [Word8]
+encodeCompressedInt v
+  | -64 <= v && v <= 63 = Right [fromIntegral (v .&. 0x7F)]
+  | -8192 <= v && v <= 8191 =
+      let w = v .&. 0x3FFF
+      in Right [ 0x80 .|. fromIntegral (w `shiftR` 8)
+               , fromIntegral (w .&. 0xFF)
+               ]
+  | -0x10000000 <= v && v <= 0x0FFFFFFF =
+      let w = v .&. 0x1FFFFFFF
+      in Right [ 0xC0 .|. fromIntegral (w `shiftR` 24)
+               , fromIntegral ((w `shiftR` 16) .&. 0xFF)
+               , fromIntegral ((w `shiftR` 8) .&. 0xFF)
+               , fromIntegral (w .&. 0xFF)
+               ]
+  | otherwise = Left "blob: signed integer out of compressible range"
+
+-- | Decode II.23.2 compressed signed integer.
+decodeCompressedInt :: [Word8] -> Either String (Int32, [Word8])
+decodeCompressedInt bytes = case bytes of
+  [] -> Left "blob: truncated compressed integer"
+  (b0 : rest)
+    | b0 .&. 0x80 == 0 ->
+        let w = fromIntegral b0 :: Int32
+        in Right (if b0 .&. 0x40 /= 0 then w - 0x80 else w, rest)
+    | b0 .&. 0xC0 == 0x80 -> case rest of
+        (b1 : rest1) ->
+          let w = (fromIntegral (b0 .&. 0x3F) `shiftL` 8)
+                .|. fromIntegral b1 :: Int32
+          in Right (if w .&. 0x2000 /= 0 then w - 0x4000 else w, rest1)
+        [] -> Left "blob: truncated 2-byte compressed integer"
+    | b0 .&. 0xE0 == 0xC0 -> case rest of
+        (b1 : b2 : b3 : rest3) ->
+          let w = (fromIntegral (b0 .&. 0x1F) `shiftL` 24)
+                .|. (fromIntegral b1 `shiftL` 16)
+                .|. (fromIntegral b2 `shiftL` 8)
+                .|. fromIntegral b3 :: Int32
+          in Right (if w .&. 0x10000000 /= 0
+              then w - 0x20000000 else w, rest3)
+        _ -> Left "blob: truncated 4-byte compressed integer"
+    | otherwise -> Left "blob: invalid compressed integer prefix"
+
+-- ------------------------------------------------------- coded indexes
+
+-- | ECMA-335 II.24.2.6 @TypeDefOrRef@ coded index (2-bit tag):
+-- @TypeDef@ = 0, @TypeRef@ = 1, @TypeSpec@ = 2. Arguments are 1-based
+-- row indexes; row 0 is reserved for nil (never encoded here).
+data TypeDefOrRef
+  = TDORTypeDef Word32
+  | TDORTypeRef Word32
+  | TDORTypeSpec Word32
+  deriving (Eq, Ord, Show)
+
+-- | Pack a 'TypeDefOrRef' into its coded-index value
+-- (@rowIndex << 2 | tag@). Row 0 refuses.
+encodeTypeDefOrRef :: TypeDefOrRef -> Either String Word32
+encodeTypeDefOrRef tdor = case tdor of
+  TDORTypeDef r -> pack 0 r
+  TDORTypeRef r -> pack 1 r
+  TDORTypeSpec r -> pack 2 r
+  where
+    pack :: Word32 -> Word32 -> Either String Word32
+    pack tag row
+      | row == 0 = Left "blob: nil TypeDefOrRef cannot be encoded"
+      | otherwise = Right ((row `shiftL` 2) .|. tag)
+
+-- | Maps a 'CilTypeRef' to its resolved coded index.
+type TypeRefResolver = CilTypeRef -> Either String TypeDefOrRef
+
+-- | Inverse of resolution, applied to a decoded 'TypeDefOrRef'.
+type TypeRefUnresolver = TypeDefOrRef -> Either String CilTypeRef
+
+-- ------------------------------------------------------------ type sigs
+
+-- | ECMA-335 II.23.2.12 @Type@ signature (@ELEMENT_TYPE_*@ codes).
+encodeTypeSig :: TypeRefResolver -> CilType -> Either String [Word8]
+encodeTypeSig resolve ty = case ty of
+  TVoid -> Right [0x01]
+  TBool -> Right [0x02]
+  TChar -> Right [0x03]
+  TInt32 -> Right [0x08]
+  TInt64 -> Right [0x0A]
+  TFloat32 -> Right [0x0C]
+  TFloat64 -> Right [0x0D]
+  TString -> Right [0x0E]
+  -- ECMA-335 II.23.2.12: @OBJECT@ is 0x1B, @SZARRAY@ is 0x1C.
+  TObject -> Right [0x1B]
+  TClass ref -> do
+    coded <- resolve ref >>= encodeTypeDefOrRef
+    Right (0x12 : encodeCompressedUInt coded)
+  TValueType ref -> do
+    coded <- resolve ref >>= encodeTypeDefOrRef
+    Right (0x11 : encodeCompressedUInt coded)
+  TSzArray elemTy -> (0x1C :) <$> encodeTypeSig resolve elemTy
+  TGenericInst headTy args -> case headTy of
+    TClass _ -> genericInst 0x12
+    TValueType _ -> genericInst 0x11
+    _ -> Left "blob: GENERICINST head must be class or valuetype"
+    where
+      genericInst :: Word8 -> Either String [Word8]
+      genericInst code = do
+        _ <- checkArgs
+        headBytes <- encodeTypeSig resolve headTy
+        argBytes <- concat <$> mapM (encodeTypeSig resolve) args
+        case headBytes of
+          (_ : codedBytes) -> Right
+            ([0x15, code] ++ codedBytes
+              ++ encodeCompressedUInt (fromIntegral (length args))
+              ++ argBytes)
+          [] -> Left "blob: empty generic head encoding"
+  TMVar idx -> Right (0x1E : encodeCompressedUInt idx)
+  where
+    checkArgs :: Either String ()
+    checkArgs = case ty of
+      TGenericInst _ args
+        | null args -> Left "blob: GENERICINST needs at least one argument"
+        | otherwise -> Right ()
+      _ -> Right ()
+
+-- | Decode a @Type@ signature, returning the type and the tail.
+decodeTypeSig
+  :: TypeRefUnresolver -> [Word8] -> Either String (CilType, [Word8])
+decodeTypeSig unresolve bytes = case bytes of
+  [] -> Left "blob: truncated type signature"
+  (code : rest) -> case code of
+    0x01 -> Right (TVoid, rest)
+    0x02 -> Right (TBool, rest)
+    0x03 -> Right (TChar, rest)
+    0x08 -> Right (TInt32, rest)
+    0x0A -> Right (TInt64, rest)
+    0x0C -> Right (TFloat32, rest)
+    0x0D -> Right (TFloat64, rest)
+    0x0E -> Right (TString, rest)
+    0x1B -> Right (TObject, rest)
+    0x11 -> classOrValue TValueType rest
+    0x12 -> classOrValue TClass rest
+    0x1C -> do
+      (elemTy, rest1) <- decodeTypeSig unresolve rest
+      Right (TSzArray elemTy, rest1)
+    0x15 -> case rest of
+      (code2 : rest2) | code2 == 0x11 || code2 == 0x12 -> do
+        (coded, rest3) <- decodeCompressedUInt rest2
+        (count, rest4) <- decodeCompressedUInt rest3
+        (headTy, args, rest5) <- genericArgs code2 coded
+          (fromIntegral count) rest4
+        Right (TGenericInst headTy args, rest5)
+      _ -> Left "blob: GENERICINST needs CLASS or VALUETYPE head"
+    0x1E -> do
+      (idx, rest1) <- decodeCompressedUInt rest
+      Right (TMVar idx, rest1)
+    _ -> Left "blob: unsupported ELEMENT_TYPE code"
+  where
+    classOrValue
+      :: (CilTypeRef -> CilType) -> [Word8]
+      -> Either String (CilType, [Word8])
+    classOrValue con restBytes = do
+      (coded, rest1) <- decodeCompressedUInt restBytes
+      tdor <- splitTypeDefOrRef coded
+      ref <- unresolve tdor
+      Right (con ref, rest1)
+    genericArgs
+      :: Word8 -> Word32 -> Int -> [Word8]
+      -> Either String (CilType, [CilType], [Word8])
+    genericArgs code2 coded count restBytes = do
+      tdor <- splitTypeDefOrRef coded
+      ref <- unresolve tdor
+      let headTy = if code2 == 0x12 then TClass ref else TValueType ref
+      (args, restFinal) <- decodeN count restBytes
+      Right (headTy, args, restFinal)
+    decodeN :: Int -> [Word8] -> Either String ([CilType], [Word8])
+    decodeN 0 restBytes = Right ([], restBytes)
+    decodeN n restBytes = do
+      (ty, rest1) <- decodeTypeSig unresolve restBytes
+      (tys, rest2) <- decodeN (n - 1) rest1
+      Right (ty : tys, rest2)
+
+-- | Split a coded @TypeDefOrRef@ value into table and row.
+splitTypeDefOrRef :: Word32 -> Either String TypeDefOrRef
+splitTypeDefOrRef coded = case coded .&. 0x03 of
+  0 -> nonNil TDORTypeDef
+  1 -> nonNil TDORTypeRef
+  2 -> nonNil TDORTypeSpec
+  _ -> Left "blob: invalid TypeDefOrRef tag"
+  where
+    nonNil :: (Word32 -> TypeDefOrRef) -> Either String TypeDefOrRef
+    nonNil con =
+      let row = coded `shiftR` 2
+      in if row == 0
+        then Left "blob: nil TypeDefOrRef in signature"
+        else Right (con row)
+
+-- ---------------------------------------------------------- method sigs
+
+-- | ECMA-335 II.23.2.1 @MethodDefSig@: calling convention
+-- (@DEFAULT@ 0x00, @HASTHIS@ 0x20, @GENERIC@ 0x10), generic arity,
+-- parameter count, return type, parameter types.
+encodeMethodDefSig
+  :: TypeRefResolver -> Bool -> Word32 -> CilType -> [CilType]
+  -> Either String [Word8]
+encodeMethodDefSig resolve hasThis genArity ret params = do
+  let convByte = (if hasThis then 0x20 else 0x00)
+        .|. (if genArity > 0 then 0x10 else 0x00)
+  retBytes <- encodeTypeSig resolve ret
+  paramBytes <- concat <$> mapM (encodeTypeSig resolve) params
+  Right ([convByte]
+    ++ (if genArity > 0 then encodeCompressedUInt genArity else [])
+    ++ encodeCompressedUInt (fromIntegral (length params))
+    ++ retBytes ++ paramBytes)
+
+-- | Decode a @MethodDefSig@: @(hasThis, genericArity, return, params,
+-- tail)@.
+decodeMethodDefSig
+  :: TypeRefUnresolver -> [Word8]
+  -> Either String (Bool, Word32, CilType, [CilType], [Word8])
+decodeMethodDefSig unresolve bytes = case bytes of
+  [] -> Left "blob: truncated method signature"
+  (conv : rest0) -> do
+    (genArity, rest1) <-
+      if conv .&. 0x10 /= 0
+        then decodeCompressedUInt rest0
+        else Right (0, rest0)
+    (count, rest2) <- decodeCompressedUInt rest1
+    (ret, rest3) <- decodeTypeSig unresolve rest2
+    (params, rest4) <- decodeParams (fromIntegral count) rest3
+    Right (conv .&. 0x20 /= 0, genArity, ret, params, rest4)
+  where
+    decodeParams :: Int -> [Word8] -> Either String ([CilType], [Word8])
+    decodeParams 0 restBytes = Right ([], restBytes)
+    decodeParams n restBytes = do
+      (ty, rest1) <- decodeTypeSig unresolve restBytes
+      (tys, rest2) <- decodeParams (n - 1) rest1
+      Right (ty : tys, rest2)
+
+-- | ECMA-335 II.23.2.2 @MethodRefSig@ for an open generic method
+-- reference: @GENERIC@ (0x10) plus arity, then the @MethodDefSig@
+-- shape with @MVAR@ placeholders.
+encodeMethodRefSig
+  :: TypeRefResolver -> Bool -> Word32 -> CilType -> [CilType]
+  -> Either String [Word8]
+encodeMethodRefSig = encodeMethodDefSig
+
+-- | Decode a @MethodRefSig@ (same shape as @MethodDefSig@).
+decodeMethodRefSig
+  :: TypeRefUnresolver -> [Word8]
+  -> Either String (Bool, Word32, CilType, [CilType], [Word8])
+decodeMethodRefSig = decodeMethodDefSig
+
+-- ------------------------------------------------------- field/property
+
+-- | ECMA-335 II.23.2.4 @FieldSig@: @FIELD@ (0x06) plus the type.
+encodeFieldSig :: TypeRefResolver -> CilType -> Either String [Word8]
+encodeFieldSig resolve ty = (0x06 :) <$> encodeTypeSig resolve ty
+
+-- | Decode a @FieldSig@.
+decodeFieldSig
+  :: TypeRefUnresolver -> [Word8] -> Either String (CilType, [Word8])
+decodeFieldSig unresolve bytes = case bytes of
+  (0x06 : rest) -> decodeTypeSig unresolve rest
+  _ -> Left "blob: FieldSig must start with FIELD (0x06)"
+
+-- | ECMA-335 II.23.2.5 @PropertySig@: @PROPERTY@ (0x08, plus
+-- @HASTHIS@), parameter count, return type, parameter types.
+encodePropertySig
+  :: TypeRefResolver -> Bool -> CilType -> [CilType]
+  -> Either String [Word8]
+encodePropertySig resolve hasThis ret params = do
+  retBytes <- encodeTypeSig resolve ret
+  paramBytes <- concat <$> mapM (encodeTypeSig resolve) params
+  Right ([0x08 .|. (if hasThis then 0x20 else 0x00)]
+    ++ encodeCompressedUInt (fromIntegral (length params))
+    ++ retBytes ++ paramBytes)
+
+-- | Decode a @PropertySig@: @(hasThis, return, params, tail)@.
+decodePropertySig
+  :: TypeRefUnresolver -> [Word8]
+  -> Either String (Bool, CilType, [CilType], [Word8])
+decodePropertySig unresolve bytes = case bytes of
+  (tag : rest0)
+    | tag == 0x08 || tag == 0x28 -> do
+        (count, rest1) <- decodeCompressedUInt rest0
+        (ret, rest2) <- decodeTypeSig unresolve rest1
+        (params, rest3) <- decodeParams (fromIntegral count) rest2
+        Right (tag .&. 0x20 /= 0, ret, params, rest3)
+  _ -> Left "blob: PropertySig must start with PROPERTY (0x08)"
+  where
+    decodeParams :: Int -> [Word8] -> Either String ([CilType], [Word8])
+    decodeParams 0 restBytes = Right ([], restBytes)
+    decodeParams n restBytes = do
+      (ty, rest1) <- decodeTypeSig unresolve restBytes
+      (tys, rest2) <- decodeParams (n - 1) rest1
+      Right (ty : tys, rest2)
+
+-- -------------------------------------------------------------- locals
+
+-- | ECMA-335 II.23.2.6 @LocalVarSig@: @LOCAL_SIG@ (0x07), count,
+-- then each local type with the @PINNED@ (0x45) prefix when pinned.
+encodeLocalVarSig
+  :: TypeRefResolver -> [CilLocal] -> Either String [Word8]
+encodeLocalVarSig resolve locals = do
+  parts <- mapM encodeLocal locals
+  Right ([0x07]
+    ++ encodeCompressedUInt (fromIntegral (length locals))
+    ++ concat parts)
+  where
+    encodeLocal :: CilLocal -> Either String [Word8]
+    encodeLocal loc = do
+      tyBytes <- encodeTypeSig resolve (locType loc)
+      Right ((if locPinned loc then [0x45] else []) ++ tyBytes)
+
+-- | Decode a @LocalVarSig@.
+decodeLocalVarSig
+  :: TypeRefUnresolver -> [Word8] -> Either String ([CilLocal], [Word8])
+decodeLocalVarSig unresolve bytes = case bytes of
+  (0x07 : rest0) -> do
+    (count, rest1) <- decodeCompressedUInt rest0
+    decodeLocals (fromIntegral count) rest1
+  _ -> Left "blob: LocalVarSig must start with LOCAL_SIG (0x07)"
+  where
+    decodeLocals :: Int -> [Word8] -> Either String ([CilLocal], [Word8])
+    decodeLocals 0 restBytes = Right ([], restBytes)
+    decodeLocals n restBytes = case restBytes of
+      (0x45 : rest1) -> do
+        (ty, rest2) <- decodeTypeSig unresolve rest1
+        (tys, rest3) <- decodeLocals (n - 1) rest2
+        Right (CilLocal ty True : tys, rest3)
+      _ -> do
+        (ty, rest1) <- decodeTypeSig unresolve restBytes
+        (tys, rest2) <- decodeLocals (n - 1) rest1
+        Right (CilLocal ty False : tys, rest2)
+
+-- ----------------------------------------------------- custom attributes
+
+-- | Custom-attribute blob (ECMA-335 II.23.3) for a single-string
+-- constructor such as @AssemblyTitleAttribute(string)@: @0x0001@
+-- prolog, @SerString@, @NumNamed = 0@.
+encodeCustomAttributeString :: String -> [Word8]
+encodeCustomAttributeString title =
+  [0x01, 0x00] ++ serString title ++ [0x00, 0x00]
+  where
+    serString :: String -> [Word8]
+    serString s =
+      let bs = encodeUtf8 s
+      in encodeCompressedUInt (fromIntegral (length bs)) ++ bs
+
+-- ---------------------------------------------------------- text codecs
+
+-- | Encode a 'String' as UTF-8 bytes (for the @#Strings@ heap and
+-- @SerString@ values). Surrogate code points are encoded as 3-byte
+-- sequences; astral characters use 4-byte sequences.
+encodeUtf8 :: String -> [Word8]
+encodeUtf8 = concatMap encodeChar
+  where
+    encodeChar :: Char -> [Word8]
+    encodeChar c =
+      let n = ord c
+      in if n <= 0x7F then [fromIntegral n]
+        else if n <= 0x7FF then
+          [ fromIntegral (0xC0 .|. (n `shiftR` 6))
+          , fromIntegral (0x80 .|. (n .&. 0x3F))
+          ]
+        else if n <= 0xFFFF then
+          [ fromIntegral (0xE0 .|. (n `shiftR` 12))
+          , fromIntegral (0x80 .|. ((n `shiftR` 6) .&. 0x3F))
+          , fromIntegral (0x80 .|. (n .&. 0x3F))
+          ]
+        else
+          [ fromIntegral (0xF0 .|. (n `shiftR` 18))
+          , fromIntegral (0x80 .|. ((n `shiftR` 12) .&. 0x3F))
+          , fromIntegral (0x80 .|. ((n `shiftR` 6) .&. 0x3F))
+          , fromIntegral (0x80 .|. (n .&. 0x3F))
+          ]
+
+-- | Encode a 'String' as little-endian UTF-16 code units (for the
+-- @#US@ heap). Astral characters become surrogate pairs.
+encodeUtf16LE :: String -> [Word8]
+encodeUtf16LE = concatMap encodeChar
+  where
+    encodeChar :: Char -> [Word8]
+    encodeChar c =
+      let n = ord c
+      in if n < 0x10000 then word16LE (fromIntegral n)
+        else let v = n - 0x10000
+                 hi = 0xD800 + (v `shiftR` 10)
+                 lo = 0xDC00 + (v .&. 0x3FF)
+             in word16LE (fromIntegral hi) ++ word16LE (fromIntegral lo)
+
+-- -------------------------------------------------------------- helpers
+
+-- | Little-endian 16-bit encoding.
+word16LE :: Word32 -> [Word8]
+word16LE v = [fromIntegral (v .&. 0xFF), fromIntegral ((v `shiftR` 8) .&. 0xFF)]
+
+-- | Little-endian 32-bit encoding.
+word32LE :: Word32 -> [Word8]
+word32LE v =
+  [ fromIntegral (v .&. 0xFF)
+  , fromIntegral ((v `shiftR` 8) .&. 0xFF)
+  , fromIntegral ((v `shiftR` 16) .&. 0xFF)
+  , fromIntegral ((v `shiftR` 24) .&. 0xFF)
+  ]
