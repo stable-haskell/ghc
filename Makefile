@@ -6889,9 +6889,9 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer
-.NOTPARALLEL: check-direct-image-writer
-check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF Image Writer check suite (187 checks + live empty-env Mach-O exec)
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir
+check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -6901,6 +6901,34 @@ check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-
 	  -outputdir "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check" +RTS -M384m -RTS
+
+check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, SuppressGCTransition FFI, Cabal clr-sources, and daemon suite (167 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-driver-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package unix \
+	  -inative-hs/clr-driver \
+	  -main-is Main native-hs/clr-driver/ClrDriverAndFfiCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/clr-driver-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/clr-driver-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/clr-driver-check" +RTS -M384m -RTS
+
+check-mstg-ir: ## Build and run the MSTG 3.0 closed IR, binary/text codec, MstgLint, 6-pass Mstg2Mstg optimizer, and mstg-opt pipe suite (31/31 groups + 186 boot modules)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-pipe-obj" "$(BUILD_ROOT)/native-cli/mstg-check-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/mstg-ir/MstgPipeMain.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-pipe-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-opt"; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  -main-is Main native-hs/mstg-ir/MstgCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-check-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-check"; \
+	timeout -k 5 120 "$(BUILD_ROOT)/native-cli/bin/mstg-check" --mstg-opt "$(BUILD_ROOT)/native-cli/bin/mstg-opt" +RTS -M512m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
