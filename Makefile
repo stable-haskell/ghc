@@ -6889,8 +6889,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -6981,6 +6981,10 @@ check-clr-aot: ## Build and run the CLR Phase 4 NativeAOT ilc pipeline, IsFixedS
 	  -outputdir "$(BUILD_ROOT)/native-cli/clr-aot-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-aot-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/clr-aot-check" +RTS -N2 -M512m -RTS
+
+check-flag-sprawl: ## Verify the 371-toggle Flag Sprawl Audit registry & unit suite (30 tests + live repo --check)
+	@timeout -k 5 90 python3 -m unittest discover -s tests/foundation -p "test_flag_sprawl_audit.py"
+	@timeout -k 5 60 python3 scripts/audit_flag_sprawl.py --check
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
