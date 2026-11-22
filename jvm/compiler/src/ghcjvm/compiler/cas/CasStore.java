@@ -279,6 +279,105 @@ public final class CasStore {
   }
 
   /**
+   * Slice 2: one cross-SCC dependency slot of an SCC's linkage manifest:
+   * {@code (H_dep, projIdx)} — the content address of the depended-upon SCC
+   * plus the canonical member slot inside it. Slot order is significant: it
+   * is the {@code depSlot} index {@code CasLinkBootstrap} resolves through
+   * verified hidden-class {@code classData}.
+   */
+  public record DepSlot(Hash256 depHash, int projIdx) {
+    public DepSlot {
+      Objects.requireNonNull(depHash, "depHash");
+      if (projIdx < 0) {
+        throw new IllegalArgumentException("projIdx must be >= 0");
+      }
+    }
+  }
+
+  /**
+   * Slice 2: stores one SCC's linkage manifest ({@code <hex>.deps.json}:
+   * {@code {"v":1,"scc":"<hex>","deps":[{"h":"<hex>","proj":j}, ...]}} with
+   * slot order significant). Fails closed unless every slot hashes
+   * well-formed; the {@code scc} field must name {@code hMstg}.
+   */
+  public void putSccDeps(Hash256 hMstg, java.util.List<DepSlot> deps) throws IOException {
+    Objects.requireNonNull(hMstg, "hMstg");
+    Objects.requireNonNull(deps, "deps");
+    StringBuilder sb = new StringBuilder();
+    sb.append("{\"v\":1,\"scc\":\"").append(hMstg.toHex()).append("\",\"deps\":[");
+    boolean first = true;
+    for (DepSlot d : deps) {
+      if (!first) {
+        sb.append(',');
+      }
+      first = false;
+      sb.append("{\"h\":\"").append(d.depHash().toHex()).append("\",\"proj\":")
+          .append(d.projIdx()).append('}');
+    }
+    sb.append("]}");
+    writeFile(depsPath(hMstg), sb.toString().getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * Slice 2: reads and verifies one SCC's linkage manifest. Slot order is
+   * preserved (it is the {@code depSlot} index).
+   *
+   * @throws CorruptedException when no manifest is stored or it fails verification
+   */
+  public java.util.List<DepSlot> getSccDeps(Hash256 hMstg) throws IOException {
+    Objects.requireNonNull(hMstg, "hMstg");
+    String json = new String(readFile(depsPath(hMstg)), StandardCharsets.UTF_8);
+    String scc = extractJsonString(json, "scc");
+    if (!scc.equals(hMstg.toHex())) {
+      throw new CorruptedException("deps manifest names " + scc + ", wanted " + hMstg.toHex());
+    }
+    java.util.List<DepSlot> out = new java.util.ArrayList<>();
+    String key = "\"deps\":[";
+    int i = json.indexOf(key);
+    if (i < 0) {
+      throw new CorruptedException("deps manifest lacks \"deps\" for " + hMstg.toHex());
+    }
+    int j = i + key.length();
+    while (true) {
+      int h0 = json.indexOf("{\"h\":\"", j);
+      int end = json.indexOf(']', j);
+      if (end < 0) {
+        throw new CorruptedException("deps manifest truncates for " + hMstg.toHex());
+      }
+      if (h0 < 0 || h0 > end) {
+        break;
+      }
+      int h1 = json.indexOf('"', h0 + 6);
+      String hex = json.substring(h0 + 6, h1);
+      Hash256 dep;
+      try {
+        dep = Hash256.ofHex(hex);
+      } catch (IllegalArgumentException e) {
+        throw new CorruptedException("deps manifest has bad hash " + hex);
+      }
+      int p0 = json.indexOf("\"proj\":", h1);
+      if (p0 < 0 || p0 > end) {
+        throw new CorruptedException("deps manifest lacks proj for " + hMstg.toHex());
+      }
+      int p1 = p0 + 7;
+      int p2 = p1;
+      while (p2 < json.length() && Character.isDigit(json.charAt(p2))) {
+        p2++;
+      }
+      if (p2 == p1) {
+        throw new CorruptedException("deps manifest has bad proj for " + hMstg.toHex());
+      }
+      out.add(new DepSlot(dep, Integer.parseInt(json.substring(p1, p2))));
+      j = p2;
+    }
+    return java.util.List.copyOf(out);
+  }
+
+  private String depsPath(Hash256 h) {
+    return LAYOUT_VERSION + "/mstg/" + shard(h) + "/" + h.toHex() + ".deps.json";
+  }
+
+  /**
    * Stores the module-scoped sidecar for {@code (unit, module)}, replacing
    * the module's previous sidecar file atomically. Sidecars are strictly
    * module-keyed (the path already separates modules), so a recompile that
