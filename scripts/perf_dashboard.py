@@ -553,6 +553,15 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "Graal warm `1.40x` (`-7.8%`, all-time best, `14/35 < 1.0x`, `22/35 < 2.0x`), cold `7.86x` (`-3.6%`, "
         "first `< 8.0x`!); NoFib `114/118` byte-identical on both JVMs (`6.53x` Temurin / `8.48x` Graal)!"
     ),
+    "wave-35h": (
+        "Waves 29X/29Y/29Z + 34Q-Fix/34R/34S + `JarMain` single-scan + LLVM Phase B multi-backend ingest — "
+        "zero-alloc single-segment `StackClone`, `syncCatch` pre-pass hint, uncontended `MVar` park & parentless "
+        "`STM` commit, single-cap `Scheduler.tryDirectWakeLocked` & inline `TimerService.cancel`, `KnownHofSpecializePass` "
+        "(with capture-avoiding `hof_inl_` alpha-renaming & self-rec tracking), `BigNat` `W34S`/`W35F` arith/show/divmod "
+        "fast paths, `CountedArrayLoopPass` `AffineMod` sign-shift restoration, plus 8-kernel & 12-NoFib LLVM Phase B "
+        "Post-TNTC GOT (`0.42x` / `0.50x` geomean): Temurin warm `1.28x` (all-time best, `53.0x` gain from `67.9x` baseline!), "
+        "cold `7.25x` (all-time best!); Graal warm `1.44x`, cold `7.67x` (all-time best!); NoFib `114/118` byte-identical on both JVMs!"
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
@@ -592,7 +601,7 @@ WAVE_ORDER: list[str] = (
     + ["wave-23", "wave-24", "wave-25", "wave-26", "wave-26a", "wave-26b", "wave-27", "wave-28"]
     + ["wave-28a", "wave-28b", "wave-28c", "wave-28d", "wave-28e", "wave-28f"]
     + [f"wave-{n}" for n in range(29, 35)]
-    + ["wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s", "wave-35", "wave-35d"]
+    + ["wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s", "wave-35", "wave-35d", "wave-35h"]
 )
 
 # Wave registry: short label -> ``{"order": <topological index>}``.
