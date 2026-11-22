@@ -67,8 +67,16 @@ import java.util.Set;
  *     ',' arm: case parseValue ... of
  *       Left l -&gt; wild            -- untouched, acc never touched on Left
  *       Right (val, r1) -&gt; let acc1 = val : acc in loop acc1 sat1
- *     ']' arm: let rev = reverse acc
+ *     ']' arm: let rev = tmc_flip_rev acc
  *              let s4 = (rev, rest) in Right s4
+ *
+ * <p>Wave 34T slab: the accumulator cell is minted as {@code tmc_slab_acc_<N>}
+ * (a single non-recursive {@code ConRhs} {@code (:)} bind of {@code [val,
+ * acc]}), which {@link ghcjvm.compiler.Codegen} lowers to {@code
+ * Con.tmcSlabPrepend} while the slab lane is enabled and to a plain {@code
+ * Con.R2} cell when {@code -Dghcjvm.w34q.disable=true}. The terminator thunk
+ * applies the shared {@code tmc_flip_rev[_<N>]} helper, which the
+ * list-intrinsic lane lowers to {@code materializeTmcSlab}.
  * </pre>
  *
  * <p>Soundness argument. Laziness: nothing is forced that the reference
@@ -116,14 +124,17 @@ public final class ResultWrappedTmcPass implements JstgPass {
   private String docUnit;
   private String docModule;
   /**
-   * Per-module shared non-recursive finish helper ({@code tmc_finish_rev_<N>},
+   * Per-module shared non-recursive flip helper ({@code tmc_flip_rev[_<N>]},
    * minted lazily on the first rewrite): {@code xs -> reverse xs}. Routing
-   * the worker's accumulator through this indirection keeps the reversal out
-   * of any self-tail-recursive worker, so downstream direct-call lowering
-   * (which only fires on self-recursive workers) never captures it.
+   * the worker's slab accumulator through this indirection keeps the
+   * materialization out of any self-tail-recursive worker, so downstream
+   * direct-call lowering (which only fires on self-recursive workers) never
+   * captures it. The {@code tmc_flip_rev} name routes the helper into the
+   * {@code materializeTmcSlab} list-intrinsic lane instead of any worker
+   * loop.
    */
-  private Ident finishRevHelper;
-  private String finishRevKey;
+  private Ident flipRevHelper;
+  private String flipRevKey;
   private List<Bind> pendingHelpers;
 
   @Override
@@ -140,8 +151,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
     taken = new HashSet<>();
     docUnit = doc.unit();
     docModule = doc.module();
-    finishRevHelper = null;
-    finishRevKey = null;
+    flipRevHelper = null;
+    flipRevKey = null;
     pendingHelpers = new ArrayList<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
@@ -175,26 +186,26 @@ public final class ResultWrappedTmcPass implements JstgPass {
     taken = null;
     docUnit = null;
     docModule = null;
-    finishRevHelper = null;
-    finishRevKey = null;
+    flipRevHelper = null;
+    flipRevKey = null;
     pendingHelpers = null;
     return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
         doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
   }
 
   /**
-   * Mint (once per module, shared across sites) the non-recursive finish
-   * helper {@code tmc_finish_rev_<N>(xs) = reverse xs}. The helper is a plain
+   * Mint (once per module, shared across sites) the non-recursive flip
+   * helper {@code tmc_flip_rev[_<N>](xs) = reverse xs}. The helper is a plain
    * reentrant function (never a thunk, never self-recursive), so it sails
-   * through downstream lowering into the list-intrinsic lane instead of any
-   * worker loop.
+   * through downstream lowering into the {@code materializeTmcSlab}
+   * list-intrinsic lane instead of any worker loop.
    */
-  private Ident finishRevWorker(Ident reverseIdent) {
-    if (finishRevHelper != null && finishRevKey.equals(reverseIdent.key())) {
-      return finishRevHelper;
+  private Ident flipRevWorker(Ident reverseIdent) {
+    if (flipRevHelper != null && flipRevKey.equals(reverseIdent.key())) {
+      return flipRevHelper;
     }
-    Ident helper = freshTop("tmc_finish_rev");
-    Ident xs = freshLocal("tmc_finish_revXs");
+    Ident helper = freshTop("tmc_flip_rev");
+    Ident xs = freshLocal("tmc_flip_revXs");
     if (helper == null || xs == null) {
       return null;
     }
@@ -203,8 +214,8 @@ public final class ResultWrappedTmcPass implements JstgPass {
         new App(reverseIdent, List.of(new VarArg(xs))), List.of(Rep.LIFTED), false);
     Bind w = new Bind(new Binder(helper, List.of(Rep.LIFTED), false), cl);
     pendingHelpers.add(w);
-    finishRevHelper = helper;
-    finishRevKey = reverseIdent.key();
+    flipRevHelper = helper;
+    flipRevKey = reverseIdent.key();
     return helper;
   }
 
@@ -391,7 +402,12 @@ public final class ResultWrappedTmcPass implements JstgPass {
     // Mint fresh idents (fail-closed when the module identity is absent).
     Ident loopIdent = freshTop(b.binder().id().name() + "$tmc");
     Ident accIdent = freshLocal("tmc_acc");
-    Ident acc1Ident = freshLocal("tmc_acc");
+    // Slab accumulator cell: the single-ConRhs-bind shape below keeps
+    // Codegen.allocatesNoBlocksExpr true (non-recursive LetE of ConRhs binds
+    // only), so the worker loop avoids the allocating-continuation trap.
+    // Codegen maps this exact binder prefix to Con.tmcSlabPrepend while the
+    // slab lane is enabled and to a plain Con.R2 cell when disabled.
+    Ident acc1Ident = freshLocal("tmc_slab_acc");
     Ident revIdent = freshLocal("tmc_rev");
     if (loopIdent == null || accIdent == null || acc1Ident == null || revIdent == null) {
       return null;
@@ -407,21 +423,21 @@ public final class ResultWrappedTmcPass implements JstgPass {
     loopArgs.addAll(self.xArgs());
     Expr loopCall = new App(loopIdent, List.copyOf(loopArgs));
     Expr replacement = new LetE(false, false, List.of(acc1Bind), loopCall);
-    // rev = finish acc, where finish is the shared non-recursive module helper
-    // `tmc_finish_rev_<N>(xs) = reverse xs`. The accumulator is fully
+    // rev = flip acc, where flip is the shared non-recursive module helper
+    // `tmc_flip_rev[_<N>](xs) = reverse xs`. The slab accumulator is fully
     // evaluated, but rev itself is demanded repeatedly (force/render/equality
     // traversals of the result), so the thunk must be updatable: a
-    // single-entry thunk would re-evaluate the reversal on every demand.
+    // single-entry thunk would re-evaluate the materialization on every demand.
     // Routing through the non-recursive helper (instead of calling `reverse`
     // inline) keeps direct-call lowering away from the worker loop: the
-    // helper sails into the streaming full-reverse list-intrinsic lane.
-    Ident finishRev = finishRevWorker(reverseIdent);
-    if (finishRev == null) {
+    // helper sails into the materializeTmcSlab list-intrinsic lane.
+    Ident flipRev = flipRevWorker(reverseIdent);
+    if (flipRev == null) {
       return null;
     }
     Bind revBind = new Bind(new Binder(revIdent, List.of(Rep.LIFTED), false),
         new Closure("updatable", rev.pairCcs(), List.of(accIdent), List.of(),
-            new App(finishRev, List.of(new VarArg(accIdent))),
+            new App(flipRev, List.of(new VarArg(accIdent))),
             List.of(Rep.LIFTED), false));
     Bind newPairBind = new Bind(rev.pairBind().binder(),
         new ConRhs(rev.pairCcs(), pairIdent,

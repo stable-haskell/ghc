@@ -1616,6 +1616,123 @@ final class ListOps {
     return DONE;
   }
 
+  /**
+   * Wave 34T-TmcSlab finish for the result-wrapped-TMC worker: materializes a
+   * worker-private accumulator (built by {@link Con#tmcSlabPrepend}) into a
+   * genuine {@link Con.R2} spine terminated by {@code []}, oldest element
+   * first, published in {@code f.r[0]}. Every emitted cell is a plain {@code
+   * new Con.R2} (exact class {@code Con.R2}, never {@link Con.TmcR2} or a
+   * compact-owned subclass), so the result traces and copies exactly like an
+   * ordinary evaluated list.
+   *
+   * <p>Zero-overhead short lists: a {@link Con.C0} accumulator (zero
+   * elements) publishes itself untouched, and the 1-element fast-path {@link
+   * Con.R2} cell (same {@code infoCons}, tail a {@link Con.C0}) is already
+   * the exact 1-element spine, so it is returned as-is with no slab, no
+   * array, no rebuild and no STG {@code reverse} call. Only chains of two
+   * or more elements take the slab path below.
+   *
+   * <p>Totality contract: unlike the throttleable lanes above, this lane
+   * never answers {@link #NO_PROGRESS} for a {@link Con.TmcSlab} input, at
+   * any length. There is no spine cap (slabs already chunk the walk, one
+   * short array per 256 elements), no {@code allocLimitEnabled} refusal, no
+   * safepoint/cooldown/fuel refusal: the accumulator has no STG-readable
+   * fallback (a raw slab is meaningless to the reference body), so declining
+   * would strand it. The lane still honors those signals as accounting: the
+   * post-hoc {@link AllocationCharge#chargeAfterSuccess} bills exactly
+   * {@code totalCount * infoCons.chargeBytes} (one cell per element, matching
+   * the reference allocation; the 0/1-element fast paths bill nothing
+   * post-hoc because their single cell was already charged at prepend), and
+   * fuel is clamped ({@code f.fuel} decremented by {@code min(fuel, total)},
+   * floored at zero, which triggers an immediate safe-point yield at the
+   * next STG block) rather than refused.
+   *
+   * <p>Exactness contract: never forces (slab slots are shared by reference,
+   * never inspected); pass 1 walks the {@code prev} links with zero mutation
+   * and counts slabs plus the total; pass 2 rebuilds oldest-first with plain
+   * stores and publishes with a single {@link VarHandle#storeStoreFence()}
+   * (ADR 0013 section 1 publication, equivalent to constructor-return
+   * freeze). A zero-element slab chain publishes {@code nilCon} with zero
+   * charge. The whole lane runs to completion with no safepoint poll on the
+   * same thread that built the chain, hence atomically with respect to the
+   * Haskell program (no async delivery can interleave, matching the {@link
+   * #reverseTmcSpineInPlace} pass-2 atomicity argument).
+   *
+   * @return {@link #DONE} with the materialized spine in {@code f.r[0]};
+   *     {@link #NO_PROGRESS} with registers untouched only when {@code acc}
+   *     is none of the three accumulator shapes (or on a degenerate null
+   *     argument), in which case the caller's STG fallback owns the value
+   */
+  static int materializeTmcSlab(Fiber f, Object acc,
+      Info infoCons, Info infoNil, Object nilCon) {
+    if (f == null || acc == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (acc instanceof Con.C0) {
+      // Zero elements: the untouched nil cell, zero allocation.
+      f.fuel--;
+      f.r[0] = acc;
+      return DONE;
+    }
+    if (acc instanceof Con.R2 r2 && r2.info == infoCons && r2.r1 instanceof Con.C0) {
+      // One element: the prepend fast-path cell is already the exact
+      // 1-element spine; return it as-is (identity, zero allocation).
+      f.fuel--;
+      f.r[0] = acc;
+      return DONE;
+    }
+    if (!(acc instanceof Con.TmcSlab)) {
+      return NO_PROGRESS;
+    }
+    Con.TmcSlab head = (Con.TmcSlab) acc;
+    // Pass 1: prove the chain shape and count slabs plus the total, sealing
+    // the head slab (the only one that can still be unsealed) so no later
+    // in-place append can ever mutate a slot this materialization reads.
+    // The seal is monotonic and idempotent: filled slabs are already sealed,
+    // and the worker loop is finished, so no live writer can observe it.
+    // Links are final and set once at construction on this same thread, so
+    // the walk terminates at the bottom slab.
+    head.sealed = true;
+    int slabs = 0;
+    long total = 0L;
+    for (Con.TmcSlab s = head; s != null; s = s.prev) {
+      slabs++;
+      total += s.len;
+    }
+    if (total == 0L) {
+      f.fuel--;
+      f.r[0] = nilCon;
+      return DONE;
+    }
+    Con.TmcSlab[] chain = new Con.TmcSlab[slabs];
+    int idx = slabs;
+    for (Con.TmcSlab s = head; s != null; s = s.prev) {
+      chain[--idx] = s;
+    }
+    // Pass 2: rebuild oldest-first. Prepending onto `out` reverses, so walk
+    // newest-first on both levels: slabs from the head (newest) back to the
+    // bottom (oldest), slots within a slab from newest to oldest. The first
+    // cell built is the newest element; each older element lands in front,
+    // so the finished spine reads oldest-first with plain stores only.
+    Object out = nilCon;
+    for (int i = slabs - 1; i >= 0; i--) {
+      Con.TmcSlab s = chain[i];
+      Object[] elems = s.elems;
+      for (int j = s.len - 1; j >= 0; j--) {
+        out = new Con.R2(infoCons, elems[j], out);
+      }
+    }
+    // Single publication fence: cross-thread readers observe every cell with
+    // no reader fence (ADR 0013 section 1 publication, equivalent to
+    // constructor-return freeze).
+    VarHandle.storeStoreFence();
+    AllocationCharge.chargeAfterSuccess(f, total * infoCons.chargeBytes);
+    f.fuel -= Math.min(f.fuel, total);
+    f.r[0] = out;
+    return DONE;
+  }
+
   /** Bounded evaluated-spine walk shared by {@link #reverseEvaluated} and {@link #reverse1Evaluated}. */
   private static final class ReversePrefix {
     final Object h0;

@@ -460,8 +460,18 @@ public abstract class Con {
    * ({@code <Module>$Con_w<W>r<R>}, direct {@link Con} subclasses admitted by
    * the strict loader rule). The sealed shapes and {@link ConN} take their
    * own branches; this covers exactly the loader-verified companions.
+   *
+   * <p>Wave 34T: also true for the worker-private {@link TmcSlab} chain.
+   * {@code TmcSlab} is a direct {@link Con} subclass whose live references
+   * ({@code elems[0..len)} plus {@link TmcSlab#prev}) are exactly what
+   * {@link #refCount()}/{@link #ref(int)} report, so the single {@code
+   * WeakTrace} caller of this predicate traces every element and the whole
+   * chain through the {@code Con} virtuals with no per-shape branch.
    */
   static boolean isWideCompanion(Con c) {
+    if (c instanceof TmcSlab) {
+      return true;
+    }
     Class<?> k = c.getClass();
     return k.getSuperclass() == Con.class && k.getName().contains("$Con_w");
   }
@@ -708,6 +718,85 @@ public abstract class Con {
     }
     VarHandle.storeStoreFence();
     return head;
+  }
+
+  /**
+   * ISO-06 TMC chunked-accumulator prepend: records {@code elem} in the
+   * worker-private accumulator {@code acc}. The accumulator is a small state
+   * machine over three shapes, all genuine {@link Con} values so the
+   * finished chain materializes through {@code materializeTmcSlab} with no
+   * STG-visible distinction:
+   *
+   * <ul>
+   *   <li>Empty (null, {@link #TMC_EMPTY}, or the genuine source-level {@code
+   *       []} nil cell the rewritten worker loop is entered with): a genuine
+   *       {@code []} mints the exact 1-element {@link R2} cell directly (one
+   *       24 B object, no slab, no array); a null/{@code TMC_EMPTY} sentinel
+   *       (synthetic tests only) mints the root {@link TmcSlab} instead.</li>
+   *   <li>One element (a same-{@code info} {@link R2} whose tail is a {@link
+   *       C0}): the second element converts the cell into a root {@link
+   *       TmcSlab} holding both heads ({@code len == 2}), so short benchmark
+   *       and combinator lists never pay slab overhead per element.</li>
+   *   <li>Two or more elements (a same-{@code info} {@link TmcSlab}): an
+   *       unsealed slab with a free slot appends in place (no allocation,
+   *       and in particular no per-element {@link R2}); a full or sealed
+   *       slab chains a fresh slab down the 8/32/256 geometric ladder.</li>
+   * </ul>
+   *
+   * <p>The slab chain is strictly thread-local until materialization, exactly
+   * like the {@code TmcR2} spine protocol ({@link #tmcCell}, {@link #tmcLink},
+   * {@link #tmcSeal}); never expose it to another thread first. A slab that
+   * fills up is sealed (volatile release) at fill time, which freezes its
+   * {@code len} and publishes its slots; appending never touches a sealed
+   * slab. {@code elem} must be a non-null WHNF value (registers never hold
+   * null; see {@link #TMC_EMPTY}).
+   *
+   * @throws IllegalArgumentException when {@code acc} is none of the three
+   *     shapes above (a compiler-pipeline bug: the worker register holds a
+   *     foreign accumulator such as a multi-element spine or a thunk)
+   */
+  public static Con tmcSlabPrepend(Info info, Object elem, Object acc) {
+    if (acc instanceof TmcSlab s && s.info == info && !s.sealed && s.len < s.cap) {
+      s.elems[s.len++] = elem;
+      if (s.len == s.cap) {
+        s.sealed = true;
+      }
+      return s;
+    }
+    if (acc instanceof TmcSlab s && s.info == info) {
+      TmcSlab slab = new TmcSlab(info, s, s.baseCount + s.len, TmcSlab.nextCap(s));
+      slab.elems[slab.len++] = elem;
+      if (slab.len == slab.cap) {
+        slab.sealed = true;
+      }
+      return slab;
+    }
+    if (acc instanceof R2 r2 && r2.info == info && r2.r1 instanceof C0) {
+      // Second element: convert the 1-element fast-path cell into a root
+      // slab holding both heads oldest-first. Plain stores on a
+      // thread-local chain; the R2's final fields are safely readable.
+      TmcSlab slab = new TmcSlab(info, null, 0, TmcSlab.nextCap(null));
+      slab.elems[slab.len++] = r2.r0;
+      slab.elems[slab.len++] = elem;
+      if (slab.len == slab.cap) {
+        slab.sealed = true;
+      }
+      return slab;
+    }
+    if (acc instanceof C0 nil) {
+      // First element of a real loop: the exact 1-element spine cell. If
+      // the loop exits here, materialization returns this cell untouched.
+      return new R2(info, elem, nil);
+    }
+    if (tmcIsEmpty(acc)) {
+      // Synthetic-test entry without a genuine nil cell: mint the root slab
+      // directly so null/TMC_EMPTY harnesses keep working.
+      TmcSlab slab = new TmcSlab(info, null, 0, TmcSlab.nextCap(null));
+      slab.elems[slab.len++] = elem;
+      return slab;
+    }
+    throw new IllegalArgumentException(
+        "tmcSlabPrepend: foreign accumulator " + acc.getClass().getName());
   }
 
   /** Anonymous three-reference constructor. */
@@ -1092,6 +1181,120 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw new IndexOutOfBoundsException("TmcR2 carries no word field " + i);
+    }
+  }
+
+  /**
+   * ISO-06 (Tail Modulo Cons) chunked accumulator: a chain of geometrically
+   * sized slabs that replaces the one-cell-per-element {@link TmcR2}
+   * accumulator. Each slab holds up to {@link #cap} heads newest-last in
+   * {@link #elems} and links the previous slab through {@link #prev}; {@link
+   * #baseCount} counts every element in the older slabs, so {@link
+   * #totalCount()} is {@code baseCount + len} with no chain walk.
+   *
+   * <p>Geometric ladder ({@link #nextCap}): the root slab holds {@link
+   * #SLAB_ROOT} elements, the next {@link #SLAB_NEXT}, then every further
+   * slab {@link #SLAB_SIZE}. Short 1..40-element lists (the common
+   * benchmark/combinator shape) therefore pay one small array instead of a
+   * 256-slot zero-fill, while 462,610-element parsers still amortize to one
+   * slab object plus one array per 256 elements.
+   *
+   * <p>Slabs are strictly thread-local while under construction (see {@link
+   * #tmcSlabPrepend}); a slab that fills up is {@link #sealed} exactly once
+   * (volatile release over its slots) and never appended to again. The
+   * finished chain materializes into a genuine {@link R2} spine (see {@code
+   * materializeTmcSlab}); the materializer publishes with a single {@link
+   * VarHandle#storeStoreFence()}, so unlike {@link R2} this class carries no
+   * JLS §17.5 constructor-return freeze and must never escape before
+   * materialization.
+   *
+   * <p>Reachability: {@link #refCount()} covers the {@code len} live slots
+   * plus the {@link #prev} link, and {@link #ref(int)} reads slots {@code
+   * 0..len} (slots first, then {@code prev}), so tracers that read through
+   * the {@code Con} virtuals observe every element and the whole chain.
+   * {@code cap} adds no references.
+   */
+  public static final class TmcSlab extends Con {
+    /** Steady-state slab capacity; one slab object plus one array per 256 elements. */
+    public static final int SLAB_SIZE = 256;
+    /** Root-slab capacity: short lists never allocate a 256-slot array. */
+    public static final int SLAB_ROOT = 8;
+    /** Second-slab capacity on the 8/32/256 ladder. */
+    public static final int SLAB_NEXT = 32;
+
+    /**
+     * Capacity ladder for a fresh slab chained after {@code prev}: root 8,
+     * then 32, then steady-state 256. Pure function of the chain shape, so
+     * every thread computes the same ladder with no coordination.
+     */
+    public static int nextCap(TmcSlab prev) {
+      if (prev == null) {
+        return SLAB_ROOT;
+      }
+      if (prev.cap <= SLAB_ROOT) {
+        return SLAB_NEXT;
+      }
+      return SLAB_SIZE;
+    }
+
+    /** Slot store, sized {@code cap}; only {@code elems[0..len)} are live. */
+    public final Object[] elems;
+    /** Older slabs, null at the bottom of the chain. */
+    public final TmcSlab prev;
+    /** Elements in {@link #prev} and older (frozen at construction). */
+    public final int baseCount;
+    /** Slab capacity (frozen at construction): one of 8, 32, 256. */
+    public final int cap;
+    /** Live slots in {@link #elems}; frozen once {@link #sealed} is set. */
+    int len;
+    /**
+     * Fill marker: set (volatile release) exactly when the slab fills up
+     * ({@code len == cap}). A sealed slab is immutable; prepending chains a
+     * fresh slab instead.
+     */
+    volatile boolean sealed;
+
+    public TmcSlab(Info info, TmcSlab prev, int baseCount) {
+      this(info, prev, baseCount, SLAB_SIZE);
+    }
+
+    public TmcSlab(Info info, TmcSlab prev, int baseCount, int cap) {
+      super(info);
+      this.elems = new Object[cap];
+      this.prev = prev;
+      this.baseCount = baseCount;
+      this.cap = cap;
+    }
+
+    /** Elements in this chain ({@link #baseCount} plus the live slots). */
+    public long totalCount() {
+      return (long) baseCount + (long) len;
+    }
+
+    @Override
+    public int refCount() {
+      return len + (prev != null ? 1 : 0);
+    }
+
+    @Override
+    public int wordCount() {
+      return 0;
+    }
+
+    @Override
+    public Object ref(int i) {
+      if (i >= 0 && i < len) {
+        return elems[i];
+      }
+      if (i == len && prev != null) {
+        return prev;
+      }
+      throw new IndexOutOfBoundsException("TmcSlab carries no reference field " + i);
+    }
+
+    @Override
+    public long word(int i) {
+      throw new IndexOutOfBoundsException("TmcSlab carries no word field " + i);
     }
   }
 

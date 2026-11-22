@@ -103,11 +103,18 @@ public final class JstgOpt {
     if (spec.equals("default")) {
       // Wave 34R: KnownHofSpecializePass runs in default to specialize
       // module-local HOF loops (e.g. downcalls c_transformUnsafe) before
-      // LambdaLiftPass. ResultWrappedTmcPass ("result-wrapped-tmc") remains
-      // opt-in until TmcSlab materializes genuine Con.R2 spines at 1.0x alloc.
+      // LambdaLiftPass. Wave 34T-V2: ResultWrappedTmcPass
+      // ("result-wrapped-tmc") runs in default AFTER StreamFoldFusionPass
+      // (and the second PeepholeLicmPass that cleans fusion debris), so
+      // list producers that fusion reduces to zero allocation are never
+      // rewritten into slab accumulators; only genuinely materialized
+      // survivor lists use TMC. Its slab accumulator cells lower to
+      // Con.tmcSlabPrepend (plain Con.R2 under
+      // -Dghcjvm.w34q.disable=true) and its terminator to materializeTmcSlab.
       return List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
-          new PeepholeLicmPass(), new KnownHofSpecializePass(), new LambdaLiftPass());
+          new PeepholeLicmPass(), new ResultWrappedTmcPass(),
+          new KnownHofSpecializePass(), new LambdaLiftPass());
     }
     List<JstgPass> out = new ArrayList<>();
     for (String name : spec.split(",")) {
