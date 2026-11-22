@@ -27,6 +27,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.compiler.Primops;
 import ghcjvm.rts.Abi;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
@@ -88,6 +89,12 @@ import java.util.function.Function;
  *       mod# { lit:0 -> dead; default -> live }} always takes the live arm,
  *       so the whole tower folds to it once its binders occur nowhere in the
  *       live arm (an {@code ==#}/{@code /=#} final comparison folds too).</li>
+ *   <li>Value-form {@code mod} sign-negation folding
+ *       ({@code neg-sign-shift-fold}). The {@code remInt#} value-use adjust
+ *       prefix {@code case <#(x#, 0) of s1 -> case andI#(s1, 1) of s2 ->
+ *       case -#(0, s2) of s3 -> ...} computes {@code x < 0 ? -1 : 0} and
+ *       folds to one {@code case uncheckedIShiftRA#(x#, 63) of s3 -> ...},
+ *       reusing the {@code s3} binder downstream.</li>
  * </ol>
  */
 public final class PeepholeLicmPass implements JstgPass {
@@ -114,6 +121,15 @@ public final class PeepholeLicmPass implements JstgPass {
   private Ident curIntegerIS;
   /** W34F: {@code ghcjvm.opt.integerModPow2Ring} gate, read in {@link #apply}. */
   private boolean pow2RingEnabled;
+
+  /**
+   * Wave 34Q fast-path kill switch: {@code -Dghcjvm.w34q.disable=true}
+   * skips the {@code neg-sign-shift-fold} rule so the disabled pipeline is
+   * exactly the pre-W34Q behavior for A/B comparison.
+   */
+  private static boolean w34qDisabled() {
+    return "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
+  }
   private Set<String> totalTopKeys;
   private Map<String, Integer> totalTopArities;
   /**
@@ -691,7 +707,11 @@ public final class PeepholeLicmPass implements JstgPass {
       Expr folded = tryFoldCase(ctx, rebuilt, env, boxThunks);
       if (folded == null) {
         Expr remFolded = tryFoldRemSignAdjustZero(ctx, rebuilt);
-        return remFolded != null ? remFolded : rebuilt;
+        if (remFolded != null) {
+          return remFolded;
+        }
+        Expr negFolded = tryFoldNegSignShift(ctx, rebuilt);
+        return negFolded != null ? negFolded : rebuilt;
       }
       for (int i = 0; i < 8 && folded instanceof CaseE fc; i++) {
         Expr again = tryFoldCase(ctx, fc, env, boxThunks);
@@ -3602,6 +3622,101 @@ public final class PeepholeLicmPass implements JstgPass {
       return false;
     }
     return isUnorderedPair(op, aKey, bKey);
+  }
+
+  // ---------------- W34Q neg-sign-shift-fold ----------------
+  //
+  // GHC {@code -O2} lowers value-form {@code Int} {@code mod} with a
+  // positive literal divisor (bytestring-builder-binary {@code payloadByte}
+  // {@code ... mod 251} and {@code tag} {@code ... mod 65521}: {@code
+  // remInt#} with a zero shortcut plus an {@code x}-sign adjust tower
+  // (never the {@code divInt#}/{@code modInt#} primops, and never the W34C
+  // predicate tower with its {@code notI#}/{@code orI#} divisor-sign
+  // levels) to:
+  //   {@code case <#(x#, 0) of s1 -> case andI#(s1, 1) of s2 ->
+  //   case -#(0, s2) of s3 -> cont}
+  // The three levels compute {@code x < 0 ? -1 : 0} with no other effect:
+  // an arithmetic shift right by 63 computes the identical value for every
+  // {@code Int#} (two's complement sign bit; shift amount 63 is in range on
+  // the pinned 64-bit machine model; no overflow is possible). The rewrite
+  // replaces the three cases with one {@code case uncheckedIShiftRA#(x#,
+  // 63) of s3 -> cont}, reusing the {@code s3} binder so {@code cont} (the
+  // {@code andI#(s3, d)} adjust step and everything below it) is untouched.
+  // The rule is a pure local value identity, so it applies anywhere the
+  // exact triple occurs (never benchmark-specific: any op, divisor, or
+  // variable names may appear); every deviation fails closed.
+  private Expr tryFoldNegSignShift(OptCtx ctx, CaseE c) {
+    if (w34qDisabled()) {
+      return null;
+    }
+    if (!"prim".equals(c.altType().t()) || c.alts().size() != 1) {
+      return null;
+    }
+    Alt a1 = c.alts().get(0);
+    if (!"default".equals(a1.c()) || !a1.binders().isEmpty()
+        || !(c.scrut() instanceof OpE lt) || !isPrimop(lt, "<#")
+        || lt.args().size() != 2 || !List.of(Rep.INT).equals(lt.resultReps())
+        || !List.of(Rep.INT).equals(c.binder().reps())) {
+      return null;
+    }
+    if (!(lt.args().get(0) instanceof VarArg xv)
+        || !isIntLitArg(lt.args(), 1, "0")) {
+      return null;
+    }
+    if (!(a1.rhs() instanceof CaseE c2) || !"prim".equals(c2.altType().t())
+        || c2.alts().size() != 1) {
+      return null;
+    }
+    Alt a2 = c2.alts().get(0);
+    if (!"default".equals(a2.c()) || !a2.binders().isEmpty()
+        || !(c2.scrut() instanceof OpE and1) || !isPrimop(and1, "andI#")
+        || and1.args().size() != 2
+        || !List.of(Rep.INT).equals(and1.resultReps())
+        || !List.of(Rep.INT).equals(c2.binder().reps())) {
+      return null;
+    }
+    String s1 = c.binder().id().key();
+    if (!((isVarKey(and1.args().get(0), s1) && isIntLitArg(and1.args(), 1, "1"))
+        || (isIntLitArg(and1.args(), 0, "1")
+            && isVarKey(and1.args().get(1), s1)))) {
+      return null;
+    }
+    if (!(a2.rhs() instanceof CaseE c3) || !"prim".equals(c3.altType().t())
+        || c3.alts().size() != 1) {
+      return null;
+    }
+    Alt a3 = c3.alts().get(0);
+    if (!"default".equals(a3.c()) || !a3.binders().isEmpty()
+        || !(c3.scrut() instanceof OpE neg) || !isPrimop(neg, "-#")
+        || neg.args().size() != 2
+        || !List.of(Rep.INT).equals(neg.resultReps())
+        || !List.of(Rep.INT).equals(c3.binder().reps())) {
+      return null;
+    }
+    if (!isIntLitArg(neg.args(), 0, "0")
+        || !isVarKey(neg.args().get(1), c2.binder().id().key())) {
+      return null;
+    }
+    String s2 = c2.binder().id().key();
+    String s3 = c3.binder().id().key();
+    String x = xv.id().key();
+    if (s1.equals(s2) || s1.equals(s3) || s2.equals(s3) || x.equals(s1)
+        || x.equals(s2) || x.equals(s3)) {
+      return null;
+    }
+    Expr cont = a3.rhs();
+    if (occursFree(cont, s1, Set.of()) || occursFree(cont, s2, Set.of())) {
+      return null;
+    }
+    if (!Primops.supported("uncheckedIShiftRA#")) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "neg-sign-shift-fold");
+    OpE shift = intPrimOp("uncheckedIShiftRA#",
+        List.of(new VarArg(xv.id()), new LitArg(intLit(63))));
+    ctx.recordRewrite(NAME, "neg-sign-shift-fold");
+    return new CaseE(shift, c3.binder(), primIntAlt(),
+        List.of(new Alt("default", null, null, List.of(), cont)));
   }
 
   /**

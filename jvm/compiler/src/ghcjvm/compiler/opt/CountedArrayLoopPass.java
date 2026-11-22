@@ -52,6 +52,16 @@ import java.util.Set;
  *       {@code readWord8OffAddr#} possibly over {@code plusAddr#}) and folds
  *       it into an integer/word accumulator with an associative op
  *       ({@code +#} / {@code plusWord#}).</li>
+ *   <li><b>Gather</b>: the same counted shape, but the fold is a bitwise
+ *       gather ({@code or#} / {@code xor#} over {@code Word#}) of the loaded
+ *       byte shifted into its little-endian lane ({@code uncheckedShiftL#}
+ *       of the zero-extended byte by {@code *# idx 8} in either operand
+ *       order), as in little-endian {@code foldl'} word assembly. The fast
+ *       word loop folds the loaded word directly with the same op instead
+ *       of the SWAR byte sum; lane/iteration correspondence (hence
+ *       {@code or#}/{@code xor#} equivalence with the scalar loop at every
+ *       index, including wrapped shifts past bit 63) follows from the
+ *       backend's masking shifts and little-endian word lanes.</li>
  *   <li><b>Fill</b>: the body computes a pure scalar byte value from the
  *       index (pure integer/word ALU and conversions over the index and
  *       loop-invariant values only; {@code remInt#}-style divisors must be
@@ -422,7 +432,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     for (String p : new String[] {"+#", "-#", "<#", ">=#", "andI#",
         "uncheckedIShiftRA#", "uncheckedIShiftL#", "indexWordArray#",
         "writeWordArray#", "readWordOffAddr#", "writeWordOffAddr#", "and#",
-        "or#", "uncheckedShiftL#", "uncheckedShiftRL#", "plusWord#",
+        "or#", "xor#", "uncheckedShiftL#", "uncheckedShiftRL#", "plusWord#",
         "int2Word#", "word2Int#"}) {
       if (!Primops.supported(p)) {
         return false;
@@ -471,7 +481,6 @@ public final class CountedArrayLoopPass implements JstgPass {
     c.ctx.recordMatch(NAME, "loop-head");
     Expr out = tryReduce(c, l, b, loop, h);
     if (out != null) {
-      c.ctx.recordRewrite(NAME, "reduce");
       return out;
     }
     out = tryFill(c, l, b, loop, h);
@@ -810,6 +819,22 @@ public final class CountedArrayLoopPass implements JstgPass {
   private static final Set<String> R_ZEXT_OPS =
       Set.of("word8ToWord#", "word2Int#", "int2Word#");
   private static final Set<String> R_FOLD_OPS = Set.of("+#", "plusWord#");
+  // W34Q bitwise-gather folds: or#/xor# over Word# only, and only when the
+  // folded operand is an uncheckedShiftL# of the loaded byte by *# idx 8
+  // (either operand order). Checked/64-bit shift towers and masked lanes
+  // fail closed: their overflow guards break the linear case chain.
+  private static final Set<String> G_FOLD_OPS = Set.of("or#", "xor#");
+  private static final Set<String> G_SHIFT_OPS = Set.of("uncheckedShiftL#");
+  private static final Set<String> G_SCALE_OPS = Set.of("*#");
+
+  /**
+   * Wave 34Q fast-path kill switch: {@code -Dghcjvm.w34q.disable=true}
+   * skips the bitwise-gather fold rule so the disabled pipeline is exactly
+   * the pre-W34Q behavior for A/B comparison.
+   */
+  private static boolean w34qDisabled() {
+    return "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
+  }
 
   /** A fully validated scalar byte-reduction loop ready to vectorize. */
   private record RMatch(
@@ -832,7 +857,8 @@ public final class CountedArrayLoopPass implements JstgPass {
       List<Rep> accReps,
       String stepBinderKey,
       int accPos,
-      Set<String> chainBinders) {}
+      Set<String> chainBinders,
+      boolean gather) {}
 
   private record Def(String op, List<Arg> args) {}
 
@@ -878,7 +904,12 @@ public final class CountedArrayLoopPass implements JstgPass {
         return null;
       }
     }
-    return buildReduce(c, l, b, loop, h, m);
+    Expr out = buildReduce(c, l, b, loop, h, m);
+    if (out == null) {
+      return null;
+    }
+    c.ctx.recordRewrite(NAME, m.gather() ? "gather" : "reduce");
+    return out;
   }
 
   private static boolean isLoopArg(Head h, String key) {
@@ -919,6 +950,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     Set<String> shadow = new HashSet<>();
     shadow.add(h.exitBinderKey());
     Map<String, Def> defs = new HashMap<>();
+    Map<String, Def> gdefs = new HashMap<>();
     Map<String, String> plusBases = new HashMap<>();
     Map<String, Arg> plusBaseArgs = new HashMap<>();
     String loadOp = null;
@@ -938,6 +970,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     String foldBinderKey = null;
     List<Rep> accReps = null;
     String stepBinderKey = null;
+    boolean gather = false;
     Expr e = h.bodyArm();
     while (true) {
       if (e instanceof App tail) {
@@ -994,15 +1027,21 @@ public final class CountedArrayLoopPass implements JstgPass {
         if (stepBinderKey.equals(foldBinderKey)) {
           return null;
         }
-        String resolved = resolveZext(defs, operandKey);
-        if (resolved == null || !resolved.equals(loadBinderKey)) {
+        boolean tailOk;
+        if (gather) {
+          tailOk = resolvesGather(gdefs, defs, operandKey, loadBinderKey, h);
+        } else {
+          String resolved = resolveZext(defs, operandKey);
+          tailOk = resolved != null && resolved.equals(loadBinderKey);
+        }
+        if (!tailOk) {
           return null;
         }
         boolean addr = loadOp.equals("readWord8OffAddr#");
         return new RMatch(addr, bufKey, bufArg, stateArg, plusAddr,
             plusBaseKey, baseArg, loadBinderKey, tupleCon, multiAlt,
             loadPrimAlt, loadCaseReps, foldOp, operandKey, foldBinderKey,
-            accReps, stepBinderKey, accPos, chain);
+            accReps, stepBinderKey, accPos, chain, gather);
       }
       if (!(e instanceof CaseE ce)) {
         return null;
@@ -1051,6 +1090,13 @@ public final class CountedArrayLoopPass implements JstgPass {
         }
       } else if (R_ZEXT_OPS.contains(on)) {
         defs.put(binderKey, new Def(on, op.args()));
+      } else if (G_SHIFT_OPS.contains(on) || G_SCALE_OPS.contains(on)) {
+        // W34Q gather-chain definitions, kept in a separate map so the sum
+        // path (resolveZext) never observes them.
+        if (op.args().size() != 2) {
+          return null;
+        }
+        gdefs.put(binderKey, new Def(on, op.args()));
       } else if (on.equals("+#") && stepBinderKey == null
           && isStepShape(op, h, shadow)) {
         // The index step claims +# before the fold branch below: a step
@@ -1097,6 +1143,46 @@ public final class CountedArrayLoopPass implements JstgPass {
           return null;
         }
         foldOp = on;
+        operandKey = operand;
+        foldBinderKey = binderKey;
+        accReps = reps;
+      } else if (!w34qDisabled() && G_FOLD_OPS.contains(on)) {
+        // W34Q bitwise-gather fold: or#/xor# of a shifted load. Only the
+        // first fold op in the chain is considered; anything else bails
+        // (fail closed, like the sum path above).
+        if (foldOp != null) {
+          return null;
+        }
+        if (op.args().size() != 2) {
+          return null;
+        }
+        Arg a0 = op.args().get(0);
+        Arg a1 = op.args().get(1);
+        String operand;
+        if (a0 instanceof VarArg v0 && a1 instanceof VarArg v1 && loadBinderKey != null) {
+          // Exactly one side is the shifted load (shift of the
+          // zero-extended byte by *# idx 8); the accumulator side must
+          // instead come from outside the chain (a loop-carried value).
+          boolean o1load = resolvesGather(gdefs, defs, v1.id().key(), loadBinderKey, h);
+          boolean o0load = resolvesGather(gdefs, defs, v0.id().key(), loadBinderKey, h);
+          if (o1load != o0load) {
+            String accKey = o1load ? v0.id().key() : v1.id().key();
+            if (shadow.contains(accKey)) {
+              return null;
+            }
+            operand = o1load ? v1.id().key() : v0.id().key();
+          } else {
+            return null;
+          }
+        } else {
+          return null;
+        }
+        List<Rep> reps = ce.binder().reps();
+        if (!reps.equals(WORD)) {
+          return null;
+        }
+        foldOp = on;
+        gather = true;
         operandKey = operand;
         foldBinderKey = binderKey;
         accReps = reps;
@@ -1209,6 +1295,47 @@ public final class CountedArrayLoopPass implements JstgPass {
     return k;
   }
 
+  /**
+   * W34Q: true when {@code key} is a gather-shifted load, i.e. an
+   * {@code uncheckedShiftL#} definition whose value side zero-extends to
+   * {@code loadKey} and whose amount side is {@code *# idx 8} (either
+   * operand order). Both operands must be variables; any other shape fails
+   * closed.
+   */
+  private static boolean resolvesGather(Map<String, Def> gdefs,
+      Map<String, Def> defs, String key, String loadKey, Head h) {
+    Def d = gdefs.get(key);
+    if (d == null || !G_SHIFT_OPS.contains(d.op()) || d.args().size() != 2) {
+      return false;
+    }
+    if (!(d.args().get(0) instanceof VarArg v0)
+        || !(d.args().get(1) instanceof VarArg v1)) {
+      return false;
+    }
+    boolean o0val = loadKey.equals(resolveZext(defs, v0.id().key()));
+    boolean o1val = loadKey.equals(resolveZext(defs, v1.id().key()));
+    if (o0val == o1val) {
+      return false;
+    }
+    String amtKey = o0val ? v1.id().key() : v0.id().key();
+    return isGatherScale(gdefs, amtKey, h);
+  }
+
+  /** W34Q: true when {@code key} is a {@code *# idx 8} definition. */
+  private static boolean isGatherScale(Map<String, Def> gdefs, String key, Head h) {
+    Def d = gdefs.get(key);
+    if (d == null || !G_SCALE_OPS.contains(d.op()) || d.args().size() != 2) {
+      return false;
+    }
+    Arg a0 = d.args().get(0);
+    Arg a1 = d.args().get(1);
+    boolean fwd = a0 instanceof VarArg v0 && v0.id().key().equals(h.idxKey())
+        && isIntLit(a1, "8");
+    boolean bwd = a1 instanceof VarArg v1 && v1.id().key().equals(h.idxKey())
+        && isIntLit(a0, "8");
+    return fwd || bwd;
+  }
+
   private record LoadParsed(String bufKey, Arg bufArg, Arg stateArg,
       boolean plusAddr, String plusBaseKey, Arg baseArg, boolean multi) {}
 
@@ -1312,10 +1439,17 @@ public final class CountedArrayLoopPass implements JstgPass {
     Expr stepTail = new App(wId, List.copyOf(stepArgs));
     Expr step = primCase(kB, Rep.INT,
         op("+#", List.of(var(kA.id()), new LitArg(intLit("1"))), INT), stepTail);
-    // Fold of the 8-byte sum into the accumulator.
+    // Load one 64-bit word into wB.
+    Binder wB = new Binder(c.mint("w"), WORD, false);
+    // Fold into the accumulator: the SWAR 8-byte sum for reductions, or the
+    // loaded word directly for bitwise gathers (same or#/xor# op, with the
+    // little-endian lane layout matching the scalar shift amounts).
     Binder sumB = new Binder(c.mint("sum"), WORD, false);
     Expr fold;
-    if (m.foldOp().equals("+#")) {
+    if (m.gather()) {
+      fold = primCase(accB, m.accReps().get(0),
+          op(m.foldOp(), List.of(var(accA.id()), var(wB.id())), WORD), step);
+    } else if (m.foldOp().equals("+#")) {
       Binder sB = new Binder(c.mint("s"), INT, false);
       fold = primCase(sB, Rep.INT, op("word2Int#", List.of(var(sumB.id())), INT),
           primCase(accB, m.accReps().get(0),
@@ -1324,8 +1458,8 @@ public final class CountedArrayLoopPass implements JstgPass {
       fold = primCase(accB, m.accReps().get(0),
           op("plusWord#", List.of(var(accA.id()), var(sumB.id())), WORD), step);
     }
-    // Load one 64-bit word into wB, then SWAR-sum its bytes into sumB.
-    Binder wB = new Binder(c.mint("w"), WORD, false);
+    // Gather loops fold the word as loaded; reductions SWAR-sum its bytes.
+    Expr wordTail = m.gather() ? fold : buildSwar(c, wB, sumB, fold);
     Expr core;
     if (m.addr()) {
       Binder rcB = new Binder(c.mint("rc"), WORD, false);
@@ -1335,12 +1469,10 @@ public final class CountedArrayLoopPass implements JstgPass {
               List.of(bufArg, var(kA.id()), voidOrState(c, h, m.stateArg())), WORD),
           rcB, m.multiAlt(), List.of(new Alt("data", m.tupleCon(), null,
               List.of(rvB),
-              primCase(wB, Rep.WORD, new App(rvB.id(), List.of()),
-                  buildSwar(c, wB, sumB, fold)))));
+              primCase(wB, Rep.WORD, new App(rvB.id(), List.of()), wordTail))));
     } else {
       core = primCase(wB, Rep.WORD,
-          op("indexWordArray#", List.of(bufArg, var(kA.id())), WORD),
-          buildSwar(c, wB, sumB, fold));
+          op("indexWordArray#", List.of(bufArg, var(kA.id())), WORD), wordTail);
     }
     // Loop head with scalar epilogue.
     Binder baseB = new Binder(c.mint("base"), INT, false);

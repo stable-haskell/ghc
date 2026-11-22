@@ -6039,12 +6039,31 @@ public final class StreamFoldFusionPass implements JstgPass {
       List<Binder> extraF, List<Ident> capIds, List<Rep> capReps,
       Expr headBody, long stop) {}
 
-  /** Total pure scalar primops allowed inside a pack head tree. */
+  /**
+   * Total pure scalar primops allowed inside a pack head tree.
+   *
+   * <p>W34Q: {@code uncheckedIShiftRA#} is admitted so pack heads keep
+   * matching after {@code peephole-licm} folds the value-form {@code mod}
+   * sign-negation triple ({@code neg-sign-shift-fold}) inside them; the op
+   * threads through {@link #transformPackPrim} like any other pure unary
+   * {@code Int#} scalar (the triple's ops were already admitted, so this
+   * only preserves existing matches instead of enabling new ones).
+   */
   private static final Set<String> PACK_SCALAR_OPS = Set.of(
       "+#", "-#", "*#", "andI#", "orI#", "xorI#",
       "==#", "/=#", "<#", "<=#", ">#", ">=#",
       "int2Word#", "word2Int#", "wordToWord8#", "word8ToWord#",
-      "remInt#", "quotInt#");
+      "remInt#", "quotInt#", "uncheckedIShiftRA#");
+
+  /**
+   * Wave 34Q fast-path kill switch: {@code -Dghcjvm.w34q.disable=true}
+   * excludes the W34Q-admitted {@code uncheckedIShiftRA#} from pack heads
+   * so the disabled pipeline is exactly the pre-W34Q behavior for A/B
+   * comparison.
+   */
+  private static boolean w34qDisabled() {
+    return "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
+  }
 
   private Expr tryFusePackCounted(OptCtx ctx, Closure top, Expr body,
       Set<String> topKeys, Doc doc, List<Bind> pendingTop) {
@@ -7442,6 +7461,9 @@ public final class StreamFoldFusionPass implements JstgPass {
   /** Validate a scalar primop application inside a pack head tree. */
   private static boolean packScalarOpOk(OpE op, Map<String, Rep> lanes) {
     if (!"primop".equals(op.op().k()) || !PACK_SCALAR_OPS.contains(op.op().name())) {
+      return false;
+    }
+    if (w34qDisabled() && "uncheckedIShiftRA#".equals(op.op().name())) {
       return false;
     }
     if (op.args() == null || op.resultReps() == null

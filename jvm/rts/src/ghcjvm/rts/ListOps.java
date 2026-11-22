@@ -16,8 +16,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * already-evaluated digit spine behind {@code $wspan isDigit}, per-character {@code
  * Base.eqString} comparisons, {@code parseString} accumulator reversal behind
  * {@code List.reverse}/{@code reverse1}, and {@code take} prefixes behind {@code
- * List.$wunsafeTake}): an evaluated-spine fast loop that collapses a whole evaluated
- * prefix into one preamble instead of one dispatcher block per element.
+ * List.$wunsafeTake}), plus the Wave 34Q separator join behind right-nested
+ * {@code acc ++ (sep ++ join xs)} closures: an evaluated-spine fast loop that
+ * collapses a whole evaluated prefix into one preamble instead of one dispatcher
+ * block per element.
  *
  * <p>Exactness contract (INV-STACK-001..005, INV-RTS-001..004, INV-HEAP-001..005):
  *
@@ -87,6 +89,17 @@ final class ListOps {
    * A larger {@code n} falls back to STG.
    */
   static final int MAX_TAKE_PREFIX = 64;
+
+  /**
+   * Maximum total new cons cells one {@link #joinSepEvaluated} preamble
+   * allocates (copied element cells plus materialized separator chars). A
+   * longer evaluated run falls back to STG (bounded preamble, no semantic
+   * difference: STG is the reference).
+   */
+  static final int MAX_JOIN_SPINE = 64;
+
+  /** Scratch marker stored at separator positions by {@link #joinSepEvaluated}. */
+  private static final Object JOIN_SEP = new Object();
 
   /** Canonical {@code isDigit} predicate behind the guarded {@code $wspan} loop. */
   static final String IS_DIGIT_METHOD = "GHC.Internal.Unicode.isDigit";
@@ -813,6 +826,173 @@ final class ListOps {
   }
 
   /**
+   * Guarded evaluated-spine separator join (Wave 34Q {@code json-parse-render}
+   * lane): the denotation of {@code intercalate sep (acc : xs)} for the
+   * right-nested {@code acc ++ (sep ++ join xs)} closure shape, computed
+   * without entering anything.
+   *
+   * <p>Result: {@code acc ++ sep ++ e1 ++ sep ++ ... ++ sep ++ en} for {@code
+   * xs = [e1..en]}, and {@code acc} itself when {@code xs} is {@code []}.
+   * Every spine cell (the outer spine, {@code acc}'s spine, and every element
+   * spine) is read through {@link #unwrapIndirection} only; element heads
+   * are copied by reference and never inspected. The loop bails with {@link
+   * #NO_PROGRESS} (registers untouched, STG runs the reference body) at the
+   * exact first unforced {@link Thunk}, on any non-constructor cell, when the
+   * total new cells would exceed {@link #MAX_JOIN_SPINE}, or when fuel is
+   * short — so infinite or partial spines keep the reference behavior
+   * (divergence included) and nothing is ever forced.
+   *
+   * <p>Edge cases: {@code xs = []} publishes the {@code acc} value itself
+   * (which must already be in WHNF, exactly like the {@code [] ++ ys} lane,
+   * since a non-WHNF closure cannot be published under {@code RETURN});
+   * one-element joins emit a single separator; empty segments still emit
+   * their positional separators (matching {@code acc ++ (sep ++ rest)}).
+   *
+   * @return {@link #DONE} with the joined list in {@code f.r[0]}; {@link
+   *     #NO_PROGRESS} with registers untouched otherwise (this lane never
+   *     advances: it either copies the whole evaluated join or refuses)
+   */
+  static int joinSepEvaluated(Fiber f, Object acc, Object xs, String sep,
+      Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
+    if (f == null || acc == null || xs == null || sep == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || f.allocLimitEnabled) {
+      return NO_PROGRESS;
+    }
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
+    Info charInfo = resolveCharInfo(infoChar);
+    if (charInfo == null) {
+      return NO_PROGRESS;
+    }
+    Object accVal = unwrapIndirection(acc);
+    if (accVal == null) {
+      // acc is demanded in every arm; an unforced acc falls through so STG
+      // enters it on the explicit stack.
+      return NO_PROGRESS;
+    }
+    Object cell0 = unwrapIndirection(xs);
+    if (cell0 == null) {
+      return NO_PROGRESS;
+    }
+    if (isNil(cell0, infoNil, nilCon)) {
+      if (!(accVal instanceof Con) && !(accVal instanceof Pap)) {
+        return NO_PROGRESS;
+      }
+      f.fuel--;
+      f.r[0] = accVal;
+      return DONE;
+    }
+    int sepLen = sep.length();
+    // Heads in output order with a JOIN_SEP marker before every element
+    // segment. Markers plus at most MAX_JOIN_SPINE heads fit the shared
+    // fiber scratch (256 slots) with room to spare.
+    Object[] buf = f.acquireListOpsScratch();
+    int used = 0;
+    int cells = 0;
+    try {
+      // Leading segment: acc's own evaluated spine (no separator precedes it).
+      Object cur = accVal;
+      while (true) {
+        Object cell = unwrapIndirection(cur);
+        if (cell == null) {
+          noteListOpsCooldown(f, cells);
+          return NO_PROGRESS;
+        }
+        if (isNil(cell, infoNil, nilCon)) {
+          break;
+        }
+        Con.R2 cons = asCons(cell, infoCons);
+        if (cons == null || cells == MAX_JOIN_SPINE) {
+          noteListOpsCooldown(f, cells);
+          return NO_PROGRESS;
+        }
+        buf[used++] = cons.r0;
+        cells++;
+        cur = cons.r1;
+      }
+      // One separator plus one element spine per outer cons cell.
+      cur = xs;
+      while (true) {
+        Object cell = unwrapIndirection(cur);
+        if (cell == null) {
+          noteListOpsCooldown(f, cells);
+          return NO_PROGRESS;
+        }
+        if (isNil(cell, infoNil, nilCon)) {
+          break;
+        }
+        Con.R2 cons = asCons(cell, infoCons);
+        if (cons == null) {
+          noteListOpsCooldown(f, cells);
+          return NO_PROGRESS;
+        }
+        if (cells + sepLen > MAX_JOIN_SPINE || used + 1 + sepLen > buf.length) {
+          noteListOpsCooldown(f, cells);
+          return NO_PROGRESS;
+        }
+        buf[used++] = JOIN_SEP;
+        cells += sepLen;
+        Object ecur = unwrapIndirection(cons.r0);
+        while (true) {
+          Object ecell = unwrapIndirection(ecur);
+          if (ecell == null) {
+            noteListOpsCooldown(f, cells);
+            return NO_PROGRESS;
+          }
+          if (isNil(ecell, infoNil, nilCon)) {
+            break;
+          }
+          Con.R2 econs = asCons(ecell, infoCons);
+          if (econs == null || cells == MAX_JOIN_SPINE) {
+            noteListOpsCooldown(f, cells);
+            return NO_PROGRESS;
+          }
+          buf[used++] = econs.r0;
+          cells++;
+          ecur = econs.r1;
+        }
+        cur = cons.r1;
+      }
+      if (f.fuel < cells) {
+        noteListOpsCooldown(f, cells);
+        return NO_PROGRESS;
+      }
+      Object out = nilCon;
+      long consBuilt = 0L;
+      long charsBuilt = 0L;
+      boolean cachedChars = charInfo.isCharLikeCon;
+      for (int i = used - 1; i >= 0; i--) {
+        Object h = buf[i];
+        if (h == JOIN_SEP) {
+          for (int j = sepLen - 1; j >= 0; j--) {
+            out = new Con.R2(infoCons, Con.boxCharW1(charInfo, sep.charAt(j)), out);
+            consBuilt++;
+            if (!cachedChars) {
+              charsBuilt++;
+            }
+          }
+        } else {
+          out = new Con.R2(infoCons, h, out);
+          consBuilt++;
+        }
+      }
+      AllocationCharge.chargeAfterSuccess(f,
+          consBuilt * infoCons.chargeBytes + charsBuilt * charInfo.chargeBytes);
+      f.fuel -= cells;
+      f.r[0] = out;
+      return DONE;
+    } finally {
+      if (used > 0) {
+        Arrays.fill(buf, 0, used, null);
+      }
+    }
+  }
+
+  /**
    * Guarded evaluated-spine {@code $wspan} for the canonical {@code isDigit} predicate
    * (Wave 28E Stage-3A): splits at most {@link #MAX_SHORT_SPINE} already-evaluated
    * digit cells without entering anything, publishing the unboxed pair in {@code f.r[0]}
@@ -1226,6 +1406,86 @@ final class ListOps {
         Arrays.fill(pre.extra, 0, pre.extraUsed, null);
       }
     }
+  }
+
+  /** Maximum spine length served by {@link #reverseFullEvaluated} (2M cells). */
+  static final int MAX_FULL_REVERSE_SPINE = 2_097_152;
+
+  /**
+   * Streaming full-spine {@code reverse} for the Wave 34Q TMC finish helper
+   * ({@code tmc_finish_rev_<N>}). Same laziness contract as {@link
+   * #reverseEvaluated} (never forces; heads shared by reference; the whole
+   * evaluated prefix up to {@code []} is proven before a single cell is
+   * allocated; fail-closed with registers untouched otherwise), but over up
+   * to {@link #MAX_FULL_REVERSE_SPINE} cells with zero scratch arrays: pass 1
+   * counts the spine, pass 2 rebuilds it reversed.
+   *
+   * <p>Fuel accounting is clamped, not refused: {@code f.fuel} is decremented
+   * by {@code min(fuel, k)} (floored at zero, which triggers an immediate
+   * safe-point yield at the next STG block) because the default fuel budget
+   * ({@code Abi.DEFAULT_FUEL}) is far below multi-hundred-thousand spine
+   * lengths. The bounded {@link #reverseEvaluated}/{@link
+   * #reverse1Evaluated} lanes (and their {@code Wave34G} fuel assertions) are
+   * untouched.
+   *
+   * @return {@link #DONE} with the reversed spine in {@code f.r[0]}; {@link
+   *     #NO_PROGRESS} with registers untouched otherwise (this lane never advances)
+   */
+  static int reverseFullEvaluated(Fiber f, Object xs,
+      Info infoCons, Info infoNil, Object nilCon) {
+    if (f == null || xs == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || f.allocLimitEnabled || listOpsCoolingDown(f) || f.fuel <= 0) {
+      return NO_PROGRESS;
+    }
+    // Pass 1: prove the whole evaluated spine (zero allocation).
+    int k = 0;
+    Object cur = xs;
+    while (true) {
+      if ((k & 63) == 0 && f.pollFlags != 0) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      Object cell = unwrapIndirection(cur);
+      if (cell == null) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      if (isNil(cell, infoNil, nilCon)) {
+        break;
+      }
+      Con.R2 cons = asCons(cell, infoCons);
+      if (cons == null || k == MAX_FULL_REVERSE_SPINE) {
+        noteListOpsCooldown(f, k);
+        return NO_PROGRESS;
+      }
+      k++;
+      cur = cons.r1;
+    }
+    if (k == 0) {
+      f.fuel--;
+      f.r[0] = nilCon;
+      return DONE;
+    }
+    // Pass 2: streaming rebuild (zero scratch arrays). Pass 1 proved every
+    // cell; spines are immutable and indirections monotonic, so a null here
+    // is unreachable — fail closed with registers untouched regardless.
+    Object out = nilCon;
+    cur = xs;
+    for (int i = 0; i < k; i++) {
+      Con.R2 cons = asCons(unwrapIndirection(cur), infoCons);
+      if (cons == null) {
+        return NO_PROGRESS;
+      }
+      out = new Con.R2(infoCons, cons.r0, out);
+      cur = cons.r1;
+    }
+    AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+    f.fuel -= Math.min(f.fuel, (long) k);
+    f.r[0] = out;
+    return DONE;
   }
 
   /** Bounded evaluated-spine walk shared by {@link #reverseEvaluated} and {@link #reverse1Evaluated}. */

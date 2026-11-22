@@ -27,9 +27,9 @@ import java.util.Set;
  *
  * <p>Specs: {@code "none"}/{@code ""} runs zero passes and returns the
  * document identically; {@code "default"} runs
- * {@code [char-builder-sink, peephole-licm, counted-array-loop, stream-fold,
- * peephole-licm, lambda-lift]}; otherwise a comma-separated pass list. Unknown names fail
- * closed with {@link IllegalArgumentException}. With
+ * {@code [result-wrapped-tmc, char-builder-sink, peephole-licm, counted-array-loop,
+ * stream-fold, peephole-licm, lambda-lift]}; otherwise a comma-separated pass list.
+ * Unknown names fail closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
  *
@@ -101,8 +101,12 @@ public final class JstgOpt {
       return List.of();
     }
     if (spec.equals("default")) {
-      return List.of(new CharBuilderSinkPass(), new PeepholeLicmPass(),
-          new CountedArrayLoopPass(), new StreamFoldFusionPass(),
+      // Wave 34Q: CharBuilderSinkPass runs before ResultWrappedTmcPass so the
+      // sink never rewrites TMC output (in particular, finite-acc-reverse must
+      // not strictify the TMC worker's updatable `reverse acc` accumulator
+      // into a $jvmDirect-lowered strict case).
+      return List.of(new CharBuilderSinkPass(), new ResultWrappedTmcPass(),
+          new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new LambdaLiftPass());
     }
     List<JstgPass> out = new ArrayList<>();
@@ -119,6 +123,7 @@ public final class JstgOpt {
   /** Resolve one pass name; public for tooling and tests. */
   public static JstgPass forName(String name) {
     return switch (name) {
+      case "result-wrapped-tmc" -> new ResultWrappedTmcPass();
       case "char-builder-sink" -> new CharBuilderSinkPass();
       case "peephole-licm" -> new PeepholeLicmPass();
       case "stream-fold" -> new StreamFoldFusionPass();
