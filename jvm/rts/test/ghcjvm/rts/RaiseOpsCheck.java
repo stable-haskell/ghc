@@ -130,6 +130,20 @@ public final class RaiseOpsCheck {
         f.raised == null ? null : f.raised.tag());
   }
 
+  private static void wrapperReusedForIdenticalPayload() {
+    Fiber f = fiber();
+    Object payload = new Object();
+    check("first raise returns Abi.RAISE", RaiseOps.raise(f, payload) == Abi.RAISE, "first");
+    HsException first = f.raised;
+    check("second raise returns Abi.RAISE", RaiseOps.raise(f, payload) == Abi.RAISE, "second");
+    check("identical payload reuses the USER wrapper (no per-reraise allocation)",
+        f.raised == first, "wrapper identity");
+    Object other = new Object();
+    RaiseOps.raise(f, other);
+    check("new payload installs a new wrapper", f.raised != first, "wrapper rotation");
+    check("new payload wins", f.raised != null && f.raised.payload() == other, "overwrite");
+  }
+
   public static void main(String[] args) {
     raiseReturnsRaiseStatus();
     raisedCarrierIdentity();
@@ -137,6 +151,7 @@ public final class RaiseOpsCheck {
     fiberStateUntouched();
     payloadUnevaluated();
     latestRaiseWins();
+    wrapperReusedForIdenticalPayload();
     System.out.println("raise-ops-cases " + passed);
   }
 }

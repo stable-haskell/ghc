@@ -7,8 +7,14 @@ package ghcjvm.rts;
  * <p>Pinned semantics ({@code rts/Exception.cmm}, terminal raise): the
  * payload is wrapped in the same carrier the {@code stg_raisezh} path
  * builds — an {@link HsException} tagged {@link HsException#USER} — and
- * recorded on the fiber via {@link Fiber#raise}. The existing dispatcher and unwind path consume that state; this
- * internal bridge adds no new exception carrier or instruction.
+ * recorded on the fiber via {@link Fiber#raise}. Delegates to {@link
+ * Fiber#raiseUser} so re-raising the identical payload object (the {@code
+ * bracket_} rethrow path) reuses the fiber-private wrapper instead of
+ * allocating a fresh {@code HsException} per frame; the wrapper identity is
+ * unobservable (handlers receive {@link HsException#payload()}, never the
+ * wrapper) and the cell is scrubbed when the fiber terminates
+ * (INV-HEAP-002). The existing dispatcher and unwind path consume that
+ * state; this internal bridge adds no new exception carrier or instruction.
  *
  * <p>Returns the {@code f.raise} int status ({@link Abi#RAISE}, never
  * throws); does not force the payload, throw Java exceptions, clear
@@ -23,6 +29,6 @@ public final class RaiseOps {
   private RaiseOps() {}
 
   public static int raise(Fiber f, Object payload) {
-    return f.raise(new HsException(HsException.USER, payload));
+    return f.raiseUser(payload);
   }
 }
