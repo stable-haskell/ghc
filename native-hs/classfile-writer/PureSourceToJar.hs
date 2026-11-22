@@ -34,6 +34,8 @@ module PureSourceToJar
   , isValidHaskellModuleName
   , isHsInput
   , isJstgInput
+  , isMstgInput
+  , isBmstgInput
   , isClassInput
   , isJavaInput
   , isJarInput
@@ -61,6 +63,13 @@ module PureSourceToJar
   , moduleArtifactDiskPath
   , readModuleArtifactDisk
   , writeModuleArtifactDisk
+  -- MSTG 3.0 Phase 0 unified driver pipeline (WO26, INV-COMP-006).
+  , MstgDriverRequest (..)
+  , defaultMstgDriverRequest
+  , mstgRequestEngaged
+  , MstgDrivenInput (..)
+  , MstgDriveResult (..)
+  , driveMstgLabeled
   ) where
 
 import qualified Data.ByteString as BS
@@ -68,7 +77,7 @@ import Control.Exception (IOException, SomeException, bracket, try)
 import Control.Monad (forM)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 import Data.Word (Word64, Word8)
 import System.Info (os)
 import System.Directory
@@ -89,8 +98,20 @@ import System.Exit (ExitCode (..))
 import System.FilePath ((</>), replaceExtension, searchPathSeparator, takeDirectory, takeFileName, (<.>))
 import System.IO (hClose, openTempFile)
 import qualified System.Process as Process
-import Jstg.Ast (AstDoc (astModule, astUnit), readAstDoc)
+import Jstg.Ast
+  ( AstDoc (astModule, astUnit)
+  , bootArchiveAstEnvelope
+  , readAstDoc
+  , readAstDocWithEnvelope
+  )
 import Jstg.Json (JVal (..), parseJson)
+import JstgWriter (writeAstDocBytes)
+import MstgAst (MstgModule (mstgName), jvm25Profile)
+import MstgBridge (toJstgDoc)
+import MstgCodec (freezeBinary, freezeText, utf8ToString)
+import MstgDriverPipeline (InputFormat (..), decodeDriverInput, resolvePasses)
+import MstgLint (LintError (..), lintModule)
+import MstgOpt (MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, runMstgPipeline)
 import EnvelopePackager
   ( PackagedEnvelope (..)
   , decodePackagedEnvelopeBytes
@@ -335,6 +356,17 @@ isHsInput p = ".hs" `isSuffixOf` p || ".lhs" `isSuffixOf` p
 -- as @.json@ of unknown type).
 isJstgInput :: FilePath -> Bool
 isJstgInput p = ".jstg.json" `isSuffixOf` p || ".jstg" `isSuffixOf` p
+
+-- | Whether a path is an MSTG text phase input (@.mstg@, the canonical
+-- S-expression wire spelling).
+isMstgInput :: FilePath -> Bool
+isMstgInput p = ".mstg" `isSuffixOf` p
+
+-- | Whether a path is an MSTG binary phase input (@.bmstg@). The
+-- @.bmstg@ suffix does not end in @.mstg@ (the dot differs), so there
+-- is no ordering hazard with 'isMstgInput'.
+isBmstgInput :: FilePath -> Bool
+isBmstgInput p = ".bmstg" `isSuffixOf` p
 
 -- | Whether a path is a Class phase product input.
 isClassInput :: FilePath -> Bool
@@ -1126,7 +1158,7 @@ splitJsonStream text = case dropWhile isSpace text of
 -- non-empty @unit@ and @module@ names. Canonical bytes are the
 -- exact document text re-encoded as UTF-8.
 parseJstgStreamDocs :: String -> BS.ByteString -> Either String [(String, BS.ByteString)]
-parseJstgStreamDocs label bytes = case decodeNameBytes bytes of
+parseJstgStreamDocs label bytes = case utf8ToString bytes of
   Left why -> Left ("pure jstg-to-jar: JSTG document is not valid UTF-8 (" ++ label ++ "): " ++ why)
   Right text -> case splitJsonStream text of
     Left why -> Left ("pure jstg-to-jar: cannot split JSTG stream (" ++ label ++ "): " ++ why)
@@ -1134,7 +1166,7 @@ parseJstgStreamDocs label bytes = case decodeNameBytes bytes of
     Right chunks -> forM chunks $ \chunk ->
       case parseJson chunk of
         Left why -> Left ("pure jstg-to-jar: JSTG parse refused (" ++ label ++ "): " ++ why)
-        Right jval -> case readAstDoc jval of
+        Right jval -> case readAstDocWithEnvelope bootArchiveAstEnvelope jval of
           Left why -> Left ("pure jstg-to-jar: JSTG document refused (" ++ label ++ "): " ++ why)
           Right doc
             | null (astUnit doc) -> Left ("pure jstg-to-jar: JSTG document has empty unit (" ++ label ++ ")")
@@ -1214,11 +1246,11 @@ emitJstgForSourcesWithPure spec sources = do
         bytesResult <- try (BS.readFile docPath) :: IO (Either IOException BS.ByteString)
         case bytesResult of
           Left err -> return (Left ("cannot read emitted JSTG document " ++ docPath ++ ": " ++ show err) :: Either String (FilePath, BS.ByteString))
-          Right bytes -> case decodeNameBytes bytes of
+          Right bytes -> case utf8ToString bytes of
             Left why -> return (Left ("emitted JSTG document is not valid UTF-8 (" ++ docPath ++ "): " ++ why) :: Either String (FilePath, BS.ByteString))
             Right text -> case parseJson text of
               Left why -> return (Left ("emitted JSTG parse refused (" ++ docPath ++ "): " ++ why) :: Either String (FilePath, BS.ByteString))
-              Right jval -> case readAstDoc jval of
+              Right jval -> case readAstDocWithEnvelope bootArchiveAstEnvelope jval of
                 Left why -> return (Left ("emitted JSTG document refused (" ++ docPath ++ "): " ++ why) :: Either String (FilePath, BS.ByteString))
                 Right doc
                   | not (isValidUnitName (astUnit doc)) ->
@@ -1340,6 +1372,161 @@ compileJstgDocsWithBootCachePureBytes spec mCache labeledDocs = do
 compileJstgDocsViaModuleEnvelopePureBytes :: PureEnvelopeToJarSpec -> [(String, BS.ByteString)] -> IO (Either String BS.ByteString)
 compileJstgDocsViaModuleEnvelopePureBytes spec labeledDocs =
   compileJstgDocsWithBootCachePureBytes spec Nothing labeledDocs
+
+-- ------------------------------------------------------------ MSTG 3.0 Phase 0 driver pipeline
+
+-- | The MSTG side of one driver invocation: which optimization passes
+-- run, whether 'MstgLint' verification is fail-closed, and which
+-- MSTG artifacts (@--mstg-out@, @--bmstg-out@, dumps) are emitted.
+-- JSTG inputs are lifted through 'MstgBridge.fromJstgDoc' (inside
+-- 'decodeDriverInput'); @.mstg@\/@.bmstg@ inputs thaw directly. Every
+-- driven module lowers back through 'MstgBridge.toJstgDoc' plus
+-- 'JstgWriter' into the existing envelope route, so the legacy
+-- @ClassFileWriter@ path needs no change.
+data MstgDriverRequest = MstgDriverRequest
+  { mdrOptPasses :: !(Maybe (Maybe [String]))
+  -- ^ Nothing: @--opt-mstg@ absent (identity lowering, zero passes).
+  -- Just Nothing: bare @--opt-mstg@ (default 6-pass pipeline).
+  -- Just (Just passes): explicit @--opt-mstg=\<passes\>@ list.
+  , mdrLint :: !Bool
+  -- ^ @-dmstg-lint@ (fail closed) versus @-fno-mstg-lint@.
+  , mdrDumpRaw :: !Bool
+  -- ^ @-ddump-mstg-raw@ (alias @-ddump-mstg-core@): pre-opt dump.
+  , mdrDump :: !Bool
+  -- ^ @-ddump-mstg@: post-opt dump.
+  , mdrMstgOut :: !(Maybe FilePath)
+  -- ^ @--mstg-out DIR@: post-opt canonical @.mstg@ per module.
+  , mdrBmstgOut :: !(Maybe FilePath)
+  -- ^ @--bmstg-out DIR@: post-opt @.bmstg@ per module.
+  } deriving (Show, Eq)
+
+-- | The driver default: identity lowering with fail-closed lint and
+-- no extra artifacts. The pipeline only engages when the caller asks
+-- (see 'mstgRequestEngaged').
+defaultMstgDriverRequest :: MstgDriverRequest
+defaultMstgDriverRequest = MstgDriverRequest Nothing True False False Nothing Nothing
+
+-- | Whether the MSTG pipeline engages for this invocation: an
+-- @.mstg@\/@.bmstg@ input is present, or an output/opt/dump flag was
+-- passed. An explicit @-dmstg-lint@\/@-fno-mstg-lint@ alone does not
+-- engage the pipeline; it only configures the engaged one.
+mstgRequestEngaged :: MstgDriverRequest -> Bool -> Bool
+mstgRequestEngaged req hasMstgInputs =
+  hasMstgInputs || hasOut || hasOpt || mdrDumpRaw req || mdrDump req
+  where
+    hasOut = case (mdrMstgOut req, mdrBmstgOut req) of
+      (Nothing, Nothing) -> False
+      _ -> True
+    hasOpt = case mdrOptPasses req of
+      Nothing -> False
+      Just _ -> True
+
+-- | One driven module: the lowered post-optimization JSTG bytes for
+-- the envelope route, plus the MSTG artifacts the output flags
+-- request.
+data MstgDrivenInput = MstgDrivenInput
+  { mdiModule :: !String
+  , mdiJstgBytes :: !BS.ByteString
+  , mdiMstgText :: !BS.ByteString
+  , mdiMstgBinary :: !BS.ByteString
+  , mdiMstgRawText :: !BS.ByteString
+  } deriving (Show, Eq)
+
+-- | The pure result of driving labeled inputs: lowered JSTG docs plus
+-- the file payloads the caller writes (@--mstg-out@,
+-- @--bmstg-out@, dumps). File names are module-based
+-- (@\<Module\>.mstg@, @\<Module\>.bmstg@, @\<Module\>.dump-mstg-raw@,
+-- @\<Module\>.dump-mstg@); the caller chooses the directories.
+data MstgDriveResult = MstgDriveResult
+  { mdvInputs :: ![MstgDrivenInput]
+  , mdvMstgTextFiles :: ![(FilePath, BS.ByteString)]
+  , mdvMstgBinaryFiles :: ![(FilePath, BS.ByteString)]
+  , mdvDumpFiles :: ![(FilePath, BS.ByteString)]
+  } deriving (Show, Eq)
+
+-- | Resolve the optimizer pass list for a driver request. An absent
+-- flag means identity lowering (zero passes); a bare flag means the
+-- shared default 6-pass pipeline; an explicit list resolves through
+-- 'MstgDriverPipeline.resolvePasses' (@none@ selects zero passes).
+resolveDriverPasses :: Maybe (Maybe [String]) -> Either String [MstgToDo]
+resolveDriverPasses Nothing = Right []
+resolveDriverPasses (Just Nothing) = Right defaultPipeline
+resolveDriverPasses (Just (Just names)) = resolvePasses (Just names)
+
+renderLintErrors :: [LintError] -> String
+renderLintErrors errs = intercalate "; " [lintScope err ++ ": " ++ lintMessage err | err <- errs]
+
+-- | Drive labeled inputs through the MSTG pipeline: decode (thaw or
+-- JSTG lift), fail-closed 'lintModule' when requested, run the
+-- selected passes with per-boundary lint, and lower back to canonical
+-- JSTG bytes through 'toJstgDoc' plus 'JstgWriter'. The writer output
+-- is re-parsed through the real JSTG reader (fail closed) and the
+-- module identity is checked, so a writer skew can never silently
+-- reach the envelope. Duplicate modules across inputs are refused.
+driveMstgLabeled :: MstgDriverRequest -> [(FilePath, BS.ByteString, InputFormat)] -> Either String MstgDriveResult
+driveMstgLabeled req labeled = do
+  driven <- mapM driveOne labeled
+  let mods = [mdiModule input | input <- driven]
+  case nub mods == mods of
+    False -> Left "pure mstg-drive: duplicate module across MSTG documents"
+    True ->
+      Right
+        ( MstgDriveResult
+            driven
+            [ (mdiModule input <.> "mstg", mdiMstgText input)
+            | input <- driven
+            , hasMstgOut
+            ]
+            [ (mdiModule input <.> "bmstg", mdiMstgBinary input)
+            | input <- driven
+            , hasBmstgOut
+            ]
+            ( [ (mdiModule input <.> "dump-mstg-raw", mdiMstgRawText input)
+              | input <- driven
+              , mdrDumpRaw req
+              ]
+                ++ [ (mdiModule input <.> "dump-mstg", mdiMstgText input)
+                   | input <- driven
+                   , mdrDump req
+                   ]
+            )
+        )
+  where
+    hasMstgOut = case mdrMstgOut req of
+      Nothing -> False
+      Just _ -> True
+    hasBmstgOut = case mdrBmstgOut req of
+      Nothing -> False
+      Just _ -> True
+    env = (defaultOptEnv jvm25Profile) {envLint = mdrLint req}
+    driveOne (label, bytes, format) = do
+      pre <- withLabel label (decodeDriverInput jvm25Profile format bytes)
+      _ <- case mdrLint req of
+        True -> withLintLabel label (lintModule pre)
+        False -> Right ()
+      passes <- withLabel label (resolveDriverPasses (mdrOptPasses req))
+      post <- withLintLabel label (runMstgPipeline env passes pre)
+      doc <- withLabel label (toJstgDoc post)
+      _ <- withLabel label (checkModuleNames doc)
+      let jstgBytes = writeAstDocBytes doc
+          mstgTextBytes = if hasMstgOut || mdrDump req then freezeText post else BS.empty
+          mstgBinBytes = if hasBmstgOut then freezeBinary post else BS.empty
+          mstgRawBytes = if mdrDumpRaw req then freezeText pre else BS.empty
+      Right
+        ( MstgDrivenInput
+            (mstgName post)
+            jstgBytes
+            mstgTextBytes
+            mstgBinBytes
+            mstgRawBytes
+        )
+    withLabel :: FilePath -> Either String a -> Either String a
+    withLabel label = either (Left . (("pure mstg-drive (" ++ label ++ "): ") ++)) Right
+    withLintLabel :: FilePath -> Either [LintError] a -> Either String a
+    withLintLabel label = either (Left . (("pure mstg-drive (" ++ label ++ "): ") ++) . renderLintErrors) Right
+    checkModuleNames doc = case (isValidUnitName (astUnit doc), isValidHaskellModuleName (astModule doc)) of
+      (True, True) -> Right ()
+      _ -> Left ("invalid module identity: " ++ show (astUnit doc) ++ "/" ++ show (astModule doc))
 
 -- | Check whether a C source file includes private GHC RTS headers
 -- (@Rts.h@, @Stg.h@, @RtsAPI.h@), which are refused per @INV-FFI-003@.

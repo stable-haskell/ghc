@@ -54,6 +54,9 @@ import PureCompilerDaemon
   )
 import PureSourceToJar
   ( PureEnvelopeToJarSpec (..)
+  , MstgDriveResult (..)
+  , MstgDrivenInput (..)
+  , MstgDriverRequest (..)
   , assembleRowsWithBootCachePureBytes
   , collectClassRowsPure
   , collectJarRowsPure
@@ -61,15 +64,20 @@ import PureSourceToJar
   , compileInputsWithBootCachePureBytes
   , compileJavaSourcesPure
   , compileJstgDocsWithBootCachePureBytes
+  , defaultMstgDriverRequest
+  , driveMstgLabeled
   , emitJstgForSourcesWithPure
   , envelopesToClassRows
   , hasCppPragmaFor
+  , isBmstgInput
   , isCabalInput
   , isClassInput
   , isHsInput
   , isJarInput
   , isJavaInput
   , isJstgInput
+  , isMstgInput
+  , mstgRequestEngaged
   , parseJstgDocsPure
   , parseJstgStreamDocs
   , readPrebuiltClassRowsPure
@@ -77,6 +85,7 @@ import PureSourceToJar
   , targetCppDefines
   , unlitForLhs
   )
+import MstgDriverPipeline (InputFormat (..), parseOptMstg, resolveInputFormat, resolvePasses)
 import StockTestsuiteHc
   ( isStandaloneGhcQuery
   , runStandaloneGhcQuery
@@ -100,6 +109,8 @@ usageString =
     ++ " [--print-cabal-jvm-sources F.cabal]"
     ++ " [-o OUT.jar] [-odir DIR] [--make-lib-jar | -shared] [-iDIR | -i DIR]"
     ++ " [--jstg-out DIR|-] [-ddump-jstg]"
+    ++ " [--mstg-out DIR] [--bmstg-out DIR] [--opt-mstg[=PASSES]] [-ddump-mstg-raw|-ddump-mstg-core] [-ddump-mstg]"
+    ++ " [-dmstg-lint|-fno-mstg-lint] [SRC.mstg|SRC.bmstg] [-x mstg|-x bmstg]"
     ++ " [--repo-root DIR] [--help] [--version] <Src1.hs|Src1.lhs|Doc1.jstg.json|Cls1.class|Src.java|Lib.jar|-> [...]"
 
 -- | Where a one-shot pipeline stops (@UNIFIED-DESIGN.md@ §3):
@@ -120,6 +131,12 @@ data Options = Options
   , optLevel :: !String
   , optJstgOut :: !(Maybe FilePath)
   , optDumpJstg :: !Bool
+  , optMstgOut :: !(Maybe FilePath)
+  , optBmstgOut :: !(Maybe FilePath)
+  , optOptMstg :: !(Maybe (Maybe [String]))
+  , optDumpMstgRaw :: !Bool
+  , optDumpMstg :: !Bool
+  , optMstgLint :: !Bool
   , optStop :: !StopMode
   , optCpp :: !Bool
   , optExtraArgs :: ![String]
@@ -141,7 +158,8 @@ data Options = Options
   } deriving (Show, Eq)
 
 emptyOptions :: Options
-emptyOptions = Options False Nothing False [] Nothing [] "-O1" Nothing False StopLink False [] Nothing False
+emptyOptions = Options False Nothing False [] Nothing [] "-O1" Nothing False
+  Nothing Nothing Nothing False False True StopLink False [] Nothing False
   "25" [] [] Nothing Nothing [] Nothing Nothing Nothing [] False [] Nothing
 
 -- | Env override for selective frontend co-tuning, mirroring the JVM
@@ -238,13 +256,15 @@ parseXLang raw = case map toLower raw of
   "lhs" -> Right (Just "lhs")
   "c" -> Right (Just "c")
   "jstg" -> Right (Just "jstg")
+  "mstg" -> Right (Just "mstg")
+  "bmstg" -> Right (Just "bmstg")
   "j" -> Right (Just "j")
   "class" -> Right (Just "class")
   "jar" -> Right (Just "jar")
   "java" -> Right (Just "java")
   "cabal" -> Right (Just "cabal")
   "none" -> Right Nothing
-  _ -> Left ("unknown -x language: " ++ raw ++ " (want hs, lhs, c, jstg, j, class, jar, java, cabal or none)")
+  _ -> Left ("unknown -x language: " ++ raw ++ " (want hs, lhs, c, jstg, mstg, bmstg, j, class, jar, java, cabal or none)")
 
 -- | Validate @-fjvm-target=<N>@: digits only and @N >= 25@ (the
 -- Java 25 baseline).
@@ -333,6 +353,8 @@ inputKindOf opts path = case lookup path (optXOverrides opts) of
   Just lang -> map toLower lang
   Nothing
     | isJstgInput path -> "jstg"
+    | isBmstgInput path -> "bmstg"
+    | isMstgInput path -> "mstg"
     | ".lhs" `isSuffixOf` map toLower path -> "lhs"
     | isHsInput path -> "hs"
     | ".link.json" `isSuffixOf` path -> "class"
@@ -386,6 +408,22 @@ parseArgs = go emptyOptions
     go _ ("--jstg-out" : []) = Left "--jstg-out needs a directory or -"
     go opts ("-ddump-jstg" : rest) = go (opts { optDumpJstg = True }) rest
     go opts ("-ddump-to-file" : rest) = go opts rest
+    go opts ("--mstg-out" : dir : rest)
+      | null dir = Left "--mstg-out needs a directory"
+      | dir == "-" = Left "--mstg-out needs a directory (not -)"
+      | otherwise = go (opts { optMstgOut = Just dir }) rest
+    go _ ("--mstg-out" : []) = Left "--mstg-out needs a directory"
+    go opts ("--bmstg-out" : dir : rest)
+      | null dir = Left "--bmstg-out needs a directory"
+      | dir == "-" = Left "--bmstg-out needs a directory (not -)"
+      | otherwise = go (opts { optBmstgOut = Just dir }) rest
+    go _ ("--bmstg-out" : []) = Left "--bmstg-out needs a directory"
+    go opts ("--opt-mstg" : rest) = go (opts { optOptMstg = Just Nothing }) rest
+    go opts ("-ddump-mstg-raw" : rest) = go (opts { optDumpMstgRaw = True }) rest
+    go opts ("-ddump-mstg-core" : rest) = go (opts { optDumpMstgRaw = True }) rest
+    go opts ("-ddump-mstg" : rest) = go (opts { optDumpMstg = True }) rest
+    go opts ("-dmstg-lint" : rest) = go (opts { optMstgLint = True }) rest
+    go opts ("-fno-mstg-lint" : rest) = go (opts { optMstgLint = False }) rest
     -- @-fhpc@ is refused (ADR 0010 §1, T19667): no clause consumes it,
     -- so it falls through to the generic unknown-flag refusal below.
     go opts ("-E" : rest) = case optStop opts of
@@ -549,6 +587,19 @@ parseArgs = go emptyOptions
           case needPathArg "--print-cabal-jvm-sources" "pkg.cabal" (drop 26 arg) of
             Left why -> Left why
             Right val -> go (opts { optPrintCabal = Just val }) rest
+      | "--mstg-out=" `isPrefixOf` arg =
+          case needPathArg "--mstg-out" "out/mstg" (drop 11 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optMstgOut = Just val }) rest
+      | "--bmstg-out=" `isPrefixOf` arg =
+          case needPathArg "--bmstg-out" "out/bmstg" (drop 12 arg) of
+            Left why -> Left why
+            Right val -> go (opts { optBmstgOut = Just val }) rest
+      | "--opt-mstg=" `isPrefixOf` arg = case parseOptMstg arg of
+          Left why -> Left why
+          Right sel -> case resolvePasses sel of
+            Left why -> Left why
+            Right _ -> go (opts { optOptMstg = Just sel }) rest
       | "--cabal-abi=" `isPrefixOf` arg =
           Left "refuses --cabal-abi: bindist identity comes from the program name (jvm-unknown-java25-ghc is vanilla, jvm-unknown-java25-graal-ghc is graal, jvm-unknown-java25-prof-ghc is prof); neither lets the vanilla compiler swap the file in with a flag"
       | "--cabal-os=" `isPrefixOf` arg =
@@ -595,6 +646,18 @@ parseArgs = go emptyOptions
       | optStop opts == StopPreprocess
       , optDumpJstg opts =
           Left "cannot combine -E with -ddump-jstg"
+      | optStop opts == StopPreprocess
+      , isJust (optMstgOut opts) =
+          Left "cannot combine -E with --mstg-out"
+      | optStop opts == StopPreprocess
+      , isJust (optBmstgOut opts) =
+          Left "cannot combine -E with --bmstg-out"
+      | optStop opts == StopPreprocess
+      , isJust (optOptMstg opts) =
+          Left "cannot combine -E with --opt-mstg"
+      | optStop opts == StopPreprocess
+      , optDumpMstgRaw opts || optDumpMstg opts =
+          Left "cannot combine -E with -ddump-mstg-raw/-ddump-mstg"
       | optStop opts == StopPreprocess
       , optLib opts =
           Left "cannot combine -E with --make-lib-jar"
@@ -764,19 +827,96 @@ readStdinInput inputs
         Right bs -> return (Right (Just bs))
   | otherwise = return (Right Nothing)
 
+-- | The MSTG driver request carried by the parsed options.
+mstgRequestOf :: Options -> MstgDriverRequest
+mstgRequestOf opts =
+  defaultMstgDriverRequest
+    { mdrOptPasses = optOptMstg opts
+    , mdrLint = optMstgLint opts
+    , mdrDumpRaw = optDumpMstgRaw opts
+    , mdrDump = optDumpMstg opts
+    , mdrMstgOut = optMstgOut opts
+    , mdrBmstgOut = optBmstgOut opts
+    }
+
+-- | Resolve the MSTG input format of one file: an explicit @-x@
+-- override wins, otherwise the suffix decides. A @Left@ here is an
+-- internal error (the caller classified the kind already).
+resolveMstgFormat :: Options -> FilePath -> Either String InputFormat
+resolveMstgFormat opts path =
+  resolveInputFormat (lookup path (optXOverrides opts)) path
+
+-- | Whether one positional input is MSTG-phase: kind @mstg@ or
+-- @bmstg@ (@-@ included, resolved through its @-x@ override).
+isMstgPhaseInput :: Options -> FilePath -> Bool
+isMstgPhaseInput opts path = inputKindOf opts path `elem` ["mstg", "bmstg"]
+
+-- | Write the file payloads of a driven MSTG result: @--mstg-out@ /
+-- @--bmstg-out@ payloads land in their own directories, dump payloads
+-- in the caller-chosen dump directory. Empty payload lists write
+-- nothing (so an unrelated flag never creates stray directories).
+writeMstgOutputs :: Options -> FilePath -> MstgDriveResult -> IO (Either String ())
+writeMstgOutputs opts dumpDir result = do
+  textRes <- writeOptDir (optMstgOut opts) (mdvMstgTextFiles result)
+  case textRes of
+    Left why -> return (Left why)
+    Right _ -> do
+      binRes <- writeOptDir (optBmstgOut opts) (mdvMstgBinaryFiles result)
+      case binRes of
+        Left why -> return (Left why)
+        Right _ -> writeOptDir (Just dumpDir) (mdvDumpFiles result)
+  where
+    writeOptDir :: Maybe FilePath -> [(FilePath, BS.ByteString)] -> IO (Either String ())
+    writeOptDir _ [] = return (Right ())
+    writeOptDir Nothing _ = return (Right ())
+    writeOptDir (Just dir) files = do
+      mkResult <- try (createDirectoryIfMissing True dir) :: IO (Either IOException ())
+      case mkResult of
+        Left err -> return (Left ("cannot create MSTG output dir " ++ dir ++ ": " ++ show err))
+        Right _ -> writeDocs dir files
+
+-- | Drive labeled MSTG inputs (plus JSTG/Haskell inputs when the
+-- pipeline is engaged) to lowered JSTG docs, writing @--mstg-out@ /
+-- @--bmstg-out@ / dump artifacts. Returns the lowered
+-- @(moduleName, canonicalBytes)@ docs.
+driveMstgInputs
+  :: Options
+  -> FilePath
+  -> [(FilePath, BS.ByteString, InputFormat)]
+  -> IO (Either JobError [(String, BS.ByteString)])
+driveMstgInputs opts dumpDir labeled =
+  case driveMstgLabeled (mstgRequestOf opts) labeled of
+    Left why -> return (Left (JobFailed why))
+    Right result -> do
+      outResult <- writeMstgOutputs opts dumpDir result
+      case outResult of
+        Left why -> return (Left (JobFailed why))
+        Right _ -> return (Right [(mdiModule input, mdiJstgBytes input) | input <- mdvInputs result])
+
 -- | Gather validated JSTG documents for @--jstg-out@ and
 -- @-ddump-jstg@: @.hs@ files are emitted through the frontend,
 -- @.jstg@ / @.jstg.json@ files are read and validated, and @-@
 -- contributes the stdin bytes. Returns @fileName@-sorted
 -- @(\<Module\>.jstg.json, bytes)@ pairs.
-gatherJstgDocs :: PureEnvelopeToJarSpec -> Options -> [FilePath] -> Maybe BS.ByteString -> IO (Either String [(FilePath, BS.ByteString)])
-gatherJstgDocs spec opts inputs mStdin = do
+--
+-- When the MSTG pipeline engages (@.mstg@\/@.bmstg@ inputs or
+-- @--mstg-out@\/@--bmstg-out@\/@--opt-mstg@\/@-ddump-mstg-raw@\/
+-- @-ddump-mstg@), every input instead runs through
+-- 'driveMstgLabeled' (decode, fail-closed lint, selected passes,
+-- lower back to JSTG) and the requested MSTG artifacts are written
+-- (@--mstg-out@\/@--bmstg-out@ to their own directories, dumps to
+-- @dumpDir@). Otherwise the legacy path runs byte-identically.
+gatherJstgDocs :: PureEnvelopeToJarSpec -> Options -> [FilePath] -> Maybe BS.ByteString -> FilePath -> IO (Either String [(FilePath, BS.ByteString)])
+gatherJstgDocs spec opts inputs mStdin dumpDir = do
   let kindOf = inputKindOf opts
-  case [p | p <- inputs, p /= "-", kindOf p `notElem` ["hs", "lhs", "jstg"]] of
+  case [p | p <- inputs, p /= "-", kindOf p `notElem` ["hs", "lhs", "jstg", "mstg", "bmstg"]] of
     (bad : _) -> return (Left ("pure envelope-to-jar: unsupported input file extension: " ++ bad))
     [] -> do
       let hsFiles = [p | p <- inputs, p /= "-", isHaskellKind (kindOf p)]
           jstgFiles = [p | p <- inputs, kindOf p == "jstg"]
+          mstgFiles = [p | p <- inputs, p /= "-", kindOf p `elem` ["mstg", "bmstg"]]
+          hasMstg = any (isMstgPhaseInput opts) inputs
+          engaged = mstgRequestEngaged (mstgRequestOf opts) hasMstg
       stdinDocs <- case ("-" `elem` inputs, mStdin) of
         (False, _) -> return (Right [] :: Either String [(String, BS.ByteString)])
         (True, Just bs) -> return (Right [("stdin", bs)])
@@ -784,10 +924,10 @@ gatherJstgDocs spec opts inputs mStdin = do
       case stdinDocs of
         Left why -> return (Left why)
         Right stdinPairs -> do
-          fileResults <- forM jstgFiles $ \p -> do
+          fileResults <- forM (jstgFiles ++ mstgFiles) $ \p -> do
             bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
             case bytesResult of
-              Left err -> return (Left ("pure envelope-to-jar: cannot read JSTG input " ++ p ++ ": " ++ show err) :: Either String (String, BS.ByteString))
+              Left err -> return (Left ("pure envelope-to-jar: cannot read input " ++ p ++ ": " ++ show err) :: Either String (String, BS.ByteString))
               Right bs -> return (Right (p, bs))
           case sequence fileResults of
             Left why -> return (Left why)
@@ -797,16 +937,45 @@ gatherJstgDocs spec opts inputs mStdin = do
                 else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
               case hsResult of
                 Left why -> return (Left why)
-                Right emitted -> do
-                  let labeled = stdinPairs ++ filePairs ++ emitted
-                  case sequence [parseJstgStreamDocs label bs | (label, bs) <- labeled] of
-                    Left why -> return (Left why)
-                    Right nested -> do
-                      let flat = concat nested
-                          mods = [modName | (modName, _) <- flat]
-                      case nub mods == mods of
-                        False -> return (Left "pure jstg-emit: duplicate module across JSTG documents")
-                        True -> return (Right (sortOn fst [(modName <.> "jstg.json", canonical) | (modName, canonical) <- flat]))
+                Right emitted
+                  | not engaged -> case sequence [parseJstgStreamDocs label bs | (label, bs) <- stdinPairs ++ filePairs ++ emitted] of
+                      Left why -> return (Left why)
+                      Right nested -> do
+                        let flat = concat nested
+                            mods = [modName | (modName, _) <- flat]
+                        case nub mods == mods of
+                          False -> return (Left "pure jstg-emit: duplicate module across JSTG documents")
+                          True -> return (Right (sortOn fst [(modName <.> "jstg.json", canonical) | (modName, canonical) <- flat]))
+                  | otherwise -> do
+                      let jstgLabeled =
+                            [(label, bs, InJstg) | (label, bs) <- emitted]
+                              ++ [(p, bs, InJstg) | (p, bs) <- filePairs, kindOf p == "jstg"]
+                          mstgPairs = [(p, bs) | (p, bs) <- filePairs, kindOf p `elem` ["mstg", "bmstg"]]
+                      case sequence [(\fmt -> (p, bs, fmt)) <$> resolveMstgFormat opts p | (p, bs) <- mstgPairs] of
+                        Left why -> return (Left ("pure envelope-to-jar: cannot resolve MSTG input format: " ++ why))
+                        Right mstgLabeled -> do
+                          driveResult <- driveMstgInputs opts dumpDir (addStdinFormat stdinPairs (jstgLabeled ++ mstgLabeled))
+                          case driveResult of
+                            Left (JobFailed why) -> return (Left why)
+                            Left (JobUsage why) -> return (Left why)
+                            Right flat ->
+                              return (Right (sortOn fst [(modName <.> "jstg.json", canonical) | (modName, canonical) <- flat]))
+  where
+    -- | Stdin carries no suffix: its format comes from the @-x@
+    -- override alone (@-x mstg -@), defaulting to JSTG. The list
+    -- comprehension above already covers file inputs.
+    addStdinFormat :: [(String, BS.ByteString)] -> [(FilePath, BS.ByteString, InputFormat)] -> [(FilePath, BS.ByteString, InputFormat)]
+    addStdinFormat stdinPairs labeled =
+      [ (label, bs, fmt)
+      | (label, bs) <- stdinPairs
+      , fmt <-
+          [ case (inputKindOf opts "-", resolveMstgFormat opts "-") of
+              ("mstg", Right InMstg) -> InMstg
+              ("bmstg", Right InBmstg) -> InBmstg
+              _ -> InJstg
+          ]
+      ]
+        ++ [entry | entry@(label, _, _) <- labeled, label /= "stdin"]
 
 -- ------------------------------------------------------------ Cabal jvm-sources expansion
 
@@ -2052,7 +2221,9 @@ writeClassRows dir rows = do
 -- linking decides. With @--jstg-out <dir|->@ the documents are
 -- written first; without @-o@ that stop wins and no classes are
 -- emitted, while @-ddump-jstg@ writes beside the classes and
--- continues through them.
+-- continues through them. MSTG inputs and flags behave the same:
+-- the pipeline drives first, @--mstg-out@\/@--bmstg-out@ land in
+-- their own directories, and dumps land beside the classes.
 runClassesJob
   :: PureEnvelopeToJarSpec
   -> FilePath
@@ -2082,12 +2253,12 @@ runClassesJob spec _clientCwd opts mStdin = do
               Left why -> return (Left (JobFailed why))
               Right (cabalJava, cabalClassPairs) -> do
                 let javaFiles = [p | p <- inputs, kindOf p == "java"] ++ cabalJava
-                    hjInputs = [p | p <- inputs, p == "-" || kindOf p `elem` ["hs", "lhs", "jstg"]]
+                    hjInputs = [p | p <- inputs, p == "-" || kindOf p `elem` ["hs", "lhs", "jstg", "mstg", "bmstg"]]
                     pruneWithRows = optPrune opts && (not (null javaFiles) || not (null cabalClassPairs))
                 if pruneWithRows
                   then return (Left (JobFailed "pure envelope-to-jar: --prune is only supported on pure JSTG/Haskell envelope links (refusing --prune with .java/Cabal jvm-sources inputs)"))
                   else do
-                    docsResult <- gatherJstgDocs spec opts hjInputs mStdin
+                    docsResult <- gatherJstgDocs spec opts hjInputs mStdin (classOutputDir opts)
                     case docsResult of
                       Left why -> return (Left (JobFailed why))
                       Right docs -> case optJstgOut opts of
@@ -2209,6 +2380,7 @@ linkRowsMode spec mCache clientCwd opts mStdin outJar javaFiles cabalClassPairs 
   let isDirInput p = p `elem` dirs
       hsFiles = [p | p <- inputs, not (isDirInput p), p /= "-", isHaskellKind (kindOf p)]
       jstgFiles = [p | p <- inputs, not (isDirInput p), kindOf p == "jstg"]
+      mstgFiles = [p | p <- inputs, not (isDirInput p), p /= "-", kindOf p `elem` ["mstg", "bmstg"]]
       classInputs = [p | p <- inputs, isDirInput p || kindOf p == "class"]
       cFiles = [p | p <- inputs, not (isDirInput p), p /= "-", kindOf p == "c"]
       hasLibRows = not (null classInputs)
@@ -2226,7 +2398,7 @@ linkRowsMode spec mCache clientCwd opts mStdin outJar javaFiles cabalClassPairs 
       | not hasLibRows && (isJust (optJstgOut opts) || optDumpJstg opts) ->
           linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob
       | otherwise ->
-          linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry extraRowsJob jstgFiles hsFiles classInputs
+          linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry extraRowsJob jstgFiles hsFiles mstgFiles classInputs
 
 -- | Lower already-parsed JSTG documents to envelopes, combine with
 -- the given Class-phase rows and link the JAR. In library mode
@@ -2278,8 +2450,13 @@ linkDocsRowsMode spec mCache opts outJar mCEntry extraRows classInputs docs = do
                       Left why -> return (Left (JobFailed why))
                       Right () -> return (Right (isJust mCache))
 
--- | Link through 'JarLink' from @.hs@/@.lhs@/@.jstg@/stdin sources
--- combined with the given @.class@ rows, then assemble.
+-- | Link through 'JarLink' from @.hs@/@.lhs@/@.jstg@/@.mstg@/@.bmstg@/
+-- stdin sources combined with the given @.class@ rows, then
+-- assemble. When the MSTG pipeline engages (@.mstg@\/@.bmstg@ inputs
+-- or @--mstg-out@\/@--bmstg-out@\/@--opt-mstg@\/dumps), every
+-- Haskell/JSTG/MSTG input runs through the drive (decode, fail-closed
+-- lint, selected passes, lower back to JSTG) with the requested
+-- artifacts written beside the output JAR directory.
 linkHsJstgRowsMode
   :: PureEnvelopeToJarSpec
   -> Maybe PreloadedBootCache
@@ -2291,30 +2468,87 @@ linkHsJstgRowsMode
   -> [FilePath]
   -> [FilePath]
   -> [FilePath]
+  -> [FilePath]
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
-linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry extraRowsJob jstgFiles hsFiles classInputs = do
+linkHsJstgRowsMode spec mCache opts mStdin outJar mCEntry extraRowsJob jstgFiles hsFiles mstgFiles classInputs = do
   extraResult <- extraRowsJob
   case extraResult of
     Left err -> return (Left err)
     Right extraRows -> do
-      labeledResult <- readJstgLabeled jstgFiles ("-" `elem` optSources opts) mStdin
-      case labeledResult of
-        Left why -> return (Left (JobFailed why))
-        Right filePairs -> do
-          emitResult <- if null hsFiles
-            then return (Right [])
-            else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
-          case emitResult of
+      let kindOf = inputKindOf opts
+          hasStdin = "-" `elem` optSources opts
+          engaged = mstgRequestEngaged (mstgRequestOf opts)
+            (not (null mstgFiles) || (hasStdin && kindOf "-" `elem` ["mstg", "bmstg"]))
+          dumpDir = case takeDirectory outJar of
+            "" -> "."
+            d -> d
+      if not engaged
+        then case mstgFiles of
+          (_ : _) -> return (Left (JobFailed "pure envelope-to-jar: MSTG inputs without an engaged MSTG pipeline (internal error)"))
+          [] -> do
+            labeledResult <- readJstgLabeled jstgFiles hasStdin mStdin
+            case labeledResult of
+              Left why -> return (Left (JobFailed why))
+              Right filePairs -> do
+                emitResult <- if null hsFiles
+                  then return (Right [])
+                  else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
+                case emitResult of
+                  Left why -> return (Left (JobFailed why))
+                  Right emitted -> do
+                    let labeled = filePairs ++ emitted
+                    case parseJstgDocsPure "pure jstg-to-jar: " labeled of
+                      Left why -> return (Left (JobFailed why))
+                      Right docs -> do
+                        linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry extraRows classInputs docs
+                        case linkResult of
+                          Left err -> return (Left err)
+                          Right usedCache -> return (Right (Nothing, usedCache))
+        else do
+          stdinLabeled <- case (hasStdin, mStdin, kindOf "-") of
+            (False, _, _) -> return (Right [] :: Either String [(FilePath, BS.ByteString, InputFormat)])
+            (True, Just bs, "mstg") -> return (Right [("stdin", bs, InMstg)])
+            (True, Just bs, "bmstg") -> return (Right [("stdin", bs, InBmstg)])
+            (True, Just bs, _) -> return (Right [("stdin", bs, InJstg)])
+            (True, Nothing, _) -> return (Left "pure envelope-to-jar: no stdin bytes provided for stdin")
+          case stdinLabeled of
             Left why -> return (Left (JobFailed why))
-            Right emitted -> do
-              let labeled = filePairs ++ emitted
-              case parseJstgDocsPure "pure jstg-to-jar: " labeled of
+            Right stdinEntries -> do
+              fileResult <- readMstgModeFiles (jstgFiles ++ mstgFiles)
+              case fileResult of
                 Left why -> return (Left (JobFailed why))
-                Right docs -> do
-                  linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry extraRows classInputs docs
-                  case linkResult of
-                    Left err -> return (Left err)
-                    Right usedCache -> return (Right (Nothing, usedCache))
+                Right fileEntries -> do
+                  emitResult <- if null hsFiles
+                    then return (Right [])
+                    else emitJstgForSourcesWithPure spec [(p, inputIsLhs opts p) | p <- hsFiles]
+                  case emitResult of
+                    Left why -> return (Left (JobFailed why))
+                    Right emitted -> do
+                      let labeled = stdinEntries ++ fileEntries ++ [(label, bs, InJstg) | (label, bs) <- emitted]
+                      driveResult <- driveMstgInputs opts dumpDir labeled
+                      case driveResult of
+                        Left err -> return (Left err)
+                        Right docs -> do
+                          linkResult <- linkDocsRowsMode spec mCache opts outJar mCEntry extraRows classInputs docs
+                          case linkResult of
+                            Left err -> return (Left err)
+                            Right usedCache -> return (Right (Nothing, usedCache))
+  where
+    -- | Read JSTG/MSTG input files with their drive formats. JSTG
+    -- files keep the legacy read error; MSTG formats resolve through
+    -- @-x@ overrides (fail closed).
+    readMstgModeFiles :: [FilePath] -> IO (Either String [(FilePath, BS.ByteString, InputFormat)])
+    readMstgModeFiles paths = do
+      results <- forM paths $ \p -> do
+        bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
+        case bytesResult of
+          Left err -> return (Left ("pure envelope-to-jar: cannot read input " ++ p ++ ": " ++ show err) :: Either String (FilePath, BS.ByteString, InputFormat))
+          Right bs
+            | inputKindOf opts p == "jstg" -> return (Right (p, bs, InJstg))
+            | otherwise -> case resolveMstgFormat opts p of
+                Left why -> return (Left ("pure envelope-to-jar: cannot resolve MSTG input format: " ++ why) :: Either String (FilePath, BS.ByteString, InputFormat))
+                Right fmt -> return (Right (p, bs, fmt))
+      return (sequence results)
 
 -- | Library link from JSTG-phase inputs with @--jstg-out@ or
 -- @-ddump-jstg@: the documents are emitted first; without @-o@ the
@@ -2332,11 +2566,14 @@ linkLibJstgMode
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
 linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob = do
   -- 'linkRowsMode' already compiled companion @.c@ inputs into
-  -- @mCEntry@: only the Haskell/JSTG inputs reach 'gatherJstgDocs'
+  -- @mCEntry@: only the Haskell/JSTG/MSTG inputs reach 'gatherJstgDocs'
   -- (which refuses @.c@, @.java@, @.jar@ and @.cabal@ files).
   let hjInputs =
-        [p | p <- optSources opts, p == "-" || inputKindOf opts p `elem` ["hs", "lhs", "jstg"]]
-  docsResult <- gatherJstgDocs spec opts hjInputs mStdin
+        [p | p <- optSources opts, p == "-" || inputKindOf opts p `elem` ["hs", "lhs", "jstg", "mstg", "bmstg"]]
+      outDumpDir = case takeDirectory outJar of
+        "" -> clientCwd
+        d -> d
+  docsResult <- gatherJstgDocs spec opts hjInputs mStdin outDumpDir
   case docsResult of
     Left why -> return (Left (JobFailed why))
     Right docs -> case optJstgOut opts of
@@ -2357,14 +2594,11 @@ linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob = 
                 then linkDocsAndReport BS.empty docs
                 else return (Right (Nothing, False))
       Nothing -> do
-        let dumpDir = case takeDirectory outJar of
-              "" -> clientCwd
-              d -> d
-        mkResult <- try (createDirectoryIfMissing True dumpDir) :: IO (Either IOException ())
+        mkResult <- try (createDirectoryIfMissing True outDumpDir) :: IO (Either IOException ())
         case mkResult of
-          Left err -> return (Left (JobFailed ("cannot create JSTG dump dir " ++ dumpDir ++ ": " ++ show err)))
+          Left err -> return (Left (JobFailed ("cannot create JSTG dump dir " ++ outDumpDir ++ ": " ++ show err)))
           Right _ -> do
-            writeResult <- writeDocs dumpDir docs
+            writeResult <- writeDocs outDumpDir docs
             case writeResult of
               Left why -> return (Left (JobFailed why))
               Right _ -> linkDocsAndReport BS.empty docs
@@ -2390,12 +2624,13 @@ linkLibJstgMode spec mCache clientCwd opts mStdin outJar mCEntry extraRowsJob = 
                   | BS.null payload -> return (Right (Nothing, usedCache))
                   | otherwise -> return (Right (Just payload, usedCache))
 
--- | Link through 'JarLink' from Haskell and JSTG inputs with no
--- @.class@ rows and no library request: @-x jstg@ (or @-x lhs@ on
--- a non-@.lhs@ name) inputs whose file name carries no usable
--- suffix are staged to temporary @.jstg@ (respectively @.lhs@)
--- files first, so the suffix-driven envelope route processes and
--- prunes them.
+-- | Link through 'JarLink' from Haskell and JSTG/MSTG inputs with
+-- no @.class@ rows and no library request: @-x jstg@ (or @-x lhs@ on
+-- a non-@.lhs@ name, @-x mstg@\/@-x bmstg@ on a non-@.mstg@\/
+-- non-@.bmstg@ name) inputs whose file name carries no usable
+-- suffix are staged to temporary @.jstg@ (respectively @.lhs@,
+-- @.mstg@, @.bmstg@) files first, so the suffix-driven envelope
+-- route processes and prunes them.
 linkEnvelopesMode
   :: PureEnvelopeToJarSpec
   -> Maybe PreloadedBootCache
@@ -2409,7 +2644,9 @@ linkEnvelopesMode spec mCache clientCwd opts mStdin outJar = do
       needsStage p =
         p /= "-"
           && ((inputKindOf opts p == "jstg" && not (isJstgInput p))
-            || (inputKindOf opts p == "lhs" && not (".lhs" `isSuffixOf` map toLower p)))
+            || (inputKindOf opts p == "lhs" && not (".lhs" `isSuffixOf` map toLower p))
+            || (inputKindOf opts p == "mstg" && not (isMstgInput p) && not (isBmstgInput p))
+            || (inputKindOf opts p == "bmstg" && not (isBmstgInput p)))
   case toStage of
     [] -> linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar
     _ -> bracket mintInputStage cleanupInputStage $ \stageDir -> do
@@ -2418,7 +2655,11 @@ linkEnvelopesMode spec mCache clientCwd opts mStdin outJar = do
         case bytesResult of
           Left err -> return (Left ("pure envelope-to-jar: cannot read input " ++ p ++ ": " ++ show err) :: Either String (FilePath, FilePath))
           Right bs -> do
-            let ext = if inputKindOf opts p == "lhs" then ".lhs" else ".jstg"
+            let ext = case inputKindOf opts p of
+                  "lhs" -> ".lhs"
+                  "mstg" -> ".mstg"
+                  "bmstg" -> ".bmstg"
+                  _ -> ".jstg"
                 stagedPath = stageDir </> (show n ++ "-" ++ replaceExtension (takeFileName p) ext)
             writeResult <- try (BS.writeFile stagedPath bs) :: IO (Either IOException ())
             case writeResult of
@@ -2459,13 +2700,21 @@ linkEnvelopesStaged
   -> IO (Either JobError (Maybe BS.ByteString, Bool))
 linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar = do
   let inputs = optSources opts
+      kindOf = inputKindOf opts
       -- @optOutGiven@ (not @isJust optOut@): the daemon resolves a
       -- default output into @optOut@, so only the flag records
-      -- whether @-o@ was passed.
-      shouldCompileJar = optOutGiven opts || isNothing (optJstgOut opts)
+      -- whether @-o@ was passed. Like @--jstg-out@, an MSTG output
+      -- directory without @-o@ is a stop: the artifacts are emitted
+      -- and no JAR is linked.
+      shouldCompileJar =
+        optOutGiven opts
+          || (isNothing (optJstgOut opts) && isNothing (optMstgOut opts) && isNothing (optBmstgOut opts))
+      outDumpDir = case takeDirectory outJar of
+        "" -> clientCwd
+        d -> d
   case optJstgOut opts of
     Just "-" -> do
-      docsResult <- gatherJstgDocs spec opts inputs mStdin
+      docsResult <- gatherJstgDocs spec opts inputs mStdin clientCwd
       case docsResult of
         Left why -> return (Left (JobFailed why))
         Right docs -> do
@@ -2482,7 +2731,7 @@ linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar = do
                     Left why -> return (Left (JobFailed why))
                     Right () -> return (Right (Just payload, isJust mCache))
     Just dir -> do
-      docsResult <- gatherJstgDocs spec opts inputs mStdin
+      docsResult <- gatherJstgDocs spec opts inputs mStdin dir
       case docsResult of
         Left why -> return (Left (JobFailed why))
         Right docs -> do
@@ -2506,18 +2755,15 @@ linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar = do
                           Right () -> return (Right (Nothing, isJust mCache))
     Nothing -> case optDumpJstg opts of
       True -> do
-        docsResult <- gatherJstgDocs spec opts inputs mStdin
+        docsResult <- gatherJstgDocs spec opts inputs mStdin outDumpDir
         case docsResult of
           Left why -> return (Left (JobFailed why))
           Right docs -> do
-            let dumpDir = case takeDirectory outJar of
-                  "" -> clientCwd
-                  d -> d
-            mkResult <- try (createDirectoryIfMissing True dumpDir) :: IO (Either IOException ())
+            mkResult <- try (createDirectoryIfMissing True outDumpDir) :: IO (Either IOException ())
             case mkResult of
-              Left err -> return (Left (JobFailed ("cannot create JSTG dump dir " ++ dumpDir ++ ": " ++ show err)))
+              Left err -> return (Left (JobFailed ("cannot create JSTG dump dir " ++ outDumpDir ++ ": " ++ show err)))
               Right _ -> do
-                writeResult <- writeDocs dumpDir docs
+                writeResult <- writeDocs outDumpDir docs
                 case writeResult of
                   Left why -> return (Left (JobFailed why))
                   Right _ -> do
@@ -2529,22 +2775,77 @@ linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar = do
                         case wRes of
                           Left why -> return (Left (JobFailed why))
                           Right () -> return (Right (Nothing, isJust mCache))
-      False -> do
-        jarRes <- compileInputsWithBootCachePureBytes spec mCache inputs mStdin
-        case jarRes of
-          Left why -> return (Left (JobFailed why))
-          Right jarBytes -> do
-            wRes <- writeJarBytesEither outJar jarBytes
-            case wRes of
+      False
+        | mstgRequestEngaged (mstgRequestOf opts) (any (isMstgPhaseInput opts) inputs) ->
+            -- MSTG engaged with no JSTG stop: companion @.c@ inputs
+            -- are compiled beside the driven link, exactly like
+            -- 'compileInputsWithBootCachePureBytes' splices them.
+            linkMstgEnvelopes spec mCache opts mStdin outJar outDumpDir
+              [p | p <- inputs, p /= "-", kindOf p == "c"]
+              [p | p <- inputs, p == "-" || kindOf p `elem` ["hs", "lhs", "jstg", "mstg", "bmstg"]]
+        | otherwise -> do
+            jarRes <- compileInputsWithBootCachePureBytes spec mCache inputs mStdin
+            case jarRes of
               Left why -> return (Left (JobFailed why))
-              Right () -> return (Right (Nothing, isJust mCache))
+              Right jarBytes -> do
+                wRes <- writeJarBytesEither outJar jarBytes
+                case wRes of
+                  Left why -> return (Left (JobFailed why))
+                  Right () -> return (Right (Nothing, isJust mCache))
+  where
+    -- | MSTG-engaged envelope link: drive Haskell/JSTG/MSTG inputs
+    -- through 'gatherJstgDocs' (frontend emission plus the MSTG
+    -- pipeline with its artifact writes), compile the lowered docs,
+    -- and splice any companion @.c@ entry.
+    linkMstgEnvelopes
+      :: PureEnvelopeToJarSpec
+      -> Maybe PreloadedBootCache
+      -> Options
+      -> Maybe BS.ByteString
+      -> FilePath
+      -> FilePath
+      -> [FilePath]
+      -> [FilePath]
+      -> IO (Either JobError (Maybe BS.ByteString, Bool))
+    linkMstgEnvelopes specQ mCacheQ optsQ mStdinQ outJarQ dumpDirQ cFilesQ hjInputsQ = do
+      cLibRes <- if null cFilesQ
+        then return (Right Nothing)
+        else fmap Just <$> compileCompanionCSourcesPure specQ [] cFilesQ
+      case cLibRes of
+        Left why -> return (Left (JobFailed why))
+        Right mCEntryQ -> do
+          docsResult <- gatherJstgDocs specQ optsQ hjInputsQ mStdinQ dumpDirQ
+          let shouldLinkJar =
+                optOutGiven optsQ
+                  || (isNothing (optJstgOut optsQ) && isNothing (optMstgOut optsQ) && isNothing (optBmstgOut optsQ))
+          case docsResult of
+            Left why -> return (Left (JobFailed why))
+            Right docs -> if not shouldLinkJar
+              then return (Right (Nothing, False))
+              else do
+              jarRes <- compileJstgDocsWithBootCachePureBytes specQ mCacheQ docs
+              case jarRes of
+                Left why -> return (Left (JobFailed why))
+                Right jarBytes -> do
+                  let finalRes = case mCEntryQ of
+                        Nothing -> Right jarBytes
+                        Just cEntry -> spliceExtraJarEntries [cEntry] jarBytes
+                  case finalRes of
+                    Left why -> return (Left (JobFailed why))
+                    Right content -> do
+                      wRes <- writeJarBytesEither outJarQ content
+                      case wRes of
+                        Left why -> return (Left (JobFailed why))
+                        Right () -> return (Right (Nothing, isJust mCacheQ))
 
 -- | Link through 'JarLink': @.hs@/@.lhs@ files go through the
 -- frontend, @.jstg@/@.jstg.json@ files and stdin @-@ enter at
--- 'Jstg', and @.class@ files (or directories of them, as written by
--- @-c@) enter at 'JarLink'. Without @--make-lib-jar@/@-shared@ an
--- entry point is required; with it (or when bare @.class@ rows carry
--- no entry record) a library JAR with no entry point is linked.
+-- 'Jstg', @.mstg@/@.bmstg@ files (or @-x mstg@\/@-x bmstg@
+-- overrides) enter at the MSTG drive, and @.class@ files (or
+-- directories of them, as written by @-c@) enter at 'JarLink'.
+-- Without @--make-lib-jar@/@-shared@ an entry point is required;
+-- with it (or when bare @.class@ rows carry no entry record) a
+-- library JAR with no entry point is linked.
 runLinkJob
   :: PureEnvelopeToJarSpec
   -> Maybe PreloadedBootCache
@@ -2603,10 +2904,11 @@ runLinkJob spec mCache clientCwd opts mStdin = do
                   -- kind is literate Haskell without a @.lhs@
                   -- suffix) routes through the rows link, which
                   -- unliterates overrides via their kind. A pure
-                  -- @-x jstg@ override (for example @-x jstg
-                  -- input.txt@) routes through the envelope link,
-                  -- which stages non-@.jstg@-named JSTG inputs to
-                  -- temporary @.jstg@ files so it prunes them.
+                  -- @-x jstg@ (respectively @-x mstg@\/@-x bmstg@)
+                  -- override (for example @-x jstg input.txt@) routes
+                  -- through the envelope link, which stages
+                  -- non-@.jstg@-named inputs to temporary files with
+                  -- the override suffix so it prunes them.
                   hasHsOverride =
                     any (\p -> kindOfInput p `elem` ["hs", "lhs"] && p /= "-"
                       && not (isHsInput p)) inputs
@@ -2710,6 +3012,12 @@ executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
             Nothing -> Nothing
             Just "-" -> Just "-"
             Just dir -> Just (resolveClientPath clientCwd dir)
+          resolvedMstgOut = case optMstgOut rawOpts of
+            Nothing -> Nothing
+            Just dir -> Just (resolveClientPath clientCwd dir)
+          resolvedBmstgOut = case optBmstgOut rawOpts of
+            Nothing -> Nothing
+            Just dir -> Just (resolveClientPath clientCwd dir)
           resolvedOdir = case optOdir rawOpts of
             Just d -> Just (resolveClientPath clientCwd d)
             Nothing
@@ -2729,6 +3037,8 @@ executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
             , optIncludes = resolvedIncludes
             , optSources = resolvedInputs
             , optJstgOut = resolvedJstgOut
+            , optMstgOut = resolvedMstgOut
+            , optBmstgOut = resolvedBmstgOut
             , optOdir = resolvedOdir
             , optJvmCp = resolvedJvmCp
             , optCabalFiles = resolvedCabalFiles

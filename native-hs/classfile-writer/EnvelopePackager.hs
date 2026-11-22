@@ -124,7 +124,7 @@ checkHex ctx text =
 validClassChar :: Char -> Bool
 validClassChar c =
   (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-    || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '/'
+    || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '-' || c == '/'
 
 splitOn :: Char -> String -> [String]
 splitOn _ [] = [""]
