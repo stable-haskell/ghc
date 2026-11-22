@@ -190,11 +190,14 @@ public final class JarMain {
     // The view closes after the program returns; planning caches every byte
     // it needs before the Haskell run starts.
     Main.LazyJar lazy;
+    StartupTimings.Scope jarScanPhase = StartupTimings.begin("jar_read");
     try {
       lazy = Main.LazyJar.scan(appJar.toAbsolutePath().toString());
     } catch (IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return Abi.EXIT_LOAD;
+    } finally {
+      jarScanPhase.close();
     }
     int status;
     try {

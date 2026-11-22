@@ -777,6 +777,66 @@ def _deterministic_info(name: str, compress_type: int) -> zipfile.ZipInfo:
     return info
 
 
+def _emit_wired_image(
+    entries: dict[str, bytes],
+    *,
+    java: str,
+    rts_jar: Path,
+    timeout_s: float = 600.0,
+) -> bytes:
+    """Pre-link the staged program and return ``wired-image.bin`` bytes.
+
+    Stages ``entries`` to a temp jar and runs the RTS pre-link emitter
+    (``ghcjvm.rts.WiredImage``) over its recorded
+    ``META-INF/ghcjvm/entry.json`` root with the FFI-superset polarity,
+    so the emitted table covers every module a native-profile runtime
+    can reach. Fail-closed: any emitter failure raises CompileFailed
+    rather than shipping an imageless (slow-cold) jar.
+    """
+    import subprocess
+    import tempfile
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="ghc-jvm-wired-"))
+    try:
+        staged = tmpdir / "staged.jar"
+        out = tmpdir / "wired-image.bin"
+        with zipfile.ZipFile(staged, "w") as jar:
+            jar.writestr(
+                _deterministic_info(
+                    "META-INF/MANIFEST.MF", zipfile.ZIP_STORED
+                ),
+                FULL_BACKEND_MANIFEST,
+            )
+            for name in sorted(entries):
+                if name == "META-INF/MANIFEST.MF":
+                    continue
+                jar.writestr(
+                    _deterministic_info(name, zipfile.ZIP_DEFLATED),
+                    entries[name],
+                )
+        argv = [
+            java, "-cp", str(rts_jar),
+            "ghcjvm.rts.WiredImage", str(staged), str(out),
+        ]
+        try:
+            proc = subprocess.run(
+                argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=timeout_s,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise CompileFailed(
+                f"wired-image emission failed: {exc}"
+            ) from exc
+        if proc.returncode != 0 or not out.is_file():
+            tail = (proc.stderr or b"").decode("utf-8", "replace")[-2000:]
+            raise CompileFailed(
+                f"wired-image emitter exit={proc.returncode}: {tail}"
+            )
+        return out.read_bytes()
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def package_self_contained_jar(
     raw_jar: Path,
     out_jar: Path,
@@ -786,6 +846,8 @@ def package_self_contained_jar(
     bc_jar: Path = FULL_BACKEND_BC_JAR,
     native_json: Path = FULL_BACKEND_NATIVE_JSON,
     posi_dylib: Path = FULL_BACKEND_POSI_DYLIB,
+    java: str = "java",
+    emit_wired_image: bool = True,
 ) -> None:
     """Merge a driver raw jar into a self-contained ``java -jar`` program.
 
@@ -793,7 +855,9 @@ def package_self_contained_jar(
     dependency classes (signing/module metadata stripped), then
     META-INF/ghcjvm/entry.json, META-INF/ghcjvm/native.json, native assets
     under NATIVE/, an optional user FFI dylib under
-    META-INF/native/libffi_helper.dylib, and the fixed JarMain manifest.
+    META-INF/native/libffi_helper.dylib, the build-time pre-linked
+    META-INF/ghcjvm/wired-image.bin (STORED, deterministic), and the fixed
+    JarMain manifest.
     """
     entries: dict[str, bytes] = {}
     with zipfile.ZipFile(raw_jar) as jar:
@@ -815,6 +879,10 @@ def package_self_contained_jar(
             user_dylib
         ).read_bytes()
     entries["META-INF/MANIFEST.MF"] = FULL_BACKEND_MANIFEST
+    if emit_wired_image:
+        entries["META-INF/ghcjvm/wired-image.bin"] = _emit_wired_image(
+            entries, java=java, rts_jar=rts_jar,
+        )
     out_jar.parent.mkdir(parents=True, exist_ok=True)
     tmp_jar = out_jar.with_name(out_jar.name + ".tmp")
     with zipfile.ZipFile(
@@ -828,7 +896,12 @@ def package_self_contained_jar(
         )
         for name in sorted(entries):
             jar.writestr(
-                _deterministic_info(name, zipfile.ZIP_DEFLATED),
+                _deterministic_info(
+                    name,
+                    zipfile.ZIP_STORED
+                    if name == "META-INF/ghcjvm/wired-image.bin"
+                    else zipfile.ZIP_DEFLATED,
+                ),
                 entries[name],
             )
     tmp_jar.replace(out_jar)

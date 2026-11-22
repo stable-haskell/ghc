@@ -181,6 +181,21 @@ public final class Linker {
   }
 
   private final Map<String, Map<String, Object>> manifests = new HashMap<>();
+  /**
+   * Wave 35D lazy manifest index (lazy jar path only): candidate manifest
+   * entry paths per module, inverted from {@code
+   * hs/&lt;unit&gt;/&lt;Mod/Path&gt;.link.json} entry names with zero entry
+   * inflation at construction. Normally one path per module; a module with
+   * no candidates is absent, and extra candidates for one module are
+   * fetched together so the shared ingest keeps the duplicate-manifest
+   * refusal. Entry names that do not invert to a module are parsed eagerly
+   * at construction (legacy parity; real program jars have none).
+   */
+  private final Map<String, List<String>> manifestCandidates = new HashMap<>();
+  /** Lazy-path manifest entry paths already fetched. */
+  private final Set<String> fetchedManifests = new HashSet<>();
+  /** Whether the FFI full-manifest fallback already ran (lazy path only). */
+  private boolean allManifestsParsed = false;
   private final Map<String, Binding> bindings = new HashMap<>();
   /**
    * OPT-14 binding indexes built once at construction so {@link #findEntry},
@@ -402,27 +417,38 @@ public final class Linker {
   }
 
   /**
-   * Wave 35C lazy constructor: manifests inflate eagerly (small JSON the
-   * reachability walk needs up front) while class bytes inflate on demand
-   * per visited module. Filtered prefixes ({@code ghcjvm/rts/*}, {@code
-   * NATIVE/*}, {@code org/bouncycastle/*}) are never fetched, exactly as the
-   * filtered eager reader never inflates them. The single shared {@link
-   * Loader} materializes in {@link #requireLoader} once planning has
-   * fetched exactly the reachable set.
+   * Wave 35D lazy constructor: only the central-directory names are
+   * observed (zero entry inflation). Manifest {@code .link.json} names
+   * invert to their modules ({@code hs/&lt;unit&gt;/&lt;Mod/Path&gt;} ↔
+   * module); the declaring module's manifest is parsed first at link time
+   * and imported modules' manifests parse on demand during the
+   * reachability walk ({@link #ensureManifestParsed}), so a cold start
+   * touches only the reachable modules' manifests (~15–30) instead of all
+   * ~205. Filtered prefixes ({@code ghcjvm/rts/*}, {@code NATIVE/*},
+   * {@code org/bouncycastle/*}) are never fetched, exactly as the
+   * filtered eager reader never inflates them. Entry names that do not
+   * invert to a module parse eagerly here (legacy parity). The single
+   * shared {@link Loader} materializes in {@link #requireLoader} once
+   * planning has fetched exactly the reachable set.
    */
   public Linker(Main.LazyJar lazy) throws Refused, Json.Refused {
     this.lazyJar = lazy;
     this.loader = null;
+    List<String> atypical = new ArrayList<>();
     for (String name : lazy.entryNames()) {
-      if (name.endsWith(".link.json") && !isSkippedLinkerEntry(name)) {
-        byte[] bytes;
-        try {
-          bytes = lazy.fetch(name);
-        } catch (java.io.IOException e) {
-          throw new Json.Refused(name + ": cannot read manifest: " + e.getMessage());
-        }
-        ingestManifest(name, bytes);
+      if (!name.endsWith(".link.json") || isSkippedLinkerEntry(name)) {
+        continue;
       }
+      String module = moduleForManifestPath(name);
+      if (module == null) {
+        atypical.add(name);
+      } else {
+        manifestCandidates.computeIfAbsent(module, k -> new ArrayList<>()).add(name);
+      }
+    }
+    atypical.sort(null);
+    for (String name : atypical) {
+      fetchManifest(name);
     }
     WiredImage.Image found = null;
     if (lazy.contains(WiredImage.ENTRY)) {
@@ -445,11 +471,127 @@ public final class Linker {
   }
 
   /**
+   * Wave 35D: invert a manifest entry name to its module ({@code
+   * hs/&lt;unit&gt;/&lt;Mod/Path&gt;.link.json} → {@code Mod.Path}), or
+   * null when the name does not follow the compiler's layout (parsed
+   * eagerly at construction instead).
+   */
+  private static String moduleForManifestPath(String name) {
+    String stem = name.substring(0, name.length() - ".link.json".length());
+    if (!stem.startsWith("hs/")) {
+      return null;
+    }
+    String rest = stem.substring("hs/".length());
+    int slash = rest.indexOf('/');
+    if (slash <= 0 || slash == rest.length() - 1) {
+      return null;
+    }
+    String modPath = rest.substring(slash + 1);
+    if (modPath.isEmpty() || modPath.startsWith("/") || modPath.endsWith("/")
+        || modPath.contains("//")) {
+      return null;
+    }
+    return modPath.replace('/', '.');
+  }
+
+  /**
+   * Fetch, parse, and index one manifest entry (shared by the atypical
+   * eager path and every on-demand fetch). Records the exact bytes for
+   * wired-image digest verification and emission.
+   */
+  private void fetchManifest(String name) throws Refused, Json.Refused {
+    if (!fetchedManifests.add(name)) {
+      return;
+    }
+    byte[] bytes;
+    try {
+      bytes = lazyJar.fetch(name);
+    } catch (java.io.IOException e) {
+      throw new Json.Refused(name + ": cannot read manifest: " + e.getMessage());
+    }
+    String module = ingestManifest(name, bytes);
+    indexManifest(module);
+    // Incremental OPT-14 lookup indexing for this module's bindings (the
+    // bulk buildLookupIndexes ran over the empty map at construction).
+    for (Binding b : bindings.values()) {
+      if (b.module().equals(module)) {
+        indexBindingLookups(b);
+      }
+    }
+  }
+
+  /**
+   * Wave 35D: parse one module's manifest on demand (no-op when already
+   * parsed). All still-unfetched candidates for the module are fetched
+   * together so the shared ingest keeps the legacy duplicate-manifest
+   * refusal. Returns false when the jar carries no manifest for the
+   * module (callers refuse exactly as before). Manifests of modules the
+   * reachability walk never touches are never inflated or parsed.
+   */
+  private boolean ensureManifestParsed(String module) throws Refused, Json.Refused {
+    if (manifests.containsKey(module)) {
+      return true;
+    }
+    if (lazyJar == null || allManifestsParsed) {
+      return false;
+    }
+    List<String> candidates = manifestCandidates.get(module);
+    if (candidates == null) {
+      return false;
+    }
+    for (String name : candidates) {
+      fetchManifest(name);
+    }
+    return manifests.containsKey(module);
+  }
+
+  /**
+   * Wave 35D: parse every module in the wired image's module table (a
+   * no-op without one). Bounds the FFI foreign-export discovery scan to
+   * the build-time reachable set instead of all ~205 jar manifests.
+   */
+  private void ensureWiredModulesParsed() throws Refused, Json.Refused {
+    if (wired == null || lazyJar == null) {
+      return;
+    }
+    for (String module : wired.modules()) {
+      ensureManifestParsed(module);
+    }
+  }
+
+  /**
+   * Wave 35D FFI fallback (unwired jars only): parse every remaining
+   * manifest so the foreign-export discovery scan observes the same
+   * universe as the eager constructor. Wired jars never take this path
+   * (bounded by {@link #ensureWiredModulesParsed}); non-FFI links never
+   * parse beyond the reachable set.
+   */
+  private void ensureAllManifestsParsed() throws Refused, Json.Refused {
+    if (allManifestsParsed || lazyJar == null) {
+      return;
+    }
+    List<String> pending = new ArrayList<>();
+    for (List<String> candidates : manifestCandidates.values()) {
+      for (String name : candidates) {
+        if (!fetchedManifests.contains(name)) {
+          pending.add(name);
+        }
+      }
+    }
+    pending.sort(null);
+    for (String name : pending) {
+      fetchManifest(name);
+    }
+    allManifestsParsed = true;
+  }
+
+  /**
    * Parse and validate one link manifest (format/version/ABI/duplicate
    * checks identical to the original constructor inline path). Records the
-   * exact bytes for wired-image digest verification and emission.
+   * exact bytes for wired-image digest verification and emission. Returns
+   * the declared module for incremental indexing.
    */
-  private void ingestManifest(String name, byte[] bytes) throws Refused, Json.Refused {
+  private String ingestManifest(String name, byte[] bytes) throws Refused, Json.Refused {
     Object parsed;
     try {
       parsed = Json.parse(bytes, Json.MAX_MANIFEST_DEPTH);
@@ -470,25 +612,37 @@ public final class Linker {
     }
     manifests.put(module, m);
     linkJsonByModule.put(module, bytes);
+    return module;
   }
 
   /** Build the binding and constructor indexes from ingested manifests. */
   private void indexBindings() throws Refused, Json.Refused {
     for (Map.Entry<String, Map<String, Object>> e : manifests.entrySet()) {
-      for (Object b : Json.arr(e.getValue().get("bindings"), "bindings")) {
+      indexManifest(e.getKey());
+    }
+  }
+
+  /**
+   * Wave 35D: index one ingested manifest's bindings and constructors
+   * (shared by the eager full index and every on-demand fetch).
+   */
+  private void indexManifest(String module) throws Refused, Json.Refused {
+    Map<String, Object> manifest = manifests.get(module);
+    {
+      for (Object b : Json.arr(manifest.get("bindings"), "bindings")) {
         Map<String, Object> bm = Json.obj(b, "binding");
         Object idRaw = bm.get("id");
         // N3: missing id must be Refused, not IllegalArgumentException from Json.render(null).
         if (idRaw == null) {
-          throw new Refused("binding in module " + e.getKey() + " is missing id");
+          throw new Refused("binding in module " + module + " is missing id");
         }
         Map<String, Object> idObj = Json.obj(idRaw, "id");
         // N1: binding identity module must match the declaring manifest.
         // H0: GHC's root-main binder (:Main.main) is inserted into the main
         // module, so its identity module is :Main while the manifest module is
         // Main (or whatever -main-is names). Same exception as validator V3.2.
-        if (!e.getKey().equals(idObj.get("module")) && !rootMain(e.getValue(), idObj)) {
-          throw new Refused("binding " + pretty(idRaw) + " is declared in module " + e.getKey()
+        if (!module.equals(idObj.get("module")) && !rootMain(manifest, idObj)) {
+          throw new Refused("binding " + pretty(idRaw) + " is declared in module " + module
               + " but names module " + idObj.get("module"));
         }
         String bk = key(idRaw);
@@ -496,16 +650,16 @@ public final class Linker {
         if (bindings.containsKey(bk)) {
           throw new Refused("duplicate binding " + pretty(idRaw));
         }
-        bindings.put(bk, new Binding(e.getKey(), bm));
+        bindings.put(bk, new Binding(module, bm));
       }
-      for (Object c : Json.arr(e.getValue().get("constructors"), "constructors")) {
+      for (Object c : Json.arr(manifest.get("constructors"), "constructors")) {
         Map<String, Object> cm = Json.obj(c, "constructor");
         // D-182: a missing constructor id must be Refused, never
         // IllegalArgumentException from Json.render(null) — matching the
         // binding-id check above.
         Object constructorIdRaw = cm.get("id");
         if (constructorIdRaw == null) {
-          throw new Refused("constructor in module " + e.getKey() + " is missing id");
+          throw new Refused("constructor in module " + module + " is missing id");
         }
         String k = key(constructorIdRaw);
         List<Object> reps = Json.arr(cm.get("field_reps"), "field_reps");
@@ -544,11 +698,21 @@ public final class Linker {
    */
   private void buildLookupIndexes() throws Json.Refused {
     for (Binding b : bindings.values()) {
+      indexBindingLookups(b);
+    }
+  }
+
+  /**
+   * Wave 35D: OPT-14 lookup indexing for one binding (shared by the bulk
+   * construction index and incremental on-demand fetches).
+   */
+  private void indexBindingLookups(Binding b) throws Json.Refused {
+    {
       Map<String, Object> id;
       try {
         id = Json.obj(b.entry().get("id"), "id");
       } catch (Json.Refused unparseable) {
-        continue;
+        return;
       }
       boolean hasOrd = id.containsKey("ord");
       Object modObj = id.get("module");
@@ -596,6 +760,9 @@ public final class Linker {
 
   /** Find the exported binding {@code module.name} (no ord), or null when absent. */
   private Binding findEntry(String module, String name) throws Refused, Json.Refused {
+    // Wave 35D: the entry module's manifest parses on demand (no-op when
+    // already parsed); unreachable modules' manifests are never touched.
+    ensureManifestParsed(module);
     // OPT-14: O(1) index probe; misses and unindexable shapes fall back to
     // the legacy scan so behavior is identical.
     EntryKey ek = new EntryKey(module, name);
@@ -633,7 +800,10 @@ public final class Linker {
    * recorded identity pair IS the proof. Null when absent.
    */
   private Binding findRoot(Map<String, Object> rootId, String declaringModule)
-      throws Json.Refused {
+      throws Refused, Json.Refused {
+    // Wave 35D: the declaring module's manifest parses first (no-op when
+    // already parsed); unreachable modules' manifests are never touched.
+    ensureManifestParsed(declaringModule);
     // OPT-14: O(1) index probe for fully-string identities; anything else
     // (ords, non-strings, unindexable shapes) uses the legacy scan.
     if (!rootId.containsKey("ord")
@@ -759,6 +929,14 @@ public final class Linker {
       throws Refused, Json.Refused {
     if (!Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       return List.of();
+    }
+    // Wave 35D: bound the foreign-export discovery universe before
+    // scanning. Wired jars parse exactly the build-time reachable set;
+    // unwired jars keep the legacy full parse (same refusal universe).
+    if (wired != null) {
+      ensureWiredModulesParsed();
+    } else {
+      ensureAllManifestsParsed();
     }
     List<Binding> found = new ArrayList<>();
     for (String[] pair : RTS_EXCEPTION_CAFS) {
@@ -1457,6 +1635,11 @@ public final class Linker {
           }
           continue;
         }
+        // Wave 35D: parse the referenced module's manifest on demand so
+        // the walk only inflates manifests of reachable modules.
+        if (rm.get("module") instanceof String refModule) {
+          ensureManifestParsed(refModule);
+        }
         work.push(rk);
       }
     }
@@ -1530,10 +1713,12 @@ public final class Linker {
    */
   private ModuleFrame visit(String module, Map<String, Plan> checked, Map<String, Integer> index, Map<String, Integer> low,
       Deque<String> sccStack, Set<String> onStack, int[] nextIndex) throws Refused, Loader.Rejected, Json.Refused {
-    Map<String, Object> m = manifests.get(module);
-    if (m == null) {
+    // Wave 35D: defensive on-demand parse (the reachability walk normally
+    // parsed this module already); absent stays the same refusal.
+    if (!ensureManifestParsed(module)) {
       throw new Refused("no manifest for module " + module);
     }
+    Map<String, Object> m = manifests.get(module);
     List<Object> imp = Json.arr(m.get("imports"), "imports");
     String[] importModules = new String[imp.size()];
     int[] importLabels = new int[imp.size()];
@@ -1851,6 +2036,26 @@ public final class Linker {
   }
 
   private final Set<String> bootVerified = new LinkedHashSet<>();
+  private final Set<String> trustedSharedBoot = new HashSet<>();
+
+  private static boolean matchesTrustedSharedBoot(String internalName, WiredImage.Row row) {
+    Map<String, byte[]> bootShas = WiredImage.sharedBootDigests();
+    if (bootShas.isEmpty()) {
+      return false;
+    }
+    byte[] mainSha = bootShas.get(internalName);
+    if (mainSha == null || !java.security.MessageDigest.isEqual(mainSha, row.classSha)) {
+      return false;
+    }
+    for (int i = 0; i < row.companionSuffixes.size(); i++) {
+      byte[] compSha = bootShas.get(internalName + row.companionSuffixes.get(i));
+      if (compSha == null
+          || !java.security.MessageDigest.isEqual(compSha, row.companionShas.get(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   /** Whether this link carries a parsed wired image. */
   public boolean hasWiredImage() {
@@ -1887,6 +2092,17 @@ public final class Linker {
       if (linkJson == null
           || !java.security.MessageDigest.isEqual(WiredImage.sha256(linkJson), row.linkJsonSha)) {
         throw new Loader.Rejected("wired-image: manifest digest mismatch for module " + module);
+      }
+      // Wave 35D shared-Leyden fast path: when JarMain's own shared JAR carries
+      // pre-verified boot digests (trained + statically checked via Main --train-boot)
+      // and both the main class and all companions match this wired row's SHA-256,
+      // resolve straight from AppClassLoader's Leyden AOTCache with zero bytecode
+      // inflation and zero Loader.check re-parsing.
+      if (bootParentForTests == null && matchesTrustedSharedBoot(internalName, row)) {
+        verifiedShards.add(module);
+        bootVerified.add(module);
+        trustedSharedBoot.add(module);
+        return;
       }
       // Pre-verified parent hit: the program jar need not even carry these
       // bytes (shared-cache launches keep boot classes in the shared JAR).
@@ -2010,8 +2226,10 @@ public final class Linker {
     }
     Map<String, byte[]> classes = new HashMap<>(lazyClassBytes);
     Set<String> prefixes = new HashSet<>();
-    for (Plan p : plans.values()) {
-      prefixes.add(p.modulePrefix());
+    for (Map.Entry<String, Plan> e : plans.entrySet()) {
+      if (!bootVerified.contains(e.getKey())) {
+        prefixes.add(e.getValue().modulePrefix());
+      }
     }
     for (String name : lazyJar.entryNames()) {
       if (!name.endsWith(".class") || isSkippedLinkerEntry(name)) {
@@ -2094,6 +2312,24 @@ public final class Linker {
       main = Class.forName(binary, false, parent);
     } catch (ClassNotFoundException | LinkageError e) {
       return null;
+    }
+    if (bootParentForTests == null && trustedSharedBoot.contains(module)) {
+      if (!WiredImage.sameCodeSource(main, JarMain.class)) {
+        return null;
+      }
+      for (int i = 0; i < row.companionSuffixes.size(); i++) {
+        String internal = p.className() + row.companionSuffixes.get(i);
+        Class<?> comp;
+        try {
+          comp = Class.forName(internal.replace('/', '.'), false, parent);
+        } catch (ClassNotFoundException | LinkageError e) {
+          return null;
+        }
+        if (!WiredImage.sameCodeSource(comp, JarMain.class)) {
+          return null;
+        }
+      }
+      return main;
     }
     byte[] parentBytes = parentClassBytes(p.className());
     if (parentBytes == null

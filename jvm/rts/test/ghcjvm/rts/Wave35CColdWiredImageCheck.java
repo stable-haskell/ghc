@@ -25,12 +25,17 @@ import java.util.jar.JarOutputStream;
  * boot-module resolution, and the content-addressed native-asset cache
  * counters.
  *
- * <p>Legs: (1) lazy linking inflates only the reachable set (manifests for
- * all modules, classes for reachable ones) and links the same entry as the
- * eager path; (2) a wired image emitted from a legacy link round-trips
- * (parse + relink, eager and lazy) with identical entry identity; (3) a
- * single tampered class byte vs the wired digest refuses with
- * {@link Loader.Rejected} before any {@code defineClass} (no new
+ * <p>Legs: (1) lazy linking inflates nothing at construction and only
+ * the reachable set at link time (declaring manifest first, imports on
+ * demand: 2 manifests + 2 classes on the 2-module + 8-decoy shape) and
+ * links the same entry as the eager path; unreachable duplicate
+ * manifests are skipped until reached, and a reached duplicate still
+ * refuses; (2) a wired image emitted from a legacy link round-trips
+ * (parse + relink, eager and lazy) with identical entry identity, and
+ * the {@code WiredImage} pre-link emitter tool emits a covering image
+ * from a packaged-shaped jar; (3) a single tampered class byte vs the
+ * wired digest refuses with {@link Loader.Rejected} before any {@code
+ * defineClass} (no new
  * defined shards); (4) structurally corrupt wired images (bad magic,
  * version, truncation, trailing bytes) refuse with {@link Linker.Refused};
  * (5) a module missing from the image refuses instead of silently
@@ -75,11 +80,14 @@ public final class Wave35CColdWiredImageCheck {
     System.setProperty(NativeAssets.CACHE_ROOT_PROPERTY, cacheScope.toAbsolutePath().toString());
     try {
       lazyInflatesOnlyReachable();
+      lazyUnreachedManifestsSkipped();
       wiredRoundTrip();
+      emitPrelinkTool();
       wiredTamperRefuses();
       wiredCorruptRefuses();
       wiredMissingRowRefuses();
       wiredAbsentLegacy();
+      ffiDiscoveryBounded();
       bootParentPath();
       lazyRefusals();
       nativeCacheLegs();
@@ -252,6 +260,8 @@ public final class Wave35CColdWiredImageCheck {
     int eagerDefined = eager.definedShards().size();
     try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
       Linker linker = new Linker(lazy);
+      check("lazy.constructor-inflates-nothing", lazy.inflatedEntries() == 0,
+          "inflated=" + lazy.inflatedEntries());
       Info lazyInfo = linkMain(linker);
       check("lazy.same-entry",
           lazyInfo.kind == eagerInfo.kind && lazyInfo.formalArity == eagerInfo.formalArity,
@@ -265,12 +275,115 @@ public final class Wave35CColdWiredImageCheck {
       check("lazy.eager-defined-superset",
           eagerDefined == 2, "eager defined=" + eager.definedShards());
       int inflated = lazy.inflatedEntries();
+      // Wave 35D: the declaring module's manifest parses first, the
+      // reachability walk adds Dep's manifest on demand, then the two
+      // class bytes. Decoy manifests are never inflated or parsed.
       check("lazy.inflates-fraction",
-          inflated < files.size() && inflated == 12,
+          inflated < files.size() && inflated == 4,
           "inflated=" + inflated + " total=" + files.size());
       check("lazy.never-inflates-decoys",
           lazy.inflatedBytes() < files.values().stream().mapToLong(b -> b.length).sum() / 2,
           "inflatedBytes=" + lazy.inflatedBytes());
+    }
+  }
+
+  /**
+   * Wave 35D: manifests of unreachable modules are never inflated or
+   * parsed — an unreachable duplicate manifest no longer refuses the
+   * link (the eager reader still refuses at construction), while
+   * reaching the duplicated module still refuses loudly.
+   */
+  private static void lazyUnreachedManifestsSkipped() throws Exception {
+    Map<String, byte[]> files = programFiles(0, new byte[0]);
+    files.put("hs/other/Dup.link.json",
+        manifest("Dup", "hs/other/Dup", List.of(fnBinding("Dup", "f", 0)), List.of()));
+    files.put("hs/main/Dup.link.json",
+        manifest("Dup", "hs/main/Dup", List.of(fnBinding("Dup", "f", 0)), List.of()));
+    Path jar = writeJar(files);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+      Linker linker = new Linker(lazy);
+      Info info = linkMain(linker);
+      check("lazy.unreached-dup-links", info.kind == Abi.FUNCTION, "kind=" + info.kind);
+      check("lazy.unreached-dup-uninflated", lazy.inflatedEntries() == 4,
+          "inflated=" + lazy.inflatedEntries());
+    }
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+      Linker linker = new Linker(lazy);
+      CafRegistry.RUNTIME.resetForTest();
+      try {
+        linker.link("Dup", "f", 1, List.of(), List.of("lifted"));
+        check("lazy.reached-dup-refuses", false, "linked duplicated module");
+      } catch (Linker.Refused e) {
+        check("lazy.reached-dup-refuses", true, e.getMessage());
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+    }
+  }
+
+  /** Packaged entry record mirroring the packager's fixed root identity. */
+  private static byte[] packagedEntryJson() {
+    return ("{\"declaring_module\":\"Main\",\"entry\":{\"entity\":\"binding\","
+        + "\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"},"
+        + "\"io\":true,\"schema\":1}\n").getBytes(StandardCharsets.UTF_8);
+  }
+
+  /** Packaged root identity matching {@link #packagedEntryJson()}. */
+  private static Map<String, Object> packagedRootId() {
+    return Map.of("entity", "binding", "module", ":Main", "name", "main",
+        "ns", "v", "unit", "main");
+  }
+
+  /**
+   * Wave 35D: the {@code WiredImage} pre-link emitter tool links the
+   * recorded root of a packaged-shaped jar (the packager's exact call)
+   * and emits a covering, deterministic image the runtime relinks.
+   */
+  private static void emitPrelinkTool() throws Exception {
+    Map<String, Object> depRef = Map.of("id", bindingId("Dep", "dep"), "arity", 1,
+        "arg_reps", List.of(), "result_reps", List.of("lifted"));
+    Map<String, Object> rootFn =
+        Map.of("id", bindingId(":Main", "main"), "refs", List.of(bindingId("Dep", "dep")),
+            "kind", "function", "label", 1, "arity", 1, "arg_reps", List.of(),
+            "result_reps", List.of("lifted"));
+    Map<String, byte[]> files = new HashMap<>();
+    files.put("hs/main/Dep.class", moduleClass("hs/main/Dep"));
+    files.put("hs/main/Dep.link.json",
+        manifest("Dep", "hs/main/Dep", List.of(fnBinding("Dep", "dep", 0)), List.of()));
+    files.put("hs/main/Main.class", moduleClass("hs/main/Main"));
+    files.put("hs/main/Main.link.json",
+        manifest("Main", "hs/main/Main",
+            List.of(fnBinding("Main", "main", 0), rootFn), List.of(depRef)));
+    files.put("META-INF/ghcjvm/entry.json", packagedEntryJson());
+    Path jar = writeJar(files);
+    Path out = scratch.resolve("wired-" + (jarSeq++) + ".bin");
+    String savedFfi = System.getProperty("ghcjvm.allowUserFfi");
+    System.clearProperty("ghcjvm.allowUserFfi");
+    int status;
+    try {
+      status = WiredImage.emit(jar.toString(), out.toString());
+    } finally {
+      if (savedFfi == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", savedFfi);
+      }
+    }
+    check("emit.prelink-ok", status == 0, "status=" + status);
+    byte[] image = Files.readAllBytes(out);
+    WiredImage.Image parsed = WiredImage.parse(image);
+    check("emit.prelink-covers",
+        parsed.modules().equals(List.of("Dep", "Main")), "modules=" + parsed.modules());
+    Map<String, byte[]> wiredFiles = new HashMap<>(files);
+    wiredFiles.put(WiredImage.ENTRY, image);
+    Linker relinked = new Linker(wiredFiles);
+    CafRegistry.RUNTIME.resetForTest();
+    try {
+      Info[] roots = relinked.linkRoot(packagedRootId(), "Main", 1, List.of(), List.of("lifted"));
+      check("emit.prelink-relinks",
+          roots[0] != null && roots[0].kind == Abi.FUNCTION, "roots=" + Arrays.toString(roots));
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
     }
   }
 
@@ -409,6 +522,64 @@ public final class Wave35CColdWiredImageCheck {
     check("wired.absent-eager-no-image", !eager.hasWiredImage(), "unexpected image");
     linkMain(eager);
     check("wired.absent-eager-links", true, "");
+  }
+
+  /**
+   * Wave 35D: the FFI foreign-export discovery scan stays bounded by the
+   * wired table when one is present (reachable manifests only) and keeps
+   * the legacy full parse without one (same refusal universe).
+   */
+  private static void ffiDiscoveryBounded() throws Exception {
+    Map<String, byte[]> files = programFiles(2, new byte[] {1, 2, 3});
+    Linker legacy = new Linker(files);
+    linkMain(legacy);
+    byte[] image = legacy.emitWiredImage();
+    Map<String, byte[]> wiredFiles = new HashMap<>(files);
+    wiredFiles.put(WiredImage.ENTRY, image);
+    String savedFfi = System.getProperty("ghcjvm.allowUserFfi");
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try {
+      Path wiredJar = writeJar(wiredFiles);
+      try (Main.LazyJar lazy = Main.LazyJar.scan(wiredJar.toString())) {
+        Linker linker = new Linker(lazy);
+        CafRegistry.RUNTIME.resetForTest();
+        Info[] roots;
+        try {
+          roots = linker.linkUnion("Main", "main", 1, List.of(), List.of("lifted"),
+              "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
+        } finally {
+          CafRegistry.RUNTIME.resetForTest();
+        }
+        check("ffi.wired-links", roots[0] != null && roots[0].kind == Abi.FUNCTION,
+            "roots=" + Arrays.toString(roots));
+        // Wired image + 2 reachable manifests + 2 reachable classes.
+        check("ffi.wired-bounded", lazy.inflatedEntries() == 5,
+            "inflated=" + lazy.inflatedEntries());
+      }
+      Path plainJar = writeJar(files);
+      try (Main.LazyJar lazy = Main.LazyJar.scan(plainJar.toString())) {
+        Linker linker = new Linker(lazy);
+        CafRegistry.RUNTIME.resetForTest();
+        Info[] roots;
+        try {
+          roots = linker.linkUnion("Main", "main", 1, List.of(), List.of("lifted"),
+              "GHC.Internal.TopHandler", "flushStdHandles", 1, List.of(), List.of("lifted"));
+        } finally {
+          CafRegistry.RUNTIME.resetForTest();
+        }
+        check("ffi.unwired-links", roots[0] != null && roots[0].kind == Abi.FUNCTION,
+            "roots=" + Arrays.toString(roots));
+        // No image: legacy full parse (4 manifests) + 2 classes.
+        check("ffi.unwired-full", lazy.inflatedEntries() == 6,
+            "inflated=" + lazy.inflatedEntries());
+      }
+    } finally {
+      if (savedFfi == null) {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      } else {
+        System.setProperty("ghcjvm.allowUserFfi", savedFfi);
+      }
+    }
   }
 
   private static void bootParentPath() throws Exception {

@@ -12,11 +12,14 @@ dynamically linked executable JAR:
   3. run:     ``java -XX:AOTCache=<out>/app.aot -jar <jar>`` (timed, N forks)
   4. compare: N timed baseline forks (``java -jar <jar>``) vs N cached forks.
 
-Shared RTS+``boot-archive`` cache (W19-5 library API below): the cache is
-recorded ONCE per suite over a content-hashed shared JAR (RTS classes +
-``boot-archive`` + ``bcprov``) with the ``ghcjvm.rts.AotWarmupMain``
-training entrypoint, then every downstream program runs with the appended
-``-cp`` prefix (``-cp <shared.jar>:<program.jar>
+Shared RTS+``boot-archive`` cache (W19-5 library API below, Wave 35D
+training shape): the cache is recorded ONCE per suite over a
+content-hashed shared JAR (RTS classes + ``boot-archive`` + ``bcprov``)
+with the ``ghcjvm.rts.Main --train-boot`` training entrypoint — the RTS
+turn plus verification/definition of every ``hs/*`` boot-archive class
+(``hs/ghc-internal/*``, ``hs/base/*``) through the real ``Loader`` path
+— then every downstream program runs with the appended ``-cp`` prefix
+(``-cp <shared.jar>:<program.jar>
 -Dghcjvm.app.jar=<program.jar> ghcjvm.rts.JarMain``), which HotSpot maps
 against the same cache with zero per-program training overhead. The cache
 key hashes ``java -fullversion`` + the shared-JAR sha256 + the object
@@ -270,8 +273,15 @@ AOT_DISABLE_ENV = "GHC_JVM_NO_AOT"
 AOT_CACHE_DIR_ENV = "GHC_JVM_AOT_CACHE_DIR"
 AOT_PROPERTY_OFF = "-Dghcjvm.aot=false"
 
-#: Cache entrypoint trained during record/create.
-AOT_WARMUP_MAIN = "ghcjvm.rts.AotWarmupMain"
+#: Cache training entrypoint (Wave 35D): the RTS turn plus every
+#: ``hs/*`` boot-archive class through the real ``Loader`` path.
+#: ``ghcjvm.rts.AotWarmupMain --expect-boot`` was the Wave 19-5 entry
+#: (RTS turn + two pinned boot classes); the shared JAR still ships it,
+#: but record/create train the fuller shape below.
+AOT_TRAIN_MAIN = "ghcjvm.rts.Main"
+#: Training args for :data:`AOT_TRAIN_MAIN` (no program; prints the
+#: ``aot-warmup-ok`` marker and refuses loudly without boot classes).
+AOT_TRAIN_ARGS = ["--train-boot"]
 #: Program entrypoint for cached ``-cp`` launches.
 AOT_JAR_MAIN = "ghcjvm.rts.JarMain"
 
@@ -290,7 +300,12 @@ AOT_NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
 AOT_LOG_STDERR = "-Xlog:aot:stderr"
 
 #: Key domain separator (bump when the training workload changes shape).
-SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v1"
+#: v3 (Wave 35D): the record run loads every ``hs/*`` boot-archive class
+#: + companion through ``AppClassLoader`` (``Class.forName``) and embeds
+#: ``META-INF/ghcjvm/boot-digests.bin`` so ``Linker`` resolves unchanged
+#: boot modules directly from the Leyden AOT cache without re-inflating or
+#: re-verifying ~45 MB of boot bytecode per fork.
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v3"
 
 #: Fixed ZIP timestamp for deterministic shared-JAR bytes.
 _SHARED_ZIP_DATE = (1980, 1, 1, 0, 0, 0)
@@ -541,6 +556,28 @@ def _read_rts_entries(rts_source: Path) -> dict[str, bytes]:
     return entries
 
 
+def _encode_boot_digests(boot_entries: dict[str, bytes]) -> bytes:
+    """Encode sorted ``hs/**/*.class`` SHA-256 digests for ``WiredImage``."""
+    import hashlib
+    import struct
+
+    rows: list[tuple[bytes, bytes]] = []
+    for name in sorted(boot_entries):
+        if not name.startswith("hs/") or not name.endswith(".class"):
+            continue
+        internal_utf8 = name[:-6].encode("utf-8")
+        if len(internal_utf8) > 0xFFFF:
+            raise ValueError(f"boot class internal name too long: {name}")
+        rows.append((internal_utf8, hashlib.sha256(boot_entries[name]).digest()))
+    buf = bytearray(b"GJBD\x00\x00\x00\x01")
+    buf.extend(struct.pack(">I", len(rows)))
+    for internal_utf8, sha in rows:
+        buf.extend(struct.pack(">H", len(internal_utf8)))
+        buf.extend(internal_utf8)
+        buf.extend(sha)
+    return bytes(buf)
+
+
 def assemble_shared_jar(
     rts_source: Path,
     boot_archive_jar: Path,
@@ -557,10 +594,11 @@ def assemble_shared_jar(
     """
     import zipfile
 
+    boot_entries = _read_boot_entries(boot_archive_jar)
     entries: dict[str, bytes] = {}
     for source_name, source_entries in (
         ("rts", _read_rts_entries(rts_source)),
-        ("boot", _read_boot_entries(boot_archive_jar)),
+        ("boot", boot_entries),
         ("dep", _read_dep_entries(bcprov_jar)),
     ):
         for name, data in source_entries.items():
@@ -569,6 +607,8 @@ def assemble_shared_jar(
                     f"duplicate zip entry across shared-jar sources: {name!r} ({source_name})"
                 )
             entries[name] = data
+    boot_digests_entry = "META-INF/ghcjvm/boot-digests.bin"
+    entries[boot_digests_entry] = _encode_boot_digests(boot_entries)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = out_path.with_name(out_path.name + ".tmp")
     manifest = b"Manifest-Version: 1.0\r\nCreated-By: ghc-jvm-leyden-shared\r\n\r\n"
@@ -578,7 +618,10 @@ def assemble_shared_jar(
         stored.external_attr = 0o644 << 16
         jar.writestr(stored, manifest)
         for name in sorted(entries):
-            jar.writestr(_deterministic_info(name), entries[name])
+            info = _deterministic_info(name)
+            if name == boot_digests_entry:
+                info.compress_type = zipfile.ZIP_STORED
+            jar.writestr(info, entries[name])
     tmp_path.replace(out_path)
     return out_path
 
@@ -629,13 +672,15 @@ def ensure_shared_cache(
     """Build (once, atomically) and return the shared ``.aot`` cache path.
 
     No-op fast path when the content-hashed cache already exists. Record
-    and create both train ``ghcjvm.rts.AotWarmupMain --expect-boot`` on
-    exactly ``-cp <shared.jar>`` with the compact-headers polarity baked
-    into the key, so use-time flags MUST match (the argv builders below
-    enforce this). Concurrent processes serialize on a lockfile; the final
-    cache lands via temp file + atomic rename so readers never observe a
-    torn cache. Raises on training failure (fail-closed: a broken training
-    run never masquerades as a usable cache).
+    and create both train ``ghcjvm.rts.Main --train-boot`` (the RTS turn
+    plus every ``hs/*`` boot-archive class through the real ``Loader``
+    path) on exactly ``-cp <shared.jar>`` with the compact-headers
+    polarity baked into the key, so use-time flags MUST match (the argv
+    builders below enforce this). Concurrent processes serialize on a
+    lockfile; the final cache lands via temp file + atomic rename so
+    readers never observe a torn cache. Raises on training failure
+    (fail-closed: a broken training run never masquerades as a usable
+    cache).
     """
     extra = list(extra_jvm_flags or [])
     compact = _compact_headers_enabled(extra)
@@ -678,7 +723,7 @@ def ensure_shared_cache(
         record = [*prefix,
                   "-XX:AOTMode=record",
                   f"-XX:AOTConfiguration={tmp_conf}",
-                  "-cp", str(shared_jar), AOT_WARMUP_MAIN, "--expect-boot"]
+                  "-cp", str(shared_jar), AOT_TRAIN_MAIN, *AOT_TRAIN_ARGS]
         _run_training(record, timeout_s, "record", expect_marker=True)
         if not _check_aot_usable(tmp_conf):
             raise RuntimeError(f"Leyden record produced no configuration: {tmp_conf}")
@@ -686,7 +731,7 @@ def ensure_shared_cache(
                   "-XX:AOTMode=create",
                   f"-XX:AOTConfiguration={tmp_conf}",
                   f"-XX:AOTCache={tmp_aot}",
-                  "-cp", str(shared_jar), AOT_WARMUP_MAIN, "--expect-boot"]
+                  "-cp", str(shared_jar), AOT_TRAIN_MAIN, *AOT_TRAIN_ARGS]
         # Create mode assembles the archive from the recorded
         # configuration (HotSpot reports creation on stdout instead of
         # running the training main), so only exit 0 + artifact count.

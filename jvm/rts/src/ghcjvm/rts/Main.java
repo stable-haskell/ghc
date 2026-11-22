@@ -2,6 +2,11 @@
 package ghcjvm.rts;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -60,6 +65,14 @@ public final class Main {
   private Main() {}
 
   public static void main(String[] argv) {
+    // Wave 35D Leyden training entry: the shared-cache record/create
+    // runs {@code ghcjvm.rts.Main --train-boot} on the shared jar (no
+    // program) to precompile the RTS turn plus every {@code hs/*} boot
+    // class. This branch runs before any launcher state so training
+    // never touches program argv handling or signal plumbing.
+    if (argv.length == 1 && "--train-boot".equals(argv[0])) {
+      System.exit(trainBoot());
+    }
     int status = run(argv);
     if (status == SIGNAL_TERMINAL_PENDING) {
       // SOLE host-smashing delivery site (with the packaged JarMain
@@ -74,6 +87,132 @@ public final class Main {
     // immediately before System.exit. Fast exits flush too.
     flushLibcStdioForProcessExit();
     System.exit(hsExit(status));
+  }
+
+  /**
+   * Wave 35D Leyden shared-cache training turn (record/create entry):
+   * the mandatory RTS turn ({@link AotWarmupMain#trainRts}) plus
+   * verification and definition of every {@code hs/**} boot-archive
+   * class visible from this code source through the real {@link Loader}
+   * path, so the record run precompiles the representative {@code
+   * hs/ghc-internal/*} and {@code hs/base/*} classes cold starts would
+   * otherwise define from program bytes on every fork. Prints the {@code
+   * aot-warmup-ok} marker and returns 0. A missing boot archive or a
+   * failed check is a loud load refusal ({@link Abi#EXIT_LOAD}), never a
+   * silent partial training.
+   */
+  static int trainBoot() {
+    try {
+      if (AotWarmupMain.trainRts() != 1) {
+        System.err.println("ghc-jvm: aot-train refused: RTS turn mismatch");
+        return Abi.EXIT_LOAD;
+      }
+      Map<String, byte[]> files = readOwnBootClasses();
+      List<String> mains = new ArrayList<>();
+      for (String name : files.keySet()) {
+        if (!name.contains("$")) {
+          mains.add(name);
+        }
+      }
+      mains.sort(null);
+      if (mains.isEmpty()) {
+        System.err.println("ghc-jvm: aot-train refused: no hs/* boot module classes visible");
+        return Abi.EXIT_LOAD;
+      }
+      Loader loader = new Loader(files);
+      for (String internal : files.keySet()) {
+        int dollar = internal.indexOf('$');
+        String prefix = dollar >= 0 ? internal.substring(0, dollar) : internal;
+        loader.verify(internal, prefix);
+      }
+      loader.load(mains.get(0), mains.get(0));
+      ClassLoader appLoader = Main.class.getClassLoader();
+      List<String> allBoot = new ArrayList<>(files.keySet());
+      allBoot.sort(null);
+      for (String internal : allBoot) {
+        // Every verified hs/* class and companion carries no <clinit>, so
+        // initialize=true is side-effect-free while forcing HotSpot link/verify
+        // during -XX:AOTMode=record so -XX:AOTCache archives pre-verified Klasses.
+        Class<?> cls = Class.forName(internal.replace('/', '.'), true, appLoader);
+        if (!WiredImage.sameCodeSource(cls, Main.class)) {
+          System.err.println("ghc-jvm: aot-train refused: shadowed boot class " + internal);
+          return Abi.EXIT_LOAD;
+        }
+      }
+      Map<String, byte[]> bootDigests = WiredImage.readBootDigestsFromSameCodeSource(Main.class);
+      if (!bootDigests.isEmpty()) {
+        if (bootDigests.size() != files.size()) {
+          System.err.println("ghc-jvm: aot-train refused: boot-digests count mismatch");
+          return Abi.EXIT_LOAD;
+        }
+        for (Map.Entry<String, byte[]> e : files.entrySet()) {
+          byte[] recorded = bootDigests.get(e.getKey());
+          if (recorded == null
+              || !java.security.MessageDigest.isEqual(WiredImage.sha256(e.getValue()), recorded)) {
+            System.err.println(
+                "ghc-jvm: aot-train refused: boot-digests digest mismatch for " + e.getKey());
+            return Abi.EXIT_LOAD;
+          }
+        }
+      }
+      long sum = AotWarmupMain.WARMUP_N * (AotWarmupMain.WARMUP_N + 1) / 2;
+      System.out.println("aot-warmup-ok rts=1 boot=" + files.size() + " sum=" + sum);
+      return Abi.EXIT_OK;
+    } catch (Loader.Rejected | IOException | ClassNotFoundException | LinkageError e) {
+      System.err.println("ghc-jvm: aot-train load failed: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    } catch (Linker.Refused | Json.Refused e) {
+      System.err.println("ghc-jvm: aot-train refused: " + e.getMessage());
+      return Abi.EXIT_LINK;
+    } catch (RuntimeException e) {
+      System.err.println("ghc-jvm: aot-train failed: " + e);
+      return Abi.EXIT_LOAD;
+    }
+  }
+
+  /**
+   * Read every {@code hs/**.class} entry from this code source (jar or
+   * classes directory), keyed by internal name. Empty when the code
+   * source carries no boot archive (development RTS directories), which
+   * the caller refuses loudly so training can never pass half-blind.
+   */
+  private static Map<String, byte[]> readOwnBootClasses() throws IOException {
+    Map<String, byte[]> files = new HashMap<>();
+    Path root;
+    try {
+      root = Path.of(
+          Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    } catch (URISyntaxException | RuntimeException e) {
+      throw new IOException("cannot locate code source: " + e.getMessage());
+    }
+    if (Files.isDirectory(root)) {
+      List<Path> paths;
+      try (var walk = Files.walk(root)) {
+        paths = walk.filter(Files::isRegularFile).sorted().toList();
+      }
+      for (Path p : paths) {
+        String rel = root.relativize(p).toString();
+        if (!rel.startsWith("hs/") || !rel.endsWith(".class")) {
+          continue;
+        }
+        files.put(rel.substring(0, rel.length() - ".class".length()), Files.readAllBytes(p));
+      }
+    } else {
+      try (JarFile jf = new JarFile(root.toFile())) {
+        Enumeration<JarEntry> entries = jf.entries();
+        while (entries.hasMoreElements()) {
+          JarEntry e = entries.nextElement();
+          if (e.isDirectory() || !e.getName().startsWith("hs/") || !e.getName().endsWith(".class")) {
+            continue;
+          }
+          try (InputStream in = jf.getInputStream(e)) {
+            files.put(e.getName().substring(0, e.getName().length() - ".class".length()),
+                in.readAllBytes());
+          }
+        }
+      }
+    }
+    return files;
   }
 
   /**

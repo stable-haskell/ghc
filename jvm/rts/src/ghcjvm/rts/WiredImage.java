@@ -7,7 +7,10 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +51,122 @@ public final class WiredImage {
 
   /** Jar entry carrying the pre-linked boot wiring. */
   static final String ENTRY = "META-INF/ghcjvm/wired-image.bin";
+
+  /**
+   * Wave 35D build-time pre-link emitter (packaging): {@code java -cp
+   * &lt;rts.jar&gt; ghcjvm.rts.WiredImage &lt;program.jar&gt;
+   * &lt;out.bin&gt;}. Reads the recorded {@code
+   * META-INF/ghcjvm/entry.json} root from the program jar, links it with
+   * the FFI-superset polarity (so the emitted table covers every module
+   * a native-profile runtime can reach), and writes the deterministic
+   * wired image for the packager to store at {@link #ENTRY}. Nothing is
+   * run; diagnostics go to stderr. Exits 0 on success, 2 on usage, 3 on
+   * link refusal, 5 on load failure (the {@link Abi} launcher contract).
+   */
+  public static void main(String[] argv) {
+    System.exit(emitMain(argv));
+  }
+
+  /** Package-visible emitter entry (test seam: returns the status). */
+  static int emitMain(String[] argv) {
+    if (argv == null || argv.length != 2 || argv[0] == null || argv[0].isEmpty()
+        || argv[1] == null || argv[1].isEmpty()) {
+      System.err.println("ghc-jvm: usage: WiredImage <program.jar> <out.bin>");
+      return Abi.EXIT_USAGE;
+    }
+    return emit(argv[0], argv[1]);
+  }
+
+  /**
+   * Emit the wired image for {@code jarPath}'s recorded root into {@code
+   * outPath}. The FFI-superset polarity ({@code ghcjvm.allowUserFfi})
+   * is forced on so the table covers the native-profile runtime's
+   * foreign-export and exception-CAF roots; pure-profile runtimes reach
+   * a subset and never miss.
+   */
+  static int emit(String jarPath, String outPath) {
+    System.setProperty("ghcjvm.allowUserFfi", "true");
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jarPath)) {
+      byte[] raw;
+      try {
+        raw = lazy.fetch(JarMain.ENTRY_RESOURCE);
+      } catch (IOException e) {
+        System.err.println("ghc-jvm: link refused: jar has no " + JarMain.ENTRY_RESOURCE);
+        return Abi.EXIT_LINK;
+      }
+      // Reader tolerance mirrors JarMain: trailing ASCII whitespace is
+      // stripped before the strict content validation below.
+      int end = raw.length;
+      while (end > 0
+          && (raw[end - 1] == ' ' || raw[end - 1] == '\t'
+              || raw[end - 1] == '\n' || raw[end - 1] == '\r')) {
+        end--;
+      }
+      Map<String, Object> record;
+      try {
+        record = Json.obj(Json.parse(Arrays.copyOf(raw, end)), "entry.json");
+      } catch (Json.Refused e) {
+        System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
+        return Abi.EXIT_LINK;
+      }
+      String refusal = JarMain.checkEntryRecord(record);
+      if (refusal != null) {
+        System.err.println("ghc-jvm: link refused: entry.json: " + refusal);
+        return Abi.EXIT_LINK;
+      }
+      String declaringModule = (String) record.get("declaring_module");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> rootId = (Map<String, Object>) record.get("entry");
+      Linker linker;
+      try {
+        linker = new Linker(lazy);
+      } catch (Linker.Refused e) {
+        System.err.println("ghc-jvm: link refused: " + e.getMessage());
+        return Abi.EXIT_LINK;
+      } catch (Json.Refused e) {
+        System.err.println("ghc-jvm: load failed: " + e.getMessage());
+        return Abi.EXIT_LOAD;
+      }
+      try {
+        linker.linkRoot(rootId, declaringModule, 1, List.of(), List.of("lifted"));
+      } catch (Linker.Refused e) {
+        System.err.println("ghc-jvm: link refused: " + e.getMessage());
+        return Abi.EXIT_LINK;
+      } catch (Loader.Rejected | Json.Refused e) {
+        System.err.println("ghc-jvm: load failed: " + e.getMessage());
+        return Abi.EXIT_LOAD;
+      } catch (LinkageError e) {
+        System.err.println("ghc-jvm: load failed: " + e);
+        return Abi.EXIT_LOAD;
+      } catch (StackOverflowError e) {
+        System.err.println("ghc-jvm: load failed: host StackOverflowError while linking");
+        return Abi.EXIT_LOAD;
+      } catch (RuntimeException e) {
+        System.err.println("ghc-jvm: load failed: " + e);
+        return Abi.EXIT_LOAD;
+      }
+      byte[] image;
+      try {
+        image = linker.emitWiredImage();
+      } catch (Linker.Refused e) {
+        System.err.println("ghc-jvm: link refused: " + e.getMessage());
+        return Abi.EXIT_LINK;
+      }
+      try {
+        Files.write(Path.of(outPath), image);
+      } catch (IOException | RuntimeException e) {
+        System.err.println("ghc-jvm: load failed: cannot write " + outPath + ": " + e.getMessage());
+        return Abi.EXIT_LOAD;
+      }
+      return Abi.EXIT_OK;
+    } catch (IOException e) {
+      System.err.println("ghc-jvm: load failed: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    } catch (RuntimeException e) {
+      System.err.println("ghc-jvm: load failed: " + e);
+      return Abi.EXIT_LOAD;
+    }
+  }
 
   /** Wire magic: {@code GHCJWIMG}. */
   private static final long MAGIC = 0x4748434A57494D47L;
@@ -268,5 +387,108 @@ public final class WiredImage {
     } catch (java.security.NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 unavailable", e);
     }
+  }
+
+  /** Shared Leyden JAR entry carrying sorted {@code hs/**.class} SHA-256 digests. */
+  static final String BOOT_DIGESTS_ENTRY = "META-INF/ghcjvm/boot-digests.bin";
+
+  /** Magic + v1 header for {@link #BOOT_DIGESTS_ENTRY}: {@code "GJBD\0\0\0\1"}. */
+  private static final long BOOT_DIGESTS_MAGIC = 0x474A4244_00000001L;
+
+  private static volatile Map<String, byte[]> cachedSharedBootDigests;
+
+  /**
+   * Read {@link #BOOT_DIGESTS_ENTRY} from {@code anchor}'s own code-source JAR
+   * (never through arbitrary parent-classpath shadowing). Returns an empty map
+   * when {@code anchor} lives in a directory or its JAR has no boot-digests
+   * table; throws {@link IOException} on a corrupt table.
+   */
+  static Map<String, byte[]> readBootDigestsFromSameCodeSource(Class<?> anchor) throws IOException {
+    java.security.CodeSource cs = anchor.getProtectionDomain().getCodeSource();
+    if (cs == null || cs.getLocation() == null) {
+      return Map.of();
+    }
+    Path root;
+    try {
+      root = Path.of(cs.getLocation().toURI());
+    } catch (java.net.URISyntaxException | RuntimeException e) {
+      return Map.of();
+    }
+    if (!Files.isRegularFile(root)) {
+      return Map.of();
+    }
+    byte[] raw;
+    try (java.util.jar.JarFile jf = new java.util.jar.JarFile(root.toFile())) {
+      java.util.jar.JarEntry entry = jf.getJarEntry(BOOT_DIGESTS_ENTRY);
+      if (entry == null) {
+        return Map.of();
+      }
+      try (java.io.InputStream in = jf.getInputStream(entry)) {
+        raw = in.readAllBytes();
+      }
+    }
+    try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(raw))) {
+      long magic = in.readLong();
+      if (magic != BOOT_DIGESTS_MAGIC) {
+        throw new IOException("boot-digests: bad magic");
+      }
+      int count = in.readInt();
+      if (count < 0 || count > 100_000) {
+        throw new IOException("boot-digests: bad count " + count);
+      }
+      Map<String, byte[]> out = new java.util.HashMap<>(count * 2);
+      for (int i = 0; i < count; i++) {
+        int nameLen = in.readUnsignedShort();
+        byte[] nameBytes = new byte[nameLen];
+        in.readFully(nameBytes);
+        String internal = new String(nameBytes, java.nio.charset.StandardCharsets.UTF_8);
+        byte[] sha = new byte[32];
+        in.readFully(sha);
+        if (out.put(internal, sha) != null) {
+          throw new IOException("boot-digests: duplicate entry " + internal);
+        }
+      }
+      if (in.read() != -1) {
+        throw new IOException("boot-digests: trailing bytes");
+      }
+      return java.util.Collections.unmodifiableMap(out);
+    }
+  }
+
+  /**
+   * Cached shared-boot digest table for Leyden {@code -cp <shared.jar>:<program.jar>}
+   * launches ({@code -Dghcjvm.app.jar} set). Empty on standalone {@code -jar}
+   * or development-directory runs.
+   */
+  static Map<String, byte[]> sharedBootDigests() {
+    String appJar = System.getProperty("ghcjvm.app.jar");
+    if (appJar == null || appJar.isEmpty()) {
+      return Map.of();
+    }
+    Map<String, byte[]> hit = cachedSharedBootDigests;
+    if (hit != null) {
+      return hit;
+    }
+    Map<String, byte[]> parsed;
+    try {
+      parsed = readBootDigestsFromSameCodeSource(JarMain.class);
+    } catch (IOException | RuntimeException e) {
+      parsed = Map.of();
+    }
+    cachedSharedBootDigests = parsed;
+    return parsed;
+  }
+
+  /** True when {@code candidate} and {@code anchor} share the exact non-null code-source URL. */
+  static boolean sameCodeSource(Class<?> candidate, Class<?> anchor) {
+    if (candidate == null || anchor == null) {
+      return false;
+    }
+    java.security.CodeSource a = candidate.getProtectionDomain().getCodeSource();
+    java.security.CodeSource b = anchor.getProtectionDomain().getCodeSource();
+    if (a == null || b == null || a.getLocation() == null || b.getLocation() == null) {
+      return false;
+    }
+    return a.getLocation().equals(b.getLocation());
   }
 }
