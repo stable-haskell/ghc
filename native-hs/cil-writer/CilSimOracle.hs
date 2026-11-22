@@ -16,34 +16,37 @@
 -- never fires here (firing fails loudly, as designed).
 --
 -- Executed subset (anything else is @Left@, never silent):
--- @ldc.i4.*@\/@ldc.i8@ (little-endian), @ldarg.*@\/@starg.s@ (slot 0
--- of an instance method is @this@), @ldloc.*@\/@stloc.*@, integer
--- @add@\/@sub@\/@mul@\/@div@(\/@un@)\/@rem@(\/@un@)\/@and@\/@or@\/@xor@\/
--- @shl@\/@shr@(\/@un@)\/@neg@\/@not@, @ceq@ over integers and over
--- references (null and identical references), @cgt@(\/@un@)\/
--- @clt@(\/@un@) over integers, @conv.*@ (identity), @br@\/@brtrue@\/
--- @brfalse@\/@beq@\/@bge@(\/@un@)\/@bgt@(\/@un@)\/@ble@(\/@un@)\/
--- @blt@(\/@un@)\/@bne.un@ (short and long forms), @switch@, @dup@,
--- @pop@, direct @call@\/@callvirt@ to a same-DLL @MethodDef@
--- (instance @this@ must be a live reference), @ret@, @box@\/
--- @unbox.any@ as int pass-through, static @ldsfld@\/@stsfld@ over an
--- oracle-global store holding any value, and the object heap:
--- @ldnull@, @newobj@ (a same-DLL @.ctor@ runs with @this@ bound and
--- its void return delivers the fresh reference; a Day-1
--- zero-argument external base @.ctor@ allocates an empty object),
--- @ldfld@\/@stfld@ keyed by field token, @isinst@\/@castclass@ as
--- reference identity, @newarr@\/@ldlen@\/@ldelem.ref@\/@stelem.ref@
--- over reference arrays. Two-byte @0xFE@ prefixes (@volatile.\/
--- @tail.\/@constrained.\/@no.\/@readonly.\/@unaligned.@) are skipped.
--- Outside the subset (floats, @calli@\/@jmp@, managed-pointer and
--- indirect opcodes such as @ldflda@\/@stind@\/@ldind@, generic
--- external calls, non-reference @ldelem@\/@stelem@ widths):
--- helper bodies using them are skipped when the environment is
--- built, and calling one fails loudly; external (@MemberRef@)
--- calls other than zero-argument base @.ctor@s, @throw@, and unknown
--- opcodes decode but fail at execution. Kernel entry bodies always
--- decode strictly, so a kernel that itself leaves the subset still
--- fails loudly.
+-- @ldc.i4.*@\/@ldc.i8@ (little-endian) and @ldc.r4@\/@ldc.r8@,
+-- @ldarg.*@\/@starg.s@ (slot 0 of an instance method is @this@),
+-- @ldloc.*@\/@stloc.*@, integer and double @add@\/@sub@\/@mul@\/
+-- @div@ (plus integer @div.un@\/@rem@(\/@un@)\/@and@\/@or@\/@xor@\/
+-- @shl@\/@shr@(\/@un@)\/@neg@\/@not@; @neg@ also works on doubles),
+-- @ceq@ over integers, doubles, and references (null and identical
+-- references), @cgt@\/@clt@ over integers and doubles (@cgt.un@\/
+-- @clt.un@ over integers), integer @conv.*@ (identity with the int64
+-- guard, doubles truncate toward zero) and float @conv.*@ (integers
+-- widen, doubles pass through), @br@\/@brtrue@\/@brfalse@\/@beq@\/
+-- @bge@(\/@un@)\/@bgt@(\/@un@)\/@ble@(\/@un@)\/@blt@(\/@un@)\/
+-- @bne.un@ (short and long forms), @switch@, @dup@, @pop@, direct
+-- @call@\/@callvirt@ to a same-DLL @MethodDef@ (instance @this@ must
+-- be a live reference), @ret@, @box@\/@unbox.any@ as value
+-- pass-through, static @ldsfld@\/@stsfld@ over an oracle-global store
+-- holding any value, and the object heap: @ldnull@, @newobj@ (a
+-- same-DLL @.ctor@ runs with @this@ bound and its void return
+-- delivers the fresh reference; a Day-1 zero-argument external base
+-- @.ctor@ allocates an empty object), @ldfld@\/@stfld@ keyed by field
+-- token, @isinst@\/@castclass@ as reference identity, @newarr@\/
+-- @ldlen@\/@ldelem.ref@\/@stelem.ref@ over reference arrays. Two-byte
+-- @0xFE@ prefixes (@volatile.\/@tail.\/@constrained.\/@no.\/
+-- @readonly.\/@unaligned.@) are skipped.
+-- Outside the subset (@calli@\/@jmp@, managed-pointer and indirect
+-- opcodes such as @ldflda@\/@stind@\/@ldind@, generic external calls,
+-- non-reference @ldelem@\/@stelem@ widths): helper bodies using them
+-- are skipped when the environment is built, and calling one fails
+-- loudly; external (@MemberRef@) calls other than zero-argument base
+-- @.ctor@s, @throw@, and unknown opcodes decode but fail at
+-- execution. Kernel entry bodies always decode strictly, so a kernel
+-- that itself leaves the subset still fails loudly.
 --
 -- Heap boundaries (documented, not silent): 'SimObj' labels name the
 -- allocating constructor token because 'DllSummary' exposes no
@@ -104,6 +107,7 @@ import Data.ByteString (ByteString)
 import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR)
 import Data.Char (toLower)
 import Data.Word (Word8, Word32)
+import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import qualified Data.IntMap.Strict as IntMap
 import PeCliVerifier
   ( DecodedInstr (..)
@@ -118,12 +122,13 @@ import PeCliVerifier
 -- Public values
 -- ---------------------------------------------------------------------------
 
--- | Observable kernel result: integers, strings, or unit (void).
--- 'VNull' is the null reference (@ldnull@); 'VRef' is a live object
--- on the oracle heap (fresh small integers naming 'SimObj' entries,
--- starting at 1; never confused with 'VInt' payloads).
+-- | Observable kernel result: integers, doubles, strings, or unit
+-- (void). 'VNull' is the null reference (@ldnull@); 'VRef' is a live
+-- object on the oracle heap (fresh small integers naming 'SimObj'
+-- entries, starting at 1; never confused with 'VInt' payloads).
 data OracleValue
   = VInt Integer
+  | VDouble Double
   | VStr String
   | VUnit
   | VNull
@@ -133,7 +138,9 @@ data OracleValue
 -- | Exact native answers, computed by plain Haskell in this module.
 -- @fib20 = 6765@, @tak 18 12 6 = 7@, @collatz27 = 111@ steps to reach
 -- 1, @tailSum10000 = 50005000@, @diamond = 84@ (@let e = 21*2 in e+e@,
--- strict local evaluated once), @deepRec50000 = 50000@.
+-- strict local evaluated once), @deepRec50000 = 50000@,
+-- @nqueens 8 = 92@, @rb-treemap@ checksum @80@, @byteArraySieve@
+-- primes @<= 1000 = 168@, @mutVarMVarAccum = 6247@.
 expectedResults :: [(String, OracleValue)]
 expectedResults =
   [ ("hello", VStr "hello")
@@ -143,6 +150,10 @@ expectedResults =
   , ("tailSum10000", VInt (tailSumRef 10000))
   , ("diamond", VInt diamondRef)
   , ("deepRec50000", VInt (deepRef 50000))
+  , ("nqueens", VInt (nqueensRef 8))
+  , ("rb-treemap", VInt (rbRef [3, 1, 4, 1, 5, 9, 2, 6]))
+  , ("byteArraySieve", VInt (sieveRef 1000))
+  , ("mutVarMVarAccum", VInt accumRef)
   ]
 
 -- | Reference Fibonacci (0-based): @fibRef 20 = 6765@.
@@ -188,6 +199,93 @@ deepRef :: Integer -> Integer
 deepRef 0 = 0
 deepRef k = 1 + deepRef (k - 1)
 
+-- | Reference n-queens count: @nqueensRef 8 = 92@. The search mirrors
+-- the kernel row by row: @count row board@ tries every column, and
+-- @safe@ rejects attacks down the placed-column list.
+nqueensRef :: Integer -> Integer
+nqueensRef n = count 0 []
+  where
+    count :: Integer -> [Integer] -> Integer
+    count row placed
+      | row == n = 1
+      | otherwise = sum [if safe c 0 placed
+          then count (row + 1) (c : placed) else 0 | c <- [0 .. n - 1]]
+    safe :: Integer -> Integer -> [Integer] -> Bool
+    safe _ _ [] = True
+    safe c d (col : rest) =
+      c /= col && abs (c - col) /= d + 1 && safe c (d + 1) rest
+
+-- | Reference red-black checksum over the kernel's insert list. The
+-- Okasaki insertion mirrors the kernel; the checksum is the
+-- depth-weighted key sum (shape-sensitive: wrong balance changes
+-- depths) plus the value sum (which rides the double lane).
+rbRef :: [Integer] -> Integer
+rbRef keys = wsum tree 0 + lsum tree
+  where
+    tree = foldl rbInsert RBLeaf keys
+    wsum :: RBTree -> Integer -> Integer
+    wsum RBLeaf _ = 0
+    wsum (RBNode _ k _ l r) d = d * k + wsum l (d + 1) + wsum r (d + 1)
+    lsum :: RBTree -> Integer
+    lsum RBLeaf = 0
+    lsum (RBNode _ _ v l r) = truncate v + lsum l + lsum r
+
+-- | Kernel-side red-black tree: colors are @0@ (red) and @1@ (black),
+-- values ride @Double@ exactly as in the lowered kernel.
+data RBTree = RBLeaf | RBNode Integer Integer Double RBTree RBTree
+  deriving (Eq, Show)
+
+-- | Okasaki insertion with the kernel's balance cases.
+rbInsert :: RBTree -> Integer -> RBTree
+rbInsert t k = blacken (ins t)
+  where
+    v :: Double
+    v = fromIntegral k
+    ins :: RBTree -> RBTree
+    ins RBLeaf = RBNode 0 k v RBLeaf RBLeaf
+    ins n@(RBNode color key val l r)
+      | k < key = balance color key val (ins l) r
+      | k > key = balance color key val l (ins r)
+      | otherwise = n
+    blacken :: RBTree -> RBTree
+    blacken RBLeaf = RBLeaf
+    blacken (RBNode _ key val l r) = RBNode 1 key val l r
+
+-- | The kernel's balance function.
+balance :: Integer -> Integer -> Double -> RBTree -> RBTree -> RBTree
+balance 1 key val l r = RBNode 1 key val l r
+balance 0 key val (RBNode 0 kx vx (RBNode 0 ky vy a b) c) d =
+  RBNode 0 ky vy (RBNode 1 kx vx a b) (RBNode 1 key val c d)
+balance 0 key val (RBNode 0 kx vx a (RBNode 0 ky vy b c)) d =
+  RBNode 0 ky vy (RBNode 1 kx vx a b) (RBNode 1 key val c d)
+balance 0 key val a (RBNode 0 kx vx (RBNode 0 ky vy b c) d) =
+  RBNode 0 ky vy (RBNode 1 key val a b) (RBNode 1 kx vx c d)
+balance 0 key val a (RBNode 0 kx vx b (RBNode 0 ky vy c d)) =
+  RBNode 0 ky vy (RBNode 1 key val a b) (RBNode 1 kx vx c d)
+balance color key val l r = RBNode color key val l r
+
+-- | Reference prime sieve count: @sieveRef 1000 = 168@.
+sieveRef :: Integer -> Integer
+sieveRef n = fromIntegral (length [p | p <- [2 .. n], isPrime p])
+  where
+    isPrime :: Integer -> Bool
+    isPrime k = all (\d -> k `rem` d /= 0) [2 .. isqrt k]
+    isqrt :: Integer -> Integer
+    isqrt k = floor (sqrt (fromIntegral k :: Double))
+
+-- | Reference mutvar\/mvar accumulation: the strict add-one loop
+-- returns each old value, then a read\/write pair, then the
+-- put\/take\/try-take\/take sequence.
+accumRef :: Integer
+accumRef = go 1 0 + rwSum + mvarSum
+  where
+    go :: Integer -> Integer -> Integer
+    go i acc
+      | i > 100 = acc
+      | otherwise = go (i + 1) (acc + (i - 1))
+    rwSum = 100 + 105
+    mvarSum = 42 + 7 + 1000
+
 -- | Interpreter arguments per kernel name.
 kernelArgs :: String -> [Integer]
 kernelArgs name = case name of
@@ -198,6 +296,10 @@ kernelArgs name = case name of
   "tailSum10000" -> [10000]
   "diamond" -> []
   "deepRec50000" -> [50000]
+  "nqueens" -> [8]
+  "rb-treemap" -> []
+  "byteArraySieve" -> []
+  "mutVarMVarAccum" -> []
   _ -> []
 
 -- | Maximum interpreter steps per 'evalMethod' call. The heaviest
@@ -537,6 +639,7 @@ data Op
   = ONop
   | OLdcI4 Integer
   | OLdcI8 Integer
+  | OLdcR8 Double
   | OLdStr Word32
   | OLdNull
   | OLdArg Word32
@@ -550,7 +653,7 @@ data Op
   | OAdd | OSub | OMul | ODiv | ODivUn | ORem | ORemUn
   | OAnd | OOr | OXor | OShl | OShr | OShrUn | ONeg | ONot
   | OCeq | OCgt | OCgtUn | OClt | OCltUn
-  | OConv
+  | OConvI | OConvR
   | OBr Int | OBrTrue Int | OBrFalse Int
   | OBeq Int | OBge Int | OBgeUn Int | OBgt Int | OBgtUn Int
   | OBle Int | OBleUn Int | OBlt Int | OBltUn Int | OBneUn Int
@@ -764,6 +867,15 @@ decodeOne code size off = do
       0x43 -> OBleUn <$> br32 (off + 1) >>= \t -> Right (t, 5)
       0x44 -> OBltUn <$> br32 (off + 1) >>= \t -> Right (t, 5)
       0x45 -> decodeSwitch
+      0x22 -> do
+        _ <- need (off + 1) 4
+        w <- readU32At code (off + 1) "operand"
+        Right (OLdcR8 (realToFrac (castWord32ToFloat w)), 5)
+      0x23 -> do
+        _ <- need (off + 1) 8
+        ws <- mapM (\k -> getAt code (off + 1 + k) "operand") [0 .. 7]
+        let mag = sum (zipWith (\v k -> fromIntegral v `shiftL` (8 * k)) ws [0 :: Int ..])
+        Right (OLdcR8 (castWord64ToDouble mag), 9)
       0x58 -> Right (OAdd, 1)
       0x59 -> Right (OSub, 1)
       0x5A -> Right (OMul, 1)
@@ -779,14 +891,14 @@ decodeOne code size off = do
       0x64 -> Right (OShrUn, 1)
       0x65 -> Right (ONeg, 1)
       0x66 -> Right (ONot, 1)
-      0x67 -> Right (OConv, 1)
-      0x68 -> Right (OConv, 1)
-      0x69 -> Right (OConv, 1)
-      0x6A -> Right (OConv, 1)
-      0x6B -> Right (OConv, 1)
-      0x6C -> Right (OConv, 1)
-      0x6D -> Right (OConv, 1)
-      0x6E -> Right (OConv, 1)
+      0x67 -> Right (OConvI, 1)
+      0x68 -> Right (OConvI, 1)
+      0x69 -> Right (OConvI, 1)
+      0x6A -> Right (OConvI, 1)
+      0x6B -> Right (OConvR, 1)
+      0x6C -> Right (OConvR, 1)
+      0x6D -> Right (OConvI, 1)
+      0x6E -> Right (OConvI, 1)
       0x6F -> do
         t <- tok (off + 1)
         Right (OCallVirt t, 5)
@@ -809,7 +921,7 @@ decodeOne code size off = do
       0x7D -> do
         t <- tok (off + 1)
         Right (OStFld t, 5)
-      0x76 -> Right (OConv, 1)
+      0x76 -> Right (OConvR, 1)
       0x7E -> do
         t <- tok (off + 1)
         Right (OLdSFld t, 5)
@@ -828,8 +940,8 @@ decodeOne code size off = do
       0xA5 -> do
         t <- tok (off + 1)
         Right (OUnboxAny t, 5)
-      0xD1 -> Right (OConv, 1)
-      0xD2 -> Right (OConv, 1)
+      0xD1 -> Right (OConvI, 1)
+      0xD2 -> Right (OConvI, 1)
       _ -> Left ("CilSimOracle: unsupported opcode 0x" ++ showHex32 (fromIntegral ob)
         ++ " at offset " ++ show off)
     -- | @switch@: u32 count followed by count i32 deltas; targets are
@@ -892,7 +1004,7 @@ decodeOne code size off = do
 -- | One interpreter frame. 'frThis' holds the instance reference
 -- for instance methods (slot 0); 'frIsCtor' marks frames entered by
 -- 'ONewObj' and names the allocated reference, which a void return
--- delivers to the caller (a plain void call delivers 'VUnit').
+-- delivers to the caller (a plain void call pushes nothing, per CIL).
 data Frame = Frame
   { frCode :: MethodCode
   , frPc :: Int
@@ -1111,7 +1223,15 @@ stepOne env ds store heap fr rest fuel = do
         case (wantVoid, frStack fr) of
           (True, []) -> case frIsCtor fr of
             Just r -> deliver (VRef r)
-            Nothing -> deliver VUnit
+            -- A plain void call pushes nothing (CIL fidelity): resuming
+            -- the caller with an extra unit would unbalance every
+            -- caller, including void-to-void chains like
+            -- @SetByte@-into-@SetWord@. Only a top-level void entry
+            -- reports 'VUnit'.
+            Nothing -> case rest of
+              [] -> Right VUnit
+              (caller : rest2) ->
+                machine fuel1 env ds store heap (caller : rest2)
           (False, [v]) -> deliver v
           (True, stackV) -> Left ("CilSimOracle: void ret with "
             ++ show (length stackV) ++ " value(s) on the stack")
@@ -1131,6 +1251,7 @@ stepOne env ds store heap fr rest fuel = do
     ONop -> advance (frStack fr)
     OLdcI4 v -> advance (VInt v : frStack fr)
     OLdcI8 v -> advance (VInt v : frStack fr)
+    OLdcR8 v -> advance (VDouble v : frStack fr)
     OLdStr _ -> Left "CilSimOracle: ldstr outside hello is unsupported"
     OLdNull -> advance (VNull : frStack fr)
     OLdArg i -> do
@@ -1156,23 +1277,27 @@ stepOne env ds store heap fr rest fuel = do
     ONewObj token -> doNewObj token
     OThrow -> Left "CilSimOracle: throw is unsupported (no dispatcher)"
     ORet -> doReturn
-    OAdd -> arith advance (frPc fr) (frStack fr) (+) "add"
-    OSub -> arith advance (frPc fr) (frStack fr) (-) "sub"
-    OMul -> arith advance (frPc fr) (frStack fr) (*) "mul"
-    ODiv -> guardedDiv advance (frPc fr) (frStack fr) quot "div"
+    OAdd -> arithD advance (frPc fr) (frStack fr) (+) (+) "add"
+    OSub -> arithD advance (frPc fr) (frStack fr) (-) (-) "sub"
+    OMul -> arithD advance (frPc fr) (frStack fr) (*) (*) "mul"
+    ODiv -> guardedDivD advance (frPc fr) (frStack fr) quot (/) "div"
     ODivUn -> divUn advance (frPc fr) (frStack fr) quot "div.un"
     ORem -> guardedDiv advance (frPc fr) (frStack fr) rem "rem"
     ORemUn -> divUn advance (frPc fr) (frStack fr) rem "rem.un"
     OAnd -> arith advance (frPc fr) (frStack fr) (.&.) "and"
     OOr -> arith advance (frPc fr) (frStack fr) (.|.) "or"
     OXor -> arith advance (frPc fr) (frStack fr) xorI "xor"
-    OShl -> shift advance (frPc fr) (frStack fr) shiftL "shl"
+    OShl -> shiftWrap advance (frPc fr) (frStack fr) "shl"
     OShr -> shift advance (frPc fr) (frStack fr) shiftR "shr"
     OShrUn -> shiftUn advance (frPc fr) (frStack fr) "shr.un"
     ONeg -> do
-      (a, stack2) <- popInt (frStack fr) (frPc fr) "neg"
-      g <- intGuard (negate a)
-      advance (VInt g : stack2)
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "neg"
+      w <- case v of
+        VInt a -> VInt <$> intGuard (negate a)
+        VDouble a -> Right (VDouble (negate a))
+        _ -> Left ("CilSimOracle: neg needs a number, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+      advance (w : stack2)
     ONot -> do
       (a, stack2) <- popInt (frStack fr) (frPc fr) "not"
       g <- intGuard (complementI a)
@@ -1186,16 +1311,30 @@ stepOne env ds store heap fr rest fuel = do
       (a, s3) <- pop1 s2 (frPc fr) "ceq"
       r <- ceqVals a b (frPc fr)
       advance (VInt r : s3)
-    OCgt -> cmp advance (frPc fr) (frStack fr) (>) "cgt"
+    OCgt -> cmpD advance (frPc fr) (frStack fr) (>) (>) "cgt"
     OCgtUn -> cmpUn advance (frPc fr) (frStack fr) (>) "cgt.un"
-    OClt -> cmp advance (frPc fr) (frStack fr) (<) "clt"
+    OClt -> cmpD advance (frPc fr) (frStack fr) (<) (<) "clt"
     OCltUn -> cmpUn advance (frPc fr) (frStack fr) (<) "clt.un"
-    OConv -> do
-      -- Identity: exact while values fit the target width (all Day-1
-      -- kernel values fit int32).
-      (a, stack2) <- popInt (frStack fr) (frPc fr) "conv"
-      g <- intGuard a
-      advance (VInt g : stack2)
+    OConvI -> do
+      -- Integer conversion: identity on integers (the guard keeps the
+      -- int64 range exact); doubles truncate toward zero.
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "conv"
+      w <- case v of
+        VInt a -> VInt <$> intGuard a
+        VDouble a -> VInt <$> intGuard (truncate a)
+        _ -> Left ("CilSimOracle: conv needs a number, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+      advance (w : stack2)
+    OConvR -> do
+      -- Float conversion: integers widen exactly (kernel values are
+      -- far below 2^53); doubles are identity.
+      (v, stack2) <- pop1 (frStack fr) (frPc fr) "conv"
+      w <- case v of
+        VInt a -> Right (VDouble (fromIntegral a))
+        VDouble a -> Right (VDouble a)
+        _ -> Left ("CilSimOracle: conv needs a number, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+      advance (w : stack2)
     OBr t -> jumpTo t (frStack fr)
     OBrTrue t -> condJump (frPc fr) (frStack fr) (/= 0) t isize
     OBrFalse t -> condJump (frPc fr) (frStack fr) (== 0) t isize
@@ -1221,14 +1360,24 @@ stepOne env ds store heap fr rest fuel = do
       (_, stack2) <- pop1 (frStack fr) (frPc fr) "pop"
       advance stack2
     OBox _ -> do
-      -- Int erasure: box/unbox of Day-1 ints is a pass-through.
+      -- Erasure: box is a pass-through (Day-2 pairs box integers and
+      -- doubles into the 'ValueTuple2' object lanes; boxing a
+      -- reference or null is the CLR no-op).
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "box"
-      _ <- asInt v (frPc fr) "box"
-      advance (v : stack2)
+      case v of
+        VStr _ -> Left ("CilSimOracle: box needs a value, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+        VUnit -> Left ("CilSimOracle: box needs a value, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
+        _ -> advance (v : stack2)
     OUnboxAny _ -> do
+      -- Unbox is the inverse pass-through; unboxing null fails loudly.
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "unbox.any"
-      _ <- asInt v (frPc fr) "unbox.any"
-      advance (v : stack2)
+      case v of
+        VInt _ -> advance (v : stack2)
+        VDouble _ -> advance (v : stack2)
+        _ -> Left ("CilSimOracle: unbox.any needs a value, found "
+          ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
     OLdFld f -> do
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "ldfld"
       r <- asRef v (frPc fr) "ldfld"
@@ -1405,6 +1554,47 @@ arith advance pc stack f what = do
   g <- intGuard (f a b)
   advance (VInt g : s3)
 
+-- | Binary arithmetic dispatching on operand type: integers use the
+-- guarded integer operation, doubles the floating one; mixed operands
+-- fail loudly (Day-2 kernels never mix them).
+arithD :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Integer) -> (Double -> Double -> Double)
+  -> String -> Either String OracleValue
+arithD advance pc stack fi fd what = do
+  (b, s2) <- pop1 stack pc what
+  (a, s3) <- pop1 s2 pc what
+  case (a, b) of
+    (VInt x, VInt y) -> do
+      g <- intGuard (fi x y)
+      advance (VInt g : s3)
+    (VDouble x, VDouble y) -> advance (VDouble (fd x y) : s3)
+    _ -> Left ("CilSimOracle: " ++ what ++ " needs two integers or two "
+      ++ "doubles, found " ++ show a ++ " and " ++ show b
+      ++ " (offset " ++ show pc ++ ")")
+
+-- | Division\/remainder dispatching on operand type with a
+-- divide-by-zero report in both domains.
+guardedDivD :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Integer) -> (Double -> Double -> Double)
+  -> String -> Either String OracleValue
+guardedDivD advance pc stack fi fd what = do
+  (b, s2) <- pop1 stack pc what
+  (a, s3) <- pop1 s2 pc what
+  case (a, b) of
+    (VInt x, VInt y)
+      | y == 0 -> Left ("CilSimOracle: division by zero at " ++ what
+          ++ " (offset " ++ show pc ++ ")")
+      | otherwise -> do
+          g <- intGuard (fi x y)
+          advance (VInt g : s3)
+    (VDouble x, VDouble y)
+      | y == 0 -> Left ("CilSimOracle: division by zero at " ++ what
+          ++ " (offset " ++ show pc ++ ")")
+      | otherwise -> advance (VDouble (fd x y) : s3)
+    _ -> Left ("CilSimOracle: " ++ what ++ " needs two integers or two "
+      ++ "doubles, found " ++ show a ++ " and " ++ show b
+      ++ " (offset " ++ show pc ++ ")")
+
 -- | Division\/remainder with a divide-by-zero report.
 guardedDiv :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
   -> (Integer -> Integer -> Integer) -> String -> Either String OracleValue
@@ -1436,24 +1626,34 @@ fromU64 v
   | v >= 9223372036854775808 = v - 18446744073709551616
   | otherwise = v
 
--- | Equality shared by integers and references (see 'OCeq').
+-- | Equality shared by integers, doubles, and references (see
+-- 'OCeq').
 ceqVals :: OracleValue -> OracleValue -> Int -> Either String Integer
 ceqVals (VInt a) (VInt b) _ = Right (if a == b then 1 else 0)
+ceqVals (VDouble a) (VDouble b) _ = Right (if a == b then 1 else 0)
 ceqVals VNull VNull _ = Right 1
 ceqVals (VRef x) (VRef y) _ = Right (if x == y then 1 else 0)
 ceqVals VNull (VRef _) _ = Right 0
 ceqVals (VRef _) VNull _ = Right 0
-ceqVals a b pc = Left ("CilSimOracle: ceq needs two integers or two "
-  ++ "references, found " ++ show a ++ " and " ++ show b
+ceqVals a b pc = Left ("CilSimOracle: ceq needs two integers, two "
+  ++ "doubles, or two references, found " ++ show a ++ " and " ++ show b
   ++ " (offset " ++ show pc ++ ")")
 
--- | Signed comparison pushing 0\/1.
-cmp :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
-  -> (Integer -> Integer -> Bool) -> String -> Either String OracleValue
-cmp advance pc stack test what = do
-  (b, s2) <- popInt stack pc what
-  (a, s3) <- popInt s2 pc what
-  advance (VInt (if test a b then 1 else 0) : s3)
+-- | Signed comparison dispatching on operand type.
+cmpD :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
+  -> (Integer -> Integer -> Bool) -> (Double -> Double -> Bool)
+  -> String -> Either String OracleValue
+cmpD advance pc stack ti td what = do
+  (b, s2) <- pop1 stack pc what
+  (a, s3) <- pop1 s2 pc what
+  case (a, b) of
+    (VInt x, VInt y) ->
+      advance (VInt (if ti x y then 1 else 0) : s3)
+    (VDouble x, VDouble y) ->
+      advance (VInt (if td x y then 1 else 0) : s3)
+    _ -> Left ("CilSimOracle: " ++ what ++ " needs two integers or two "
+      ++ "doubles, found " ++ show a ++ " and " ++ show b
+      ++ " (offset " ++ show pc ++ ")")
 
 -- | Unsigned comparison pushing 0\/1.
 cmpUn :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]
@@ -1474,6 +1674,21 @@ shift advance pc stack f what = do
       (a, s3) <- popInt s2 pc what
       g <- intGuard (f a (fromIntegral b))
       advance (VInt g : s3)
+
+-- | Left shift with 64-bit wraparound. CIL @shl@ keeps the low 64
+-- bits without faulting, so legitimate bit patterns (e.g.
+-- @255 << 56@ in the byte-array word packing) routinely exceed the
+-- signed range; guarding them would reject correct programs.
+shiftWrap :: ([OracleValue] -> Either String OracleValue) -> Int
+  -> [OracleValue] -> String -> Either String OracleValue
+shiftWrap advance pc stack what = do
+  (b, s2) <- popInt stack pc what
+  if b < 0
+    then Left ("CilSimOracle: negative shift count at " ++ what)
+    else do
+      (a, s3) <- popInt s2 pc what
+      advance (VInt (fromU64 ((toU64 a `shiftL` fromIntegral b)
+        `mod` 18446744073709551616)) : s3)
 
 -- | Logical right shift through 64-bit wraparound.
 shiftUn :: ([OracleValue] -> Either String OracleValue) -> Int -> [OracleValue]

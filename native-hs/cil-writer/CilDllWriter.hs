@@ -55,7 +55,7 @@ import CilBlobSig
 import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
-import Data.List (foldl', sortBy)
+import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
