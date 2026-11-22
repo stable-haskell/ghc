@@ -1721,9 +1721,11 @@ public final class MVar implements Blocker {
     if (f.state != FiberState.BLOCKED) {
       throw new IllegalStateException("park must BLOCK without wakeCredits");
     }
-    if (f.scheduler != null) {
-      f.scheduler.block(f);
-    }
+    // Wave 29Y: no second scheduler.block here. Fiber.park above already
+    // dequeued under the identical condition (scheduler != null) while this
+    // thread holds RtsLock.LOCK continuously since before that call, so no
+    // re-enqueue can interleave and a second block() is a pure no-op that
+    // only costs one more uncontended lock round-trip per park.
     return Abi.BLOCK;
   }
 

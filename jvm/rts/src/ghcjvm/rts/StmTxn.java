@@ -1454,7 +1454,13 @@ public final class StmTxn {
   }
 
   private Outcome finishInner(Fiber fiber, boolean asRetry) {
-    if (hasCondemnedAncestor()) {
+    // Wave 29Y: parentless roots (the whole production commit shape) check
+    // only their own flag. The ancestor walk is exactly one iteration then
+    // (parent == null terminates it), so the direct read is identical with
+    // no call and no walk; nested transactions keep the exact walk below.
+    // A root's own flag still condemns it (orElse/catchStm merges set the
+    // outer root's flag directly), so semantics are unchanged.
+    if (parent == null ? condemned : hasCondemnedAncestor()) {
       note("stm-abort");
       return asRetry || retryRequested ? Outcome.CONFLICT : Outcome.ABORTED;
     }
