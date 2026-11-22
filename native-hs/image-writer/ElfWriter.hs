@@ -9,12 +9,14 @@ module ElfWriter
   ( ElfKind (..)
   , ElfMachine (..)
   , emitElf
+  , emitElfShared
   , elfBase
   ) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
+import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
 import Data.Word (Word8, Word32, Word64)
 import CodeAtom
 
@@ -211,3 +213,327 @@ buildElfSymtab img = Right (B.concat (nullEnt : go 1 (liSymbols img)))
                   )
               )
        in ent : go (off + length n + 1) rest
+
+-- ------------------------------------------------------------ shared objects
+
+-- | The classic SysV ELF bucket hash over a symbol name.
+--
+-- NOTE: this is a non-cryptographic hash-table bucket index (a tiny
+-- shift-and-fold over the name bytes), NOT a cryptographic hash. It only
+-- decides which @.hash@ bucket chain a @.dynsym@ entry lives in; collision
+-- resistance and preimage resistance are neither provided nor required.
+-- Content addressing still uses 'hashAtomId' (SHA-256).
+elfHash :: String -> Word32
+elfHash = go 0 . map (fromIntegral . fromEnum)
+  where
+    go :: Word32 -> [Word32] -> Word32
+    go h [] = h
+    go h (c : cs) =
+      let h1 = (h `shiftL` 4) + c
+          g = h1 .&. 0xF0000000
+          h2 = if g == 0 then h1 else (h1 `xor` (g `shiftR` 24)) .&. complement g
+       in go h2 cs
+
+-- | Replace the element at 0-based index @i@ of a list.
+replaceAt :: Int -> a -> [a] -> [a]
+replaceAt _ _ [] = []
+replaceAt 0 x (_ : xs) = x : xs
+replaceAt i x (y : xs) = y : replaceAt (i - 1) x xs
+
+-- | Build a SysV @.hash@ section body (@nbucket@, @nchain@, buckets,
+-- chains) over the given @.dynsym@ names (index 1 upwards; index 0 is the
+-- null symbol). The bucket count is the caller's choice; any correct table
+-- verifies.
+buildSysvHash :: [String] -> Int -> B.ByteString
+buildSysvHash symNames nbucket =
+  BL.toStrict
+    ( BB.toLazyByteString
+        ( mconcat
+            [ BB.word32LE (fromIntegral nbucket)
+            , BB.word32LE (fromIntegral nchain)
+            , foldMap BB.word32LE buckets
+            , foldMap BB.word32LE chains
+            ]
+        )
+    )
+  where
+    nchain = 1 + length symNames
+    (buckets, chains) = fill (replicate nbucket 0) (replicate nchain 0) (zip ([1 ..] :: [Int]) symNames)
+    fill bks chs [] = (bks, chs)
+    fill bks chs ((i, nm) : rest) =
+      let b = fromIntegral (elfHash nm) `mod` nbucket
+          old = bks !! b
+       in fill (replaceAt b (fromIntegral i) bks) (replaceAt i old chs) rest
+
+-- | Dynamic-relocation type numbers. @R_*_RELATIVE@ carries the absolute
+-- target VMA in @r_addend@ with a null symbol; @R_*_64@ references a
+-- @.dynsym@ entry. Our @Abs64@ targets are always image-local symbols, so
+-- the emitter uses the @RELATIVE@ form (a static loader adds its slide to
+-- @r_addend@); the absolute form is kept for completeness.
+relaRelType :: ElfMachine -> Word32
+relaRelType ElfAarch64 = 1027 -- R_AARCH64_RELATIVE
+relaRelType ElfX86_64 = 8 -- R_X86_64_RELATIVE
+
+-- | Absolute dynamic-relocation type numbers (see 'relaRelType').
+relaAbsType :: ElfMachine -> Word32
+relaAbsType ElfAarch64 = 257 -- R_AARCH64_ABS64
+relaAbsType ElfX86_64 = 1 -- R_X86_64_64
+
+-- | One @Elf64_Rela@ entry: offset, @(sym << 32) | type@, addend.
+encodeRela :: Word64 -> Word64 -> Word64 -> B.ByteString
+encodeRela rOffset rInfo rAddend =
+  BL.toStrict
+    ( BB.toLazyByteString
+        (mconcat [BB.word64LE rOffset, BB.word64LE rInfo, BB.word64LE rAddend])
+    )
+
+-- | Build the @.rela.dyn@ entry for one 'Abs64' fixup site. Image-local
+-- targets (the only kind 'placeAndPatch' admits) become @R_*_RELATIVE@
+-- with @r_addend@ holding the absolute target VMA; anything else falls
+-- back to an @R_*_64@ entry against the target's @.dynsym@ index.
+mkSharedRela :: LinkedImage -> Word64 -> ElfMachine -> [(String, Int)] -> (Int, RelocFixup) -> Either String B.ByteString
+mkSharedRela img textVma machine symIdx (coff, r) =
+  let site = textVma + fromIntegral (coff + rfOffset r)
+   in case lookup (rfTarget r) [(n, v) | (n, v, _) <- liSymbols img] of
+        Just tv ->
+          Right (encodeRela site (fromIntegral (relaRelType machine)) (tv + fromIntegral (rfAddend r)))
+        Nothing ->
+          case lookup (rfTarget r) symIdx of
+            Just i ->
+              let absInfo = (fromIntegral i :: Word64) `shiftL` 32 .|. fromIntegral (relaAbsType machine)
+               in Right (encodeRela site absInfo (fromIntegral (rfAddend r)))
+            Nothing -> Left ("emitElfShared: unresolved Abs64 target: " ++ rfTarget r)
+
+-- | Emit a complete @ET_DYN@ shared object.
+--
+-- Layout mirrors 'emitElf' (same 'elfBase', same text\/rodata placement via
+-- 'layoutAtoms'\/'placeAndPatch'): @PT_PHDR@, @PT_LOAD@ RX (@.text@),
+-- @PT_LOAD@ R (@.rodata@ plus all dynamic metadata), @PT_DYNAMIC@, then
+-- sections null, @.text@, @.rodata@, @.dynsym@ (same @STT_FUNC@\/@STT_OBJECT@
+-- mapping as 'buildElfSymtab' with the same section indices), @.dynstr@,
+-- @.hash@ (SysV, @nbucket = max 1 (nsyms div 2)@), @.rela.dyn@ (empty when
+-- no 'Abs64' fixup exists), @.dynamic@ (@DT_HASH@, @DT_STRTAB@,
+-- @DT_SYMTAB@, @DT_STRSZ@, @DT_SYMENT@, @DT_RELA@, @DT_RELASZ@,
+-- @DT_RELAENT@, @DT_NULL@, all addresses as VMAs), @.shstrtab@.
+-- Deterministic; no timestamps. @e_entry@ is the entry symbol VMA.
+emitElfShared :: ElfMachine -> [CodeAtom] -> String -> Either String B.ByteString
+emitElfShared machine atoms entry = do
+  let want = case machine of
+        ElfAarch64 -> LinuxArm64
+        ElfX86_64 -> LinuxX86_64
+  mapM_ (requireArch want) atoms
+  lay <- layoutAtoms atoms
+  let codeLen = alCodeSize lay
+      rodataLen = alRodataSize lay
+      hasRodata = rodataLen > 0
+      names = concatMap atomExports atoms
+      strtab = B.concat (B.singleton 0 : [B.pack (map (fromIntegral . fromEnum) (n ++ "\0")) | n <- names])
+      strLen = B.length strtab
+      nsyms = 1 + length names -- null + globals
+      nbucket = max 1 (nsyms `div` 2) -- SysV bucket count (any correct table works)
+      nchain = nsyms
+      hashLen = 8 + 4 * (nbucket + nchain)
+      absSites =
+        [ (coff, r)
+        | (a, coff) <- zip (alAtoms lay) (alCodeOffs lay)
+        , r <- atomRelocs a
+        , rfKind r == Abs64
+        ]
+      relaLen = length absSites * 24
+      nDyn = 9 :: Int -- eight tags plus DT_NULL
+      dynLen = nDyn * 16
+      nph = 4 -- PT_PHDR, PT_LOAD RX, PT_LOAD R, PT_DYNAMIC
+      ehSize = 64
+      phSize = nph * 56
+      textOff = alignUp (ehSize + phSize) 16
+      textVma = elfBase + fromIntegral textOff
+      rodataOff = alignUp (textOff + codeLen) 0x1000
+      rodataVma = elfBase + fromIntegral rodataOff
+      dynsymOff = alignUp (rodataOff + rodataLen) 8
+      dynsymLen = nsyms * 24
+      dynstrOff = dynsymOff + dynsymLen
+      hashOff = alignUp (dynstrOff + strLen) 4
+      relaOff = alignUp (hashOff + hashLen) 8
+      dynOff = alignUp (relaOff + relaLen) 8
+      dynsymVma = elfBase + fromIntegral dynsymOff
+      dynstrVma = elfBase + fromIntegral dynstrOff
+      hashVma = elfBase + fromIntegral hashOff
+      relaVma = elfBase + fromIntegral relaOff
+      dynVma = elfBase + fromIntegral dynOff
+      loadRLen = (dynOff + dynLen) - rodataOff
+      shstrContent = B.pack (map (fromIntegral . fromEnum) "\0.text\0.rodata\0.dynsym\0.dynstr\0.hash\0.rela.dyn\0.dynamic\0.shstrtab\0")
+      shstrOff = alignUp (dynOff + dynLen) 8
+      shOff = alignUp (shstrOff + B.length shstrContent) 8
+      shNum = 9 :: Int
+      shStrNdx = 8 :: Int
+      fileLen = shOff + shNum * 64
+  img <- placeAndPatch want textVma rodataVma entry lay
+  dynsym <- buildElfSymtab img
+  let symNames = [n | (n, _, _) <- liSymbols img]
+      symIdx = zip symNames ([1 ..] :: [Int])
+  relaEntries <- mapM (mkSharedRela img textVma machine symIdx) absSites
+  let relaBlob = B.concat relaEntries
+      hashBlob = buildSysvHash symNames nbucket
+      dynEntry :: Int -> Word64 -> B.ByteString
+      dynEntry tag val =
+        BL.toStrict
+          ( BB.toLazyByteString
+              (mconcat [BB.word64LE (fromIntegral tag), BB.word64LE val])
+          )
+      dynBlob =
+        B.concat
+          [ dynEntry 4 hashVma -- DT_HASH
+          , dynEntry 5 dynstrVma -- DT_STRTAB
+          , dynEntry 6 dynsymVma -- DT_SYMTAB
+          , dynEntry 10 (fromIntegral strLen) -- DT_STRSZ
+          , dynEntry 11 24 -- DT_SYMENT
+          , dynEntry 7 relaVma -- DT_RELA
+          , dynEntry 8 (fromIntegral relaLen) -- DT_RELASZ
+          , dynEntry 9 24 -- DT_RELAENT
+          , dynEntry 0 0 -- DT_NULL
+          ]
+      eMachine = case machine of
+        ElfAarch64 -> 183 -- EM_AARCH64
+        ElfX86_64 -> 62 -- EM_X86_64
+      hdr =
+        BL.toStrict
+          ( BB.toLazyByteString
+              ( mconcat
+                  [ BB.byteString (B.pack [0x7F, 0x45, 0x4C, 0x46, 2, 1, 1, 0])
+                  , BB.byteString (B.replicate 8 0) -- e_ident pad
+                  , BB.word16LE 3 -- e_type ET_DYN
+                  , BB.word16LE eMachine
+                  , BB.word32LE 1 -- e_version
+                  , BB.word64LE (liEntryVma img) -- e_entry
+                  , BB.word64LE (fromIntegral ehSize) -- e_phoff
+                  , BB.word64LE (fromIntegral shOff) -- e_shoff
+                  , BB.word32LE 0 -- e_flags
+                  , BB.word16LE (fromIntegral ehSize) -- e_ehsize
+                  , BB.word16LE 56 -- e_phentsize
+                  , BB.word16LE (fromIntegral nph) -- e_phnum
+                  , BB.word16LE 64 -- e_shentsize
+                  , BB.word16LE (fromIntegral shNum) -- e_shnum
+                  , BB.word16LE (fromIntegral shStrNdx) -- e_shstrndx
+                  -- PT_PHDR
+                  , BB.word32LE 6 -- p_type PT_PHDR
+                  , BB.word32LE 4 -- p_flags R
+                  , BB.word64LE (fromIntegral ehSize) -- p_offset
+                  , BB.word64LE (elfBase + fromIntegral ehSize) -- p_vaddr
+                  , BB.word64LE (elfBase + fromIntegral ehSize) -- p_paddr
+                  , BB.word64LE (fromIntegral phSize) -- p_filesz
+                  , BB.word64LE (fromIntegral phSize) -- p_memsz
+                  , BB.word64LE 8 -- p_align
+                  -- PT_LOAD RX (.text)
+                  , BB.word32LE 1 -- p_type PT_LOAD
+                  , BB.word32LE 5 -- p_flags R-X
+                  , BB.word64LE (fromIntegral textOff) -- p_offset
+                  , BB.word64LE textVma -- p_vaddr
+                  , BB.word64LE textVma -- p_paddr
+                  , BB.word64LE (fromIntegral codeLen) -- p_filesz
+                  , BB.word64LE (fromIntegral codeLen) -- p_memsz
+                  , BB.word64LE 0x1000 -- p_align
+                  -- PT_LOAD R (.rodata plus the dynamic metadata)
+                  , BB.word32LE 1 -- p_type PT_LOAD
+                  , BB.word32LE 4 -- p_flags R--
+                  , BB.word64LE (fromIntegral rodataOff) -- p_offset
+                  , BB.word64LE rodataVma -- p_vaddr
+                  , BB.word64LE rodataVma -- p_paddr
+                  , BB.word64LE (fromIntegral loadRLen) -- p_filesz
+                  , BB.word64LE (fromIntegral loadRLen) -- p_memsz
+                  , BB.word64LE 0x1000 -- p_align
+                  -- PT_DYNAMIC
+                  , BB.word32LE 2 -- p_type PT_DYNAMIC
+                  , BB.word32LE 4 -- p_flags R--
+                  , BB.word64LE (fromIntegral dynOff) -- p_offset
+                  , BB.word64LE dynVma -- p_vaddr
+                  , BB.word64LE dynVma -- p_paddr
+                  , BB.word64LE (fromIntegral dynLen) -- p_filesz
+                  , BB.word64LE (fromIntegral dynLen) -- p_memsz
+                  , BB.word64LE 8 -- p_align
+                  ]
+              )
+          )
+      shSection :: String -> Word32 -> Word64 -> Word64 -> Int -> Int -> Int -> Int -> Int -> Int -> BB.Builder
+      shSection name stype sflags addr off size link info sAlign sEntsize =
+        mconcat
+          [ BB.word32LE (fromIntegral (shNameOff name)) -- sh_name
+          , BB.word32LE stype -- sh_type
+          , BB.word64LE sflags -- sh_flags
+          , BB.word64LE addr -- sh_addr
+          , BB.word64LE (fromIntegral off) -- sh_offset
+          , BB.word64LE (fromIntegral size) -- sh_size
+          , BB.word32LE (fromIntegral link) -- sh_link
+          , BB.word32LE (fromIntegral info) -- sh_info
+          , BB.word64LE (fromIntegral sAlign) -- sh_addralign
+          , BB.word64LE (fromIntegral sEntsize) -- sh_entsize
+          ]
+      shNameOff :: String -> Int
+      shNameOff n = case n of
+        ".text" -> 1
+        ".rodata" -> 7
+        ".dynsym" -> 15
+        ".dynstr" -> 23
+        ".hash" -> 31
+        ".rela.dyn" -> 37
+        ".dynamic" -> 47
+        ".shstrtab" -> 56
+        _ -> 0
+      shdrs =
+        BL.toStrict
+          ( BB.toLazyByteString
+              ( mconcat
+                  [ -- 0: null
+                    shSection "" 0 0 0 0 0 0 0 0 0
+                  , -- 1: .text
+                    shSection ".text" 1 6 textVma textOff codeLen 0 0 16 0
+                  , -- 2: .rodata
+                    shSection ".rodata" 1 2 rodataVma rodataOff rodataLen 0 0 (if hasRodata then 8 else 1) 0
+                  , -- 3: .dynsym (link=.dynstr, info=first global)
+                    shSection ".dynsym" 11 2 dynsymVma dynsymOff dynsymLen 4 1 8 24
+                  , -- 4: .dynstr
+                    shSection ".dynstr" 3 2 dynstrVma dynstrOff strLen 0 0 1 0
+                  , -- 5: .hash (link=.dynsym)
+                    shSection ".hash" 5 2 hashVma hashOff hashLen 3 0 4 0
+                  , -- 6: .rela.dyn (link=.dynsym)
+                    shSection ".rela.dyn" 4 2 relaVma relaOff relaLen 3 0 8 24
+                  , -- 7: .dynamic (link=.dynstr; conventional ALLOC|WRITE,
+                    -- covered by the R-only PT_LOAD: nothing writes it at runtime)
+                    shSection ".dynamic" 6 3 dynVma dynOff dynLen 4 0 8 16
+                  , -- 8: .shstrtab
+                    shSection ".shstrtab" 3 0 0 shstrOff (B.length shstrContent) 0 0 1 0
+                  ]
+              )
+          )
+      body =
+        B.concat
+          [ hdr
+          , B.replicate (textOff - B.length hdr) 0
+          , liCode img
+          , B.replicate (rodataOff - textOff - B.length (liCode img)) 0
+          , liRodata img
+          , B.replicate (dynsymOff - rodataOff - B.length (liRodata img)) 0
+          , dynsym
+          , strtab
+          , B.replicate (hashOff - dynsymOff - B.length dynsym - B.length strtab) 0
+          , hashBlob
+          , B.replicate (relaOff - hashOff - B.length hashBlob) 0
+          , relaBlob
+          , B.replicate (dynOff - relaOff - B.length relaBlob) 0
+          , dynBlob
+          , B.replicate (shstrOff - dynOff - B.length dynBlob) 0
+          , shstrContent
+          , B.replicate (shOff - shstrOff - B.length shstrContent) 0
+          , shdrs
+          ]
+  if B.length hdr /= ehSize + phSize
+    then Left "emitElfShared: header size mismatch"
+    else Right ()
+  if B.length body /= fileLen
+    then Left "emitElfShared: file size mismatch"
+    else Right ()
+  Right body
+  where
+    requireArch want a =
+      if atomArch a /= want
+        then Left ("emitElfShared: arch mismatch in atom: " ++ atomId a)
+        else Right ()

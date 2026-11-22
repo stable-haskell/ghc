@@ -277,14 +277,18 @@ finishBuilder b = do
 -- closed @JSTG@ declaration SCC exercising a different backend shape:
 -- 'ProgHello' a @CString@ literal, 'ProgFib20' a scalar tail loop,
 -- 'ProgTak' general recursion with an explicit stack frame, 'ProgCollatz27'
--- an ADT-tag-style even\/odd case split, and 'ProgTailSum100000' a
--- zero-stack 64-bit tail loop.
+-- an ADT-tag-style even\/odd case split, 'ProgTailSum100000' a
+-- zero-stack 64-bit tail loop, 'ProgTreeSum' heap-allocated ADT
+-- construction plus recursive tree summation over a bump arena, and
+-- 'ProgNQueens8' heap-allocated list backtracking search.
 data JstgScalarProg
   = ProgHello
   | ProgFib20
   | ProgTak
   | ProgCollatz27
   | ProgTailSum100000
+  | ProgTreeSum
+  | ProgNQueens8
   deriving (Eq, Show, Enum, Bounded)
 
 -- | Stable program name (also the Mach-O code-directory identity).
@@ -294,6 +298,8 @@ progName ProgFib20 = "fib20"
 progName ProgTak = "tak"
 progName ProgCollatz27 = "collatz27"
 progName ProgTailSum100000 = "tailsum100000"
+progName ProgTreeSum = "treesum"
+progName ProgNQueens8 = "nqueens8"
 
 -- | Exact stdout the live-executed image must print.
 progExpected :: JstgScalarProg -> String
@@ -308,6 +314,8 @@ progExpected ProgFib20 = "6765\n"
 progExpected ProgTak = "18\n"
 progExpected ProgCollatz27 = "111\n"
 progExpected ProgTailSum100000 = "5000050000\n"
+progExpected ProgTreeSum = "128\n"
+progExpected ProgNQueens8 = "92\n"
 
 -- | Symbols every entry atom exports (Mach-O wants @_main@, ELF @main@).
 entryNames :: [String]
@@ -320,6 +328,55 @@ printSym = "rt.print_u64"
 -- | The self-recursion symbol of the @tak@ atom.
 takSym :: String
 takSym = "tak.fn"
+
+-- | Worker symbols of the heap programs (self- and cross-atom calls).
+treeBuildSym :: String
+treeBuildSym = "treesum.build"
+
+-- | Worker symbols of the heap programs (self- and cross-atom calls).
+treeSumSym :: String
+treeSumSym = "treesum.sum"
+
+-- | Worker symbols of the heap programs (self- and cross-atom calls).
+nqSolveSym :: String
+nqSolveSym = "nqueens.solve"
+
+-- | Worker symbols of the heap programs (self- and cross-atom calls).
+nqSafeSym :: String
+nqSafeSym = "nqueens.safe"
+
+-- | Raw @mmap@ syscall number per OS (XNU class bits added by 'emitMovSys').
+mmapNumber :: ArchABI -> Either String Word32
+mmapNumber DarwinArm64 = Right 197
+mmapNumber LinuxArm64 = Right 222
+mmapNumber LinuxX86_64 = Left "mmapNumber: x86_64 is not an ARM64 target"
+
+-- | Entry prelude: @mmap@ a 16 MB (@0x1000000@) @PROT_READ|PROT_WRITE@
+-- bump arena (@MAP_ANON|MAP_PRIVATE = 0x1002@, @fd = -1@) and pin its base
+-- in @x28@. @x28@ is callee-saved and never touched by the printer, @tak@,
+-- @collatz@, or tail-sum code, so workers can bump it freely. On failure
+-- (@x0 == -1@, detected via @x0 + 1 == 0@) the prelude exits with status 1.
+buildMmapPrelude :: ArchABI -> Builder -> Either String Builder
+buildMmapPrelude arch b0 = do
+  wMmap <- mmapNumber arch
+  (_, wExit) <- sysNumbers arch
+  b1 <- emitMovImm32 1 0x1000000 (emitW (encOrr64 0 31 31) b0) -- x0 = 0, x1 = 16 MB
+  let b2 = emitW (encMovz 2 3 0) b1 -- PROT_READ|PROT_WRITE
+      b3 = emitW (encMovz 3 0x1002 0) b2 -- MAP_ANON|MAP_PRIVATE
+      b4 = emitW (encOrr64 4 31 31) b3 -- x4 = 0
+      b5 = emitW (encSubImm64 4 4 1) b4 -- x4 = -1 (fd)
+      b6 = emitW (encOrr64 5 31 31) b5 -- x5 = 0 (offset)
+      b7 = emitMovSys arch 16 wMmap b6
+      b8 = emitW (encSvc 0) b7
+      b9 = emitW (encOrr64 28 31 0) b8 -- x28 = heap base
+      b10 = emitW (encAddImm64 1 0 1) b9 -- x1 = x0 + 1 (0 iff mmap failed)
+      (lOk, b11) = newLabel b10
+      b12 = branchLocal (encCbnz64 1) Arm64CondBranch19 lOk b11
+      b13 = emitW (encMovz 0 1 0) b12 -- exit(1)
+      b14 = emitMovSys arch 16 wExit b13
+      b15 = emitW (encSvc 0) b14
+      b16 = defLabel lOk b15
+  Right b16
 
 -- | Raw syscall numbers per OS (XNU prefixes the class bits at encode time).
 sysNumbers :: ArchABI -> Either String (Word32, Word32)
@@ -544,6 +601,180 @@ buildTailSum = do
       b12 = defLabel lDone b11
   Right b12
 
+-- | @treesum@ build worker @(depth in x0 -> node pointer in x0)@.
+-- Heap layout (bump arena @x28@, 8-byte fields): @Leaf@ tag 0
+-- @[tag, value = 1]@ (16 bytes); @Node@ tag 1 @[tag, left, right]@
+-- (24 bytes). Depth 7 yields a perfect tree of 255 nodes (~6 KB).
+buildTreeBuild :: Builder
+buildTreeBuild =
+  let b0 = emptyBuilder
+      b1 = emitW (encStpPre64 29 30 31 (-16)) b0
+      b2 = emitW (encOrr64 29 31 31) b1 -- mov x29, sp
+      (lLeaf, b3) = newLabel b2
+      b4 = branchLocal (encCbz64 0) Arm64CondBranch19 lLeaf b3
+      b5 = emitW (encSubImm64 31 31 32) b4
+      b6 = emitW (encStr64 0 31 16) b5 -- save depth
+      b7 = emitW (encSubImm64 0 0 1) b6 -- depth - 1
+      b8 = emitRelocW encBl Arm64Branch26 treeBuildSym 0 b7 -- left
+      b9 = emitW (encStr64 0 31 0) b8 -- save left
+      b10 = emitW (encLdr64 0 31 16) b9 -- reload depth
+      b11 = emitW (encSubImm64 0 0 1) b10 -- depth - 1
+      b12 = emitRelocW encBl Arm64Branch26 treeBuildSym 0 b11 -- right
+      b13 = emitW (encOrr64 1 31 0) b12 -- right -> x1
+      b14 = emitW (encLdr64 0 31 0) b13 -- left -> x0
+      b15 = emitW (encOrr64 2 31 28) b14 -- x2 = alloc ptr
+      b16 = emitW (encMovz 3 1 0) b15 -- Node tag
+      b17 = emitW (encStr64 3 2 0) b16
+      b18 = emitW (encStr64 0 2 8) b17
+      b19 = emitW (encStr64 1 2 16) b18
+      b20 = emitW (encAddImm64 28 28 24) b19 -- bump 24
+      b21 = emitW (encOrr64 0 31 2) b20 -- return ptr
+      b22 = emitW (encAddImm64 31 31 32) b21
+      b23 = emitW (encLdpPost64 29 30 31 16) b22
+      b24 = emitW (encRet 30) b23
+      b25 = defLabel lLeaf b24
+      b26 = emitW (encOrr64 1 31 28) b25 -- x1 = alloc ptr
+      b27 = emitW (encMovz 2 0 0) b26 -- Leaf tag
+      b28 = emitW (encStr64 2 1 0) b27
+      b29 = emitW (encMovz 2 1 0) b28 -- value 1
+      b30 = emitW (encStr64 2 1 8) b29
+      b31 = emitW (encAddImm64 28 28 16) b30 -- bump 16
+      b32 = emitW (encOrr64 0 31 1) b31 -- return ptr
+      b33 = emitW (encLdpPost64 29 30 31 16) b32
+      b34 = emitW (encRet 30) b33
+   in b34
+
+-- | @treesum@ sum worker @(node pointer in x0 -> leaf sum in x0)@.
+buildTreeSum :: Builder
+buildTreeSum =
+  let b0 = emptyBuilder
+      b1 = emitW (encStpPre64 29 30 31 (-16)) b0
+      b2 = emitW (encOrr64 29 31 31) b1 -- mov x29, sp
+      (lNode, b3) = newLabel b2
+      b4 = emitW (encLdr64 1 0 0) b3 -- tag
+      b5 = branchLocal (encCbnz64 1) Arm64CondBranch19 lNode b4
+      b6 = emitW (encLdr64 0 0 8) b5 -- Leaf value
+      b7 = emitW (encLdpPost64 29 30 31 16) b6
+      b8 = emitW (encRet 30) b7
+      b9 = defLabel lNode b8
+      b10 = emitW (encSubImm64 31 31 32) b9
+      b11 = emitW (encLdr64 1 0 8) b10 -- left
+      b12 = emitW (encLdr64 2 0 16) b11 -- right
+      b13 = emitW (encStr64 1 31 0) b12
+      b14 = emitW (encStr64 2 31 8) b13
+      b15 = emitW (encLdr64 0 31 0) b14 -- x0 = left
+      b16 = emitRelocW encBl Arm64Branch26 treeSumSym 0 b15
+      b17 = emitW (encStr64 0 31 16) b16 -- save left sum
+      b18 = emitW (encLdr64 0 31 8) b17 -- x0 = right
+      b19 = emitRelocW encBl Arm64Branch26 treeSumSym 0 b18
+      b20 = emitW (encLdr64 1 31 16) b19
+      b21 = emitW (encAddReg64 0 0 1) b20 -- left + right
+      b22 = emitW (encAddImm64 31 31 32) b21
+      b23 = emitW (encLdpPost64 29 30 31 16) b22
+      b24 = emitW (encRet 30) b23
+   in b24
+
+-- | @nqueens@ safety check @(row x0, col x1, queen-list x2 -> 1\/0 in x0)@.
+-- The list holds columns of rows @row-1 .. 0@ (head = most recent) as
+-- @Nil@ tag 0 @[tag]@ \/ @Cons@ tag 1 @[tag, head, tail]@ cells. Leaf
+-- function: no calls, no frame, touches only @x0@-@x7@ (never @x28@).
+buildNqSafe :: Builder
+buildNqSafe =
+  let b0 = emptyBuilder
+      (lLoop, b1) = newLabel b0
+      (lGt, b2) = newLabel b1
+      (lChk, b3) = newLabel b2
+      (lOk, b4) = newLabel b3
+      (lFail, b5) = newLabel b4
+      b6 = emitW (encSubImm64 3 0 1) b5 -- r = row - 1
+      b7 = emitW (encOrr64 4 31 2) b6 -- ptr = list
+      b8 = defLabel lLoop b7
+      b9 = emitW (encLdr64 5 4 0) b8 -- tag
+      b10 = branchLocal (encCbz64 5) Arm64CondBranch19 lOk b9 -- Nil: safe
+      b11 = emitW (encLdr64 5 4 8) b10 -- q = head
+      b12 = emitW (encLdr64 4 4 16) b11 -- ptr = tail
+      b13 = emitW (encCmpReg64 1 5) b12 -- col vs q
+      b14 = branchLocal (encBCond CondEQ) Arm64CondBranch19 lFail b13
+      b15 = branchLocal (encBCond CondGT) Arm64CondBranch19 lGt b14
+      b16 = emitW (encSubReg64 6 5 1) b15 -- dcol = q - col
+      b17 = branchLocal encB Arm64Branch26 lChk b16
+      b18 = defLabel lGt b17
+      b19 = emitW (encSubReg64 6 1 5) b18 -- dcol = col - q
+      b20 = defLabel lChk b19
+      b21 = emitW (encSubReg64 7 0 3) b20 -- drow = row - r
+      b22 = emitW (encCmpReg64 6 7) b21
+      b23 = branchLocal (encBCond CondEQ) Arm64CondBranch19 lFail b22 -- diagonal
+      b24 = emitW (encSubImm64 3 3 1) b23 -- r--
+      b25 = branchLocal encB Arm64Branch26 lLoop b24
+      b26 = defLabel lOk b25
+      b27 = emitW (encMovz 0 1 0) b26
+      b28 = emitW (encRet 30) b27
+      b29 = defLabel lFail b28
+      b30 = emitW (encMovz 0 0 0) b29
+      b31 = emitW (encRet 30) b30
+   in b31
+
+-- | @nqueens@ solver @(row x0, queen-list x1 -> solution count x0)@.
+-- Tries every column 0..7, checks safety via 'nqSafeSym', @Cons@es the
+-- column onto the arena (@x28@) and recurses. 48-byte frame holds
+-- @(row, list, col, total)@; the @row == 8@ base case returns 1.
+buildNqSolve :: Builder
+buildNqSolve =
+  let b0 = emptyBuilder
+      b1 = emitW (encStpPre64 29 30 31 (-16)) b0
+      b2 = emitW (encOrr64 29 31 31) b1 -- mov x29, sp
+      (lBase, b3) = newLabel b2
+      (lLoop, b4) = newLabel b3
+      (lNext, b5) = newLabel b4
+      (lDone, b6) = newLabel b5
+      b7 = emitW (encCmpImm64 0 8) b6
+      b8 = branchLocal (encBCond CondEQ) Arm64CondBranch19 lBase b7
+      b9 = emitW (encSubImm64 31 31 48) b8
+      b10 = emitW (encStr64 0 31 0) b9 -- row
+      b11 = emitW (encStr64 1 31 8) b10 -- list
+      b12 = emitW (encMovz 2 0 0) b11
+      b13 = emitW (encStr64 2 31 16) b12 -- col = 0
+      b14 = emitW (encStr64 2 31 24) b13 -- total = 0
+      b15 = defLabel lLoop b14
+      b16 = emitW (encLdr64 1 31 16) b15 -- col
+      b17 = emitW (encCmpImm64 1 8) b16
+      b18 = branchLocal (encBCond CondGE) Arm64CondBranch19 lDone b17
+      b19 = emitW (encLdr64 0 31 0) b18 -- row
+      b20 = emitW (encLdr64 1 31 16) b19 -- col
+      b21 = emitW (encLdr64 2 31 8) b20 -- list
+      b22 = emitRelocW encBl Arm64Branch26 nqSafeSym 0 b21
+      b23 = branchLocal (encCbz64 0) Arm64CondBranch19 lNext b22 -- unsafe: skip
+      b24 = emitW (encLdr64 1 31 16) b23 -- col
+      b25 = emitW (encLdr64 2 31 8) b24 -- list
+      b26 = emitW (encOrr64 3 31 28) b25 -- new cell
+      b27 = emitW (encMovz 4 1 0) b26 -- Cons tag
+      b28 = emitW (encStr64 4 3 0) b27
+      b29 = emitW (encStr64 1 3 8) b28
+      b30 = emitW (encStr64 2 3 16) b29
+      b31 = emitW (encAddImm64 28 28 24) b30 -- bump 24
+      b32 = emitW (encLdr64 0 31 0) b31 -- row
+      b33 = emitW (encAddImm64 0 0 1) b32 -- row + 1
+      b34 = emitW (encOrr64 1 31 3) b33 -- new list
+      b35 = emitRelocW encBl Arm64Branch26 nqSolveSym 0 b34
+      b36 = emitW (encLdr64 1 31 24) b35 -- total
+      b37 = emitW (encAddReg64 1 1 0) b36 -- total += count
+      b38 = emitW (encStr64 1 31 24) b37
+      b39 = defLabel lNext b38
+      b40 = emitW (encLdr64 1 31 16) b39
+      b41 = emitW (encAddImm64 1 1 1) b40 -- col++
+      b42 = emitW (encStr64 1 31 16) b41
+      b43 = branchLocal encB Arm64Branch26 lLoop b42
+      b44 = defLabel lDone b43
+      b45 = emitW (encLdr64 0 31 24) b44 -- return total
+      b46 = emitW (encAddImm64 31 31 48) b45
+      b47 = emitW (encLdpPost64 29 30 31 16) b46
+      b48 = emitW (encRet 30) b47
+      b49 = defLabel lBase b48
+      b50 = emitW (encMovz 0 1 0) b49 -- one complete placement
+      b51 = emitW (encLdpPost64 29 30 31 16) b50
+      b52 = emitW (encRet 30) b51
+   in b52
+
 -- | Lower one scalar program to its atoms (entry first, then helpers).
 lowerScalar :: ArchABI -> JstgScalarProg -> Either String [CodeAtom]
 lowerScalar arch prog = case arch of
@@ -583,6 +814,35 @@ lowerScalar arch prog = case arch of
         b <- emitPrintAndExit arch wExit t
         entry <- finishEntry "prog.tailsum100000.entry" b entryNames
         Right [entry, printAtom]
+      ProgTreeSum -> do
+        printAtom <- lowerPrint arch
+        pre <- buildMmapPrelude arch emptyBuilder
+        let b0 = emitW (encMovz 0 7 0) pre -- depth 7
+            b1 = emitRelocW encBl Arm64Branch26 treeBuildSym 0 b0
+            b2 = emitRelocW encBl Arm64Branch26 treeSumSym 0 b1
+        b <- emitPrintAndExit arch wExit b2
+        entry <- finishEntry "prog.treesum.entry" b entryNames
+        (buildCode, buildRelocs) <- finishBuilder buildTreeBuild
+        (sumCode, sumRelocs) <- finishBuilder buildTreeSum
+        let buildW = mkAtom arch "prog.treesum.build" buildCode B.empty 4 buildRelocs [treeBuildSym] []
+            sumW = mkAtom arch "prog.treesum.sum" sumCode B.empty 4 sumRelocs [treeSumSym] []
+        Right [entry, buildW, sumW, printAtom]
+      ProgNQueens8 -> do
+        printAtom <- lowerPrint arch
+        pre <- buildMmapPrelude arch emptyBuilder
+        let b0 = emitW (encOrr64 1 31 28) pre -- x1 = Nil cell address
+            b1 = emitW (encMovz 2 0 0) b0
+            b2 = emitW (encStr64 2 1 0) b1 -- Nil tag
+            b3 = emitW (encAddImm64 28 28 8) b2 -- bump 8
+            b4 = emitW (encMovz 0 0 0) b3 -- row 0
+            b5 = emitRelocW encBl Arm64Branch26 nqSolveSym 0 b4
+        b <- emitPrintAndExit arch wExit b5
+        entry <- finishEntry "prog.nqueens8.entry" b entryNames
+        (solveCode, solveRelocs) <- finishBuilder buildNqSolve
+        (safeCode, safeRelocs) <- finishBuilder buildNqSafe
+        let solveW = mkAtom arch "prog.nqueens.solve" solveCode B.empty 4 solveRelocs [nqSolveSym] []
+            safeW = mkAtom arch "prog.nqueens.safe" safeCode B.empty 4 safeRelocs [nqSafeSym] []
+        Right [entry, solveW, safeW, printAtom]
   where
     strBytes s = B.pack (map (fromIntegral . fromEnum) s)
 

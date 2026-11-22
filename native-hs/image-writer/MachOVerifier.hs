@@ -9,6 +9,7 @@
 module MachOVerifier
   ( MachOInfo (..)
   , verifyMachO
+  , verifyMachODylib
   ) where
 
 import qualified Data.ByteString as B
@@ -241,6 +242,156 @@ verifyMachO bs = do
   sigDataOff <- getU32 bs (ciOff sigCmd + 8)
   sigDataSize <- getU32 bs (ciOff sigCmd + 12)
   sig <- verifySignature bs (fromIntegral sigDataOff) (fromIntegral sigDataSize)
+  Right
+    ( MachOInfo
+        { miEntryFileOff = entryOff
+        , miEntryVma = entryVma
+        , miNSlots = sigNSlots sig
+        , miCodeLimit = sigCodeLimit sig
+        , miSymbols = syms
+        , miUuid = uuid
+        }
+    )
+
+-- | Verify a @MH_DYLIB@ image emitted by 'MachOWriter.emitMachODylib'.
+-- Same 'MachOInfo' shape; dylibs have no entry point, so @miEntryFileOff@
+-- and @miEntryVma@ report the lowest-VMA exported symbol (the entry atom by
+-- layout convention). Checks: magic, CPU type, @filetype == MH_DYLIB@,
+-- @MH_NOUNDEFS|MH_DYLDLINK|MH_TWOLEVEL@ flags, the same 16 KB @__TEXT@
+-- layout, @LC_ID_DYLIB@ present with a non-empty name, @LC_MAIN@ absent, all
+-- other required commands present, symbol-table bounds, every symtab name
+-- resolving through the exports trie to its own VMA (plus an exact
+-- root-child count so extra trie entries fail), and a full page-hash
+-- recomputation via 'verifySignature'.
+verifyMachODylib :: B.ByteString -> Either String MachOInfo
+verifyMachODylib bs = do
+  magic <- getU32 bs 0
+  expectEq "magic" 0xFEEDFACF magic
+  cputype <- getU32 bs 4
+  expectEq "cputype" 0x0100000C cputype
+  filetype <- getU32 bs 12
+  expectEq "filetype MH_DYLIB" 6 filetype
+  ncmds <- getU32 bs 16
+  sizeofcmds <- getU32 bs 20
+  flags <- getU32 bs 24
+  let wantFlags = 0x85 :: Word32
+  if flags .&. wantFlags /= wantFlags
+    then Left "verifier: MH_NOUNDEFS|MH_DYLDLINK|MH_TWOLEVEL not all set"
+    else Right ()
+  cmds <- scanCmds bs 32 (fromIntegral ncmds) (\off cmd size -> Right (CmdInfo cmd off size))
+  let total = sum [ciSize c | c <- cmds]
+  expectEq "sizeofcmds" (fromIntegral sizeofcmds) total
+  let findCmd c = [x | x@(CmdInfo cmd _ _) <- cmds, cmd == c]
+  -- __PAGEZERO covers the first 4 GB.
+  pz <- case findCmd 0x19 of
+    [] -> Left "verifier: no LC_SEGMENT_64 commands"
+    xs -> Right xs
+  let isPageZero c = do
+        name <- getBytes bs (ciOff c + 8) 16
+        if B.take 10 name == B.pack (map (fromIntegral . fromEnum) ("__PAGEZERO" :: String)) then Right c else Left "skip"
+  pagezero <- case [c | c <- pz, either (const False) (const True) (isPageZero c)] of
+    (c : _) -> Right c
+    [] -> Left "verifier: no __PAGEZERO segment"
+  vmsize <- getU64 bs (ciOff pagezero + 32)
+  expectEq "__PAGEZERO vmsize" 0x100000000 vmsize
+  -- __TEXT: fileoff 0, 16 KB aligned sizes, R-X protection.
+  textSeg <- case [c | c <- pz, either (const True) (const False) (isPageZero c)] of
+    (c : _) -> Right c
+    [] -> Left "verifier: no __TEXT segment"
+  textFileoff <- getU64 bs (ciOff textSeg + 40)
+  expectEq "__TEXT fileoff" 0 textFileoff
+  textFilesize <- getU64 bs (ciOff textSeg + 48)
+  textVmsize <- getU64 bs (ciOff textSeg + 32)
+  expectEq "__TEXT filesize==vmsize" textFilesize textVmsize
+  if textFilesize `mod` 0x4000 /= 0
+    then Left "verifier: __TEXT not 16 KB aligned"
+    else Right ()
+  textMaxprot <- getU32 bs (ciOff textSeg + 56)
+  textInitprot <- getU32 bs (ciOff textSeg + 60)
+  expectEq "__TEXT maxprot" 5 textMaxprot
+  expectEq "__TEXT initprot" 5 textInitprot
+  nsects <- getU32 bs (ciOff textSeg + 64)
+  if nsects < 1 || nsects > 4
+    then Left "verifier: unlikely __TEXT nsects"
+    else Right ()
+  let sectBase = ciOff textSeg + 72
+  sects <- mapM (readSect bs sectBase) [0 .. fromIntegral nsects - 1]
+  mapM_ (checkSect (fromIntegral textFilesize)) sects
+  -- Required commands (total lookup: missing commands fail, never crash).
+  let findOne c what = case findCmd c of
+        (x : _) -> Right x
+        [] -> Left ("verifier: missing " ++ what)
+  _ <- findOne 0x22 "LC_DYLD_INFO_ONLY"
+  _ <- findOne 0x33 "LC_DYLD_EXPORTS_TRIE"
+  _ <- findOne 0x2 "LC_SYMTAB"
+  _ <- findOne 0xB "LC_DYSYMTAB"
+  _ <- findOne 0xE "LC_LOAD_DYLINKER"
+  _ <- findOne 0x1B "LC_UUID"
+  _ <- findOne 0x32 "LC_BUILD_VERSION"
+  _ <- findOne 0xD "LC_ID_DYLIB"
+  _ <- findOne 0xC "LC_LOAD_DYLIB"
+  _ <- findOne 0x1D "LC_CODE_SIGNATURE"
+  case findCmd 0x80000028 of
+    (_ : _) -> Left "verifier: unexpected LC_MAIN in dylib"
+    [] -> Right ()
+  -- LC_UUID nonzero.
+  uuidCmd <- findOne 0x1B "LC_UUID"
+  uuid <- getBytes bs (ciOff uuidCmd + 8) 16
+  if B.all (== 0) uuid then Left "verifier: zero UUID" else Right ()
+  -- LC_BUILD_VERSION platform macOS.
+  bvCmd <- findOne 0x32 "LC_BUILD_VERSION"
+  platform <- getU32 bs (ciOff bvCmd + 8)
+  expectEq "PLATFORM_MACOS" 1 platform
+  -- LC_ID_DYLIB install name non-empty.
+  idCmd <- findOne 0xD "LC_ID_DYLIB"
+  idNameOff <- getU32 bs (ciOff idCmd + 8)
+  idName <- getCString bs (ciOff idCmd + fromIntegral idNameOff)
+  if null idName then Left "verifier: empty LC_ID_DYLIB name" else Right ()
+  -- LC_LOAD_DYLINKER path.
+  dlCmd <- findOne 0xE "LC_LOAD_DYLINKER"
+  dlNameOff <- getU32 bs (ciOff dlCmd + 8)
+  dlName <- getCString bs (ciOff dlCmd + fromIntegral dlNameOff)
+  expectEq "dyld path" "/usr/lib/dyld" dlName
+  -- LC_SYMTAB bounds + names.
+  stCmd <- findOne 0x2 "LC_SYMTAB"
+  symOff <- getU32 bs (ciOff stCmd + 8)
+  nsyms <- getU32 bs (ciOff stCmd + 12)
+  strOff <- getU32 bs (ciOff stCmd + 16)
+  strSize <- getU32 bs (ciOff stCmd + 20)
+  if fromIntegral symOff + fromIntegral nsyms * 16 > B.length bs
+    then Left "verifier: symtab out of bounds"
+    else Right ()
+  if fromIntegral strOff + fromIntegral strSize > B.length bs
+    then Left "verifier: strtab out of bounds"
+    else Right ()
+  syms <- mapM (readSym bs (fromIntegral symOff) (fromIntegral strOff)) [0 .. fromIntegral nsyms - 1]
+  if null syms then Left "verifier: empty symtab" else Right ()
+  -- Exports trie resolves EVERY symtab name to its own VMA, with an exact
+  -- root-child count so neither missing nor extra entries pass.
+  trieCmd <- findOne 0x33 "LC_DYLD_EXPORTS_TRIE"
+  trieOff <- getU32 bs (ciOff trieCmd + 8)
+  trieSize <- getU32 bs (ciOff trieCmd + 12)
+  let trieOffI = fromIntegral trieOff :: Int
+      trieSizeI = fromIntegral trieSize :: Int
+  if trieOffI < 0 || trieOffI + trieSizeI > B.length bs
+    then Left "verifier: exports trie out of bounds"
+    else Right ()
+  (rootTerm, p1) <- getUleb bs trieOffI
+  if rootTerm /= 0
+    then Left "verifier: trie root must be a non-terminal node"
+    else Right ()
+  (nchild, _) <- getUleb bs p1
+  expectEq "exports trie child count" (fromIntegral (length syms)) nchild
+  mapM_ (\(n, v) -> checkTrie bs trieOffI trieSizeI n v) syms
+  -- LC_CODE_SIGNATURE: recompute every page hash.
+  sigCmd <- findOne 0x1D "LC_CODE_SIGNATURE"
+  sigDataOff <- getU32 bs (ciOff sigCmd + 8)
+  sigDataSize <- getU32 bs (ciOff sigCmd + 12)
+  sig <- verifySignature bs (fromIntegral sigDataOff) (fromIntegral sigDataSize)
+  -- No entry point: report the lowest-VMA export (the entry atom by layout
+  -- convention) as the anchor.
+  let entryVma = minimum (map snd syms)
+      entryOff = fromIntegral entryVma - fromIntegral machTextBase :: Int
   Right
     ( MachOInfo
         { miEntryFileOff = entryOff

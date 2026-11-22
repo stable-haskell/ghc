@@ -8,11 +8,13 @@
 -- lands inside @.text@. Negative tests corrupt one field at a time.
 module ElfVerifier
   ( ElfInfo (..)
+  , ElfSharedInfo (..)
   , verifyElf
+  , verifyElfShared
   ) where
 
 import qualified Data.ByteString as B
-import Data.Bits ((.|.), shiftL, shiftR)
+import Data.Bits ((.&.), (.|.), complement, shiftL, shiftR, xor)
 import Data.Word (Word32, Word64)
 import ElfWriter (ElfKind (..), ElfMachine (..))
 
@@ -198,3 +200,320 @@ readElfSym bs symOff strOff i = do
   sname <- getCString bs (strOff + fromIntegral name)
   if null sname then Left "elf: empty symbol name" else Right ()
   Right (sname, val)
+
+-- ------------------------------------------------------------ shared objects
+
+-- | Facts extracted from a verified shared object. In addition to the entry
+-- VMA, symbols, and @.hash@ bucket count, the file offsets of @.hash@ and
+-- @.dynamic@ plus the @.rela.dyn@ entry count are exposed so tamper probes
+-- can target one bucket byte, the @DT_NULL@ terminator, and RELA coverage.
+data ElfSharedInfo = ElfSharedInfo
+  { esiEntry :: Word64
+  , esiSymbols :: [(String, Word64)]
+  , esiHashBuckets :: Int
+  , esiHashOff :: Int
+  , esiDynOff :: Int
+  , esiRelaCount :: Int
+  }
+  deriving (Eq, Show)
+
+-- | The classic SysV ELF bucket hash over a symbol name: an independent
+-- reimplementation of the writer's bucket function, used to walk @.hash@
+-- bucket chains.
+--
+-- NOTE: like the writer side, this is a non-cryptographic hash-table
+-- bucket index, NOT a cryptographic hash (see the writer's note).
+sysvHash :: String -> Word32
+sysvHash s = step 0 (map (fromIntegral . fromEnum) s)
+  where
+    step :: Word32 -> [Word32] -> Word32
+    step h [] = h
+    step h (c : cs) =
+      let h1 = (h `shiftL` 4) + c
+          g = h1 .&. 0xF0000000
+          h2 = if g == 0 then h1 else (h1 `xor` (g `shiftR` 24)) .&. complement g
+       in step h2 cs
+
+-- | Verify a shared-object image produced by 'emitElfShared'.
+verifyElfShared :: ElfMachine -> B.ByteString -> Either String ElfSharedInfo
+verifyElfShared machine bs = do
+  magic <- getBytes bs 0 4
+  expectEq "magic" (B.pack [0x7F, 0x45, 0x4C, 0x46]) magic
+  expectEq "class ELF64" 2 (B.index bs 4)
+  expectEq "data LSB" 1 (B.index bs 5)
+  expectEq "version" 1 (B.index bs 6)
+  eType <- getU16 bs 16
+  expectEq "e_type" 3 eType
+  eMachine <- getU16 bs 18
+  expectEq "e_machine" (case machine of ElfAarch64 -> 183; ElfX86_64 -> 62) eMachine
+  eEntry <- getU64 bs 24
+  ePhoff <- getU64 bs 32
+  eShoff <- getU64 bs 40
+  ePhentsize <- getU16 bs 54
+  ePhnum <- getU16 bs 56
+  eShentsize <- getU16 bs 58
+  eShnum <- getU16 bs 60
+  eShstrndx <- getU16 bs 62
+  expectEq "e_phentsize" 56 ePhentsize
+  expectEq "e_phnum" 4 ePhnum
+  expectEq "e_shentsize" 64 eShentsize
+  expectEq "e_shnum" 9 eShnum
+  expectEq "e_shstrndx" 8 eShstrndx
+  let totalLen = B.length bs
+      phAt i = fromIntegral ePhoff + i * 56
+      shAt i = fromIntegral eShoff + i * 64
+  if fromIntegral ePhoff + fromIntegral ePhnum * 56 > totalLen
+    then Left "elf-shared: phdrs out of bounds"
+    else Right ()
+  if fromIntegral eShoff + fromIntegral eShnum * 64 > totalLen
+    then Left "elf-shared: shdrs out of bounds"
+    else Right ()
+  -- Program headers: PT_PHDR, PT_LOAD RX, PT_LOAD R, PT_DYNAMIC.
+  phdrType <- getU32 bs (phAt 0)
+  expectEq "PT_PHDR" 6 phdrType
+  lrxType <- getU32 bs (phAt 1)
+  lrxFlags <- getU32 bs (phAt 1 + 4)
+  lrxOff <- getU64 bs (phAt 1 + 8)
+  lrxVma <- getU64 bs (phAt 1 + 16)
+  lrxFilesz <- getU64 bs (phAt 1 + 32)
+  lrxMemsz <- getU64 bs (phAt 1 + 40)
+  lrxAlign <- getU64 bs (phAt 1 + 48)
+  expectEq "PT_LOAD text" 1 lrxType
+  expectEq "text flags R-X" 5 lrxFlags
+  expectEq "text p_align" 0x1000 lrxAlign
+  if lrxOff `mod` lrxAlign /= lrxVma `mod` lrxAlign
+    then Left "elf-shared: text offset/vaddr misaligned"
+    else Right ()
+  lrType <- getU32 bs (phAt 2)
+  lrFlags <- getU32 bs (phAt 2 + 4)
+  lrOff <- getU64 bs (phAt 2 + 8)
+  lrVma <- getU64 bs (phAt 2 + 16)
+  lrFilesz <- getU64 bs (phAt 2 + 32)
+  lrMemsz <- getU64 bs (phAt 2 + 40)
+  lrAlign <- getU64 bs (phAt 2 + 48)
+  expectEq "PT_LOAD rodata" 1 lrType
+  expectEq "rodata flags R--" 4 lrFlags
+  expectEq "rodata p_align" 0x1000 lrAlign
+  if lrOff `mod` lrAlign /= lrVma `mod` lrAlign
+    then Left "elf-shared: rodata offset/vaddr misaligned"
+    else Right ()
+  dynPtType <- getU32 bs (phAt 3)
+  dynPtFlags <- getU32 bs (phAt 3 + 4)
+  dynPtOff <- getU64 bs (phAt 3 + 8)
+  dynPtVma <- getU64 bs (phAt 3 + 16)
+  dynPtFilesz <- getU64 bs (phAt 3 + 32)
+  dynPtMemsz <- getU64 bs (phAt 3 + 40)
+  expectEq "PT_DYNAMIC" 2 dynPtType
+  expectEq "dynamic flags R--" 4 dynPtFlags
+  expectEq "dynamic filesz==memsz" dynPtFilesz dynPtMemsz
+  if dynPtOff + dynPtFilesz > fromIntegral totalLen
+    then Left "elf-shared: PT_DYNAMIC out of bounds"
+    else Right ()
+  -- Section headers.
+  shNames <- mapM (readSharedShName bs (fromIntegral eShoff)) [0 .. 8]
+  expectEq "section names" ["", ".text", ".rodata", ".dynsym", ".dynstr", ".hash", ".rela.dyn", ".dynamic", ".shstrtab"] shNames
+  textShOff <- getU64 bs (shAt 1 + 24)
+  textShSize <- getU64 bs (shAt 1 + 32)
+  expectEq "text file range" (lrxOff, lrxFilesz) (textShOff, textShSize)
+  textShAddr <- getU64 bs (shAt 1 + 16)
+  expectEq "text vaddr" lrxVma textShAddr
+  if eEntry < textShAddr || eEntry >= textShAddr + textShSize
+    then Left "elf-shared: entry outside .text"
+    else Right ()
+  let withinLoad what shOff shVma shSize = do
+        if shOff < lrOff || shOff + shSize > lrOff + lrFilesz
+          then Left ("elf-shared: " ++ what ++ " outside PT_LOAD R")
+          else Right ()
+        expectEq (what ++ " vaddr") (lrVma + (shOff - lrOff)) shVma
+  roShOff <- getU64 bs (shAt 2 + 24)
+  roShSize <- getU64 bs (shAt 2 + 32)
+  roShAddr <- getU64 bs (shAt 2 + 16)
+  withinLoad ".rodata" roShOff roShAddr roShSize
+  dynsymOff <- getU64 bs (shAt 3 + 24)
+  dynsymSize <- getU64 bs (shAt 3 + 32)
+  dynsymVma <- getU64 bs (shAt 3 + 16)
+  dynsymType <- getU32 bs (shAt 3 + 4)
+  dynsymLink <- getU32 bs (shAt 3 + 40)
+  dynsymInfo <- getU32 bs (shAt 3 + 44)
+  dynsymEntsize <- getU64 bs (shAt 3 + 56)
+  expectEq ".dynsym type" 11 dynsymType
+  expectEq ".dynsym link" 4 dynsymLink
+  expectEq ".dynsym info" 1 dynsymInfo
+  expectEq ".dynsym entsize" 24 dynsymEntsize
+  withinLoad ".dynsym" dynsymOff dynsymVma dynsymSize
+  dynstrOff <- getU64 bs (shAt 4 + 24)
+  dynstrSize <- getU64 bs (shAt 4 + 32)
+  dynstrVma <- getU64 bs (shAt 4 + 16)
+  dynstrType <- getU32 bs (shAt 4 + 4)
+  expectEq ".dynstr type" 3 dynstrType
+  withinLoad ".dynstr" dynstrOff dynstrVma dynstrSize
+  let nSyms = dynsymSize `div` 24
+  if dynsymSize `mod` 24 /= 0 || nSyms < 2
+    then Left "elf-shared: bad .dynsym size"
+    else Right ()
+  if dynsymOff + dynsymSize > fromIntegral totalLen
+    then Left "elf-shared: .dynsym out of bounds"
+    else Right ()
+  if dynstrOff + dynstrSize > fromIntegral totalLen
+    then Left "elf-shared: .dynstr out of bounds"
+    else Right ()
+  let symOffI = fromIntegral dynsymOff :: Int
+      strOffI = fromIntegral dynstrOff :: Int
+  syms <- mapM (readElfSym bs symOffI strOffI) [1 .. fromIntegral nSyms - 1]
+  if null syms then Left "elf-shared: empty dynsym" else Right ()
+  -- SysV hash table: every GLOBAL symbol must resolve through our own
+  -- bucket-chain walk to the same st_value, and the whole table must match
+  -- a fresh rebuild (so any single-bucket tamper fails).
+  hashType <- getU32 bs (shAt 5 + 4)
+  hashLink <- getU32 bs (shAt 5 + 40)
+  hashInfo <- getU32 bs (shAt 5 + 44)
+  hashOff <- getU64 bs (shAt 5 + 24)
+  hashSize <- getU64 bs (shAt 5 + 32)
+  hashVma <- getU64 bs (shAt 5 + 16)
+  expectEq ".hash type" 5 hashType
+  expectEq ".hash link" 3 hashLink
+  expectEq ".hash info" 0 hashInfo
+  withinLoad ".hash" hashOff hashVma hashSize
+  if hashOff + hashSize > fromIntegral totalLen
+    then Left "elf-shared: .hash out of bounds"
+    else Right ()
+  nbucket32 <- getU32 bs (fromIntegral hashOff)
+  nchain32 <- getU32 bs (fromIntegral hashOff + 4)
+  let nbucket = fromIntegral nbucket32 :: Int
+      nchain = fromIntegral nchain32 :: Int
+  if nbucket < 1
+    then Left "elf-shared: bad hash bucket count"
+    else Right ()
+  expectEq ".hash nchain" (fromIntegral nSyms) nchain
+  expectEq ".hash size" (8 + 4 * (nbucket + nchain)) (fromIntegral hashSize :: Int)
+  let bucketBase = fromIntegral hashOff + 8
+      chainBase = bucketBase + 4 * nbucket
+  mapM_ (checkHashSymbol bucketBase chainBase nbucket nchain symOffI strOffI) (zip ([1 ..] :: [Int]) syms)
+  let (wantBuckets, wantChains) = rebuildSharedHash (map fst syms) nbucket
+  actualBuckets <- mapM (getU32 bs) [bucketBase + 4 * j | j <- [0 .. nbucket - 1]]
+  actualChains <- mapM (getU32 bs) [chainBase + 4 * j | j <- [0 .. nchain - 1]]
+  expectEq ".hash buckets" wantBuckets actualBuckets
+  expectEq ".hash chains" wantChains actualChains
+  -- .rela.dyn entry bounds: every r_offset must land inside the image
+  -- (either PT_LOAD), and the symbol field must index .dynsym.
+  relaType <- getU32 bs (shAt 6 + 4)
+  relaLink <- getU32 bs (shAt 6 + 40)
+  relaInfo <- getU32 bs (shAt 6 + 44)
+  relaOff <- getU64 bs (shAt 6 + 24)
+  relaSize <- getU64 bs (shAt 6 + 32)
+  relaVma <- getU64 bs (shAt 6 + 16)
+  relaEntsize <- getU64 bs (shAt 6 + 56)
+  expectEq ".rela.dyn type" 4 relaType
+  expectEq ".rela.dyn link" 3 relaLink
+  expectEq ".rela.dyn info" 0 relaInfo
+  expectEq ".rela.dyn entsize" 24 relaEntsize
+  withinLoad ".rela.dyn" relaOff relaVma relaSize
+  if relaSize `mod` 24 /= 0
+    then Left "elf-shared: bad .rela.dyn size"
+    else Right ()
+  if relaOff + relaSize > fromIntegral totalLen
+    then Left "elf-shared: .rela.dyn out of bounds"
+    else Right ()
+  let nRela = fromIntegral (relaSize `div` 24) :: Int
+  mapM_ (checkRela lrxVma lrxMemsz lrVma lrMemsz nSyms (fromIntegral relaOff)) [0 .. nRela - 1]
+  -- .dynamic tag sanity: DT_NULL terminated, required tags present with
+  -- the section values the writer emitted.
+  dynSecType <- getU32 bs (shAt 7 + 4)
+  dynSecLink <- getU32 bs (shAt 7 + 40)
+  dynSecInfo <- getU32 bs (shAt 7 + 44)
+  dynSecOff <- getU64 bs (shAt 7 + 24)
+  dynSecSize <- getU64 bs (shAt 7 + 32)
+  dynSecVma <- getU64 bs (shAt 7 + 16)
+  dynSecEntsize <- getU64 bs (shAt 7 + 56)
+  expectEq ".dynamic type" 6 dynSecType
+  expectEq ".dynamic link" 4 dynSecLink
+  expectEq ".dynamic info" 0 dynSecInfo
+  expectEq ".dynamic entsize" 16 dynSecEntsize
+  expectEq "dynamic file range" (dynPtOff, dynPtFilesz) (dynSecOff, dynSecSize)
+  expectEq "dynamic vaddr" dynPtVma dynSecVma
+  if dynSecSize `mod` 16 /= 0
+    then Left "elf-shared: bad .dynamic size"
+    else Right ()
+  if dynSecOff + dynSecSize > fromIntegral totalLen
+    then Left "elf-shared: .dynamic out of bounds"
+    else Right ()
+  let nDyn = fromIntegral (dynSecSize `div` 16) :: Int
+  tags <- mapM (readDyn (fromIntegral dynSecOff)) [0 .. nDyn - 1]
+  case tags of
+    [] -> Left "elf-shared: empty .dynamic"
+    _ ->
+      if fst (last tags) /= 0
+        then Left "elf-shared: .dynamic not DT_NULL terminated"
+        else Right ()
+  let need tag what want = case lookup tag tags of
+        Nothing -> Left ("elf-shared: missing dynamic tag " ++ what)
+        Just got -> expectEq ("elf-shared: bad " ++ what) want got
+  need 4 "DT_HASH" hashVma
+  need 5 "DT_STRTAB" dynstrVma
+  need 6 "DT_SYMTAB" dynsymVma
+  need 10 "DT_STRSZ" dynstrSize
+  need 11 "DT_SYMENT" 24
+  need 7 "DT_RELA" relaVma
+  need 8 "DT_RELASZ" relaSize
+  need 9 "DT_RELAENT" 24
+  Right (ElfSharedInfo eEntry syms nbucket (fromIntegral hashOff) (fromIntegral dynSecOff) nRela)
+  where
+    readSharedShName :: B.ByteString -> Int -> Int -> Either String String
+    readSharedShName b shoff i = do
+      shstrndx <- getU16 b 62
+      shstrOff <- getU64 b (shoff + fromIntegral shstrndx * 64 + 24)
+      nameOff <- getU32 b (shoff + fromIntegral i * 64)
+      getCString b (fromIntegral shstrOff + fromIntegral nameOff)
+    -- Walk one symbol's @.hash@ bucket chain to its @st_value@.
+    checkHashSymbol :: Int -> Int -> Int -> Int -> Int -> Int -> (Int, (String, Word64)) -> Either String ()
+    checkHashSymbol bucketBase chainBase nb nchain symOff strOff (_, (nm, val)) = do
+      let h = sysvHash nm
+          b = fromIntegral h `mod` nb
+      start <- getU32 bs (bucketBase + 4 * b)
+      go start (nchain + 1)
+      where
+        go :: Word32 -> Int -> Either String ()
+        go 0 _ = Left ("elf-shared: hash lookup failed for " ++ nm)
+        go _ 0 = Left ("elf-shared: hash chain exhausted for " ++ nm)
+        go cur fuel = do
+          if fromIntegral cur >= nchain
+            then Left "elf-shared: hash chain out of bounds"
+            else Right ()
+          (nm2, val2) <- readElfSym bs symOff strOff (fromIntegral cur)
+          if nm2 == nm
+            then expectEq ("elf-shared: hash value mismatch for " ++ nm) val val2
+            else do
+              nxt <- getU32 bs (chainBase + 4 * fromIntegral cur)
+              go nxt (fuel - 1)
+    -- Rebuild the expected bucket/chain arrays from symbol names.
+    rebuildSharedHash :: [String] -> Int -> ([Word32], [Word32])
+    rebuildSharedHash symNames nb =
+      let nc = 1 + length symNames
+       in fillHash (replicate nb 0) (replicate nc 0) (zip ([1 ..] :: [Int]) symNames)
+      where
+        fillHash bks chs [] = (bks, chs)
+        fillHash bks chs ((i, nm) : rest) =
+          let b = fromIntegral (sysvHash nm) `mod` nb
+              old = bks !! b
+           in fillHash (updHash b (fromIntegral i) bks) (updHash i old chs) rest
+        updHash _ _ [] = []
+        updHash 0 x (_ : xs) = x : xs
+        updHash i x (y : xs) = y : updHash (i - 1) x xs
+    -- One @.rela.dyn@ entry: symbol field in range, offset inside the image.
+    checkRela :: Word64 -> Word64 -> Word64 -> Word64 -> Word64 -> Int -> Int -> Either String ()
+    checkRela xVma xMem rVma rMem nSyms base j = do
+      ro <- getU64 bs (base + j * 24)
+      ri <- getU64 bs (base + j * 24 + 8)
+      let sym = ri `shiftR` 32
+      if sym >= nSyms
+        then Left "elf-shared: rela sym out of bounds"
+        else Right ()
+      let inside vma msz = ro >= vma && ro + 8 >= ro && ro + 8 <= vma + msz
+      if inside xVma xMem || inside rVma rMem
+        then Right ()
+        else Left "elf-shared: rela offset outside image"
+    readDyn :: Int -> Int -> Either String (Word64, Word64)
+    readDyn base j = do
+      t <- getU64 bs (base + j * 16)
+      v <- getU64 bs (base + j * 16 + 8)
+      Right (t, v)
