@@ -7038,7 +7038,7 @@ check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelo
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check"; \
 	timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check" +RTS -N4 -M2048m -RTS --java "$(JAVA_HOME)/bin/java" --javap "$(JAVA_HOME)/bin/javap"
 
-check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run the MSTG 3.0 Phase 0 unified driver cutover suite (1,742 assertions, zero java/python compile-time calls)
+check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run the MSTG 3.0 Phase 0 unified driver cutover suite (1,782 assertions, zero java/python compile-time calls)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/phase0-cutover-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -7054,6 +7054,25 @@ check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run 
 	  --native-ghc "$(PINNED_GHC)" \
 	  --classfile-check "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" \
 	  +RTS -N4 -M2048m -RTS
+
+.PHONY: check-mstg-direct-native
+check-mstg-direct-native: ## Build and run the General MSTG 3.0 -> CAS CodeAtom -> Direct Native Image compiler & check suite (771 assertions across Mach-O/ELF64/PE32+)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-direct-cli-obj" "$(BUILD_ROOT)/native-cli/mstg-direct-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath \
+	  -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+	  -main-is Main native-hs/image-writer/DirectNativeCompilerMain.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-cli-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native"; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
+	  -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+	  -main-is Main native-hs/image-writer/MstgDirectNativeCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-chk-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native-check"; \
+	MSTG_DIRECT_CLI="$(BUILD_ROOT)/native-cli/bin/mstg-direct-native" \
+	  timeout -k 5 180 "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native-check" +RTS -N4 -M1024m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")

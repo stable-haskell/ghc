@@ -11,17 +11,17 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 
 | Bucket | Count | Meaning |
 | --- | --- | --- |
-| keep-user | 44 | Supported user-facing runtime/driver contract. |
-| keep-diagnostic | 58 | Load-bearing diagnostic/verification/profiling or harness switch. |
+| keep-user | 45 | Supported user-facing runtime/driver contract. |
+| keep-diagnostic | 62 | Load-bearing diagnostic/verification/profiling or harness switch. |
 | retire-commit-default | 60 | Experimental wave/ISO switch; commit to one default, delete the branch. |
-| retire-dead | 213 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **375** | across 690 production references |
+| retire-dead | 212 | Unread/orphaned; delete lookup and plumbing. |
+| **total** | **379** | across 735 production references |
 
 | Kind | Count |
 | --- | --- |
 | sysprop | 111 |
-| env | 252 |
-| compiler-flag | 12 |
+| env | 255 |
+| compiler-flag | 13 |
 
 ## Priority Hot-Path Retirement Candidates
 
@@ -50,13 +50,14 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | Flag | Kind | Bucket | Default | Prod reads | Test refs | Overrides | Hot |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `--link-mode` | compiler-flag | keep-user | `driver default linker (aot and cas-condy are the exercised modes)` | 13 | 11 | 0 | 13 |
-| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 45 | 0 | 0 | 0 |
+| `--opt-mstg` | compiler-flag | keep-user | `off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)` | 48 | 0 | 0 | 0 |
+| `--pure-jvm-backend` | compiler-flag | keep-user | `false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)` | 23 | 0 | 0 | 0 |
 | `-dmstg-lint` | compiler-flag | keep-diagnostic | `off (opt-in MSTG lint pass)` | 28 | 2 | 0 | 0 |
 | `-fclr-main` | compiler-flag | keep-user | `unset (no explicit entry class)` | 4 | 2 | 0 | 0 |
 | `-fclr-ref` | compiler-flag | keep-user | `unset (no extra assembly references)` | 6 | 0 | 0 | 0 |
 | `-fclr-target` | compiler-flag | keep-user | `net10 (clr-unknown-net10; 8 accepted, 10 current)` | 8 | 0 | 0 | 0 |
-| `-fjvm-cp` | compiler-flag | keep-user | `[] (no extra classpath entries)` | 10 | 3 | 0 | 0 |
-| `-fjvm-launcher` | compiler-flag | keep-user | `false (opt-in; -fno-jvm-launcher forces false)` | 13 | 14 | 0 | 0 |
+| `-fjvm-cp` | compiler-flag | keep-user | `[] (no extra classpath entries)` | 11 | 3 | 0 | 0 |
+| `-fjvm-launcher` | compiler-flag | keep-user | `false (opt-in; -fno-jvm-launcher forces false)` | 14 | 14 | 0 | 0 |
 | `-fjvm-target` | compiler-flag | keep-user | `25 (Java 25 baseline; releases below 25 refused by parseJvmTarget)` | 14 | 6 | 0 | 0 |
 | `-fno-jvm-launcher` | compiler-flag | keep-user | `n/a (negation of -fjvm-launcher)` | 1 | 1 | 0 | 0 |
 | `-optclr` | compiler-flag | keep-user | `[] (no extra CLR flags forwarded)` | 2 | 0 | 0 | 0 |
@@ -88,10 +89,12 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_BCO_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_BCO_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 2 | 0 | 0 |
 | `GHC_JVM_BCO_O0` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
+| `GHC_JVM_BCPROV_JAR` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
+| `GHC_JVM_BOOT_ARCHIVE_JAR` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_JVM_BOOT_CAP` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_BOOT_CORPUS_LIST` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_BOOT_DOC` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
-| `GHC_JVM_BOOT_DOCS` | env | retire-dead | `unset` | 0 | 6 | 0 | 0 |
+| `GHC_JVM_BOOT_DOCS` | env | keep-diagnostic | `unset` | 4 | 6 | 0 | 0 |
 | `GHC_JVM_BOOT_REF` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_BOOT_SCHEMA` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
 | `GHC_JVM_BOOT_VALIDATOR_CLASSPATH_JSON` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
@@ -169,7 +172,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_IO_MANAGER_STORE_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 6 | 2 | 0 |
 | `GHC_JVM_IO_MANAGER_STORE_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 4 | 1 | 0 |
 | `GHC_JVM_IO_MANAGER_STORE_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
-| `GHC_JVM_JAVA` | env | keep-user | `unset` | 6 | 5 | 0 | 0 |
+| `GHC_JVM_JAVA` | env | keep-user | `unset` | 13 | 5 | 0 | 0 |
 | `GHC_JVM_JAVA_TOOLCHAIN_CMD` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_JSTG_SCALAR_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 1 | 0 |
 | `GHC_JVM_JSTG_SCALAR_O0` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
@@ -230,6 +233,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `GHC_JVM_PRUNE_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_PYTHON_ASSETS_FIXTURE` | env | retire-dead | `unset` | 0 | 7 | 0 | 0 |
 | `GHC_JVM_REAL_COMPILER` | env | keep-user | `DEFAULT_COMPILER` | 3 | 1 | 0 | 0 |
+| `GHC_JVM_RTS_CLASSES_DIR` | env | keep-diagnostic | `unset` | 2 | 0 | 0 | 0 |
 | `GHC_JVM_SCHED_INSTALL_HOME` | env | retire-dead | `unset` | 0 | 4 | 0 | 0 |
 | `GHC_JVM_SCHED_NATIVE_GHC` | env | retire-dead | `unset` | 0 | 3 | 0 | 0 |
 | `GHC_JVM_SHARED_JAR` | env | keep-user | `unset` | 8 | 4 | 0 | 0 |

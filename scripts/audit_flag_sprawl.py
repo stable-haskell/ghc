@@ -179,8 +179,12 @@ COMPILER_RES = [
         "flag",
         re.compile(r"(?<![A-Za-z0-9_-])-fno-jvm-launcher(?![A-Za-z0-9_-])"),
     ),
+    (
+        "flag",
+        re.compile(r"(?<![A-Za-z0-9_-])--pure-jvm-backend(?![A-Za-z0-9_-])"),
+    ),
 ]
-COMPILER_BASE = ("-fjvm-", "-fclr-", "--link-mode", "--opt-mstg", "-dmstg-", "-optjvm", "-optclr")
+COMPILER_BASE = ("-fjvm-", "-fclr-", "--link-mode", "--opt-mstg", "-dmstg-", "-optjvm", "-optclr", "--pure-jvm-backend")
 
 HOT_PATH_RES = [
     re.compile(r"/rts/src/"),
@@ -276,6 +280,7 @@ def _read_lines(path: Path) -> list[str] | None:
         or b"-dmstg" in raw
         or b"optjvm" in raw
         or b"optclr" in raw
+        or b"--pure-jvm-backend" in raw
     ):
         return []
     return raw.decode("utf-8", errors="replace").splitlines()
@@ -293,6 +298,7 @@ def _line_kinds(line: str) -> tuple[bool, bool, bool]:
         or "-dmstg" in line
         or "optjvm" in line
         or "optclr" in line
+        or "--pure-jvm-backend" in line
     )
     return has_prop, has_env, has_flag
 
@@ -490,6 +496,7 @@ KEEP_USER_EXACT = frozenset(
         "-optclr",
         "--link-mode",
         "--opt-mstg",
+        "--pure-jvm-backend",
     ]
 )
 
@@ -530,6 +537,7 @@ COMPILER_DEFAULTS = {
     "-dmstg-lint": "off (opt-in MSTG lint pass)",
     "--link-mode": "driver default linker (aot and cas-condy are the exercised modes)",
     "--opt-mstg": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
+    "--pure-jvm-backend": "false (opt-in pure-Haskell MSTG 3.0 -> ClassFile v69 standalone JAR backend with embedded bridge/rt/* RTS)",
 }
 
 
