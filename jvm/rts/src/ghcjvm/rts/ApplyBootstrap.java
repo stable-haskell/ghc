@@ -168,9 +168,10 @@ public final class ApplyBootstrap {
 
   /**
    * W16-2: whether the PIC site has flipped to megamorphic (test seam).
-   * Unknown (already collected) sites report false.
+   * Unknown (already collected) sites report false. Public so compiler-tree
+   * checks can assert PIC settlement across packages.
    */
-  static boolean isMegamorphicForTests(CallSite site) {
+  public static boolean isMegamorphicForTests(CallSite site) {
     Pic st = SITES.get(site);
     if (st == null) {
       return false;
@@ -178,6 +179,34 @@ public final class ApplyBootstrap {
     synchronized (st) {
       return st.megamorphic;
     }
+  }
+
+  /**
+   * W35G: post-link retarget count (test seam). Counts only steady-state
+   * {@code setTarget} transitions from {@link #addLocked} and {@link
+   * #installThunkEntry} (generalize, new entry, thunk specialization,
+   * megamorphic flip); initial per-site fallback linkage in the {@code
+   * new*Site} constructors is link-time and never counted.
+   */
+  private static final java.util.concurrent.atomic.AtomicLong RETARGETS =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /**
+   * W35G: post-link retarget count since the last {@link #resetRetargetsForTests}.
+   * Public so compiler-tree checks can assert zero steady-state retargets.
+   */
+  public static long retargetCountForTests() {
+    return RETARGETS.get();
+  }
+
+  /** W35G: zero the post-link retarget count (test-only). */
+  public static void resetRetargetsForTests() {
+    RETARGETS.set(0L);
+  }
+
+  /** W35G: record one post-link guard-chain transition. */
+  private static void noteRetarget() {
+    RETARGETS.incrementAndGet();
   }
 
   private ApplyBootstrap() {}
@@ -2419,6 +2448,7 @@ public final class ApplyBootstrap {
         st.thunkEntry = te;
         st.site.setTarget(rebuildChain(st, fastName, fast, fastType.parameterCount() - 1, direct,
             directType));
+        noteRetarget();
       } catch (ReflectiveOperationException ex) {
         // Keep the fallback chain: identical semantics without the specialization.
       }
@@ -3503,6 +3533,7 @@ public final class ApplyBootstrap {
         st.entries.set(i, new Entry(e.fun(), e.cw(), e.cr(), e.arityLeft(), newDict, newExact,
             e.generalTest(), e.generalTest()));
         st.site.setTarget(rebuildChain(st, fastName, fast, fastBindPos, direct, directType));
+        noteRetarget();
         return;
       }
     }
@@ -3511,6 +3542,7 @@ public final class ApplyBootstrap {
       MethodHandle mega =
           MethodHandles.lookup().findStatic(Apply.class, applyName, applyType);
       st.site.setTarget(mega);
+      noteRetarget();
       return;
     }
     MethodHandle test = lookup.findStatic(ApplyBootstrap.class, testName, testType);
@@ -3521,6 +3553,7 @@ public final class ApplyBootstrap {
     st.entries.add(new Entry(shape.fun(), shape.cw(), shape.cr(), shape.arityLeft(),
         shape.dict(), shape.exactPapClass(), boundTest, boundTest));
     st.site.setTarget(rebuildChain(st, fastName, fast, fastBindPos, direct, directType));
+    noteRetarget();
   }
 
   /**

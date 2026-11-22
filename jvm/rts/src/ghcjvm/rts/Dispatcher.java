@@ -529,11 +529,14 @@ public final class Dispatcher {
   }
 
   private static Info unwindThunkUpdates(Fiber f) {
+    // W35G: scalar checks first so the common no-update return costs one
+    // bank load (the topInfo below) instead of a load plus a discarded
+    // loop setup; the frame comparison stays exact.
+    if (!FAST_RUNTIME || f.checking || f.pollFlags != 0) {
+      return f.topInfo();
+    }
     Info top = f.topInfo();
-    if (FAST_RUNTIME
-        && top == ThunkUpdate.frame()
-        && !f.checking
-        && f.pollFlags == 0) {
+    if (top == ThunkUpdate.frame()) {
       Object result = f.r[0];
       do {
         // Slice 3: capture the causal attribution before the pop (same

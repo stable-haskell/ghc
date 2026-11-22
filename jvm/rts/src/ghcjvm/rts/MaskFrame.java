@@ -73,14 +73,24 @@ public final class MaskFrame extends Code {
       }
       f.popR();
       f.mask = (int) f.popW();
-      f.dropTopSpecialIf(FRAME);
+      // W35G: zero side-stack entries means FRAME cannot be referenced above
+      // the top, so the scan is a proven no-op (identical to the callee's
+      // early-out, minus the call and the bank loads).
+      if (f.specialTop != 0) {
+        f.dropTopSpecialIf(FRAME);
+      }
     } else if (expectedSkipTop != null) {
       int expectedDepth = -signedDepth;
       if (f.stackDepthRefs() != expectedDepth || f.topInfo() != expectedSkipTop) {
         return false;
       }
     }
-    if (f.pollFlags != 0 || f.hasPendingAsync()) {
+    // W35G: every production async enqueue retires the no-async-throw
+    // speculation first (Fiber.enqueueAsync), so a pending queue implies a
+    // flipped switchpoint; skip the queue probe while it still holds (the
+    // pollFlags word stays authoritative either way). INV-RTS-002 intact:
+    // any live throwTo flips the switchpoint and re-arms this check.
+    if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
       f.fuel = 0L;
       return false;
     }

@@ -424,6 +424,16 @@ public final class ImportBootstrap {
       if (direct != null && direct.type().equals(type)) {
         return new ConstantCallSite(direct);
       }
+      // W35G: the target's $unboxed worker table is final once registered,
+      // so a missing $unboxed entry freezes immediately to a bound
+      // eager-trampoline handle (target + carrier constants): steady-state
+      // calls skip lookup/unboxedEntry probes entirely, exactly like the
+      // scalar bootstrap's eager ConstantCallSite trampoline below.
+      MethodHandle eager = boundUnboxedTrampoline(target, in[0], in[1],
+          (Class<?>) type.returnType(), type);
+      if (eager != null) {
+        return new ConstantCallSite(eager);
+      }
     }
     // Registered after the caller links (or never): a MutableCallSite whose
     // per-shape fallback relinks on every call until a compatible $unboxed
@@ -615,7 +625,124 @@ public final class ImportBootstrap {
       freeze(site, direct);
       return direct;
     }
+    // W35G: lazy-registration path mirrors the eager bootstrap above: freeze
+    // the site to the bound eager trampoline so later calls skip the
+    // registry/unboxedEntry probes (scalar resolve freezes the same way).
+    MethodHandle eager = boundUnboxedTrampoline(target, words, refs,
+        (Class<?>) site.type().returnType(), site.type());
+    if (eager != null) {
+      freeze(site, eager);
+      return eager;
+    }
     return null;
+  }
+
+  /**
+   * W35G: bound eager-trampoline handle for one {@code $unboxed} shape when
+   * the target exposes no matching {@code $unboxed} worker. Binds {@code
+   * (carrier, target)} as constants into the matching static {@code
+   * eagerUnboxedNN} helper (which runs the {@code invokeDirect*} fast entry
+   * plus the exact-carrier build), so the frozen site carries zero {@code
+   * Info} indirection on the steady-state path. Returns null outside the
+   * lane table (callers keep the legacy mutable fallback, preserving every
+   * refusal check).
+   */
+  private static MethodHandle boundUnboxedTrampoline(
+      Info target, int words, int refs, Class<?> carrier, MethodType type) {
+    String name = switch (words * 10 + refs) {
+      case 0 -> "eagerUnboxed00";
+      case 10 -> "eagerUnboxed10";
+      case 20 -> "eagerUnboxed20";
+      case 30 -> "eagerUnboxed30";
+      case 1 -> "eagerUnboxed01";
+      case 2 -> "eagerUnboxed02";
+      case 3 -> "eagerUnboxed03";
+      case 11 -> "eagerUnboxed11";
+      case 21 -> "eagerUnboxed21";
+      case 12 -> "eagerUnboxed12";
+      default -> null;
+    };
+    if (name == null || carrier == null) {
+      return null;
+    }
+    try {
+      List<Class<?>> params = new ArrayList<>(
+          List.of(Class.class, Info.class, Fiber.class));
+      params.addAll(type.parameterList().subList(1, type.parameterList().size()));
+      MethodType mt = MethodType.methodType(UnboxedRet.class, params);
+      MethodHandle h = MethodHandles.lookup().findStatic(ImportBootstrap.class, name, mt);
+      h = h.bindTo(carrier).bindTo(target);
+      return h.asType(type);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+      return null;
+    }
+  }
+
+  private static UnboxedRet eagerUnboxed00(Class<?> carrier, Info target, Fiber f) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirect0(f));
+  }
+
+  private static UnboxedRet eagerUnboxed10(Class<?> carrier, Info target, Fiber f, long w0) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW1(f, w0));
+  }
+
+  private static UnboxedRet eagerUnboxed20(
+      Class<?> carrier, Info target, Fiber f, long w0, long w1) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW2(f, w0, w1));
+  }
+
+  private static UnboxedRet eagerUnboxed30(
+      Class<?> carrier, Info target, Fiber f, long w0, long w1, long w2) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW3(f, w0, w1, w2));
+  }
+
+  private static UnboxedRet eagerUnboxed01(Class<?> carrier, Info target, Fiber f, Object r0) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectR1(f, r0));
+  }
+
+  private static UnboxedRet eagerUnboxed02(
+      Class<?> carrier, Info target, Fiber f, Object r0, Object r1) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectR2(f, r0, r1));
+  }
+
+  private static UnboxedRet eagerUnboxed03(
+      Class<?> carrier, Info target, Fiber f, Object r0, Object r1, Object r2) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectR3(f, r0, r1, r2));
+  }
+
+  private static UnboxedRet eagerUnboxed11(
+      Class<?> carrier, Info target, Fiber f, long w0, Object r0) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW1R1(f, w0, r0));
+  }
+
+  private static UnboxedRet eagerUnboxed21(
+      Class<?> carrier, Info target, Fiber f, long w0, long w1, Object r0) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW2R1(f, w0, w1, r0));
+  }
+
+  private static UnboxedRet eagerUnboxed12(
+      Class<?> carrier, Info target, Fiber f, long w0, Object r0, Object r1) {
+    int depth0 = f.stackDepthRefs();
+    Info top0 = f.topInfo();
+    return finishUnboxedFallback(carrier, f, depth0, top0, target.invokeDirectW1R2(f, w0, r0, r1));
   }
 
   private static UnboxedRet finishUnboxedFallback(
