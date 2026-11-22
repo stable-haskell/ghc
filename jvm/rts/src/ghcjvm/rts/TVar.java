@@ -228,14 +228,9 @@ public final class TVar {
    * {@code VALUE.setRelease} and {@code VERSION.setRelease} so any future
    * capability started after a {@code SP_SINGLE_CAPABILITY} safepoint
    * invalidation observes every committed write in release order.
-   */
-  boolean applyWriteSingleCap(long expectedVersion, Object newValue, List<Watch> deferred) {
-    return applyWriteSingleCap(expectedVersion, newValue, deferred, 4) != COMMIT_ABORTED;
-  }
-
-  /**
-   * Wave 29W: single-capability commit write returning the drain list. The
-   * watcher census ({@code watcherCount}) is read strictly AFTER
+   *
+   * <p>Wave 29W: returns the drain list instead of a boolean. The watcher
+   * census ({@code watcherCount}) is read strictly AFTER
    * {@code VERSION.setRelease}: a pre-release read could miss a watcher
    * registered by an off-carrier callback that invalidates single-capability
    * mid-method, losing the wakeup. When watchers are observed post-release

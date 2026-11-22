@@ -1638,7 +1638,7 @@ public final class StmTxn {
     // single-capability mid-commit, losing the wakeup. The hot no-watcher
     // path allocates nothing. Disabled builds keep the exact Wave 33I
     // pre-read protocol.
-    int census = W29W_DISABLE ? -1 : Integer.bitCount(wm);
+    int census = Integer.bitCount(wm);
     List<TVar.Watch> deferred = null;
     if ((wm & 1) != 0) {
       if (W29W_DISABLE) {
@@ -1646,14 +1646,10 @@ public final class StmTxn {
         if (watched && deferred == null) {
           deferred = new ArrayList<>(Integer.bitCount(wm));
         }
-        if (!t0.applyWriteSingleCap(sv0, w0, deferred)) {
-          return Outcome.ABORTED;
-        }
-      } else {
-        deferred = t0.applyWriteSingleCap(sv0, w0, deferred, census);
-        if (deferred == TVar.COMMIT_ABORTED) {
-          return Outcome.ABORTED;
-        }
+      }
+      deferred = t0.applyWriteSingleCap(sv0, w0, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
       }
     }
     if ((wm & 2) != 0) {
@@ -1662,14 +1658,10 @@ public final class StmTxn {
         if (watched && deferred == null) {
           deferred = new ArrayList<>(Integer.bitCount(wm));
         }
-        if (!t1.applyWriteSingleCap(sv1, w1, deferred)) {
-          return Outcome.ABORTED;
-        }
-      } else {
-        deferred = t1.applyWriteSingleCap(sv1, w1, deferred, census);
-        if (deferred == TVar.COMMIT_ABORTED) {
-          return Outcome.ABORTED;
-        }
+      }
+      deferred = t1.applyWriteSingleCap(sv1, w1, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
       }
     }
     if ((wm & 4) != 0) {
@@ -1678,14 +1670,10 @@ public final class StmTxn {
         if (watched && deferred == null) {
           deferred = new ArrayList<>(Integer.bitCount(wm));
         }
-        if (!t2.applyWriteSingleCap(sv2, w2, deferred)) {
-          return Outcome.ABORTED;
-        }
-      } else {
-        deferred = t2.applyWriteSingleCap(sv2, w2, deferred, census);
-        if (deferred == TVar.COMMIT_ABORTED) {
-          return Outcome.ABORTED;
-        }
+      }
+      deferred = t2.applyWriteSingleCap(sv2, w2, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
       }
     }
     if ((wm & 8) != 0) {
@@ -1694,14 +1682,10 @@ public final class StmTxn {
         if (watched && deferred == null) {
           deferred = new ArrayList<>(Integer.bitCount(wm));
         }
-        if (!t3.applyWriteSingleCap(sv3, w3, deferred)) {
-          return Outcome.ABORTED;
-        }
-      } else {
-        deferred = t3.applyWriteSingleCap(sv3, w3, deferred, census);
-        if (deferred == TVar.COMMIT_ABORTED) {
-          return Outcome.ABORTED;
-        }
+      }
+      deferred = t3.applyWriteSingleCap(sv3, w3, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
       }
     }
     if (deferred != null && !deferred.isEmpty()) {
