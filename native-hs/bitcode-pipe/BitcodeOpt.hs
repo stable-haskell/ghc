@@ -1,0 +1,949 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Small lint-preserving 'LlvmModule' optimization pipeline.
+--
+-- Four passes, each @LlvmModule -> (LlvmModule, Int)@ returning the
+-- rewritten module plus a progress counter, composed by
+-- 'runBitcodePipeline':
+--
+-- * 'bcConstProp': folds integer @add@\/@sub@\/@mul@\/@and@\/@or@\/@xor@\/
+--   @shl@\/@lshr@\/@ashr@ over 'ConstInt' operands (modular by operand
+--   type width), folds constant @icmp@, rewrites constant @condbr@ and
+--   @switch@ to direct branches, and propagates known integer constants
+--   into later operands to a fixpoint. Instructions are rewritten in
+--   place: nothing is removed and no 'ValTmp' index is renumbered.
+-- * 'bcTrivialDce': drops unused pure SSA instructions to a fixpoint
+--   (never calls, loads, stores, @alloca@, atomics or terminators) and
+--   renumbers 'ValTmp' references across the function after removal.
+-- * 'bcGotDevirt': rewrites GOT-indirect calls into direct 'ValGlobal'
+--   calls at matching prototypes. Constant-slot sites (a
+--   @getelementptr@ into a constant address-taken array global plus a
+--   load feeding an indirect call in the same function) are rewritten
+--   in place and the then-dead @getelementptr@\/load pair is dropped
+--   internally. Single-block dispatch trampolines (a constant GOT array
+--   indexed by one @ValArg@, loaded and indirectly called while
+--   forwarding the remaining arguments) are devirtualized at every call
+--   site passing a constant index — the index argument is dropped and
+--   the call retargeted — and a trampoline left with no uses is dropped
+--   (internal linkage only). The GOT global itself is always kept.
+-- * 'bcDeadSymbolElim': drops unreachable 'LInternal'\/'LPrivate'
+--   functions and unreferenced internal globals. Roots are @main@,
+--   @__ghc_entry_got@, @__ghc_info_table@, every 'LExternal' symbol, and
+--   the transitive closure over 'ValGlobal'\/'ConstGlobalAddr' (plus
+--   alias-target and prefix-data) references.
+--
+-- Every pass preserves lint-cleanliness ('BitcodeLinter'): substitutions
+-- only replace uses by constants or retarget calls at matching
+-- prototypes, terminator rewrites keep existing labels, and every
+-- removal is followed by dense 'ValTmp' renumbering.
+--
+-- Remote build (GHC 9.14; execute on the remote host, never locally here):
+--
+-- @
+-- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+-- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+--   -c native-hs/bitcode-pipe/BitcodeOpt.hs \
+--   -outputdir /tmp/wt-llvm-bc-pipe-build
+-- @
+--
+-- The @-inative-hs/llvm-proto@ include supplies 'LlvmCastEliminator',
+-- whose 'producesResult' numbering discipline (and @layout@\/@rebuild@
+-- patterns, mirrored here as 'layoutFunc'\/'rebuildDrop') this pipeline
+-- reuses so renumbering agrees with the writer.
+module BitcodeOpt
+  ( OptStats (..)
+  , bcConstProp
+  , bcTrivialDce
+  , bcGotDevirt
+  , bcDeadSymbolElim
+  , runBitcodePipeline
+  ) where
+
+import LlvmBitcodeAst
+import LlvmCastEliminator (producesResult)
+
+import Data.Bits ((.&.), (.|.), shiftL, xor)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (mapMaybe)
+import Data.Set (Set)
+import qualified Data.Set as Set
+
+-- ---------------------------------------------------------------------------
+-- * Statistics and pipeline
+-- ---------------------------------------------------------------------------
+
+-- | Per-pass progress counters for one pipeline run.
+data OptStats = OptStats
+  { optConstFolded :: !Int
+    -- ^ instructions folded or constant-propagated by 'bcConstProp'
+  , optDceRemoved :: !Int
+    -- ^ instructions dropped by 'bcTrivialDce'
+  , optDevirtCount :: !Int
+    -- ^ indirect calls devirtualized by 'bcGotDevirt'
+  , optPrunedDead :: !Int
+    -- ^ functions plus globals dropped by 'bcDeadSymbolElim'
+  } deriving (Eq, Show)
+
+-- | Zero counters.
+emptyStats :: OptStats
+emptyStats = OptStats 0 0 0 0
+
+-- | Run named passes left to right. @all@ expands to
+-- @const,dce,got-devirt,global-dce@ in that order (fold first so more
+-- GOT indices become constant, global pruning last). Unknown names are
+-- a 'Left' error.
+runBitcodePipeline :: [String] -> LlvmModule
+                   -> Either String (LlvmModule, OptStats)
+runBitcodePipeline names m = case traverse expandPass names of
+  Left err -> Left err
+  Right groups -> Right (foldl applyPass (m, emptyStats) (concat groups))
+
+-- | Expand one pass name (@all@ becomes the four passes in order).
+expandPass :: String -> Either String [String]
+expandPass p = case p of
+  "const" -> Right ["const"]
+  "dce" -> Right ["dce"]
+  "got-devirt" -> Right ["got-devirt"]
+  "global-dce" -> Right ["global-dce"]
+  "all" -> Right ["const", "dce", "got-devirt", "global-dce"]
+  _ -> Left ("unknown pass: " ++ p)
+
+-- | Apply one (already expanded) pass, accumulating its counter.
+applyPass :: (LlvmModule, OptStats) -> String -> (LlvmModule, OptStats)
+applyPass (modul, st) p = case p of
+  "const" ->
+    let (modulNext, n) = bcConstProp modul
+    in (modulNext, st { optConstFolded = optConstFolded st + n })
+  "dce" ->
+    let (modulNext, n) = bcTrivialDce modul
+    in (modulNext, st { optDceRemoved = optDceRemoved st + n })
+  "got-devirt" ->
+    let (modulNext, n) = bcGotDevirt modul
+    in (modulNext, st { optDevirtCount = optDevirtCount st + n })
+  "global-dce" ->
+    let (modulNext, n) = bcDeadSymbolElim modul
+    in (modulNext, st { optPrunedDead = optPrunedDead st + n })
+  -- Unreachable: 'expandPass' rejects unknown names before any pass
+  -- runs. Returns the module unchanged for totality.
+  _ -> (modul, st)
+
+-- ---------------------------------------------------------------------------
+-- * Constant propagation
+-- ---------------------------------------------------------------------------
+
+-- | Fold integer arithmetic\/comparisons over 'ConstInt', propagate known
+-- integer constants into later operands, and simplify constant
+-- @condbr@\/@switch@ terminators. In-place only: no instruction is
+-- removed and no index is renumbered, so use sites stay valid by
+-- construction.
+bcConstProp :: LlvmModule -> (LlvmModule, Int)
+bcConstProp m = (m { modFuncs = fns }, total)
+  where
+    results :: [(LlvmFunc, Int)]
+    results = map constPropFunc (modFuncs m)
+    fns :: [LlvmFunc]
+    fns = map fst results
+    total :: Int
+    total = sum (map snd results)
+
+-- | Propagate constants through one function to a fixpoint (bounded;
+-- one round either makes progress or the pass is done).
+constPropFunc :: LlvmFunc -> (LlvmFunc, Int)
+constPropFunc f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks ->
+    let (blocksNext, n) = propFix 16 blocks Map.empty 0
+    in (f { funBody = Just blocksNext }, n)
+
+-- | Fixpoint driver: one emission-order sweep per round, threading the
+-- known-constant environment forward.
+propFix :: Int -> [LlvmBlock] -> Map Int (LlvmType, Integer) -> Int
+        -> ([LlvmBlock], Int)
+propFix 0 blocks _ acc = (blocks, acc)
+propFix fuel blocks env acc =
+  let flat = concatMap blockInsts blocks
+      (flatNext, envNext, cnt, changed) = propPass env flat 0
+      blocksNext = splitBlocks blocks flatNext
+  in if changed
+       then propFix (fuel - 1) blocksNext envNext (acc + cnt)
+       else (blocksNext, acc + cnt)
+
+-- | One emission-order sweep. The environment maps result indices to
+-- known @(type, value)@ pairs; substitution only replaces a 'ValTmp' by
+-- a constant of the producer's own type.
+propPass :: Map Int (LlvmType, Integer) -> [LlvmInst] -> Int
+         -> ([LlvmInst], Map Int (LlvmType, Integer), Int, Bool)
+propPass env [] _ = ([], env, 0, False)
+propPass env (i : is) rid =
+  let sub :: LlvmValue -> LlvmValue
+      sub v = case v of
+        ValTmp k -> case Map.lookup k env of
+          Just (ty, n) -> ValConst (ConstInt ty n)
+          Nothing -> v
+        _ -> v
+      iSub = substInst sub i
+      (iNext, envNext, progress) = foldOne rid iSub env
+      changed = iNext /= i || progress
+      ridNext = if producesResult i then rid + 1 else rid
+      (rest, envFinal, cntRest, chgRest) = propPass envNext is ridNext
+      cntHere = if changed then 1 else 0
+  in (iNext : rest, envFinal, cntHere + cntRest, changed || chgRest)
+
+-- | Fold or simplify one (already substituted) instruction. Returns the
+-- rewritten instruction, the extended environment, and whether a fresh
+-- constant fact was learned (which counts as progress even when the
+-- instruction text is unchanged, e.g. @mul 6 7@).
+foldOne :: Int -> LlvmInst -> Map Int (LlvmType, Integer)
+        -> (LlvmInst, Map Int (LlvmType, Integer), Bool)
+foldOne rid i env = case i of
+  IBinop op _ ty@(TyInt w) (ValConst (ConstInt _ a)) (ValConst (ConstInt _ b)) ->
+    case foldBinop op w a b of
+      Just r -> record ty r
+      Nothing -> (i, env, False)
+  ICmp pr (TyInt w) (ValConst (ConstInt _ a)) (ValConst (ConstInt _ b)) ->
+    case foldIcmp pr w a b of
+      Just r -> record (TyInt 1) r
+      Nothing -> (i, env, False)
+  ICondBr (ValConst (ConstInt _ n)) t e ->
+    (IBr (if n /= 0 then t else e), env, True)
+  ISwitch _ (ValConst (ConstInt _ n)) dflt cases ->
+    (IBr (switchTarget n dflt cases), env, True)
+  _ -> (i, env, False)
+  where
+    record :: LlvmType -> Integer
+           -> (LlvmInst, Map Int (LlvmType, Integer), Bool)
+    record ty r
+      | producesResult i =
+          let envNext = Map.insert rid (ty, r) env
+          in (i, envNext, Map.lookup rid env /= Just (ty, r))
+      | otherwise = (i, env, False)
+
+-- | Fold one integer binary operation, modular by width @w@. Shift
+-- amounts at or above the width are poison in LLVM and never folded;
+-- division\/remainder are left to the backend.
+foldBinop :: Binop -> Int -> Integer -> Integer -> Maybe Integer
+foldBinop op w a b
+  | w < 1 = Nothing
+  | otherwise = case op of
+      BAdd -> Just ((aVal + bVal) `mod` m)
+      BSub -> Just ((aVal - bVal) `mod` m)
+      BMul -> Just ((aVal * bVal) `mod` m)
+      BAnd -> Just (aVal .&. bVal)
+      BOr -> Just (aVal .|. bVal)
+      BXor -> Just (xor aVal bVal)
+      BShl
+        | bVal < fromIntegral w ->
+            Just ((aVal `shiftL` fromIntegral bVal) `mod` m)
+        | otherwise -> Nothing
+      BLShr
+        | bVal < fromIntegral w -> Just (aVal `div` (2 ^ bVal))
+        | otherwise -> Nothing
+      BAShr
+        | bVal < fromIntegral w -> Just ((sVal `div` (2 ^ bVal)) `mod` m)
+        | otherwise -> Nothing
+      _ -> Nothing
+  where
+    m :: Integer
+    m = 2 ^ w
+    aVal :: Integer
+    aVal = a `mod` m
+    bVal :: Integer
+    bVal = b `mod` m
+    sVal :: Integer
+    sVal = if aVal >= 2 ^ (w - 1) then aVal - m else aVal
+
+-- | Fold one integer comparison over wrapped operands (unsigned
+-- predicates compare wrapped values, signed predicates the sign
+-- interpretation at width @w@).
+foldIcmp :: ICmpPred -> Int -> Integer -> Integer -> Maybe Integer
+foldIcmp pr w a b
+  | w < 1 = Nothing
+  | otherwise = Just (if test then 1 else 0)
+  where
+    m :: Integer
+    m = 2 ^ w
+    ua :: Integer
+    ua = a `mod` m
+    ub :: Integer
+    ub = b `mod` m
+    sa :: Integer
+    sa = if ua >= 2 ^ (w - 1) then ua - m else ua
+    sb :: Integer
+    sb = if ub >= 2 ^ (w - 1) then ub - m else ub
+    test :: Bool
+    test = case pr of
+      ICmpEq -> ua == ub
+      ICmpNe -> ua /= ub
+      ICmpUgt -> ua > ub
+      ICmpUge -> ua >= ub
+      ICmpUlt -> ua < ub
+      ICmpUle -> ua <= ub
+      ICmpSgt -> sa > sb
+      ICmpSge -> sa >= sb
+      ICmpSlt -> sa < sb
+      ICmpSle -> sa <= sb
+
+-- | Resolve a constant @switch@ scrutinee to its taken label.
+switchTarget :: Integer -> String -> [(LlvmConst, String)] -> String
+switchTarget _ dflt [] = dflt
+switchTarget n dflt ((ConstInt _ k, lab) : rest)
+  | n == k = lab
+  | otherwise = switchTarget n dflt rest
+switchTarget n dflt (_ : rest) = switchTarget n dflt rest
+
+-- | Re-split a flat instruction list into the block shapes it came
+-- from (lengths always agree by construction).
+splitBlocks :: [LlvmBlock] -> [LlvmInst] -> [LlvmBlock]
+splitBlocks [] _ = []
+splitBlocks (blk : rest) insts =
+  blk { blockInsts = take len insts } : splitBlocks rest (drop len insts)
+  where
+    len :: Int
+    len = length (blockInsts blk)
+
+-- ---------------------------------------------------------------------------
+-- * Trivial dead-code elimination
+-- ---------------------------------------------------------------------------
+
+-- | Drop unused pure SSA instructions to a fixpoint and renumber 'ValTmp'
+-- references across each function after removal. Calls, loads, stores,
+-- @alloca@, atomics and terminators are never removed.
+bcTrivialDce :: LlvmModule -> (LlvmModule, Int)
+bcTrivialDce m = (m { modFuncs = fns }, total)
+  where
+    results :: [(LlvmFunc, Int)]
+    results = map dceFunc (modFuncs m)
+    fns :: [LlvmFunc]
+    fns = map fst results
+    total :: Int
+    total = sum (map snd results)
+
+-- | Eliminate dead pure instructions in one function.
+dceFunc :: LlvmFunc -> (LlvmFunc, Int)
+dceFunc f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks ->
+    let (blocksNext, n) = dceFix blocks 0
+    in (f { funBody = Just blocksNext }, n)
+
+-- | Fixpoint driver: each round drops every unused pure producer, then
+-- renumbers; strictly fewer producers remain afterwards, so this
+-- terminates without fuel.
+dceFix :: [LlvmBlock] -> Int -> ([LlvmBlock], Int)
+dceFix blocks acc =
+  let flat = concatMap blockInsts blocks
+      (_, ridOf, _) = layoutFunc blocks
+      used :: Map Int Int
+      used = Map.fromListWith (+)
+        [(k, 1 :: Int) | i <- flat, k <- tmpUsesOf i]
+      drops :: Set Int
+      drops = Set.fromList
+        [ rid
+        | (fi, rid) <- Map.toList ridOf
+        , Map.findWithDefault 0 rid used == 0
+        , producesResult (flat !! fi)
+        , not (isEffectInst (flat !! fi))
+        ]
+  in if Set.null drops
+       then (blocks, acc)
+       else dceFix (rebuildDrop blocks drops) (acc + Set.size drops)
+
+-- | True for instructions with observable effects (or control flow)
+-- that dead-code elimination must never drop.
+isEffectInst :: LlvmInst -> Bool
+isEffectInst i = case i of
+  ICall _ _ _ _ _ _ -> True
+  ILoad _ _ _ _ -> True
+  ILoadAtomic _ _ _ _ _ -> True
+  IStore _ _ _ _ -> True
+  IStoreAtomic _ _ _ _ _ -> True
+  ICmpXchg _ _ _ _ _ _ _ _ -> True
+  IAtomicRMW _ _ _ _ _ _ _ -> True
+  IFence _ _ -> True
+  IAlloca _ _ _ -> True
+  IRet _ -> True
+  IBr _ -> True
+  ICondBr _ _ _ -> True
+  ISwitch _ _ _ _ -> True
+  IUnreachable -> True
+  _ -> False
+
+-- ---------------------------------------------------------------------------
+-- * GOT devirtualization
+-- ---------------------------------------------------------------------------
+
+-- | Rewrite GOT-indirect calls with constant indices into direct
+-- 'ValGlobal' calls. Two shapes are recognized. First, the emitter's
+-- in-function dispatch sequence: @getelementptr@ into a constant array
+-- global holding 'ConstGlobalAddr' entries, a (non-volatile) load of
+-- the selected slot, and an indirect call through the loaded pointer;
+-- the orphaned @getelementptr@\/load pair is dropped internally.
+-- Second, single-block dispatch trampolines (such as @dispatch_got@ in
+-- the GOT info-table demo module, in both emitted and thawed form)
+-- that index the GOT by one @ValArg@ and indirectly call the loaded
+-- slot while forwarding the remaining arguments: every call site
+-- passing a constant index is retargeted to the resolved entry with
+-- the index argument dropped, and a trampoline left with no uses is
+-- dropped (internal linkage only). Every rewrite fires only when the
+-- array maps the constant index to a module function whose 'TyFun'
+-- and 'CallConv' match the call; the GOT global itself is always kept.
+bcGotDevirt :: LlvmModule -> (LlvmModule, Int)
+bcGotDevirt m = (mFinal, intraTotal + trampTotal)
+  where
+    gotInits :: Map String [LlvmConst]
+    gotInits =
+      Map.fromList (mapMaybe arrInit (modGlobals m))
+    fnMap :: Map String LlvmFunc
+    fnMap = Map.fromList [(funName f, f) | f <- modFuncs m]
+    intraResults :: [(LlvmFunc, Int)]
+    intraResults = map (devirtFunc gotInits fnMap) (modFuncs m)
+    mIntra :: LlvmModule
+    mIntra = m { modFuncs = map fst intraResults }
+    intraTotal :: Int
+    intraTotal = sum (map snd intraResults)
+    (mFinal, trampTotal) = devirtTrampolines gotInits mIntra
+
+-- | Array-global initializers eligible as dispatch tables.
+arrInit :: LlvmGlobal -> Maybe (String, [LlvmConst])
+arrInit g = case globInit g of
+  Just (ConstArray cs) -> Just (globName g, cs)
+  _ -> Nothing
+
+-- | Resolve a GOT slot to its devirtualization target: the indexed
+-- entry must be a 'ConstGlobalAddr' naming a module function whose
+-- 'TyFun' and 'CallConv' match the call. The match is over semantic
+-- fields only (no alignment, attribute, or linkage conditions), so it
+-- fires identically on emitted and thawed modules.
+resolveGotSlot :: Map String [LlvmConst] -> Map String LlvmFunc
+               -> String -> Integer -> CallConv -> LlvmType -> Maybe String
+resolveGotSlot gots fns got k cc fty = case Map.lookup got gots of
+  Just cs
+    | k >= 0 && k < fromIntegral (length cs) ->
+        case cs !! fromIntegral k of
+          ConstGlobalAddr t -> case Map.lookup t fns of
+            Just target
+              | funCallConv target == cc
+              , fty == TyFun (funRetType target)
+                             (map fst (funParams target))
+                             False -> Just t
+            _ -> Nothing
+          _ -> Nothing
+    | otherwise -> Nothing
+  Nothing -> Nothing
+
+-- | True for opaque pointer types.
+isPtrTy :: LlvmType -> Bool
+isPtrTy TyPtr = True
+isPtrTy (TyPtrAddr _) = True
+isPtrTy _ = False
+
+-- | Devirtualize the indirect calls of one function.
+devirtFunc :: Map String [LlvmConst] -> Map String LlvmFunc
+           -> LlvmFunc -> (LlvmFunc, Int)
+devirtFunc gots fns f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks
+    | n == 0 -> (f, 0)
+    | otherwise ->
+        let final = dropDeadPairs (splitBlocks blocks flatNext) pairs
+        in (f { funBody = Just final }, n)
+    where
+      flat :: [LlvmInst]
+      flat = concatMap blockInsts blocks
+      (_, ridOf, _) = layoutFunc blocks
+      imap :: Map Int LlvmInst
+      imap = instMapOf flat ridOf
+      rewritten :: [(LlvmInst, Maybe (Int, Int))]
+      rewritten = map (rewriteCall imap) flat
+      flatNext :: [LlvmInst]
+      flatNext = map fst rewritten
+      pairs :: [(Int, Int)]
+      pairs = [p | (_, Just p) <- rewritten]
+      n :: Int
+      n = length pairs
+      -- | Rewrite one indirect call fed by a constant GOT slot into a
+      -- direct call, reporting the consumed @(load, gep)@ result pair.
+      rewriteCall :: Map Int LlvmInst -> LlvmInst
+                  -> (LlvmInst, Maybe (Int, Int))
+      rewriteCall im inst = case inst of
+        ICall tk cc fty (ValTmp l) args attrs ->
+          case resolveTarget im cc fty l of
+            Just (target, gep) ->
+              (ICall tk cc fty (ValGlobal target) args attrs, Just (l, gep))
+            Nothing -> (inst, Nothing)
+        _ -> (inst, Nothing)
+      -- | Resolve a loaded pointer back to its dispatch-table target:
+      -- non-volatile pointer load of a @getelementptr@ into a constant
+      -- array global at a constant final index, where the indexed
+      -- entry names a module function with matching type\/convention.
+      resolveTarget :: Map Int LlvmInst -> CallConv -> LlvmType -> Int
+                    -> Maybe (String, Int)
+      resolveTarget im cc fty l = case Map.lookup l im of
+        Just (ILoad lty (ValTmp g) _ False)
+          | isPtrTy lty -> case Map.lookup g im of
+              Just (IGetElementPtr _ (TyArray _ et) (ValGlobal got) idxs)
+                | isPtrTy et -> case constIdx idxs of
+                    Just k -> checkEntry got k g
+                    Nothing -> Nothing
+                | otherwise -> Nothing
+              _ -> Nothing
+          | otherwise -> Nothing
+        _ -> Nothing
+        where
+          checkEntry :: String -> Integer -> Int -> Maybe (String, Int)
+          checkEntry got k gep = case resolveGotSlot gots fns got k cc fty of
+            Just t -> Just (t, gep)
+            Nothing -> Nothing
+      -- | Drop the consumed @getelementptr@\/load pairs that the
+      -- rewrite orphaned (a pair survives when still used elsewhere).
+      -- The GOT global itself is never touched.
+      dropDeadPairs :: [LlvmBlock] -> [(Int, Int)] -> [LlvmBlock]
+      dropDeadPairs blks prs
+        | Set.null drops = blks
+        | otherwise = rebuildDrop blks drops
+        where
+          flatHere :: [LlvmInst]
+          flatHere = concatMap blockInsts blks
+          (_, ridHere, _) = layoutFunc blks
+          imapHere :: Map Int LlvmInst
+          imapHere = instMapOf flatHere ridHere
+          useCounts :: Map Int Int
+          useCounts = Map.fromListWith (+)
+            [(k, 1 :: Int) | i <- flatHere, k <- tmpUsesOf i]
+          loads :: [Int]
+          loads = [l | (l, _) <- prs]
+          geps :: [Int]
+          geps = [g | (_, g) <- prs]
+          isDeadLoad :: Int -> Bool
+          isDeadLoad l = case Map.lookup l imapHere of
+            Just (ILoad _ _ _ False) ->
+              Map.findWithDefault 0 l useCounts == 0
+            _ -> False
+          deadLoadSet :: Set Int
+          deadLoadSet =
+            Set.fromList [l | l <- loads, isDeadLoad l]
+          prodUsers :: Map Int [Int]
+          prodUsers = Map.fromListWith (++)
+            [ (k, [urid])
+            | (fi, urid) <- Map.toList ridHere
+            , k <- tmpUsesOf (flatHere !! fi)
+            ]
+          nonProdUse :: Set Int
+          nonProdUse =
+            Set.fromList (concatMap nonProd [0 .. length flatHere - 1])
+          nonProd :: Int -> [Int]
+          nonProd fi = case Map.lookup fi ridHere of
+            Just _ -> []
+            Nothing -> tmpUsesOf (flatHere !! fi)
+          deadGeps :: [Int]
+          deadGeps =
+            [ g
+            | g <- geps
+            , not (Set.member g nonProdUse)
+            , all (`Set.member` deadLoadSet)
+                    (Map.findWithDefault [] g prodUsers)
+            ]
+          drops :: Set Int
+          drops = Set.fromList (Set.toList deadLoadSet ++ deadGeps)
+
+-- ---------------------------------------------------------------------------
+-- * GOT dispatch trampolines
+-- ---------------------------------------------------------------------------
+
+-- | A GOT dispatch trampoline: an internal single-block function whose
+-- body is exactly a @getelementptr@ into a constant GOT array at
+-- @[0, %arg]@, a non-volatile pointer load of the selected slot, an
+-- indirect call forwarding every other argument, and a return of the
+-- call result.
+data Trampoline = Trampoline
+  { trampName :: !String
+  , trampGot :: !String
+  , trampIdxArg :: !Int
+  , trampCC :: !CallConv
+  , trampFunTy :: !LlvmType
+  }
+
+-- | Recognize a dispatch trampoline. Only internal-linkage single-block
+-- bodies with the exact four-instruction shape qualify; anything else
+-- (including multi-block dispatchers) is left to the constant-slot
+-- pass or untouched.
+findTrampoline :: Map String [LlvmConst] -> LlvmFunc -> Maybe Trampoline
+findTrampoline gots f = case funBody f of
+  Just [blk] -> case blockInsts blk of
+    [gep, ld, call, ret] -> matchTramp blk gep ld call ret
+    _ -> Nothing
+  _ -> Nothing
+  where
+    params :: [(LlvmType, [LlvmAttr])]
+    params = funParams f
+    np :: Int
+    np = length params
+    isZero :: LlvmValue -> Bool
+    isZero (ValConst (ConstInt _ 0)) = True
+    isZero _ = False
+    matchTramp :: LlvmBlock -> LlvmInst -> LlvmInst -> LlvmInst -> LlvmInst
+               -> Maybe Trampoline
+    matchTramp blk gep ld call ret
+      | IGetElementPtr _ (TyArray _ et) (ValGlobal got) idxs <- gep
+      , ILoad lty (ValTmp g) _ False <- ld
+      , ICall _ cc fty@(TyFun tret tps False) (ValTmp l) callArgs _ <- call
+      , IRet (Just (rt, ValTmp c)) <- ret
+      , isPtrTy et
+      , isPtrTy lty
+      , Map.member got gots
+      , not (null idxs)
+      , all isZero (init idxs)
+      , ValArg a <- last idxs
+      , a >= 0, a < np
+      , TyInt _ <- fst (params !! a)
+      , Just g == Map.lookup 0 ridOf
+      , Just l == Map.lookup 1 ridOf
+      , Just c == Map.lookup 2 ridOf
+      , Map.notMember 3 ridOf
+      , cc == funCallConv f
+      , tret == funRetType f
+      , rt == funRetType f
+      , tps == [pt | (j, (pt, _)) <- zip [0 ..] params, j /= a]
+      , callArgs == [ValArg j | j <- [0 .. np - 1], j /= a]
+      = Just (Trampoline (funName f) got a cc fty)
+      | otherwise = Nothing
+      where
+        (_, ridOf, _) = layoutFunc [blk]
+
+-- | Rewrite constant-index calls through GOT trampolines into direct
+-- calls and drop trampolines left with no uses (internal linkage
+-- only). Call-site rewriting is in place — no instruction is added or
+-- removed, so 'ValTmp' numbering is untouched — and retargeted calls
+-- name the target directly, introducing zero casts.
+devirtTrampolines :: Map String [LlvmConst] -> LlvmModule -> (LlvmModule, Int)
+devirtTrampolines gots m =
+  (m { modFuncs = fnsFinal }, bypassTotal + Set.size dropped)
+  where
+    fns0 :: [LlvmFunc]
+    fns0 = modFuncs m
+    fnMap :: Map String LlvmFunc
+    fnMap = Map.fromList [(funName f, f) | f <- fns0]
+    tramps :: Map String Trampoline
+    tramps = Map.fromList
+      [(funName f, t) | f <- fns0, Just t <- [findTrampoline gots f]]
+    bypassed :: [(LlvmFunc, Int)]
+    bypassed = map (bypassFunc gots fnMap tramps) fns0
+    fns1 :: [LlvmFunc]
+    fns1 = map fst bypassed
+    bypassTotal :: Int
+    bypassTotal = sum (map snd bypassed)
+    uses :: Map String Int
+    uses = Map.fromListWith (+)
+      ([(r, 1) | f <- fns1, r <- refsInFunc f]
+        ++ [(r, 1) | g <- modGlobals m, r <- refsInGlobal g]
+        ++ [(aliasTarget a, 1) | a <- modAliases m])
+    dropped :: Set String
+    dropped = Set.fromList
+      [ trampName t
+      | t <- Map.elems tramps
+      , Map.findWithDefault 0 (trampName t) uses == 0
+      ]
+    fnsFinal :: [LlvmFunc]
+    fnsFinal = [f | f <- fns1, not (Set.member (funName f) dropped)]
+
+-- | Rewrite constant-index calls through known trampolines into direct
+-- calls, dropping the index argument. A site fires only when it calls
+-- the trampoline at the trampoline's own prototype and its index
+-- argument is a constant resolving to a prototype-matching entry.
+bypassFunc :: Map String [LlvmConst] -> Map String LlvmFunc
+           -> Map String Trampoline -> LlvmFunc -> (LlvmFunc, Int)
+bypassFunc gots fns tramps f = case funBody f of
+  Nothing -> (f, 0)
+  Just blocks ->
+    let flat = concatMap blockInsts blocks
+        rewritten = map rewriteCall flat
+        n = length [() | (_, True) <- rewritten]
+    in (f { funBody = Just (splitBlocks blocks (map fst rewritten)) }, n)
+  where
+    rewriteCall :: LlvmInst -> (LlvmInst, Bool)
+    rewriteCall inst = case inst of
+      ICall tk cc ftyc (ValGlobal callee) cargs cattrs ->
+        case Map.lookup callee tramps of
+          Just t
+            | Just tf <- Map.lookup callee fns
+            , cc == trampCC t
+            , ftyc == TyFun (funRetType tf) (map fst (funParams tf)) False
+            , trampIdxArg t < length cargs
+            , ValConst (ConstInt _ k) <- cargs !! trampIdxArg t
+            , Just target <- resolveGotSlot gots fns (trampGot t) k
+                                (trampCC t) (trampFunTy t)
+            , Just targetF <- Map.lookup target fns
+            , let kept =
+                    [v | (j, v) <- zip [0 ..] cargs, j /= trampIdxArg t]
+            , length kept == length (funParams targetF) ->
+                ( ICall tk (funCallConv targetF)
+                    (TyFun (funRetType targetF)
+                           (map fst (funParams targetF)) False)
+                    (ValGlobal target) kept cattrs
+                , True
+                )
+          _ -> (inst, False)
+      _ -> (inst, False)
+
+-- | The constant final index of a @getelementptr@ index list, if any.
+constIdx :: [LlvmValue] -> Maybe Integer
+constIdx [] = Nothing
+constIdx idxs = case last idxs of
+  ValConst (ConstInt _ k) -> Just k
+  _ -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- * Dead symbol elimination
+-- ---------------------------------------------------------------------------
+
+-- | Drop unreachable 'LInternal'\/'LPrivate' functions and unreferenced
+-- internal globals. Roots are @main@, @__ghc_entry_got@,
+-- @__ghc_info_table@, every 'LExternal' symbol, and the transitive
+-- closure over 'ValGlobal'\/'ConstGlobalAddr' references (including
+-- alias targets, prefix data, and @switch@ keys). Only internal-linkage
+-- symbols are ever dropped, so remaining references always resolve.
+bcDeadSymbolElim :: LlvmModule -> (LlvmModule, Int)
+bcDeadSymbolElim m = (m { modFuncs = fns, modGlobals = globs }, dropped)
+  where
+    funcMap :: Map String LlvmFunc
+    funcMap = Map.fromList [(funName f, f) | f <- modFuncs m]
+    globMap :: Map String LlvmGlobal
+    globMap = Map.fromList [(globName g, g) | g <- modGlobals m]
+    aliasMap :: Map String LlvmAlias
+    aliasMap = Map.fromList [(aliasName a, a) | a <- modAliases m]
+    seeds :: Set String
+    seeds = Set.fromList
+      (["main", "__ghc_entry_got", "__ghc_info_table"]
+        ++ [funName f | f <- modFuncs m, funLinkage f == LExternal]
+        ++ [globName g | g <- modGlobals m, globLinkage g == LExternal]
+        ++ [aliasName a | a <- modAliases m, aliasLinkage a == LExternal])
+    kept :: Set String
+    kept = closure funcMap globMap aliasMap seeds
+    droppableFunc :: LlvmFunc -> Bool
+    droppableFunc f =
+      (funLinkage f == LInternal || funLinkage f == LPrivate)
+        && not (Set.member (funName f) kept)
+    droppableGlob :: LlvmGlobal -> Bool
+    droppableGlob g =
+      (globLinkage g == LInternal || globLinkage g == LPrivate)
+        && not (Set.member (globName g) kept)
+    fns :: [LlvmFunc]
+    fns = [f | f <- modFuncs m, not (droppableFunc f)]
+    globs :: [LlvmGlobal]
+    globs = [g | g <- modGlobals m, not (droppableGlob g)]
+    dropped :: Int
+    dropped =
+      length (modFuncs m) - length fns + length (modGlobals m) - length globs
+
+-- | Transitive reference closure over functions, globals, and aliases.
+closure :: Map String LlvmFunc -> Map String LlvmGlobal
+        -> Map String LlvmAlias -> Set String -> Set String
+closure funcs globs aliases seeds = go seeds (Set.toList seeds)
+  where
+    go :: Set String -> [String] -> Set String
+    go kept [] = kept
+    go kept (x : xs) =
+      let fresh = [r | r <- refsOf x, not (Set.member r kept)]
+      in go (Set.union kept (Set.fromList fresh)) (xs ++ fresh)
+    refsOf :: String -> [String]
+    refsOf x = case Map.lookup x funcs of
+      Just f -> refsInFunc f
+      Nothing -> case Map.lookup x globs of
+        Just g -> refsInGlobal g
+        Nothing -> case Map.lookup x aliases of
+          Just a -> [aliasTarget a]
+          Nothing -> []
+
+-- | Every symbol referenced by a function: prefix data plus all body
+-- operands (including call callees and @switch@ case constants, which
+-- carry 'LlvmConst' rather than 'LlvmValue').
+refsInFunc :: LlvmFunc -> [String]
+refsInFunc f = preRefs ++ bodyRefs
+  where
+    preRefs :: [String]
+    preRefs = case funPrefixData f of
+      Just (_, c) -> refsInConst c
+      Nothing -> []
+    bodyRefs :: [String]
+    bodyRefs = case funBody f of
+      Nothing -> []
+      Just blocks ->
+        [ r
+        | blk <- blocks
+        , i <- blockInsts blk
+        , v <- operandsOf i
+        , r <- refsInVal v
+        ]
+          ++ [ r
+             | blk <- blocks
+             , ISwitch _ _ _ cases <- blockInsts blk
+             , c <- map fst cases
+             , r <- refsInConst c
+             ]
+
+-- | Symbols referenced by a global initializer.
+refsInGlobal :: LlvmGlobal -> [String]
+refsInGlobal g = case globInit g of
+  Just c -> refsInConst c
+  Nothing -> []
+
+-- | Symbols referenced by one operand.
+refsInVal :: LlvmValue -> [String]
+refsInVal v = case v of
+  ValGlobal g -> [g]
+  ValConst c -> refsInConst c
+  ValConstTy _ c -> refsInConst c
+  _ -> []
+
+-- | Global names addressed anywhere inside a constant.
+refsInConst :: LlvmConst -> [String]
+refsInConst c = case c of
+  ConstGlobalAddr g -> [g]
+  ConstArray cs -> concatMap refsInConst cs
+  ConstVector cs -> concatMap refsInConst cs
+  ConstStruct cs -> concatMap refsInConst cs
+  ConstBitCast _ x -> refsInConst x
+  ConstPtrToInt _ x -> refsInConst x
+  ConstIntToPtr _ x -> refsInConst x
+  ConstTrunc _ x -> refsInConst x
+  ConstGep _ _ b idxs -> refsInConst b ++ concatMap refsInConst idxs
+  ConstAdd a b -> refsInConst a ++ refsInConst b
+  ConstSub a b -> refsInConst a ++ refsInConst b
+  _ -> []
+
+-- ---------------------------------------------------------------------------
+-- * Shared SSA helpers
+-- ---------------------------------------------------------------------------
+
+-- | Flat layout: instruction list, flat-index to result-index
+-- assignment, and per-block lengths. Numbering mirrors the writer via
+-- 'producesResult'.
+layoutFunc :: [LlvmBlock] -> ([LlvmInst], Map Int Int, [Int])
+layoutFunc blocks = (flat, Map.fromList rids, lens)
+  where
+    flats :: [[LlvmInst]]
+    flats = map blockInsts blocks
+    flat :: [LlvmInst]
+    flat = concat flats
+    lens :: [Int]
+    lens = map length flats
+    rids :: [(Int, Int)]
+    rids = goRid 0 0 flat
+    goRid :: Int -> Int -> [LlvmInst] -> [(Int, Int)]
+    goRid _ _ [] = []
+    goRid fi rid (inst : rest)
+      | producesResult inst = (fi, rid) : goRid (fi + 1) (rid + 1) rest
+      | otherwise = goRid (fi + 1) rid rest
+
+-- | All operand values of an instruction, callee included (so an
+-- indirect call counts as a use of its pointer).
+operandsOf :: LlvmInst -> [LlvmValue]
+operandsOf i = case i of
+  IBinop _ _ _ a b -> [a, b]
+  IFNeg _ a -> [a]
+  ICast _ a _ -> [a]
+  ICmp _ _ a b -> [a, b]
+  FCmp _ _ a b -> [a, b]
+  ISelect _ c t e -> [c, t, e]
+  IAlloca _ n _ -> [n]
+  IGetElementPtr _ _ b idxs -> b : idxs
+  ILoad _ p _ _ -> [p]
+  IStore v p _ _ -> [v, p]
+  ILoadAtomic _ p _ _ _ -> [p]
+  IStoreAtomic v p _ _ _ -> [v, p]
+  IFence _ _ -> []
+  ICmpXchg _ p c n _ _ _ _ -> [p, c, n]
+  IAtomicRMW _ p v _ _ _ _ -> [p, v]
+  IPhi _ arms -> map fst arms
+  IExtractValue a _ -> [a]
+  IInsertValue a v _ -> [a, v]
+  IExtractElement v ix -> [v, ix]
+  IInsertElement v e ix -> [v, e, ix]
+  IShuffleVector a b msk -> [a, b, msk]
+  ICall _ _ _ c args _ -> c : args
+  IRet Nothing -> []
+  IRet (Just (_, v)) -> [v]
+  IBr _ -> []
+  ICondBr c _ _ -> [c]
+  ISwitch _ c _ _ -> [c]
+  IUnreachable -> []
+
+-- | Result indices used by an instruction.
+tmpUsesOf :: LlvmInst -> [Int]
+tmpUsesOf i = [k | ValTmp k <- operandsOf i]
+
+-- | Map a function over all operand values of an instruction.
+substInst :: (LlvmValue -> LlvmValue) -> LlvmInst -> LlvmInst
+substInst s i = case i of
+  IBinop op fl ty a b -> IBinop op fl ty (s a) (s b)
+  IFNeg ty a -> IFNeg ty (s a)
+  ICast op a dt -> ICast op (s a) dt
+  ICmp pr ty a b -> ICmp pr ty (s a) (s b)
+  FCmp pr ty a b -> FCmp pr ty (s a) (s b)
+  ISelect ty c t e -> ISelect ty (s c) (s t) (s e)
+  IAlloca ty n al -> IAlloca ty (s n) al
+  IGetElementPtr inb st b idxs -> IGetElementPtr inb st (s b) (map s idxs)
+  ILoad ty p al vo -> ILoad ty (s p) al vo
+  IStore v p al vo -> IStore (s v) (s p) al vo
+  ILoadAtomic ty p al ord sc -> ILoadAtomic ty (s p) al ord sc
+  IStoreAtomic v p al ord sc -> IStoreAtomic v (s p) al ord sc
+  IFence ord sc -> IFence ord sc
+  ICmpXchg wk p c n s1 s2 sc al ->
+    ICmpXchg wk (s p) (s c) (s n) s1 s2 sc al
+  IAtomicRMW op p v ord sc vo al -> IAtomicRMW op (s p) (s v) ord sc vo al
+  IPhi ty arms -> IPhi ty [(s v, bb) | (v, bb) <- arms]
+  IExtractValue a idxs -> IExtractValue (s a) idxs
+  IInsertValue a v idxs -> IInsertValue (s a) (s v) idxs
+  IExtractElement v ix -> IExtractElement (s v) (s ix)
+  IInsertElement v e ix -> IInsertElement (s v) (s e) (s ix)
+  IShuffleVector a b msk -> IShuffleVector (s a) (s b) (s msk)
+  ICall tk cc ft callee args attrs ->
+    ICall tk cc ft (s callee) (map s args) attrs
+  IRet Nothing -> IRet Nothing
+  IRet (Just (ty, v)) -> IRet (Just (ty, s v))
+  IBr d -> IBr d
+  ICondBr c t e -> ICondBr (s c) t e
+  ISwitch ty c d cases -> ISwitch ty (s c) d cases
+  IUnreachable -> IUnreachable
+
+-- | Result-index to instruction map for one flat function body.
+instMapOf :: [LlvmInst] -> Map Int Int -> Map Int LlvmInst
+instMapOf flat ridOf =
+  Map.fromList [(rid, flat !! fi) | (fi, rid) <- Map.toList ridOf]
+
+-- | Rebuild blocks dropping the given result indices, renumbering
+-- survivors densely: dropped folds\/dead code vanish and every kept
+-- 'ValTmp' reference is rewritten to its new dense index.
+rebuildDrop :: [LlvmBlock] -> Set Int -> [LlvmBlock]
+rebuildDrop blocks drops = buildBlocks 0 blocks
+  where
+    flat :: [LlvmInst]
+    flat = concatMap blockInsts blocks
+    (_, ridOf, _) = layoutFunc blocks
+    kept :: Int -> Bool
+    kept fi = case Map.lookup fi ridOf of
+      Just rid -> not (Set.member rid drops)
+      Nothing -> True
+    keptRids :: [Int]
+    keptRids = [rid | (fi, rid) <- Map.toAscList ridOf, kept fi]
+    newRid :: Map Int Int
+    newRid = Map.fromList (zip keptRids [0 ..])
+    resolve :: LlvmValue -> LlvmValue
+    resolve v = case v of
+      ValTmp k -> case Map.lookup k newRid of
+        Just nk -> ValTmp nk
+        -- Unreachable without a resolution cycle: references to
+        -- dropped indices cannot exist (only unused producers are
+        -- dropped), so keep the stale reference defensively rather
+        -- than inventing one.
+        Nothing -> ValTmp k
+      _ -> v
+    build :: Int -> LlvmInst
+    build fi = substInst resolve (flat !! fi)
+    buildBlocks :: Int -> [LlvmBlock] -> [LlvmBlock]
+    buildBlocks _ [] = []
+    buildBlocks start (blk : rest) =
+      let len = length (blockInsts blk)
+          fis = [start .. start + len - 1]
+      in blk { blockInsts = [build fi | fi <- fis, kept fi] }
+           : buildBlocks (start + len) rest

@@ -1,0 +1,561 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | SSA scope/dominance and structural lint for 'LlvmModule' bitcode ASTs.
+--
+-- 'lintModule' checks one module and reports every violation as
+-- 'LintIssue': value scoping (out-of-range 'ValArg', out-of-range
+-- 'ValTmp', unknown 'ValGlobal', including 'ConstGlobalAddr' payloads),
+-- standard CFG dominance for 'ValTmp' uses (entry is the head block;
+-- successors come from block terminators; a non-phi use must be
+-- defined earlier in the same block or in a block strictly dominating
+-- the use block, and each phi incoming arm must be valid at the end of
+-- its predecessor block), unknown branch/phi labels, missing or
+-- misplaced block terminators, direct-call prototype mismatches against
+-- known module functions (the vararg flag is ignored: 'LlvmFunc' has no
+-- vararg marker, so a vararg call type with matching return and fixed
+-- parameters is the only encoding of a vararg call), and spurious
+-- pointer/integer casts (instruction and global-init level, mirroring
+-- 'LlvmIrQualityAudit').
+--
+-- Remote build (GHC 9.14; execute on the remote host, never locally here):
+--
+-- @
+-- GHC=/nix/store/yvg3dxx4hl7dn6r4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+-- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+--   -c native-hs/bitcode-pipe/BitcodeLinter.hs \
+--   -outputdir /tmp/wt-llvm-bc-pipe-build
+-- @
+--
+-- The @-inative-hs/llvm-proto@ include supplies 'LlvmCastEliminator',
+-- whose 'instResultTypeOf'/'producesResult' classifiers this linter
+-- reuses so redundant-cast detection agrees with the quality audit.
+module BitcodeLinter
+  ( LintIssue (..)
+  , lintModule
+  ) where
+
+import LlvmBitcodeAst
+import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
+
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
+
+-- ---------------------------------------------------------------------------
+-- * Issues
+-- ---------------------------------------------------------------------------
+
+-- | One lint violation. The first field names the holder: the function
+-- name, or @"\@global:name"@ for a module global initializer.
+data LintIssue
+  = LintScopeViolation !String !String
+    -- ^ holder, detail: out-of-range argument\/temporary, use before
+    -- definition, use without dominance, or unknown global reference
+  | LintUnknownLabel !String !String
+    -- ^ function, unknown branch\/switch\/phi-predecessor label
+  | LintBadTerminator !String !String
+    -- ^ function, block detail: empty block, missing terminator, or a
+    -- terminator before the end of the block
+  | LintCallMismatch !String !String
+    -- ^ caller function, detail (@callee: expected ... got ...@)
+  | LintSpuriousCast !String !String
+    -- ^ holder, detail: @ptrtoint@, @inttoptr@, redundant
+    -- pointer-to-pointer @bitcast@, or laundering constants
+  deriving (Eq, Show)
+
+-- | Lint one module. The empty list means lint-clean.
+lintModule :: LlvmModule -> [LintIssue]
+lintModule m =
+  concatMap (lintFunc fnMap syms funcNames) (modFuncs m)
+    ++ concatMap (lintGlobal syms) (modGlobals m)
+  where
+    fnMap :: Map String LlvmFunc
+    fnMap = Map.fromList [(funName f, f) | f <- modFuncs m]
+    funcNames :: Set String
+    funcNames = Map.keysSet fnMap
+    syms :: Set String
+    syms = Set.fromList
+      (map funName (modFuncs m)
+        ++ map globName (modGlobals m)
+        ++ map aliasName (modAliases m))
+
+-- ---------------------------------------------------------------------------
+-- * Per-function lint
+-- ---------------------------------------------------------------------------
+
+-- | Lint one function body. Declarations (no body) are trivially clean.
+lintFunc :: Map String LlvmFunc -> Set String -> Set String -> LlvmFunc
+         -> [LintIssue]
+lintFunc fnMap syms funcNames f = case funBody f of
+  Nothing -> []
+  Just blocks ->
+    concatMap (checkTerm fname) blocks
+      ++ [LintUnknownLabel fname lab | lab <- Set.toList unknownLabs]
+      ++ checkAllBlocks (zip [0 ..] blocks)
+      ++ protoIssues
+      ++ concatMap checkInstCasts flat
+    where
+      fname :: String
+      fname = funName f
+      flat :: [LlvmInst]
+      flat = concatMap blockInsts blocks
+      blkIndex :: Map String Int
+      blkIndex = Map.fromList (zip (map blockName blocks) [0 ..])
+      unknownLabs :: Set String
+      unknownLabs =
+        Set.difference (usedLabels blocks) (Set.fromList (map blockName blocks))
+      nargs :: Int
+      nargs = length (funParams f)
+      argTys :: Map Int LlvmType
+      argTys = Map.fromList (zip [0 ..] (map fst (funParams f)))
+      poss :: [[Maybe Int]]
+      poss = assignPos (map blockInsts blocks)
+      instTys :: Map Int LlvmType
+      instTys =
+        buildTypes (map fst (funParams f)) funcNames flat (concat poss)
+      defSite :: Map Int (Int, Int)
+      defSite = defSiteOf poss
+      doms :: [Set Int]
+      doms = dominators (length blocks) (predLists blocks blkIndex)
+      protoIssues :: [LintIssue]
+      protoIssues =
+        [ LintCallMismatch fname detail
+        | blk <- blocks
+        , ICall _ cc ty (ValGlobal callee) _ _ <- blockInsts blk
+        , detail <- checkProto callee cc ty
+        ]
+      -- | Direct calls to known module functions must agree on the call
+      -- type and convention (mirroring the quality audit; calls to
+      -- undeclared symbols are out of scope here but ARE scope-checked
+      -- as unknown globals elsewhere). 'LlvmFunc' carries no vararg
+      -- marker, so a vararg call type with matching return and fixed
+      -- parameters is the only encoding of a vararg call and is
+      -- accepted; any other return or parameter mismatch is reported.
+      checkProto :: String -> CallConv -> LlvmType -> [String]
+      checkProto callee cc ty = case Map.lookup callee fnMap of
+        Just target
+          | cc /= funCallConv target ->
+              ["callee " ++ callee ++ ": callconv " ++ show cc
+                ++ " /= " ++ show (funCallConv target)]
+          | ty /= TyFun (funRetType target)
+                        (map fst (funParams target)) False
+            && ty /= TyFun (funRetType target)
+                           (map fst (funParams target)) True ->
+              ["callee " ++ callee ++ ": call type " ++ show ty
+                ++ " /= "
+                ++ show (TyFun (funRetType target)
+                               (map fst (funParams target)) False)]
+          | otherwise -> []
+        Nothing -> []
+      -- | Check every block's uses with per-block positions.
+      checkAllBlocks :: [(Int, LlvmBlock)] -> [LintIssue]
+      checkAllBlocks = concatMap (uncurry checkBlockUses)
+      -- | Check the value uses of one block's instructions.
+      checkBlockUses :: Int -> LlvmBlock -> [LintIssue]
+      checkBlockUses bi blk = concat
+        [ checkInstUses bi j inst
+        | (j, inst) <- zip [0 ..] (blockInsts blk)
+        ]
+      -- | Check one instruction's operand uses. Phi arms are checked at
+      -- their predecessor edge; every other operand at the home block.
+      checkInstUses :: Int -> Int -> LlvmInst -> [LintIssue]
+      checkInstUses bi j i = case i of
+        IPhi _ arms ->
+          concatMap (\(v, lab) -> checkArmVal lab v) arms
+            ++ concatMap checkConstGlobals
+                 (concatMap constsInVal (map fst arms))
+        _ ->
+          concatMap (checkPlainVal bi j) (instOperands i)
+            ++ concatMap checkConstGlobals
+                 (concatMap constsInVal (instOperands i))
+      -- | Check a non-phi operand.
+      checkPlainVal :: Int -> Int -> LlvmValue -> [LintIssue]
+      checkPlainVal bi j v = case v of
+        ValTmp k -> checkDomUse bi j k
+        _ -> checkNonTmp v
+      -- | Check a phi incoming arm at its predecessor edge: the value
+      -- must be valid at the end of the predecessor block. Unknown
+      -- labels are reported separately as 'LintUnknownLabel'.
+      checkArmVal :: String -> LlvmValue -> [LintIssue]
+      checkArmVal lab v = case v of
+        ValTmp k -> case Map.lookup lab blkIndex of
+          Just p -> checkDomArm p k
+          Nothing -> []
+        _ -> checkNonTmp v
+      -- | Check argument/global operands (shared by plain and phi uses).
+      checkNonTmp :: LlvmValue -> [LintIssue]
+      checkNonTmp v = case v of
+        ValArg n
+          | n < 0 || n >= nargs ->
+              [LintScopeViolation fname
+                ("argument %" ++ show n ++ ": out of range")]
+          | otherwise -> []
+        ValGlobal g
+          | Set.member g syms -> []
+          | otherwise ->
+              [LintScopeViolation fname ("unknown global @" ++ g)]
+        _ -> []
+      -- | Check one non-phi 'ValTmp' use: the temporary must be in
+      -- range, and either defined earlier in the same block or defined
+      -- in a block strictly dominating the use block.
+      checkDomUse :: Int -> Int -> Int -> [LintIssue]
+      checkDomUse bi j k = case Map.lookup k defSite of
+        Nothing ->
+          [LintScopeViolation fname ("tmp %" ++ show k ++ ": out of range")]
+        Just (db, dj)
+          | db == bi && dj < j -> []
+          | db == bi ->
+              [LintScopeViolation fname
+                ("tmp %" ++ show k ++ ": used before definition")]
+          | Set.member db (doms !! bi) -> []
+          | otherwise ->
+              [LintScopeViolation fname
+                ("tmp %" ++ show k
+                  ++ ": definition does not dominate use")]
+      -- | Check one phi incoming 'ValTmp' arm against its predecessor
+      -- block: the definition must sit in the predecessor block itself
+      -- (any position there is valid at the block end) or in a block
+      -- strictly dominating it.
+      checkDomArm :: Int -> Int -> [LintIssue]
+      checkDomArm p k = case Map.lookup k defSite of
+        Nothing ->
+          [LintScopeViolation fname ("tmp %" ++ show k ++ ": out of range")]
+        Just (db, _)
+          | db == p -> []
+          | Set.member db (doms !! p) -> []
+          | otherwise ->
+              [LintScopeViolation fname
+                ("tmp %" ++ show k
+                  ++ ": definition does not dominate use")]
+      -- | Check 'ConstGlobalAddr' payloads resolve to module symbols.
+      checkConstGlobals :: LlvmConst -> [LintIssue]
+      checkConstGlobals c =
+        [ LintScopeViolation fname ("unknown global @" ++ g)
+        | g <- constGlobals c
+        , not (Set.member g syms)
+        ]
+      -- | Check one instruction for spurious casts, including laundering
+      -- constants embedded in its operands.
+      checkInstCasts :: LlvmInst -> [LintIssue]
+      checkInstCasts i = case i of
+        ICast CPtrToInt _ _ ->
+          [LintSpuriousCast fname ("ptrtoint in: " ++ show i)]
+        ICast CIntToPtr _ _ ->
+          [LintSpuriousCast fname ("inttoptr in: " ++ show i)]
+        ICast CBitCast v dt
+          | isPtrDest dt && isPtrOperand argTys instTys v ->
+              [LintSpuriousCast fname ("redundant bitcast in: " ++ show i)]
+          | otherwise -> constCasts
+        _ -> constCasts
+        where
+          constCasts :: [LintIssue]
+          constCasts =
+            [ LintSpuriousCast fname ("laundering constant in: " ++ show c)
+            | c <- concatMap constsInVal (instOperands i)
+            , constLaunders c || constRedundant c
+            ]
+
+-- ---------------------------------------------------------------------------
+-- * Global initializers
+-- ---------------------------------------------------------------------------
+
+-- | Lint one global initializer: embedded addresses must resolve to
+-- module symbols, and pointer/integer laundering constants are refused.
+lintGlobal :: Set String -> LlvmGlobal -> [LintIssue]
+lintGlobal syms g = case globInit g of
+  Nothing -> []
+  Just c ->
+    [ LintScopeViolation holder ("unknown global @" ++ x)
+    | x <- constGlobals c
+    , not (Set.member x syms)
+    ]
+      ++ [ LintSpuriousCast holder ("laundering constant in: " ++ show c)
+         | constLaunders c
+         ]
+  where
+    holder :: String
+    holder = "@global:" ++ globName g
+
+-- ---------------------------------------------------------------------------
+-- * Positions, types, dominators
+-- ---------------------------------------------------------------------------
+
+-- | Per-block result assignment: the result index ('Nothing' for
+-- non-producers) of each instruction in order. Result numbering itself
+-- is function-wide in emission order ('ValTmp' names the Nth
+-- result-producing instruction), mirroring the writer via
+-- 'producesResult'.
+assignPos :: [[LlvmInst]] -> [[Maybe Int]]
+assignPos = go 0
+  where
+    go :: Int -> [[LlvmInst]] -> [[Maybe Int]]
+    go _ [] = []
+    go rid (is : rest) =
+      let (ridNext, here) = assignBlock rid is
+      in here : go ridNext rest
+    assignBlock :: Int -> [LlvmInst] -> (Int, [Maybe Int])
+    assignBlock rid [] = (rid, [])
+    assignBlock rid (i : is)
+      | producesResult i =
+          let (ridNext, rs) = assignBlock (rid + 1) is
+          in (ridNext, Just rid : rs)
+      | otherwise =
+          let (ridNext, rs) = assignBlock rid is
+          in (ridNext, Nothing : rs)
+
+-- | Map each result index to its defining block and position within
+-- that block.
+defSiteOf :: [[Maybe Int]] -> Map Int (Int, Int)
+defSiteOf rids =
+  Map.fromList
+    [ (rid, (bi, j))
+    | (bi, mrids) <- zip [0 ..] rids
+    , (j, Just rid) <- zip [0 ..] mrids
+    ]
+
+-- | Declared result types per result index, resolved against argument
+-- types and earlier indices only (forward references stay unknown, so
+-- the gate cannot misfire on them). Mirrors the audit's environment.
+buildTypes :: [LlvmType] -> Set String -> [LlvmInst] -> [Maybe Int]
+           -> Map Int LlvmType
+buildTypes argTs funcs insts rids = go Map.empty (zip rids insts)
+  where
+    go :: Map Int LlvmType -> [(Maybe Int, LlvmInst)] -> Map Int LlvmType
+    go _ [] = Map.empty
+    go env ((mrid, i) : rest) =
+      let t = instResultTypeOf (resolver argTs funcs env) i
+          envNext = case (mrid, t) of
+            (Just rid, Just ty) -> Map.insert rid ty env
+            _ -> env
+          tailMap = go envNext rest
+      in case (mrid, t) of
+        (Just rid, Just ty) -> Map.insert rid ty tailMap
+        _ -> tailMap
+
+-- | Best-known type of a value: arguments by position, earlier results
+-- from the environment, constants by ascription, and functions as
+-- opaque pointers.
+resolver :: [LlvmType] -> Set String -> Map Int LlvmType
+         -> LlvmValue -> Maybe LlvmType
+resolver argTs funcs env v = case v of
+  ValArg n
+    | n >= 0 && n < length argTs -> Just (argTs !! n)
+    | otherwise -> Nothing
+  ValTmp k -> Map.lookup k env
+  ValConst c -> constTypeOf c
+  ValConstTy t _ -> Just t
+  ValGlobal g
+    | Set.member g funcs -> Just TyPtr
+    | otherwise -> Nothing
+
+-- | Predecessor lists for every block index (unknown labels contribute
+-- no edge; they are reported separately).
+predLists :: [LlvmBlock] -> Map String Int -> [[Int]]
+predLists blocks idx =
+  [[i | i <- [0 .. n - 1], j `elem` (succs !! i)] | j <- [0 .. n - 1]]
+  where
+    n :: Int
+    n = length blocks
+    succs :: [[Int]]
+    succs = map (succsOf idx) blocks
+
+-- | Successor block indices of one block, read off its terminator (the
+-- last instruction; misplaced terminators are reported separately by
+-- 'checkTerm').
+succsOf :: Map String Int -> LlvmBlock -> [Int]
+succsOf idx blk = case reverse (blockInsts blk) of
+  (t : _) -> case t of
+    IBr d -> known d
+    ICondBr _ x y -> known x ++ known y
+    ISwitch _ _ d cs -> known d ++ concatMap (known . snd) cs
+    _ -> []
+  [] -> []
+  where
+    known :: String -> [Int]
+    known l = case Map.lookup l idx of
+      Just i -> [i]
+      Nothing -> []
+
+-- | Dominator sets per block index by standard iterative dataflow. The
+-- entry block is the head block (index 0). Unreachable blocks are
+-- dominated only by themselves.
+dominators :: Int -> [[Int]] -> [Set Int]
+dominators n preds = fixpoint initial
+  where
+    allNodes :: Set Int
+    allNodes = Set.fromList [0 .. n - 1]
+    initial :: [Set Int]
+    initial =
+      [if i == 0 then Set.singleton 0 else allNodes | i <- [0 .. n - 1]]
+    fixpoint :: [Set Int] -> [Set Int]
+    fixpoint ds =
+      let dsNext = map step [0 .. n - 1]
+      in if dsNext == ds then ds else fixpoint dsNext
+      where
+        step :: Int -> Set Int
+        step 0 = Set.singleton 0
+        step i = case preds !! i of
+          [] -> Set.singleton i
+          (p : ps) ->
+            Set.insert i (foldl Set.intersection
+                            (ds !! p) [ds !! q | q <- ps])
+
+-- ---------------------------------------------------------------------------
+-- * Terminators and labels
+-- ---------------------------------------------------------------------------
+
+-- | True for block terminators.
+isTerminator :: LlvmInst -> Bool
+isTerminator i = case i of
+  IRet _ -> True
+  IBr _ -> True
+  ICondBr _ _ _ -> True
+  ISwitch _ _ _ _ -> True
+  IUnreachable -> True
+  _ -> False
+
+-- | One block must end with exactly one terminator and hold none
+-- elsewhere; empty blocks are missing-terminator violations.
+checkTerm :: String -> LlvmBlock -> [LintIssue]
+checkTerm fname blk = case blockInsts blk of
+  [] ->
+    [LintBadTerminator fname
+      (blockName blk ++ ": empty block, missing terminator")]
+  insts
+    | not (isTerminator (last insts)) ->
+        [LintBadTerminator fname
+          (blockName blk ++ ": does not end in a terminator")]
+    | any isTerminator (init insts) ->
+        [LintBadTerminator fname
+          (blockName blk ++ ": terminator before the end")]
+    | otherwise -> []
+
+-- | All referenced block labels: branch targets, switch cases and
+-- default, and phi predecessor labels.
+usedLabels :: [LlvmBlock] -> Set String
+usedLabels blocks = Set.fromList (concatMap blockLabels blocks)
+
+-- | Labels referenced by one block.
+blockLabels :: LlvmBlock -> [String]
+blockLabels blk = concatMap instLabels (blockInsts blk)
+
+-- | Labels referenced by one instruction.
+instLabels :: LlvmInst -> [String]
+instLabels i = case i of
+  IBr d -> [d]
+  ICondBr _ x y -> [x, y]
+  ISwitch _ _ d cs -> d : map snd cs
+  IPhi _ arms -> map snd arms
+  _ -> []
+
+-- ---------------------------------------------------------------------------
+-- * Operands and constants
+-- ---------------------------------------------------------------------------
+
+-- | All operand values of an instruction, callee included.
+instOperands :: LlvmInst -> [LlvmValue]
+instOperands i = case i of
+  IBinop _ _ _ a b -> [a, b]
+  IFNeg _ a -> [a]
+  ICast _ a _ -> [a]
+  ICmp _ _ a b -> [a, b]
+  FCmp _ _ a b -> [a, b]
+  ISelect _ c t e -> [c, t, e]
+  IAlloca _ n _ -> [n]
+  IGetElementPtr _ _ b idxs -> b : idxs
+  ILoad _ p _ _ -> [p]
+  IStore v p _ _ -> [v, p]
+  ILoadAtomic _ p _ _ _ -> [p]
+  IStoreAtomic v p _ _ _ -> [v, p]
+  IFence _ _ -> []
+  ICmpXchg _ p c n _ _ _ _ -> [p, c, n]
+  IAtomicRMW _ p v _ _ _ _ -> [p, v]
+  IPhi _ arms -> map fst arms
+  IExtractValue a _ -> [a]
+  IInsertValue a v _ -> [a, v]
+  IExtractElement v ix -> [v, ix]
+  IInsertElement v e ix -> [v, e, ix]
+  IShuffleVector a b msk -> [a, b, msk]
+  ICall _ _ _ c args _ -> c : args
+  IRet Nothing -> []
+  IRet (Just (_, v)) -> [v]
+  IBr _ -> []
+  ICondBr c _ _ -> [c]
+  ISwitch _ c _ _ -> [c]
+  IUnreachable -> []
+
+-- | Constants embedded directly in a value.
+constsInVal :: LlvmValue -> [LlvmConst]
+constsInVal v = case v of
+  ValConst c -> [c]
+  ValConstTy _ c -> [c]
+  _ -> []
+
+-- | Global names addressed anywhere inside a constant.
+constGlobals :: LlvmConst -> [String]
+constGlobals c = case c of
+  ConstGlobalAddr g -> [g]
+  ConstArray cs -> concatMap constGlobals cs
+  ConstVector cs -> concatMap constGlobals cs
+  ConstStruct cs -> concatMap constGlobals cs
+  ConstBitCast _ x -> constGlobals x
+  ConstPtrToInt _ x -> constGlobals x
+  ConstIntToPtr _ x -> constGlobals x
+  ConstTrunc _ x -> constGlobals x
+  ConstGep _ _ b idxs -> constGlobals b ++ concatMap constGlobals idxs
+  ConstAdd a b -> constGlobals a ++ constGlobals b
+  ConstSub a b -> constGlobals a ++ constGlobals b
+  _ -> []
+
+-- | True when a constant launders a pointer through an integer
+-- ('ConstPtrToInt'\/'ConstIntToPtr' anywhere inside).
+constLaunders :: LlvmConst -> Bool
+constLaunders c = case c of
+  ConstPtrToInt _ _ -> True
+  ConstIntToPtr _ _ -> True
+  ConstBitCast _ x -> constLaunders x
+  ConstTrunc _ x -> constLaunders x
+  ConstGep _ _ b idxs -> constLaunders b || any constLaunders idxs
+  ConstArray cs -> any constLaunders cs
+  ConstVector cs -> any constLaunders cs
+  ConstStruct cs -> any constLaunders cs
+  ConstAdd a b -> constLaunders a || constLaunders b
+  ConstSub a b -> constLaunders a || constLaunders b
+  _ -> False
+
+-- | True for a redundant pointer-to-pointer constant bitcast over a
+-- global address, mirroring the audit's constant gate.
+constRedundant :: LlvmConst -> Bool
+constRedundant c = case c of
+  ConstBitCast TyPtr (ConstGlobalAddr _) -> True
+  ConstBitCast (TyPtrAddr _) (ConstGlobalAddr _) -> True
+  ConstBitCast _ x -> constRedundant x
+  ConstTrunc _ x -> constRedundant x
+  ConstGep _ _ b idxs -> constRedundant b || any constRedundant idxs
+  ConstArray cs -> any constRedundant cs
+  ConstVector cs -> any constRedundant cs
+  ConstStruct cs -> any constRedundant cs
+  ConstAdd a b -> constRedundant a || constRedundant b
+  ConstSub a b -> constRedundant a || constRedundant b
+  _ -> False
+
+-- | True for opaque pointer destination types.
+isPtrDest :: LlvmType -> Bool
+isPtrDest TyPtr = True
+isPtrDest (TyPtrAddr _) = True
+isPtrDest _ = False
+
+-- | True when a value statically carries an opaque pointer, mirroring
+-- the audit's operand classification (argument\/temporary types plus
+-- global addresses).
+isPtrOperand :: Map Int LlvmType -> Map Int LlvmType -> LlvmValue -> Bool
+isPtrOperand atys itys v = case v of
+  ValArg n -> isPtrTy (Map.lookup n atys)
+  ValTmp k -> isPtrTy (Map.lookup k itys)
+  ValConst (ConstGlobalAddr _) -> True
+  _ -> False
+  where
+    isPtrTy :: Maybe LlvmType -> Bool
+    isPtrTy (Just TyPtr) = True
+    isPtrTy (Just (TyPtrAddr _)) = True
+    isPtrTy _ = False
