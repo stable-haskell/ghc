@@ -61525,7 +61525,12 @@
             "drop_pct": 4.862889460303976
           }
         ],
-        "baseline_snapshot": "2026-11-20-post-wave34k-darwin3"
+        "baseline_snapshot": "2026-11-20-post-wave34k-darwin3",
+        "backend_sources": {
+          "llvm": [
+            "/tmp/ingest-llvm-phaseb/wo32-llvm-bench-darwin3.json"
+          ]
+        }
       },
       "host": "aarch64-darwin-3",
       "ncpu": 8,
@@ -61712,7 +61717,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.25720653789004455,
+          "llvm_phaseb_warm_ms": 6.2316,
+          "llvm_phaseb_warm_native_ms": 24.228
         },
         "bytearray-compare-copy:first-diff": {
           "native_warm_ms": 21.78678162532958,
@@ -61822,7 +61830,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.4383993471558172,
+          "llvm_phaseb_warm_ms": 26.645999999999997,
+          "llvm_phaseb_warm_native_ms": 60.780199999999994
         },
         "compile-module-graph:default": {
           "native_warm_ms": null,
@@ -62020,7 +62031,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.41339741231787863,
+          "llvm_phaseb_warm_ms": 31.0182,
+          "llvm_phaseb_warm_native_ms": 75.03240000000001
         },
         "higher-order-pap:fusion": {
           "native_warm_ms": 0.4472209393606764,
@@ -62152,7 +62166,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.7772798253075527,
+          "llvm_phaseb_warm_ms": 36.7344,
+          "llvm_phaseb_warm_native_ms": 47.2602
         },
         "rb-tree-map:default": {
           "native_warm_ms": 3.327094755770344,
@@ -62174,7 +62191,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.5523475445223963,
+          "llvm_phaseb_warm_ms": 16.785400000000003,
+          "llvm_phaseb_warm_native_ms": 30.389199999999995
         },
         "self-compile-hello:backend": {
           "native_warm_ms": null,
@@ -62262,7 +62282,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.2578796561604585,
+          "llvm_phaseb_warm_ms": 6.426,
+          "llvm_phaseb_warm_native_ms": 24.918599999999998
         },
         "tail-sum:integer-tail": {
           "native_warm_ms": 8.729165133770303,
@@ -62306,7 +62329,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.36340910807340826,
+          "llvm_phaseb_warm_ms": 9.6238,
+          "llvm_phaseb_warm_native_ms": 26.482000000000006
         },
         "thread-enumerate:default": {
           "native_warm_ms": 17.388687882299557,
@@ -62394,7 +62420,10 @@
           "spec_attempts": null,
           "spec_successes": null,
           "spec_aborts": null,
-          "sp_single_fiber_unbounded": null
+          "sp_single_fiber_unbounded": null,
+          "llvm_phaseb_warm_ratio": 0.477088089377495,
+          "llvm_phaseb_warm_ms": 59.8528,
+          "llvm_phaseb_warm_native_ms": 125.4544
         },
         "word-bitops:wrapper": {
           "native_warm_ms": 29.923167675366926,
@@ -63388,6 +63417,103 @@
           "benchmark": "eff/VSM",
           "category": "real",
           "ratio": 1.7820098184146322
+        },
+        "host": "aarch64-darwin-3"
+      },
+      "llvm_phaseb_warm": {
+        "paired_cells": 8,
+        "resolved_cells": 8,
+        "total_cells": 39,
+        "geomean_ratio": 0.4158772064154803,
+        "log10_geomean_ratio": -0.3810348819896051,
+        "median_ratio": 0.4258983797368479,
+        "min_ratio": 0.25720653789004455,
+        "max_ratio": 0.7772798253075527
+      },
+      "llvm_phaseb_cold": {
+        "paired_cells": 0,
+        "resolved_cells": 0,
+        "total_cells": 39,
+        "geomean_ratio": null,
+        "log10_geomean_ratio": null,
+        "median_ratio": null,
+        "min_ratio": null,
+        "max_ratio": null
+      },
+      "llvm_phaseb_nofib_summary": {
+        "benchmarks": {
+          "rfib": {
+            "category": "imaginary",
+            "ratio": 0.2796733088671917
+          },
+          "tak": {
+            "category": "imaginary",
+            "ratio": 0.3192230280182742
+          },
+          "primes": {
+            "category": "imaginary",
+            "ratio": 1.1170146044261267
+          },
+          "queens": {
+            "category": "imaginary",
+            "ratio": 0.4025813255083561
+          },
+          "exp3_8": {
+            "category": "imaginary",
+            "ratio": 0.22690675277429184
+          },
+          "wheel_sieve1": {
+            "category": "imaginary",
+            "ratio": 0.31573077932301236
+          },
+          "digits_of_e2": {
+            "category": "imaginary",
+            "ratio": 0.23578192169164633
+          },
+          "bernoulli_int": {
+            "category": "imaginary",
+            "ratio": 1.7059976606537235
+          },
+          "binary_trees": {
+            "category": "spectral",
+            "ratio": 0.6643322951976185
+          },
+          "fannkuch_redux": {
+            "category": "shootout",
+            "ratio": 2.142793766610008
+          },
+          "nsieve": {
+            "category": "shootout",
+            "ratio": 0.3733420450833062
+          },
+          "spectral_treejoin": {
+            "category": "spectral",
+            "ratio": 0.3993337712301774
+          }
+        },
+        "passed": 12,
+        "total": 12,
+        "geomean_ratio": 0.5002379535757809,
+        "log10_geomean_ratio": -0.3008233609797225,
+        "category_geomeans": {
+          "imaginary": 0.4294512521622085,
+          "shootout": 0.8944243998337372,
+          "spectral": 0.5150634143396952
+        },
+        "p10_ratio": 0.2401710604092009,
+        "p50_ratio": 0.3863379081567418,
+        "p90_ratio": 1.647099355030964,
+        "min_ratio": 0.22690675277429184,
+        "max_ratio": 2.142793766610008,
+        "slowest": {
+          "benchmark": "fannkuch_redux",
+          "category": "shootout",
+          "ratio": 2.142793766610008
+        },
+        "fastest": {
+          "benchmark": "exp3_8",
+          "category": "imaginary",
+          "ratio": 0.22690675277429184
         },
         "host": "aarch64-darwin-3"
       }

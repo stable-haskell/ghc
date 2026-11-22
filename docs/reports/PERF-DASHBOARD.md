@@ -321,6 +321,22 @@ _Unified color-coded NoFib distribution: one sub-lane per wave in each category 
 | `wave-35d` | 114/118 | 6.53x | 4.15x | 6.67x | 9.31x | 5.14x | 6.97x | 7.09x | 6.35x |
 
 
+## Multi-backend summary (shared 1.00x native baseline)
+
+| Snapshot | Temurin warm | GraalVM warm | CoreCLR 10 warm | CoreCLR 10 cold | R2R cold | NativeAOT warm | LLVM Phase B warm |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `2026-11-20-post-wave29s-darwin3` | 1.32x (35/39) | n/a | n/a | n/a | n/a | n/a | 0.42x (8/39) |
+
+## Matched-cells head-to-head (`2026-11-20-post-wave29s-darwin3`)
+
+Each backend's geomean over the exact intersection of 8 cells resolved on every backend below (`log10(Target/Native) == 0.0` is parity).
+
+| Backend | Overall geomean | Matched geomean | Matched cells | Resolved cells |
+| --- | --- | --- | --- | --- |
+| Temurin 25 | 1.32x | 0.54x | 8 | 35 |
+| LLVM Phase B | 0.42x | 0.42x | 8 | 8 |
+
+
 ## Isolated & Feature-Toggle A/B Experiments
 
 _Standalone paired A/B runs (baseline flags off vs a single feature toggle on). `Δ% = (Exp/Base − 1) × 100%`, so negative % is a speedup (lower JVM/Native ratio). Ratio Δ% compares JVM/Native ratios; JVM Δ% compares direct JVM wall times. `CRASHED / INVALID` flags cells the experiment arm unilaterally dropped; `⚠ native drift >2%` flags native-denominator drift._
@@ -362,3 +378,8 @@ _Standalone paired A/B runs (baseline flags off vs a single feature toggle on). 
 - Guest fast-path floors are scanned from `.class` bytecode by `scripts/audit_jar_fastpaths.py` (`$direct` / `$pure` / `$pureRec` / `$unboxed` / `$jvmDirect` / `$sdirect` methods plus `ImportBootstrap` / `ApplyBootstrap` / `LinkerCondyBootstrap` constant-pool references).
 - Longitudinal wave and NoFib ingests enforce host consistency against the canonical wave host (`aarch64-darwin-3`) unless `--allow-cross-host` is explicitly passed.
 - Chart scale is `log10` (`docs/reports/perf-history.json`, `schema_version=1`).
+
+## Method (multi-backend)
+
+- Non-JVM backends (`CoreCLR 10`, `R2R`, `NativeAOT`, `LLVM Phase B`) ingest via `--ingest-clr-bench-json`, `--ingest-clr-aot-bench-json`, `--ingest-llvm-bench-json` with per-backend `runtime` tokens; partial subsets require `--allow-partial-backend-cells` (the JVM `--tier all` guardrail is unchanged).
+- Per-backend summaries (`clr_net10_warm`, `clr_net10_cold`, `clr_r2r_cold`, `clr_nativeaot_warm`, `clr_nativeaot_cold`, `llvm_phaseb_warm`) average only resolved cells; the head-to-head table re-averages every backend over the exact intersection of cells present on all of them.
