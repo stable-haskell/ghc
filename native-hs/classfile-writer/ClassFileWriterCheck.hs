@@ -38,7 +38,21 @@
 -- group entry) and a gapped-placement positive (labels @[0, 5]@
 -- admit @infos[5]@). The pruned standalone leg refuses a
 -- boot-links archive whose path/CRC/size set disagrees with the boot
--- archive. Pure legs only: no @java@ call, no oracle weakening.
+-- archive. Pure legs only: no @java@ call, no oracle weakening. The
+-- MSTG 3.0 pure-JVM-backend legs drive thirteen scalar kernels
+-- (hello, fib20, tak, collatz(27)=111, tailSum, diamondSharing with
+-- an exact force count, higherOrderMapFold=85, letRecMutual,
+-- nqueens(8)=92, rbTreeMap=80, byteArraySieve(<1000)=168,
+-- mutVarAccum, unboxedQuotRem) plus two beyond-oracle kernels with
+-- pinned refusal reasons (overAppliedPap=42 through a real @Pap@
+-- over-application chain, catchRaiseRecovery=77 through @catch#@
+-- over a JVM exception table) plus a @raise#@ refusal kernel
+-- through the unified driver into executable JARs, link a two-module
+-- Lib+Main program with duplicate-module refusal, probe the boot
+-- archive through parse\/lift\/lint\/opt\/lower, and self-check the
+-- Haskell-side boot cache. Live @java -jar@ legs run only when
+-- @GHC_JVM_JAVA@ names a JVM; the probe and cache legs need
+-- @GHC_JVM_BOOT_DOCS@ and the boot-archive paths.
 module Main (main) where
 
 import Control.Concurrent (forkIO)
@@ -55,7 +69,7 @@ import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
 import System.Exit (ExitCode (..))
 import System.IO (hClose, hGetContents, openTempFile)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
-import System.FilePath ((</>), takeDirectory)
+import System.FilePath ((</>), takeDirectory, takeFileName)
 import qualified System.Process as Process
 import qualified Data.Map.Strict as Map
 import qualified LinkMetadata as LM
@@ -83,6 +97,7 @@ import ClassFileWriter
 import JarWriter
   ( ZipEntryRaw (..)
   , crc32
+  , decodeNameBytes
   , encodeUtf8
   , readZipEntriesRaw
   , writeJar
@@ -113,9 +128,17 @@ import PureCompilerDaemon (normalizeDaemonArgv)
 import PureSourceToJar
   ( PureSourceToJarSpec (..)
   , PureEnvelopeToJarSpec (..)
+  , MstgDriveResult (..)
+  , MstgDriverRequest (..)
+  , PureJvmBackendLink (..)
   , compileAstDocInMemoryPureBytes
+  , compilePureJvmBackend
   , compileSourceToJarPureBytes
   , compileSourcesViaModuleEnvelopePureBytes
+  , defaultMstgDriverRequest
+  , driveMstgLabeled
+  , jvmLinkDrivenModules
+  , resolvePureJvmEntry
   )
 import Jstg.Ast
   ( AstAlt (..)
@@ -123,7 +146,7 @@ import Jstg.Ast
   , AstAltType (..)
   , AstArg (..)
   , AstBind (..)
-  , AstBinder (..)
+  , AstBinder (AstBinder)
   , AstDoc (..)
   , AstExpr (..)
   , AstIdent (..)
@@ -131,13 +154,43 @@ import Jstg.Ast
   , AstLiteral (..)
   , AstRep (..)
   , AstRhs (..)
-  , AstConstructor (..)
+  , AstConstructor (AstConstructor)
   , AstExternal (..)
   , AstTycon (..)
-  , ConstructorLayout (..)
   , Entity (..)
+  , astModule
+  , bootArchiveAstEnvelope
   , readAstDoc
+  , readAstDocWithEnvelope
   )
+import qualified Jstg.Ast as AstA
+import MstgAst
+  ( MstgAlt (..)
+  , MstgAltCon (..)
+  , MstgAltType (..)
+  , MstgArg (..)
+  , MstgBind (..)
+  , MstgBinder (..)
+  , MstgConLayout (..)
+  , MstgDataCon (..)
+  , MstgExpr (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgLit (..)
+  , MstgModule (..)
+  , MstgOp (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  , MstgTyCon (..)
+  , jvm25Profile
+  )
+import MstgBridge (fromJstgDoc, toJstgDoc)
+import MstgCodec (freezeBinary, freezeText, thawBinary, thawText)
+import MstgDriverPipeline (InputFormat (..), decodeDriverInput)
+import MstgEval (EvalValue (..), evalModule, evalModuleCount)
+import MstgLint (lintModule)
+import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgToJvmClass (JvmProgram (..), hasStackMapTable, jvmAssembleJar, jvmMainClass)
 import Jstg.Json (parseJson)
 import ModuleRefCaseLower
   ( caseGlobalRefs
@@ -3259,6 +3312,10 @@ runChecks = do
   checkStockHcFhpcRefused
   checkStockHcStderrPassthrough
   checkLinkingContract
+  checkPureJvmKernels
+  checkPureJvmMultiModule
+  checkBootArchiveProbe
+  checkRtsSelfCheckGate
   putStrLn "ClassFileWriterCheck: focused checks passed"
 
 -- | Wave 22B linking contract: the shared CafBootstrap / LinkerCondyBootstrap
@@ -3267,6 +3324,1199 @@ runChecks = do
 -- LinkerCondyBootstrap.BOOTSTRAP_DESC). Drift refuses here, not at link time.
 checkLinkingContract :: IO ()
 checkLinkingContract = assert "wave22b linking contract" wave22bLinkingContract
+
+-- ------------------------------------------------- pure JVM backend kernels
+
+-- | Kernel fixture kit: global @test/PureJvm@ identities plus the
+-- strict-int @let@ sequencing shared by every kernel below. The
+-- scalar fixtures stay inside the backend's integer subset (integer
+-- literals, @Int#@ primops, integer and constructor @case@,
+-- strict @let@ locals, top-level recursion), so the oracle, the
+-- driver pipeline and the JVM emitter must agree on every entry.
+-- The two beyond-oracle fixtures (@pjOap@, @pjCatch@) additionally
+-- use recursive locals with parameters, a closure-valued
+-- application head and @catch#@; the integer oracle must refuse
+-- them with pinned reasons while both live runs agree.
+pjG :: String -> MstgIdent
+pjG name = MstgIdent (Just "test") (Just "PureJvm") "v" name Nothing Nothing
+
+pjL :: String -> Integer -> MstgIdent
+pjL name ordNum = MstgIdent Nothing Nothing "v" name Nothing (Just ordNum)
+
+pjIntR, pjLiftedR :: MstgRep
+pjIntR = MstgRep "int"
+pjLiftedR = MstgRep "lifted"
+
+pjIntB :: String -> Integer -> MstgBinder
+pjIntB name ordNum = MstgBinder (pjL name ordNum) [pjIntR] Nothing
+
+pjLiftedB :: String -> Integer -> MstgBinder
+pjLiftedB name ordNum = MstgBinder (pjL name ordNum) [pjLiftedR] Nothing
+
+pjLit :: Integer -> MstgArg
+pjLit n = MLitArg (NumberLit "int" (show n))
+
+pjIntLit :: Integer -> MstgExpr
+pjIntLit n = MLit (NumberLit "int" (show n))
+
+pjLitAlt :: Integer -> MstgAltCon
+pjLitAlt n = MLitAlt (NumberLit "int" (show n))
+
+pjOp :: String -> MstgArg -> MstgArg -> MstgExpr
+pjOp op x y = MOp (MPrimOp op) [x, y] [pjIntR] Nothing
+
+-- | Strict unboxed sequencing: @case rhs of b { __DEFAULT -> body }@.
+pjSeqInt :: MstgExpr -> MstgBinder -> MstgExpr -> MstgExpr
+pjSeqInt rhs binder body =
+  MCase rhs binder (MPrimAlt pjIntR) [MstgAlt MDefaultAlt [] body]
+
+pjCaseInt :: MstgExpr -> MstgBinder -> [MstgAlt] -> MstgExpr
+pjCaseInt scrut binder alts = MCase scrut binder (MPrimAlt pjIntR) alts
+
+pjClosure :: [MstgBinder] -> MstgExpr -> MstgRhs
+pjClosure params body =
+  MClosure "reentrant" "current" [] params body (Just [pjIntR]) Nothing
+
+-- | Top-level integer function (saturated at every call site).
+pjFun :: String -> [MstgBinder] -> MstgExpr -> MstgBind
+pjFun name params body =
+  MstgBind (MstgBinder (pjG name) [pjIntR] (Just False)) (pjClosure params body)
+
+-- | Top-level lifted function (list-shaped results).
+pjFunLifted :: String -> [MstgBinder] -> MstgExpr -> MstgBind
+pjFunLifted name params body =
+  MstgBind
+    (MstgBinder (pjG name) [pjLiftedR] (Just False))
+    (MClosure "reentrant" "current" [] params body (Just [pjLiftedR]) Nothing)
+
+-- | Top-level nullary entry.
+pjIntEntry :: String -> MstgExpr -> MstgBind
+pjIntEntry name body = pjFun name [] body
+
+pjNilC, pjConsC, pjPairC, pjBoxC, pjListT, pjPairT, pjBoxT :: MstgIdent
+pjNilC = MstgIdent (Just "test") (Just "PureJvm") "d" "Nil" Nothing Nothing
+pjConsC = MstgIdent (Just "test") (Just "PureJvm") "d" "Cons" Nothing Nothing
+pjPairC = MstgIdent (Just "test") (Just "PureJvm") "d" "Pair" Nothing Nothing
+pjBoxC = MstgIdent (Just "test") (Just "PureJvm") "d" "Box" Nothing Nothing
+pjListT = MstgIdent (Just "test") (Just "PureJvm") "t" "List" Nothing Nothing
+pjPairT = MstgIdent (Just "test") (Just "PureJvm") "t" "PairT" Nothing Nothing
+pjBoxT = MstgIdent (Just "test") (Just "PureJvm") "t" "BoxT" Nothing Nothing
+
+pjTables :: ([MstgDataCon], [MstgTyCon])
+pjTables =
+  ( [ MstgDataCon pjNilC pjListT 1 0 (FieldReps [])
+    , MstgDataCon pjConsC pjListT 2 2 (FieldReps [pjIntR, pjLiftedR])
+    , MstgDataCon pjPairC pjPairT 1 2 (FieldReps [pjIntR, pjIntR])
+    , MstgDataCon pjBoxC pjBoxT 1 1 (FieldReps [pjIntR])
+    ]
+  , [ MstgTyCon pjListT [(pjNilC, 1), (pjConsC, 2)]
+    , MstgTyCon pjPairT [(pjPairC, 1)]
+    , MstgTyCon pjBoxT [(pjBoxC, 1)]
+    ]
+  )
+
+pjModule :: String -> [MstgItem] -> MstgModule
+pjModule name items =
+  MstgModule "test" name "jvm25" "2.2-draft" [] [] datacons tycons [] items
+  where
+    (datacons, tycons) = pjTables
+
+-- | Minimal smoke kernel: @kHello = 42@.
+pjHello :: MstgModule
+pjHello = pjModule "Hello" [MBindGroup False [pjIntEntry "kHello" (pjIntLit 42)]]
+
+-- | @kFib = fib 20 = 6765@.
+pjFib :: MstgModule
+pjFib = pjModule "Fib" [MBindGroup True [fun, entry]]
+  where
+    nB = pjIntB "n" 0
+    scrutB = pjIntB "scrut" 1
+    aB = pjIntB "a" 2
+    bB = pjIntB "b" 3
+    t1B = pjIntB "t1" 4
+    t2B = pjIntB "t2" 5
+    fun =
+      pjFun "fib" [nB]
+        (pjCaseInt (MVar (binderIdent nB)) scrutB
+          [ MstgAlt (pjLitAlt 0) [] (pjIntLit 0)
+          , MstgAlt (pjLitAlt 1) [] (pjIntLit 1)
+          , MstgAlt MDefaultAlt []
+              (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 1)) aB
+                (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 2)) bB
+                  (pjSeqInt (MApp (pjG "fib") [MVarArg (binderIdent aB)]) t1B
+                    (pjSeqInt (MApp (pjG "fib") [MVarArg (binderIdent bB)]) t2B
+                      (pjOp "+#" (MVarArg (binderIdent t1B)) (MVarArg (binderIdent t2B)))))))
+          ])
+    entry = pjIntEntry "kFib" (MApp (pjG "fib") [pjLit 20])
+
+-- | @kTak = tak 18 12 6 = 7@.
+pjTak :: MstgModule
+pjTak = pjModule "Tak" [MBindGroup True [fun, entry]]
+  where
+    xB = pjIntB "x" 0
+    yB = pjIntB "y" 1
+    zB = pjIntB "z" 2
+    cB = pjIntB "c" 3
+    x1B = pjIntB "x1" 4
+    y1B = pjIntB "y1" 5
+    z1B = pjIntB "z1" 6
+    r1B = pjIntB "r1" 7
+    r2B = pjIntB "r2" 8
+    r3B = pjIntB "r3" 9
+    fun =
+      pjFun "tak" [xB, yB, zB]
+        (pjCaseInt (pjOp "<=#" (MVarArg (binderIdent xB)) (MVarArg (binderIdent yB))) cB
+          [ MstgAlt (pjLitAlt 1) [] (MVar (binderIdent zB))
+          , MstgAlt MDefaultAlt []
+              (pjSeqInt (pjOp "-#" (MVarArg (binderIdent xB)) (pjLit 1)) x1B
+                (pjSeqInt (pjOp "-#" (MVarArg (binderIdent yB)) (pjLit 1)) y1B
+                  (pjSeqInt (pjOp "-#" (MVarArg (binderIdent zB)) (pjLit 1)) z1B
+                    (pjSeqInt (MApp (pjG "tak") [MVarArg (binderIdent x1B), MVarArg (binderIdent yB), MVarArg (binderIdent zB)]) r1B
+                      (pjSeqInt (MApp (pjG "tak") [MVarArg (binderIdent y1B), MVarArg (binderIdent zB), MVarArg (binderIdent xB)]) r2B
+                        (pjSeqInt (MApp (pjG "tak") [MVarArg (binderIdent z1B), MVarArg (binderIdent xB), MVarArg (binderIdent yB)]) r3B
+                          (MApp (pjG "tak") [MVarArg (binderIdent r1B), MVarArg (binderIdent r2B), MVarArg (binderIdent r3B)])))))))
+          ])
+    entry = pjIntEntry "kTak" (MApp (pjG "tak") [pjLit 18, pjLit 12, pjLit 6])
+
+-- | Collatz steps for 27: @kCollatz = 111@ (the total stopping time
+-- of 27). Evenness and halving loop on subtraction alone, so both
+-- the oracle and the emitter stay inside the integer subset.
+pjCollatz :: MstgModule
+pjCollatz = pjModule "Collatz" [MBindGroup True [isEven, halve, collatz, entry]]
+  where
+    isEven =
+      let nB = pjIntB "n" 0
+          sB = pjIntB "s" 1
+          mB = pjIntB "m" 2
+      in pjFun "isEven" [nB]
+           (pjCaseInt (MVar (binderIdent nB)) sB
+             [ MstgAlt (pjLitAlt 0) [] (pjIntLit 1)
+             , MstgAlt (pjLitAlt 1) [] (pjIntLit 0)
+             , MstgAlt MDefaultAlt []
+                 (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 2)) mB
+                   (MApp (pjG "isEven") [MVarArg (binderIdent mB)]))
+             ])
+    halve =
+      let nB = pjIntB "n" 10
+          aB = pjIntB "a" 11
+          sB = pjIntB "s" 12
+          n1B = pjIntB "n1" 13
+          a1B = pjIntB "a1" 14
+      in pjFun "halve" [nB, aB]
+           (pjCaseInt (MVar (binderIdent nB)) sB
+             [ MstgAlt (pjLitAlt 0) [] (MVar (binderIdent aB))
+             , MstgAlt MDefaultAlt []
+                 (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 2)) n1B
+                   (pjSeqInt (pjOp "+#" (MVarArg (binderIdent aB)) (pjLit 1)) a1B
+                     (MApp (pjG "halve") [MVarArg (binderIdent n1B), MVarArg (binderIdent a1B)])))
+             ])
+    collatz =
+      let nB = pjIntB "n" 20
+          aB = pjIntB "a" 21
+          sB = pjIntB "s" 22
+          eB = pjIntB "e" 23
+          hB = pjIntB "h" 24
+          a1B = pjIntB "a1" 25
+          tB = pjIntB "t" 26
+          uB = pjIntB "u" 27
+          a2B = pjIntB "a2" 28
+      in pjFun "collatz" [nB, aB]
+           (pjCaseInt (MVar (binderIdent nB)) sB
+             [ MstgAlt (pjLitAlt 1) [] (MVar (binderIdent aB))
+             , MstgAlt MDefaultAlt []
+                 (pjCaseInt (MApp (pjG "isEven") [MVarArg (binderIdent nB)]) eB
+                   [ MstgAlt (pjLitAlt 1) []
+                       (pjSeqInt (MApp (pjG "halve") [MVarArg (binderIdent nB), pjLit 0]) hB
+                         (pjSeqInt (pjOp "+#" (MVarArg (binderIdent aB)) (pjLit 1)) a1B
+                           (MApp (pjG "collatz") [MVarArg (binderIdent hB), MVarArg (binderIdent a1B)])))
+                   , MstgAlt MDefaultAlt []
+                       (pjSeqInt (pjOp "*#" (pjLit 3) (MVarArg (binderIdent nB))) tB
+                         (pjSeqInt (pjOp "+#" (MVarArg (binderIdent tB)) (pjLit 1)) uB
+                           (pjSeqInt (pjOp "+#" (MVarArg (binderIdent aB)) (pjLit 1)) a2B
+                             (MApp (pjG "collatz") [MVarArg (binderIdent uB), MVarArg (binderIdent a2B)]))))
+                   ])
+             ])
+    entry = pjIntEntry "kCollatz" (MApp (pjG "collatz") [pjLit 27, pjLit 0])
+
+-- | Mutually recursive tail sum: @ts 10000 0 = 50005000@.
+pjTailSum :: MstgModule
+pjTailSum = pjModule "TailSum" [MBindGroup True [step 0 "ts" "tsAux", step 10 "tsAux" "ts", entry]]
+  where
+    step base self partner =
+      let nB = pjIntB "n" base
+          accB = pjIntB "acc" (base + 1)
+          scrutB = pjIntB "scrut" (base + 2)
+          n1B = pjIntB "n1" (base + 3)
+          acc1B = pjIntB "acc1" (base + 4)
+      in pjFun self [nB, accB]
+           (pjCaseInt (MVar (binderIdent nB)) scrutB
+             [ MstgAlt (pjLitAlt 0) [] (MVar (binderIdent accB))
+             , MstgAlt MDefaultAlt []
+                 (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 1)) n1B
+                   (pjSeqInt (pjOp "+#" (MVarArg (binderIdent accB)) (MVarArg (binderIdent nB))) acc1B
+                     (MApp (pjG partner) [MVarArg (binderIdent n1B), MVarArg (binderIdent acc1B)])))
+             ])
+    entry = pjIntEntry "kTailSum" (MApp (pjG "ts") [pjLit 10000, pjLit 0])
+
+-- | Diamond sharing: @let x = Box (21*2) in unbox x + unbox x = 84@,
+-- forced exactly once.
+pjDiamond :: MstgModule
+pjDiamond = pjModule "Diamond" [MBindGroup False [bind]]
+  where
+    xB = pjLiftedB "x" 0
+    vB = pjIntB "v" 1
+    s1B = pjLiftedB "s1" 2
+    aB = pjIntB "a" 3
+    s2B = pjLiftedB "s2" 4
+    bB = pjIntB "b" 5
+    bind =
+      pjIntEntry "kDiamond"
+        (MLet False [MstgBind xB (MThunk (pjSeqInt (pjOp "*#" (pjLit 21) (pjLit 2)) vB (MCon pjBoxC [MVarArg (binderIdent vB)])))]
+          (MCase (MVar (binderIdent xB)) s1B (MAlgAlt pjBoxT)
+            [MstgAlt (MDataAlt pjBoxC) [aB]
+              (MCase (MVar (binderIdent xB)) s2B (MAlgAlt pjBoxT)
+                [MstgAlt (MDataAlt pjBoxC) [bB]
+                  (pjOp "+#" (MVarArg (binderIdent aB)) (MVarArg (binderIdent bB)))])]))
+
+-- | Higher-order map/fold projection: @sum (map (+1) [3..12]) = 85@.
+pjMapFold :: MstgModule
+pjMapFold = pjModule "MapFold" [MBindGroup True [mapFun, sumFun, entry]]
+  where
+    xsB = pjLiftedB "xs" 0
+    scrutB = pjLiftedB "scrut" 1
+    yB = pjIntB "y" 2
+    ysB = pjLiftedB "ys" 3
+    eB = pjIntB "e" 4
+    tB = pjLiftedB "t" 5
+    mapFun =
+      pjFunLifted "mapInc" [xsB]
+        (MCase (MVar (binderIdent xsB)) scrutB (MAlgAlt pjListT)
+          [ MstgAlt (MDataAlt pjNilC) [] (MCon pjNilC [])
+          , MstgAlt (MDataAlt pjConsC) [yB, ysB]
+              (pjSeqInt (pjOp "+#" (MVarArg (binderIdent yB)) (pjLit 1)) eB
+                (MLet False [MstgBind tB (MThunk (MApp (pjG "mapInc") [MVarArg (binderIdent ysB)]))]
+                  (MCon pjConsC [MVarArg (binderIdent eB), MVarArg (binderIdent tB)])))
+          ])
+    sXsB = pjLiftedB "sxs" 10
+    sScrB = pjLiftedB "sscr" 11
+    sYB = pjIntB "sy" 12
+    sYsB = pjLiftedB "sys" 13
+    sTB = pjIntB "st" 14
+    sumFun =
+      pjFun "sumList" [sXsB]
+        (MCase (MVar (binderIdent sXsB)) sScrB (MAlgAlt pjListT)
+          [ MstgAlt (MDataAlt pjNilC) [] (pjIntLit 0)
+          , MstgAlt (MDataAlt pjConsC) [sYB, sYsB]
+              (pjSeqInt (MApp (pjG "sumList") [MVarArg (binderIdent sYsB)]) sTB
+                (pjOp "+#" (MVarArg (binderIdent sYB)) (MVarArg (binderIdent sTB))))
+          ])
+    n0B = pjLiftedB "n0" 20
+    d12B = pjLiftedB "d12" 21
+    d11B = pjLiftedB "d11" 22
+    d10B = pjLiftedB "d10" 23
+    d9B = pjLiftedB "d9" 24
+    d8B = pjLiftedB "d8" 25
+    d7B = pjLiftedB "d7" 26
+    d6B = pjLiftedB "d6" 27
+    d5B = pjLiftedB "d5" 28
+    d4B = pjLiftedB "d4" 29
+    d3B = pjLiftedB "d3" 30
+    mB = pjLiftedB "m" 31
+    cell targetB elt tailB body =
+      MLet False [MstgBind targetB (MThunk (MCon pjConsC [pjLit elt, MVarArg (binderIdent tailB)]))] body
+    entry =
+      pjIntEntry "kMapFoldSum"
+        (MLet False [MstgBind n0B (MThunk (MCon pjNilC []))]
+          (cell d12B 12 n0B
+            (cell d11B 11 d12B
+              (cell d10B 10 d11B
+                (cell d9B 9 d10B
+                  (cell d8B 8 d9B
+                    (cell d7B 7 d8B
+                      (cell d6B 6 d7B
+                        (cell d5B 5 d6B
+                          (cell d4B 4 d5B
+                            (cell d3B 3 d4B
+                              (MLet False [MstgBind mB (MThunk (MApp (pjG "mapInc") [MVarArg (binderIdent d3B)]))]
+                                (MApp (pjG "sumList") [MVarArg (binderIdent mB)])))))))))))))
+
+-- | Lifted-result closure: the worker returns a @Fun@ object instead
+-- of an unboxed scalar, so applying it (possibly over-applied)
+-- threads through @Fun.apply@. The free-variable list is
+-- load-bearing: the backend captures exactly those enclosing
+-- locals, so nested closures must name every variable they close
+-- over.
+pjClosureRef :: [MstgIdent] -> [MstgBinder] -> MstgExpr -> MstgRhs
+pjClosureRef free params body =
+  MClosure "reentrant" "current" free params body (Just [pjLiftedR]) Nothing
+
+-- | Over-applied partial application: @addC2 20 12@ answers the @go@
+-- closure over @x + y@, so applying the @Pap(addC2, [20])@ node to
+-- @[12, 10]@ takes the over-application path (the backend applies
+-- the wrapped function to the first two arguments, forces the
+-- resulting @Fun@, and applies it to the rest):
+-- @(20 + 12) + 10 = 42@. The integer oracle has no partial
+-- applications and must refuse; both live runs still print @42@.
+pjOap :: MstgModule
+pjOap = pjModule "Oap" [MBindGroup True [entry]]
+  where
+    xB = pjIntB "x" 0
+    yB = pjIntB "y" 1
+    zB = pjIntB "z" 2
+    goB = pjLiftedB "go" 3
+    addC2B = MstgBinder (pjL "addC2" 4) [pjLiftedR] (Just False)
+    pB = pjLiftedB "p" 5
+    t1B = pjIntB "t1" 6
+    goBody =
+      pjSeqInt (pjOp "+#" (MVarArg (binderIdent xB)) (MVarArg (binderIdent yB))) t1B
+        (pjOp "+#" (MVarArg (binderIdent t1B)) (MVarArg (binderIdent zB)))
+    entry =
+      pjIntEntry "kOap"
+        (MLet True [MstgBind addC2B (pjClosureRef [] [xB, yB]
+                      (MLet True [MstgBind goB (pjClosureRef [binderIdent xB, binderIdent yB] [zB] goBody)]
+                        (MVar (binderIdent goB))))]
+          (MLet False [MstgBind pB (MThunk (MApp (binderIdent addC2B) [pjLit 20]))]
+            (MApp (binderIdent pB) [pjLit 12, pjLit 10])))
+
+-- | Mutual recursion: @isEven 100 = 1@.
+pjEvenOdd :: MstgModule
+pjEvenOdd = pjModule "EvenOdd" [MBindGroup True [evenF, oddF, entry]]
+  where
+    evenF =
+      let nB = pjIntB "n" 0
+          sB = pjIntB "s" 1
+          mB = pjIntB "m" 2
+      in pjFun "isEven" [nB]
+           (pjCaseInt (MVar (binderIdent nB)) sB
+             [ MstgAlt (pjLitAlt 0) [] (pjIntLit 1)
+             , MstgAlt MDefaultAlt []
+                 (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 1)) mB
+                   (MApp (pjG "isOdd") [MVarArg (binderIdent mB)]))
+             ])
+    oddF =
+      let nB = pjIntB "n" 10
+          sB = pjIntB "s" 11
+          mB = pjIntB "m" 12
+      in pjFun "isOdd" [nB]
+           (pjCaseInt (MVar (binderIdent nB)) sB
+             [ MstgAlt (pjLitAlt 0) [] (pjIntLit 0)
+             , MstgAlt MDefaultAlt []
+                 (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 1)) mB
+                   (MApp (pjG "isEven") [MVarArg (binderIdent mB)]))
+             ])
+    entry = pjIntEntry "kEvenOdd" (MApp (pjG "isEven") [pjLit 100])
+
+-- | 8-queens count: @kQueens = 92@. Boards are @Int@ column lists
+-- (head holds the most recent row); the attack test is spelled
+-- with @+#@/@==#@ only, so the emitter never leaves its subset.
+pjQueens :: MstgModule
+pjQueens = pjModule "Queens" [MBindGroup True [safe, tri, sol, entry]]
+  where
+    safe =
+      let cB = pjIntB "c" 0
+          dB = pjIntB "d" 1
+          psB = pjLiftedB "ps" 2
+          sB = pjLiftedB "s" 3
+          pB = pjIntB "p" 4
+          ps2B = pjLiftedB "ps2" 5
+          t1B = pjIntB "t1" 6
+          u1B = pjIntB "u1" 7
+          t2B = pjIntB "t2" 8
+          t3B = pjIntB "t3" 9
+          u2B = pjIntB "u2" 10
+          t4B = pjIntB "t4" 11
+          t5B = pjIntB "t5" 12
+          u3B = pjIntB "u3" 13
+          d1B = pjIntB "d1" 14
+          c = binderIdent cB
+          d = binderIdent dB
+          p = binderIdent pB
+      in pjFun "safe" [cB, dB, psB]
+           (MCase (MVar (binderIdent psB)) sB (MAlgAlt pjListT)
+             [ MstgAlt (MDataAlt pjNilC) [] (pjIntLit 1)
+             , MstgAlt (MDataAlt pjConsC) [pB, ps2B]
+                 (pjSeqInt (pjOp "==#" (MVarArg c) (MVarArg p)) t1B
+                   (pjCaseInt (MVar (binderIdent t1B)) u1B
+                     [ MstgAlt (pjLitAlt 1) [] (pjIntLit 0)
+                     , MstgAlt MDefaultAlt []
+                         (pjSeqInt (pjOp "+#" (MVarArg c) (MVarArg d)) t2B
+                           (pjSeqInt (pjOp "==#" (MVarArg (binderIdent t2B)) (MVarArg p)) t3B
+                             (pjCaseInt (MVar (binderIdent t3B)) u2B
+                               [ MstgAlt (pjLitAlt 1) [] (pjIntLit 0)
+                               , MstgAlt MDefaultAlt []
+                                   (pjSeqInt (pjOp "+#" (MVarArg p) (MVarArg d)) t4B
+                                     (pjSeqInt (pjOp "==#" (MVarArg c) (MVarArg (binderIdent t4B))) t5B
+                                       (pjCaseInt (MVar (binderIdent t5B)) u3B
+                                         [ MstgAlt (pjLitAlt 1) [] (pjIntLit 0)
+                                         , MstgAlt MDefaultAlt []
+                                             (pjSeqInt (pjOp "+#" (MVarArg d) (pjLit 1)) d1B
+                                               (MApp (pjG "safe") [MVarArg c, MVarArg (binderIdent d1B), MVarArg (binderIdent ps2B)]))
+                                         ])))
+                               ])))
+                     ]))
+             ])
+    tri =
+      let rB = pjIntB "r" 20
+          cB = pjIntB "c" 21
+          psB = pjLiftedB "ps" 22
+          eB = pjIntB "e" 23
+          uB = pjIntB "u" 24
+          sB = pjIntB "s" 25
+          u2B = pjIntB "u2" 26
+          cellB = pjLiftedB "cell" 27
+          r1B = pjIntB "r1" 28
+          s1B = pjIntB "s1" 29
+          c1B = pjIntB "c1" 30
+          t1B = pjIntB "t1" 31
+          r = binderIdent rB
+          c = binderIdent cB
+          ps = binderIdent psB
+      in pjFun "tri" [rB, cB, psB]
+           (pjSeqInt (pjOp "==#" (MVarArg c) (pjLit 8)) eB
+             (pjCaseInt (MVar (binderIdent eB)) uB
+               [ MstgAlt (pjLitAlt 1) [] (pjIntLit 0)
+               , MstgAlt MDefaultAlt []
+                   (pjSeqInt (MApp (pjG "safe") [MVarArg c, pjLit 1, MVarArg ps]) sB
+                     (pjCaseInt (MVar (binderIdent sB)) u2B
+                       [ MstgAlt (pjLitAlt 1) []
+                           (MLet False [MstgBind cellB (MThunk (MCon pjConsC [MVarArg c, MVarArg ps]))]
+                             (pjSeqInt (pjOp "+#" (MVarArg r) (pjLit 1)) r1B
+                               (pjSeqInt (MApp (pjG "sol") [MVarArg (binderIdent r1B), MVarArg (binderIdent cellB)]) s1B
+                                 (pjSeqInt (pjOp "+#" (MVarArg c) (pjLit 1)) c1B
+                                   (pjSeqInt (MApp (pjG "tri") [MVarArg r, MVarArg (binderIdent c1B), MVarArg ps]) t1B
+                                     (pjOp "+#" (MVarArg (binderIdent s1B)) (MVarArg (binderIdent t1B))))))))
+                       , MstgAlt MDefaultAlt []
+                           (pjSeqInt (pjOp "+#" (MVarArg c) (pjLit 1)) c1B
+                             (MApp (pjG "tri") [MVarArg r, MVarArg (binderIdent c1B), MVarArg ps]))
+                       ]))
+               ]))
+    sol =
+      let rB = pjIntB "r" 40
+          psB = pjLiftedB "ps" 41
+          eB = pjIntB "e" 42
+          uB = pjIntB "u" 43
+      in pjFun "sol" [rB, psB]
+           (pjSeqInt (pjOp "==#" (MVarArg (binderIdent rB)) (pjLit 8)) eB
+             (pjCaseInt (MVar (binderIdent eB)) uB
+               [ MstgAlt (pjLitAlt 1) [] (pjIntLit 1)
+               , MstgAlt MDefaultAlt [] (MApp (pjG "tri") [MVarArg (binderIdent rB), pjLit 0, MVarArg (binderIdent psB)])
+               ]))
+    entry =
+      pjIntEntry "kQueens"
+        (MLet False [MstgBind (pjLiftedB "n0" 50) (MThunk (MCon pjNilC []))]
+          (MApp (pjG "sol") [pjLit 0, MVarArg (pjL "n0" 50)]))
+
+-- | Sorted association-list map over a flat @Int@ cell spine:
+-- keys sit at even positions, values right behind them, so every
+-- constructor field keeps its declared integer representation.
+-- Insert 2\/1\/3 then replace key 1, and
+-- @lookup 1 + lookup 2 + lookup 3 = 30 + 20 + 30 = 80@.
+pjAssocMap :: MstgModule
+pjAssocMap = pjModule "AssocMap" [MBindGroup True [insert, lookupF, entry]]
+  where
+    insert =
+      let kB = pjIntB "k" 0
+          vB = pjIntB "v" 1
+          mB = pjLiftedB "m" 2
+          sB = pjLiftedB "s" 3
+          hB = pjIntB "h" 4
+          ttB = pjLiftedB "tt" 5
+          s2B = pjLiftedB "s2" 6
+          ltB = pjIntB "lt" 7
+          luB = pjIntB "lu" 8
+          eqB = pjIntB "eq" 9
+          euB = pjIntB "eu" 10
+          s3B = pjLiftedB "s3" 11
+          vhB = pjIntB "vh" 12
+          t2B = pjLiftedB "t2" 13
+          vh2B = pjIntB "vh2" 15
+          t3B = pjLiftedB "t3" 16
+          subB = pjLiftedB "sub" 17
+          eB = pjLiftedB "e" 18
+          kvB = pjLiftedB "kv" 19
+          khB = pjLiftedB "kh" 20
+          kv2B = pjLiftedB "kv2" 21
+          kh2B = pjLiftedB "kh2" 22
+          kv3B = pjLiftedB "kv3" 23
+          kh3B = pjLiftedB "kh3" 24
+          kv4B = pjLiftedB "kv4" 25
+          kh4B = pjLiftedB "kh4" 26
+          k = binderIdent kB
+          v = binderIdent vB
+          m = binderIdent mB
+          h = binderIdent hB
+          tt = binderIdent ttB
+      in pjFunLifted "insert" [kB, vB, mB]
+           (MCase (MVar m) sB (MAlgAlt pjListT)
+             [ MstgAlt (MDataAlt pjNilC) []
+                 (MLet False [MstgBind eB (MThunk (MCon pjNilC []))]
+                   (pjConsInt kvB (MVarArg v) (binderIdent eB)
+                     (pjConsInt khB (MVarArg k) (binderIdent kvB) (MVar (binderIdent khB)))))
+             , MstgAlt (MDataAlt pjConsC) [hB, ttB]
+                 (pjSeqInt (pjOp "<#" (MVarArg k) (MVarArg h)) ltB
+                   (pjCaseInt (MVar (binderIdent ltB)) luB
+                     [ MstgAlt (pjLitAlt 1) []
+                         (pjConsInt kv2B (MVarArg v) m
+                           (pjConsInt kh2B (MVarArg k) (binderIdent kv2B) (MVar (binderIdent kh2B))))
+                     , MstgAlt MDefaultAlt []
+                         (pjSeqInt (pjOp "==#" (MVarArg k) (MVarArg h)) eqB
+                           (pjCaseInt (MVar (binderIdent eqB)) euB
+                             [ MstgAlt (pjLitAlt 1) []
+                                 (MCase (MVar tt) s2B (MAlgAlt pjListT)
+                                   [MstgAlt (MDataAlt pjConsC) [vhB, t2B]
+                                     (pjConsInt kv3B (MVarArg v) (binderIdent t2B)
+                                       (pjConsInt kh3B (MVarArg k) (binderIdent kv3B) (MVar (binderIdent kh3B))))])
+                             , MstgAlt MDefaultAlt []
+                                 (MCase (MVar tt) s3B (MAlgAlt pjListT)
+                                   [MstgAlt (MDataAlt pjConsC) [vh2B, t3B]
+                                     (MLet False [MstgBind subB (MThunk (MApp (pjG "insert") [MVarArg k, MVarArg v, MVarArg (binderIdent t3B)]))]
+                                       (pjConsInt kv4B (MVarArg (binderIdent vh2B)) (binderIdent subB)
+                                         (pjConsInt kh4B (MVarArg h) (binderIdent kv4B) (MVar (binderIdent kh4B)))))])
+                             ]))
+                     ]))
+             ])
+    lookupF =
+      let kB = pjIntB "k" 30
+          mB = pjLiftedB "m" 31
+          sB = pjLiftedB "s" 32
+          hB = pjIntB "h" 33
+          ttB = pjLiftedB "tt" 34
+          eqB = pjIntB "eq" 35
+          euB = pjIntB "eu" 36
+          s2B = pjLiftedB "s2" 37
+          vhB = pjIntB "vh" 38
+          t2B = pjLiftedB "t2" 39
+          s3B = pjLiftedB "s3" 40
+          vh2B = pjIntB "vh2" 41
+          t3B = pjLiftedB "t3" 42
+          k = binderIdent kB
+      in pjFun "lookup" [kB, mB]
+           (MCase (MVar (binderIdent mB)) sB (MAlgAlt pjListT)
+             [ MstgAlt (MDataAlt pjNilC) [] (pjIntLit 0)
+             , MstgAlt (MDataAlt pjConsC) [hB, ttB]
+                 (pjSeqInt (pjOp "==#" (MVarArg k) (MVarArg (binderIdent hB))) eqB
+                   (pjCaseInt (MVar (binderIdent eqB)) euB
+                     [ MstgAlt (pjLitAlt 1) []
+                         (MCase (MVar (binderIdent ttB)) s2B (MAlgAlt pjListT)
+                           [MstgAlt (MDataAlt pjConsC) [vhB, t2B] (MVar (binderIdent vhB))])
+                     , MstgAlt MDefaultAlt []
+                         (MCase (MVar (binderIdent ttB)) s3B (MAlgAlt pjListT)
+                           [MstgAlt (MDataAlt pjConsC) [vh2B, t3B]
+                             (MApp (pjG "lookup") [MVarArg k, MVarArg (binderIdent t3B)])])
+                     ]))
+             ])
+    entry =
+      let n0B = pjLiftedB "n0" 50
+          m1B = pjLiftedB "m1" 51
+          m2B = pjLiftedB "m2" 52
+          m3B = pjLiftedB "m3" 53
+          m4B = pjLiftedB "m4" 54
+          l1B = pjIntB "l1" 55
+          l2B = pjIntB "l2" 56
+          l3B = pjIntB "l3" 57
+          s1B = pjIntB "s1" 58
+      in pjIntEntry "kAssocSum"
+           (MLet False [MstgBind n0B (MThunk (MCon pjNilC []))]
+             (MLet False [MstgBind m1B (MThunk (MApp (pjG "insert") [pjLit 2, pjLit 20, MVarArg (binderIdent n0B)]))]
+               (MLet False [MstgBind m2B (MThunk (MApp (pjG "insert") [pjLit 1, pjLit 10, MVarArg (binderIdent m1B)]))]
+                 (MLet False [MstgBind m3B (MThunk (MApp (pjG "insert") [pjLit 3, pjLit 30, MVarArg (binderIdent m2B)]))]
+                   (MLet False [MstgBind m4B (MThunk (MApp (pjG "insert") [pjLit 1, pjLit 30, MVarArg (binderIdent m3B)]))]
+                     (pjSeqInt (MApp (pjG "lookup") [pjLit 1, MVarArg (binderIdent m4B)]) l1B
+                       (pjSeqInt (MApp (pjG "lookup") [pjLit 2, MVarArg (binderIdent m4B)]) l2B
+                         (pjSeqInt (MApp (pjG "lookup") [pjLit 3, MVarArg (binderIdent m4B)]) l3B
+                           (pjSeqInt (pjOp "+#" (MVarArg (binderIdent l1B)) (MVarArg (binderIdent l2B))) s1B
+                             (pjOp "+#" (MVarArg (binderIdent s1B)) (MVarArg (binderIdent l3B))))))))))))
+
+-- | Cons one integer head onto a tail list through a shared thunk.
+pjConsInt :: MstgBinder -> MstgArg -> MstgIdent -> MstgExpr -> MstgExpr
+pjConsInt cellB ha tailVar body =
+  MLet False [MstgBind cellB (MThunk (MCon pjConsC [ha, MVarArg tailVar]))] body
+
+-- | Trial-division prime count below 1000: @kSieve = 168@.
+-- Divisibility loops on subtraction alone, so @rem#@ never appears.
+pjSieve :: MstgModule
+pjSieve = pjModule "Sieve" [MBindGroup True [divides, hasDiv, cntPrimes, entry]]
+  where
+    divides =
+      let dB = pjIntB "d" 0
+          nB = pjIntB "n" 1
+          sB = pjIntB "s" 2
+          tB = pjIntB "t" 3
+          uB = pjIntB "u" 4
+          n1B = pjIntB "n1" 5
+          d = binderIdent dB
+          n = binderIdent nB
+      in pjFun "divides" [dB, nB]
+           (pjCaseInt (MVar n) sB
+             [ MstgAlt (pjLitAlt 0) [] (pjIntLit 1)
+             , MstgAlt MDefaultAlt []
+                 (pjSeqInt (pjOp "<#" (MVarArg n) (MVarArg d)) tB
+                   (pjCaseInt (MVar (binderIdent tB)) uB
+                     [ MstgAlt (pjLitAlt 1) [] (pjIntLit 0)
+                     , MstgAlt MDefaultAlt []
+                         (pjSeqInt (pjOp "-#" (MVarArg n) (MVarArg d)) n1B
+                           (MApp (pjG "divides") [MVarArg d, MVarArg (binderIdent n1B)]))
+                     ]))
+             ])
+    hasDiv =
+      let mB = pjIntB "m" 10
+          dB = pjIntB "d" 11
+          sB = pjIntB "s" 12
+          qB = pjIntB "q" 13
+          uB = pjIntB "u" 14
+          hB = pjIntB "h" 15
+          u2B = pjIntB "u2" 16
+          d1B = pjIntB "d1" 17
+          m = binderIdent mB
+          d = binderIdent dB
+      in pjFun "hasDiv" [mB, dB]
+           (pjSeqInt (pjOp "*#" (MVarArg d) (MVarArg d)) qB
+             (pjSeqInt (pjOp ">#" (MVarArg (binderIdent qB)) (MVarArg m)) sB
+               (pjCaseInt (MVar (binderIdent sB)) uB
+                 [ MstgAlt (pjLitAlt 1) [] (pjIntLit 0)
+                 , MstgAlt MDefaultAlt []
+                     (pjSeqInt (MApp (pjG "divides") [MVarArg d, MVarArg m]) hB
+                       (pjCaseInt (MVar (binderIdent hB)) u2B
+                         [ MstgAlt (pjLitAlt 1) [] (pjIntLit 1)
+                         , MstgAlt MDefaultAlt []
+                             (pjSeqInt (pjOp "+#" (MVarArg d) (pjLit 1)) d1B
+                               (MApp (pjG "hasDiv") [MVarArg m, MVarArg (binderIdent d1B)]))
+                         ]))
+                 ])))
+    cntPrimes =
+      let mB = pjIntB "m" 20
+          accB = pjIntB "acc" 21
+          sB = pjIntB "s" 22
+          hB = pjIntB "h" 23
+          oB = pjIntB "o" 24
+          m1B = pjIntB "m1" 25
+          a1B = pjIntB "a1" 26
+          uB = pjIntB "u" 27
+          m = binderIdent mB
+          acc = binderIdent accB
+      in pjFun "cntPrimes" [mB, accB]
+           (pjSeqInt (pjOp ">#" (MVarArg m) (pjLit 1000)) sB
+             (pjCaseInt (MVar (binderIdent sB)) uB
+               [ MstgAlt (pjLitAlt 1) [] (MVar acc)
+               , MstgAlt MDefaultAlt []
+                   (pjSeqInt (MApp (pjG "hasDiv") [MVarArg m, pjLit 2]) hB
+                     (pjSeqInt (pjOp "-#" (pjLit 1) (MVarArg (binderIdent hB))) oB
+                       (pjSeqInt (pjOp "+#" (MVarArg m) (pjLit 1)) m1B
+                         (pjSeqInt (pjOp "+#" (MVarArg acc) (MVarArg (binderIdent oB))) a1B
+                           (MApp (pjG "cntPrimes") [MVarArg (binderIdent m1B), MVarArg (binderIdent a1B)])))))
+               ]))
+    entry = pjIntEntry "kSieve" (MApp (pjG "cntPrimes") [pjLit 2, pjLit 0])
+
+-- | Strict left fold over @[1..10]@: @kAccum = 55@.
+pjAccum :: MstgModule
+pjAccum = pjModule "Accum" [MBindGroup True [acc, entry]]
+  where
+    acc =
+      let nB = pjIntB "n" 0
+          sB = pjIntB "s" 1
+          scrutB = pjIntB "scrut" 2
+          n1B = pjIntB "n1" 3
+          s1B = pjIntB "s1" 4
+      in pjFun "acc" [nB, sB]
+           (pjCaseInt (MVar (binderIdent nB)) scrutB
+             [ MstgAlt (pjLitAlt 0) [] (MVar (binderIdent sB))
+             , MstgAlt MDefaultAlt []
+                 (pjSeqInt (pjOp "-#" (MVarArg (binderIdent nB)) (pjLit 1)) n1B
+                   (pjSeqInt (pjOp "+#" (MVarArg (binderIdent sB)) (MVarArg (binderIdent nB))) s1B
+                     (MApp (pjG "acc") [MVarArg (binderIdent n1B), MVarArg (binderIdent s1B)])))
+             ])
+    entry = pjIntEntry "kAccum" (MApp (pjG "acc") [pjLit 10, pjLit 0])
+
+-- | Division algorithm over @100 \`divMod\` 7 = (14, 2)@:
+-- @kQr = 14 * 10 + 2 = 142@.
+pjQr :: MstgModule
+pjQr = pjModule "QuotRem" [MBindGroup True [qr, entry]]
+  where
+    qr =
+      let nB = pjIntB "n" 0
+          dB = pjIntB "d" 1
+          qB = pjIntB "q" 2
+          tB = pjIntB "t" 3
+          uB = pjIntB "u" 4
+          t2B = pjIntB "t2" 5
+          n1B = pjIntB "n1" 6
+          q1B = pjIntB "q1" 7
+          n = binderIdent nB
+          d = binderIdent dB
+          q = binderIdent qB
+      in pjFun "qr" [nB, dB, qB]
+           (pjSeqInt (pjOp "<#" (MVarArg n) (MVarArg d)) tB
+             (pjCaseInt (MVar (binderIdent tB)) uB
+               [ MstgAlt (pjLitAlt 1) []
+                   (pjSeqInt (pjOp "*#" (MVarArg q) (pjLit 10)) t2B
+                     (pjOp "+#" (MVarArg (binderIdent t2B)) (MVarArg n)))
+               , MstgAlt MDefaultAlt []
+                   (pjSeqInt (pjOp "-#" (MVarArg n) (MVarArg d)) n1B
+                     (pjSeqInt (pjOp "+#" (MVarArg q) (pjLit 1)) q1B
+                       (MApp (pjG "qr") [MVarArg (binderIdent n1B), MVarArg d, MVarArg (binderIdent q1B)])))
+               ]))
+    entry = pjIntEntry "kQr" (MApp (pjG "qr") [pjLit 100, pjLit 7, pjLit 0])
+
+-- | Exception recovery: the @act@ thunk raises a boxed payload and
+-- @catch#@ forces it under the @handler@ @Fun@, so both live runs
+-- print @77@. The handler takes the exception object (hence a lifted
+-- parameter) and ignores it. The integer oracle has no exception
+-- semantics and must refuse with the unsupported-primop reason.
+pjCatch :: MstgModule
+pjCatch = pjModule "Catch" [MBindGroup True [entry]]
+  where
+    payB = pjLiftedB "pay" 0
+    actB = pjLiftedB "act" 1
+    eB = pjLiftedB "e" 2
+    hB = pjLiftedB "h" 3
+    entry =
+      pjIntEntry "kCatch"
+        (MLet False [MstgBind payB (MThunk (MCon pjBoxC [pjLit 7]))]
+          (MLet True
+            [ MstgBind actB (MThunk (MOp (MPrimOp "raise#") [MVarArg (binderIdent payB)] [pjLiftedR] Nothing))
+            , MstgBind hB (MClosure "reentrant" "current" [] [eB] (pjIntLit 77) (Just [pjIntR]) Nothing)
+            ]
+            (MOp (MPrimOp "catch#") [MVarArg (binderIdent actB), MVarArg (binderIdent hB)] [pjIntR] Nothing)))
+
+-- | Refusal-shaped kernel: a zero-argument @raise#@ sits outside the
+-- runnable subset (a well-formed @raise#@ takes exactly one reference
+-- argument), so the oracle and the emitter must both refuse with a
+-- named reason instead of running anything.
+pjRaise :: MstgModule
+pjRaise = pjModule "Raise" [MBindGroup False [pjFun "kRaise" [] (MOp (MPrimOp "raise#") [] [pjIntR] Nothing)]]
+
+-- | Multi-module Lib: @kLib = unbox (Box 40) + 2 = 42@.
+pjLibBox :: MstgModule
+pjLibBox = pjModule "Lib" [MBindGroup False [bind]]
+  where
+    bB = pjLiftedB "b" 0
+    sB = pjLiftedB "s" 1
+    fB = pjIntB "f" 2
+    bind =
+      pjIntEntry "kLib"
+        (MLet False [MstgBind bB (MThunk (MCon pjBoxC [pjLit 40]))]
+          (MCase (MVar (binderIdent bB)) sB (MAlgAlt pjBoxT)
+            [MstgAlt (MDataAlt pjBoxC) [fB]
+              (pjOp "+#" (MVarArg (binderIdent fB)) (pjLit 2))]))
+
+-- | Multi-module Main: @kMain = unbox (Box 41) + 1 = 42@.
+pjMainBox :: MstgModule
+pjMainBox = pjModule "Main" [MBindGroup False [bind]]
+  where
+    bB = pjLiftedB "b" 0
+    sB = pjLiftedB "s" 1
+    fB = pjIntB "f" 2
+    bind =
+      pjIntEntry "kMain"
+        (MLet False [MstgBind bB (MThunk (MCon pjBoxC [pjLit 41]))]
+          (MCase (MVar (binderIdent bB)) sB (MAlgAlt pjBoxT)
+            [MstgAlt (MDataAlt pjBoxC) [fB]
+              (pjOp "+#" (MVarArg (binderIdent fB)) (pjLit 1))]))
+
+-- | Kernel table: label, module, nullary entry, expected scalar result.
+pjKernels :: [(String, MstgModule, String, Integer)]
+pjKernels =
+  [ ("hello", pjHello, "kHello", 42)
+  , ("fib20", pjFib, "kFib", 6765)
+  , ("tak", pjTak, "kTak", 7)
+  , ("collatz", pjCollatz, "kCollatz", 111)
+  , ("tailSum", pjTailSum, "kTailSum", 50005000)
+  , ("diamondSharing", pjDiamond, "kDiamond", 84)
+  , ("higherOrderMapFold", pjMapFold, "kMapFoldSum", 85)
+  , ("letRecMutual", pjEvenOdd, "kEvenOdd", 1)
+  , ("nqueens", pjQueens, "kQueens", 92)
+  , ("rbTreeMap", pjAssocMap, "kAssocSum", 80)
+  , ("byteArraySieve", pjSieve, "kSieve", 168)
+  , ("mutVarAccum", pjAccum, "kAccum", 55)
+  , ("unboxedQuotRem", pjQr, "kQr", 142)
+  ]
+
+-- | Binary-name dot form for manifest comparison.
+pjDotMain :: String -> String
+pjDotMain = map (\c -> if c == '/' then '.' else c)
+
+-- | Look up the entry main class bytes inside a linked program.
+pjMainBytes :: String -> JvmProgram -> IO BS.ByteString
+pjMainBytes label prog = case lookup (jvmMainClass prog) (jvmClasses prog) of
+  Just bytes -> return bytes
+  Nothing -> ioError (userError (label ++ ": entry main class missing"))
+
+-- | Pin the v69 class-file magic plus version.
+pjCheckHeader :: String -> BS.ByteString -> IO ()
+pjCheckHeader label bytes =
+  assert (label ++ " v69 class header")
+    (take 8 (BS.unpack bytes) == [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 69])
+
+-- | Pin the executable-jar manifest entry and its @Main-Class@.
+pjManifestMain :: String -> String -> BS.ByteString -> IO ()
+pjManifestMain label dotMain jar = do
+  rows <- expectRight (label ++ " jar entries") (readZipEntriesRaw jar)
+  manBytes <- case [payload | ZipEntryRaw p _ _ _ payload <- rows, p == "META-INF/MANIFEST.MF"] of
+    [payload] -> return payload
+    _ -> ioError (userError (label ++ ": manifest missing"))
+  manText <- case decodeNameBytes manBytes of
+    Right text -> return text
+    Left why -> ioError (userError (label ++ ": manifest not UTF-8: " ++ why))
+  assert (label ++ " manifest Main-Class") (("Main-Class: " ++ dotMain) `isInfixOf` manText)
+
+-- | Run one @java -jar@ program and read back its printed integer.
+pjRunJar :: String -> FilePath -> FilePath -> IO Integer
+pjRunJar label java jar = do
+  (code, out, err) <- Process.readProcessWithExitCode java ["-jar", jar] ""
+  assert (label ++ " live exit 0") (code == ExitSuccess)
+  case reads out :: [(Integer, String)] of
+    [(n, rest)] | all isSpace rest -> return n
+    _ -> ioError (userError (label ++ " live output unparseable: " ++ take 100 (out ++ err)))
+
+-- | Drive one kernel through the pure backend: oracle pins the
+-- fixture, the identity and 6-pass drives must agree, the 6-pass
+-- module stays on the oracle value across both codecs, the linked
+-- program is structurally sound, and both pass counts print the
+-- oracle value when a JVM is configured (@GHC_JVM_JAVA@).
+pjKernel :: Maybe FilePath -> (String, MstgModule, String, Integer) -> IO ()
+pjKernel mJava (label, mm, entry, want) = do
+  case evalModule mm (pjG entry) [] of
+    Right (VInt n) -> assert (label ++ " oracle == " ++ show want) (n == want)
+    Right other -> ioError (userError (label ++ " oracle non-scalar: " ++ show other))
+    Left err -> ioError (userError (label ++ " oracle failed: " ++ show err))
+  case lintModule mm of
+    Right () -> assert (label ++ " lint clean") True
+    Left errs -> ioError (userError (label ++ " lint: " ++ show (take 3 errs)))
+  let bytes = freezeText mm
+      req0 = defaultMstgDriverRequest
+      req6 = defaultMstgDriverRequest { mdrOptPasses = Just Nothing, mdrMstgOut = Just ".", mdrBmstgOut = Just "." }
+  link0 <- expectRight (label ++ " identity drive+link") (compilePureJvmBackend req0 [(label ++ ".mstg", bytes, InMstg)])
+  link0b <- expectRight (label ++ " identity redrive+link") (compilePureJvmBackend req0 [(label ++ ".mstg", bytes, InMstg)])
+  assert (label ++ " identity deterministic") (pjblJar link0 == pjblJar link0b)
+  link6 <- expectRight (label ++ " 6-pass drive+link") (compilePureJvmBackend req6 [(label ++ ".mstg", bytes, InMstg)])
+  case driveMstgLabeled req0 [(label ++ ".mstg", bytes, InMstg)] of
+    Left why -> ioError (userError (label ++ " envelope drive: " ++ why))
+    Right _ -> assert (label ++ " envelope drive agrees") True
+  case resolvePureJvmEntry mm of
+    Right got -> assert (label ++ " entry") (got == entry)
+    Left why -> ioError (userError (label ++ " entry: " ++ why))
+  post6 <- case [b | (_, b) <- mdvMstgTextFiles (pjblDrive link6)] of
+    [b] -> case thawText b of
+      Right m -> return m
+      Left why -> ioError (userError (label ++ " post thaw: " ++ why))
+    _ -> ioError (userError (label ++ ": 6-pass text artifact missing"))
+  case evalModule post6 (pjG entry) [] of
+    Right (VInt n) -> assert (label ++ " 6-pass stable") (n == want)
+    Right other -> ioError (userError (label ++ " 6-pass oracle non-scalar: " ++ show other))
+    Left err -> ioError (userError (label ++ " 6-pass oracle failed: " ++ show err))
+  resumed <- case thawBinary (freezeBinary post6) of
+    Right m -> return m
+    Left why -> ioError (userError (label ++ " binary resume: " ++ why))
+  case evalModule resumed (pjG entry) [] of
+    Right (VInt n) -> assert (label ++ " commutes over .bmstg") (n == want)
+    Right other -> ioError (userError (label ++ " resume oracle non-scalar: " ++ show other))
+    Left err -> ioError (userError (label ++ " resume oracle failed: " ++ show err))
+  prog <- expectRight (label ++ " jvm compile") (jvmLinkDrivenModules [(post6, entry, [])])
+  mainBytes <- pjMainBytes label prog
+  pjCheckHeader label mainBytes
+  assert (label ++ " StackMapTable") (hasStackMapTable mainBytes)
+  jar <- expectRight (label ++ " jar") (jvmAssembleJar prog)
+  assert (label ++ " jar magic") (take 4 (BS.unpack jar) == [0x50, 0x4B, 0x03, 0x04])
+  assert (label ++ " jar non-empty") (not (BS.null jar))
+  pjManifestMain label (pjDotMain (jvmMainClass prog)) jar
+  assert (label ++ " link jar magic") (take 4 (BS.unpack (pjblJar link6)) == [0x50, 0x4B, 0x03, 0x04])
+  case mJava of
+    Nothing -> putStrLn ("SKIP live " ++ label ++ " (set GHC_JVM_JAVA)")
+    Just java -> do
+      tmp <- getTemporaryDirectory
+      let dir = tmp </> ("ghc-jvm-pure-" ++ label)
+      createDirectoryIfMissing True dir
+      let jar0 = dir </> (label ++ "-0.jar")
+          jar6 = dir </> (label ++ "-6.jar")
+      BS.writeFile jar0 (pjblJar link0)
+      BS.writeFile jar6 (pjblJar link6)
+      got0 <- pjRunJar (label ++ " 0-pass") java jar0
+      got6 <- pjRunJar (label ++ " 6-pass") java jar6
+      assert (label ++ " jvm 0-pass == oracle") (got0 == want)
+      assert (label ++ " jvm 6-pass == oracle") (got6 == want)
+      assert (label ++ " jvm 0-pass == 6-pass") (got0 == got6)
+
+-- | Beyond-oracle kernel table: label, module, nullary entry,
+-- expected live result, the runtime mechanism the linked program
+-- must reference (so the feature is exercised, not optimized away),
+-- and the oracle refusal reason pinning the subset boundary.
+pjBeyondKernels :: [(String, MstgModule, String, Integer, String, String)]
+pjBeyondKernels =
+  [ ("overAppliedPap", pjOap, "kOap", 42, "bridge/rt/Pap", "thunk applied to arguments")
+  , ("catchRaiseRecovery", pjCatch, "kCatch", 77, "bridge/rt/HsExn", "unsupported primop or operand: raise#")
+  ]
+
+-- | Raw byte substring over class bytes (ASCII needle).
+bytesInfix :: String -> BS.ByteString -> Bool
+bytesInfix needle hay =
+  BS.isInfixOf (BS.pack (map (fromIntegral . fromEnum) needle)) hay
+
+-- | Runtime classes carry no kernel signal: the mechanism
+-- discriminator only scans kernel-owned classes.
+isRtsClass :: String -> Bool
+isRtsClass name = "bridge/rt/" `isPrefixOf` name
+
+-- | Beyond-oracle kernel driver: for kernels whose primops the
+-- integer oracle must refuse (a closure-valued head applied through
+-- @Fun.apply@, @catch#@ over an exception table). Lint stays clean,
+-- the identity and 6-pass drives must agree byte-for-byte, the 6-pass
+-- module keeps its entry, the linked program is structurally sound
+-- (v69 header, @StackMapTable@, manifest, nonempty jar), it
+-- references the expected runtime mechanism outside the runtime
+-- classes themselves, and both pass counts print the expected value
+-- when a JVM is configured. The oracle refusal is asserted with its
+-- pinned reason, not skipped, so the subset boundary stays visible.
+pjBeyondKernel :: Maybe FilePath -> (String, MstgModule, String, Integer, String, String) -> IO ()
+pjBeyondKernel mJava (label, mm, entry, want, mech, reason) = do
+  case evalModule mm (pjG entry) [] of
+    Left err -> assert (label ++ " oracle refuses with subset reason") (reason `isInfixOf` show err)
+    Right val -> ioError (userError (label ++ " oracle unexpectedly succeeds: " ++ show val))
+  case lintModule mm of
+    Right () -> assert (label ++ " lint clean") True
+    Left errs -> ioError (userError (label ++ " lint: " ++ show (take 3 errs)))
+  let bytes = freezeText mm
+      req0 = defaultMstgDriverRequest
+      req6 = defaultMstgDriverRequest { mdrOptPasses = Just Nothing, mdrMstgOut = Just ".", mdrBmstgOut = Just "." }
+  link0 <- expectRight (label ++ " identity drive+link") (compilePureJvmBackend req0 [(label ++ ".mstg", bytes, InMstg)])
+  link0b <- expectRight (label ++ " identity redrive+link") (compilePureJvmBackend req0 [(label ++ ".mstg", bytes, InMstg)])
+  assert (label ++ " identity deterministic") (pjblJar link0 == pjblJar link0b)
+  link6 <- expectRight (label ++ " 6-pass drive+link") (compilePureJvmBackend req6 [(label ++ ".mstg", bytes, InMstg)])
+  link6b <- expectRight (label ++ " 6-pass redrive+link") (compilePureJvmBackend req6 [(label ++ ".mstg", bytes, InMstg)])
+  assert (label ++ " 6-pass deterministic") (pjblJar link6 == pjblJar link6b)
+  case driveMstgLabeled req0 [(label ++ ".mstg", bytes, InMstg)] of
+    Left why -> ioError (userError (label ++ " envelope drive: " ++ why))
+    Right _ -> assert (label ++ " envelope drive agrees") True
+  case resolvePureJvmEntry mm of
+    Right got -> assert (label ++ " entry") (got == entry)
+    Left why -> ioError (userError (label ++ " entry: " ++ why))
+  post6 <- case [b | (_, b) <- mdvMstgTextFiles (pjblDrive link6)] of
+    [b] -> case thawText b of
+      Right m -> return m
+      Left why -> ioError (userError (label ++ " post thaw: " ++ why))
+    _ -> ioError (userError (label ++ ": 6-pass text artifact missing"))
+  case resolvePureJvmEntry post6 of
+    Right got -> assert (label ++ " 6-pass keeps entry") (got == entry)
+    Left why -> ioError (userError (label ++ " 6-pass entry: " ++ why))
+  prog <- expectRight (label ++ " jvm compile") (jvmLinkDrivenModules [(post6, entry, [])])
+  mainBytes <- pjMainBytes label prog
+  pjCheckHeader label mainBytes
+  assert (label ++ " StackMapTable") (hasStackMapTable mainBytes)
+  assert (label ++ " references " ++ mech)
+    (any (bytesInfix mech . snd) (filter (not . isRtsClass . fst) (jvmClasses prog)))
+  jar <- expectRight (label ++ " jar") (jvmAssembleJar prog)
+  assert (label ++ " jar magic") (take 4 (BS.unpack jar) == [0x50, 0x4B, 0x03, 0x04])
+  assert (label ++ " jar non-empty") (not (BS.null jar))
+  pjManifestMain label (pjDotMain (jvmMainClass prog)) jar
+  assert (label ++ " link jar magic") (take 4 (BS.unpack (pjblJar link6)) == [0x50, 0x4B, 0x03, 0x04])
+  case mJava of
+    Nothing -> putStrLn ("SKIP live " ++ label ++ " (set GHC_JVM_JAVA)")
+    Just java -> do
+      tmp <- getTemporaryDirectory
+      let dir = tmp </> ("ghc-jvm-pure-" ++ label)
+      createDirectoryIfMissing True dir
+      let jar0 = dir </> (label ++ "-0.jar")
+          jar6 = dir </> (label ++ "-6.jar")
+      BS.writeFile jar0 (pjblJar link0)
+      BS.writeFile jar6 (pjblJar link6)
+      got0 <- pjRunJar (label ++ " 0-pass") java jar0
+      got6 <- pjRunJar (label ++ " 6-pass") java jar6
+      assert (label ++ " jvm 0-pass == want") (got0 == want)
+      assert (label ++ " jvm 6-pass == want") (got6 == want)
+      assert (label ++ " jvm 0-pass == 6-pass") (got0 == got6)
+
+-- | Run every kernel group, then pin the diamond sharing count.
+checkPureJvmKernels :: IO ()
+checkPureJvmKernels = do
+  mJava <- lookupEnv "GHC_JVM_JAVA"
+  forM_ pjKernels (pjKernel mJava)
+  forM_ pjBeyondKernels (pjBeyondKernel mJava)
+  case evalModuleCount pjDiamond (pjG "kDiamond") [] of
+    Right (VInt n, forces) -> do
+      assert "diamondSharing value" (n == 84)
+      assert "diamondSharing forceCount == 1" (forces == 1)
+    Right (other, _) -> ioError (userError ("diamondSharing oracle non-scalar: " ++ show other))
+    Left err -> ioError (userError ("diamondSharing oracle failed: " ++ show err))
+  pjRefusal
+
+-- | Refusal-shaped kernel: a zero-argument @raise#@ is decoded and
+-- linted, the oracle refuses it, entry resolution still succeeds,
+-- and the emitter refuses with the arity reason. (@raise#@ itself
+-- is a supported primop since the general-STG backend: it takes
+-- exactly one reference argument, so this malformed use stays
+-- fail-closed with @raise# arity mismatch@ rather than the old
+-- @unknown primop raise#@.)
+pjRefusal :: IO ()
+pjRefusal = do
+  decoded <- case decodeDriverInput jvm25Profile InMstg (freezeText pjRaise) of
+    Right mm -> return mm
+    Left why -> ioError (userError ("raise decode: " ++ why))
+  case lintModule decoded of
+    Right () -> assert "raise lint clean" True
+    Left errs -> ioError (userError ("raise lint: " ++ show (take 3 errs)))
+  case evalModule decoded (pjG "kRaise") [] of
+    Left _ -> assert "raise refused by oracle" True
+    Right _ -> ioError (userError "raise evaluated unexpectedly")
+  case resolvePureJvmEntry decoded of
+    Right got -> assert "raise entry" (got == "kRaise")
+    Left why -> ioError (userError ("raise entry: " ++ why))
+  case jvmLinkDrivenModules [(decoded, "kRaise", [])] of
+    Left why -> assert "raise refused by backend" ("raise# arity mismatch" `isInfixOf` why)
+    Right _ -> ioError (userError "raise compiled unexpectedly")
+
+-- | Multi-module Lib+Main link: both entries link into one jar,
+-- the manifest selects @Main@, live execution prints both values,
+-- and duplicate modules are refused.
+checkPureJvmMultiModule :: IO ()
+checkPureJvmMultiModule = do
+  mJava <- lookupEnv "GHC_JVM_JAVA"
+  link <- expectRight "lib+main drive+link"
+    (compilePureJvmBackend defaultMstgDriverRequest [("Lib.mstg", freezeText pjLibBox, InMstg), ("Main.mstg", freezeText pjMainBox, InMstg)])
+  assert "lib+main order" (pjblModules link == ["Main", "Lib"])
+  assert "lib+main manifest main" (pjblMainClass link == "bridge/MainMain")
+  prog <- expectRight "lib+main program" (jvmLinkDrivenModules [(pjMainBox, "kMain", []), (pjLibBox, "kLib", [])])
+  mainBytes <- pjMainBytes "lib+main Main" prog
+  libBytes <- case lookup "bridge/LibMain" (jvmClasses prog) of
+    Just bytes -> return bytes
+    Nothing -> ioError (userError "lib+main: Lib main class missing")
+  pjCheckHeader "lib+main Main" mainBytes
+  pjCheckHeader "lib+main Lib" libBytes
+  assert "lib+main StackMapTable" (hasStackMapTable mainBytes && hasStackMapTable libBytes)
+  jar <- expectRight "lib+main jar" (jvmAssembleJar prog)
+  assert "lib+main jar magic" (take 4 (BS.unpack jar) == [0x50, 0x4B, 0x03, 0x04])
+  assert "lib+main link jar magic" (take 4 (BS.unpack (pjblJar link)) == [0x50, 0x4B, 0x03, 0x04])
+  pjManifestMain "lib+main" "bridge.MainMain" jar
+  pjManifestMain "lib+main link" "bridge.MainMain" (pjblJar link)
+  case compilePureJvmBackend defaultMstgDriverRequest [("A.mstg", freezeText pjMainBox, InMstg), ("B.mstg", freezeText pjMainBox, InMstg)] of
+    Left _ -> assert "duplicate module refused" True
+    Right _ -> ioError (userError "duplicate module linked unexpectedly")
+  case mJava of
+    Nothing -> putStrLn "SKIP live lib+main (set GHC_JVM_JAVA)"
+    Just java -> do
+      tmp <- getTemporaryDirectory
+      let dir = tmp </> "ghc-jvm-pure-libmain"
+      createDirectoryIfMissing True dir
+      BS.writeFile (dir </> "multi.jar") (pjblJar link)
+      gotMain <- pjRunJar "lib+main Main" java (dir </> "multi.jar")
+      assert "lib+main Main == 42" (gotMain == 42)
+      libProg <- expectRight "lib program" (jvmLinkDrivenModules [(pjLibBox, "kLib", [])])
+      libJar <- expectRight "lib jar" (jvmAssembleJar libProg)
+      BS.writeFile (dir </> "lib.jar") libJar
+      gotLib <- pjRunJar "lib+main Lib" java (dir </> "lib.jar")
+      assert "lib+main Lib == 42" (gotLib == 42)
+
+-- | Boot-archive probe report: per-stage pass counts over every
+-- real @.jstg.json@ module plus the failures that broke the chain.
+data BootDirProbe = BootDirProbe
+  { prTotal :: !Int
+  , prParsed :: !Int
+  , prLifted :: !Int
+  , prLintClean :: !Int
+  , prOptOk :: !Int
+  , prLowered :: !Int
+  , prFailures :: ![(String, String)]
+  } deriving (Show, Eq)
+
+-- | Probe every boot-archive JSTG document through parse, lift,
+-- lint, the full 6-pass pipeline and lowering. The stage counter
+-- records how far each module got; only stage-5 modules are
+-- failure-free.
+probeBootArchiveDir :: FilePath -> IO BootDirProbe
+probeBootArchiveDir dir = do
+  entries <- listDirectory dir
+  let docs = sort [dir </> entry | entry <- entries, ".jstg.json" `isSuffixOf` entry]
+  outs <- mapM probeOne docs
+  let counted (stage :: Int) = length [() | (reached, _) <- outs, reached >= stage]
+      bad = [(name, why) | (_, Just (name, why)) <- outs]
+  return
+    ( BootDirProbe
+        (length docs)
+        (counted 1)
+        (counted 2)
+        (counted 3)
+        (counted 4)
+        (counted 5)
+        bad
+    )
+  where
+    probeOne path = do
+      eBytes <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+      case eBytes of
+        Left err -> return (0, Just (name, "unreadable: " ++ show err))
+        Right bytes -> case decodeNameBytes bytes of
+          Left why -> return (0, Just (name, "not UTF-8: " ++ why))
+          Right text -> case parseJson text of
+            Left why -> return (0, Just (name, "JSON refused: " ++ why))
+            Right val -> case readAstDocWithEnvelope bootArchiveAstEnvelope val of
+              Left why -> return (0, Just (name, "AST refused: " ++ why))
+              Right doc
+                | astModule doc /= pjModuleNameOfFile (takeFileName path) ->
+                    return (1, Just (name, "module mismatch"))
+                | otherwise -> case fromJstgDoc jvm25Profile doc of
+                    Left why -> return (1, Just (name, "lift refused: " ++ why))
+                    Right mm -> case lintModule mm of
+                      Left errs -> return (2, Just (name, "lint: " ++ show (take 2 errs)))
+                      Right () ->
+                        case runMstgPipeline (defaultOptEnv jvm25Profile) defaultPipeline mm of
+                          Left errs -> return (3, Just (name, "opt: " ++ show (take 2 errs)))
+                          Right opt6 -> case toJstgDoc opt6 of
+                            Left why -> return (4, Just (name, "lower refused: " ++ why))
+                            Right _ -> return (5, Nothing)
+      where
+        name = takeFileName path
+
+-- | Module name carried by a @.jstg.json@ (or @.jstg@) file name.
+pjModuleNameOfFile :: FilePath -> String
+pjModuleNameOfFile name
+  | ".jstg.json" `isSuffixOf` name = take (length name - length ".jstg.json") name
+  | ".jstg" `isSuffixOf` name = take (length name - length ".jstg") name
+  | otherwise = name
+
+-- | Boot-archive probe gate: every real module must clear all
+-- five stages with zero failures. Skipped loudly without
+-- @GHC_JVM_BOOT_DOCS@.
+checkBootArchiveProbe :: IO ()
+checkBootArchiveProbe = do
+  mDocs <- lookupEnv "GHC_JVM_BOOT_DOCS"
+  case mDocs of
+    Nothing -> putStrLn "SKIP boot-archive probe (set GHC_JVM_BOOT_DOCS)"
+    Just dir -> do
+      report <- probeBootArchiveDir dir
+      assert "boot probe sees modules" (prTotal report > 0)
+      assert "boot probe parses all" (prParsed report == prTotal report)
+      assert "boot probe lifts all" (prLifted report == prTotal report)
+      assert "boot probe lint-clean all" (prLintClean report == prTotal report)
+      assert "boot probe opts all" (prOptOk report == prTotal report)
+      assert "boot probe lowers all" (prLowered report == prTotal report)
+      forM_ (prFailures report) (\(name, why) -> putStrLn ("PROBE-FAIL " ++ name ++ ": " ++ why))
+      assert "boot probe zero failures" (null (prFailures report))
+
+-- | RTS self-check over the Haskell-side boot cache: preload
+-- succeeds, the boot and RTS rows are non-empty, and a second
+-- preload observes identical row counts. Skipped loudly without
+-- the boot-archive paths.
+rtsPreloadCheck :: FilePath -> FilePath -> FilePath -> IO ()
+rtsPreloadCheck bootJar bcprovJar rtsClassesDir = do
+  cache <- expectRight "rtsPreloadCheck preload"
+    =<< preloadBootCache bootJar Nothing bcprovJar rtsClassesDir Nothing Nothing
+  assert "rts boot entries non-empty" (not (null (pbcBootEntries cache)))
+  assert "rts class entries non-empty" (not (null (pbcRtsEntries cache)))
+  cache2 <- expectRight "rtsPreloadCheck re-preload"
+    =<< preloadBootCache bootJar Nothing bcprovJar rtsClassesDir Nothing Nothing
+  assert "rts preload deterministic (boot)"
+    (length (pbcBootEntries cache) == length (pbcBootEntries cache2))
+  assert "rts preload deterministic (rts)"
+    (length (pbcRtsEntries cache) == length (pbcRtsEntries cache2))
+
+-- | RTS self-check gate: resolves the boot-archive paths from the
+-- environment.
+checkRtsSelfCheckGate :: IO ()
+checkRtsSelfCheckGate = do
+  mBoot <- lookupEnv "GHC_JVM_BOOT_ARCHIVE_JAR"
+  mBcprov <- lookupEnv "GHC_JVM_BCPROV_JAR"
+  mRts <- lookupEnv "GHC_JVM_RTS_CLASSES_DIR"
+  case (mBoot, mBcprov, mRts) of
+    (Just bootJar, Just bcprovJar, Just rtsDir) -> rtsPreloadCheck bootJar bcprovJar rtsDir
+    _ -> putStrLn "SKIP RTS self-check (set GHC_JVM_BOOT_ARCHIVE_JAR GHC_JVM_BCPROV_JAR GHC_JVM_RTS_CLASSES_DIR)"
 
 -- ------------------------------------------------------------ SrcLoc file rewrite
 
@@ -3365,7 +4615,7 @@ srclocStringBytes doc name =
     _ -> Nothing
   where
     fromItem (AstString binder bytes)
-      | identName (binderIdent binder) == name = [bytes]
+      | identName (AstA.binderIdent binder) == name = [bytes]
     fromItem _ = []
 
 srclocConArgs :: AstDoc -> String -> Maybe [AstArg]
@@ -3377,7 +4627,7 @@ srclocConArgs doc name =
     fromItem (AstBindGroup _ group) = concatMap fromBind group
     fromItem _ = []
     fromBind (AstBind binder (AstConRhs _ _ args _))
-      | identName (binderIdent binder) == name = [args]
+      | identName (AstA.binderIdent binder) == name = [args]
     fromBind _ = []
 
 srclocClosureBody :: AstDoc -> String -> Maybe AstExpr
@@ -3389,7 +4639,7 @@ srclocClosureBody doc name =
     fromItem (AstBindGroup _ group) = concatMap fromBind group
     fromItem _ = []
     fromBind (AstBind binder (AstClosure _ _ _ _ body _ _))
-      | identName (binderIdent binder) == name = [body]
+      | identName (AstA.binderIdent binder) == name = [body]
     fromBind _ = []
 
 srclocTopBinder :: AstDoc -> String -> Maybe AstBinder
@@ -3399,11 +4649,11 @@ srclocTopBinder doc name =
     _ -> Nothing
   where
     fromItem (AstString binder _)
-      | identName (binderIdent binder) == name = [binder]
+      | identName (AstA.binderIdent binder) == name = [binder]
     fromItem (AstBindGroup _ group) = concatMap fromBind group
     fromItem _ = []
     fromBind (AstBind binder _)
-      | identName (binderIdent binder) == name = [binder]
+      | identName (AstA.binderIdent binder) == name = [binder]
     fromBind _ = []
 
 srclocArg2Name :: [AstArg] -> Maybe String
@@ -3477,14 +4727,14 @@ checkSrclocExportedShared = do
     (srclocStringBytes fixed addrName == Just srclocNormHexBytes)
   case srclocTopBinder fixed addrName of
     Just binder -> assert "synthetic addr is not exported"
-      (binderExported binder == Just False)
+      (AstA.binderExported binder == Just False)
     Nothing -> ioError (userError "synthetic addr binder is missing")
   thunkName <- case srclocSynthThunks fixed of
     [name] -> pure name
     names -> ioError (userError ("exported rewrite mints one thunk: " ++ show names))
   case srclocTopBinder fixed thunkName of
     Just binder -> assert "synthetic thunk is not exported"
-      (binderExported binder == Just False)
+      (AstA.binderExported binder == Just False)
     Nothing -> ioError (userError "synthetic thunk binder is missing")
   assert "synthetic thunk unpacks the synthetic addr"
     (srclocClosureBody fixed thunkName
@@ -3562,8 +4812,8 @@ srclocSynthAddrs :: AstDoc -> [String]
 srclocSynthAddrs doc = concatMap fromItem (astItems doc)
   where
     fromItem (AstString binder _)
-      | "$srclocFile" `isSuffixOf` identName (binderIdent binder) =
-          [identName (binderIdent binder)]
+      | "$srclocFile" `isSuffixOf` identName (AstA.binderIdent binder) =
+          [identName (AstA.binderIdent binder)]
     fromItem _ = []
 
 srclocSynthThunks :: AstDoc -> [String]
@@ -3572,8 +4822,8 @@ srclocSynthThunks doc = concatMap fromItem (astItems doc)
     fromItem (AstBindGroup _ group) = concatMap fromBind group
     fromItem _ = []
     fromBind (AstBind binder _)
-      | "$srclocThunk" `isSuffixOf` identName (binderIdent binder) =
-          [identName (binderIdent binder)]
+      | "$srclocThunk" `isSuffixOf` identName (AstA.binderIdent binder) =
+          [identName (AstA.binderIdent binder)]
     fromBind _ = []
 
 generalSrcLocFixture :: FilePath
@@ -3594,14 +4844,14 @@ generalSrcLocSwap doc exported = doc { astItems = map swap (astItems doc) }
     storeHex = srclocHexEncode generalSrcLocStorePath
     swap item = case item of
       AstString binder _
-        | identName (binderIdent binder) == "main8" ->
-            AstString (binder { binderExported = Just exported }) storeHex
+        | identName (AstA.binderIdent binder) == "main8" ->
+            AstString (binder { AstA.binderExported = Just exported }) storeHex
       AstBindGroup rec group ->
         AstBindGroup rec (map debind group)
       _ -> item
     debind bind@(AstBind binder rhs)
-      | identName (binderIdent binder) == "main7" =
-          AstBind (binder { binderExported = Just exported }) rhs
+      | identName (AstA.binderIdent binder) == "main7" =
+          AstBind (binder { AstA.binderExported = Just exported }) rhs
       | otherwise = bind
 
 -- | End-to-end @SrcLoc@ normalization through the general native
@@ -3707,8 +4957,8 @@ algLowerConCheckcasts name altSpecs = do
         , astHeader = []
         , astItems = [AstBindGroup False [bind]]
         , astConstructors =
-            [ AstConstructor algNilCon algListTc 1 0 (FieldReps [])
-            , AstConstructor algConsCon algListTc 2 2 (FieldReps [algLifted, algLifted])
+            [ AstConstructor algNilCon algListTc 1 0 (AstA.FieldReps [])
+            , AstConstructor algConsCon algListTc 2 2 (AstA.FieldReps [algLifted, algLifted])
             ]
         , astTycons = [AstTycon algListTc [(algNilCon, 1), (algConsCon, 2)]]
         , astExternals =

@@ -9,7 +9,9 @@
 -- Suites:
 --
 -- * A (pure, in-process): 'JstgWriter' round-trip plus determinism
---   across every real @boot-archive@ @.jstg.json@ module;
+--   across every real @boot-archive@ @.jstg.json@ module, plus the
+--   A5 static audit proving the @--pure-jvm-backend@ link closure
+--   spawns zero host tools;
 --   'driveMstgLabeled' identity (no passes), full 6-pass, explicit
 --   pass lists, @none@, unknown-pass refusal, and fail-closed
 --   'MstgLint' (plus @-fno-mstg-lint@ bypass) on a planted
@@ -23,7 +25,11 @@
 --   refusal, and fail-closed @-dmstg-lint@ refusal (with the
 --   @-fno-mstg-lint@ bypass getting past the MSTG stage) on a
 --   planted invalid @.mstg@; live Temurin 25 execution matches
---   native GHC stdout byte-for-byte.
+--   native GHC stdout byte-for-byte. B7 adds the
+--   @--pure-jvm-backend@ legs: a const kernel links with zero
+--   shim hits and prints @42@ deterministically, while
+--   entry-less and ambiguous modules are refused before any host
+--   tool runs.
 -- * C (driver CLI, boot archive): @--mstg-out@ over all real
 --   @.jstg.json@ modules (no link) and @-c@ with @--opt-mstg@
 --   @-dmstg-lint@ over a stratified subset (lowering plus envelope
@@ -32,7 +38,8 @@
 --   @MstgBackendBridgeCheck@ binaries when their paths are passed.
 module Main (main) where
 
-import Control.Monad (forM_, unless, when)
+import Control.Exception (IOException, try)
+import Control.Monad (forM, forM_, unless, when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
 import qualified Data.ByteString as BS
@@ -56,7 +63,18 @@ import qualified System.Process as Process
 import Jstg.Ast (AstDoc (..), astModule, astUnit, bootArchiveAstEnvelope, readAstDocWithEnvelope)
 import Jstg.Json (parseJson)
 import JstgWriter (writeAstDocBytes)
-import MstgAst (MstgItem (..), MstgModule (..), jvm25Profile)
+import MstgAst
+  ( MstgBind (..)
+  , MstgBinder (..)
+  , MstgExpr (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgLit (..)
+  , MstgModule (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  , jvm25Profile
+  )
 import MstgBridge (fromJstgDoc)
 import MstgCodec (freezeText, thawText, utf8ToString)
 import MstgDriverPipeline (InputFormat (..))
@@ -317,6 +335,8 @@ suiteA tally cfg _workdir = do
               case driveMstgLabeled lintOn [("garbage", BS.pack [0, 1, 2, 3], InMstg)] of
                 Left _ -> check tally "drive refuses garbage .mstg" True
                 Right _ -> check tally "drive refuses garbage .mstg" False
+  -- A5: static pure-path audit (in-process, no host tools).
+  pureSpawnAuditTally tally cfg
   reportTally tally "Suite A"
   where
     parseJsonOpt text = case parseJson text of
@@ -338,6 +358,181 @@ plantDuplicateBinder mm = fmap (\items' -> mm {mstgItems = items'}) (dupFirst (m
     dupFirst (item : rest) = fmap (item :) (dupFirst rest)
 
 -- ---------------------------------------------------------------------------
+-- Static pure-path audit: the @--pure-jvm-backend@ route spawns zero
+-- host tools
+-- ---------------------------------------------------------------------------
+
+-- | Modules linked on the @--pure-jvm-backend@ compile path: the
+-- driver glue, the unified driver pipeline, the JVM emitter, the
+-- archive writer and their transitive pure helpers. Every other
+-- module in the build (frontend runners, JVM/C launchers, live
+-- harnesses) may reach host tools and stays out of scope.
+purePathSources :: [FilePath]
+purePathSources =
+  [ "native-hs/classfile-writer/PureSourceToJar.hs"
+  , "native-hs/classfile-writer/PureCompilerMain.hs"
+  , "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs"
+  , "native-hs/mstg-backend-bridge/MstgToJvmClass.hs"
+  , "native-hs/mstg-backend-bridge/JvmPureRtsGen.hs"
+  , "native-hs/mstg-backend-bridge/JvmClosureLower.hs"
+  , "native-hs/mstg-backend-bridge/JvmPrimopLower.hs"
+  , "native-hs/classfile-writer/JarWriter.hs"
+  , "native-hs/classfile-writer/JstgWriter.hs"
+  , "native-hs/mstg-ir/MstgBridge.hs"
+  , "native-hs/mstg-ir/MstgOpt.hs"
+  , "native-hs/mstg-ir/MstgLint.hs"
+  , "native-hs/mstg-ir/MstgCodec.hs"
+  , "native-hs/mstg-ir/MstgAst.hs"
+  , "native-hs/jstg-ast/Jstg/Ast.hs"
+  , "native-hs/jstg-reader/Jstg/Json.hs"
+  ]
+
+-- | Host-tool tokens that must not appear in executable positions
+-- on the pure path. The allowlist below names the envelope lanes
+-- that legitimately drive pinned host binaries.
+pureSpawnTokens :: [String]
+pureSpawnTokens =
+  [ "System.Process"
+  , "Process.proc"
+  , "Process.shell"
+  , "Process.system"
+  , "Process.createProcess"
+  , "Process.readProcess"
+  , "Process.callProcess"
+  , "Process.callCommand"
+  , "Process.rawSystem"
+  , "Process.runProcess"
+  , "Process.createPipe"
+  , "readProcessWithExitCode"
+  , "readCreateProcessWithExitCode"
+  , "readProcess"
+  , "readCreateProcess"
+  , "callProcess"
+  , "callCommand"
+  , "rawSystem"
+  , "createProcess"
+  , "runProcess"
+  , "runInteractiveProcess"
+  , "createPipe"
+  , "System.Cmd"
+  ]
+
+-- | Legitimate host-tool sites @(module, enclosing top-level
+-- binding)@: the envelope lanes drive the pinned frontend, the
+-- module-envelope producer, the C compiler, the Java compiler and
+-- the archive readers; the hot-evaluation lane forwards to its
+-- worker; the launcher lane compiles the thin stub; the
+-- preprocessor lane runs the C preprocessor. The pure-backend
+-- route appears here NOWHERE: any token inside it fails the audit.
+pureSpawnAllow :: [(FilePath, String)]
+pureSpawnAllow =
+  [ ("native-hs/classfile-writer/PureSourceToJar.hs", "runFrontend")
+  , ("native-hs/classfile-writer/PureSourceToJar.hs", "runEnvelopeFrontend")
+  , ("native-hs/classfile-writer/PureSourceToJar.hs", "runModuleEnvelope")
+  , ("native-hs/classfile-writer/PureSourceToJar.hs", "compileCompanionCSourcesPure")
+  , ("native-hs/classfile-writer/PureSourceToJar.hs", "compileJavaSourcesPure")
+  , ("native-hs/classfile-writer/PureSourceToJar.hs", "extractJarRows")
+  , ("native-hs/classfile-writer/PureCompilerMain.hs", "buildThinLauncher")
+  , ("native-hs/classfile-writer/PureCompilerMain.hs", "runCPreprocessor")
+  , ("native-hs/classfile-writer/PureCompilerMain.hs", "runEvalCas")
+  ]
+
+-- | Attribute every source line to its enclosing top-level
+-- binding: a line starting at column zero opens a new scope named
+-- by its head word. Import declaration lines share the @import@
+-- scope.
+attributeScopes :: [String] -> [(Int, String, String)]
+attributeScopes = go "<top>" 1
+  where
+    go _ _ [] = []
+    go scope n (line : rest) =
+      let scope' = case line of
+            (c : _) | isCol0 c -> headWord line
+            _ -> scope
+      in (n, scope', line) : go scope' (n + 1) rest
+    isCol0 c =
+      (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || c == '_'
+        || c == '('
+    headWord = takeWhile isWordChar
+    isWordChar c =
+      (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c == '_'
+        || c == '\''
+
+-- | Scan one pure-path module: the violations plus the set of
+-- allowlisted sites actually observed (so a removed host-tool
+-- call forces an allowlist update instead of silently weakening
+-- the gate).
+auditPureModule :: FilePath -> FilePath -> IO ([String], [(FilePath, String)])
+auditPureModule rootDir rel = do
+  eBytes <- try (BS.readFile (rootDir </> rel)) :: IO (Either IOException BS.ByteString)
+  case eBytes of
+    Left err -> return (["missing or unreadable: " ++ rel ++ " (" ++ show err ++ ")"], [])
+    Right bytes -> case decodeNameBytesLocal bytes of
+      Nothing -> return (["not UTF-8: " ++ rel], [])
+      Just text ->
+        let scoped = attributeScopes (lines text)
+            hits =
+              [ (rel, scope)
+              | (_, scope, line) <- scoped
+              , token <- pureSpawnTokens
+              , token `isInfixOf` line
+              ]
+            violations =
+              [ rel ++ ":" ++ show n ++ " (" ++ scope ++ "): " ++ token
+              | (n, scope, line) <- scoped
+              , token <- pureSpawnTokens
+              , token `isInfixOf` line
+              , not (allowed scope token)
+              ]
+        in return (violations, hits)
+  where
+    allowed scope token
+      | scope == "import" = token == "System.Process"
+      | otherwise = (rel, scope) `elem` pureSpawnAllow
+
+-- | Walk up from a start directory until the repository marker
+-- lands, so the audit finds the source tree from any build output
+-- location holding the driver binary.
+findSourceRoot :: FilePath -> IO (Either String FilePath)
+findSourceRoot start = go (takeDirectory start) (12 :: Int)
+  where
+    marker = "native-hs/classfile-writer/PureSourceToJar.hs"
+    go _ 0 = return (Left ("source root not found above " ++ start ++ " (missing " ++ marker ++ ")"))
+    go dir n = do
+      hit <- doesFileExist (dir </> marker)
+      if hit
+        then return (Right dir)
+        else
+          let parent = takeDirectory dir
+          in if parent == dir
+            then return (Left ("source root not found above " ++ start ++ " (missing " ++ marker ++ ")"))
+            else go parent (n - 1)
+
+-- | Run the static audit as tally checks: every module present,
+-- zero violations, and every allowlisted site still live.
+pureSpawnAuditTally :: IORef Tally -> Config -> IO ()
+pureSpawnAuditTally tally cfg = do
+  rootRes <- findSourceRoot (cfgDriver cfg)
+  case rootRes of
+    Left why -> check tally ("pure-path source root: " ++ why) False
+    Right root -> do
+      forM_ purePathSources $ \rel -> do
+        exists <- doesFileExist (root </> rel)
+        check tally ("pure-path source present: " ++ rel) exists
+      scanned <- forM purePathSources (auditPureModule root)
+      let violations = concatMap fst scanned
+          hits = concatMap snd scanned
+      forM_ violations (putStrLn . ("PURE-AUDIT-VIOLATION " ++))
+      check tally ("pure path spawns zero host tools (" ++ show (length violations) ++ " violations)") (null violations)
+      forM_ pureSpawnAllow $ \pair ->
+        check tally ("allowlisted host-tool site live: " ++ show pair) (pair `elem` hits)
+
+-- ---------------------------------------------------------------------------
 -- Suite B: driver CLI end-to-end with poisoned PATH
 -- ---------------------------------------------------------------------------
 
@@ -355,6 +550,56 @@ multiMainSource = "module Main where\nimport Lib\nmain :: IO ()\nmain = putStrLn
 
 multiExpected :: String
 multiExpected = "hello-from-lib-42\n"
+
+-- | Global nullary @Int@ binder for pure-backend fixtures
+-- (top-level binders must be global for 'MstgLint').
+pureGlobalInt :: String -> MstgBinder
+pureGlobalInt name =
+  MstgBinder
+    (MstgIdent (Just "test") (Just "Pure") "v" name Nothing Nothing)
+    [MstgRep "int"]
+    (Just False)
+
+-- | Const kernel for the @--pure-jvm-backend@ leg: @k42 = 42@.
+k42PureModule :: MstgModule
+k42PureModule =
+  MstgModule "test" "K42" "jvm25" "2.2-draft" [] [] [] [] []
+    [ MBindGroup False
+        [ MstgBind
+            (pureGlobalInt "k42")
+            (MClosure "reentrant" "current" [] [] (MLit (NumberLit "int" "42")) (Just [MstgRep "int"]) Nothing)
+        ]
+    ]
+
+-- | Library-shaped module with no runnable entry: refused by entry
+-- resolution.
+kMissingEntryModule :: MstgModule
+kMissingEntryModule =
+  MstgModule "test" "NoEntry" "jvm25" "2.2-draft" [] [] [] [] []
+    [ MBindGroup False
+        [ MstgBind
+            ( MstgBinder
+                (MstgIdent (Just "test") (Just "Pure") "v" "kLifted" Nothing Nothing)
+                [MstgRep "lifted"]
+                (Just False)
+            )
+            (MThunk (MLit (NumberLit "int" "42")))
+        ]
+    ]
+
+-- | Module with two runnable entries: refused as ambiguous.
+kAmbiguousModule :: MstgModule
+kAmbiguousModule =
+  MstgModule "test" "Amb" "jvm25" "2.2-draft" [] [] [] [] []
+    [ MBindGroup True
+        [ MstgBind
+            (pureGlobalInt "kA")
+            (MClosure "reentrant" "current" [] [] (MLit (NumberLit "int" "1")) (Just [MstgRep "int"]) Nothing)
+        , MstgBind
+            (pureGlobalInt "kB")
+            (MClosure "reentrant" "current" [] [] (MLit (NumberLit "int" "2")) (Just [MstgRep "int"]) Nothing)
+        ]
+    ]
 
 -- | Run the driver with poisoned shims first on @PATH@ and report the
 -- exit code, stdout, stderr and shim hits.
@@ -520,6 +765,43 @@ suiteB tally cfg workdir = do
     (code5b, _out5b, err5b, _) <-
       runDriverPoisoned cfg workdir shimDir [srcDir </> "Invalid.mstg", "-fno-mstg-lint", "-o", outDir </> "invalid-off.jar"]
     check tally "B5 no-mstg-drive-error with -fno-mstg-lint" (not ("mstg-drive" `isInfixOf` err5b) || code5b == ExitSuccess)
+  -- B7: --pure-jvm-backend with poisoned PATH: a const kernel
+  -- links to an executable JAR with zero shim hits, and library-
+  -- shaped modules are refused before any host tool runs.
+  writeFileBytes (srcDir </> "K42.mstg") (freezeText k42PureModule)
+  let k42Jar = outDir </> "k42.jar"
+  (code7, _out7, err7, hits7) <-
+    runDriverPoisoned cfg workdir shimDir [srcDir </> "K42.mstg", "--pure-jvm-backend", "-o", k42Jar]
+  checkExitOk tally "B7 pure backend compile" code7
+  checkNoShims tally "B7 pure backend compile" hits7
+  unless (code7 == ExitSuccess) (hPutStrLn stderr ("B7 stderr: " ++ err7))
+  _ <- checkFileExists tally "B7 jar" k42Jar
+  (live7Code, live7Out, _) <-
+    if code7 == ExitSuccess then runJarLive cfg k42Jar else return (ExitFailure 1, "", "")
+  checkExitOk tally "B7 live run" live7Code
+  checkEq tally "B7 live stdout" "42\n" live7Out
+  let k42bJar = outDir </> "k42b.jar"
+  (code7x, _out7x, err7x, hits7x) <-
+    runDriverPoisoned cfg workdir shimDir [srcDir </> "K42.mstg", "--pure-jvm-backend", "-o", k42bJar]
+  checkExitOk tally "B7 repure compile" code7x
+  checkNoShims tally "B7 repure compile" hits7x
+  unless (code7x == ExitSuccess) (hPutStrLn stderr ("B7x stderr: " ++ err7x))
+  when (code7 == ExitSuccess && code7x == ExitSuccess) $ do
+    jarA <- BS.readFile k42Jar
+    jarB <- BS.readFile k42bJar
+    checkEq tally "B7 backend deterministic" jarA jarB
+  writeFileBytes (srcDir </> "NoEntry.mstg") (freezeText kMissingEntryModule)
+  writeFileBytes (srcDir </> "Amb.mstg") (freezeText kAmbiguousModule)
+  (code7b, _out7b, err7b, hits7b) <-
+    runDriverPoisoned cfg workdir shimDir [srcDir </> "NoEntry.mstg", "--pure-jvm-backend", "-o", outDir </> "noentry.jar"]
+  check tally "B7b missing entry refused" (code7b /= ExitSuccess)
+  check tally "B7b missing entry diagnostic" ("no nullary Int entry" `isInfixOf` err7b)
+  checkNoShims tally "B7b missing entry" hits7b
+  (code7c, _out7c, err7c, hits7c) <-
+    runDriverPoisoned cfg workdir shimDir [srcDir </> "Amb.mstg", "--pure-jvm-backend", "-o", outDir </> "amb.jar"]
+  check tally "B7b ambiguous entry refused" (code7c /= ExitSuccess)
+  check tally "B7b ambiguous entry diagnostic" ("ambiguous nullary Int entries" `isInfixOf` err7c)
+  checkNoShims tally "B7b ambiguous entry" hits7c
   -- B6: multi-module .bmstg compilation and linking.
   writeFileText (srcDir </> "Lib.hs") libSource
   writeFileText (srcDir </> "Main.hs") multiMainSource
@@ -672,7 +954,7 @@ suiteD tally cfg = do
       let javap = takeDirectory (cfgJava cfg) </> "javap"
       putStrLn ("running " ++ bin)
       (code, _out, err) <-
-        Process.readProcessWithExitCode bin ["--java", cfgJava cfg, "--javap", javap] ""
+        Process.readProcessWithExitCode bin ["--java", cfgJava cfg, "--javap", javap, "--boot-dir", cfgBootDocs cfg, "+RTS", "-N4", "-RTS"] ""
       checkExitOk tally "mstg-backend-bridge-check" code
       unless (code == ExitSuccess) (hPutStrLn stderr ("bridge-check stderr tail: " ++ lastLines 20 err))
       return (code == ExitSuccess)

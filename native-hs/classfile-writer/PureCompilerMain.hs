@@ -57,6 +57,7 @@ import PureSourceToJar
   , MstgDriveResult (..)
   , MstgDrivenInput (..)
   , MstgDriverRequest (..)
+  , PureJvmBackendLink (..)
   , assembleRowsWithBootCachePureBytes
   , collectClassRowsPure
   , collectJarRowsPure
@@ -64,6 +65,7 @@ import PureSourceToJar
   , compileInputsWithBootCachePureBytes
   , compileJavaSourcesPure
   , compileJstgDocsWithBootCachePureBytes
+  , compilePureJvmBackend
   , defaultMstgDriverRequest
   , driveMstgLabeled
   , emitJstgForSourcesWithPure
@@ -80,6 +82,7 @@ import PureSourceToJar
   , mstgRequestEngaged
   , parseJstgDocsPure
   , parseJstgStreamDocs
+  , pureJvmBackendFlag
   , readPrebuiltClassRowsPure
   , stageJstgDocsToEnvelopesPure
   , targetCppDefines
@@ -109,7 +112,7 @@ usageString =
     ++ " [--print-cabal-jvm-sources F.cabal]"
     ++ " [-o OUT.jar] [-odir DIR] [--make-lib-jar | -shared] [-iDIR | -i DIR]"
     ++ " [--jstg-out DIR|-] [-ddump-jstg]"
-    ++ " [--mstg-out DIR] [--bmstg-out DIR] [--opt-mstg[=PASSES]] [-ddump-mstg-raw|-ddump-mstg-core] [-ddump-mstg]"
+    ++ " [--mstg-out DIR] [--bmstg-out DIR] [--opt-mstg[=PASSES]] [-ddump-mstg-raw|-ddump-mstg-core] [-ddump-mstg] [--pure-jvm-backend]"
     ++ " [-dmstg-lint|-fno-mstg-lint] [SRC.mstg|SRC.bmstg] [-x mstg|-x bmstg]"
     ++ " [--repo-root DIR] [--help] [--version] <Src1.hs|Src1.lhs|Doc1.jstg.json|Cls1.class|Src.java|Lib.jar|-> [...]"
 
@@ -155,12 +158,13 @@ data Options = Options
   , optJvmLauncher :: !Bool
   , optOptJvm :: ![String]
   , optFrontendCotune :: !(Maybe Bool)
+  , optPureJvmBackend :: !Bool
   } deriving (Show, Eq)
 
 emptyOptions :: Options
 emptyOptions = Options False Nothing False [] Nothing [] "-O1" Nothing False
   Nothing Nothing Nothing False False True StopLink False [] Nothing False
-  "25" [] [] Nothing Nothing [] Nothing Nothing Nothing [] False [] Nothing
+  "25" [] [] Nothing Nothing [] Nothing Nothing Nothing [] False [] Nothing False
 
 -- | Env override for selective frontend co-tuning, mirroring the JVM
 -- 'SourceDriver' contract: @GHC_JVM_FRONTEND_COTUNE=1@ enables,
@@ -617,6 +621,9 @@ parseArgs = go emptyOptions
           case parseDashFFlag (drop 2 arg) of
             Left why -> Left why
             Right pair -> go (opts { optCabalFlags = pair : optCabalFlags opts }) rest
+      | arg == pureJvmBackendFlag = go (opts { optPureJvmBackend = True }) rest
+      | "--pure-jvm-backend=" `isPrefixOf` arg =
+          Left "--pure-jvm-backend takes no value"
       | "--" `isPrefixOf` arg = Left ("unknown flag: " ++ arg)
       | "-" `isPrefixOf` arg && length arg > 1 = Left ("unknown flag: " ++ arg)
       | otherwise = go
@@ -661,6 +668,27 @@ parseArgs = go emptyOptions
       | optStop opts == StopPreprocess
       , optLib opts =
           Left "cannot combine -E with --make-lib-jar"
+      | optPureJvmBackend opts
+      , optStop opts == StopPreprocess =
+          Left "cannot combine --pure-jvm-backend with -E"
+      | optPureJvmBackend opts
+      , optStop opts == StopClasses =
+          Left "cannot combine --pure-jvm-backend with -c"
+      | optPureJvmBackend opts
+      , optLib opts =
+          Left "cannot combine --pure-jvm-backend with --make-lib-jar"
+      | optPureJvmBackend opts
+      , optPrune opts =
+          Left "cannot combine --pure-jvm-backend with --prune"
+      | optPureJvmBackend opts
+      , optJvmLauncher opts =
+          Left "cannot combine --pure-jvm-backend with -fjvm-launcher"
+      | optPureJvmBackend opts
+      , isJust (optJstgOut opts) =
+          Left "cannot combine --pure-jvm-backend with --jstg-out"
+      | optPureJvmBackend opts
+      , optDumpJstg opts =
+          Left "cannot combine --pure-jvm-backend with -ddump-jstg"
       -- Split @-optP@ combinations that form @-Djvm_HOST_OS...@
       -- only after 'toCppArgs' are refused here at 'parseArgs'
       -- time (exit code 2).
@@ -2838,6 +2866,104 @@ linkEnvelopesStaged spec mCache clientCwd opts mStdin outJar = do
                         Left why -> return (Left (JobFailed why))
                         Right () -> return (Right (Nothing, isJust mCacheQ))
 
+-- | Link MSTG-phase inputs through the pure JVM backend
+-- ('compilePureJvmBackend'): @.mstg@\/@.bmstg@\/@.jstg@ inputs
+-- (plus @-@ with an @-x@ override) drive through the unified
+-- pipeline and link straight to the output JAR. Any envelope or
+-- rows input (@.hs@, @.c@, @.class@, @.java@, @.jar@, @.cabal@,
+-- directories, class-path entries) is refused: those lanes need
+-- host tools, which never run on this path.
+runPureJvmBackendJob
+  :: Options
+  -> Maybe BS.ByteString
+  -> FilePath
+  -> FilePath
+  -> IO (Either JobError (Maybe BS.ByteString, Bool))
+runPureJvmBackendJob opts mStdin clientCwd outJar = do
+  case positionalBad of
+    (bad : _) ->
+      return
+        ( Left
+            ( JobFailed
+                ( "pure jvm-backend: unsupported input with "
+                    ++ pureJvmBackendFlag
+                    ++ ": "
+                    ++ bad
+                )
+            )
+        )
+    [] -> case extraBad of
+      Just why -> return (Left (JobFailed why))
+      Nothing -> do
+        fileResult <- forM fileInputs readOne
+        case sequence fileResult of
+          Left why -> return (Left (JobFailed why))
+          Right fileEntries -> case stdinEntry of
+            Left why -> return (Left (JobFailed why))
+            Right stdinEntries -> do
+              case compilePureJvmBackend (mstgRequestOf opts) (stdinEntries ++ fileEntries) of
+                Left why -> return (Left (JobFailed why))
+                Right link -> do
+                  let dumpDir = case takeDirectory outJar of
+                        "" -> clientCwd
+                        d -> d
+                  outResult <- writeMstgOutputs opts dumpDir (pjblDrive link)
+                  case outResult of
+                    Left why -> return (Left (JobFailed why))
+                    Right _ -> do
+                      wRes <- writeJarBytesEither outJar (pjblJar link)
+                      case wRes of
+                        Left why -> return (Left (JobFailed why))
+                        Right () -> return (Right (Nothing, False))
+  where
+    kindOf = inputKindOf opts
+    positionalBad =
+      [p | p <- optSources opts, p /= "-", kindOf p `notElem` ["mstg", "bmstg", "jstg"]]
+    extraBad
+      | not (null (optJvmCp opts)) =
+          Just
+            ("pure jvm-backend: -fjvm-cp needs the envelope link (refused with "
+              ++ pureJvmBackendFlag
+              ++ ")")
+      | not (null (optCabalFiles opts)) =
+          Just
+            ("pure jvm-backend: .cabal inputs need the envelope link (refused with "
+              ++ pureJvmBackendFlag
+              ++ ")")
+      | otherwise = Nothing
+    fileInputs = [p | p <- optSources opts, p /= "-"]
+    stdinEntry = case ("-" `elem` optSources opts, mStdin, kindOf "-") of
+      (False, _, _) -> Right [] :: Either String [(FilePath, BS.ByteString, InputFormat)]
+      (True, Just bs, "mstg") -> Right [("stdin", bs, InMstg)]
+      (True, Just bs, "bmstg") -> Right [("stdin", bs, InBmstg)]
+      (True, Just bs, "jstg") -> Right [("stdin", bs, InJstg)]
+      (True, Just _, other) ->
+        Left
+          ("pure jvm-backend: stdin needs -x mstg|bmstg|jstg with "
+            ++ pureJvmBackendFlag
+            ++ " (got -x "
+            ++ other
+            ++ ")")
+      (True, Nothing, _) ->
+        Left "pure jvm-backend: no stdin bytes provided for stdin"
+    readOne p = do
+      bytesResult <- try (BS.readFile p) :: IO (Either IOException BS.ByteString)
+      case bytesResult of
+        Left err ->
+          return
+            ( Left ("pure jvm-backend: cannot read input " ++ p ++ ": " ++ show err) ::
+                Either String (FilePath, BS.ByteString, InputFormat)
+            )
+        Right bs
+          | kindOf p == "jstg" -> return (Right (p, bs, InJstg))
+          | otherwise -> case resolveMstgFormat opts p of
+              Left why ->
+                return
+                  ( Left ("pure jvm-backend: cannot resolve MSTG input format: " ++ why) ::
+                      Either String (FilePath, BS.ByteString, InputFormat)
+                  )
+              Right fmt -> return (Right (p, bs, fmt))
+
 -- | Link through 'JarLink': @.hs@/@.lhs@ files go through the
 -- frontend, @.jstg@/@.jstg.json@ files and stdin @-@ enter at
 -- 'Jstg', @.mstg@/@.bmstg@ files (or @-x mstg@\/@-x bmstg@
@@ -2942,10 +3068,12 @@ runLinkJob spec mCache clientCwd opts mStdin = do
                           return (Left (JobFailed ("cannot resolve launcher output paths: " ++ show err)))
                         Right (absJarPath, absExePath) -> do
                           linkResult <-
-                            if hasRows || optLib opts || hasExtra || hasCabal || hasHsOverride
-                              then linkRowsMode spec mCache clientCwd opts mStdin absJarPath
-                                javaFiles cabalClassPairs jarInputs classPaths
-                              else linkEnvelopesMode spec mCache clientCwd opts mStdin absJarPath
+                            if optPureJvmBackend opts
+                              then runPureJvmBackendJob opts mStdin clientCwd absJarPath
+                              else if hasRows || optLib opts || hasExtra || hasCabal || hasHsOverride
+                                then linkRowsMode spec mCache clientCwd opts mStdin absJarPath
+                                  javaFiles cabalClassPairs jarInputs classPaths
+                                else linkEnvelopesMode spec mCache clientCwd opts mStdin absJarPath
                           case linkResult of
                             Left err -> return (Left err)
                             Right ok
@@ -3175,8 +3303,17 @@ runDirectCli args = do
       hPutStrLn stderr usageString
       exitWith (ExitFailure 2)
     Right opts
-      -- The Cabal query flag needs no repository chain.
+      -- The Cabal query flag and --pure-jvm-backend need no repository chain or host tools.
       | isJust (optPrintCabal opts) -> runJobCli (runPrintCabalJob opts)
+      | optPureJvmBackend opts -> do
+          let inputs = optSources opts
+              outJar = case optOut opts of
+                Just out -> out
+                Nothing -> defaultOutputJar inputs
+          stdinResult <- readStdinInput inputs
+          case stdinResult of
+            Left why -> die why
+            Right mStdin -> runJobCli (runPureJvmBackendJob opts mStdin "." outJar)
       | otherwise -> do
           rootResult <- findRepoRoot (optRepoRoot opts)
           case rootResult of

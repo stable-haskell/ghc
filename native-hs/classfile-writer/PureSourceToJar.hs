@@ -14,6 +14,13 @@
 --
 -- Only pinned boot packages (@base@, @bytestring@, @directory@,
 -- @filepath@, @process@) plus the sibling pure modules are used.
+-- The MSTG 3.0 pure JVM backend ('compilePureJvmBackend' plus
+-- 'jvmLinkDrivenModules', over the 'MstgToJvmClass.jvmCompileModules'
+-- bridge linker,) drives @.mstg@\/@.bmstg@\/@.jstg@ inputs
+-- through the unified driver pipeline and links the driven
+-- modules straight to an executable JAR, again with no host tool
+-- on the path (see the static audit in
+-- @MstgPhase0CutoverCheck@).
 module PureSourceToJar
   ( PureSourceToJarSpec (..)
   , compileSourceToJarPureBytes
@@ -70,11 +77,17 @@ module PureSourceToJar
   , MstgDrivenInput (..)
   , MstgDriveResult (..)
   , driveMstgLabeled
+  -- MSTG 3.0 pure JVM backend (@--pure-jvm-backend@, INV-COMP-006).
+  , pureJvmBackendFlag
+  , PureJvmBackendLink (..)
+  , compilePureJvmBackend
+  , jvmLinkDrivenModules
+  , resolvePureJvmEntry
   ) where
 
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, SomeException, bracket, try)
-import Control.Monad (forM)
+import Control.Monad (foldM, forM)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sort)
@@ -106,10 +119,29 @@ import Jstg.Ast
   )
 import Jstg.Json (JVal (..), parseJson)
 import JstgWriter (writeAstDocBytes)
-import MstgAst (MstgModule (mstgName), jvm25Profile)
+import MstgAst
+  ( MstgBind (..)
+  , MstgBinder (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgModule (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  , jvm25Profile
+  )
 import MstgBridge (toJstgDoc)
 import MstgCodec (freezeBinary, freezeText, utf8ToString)
-import MstgDriverPipeline (InputFormat (..), decodeDriverInput, resolvePasses)
+import MstgDriverPipeline
+  ( DrivenModule (..)
+  , DriverOptions (..)
+  , InputFormat (..)
+  , decodeDriverInput
+  , defaultDriverOptions
+  , drivenToJstg
+  , resolvePasses
+  , runDriverOpt
+  )
+import MstgToJvmClass (JvmProgram (..), jvmAssembleJar, jvmCompileDoc, jvmMainClass)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, runMstgPipeline)
 import EnvelopePackager
@@ -2401,3 +2433,196 @@ writeModuleArtifactDisk dir key bytes = do
           tmp = path ++ ".tmp"
       BS.writeFile tmp bytes
       renameFile tmp path
+
+-- ------------------------------------------------- MSTG 3.0 pure JVM backend
+
+-- | The driver flag selecting the pure JVM backend: MSTG-phase
+-- inputs are driven through the unified pipeline and linked
+-- straight to an executable JAR with no host tool on the path.
+-- Shared with the driver CLI so both sides accept the identical
+-- spelling.
+pureJvmBackendFlag :: String
+pureJvmBackendFlag = "--pure-jvm-backend"
+
+-- | One linked pure-backend program: the executable JAR bytes, the
+-- binary name of the entry main class (the jar manifest
+-- @Main-Class@), the linked module names in link order (entry
+-- module first), and the driven artifacts the output flags
+-- request (@--mstg-out@\/@--bmstg-out@\/dumps).
+data PureJvmBackendLink = PureJvmBackendLink
+  { pjblJar :: !BS.ByteString
+  , pjblMainClass :: !String
+  , pjblModules :: ![String]
+  , pjblDrive :: !MstgDriveResult
+  } deriving (Show, Eq)
+
+-- | Resolve the runnable entry of one driven module: the unique
+-- top-level nullary @Int@ closure. Zero or ambiguous candidates
+-- are refused, so a library-shaped module can never silently gain
+-- a main.
+resolvePureJvmEntry :: MstgModule -> Either String String
+resolvePureJvmEntry mm =
+  case
+    [ miName (binderIdent binder)
+    | MBindGroup _ binds <- mstgItems mm
+    , MstgBind binder rhs <- binds
+    , isEntry binder rhs
+    ] of
+    [entry] -> Right entry
+    [] ->
+      Left
+        ( "pure jvm-backend: no nullary Int entry in module "
+            ++ mstgName mm
+            ++ " (want exactly one nullary Int closure)"
+        )
+    names ->
+      Left
+        ( "pure jvm-backend: ambiguous nullary Int entries in module "
+            ++ mstgName mm
+            ++ ": "
+            ++ intercalate "," names
+        )
+  where
+    isEntry binder rhs = case rhs of
+      MClosure _ _ _ [] _ (Just [rep]) _ ->
+        binderReps binder == [MstgRep "int"] && repSpelling rep == "int"
+      _ -> False
+
+-- | Multi-module JVM link over driven MSTG modules: every unit
+-- lowers through 'MstgBridge.toJstgDoc' and compiles through the
+-- single-module JVM emitter, and the class rows merge
+-- deterministically into one program. The first unit carries the
+-- entry: its main class becomes the program main (and hence the
+-- jar manifest @Main-Class@). Same-named classes with differing
+-- bytes are refused; byte-identical duplicates (shared runtime
+-- data classes) merge silently.
+jvmLinkDrivenModules :: [(MstgModule, String, [Integer])] -> Either String JvmProgram
+jvmLinkDrivenModules [] = Left "pure jvm-backend: no modules to link"
+jvmLinkDrivenModules units = do
+  progs <- mapM compileOne units
+  mergeJvmPrograms progs
+  where
+    compileOne (mm, entry, args) = do
+      doc <- withModuleLabel mm (toJstgDoc mm)
+      jvmCompileDoc doc entry args
+    withModuleLabel mm =
+      either (Left . (("pure jvm-backend (" ++ mstgName mm ++ "): ") ++)) Right
+
+-- | Deterministic program merge: entry order wins for the main
+-- class, rows merge by binary name.
+mergeJvmPrograms :: [JvmProgram] -> Either String JvmProgram
+mergeJvmPrograms [] = Left "pure jvm-backend: no programs to merge"
+mergeJvmPrograms [prog] = Right prog
+mergeJvmPrograms (first : rest) = foldM mergeTwo first rest
+  where
+    mergeTwo acc prog = do
+      rows <- foldM insertRow (jvmClasses acc) (jvmClasses prog)
+      Right acc {jvmClasses = rows}
+    insertRow accRows (name, bytes) = case lookup name accRows of
+      Nothing -> Right (accRows ++ [(name, bytes)])
+      Just prev
+        | prev == bytes -> Right accRows
+        | otherwise ->
+            Left ("pure jvm-backend: conflicting class bytes for " ++ name)
+
+-- | Drive MSTG-phase inputs and link them straight to an
+-- executable JAR: decode ('decodeDriverInput'), fail-closed lint,
+-- selected passes ('runDriverOpt'), lowering ('drivenToJstg'),
+-- entry resolution, JVM emission ('jvmLinkDrivenModules') and jar
+-- assembly. Pure Haskell plus the archive writer: no host tool
+-- runs on this path by construction (see the static audit in
+-- @MstgPhase0CutoverCheck@).
+compilePureJvmBackend
+  :: MstgDriverRequest
+  -> [(FilePath, BS.ByteString, InputFormat)]
+  -> Either String PureJvmBackendLink
+compilePureJvmBackend req labeled = do
+  triples <- mapM driveOne labeled
+  let mods = [mstgName (drivenPost driven) | (driven, _, _) <- triples]
+  case nub mods == mods of
+    False -> Left "pure jvm-backend: duplicate module across MSTG documents"
+    True -> do
+      units <- mapM toUnit triples
+      ordered <- orderEntryFirst units
+      prog <- jvmLinkDrivenModules ordered
+      jar <- withNoLabel (jvmAssembleJar prog)
+      Right
+        ( PureJvmBackendLink
+            jar
+            (jvmMainClass prog)
+            [mstgName mm | (mm, _, _) <- ordered]
+            (driveArtifacts triples)
+        )
+  where
+    -- The pipeline options mirror 'driveMstgLabeled' exactly: an
+    -- absent @--opt-mstg@ flag means identity lowering (zero
+    -- passes), and lint stays fail-closed exactly when requested.
+    drvOpts =
+      defaultDriverOptions
+        { drvOptPasses = case mdrOptPasses req of
+            Nothing -> Just (Just [])
+            Just sel -> Just sel
+        , drvLint = mdrLint req
+        , drvTarget = jvm25Profile
+        }
+    driveOne (label, bytes, format) = do
+      pre <- withLabel label (decodeDriverInput jvm25Profile format bytes)
+      _ <- case mdrLint req of
+        True -> withLintLabel label (lintModule pre)
+        False -> Right ()
+      driven <- case runDriverOpt drvOpts pre of
+        Left errs -> Left (label ++ ": " ++ renderLintErrors errs)
+        Right driven -> Right driven
+      doc <- withLabel label (drivenToJstg driven)
+      entry <- withLabel label (resolvePureJvmEntry (drivenPost driven))
+      Right (driven, doc, entry)
+    toUnit (driven, _doc, entry) =
+      Right (mstgName (drivenPost driven), drivenPost driven, entry)
+    orderEntryFirst units = case units of
+      [] -> Left "pure jvm-backend: no modules to link"
+      [(_, mm, entry)] -> Right [(mm, entry, [])]
+      _ -> case [u | u@(name, _, _) <- units, name == "Main"] of
+        [(_, mm, entry)] ->
+          Right
+            ((mm, entry, []) : [(m, e, []) | (n, m, e) <- units, n /= "Main"])
+        _ ->
+          Left
+            "pure jvm-backend: multi-module link wants exactly one Main module carrying the entry"
+    driveArtifacts triples =
+      MstgDriveResult
+        [ MstgDrivenInput
+            (mstgName (drivenPost driven))
+            (writeAstDocBytes doc)
+            (if hasMstgOut then freezeText (drivenPost driven) else BS.empty)
+            (if hasBmstgOut then freezeBinary (drivenPost driven) else BS.empty)
+            (if mdrDumpRaw req then freezeText (drivenPre driven) else BS.empty)
+        | (driven, doc, _entry) <- triples
+        ]
+        [ (mstgName (drivenPost driven) <.> "mstg", freezeText (drivenPost driven))
+        | (driven, _, _) <- triples
+        , hasMstgOut
+        ]
+        [ (mstgName (drivenPost driven) <.> "bmstg", freezeBinary (drivenPost driven))
+        | (driven, _, _) <- triples
+        , hasBmstgOut
+        ]
+        ( [ (mstgName (drivenPost driven) <.> "dump-mstg-raw", freezeText (drivenPre driven))
+          | (driven, _, _) <- triples
+          , mdrDumpRaw req
+          ]
+            ++ [ (mstgName (drivenPost driven) <.> "dump-mstg", freezeText (drivenPost driven))
+               | (driven, _, _) <- triples
+               , mdrDump req
+               ]
+        )
+      where
+        hasMstgOut = case mdrMstgOut req of
+          Nothing -> False
+          Just _ -> True
+        hasBmstgOut = case mdrBmstgOut req of
+          Nothing -> False
+          Just _ -> True
+    withLabel label = either (Left . ((label ++ ": ") ++)) Right
+    withLintLabel label =
+      either (Left . (((label ++ ": ") ++) . renderLintErrors)) Right
+    withNoLabel = either (Left . (("pure jvm-backend: " ++) )) Right
