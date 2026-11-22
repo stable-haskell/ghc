@@ -178,7 +178,11 @@ public final class KillThreadOps {
       }
       throw new IllegalArgumentException("killThread#: cross-scheduler kill refused");
     }
-    HsException ex = new HsException(HsException.USER, exceptionClosure);
+    // Wave 29Z: reuse the target's fiber-private USER wrapper for a repeated
+    // payload (async/cancel rounds rethrow one closure per iteration) instead
+    // of allocating a fresh HsException per kill; wrapper identity is
+    // unobservable (handlers receive the payload, never the wrapper).
+    HsException ex = target.wrapUserException(exceptionClosure);
     if (sender == target) {
       String ack = senderSched.throwTo(sender, target, ex);
       if ("dead".equals(ack)) {

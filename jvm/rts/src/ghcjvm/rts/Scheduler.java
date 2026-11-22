@@ -1803,6 +1803,53 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Wave 29Z single-cap direct resource wake (timer cancel-before-fire and
+   * relatives). Same gate as {@link #postHandoffWake} — sole capability,
+   * owning carrier dispatching, empty inbox, no migration, fiber {@code
+   * BLOCKED} with matching token on {@code blocker} — but the caller has
+   * already settled the wait (edge cancelled, queue removed) and only needs
+   * the detach + requeue without a {@link MessageWakeup} allocation or an
+   * inbox/drain round-trip. Caller holds {@link RtsLock#LOCK}; effects
+   * mirror the owner {@code applyWake} detach exactly (clear, {@code READY},
+   * throwTo-edge unlink, enqueue). Returns false when the gate does not hold
+   * (caller runs the exact message fallback); never fails closed.
+   */
+  boolean tryDirectWakeLocked(Fiber fiber, Object token, Blocker blocker) {
+    if (fiber == null || token == null || blocker == null) {
+      return false;
+    }
+    if (fiber.scheduler != this) {
+      return false;
+    }
+    int id = fiber.capId;
+    if (id < 0 || id >= caps.size()) {
+      return false;
+    }
+    Capability c = caps.get(id);
+    if (!recordTrace
+        && caps.size() == 1
+        && RtsSwitchPoints.isSingleCapability()
+        && (fastRuntimeAtInit || isFastRuntime())
+        && c.carrier == Thread.currentThread()
+        && c.dispatchingFiber != null
+        && c.inbox.isEmpty()
+        && !c.inboxPending
+        && pendingMigrationCount == 0
+        && fiber.state == FiberState.BLOCKED
+        && fiber.waitToken == token
+        && fiber.blockedOn == blocker) {
+      Object b = fiber.blockedOn;
+      fiber.blockedOn = null;
+      fiber.waitToken = null;
+      fiber.state = FiberState.READY;
+      unlinkThrowToWaiter(b, fiber);
+      enqueueLocked(fiber);
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Apply one inbox message on {@code self}, or forward when {@code target.capId}
    * no longer names {@code self} (WE-3 migrate rule). Forward appends at the
    * tail so successive forwards preserve per-fiber FIFO (Addition B.1 / O2R-6).

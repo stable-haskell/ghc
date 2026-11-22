@@ -1983,6 +1983,24 @@ public final class Fiber implements Stack {
    * @return cancel token (the {@code edge} object)
    */
   public static Object park(Fiber fiber, Blocker blocker, WaitEdge edge) {
+    return parkImpl(fiber, blocker, edge, false);
+  }
+
+  /**
+   * Wave 29Z lock-held park for hot resource paths ({@link MVar} contended
+   * park, {@link TimerService} arm) whose callers already hold {@link
+   * RtsLock#LOCK} across re-check → link → BLOCKED. Identical to {@link
+   * #park} except the throwTo-replacement prune runs inline instead of
+   * re-acquiring the already-held global monitor (one fewer reentrant
+   * enter/exit per park on the single-cap ping-pong/timeout paths).
+   * Callers must hold {@link RtsLock#LOCK}; all other contracts match
+   * {@link #park} exactly.
+   */
+  static Object parkResourceLocked(Fiber fiber, Blocker blocker, WaitEdge edge) {
+    return parkImpl(fiber, blocker, edge, true);
+  }
+
+  private static Object parkImpl(Fiber fiber, Blocker blocker, WaitEdge edge, boolean lockHeld) {
     if (fiber == null || blocker == null || edge == null) {
       throw new NullPointerException("park(fiber, blocker, edge)");
     }
@@ -2027,9 +2045,16 @@ public final class Fiber implements Stack {
           owner != null
               ? owner.throwToWaitIndex
               : (fiber.scheduler != null ? fiber.scheduler.throwToWaitIndex : null);
-      synchronized (RtsLock.LOCK) {
+      if (lockHeld) {
         Scheduler.pruneReplacedThrowToWait(fiber, blocker, newIndex);
+      } else {
+        synchronized (RtsLock.LOCK) {
+          Scheduler.pruneReplacedThrowToWait(fiber, blocker, newIndex);
+        }
       }
+    } else if (lockHeld) {
+      Scheduler.pruneReplacedThrowToWait(fiber, blocker, null);
+      fiber.lastThrowToWaitIndex = null;
     } else {
       synchronized (RtsLock.LOCK) {
         Scheduler.pruneReplacedThrowToWait(fiber, blocker, null);
@@ -2640,12 +2665,27 @@ public final class Fiber implements Stack {
    * reuse never crosses fiber termination (INV-HEAP-002).
    */
   public int raiseUser(Object payload) {
+    return raise(wrapUserException(payload));
+  }
+
+  /**
+   * Wave 29Z target-side {@code USER} wrapper reuse without raising: returns
+   * the fiber-private cached wrapper when it already wraps the identical
+   * payload object ({@code ==}), else allocates one fresh wrapper and caches
+   * it. Lets the same-scheduler {@code throwTo}/{@code killThread#} path
+   * reuse the target's wrapper for a repeated payload (the {@code async}
+   * round rethrows one {@code UserInterrupt} closure per iteration) instead
+   * of allocating a fresh {@code HsException} per delivery. Wrapper identity
+   * is unobservable (handlers receive {@link HsException#payload()}, never
+   * the wrapper); the cell is scrubbed at termination (INV-HEAP-002).
+   */
+  HsException wrapUserException(Object payload) {
     HsException c = cachedUserException;
     if (c == null || c.payload() != payload) {
       c = new HsException(HsException.USER, payload);
       cachedUserException = c;
     }
-    return raise(c);
+    return c;
   }
 
   /**

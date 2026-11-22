@@ -340,7 +340,9 @@ public final class TimerService {
     if (delayMs <= 0) {
       boolean settled = false;
       synchronized (RtsLock.LOCK) {
-        Fiber.park(fiber, h, edge);
+        // Wave 29Z: already under RtsLock.LOCK; lock-held park skips the
+        // reentrant monitor round-trip on every timeout arm.
+        Fiber.parkResourceLocked(fiber, h, edge);
         note("timer-arm");
         if (!h.cancelled && h.edge.tryAwake()) {
           removeHandle(h);
@@ -354,7 +356,9 @@ public final class TimerService {
       return h;
     }
     synchronized (RtsLock.LOCK) {
-      Fiber.park(fiber, h, edge);
+      // Wave 29Z: already under RtsLock.LOCK; lock-held park skips the
+      // reentrant monitor round-trip on every timeout arm.
+      Fiber.parkResourceLocked(fiber, h, edge);
       note("timer-arm");
     }
     return h;
@@ -383,6 +387,8 @@ public final class TimerService {
    */
   public boolean cancel(Handle h) {
     TimerService svc = h.service;
+    Fiber f = h.fiber;
+    Scheduler s = f != null ? f.scheduler : null;
     synchronized (RtsLock.LOCK) {
       if (!h.cancelSelf()) {
         return false;
@@ -391,6 +397,16 @@ public final class TimerService {
         svc.removeHandle(h);
       }
       note("timer-cancel");
+      // Wave 29Z: single-cap cancel-before-fire direct wake. The edge is
+      // already settled (CANCELLED) and the deadline queue entry removed, so
+      // when the cancelling carrier is the sole capability's owner with an
+      // empty inbox, detach + requeue inline: zero MessageWakeup allocation
+      // and no inbox/drain round-trip per timeout cancel (every cancelRound
+      // iteration). Otherwise the exact message fallback below applies.
+      if (svc != null && s != null && s.timers() == svc && s.tryDirectWakeLocked(f, h.edge, h)) {
+        svc.pruneEdgeLocked(h.edge);
+        return true;
+      }
     }
     postWake(h);
     return true;

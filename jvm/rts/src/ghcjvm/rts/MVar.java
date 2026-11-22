@@ -1711,7 +1711,9 @@ public final class MVar implements Blocker {
     linkingInto = null;
     linkingReader = reader;
     try {
-      Fiber.park(f, this, edge);
+      // Wave 29Z: this method runs under RtsLock.LOCK + the per-MVar monitor,
+      // so the lock-held park skips one reentrant monitor round-trip per hop.
+      Fiber.parkResourceLocked(f, this, edge);
     } finally {
       linkingInto = null;
       linkingReader = false;
