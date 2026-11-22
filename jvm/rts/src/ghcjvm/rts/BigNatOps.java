@@ -6623,6 +6623,33 @@ public final class BigNatOps {
     return raw == eff;
   }
 
+  /**
+   * W34U-divmod: zero-box unsigned {@code |a|} vs {@code |b|} with
+   * caller-provided effective limb counts (no re-walk). The counts use the
+   * {@link #magEffOfValid} convention ({@code 0} for zero, {@code 1} for
+   * {@code IS} or single-limb, else the trimmed limb count), so callers
+   * that already measured both sides skip up to four {@code effLen} walks.
+   * Exactly mirrors {@link #compareMagCons} (same small/equal-length/top-
+   * down-limb decision tree over the same limb readers).
+   */
+  private static int compareMagEff(Con a, int aEff, Con b, int bEff) {
+    if (aEff <= 1 && bEff <= 1) {
+      return Long.compareUnsigned(intSmallMagOfValid(a), intSmallMagOfValid(b));
+    }
+    if (aEff != bEff) {
+      return aEff < bEff ? -1 : 1;
+    }
+    long[] al = readMagLimbsNoCopy(a, aEff);
+    long[] bl = readMagLimbsNoCopy(b, bEff);
+    for (int i = aEff - 1; i >= 0; i--) {
+      int c = Long.compareUnsigned(al[i], bl[i]);
+      if (c != 0) {
+        return c;
+      }
+    }
+    return 0;
+  }
+
   /** Zero-box signed comparison of two valid Cons. */
   private static int compareIntCons(Con a, Con b) {
     int aSign = intSignOfValid(a);
@@ -7588,7 +7615,8 @@ public final class BigNatOps {
       minu = null;
       subt = null;
     } else {
-      int cmp = compareMagCons(a, b);
+      // W34U-divmod: an/bn already measured above (no re-walk).
+      int cmp = compareMagEff(a, an, b, bn);
       if (cmp == 0) {
         return newIS(f, 0L, infoIS);
       }
@@ -7972,6 +8000,23 @@ public final class BigNatOps {
   private static Con[] oneSubAttempt(Fiber f, long[] ma, int aEff, long[] mb, int bEff,
       int aSign, int bSign, int need, boolean floor,
       Info infoIS, Info infoIP, Info infoIN) {
+    // W34U-divmod: top-limb pre-gate. The caller established |a| > |b| with
+    // aEff <= bEff + 1; |a| < 2|b| (the only success shape) then requires
+    // aTop <= 2*bTop at equal lengths (bTop < 0 signed implies it), or
+    // aTop == 1 with bTop < 0 at aEff == bEff + 1. Anything else provably
+    // misses, so skip the subMag allocation and fall through to Knuth.
+    // Equality at the bound still runs the exact subtract below.
+    long aTop = ma[aEff - 1];
+    long bTop = mb[bEff - 1];
+    boolean maybe;
+    if (aEff <= bEff) {
+      maybe = bTop < 0L || Long.compareUnsigned(aTop, bTop << 1) <= 0;
+    } else {
+      maybe = aTop == 1L && bTop < 0L;
+    }
+    if (!maybe) {
+      return null;
+    }
     long[] d = subMag(ma, aEff, mb, bEff);
     int dEff = effectiveLength(d, aEff);
     if (dEff == 0 || compareLimbs(d, dEff, mb, bEff) >= 0) {
@@ -7996,7 +8041,11 @@ public final class BigNatOps {
     if (bSign == 0) {
       return null;
     }
-    int cmp = compareMagCons(a, b);
+    // W34U-divmod: measure both magnitudes once; the compare and the
+    // single-subtract attempt below share them (no re-walk).
+    int aEff = intMagLenOfNonZero(a);
+    int bEff = intMagLenOfNonZero(b);
+    int cmp = compareMagEff(a, aEff, b, bEff);
     if (cmp < 0) {
       Con r = null;
       if ((need & NEED_R) != 0) {
@@ -8019,8 +8068,6 @@ public final class BigNatOps {
     // magnitudes at most 2 limbs stay on the zero-box scalar legs below, so
     // the attempt only runs when at least one side exceeds them.
     {
-      int aEff = intMagLenOfNonZero(a);
-      int bEff = intMagLenOfNonZero(b);
       if ((aEff > 2 || bEff > 2) && aEff <= bEff + 1) {
         Con[] one = oneSubAttempt(f, readMagLimbsNoCopy(a, aEff), aEff,
             readMagLimbsNoCopy(b, bEff), bEff, aSign, bSign, need, false,
@@ -8047,7 +8094,11 @@ public final class BigNatOps {
     if (bSign == 0) {
       return null;
     }
-    int cmp = compareMagCons(a, b);
+    // W34U-divmod: measure both magnitudes once; the compare and the
+    // single-subtract attempt below share them (no re-walk).
+    int aEff = intMagLenOfNonZero(a);
+    int bEff = intMagLenOfNonZero(b);
+    int cmp = compareMagEff(a, aEff, b, bEff);
     if (cmp < 0) {
       if (aSign == 0) {
         Con q = (need & NEED_Q) != 0 ? newIS(f, 0L, infoIS) : null;
@@ -8066,7 +8117,6 @@ public final class BigNatOps {
       Con q = (need & NEED_Q) != 0 ? newIS(f, -1L, infoIS) : null;
       Con r = null;
       if ((need & NEED_R) != 0) {
-        int bEff = intMagLenOfNonZero(b);
         r = bEff <= 4
             ? subMag4(f, b, a, bSign, infoIS, infoIP, infoIN)
             : subMagWide(f, b, a, bSign, bEff, infoIS, infoIP, infoIN);
@@ -8087,8 +8137,6 @@ public final class BigNatOps {
     // most 2 limbs stay on the zero-box scalar legs below, so the attempt
     // only runs when at least one side exceeds them.
     {
-      int aEff = intMagLenOfNonZero(a);
-      int bEff = intMagLenOfNonZero(b);
       if ((aEff > 2 || bEff > 2) && aEff <= bEff + 1) {
         Con[] one = oneSubAttempt(f, readMagLimbsNoCopy(a, aEff), aEff,
             readMagLimbsNoCopy(b, bEff), bEff, aSign, bSign, need, true,
@@ -12046,8 +12094,10 @@ public final class BigNatOps {
       int pSign = pEff == 0 ? 0 : aSign * bSign;
       return addMagToLimbs(pSign, q, pEff, cd, is, ip, in);
     }
-    long[] ma = magLimbsCons(ca);
-    long[] mb = magLimbsCons(cb);
+    // W34U-divmod: zero-copy magnitude views (mulLimbs only reads its
+    // inputs; the wide leg skips two magLimbsCons clones + effLen walks).
+    long[] ma = readMagLimbsNoCopy(ca, an);
+    long[] mb = readMagLimbsNoCopy(cb, bn);
     long[] p = mulLimbs(ma, an, mb, bn);
     int pEff = p.length;
     while (pEff > 0 && p[pEff - 1] == 0L) {
@@ -12929,10 +12979,87 @@ public final class BigNatOps {
     } else if (sa == 0) {
       c = 0;
     } else {
-      int mc = compareMagCons(ca, cb);
+      // W34U-divmod: measured magnitudes feed the fused compare (no re-walk).
+      int mc = compareMagEff(ca, intMagLenOfNonZero(ca), cb, intMagLenOfNonZero(cb));
       c = sa > 0 ? mc : -mc;
     }
     return evalCmp(c, cmpOp);
+  }
+
+  /**
+   * W34U-divmod: one-entry {@code quotRem -> divMod} reuse for the
+   * {@code $jvmDirect} pair. The {@code checkPair} hot loop (and every
+   * {@code quotRem}/{@code divMod} law-check sequence) evaluates the
+   * truncating pair immediately before the flooring pair on the same
+   * operand objects; the floor result derives from the trunc result with
+   * one increment plus one same-sign add instead of a second full
+   * division. Keyed by unwrapped-{@code Con} identity (both helpers
+   * unwrap deterministically, so thunk-carried operands match too) in a
+   * {@link ThreadLocal} (never shared across threads; a stale entry only
+   * misses). Only successful results are stored; every miss, exact
+   * division, same-sign pair, or missing {@link Info} falls through to
+   * the normal path, so behavior is bit-identical including
+   * allocation-limit charges (both results are charged exactly like the
+   * limb legs charge them, with the same identity-skip).
+   */
+  private static final class QuotRemReuse {
+    Con a;
+    Con b;
+    Con q;
+    Con r;
+  }
+
+  private static final ThreadLocal<QuotRemReuse> QUOTREM_REUSE =
+      ThreadLocal.withInitial(QuotRemReuse::new);
+
+  private static void storeQuotRemReuse(Con a, Con b, Con q, Con r) {
+    QuotRemReuse re = QUOTREM_REUSE.get();
+    re.a = a;
+    re.b = b;
+    re.q = q;
+    re.r = r;
+  }
+
+  /**
+   * Flooring pair from the cached truncating pair for the same operands
+   * (see {@link QuotRemReuse}), or {@code null} to run the normal path.
+   * Mirrors the {@code floorKnuthScalarCon}/{@code floorKnuthCon}/
+   * {@code floorShortCon} sign adjustment exactly: exact division and
+   * same-sign operands answer the cached pair unchanged; differing signs
+   * with a non-zero remainder answer {@code q - 1} (sign {@code -1},
+   * magnitude {@code |q| + 1}) and {@code r + d} (divisor sign,
+   * magnitude {@code |d| - |r|}).
+   */
+  private static UnboxedRet.RetRR divModFromQuotRem(
+      Fiber f, Con ca, Con cb) {
+    QuotRemReuse re = QUOTREM_REUSE.get();
+    if (re.q == null || re.r == null || re.a != ca || re.b != cb) {
+      return null;
+    }
+    Con q = re.q;
+    Con r = re.r;
+    int rs = intSignOfValid(r);
+    int sa = intSignOfValid(ca);
+    int sb = intSignOfValid(cb);
+    if (rs == 0 || sa == sb) {
+      chargeDirect(f, q, ca, cb);
+      chargeDirect(f, r, ca, cb);
+      return new UnboxedRet.RetRR(q, r);
+    }
+    Info is = directInfo(ca, cb, 1);
+    Info ip = directInfo(ca, cb, 2);
+    Info in = directInfo(ca, cb, 3);
+    if (is == null || ip == null || in == null) {
+      return null;
+    }
+    long[] qm = addOneMag(readMagLimbsNoCopy(q, magEffOfValid(q)));
+    long[] mm = subMag(readMagLimbsNoCopy(cb, magEffOfValid(cb)), magEffOfValid(cb),
+        readMagLimbsNoCopy(r, magEffOfValid(r)), magEffOfValid(r));
+    Con qq = packSignedLimbs(null, -1, qm, is, ip, in);
+    Con mmc = packSignedLimbs(null, sb, mm, is, ip, in);
+    chargeDirect(f, qq, ca, cb);
+    chargeDirect(f, mmc, ca, cb);
+    return new UnboxedRet.RetRR(qq, mmc);
   }
 
   /**
@@ -13001,6 +13128,7 @@ public final class BigNatOps {
     if (qr != null) {
       chargeDirect(f, qr[0], ca, cb);
       chargeDirect(f, qr[1], ca, cb);
+      storeQuotRemReuse(ca, cb, qr[0], qr[1]);
       return new UnboxedRet.RetRR(qr[0], qr[1]);
     }
     BigInteger av = integerValue(ca);
@@ -13014,6 +13142,7 @@ public final class BigNatOps {
     Con r = packIntegerDirect(t[1], is, ip, in);
     chargeDirect(f, q, ca, cb);
     chargeDirect(f, r, ca, cb);
+    storeQuotRemReuse(ca, cb, q, r);
     return new UnboxedRet.RetRR(q, r);
   }
 
@@ -13052,6 +13181,10 @@ public final class BigNatOps {
         return null;
       }
       return new UnboxedRet.RetRR(boxISDirect(f, 0L, is0), ca);
+    }
+    UnboxedRet.RetRR reuse = divModFromQuotRem(f, ca, cb);
+    if (reuse != null) {
+      return reuse;
     }
     return integerDivModLimbsDirect(f, ca, cb);
   }

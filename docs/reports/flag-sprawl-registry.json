@@ -218,19 +218,58 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
-      "production_reads": 56,
+      "production_reads": 83,
       "production_mentions": 0,
       "test_refs": 0,
       "override_refs": 0,
-      "hot_reads": 4,
-      "first_hot_read": "native-hs/stg-to-mstg/StgToMstgDriver.hs:11",
+      "hot_reads": 12,
+      "first_hot_read": "native-hs/arm32-mstg-direct/Arm32DirectCodegenCheck.hs:1237",
       "values_seen": [
+        "0",
+        "6",
+        "7",
         "bogus-pass",
         "list",
         "none",
         "peephole"
       ],
       "defining": [
+        {
+          "file": "native-hs/arm32-mstg-direct/Arm32DirectCodegenCheck.hs",
+          "line": 1237,
+          "role": "read",
+          "detail": "value=6"
+        },
+        {
+          "file": "native-hs/arm32-mstg-direct/Arm32DirectCodegenCheck.hs",
+          "line": 1245,
+          "role": "read",
+          "detail": "value=0"
+        },
+        {
+          "file": "native-hs/arm32-mstg-direct/Arm32DirectCodegenCheck.hs",
+          "line": 1248,
+          "role": "read",
+          "detail": "value=7"
+        },
+        {
+          "file": "native-hs/arm32-mstg-direct/Arm32DirectCompilerMain.hs",
+          "line": 59,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/arm32-mstg-direct/Arm32DirectCompilerMain.hs",
+          "line": 62,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/arm32-mstg-direct/Arm32DirectCompilerMain.hs",
+          "line": 65,
+          "role": "read",
+          "detail": "flag"
+        },
         {
           "file": "native-hs/classfile-writer/MstgPhase0CutoverCheck.hs",
           "line": 20,
@@ -394,82 +433,46 @@
           "detail": "flag"
         },
         {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 623,
+          "file": "native-hs/mstg-backend-bridge/JvmBootArchiveLower.hs",
+          "line": 44,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 624,
+          "line": 832,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 625,
+          "line": 833,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 626,
+          "line": 834,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
+          "line": 835,
           "role": "read",
           "detail": "value=none"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 627,
+          "line": 836,
           "role": "read",
           "detail": "value=none"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 628,
+          "line": 837,
           "role": "read",
           "detail": "value=none"
-        },
-        {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 629,
-          "role": "read",
-          "detail": "value=peephole"
-        },
-        {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 630,
-          "role": "read",
-          "detail": "value=list"
-        },
-        {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 631,
-          "role": "read",
-          "detail": "value=list"
-        },
-        {
-          "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 632,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
-          "line": 7,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
-          "line": 83,
-          "role": "read",
-          "detail": "flag"
-        },
-        {
-          "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
-          "line": 120,
-          "role": "read",
-          "detail": "flag"
         }
       ]
     },
@@ -633,12 +636,12 @@
       "bucket": "keep-diagnostic",
       "rationale": "Load-bearing diagnostic/verification/profiling switch.",
       "default": "off (opt-in MSTG lint pass)",
-      "production_reads": 29,
+      "production_reads": 30,
       "production_mentions": 0,
       "test_refs": 2,
       "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "native-hs/stg-to-mstg/StgToMstgDriver.hs:24",
+      "hot_reads": 2,
+      "first_hot_read": "native-hs/stg-to-mstg/StgMultiTargetPipeline.hs:134",
       "values_seen": [],
       "defining": [
         {
@@ -751,19 +754,19 @@
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 643,
+          "line": 852,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 644,
+          "line": 853,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs",
-          "line": 645,
+          "line": 854,
           "role": "read",
           "detail": "flag"
         },
@@ -806,6 +809,12 @@
         {
           "file": "native-hs/mstg-ir/MstgPipeMain.hs",
           "line": 9,
+          "role": "read",
+          "detail": "flag"
+        },
+        {
+          "file": "native-hs/stg-to-mstg/StgMultiTargetPipeline.hs",
+          "line": 134,
           "role": "read",
           "detail": "flag"
         },
@@ -2884,7 +2893,7 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 409,
+          "line": 407,
           "role": "mention",
           "detail": "mention"
         },
@@ -3202,13 +3211,13 @@
       "defining": [
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4515,
+          "line": 4523,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4519,
+          "line": 4527,
           "role": "mention",
           "detail": "mention"
         }
@@ -3230,13 +3239,13 @@
       "defining": [
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4514,
+          "line": 4522,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4519,
+          "line": 4527,
           "role": "mention",
           "detail": "mention"
         }
@@ -3372,19 +3381,19 @@
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4476,
+          "line": 4484,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4479,
+          "line": 4487,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4481,
+          "line": 4489,
           "role": "mention",
           "detail": "mention"
         },
@@ -6960,37 +6969,37 @@
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4175,
+          "line": 4183,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4224,
+          "line": 4232,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4312,
+          "line": 4320,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4330,
+          "line": 4338,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4371,
+          "line": 4379,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4393,
+          "line": 4401,
           "role": "mention",
           "detail": "mention"
         },
@@ -8406,19 +8415,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 327,
+          "line": 325,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 355,
+          "line": 353,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 818,
+          "line": 816,
           "role": "mention",
           "detail": "mention"
         },
@@ -10246,13 +10255,13 @@
       "defining": [
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4516,
+          "line": 4524,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/classfile-writer/ClassFileWriterCheck.hs",
-          "line": 4519,
+          "line": 4527,
           "role": "mention",
           "detail": "mention"
         }
@@ -14844,7 +14853,7 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 6,
-      "test_refs": 383,
+      "test_refs": 387,
       "override_refs": 51,
       "hot_reads": 70,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1566",
@@ -14876,19 +14885,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24198,
+          "line": 24225,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25674,
+          "line": 25701,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 29390,
+          "line": 29491,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -15062,31 +15071,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1013,
+          "line": 1052,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1062,
+          "line": 1101,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1201,
+          "line": 1241,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1209,
+          "line": 1249,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1280,
+          "line": 1329,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -15162,19 +15171,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 350,
+          "line": 348,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 355,
+          "line": 353,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 819,
+          "line": 817,
           "role": "override",
           "detail": "-D=false"
         },
@@ -15310,19 +15319,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 865,
+          "line": 863,
           "role": "override",
           "detail": "-D=<program>"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 867,
+          "line": 865,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 884,
+          "line": 882,
           "role": "override",
           "detail": "-D={program_jar}"
         },
@@ -15784,7 +15793,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 13212,
+          "line": 13239,
           "role": "override",
           "detail": "-D=false."
         },
@@ -15867,12 +15876,12 @@
       "test_refs": 6,
       "override_refs": 4,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:93",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java:145",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 767,
+          "line": 778,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -15884,19 +15893,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/CafBootstrap.java",
-          "line": 93,
+          "line": 145,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 4555,
+          "line": 4990,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java",
-          "line": 76,
+          "line": 128,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -15949,18 +15958,18 @@
       "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5010",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5021",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5001,
+          "line": 5012,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5010,
+          "line": 5021,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -16169,18 +16178,18 @@
       "test_refs": 6,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1046",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1057",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1042,
+          "line": 1053,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1046,
+          "line": 1057,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -16238,7 +16247,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 19679,
+          "line": 19706,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -16391,12 +16400,12 @@
       "test_refs": 7,
       "override_refs": 4,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java:81",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java:133",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 764,
+          "line": 775,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -16408,13 +16417,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java",
-          "line": 75,
+          "line": 127,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/LinkerCondyBootstrap.java",
-          "line": 81,
+          "line": 133,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -16473,18 +16482,18 @@
       "test_refs": 2,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:4965",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:4976",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4957,
+          "line": 4968,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4965,
+          "line": 4976,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -16541,12 +16550,12 @@
       "test_refs": 0,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:211",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:222",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 211,
+          "line": 222,
           "role": "mention",
           "detail": "literal"
         },
@@ -16575,12 +16584,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:197",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:208",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 197,
+          "line": 208,
           "role": "mention",
           "detail": "literal"
         }
@@ -16602,13 +16611,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4948,
+          "line": 4959,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10498,
+          "line": 10517,
           "role": "override",
           "detail": "-D=false"
         },
@@ -16744,13 +16753,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4938,
+          "line": 4949,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10474,
+          "line": 10493,
           "role": "override",
           "detail": "-D=false."
         },
@@ -16863,18 +16872,18 @@
       "test_refs": 6,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1057",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1068",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1051,
+          "line": 1062,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1057,
+          "line": 1068,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -17008,7 +17017,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5595,
+          "line": 5606,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -17181,18 +17190,18 @@
       "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:4977",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:4988",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4970,
+          "line": 4981,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4977,
+          "line": 4988,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -17220,13 +17229,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1311,
+          "line": 1322,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1331,
+          "line": 1342,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -17285,24 +17294,24 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:4992",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5003",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4982,
+          "line": 4993,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4989,
+          "line": 5000,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4992,
+          "line": 5003,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -17438,7 +17447,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 9660,
+          "line": 9671,
           "role": "override",
           "detail": "-D=false."
         },
@@ -18169,18 +18178,18 @@
       "test_refs": 13,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:345",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:375",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 327,
+          "line": 357,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 345,
+          "line": 375,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -18389,18 +18398,18 @@
       "test_refs": 0,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:185",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:194",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/NativeAssets.java",
-          "line": 181,
+          "line": 190,
           "role": "override",
           "detail": "-D=off}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/NativeAssets.java",
-          "line": 185,
+          "line": 194,
           "role": "mention",
           "detail": "literal"
         }
@@ -18417,18 +18426,18 @@
       "test_refs": 0,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:193",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/NativeAssets.java:202",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/NativeAssets.java",
-          "line": 188,
+          "line": 197,
           "role": "override",
           "detail": "-D=<abs"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/NativeAssets.java",
-          "line": 193,
+          "line": 202,
           "role": "mention",
           "detail": "literal"
         }
@@ -18538,7 +18547,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 19611,
+          "line": 19638,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -18603,18 +18612,18 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:184",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:195",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 179,
+          "line": 190,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 184,
+          "line": 195,
           "role": "mention",
           "detail": "literal"
         },
@@ -18797,12 +18806,12 @@
       "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java:163",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java:170",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 163,
+          "line": 170,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -19064,7 +19073,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4986,
+          "line": 4997,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -20012,7 +20021,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/StartupTimings.java",
-          "line": 214,
+          "line": 216,
           "role": "override",
           "detail": "-D=true"
         },
@@ -20030,7 +20039,7 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 870,
+          "line": 868,
           "role": "override",
           "detail": "-D=true"
         },
@@ -20226,7 +20235,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 9711,
+          "line": 9722,
           "role": "override",
           "detail": "-D=false."
         },
@@ -20493,18 +20502,18 @@
       "test_refs": 14,
       "override_refs": 4,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:22765",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:22792",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 22760,
+          "line": 22787,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 22765,
+          "line": 22792,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -20890,7 +20899,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 4949,
+          "line": 4960,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -21782,11 +21791,11 @@
       "bucket": "retire-commit-default",
       "rationale": "Experimental w34q wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "false",
-      "production_reads": 7,
+      "production_reads": 8,
       "production_mentions": 0,
       "test_refs": 19,
-      "override_refs": 8,
-      "hot_reads": 7,
+      "override_refs": 11,
+      "hot_reads": 8,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java:325",
       "values_seen": [],
       "defining": [
@@ -21799,6 +21808,18 @@
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java",
           "line": 325,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
+          "line": 28883,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
+          "line": 28887,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -21827,26 +21848,38 @@
           "detail": "System.getProperty=false"
         },
         {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
+          "line": 113,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 126,
+          "line": 133,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 131,
+          "line": 138,
           "role": "read",
           "detail": "System.getProperty=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1062,
+          "line": 77,
+          "role": "override",
+          "detail": "-D=true}."
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
+          "line": 1078,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/ResultWrappedTmcPass.java",
-          "line": 1067,
+          "line": 1083,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -21864,13 +21897,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 654,
+          "line": 677,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 660,
+          "line": 683,
           "role": "read",
           "detail": "System.getProperty=false"
         },

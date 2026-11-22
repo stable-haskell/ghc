@@ -96,6 +96,13 @@ import java.util.function.Function;
  *       folds to one {@code case uncheckedIShiftRA#(x#, 63) of s3 -> ...},
  *       reusing the {@code s3} binder downstream.</li>
  * </ol>
+ *
+ * <p>W34U-V2 Gate-2: the single-arm case-of-case float was removed after
+ * paired 5-fork warm measurement showed it regressing
+ * {@code ffi-downcall-upcall:unsafe-downcall} (same-host A/B 4.60x with
+ * the float vs 3.87x without, Temurin warm). The
+ * {@link #simplifyCloneBody} local cleanup (known-constructor fold plus
+ * dead-let pruning) stays: it never floats across case scopes.
  */
 public final class PeepholeLicmPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -2930,6 +2937,53 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "case-con-fold");
     return rhs;
+  }
+
+  /**
+   * Simplify one detached higher-order-specialization clone body.
+   *
+   * <p>Runs the full {@code peephole-licm} expression rewriter (including
+   * the single-arm case-of-case float above) over a clone body that never
+   * sees the pipeline again, so beta-reduced wrappers (for example a
+   * foreign-import worker unboxing to {@code W32#} and immediately
+   * reboxing) collapse to unboxed form instead of stranding {@code ConE} /
+   * {@code ConRhs} allocations. Freshened names reserve through the
+   * caller's live {@code takenKeys} set (deterministic: one shared
+   * reservation order per document), and nested closure {@code free} lists
+   * are re-synced against the clone's kept formals afterwards. Never
+   * returns null (the input is returned untouched when nothing fires).
+   */
+  static Expr simplifyCloneBody(
+      OptCtx ctx, Expr body, List<Binder> args, Set<String> takenKeys) {
+    if (body == null || ctx == null) {
+      return body;
+    }
+    PeepholeLicmPass p = new PeepholeLicmPass();
+    p.freshSeq = 0;
+    p.takenKeys = takenKeys != null ? takenKeys : new HashSet<>();
+    collectDeclaredKeys(body, p.takenKeys);
+    if (args != null) {
+      for (Binder a : args) {
+        p.takenKeys.add(a.id().key());
+      }
+    }
+    p.topEnv = new HashMap<>();
+    p.pow2RingEnabled = false;
+    p.curIntegerToInt = null;
+    p.curIntegerIS = null;
+    p.totalTopKeys = Set.of();
+    p.totalTopArities = Map.of();
+    p.loopWorkers = null;
+    Expr out = p.rewriteExpr(ctx, body, Map.of(), Map.of(), Set.of(), 0);
+    Map<String, Ident> scope = new LinkedHashMap<>();
+    if (args != null) {
+      for (Binder a : args) {
+        if (a.id().isLocal()) {
+          scope.put(a.id().key(), a.id());
+        }
+      }
+    }
+    return p.syncLocalClosureFrees(out, scope);
   }
 
   // ---------------- W34F integer-mod-pow2-ring ----------------
