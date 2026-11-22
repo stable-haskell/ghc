@@ -103,22 +103,26 @@ import java.util.stream.Stream;
  * path — including the temp root itself or lexical {@code ..} escapes —
  * refuses loudly.
  *
- * <p>Content-addressed inode cache (W21-2 cold-start floor): macOS
- * AMFI/syspolicyd re-scans every FRESH Mach-O inode ({@code ~600 ms} pure,
- * {@code ~1,200 ms} FFI per cold fork). The cache keeps one verified inode
- * per asset sha under {@code
- * $TMPDIR/ghc-jvm-native-cache-<uid>/<sha256>/<filename>}; each bind
- * hard-links that inode into its fresh randomized dir, so sequential cold
- * forks re-execute the SAME vnode (AMFI hit) while every fresh-dir pin is
- * unchanged: the bound path still lives under a fresh {@code
+ * <p>Content-addressed inode cache (W21-2 cold-start floor, W33D
+ * persistent root): macOS AMFI/syspolicyd re-scans every FRESH Mach-O inode
+ * ({@code ~600 ms} pure, {@code ~1,200 ms} FFI per cold fork). The cache
+ * keeps one verified inode per asset sha under {@code
+ * ~/.cache/ghc-jvm/native-assets/<sha256>/<filename>}; each bind hard-links
+ * that inode into its fresh randomized dir, so sequential cold forks
+ * re-execute the SAME vnode (AMFI hit) across reboots and across
+ * per-process tmpdir redirections, while every fresh-dir pin is unchanged:
+ * the bound path still lives under a fresh {@code
  * ghcjvm-native-<pid>-<nonce>} dir ({@code 0700}), the bound file is still
  * owner-only ({@code 0600}, same inode as the cache entry), properties still
  * point into the fresh dir, and release/unlink/shutdown semantics are
- * identical. On ANY cache anomaly — disabled seam, unsafe or
- * non-owner-matching root/sha dir, symlink, non-owner-only file perms, sha
- * mismatch, IO failure, filesystems without hardlinks — the bind falls back
- * silently to the existing fresh-dir write; refusal behavior is unchanged
- * (refusals still come only from the index/parent/target checks above).
+ * identical. On ANY cache anomaly — disabled seam, missing/unusable home,
+ * unsafe or non-owner-matching chain/root/sha dir, symlink, non-owner-only
+ * file perms, sha mismatch, IO failure, filesystems without hardlinks — the
+ * bind falls back silently to the existing fresh-dir write; refusal behavior
+ * is unchanged (refusals still come only from the index/parent/target
+ * checks above). A tampered entry is deleted best-effort (refused for this
+ * bind via the fallback) and repopulated from pinned jar bytes on the next
+ * bind.
  *
  * <p>Visibility: deliberately absent from {@link Loader#RTS_ALLOWLIST}
  * (launcher-internal; guest bytecode must not reach it), pinned by {@code
@@ -171,11 +175,16 @@ public final class NativeAssets {
   private static final Set<Path> OWNED = new HashSet<>();
 
   /**
-   * Cache-root stem: {@code $TMPDIR/ghc-jvm-native-cache-<uid>}. Deliberately
-   * distinct from the fresh {@code ghcjvm-native-} stem so leak probes keyed
-   * on the fresh stem never observe persistent cache entries.
+   * Persistent cache chain below the user's home: {@code
+   * .cache/ghc-jvm/native-assets}. Deliberately distinct from the fresh
+   * {@code ghcjvm-native-} stem so leak probes keyed on the fresh stem never
+   * observe persistent cache entries, and deliberately outside any tmpdir so
+   * per-process {@code java.io.tmpdir} redirections and OS tmp purges never
+   * evict validated vnodes.
    */
-  static final String CACHE_STEM = "ghc-jvm-native-cache-";
+  static final String CACHE_HOME_DIR = ".cache";
+  static final String CACHE_VENDOR_DIR = "ghc-jvm";
+  static final String CACHE_ASSETS_DIR = "native-assets";
 
   /**
    * Test seam: {@code -Dghcjvm.nativeCache=off} (also {@code false}/{@code
@@ -224,27 +233,6 @@ public final class NativeAssets {
         + " native_cache_binds=" + bindCount.get();
   }
 
-  /** Per-user token for the cache root name: numeric uid, else sanitized user. */
-  static String cacheUserToken() {
-    try {
-      Path home = Path.of(System.getProperty("user.home", ""));
-      Object uid = Files.getAttribute(home, "unix:uid");
-      if (uid instanceof Number n) {
-        return Long.toString(n.longValue());
-      }
-    } catch (Exception ignored) {
-      // Fall through to the sanitized user.name token below.
-    }
-    String user = System.getProperty("user.name", "unknown");
-    StringBuilder safe = new StringBuilder();
-    for (int i = 0; i < user.length(); i++) {
-      char c = user.charAt(i);
-      safe.append(
-          Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.' ? c : '_');
-    }
-    return "u-" + (safe.length() == 0 ? "unknown" : safe);
-  }
-
   /** The current user's principal, or null when it cannot be determined. */
   private static Object currentOwnerKey() {
     try {
@@ -286,34 +274,135 @@ public final class NativeAssets {
   }
 
   /**
-   * User-level temp base for the persistent cache: the inherited {@code
-   * $TMPDIR} when it names an existing non-symlink directory (it survives
-   * per-process {@code -Djava.io.tmpdir} redirections, so private tmpdir
-   * scopes — like the owned-child death probe's scope, which pins zero
-   * residue — are never littered with persistent entries), else {@code
-   * java.io.tmpdir}.
+   * Default persistent cache root: {@code ~/.cache/ghc-jvm/native-assets},
+   * derived from {@code user.home} (no new flags or env reads: the JVM sets
+   * that property). The chain is created level by level on the miss path,
+   * each level current-user-owned and never via a symlink. Returns null when
+   * the home is missing or any level cannot be secured (callers fall back to
+   * the fresh-dir write).
    */
-  private static Path defaultCacheBase() {
+  private static Path persistentCacheRoot() {
+    String home = System.getProperty("user.home", "");
+    if (home == null || home.isEmpty()) {
+      return null;
+    }
+    Path base;
     try {
-      String env = System.getenv("TMPDIR");
-      if (env != null && !env.isEmpty()) {
-        Path base = Path.of(env);
-        if (base.isAbsolute()
-            && !Files.isSymbolicLink(base)
-            && Files.isDirectory(base, LinkOption.NOFOLLOW_LINKS)) {
-          return base;
+      base = Path.of(home);
+    } catch (Exception e) {
+      return null;
+    }
+    if (!base.isAbsolute()) {
+      return null;
+    }
+    Object ownerKey = currentOwnerKey();
+    if (ownerKey == null) {
+      return null;
+    }
+    Path dotCache = ensureSharedLevel(base.resolve(CACHE_HOME_DIR), ownerKey);
+    if (dotCache == null) {
+      return null;
+    }
+    Path vendor = ensureOwnedLevel(dotCache.resolve(CACHE_VENDOR_DIR), ownerKey);
+    if (vendor == null) {
+      return null;
+    }
+    return ensureOwnedLevel(vendor.resolve(CACHE_ASSETS_DIR), ownerKey);
+  }
+
+  /**
+   * Ensures the shared {@code .cache} level: never a symlink, always a
+   * current-user-owned directory. Missing levels are created {@code 0700};
+   * preexisting levels keep their (usually {@code 0755}) mode — this shared
+   * level is never chmodded — but group/other writability refuses (unsafe
+   * parent). Returns null on ANY deviation (caller falls back).
+   */
+  private static Path ensureSharedLevel(Path dir, Object ownerKey) {
+    if (Files.isSymbolicLink(dir)) {
+      return null;
+    }
+    if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+      Path parent = dir.toAbsolutePath().getParent();
+      if (parent == null
+          || Files.isSymbolicLink(parent)
+          || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+        return null;
+      }
+      try {
+        Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(CACHE_DIR_WANT));
+      } catch (FileAlreadyExistsException e) {
+        // Lost a creation race: fall through and validate the winner.
+      } catch (Exception e) {
+        return null;
+      }
+    }
+    if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+      return null;
+    }
+    if (!ownerMatches(dir, ownerKey)) {
+      return null;
+    }
+    try {
+      Set<PosixFilePermission> perms = Files.getPosixFilePermissions(dir);
+      if (perms.contains(PosixFilePermission.GROUP_WRITE)
+          || perms.contains(PosixFilePermission.OTHERS_WRITE)) {
+        return null;
+      }
+    } catch (Exception e) {
+      return null;
+    }
+    return dir;
+  }
+
+  /**
+   * Ensures an owned cache level ({@code ghc-jvm}, {@code native-assets}):
+   * never a symlink, always a current-user-owned directory, exactly {@code
+   * 0700}. Missing levels are created {@code 0700}; a preexisting level we
+   * own is tightened to {@code 0700} (never loosened). Returns null on ANY
+   * other deviation (caller falls back to the fresh-dir write).
+   */
+  private static Path ensureOwnedLevel(Path dir, Object ownerKey) {
+    if (Files.isSymbolicLink(dir)) {
+      return null;
+    }
+    if (!Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+      Path parent = dir.toAbsolutePath().getParent();
+      if (parent == null
+          || Files.isSymbolicLink(parent)
+          || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+        return null;
+      }
+      try {
+        Files.createDirectory(dir, PosixFilePermissions.asFileAttribute(CACHE_DIR_WANT));
+      } catch (FileAlreadyExistsException e) {
+        // Lost a creation race: fall through and validate the winner.
+      } catch (Exception e) {
+        return null;
+      }
+    }
+    if (Files.isSymbolicLink(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+      return null;
+    }
+    if (!ownerMatches(dir, ownerKey)) {
+      return null;
+    }
+    try {
+      if (!Files.getPosixFilePermissions(dir).equals(CACHE_DIR_WANT)) {
+        Files.setPosixFilePermissions(dir, CACHE_DIR_WANT);
+        if (!Files.getPosixFilePermissions(dir).equals(CACHE_DIR_WANT)) {
+          return null;
         }
       }
-    } catch (Exception ignored) {
-      // Fall through to java.io.tmpdir.
+    } catch (Exception e) {
+      return null;
     }
-    return Path.of(System.getProperty("java.io.tmpdir", ""));
+    return dir;
   }
 
   /**
    * Resolves the cache root: the {@code ghcjvm.nativeCacheRoot} override when
-   * set, else {@code $TMPDIR/ghc-jvm-native-cache-<uid>}. Returns null when
-   * the cache seam is off (callers fall back to the fresh-dir write).
+   * set, else {@code ~/.cache/ghc-jvm/native-assets}. Returns null when the
+   * cache seam is off (callers fall back to the fresh-dir write).
    */
   private static Path cacheRoot() {
     String mode = System.getProperty(CACHE_MODE_PROPERTY, "");
@@ -326,7 +415,7 @@ public final class NativeAssets {
     if (!override.isEmpty()) {
       return Path.of(override);
     }
-    return defaultCacheBase().resolve(CACHE_STEM + cacheUserToken());
+    return persistentCacheRoot();
   }
 
   /**

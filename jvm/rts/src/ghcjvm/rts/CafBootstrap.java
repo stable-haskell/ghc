@@ -86,6 +86,58 @@ public final class CafBootstrap {
   /** Monotonic count of sealed sites (initial-linkage + slow-path seals). */
   private static final AtomicLong SEAL_COUNT = new AtomicLong();
 
+  /**
+   * Wave 33D: thread-safe demand-materialization hook armed by {@link
+   * Linker} while cold shards are deferred. A CAF-cell load that misses
+   * runs the hook and retries once, so a first touch of a deferred
+   * module's cell materializes it without an explicit {@link
+   * Linker#materializeAuxiliary} call. Fail-closed like the {@code
+   * MallocOps} hook: hook failures propagate loudly and the miss still
+   * refuses when nothing materialized.
+   */
+  private static volatile java.util.concurrent.Callable<Boolean> demandMaterializer;
+
+  /** Arm the demand hook (see {@link #demandMaterializer}). */
+  public static void setDemandMaterializer(java.util.concurrent.Callable<Boolean> hook) {
+    demandMaterializer = hook;
+  }
+
+  /** Disarm the demand hook; idempotent. */
+  public static void clearDemandMaterializer() {
+    demandMaterializer = null;
+  }
+
+  /**
+   * Reentrancy guard for the demand hook: materialization publishes
+   * cells back through {@link CafRegistry}, which must not re-enter the
+   * hook on the same thread.
+   */
+  private static final ThreadLocal<Boolean> IN_DEMAND_HOOK =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  /** Run the demand hook once, fail-closed. Absent hook is a no-op. */
+  static void runDemandHook() {
+    if (Boolean.TRUE.equals(IN_DEMAND_HOOK.get())) {
+      return;
+    }
+    java.util.concurrent.Callable<Boolean> hook = demandMaterializer;
+    if (hook == null) {
+      return;
+    }
+    IN_DEMAND_HOOK.set(Boolean.TRUE);
+    try {
+      hook.call();
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Error e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+    } finally {
+      IN_DEMAND_HOOK.set(Boolean.FALSE);
+    }
+  }
+
   private CafBootstrap() {}
 
   /** Whether the compiler may emit {@code CafBootstrap} call sites. */
@@ -192,6 +244,13 @@ public final class CafBootstrap {
    */
   static Object slowGet(CafSite site, String unit, String module, String symbol) {
     Object cell = CafRegistry.lookup(module + "." + symbol);
+    if (cell == null) {
+      // Wave 33D: first touch of a deferred module's cell materializes
+      // the cold set, then retries once; a settled universe (or an
+      // unknown cell) refuses exactly as before.
+      runDemandHook();
+      cell = CafRegistry.lookup(module + "." + symbol);
+    }
     if (cell == null) {
       throw new IllegalStateException(
           "CafBootstrap: no CAF cell for " + module + "." + symbol);

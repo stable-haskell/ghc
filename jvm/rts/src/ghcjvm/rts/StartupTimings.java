@@ -26,6 +26,8 @@ public final class StartupTimings {
     REACHABILITY_LINKING("reachability_linking"),
     GENERATED_CLASS_LOAD_INIT("generated_class_load_init"),
     RTS_INIT("rts_init"),
+    NATIVE_BIND("native_bind"),
+    NATIVE_SELECT("native_select"),
     HASKELL_RUN_MAIN_IO("haskell_run_main_io"),
     SHUTDOWN("shutdown");
 

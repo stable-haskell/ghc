@@ -300,6 +300,36 @@ public final class Linker {
   /** Wave 35D v2: static key to owning module (lazy fill-skip equivalence). */
   private final Map<String, String> fastStaticHome = new HashMap<>();
   /**
+   * Wave 33D: integer-indexed fast-link side tables over the wired
+   * module table ({@code 0..N-1} in {@link WiredImage#modules} order,
+   * which the emitter sorts). The validating link and every test/debug
+   * surface keep reading the canonical String-keyed maps ({@link
+   * #plans}, {@link #instances}, {@link #sccOf}, {@link
+   * #importTables}), which the fast wave populates in the same
+   * statements; the define/fill/direct loops below index these arrays
+   * instead of hashing module-name strings per slot. {@link CafRegistry}
+   * keys stay {@code module + "." + key} strings: that format is a
+   * load-time contract with guest bytecode ({@link CafBootstrap} key
+   * construction) and cannot be renumbered soundly.
+   */
+  private List<String> fastTable = List.of();
+  private final Map<String, Integer> fastIndexOf = new HashMap<>();
+  private int[] fastSccOf = new int[0];
+  private Plan[] fastPlans = new Plan[0];
+  private Code[] fastCode = new Code[0];
+  private Info[][] fastImportTables = new Info[0][];
+  private boolean[] fastEager = new boolean[0];
+  /**
+   * Wave 33D: true once the fast link's initial wave committed. {@link
+   * #ownerInfo} demand-materializes only after this point; misses
+   * during any wave stay fail-closed refusals (the eager closure is
+   * provably complete, so a wave-time miss is a linker defect, never a
+   * cold shard).
+   */
+  private boolean fastCommitted = false;
+  /** Wave 33D: true while any link/materialize wave holds its stage. */
+  private boolean inLinkWave = false;
+  /**
    * Wave 35D v2: stashed fast extras whose owner is deferred in lazy mode
    * (the {@link Binding}-carrying {@link #pendingAuxExtras} equivalent for
    * plan-carried extras; fast extras never name foreign exports, so a
@@ -948,6 +978,15 @@ public final class Linker {
     fastExtras = List.of();
     fastPlanActive = false;
     fastDirects = List.of();
+    fastTable = List.of();
+    fastIndexOf.clear();
+    fastSccOf = new int[0];
+    fastPlans = new Plan[0];
+    fastCode = new Code[0];
+    fastImportTables = new Info[0][];
+    fastEager = new boolean[0];
+    fastCommitted = false;
+    inLinkWave = false;
   }
 
   /** Link the program whose entry is {@code module.name} and return the entry Info. */
@@ -965,10 +1004,10 @@ public final class Linker {
     plan(module);
     // W15-4: scope the eager set after planning (no-op when lazy is off).
     beginLazyScope(List.of(module));
-    // W15-FIX3: drop any prior linker's demand hook before opening this
-    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
-    // initial export registration cannot re-enter a stale hook.
-    MallocOps.clearDemandMaterializer();
+    // W15-FIX3: drop any prior linker's demand hooks before opening
+    // this link's CAF stage (mirrors the per-new-link foreign-export
+    // reset), so initial export registration cannot re-enter a stale hook.
+    clearAllDemandHooks();
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
@@ -1139,7 +1178,7 @@ public final class Linker {
    * publication, same stashing contract), but resolves from the recorded
    * key, label, kind, and name instead of a parsed manifest map.
    */
-  private void registerOneFastExtra(FastExtraLink e) throws Refused {
+  private void registerOneFastExtra(FastExtraLink e) throws Refused, Loader.Rejected, Json.Refused {
     if ("caf".equals(e.kind())) {
       Object cell = cafCell("rts extra root " + e.module(), e.module(), e.key(), e.label());
       if (e.name().startsWith("$fstableZC")) {
@@ -1160,7 +1199,8 @@ public final class Linker {
    * same staging map); the caller publishes only after validation and
    * commit succeed.
    */
-  private void stageOneFastExtra(FastExtraLink e, Map<String, Object> staged) throws Refused {
+  private void stageOneFastExtra(FastExtraLink e, Map<String, Object> staged)
+      throws Refused, Loader.Rejected, Json.Refused {
     if ("caf".equals(e.kind())) {
       Object cell = cafCell("rts extra root " + e.module(), e.module(), e.key(), e.label());
       if (e.name().startsWith("$fstableZC")) {
@@ -1196,7 +1236,7 @@ public final class Linker {
    * eager links register immediately; lazy links register materialized
    * owners now and stash the rest in {@link #pendingFastExtras}.
    */
-  private void registerFastExtras(List<FastExtraLink> extras) throws Refused {
+  private void registerFastExtras(List<FastExtraLink> extras) throws Refused, Loader.Rejected, Json.Refused {
     if (lazyEager == null) {
       if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
         MallocOps.clearForeignExports();
@@ -1233,8 +1273,17 @@ public final class Linker {
       } catch (Refused refused) {
         throw new Refused("wired-image: bad direct owner");
       }
-      Code code = instances.get(owner);
+      // Wave 33D: directs owned by still-deferred modules publish at
+      // materialization time (the wave re-runs this pass, which is
+      // idempotent). The initial fast link publishes only materialized
+      // owners; their arity checks already ran here.
+      Code code = fastPlanActive && !fastTable.isEmpty()
+          ? (d.owner < 0 || d.owner >= fastCode.length ? null : fastCode[d.owner])
+          : instances.get(owner);
       if (code == null) {
+        if (fastPlanActive && !fastTable.isEmpty()) {
+          continue;
+        }
         throw new Refused(
             "import " + d.module + "." + d.name + " owner " + owner + " was never instantiated");
       }
@@ -1381,11 +1430,36 @@ public final class Linker {
    * export-owning deferred shards (plus their plan closure), leaving
    * pure-Haskell cold shards deferred; a universe with no deferred foreign
    * exports is a no-op.
+   *
+   * <p>Wave 33D: clear every demand-materialization hook this linker may
+   * have armed (foreign-export, CAF-cell, and condy lookups). Link
+   * entries call this before opening a stage so a stale hook from a
+   * previous link can never re-enter.
    */
+  private static void clearAllDemandHooks() {
+    MallocOps.clearDemandMaterializer();
+    CafBootstrap.clearDemandMaterializer();
+    LinkerCondyBootstrap.clearDemandMaterializer();
+  }
+
+  /** Wave 33D: disarm every hook once nothing remains deferred. */
+  private static void disarmAllDemandHooksIfSettled(Linker l) {
+    try {
+      if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()
+          && l.pendingFastExtras.isEmpty()) {
+        clearAllDemandHooks();
+      }
+    } catch (Throwable ignored) {
+    }
+  }
+
   private void armDemandHookIfDeferred() {
-    if (!isLazyShards()
+    // Wave 33D: the gate is the scope, not the flag. Eager links leave
+    // lazyEager null and disarm; any link that deferred shards (flag
+    // lazy-shards or the always-lazy fast link) arms while work remains.
+    if (lazyEager == null
         || deferredShards().isEmpty() && pendingAuxExtras.isEmpty() && pendingFastExtras.isEmpty()) {
-      MallocOps.clearDemandMaterializer();
+      clearAllDemandHooks();
       return;
     }
     java.lang.ref.WeakReference<Linker> weak = new java.lang.ref.WeakReference<>(this);
@@ -1408,13 +1482,59 @@ public final class Linker {
       } catch (Exception e) {
         throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
       } finally {
-        try {
-          if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()
-              && l.pendingFastExtras.isEmpty()) {
-            MallocOps.clearDemandMaterializer();
-          }
-        } catch (Throwable ignored) {
+        disarmAllDemandHooksIfSettled(l);
+      }
+    });
+    // Wave 33D: a CAF-cell load that misses while cold shards are
+    // deferred demand-materializes the full deferred set (one cold
+    // wave, amortized) and retries; a settled universe is a no-op and
+    // the miss refuses exactly as before.
+    CafBootstrap.setDemandMaterializer(() -> {
+      Linker l = weak.get();
+      if (l == null) {
+        CafBootstrap.clearDemandMaterializer();
+        return false;
+      }
+      try {
+        if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()
+            && l.pendingFastExtras.isEmpty()) {
+          return false;
         }
+        l.materializeAuxiliary();
+        return true;
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Error e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+      } finally {
+        disarmAllDemandHooksIfSettled(l);
+      }
+    });
+    // Wave 33D: same full-wave demand hook for settled-immutable condy
+    // misses (Info entry and the module-singleton static-direct load).
+    LinkerCondyBootstrap.setDemandMaterializer(() -> {
+      Linker l = weak.get();
+      if (l == null) {
+        LinkerCondyBootstrap.clearDemandMaterializer();
+        return false;
+      }
+      try {
+        if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()
+            && l.pendingFastExtras.isEmpty()) {
+          return false;
+        }
+        l.materializeAuxiliary();
+        return true;
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Error e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+      } finally {
+        disarmAllDemandHooksIfSettled(l);
       }
     });
   }
@@ -1461,10 +1581,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(module));
     }
-    // W15-FIX3: drop any prior linker's demand hook before opening this
-    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
-    // initial export registration cannot re-enter a stale hook.
-    MallocOps.clearDemandMaterializer();
+    // W15-FIX3: drop any prior linker's demand hooks before opening
+    // this link's CAF stage (mirrors the per-new-link foreign-export
+    // reset), so initial export registration cannot re-enter a stale hook.
+    clearAllDemandHooks();
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
@@ -1523,10 +1643,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(entry.module()));
     }
-    // W15-FIX3: drop any prior linker's demand hook before opening this
-    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
-    // initial export registration cannot re-enter a stale hook.
-    MallocOps.clearDemandMaterializer();
+    // W15-FIX3: drop any prior linker's demand hooks before opening
+    // this link's CAF stage (mirrors the per-new-link foreign-export
+    // reset), so initial export registration cannot re-enter a stale hook.
+    clearAllDemandHooks();
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
@@ -1650,10 +1770,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(entry.module()));
     }
-    // W15-FIX3: drop any prior linker's demand hook before opening this
-    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
-    // initial export registration cannot re-enter a stale hook.
-    MallocOps.clearDemandMaterializer();
+    // W15-FIX3: drop any prior linker's demand hooks before opening
+    // this link's CAF stage (mirrors the per-new-link foreign-export
+    // reset), so initial export registration cannot re-enter a stale hook.
+    clearAllDemandHooks();
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
@@ -1769,20 +1889,27 @@ public final class Linker {
     List<String> seeds = secondModule == null
         ? List.of(entryModule)
         : List.of(entryModule, secondModule);
-    beginLazyScope(seeds);
-    // W15-FIX3: drop any prior linker's demand hook before opening this
-    // link's CAF stage, exactly like the validating path.
-    MallocOps.clearDemandMaterializer();
+    // Wave 33D: the fast link always scopes lazy (no flag): every row
+    // is already digest-verified above, and only the entry closure's
+    // classes load now. Deferred modules materialize on first touch.
+    beginFastLazyScope(seeds);
+    // W15-FIX3: drop any prior linker's demand hooks before opening
+    // this link's CAF stage, exactly like the validating path.
+    clearAllDemandHooks();
     Code entryCode;
+    inLinkWave = true;
     CafRegistry.beginLinkStage();
     try {
       entryCode = instance(entryModule);
       fillCafs();
       registerFastExtras(extras);
       CafRegistry.commitLinkStage();
+      fastCommitted = true;
     } catch (Throwable t) {
       CafRegistry.abortLinkStageIfActive();
       throw t;
+    } finally {
+      inLinkWave = false;
     }
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
@@ -1906,10 +2033,10 @@ public final class Linker {
     } else {
       beginLazyScope(List.of(entry.module()));
     }
-    // W15-FIX3: drop any prior linker's demand hook before opening this
-    // link's CAF stage (mirrors the per-new-link foreign-export reset), so
-    // initial export registration cannot re-enter a stale hook.
-    MallocOps.clearDemandMaterializer();
+    // W15-FIX3: drop any prior linker's demand hooks before opening
+    // this link's CAF stage (mirrors the per-new-link foreign-export
+    // reset), so initial export registration cannot re-enter a stale hook.
+    clearAllDemandHooks();
     CafRegistry.beginLinkStage();
     try {
       instance(entry.module());
@@ -2110,9 +2237,11 @@ public final class Linker {
       buildOrder.add(List.copyOf(keys));
       for (String k : keys) {
         if (homeModule == null) {
-          // Unplanned home: the lazy home-materialized check skips this
-          // group exactly like the validating link; eager links build it
-          // unconditionally, also exactly like the validating link.
+          // Unplanned home: no fast home recorded (the validating link
+          // resolves these through manifest bindings instead). The fill
+          // walk below builds them unconditionally, exactly like the
+          // eager validating link; unbuildable ones refuse fail-closed
+          // via the shared ownerInfo path.
           continue;
         }
         if (fastStaticHome.put(k, homeModule) != null) {
@@ -2121,6 +2250,33 @@ public final class Linker {
       }
     }
     fastDirects = List.copyOf(plan.directs);
+    // Wave 33D: freeze the integer-indexed side tables. Every table
+    // entry is planned (populateFastPlan refused otherwise above), so
+    // every index resolves; the canonical maps stay populated for the
+    // validating-path readers, tests, and debug dumps.
+    fastTable = List.copyOf(table);
+    fastIndexOf.clear();
+    for (int i = 0; i < table.size(); i++) {
+      fastIndexOf.put(table.get(i), i);
+    }
+    fastSccOf = new int[table.size()];
+    fastPlans = new Plan[table.size()];
+    fastCode = new Code[table.size()];
+    fastImportTables = new Info[table.size()][];
+    fastEager = new boolean[table.size()];
+    for (int i = 0; i < table.size(); i++) {
+      String module = table.get(i);
+      Integer scc = sccOf.get(module);
+      if (scc == null) {
+        throw new Refused("wired-image: SCC member " + module + " not planned");
+      }
+      fastSccOf[i] = scc;
+      Plan memberPlan = plans.get(module);
+      if (memberPlan == null) {
+        throw new Refused("wired-image: module " + module + " not planned");
+      }
+      fastPlans[i] = memberPlan;
+    }
     boolean allowFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
     List<FastExtraLink> extras = new ArrayList<>(plan.extras.size());
     if (allowFfi) {
@@ -2654,6 +2810,31 @@ public final class Linker {
     StartupTimings.Scope generatedPhase =
         StartupTimings.begin("generated_class_load_init");
     try {
+      // Wave 33D: the fast link walks the integer SCC order (no
+      // String-keyed map churn per module); every other path keeps the
+      // recorded order exactly.
+      if (fastPlanActive && !fastTable.isEmpty()) {
+        WiredImage.FastPlan plan = wired.fastPlan();
+        Integer startIdx = fastIndexOf.get(start);
+        if (startIdx == null) {
+          throw new Refused("entry module " + start + " is not in the wired fast plan");
+        }
+        for (int[] scc : plan.sccOrder) {
+          for (int idx : scc) {
+            if (!fastEager[idx]) {
+              continue;
+            }
+            defineModuleAt(idx);
+          }
+        }
+        Code code = fastCode[startIdx];
+        if (code == null) {
+          throw new Refused("entry module " + start + " was deferred by lazy shards; "
+              + "it must be in the eager entry closure");
+        }
+        CafBootstrap.flushPendingSeals();
+        return code;
+      }
       for (List<String> scc : sccOrder) {
         for (String module : scc) {
           if (lazyEager != null && !lazyEager.contains(module)) {
@@ -2720,6 +2901,16 @@ public final class Linker {
     code.markTrusted();
     instances.put(module, code);
     importTables.put(module, imports);
+    // Wave 33D: materialization waves define through this path on fast
+    // links too; mirror into the integer tables so the fast fill walk
+    // observes wave-defined modules.
+    if (fastPlanActive) {
+      Integer fastIdx = fastIndexOf.get(module);
+      if (fastIdx != null) {
+        fastCode[fastIdx] = code;
+        fastImportTables[fastIdx] = imports;
+      }
+    }
     // Wave 22B: publish the module singleton for static-link companion
     // twins (Codegen's public static b<N>$direct delegates load it through
     // a LinkerCondyBootstrap constant). The symbol is derivable identically
@@ -2727,6 +2918,55 @@ public final class Linker {
     // imports/constructors tables), so a cached constant stays valid, and a
     // later link simply republishes (last link wins, like every entry in
     // the shared condy tables).
+    LinkerCondyBootstrap.publish(codeSingletonSymbol(p.className()), code);
+  }
+
+  /**
+   * Wave 33D: integer-indexed {@link #defineModule} for the fast link.
+   * Identical construction and publication (class load, companion
+   * load, constructor call, trust-mark, singleton publish), but import
+   * wiring and instance caching go through the {@code 0..N-1} side
+   * tables. The canonical maps are populated in the same statements so
+   * every non-fast reader (tests, debug dumps, extras registration)
+   * observes the same state.
+   */
+  private void defineModuleAt(int idx) throws Loader.Rejected {
+    String module = fastTable.get(idx);
+    if (fastCode[idx] != null) {
+      return;
+    }
+    Plan p = fastPlans[idx];
+    int self = fastSccOf[idx];
+    Info[] imports = new Info[p.importModules().length];
+    for (int j = 0; j < imports.length; j++) {
+      String dep = p.importModules()[j];
+      if (dep == null) {
+        continue;
+      }
+      Integer depIdx = fastIndexOf.get(dep);
+      if (depIdx == null || fastSccOf[depIdx] == self) {
+        continue;
+      }
+      Code depCode = fastCode[depIdx];
+      if (depCode == null) {
+        throw new Loader.Rejected(p.className() + ": import " + dep
+            + " was never instantiated (lazy shard not materialized)");
+      }
+      imports[j] = depCode.info(p.importLabels()[j]);
+    }
+    Class<?> cls = loadModuleClass(module, p);
+    Code code;
+    try {
+      code = (Code) cls.getConstructor(Info[].class, Object[].class, Info[].class)
+          .newInstance(imports, p.statics(), p.constructors());
+    } catch (ReflectiveOperationException e) {
+      throw new Loader.Rejected(p.className() + ": cannot be instantiated: " + e);
+    }
+    code.markTrusted();
+    fastCode[idx] = code;
+    fastImportTables[idx] = imports;
+    instances.put(module, code);
+    importTables.put(module, imports);
     LinkerCondyBootstrap.publish(codeSingletonSymbol(p.className()), code);
   }
 
@@ -3636,6 +3876,105 @@ public final class Linker {
   }
 
   /**
+   * Wave 33D: unconditional entry-closure scope for the fast link (no
+   * flag). The fast plan's rows are all digest-verified before this
+   * runs, so deferring outside-closure modules is sound: the closure
+   * walk uses the same successor edges {@link #plan} uses (imports, CAF
+   * fills, closure fills, static owners), so no materialized module can
+   * name a deferred one. Walks the integer tables (no map churn) and
+   * publishes both the {@code lazyEager} set (existing wave machinery)
+   * and the {@code fastEager} bits (integer wave loops).
+   */
+  private void beginFastLazyScope(List<String> seeds) {
+    boolean[] eagerBits = new boolean[fastTable.size()];
+    Deque<Integer> work = new ArrayDeque<>();
+    for (String seed : seeds) {
+      Integer idx = fastIndexOf.get(seed);
+      if (idx != null) {
+        work.push(idx);
+      }
+    }
+    while (!work.isEmpty()) {
+      int i = work.pop();
+      if (eagerBits[i]) {
+        continue;
+      }
+      eagerBits[i] = true;
+      Plan p = fastPlans[i];
+      if (p == null) {
+        continue;
+      }
+      for (String dep : p.importModules()) {
+        if (dep != null) {
+          Integer idx = fastIndexOf.get(dep);
+          if (idx != null && !eagerBits[idx]) {
+            work.push(idx);
+          }
+        }
+      }
+      for (CafFill f : p.cafFills()) {
+        Integer idx = fastIndexOf.get(f.module());
+        if (idx != null && !eagerBits[idx]) {
+          work.push(idx);
+        }
+      }
+      for (ClosureFunctionFill f : p.closureFunctions()) {
+        Integer idx = fastIndexOf.get(f.owner());
+        if (idx != null && !eagerBits[idx]) {
+          work.push(idx);
+        }
+      }
+      for (ClosureCafFill c : p.closureCafs()) {
+        Integer idx = fastIndexOf.get(c.owner());
+        if (idx != null && !eagerBits[idx]) {
+          work.push(idx);
+        }
+      }
+      for (String owner : p.staticOwners()) {
+        Integer idx = fastIndexOf.get(owner);
+        if (idx != null && !eagerBits[idx]) {
+          work.push(idx);
+        }
+      }
+    }
+    fastEager = eagerBits;
+    Set<String> eager = new HashSet<>();
+    for (int i = 0; i < fastTable.size(); i++) {
+      if (eagerBits[i]) {
+        eager.add(fastTable.get(i));
+      }
+    }
+    lazyEager = eager;
+  }
+
+  /**
+   * Wave 33D: demand-materialize the deferred owner of a link-time Info
+   * reference. Fail-closed (today's refusal) while any wave holds its
+   * stage or before the initial wave committed — a wave-time miss is a
+   * linker defect, never a cold shard. After commit, materializes the
+   * full deferred set (one amortized cold wave through the audited
+   * {@link #materializeAuxiliary} commit path) and re-checks; a still
+   * missing owner refuses exactly as before.
+   */
+  private void ensureFastMaterialized(String ownerModule, String context, String key)
+      throws Refused, Loader.Rejected, Json.Refused {
+    if (instances.containsKey(ownerModule)) {
+      return;
+    }
+    if (!fastPlanActive || !fastCommitted || inLinkWave || !fastIndexOf.containsKey(ownerModule)) {
+      throw new Refused(
+          context + " names " + prettyKey(key) + ", whose owner " + ownerModule
+              + " was never instantiated");
+    }
+    materializeAuxiliary();
+    if (!instances.containsKey(ownerModule)) {
+      throw new Refused(
+          context + " names " + prettyKey(key) + ", whose owner " + ownerModule
+              + " was never instantiated");
+    }
+  }
+
+  /**
    * Define, fill, and register every deferred (cold) shard left over from a
    * lazy {@link #link} family call, in SCC order, then run the deferred
    * formal-arity cross-check over the newly materialized modules.
@@ -3668,6 +4007,8 @@ public final class Linker {
     // after formal-arity validation and CAF commit have succeeded, so a failed
     // batch publishes zero exports and keeps its pending roots.
     Map<String, Object> stagedExports = new java.util.LinkedHashMap<>();
+    // Wave 33D: wave-time Info misses are defects, never cold shards.
+    inLinkWave = true;
     CafRegistry.beginLinkStage();
     try {
       StartupTimings.Scope generatedPhase =
@@ -3715,6 +4056,8 @@ public final class Linker {
         throw e;
       }
       throw new IllegalStateException("REFUSED: deferred shard materialization failed", t);
+    } finally {
+      inLinkWave = false;
     }
     try {
       for (Map.Entry<String, Object> e : stagedExports.entrySet()) {
@@ -3807,6 +4150,8 @@ public final class Linker {
     }
     int before = definedShards.size();
     Map<String, Object> stagedExports = new java.util.LinkedHashMap<>();
+    // Wave 33D: wave-time Info misses are defects, never cold shards.
+    inLinkWave = true;
     CafRegistry.beginLinkStage();
     try {
       StartupTimings.Scope generatedPhase =
@@ -3854,6 +4199,8 @@ public final class Linker {
         throw e;
       }
       throw new IllegalStateException("REFUSED: deferred shard materialization failed", t);
+    } finally {
+      inLinkWave = false;
     }
     try {
       for (Map.Entry<String, Object> e : stagedExports.entrySet()) {
@@ -3928,69 +4275,31 @@ public final class Linker {
    * any {@code Fiber} exists. All static-defect checks ran in {@link #plan}; the only refusals left are the
    * typed residuals where the manifest disagrees with the code its labels point at.
    */
-  private void fillCafs() throws Refused, Json.Refused {
-    List<String> modules = new ArrayList<>(plans.keySet());
-    modules.sort(null);
-    for (String module : modules) {
-      // W15-4: lazy waves fill only materialized modules; deferred modules
-      // keep their planned statics arrays until materializeAuxiliary fills
-      // them (eager mode: every planned module is materialized, no skip).
-      if (lazyEager != null && !instances.containsKey(module)) {
-        continue;
+  private void fillCafs() throws Refused, Loader.Rejected, Json.Refused {
+    // Wave 33D: fast links walk the sorted module table by index (no
+    // per-module map churn); every other path keeps the recorded walk.
+    if (fastPlanActive && !fastTable.isEmpty()) {
+      for (int idx = 0; idx < fastTable.size(); idx++) {
+        if (fastCode[idx] == null) {
+          // Deferred: statics arrays wait for the materialization wave.
+          continue;
+        }
+        fillOneModule(fastTable.get(idx), fastPlans[idx], fastSccOf[idx], fastImportTables[idx]);
       }
-      Plan p = plans.get(module);
-      int self = sccOf.get(module);
-      Info[] imports = importTables.get(module);
-      for (int j = 0; j < p.importModules().length; j++) {
-        String dep = p.importModules()[j];
-        if (dep != null && sccOf.get(dep) == self) {
-          imports[j] = instances.get(dep).info(p.importLabels()[j]);
+    } else {
+      List<String> modules = new ArrayList<>(plans.keySet());
+      modules.sort(null);
+      for (String module : modules) {
+        // W15-4: lazy waves fill only materialized modules; deferred modules
+        // keep their planned statics arrays until materializeAuxiliary fills
+        // them (eager mode: every planned module is materialized, no skip).
+        if (lazyEager != null && !instances.containsKey(module)) {
+          continue;
         }
-      }
-      for (CafFill f : p.cafFills()) {
-        p.statics()[f.index()] = cafCell("static ", f.key(), f.module(), f.key(), f.label());
-      }
-      for (OwnCaf o : p.ownCafs()) {
-        Object resident = cafCell("own CAF slot ", o.key(), module, o.key(), o.label());
-        Object current = p.statics()[o.index()];
-        if (current != resident) {
-          throw new Refused("own CAF slot " + prettyKey(o.key()) + " holds a second cell, not the registry resident");
-        }
-        p.statics()[o.index()] = resident;
-      }
-      for (ClosureFunctionFill f : p.closureFunctions()) {
-        Object value = staticValues.get(f.key());
-        if (value == null) {
-          value = closureFunctionValue(f.owner(), f.key(), f.label());
-          staticValues.put(f.key(), value);
-        }
-        p.statics()[f.index()] = value;
-      }
-      for (ClosureCafFill c : p.closureCafs()) {
-        // OPT-14: parse the key text once (memoized); reuse for the
-        // happy-path comparison and every refusal below.
-        String ck = prettyCached(c.key());
-        Info info = ownerInfo("closure slot " + ck, c.owner(), c.key(), c.label());
-        if (!ck.equals(info.name)) {
-          throw new Refused("closure slot " + ck + " label resolves to " + info.name);
-        }
-        if (info.kind != Abi.THUNK) {
-          throw new Refused("closure slot " + ck + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
-        }
-        // OPT-14: reuse the resident cell when the CAF key is already
-        // registered instead of allocating a fresh thunk per slot.
-        String rk = cafKey(c.owner(), c.key());
-        Object resident = CafRegistry.lookup(rk);
-        if (resident == null) {
-          resident = CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
-        }
-        if (c.owner().equals(module)) {
-          Object current = p.statics()[c.index()];
-          if (current != resident) {
-            throw new Refused("own closure CAF slot " + prettyKey(c.key()) + " holds a second cell, not the registry resident");
-          }
-        }
-        p.statics()[c.index()] = resident;
+        Plan p = plans.get(module);
+        int self = sccOf.get(module);
+        Info[] imports = importTables.get(module);
+        fillOneModule(module, p, self, imports);
       }
     }
     // P2: snapshot keys built before this wave so incremental
@@ -4003,16 +4312,29 @@ public final class Linker {
       // into the eager closure; eager mode: all groups build as before).
       // Wave 35D v2: fast-plan links resolve the home module from the
       // recorded plan (bindings stay empty when no manifest was parsed).
+      // Wave 33D: an unplanned home (null) builds unconditionally, exactly
+      // like the eager validating link (which never gates on a home); only
+      // a home owned by a still-deferred module waits for the wave.
+      // Unbuildable groups refuse fail-closed via the shared ownerInfo
+      // path inside buildStatic.
       if (lazyEager != null) {
         String homeModule;
         if (fastPlanActive) {
           homeModule = fastStaticHome.get(group.get(0));
+          // Wave 33D: an unplanned home (null) builds unconditionally,
+          // exactly like the eager validating link (which never gates on
+          // a home); only a home owned by a still-deferred module waits
+          // for the wave. Unbuildable groups refuse fail-closed via the
+          // shared ownerInfo path inside buildStatic.
+          if (homeModule != null && !instances.containsKey(homeModule)) {
+            continue;
+          }
         } else {
           Binding home = bindings.get(group.get(0));
           homeModule = home == null ? null : home.module();
-        }
-        if (homeModule == null || !instances.containsKey(homeModule)) {
-          continue;
+          if (homeModule == null || !instances.containsKey(homeModule)) {
+            continue;
+          }
         }
       }
       boolean allDone = true;
@@ -4049,6 +4371,74 @@ public final class Linker {
     }
   }
 
+  /**
+   * Wave 33D: fill one materialized module's deferred slots (extracted
+   * from {@link #fillCafs} so the integer fast walk and the recorded
+   * walk share one body). Intra-SCC imports resolve through {@link
+   * #fastOwnerCode} — the fast tables on a fast link, {@link #instances}
+   * otherwise (identical objects either way).
+   */
+  private void fillOneModule(String module, Plan p, int self, Info[] imports)
+      throws Refused, Loader.Rejected, Json.Refused {
+    for (int j = 0; j < p.importModules().length; j++) {
+      String dep = p.importModules()[j];
+      if (dep == null) {
+        continue;
+      }
+      Integer depScc = fastPlanActive && !fastTable.isEmpty()
+          ? fastSccOf[fastIndexOf.get(dep)]
+          : sccOf.get(dep);
+      if (depScc == self) {
+        imports[j] = fastOwnerCode(dep).info(p.importLabels()[j]);
+      }
+    }
+    for (CafFill f : p.cafFills()) {
+      p.statics()[f.index()] = cafCell("static ", f.key(), f.module(), f.key(), f.label());
+    }
+    for (OwnCaf o : p.ownCafs()) {
+      Object resident = cafCell("own CAF slot ", o.key(), module, o.key(), o.label());
+      Object current = p.statics()[o.index()];
+      if (current != resident) {
+        throw new Refused("own CAF slot " + prettyKey(o.key()) + " holds a second cell, not the registry resident");
+      }
+      p.statics()[o.index()] = resident;
+    }
+    for (ClosureFunctionFill f : p.closureFunctions()) {
+      Object value = staticValues.get(f.key());
+      if (value == null) {
+        value = closureFunctionValue(f.owner(), f.key(), f.label());
+        staticValues.put(f.key(), value);
+      }
+      p.statics()[f.index()] = value;
+    }
+    for (ClosureCafFill c : p.closureCafs()) {
+      // OPT-14: parse the key text once (memoized); reuse for the
+      // happy-path comparison and every refusal below.
+      String ck = prettyCached(c.key());
+      Info info = ownerInfo("closure slot " + ck, c.owner(), c.key(), c.label());
+      if (!ck.equals(info.name)) {
+        throw new Refused("closure slot " + ck + " label resolves to " + info.name);
+      }
+      if (info.kind != Abi.THUNK) {
+        throw new Refused("closure slot " + ck + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
+      }
+      // OPT-14: reuse the resident cell when the CAF key is already
+      // registered instead of allocating a fresh thunk per slot.
+      String rk = cafKey(c.owner(), c.key());
+      Object resident = CafRegistry.lookup(rk);
+      if (resident == null) {
+        resident = CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
+      }
+      if (c.owner().equals(module)) {
+        Object current = p.statics()[c.index()];
+        if (current != resident) {
+          throw new Refused("own closure CAF slot " + prettyKey(c.key()) + " holds a second cell, not the registry resident");
+        }
+      }
+      p.statics()[c.index()] = resident;
+    }
+  }
+
   /** True when the validated static names itself as a static-constructor argument. */
   private boolean isSelfLoop(String key) {
     return staticPlans.get(key).args().stream().anyMatch(a -> a.flavor == StaticArg.STATIC && a.key.equals(key));
@@ -4059,7 +4449,8 @@ public final class Linker {
    * built value, or — inside an admitted cycle — to the target's holder when the target is not yet built (XR-3: in
    * sorted member order, exactly the fields naming not-yet-built same-group members hold holders).
    */
-  private void buildStatic(String key, Map<String, Thunk> holders) throws Refused, Json.Refused {
+  private void buildStatic(String key, Map<String, Thunk> holders)
+      throws Refused, Loader.Rejected, Json.Refused {
     if (!builtStatics.add(key)) {
       throw new Refused("static " + prettyKey(key) + " built twice");
     }
@@ -4112,7 +4503,7 @@ public final class Linker {
     List<Slot> slots = staticSlots.get(key);
     if (slots != null) {
       for (Slot s : slots) {
-        plans.get(s.module()).statics()[s.index()] = value;
+        fastPlanOf(s.module()).statics()[s.index()] = value;
       }
     }
   }
@@ -4126,7 +4517,8 @@ public final class Linker {
    * The registry cell for a CAF: the resident under the defining key, registering a fresh thunk only when absent.
    * The label must point at a THUNK info in the owner's code; anything else is the typed residual refusal.
    */
-  private Object cafCell(String context, String ownerModule, String key, int label) throws Refused {
+  private Object cafCell(String context, String ownerModule, String key, int label)
+      throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo(context, ownerModule, key, label);
     if (info.kind != Abi.THUNK) {
       throw new Refused(context + " names CAF " + prettyCached(key) + ", which labels a " + infoKindName(info.kind)
@@ -4143,7 +4535,7 @@ public final class Linker {
   }
 
   private Object cafCell(String contextPrefix, String contextKey, String ownerModule, String key, int label)
-      throws Refused {
+      throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo(contextPrefix, contextKey, ownerModule, key, label);
     if (info.kind != Abi.THUNK) {
       throw new Refused(contextPrefix + prettyCached(contextKey) + " names CAF " + prettyCached(key)
@@ -4160,7 +4552,8 @@ public final class Linker {
   }
 
   /** A function value for a static-constructor field: the owner's info wrapped as a PAP (XS-2). */
-  private Object functionValue(String context, String ownerModule, String key, int label) throws Refused {
+  private Object functionValue(String context, String ownerModule, String key, int label)
+      throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo("static ", context, ownerModule, key, label);
     if (info.kind != Abi.FUNCTION) {
       throw new Refused("static " + prettyKey(context) + " names " + prettyKey(key) + " as a function, but it labels a "
@@ -4170,7 +4563,8 @@ public final class Linker {
   }
 
   /** A closure slot may expose only the exact, positive-arity function recorded for its binding identity. */
-  private Object closureFunctionValue(String ownerModule, String key, int label) throws Refused {
+  private Object closureFunctionValue(String ownerModule, String key, int label)
+      throws Refused, Loader.Rejected, Json.Refused {
     Info info = ownerInfo("closure slot ", key, ownerModule, key, label);
     String pk = prettyKey(key);
     if (!pk.equals(info.name)) {
@@ -4185,9 +4579,45 @@ public final class Linker {
     return Pap.ofFunction(info);
   }
 
+  /**
+   * Wave 33D: integer-indexed plan lookup for the fast link ({@code
+   * fastPlans}, no map hash); every other path reads {@link #plans}.
+   */
+  private Plan fastPlanOf(String module) {
+    if (fastPlanActive && !fastTable.isEmpty()) {
+      Integer idx = fastIndexOf.get(module);
+      if (idx != null) {
+        return fastPlans[idx];
+      }
+    }
+    return plans.get(module);
+  }
+
+  /**
+   * Wave 33D: integer-indexed owner lookup for the fast link ({@code
+   * fastCode}, no map hash); every other path reads {@link #instances}.
+   */
+  private Code fastOwnerCode(String ownerModule) {
+    if (fastPlanActive && !fastTable.isEmpty()) {
+      Integer idx = fastIndexOf.get(ownerModule);
+      if (idx != null) {
+        return fastCode[idx];
+      }
+    }
+    return instances.get(ownerModule);
+  }
+
   /** The owner's info for a manifest label; a label the code does not have is a typed refusal, never unchecked. */
-  private Info ownerInfo(String context, String ownerModule, String key, int label) throws Refused {
-    Code owner = instances.get(ownerModule);
+  private Info ownerInfo(String context, String ownerModule, String key, int label)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Code owner = fastOwnerCode(ownerModule);
+    if (owner == null) {
+      // Wave 33D: a post-commit miss demand-materializes the deferred
+      // owner (fail-closed in waves); the re-check refuses when still
+      // missing, exactly as before.
+      ensureFastMaterialized(ownerModule, context, key);
+      owner = fastOwnerCode(ownerModule);
+    }
     if (owner == null) {
       throw new Refused(
           context + " names " + prettyKey(key) + ", whose owner " + ownerModule + " was never instantiated");
@@ -4204,8 +4634,13 @@ public final class Linker {
   }
 
   private Info ownerInfo(String contextPrefix, String contextKey, String ownerModule, String key, int label)
-      throws Refused {
-    Code owner = instances.get(ownerModule);
+      throws Refused, Loader.Rejected, Json.Refused {
+    Code owner = fastOwnerCode(ownerModule);
+    if (owner == null) {
+      // Wave 33D: same demand path as the 4-arg overload.
+      ensureFastMaterialized(ownerModule, contextPrefix + " " + prettyKey(contextKey), key);
+      owner = fastOwnerCode(ownerModule);
+    }
     if (owner == null) {
       throw new Refused(
           contextPrefix + prettyKey(contextKey) + " names " + prettyKey(key) + ", whose owner " + ownerModule

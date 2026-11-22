@@ -62,6 +62,58 @@ public final class LinkerCondyBootstrap {
   /** Link-published settled immutable values, keyed by canonical static symbol. */
   private static final ConcurrentHashMap<String, Object> VALUES = new ConcurrentHashMap<>();
 
+  /**
+   * Wave 33D: thread-safe demand-materialization hook armed by {@link
+   * Linker} while cold shards are deferred. A condy miss (first Info
+   * entry or module-singleton static-direct load for a deferred module)
+   * runs the hook and retries once, so the touch materializes the cold
+   * set without an explicit {@link Linker#materializeAuxiliary} call. A
+   * present-but-wrongly-typed entry never runs the hook (fail-closed);
+   * hook failures propagate loudly.
+   */
+  private static volatile java.util.concurrent.Callable<Boolean> demandMaterializer;
+
+  /** Arm the demand hook (see {@link #demandMaterializer}). */
+  public static void setDemandMaterializer(java.util.concurrent.Callable<Boolean> hook) {
+    demandMaterializer = hook;
+  }
+
+  /** Disarm the demand hook; idempotent. */
+  public static void clearDemandMaterializer() {
+    demandMaterializer = null;
+  }
+
+  /**
+   * Reentrancy guard for the demand hook: materialization republishes
+   * the immutable tables, which must not re-enter the hook on the same
+   * thread.
+   */
+  private static final ThreadLocal<Boolean> IN_DEMAND_HOOK =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  /** Run the demand hook once, fail-closed. Absent hook is a no-op. */
+  static void runDemandHook() {
+    if (Boolean.TRUE.equals(IN_DEMAND_HOOK.get())) {
+      return;
+    }
+    java.util.concurrent.Callable<Boolean> hook = demandMaterializer;
+    if (hook == null) {
+      return;
+    }
+    IN_DEMAND_HOOK.set(Boolean.TRUE);
+    try {
+      hook.call();
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Error e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+    } finally {
+      IN_DEMAND_HOOK.set(Boolean.FALSE);
+    }
+  }
+
   /** Link-published settled immutable descriptors, keyed by canonical static symbol. */
   private static final ConcurrentHashMap<String, Info> INFOS = new ConcurrentHashMap<>();
 
@@ -139,10 +191,18 @@ public final class LinkerCondyBootstrap {
       throw new BootstrapMethodError("LinkerCondyBootstrap requires (unit, module, symbol)");
     }
     Object value = VALUES.get(symbol);
+    Info info = INFOS.get(symbol);
+    if (value == null && info == null) {
+      // Wave 33D: first touch of a deferred module's settled immutable
+      // materializes the cold set, then retries once; a settled universe
+      // (or an unknown symbol) refuses exactly as before.
+      runDemandHook();
+      value = VALUES.get(symbol);
+      info = INFOS.get(symbol);
+    }
     if (value != null && type.isInstance(value)) {
       return value;
     }
-    Info info = INFOS.get(symbol);
     if (info != null && type.isInstance(info)) {
       return info;
     }

@@ -194,21 +194,35 @@ public final class JarMain {
       Path ownedDir;
       StartupTimings.Scope nativePhase = StartupTimings.begin("rts_init");
       try {
+        // W33D bind/select split: extraction (jar bytes to fresh dir, cache
+        // hit or fresh write) attributes to native_bind; dlopen selection
+        // attributes to native_select; both nest inside rts_init, so
+        // exclusive times separate the two dlopen-relevant costs.
+        StartupTimings.Scope bindPhase = StartupTimings.begin("native_bind");
         try {
-          ownedDir = bindProgramAssets(selfJar, appJar, lazy);
-        } catch (IllegalStateException | NullPointerException e) {
-          System.err.println("ghc-jvm: " + e.getMessage());
-          return Abi.EXIT_LOAD;
+          try {
+            ownedDir = bindProgramAssets(selfJar, appJar, lazy);
+          } catch (IllegalStateException | NullPointerException e) {
+            System.err.println("ghc-jvm: " + e.getMessage());
+            return Abi.EXIT_LOAD;
+          }
+        } finally {
+          bindPhase.close();
         }
+        StartupTimings.Scope selectPhase = StartupTimings.begin("native_select");
         try {
-          NativeBootstrap.selectNative();
-          NativeBootstrap.selectSignalNative();
-        } catch (IllegalStateException e) {
+          try {
+            NativeBootstrap.selectNative();
+            NativeBootstrap.selectSignalNative();
+          } catch (IllegalStateException e) {
+            NativeAssets.releasePackagedAssets(ownedDir);
+            System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
+            return Abi.EXIT_LOAD;
+          }
           NativeAssets.releasePackagedAssets(ownedDir);
-          System.err.println("ghc-jvm: native profile selection failed: " + e.getMessage());
-          return Abi.EXIT_LOAD;
+        } finally {
+          selectPhase.close();
         }
-        NativeAssets.releasePackagedAssets(ownedDir);
       } finally {
         nativePhase.close();
       }

@@ -303,13 +303,11 @@ AOT_NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
 AOT_LOG_STDERR = "-Xlog:aot:stderr"
 
 #: Key domain separator (bump when the training workload changes shape).
-#: v5 (Wave 35D): the record run loads every ``hs/*`` boot-archive class
-#: + companion through ``AppClassLoader`` (``Class.forName``), verifies
-#: both ``hs/**.class`` and ``hs/**.link.json`` digests from
-#: ``META-INF/ghcjvm/boot-digests.bin``, runs the ``Linker`` ->
-#: ``link`` + ``emitWiredImage`` + ``parse`` warmup loop, AND runs
-#: ``AotWarmupMain.trainRts()``.
-SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v5"
+#: v7: v6 minus the ``AotWarmupMain`` apply/condy-dispatch training turn
+#: (reverted: training ``Apply.applyVoid`` on a single monomorphic
+#: receiver poisoned C2 speculation on warm IO benchmarks), so stale v6
+#: caches trained with that turn invalidate.
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v7"
 #: Warm-JIT RTS-only key domain (no ``hs/*`` boot classes in ``shared.jar``).
 SHARED_WARM_KEY_DOMAIN = "ghc-jvm-shared-leyden-warm-v1"
 
