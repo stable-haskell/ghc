@@ -62,6 +62,12 @@ public final class Wave35AExceptionCatchUnwindFastCheck {
       timingSyncInlineFastPath();
       syncInlineHappyPath();
       retryDeclineParity();
+      aboveZeroLegInstalls();
+      aboveZeroDeclineParity();
+      deepBouncedUnwindBalanced();
+      finishInlineZeroDepthEquivalence();
+      timingAboveZeroLeg();
+      timingDeepUnwind();
       promptLatchedUpdateScanSlow();
       exoticDeclinePostLatch();
       maskUpdateCombinedScanSlow();
@@ -178,6 +184,17 @@ public final class Wave35AExceptionCatchUnwindFastCheck {
 
   private static Info catchTrampInfo() {
     return Info.block(new NopCode("w35a-tramp"), 0, Abi.FUNCTION, "<catch-handler>", 0, 2, 0, 0);
+  }
+
+  /**
+   * Wave 35A2: a custom (non-standard) trampoline for the deep bounced
+   * harness. {@code Compiled.unwind} takes the legacy install path for it
+   * (no {@code Apply.applyRefVoid} of the handler closure), so the harness
+   * needs no appliable handler Pap yet exercises the exact bulk-pop, tag,
+   * and mask-restore commit under test.
+   */
+  private static Info catchTrampCustomInfo(String name) {
+    return Info.block(new NopCode(name + "-body"), 0, Abi.FUNCTION, name, 0, 2, 0, 0);
   }
 
   private static Thunk freshThunk(String name) {
@@ -346,6 +363,358 @@ public final class Wave35AExceptionCatchUnwindFastCheck {
       }
     } catch (Throwable t) {
       check("w35a: decline parity", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Wave 35A2: the {@code above == 0} streamlined leg installs inline with
+   * exact frame accounting. The raise is armed directly (no
+   * {@code raiseUser} pre-pass, so {@code popCatch} stays on top — the
+   * recursive bracket_ shape where the guarded action ran on the Java stack
+   * and raised with nothing above the fused catch). Expectations mirror the
+   * scan-slow {@code above == 0} commit exactly: payload delivery, the
+   * UNMASKED raise-context restore, and balanced refs/words/mask.
+   */
+  private static void aboveZeroLegInstalls() {
+    try {
+      withProp("ghcjvm.allowUserFfi", "true", () -> {
+        Fiber f = freshFiber();
+        f.mask = Abi.UNMASKED;
+        Info popCatch = popCatchInfo("w35a2-zero-pop");
+        Info tramp = catchTrampInfo();
+        Object handlerClosure = new Object();
+        if (!CatchFrame.pushCompiledWithPop(f, tramp, handlerClosure, Abi.UNMASKED, popCatch)) {
+          throw new IllegalStateException("push: " + f.faultMessage());
+        }
+        int depth = f.stackDepthRefs();
+        int words = f.stackDepthWords();
+        Object payload = new Object();
+        f.raised = new HsException(HsException.USER, payload);
+        check("w35a2: above==0 leaves popCatch on top",
+            f.stackDepthRefs() == depth && f.topInfo() == popCatch,
+            "refs=" + f.stackDepthRefs() + " top=" + f.topInfo());
+        int sd = CatchFrame.tryUnwindSyncRaiseInline(f, popCatch, depth);
+        check("w35a2: above==0 installs inline",
+            sd != Integer.MIN_VALUE && f.r[0] == payload && f.raised == null
+                && f.mask == Abi.MASKED_INTERRUPTIBLE,
+            "sd=" + sd + " r0=" + f.r[0] + " mask=" + f.mask);
+        check("w35a2: above==0 signed depth encodes the restore",
+            sd == f.stackDepthRefs(), "sd=" + sd + " refs=" + f.stackDepthRefs());
+        f.takeR(0);
+        MaskFrame.finishInline(f, sd, null);
+        check("w35a2: above==0 epilogue balances frames",
+            f.stackDepthRefs() == depth - 4 && f.stackDepthWords() == words - 1
+                && f.mask == Abi.UNMASKED,
+            "refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords() + " mask=" + f.mask);
+      });
+    } catch (Throwable t) {
+      check("w35a2: above==0 install", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Wave 35A2: the {@code above == 0} leg declines exactly like scan-slow
+   * (STM_RETRY, foreign pop-catch, STACK_OVERFLOW) with zero mutation, with
+   * or without the FFI grant.
+   */
+  private static void aboveZeroDeclineParity() {
+    try {
+      for (String mode : List.of("plain", "ffi")) {
+        ThrowingRunnable body = () -> {
+          Fiber f = freshFiber();
+          f.mask = Abi.UNMASKED;
+          Info popCatch = popCatchInfo("w35a2-zero-decline-pop");
+          Info tramp = catchTrampInfo();
+          Object handlerClosure = new Object();
+          if (!CatchFrame.pushCompiledWithPop(f, tramp, handlerClosure, Abi.UNMASKED, popCatch)) {
+            throw new IllegalStateException("push: " + f.faultMessage());
+          }
+          int refsBefore = f.stackDepthRefs();
+          int wordsBefore = f.stackDepthWords();
+          f.raised = new HsException(HsException.STM_RETRY, new Object());
+          int sd = CatchFrame.tryUnwindSyncRaiseInline(f, popCatch, refsBefore);
+          check("w35a2: above==0 retry declines (" + mode + ")", sd == Integer.MIN_VALUE,
+              "sd=" + sd);
+          check("w35a2: above==0 retry mutates nothing (" + mode + ")",
+              f.stackDepthRefs() == refsBefore && f.stackDepthWords() == wordsBefore
+                  && f.raised != null,
+              "refs=" + f.stackDepthRefs() + " raised=" + f.raised);
+          f.raised = new HsException(HsException.USER, new Object());
+          Info foreign = popCatchInfo("w35a2-zero-foreign-pop");
+          int sd2 = CatchFrame.tryUnwindSyncRaiseInline(f, foreign, refsBefore);
+          check("w35a2: above==0 foreign pop declines (" + mode + ")", sd2 == Integer.MIN_VALUE,
+              "sd=" + sd2);
+          check("w35a2: above==0 foreign mutates nothing (" + mode + ")",
+              f.stackDepthRefs() == refsBefore && f.raised != null,
+              "refs=" + f.stackDepthRefs() + " raised=" + f.raised);
+          f.raised = new HsException(HsException.STACK_OVERFLOW, RtsExceptions.stackOverflow());
+          int sd3 = CatchFrame.tryUnwindSyncRaiseInline(f, popCatch, refsBefore);
+          check("w35a2: above==0 overflow declines (" + mode + ")", sd3 == Integer.MIN_VALUE,
+              "sd=" + sd3);
+          check("w35a2: above==0 overflow mutates nothing (" + mode + ")",
+              f.stackDepthRefs() == refsBefore && f.stackDepthWords() == wordsBefore
+                  && f.raised != null,
+              "refs=" + f.stackDepthRefs() + " raised=" + f.raised);
+        };
+        if (mode.equals("ffi")) {
+          withProp("ghcjvm.allowUserFfi", "true", body);
+        } else {
+          body.run();
+        }
+      }
+    } catch (Throwable t) {
+      check("w35a2: above==0 decline parity", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Wave 35A2: 64-deep sync-unwind harness mirroring {@code syncRound 64} —
+   * a 64-deep nest of fused compiled catches unwound level by level through
+   * {@code CatchFrame.Compiled.unwind} (the dispatcher bounce shape past
+   * the 24-deep direct window). Every level must deliver the payload into
+   * {@code r[0]}, run the handler masked, and balance refs/words on
+   * handler completion; the fiber is clean on exit (restored mask, empty
+   * explicit stack, no retained raise). The per-level handler completion is
+   * simulated exactly like the dispatcher loop: pop the pushed restore and
+   * re-arm the re-raise, mirroring {@code MaskFrame.unwind} + the
+   * bracket_ cleanup rethrow.
+   */
+  private static void deepBouncedUnwindBalanced() {
+    try {
+      withProp("ghcjvm.allowUserFfi", "true", () -> {
+        Fiber f = freshFiber();
+        f.mask = Abi.UNMASKED;
+        Info popCatch = popCatchInfo("w35a2-deep-pop");
+        Info tramp = catchTrampCustomInfo("w35a2-deep-tramp");
+        int depth = 64;
+        int refsBefore = f.stackDepthRefs();
+        int wordsBefore = f.stackDepthWords();
+        for (int i = 0; i < depth; i++) {
+          if (!CatchFrame.pushCompiledWithPop(f, tramp, new Object(), Abi.UNMASKED, popCatch)) {
+            throw new IllegalStateException("push " + i + ": " + f.faultMessage());
+          }
+        }
+        check("w35a2: deep push nests 64 fused catches",
+            f.stackDepthRefs() == refsBefore + 4 * depth
+                && f.stackDepthWords() == wordsBefore + depth,
+            "refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords());
+        Object payload = new Object();
+        boolean balanced = true;
+        String detail = "";
+        for (int i = depth - 1; i >= 0; i--) {
+          f.raised = new HsException(HsException.USER, payload);
+          // The dispatcher strips the default-unwind popCatch frame first;
+          // Compiled.unwind runs with COMPILED on top.
+          f.popR();
+          int st = CatchFrame.compiledFrame().code.unwind(f);
+          // The standard <catch-handler> trampoline applies the handler
+          // closure directly in the RAISE loop; accept either that fast
+          // shape (CONTINUE/ENTER with the poll-skip armed) or the legacy
+          // install shape (CONTINUE with the trampoline in next).
+          if (!(st == Abi.CONTINUE || st == Abi.ENTER)) {
+            balanced = false;
+            detail = "level " + i + " st=" + st;
+            break;
+          }
+          if (f.r[0] != payload || f.raised != null || f.mask != Abi.MASKED_INTERRUPTIBLE) {
+            balanced = false;
+            detail = "level " + i + " r0=" + f.r[0] + " mask=" + f.mask;
+            break;
+          }
+          // Handler completion: the pushed UNMASKED restore pops (exact
+          // MaskFrame.unwind effect), and the bracket_ cleanup rethrows.
+          f.popR();
+          f.mask = (int) f.popW();
+          f.r[0] = null;
+          f.r[1] = null;
+        }
+        check("w35a2: deep unwind delivers payload at every level", balanced, detail);
+        check("w35a2: deep unwind balances frames",
+            f.stackDepthRefs() == refsBefore && f.stackDepthWords() == wordsBefore
+                && f.mask == Abi.UNMASKED && f.raised == null,
+            "refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords() + " mask=" + f.mask);
+      });
+    } catch (Throwable t) {
+      check("w35a2: deep unwind", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Wave 35A2: fiber-level contract for the {@code emitMask} tail elision
+   * ({@code signedDepth 0} instead of {@code -stackDepthRefs()} when no
+   * continuation frame was pushed). Both encodings must grant the identical
+   * inline verdict and mutate nothing when the stack is clean.
+   */
+  private static void finishInlineZeroDepthEquivalence() {
+    try {
+      Fiber a = freshFiber();
+      Fiber b = freshFiber();
+      a.mask = Abi.UNMASKED;
+      b.mask = Abi.UNMASKED;
+      boolean ra = MaskFrame.finishInline(a, 0, null);
+      boolean rb = MaskFrame.finishInline(b, -b.stackDepthRefs(), null);
+      check("w35a2: zero-depth skip grants like the probed depth",
+          ra && rb && a.fuel == b.fuel && a.mask == b.mask,
+          "ra=" + ra + " rb=" + rb + " fuel=" + a.fuel + "/" + b.fuel);
+      check("w35a2: zero-depth skip mutates nothing",
+          a.stackDepthRefs() == 0 && a.stackDepthWords() == 0 && b.stackDepthRefs() == 0
+              && b.stackDepthWords() == 0,
+          "refs=" + a.stackDepthRefs() + "/" + b.stackDepthRefs());
+      // Poll-armed fibers must bounce identically under both encodings.
+      Fiber c = freshFiber();
+      Fiber d = freshFiber();
+      c.pollFlags = 1;
+      d.pollFlags = 1;
+      long fuelC = c.fuel;
+      long fuelD = d.fuel;
+      boolean rc = MaskFrame.finishInline(c, 0, null);
+      boolean rd = MaskFrame.finishInline(d, -d.stackDepthRefs(), null);
+      check("w35a2: zero-depth skip bounces like the probed depth when polled",
+          !rc && !rd && c.fuel == 0 && d.fuel == 0 && fuelC == fuelD,
+          "rc=" + rc + " rd=" + rd);
+    } catch (Throwable t) {
+      check("w35a2: zero-depth equivalence", false, String.valueOf(t));
+    }
+  }
+
+  /**
+   * Wave 35A2 micro-timing C: the {@code above == 0} round-trip (raise
+   * armed directly so {@code popCatch} stays on top, then the streamlined
+   * commit plus the product epilogue). Prints ns/op; never fails the suite.
+   */
+  private static void timingAboveZeroLeg() {
+    try {
+      withProp("ghcjvm.allowUserFfi", "true", () -> {
+        Fiber probe = freshFiber();
+        probe.mask = Abi.UNMASKED;
+        Info popCatch = popCatchInfo("w35a2-time0-pop");
+        Info tramp = catchTrampInfo();
+        if (!CatchFrame.pushCompiledWithPop(
+            probe, tramp, new Object(), Abi.UNMASKED, popCatch)) {
+          System.out.println("w35a2: timing-C skipped (push failed)");
+          return;
+        }
+        int depth = probe.stackDepthRefs();
+        Object payload = new Object();
+        probe.raised = new HsException(HsException.USER, payload);
+        if (CatchFrame.tryUnwindSyncRaiseInline(probe, popCatch, depth) == Integer.MIN_VALUE) {
+          System.out.println("w35a2: timing-C skipped (no inline grant in this mode)");
+          return;
+        }
+        int iters = 1_000_000;
+        Fiber f = new Fiber(50_000_000L, LIMIT, false);
+        Object closure = new Object();
+        for (int i = 0; i < 100_000; i++) {
+          roundTripAboveZero(f, popCatch, tramp, closure, payload);
+        }
+        for (int round = 0; round < 5; round++) {
+          long start = System.nanoTime();
+          for (int i = 0; i < iters; i++) {
+            roundTripAboveZero(f, popCatch, tramp, closure, payload);
+          }
+          long elapsed = System.nanoTime() - start;
+          System.out.printf("w35a2: timing-C above==0 round %d %.1f ns/op (%d iters)%n",
+              round, (double) elapsed / iters, iters);
+        }
+      });
+    } catch (Throwable t) {
+      check("w35a2: timing-C", false, String.valueOf(t));
+    }
+  }
+
+  /** One product-faithful {@code above == 0} round-trip. */
+  private static void roundTripAboveZero(Fiber f, Info popCatch, Info tramp, Object closure,
+      Object payload) throws Exception {
+    f.mask = Abi.UNMASKED;
+    if (!CatchFrame.pushCompiledWithPop(f, tramp, closure, Abi.UNMASKED, popCatch)) {
+      throw new IllegalStateException("push: " + f.faultMessage());
+    }
+    int depth = f.stackDepthRefs();
+    int words = f.stackDepthWords();
+    f.raised = new HsException(HsException.USER, payload);
+    int sd = CatchFrame.tryUnwindSyncRaiseInline(f, popCatch, depth);
+    if (sd == Integer.MIN_VALUE) {
+      throw new IllegalStateException("inline declined mid-timing");
+    }
+    if (f.r[0] != payload) {
+      throw new IllegalStateException("payload lost");
+    }
+    f.takeR(0);
+    MaskFrame.finishInline(f, sd, null);
+    if (f.stackDepthRefs() != depth - 4 || f.stackDepthWords() != words - 1
+        || f.mask != Abi.UNMASKED || f.raised != null) {
+      throw new IllegalStateException(
+          "unbalanced: refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords()
+              + " mask=" + f.mask);
+    }
+  }
+
+  /**
+   * Wave 35A2 micro-timing D: the 64-deep sync-unwind harness — a 64-deep
+   * nest of fused catches unwound level by level through {@code
+   * CatchFrame.Compiled.unwind}, mirroring one {@code syncRound 64} bounce
+   * trajectory. Prints ns per level and ns per 64-deep unwind; never fails.
+   */
+  private static void timingDeepUnwind() {
+    try {
+      withProp("ghcjvm.allowUserFfi", "true", () -> {
+        int depth = 64;
+        Info popCatch = popCatchInfo("w35a2-timeD-pop");
+        Info tramp = catchTrampCustomInfo("w35a2-timeD-tramp");
+        Object closure = new Object();
+        Object payload = new Object();
+        int iters = 200_000;
+        Fiber f = new Fiber(50_000_000L, LIMIT, false);
+        for (int i = 0; i < 10_000; i++) {
+          deepUnwindOnce(f, popCatch, tramp, closure, payload, depth);
+        }
+        for (int round = 0; round < 5; round++) {
+          long start = System.nanoTime();
+          for (int i = 0; i < iters; i++) {
+            deepUnwindOnce(f, popCatch, tramp, closure, payload, depth);
+          }
+          long elapsed = System.nanoTime() - start;
+          System.out.printf("w35a2: timing-D deep-64 round %d %.1f ns/level %.1f ns/unwind (%d iters)%n",
+              round, (double) elapsed / iters / depth, (double) elapsed / iters, iters);
+        }
+      });
+    } catch (Throwable t) {
+      check("w35a2: timing-D", false, String.valueOf(t));
+    }
+  }
+
+  /** One 64-deep push/unwind cycle; asserts exact balance like the product path. */
+  private static void deepUnwindOnce(Fiber f, Info popCatch, Info tramp, Object closure,
+      Object payload, int depth) throws Exception {
+    f.mask = Abi.UNMASKED;
+    int refsBefore = f.stackDepthRefs();
+    int wordsBefore = f.stackDepthWords();
+    for (int i = 0; i < depth; i++) {
+      if (!CatchFrame.pushCompiledWithPop(f, tramp, closure, Abi.UNMASKED, popCatch)) {
+        throw new IllegalStateException("push " + i + ": " + f.faultMessage());
+      }
+    }
+    for (int i = depth - 1; i >= 0; i--) {
+      f.raised = new HsException(HsException.USER, payload);
+      // The dispatcher strips the default-unwind popCatch frame first;
+      // Compiled.unwind runs with COMPILED on top.
+      f.popR();
+      int st = CatchFrame.compiledFrame().code.unwind(f);
+      if (st != Abi.CONTINUE && st != Abi.ENTER) {
+        throw new IllegalStateException("level " + i + " st=" + st);
+      }
+      if (f.r[0] != payload) {
+        throw new IllegalStateException("level " + i + " payload lost");
+      }
+      f.popR();
+      f.mask = (int) f.popW();
+      f.r[0] = null;
+      f.r[1] = null;
+    }
+    if (f.stackDepthRefs() != refsBefore || f.stackDepthWords() != wordsBefore
+        || f.mask != Abi.UNMASKED || f.raised != null) {
+      throw new IllegalStateException(
+          "unbalanced: refs=" + f.stackDepthRefs() + " words=" + f.stackDepthWords());
     }
   }
 

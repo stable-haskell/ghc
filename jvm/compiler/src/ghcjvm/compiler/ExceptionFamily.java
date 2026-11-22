@@ -377,9 +377,16 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.goto_(afterMaskSetup);
     cb.labelBinding(skipMask);
     // Identity mask skipped pushing MaskFrame: signedDepth = -stackDepthRefs() (<= 0).
-    cb.aload(1);
-    cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
-    cb.ineg();
+    // Wave 35A2: in tail position (no skip-top to verify) MaskFrame.finishInline
+    // ignores a zero depth, so skip the stackDepthRefs probe and pass 0. The
+    // poll/fuel verdict is unchanged (finishInline still runs on RETURN).
+    if (retFrame == null) {
+      cb.ldc(0);
+    } else {
+      cb.aload(1);
+      cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
+      cb.ineg();
+    }
     cb.istore(signedDepth.slot());
     cb.labelBinding(afterMaskSetup);
 

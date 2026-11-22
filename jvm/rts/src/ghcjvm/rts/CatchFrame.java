@@ -287,8 +287,63 @@ public final class CatchFrame extends Code {
       f.popW(); // saved install word: storage only, never the handler mask.
       f.dropTopSpecialIf(COMPILED);
     } else {
+      // Wave 35A2: above == 0 (nothing above the fused catch — the
+      // recursive bracket_ unwind shape) short-circuits to the streamlined
+      // helper at the head of the scan-slow path, keeping this method at
+      // its original inline budget.
       return tryUnwindSyncRaiseScanSlow(f, expectedPopCatch, expectedDepthRefs, raised, above);
     }
+    return finishRaiseInline(f, raised);
+  }
+
+  /**
+   * Wave 35A2: streamlined {@code above == 0} commit for {@link
+   * #tryUnwindSyncRaiseInline}, outlined for the same inline-budget reason
+   * as {@link #tryUnwindSyncRaiseScanSlow}. Nothing sits above the fused
+   * catch (the guarded action ran on the Java stack via a direct worker
+   * and raised with no fiber frames pushed above popCatch — the recursive
+   * bracket_ unwind shape). Verifies the exact fused geometry with direct
+   * field reads and commits exactly like the scan-slow path would for
+   * above == 0: its while loop runs zero times, the word floor is 1, and
+   * the commit pops popCatch, COMPILED, the trampoline, and the handler
+   * closure plus the saved install word. Skips only the frame-kind loads
+   * and scan setup; every check and every mutation matches the scan-slow
+   * above == 0 verdict slot for slot.
+   */
+  private static int tryUnwindSyncRaiseAboveZero(
+      Fiber f, Info expectedPopCatch, int expectedDepthRefs, HsException raised) {
+    int catchBase = expectedDepthRefs - f.committedR;
+    if (catchBase < 4 || f.rsp != catchBase) {
+      return Integer.MIN_VALUE;
+    }
+    Object[] rsAbove0 = f.rs;
+    if (rsAbove0 == null || rsAbove0.length < f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    if (rsAbove0[catchBase - 1] != expectedPopCatch || rsAbove0[catchBase - 2] != COMPILED) {
+      return Integer.MIN_VALUE;
+    }
+    if (!(rsAbove0[catchBase - 3] instanceof Info)) {
+      return Integer.MIN_VALUE;
+    }
+    if (f.stackDepthWords() < 1) {
+      return Integer.MIN_VALUE;
+    }
+    // Bulk pop of the 4 fused ref slots (popCatch, COMPILED, trampoline,
+    // handler — the handler reloads from the catch# site's own local, so
+    // no value is retained). Equivalent to four popRs: the slots are all
+    // in the current segment (rsp == catchBase >= 4), each slot is nulled
+    // (INV-HEAP-002), and the single causal truncation to the final depth
+    // matches the last of the four monotonic truncations.
+    int base0 = f.rsp - 4;
+    rsAbove0[base0] = null;
+    rsAbove0[base0 + 1] = null;
+    rsAbove0[base0 + 2] = null;
+    rsAbove0[base0 + 3] = null;
+    f.rsp = base0;
+    f.truncateCausalToRsp(f.committedR + base0);
+    f.popW(); // saved install word: storage only, never the handler mask.
+    f.dropTopSpecialIf(COMPILED);
     return finishRaiseInline(f, raised);
   }
 
@@ -301,6 +356,13 @@ public final class CatchFrame extends Code {
    */
   private static int tryUnwindSyncRaiseScanSlow(
       Fiber f, Info expectedPopCatch, int expectedDepthRefs, HsException raised, int above) {
+    // Wave 35A2: above == 0 short-circuits to the streamlined helper (same
+    // verdict as the general scan below, whose loop would run zero times).
+    // Lives here — not at the call site — so tryUnwindSyncRaiseInline keeps
+    // its HotSpot FreqInlineSize inline budget.
+    if (above == 0) {
+      return tryUnwindSyncRaiseAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
+    }
     Info maskFrame = MaskFrame.frame();
     if (above < 0 || above > 64) {
       return Integer.MIN_VALUE;
@@ -476,7 +538,11 @@ public final class CatchFrame extends Code {
   public int unwind(Fiber f) {
     f.popR();
     // STM retry is not a user exception — propagate past catch# (W1.4).
-    if (f.raised != null && HsException.STM_RETRY.equals(f.raised.tag())) {
+    // Wave 35A2: reference-first test (verdict-identical; raiseUser-built
+    // retries carry the interned constant).
+    HsException raised = f.raised;
+    String tag = raised == null ? null : raised.tag();
+    if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
       f.popR(); // handler
       f.mask = (int) f.popW();
       return Abi.RAISE;
@@ -548,7 +614,13 @@ public final class CatchFrame extends Code {
     if (raised == null) {
       return null;
     }
-    if (HsException.USER.equals(raised.tag()) || raised.payload() != null) {
+    // Wave 35A2: reference-first tag test. Raises built by Fiber.raiseUser
+    // (the raise#/raiseIO# path) carry the interned USER constant, so the
+    // hot USER path skips the String.equals scan; foreign tags with an
+    // equal spelling still match via equals. Verdict-identical: either
+    // test grants exactly when the tag spells "user".
+    String tag = raised.tag();
+    if (tag == HsException.USER || HsException.USER.equals(tag) || raised.payload() != null) {
       return raised.payload();
     }
     return raised;
@@ -570,23 +642,66 @@ public final class CatchFrame extends Code {
 
     @Override
     public int unwind(Fiber f) {
-      f.popR(); // compiled Info
+      HsException raised = f.raised;
+      // Wave 35A2: reference-first tag tests. Raises built by
+      // Fiber.raiseUser carry the interned constants, so the hot USER path
+      // skips both String.equals scans; foreign tags with an equal
+      // spelling still match via equals. Verdict-identical to the old
+      // equals-only shape.
+      String tag = raised == null ? null : raised.tag();
       // STM retry bypasses the handler: drop both refs, restore the saved
       // mask, keep propagating.
-      if (f.raised != null && HsException.STM_RETRY.equals(f.raised.tag())) {
-        f.popR(); // trampoline
-        f.popR(); // handler closure
+      if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
+        // Wave 35A2: bulk pop of the 3 fused ref slots, mirroring
+        // popCompiledInline: the slots are all in the current segment when
+        // rsp >= 3, each slot is nulled (INV-HEAP-002), and the single
+        // causal truncation to the final depth matches the last of the
+        // three monotonic truncations. Cross-segment stacks keep the exact
+        // per-slot pops.
+        int p = f.rsp;
+        if (p >= 3) {
+          Object[] rs = f.rs;
+          rs[p - 1] = null;
+          rs[p - 2] = null;
+          rs[p - 3] = null;
+          f.rsp = p - 3;
+          f.truncateCausalToRsp(f.committedR + f.rsp);
+        } else {
+          f.popR(); // compiled Info
+          f.popR(); // trampoline
+          f.popR(); // handler closure
+        }
         f.mask = (int) f.popW();
         return Abi.RAISE;
       }
-      Info trampoline = (Info) f.popR();
-      Object closure = f.popR();
+      // Wave 35A2: same bulk pop for the handler-install leg (compiled
+      // Info, trampoline, handler closure, bottom-to-top). Values the site
+      // needs (trampoline, closure) are read before nulling.
+      Info trampoline;
+      Object closure;
+      {
+        int p = f.rsp;
+        if (p >= 3) {
+          Object[] rs = f.rs;
+          trampoline = (Info) rs[p - 2];
+          closure = rs[p - 3];
+          rs[p - 1] = null;
+          rs[p - 2] = null;
+          rs[p - 3] = null;
+          f.rsp = p - 3;
+          f.truncateCausalToRsp(f.committedR + f.rsp);
+        } else {
+          f.popR(); // compiled Info
+          trampoline = (Info) f.popR();
+          closure = f.popR();
+        }
+      }
       f.popW(); // saved install word: storage only, never the handler mask.
       f.dropTopSpecialIf(COMPILED);
       // The trampoline reads the handler closure from r1 (0W2R/arity2, no
       // stack pop), so the restore goes atop the freed slots (popped 1W+3R,
       // push 1W+1R). The install cannot fail.
-      Object argument = handlerArgument(f.raised);
+      Object argument = handlerArgument(raised);
       // D-103: clear the stack-overflow fault on every compiled unwind, not
       // only under allowUserFfi (installHandler below repeats the clear).
       f.clearStackOverflowFault();
@@ -594,7 +709,7 @@ public final class CatchFrame extends Code {
       // (was two Hashtable lookups per level).
       boolean allowUserFfi = isFastOrAllowUserFfi();
       if (allowUserFfi) {
-        if (f.raised != null && HsException.STACK_OVERFLOW.equals(f.raised.tag())) {
+        if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
           f.clearFault();
         }
         Object resolved = resolveRtsExceptionCaf(argument);
@@ -613,7 +728,8 @@ public final class CatchFrame extends Code {
           && !f.checking
           && f.pollFlags == 0
           && f.fuel > 1
-          && (f.raised == null || !HsException.STACK_OVERFLOW.equals(f.raised.tag()))
+          && (raised == null
+              || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))
           && isStandardCompiledTrampoline(trampoline)) {
         // Exact mask transition of installHandler above.
         int raiseMask = f.mask;
