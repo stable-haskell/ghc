@@ -43,9 +43,11 @@
 module Main (main) where
 
 import Control.Monad (unless, when)
-import Data.Either (isLeft)
+import Data.Either (isLeft, isRight)
 import Data.List (isInfixOf, isPrefixOf)
 import Jstg.Json (JVal (..))
+import LlvmBitcodeAst
+import MstgLlvmMultiLink (LinkMember (..), sealLinkUnit)
 import MstgToLlvmBitcode (normalizeDocVersion)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory
@@ -107,6 +109,16 @@ clangBin :: IO FilePath
 clangBin =
   envDefault "CLANG_BIN"
     "/nix/store/2yfrcmkvspsrjhj283gdawqp37aghxva-clang-wrapper-21.1.8/bin/clang"
+
+feBin :: IO FilePath
+feBin =
+  envDefault "FE_BIN"
+    "/nix/store/l26qm2ls6ckmcpgzmxq9k4ddswa041qa-ghc-jvm-frontend-0.1/bin/ghc-jvm-frontend"
+
+nativeGhc :: IO FilePath
+nativeGhc =
+  envDefault "NATIVE_GHC"
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
 
 driverFromArgs :: [String] -> IO FilePath
 driverFromArgs args = case args of
@@ -724,6 +736,352 @@ nurseryCheck llvmDis bc = do
           | otherwise = Nothing
 
 -- ---------------------------------------------------------------------------
+-- * Link-unit sealing unit tests (no tools needed)
+-- ---------------------------------------------------------------------------
+
+i64Ty, i32Ty :: LlvmType
+i64Ty = TyInt 64
+i32Ty = TyInt 32
+
+tinyMod :: [LlvmFunc] -> LlvmModule
+tinyMod funcs = LlvmModule "" "" "test" [] [] funcs False
+
+tinyDef :: String -> [LlvmType] -> LlvmType -> LlvmFunc
+tinyDef name params ret = LlvmFunc
+  { funName = name
+  , funLinkage = LExternal
+  , funVisibility = VDefault
+  , funCallConv = CCFast
+  , funRetType = ret
+  , funParams = map (, []) params
+  , funRetAttrs = []
+  , funAttrs = []
+  , funSection = Nothing
+  , funAlign = Nothing
+  , funUnnamedAddr = UANone
+  , funPrefixData = Nothing
+  , funBody = Just [LlvmBlock "entry" [IRet (Just (ret, ValArg 0))]]
+  }
+
+tinyMainCall :: String -> [LlvmValue] -> LlvmFunc
+tinyMainCall callee args = LlvmFunc
+  { funName = "main"
+  , funLinkage = LExternal
+  , funVisibility = VDefault
+  , funCallConv = CCC
+  , funRetType = i32Ty
+  , funParams = []
+  , funRetAttrs = []
+  , funAttrs = []
+  , funSection = Nothing
+  , funAlign = Nothing
+  , funUnnamedAddr = UANone
+  , funPrefixData = Nothing
+  , funBody = Just
+      [ LlvmBlock "entry"
+        [ ICall TailNone CCFast (TyFun i64Ty [i64Ty] False)
+            (ValGlobal callee) args []
+        , IRet (Just (i32Ty, ValConst (ConstInt i32Ty 0)))
+        ]
+      ]
+  }
+
+sealUnitTests :: IO Bool
+sealUnitTests = do
+  let modA = tinyMod [tinyDef "f" [i64Ty] i64Ty]
+      modMainOk = tinyMod [tinyMainCall "f" [ValArg 0]]
+      modMainArity = tinyMod
+        [ (tinyMainCall "f" [ValArg 0, ValArg 0])
+            { funBody = Just
+                [ LlvmBlock "entry"
+                  [ ICall TailNone CCFast (TyFun i64Ty [i64Ty, i64Ty] False)
+                      (ValGlobal "f") [ValArg 0, ValArg 0] []
+                  , IRet (Just (i32Ty, ValConst (ConstInt i32Ty 0)))
+                  ]
+                ]
+            }
+        ]
+      modMainGhost = tinyMod [tinyMainCall "ghost" [ValArg 0]]
+      modDup = tinyMod [tinyDef "dup" [i64Ty] i64Ty]
+      modMainOnly = tinyMod [tinyDef "solo" [i64Ty] i64Ty]
+  ok1 <- check "seal-unit: well-formed cross-module call seals" $
+    return (isRight (sealLinkUnit "B"
+      [LinkMember "A" modA, LinkMember "B" modMainOk]))
+  ok2 <- check "seal-unit: sealed user gains the callee declaration" $
+    return (case sealLinkUnit "B"
+      [LinkMember "A" modA, LinkMember "B" modMainOk] of
+      Right [_a, b] -> "f" `elem` map funName (modFuncs (lmModule b))
+      _ -> False)
+  ok3 <- check "seal-unit: arity mismatch refused" $
+    return (isLeft (sealLinkUnit "B"
+      [LinkMember "A" modA, LinkMember "B" modMainArity]))
+  ok4 <- check "seal-unit: missing symbol refused" $
+    return (isLeft (sealLinkUnit "B"
+      [LinkMember "A" modA, LinkMember "B" modMainGhost]))
+  ok5 <- check "seal-unit: duplicate exported definition refused" $
+    return (isLeft (sealLinkUnit "B"
+      [LinkMember "A" modDup
+      , LinkMember "B" (tinyMod [tinyDef "dup" [i64Ty] i64Ty
+                                , tinyMainCall "dup" [ValArg 0]])]))
+  ok6 <- check "seal-unit: missing entry symbol refused" $
+    return (isLeft (sealLinkUnit "A" [LinkMember "A" modMainOnly]))
+  ok7 <- check "seal-unit: duplicate main refused" $
+    return (isLeft (sealLinkUnit "A"
+      [LinkMember "A" (tinyMod [tinyMainCall "f" [ValArg 0]])
+      , LinkMember "B" modMainOk]))
+  ok8 <- check "seal-unit: missing entry module refused" $
+    return (isLeft (sealLinkUnit "Z"
+      [LinkMember "A" modA, LinkMember "B" modMainOk]))
+  return (and [ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8])
+
+-- ---------------------------------------------------------------------------
+-- * Multi-module Lib + Main ThinLTO test (live tools)
+-- ---------------------------------------------------------------------------
+
+multiLibSrc :: String
+multiLibSrc = unlines
+  [ "module Lib (hotAdd, unusedDead, colorCode, Color(..)) where"
+  , ""
+  , "data Color = Red | Green | Blue"
+  , ""
+  , "hotAdd :: Int -> Int -> Int"
+  , "hotAdd x y = x * 3 + y * 2 + 1"
+  , "{-# NOINLINE hotAdd #-}"
+  , ""
+  , "unusedDead :: Int -> Int"
+  , "unusedDead x = x * 42 + 1"
+  , ""
+  , "colorCode :: Color -> Int"
+  , "colorCode Red = 1"
+  , "colorCode Green = 2"
+  , "colorCode Blue = 3"
+  ]
+
+multiMainSrc :: String
+multiMainSrc = unlines
+  [ "module Main (main) where"
+  , ""
+  , "import Lib (colorCode, hotAdd, Color(..))"
+  , ""
+  , "loop :: Int -> Int -> Int"
+  , "loop n acc"
+  , "  | n <= 0 = acc"
+  , "  | otherwise = loop (n - 1) (acc + hotAdd (n - (n `div` 1000) * 1000) 7)"
+  , ""
+  , "main :: IO ()"
+  , "main = do"
+  , "  print (loop 20000000 0)"
+  , "  print (colorCode Green + colorCode Blue + colorCode Red)"
+  ]
+
+-- | True iff some line defines (not declares) the named global.
+definesGlobal :: String -> String -> Bool
+definesGlobal ll name = any isDef (lines ll)
+  where
+    isDef l = ("@" ++ name ++ " =") `isPrefixOf` dropWhile (== ' ') l
+      && not ("external" `isInfixOf` l)
+
+-- | True iff the named global appears as an @external@ declaration.
+declaresGlobal :: String -> String -> Bool
+declaresGlobal ll name = any isDecl (lines ll)
+  where
+    isDecl l = ("@" ++ name ++ " =") `isPrefixOf` dropWhile (== ' ') l
+      && "external" `isInfixOf` l
+
+multiThinLtoTest
+  :: FilePath -> FilePath -> FilePath -> String -> FilePath -> FilePath
+  -> IO Bool
+multiThinLtoTest drv l21 l16 clang fe ghc = do
+  let name = "multi-thinlto"
+      dir = tmpRoot </> name
+      srcDir = dir </> "src"
+      jstgDir = dir </> "jstg"
+      feObjDir = dir </> "fe-obj"
+      out = dir </> "out"
+      app = dir </> "app"
+      nativeApp = dir </> "native-app"
+      nativeObjDir = dir </> "native-obj"
+      libHs = srcDir </> "Lib.hs"
+      mainHs = srcDir </> "Main.hs"
+      libJson = jstgDir </> "Lib.jstg.json"
+      mainJson = jstgDir </> "Main.jstg.json"
+      libBc = out </> "Lib.bc"
+      mainBc = out </> "Main.bc"
+      libLl = dir </> "Lib.16.ll"
+      mainLl = dir </> "Main.16.ll"
+      modArgs =
+        [ "--from-jstg-mod", "Lib=" ++ libJson
+        , "--from-jstg-mod", "Main=" ++ mainJson
+        , "--entry-module", "Main"
+        , "--thinlto", "--info-layout=got"
+        ]
+  resetDir dir
+  mapM_ (createDirectoryIfMissing True)
+    [srcDir, jstgDir, feObjDir, out, nativeObjDir]
+  writeFile libHs multiLibSrc
+  writeFile mainHs multiMainSrc
+  okFe <- check (name ++ ": frontend emits per-module docs") $ do
+    (code, _out, err) <- readProcessWithExitCode fe
+      ["--jstg-out", jstgDir, "-O2", "-no-link"
+      , "-outputdir", feObjDir, "-i" ++ srcDir, libHs, mainHs] ""
+    libOk <- doesFileExist libJson
+    mainOk <- doesFileExist mainJson
+    unless (isOk code && libOk && mainOk) $
+      hPutStrLn stderr ("frontend failed:\n" ++ take 2000 err)
+    return (isOk code && libOk && mainOk)
+  okBc <- check (name ++ ": multi .bc gen with empty PATH") $ do
+    code <- runWithEnv emptyPathEnv drv (modArgs ++ ["--out-dir", out])
+    libOk <- doesFileExist libBc
+    mainOk <- doesFileExist mainBc
+    return (isOk code && libOk && mainOk)
+  okNoLl <- check (name ++ ": zero .ll text under test dir") $ do
+    files <- walkFiles dir
+    return (null (filter ((== ".ll") . takeExtension) files))
+  okVerify <- verifyEveryBc l21 dir
+  okDis <- check (name ++ ": llvm-dis-16 both members") $ do
+    ok1 <- runTool (l16 </> "llvm-dis") ["-o", libLl, libBc]
+    ok2 <- runTool (l16 </> "llvm-dis") ["-o", mainLl, mainBc]
+    return (ok1 && ok2)
+  okCasts <- check (name ++ ": zero ptr/int casts in both members") $ do
+    ok1 <- auditZeroPtrIntCasts (l16 </> "llvm-dis") libBc (name ++ "/Lib")
+    ok2 <- auditZeroPtrIntCasts (l16 </> "llvm-dis") mainBc (name ++ "/Main")
+    return (ok1 && ok2)
+  okTables <- check (name ++ ": unified GOT tables + single nursery owner") $ do
+    libExists <- doesFileExist libLl
+    mainExists <- doesFileExist mainLl
+    if not (libExists && mainExists)
+      then return False
+      else do
+        lib <- readFile libLl
+        entryLl <- readFile mainLl
+        let entryOwnsGot = definesGlobal entryLl "__ghc_entry_got"
+              && definesGlobal entryLl "__ghc_info_table"
+            libDeclaresGot = declaresGlobal lib "__ghc_entry_got"
+              && declaresGlobal lib "__ghc_info_table"
+            entryOwnsNursery = definesGlobal entryLl "mstg.hp"
+              && definesGlobal entryLl "mstg.hp_lim"
+            libDeclaresNursery = declaresGlobal lib "mstg.hp"
+              && declaresGlobal lib "mstg.hp_lim"
+            noPrefix = not ("prefix" `isInfixOf` lib)
+              && not ("prefix" `isInfixOf` entryLl)
+            libKeepsDead = "unusedDead" `isInfixOf` lib
+            countSub _ [] = []
+            countSub needle s@(_ : rest)
+              | needle `isPrefixOf` s = () : countSub needle (drop (length needle) s)
+              | otherwise = countSub needle rest
+            infoZeroCount =
+              length
+                [ ()
+                | l <- lines entryLl
+                , "@__ghc_info_table =" `isInfixOf` l
+                , () <- countSub "{ i64 3," l
+                ]
+        printf "  got: entry=%s lib-decl=%s nursery: entry=%s lib-decl=%s prefix-free=%s lib-keeps-dead=%s info0-count=%d\n"
+          (show entryOwnsGot) (show libDeclaresGot)
+          (show entryOwnsNursery) (show libDeclaresNursery)
+          (show noPrefix) (show libKeepsDead) infoZeroCount
+        return (and [ entryOwnsGot, libDeclaresGot
+                   , entryOwnsNursery, libDeclaresNursery
+                   , noPrefix, libKeepsDead, infoZeroCount == 1 ])
+  okNative <- check (name ++ ": native ghc -O2 oracle builds") $ do
+    (code, _out, err) <- readProcessWithExitCode ghc
+      ["-O2", "-fasm", "--make", "-outputdir", nativeObjDir
+      , "-o", nativeApp, libHs, mainHs] ""
+    unless (isOk code) $
+      hPutStrLn stderr ("native build failed:\n" ++ take 2000 err)
+    return (isOk code)
+  okLink <- check
+    (name ++ ": link -flto=thin -Wl,-dead_strip with minimal PATH") $ do
+    code <- runWithEnv minimalPathEnv drv
+      (modArgs ++ ["--out-dir", out, "--link-exe", app
+                  , "--clang-bin", clang])
+    appOk <- doesFileExist app
+    return (isOk code && appOk)
+  okStdout <- check (name ++ ": stdout matches native oracle") $ do
+    appOk <- doesFileExist app
+    nativeOk <- doesFileExist nativeApp
+    if not (appOk && nativeOk)
+      then return False
+      else do
+        (codeL, outL, _) <- runCapture app []
+        (codeN, outN, _) <- runCapture nativeApp []
+        if not (isOk codeL && isOk codeN)
+          then return False
+          else if outL == outN
+            then return True
+            else do
+              hPutStrLn stderr
+                ("stdout mismatch: llvm=" ++ show outL
+                  ++ " native=" ++ show outN)
+              return False
+  okStrip <- check (name ++ ": nm shows unused export dead-stripped") $ do
+    appOk <- doesFileExist app
+    if not appOk
+      then return False
+      else do
+        (code, nmOut, _) <- runCapture "/usr/bin/nm" ["-g", app]
+        if not (isOk code)
+          then return False
+          else do
+            let gone = not ("unusedDead" `isInfixOf` nmOut)
+            unless gone $
+              hPutStrLn stderr "unusedDead survived -dead_strip"
+            return gone
+  okCrossCall <- check (name ++ ": cross-module call survives frontend") $ do
+    mainExists <- doesFileExist mainLl
+    if not mainExists
+      then return False
+      else do
+        entryLl <- readFile mainLl
+        let calls = filter (\l -> "hotAdd" `isInfixOf` l
+              && "call " `isInfixOf` l) (lines entryLl)
+        printf "  cross-module hotAdd calls in Main.bc: %d\n" (length calls)
+        return (not (null calls))
+  okInline <- check (name ++ ": opt -O2 remarks inline hot helper") $ do
+    libOk <- doesFileExist libBc
+    mainOk <- doesFileExist mainBc
+    if not (libOk && mainOk)
+      then return False
+      else do
+        let merged = dir </> "merged.bc"
+        (codeM, _outM, errM) <- readProcessWithExitCode (l21 </> "llvm-link")
+          [libBc, mainBc, "-o", merged] ""
+        if not (isOk codeM)
+          then do
+            hPutStrLn stderr ("llvm-link failed:\n" ++ take 2000 errM)
+            return False
+          else do
+            (code, _out, err) <- readProcessWithExitCode (l21 </> "opt")
+              ["-passes=default<O2>", "-pass-remarks=inline"
+              , "-disable-output", merged] ""
+            let inlinedIntoMain =
+                  [ l | l <- lines err
+                  , "hotAdd" `isInfixOf` l
+                  , "inlined into" `isInfixOf` l
+                  , "mstg.main.Main" `isInfixOf` l
+                  ]
+            unless (isOk code && not (null inlinedIntoMain)) $
+              hPutStrLn stderr
+                ("inline remarks missing:\n" ++ take 2000 err)
+            return (isOk code && not (null inlinedIntoMain))
+  okGone <- check (name ++ ": nm shows hot helper inlined away") $ do
+    appOk <- doesFileExist app
+    if not appOk
+      then return False
+      else do
+        (code, nmOut, _) <- runCapture "/usr/bin/nm" ["-g", app]
+        if not (isOk code)
+          then return False
+          else do
+            let gone = not ("hotAdd" `isInfixOf` nmOut)
+            unless gone $
+              hPutStrLn stderr "hotAdd survived inlining + dead_strip"
+            return gone
+  return (and [ okFe, okBc, okNoLl, okVerify, okDis, okCasts, okTables
+              , okNative, okLink, okCrossCall, okStdout, okStrip
+              , okInline, okGone ])
+
+-- ---------------------------------------------------------------------------
 -- * Main
 -- ---------------------------------------------------------------------------
 
@@ -737,9 +1095,13 @@ main = do
   l16 <- llvm16Bin
   llc <- llcBin
   clang <- clangBin
+  fe <- feBin
+  ghc <- nativeGhc
   createDirectoryIfMissing True tmpRoot
   okVer <- versionGateTest
   unless okVer exitFailure
+  okSealUnit <- sealUnitTests
+  unless okSealUnit exitFailure
   prodOk <- case prod of
     (bin : _) -> requireFile "hs producer" bin
     [] -> report "hs producer present" False
@@ -750,6 +1112,8 @@ main = do
      , requireFile "llvm-dis (16)" (l16 </> "llvm-dis")
      , requireFile "llc (21)" llc
      , requireFile "clang" clang
+     , requireFile "frontend" fe
+     , requireFile "native ghc oracle" ghc
      ]))
   let toolsOkAll = prodOk && toolsOk
   unless toolsOkAll exitFailure
@@ -765,7 +1129,8 @@ main = do
     "sharing" "Main.hs" sharingSrc sharingExpected
   okBench <- benchTest l21 llc
   okNursery <- nurseryCheck (l16 </> "llvm-dis") (tmpRoot </> "scalar" </> "out" </> "Main.bc")
-  let ok = and [okVer, okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery]
+  okMulti <- multiThinLtoTest drv l21 l16 clang fe ghc
+  let ok = and [okVer, okSealUnit, okScalar, okLoops, okAdt, okUnboxed, okSharing, okBench, okNursery, okMulti]
   _ <- report "OVERALL" ok
   if ok
     then exitSuccess

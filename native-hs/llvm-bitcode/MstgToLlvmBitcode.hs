@@ -113,6 +113,10 @@ module MstgToLlvmBitcode
   ( lowerDoc
   , lowerDocWith
   , lowerDocWithLayout
+  , lowerDocWithLayoutAndProtos
+  , docInterfaceProtos
+  , stripDeadMetadataBinds
+  , rtsInterface
   , normalizeDocVersion
   , InfoLayout (..)
   , parseInfoLayout
@@ -133,8 +137,9 @@ import LlvmProtoTable
 
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, ord)
-import Data.List (find)
+import Data.List (find, isPrefixOf)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import Numeric (readHex, showHex)
@@ -479,6 +484,7 @@ data Ctx = Ctx
   , ctxTopTypes :: [(AstIdent, [LlvmType])]
   , ctxCons :: [AstConstructor]
   , ctxProtos :: ProtoTable
+  , ctxExternal :: InterfaceProtoMap
   }
 
 -- | Authoritative prototypes of every runtime and external symbol
@@ -524,6 +530,38 @@ topProtos tops =
     [ (code, CanonicalFuncProto (sigRet sig) (sigParams sig) False CCFast)
     | (_, EVFun code sig _) <- tops
     ]
+
+-- | The authoritative interface of one link-unit member: the
+-- 'topProtos' of ALL its top-level function bindings (no
+-- reachability pruning: an unused-today export is still part of the
+-- interface). 'MstgLlvmMultiLink' unions these across members so
+-- every caller lowers against the callee owner's exact prototype;
+-- any collection failure is a loud refusal.
+docInterfaceProtos :: AstDoc -> Either String InterfaceProtoMap
+docInterfaceProtos doc = case unM collect initSt of
+  Left err -> Left err
+  Right (protos, _) -> Right protos
+  where
+    binds = [bind | AstBindGroup _ bs <- astItems doc, bind <- bs]
+    initSt = St
+      { stNext = 0
+      , stDone = []
+      , stCur = ""
+      , stRev = []
+      , stEnv = []
+      , stLoop = Nothing
+      , stBack = []
+      , stFresh = 0
+      , stFuncs = []
+      , stGlobals = []
+      , stStrs = []
+      , stCons = []
+      }
+    collect = do
+      topTypes <- eitherFail
+        (fixResultTypes [] [(binderIdent b, r) | AstBind b r <- binds])
+      tops <- mapM (declareTop topTypes) binds
+      pure (topProtos tops)
 
 findCon :: Ctx -> AstIdent -> M (Integer, Integer)
 findCon ctx ident =
@@ -1064,11 +1102,22 @@ lowerAppPlain ctx callee args = do
       Just (EVFun name sig freevals) -> do
         actuals <- mapM lowerArg args
         callWith ctx name sig (freevals ++ actuals)
-      _ ->
-        lowerFail
-          ("MstgToLlvmBitcode: unknown callee (external calls unsupported): "
-             ++ show callee
-          )
+      -- Cross-module direct call: the callee lives in another
+      -- link-unit member. Its authoritative prototype comes from that
+      -- member's interface ('docInterfaceProtos'); arity drift or a
+      -- missing owner fails loudly in 'callWith'\/direct sealing,
+      -- never as an invented placeholder declaration.
+      _ -> case Map.lookup (mangleTop callee) (ctxExternal ctx) of
+        Just proto
+          | not (cfpVarArgs proto) -> do
+              actuals <- mapM lowerArg args
+              callWith ctx (mangleTop callee)
+                (Sig (cfpParams proto) (cfpRet proto)) actuals
+        _ ->
+          lowerFail
+            ("MstgToLlvmBitcode: unknown callee (external calls unsupported): "
+               ++ show callee
+            )
 
 -- | Constructor value: explicit tag/payload heap allocation.
 lowerCon :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
@@ -1187,6 +1236,13 @@ lowerPrimop ctx name args rets tycon = case name of
   "or#" -> intBinop True BOr
   "xor#" -> intBinop True BXor
   "not#" -> intNot
+  -- 'Int#' bitwise spellings GHC 9.14 emits alongside (and sometimes
+  -- instead of) the 'Word#' families above: identical two's-complement
+  -- semantics, so identical lowering.
+  "andI#" -> intBinop True BAnd
+  "orI#" -> intBinop True BOr
+  "xorI#" -> intBinop True BXor
+  "notI#" -> intNot
   "uncheckedIShiftL#" -> intBinop True BShl
   "uncheckedIShiftRA#" -> intBinop True BAShr
   "uncheckedIShiftRL#" -> intBinop True BLShr
@@ -1891,7 +1947,14 @@ lowerVal ctx expr = case expr of
       Just (EVFun name sig freevals)
         | sigParams sig == map snd freevals ->
             callWith ctx name sig freevals
-      _ -> lowerVar callee
+      -- Nullary base-library calls (division error helpers) lower
+      -- through the builtin table; anything else stays a loud
+      -- 'lowerVar' refusal, as before.
+      _ -> do
+        builtin <- lowerBuiltinApp ctx callee []
+        case builtin of
+          Just lowered -> pure lowered
+          Nothing -> lowerVar callee
   AstApp callee args -> lowerApp ctx callee args
   AstLit lit -> eitherFail (litConst lit)
   AstCon con args _ -> lowerCon ctx con args
@@ -2139,7 +2202,7 @@ lowerLocalBind ctx (AstBind binder rhs) = case rhs of
       then do
         codeName <- fresh "let.thunk"
         caps <- resolveCaptured ctx free
-        emitThunkCode ctx codeName caps resultTys body
+        emitThunkCode ctx codeName caps resultTys [] body
         obj <- allocThunkObject codeName caps
         bindEnv (binderIdent binder) (EVVal obj TyPtr)
       else do
@@ -2161,9 +2224,23 @@ lowerLocalBind ctx (AstBind binder rhs) = case rhs of
 lowerRecGroup :: Ctx -> [AstBind] -> M ()
 lowerRecGroup ctx binds = do
   let members = [binderIdent b | AstBind b _ <- binds]
+      funMap =
+        [ (binderIdent b, free)
+        | AstBind b (AstClosure update _ free args _ _ _) <- binds
+        , not (null args && update /= "jumped-to")
+        ]
+      expandRecFree :: [AstIdent] -> [AstIdent]
+      expandRecFree roots = reverse (snd (foldl step ([], []) roots))
+        where
+          step (seen, acc) ident
+            | ident `elem` seen = (seen, acc)
+            | Just subFree <- lookup ident funMap =
+                foldl step (ident : seen, acc) subFree
+            | ident `elem` members = (ident : seen, acc)
+            | otherwise = (ident : seen, ident : acc)
   mapM_ checkNoCon binds
   types <- eitherFail (memberResultTypes ctx binds)
-  infos <- mapM (memberInfo ctx members types) binds
+  infos <- mapM (memberInfo ctx expandRecFree types) binds
   mapM_ bindMember infos
   mapM_ (lowerMemberBody ctx infos) infos
   where
@@ -2231,8 +2308,8 @@ fixResultTypes base binds = go [] binds
 
 -- | Outlining plan for one recursive member.
 memberInfo
-  :: Ctx -> [AstIdent] -> [(AstIdent, [LlvmType])] -> AstBind -> M Member
-memberInfo ctx members types (AstBind binder rhs) = do
+  :: Ctx -> ([AstIdent] -> [AstIdent]) -> [(AstIdent, [LlvmType])] -> AstBind -> M Member
+memberInfo ctx expandRecFree types (AstBind binder rhs) = do
   resultTys <- case lookup (binderIdent binder) types of
     Just tys -> pure tys
     Nothing ->
@@ -2240,7 +2317,7 @@ memberInfo ctx members types (AstBind binder rhs) = do
   case rhs of
     AstClosure update _ free args body _ _ -> do
       codeName <- fresh "let.rec"
-      caps <- resolveCaptured ctx [f | f <- free, f `notElem` members]
+      caps <- resolveCaptured ctx (expandRecFree free)
       paramTys <- mapM argRepType args
       let sig = Sig (concatMap captureTypes caps ++ paramTys) (tupleOf resultTys)
       -- A nullary @jumped-to@ member is a (possibly recursive) join
@@ -2271,11 +2348,13 @@ bindMember info
 lowerMemberBody :: Ctx -> [Member] -> Member -> M ()
 lowerMemberBody ctx infos info
   | mThunk info =
-      emitThunkCode ctx (mCode info) (mFree info) (mRetTys info) (mBody info)
+      emitThunkCode ctx (mCode info) (mFree info) (mRetTys info) funFellows (mBody info)
   | otherwise =
       emitFunCode ctx (mCode info) (mSig info) (mFree info) (mArgs info)
-        [fellow | fellow <- infos, not (mThunk fellow)]
+        funFellows
         (mBody info)
+  where
+    funFellows = [fellow | fellow <- infos, not (mThunk fellow)]
 
 -- | Resolve one fellow rec-group member for a member body already in
 -- scope (function parameters, unpacked environment, or module tops):
@@ -2363,13 +2442,16 @@ emitThunkCode
   -> String
   -> [Capture]
   -> [LlvmType]
+  -> [Member]
   -> AstExpr
   -> M ()
-emitThunkCode ctx code caps resultTys body = do
+emitThunkCode ctx code caps resultTys fellows body = do
   _ <- checkThunkable resultTys
   ((), blocks, _) <-
     withFuncBody (code ++ ".entry") (ctxTops ctx) (do
       unpackValueEnv caps
+      resolved <- mapM (resolveFellow code caps) fellows
+      mapM_ (uncurry bindEnv) [entry | Just entry <- resolved]
       (v, vt) <- lowerVal ctx body
       res <- thunkResult (v, vt)
       _ <- emit (IRet (Just (thunkRetTy, res)))
@@ -3293,7 +3375,34 @@ lowerBuiltinApp ctx callee args
       Just <$> sshowDoubleBuiltin args
   | isBaseFn callee "GHC.Internal.List" "reverse1" =
       Just <$> reverse1Builtin args
+  -- Division error helpers: GHC inserts nullary 'overflowError'\/
+  -- 'divZeroError' calls on statically-dead divisor-check branches
+  -- ('minBound `div` -1', 'x `div` 0'). The supported kernels never
+  -- take those branches (the native oracle proves it); lower them to
+  -- the 'mstg.abort' trap so a genuine trigger fails loudly instead
+  -- of continuing with a fabricated value. Any argument shape is a
+  -- loud refusal.
+  | isBaseFn callee "GHC.Internal.Real" "overflowError" =
+      Just <$> divErrorBuiltin args
+  | isBaseFn callee "GHC.Internal.Real" "divZeroError" =
+      Just <$> divErrorBuiltin args
   | otherwise = pure Nothing
+
+-- | Division error helpers (see 'lowerBuiltinApp'): trap the dead
+-- branch and continue in a fresh block with a dead 'undef' value
+-- (the 'mstg.abort' call is 'noreturn', so the value never observes).
+divErrorBuiltin :: [AstArg] -> M (LlvmValue, LlvmType)
+divErrorBuiltin args = case args of
+  [] -> do
+    _ <- emit
+      (ICall TailNone CCFast (TyFun TyVoid [] False)
+        (ValGlobal "mstg.abort") [] [])
+    _ <- emit IUnreachable
+    cont <- fresh "diverr.cont"
+    beginBlock cont
+    pure (ValConstTy TyPtr ConstUndef, TyPtr)
+  _ -> lowerFail
+    "MstgToLlvmBitcode: div error helper takes no arguments"
 
 -- | Lower an argument expected to be a heap object and force it.
 -- Anything else is a loud refusal (never invent a pointer).
@@ -4336,6 +4445,61 @@ normalizeDocVersion (JObj fields) =
 normalizeDocVersion _ =
   Left "MstgToLlvmBitcode: document must be a JSON object"
 
+-- | Drop unreferenced @Data.Typeable@ and levity-polymorphism
+-- representation metadata bindings (@$tc*@\/@$trModule*@
+-- plus @$krep@\/@krep$*@) across a whole link unit. Library members
+-- have no @main@ root, so 'pruneUnreachable' keeps every binding
+-- including GHC 9.14's auto-generated 'Typeable' metadata, whose
+-- external @krep$*@\/@TyCon@ references the backend loudly refuses.
+-- Metadata referenced from kept code (a genuine 'typeRep' use) stays
+-- and still fails loudly as before; genuinely unused exports stay.
+-- Single-module lowering is untouched ('pruneUnreachable' already
+-- drops unreachable metadata from the @main@ closure).
+stripDeadMetadataBinds :: [AstDoc] -> [AstDoc]
+stripDeadMetadataBinds docs = map strip docs
+  where
+    allBinds =
+      [bind | doc <- docs, AstBindGroup _ bs <- astItems doc, bind <- bs]
+    -- 'AstIdent' has no 'Ord' instance; the derived 'Show' rendering
+    -- is a stable deterministic key for the closure.
+    identKey (AstBind binder _) = show (binderIdent binder)
+    refMap = Map.fromListWith (++)
+      [(identKey bind, map show (refsInBind bind)) | bind <- allBinds]
+    -- Roots: references out of non-metadata code. Metadata reachable
+    -- from here (a genuine 'typeRep' use) stays and still fails loudly
+    -- as before; the rest (including metadata-only cycles) is dead.
+    roots = Set.unions
+      [ Set.fromList (map show (refsInBind bind))
+      | bind@(AstBind binder _) <- allBinds
+      , not (isMetadataBind binder)
+      ]
+    live = close roots Set.empty
+    close fringe seen
+      | Set.null fringe = seen
+      | otherwise =
+          let (want, rest) = Set.deleteFindMin fringe
+          in if want `Set.member` seen
+            then close rest seen
+            else close (rest `Set.union` Set.fromList
+                          (Map.findWithDefault [] want refMap))
+                        (Set.insert want seen)
+    strip doc = doc { astItems = map stripItem (astItems doc) }
+    stripItem (AstBindGroup rec bs) =
+      AstBindGroup rec (filter keep bs)
+    stripItem item = item
+    keep bind@(AstBind binder _)
+      | isMetadataBind binder = identKey bind `Set.member` live
+      | otherwise = True
+    isMetadataBind binder =
+      let name = identName (binderIdent binder)
+      in "$tc" `isPrefixOf` name
+        || "$trModule" `isPrefixOf` name
+        -- Levity-polymorphism representation metadata ('$krep',
+        -- 'krep$*' shapes): compiler-generated, never user code
+        -- ('$' is not a valid Haskell identifier character).
+        || "$krep" `isPrefixOf` name
+        || "krep$" `isPrefixOf` name
+
 -- | Prune top-level bindings to the transitive reachability closure
 -- from the @main@ binding. GHC 9.14 emits unused @Data.Typeable@
 -- metadata bindings (@$tc*@, @$trModule@) for every @data@ declaration,
@@ -4532,7 +4696,19 @@ gotTables InfoGot tops = case entries of
 
 -- | Lower a whole document under an explicit 'InfoLayout'.
 lowerDocWithLayout :: InfoLayout -> Maybe String -> AstDoc -> Either String LlvmModule
-lowerDocWithLayout layout mainOverride doc =
+lowerDocWithLayout layout mainOverride =
+  lowerDocWithLayoutAndProtos layout mainOverride Map.empty
+
+-- | Lower one link-unit member under an explicit 'InfoLayout',
+-- seeding the whole-module prototype table with the other members'
+-- interfaces ('docInterfaceProtos' union) so cross-module direct
+-- calls assert against their authoritative 'TyFun' at lowering time
+-- (any arity\/representation drift is a loud refusal, never an
+-- invented placeholder declaration).
+lowerDocWithLayoutAndProtos
+  :: InfoLayout -> Maybe String -> InterfaceProtoMap -> AstDoc
+  -> Either String LlvmModule
+lowerDocWithLayoutAndProtos layout mainOverride extraProtos doc =
   case unM assemble initSt of
     Left err -> Left err
     Right (modul, _) -> Right modul
@@ -4569,11 +4745,14 @@ lowerDocWithLayout layout mainOverride doc =
       let tops = strTops ++ conTops ++ bindTops
           -- Whole-module prototype table, computed BEFORE any body
           -- is lowered: top-level functions (forward and mutual
-          -- references included) plus every runtime\/external
-          -- symbol. Direct calls assert against it; the post-pass
-          -- below pins the remainder.
-          protos = Map.union (topProtos bindTops) rtsInterface
-          ctx = Ctx tops topTypes consoles protos
+          -- references included), the other link-unit members'
+          -- interfaces in multi-module mode, plus every
+          -- runtime\/external symbol. Direct calls assert against
+          -- it; the post-pass below pins the remainder.
+          protos =
+            Map.union (topProtos bindTops)
+              (Map.union extraProtos rtsInterface)
+          ctx = Ctx tops topTypes consoles protos extraProtos
       emitRtHelpers ctx
       mapM_ (lowerTopBind ctx) keptBinds
       mainFunc <- lowerMain ctx (Just (astModule doc)) mainName keptBinds

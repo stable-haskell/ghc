@@ -9,12 +9,25 @@
 -- 'LlvmBitcodeWriter', and (optionally) assembled and linked with the
 -- system @clang@ driver (which reads @.bc@ directly).
 --
--- Usage:
+-- Usage (single module):
 --
 -- > mstg-llvm-driver --from-jstg IN.jstg.json -o OUT.bc [--main NAME]
 -- >   [--info-layout fat-slot|got]
 -- >   [--compile-obj OUT.o] [--link-exe EXE] [--clang-bin CLANG]
 -- >   [--hs-producer TOK... --]
+--
+-- Usage (multi-module link unit, sealed by 'MstgLlvmMultiLink'):
+--
+-- > mstg-llvm-driver --from-jstg-mod Lib=Lib.jstg.json
+-- >   --from-jstg-mod Main=Main.jstg.json --entry-module Main
+-- >   --out-dir OUTDIR [--thinlto] [--info-layout got]
+-- >   [--obj-dir OBJDIR] [--link-exe EXE] [--clang-bin CLANG]
+-- >   [--main NAME]
+--
+-- Every @--from-jstg-mod@ document is a normalized JSTG JSON document
+-- (@.jstg.json@, or any JSON-encoded @.mstg@\/@.bmstg@ spelling the
+-- same contract); @--entry-module@ owns the shared nursery and the
+-- unified GOT tables and must define @main@.
 --
 -- @--info-layout@ selects the post-@TNTC@ info-table model: @fat-slot@
 -- (default, inline tags only) or @got@ (dense @__ghc_entry_got@ entry
@@ -33,20 +46,26 @@ module Main (main) where
 
 import Jstg.Ast (AstDoc, readAstDoc)
 import Jstg.Json (parseJson)
+import LlvmBitcodeAst (LlvmModule)
 import LlvmBitcodeWriter (encodeModule)
+import MstgLlvmMultiLink (LinkMember (..), enableThinLTO, sealLinkUnit)
 import MstgToLlvmBitcode
   ( InfoLayout (..)
+  , docInterfaceProtos
   , lowerDocWithLayout
+  , lowerDocWithLayoutAndProtos
   , normalizeDocVersion
   , parseInfoLayout
+  , stripDeadMetadataBinds
   )
+import qualified Data.Map.Strict as Map
 
 import qualified Data.ByteString as BS
 import Data.List (isPrefixOf, isSuffixOf)
 import System.Directory (createDirectoryIfMissing, renameFile)
 import System.Environment (getArgs, getProgName)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath ((</>), takeDirectory)
+import System.FilePath ((</>), takeBaseName, takeDirectory)
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcessWithExitCode)
 
@@ -63,6 +82,11 @@ data Opts = Opts
   , optClangBin :: FilePath
   , optProducer :: [String]
   , optInfoLayout :: InfoLayout
+  , optMods :: [(String, FilePath)]
+  , optEntry :: String
+  , optThinLTO :: Bool
+  , optOutDir :: Maybe FilePath
+  , optObjDir :: Maybe FilePath
   }
 
 defaultOpts :: Opts
@@ -75,6 +99,11 @@ defaultOpts = Opts
   , optClangBin = "clang"
   , optProducer = []
   , optInfoLayout = InfoFatSlot
+  , optMods = []
+  , optEntry = "Main"
+  , optThinLTO = False
+  , optOutDir = Nothing
+  , optObjDir = Nothing
   }
 
 parseOpts :: [String] -> Either String Opts
@@ -83,6 +112,20 @@ parseOpts = go defaultOpts
     go opts [] = Right opts
     go opts ("--from-jstg" : input : rest) =
       go opts { optInput = Just input } rest
+    go opts ("--from-jstg-mod" : spec : rest) =
+      case break (== '=') spec of
+        (name, '=' : path)
+          | not (null name) && not (null path) ->
+              go opts { optMods = optMods opts ++ [(name, path)] } rest
+        _ -> Left "--from-jstg-mod needs NAME=PATH"
+    go opts ("--entry-module" : name : rest) =
+      go opts { optEntry = name } rest
+    go opts ("--thinlto" : rest) =
+      go opts { optThinLTO = True } rest
+    go opts ("--out-dir" : dir : rest) =
+      go opts { optOutDir = Just dir } rest
+    go opts ("--obj-dir" : dir : rest) =
+      go opts { optObjDir = Just dir } rest
     go opts ("-o" : out : rest) =
       go opts { optOutput = Just out } rest
     go opts ("--main" : name : rest) =
@@ -109,8 +152,10 @@ parseOpts = go defaultOpts
             | not (null toks) -> go opts { optProducer = toks } more
           _ -> Left "--hs-producer needs TOK... -- terminator"
     go _ (flag : _)
-      | flag `elem` ["--from-jstg", "-o", "--main", "--compile-obj"
-                    , "--link-exe", "--clang-bin", "--info-layout"] =
+      | flag `elem` ["--from-jstg", "--from-jstg-mod", "-o", "--main"
+                    , "--compile-obj", "--link-exe", "--clang-bin"
+                    , "--info-layout", "--entry-module", "--out-dir"
+                    , "--obj-dir"] =
           Left (flag ++ " needs an argument")
     go _ (flag : _) = Left ("unknown flag: " ++ flag)
 
@@ -122,7 +167,11 @@ usage msg = do
     ("usage: " ++ prog ++ " --from-jstg IN.jstg.json -o OUT.bc [--main NAME]"
       ++ " [--info-layout fat-slot|got]"
       ++ " [--compile-obj OUT.o] [--link-exe EXE] [--clang-bin CLANG]"
-      ++ " [--hs-producer TOK... --]")
+      ++ " [--hs-producer TOK... --]\n"
+      ++ "   or: " ++ prog ++ " --from-jstg-mod NAME=PATH [--from-jstg-mod ...]"
+      ++ " --entry-module MOD --out-dir DIR [--thinlto]"
+      ++ " [--info-layout got] [--obj-dir DIR] [--link-exe EXE]"
+      ++ " [--clang-bin CLANG]")
   exitWith (ExitFailure 2)
 
 -- ---------------------------------------------------------------------------
@@ -197,18 +246,90 @@ compileObj opts bcPath objPath = do
 
 linkExe :: Opts -> [FilePath] -> FilePath -> IO ()
 linkExe opts inputs exePath = do
+  let lto = ["-flto=thin" | optThinLTO opts]
   (code, _out, err) <-
     readProcessWithExitCode (optClangBin opts)
-      (["-O2", "-Wl,-dead_strip"] ++ inputs ++ ["-o", exePath]) ""
+      (["-O2"] ++ lto ++ ["-Wl,-dead_strip"] ++ inputs ++ ["-o", exePath]) ""
   case code of
     ExitSuccess -> pure ()
     ExitFailure n ->
       fail ("clang link failed (exit " ++ show n ++ "):\n" ++ err)
 
+-- | Lower, seal and write one multi-module link unit: every member is
+-- lowered against the union of all members' interfaces, sealed with
+-- 'sealLinkUnit' (single nursery owner, unified GOT tables, sealed
+-- cross-module prototypes), optionally ThinLTO-summarized, and
+-- written to @OUTDIR\/<Module>.bc@.
+compileMulti :: Opts -> IO [FilePath]
+compileMulti opts = do
+  outDir <- case optOutDir opts of
+    Nothing -> usage "--from-jstg-mod needs --out-dir DIR"
+    Just dir -> pure dir
+  rawDocs <- mapM (readDocFile . snd) (optMods opts)
+  -- Library members have no @main@ root, so their auto-generated
+  -- 'Typeable' metadata would otherwise chase refused external
+  -- identifiers; drop the unreferenced metadata unit-wide while
+  -- keeping genuinely unused exports.
+  let docs = stripDeadMetadataBinds rawDocs
+  ifaces <- mapM collectIface (zip (map fst (optMods opts)) docs)
+  let unionAll = Map.unionsWith keepFirst ifaces
+  lowered <- mapM (lowerOne unionAll) (zip (map fst (optMods opts)) docs)
+  sealed <- case sealLinkUnit (optEntry opts) lowered of
+    Left err -> fail ("link-unit sealing failed: " ++ err)
+    Right sealed -> pure sealed
+  let withLTO = map (applyLTO (optThinLTO opts)) sealed
+  createDirectoryIfMissing True outDir
+  mapM (writeMember outDir) withLTO
+  where
+    keepFirst first _second = first
+    collectIface (name, doc) = case docInterfaceProtos doc of
+      Left err -> fail ("interface collection failed for " ++ name
+        ++ ": " ++ err)
+      Right iface -> pure iface
+    lowerOne unionAll (name, doc) = do
+      let mainOverride =
+            if name == optEntry opts then optMain opts else Nothing
+      modul <- case lowerDocWithLayoutAndProtos
+                      (optInfoLayout opts) mainOverride unionAll doc of
+        Left err -> fail ("lowering failed for " ++ name ++ ": " ++ err)
+        Right modul -> pure modul
+      pure (LinkMember name modul)
+    applyLTO thin member
+      | thin = member { lmModule = enableThinLTO (lmModule member) }
+      | otherwise = member
+    writeMember outDir member = do
+      let path = outDir </> lmName member ++ ".bc"
+          modul :: LlvmModule
+          modul = lmModule member
+      atomicWriteFile path (encodeModule modul)
+      hPutStrLn stderr
+        ("mstg-llvm-driver: wrote " ++ path
+          ++ " [info-layout=" ++ show (optInfoLayout opts)
+          ++ (if optThinLTO opts then ",thinlto" else "") ++ "]")
+      pure path
+
+compileMultiObjs :: Opts -> [FilePath] -> IO [FilePath]
+compileMultiObjs opts bcPaths = case optObjDir opts of
+  Nothing -> pure bcPaths
+  Just dir -> do
+    createDirectoryIfMissing True dir
+    mapM (compileOne dir) bcPaths
+  where
+    compileOne dir bc = do
+      let obj = dir </> takeBaseName bc ++ ".o"
+      compileObj opts bc obj
+      pure obj
+
 main :: IO ()
 main = do
   args <- getArgs
   opts <- either usage pure (parseOpts args)
+  if null (optMods opts)
+    then runSingle opts
+    else runMulti opts
+
+runSingle :: Opts -> IO ()
+runSingle opts = do
   outPath <- case optOutput opts of
     Nothing -> usage "-o OUT.bc is required"
     Just path -> pure path
@@ -229,3 +350,19 @@ main = do
     (Just obj, Nothing) -> compileObj opts outPath obj
     (Nothing, Just exe) -> linkExe opts [outPath] exe
     (Nothing, Nothing) -> pure ()
+
+runMulti :: Opts -> IO ()
+runMulti opts = do
+  case optCompileObj opts of
+    Just _ ->
+      usage "multi-module mode uses --obj-dir DIR, not --compile-obj"
+    Nothing -> pure ()
+  case optInput opts of
+    Just _ ->
+      usage "pick one mode: --from-jstg or --from-jstg-mod"
+    Nothing -> pure ()
+  bcPaths <- compileMulti opts
+  linkInputs <- compileMultiObjs opts bcPaths
+  case optLinkExe opts of
+    Just exe -> linkExe opts linkInputs exe
+    Nothing -> pure ()
