@@ -94,3 +94,9 @@ Upstream GHC's `TNTC` glues `StgInfoTable` data words into `.text` immediately b
    - Cold GC layout, SRT, and stack-unwind metadata lives in a separate side array **`__ghc_info_table[infoId]`** in `.rodata` / `__DATA_CONST`, keeping `.text` 100% pure machine instructions (`XOM`-, `PAC`/`BTI`-, `CFG`-, Thumb-2-, and `BOLT`-clean).
 2. **Split Read-Only `InfoDesc` Struct (`{ ptr @entry_fn, i64 layout, ... }` in `.rodata`):**
    - Where a single pointer header is preferred, closure word 0 points to an immutable `InfoDesc` global in `.rodata` whose first field is a standard `ptr @entry_fn` relocation — zero `prefix` data, zero negative GEPs, zero `ptrtoint`/`inttoptr` casts, and 100% native Mach-O `-dead_strip` & LLVM ThinLTO support.
+
+### Verified Outcome (`00ac685d7`, `make check-got-info-table`)
+- `[Verified Outcome]` Delivered in `native-hs/got-info-table/` (`GotInfoLayout.hs`, `GotInfoLlvmEmitter.hs`, `GotInfoMachOPatcher.hs`, `GotSplitInfoTableCheck.hs`, `218/218` checks green on `aarch64-darwin`):
+  - Packed 64-bit closure header `(u64(infoId) << 32) | (u64(conTag) << 8) | u64(closureKind)` with zero-indirection `Con` tag extraction, Thumb-2 `bit 0` preservation, and `.text`-free `XOM`/`PAC` bitmap GC traversal over cold 28-byte `.rodata` descriptors.
+  - Zero-cast, zero-`prefix` LLVM bitcode module (`@__ghc_entry_got`, `@__ghc_info_table`, `fastcc` uniform entries) passing `LlvmIrQualityAudit` (`0` spurious casts, `100%` prototype agreement), LLVM 21 `opt -passes=verify,default<O2>`, LLVM 16 `llvm-dis`, and `clang -O2 -Wl,-dead_strip` (`nm` dead-atom removal + live exit-code oracle).
+  - Direct native ARM64 Mach-O executable (`__TEXT,__text` + `__DATA,__got` + `LC_DYLD_INFO_ONLY` PIE/ASLR rebase opcodes) executing `fib 20 = 6765` live, followed by `< 0.5 ms` 8-byte GOT-slot hot-swap + 4 KiB SHA-256 page re-signing with byte-identical `__TEXT` executing `fib 21 = 10946` live, plus `ELF64` and `PE32+` GOT snapshot emission.

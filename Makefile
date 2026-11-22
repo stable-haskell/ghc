@@ -6889,8 +6889,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer check suite (350 checks + 7 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -6985,6 +6985,28 @@ check-clr-aot: ## Build and run the CLR Phase 4 NativeAOT ilc pipeline, IsFixedS
 check-flag-sprawl: ## Verify the 371-toggle Flag Sprawl Audit registry & unit suite (30 tests + live repo --check)
 	@timeout -k 5 90 python3 -m unittest discover -s tests/foundation -p "test_flag_sprawl_audit.py"
 	@timeout -k 5 60 python3 scripts/audit_flag_sprawl.py --check
+
+check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite (HARD/SOFTFP/SOFT, 64-bit, LDREX/STREX, PIC, Thumb-2, 419 assertions)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/arm32-ncg-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers \
+	  -inative-hs/arm32-ncg \
+	  -main-is Main native-hs/arm32-ncg/Arm32NcgCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-ncg-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check"; \
+	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check" +RTS -M384m -RTS
+
+check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Indexed Closure Dispatch suite (218 assertions + LLVM 21/16 + live Mach-O GOT hot-swap)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/got-info-table-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
+	  -inative-hs/got-info-table -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/image-writer -inative-hs/jstg-cas \
+	  -main-is Main native-hs/got-info-table/GotSplitInfoTableCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/got-info-table-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/got-info-table-check"; \
+	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/got-info-table-check" +RTS -M384m -RTS
 
 .PHONY: bench-native-vs-jvm bench-native-vs-jvm-check
 bench-native-vs-jvm: ## Run Native GHC vs JVM-GHC benchmark campaign (pass BENCH_ARGS="--tier 1 --mode warm")
