@@ -1586,7 +1586,11 @@ final class BigNatIntrinsic {
   // through to the legacy body.
 
   private static final Set<String> POW_MODULES =
-      Set.of("GHC.Internal.Num", "GHC.Num");
+      // W34S: `(^)` is defined in `GHC.Real` (the JSTG records the defining
+      // module `GHC.Internal.Real`); the `Num` entries cover re-export
+      // qualification. Without the `Real` entries `isPow2Shape` can never
+      // match real GHC output.
+      Set.of("GHC.Internal.Num", "GHC.Num", "GHC.Internal.Real", "GHC.Real");
   private static final Set<String> LENGTH_MODULES =
       Set.of("GHC.Internal.List", "GHC.List", "GHC.Internal.Data.Foldable", "Data.Foldable");
 

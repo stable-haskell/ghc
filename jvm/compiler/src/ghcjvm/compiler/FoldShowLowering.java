@@ -170,9 +170,16 @@ public final class FoldShowLowering {
     }
   }
 
-  /** Modules whose {@code foldl'} is the list version (defining or re-export). */
+  /**
+   * Modules whose {@code foldl'} is the list version (defining or re-export).
+   * W34S: real GHC output qualifies the `showKernel` consumer as
+   * `GHC.Internal.Data.Foldable.foldl'`; the list instance behind a
+   * show-produced `[Char]` is the list fold, exactly like `LENGTH_MODULES`
+   * already accepts for `length`.
+   */
   private static final Set<String> FOLDL_MODULES =
-      Set.of("GHC.Internal.List", "GHC.List", "Data.List");
+      Set.of("GHC.Internal.List", "GHC.List", "Data.List",
+          "GHC.Internal.Data.Foldable", "Data.Foldable");
 
   /** One validated fusion site. */
   private record Site(

@@ -1622,20 +1622,9 @@ public final class BigNatOps {
       // Record (fresh carrier -> value) so the very next toBigInteger on
       // this carrier (e.g. the next arithKernel round's square) validates
       // in O(1) with zero allocation and zero BigInteger construction.
-      byte[] mag = new byte[n << 3];
-      for (int i = 0; i < n; i++) {
-        long w = limbs[i];
-        int o = (n - 1 - i) << 3;
-        mag[o] = (byte) (w >>> 56);
-        mag[o + 1] = (byte) (w >>> 48);
-        mag[o + 2] = (byte) (w >>> 40);
-        mag[o + 3] = (byte) (w >>> 32);
-        mag[o + 4] = (byte) (w >>> 24);
-        mag[o + 5] = (byte) (w >>> 16);
-        mag[o + 6] = (byte) (w >>> 8);
-        mag[o + 7] = (byte) w;
-      }
-      convCacheStore(out, v, mag);
+      // W35F: same VarHandle layout as the shift chain above, one store
+      // per limb.
+      convCacheStore(out, v, limbsToBeBytesVH(limbs, n));
     }
     return out;
   }
@@ -5896,12 +5885,20 @@ public final class BigNatOps {
     if (n == 0) {
       return BigInteger.ZERO;
     }
-    byte[] be = new byte[n << 3];
-    for (int i = 0; i < n; i++) {
-      long v = mag[i];
-      int o = be.length - (i + 1) * 8;
-      for (int k = 0; k < 8; k++) {
-        be[o + k] = (byte) (v >>> (56 - 8 * k));
+    // W35F: `>= 32`-limb shapes ride the VarHandle view (one store per limb,
+    // exactly the big-endian layout the shift chain below produces); smaller
+    // shapes keep the straight-line chain (already C2-vectorized).
+    byte[] be;
+    if (n >= 32) {
+      be = limbsToBeBytesVH(mag, n);
+    } else {
+      be = new byte[n << 3];
+      for (int i = 0; i < n; i++) {
+        long v = mag[i];
+        int o = be.length - (i + 1) * 8;
+        for (int k = 0; k < 8; k++) {
+          be[o + k] = (byte) (v >>> (56 - 8 * k));
+        }
       }
     }
     return new BigInteger(1, be);
@@ -7955,6 +7952,43 @@ public final class BigNatOps {
     return null;
   }
 
+  /**
+   * W35F: single-subtract quotient-magnitude-{@code 1} attempt for
+   * {@code |a| > |b|} (both non-zero; the caller established
+   * {@code cmp > 0}). {@code d = |a| - |b|}; when {@code |d| < |b|}
+   * (i.e. {@code |a| < 2|b|}) the quotient magnitude is exactly {@code 1}:
+   * truncation answers {@code q = sign(a)*sign(b)}, {@code r = sign(a)*d},
+   * and flooring with opposite signs adjusts to {@code q = -2},
+   * {@code r = sign(b)*(|b| - d)} (the remainder is always non-zero here
+   * since {@code |a| > |b|}). Covers every {@code |a| < 2|b|} shape —
+   * including {@code arithKernel}'s {@code (acc + x*y) mod (2^4096 - 159)}
+   * rounds with small {@code x, y} — with one subtraction plus one
+   * comparison instead of three {@code long[] <-> byte[]} conversions plus
+   * a {@link BigInteger} division. A miss returns {@code null} (the caller
+   * falls through to Knuth/{@code BigInteger}). Inputs ride zero-copy
+   * views and are never mutated; only {@code d} (and the floor
+   * {@code |b| - d}) allocate.
+   */
+  private static Con[] oneSubAttempt(Fiber f, long[] ma, int aEff, long[] mb, int bEff,
+      int aSign, int bSign, int need, boolean floor,
+      Info infoIS, Info infoIP, Info infoIN) {
+    long[] d = subMag(ma, aEff, mb, bEff);
+    int dEff = effectiveLength(d, aEff);
+    if (dEff == 0 || compareLimbs(d, dEff, mb, bEff) >= 0) {
+      return null;
+    }
+    if (!floor || aSign == bSign) {
+      Con q = (need & NEED_Q) != 0 ? newIS(f, aSign == bSign ? 1L : -1L, infoIS) : null;
+      Con r = (need & NEED_R) != 0 ? packSignedLimbs(f, aSign, d, infoIS, infoIP, infoIN) : null;
+      return new Con[]{q, r};
+    }
+    Con q = (need & NEED_Q) != 0 ? newIS(f, -2L, infoIS) : null;
+    Con r = (need & NEED_R) != 0
+        ? packSignedLimbs(f, bSign, subMag(mb, bEff, d, dEff), infoIS, infoIP, infoIN)
+        : null;
+    return new Con[]{q, r};
+  }
+
   private static Con[] truncShortCon(Fiber f, Con a, Con b, int need,
       Info infoIS, Info infoIP, Info infoIN) {
     int aSign = intSignOfValid(a);
@@ -7979,6 +8013,22 @@ public final class BigNatOps {
     }
     if (aSign > 0 && bSign > 0 && intEffOfValid(a) > QUOTREM_LIMB_CAP) {
       return shortOneSubWide(f, a, b, need, infoIS, infoIP, infoIN);
+    }
+    // W35F: `|a| < 2|b|` single-subtract attempt before Knuth/`BigInteger`
+    // (`cmp > 0` implies both operands are non-zero here). Shapes with both
+    // magnitudes at most 2 limbs stay on the zero-box scalar legs below, so
+    // the attempt only runs when at least one side exceeds them.
+    {
+      int aEff = intMagLenOfNonZero(a);
+      int bEff = intMagLenOfNonZero(b);
+      if ((aEff > 2 || bEff > 2) && aEff <= bEff + 1) {
+        Con[] one = oneSubAttempt(f, readMagLimbsNoCopy(a, aEff), aEff,
+            readMagLimbsNoCopy(b, bEff), bEff, aSign, bSign, need, false,
+            infoIS, infoIP, infoIN);
+        if (one != null) {
+          return one;
+        }
+      }
     }
     return null;
   }
@@ -8030,6 +8080,23 @@ public final class BigNatOps {
     }
     if (aSign > 0 && bSign > 0 && intEffOfValid(a) > QUOTREM_LIMB_CAP) {
       return shortOneSubWide(f, a, b, need, infoIS, infoIP, infoIN);
+    }
+    // W35F: `|a| < 2|b|` single-subtract attempt before Knuth/`BigInteger`
+    // (`cmp > 0` implies both operands are non-zero here; the floor sign
+    // adjustment lives in `oneSubAttempt`). Shapes with both magnitudes at
+    // most 2 limbs stay on the zero-box scalar legs below, so the attempt
+    // only runs when at least one side exceeds them.
+    {
+      int aEff = intMagLenOfNonZero(a);
+      int bEff = intMagLenOfNonZero(b);
+      if ((aEff > 2 || bEff > 2) && aEff <= bEff + 1) {
+        Con[] one = oneSubAttempt(f, readMagLimbsNoCopy(a, aEff), aEff,
+            readMagLimbsNoCopy(b, bEff), bEff, aSign, bSign, need, true,
+            infoIS, infoIP, infoIN);
+        if (one != null) {
+          return one;
+        }
+      }
     }
     return null;
   }
