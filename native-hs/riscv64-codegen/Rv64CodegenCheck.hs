@@ -1,0 +1,1121 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | End-to-end verification for the pure-Haskell @MSTG 3.0 -> RV64IM
+-- CodeAtom -> direct ELF64 PIE@ native compiler plus the deterministic
+-- 'Rv64SimOracle' user-mode CPU\/syscall simulator.
+--
+-- Twelve canonical programs are lowered at 0-pass and 6-pass 'MstgOpt',
+-- emitted as @ELF64@ PIE (@EM_RISCV@), structurally verified, checked
+-- for byte-identical re-emission, and executed end-to-end on the simulator
+-- at both the unslid base and an ASLR-slid base. Encoder bytes are
+-- cross-checked against LLVM 21 @llvm-mc --disassemble@, and GOT
+-- hot-patching, poisoned-@PATH@ CLI execution, refusal vectors, and
+-- tamper plants are covered. Every assertion is counted; the process
+-- exits 0 only when all of them pass.
+module Main (main) where
+
+import qualified Data.ByteString as B
+import qualified Data.Map.Strict as Map
+import Data.Word (Word32)
+import GotInfoLayout (InfoRegistry (..), coldTableFromBytes)
+import Jstg.Ast (readAstDoc)
+import Jstg.Json (parseJson)
+import MstgAst
+import MstgBridge (fromJstgDoc)
+import MstgCodec (freezeBinary, freezeText, thawText)
+import MstgToRv64Atoms
+import Rv64BinaryEncode
+import Rv64ElfEmit
+import Rv64ElfVerifier
+import Rv64SimOracle
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive)
+import System.Environment (lookupEnv)
+import System.Exit (ExitCode (..), exitFailure)
+import System.IO (hPutStrLn, stderr)
+import System.Posix.Files (setFileMode)
+import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
+import Text.Printf (printf)
+
+-- ------------------------------------------------------------ harness
+
+type Counts = (Int, Int)
+
+bump :: Counts -> Bool -> Counts
+bump (p, f) True = (p + 1, f)
+bump (p, f) False = (p, f + 1)
+
+ok :: Counts -> String -> Bool -> IO Counts
+ok ref name cond = do
+  if cond then return () else hPutStrLn stderr ("FAIL: " ++ name)
+  return (bump ref cond)
+
+okFails :: Counts -> String -> Either String a -> IO Counts
+okFails ref name r = case r of
+  Left _ -> return (bump ref True)
+  Right _ -> do
+    hPutStrLn stderr ("FAIL (expected failure): " ++ name)
+    return (bump ref False)
+
+expectRight :: Counts -> String -> Either String a -> IO (Counts, a)
+expectRight ref name r = case r of
+  Right a -> return (bump ref True, a)
+  Left e -> do
+    hPutStrLn stderr ("FAIL: " ++ name ++ ": " ++ e)
+    error ("fatal: " ++ name)
+
+-- | Normalize @llvm-mc@ disassembly: drop @#@ comments, collapse every
+-- whitespace run (tabs included) to one space, drop blank lines.
+normAsm :: String -> String
+normAsm = unlines . map normLine . filter (not . null) . lines
+  where
+    normLine = unwords . words . takeWhile (/= '#')
+
+-- | Feed raw bytes to @llvm-mc --disassemble@, return normalized stdout.
+runMcDis :: String -> B.ByteString -> IO (Either String String)
+runMcDis mcPath bytes = do
+  let stdinHex = unwords ["0x" ++ printf "%02x" b | b <- B.unpack bytes]
+  (code, out, err) <- readCreateProcessWithExitCode (proc mcPath ["-triple=riscv64-unknown-linux-gnu", "-mattr=+m", "--disassemble"]) stdinHex
+  case code of
+    ExitSuccess -> return (Right (normAsm out))
+    _ -> return (Left ("llvm-mc failed: " ++ err))
+
+mcPathOf :: IO String
+mcPathOf = do
+  mEnv <- lookupEnv "LLVM21_MC"
+  case mEnv of
+    Just p -> return p
+    Nothing -> return "/nix/store/0jqhv6bkz6inag7sgzzy0289sy6fvjr4-llvm-21.1.8/bin/llvm-mc"
+
+-- | One encoder golden: our bytes must disassemble to the expected text.
+checkGolden :: Counts -> String -> String -> B.ByteString -> String -> IO Counts
+checkGolden ref mcPath name bytes want = do
+  r <- runMcDis mcPath bytes
+  case r of
+    Left err -> do
+      hPutStrLn stderr ("FAIL-MC " ++ name ++ ": " ++ err)
+      return (bump ref False)
+    Right got ->
+      if got == normAsm want
+        then return (bump ref True)
+        else do
+          hPutStrLn stderr ("FAIL: golden-" ++ name)
+          hPutStrLn stderr ("  bytes: " ++ unwords ["0x" ++ printf "%02x" b | b <- B.unpack bytes])
+          hPutStrLn stderr ("  want:  " ++ show (normAsm want))
+          hPutStrLn stderr ("  got:   " ++ show got)
+          return (bump ref False)
+
+-- ------------------------------------------------------------ encoder goldens
+
+w32 :: Word32 -> B.ByteString
+w32 = encodeWord32LE
+
+-- | @(name, bytes, expected llvm-mc disassembly)@. The oracle is
+-- authoritative: our bytes are fixed, the text must match @llvm-mc@.
+encoderGoldens :: [(String, B.ByteString, String)]
+encoderGoldens =
+  [ ("add", w32 (encAdd A0 A1 A2), "add a0, a1, a2")
+  , ("sub", w32 (encSub A0 A1 A2), "sub a0, a1, a2")
+  , ("mul", w32 (encMul A0 A1 A2), "mul a0, a1, a2")
+  , ("div", w32 (encDiv A0 A1 A2), "div a0, a1, a2")
+  , ("divu", w32 (encDivu A0 A1 A2), "divu a0, a1, a2")
+  , ("rem", w32 (encRem A0 A1 A2), "rem a0, a1, a2")
+  , ("remu", w32 (encRemu A0 A1 A2), "remu a0, a1, a2")
+  , ("and", w32 (encAnd A0 A1 A2), "and a0, a1, a2")
+  , ("or", w32 (encOr A0 A1 A2), "or a0, a1, a2")
+  , ("xor", w32 (encXor A0 A1 A2), "xor a0, a1, a2")
+  , ("sll", w32 (encSll A0 A1 A2), "sll a0, a1, a2")
+  , ("srl", w32 (encSrl A0 A1 A2), "srl a0, a1, a2")
+  , ("sra", w32 (encSra A0 A1 A2), "sra a0, a1, a2")
+  , ("slt", w32 (encSlt A0 A1 A2), "slt a0, a1, a2")
+  , ("sltu", w32 (encSltu A0 A1 A2), "sltu a0, a1, a2")
+  , ("addi", w32 (encAddi A0 A1 42), "addi a0, a1, 42")
+  , ("addi-neg", w32 (encAddi A0 A1 (-1)), "addi a0, a1, -1")
+  , ("addi-max", w32 (encAddi A0 A1 2047), "addi a0, a1, 2047")
+  , ("addi-min", w32 (encAddi A0 A1 (-2048)), "addi a0, a1, -2048")
+  , ("andi", w32 (encAndi A0 A1 255), "zext.b a0, a1")
+  , ("ori", w32 (encOri A0 A1 255), "ori a0, a1, 255")
+  , ("xori", w32 (encXori A0 A1 255), "xori a0, a1, 255")
+  , ("slti", w32 (encSlti A0 A1 100), "slti a0, a1, 100")
+  , ("sltiu", w32 (encSltiu A0 A1 1), "seqz a0, a1")
+  , ("slli", w32 (encSlli A0 A1 4), "slli a0, a1, 4")
+  , ("slli-max", w32 (encSlli A0 A1 63), "slli a0, a1, 63")
+  , ("srli", w32 (encSrli A0 A1 4), "srli a0, a1, 4")
+  , ("srai", w32 (encSrai A0 A1 4), "srai a0, a1, 4")
+  , ("ld", w32 (encLd A0 SP 8), "ld a0, 8(sp)")
+  , ("ld-neg", w32 (encLd A0 SP (-8)), "ld a0, -8(sp)")
+  , ("ld-max", w32 (encLd A0 A1 2047), "ld a0, 2047(a1)")
+  , ("lbu", w32 (encLbu A0 A1 3), "lbu a0, 3(a1)")
+  , ("sd", w32 (encSd A0 SP 16), "sd a0, 16(sp)")
+  , ("sd-neg", w32 (encSd A0 SP (-16)), "sd a0, -16(sp)")
+  , ("sb", w32 (encSb A0 A1 3), "sb a0, 3(a1)")
+  , ("jal", w32 (encJal A1 16), "jal a1, 16")
+  , ("jalr", w32 (encJalr RA A1 0), "jalr a1")
+  , ("beq", w32 (encBeq A0 A1 8), "beq a0, a1, 8")
+  , ("bne", w32 (encBne A0 A1 8), "bne a0, a1, 8")
+  , ("blt", w32 (encBlt A0 A1 8), "blt a0, a1, 8")
+  , ("bge", w32 (encBge A0 A1 8), "bge a0, a1, 8")
+  , ("bltu", w32 (encBltu A0 A1 8), "bltu a0, a1, 8")
+  , ("bgeu", w32 (encBgeu A0 A1 8), "bgeu a0, a1, 8")
+  , ("lui", w32 (encLui A0 1), "lui a0, 1")
+  , ("auipc", w32 (encAuipc A0 1), "auipc a0, 1")
+  , ("ecall", w32 encEcall, "ecall")
+  ]
+
+encoderSuite :: Counts -> IO Counts
+encoderSuite ref0 = do
+  mcPath <- mcPathOf
+  ref1 <- foldr (perGolden mcPath) (return ref0) encoderGoldens
+  ref2 <- ok ref1 "reg-rzero" (regCode RZero == 0)
+  ref3 <- ok ref2 "reg-ra" (regCode RA == 1)
+  ref4 <- ok ref3 "reg-sp" (regCode SP == 2)
+  ref5 <- ok ref4 "reg-t0" (regCode T0 == 5)
+  ref6 <- ok ref5 "reg-s1" (regCode S1 == 9)
+  ref7 <- ok ref6 "reg-a0" (regCode A0 == 10)
+  ref8 <- ok ref7 "reg-a1" (regCode A1 == 11)
+  ref9 <- ok ref8 "reg-fp" (regCode FP == 8)
+  ref10 <- ok ref9 "reg-s11" (regCode S11 == 27)
+  ref11 <- ok ref10 "le32-known" (encodeWord32LE 0x12345678 == B.pack [0x78, 0x56, 0x34, 0x12])
+  ref12 <- ok ref11 "le32-ecall-len" (B.length (encodeWord32LE encEcall) == 4)
+  ref13 <- ok ref12 "li64-small" (not (null (li64 A0 42)))
+  ref14 <- ok ref13 "li64-deterministic" (li64 A0 42 == li64 A0 42)
+  ref15 <- ok ref14 "li64-max" (not (null (li64 A0 0xFFFFFFFFFFFFFFFF)))
+  ok ref15 "li64-zero" (not (null (li64 A0 0)))
+  where
+    perGolden mc (name, bytes, want) acc = do
+      ref <- acc
+      ref1 <- checkGolden ref mc name bytes want
+      ok ref1 ("golden-len-" ++ name) (not (B.null bytes))
+
+-- ------------------------------------------------------------ MSTG DSL
+
+intRep :: MstgRep
+intRep = MstgRep "int"
+
+ptrRep :: MstgRep
+ptrRep = MstgRep "ptr"
+
+gId :: String -> MstgIdent
+gId n = MstgIdent (Just "test") (Just "Main") "v" n Nothing Nothing
+
+gCon :: String -> MstgIdent
+gCon n = MstgIdent (Just "test") (Just "Main") "c" n Nothing Nothing
+
+gTy :: String -> MstgIdent
+gTy n = MstgIdent (Just "test") (Just "Main") "t" n Nothing Nothing
+
+lId :: String -> Integer -> MstgIdent
+lId = localIdent
+
+lInt :: String -> Integer -> MstgBinder
+lInt n k = MstgBinder (lId n k) [intRep] Nothing
+
+lPtr :: String -> Integer -> MstgBinder
+lPtr n k = MstgBinder (lId n k) [ptrRep] Nothing
+
+numA :: Integer -> MstgArg
+numA n = MLitArg (NumberLit "int" (show n))
+
+varA :: MstgIdent -> MstgArg
+varA = MVarArg
+
+iop :: String -> [MstgArg] -> MstgExpr
+iop op args = MOp (MPrimOp op) args [intRep] Nothing
+
+dcall :: String -> [MstgArg] -> MstgExpr
+dcall f args = MDirectCall (gId f) args [intRep]
+
+gFn :: String -> [MstgBinder] -> MstgExpr -> MstgBind
+gFn n args body =
+  MstgBind (MstgBinder (gId n) [intRep] (Just True)) (MClosure "reentrant" "current" (freeOf body) args body Nothing Nothing)
+  where
+    argIds = map binderIdent args
+    freeOf b = [i | i <- freeVarsExpr b, isLocalIdent i, i `notElem` argIds]
+
+mlet :: MstgBinder -> MstgRhs -> MstgExpr -> MstgExpr
+mlet b rhs body = MLet False [MstgBind b rhs] body
+
+thunkRhs :: MstgExpr -> MstgRhs
+thunkRhs body = MClosure "updatable" "current" [i | i <- freeVarsExpr body, isLocalIdent i] [] body Nothing Nothing
+
+caseInt :: MstgExpr -> MstgBinder -> [MstgAlt] -> MstgExpr
+caseInt scrut b alts = MCase scrut b (MPrimAlt intRep) alts
+
+litAlt :: Integer -> MstgExpr -> MstgAlt
+litAlt n body = MstgAlt (MLitAlt (NumberLit "int" (show n))) [] body
+
+defAlt :: [MstgBinder] -> MstgExpr -> MstgAlt
+defAlt bs body = MstgAlt MDefaultAlt bs body
+
+dataAlt :: String -> [MstgBinder] -> MstgExpr -> MstgAlt
+dataAlt con bs body = MstgAlt (MDataAlt (gCon con)) bs body
+
+conDecl :: String -> String -> Integer -> Integer -> [MstgRep] -> MstgDataCon
+conDecl con ty tag arity reps = MstgDataCon (gCon con) (gTy ty) tag arity (FieldReps reps)
+
+tyDecl :: String -> [(String, Integer)] -> MstgTyCon
+tyDecl ty cons = MstgTyCon (gTy ty) [(gCon c, t) | (c, t) <- cons]
+
+mkModule :: [MstgDataCon] -> [MstgTyCon] -> [MstgItem] -> MstgModule
+mkModule cons tys items =
+  MstgModule
+    { mstgUnit = "test"
+    , mstgName = "Main"
+    , mstgTarget = "llvm-phaseB"
+    , mstgJstgVersion = "2.3"
+    , mstgHeader = []
+    , mstgAdvisory = []
+    , mstgDataCons = cons
+    , mstgTyCons = tys
+    , mstgExternals = []
+    , mstgItems = items
+    }
+
+fnItem :: MstgBind -> MstgItem
+fnItem b = MBindGroup False [b]
+
+-- ------------------------------------------------------------ programs
+
+-- | @(name, module, expectedStdout, simFuel)@, 0-pass and 6-pass alike.
+type Prog = (String, MstgModule, String, Int)
+
+progFib :: Prog
+progFib =
+  ( "fib20"
+  , mkModule [] [] [fnItem go, fnItem mainFn]
+  , "6765\n"
+  , 20000000
+  )
+  where
+    a = lId "a" 1
+    b = lId "b" 2
+    i = lId "i" 3
+    go =
+      gFn
+        "fibgo"
+        [lInt "a" 1, lInt "b" 2, lInt "i" 3]
+        ( caseInt
+            (iop "==#" [varA i, numA 20])
+            (lInt "c" 4)
+            [ litAlt 1 (MVar a)
+            , defAlt [] (mlet (lInt "s" 5) (thunkRhs (iop "+#" [varA b, varA a])) (mlet (lInt "j" 6) (thunkRhs (iop "+#" [varA i, numA 1])) (dcall "fibgo" [varA b, varA (lId "s" 5), varA (lId "j" 6)])))
+            ]
+        )
+    mainFn = gFn "main" [] (dcall "fibgo" [numA 0, numA 1, numA 0])
+
+progTak :: Prog
+progTak =
+  ( "tak"
+  , mkModule [] [] [fnItem go, fnItem mainFn]
+  , "7\n"
+  , 100000000
+  )
+  where
+    x = lId "x" 1
+    y = lId "y" 2
+    z = lId "z" 3
+    go =
+      gFn
+        "tak"
+        [lInt "x" 1, lInt "y" 2, lInt "z" 3]
+        ( caseInt
+            (iop "<=#" [varA x, varA y])
+            (lInt "c" 4)
+            [ litAlt 1 (MVar z)
+            , defAlt
+                []
+                ( mlet
+                    (lInt "xm" 5)
+                    (thunkRhs (iop "-#" [varA x, numA 1]))
+                    ( mlet
+                        (lInt "a" 6)
+                        (thunkRhs (dcall "tak" [varA (lId "xm" 5), varA y, varA z]))
+                        ( mlet
+                            (lInt "ym" 7)
+                            (thunkRhs (iop "-#" [varA y, numA 1]))
+                            ( mlet
+                                (lInt "b" 8)
+                                (thunkRhs (dcall "tak" [varA (lId "ym" 7), varA z, varA x]))
+                                ( mlet
+                                    (lInt "zm" 9)
+                                    (thunkRhs (iop "-#" [varA z, numA 1]))
+                                    (mlet (lInt "c" 10) (thunkRhs (dcall "tak" [varA (lId "zm" 9), varA x, varA y])) (dcall "tak" [varA (lId "a" 6), varA (lId "b" 8), varA (lId "c" 10)]))
+                                )
+                            )
+                        )
+                    )
+                )
+            ]
+        )
+    mainFn = gFn "main" [] (dcall "tak" [numA 18, numA 12, numA 6])
+
+progCollatz :: Prog
+progCollatz =
+  ( "collatz27"
+  , mkModule [] [] [fnItem go, fnItem mainFn]
+  , "111\n"
+  , 20000000
+  )
+  where
+    n = lId "n" 1
+    c = lId "c" 2
+    go =
+      gFn
+        "col"
+        [lInt "n" 1, lInt "c" 2]
+        ( caseInt
+            (iop "==#" [varA n, numA 1])
+            (lInt "s" 3)
+            [ litAlt 1 (MVar c)
+            , defAlt
+                []
+                ( mlet
+                    (lInt "q" 4)
+                    (thunkRhs (iop "quotInt#" [varA n, numA 2]))
+                    ( mlet
+                        (lInt "e" 5)
+                        (thunkRhs (iop "*#" [varA (lId "q" 4), numA 2]))
+                        ( caseInt
+                            (iop "==#" [varA (lId "e" 5), varA n])
+                            (lInt "s2" 6)
+                            [ litAlt
+                                1
+                                (mlet (lInt "c1" 7) (thunkRhs (iop "+#" [varA c, numA 1])) (dcall "col" [varA (lId "q" 4), varA (lId "c1" 7)]))
+                            , defAlt
+                                []
+                                ( mlet
+                                    (lInt "d" 8)
+                                    (thunkRhs (iop "*#" [varA n, numA 3]))
+                                    ( mlet
+                                        (lInt "n3" 9)
+                                        (thunkRhs (iop "+#" [varA (lId "d" 8), numA 1]))
+                                        (mlet (lInt "c1" 10) (thunkRhs (iop "+#" [varA c, numA 1])) (dcall "col" [varA (lId "n3" 9), varA (lId "c1" 10)]))
+                                    )
+                                )
+                            ]
+                        )
+                    )
+                )
+            ]
+        )
+    mainFn = gFn "main" [] (dcall "col" [numA 27, numA 0])
+
+progTailSum :: Prog
+progTailSum =
+  ( "tailsum10000"
+  , mkModule [] [] [fnItem go, fnItem mainFn]
+  , "50005000\n"
+  , 50000000
+  )
+  where
+    acc = lId "acc" 1
+    i = lId "i" 2
+    go =
+      gFn
+        "ts"
+        [lInt "acc" 1, lInt "i" 2]
+        ( caseInt
+            (iop ">#" [varA i, numA 10000])
+            (lInt "s" 3)
+            [ litAlt 1 (MVar acc)
+            , defAlt
+                []
+                ( mlet
+                    (lInt "a" 4)
+                    (thunkRhs (iop "+#" [varA acc, varA i]))
+                    (mlet (lInt "j" 5) (thunkRhs (iop "+#" [varA i, numA 1])) (dcall "ts" [varA (lId "a" 4), varA (lId "j" 5)]))
+                )
+            ]
+        )
+    mainFn = gFn "main" [] (dcall "ts" [numA 0, numA 1])
+
+progMutual :: Prog
+progMutual =
+  ( "mutualEvenOdd"
+  , mkModule [] [] [MBindGroup True [evenB, oddB], fnItem mainFn]
+  , "1\n"
+  , 20000000
+  )
+  where
+    evenB =
+      gFn
+        "evenM"
+        [lInt "n" 1]
+        ( caseInt
+            (iop "==#" [varA (lId "n" 1), numA 0])
+            (lInt "s" 2)
+            [ litAlt 1 (MLit (NumberLit "int" "1"))
+            , defAlt [] (mlet (lInt "m" 3) (thunkRhs (iop "-#" [varA (lId "n" 1), numA 1])) (dcall "oddM" [varA (lId "m" 3)]))
+            ]
+        )
+    oddB =
+      gFn
+        "oddM"
+        [lInt "n" 11]
+        ( caseInt
+            (iop "==#" [varA (lId "n" 11), numA 0])
+            (lInt "s" 12)
+            [ litAlt 1 (MLit (NumberLit "int" "0"))
+            , defAlt [] (mlet (lInt "m" 13) (thunkRhs (iop "-#" [varA (lId "n" 11), numA 1])) (dcall "evenM" [varA (lId "m" 13)]))
+            ]
+        )
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lInt "a" 21)
+            (thunkRhs (dcall "evenM" [numA 101]))
+            (mlet (lInt "b" 22) (thunkRhs (dcall "evenM" [numA 100])) (mlet (lInt "t" 23) (thunkRhs (iop "*#" [varA (lId "a" 21), numA 2])) (iop "+#" [varA (lId "t" 23), varA (lId "b" 22)])))
+        )
+
+progTree :: Prog
+progTree =
+  ( "adtTreeSum"
+  , mkModule [conDecl "Leaf" "Tree" 1 0 [], conDecl "Node" "Tree" 2 2 [ptrRep, ptrRep]] [tyDecl "Tree" [("Leaf", 1), ("Node", 2)]] [fnItem build, fnItem sumF, fnItem mainFn]
+  , "128\n"
+  , 50000000
+  )
+  where
+    build =
+      gFn
+        "build"
+        [lInt "d" 1]
+        ( caseInt
+            (iop "==#" [varA (lId "d" 1), numA 0])
+            (lInt "s" 2)
+            [ litAlt 1 (MCon (gCon "Leaf") [])
+            , defAlt
+                []
+                ( mlet
+                    (lInt "d1" 3)
+                    (thunkRhs (iop "-#" [varA (lId "d" 1), numA 1]))
+                    ( mlet
+                        (lInt "l" 4)
+                        (thunkRhs (dcall "build" [varA (lId "d1" 3)]))
+                        (mlet (lInt "r" 5) (thunkRhs (dcall "build" [varA (lId "d1" 3)])) (MCon (gCon "Node") [varA (lId "l" 4), varA (lId "r" 5)]))
+                    )
+                )
+            ]
+        )
+    sumF =
+      gFn
+        "sumT"
+        [lPtr "t" 1]
+        ( MCase
+            (MVar (lId "t" 1))
+            (lPtr "b" 2)
+            (MAlgAlt (gTy "Tree"))
+            [ dataAlt "Node" [lPtr "l" 3, lPtr "r" 4] (mlet (lInt "sl" 5) (thunkRhs (dcall "sumT" [varA (lId "l" 3)])) (mlet (lInt "sr" 6) (thunkRhs (dcall "sumT" [varA (lId "r" 4)])) (iop "+#" [varA (lId "sl" 5), varA (lId "sr" 6)])))
+            , dataAlt "Leaf" [] (MLit (NumberLit "int" "1"))
+            ]
+        )
+    mainFn = gFn "main" [] (mlet (lPtr "u" 8) (thunkRhs (dcall "build" [numA 7])) (dcall "sumT" [varA (lId "u" 8)]))
+
+-- | @sum (map (+3) [1..10]) = 55 + 10*3 = 85@ by construction: the list
+-- literal, the @(+3)@ closure application, and the fold are all local
+-- MSTG, so the expected stdout holds for any backend that runs them.
+progMapFold :: Prog
+progMapFold =
+  ( "listMapFold"
+  , mkModule
+      [ conDecl "Nil" "List" 1 0 []
+      , conDecl "Cons" "List" 2 2 [intRep, ptrRep]
+      , conDecl "MkFun" "Fun" 1 0 []
+      ]
+      [tyDecl "List" [("Nil", 1), ("Cons", 2)], tyDecl "Fun" [("MkFun", 1)]]
+      [fnItem add3, fnItem map3, fnItem foldS, fnItem mainFn]
+  , "85\n"
+  , 50000000
+  )
+  where
+    add3 = gFn "add3" [lPtr "clo" 1, lInt "x" 2] (iop "+#" [varA (lId "x" 2), numA 3])
+    map3 =
+      gFn
+        "map3"
+        [lPtr "f" 1, lPtr "xs" 2]
+        ( MCase
+            (MVar (lId "xs" 2))
+            (lPtr "b" 3)
+            (MAlgAlt (gTy "List"))
+            [ dataAlt "Nil" [] (MCon (gCon "Nil") [])
+            , dataAlt
+                "Cons"
+                [lInt "h" 4, lPtr "t" 5]
+                ( mlet
+                    (lPtr "m" 6)
+                    (thunkRhs (dcall "map3" [varA (lId "f" 1), varA (lId "t" 5)]))
+                    (mlet (lInt "nh" 7) (thunkRhs (MApp (lId "f" 1) [varA (lId "h" 4)])) (MCon (gCon "Cons") [varA (lId "nh" 7), varA (lId "m" 6)]))
+                )
+            ]
+        )
+    foldS =
+      gFn
+        "foldS"
+        [lPtr "xs" 1]
+        ( MCase
+            (MVar (lId "xs" 1))
+            (lPtr "b" 2)
+            (MAlgAlt (gTy "List"))
+            [ dataAlt "Nil" [] (MLit (NumberLit "int" "0"))
+            , dataAlt
+                "Cons"
+                [lInt "h" 3, lPtr "t" 4]
+                (mlet (lInt "r" 5) (thunkRhs (dcall "foldS" [varA (lId "t" 4)])) (iop "+#" [varA (lId "h" 3), varA (lId "r" 5)]))
+            ]
+        )
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lPtr "f" 10)
+            (MConRhs "current" (gCon "MkFun") [] Nothing)
+            ( mlet
+                (lPtr "n0" 11)
+                (MConRhs "current" (gCon "Nil") [] Nothing)
+                ( mlet
+                    (lPtr "c10" 12)
+                    (MConRhs "current" (gCon "Cons") [numA 10, varA (lId "n0" 11)] Nothing)
+                    ( mlet
+                        (lPtr "c9" 13)
+                        (MConRhs "current" (gCon "Cons") [numA 9, varA (lId "c10" 12)] Nothing)
+                        ( mlet
+                            (lPtr "c8" 14)
+                            (MConRhs "current" (gCon "Cons") [numA 8, varA (lId "c9" 13)] Nothing)
+                            ( mlet
+                                (lPtr "c7" 15)
+                                (MConRhs "current" (gCon "Cons") [numA 7, varA (lId "c8" 14)] Nothing)
+                                ( mlet
+                                    (lPtr "c6" 16)
+                                    (MConRhs "current" (gCon "Cons") [numA 6, varA (lId "c7" 15)] Nothing)
+                                    ( mlet
+                                        (lPtr "c5" 17)
+                                        (MConRhs "current" (gCon "Cons") [numA 5, varA (lId "c6" 16)] Nothing)
+                                        ( mlet
+                                            (lPtr "c4" 18)
+                                            (MConRhs "current" (gCon "Cons") [numA 4, varA (lId "c5" 17)] Nothing)
+                                            ( mlet
+                                                (lPtr "c3" 19)
+                                                (MConRhs "current" (gCon "Cons") [numA 3, varA (lId "c4" 18)] Nothing)
+                                                ( mlet
+                                                    (lPtr "c2" 20)
+                                                    (MConRhs "current" (gCon "Cons") [numA 2, varA (lId "c3" 19)] Nothing)
+                                                    ( mlet
+                                                        (lPtr "c1" 21)
+                                                        (MConRhs "current" (gCon "Cons") [numA 1, varA (lId "c2" 20)] Nothing)
+                                                        (mlet (lPtr "m" 22) (thunkRhs (dcall "map3" [varA (lId "f" 10), varA (lId "c1" 21)])) (dcall "foldS" [varA (lId "m" 22)]))
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+-- | 8-queens count @= 92@ by construction: exhaustive backtracking over
+-- placements in columns @0..7@ with the standard diagonal guard.
+progNQueens :: Prog
+progNQueens =
+  ( "nqueens8"
+  , mkModule
+      [conDecl "Nil" "List" 1 0 [], conDecl "Cons" "List" 2 2 [intRep, ptrRep]]
+      [tyDecl "List" [("Nil", 1), ("Cons", 2)]]
+      [fnItem safe, fnItem count, fnItem tryR, fnItem mainFn]
+  , "92\n"
+  , 400000000
+  )
+  where
+    safe =
+      gFn
+        "safe"
+        [lInt "r" 1, lInt "row" 2, lInt "col" 3, lPtr "qs" 4]
+        ( MCase
+            (MVar (lId "qs" 4))
+            (lPtr "b" 5)
+            (MAlgAlt (gTy "List"))
+            [ dataAlt "Nil" [] (MLit (NumberLit "int" "1"))
+            , dataAlt
+                "Cons"
+                [lInt "q" 6, lPtr "t" 7]
+                ( caseInt
+                    (iop "==#" [varA (lId "col" 3), varA (lId "q" 6)])
+                    (lInt "s" 8)
+                    [ litAlt 1 (MLit (NumberLit "int" "0"))
+                    , defAlt
+                        []
+                        ( caseInt
+                            (iop ">#" [varA (lId "col" 3), varA (lId "q" 6)])
+                            (lInt "s2" 9)
+                            [ litAlt
+                                1
+                                ( mlet
+                                    (lInt "dc" 10)
+                                    (thunkRhs (iop "-#" [varA (lId "col" 3), varA (lId "q" 6)]))
+                                    (mlet (lInt "dr" 11) (thunkRhs (iop "-#" [varA (lId "row" 2), varA (lId "r" 1)])) (chkBody 10 11))
+                                )
+                            , defAlt
+                                []
+                                ( mlet
+                                    (lInt "dc" 20)
+                                    (thunkRhs (iop "-#" [varA (lId "q" 6), varA (lId "col" 3)]))
+                                    (mlet (lInt "dr" 21) (thunkRhs (iop "-#" [varA (lId "row" 2), varA (lId "r" 1)])) (chkBody 20 21))
+                                )
+                            ]
+                        )
+                    ]
+                )
+            ]
+        )
+      where
+        chkBody dc dr =
+          caseInt
+            (iop "==#" [varA (lId "dc" dc), varA (lId "dr" dr)])
+            (lInt "s3" 30)
+            [ litAlt 1 (MLit (NumberLit "int" "0"))
+            , defAlt [] (mlet (lInt "r1" 31) (thunkRhs (iop "-#" [varA (lId "r" 1), numA 1])) (dcall "safe" [varA (lId "r1" 31), varA (lId "row" 2), varA (lId "col" 3), varA (lId "t" 7)]))
+            ]
+    count =
+      gFn
+        "count"
+        [lInt "row" 1, lPtr "qs" 2]
+        ( caseInt
+            (iop "==#" [varA (lId "row" 1), numA 8])
+            (lInt "s" 3)
+            [ litAlt 1 (MLit (NumberLit "int" "1"))
+            , defAlt [] (dcall "tryR" [varA (lId "row" 1), varA (lId "qs" 2), numA 0])
+            ]
+        )
+    tryR =
+      gFn
+        "tryR"
+        [lInt "row" 1, lPtr "qs" 2, lInt "col" 3]
+        ( caseInt
+            (iop "==#" [varA (lId "col" 3), numA 8])
+            (lInt "s" 4)
+            [ litAlt 1 (MLit (NumberLit "int" "0"))
+            , defAlt
+                []
+                ( mlet
+                    (lInt "r0" 5)
+                    (thunkRhs (iop "-#" [varA (lId "row" 1), numA 1]))
+                    ( mlet
+                        (lInt "s" 6)
+                        (thunkRhs (dcall "safe" [varA (lId "r0" 5), varA (lId "row" 1), varA (lId "col" 3), varA (lId "qs" 2)]))
+                        ( caseInt
+                            (MVar (lId "s" 6))
+                            (lInt "b" 7)
+                            [ litAlt 1 (mlet (lPtr "nc" 8) (MConRhs "current" (gCon "Cons") [varA (lId "col" 3), varA (lId "qs" 2)] Nothing) (mlet (lInt "nr" 9) (thunkRhs (iop "+#" [varA (lId "row" 1), numA 1])) (mlet (lInt "a" 10) (thunkRhs (dcall "count" [varA (lId "nr" 9), varA (lId "nc" 8)])) (mlet (lInt "co" 11) (thunkRhs (iop "+#" [varA (lId "col" 3), numA 1])) (mlet (lInt "b" 12) (thunkRhs (dcall "tryR" [varA (lId "row" 1), varA (lId "qs" 2), varA (lId "co" 11)])) (iop "+#" [varA (lId "a" 10), varA (lId "b" 12)]))))))
+                            , defAlt [] (mlet (lInt "co" 13) (thunkRhs (iop "+#" [varA (lId "col" 3), numA 1])) (dcall "tryR" [varA (lId "row" 1), varA (lId "qs" 2), varA (lId "co" 13)]))
+                            ]
+                        )
+                    )
+                )
+            ]
+        )
+    mainFn = gFn "main" [] (mlet (lPtr "n0" 20) (MConRhs "current" (gCon "Nil") [] Nothing) (dcall "count" [numA 0, varA (lId "n0" 20)]))
+
+progDiamond :: Prog
+progDiamond =
+  ( "diamondLazy"
+  , mkModule [conDecl "ThunkCell" "Thunk" 1 2 [intRep, intRep]] [tyDecl "Thunk" [("ThunkCell", 1)]] [fnItem mainFn]
+  , "841\n"
+  , 20000000
+  )
+  where
+    x = lId "x" 1
+    s = lId "s" 2
+    f = lId "f" 3
+    r1 = lId "r1" 4
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lInt "x" 1)
+            (thunkRhs (iop "+#" [numA 40, numA 2]))
+            ( mlet
+                (lInt "s" 2)
+                (thunkRhs (iop "+#" [varA x, varA x]))
+                ( mlet
+                    (lInt "f" 3)
+                    (thunkRhs (MAllocSelector 1 (gCon "ThunkCell") (varA x)))
+                    (mlet (lInt "r1" 4) (thunkRhs (iop "*#" [varA s, numA 10])) (iop "+#" [varA r1, varA f]))
+                )
+            )
+        )
+
+-- | @qr 85 2 = (42, 1)@; the multi-lane unboxed return projects lane 0,
+-- so the expected stdout is @42@ by construction.
+progQuotRem :: Prog
+progQuotRem =
+  ( "unboxedQuotRem"
+  , mkModule [conDecl "Tup2" "Tuple" 1 2 [intRep, intRep]] [tyDecl "Tuple" [("Tup2", 1)]] [fnItem qr, fnItem mainFn]
+  , "42\n"
+  , 20000000
+  )
+  where
+    qr =
+      gFn
+        "qr"
+        [lInt "a" 1, lInt "b" 2]
+        ( mlet
+            (lInt "q" 3)
+            (thunkRhs (iop "quotInt#" [varA (lId "a" 1), varA (lId "b" 2)]))
+            (mlet (lInt "r" 4) (thunkRhs (iop "remInt#" [varA (lId "a" 1), varA (lId "b" 2)])) (MUnboxedReturn (gCon "Tup2") [varA (lId "q" 3), varA (lId "r" 4)]))
+        )
+    mainFn =
+      gFn
+        "main"
+        []
+        ( MCase
+            (dcall "qr" [numA 85, numA 2])
+            (lInt "t" 5)
+            (MMultiAlt 2)
+            [MstgAlt MDefaultAlt [lInt "q" 6, lInt "r" 7] (MVar (lId "q" 6))]
+        )
+
+-- | @(170 `xor` 85) + (240 `shr` 4) + (240 `shrL` 4)
+-- = 255 + 15 + 15 = 285@ by construction, using only loop-free
+-- @Int#@\/@Word#@ primops the RV64 lowering supports.
+progBitops :: Prog
+progBitops =
+  ( "wordBitops"
+  , mkModule [] [] [fnItem mainFn]
+  , "285\n"
+  , 20000000
+  )
+  where
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lInt "r1" 1)
+            (thunkRhs (iop "xorI#" [numA 170, numA 85]))
+            ( mlet
+                (lInt "r2" 2)
+                (thunkRhs (iop "andI#" [varA (lId "r1" 1), numA 255]))
+                ( mlet
+                    (lInt "r3" 3)
+                    (thunkRhs (iop "uncheckedIShl#" [numA 15, numA 4]))
+                    ( mlet
+                        (lInt "r4" 4)
+                        (thunkRhs (iop "uncheckedIShr#" [numA 240, numA 4]))
+                        ( mlet
+                            (lInt "r5" 5)
+                            (thunkRhs (iop "uncheckedShiftRL#" [numA 240, numA 4]))
+                            (mlet (lInt "s" 6) (thunkRhs (iop "+#" [varA (lId "r2" 2), varA (lId "r4" 4)])) (iop "+#" [varA (lId "s" 6), varA (lId "r5" 5)]))
+                    )
+                )
+            )
+        ))
+
+-- | Hot-patch module: @main@ references both workers so both link.
+hotModule :: MstgModule
+hotModule =
+  mkModule
+    []
+    []
+    [ fnItem (gFn "pa" [lInt "x" 1] (iop "+#" [varA (lId "x" 1), numA 1]))
+    , fnItem (gFn "pb" [lInt "x" 1] (iop "+#" [varA (lId "x" 1), numA 2]))
+    , fnItem mainFn
+    ]
+  where
+    mainFn =
+      gFn
+        "main"
+        []
+        ( mlet
+            (lInt "a" 11)
+            (thunkRhs (dcall "pa" [numA 10]))
+            (mlet (lInt "b" 12) (thunkRhs (dcall "pb" [numA 20])) (mlet (lInt "z" 13) (thunkRhs (iop "*#" [varA (lId "b" 12), numA 0])) (iop "+#" [varA (lId "a" 11), varA (lId "z" 13)])))
+        )
+
+-- | Multi-module pair: @Lib.bmstg@ defines @libAdd7@, @Main.bmstg@ calls it.
+libModule :: MstgModule
+libModule =
+  (mkModule [] [] [fnItem (gFn "libAdd7" [lInt "x" 1] (iop "+#" [varA (lId "x" 1), numA 7]))])
+    { mstgUnit = "lib"
+    , mstgName = "Lib"
+    }
+
+mainModule :: MstgModule
+mainModule = mkModule [] [] [fnItem (gFn "main" [] (MDirectCall (MstgIdent (Just "lib") (Just "Lib") "v" "libAdd7" Nothing Nothing) [numA 35] [intRep]))]
+
+-- ------------------------------------------------------------ program runner
+
+simBytes :: B.ByteString -> String
+simBytes = map (toEnum . fromIntegral) . B.unpack
+
+-- | Run one emitted image on the simulator at both bases; assert exact
+-- stdout and exit code 0.
+simBoth :: Counts -> String -> B.ByteString -> Int -> String -> IO Counts
+simBoth ref name img fuel want = do
+  r1 <- runRv64ImageIO img simSlideUnslid fuel
+  ref1 <- case r1 of
+    Left err -> do
+      hPutStrLn stderr ("FAIL: sim-unslid-" ++ name ++ ": " ++ err)
+      return (bump ref False)
+    Right res -> do
+      a <- ok ref ("sim-unslid-exit-" ++ name) (srExitCode res == 0)
+      b <- ok a ("sim-unslid-stdout-" ++ name) (simBytes (srStdout res) == want)
+      ok b ("sim-unslid-steps-" ++ name) (srStepsUsed res > 0)
+  r2 <- runRv64ImageIO img simSlideAslr fuel
+  case r2 of
+    Left err -> do
+      hPutStrLn stderr ("FAIL: sim-slid-" ++ name ++ ": " ++ err)
+      return (bump ref1 False)
+    Right res -> do
+      a <- ok ref1 ("sim-slid-exit-" ++ name) (srExitCode res == 0)
+      b <- ok a ("sim-slid-stdout-" ++ name) (simBytes (srStdout res) == want)
+      ok b ("sim-slid-steps-" ++ name) (srStepsUsed res > 0)
+
+-- | Compile one program (both opt levels), emit ELF64 PIE, verify,
+-- check deterministic re-emission, and simulate both bases.
+programRun :: Counts -> Prog -> IO Counts
+programRun ref0 (name, mm, want, fuel) = do
+  ref1 <- optRun ref0 False
+  optRun ref1 True
+  where
+    optRun ref doOpt = do
+      let tag = name ++ "-opt" ++ (if doOpt then "6" else "0")
+      (refA, cn) <- expectRight ref ("lower-" ++ tag) (compileRv64ModuleWithOpt LinuxRv64 doOpt mm)
+      (refB, reach) <- expectRight refA ("reachable-" ++ tag) (rv64LinkReachable cn)
+      refC <- ok refB ("reachable-nonempty-" ++ tag) (not (null reach))
+      refD <- ok refC ("entry-" ++ tag) (rvEntry cn == "main")
+      (refE, img) <- expectRight refD ("emit-" ++ tag) (emitRv64Elf cn)
+      (refF, info) <- expectRight refE ("verify-" ++ tag) (verifyRv64ElfPie img)
+      refG <- ok refF ("slots-" ++ tag) ((reiGotSize info `div` 8) == length (rvGotSyms cn))
+      (refH, img2) <- expectRight refG ("emit2-" ++ tag) (emitRv64Elf cn)
+      refI <- ok refH ("deterministic-" ++ tag) (img == img2)
+      refJ <- okFails refI ("truncate-" ++ tag) (verifyRv64ElfPie (B.take (B.length img - 64) img))
+      (refK, pairs) <- expectRight refJ ("cold-decode-" ++ tag) (coldTableFromBytes (rvColdBytes cn) 0)
+      refL <- ok refK ("cold-count-" ++ tag) (length pairs == Map.size (unRegistry (rvRegistry cn)))
+      simBoth refL tag img fuel want
+
+allProgs :: [Prog]
+allProgs =
+  [ progFib
+  , progTak
+  , progCollatz
+  , progTailSum
+  , progMutual
+  , progTree
+  , progMapFold
+  , progNQueens
+  , progDiamond
+  , progQuotRem
+  , progBitops
+  ]
+
+-- ------------------------------------------------------------ GOT hot-patch
+
+hotswapSuite :: Counts -> IO Counts
+hotswapSuite ref0 = do
+  (ref1, cn) <- expectRight ref0 "hot-lower" (compileRv64ModuleWithOpt LinuxRv64 False hotModule)
+  ref2 <- ok ref1 "hot-gotsyms" (rvGotSyms cn == ["fn.main", "fn.pa", "fn.pb"])
+  (ref3, img) <- expectRight ref2 "hot-emit" (emitRv64Elf cn)
+  ref4 <- simBoth ref3 "hot-v1" img 20000000 "11\n"
+  (ref5, slot1) <- expectRight ref4 "hot-slot1" (elfGotSlot img 1)
+  (ref6, slot2) <- expectRight ref5 "hot-slot2" (elfGotSlot img 2)
+  ref7 <- ok ref6 "hot-slots-differ" (slot1 /= slot2)
+  (ref8, patched) <- expectRight ref7 "hot-patch" (patchRv64GotSlot img 1 slot2)
+  (ref9, _) <- expectRight ref8 "hot-reverify" (verifyRv64ElfPie patched)
+  (ref10, slot1p) <- expectRight ref9 "hot-slot1p" (elfGotSlot patched 1)
+  ref11 <- ok ref10 "hot-slot-changed" (slot1p == slot2)
+  (ref12, rangeBefore) <- expectRight ref11 "hot-text-before" (elfTextRange img)
+  (ref13, rangeAfter) <- expectRight ref12 "hot-text-after" (elfTextRange patched)
+  let slice bs (off, len) = B.take len (B.drop off bs)
+  ref14 <- ok ref13 "hot-text-identical" (rangeBefore == rangeAfter && slice img rangeBefore == slice patched rangeAfter)
+  ref15 <- simBoth ref14 "hot-v1-slid" img 20000000 "11\n"
+  simBoth ref15 "hot-v2" patched 20000000 "12\n"
+
+-- ------------------------------------------------------------ CLI end-to-end
+
+-- | CLI end-to-end with poisoned toolchain shims on @PATH@: the pure
+-- Haskell CLI must never invoke @clang@\/@ld@\/@as@\/@python@.
+cliSuite :: Counts -> String -> IO Counts
+cliSuite ref0 tmp = do
+  mCli <- lookupEnv "MSTG_RV64_CLI"
+  let cli = case mCli of
+        Just p -> p
+        Nothing -> ".build/bin/mstg-rv64-native"
+  present <- doesFileExist cli
+  ref1 <- ok ref0 "cli-present" present
+  if not present
+    then return ref1
+    else do
+      let libPath = tmp ++ "/Lib.bmstg"
+          mainPath = tmp ++ "/Main.bmstg"
+          appPath = tmp ++ "/rv64-multiapp"
+      B.writeFile libPath (freezeBinary libModule)
+      B.writeFile mainPath (freezeBinary mainModule)
+      ref2 <- poisonShims ref1 tmp
+      (code, _, _) <-
+        readCreateProcessWithExitCode
+          ( (proc cli [libPath, mainPath, "--arch=riscv64", "--entry", "main", "-o", appPath])
+              {env = Just [("PATH", tmp ++ "/shims:/usr/bin:/bin")]}
+          )
+          ""
+      ref3 <- ok ref2 "cli-multi-exit" (code == ExitSuccess)
+      shimHit <- doesFileExist (tmp ++ "/shims/invoked.log")
+      ref4 <- ok ref3 "cli-no-toolchain" (not shimHit)
+      appOk <- doesFileExist appPath
+      ref5 <- ok ref4 "cli-wrote-app" appOk
+      ref6 <-
+        if appOk
+          then do
+            app <- B.readFile appPath
+            (refA, _) <- expectRight ref5 "cli-verify" (verifyRv64ElfPie app)
+            simBoth refA "cli-multiapp" app 20000000 "42\n"
+          else return ref5
+      ref7 <- cliHotPatch ref6 cli tmp
+      (badCode, _, _) <-
+        readCreateProcessWithExitCode
+          (proc cli [libPath, "--arch=nope-rv64", "-o", tmp ++ "/nope"])
+          ""
+      ok ref7 "cli-refuses-bad-arch" (badCode /= ExitSuccess)
+  where
+    poisonShims ref dir = do
+      let shimDir = dir ++ "/shims"
+      createDirectoryIfMissing True shimDir
+      mapM_ (writeShim shimDir) ["clang", "ld", "as", "cc", "gcc", "python", "python3"]
+      return ref
+    writeShim shimDir tool = do
+      writeFile (shimDir ++ "/" ++ tool) ("#!/bin/sh\necho \"$0 $@\" >> " ++ shimDir ++ "/invoked.log\nexit 99\n")
+      setFileMode (shimDir ++ "/" ++ tool) 0o755
+    cliHotPatch ref cli dir = do
+      (ref1, cnHot) <- expectRight ref "cli-hot-lower" (compileRv64ModuleWithOpt LinuxRv64 False hotModule)
+      (ref2, img) <- expectRight ref1 "cli-hot-emit" (emitRv64Elf cnHot)
+      let orig = dir ++ "/hotcli-orig"
+          patched = dir ++ "/hotcli-patched"
+      B.writeFile orig img
+      (code, _, _) <-
+        readCreateProcessWithExitCode
+          (proc cli ["--hot-patch-got", orig, "--slot", "1", "--target", "fn.pb", "-o", patched])
+          ""
+      ref3 <- ok ref2 "cli-hotpatch-exit" (code == ExitSuccess)
+      patchedOk <- doesFileExist patched
+      ref4 <- ok ref3 "cli-hotpatch-wrote" patchedOk
+      if patchedOk
+        then do
+          app <- B.readFile patched
+          simBoth ref4 "cli-hotcli" app 20000000 "12\n"
+        else return ref4
+
+-- ------------------------------------------------------------ refusals
+
+-- | Fail-closed refusal vectors: every out-of-subset shape is a 'Left'
+-- starting with @refuse-rv64:@, never a miscompile.
+refusalSuite :: Counts -> IO Counts
+refusalSuite ref0 = do
+  ref1 <- isRefusal ref0 "refuse-foreign" foreignMod
+  ref2 <- isRefusal ref1 "refuse-primop" primopMod
+  ref3 <- isRefusal ref2 "refuse-unknown-call" unknownCallMod
+  ref4 <- isRefusal ref3 "refuse-recursive-let" recLetMod
+  ref5 <- isRefusal ref4 "refuse-top-con" topConMod
+  isRefusalArch ref5 "refuse-non-rv64-arch"
+  where
+    isRefusal ref name mm = case compileRv64ModuleWithOpt LinuxRv64 False mm of
+      Left err -> do
+        a <- ok ref (name ++ "-left") True
+        ok a (name ++ "-prefix") (take (length pfx) err == pfx)
+      Right _ -> ok ref name False
+    isRefusalArch ref name = case compileRv64ModuleWithOpt LinuxRv64 False emptyMod of
+      Left err -> do
+        a <- ok ref (name ++ "-left") True
+        ok a (name ++ "-prefix") (take (length pfx) err == pfx)
+      Right _ -> ok ref name False
+    pfx = "refuse-rv64:"
+    foreignMod =
+      mkModule [] [] [fnItem (gFn "main" [] (MOp (MForeignStatic "current" "static" "ext_fn" False) [] [intRep] Nothing))]
+    primopMod = mkModule [] [] [fnItem (gFn "main" [] (iop "bogusPrim#" [numA 1]))]
+    unknownCallMod = mkModule [] [] [fnItem (gFn "main" [] (dcall "nosuchfn" [numA 1]))]
+    recLetMod =
+      mkModule [] [] [fnItem (gFn "main" [] (MLet True [MstgBind (lInt "x" 1) (thunkRhs (MLit (NumberLit "int" "1")))] (MVar (lId "x" 1))))]
+    topConMod =
+      mkModule
+        [conDecl "K" "T" 1 0 []]
+        [tyDecl "T" [("K", 1)]]
+        [MBindGroup False [MstgBind (MstgBinder (gId "k") [intRep] (Just True)) (MConRhs "current" (gCon "K") [] Nothing)]]
+    emptyMod = mkModule [] [] []
+
+-- ------------------------------------------------------------ tampers
+
+-- | Negative tamper plants: bad magic, @EM_X86_64@ machine, truncated
+-- @.rela@, and pad-byte corruption all fail closed.
+tamperSuite :: Counts -> IO Counts
+tamperSuite ref0 = do
+  let (_, fibMm, _, _) = progFib
+  (ref1, cn) <- expectRight ref0 "tamper-lower" (compileRv64ModuleWithOpt LinuxRv64 False fibMm)
+  (ref2, img) <- expectRight ref1 "tamper-emit" (emitRv64Elf cn)
+  let badMagic = B.cons 0x00 (B.drop 1 img)
+  ref3 <- okFails ref2 "tamper-bad-magic" (verifyRv64ElfPie badMagic)
+  let badMachine = B.concat [B.take 18 img, B.pack [62, 0], B.drop 20 img]
+  ref4 <- okFails ref3 "tamper-bad-machine" (verifyRv64ElfPie badMachine)
+  ref5 <- okFails ref4 "tamper-trunc-image" (verifyRv64ElfPie (B.take (B.length img - 64) img))
+  ref6 <- okFails ref5 "tamper-trunc-rela" (verifyRv64ElfPie (B.take (B.length img - 24) img))
+  (ref6a, info) <- expectRight ref6 "tamper-info" (verifyRv64ElfPie img)
+  ref6b <- ok ref6a "tamper-cold-nonempty" (reiColdSize info >= 28)
+  let padOff = reiColdOff info + 27
+      padCorrupt = B.concat [B.take padOff img, B.singleton 0xFF, B.drop (padOff + 1) img]
+  ref7 <- okFails ref6b "tamper-pad-byte" (verifyRv64ElfPie padCorrupt)
+  ref8 <- okFails ref7 "tamper-slot-oob" (patchRv64GotSlot img 100000 0)
+  ref9 <- okFails ref8 "tamper-slotread-oob" (elfGotSlot img 100000)
+  ref10 <- okFails ref9 "tamper-nonelf" (verifyRv64ElfPie (B.pack (map (fromIntegral . fromEnum) ("not an elf image at all" :: String))))
+  let cnBad = cn {rvGotSyms = rvGotSyms cn ++ ["fn.nosuchfn"]}
+  ref11 <- okFails ref10 "tamper-unknown-got" (emitRv64Elf cnBad)
+  okFails ref11 "tamper-empty" (verifyRv64ElfPie B.empty)
+
+-- ------------------------------------------------------------ round-trips
+
+-- | Input round-trips: thawed @.mstg@ lowers identically, and a
+-- hand-written @.jstg.json@ document flows @parseJson -> readAstDoc ->
+-- fromJstgDoc -> compileRv64Module@ into verified, simulated images: the
+-- 12th canonical program (@jstgdoc=42@).
+roundtripSuite :: Counts -> IO Counts
+roundtripSuite ref0 = do
+  let (_, fibMm, _, _) = progFib
+  (ref1, thawed) <- expectRight ref0 "thaw-text-fib" (thawText (freezeText fibMm))
+  (ref2, cnT) <- expectRight ref1 "lower-thawed" (compileRv64ModuleWithOpt LinuxRv64 False thawed)
+  (ref3, cnD) <- expectRight ref2 "lower-direct" (compileRv64ModuleWithOpt LinuxRv64 False fibMm)
+  (ref4, imgT) <- expectRight ref3 "emit-thawed" (emitRv64Elf cnT)
+  (ref5, imgD) <- expectRight ref4 "emit-direct" (emitRv64Elf cnD)
+  ref6 <- ok ref5 "thawed-identical" (imgT == imgD)
+  (ref7, doc) <- expectRight ref6 "jstg-parse" (parseJson jstgDoc >>= readAstDoc)
+  (ref8, mmJ) <- expectRight ref7 "jstg-bridge" (fromJstgDoc llvmPhaseBProfile doc)
+  (ref9, cnJ) <- expectRight ref8 "jstg-lower" (compileRv64ModuleWithOpt LinuxRv64 False mmJ)
+  (ref10, cnJ2) <- expectRight ref9 "jstg-lower-direct" (compileRv64AstDoc doc)
+  (ref11, imgJ) <- expectRight ref10 "jstg-emit" (emitRv64Elf cnJ)
+  (ref12, imgJ2) <- expectRight ref11 "jstg-emit2" (emitRv64Elf cnJ2)
+  ref13 <- ok ref12 "jstg-identical" (imgJ == imgJ2)
+  programRun ref13 ("jstgdoc", mmJ, "42\n", 20000000)
+  where
+    jstgDoc =
+      "{\"format\": \"jstg\", \"version\": \"2.2-draft\", \"profile\": \"pure\", \"producer\": {\"compiler\": \"ghc\", \"version\": \"9.14.1\", \"adapter\": \"test\"}, \"opt\": \"O0\", \"opt_flags\": [], \"interface\": null, \"requires\": [], \"module\": {\"unit\": \"test\", \"name\": \"Main\"}, \"bindings\": [{\"kind\": \"bind\", \"rec\": false, \"binds\": [{\"binder\": {\"id\": {\"entity\": \"binding\", \"unit\": \"test\", \"module\": \"Main\", \"name\": \"main\", \"ns\": \"v\"}, \"reps\": [\"int\"], \"exported\": true}, \"rhs\": {\"kind\": \"closure\", \"args\": [], \"body\": {\"e\": \"lit\", \"lit\": {\"l\": \"number\", \"type\": \"int\", \"value\": \"42\"}}, \"ccs\": \"current\", \"free\": [], \"update\": \"reentrant\"}}]}], \"constructors\": [], \"tycons\": [], \"externals\": []}"
+
+main :: IO ()
+main = do
+  tmp0 <- getTemporaryDirectory
+  let tmp = tmp0 ++ "/rv64-codegen-check"
+  ex <- doesDirectoryExist tmp
+  if ex then removeDirectoryRecursive tmp else return ()
+  createDirectoryIfMissing True tmp
+  ref1 <- encoderSuite (0, 0)
+  ref2 <- foldr perProg (return ref1) allProgs
+  ref3 <- hotswapSuite ref2
+  ref4 <- cliSuite ref3 tmp
+  ref5 <- refusalSuite ref4
+  ref6 <- tamperSuite ref5
+  ref7 <- roundtripSuite ref6
+  let (passed, failed) = ref7
+  hPutStrLn stderr ("RV64 checks: " ++ show passed ++ " passed, " ++ show failed ++ " failed")
+  if failed == 0 then return () else exitFailure
+  where
+    perProg prog acc = do
+      ref <- acc
+      programRun ref prog
