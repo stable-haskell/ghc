@@ -329,8 +329,8 @@ bigModuleSrc = unlines (headerLines ++ funcLines ++ bigLines)
 -- * Feature test (multi-feature module, empty PATH, oracles, link & run)
 -- ---------------------------------------------------------------------------
 
-featureTest :: FilePath -> FilePath -> FilePath -> IO Bool
-featureTest drv l21 l16 = do
+featureTest :: FilePath -> FilePath -> FilePath -> FilePath -> FilePath -> IO Bool
+featureTest drv l21 l16 clang ghc = do
   let dir = tmpRoot </> "feature"
       src = dir </> "src"
       out = dir </> "out"
@@ -346,7 +346,8 @@ featureTest drv l21 l16 = do
   writeFile mainHs featureMainSrc
   ok1 <- check "feature: --bitcode-out succeeds with empty PATH" $ do
     code <- runWithEnv emptyPathEnv drv
-      ["-O2", "--bitcode-out", out, mainHs, helperHs]
+      ["-O2", "--clang-bin", clang, "--ghc-bin", ghc,
+       "--bitcode-out", out, mainHs, helperHs]
     mainExists <- doesFileExist mainBc
     helperExists <- doesFileExist (out </> "Helper.bc")
     return (isOk code && mainExists && helperExists)
@@ -366,7 +367,8 @@ featureTest drv l21 l16 = do
     runTool (l16 </> "llvm-dis") ["-o", out </> "Main16.ll", mainBc]
   ok7 <- check "feature: --link-exe with minimal PATH" $ do
     code <- runWithEnv minimalPathEnv drv
-      ["-O2", "--bitcode-out", outLink, "--link-exe", app, mainHs, helperHs]
+      ["-O2", "--clang-bin", clang, "--ghc-bin", ghc,
+       "--bitcode-out", outLink, "--link-exe", app, mainHs, helperHs]
     appExists <- doesFileExist app
     return (isOk code && appExists)
   ok8 <- check "feature: stdout matches native oracle byte-for-byte" $ do
@@ -403,7 +405,8 @@ thinTest drv l21 clang ghc = do
   writeFile helperC helperCSrc
   ok1 <- check "thinlto: --thinlto --bitcode-out with empty PATH" $ do
     code <- runWithEnv emptyPathEnv drv
-      ["-O2", "--thinlto", "--bitcode-out", out, mainHs]
+      ["-O2", "--clang-bin", clang, "--ghc-bin", ghc,
+       "--thinlto", "--bitcode-out", out, mainHs]
     mainExists <- doesFileExist mainBc
     return (isOk code && mainExists)
   ok2 <- check "thinlto: GLOBALVAL_SUMMARY_BLOCK in llvm-bcanalyzer" $ do
@@ -432,8 +435,8 @@ thinTest drv l21 clang ghc = do
 -- * Size & determinism test (150-line module, bc vs ll, timings)
 -- ---------------------------------------------------------------------------
 
-sizeTest :: FilePath -> FilePath -> IO Bool
-sizeTest drv l21 = do
+sizeTest :: FilePath -> FilePath -> FilePath -> FilePath -> IO Bool
+sizeTest drv l21 clang ghc = do
   let dir = tmpRoot </> "big"
       src = dir </> "src"
       out1 = dir </> "out1"
@@ -449,7 +452,8 @@ sizeTest drv l21 = do
   writeFile bigHs bigModuleSrc
   t0 <- getCurrentTime
   code1 <- runWithEnv emptyPathEnv drv
-    ["-O2", "--bitcode-out", out1, bigHs]
+    ["-O2", "--clang-bin", clang, "--ghc-bin", ghc,
+     "--bitcode-out", out1, bigHs]
   t1 <- getCurrentTime
   let dtDrv = realToFrac (diffUTCTime t1 t0) * 1000 :: Double
   bcExists <- doesFileExist bc1
@@ -472,7 +476,8 @@ sizeTest drv l21 = do
     return (bcBytes * 2 < llBytes)
   ok5 <- check "size: deterministic byte-identical .bc rerun" $ do
     code2 <- runWithEnv emptyPathEnv drv
-      ["-O2", "--bitcode-out", out2, bigHs]
+      ["-O2", "--clang-bin", clang, "--ghc-bin", ghc,
+       "--bitcode-out", out2, bigHs]
     same <- if not (isOk code2)
       then return False
       else do
@@ -514,9 +519,9 @@ main = do
     , requireFile "ghc" ghc
     ])
   unless toolsOk exitFailure
-  okFeature <- featureTest drv l21 l16
+  okFeature <- featureTest drv l21 l16 clang ghc
   okThin <- thinTest drv l21 clang ghc
-  okSize <- sizeTest drv l21
+  okSize <- sizeTest drv l21 clang ghc
   _ <- report "OVERALL" (and [okFeature, okThin, okSize])
   if and [okFeature, okThin, okSize]
     then exitSuccess

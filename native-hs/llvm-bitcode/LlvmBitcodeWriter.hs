@@ -32,7 +32,7 @@ import LlvmBitcodeAst
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.List (sortBy)
+import Data.List (partition, sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -321,6 +321,26 @@ doubleBits = castDoubleToWord64
 attrFunIndex :: Int
 attrFunIndex = 4294967295
 
+-- | Whether a call-site attribute belongs on the return value (group
+-- index 0) rather than on the call itself. Currently just 'ANoAlias':
+-- Phase B marks fresh-allocation calls (@call noalias ptr @alloc()@)
+-- so the optimizer sees the returned pointer cannot alias. At
+-- function index the reader would not treat it as a return attribute
+-- and the information would be silently lost.
+isCallRetAttr :: LlvmAttr -> Bool
+isCallRetAttr ANoAlias = True
+isCallRetAttr _        = False
+
+-- | Split call-site attributes into indexed sets: return attributes
+-- at index 0, everything else at function index. Empty positions are
+-- dropped so attribute-less calls reference list 0, exactly as before.
+callAttrSets :: [LlvmAttr] -> [(Int, [LlvmAttr])]
+callAttrSets as
+  | null as   = []
+  | otherwise = [ (idx, xs) | (idx, xs) <- [(0, ra), (attrFunIndex, fa)]
+                            , not (null xs) ]
+  where (ra, fa) = partition isCallRetAttr as
+
 -- | Module-level numbering environment.
 data Env = Env
   { envTypes    :: !(Map LlvmType Int)
@@ -549,12 +569,13 @@ collectAttrs m = (gls, lls)
           (gs2, gm2, ls2, lm2) = foldl' goCall (gsA, gmA, ls', lm')
             [ as | blk <- fromMaybe [] (funBody f), ICall _ _ _ _ _ as <- blockInsts blk ]
       in (gs2, gm2, ls2, lm2)
-    goCall acc@(gs, gm, ls, lm) as
-      | null as   = acc
+    goCall (gs, gm, ls, lm) as
+      | null as   = (gs, gm, ls, lm)
       | otherwise =
-          let ((gs', gm'), _) = addGroup attrFunIndex as (gs, gm)
-              gid = gm' Map.! (attrFunIndex, concatMap encAttr (sortAttrs as))
-              (ls', lm') = addList [gid] (ls, lm)
+          let sets = callAttrSets as
+              (gs', gm') = addSets sets (gs, gm)
+              gids = [ gm' Map.! (idx, encOf xs) | (idx, xs) <- sets ]
+              (ls', lm') = addList gids (ls, lm)
           in (gs', gm', ls', lm')
     (gs0, gm0, ls0, lm0) = foldl' go ([], Map.empty, [], Map.empty) (modGlobals m)
     (gs1, _gm1, ls1, _lm1) = foldl' goFunc (gs0, gm0, ls0, lm0) (modFuncs m)
@@ -1034,8 +1055,9 @@ emitType tab t = case t of
   TyVector n e  -> rec typeCodeVector [n, fromIntegral (typeId tab e)]
   TyStruct p es -> rec typeCodeStructAnon
                     ((if p then 1 else 0) : map (fromIntegral . typeId tab) es)
-  TyFun r ps _  -> rec typeCodeFunction
-                    (0 : map (fromIntegral . typeId tab) (r : ps))
+  TyFun r ps va -> rec typeCodeFunction
+                    ((if va then 1 else 0)
+                     : map (fromIntegral . typeId tab) (r : ps))
 
 -- | Split a wide integer into 64-bit words (little-endian) and sign-rotate
 -- each, matching LLVM's @emitWideAPInt@.
@@ -1342,8 +1364,7 @@ emitInst env fe ab nextId inst = case inst of
                       ++ encPair TyPtr callee
                       ++ concatMap encodeArg (zip [0..] args))
     where
-      lid = listId (envLists env) (envGroups env)
-                   (if null attrs then [] else [(attrFunIndex, attrs)])
+      lid = listId (envLists env) (envGroups env) (callAttrSets attrs)
       (_, ps, va) = splitFun ft
       encodeArg (i, a)
         | i < length ps = [encSingle (ps !! i) a]
@@ -1418,7 +1439,7 @@ isTerminator _           = False
 -- Returns @()@ on success, fails loudly otherwise. The @()@ result must
 -- be forced by the caller (e.g. via @case ... of () ->@).
 validateFunc :: LlvmFunc -> ()
-validateFunc f = pass1 `seq` pass2
+validateFunc f = pass1 `seq` pass2 `seq` pass3
   where
     blocks = fromMaybe (werr ("function without body: " ++ funName f))
                        (funBody f)
@@ -1459,6 +1480,133 @@ validateFunc f = pass1 `seq` pass2
         ICondBr _ t e    -> [t, e]
         ISwitch _ _ d cs -> d : map snd cs
         _                -> []
+    -- Pass 3: every operand matches its expected type and every
+    -- cast satisfies LLVM's typing rules (mirroring
+    -- @CastInst::castIsValid@), so the reader can never fail writer
+    -- output with @Invalid cast@. Types resolve over the complete
+    -- result map (same walk the emitter uses, so identical
+    -- strictness, but forward references stay visible); pointer
+    -- slots accept any address space exactly like the emitter's own
+    -- operand check.
+    pass3 =
+      let insts = concatMap blockInsts blocks
+          (tm, prod) = foldl' addTy (Map.empty, Map.empty) insts
+          addTy (m, p) inst = case instResultType (resTy m) inst of
+            Nothing -> (m, p)
+            Just ty ->
+              let k = Map.size m
+              in (Map.insert k ty m, Map.insert k inst p)
+      in foldl' (\() inst -> checkInst tm prod inst) () insts
+      where
+        params = map fst (funParams f)
+        checkInst tm prod inst = case inst of
+          ICast op a dt ->
+            let at = resTy tm a
+            in if castOk op at dt
+               then foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
+               else werr ("invalid cast in function " ++ funName f
+                          ++ ": " ++ show op ++ " of " ++ show at
+                          ++ " (operand " ++ show a ++ ") to " ++ show dt)
+          _ -> foldl' (\() opnd -> checkOp tm prod inst opnd) () (typedOperands inst)
+        checkOp tm prod inst (mt, v) = case mt of
+          Just t -> case v of
+            ValConst c -> case constTypeOf c of
+              Just gt -> unlessTy t gt
+              Nothing -> ()
+            _ -> unlessTy t (resTyC tm v)
+            where
+              unlessTy want got
+                | want == TyPtr && isPtr got = ()
+                | got == want = ()
+                | otherwise =
+                    werr ("operand type mismatch in function " ++ funName f
+                          ++ ": " ++ show inst ++ ": expected " ++ show want
+                          ++ " but got " ++ show got ++ " (operand " ++ show v
+                          ++ producerNote v ++ ")"
+                          ++ "\nfunction body:\n"
+                          ++ unlines (map show blocks))
+          Nothing -> case v of
+            ValConst c -> case constTypeOf c of
+              Just _ -> ()
+              Nothing -> ()
+            ValTmp k -> case Map.lookup k tm of
+              Just _ -> ()
+              Nothing -> werr ("unresolved ValTmp in validation: ValTmp "
+                               ++ show k ++ " in " ++ show inst
+                               ++ " (in function " ++ funName f ++ ")")
+            _ -> resTyC tm v `seq` ()
+          where
+            producerNote (ValTmp k) = case Map.lookup k prod of
+              Just origin -> ", produced by " ++ show origin
+              Nothing -> ""
+            producerNote _ = ""
+        resTy tm v = case v of
+          ValArg i
+            | i >= 0 && i < length params -> params !! i
+            | otherwise -> werr ("argument index out of range: " ++ show i)
+          ValTmp k -> case Map.lookup k tm of
+            Just t  -> t
+            Nothing -> werr ("forward reference in cast validation: ValTmp "
+                             ++ show k)
+          ValGlobal _ -> TyPtr
+          ValConstTy t _ -> t
+          ValConst c -> case constTypeOf c of
+            Just t  -> t
+            Nothing -> werr ("null-like constant in cast validation: " ++ show c)
+        resTyC tm v = case v of
+          ValArg i
+            | i >= 0 && i < length params -> params !! i
+            | otherwise -> werr ("argument index out of range: " ++ show i)
+          ValTmp k -> case Map.lookup k tm of
+            Just t  -> t
+            Nothing -> werr ("unknown ValTmp in validation: ValTmp "
+                             ++ show k ++ " (in function " ++ funName f ++ ")")
+          ValGlobal _ -> TyPtr
+          ValConstTy t _ -> t
+          ValConst c -> case constTypeOf c of
+            Just t  -> t
+            Nothing -> werr ("null-like constant in validation: " ++ show c
+                             ++ " (in function " ++ funName f ++ ")")
+        castOk op at dt = case op of
+          CTrunc  -> ints2 at dt (>)
+          CZExt   -> ints2 at dt (<)
+          CSExt   -> ints2 at dt (<)
+          CFPTrunc -> floats2 at dt
+          CFPExt   -> floats2 at dt
+          CFPToUI  -> floatToInt at dt
+          CFPToSI  -> floatToInt at dt
+          CUIToFP  -> intToFloat at dt
+          CSIToFP  -> intToFloat at dt
+          CPtrToInt -> isPtr at && isInt dt
+          CIntToPtr -> isInt at && isPtr dt
+          CBitCast -> bitcastOk at dt
+        ints2 (TyInt w1) (TyInt w2) cmp = w1 `cmp` w2
+        ints2 _ _ _ = False
+        floats2 TyDouble TyFloat = True
+        floats2 TyFloat TyDouble = True
+        floats2 _ _ = False
+        floatToInt at (TyInt _) = isFloat at
+        floatToInt _ _ = False
+        intToFloat (TyInt _) dt = isFloat dt
+        intToFloat _ _ = False
+        isInt (TyInt _) = True
+        isInt _ = False
+        isFloat TyFloat = True
+        isFloat TyDouble = True
+        isFloat _ = False
+        isPtr TyPtr = True
+        isPtr (TyPtrAddr _) = True
+        isPtr _ = False
+        bitcastOk (TyInt w1) (TyInt w2) = w1 == w2
+        bitcastOk TyPtr TyPtr = True
+        bitcastOk (TyPtrAddr a) (TyPtrAddr b) = a == b
+        bitcastOk TyFloat (TyInt 32) = True
+        bitcastOk (TyInt 32) TyFloat = True
+        bitcastOk TyDouble (TyInt 64) = True
+        bitcastOk (TyInt 64) TyDouble = True
+        bitcastOk (TyVector n1 e1) (TyVector n2 e2) =
+          n1 == n2 && bitcastOk e1 e2
+        bitcastOk _ _ = False
 
 -- | Emit one function body. The 'FuncEnv' carries the absolute base id
 -- of argument 0 (the same module-level base for every definition).
