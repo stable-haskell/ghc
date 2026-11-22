@@ -700,8 +700,11 @@ nurseryCheck llvmDis bc = do
             return (hasAttrFor "mstg.allocSlow" "noinline" (lines ll))
           ok4 <- check "nursery: mstg.alloc calls allocSlow, never malloc" $
             return (callsSlowInAlloc && noMallocInAlloc)
-          ok5 <- check "nursery: opaque-ptr bump arithmetic present" $
-            return (has "getelementptr inbounds i8, ptr" && has "icmp ugt ptr")
+          ok5 <- check "nursery: non-inbounds speculative bump GEP in mstg.alloc + inbounds refill" $
+            return (any ("getelementptr i8, ptr" `isInfixOf`) allocBody
+                    && not (any ("getelementptr inbounds" `isInfixOf`) allocBody)
+                    && has "getelementptr inbounds i8, ptr"
+                    && has "icmp ugt ptr")
           return (and [ok1, ok2, ok3, ok4, ok5])
   where
     -- | True iff @define ... @fname(...) #n@ names a group whose

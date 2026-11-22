@@ -544,9 +544,27 @@ data Timed = Timed
 
 -- | Run a binary @blocks@ times (each a fresh process, 300 s cap) and
 -- report the mean wall time. Fails on any nonzero exit or timeout.
+-- Each binary first runs once untimed: the first touch after a fresh
+-- link otherwise pays the full cold start (page faults, RTS and
+-- nursery setup) and a single cold block dominates a short mean.
+-- The warmup output also seeds the stdout-identity check, so drift
+-- across all @blocks + 1@ runs is refused.
 timeBinary :: String -> FilePath -> Int -> IO (Either String Timed)
-timeBinary label app blocks = go blocks [] Nothing
+timeBinary label app blocks = do
+  warmed <- warmup
+  case warmed of
+    Left err -> return (Left err)
+    Right outW -> go blocks [] (Just outW)
   where
+    warmup = do
+      mres <- timeout (300 * 1000000) (readProcessWithExitCode app [] "")
+      case mres of
+        Nothing ->
+          return (Left (label ++ ": warmup timed out after 300s"))
+        Just (ExitFailure c, _stdoutStr, err) ->
+          return
+            (Left (label ++ ": warmup exit " ++ show c ++ ": " ++ take 500 err))
+        Just (ExitSuccess, stdoutStr, _err) -> return (Right stdoutStr)
     go 0 dts out0 = case out0 of
       Nothing -> return (Left (label ++ ": no successful runs"))
       Just out -> do

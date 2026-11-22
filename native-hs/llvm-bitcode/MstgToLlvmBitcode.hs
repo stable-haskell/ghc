@@ -4036,7 +4036,11 @@ mstgAlloc =
           , ICondBr (ValTmp 4) "slow" "notnull"
           ]
       , LlvmBlock "notnull"
-          [ IGetElementPtr True (TyInt 8) (ValTmp 2)
+          [ -- Non-inbounds GEP: %next = %hp + %aligned is formed before the
+            -- %next >u %hp_lim bounds check; when a bump overflows the 8 MiB
+            -- slab, stepping past one-past-the-end with @inbounds@ would yield
+            -- LLVM @poison@ in @icmp ugt@.
+            IGetElementPtr False (TyInt 8) (ValTmp 2)
               [ValTmp 1]
           , ICmp ICmpUgt TyPtr (ValTmp 5) (ValTmp 3)
           , ICondBr (ValTmp 6) "slow" "fast"
