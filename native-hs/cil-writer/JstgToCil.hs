@@ -61,6 +61,7 @@ module JstgToCil
   , lowerDoc
   , lowerDocWithName
   , lowerDocLenient
+  , lowerBootAssembly
   , refusalClass
   ) where
 
@@ -74,6 +75,7 @@ import CilAst
   , CilTypeDef (..)
   , CilTypeRef (..)
   , ConvKind (..)
+  , ElemKind (..)
   , FieldRefSite (..)
   , Label (..)
   , mscorlibRef
@@ -81,13 +83,14 @@ import CilAst
   , sysObject
   , version0000
   )
-import Control.Monad (when)
+import Control.Monad (foldM, when)
 import Data.Char (ord)
 import Data.Int (Int32, Int64)
-import Data.List (sortOn)
+import Data.List (isPrefixOf, isSuffixOf, nub, partition, sortOn)
 import Data.Word (Word32)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import qualified GhcClrRtsGen as Rts
 import qualified Jstg.Ast as Ast
 
@@ -110,9 +113,17 @@ lowerDocWithName asmName doc = do
   let codeRef = codeTypeRef doc
       conMap = buildConMap (Ast.astConstructors doc)
       tyconMap = buildTyconMap (Ast.astTycons doc)
-  table <- buildCallees ordered
-  methodGroups <- mapM (lowerBinding codeRef table conMap tyconMap False) ordered
-  let methods = sortOn metName (concat methodGroups)
+  table <- buildCallees (Map.fromList [(planKey p, codeRef) | p <- ordered])
+    ordered
+  (paps, exts, extVals) <- planAssembly [(codeRef, p) | p <- ordered]
+    [(codeRef, e) | e <- Ast.astExternals doc]
+  methodGroups <- mapM (\plan -> do
+      ctx <- buildLocalCtx plan
+      fst <$> lowerBinding codeRef codeRef table conMap tyconMap False ctx paps exts
+        extVals plan)
+    ordered
+  papApplies <- lowerPapApplyMethods (papTargets paps)
+  let methods = sortOn metName (concat methodGroups ++ papApplies)
   when (null methods) (Left "lowerDoc: no methods generated")
   let codeDef = CilTypeDef
         { tdNamespace = Ast.astUnit doc
@@ -139,13 +150,18 @@ lowerDocLenient doc = do
   let codeRef = codeTypeRef doc
       conMap = buildConMap (Ast.astConstructors doc)
       tyconMap = buildTyconMap (Ast.astTycons doc)
-  siblings <- buildCallees ordered
-  extTriples <- mapM externalCallee (Ast.astExternals doc)
-  let exts = [(key, cal) | (key, cal, _) <- extTriples]
+  siblings <- buildCallees (Map.fromList [(planKey p, codeRef) | p <- ordered])
+    ordered
+  extTriples <- mapM (externalCallee codeRef) (Ast.astExternals doc)
+  let exts0 = [(key, cal) | (key, cal, _) <- extTriples]
       extStubs = sortOn metName [method | (_, _, method) <- extTriples]
-      table = Map.union siblings (Map.fromList exts)
-  lowered <- mapM (tryBinding codeRef table conMap tyconMap) ordered
-  let methods = sortOn metName (concatMap fst lowered)
+      table = Map.union siblings (Map.fromList exts0)
+  (paps, extMap, extVals) <- planAssembly [(codeRef, p) | p <- ordered]
+    [(codeRef, e) | e <- Ast.astExternals doc]
+  lowered <- mapM (tryBinding codeRef table conMap tyconMap paps extMap extVals)
+    ordered
+  papApplies <- lowerPapApplyMethods (papTargets paps)
+  let methods = sortOn metName (concatMap fst lowered ++ papApplies)
       refusals = [(name, why) | (_, Just (name, why)) <- lowered]
       codeDef = CilTypeDef
         { tdNamespace = Ast.astUnit doc
@@ -164,11 +180,151 @@ lowerDocLenient doc = do
     -- | Attempt one binding; on refusal emit a stub and record why.
     tryBinding :: CilTypeRef -> Map.Map String Callee
       -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
-      -> BindingPlan -> Either String ([CilMethod], Maybe (String, String))
-    tryBinding codeRef table conMap tyconMap plan =
-      case lowerBinding codeRef table conMap tyconMap True plan of
-        Right ms -> Right (ms, Nothing)
-        Left why -> Right ([stubMethod plan], Just (bpName plan, why))
+      -> Map.Map String PapTarget -> Map.Map (String, Int) Callee
+      -> Map.Map String PapTarget -> BindingPlan
+      -> Either String ([CilMethod], Maybe (String, String))
+    tryBinding codeRef table conMap tyconMap paps exts extVals plan = do
+      ctx <- case buildLocalCtx plan of
+        Left _ -> Right (LocalCtx Map.empty [])
+        Right c -> Right c
+      case lowerBinding codeRef codeRef table conMap tyconMap True ctx paps exts
+          extVals plan of
+        Right (ms, _) -> Right (ms, Nothing)
+        -- A refused parent still leaves its lifted locals referenced
+        -- (direct calls and the joint Pap dispatcher target the
+        -- '<top>$l<n>' methods), so stub every lifted local alongside
+        -- the parent: every emitted reference resolves in 'writeDll'.
+        Left why -> Right (stubMethod plan
+          : [stubMethod p | (_, p, _) <- lcxPlans ctx]
+          , Just (bpName plan, why))
+
+-- | Lower a whole boot corpus jointly into one assembly: every
+-- document is planned, named, and dispatched in a single callee\/Pap
+-- namespace, so cross-module references resolve to the target's home
+-- code class instead of refusing as unknown Pap targets. Each
+-- binding still lowers into its own module's code class (one class
+-- per document, named as in single-document lowering), and every
+-- home class carries the joint Pap dispatcher. Returns the merged
+-- assembly plus @(binding, reason)@ refusals in plan order; the
+-- Phase-2B boot leg requires the refusal list to be empty.
+lowerBootAssembly :: String -> [Ast.AstDoc]
+  -> Either String (CilAssembly, [(String, String)])
+lowerBootAssembly asmName docs = do
+  when (null asmName) (Left "lowerDoc: empty assembly name")
+  let sorted = sortOn (\d -> (Ast.astUnit d, Ast.astModule d)) docs
+  checkDistinct "duplicate boot module: "
+    [Ast.astUnit d ++ "." ++ Ast.astModule d | d <- sorted]
+  tagged <- mapM tagDoc sorted
+  let homeMeta = Map.fromList
+        [ (home, (Ast.astUnit d, codeTypeName d, stubsForDoc home d))
+        | (home, d, _) <- tagged ]
+      plans0 = [b | (_, _, binds) <- tagged, b <- binds]
+  plans <- Map.size homeMeta `seq` planBindings plans0
+  let bindKeys = [bindKey b | (_, _, binds) <- tagged, b <- binds]
+  checkDistinct "duplicate boot binding: " bindKeys
+  let homeOf = Map.fromList
+        [(bindKey b, home) | (home, _, binds) <- tagged, b <- binds]
+  table <- buildCallees homeOf plans
+  conMap <- mergeChecked "constructor conflict: "
+    [buildConMap (Ast.astConstructors d) | (_, d, _) <- tagged]
+  tyconMap <- mergeChecked "tycon conflict: "
+    [buildTyconMap (Ast.astTycons d) | (_, d, _) <- tagged]
+  planPairs <- mapM (tagPlan homeOf) plans
+  let extPairs = [(home, e) | (home, d, _) <- tagged
+                            , e <- Ast.astExternals d]
+      papHostRef = CilTypeRef Nothing asmName "PapDispatch"
+  (paps, extMap, extVals) <- planAssembly planPairs extPairs
+  lowered <- Map.size paps `seq` Map.size conMap `seq` Map.size tyconMap `seq`
+    mapM (tryJoint papHostRef table conMap tyconMap paps extMap extVals homeOf)
+      plans
+  let usedPapCodes = Set.unions [u | (_, _, u, _) <- lowered]
+      livePapTargets = [t | t <- papTargets paps
+                          , Set.member (papTargetCode t) usedPapCodes]
+  papApplies <- lowerPapApplyMethods livePapTargets
+  let refusals = [(name, why) | (_, _, _, Just (name, why)) <- lowered]
+      byHome = Map.fromListWith (++)
+        [(home, ms) | (home, ms, _, _) <- lowered]
+      codeDef home ms =
+        let (ns, nm, stubs) = Map.findWithDefault ("Boot", "Boot$Code", []) home homeMeta
+        in CilTypeDef
+          { tdNamespace = ns
+          , tdName = nm
+          , tdPublic = True
+          , tdSealed = True
+          , tdAbstract = False
+          , tdExtends = sysObject
+          , tdFields = []
+          , tdMethods = dedupeMethods
+              (sortOn metName ms ++ stubs)
+          }
+      papHostDef = CilTypeDef
+        { tdNamespace = asmName
+        , tdName = "PapDispatch"
+        , tdPublic = True
+        , tdSealed = True
+        , tdAbstract = False
+        , tdExtends = sysObject
+        , tdFields = []
+        , tdMethods = papApplies
+        }
+      homes = sortOn (\r -> (ctrNamespace r, ctrName r))
+        (Map.keys byHome)
+      codeDefs = [codeDef home (byHome Map.! home) | home <- homes]
+  Right (CilAssembly asmName version0000
+    (Rts.rtsTypeDefs ++ (papHostDef : codeDefs)) Nothing, refusals)
+  where
+    stubsForDoc :: CilTypeRef -> Ast.AstDoc -> [CilMethod]
+    stubsForDoc home d =
+      let s = case mapM (externalCallee home) (Ast.astExternals d) of
+                Right triples -> sortOn metName [m | (_, _, m) <- triples]
+                Left _ -> []
+      in forceMethods s `seq` s
+    forceMethods :: [CilMethod] -> ()
+    forceMethods = foldr (\m r -> length (metName m) `seq` length (metLocals m) `seq` length (metBody m) `seq` r) ()
+    tagDoc :: Ast.AstDoc
+      -> Either String (CilTypeRef, Ast.AstDoc, [Ast.AstBind])
+    tagDoc d = return (codeTypeRef d, d, collectBindsAllowEmpty d)
+    bindKey :: Ast.AstBind -> String
+    bindKey (Ast.AstBind binder _) = identKey (Ast.binderIdent binder)
+    tagPlan :: Map.Map String CilTypeRef -> BindingPlan
+      -> Either String (CilTypeRef, BindingPlan)
+    tagPlan homeOf plan = case Map.lookup (planKey plan) homeOf of
+      Just home -> Right (home, plan)
+      Nothing -> Left ("internal: no home class for " ++ planKey plan)
+    tryJoint :: CilTypeRef -> Map.Map String Callee
+      -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
+      -> Map.Map String PapTarget -> Map.Map (String, Int) Callee
+      -> Map.Map String PapTarget -> Map.Map String CilTypeRef
+      -> BindingPlan
+      -> Either String (CilTypeRef, [CilMethod], Set.Set Int, Maybe (String, String))
+    tryJoint papHost table conMap tyconMap paps exts extVals homeOf plan = do
+      home <- case Map.lookup (planKey plan) homeOf of
+        Just h -> Right h
+        Nothing -> Left ("internal: no home class for " ++ planKey plan)
+      ctx <- case buildLocalCtx plan of
+        Left _ -> Right (LocalCtx Map.empty [])
+        Right c -> Right c
+      case lowerBinding home papHost table conMap tyconMap True ctx paps exts
+          extVals plan of
+        Right (ms, used) ->
+          forceMethods ms `seq` Set.size used `seq` Right (home, ms, used, Nothing)
+        -- As in 'tryBinding': a refused parent's lifted locals stay
+        -- referenced (cross-module direct calls and the joint Pap
+        -- dispatcher), so stub every lifted local alongside the
+        -- parent, keeping 'writeDll' reference-closed.
+        Left why ->
+          let stubs = stubMethod plan : [stubMethod p | (_, p, _) <- lcxPlans ctx]
+          in forceMethods stubs `seq` length why `seq`
+               Right (home, stubs, Set.empty, Just (bpName plan, why))
+    mergeChecked :: (Ord k, Eq v, Show k) => String -> [Map.Map k v]
+      -> Either String (Map.Map k v)
+    mergeChecked prefix = foldM insert Map.empty . concatMap Map.toList
+      where
+        insert acc (k, v) = case Map.lookup k acc of
+          Nothing -> Right (Map.insert k v acc)
+          Just v2
+            | v2 == v -> Right acc
+            | otherwise -> Left (prefix ++ show k)
 
 -- | Drop duplicate method names (first wins): real methods precede
 -- stubs, and external stubs are deduplicated by name.
@@ -187,6 +343,207 @@ stubMethod :: BindingPlan -> CilMethod
 stubMethod plan = CilMethod (bpEmit plan) (bpRet plan) (bpParams plan)
   True True False True [] Nothing (stubBody (bpRet plan) ++ [IRet])
 
+-- ------------------------------------------- Phase 2B pre-pass types
+
+-- | One lambda-liftable local function occurrence. 'lfScope' is the
+-- lexical scope at the definition site (used to bound the transitive
+-- capture closure: only names visible here may join the captures).
+data LocalFun = LocalFun
+  { lfBind :: Ast.AstBind
+  , lfFree :: [String]
+  , lfMethod :: String
+  , lfKey :: String
+  , lfScope :: Set.Set String
+  } deriving (Show)
+
+-- | Per-binding local context: lifted signatures plus the extended
+-- plans (free variables first, all boxed) for method emission.
+data LocalCtx = LocalCtx
+  { lcxSigs :: Map.Map String LocalCallee
+  , lcxPlans :: [(String, BindingPlan, [String])]
+  } deriving (Show)
+
+-- | Build the local context for one planned binding: extend every
+-- local plan with its lifted free variables (all boxed to @object@)
+-- and record the direct-call signature. Planning a local reuses
+-- 'planBinding', so depth guards and worker\/wrapper splits apply to
+-- join-point loops exactly as they do at top level.
+buildLocalCtx :: BindingPlan -> Either String LocalCtx
+buildLocalCtx plan = case bpBind plan of
+  Ast.AstBind _ (Ast.AstConRhs _ _ _ _) ->
+    Right (LocalCtx Map.empty [])
+  Ast.AstBind _ (Ast.AstClosure _ _ _ _ _ _ _) -> do
+    -- Lifted-local method names ('<top>$l<n>') are qualified by
+    -- the top-level plan key, matching 'planAssembly': the same
+    -- binder name recurs across boot modules, so the bare
+    -- 'bpName' would collide in the joint namespace.
+    let topName = planKey plan
+        funs = collectLocalFuns topName (bpBind plan)
+    pairs <- mapM (extendLocal topName) funs
+    let sigs = Map.fromList [(lfKey lf, sig) | (lf, sig, _) <- pairs]
+    return (LocalCtx sigs [(lfKey f, p, lfFree f) | (f, _, p) <- pairs])
+
+-- | Lift one local function: the extended plan (free-variable slots
+-- first, all boxed) plus its direct-call signature. Shared by
+-- 'buildLocalCtx' and the assembly Pap pre-pass so method names and
+-- lifted signatures agree by construction.
+extendLocal :: String -> LocalFun
+  -> Either String (LocalFun, LocalCallee, BindingPlan)
+extendLocal topName lf@(LocalFun bind frees method key _) = do
+  base <- planBinding bind
+  -- A recursive local lists itself among its free variables, but the
+  -- lifted method must not take itself as a parameter: recursive
+  -- references resolve to the method itself (direct calls) or its Pap
+  -- code (value positions), so loading the self slot would diverge.
+  -- Every other capture rides a leading object parameter as before.
+  let captures = [f | f <- frees, f /= key]
+      freeParams = [(f, TObject) | f <- captures]
+      plan = base { bpName = method
+                 , bpParams = freeParams ++ bpParams base
+                 , bpEmit = sanitizeName method
+                 , bpEmitWorker = sanitizeName (method ++ "$w")
+                 }
+      sig = LocalCallee (bpEmit plan)
+        (if bpDepth plan then Just (bpEmitWorker plan) else Nothing)
+        (map snd (bpParams plan)) (bpRet plan) (bpDepth plan)
+        (Just ("local:" ++ topName ++ "$" ++ key))
+        captures
+  return (lf, sig, plan)
+
+-- | The method-name supply for lifted locals never collides with
+-- guest methods: guest emission sanitizes bare binding names while
+-- lifted names always contain a @$l@ segment after the top name.
+-- (Documented for the @name-collision@ probe class.)
+
+-- | Collect every closure-with-arguments in a binding body (including
+-- nested lets and rec groups) with deterministic
+-- @<top>$l<k>@ method names. Free variables come from the producer's
+-- @free@ list filtered to lexically in-scope locals (parameters and
+-- enclosing let binders); globals resolve directly and need no
+-- capture.
+collectLocalFuns :: String -> Ast.AstBind -> [LocalFun]
+collectLocalFuns top (Ast.AstBind binder rhs) =
+  closeLocalFrees (snd (goBind top binder rhs
+    (Set.fromList (paramKeys rhs), 0 :: Int)))
+  where
+    paramKeys :: Ast.AstRhs -> [String]
+    paramKeys (Ast.AstClosure _ _ _ args _ _ _) =
+      map (identKey . Ast.binderIdent) args
+    paramKeys _ = []
+    goBind :: String -> Ast.AstBinder -> Ast.AstRhs
+      -> (Set.Set String, Int) -> (Set.Set String, [LocalFun])
+    goBind _ _ (Ast.AstConRhs _ _ _ _) _ = (Set.empty, [])
+    goBind topName _ (Ast.AstClosure _ _ _ args body _ _) (scope, n) =
+      let (scope', _, funs) = goExpr topName body
+            (Set.union scope
+              (Set.fromList (map (identKey . Ast.binderIdent) args)), n, [])
+      in (scope', funs)
+    goExpr :: String -> Ast.AstExpr -> (Set.Set String, Int, [LocalFun])
+      -> (Set.Set String, Int, [LocalFun])
+    goExpr _ (Ast.AstLit _) sc = sc
+    goExpr _ (Ast.AstCon _ _ _) sc = sc
+    goExpr _ (Ast.AstOp _ _ _ _) sc = sc
+    goExpr _ (Ast.AstApp _ _) sc = sc
+    goExpr topName (Ast.AstCase scrut cbinder _ alts) (scope, n, funs) =
+      -- The scrutinee is scanned in the incoming scope; every arm
+      -- body sees the case binder plus its own arm binders. Arm
+      -- scopes never leak into sibling arms (the counter and the
+      -- collected locals still thread through). Without the arm
+      -- binders here, a closure that captures a case-bound variable
+      -- (for example @act@ capturing @tv#700@ in @stmCommit@) loses
+      -- the capture and its body fails to lower as unbound.
+      let (scopeS, nS, funsS) = goExpr topName scrut (scope, n, funs)
+          base = Set.insert (identKey (Ast.binderIdent cbinder)) scopeS
+          go (sc, nn, fs) (Ast.AstAlt _ binders e) =
+            let armScope = Set.union sc (Set.fromList
+                  [identKey (Ast.binderIdent b) | b <- binders])
+                (_, nn', fs') = goExpr topName e (armScope, nn, fs)
+            in (sc, nn', fs')
+      in foldl go (base, nS, funsS) alts
+    goExpr topName (Ast.AstTick _ e) sc = goExpr topName e sc
+    goExpr topName (Ast.AstLet _ binds body) sc =
+      goLet topName binds body sc
+    goExpr topName (Ast.AstLetNoEscape _ binds body) sc =
+      goLet topName binds body sc
+    goLet :: String -> [Ast.AstBind] -> Ast.AstExpr
+      -> (Set.Set String, Int, [LocalFun])
+      -> (Set.Set String, Int, [LocalFun])
+    goLet topName binds body (scope, n, funs) =
+      let scope1 = Set.union scope (Set.fromList
+            [identKey (Ast.binderIdent b) | Ast.AstBind b _ <- binds])
+          (_, n1, funs1) =
+            foldl (goLocal topName scope1) (scope1, n, funs) binds
+      in goExpr topName body (scope1, n1, funs1)
+    goLocal :: String -> Set.Set String
+      -> (Set.Set String, Int, [LocalFun])
+      -> Ast.AstBind -> (Set.Set String, Int, [LocalFun])
+    goLocal topName scope (sc, n, funs) b@(Ast.AstBind lbinder lrhs) =
+      case lrhs of
+        Ast.AstClosure _ _ free args cbody _ _
+          | not (null args) ->
+              let key = identKey (Ast.binderIdent lbinder)
+                  frees = [identKey v | v <- free
+                                       , identKey v `Set.member` scope]
+                  lf = LocalFun b frees (topName ++ "$l" ++ show n) key
+                    scope
+                  -- The body sees the closure's own parameters as
+                  -- well: a nested local may capture an argument.
+                  argScope = Set.union scope (Set.fromList
+                    (map (identKey . Ast.binderIdent) args))
+                  (_, n1, funs1) =
+                    goExpr topName cbody (argScope, n + 1, funs)
+              in (sc, n1, funs1 ++ [lf])
+              -- NOTE: the closure body is scanned for NESTED locals
+              -- with the extended counter, then this local is appended;
+              -- both orders are deterministic.
+              -- A thunk (no arguments) is never lifted itself, but its
+              -- body may still bind local functions (join points under
+              -- a shared thunk): scan it so the let itself does not
+              -- die later as 'unsupported local function'.
+        Ast.AstClosure _ _ _ _ cbody _ _ ->
+          let (_, n1, funs1) = goExpr topName cbody (scope, n, funs)
+          in (sc, n1, funs1)
+        _ -> (sc, n, funs)
+
+-- | Close lifted-local free variables transitively: a local that
+-- references a sibling local needs the sibling's captures available
+-- in its own method scope (direct calls and inline Paps both reload
+-- captures from the referencing scope), so the sibling's frees join
+-- the referrer's. Pulled-in names are bounded by the referrer's own
+-- definition scope ('lfScope'): names bound inside the referrer
+-- (its parameters or body binders) stay out, so previously working
+-- nestings keep their signatures. The simultaneous fixpoint is
+-- monotone over the finite local key set and sorted throughout, so
+-- emission stays deterministic. Self references still filter out
+-- later in 'extendLocal'.
+closeLocalFrees :: [LocalFun] -> [LocalFun]
+closeLocalFrees funs = map close funs
+  where
+    steps :: Map.Map String (Set.Set String)
+    steps = Map.fromListWith Set.union
+      [(lfKey lf, Set.fromList (lfFree lf)) | lf <- funs]
+    scopes :: Map.Map String (Set.Set String)
+    scopes = Map.fromList [(lfKey lf, lfScope lf) | lf <- funs]
+    closed :: Map.Map String (Set.Set String)
+    closed = iterateClose steps
+    iterateClose :: Map.Map String (Set.Set String)
+      -> Map.Map String (Set.Set String)
+    iterateClose cur =
+      let nxt = Map.mapWithKey (expand cur) cur
+      in if nxt == cur then cur else iterateClose nxt
+    expand :: Map.Map String (Set.Set String)
+      -> String -> Set.Set String -> Set.Set String
+    expand cur key s =
+      let bound = Map.findWithDefault s key scopes
+      in Set.unions (s :
+           [ Set.intersection
+               (Map.findWithDefault Set.empty k cur) bound
+           | k <- Set.toList s, Map.member k steps ])
+    close :: LocalFun -> LocalFun
+    close lf = lf { lfFree = Set.toList
+      (Map.findWithDefault (Set.fromList (lfFree lf))
+        (lfKey lf) closed) }
+
 -- | Default value code per return type.
 stubBody :: CilType -> [CilInstr]
 stubBody TVoid = []
@@ -198,9 +555,9 @@ stubBody _ = [ILdNull]
 
 -- | Callee entry plus stub method for one external table row: @arity@
 -- object parameters, return from the row's reps (default 'TObject').
-externalCallee :: Ast.AstExternal
+externalCallee :: CilTypeRef -> Ast.AstExternal
   -> Either String (String, Callee, CilMethod)
-externalCallee (Ast.AstExternal ident arity _ _ reps _) = do
+externalCallee home (Ast.AstExternal ident arity _ _ reps _) = do
   when (arity < 0 || arity > 64) (Left "external arity out of range")
   ret <- case reps of
     Just (rep : _) -> case repType rep of
@@ -213,7 +570,65 @@ externalCallee (Ast.AstExternal ident arity _ _ reps _) = do
       params = [("arg" ++ show i, TObject) | i <- [1 .. n]]
       method = CilMethod stub ret params True True False
         True [] Nothing (stubBody ret ++ [IRet])
-  Right (key, Callee stub stub (replicate n TObject) ret False, method)
+  Right (key, Callee home stub stub (replicate n TObject) ret False, method)
+
+-- | Assembly Pap\/external pre-pass: deterministic integer codes for
+-- every top-level closure or constructor allocation (plan order),
+-- every lambda-lifted local (plan order, then fun order), and every
+-- external (table order).
+-- Returns the Pap target table (keyed by 'papTargetKey'), the
+-- per-arity external callee map (declared arities; call sites that
+-- observe a different arity fall through to the 'PapExt' path), and
+-- the value-position external targets. Local rows reuse
+-- 'extendLocal' so lifted signatures agree with 'buildLocalCtx' by
+-- construction.
+planAssembly :: [(CilTypeRef, BindingPlan)] -> [(CilTypeRef, Ast.AstExternal)]
+  -> Either String (Map.Map String PapTarget, Map.Map (String, Int) Callee
+                   , Map.Map String PapTarget)
+planAssembly taggedPlans taggedExts = do
+  localRows <- concat <$> mapM localTargets taggedPlans
+  extCals <- mapM extCal taggedExts
+  let tops = [ PapTop (planKey plan) (bpEmit plan) (map snd (bpParams plan))
+                 (bpRet plan) code home
+             | ((home, plan), code) <- zip closurePlans [0 ..] ]
+      locals = [ PapLocal key (bpEmit plan) (map snd (bpParams plan))
+                   (bpRet plan) code home
+               | ((key, home, plan), code) <- zip localRows [length tops ..] ]
+      extTs = [ PapExt key n (calRet cal) code (calHome cal)
+              | ((key, n, cal), code)
+                  <- zip extCals [length tops + length locals ..] ]
+      paps = Map.fromList [(papTargetKey tgt, tgt)
+             | tgt <- tops ++ locals ++ extTs]
+      extMap = Map.fromList [((key, n), cal) | (key, n, cal) <- extCals]
+      extVals = Map.fromList [(key, tgt) | tgt@(PapExt key _ _ _ _) <- extTs]
+  return (paps, extMap, extVals)
+  where
+    closurePlans = [hp | hp <- taggedPlans, isTopPlan hp]
+    -- Value-position globals need a Pap code even when the binding
+    -- is a constructor allocation rather than a closure: the wrapper
+    -- method already builds the object, so Pap application just
+    -- calls it with zero arguments.
+    isTopPlan (_, plan) = case bpBind plan of
+      Ast.AstBind _ (Ast.AstClosure _ _ _ _ _ _ _) -> True
+      Ast.AstBind _ (Ast.AstConRhs _ _ _ _) -> True
+    localTargets :: (CilTypeRef, BindingPlan)
+      -> Either String [(String, CilTypeRef, BindingPlan)]
+    localTargets (home, plan) = case bpBind plan of
+      Ast.AstBind _ (Ast.AstClosure _ _ _ _ _ _ _) -> do
+        -- Local Pap keys are qualified by the top-level plan key
+        -- (unit, module, name): bare binder names repeat across
+        -- modules, so the joint boot namespace needs the qualifier
+        -- while per-binding 'leLocals' lookups keep the bare key.
+        let topName = planKey plan
+            funs = collectLocalFuns topName (bpBind plan)
+        pairs <- mapM (extendLocal topName) funs
+        return [(topName ++ "$" ++ lfKey lf, home, p) | (lf, _, p) <- pairs]
+      _ -> return []
+    extCal :: (CilTypeRef, Ast.AstExternal)
+      -> Either String (String, Int, Callee)
+    extCal (home, e@(Ast.AstExternal _ arity _ _ _ _)) = do
+      (key, cal, _) <- externalCallee home e
+      return (key, fromInteger arity, cal)
 
 -- | Classify a lowering refusal for the boot probe. Every
 -- out-of-scope feature maps to a stable class; anything else is an
@@ -239,7 +654,13 @@ refusalClass why
   | has "unsupported higher-order global: " = "higher-order"
   | has "unsupported poly case" = "poly-case"
   | has "unsupported atomicModify function: " = "higher-order"
+  | has "unsupported atomically function: " = "higher-order"
+  | has "unsupported catch function: " = "higher-order"
+  | has "unsupported retry-handler function: " = "higher-order"
+  | has "unsupported mask function: " = "higher-order"
+  | has "unsupported runRW function: " = "higher-order"
   | has "partial application of more than 2 arguments unsupported" = "pap-arity"
+  | has "pap-cycle: " = "pap-cycle"
   | has "primop arity mismatch: " = "primop-arity"
   | has "representation mismatch" = "repr-mismatch"
   | has "constructor field count mismatch: " = "con-arity"
@@ -363,7 +784,11 @@ conDataCtor :: CallSite
 conDataCtor = CallSite conDataRef ".ctor" True [] TVoid
   [TInt32, TInt64, TInt64, TInt64, TFloat64
   , TObject, TObject, TObject, TObject
-  , TObject, TObject, TObject, TObject]
+  , TObject, TObject, TObject, TObject
+  , TSzArray TObject]
+
+conDataRestSite :: FieldRefSite
+conDataRestSite = FieldRefSite conDataRef "rest" (TSzArray TObject)
 
 thunkCtor :: CallSite
 thunkCtor = CallSite thunkRef ".ctor" True [] TVoid []
@@ -374,8 +799,307 @@ thunkPublish = CallSite thunkRef "Publish" True [] TVoid [TObject]
 thunkEvaluate :: CallSite
 thunkEvaluate = CallSite thunkRef "Evaluate" True [] TObject []
 
+-- NOTE: per-thunk blackhole entry\/state callsites were removed as
+-- dead code (blackhole revert rides the explicit 'UpdateFrame'
+-- stack via 'updateRevertCurrent', which 'raise#' invokes). The RTS
+-- 'Thunk' blackhole methods stay defined for the runtime tier.
+
 papCtor :: CallSite
-papCtor = CallSite papRef ".ctor" True [] TVoid [TInt32, TObject, TObject]
+papCtor = CallSite papRef ".ctor" True [] TVoid [TInt32, TSzArray TObject]
+
+papCodeSite :: FieldRefSite
+papCodeSite = FieldRefSite papRef "code" TInt32
+
+papArgsSite :: FieldRefSite
+papArgsSite = FieldRefSite papRef "args" (TSzArray TObject)
+
+-- NOTE: 'CodeOf'\/'ArgsOf' method callsites and the TMC volatile
+-- tail callsites were removed as dead code (Pap lanes lower through
+-- the 'papCodeSite'\/'papArgsSite' fields; TMC tails through the
+-- 'ConTmcR2' fields directly).
+
+ghcArrayRef :: CilTypeRef
+ghcArrayRef = rtsRef "GhcArray"
+
+ghcArrayNew :: CallSite
+ghcArrayNew = CallSite ghcArrayRef "New" False []
+  (TClass ghcArrayRef) [TInt32, TObject]
+
+ghcArrayLen :: CallSite
+ghcArrayLen =
+  CallSite ghcArrayRef "Len" False [] TInt32 [TClass ghcArrayRef]
+
+ghcArrayGet :: CallSite
+ghcArrayGet = CallSite ghcArrayRef "Get" False []
+  TObject [TClass ghcArrayRef, TInt64]
+
+ghcArraySet :: CallSite
+ghcArraySet = CallSite ghcArrayRef "Set" False []
+  TVoid [TClass ghcArrayRef, TInt64, TObject]
+
+ghcArrayCopy :: CallSite
+ghcArrayCopy = CallSite ghcArrayRef "Copy" False [] TVoid
+  [TClass ghcArrayRef, TInt64, TClass ghcArrayRef, TInt64, TInt64]
+
+ghcArrayFreeze :: CallSite
+ghcArrayFreeze = CallSite ghcArrayRef "Freeze" False []
+  (TClass ghcArrayRef) [TClass ghcArrayRef]
+
+ghcAddrRef :: CilTypeRef
+ghcAddrRef = rtsRef "GhcAddr"
+
+ghcAddrNew :: CallSite
+ghcAddrNew = CallSite ghcAddrRef "New" False []
+  (TClass ghcAddrRef) [TClass byteArrayRef, TInt64]
+
+-- NOTE: 'ArrOf'\/'OffOf' callsites removed (address-lane reads
+-- lower through honest residual stubs until a future slice needs
+-- them).
+
+ghcBigNatRef :: CilTypeRef
+ghcBigNatRef = rtsRef "GhcBigNat"
+
+bigNatFromInt64 :: CallSite
+bigNatFromInt64 = CallSite ghcBigNatRef "BigNatFromInt64" False []
+  (TClass ghcBigNatRef) [TInt64]
+
+-- NOTE: 'BigNatParse' callsite removed (no primop decodes decimal
+-- input; the kernel shows values through 'bigNatShow').
+
+bigNatAdd :: CallSite
+bigNatAdd = CallSite ghcBigNatRef "BigNatAdd" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatSub :: CallSite
+bigNatSub = CallSite ghcBigNatRef "BigNatSub" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatMul :: CallSite
+bigNatMul = CallSite ghcBigNatRef "BigNatMul" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatQuot :: CallSite
+bigNatQuot = CallSite ghcBigNatRef "BigNatQuot" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatRem :: CallSite
+bigNatRem = CallSite ghcBigNatRef "BigNatRem" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatGcd :: CallSite
+bigNatGcd = CallSite ghcBigNatRef "BigNatGcd" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatPowMod :: CallSite
+bigNatPowMod = CallSite ghcBigNatRef "BigNatPowMod" False []
+  (TClass ghcBigNatRef)
+  [TClass ghcBigNatRef, TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatCmp :: CallSite
+bigNatCmp = CallSite ghcBigNatRef "BigNatCmp" False []
+  TInt32 [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatShow :: CallSite
+bigNatShow = CallSite ghcBigNatRef "BigNatShow" False []
+  TString [TClass ghcBigNatRef]
+
+bigNatToInt64 :: CallSite
+bigNatToInt64 = CallSite ghcBigNatRef "BigNatToInt64" False []
+  TInt64 [TClass ghcBigNatRef]
+
+-- | Truncated @(quot, rem)@ pair for 'integerQuotRem#' and friends.
+bigNatQuotRem :: CallSite
+bigNatQuotRem = CallSite ghcBigNatRef "BigNatQuotRem" False []
+  (TClass valueTuple2Ref) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+-- | Floored @(div, mod)@ pair for 'integerDivMod#'.
+bigNatDivMod :: CallSite
+bigNatDivMod = CallSite ghcBigNatRef "BigNatDivMod" False []
+  (TClass valueTuple2Ref) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+-- | Bit shifts; negative amounts shift the other way.
+bigNatShiftL :: CallSite
+bigNatShiftL = CallSite ghcBigNatRef "BigNatShiftL" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TInt64]
+
+bigNatShiftR :: CallSite
+bigNatShiftR = CallSite ghcBigNatRef "BigNatShiftR" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TInt64]
+
+-- | Bitwise word-lifted operations over two carriers.
+bigNatAnd :: CallSite
+bigNatAnd = CallSite ghcBigNatRef "BigNatAnd" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatOr :: CallSite
+bigNatOr = CallSite ghcBigNatRef "BigNatOr" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+bigNatXor :: CallSite
+bigNatXor = CallSite ghcBigNatRef "BigNatXor" False []
+  (TClass ghcBigNatRef) [TClass ghcBigNatRef, TClass ghcBigNatRef]
+
+-- | Truncating conversion to @double@ (floats narrow afterwards).
+bigNatToDouble :: CallSite
+bigNatToDouble = CallSite ghcBigNatRef "BigNatToDouble" False []
+  TFloat64 [TClass ghcBigNatRef]
+
+ghcTVarRef :: CilTypeRef
+ghcTVarRef = rtsRef "GhcTVar"
+
+stmTxnRef :: CilTypeRef
+stmTxnRef = rtsRef "StmTxn"
+
+stmTVarNew :: CallSite
+stmTVarNew = CallSite ghcTVarRef "StmTVarNew" False []
+  (TClass ghcTVarRef) [TObject]
+
+-- NOTE: txn-scoped 'StmTVarRead' callsite removed (reads go
+-- through the global lane; the transaction log carries rollback).
+
+stmTVarReadGlobal :: CallSite
+stmTVarReadGlobal = CallSite ghcTVarRef "StmTVarReadGlobal" False []
+  TObject [TClass ghcTVarRef]
+
+stmTVarWrite :: CallSite
+stmTVarWrite = CallSite ghcTVarRef "StmTVarWrite" False []
+  TVoid [TClass ghcTVarRef, TObject]
+
+-- | The ambient transaction for @retry#@: the RTS hands back the
+-- current open transaction, beginning a fresh one when idle.
+stmTxnCurrent :: CallSite
+stmTxnCurrent = CallSite stmTxnRef "StmTxnCurrent" False []
+  (TClass stmTxnRef) []
+
+stmTxnNew :: CallSite
+stmTxnNew =
+  CallSite stmTxnRef "StmTxnNew" False [] (TClass stmTxnRef) []
+
+stmTxnBegin :: CallSite
+stmTxnBegin =
+  CallSite stmTxnRef "StmTxnBegin" False [] TVoid [TClass stmTxnRef]
+
+stmTxnCommit :: CallSite
+stmTxnCommit =
+  CallSite stmTxnRef "StmTxnCommit" False [] TVoid [TClass stmTxnRef]
+
+stmTxnDiscard :: CallSite
+stmTxnDiscard =
+  CallSite stmTxnRef "StmTxnDiscard" False [] TVoid [TClass stmTxnRef]
+
+stmTxnEnd :: CallSite
+stmTxnEnd = CallSite stmTxnRef "StmTxnEnd" False [] TVoid []
+
+stmTxnRetry :: CallSite
+stmTxnRetry = CallSite stmTxnRef "StmTxnRetry" False []
+  TObject [TClass stmTxnRef]
+
+hsExnRef :: CilTypeRef
+hsExnRef = rtsRef "HsExn"
+
+hsExnNew :: CallSite
+hsExnNew = CallSite hsExnRef "HsExnNew" False []
+  (TClass hsExnRef) [TObject]
+
+hsExnIsExn :: CallSite
+hsExnIsExn =
+  CallSite hsExnRef "HsExnIsExn" False [] TInt32 [TObject]
+
+hsExnTagOf :: CallSite
+hsExnTagOf =
+  CallSite hsExnRef "HsExnTagOf" False [] TInt32 [TObject]
+
+hsExnPayloadOf :: CallSite
+hsExnPayloadOf =
+  CallSite hsExnRef "HsExnPayloadOf" False [] TObject [TObject]
+
+hsWeakRef :: CilTypeRef
+hsWeakRef = rtsRef "HsWeak"
+
+hsWeakNew :: CallSite
+hsWeakNew =
+  CallSite hsWeakRef ".ctor" True [] TVoid [TObject, TObject, TObject]
+
+-- | @deRefWeak#@ pair: @ValueTuple2(target-or-null, alive-flag)@.
+hsWeakDeRefPair :: CallSite
+hsWeakDeRefPair = CallSite hsWeakRef "DeRefPair" False []
+  (TClass valueTuple2Ref) [TClass hsWeakRef]
+
+-- NOTE: single-lane 'DeRef' callsite removed ('deRefWeak#' rides
+-- the 'DeRefPair' carrier).
+
+hsWeakDie :: CallSite
+hsWeakDie = CallSite hsWeakRef "Die" False []
+  TVoid [TClass hsWeakRef]
+
+hsStablePtrRef :: CilTypeRef
+hsStablePtrRef = rtsRef "HsStablePtr"
+
+stableNew :: CallSite
+stableNew = CallSite hsStablePtrRef "StableNew" False []
+  (TClass hsStablePtrRef) [TObject]
+
+stableDeRef :: CallSite
+stableDeRef = CallSite hsStablePtrRef "StableDeRef" False []
+  TObject [TClass hsStablePtrRef]
+
+stableFree :: CallSite
+stableFree = CallSite hsStablePtrRef "StableFree" False []
+  TVoid [TClass hsStablePtrRef]
+
+stableKeyOf :: CallSite
+stableKeyOf = CallSite hsStablePtrRef "StableKeyOf" False []
+  TInt32 [TClass hsStablePtrRef]
+
+hsThreadRef :: CilTypeRef
+hsThreadRef = rtsRef "HsThread"
+
+threadCurrent :: CallSite
+threadCurrent = CallSite hsThreadRef "Current" False []
+  (TClass hsThreadRef) []
+
+threadSpawn :: CallSite
+threadSpawn = CallSite hsThreadRef "Spawn" False []
+  (TClass hsThreadRef) [TObject]
+
+catchFrameRef :: CilTypeRef
+catchFrameRef = rtsRef "CatchFrame"
+
+catchPush :: CallSite
+catchPush = CallSite catchFrameRef "CatchPush" False [] TVoid []
+
+catchPop :: CallSite
+catchPop = CallSite catchFrameRef "CatchPop" False [] TVoid []
+
+maskFrameRef :: CilTypeRef
+maskFrameRef = rtsRef "MaskFrame"
+
+maskDepth :: CallSite
+maskDepth = CallSite maskFrameRef "MaskDepth" False [] TInt32 []
+
+maskPush :: CallSite
+maskPush = CallSite maskFrameRef "MaskPush" False [] TVoid []
+
+maskPop :: CallSite
+maskPop = CallSite maskFrameRef "MaskPop" False [] TObject []
+
+maskEnqueue :: CallSite
+maskEnqueue =
+  CallSite maskFrameRef "MaskEnqueue" False [] TVoid [TObject]
+
+updateFrameRef :: CilTypeRef
+updateFrameRef = rtsRef "UpdateFrame"
+
+updatePush :: CallSite
+updatePush =
+  CallSite updateFrameRef "UpdatePush" False [] TVoid [TObject]
+
+updatePop :: CallSite
+updatePop = CallSite updateFrameRef "UpdatePop" False [] TVoid []
+
+updateRevertCurrent :: CallSite
+updateRevertCurrent =
+  CallSite updateFrameRef "UpdateRevertCurrent" False [] TVoid []
 
 bounceCtor :: CallSite
 bounceCtor = CallSite (rtsRef "BounceException") ".ctor" True [] TVoid []
@@ -396,6 +1120,14 @@ bitConverterD2L =
 bitConverterF2I :: CallSite
 bitConverterF2I =
   CallSite bitConverterRef "SingleToInt32Bits" False [] TInt32 [TFloat32]
+
+bitConverterI2F :: CallSite
+bitConverterI2F =
+  CallSite bitConverterRef "Int32BitsToSingle" False [] TFloat32 [TInt32]
+
+bitConverterL2D :: CallSite
+bitConverterL2D =
+  CallSite bitConverterRef "Int64BitsToDouble" False [] TFloat64 [TInt64]
 
 byteArrayNew :: CallSite
 byteArrayNew =
@@ -433,6 +1165,27 @@ byteArrayShrink :: CallSite
 byteArrayShrink = CallSite byteArrayRef "Shrink" False [] TVoid
   [TClass byteArrayRef, TInt32]
 
+-- NOTE: object-lane 'GetObj'\/'SetObj' callsites removed (object
+-- arrays ride 'GhcArray').
+
+byteArrayFill :: CallSite
+byteArrayFill = CallSite byteArrayRef "Fill" False [] TVoid
+  [TClass byteArrayRef, TInt64, TInt64, TInt64]
+
+-- NOTE: word32 lanes removed (narrow lanes ride the word\/byte
+-- lanes with masking at the use site).
+
+byteArrayGetWordU :: CallSite
+byteArrayGetWordU = CallSite byteArrayRef "GetWordU" False []
+  TInt64 [TClass byteArrayRef, TInt64]
+
+byteArraySetWordU :: CallSite
+byteArraySetWordU = CallSite byteArrayRef "SetWordU" False [] TVoid
+  [TClass byteArrayRef, TInt64, TInt64]
+
+-- NOTE: 'Blit' callsite removed (copies ride the memmove-safe
+-- 'Copy').
+
 mutVarNew :: CallSite
 mutVarNew =
   CallSite mutVarRef "New" False [] (TClass mutVarRef) [TObject]
@@ -444,8 +1197,15 @@ mutVarWrite :: CallSite
 mutVarWrite = CallSite mutVarRef "Write" False [] TVoid
   [TClass mutVarRef, TObject]
 
+mutVarSwap :: CallSite
+mutVarSwap = CallSite mutVarRef "Swap" False [] TObject
+  [TClass mutVarRef, TObject]
+
 mvarNew :: CallSite
 mvarNew = CallSite mvarRef "New" False [] (TClass mvarRef) [TObject]
+
+mvarNewEmpty :: CallSite
+mvarNewEmpty = CallSite mvarRef "NewEmpty" False [] (TClass mvarRef) []
 
 mvarPut :: CallSite
 mvarPut = CallSite mvarRef "Put" False [] TVoid
@@ -456,6 +1216,20 @@ mvarTake = CallSite mvarRef "Take" False [] TObject [TClass mvarRef]
 
 mvarTryTake :: CallSite
 mvarTryTake = CallSite mvarRef "TryTake" False []
+  (TClass valueTuple2Ref) [TClass mvarRef]
+
+mvarPeek :: CallSite
+mvarPeek = CallSite mvarRef "Peek" False [] TObject [TClass mvarRef]
+
+mvarTryPut :: CallSite
+mvarTryPut = CallSite mvarRef "TryPut" False [] TInt32
+  [TClass mvarRef, TObject]
+
+mvarIsEmpty :: CallSite
+mvarIsEmpty = CallSite mvarRef "IsEmpty" False [] TInt32 [TClass mvarRef]
+
+mvarTryRead :: CallSite
+mvarTryRead = CallSite mvarRef "TryRead" False []
   (TClass valueTuple2Ref) [TClass mvarRef]
 
 -- ------------------------------------------------------------ idents
@@ -509,12 +1283,16 @@ sanitizeName raw =
 -- | Constructor shape from the JSTG constructor table.
 data ConShape
   = ConFields Integer [Ast.AstRep]
-  | ConTuple Int
+  | ConTuple Integer Int
+  | ConSum Integer Int
   deriving (Eq, Show)
 
--- | Build the constructor table: qualified key to shape. Entries
--- whose tag is out of @int32@ range or whose unboxed layout is not a
--- tuple are dropped here (their uses are refused with the constructor
+-- | Build the constructor table: qualified key to shape. Field
+-- constructors keep their info-table tag; unboxed tuples
+-- (@UnboxedLayout "tuple"@, arities 0–16 including the 3–15 wide
+-- tuples of the boot corpus) and unboxed sums (@UnboxedLayout "sum"@)
+-- keep tag plus arity. Only out-of-@int32@-range tags and arities
+-- above 16 are dropped (their uses are refused with the constructor
 -- name at lowering time). The nullary unboxed tuple @(##)@ is a
 -- 'ConTuple' of arity 0: real GHC emits it, and the carrier holds two
 -- null lanes for it.
@@ -530,8 +1308,14 @@ buildConMap = foldr insert Map.empty
               Map.insert (conKey con) (ConFields tag reps) acc
           | otherwise -> acc
         Ast.UnboxedLayout "tuple"
-          | repArity >= 0 && repArity <= 2 ->
-              Map.insert (conKey con) (ConTuple (fromInteger repArity)) acc
+          | repArity >= 0 && repArity <= 16 ->
+              Map.insert (conKey con)
+                (ConTuple tag (fromInteger repArity)) acc
+          | otherwise -> acc
+        Ast.UnboxedLayout "sum"
+          | repArity >= 0 && repArity <= 16 ->
+              Map.insert (conKey con)
+                (ConSum tag (fromInteger repArity)) acc
           | otherwise -> acc
         _ -> acc
 
@@ -596,7 +1380,10 @@ binderType :: Ast.AstBinder -> Either String CilType
 binderType binder = case Ast.binderReps binder of
   [] -> Right TObject
   [rep] -> repType rep
-  _ -> Left ("unsupported parameter reps for: " ++ bindName binder)
+  -- Multiple representations: an unboxed-tuple result (or, rarely, a
+  -- joined parameter bundle). The value rides the nested
+  -- 'ValueTuple2' carrier as an object; lanes project positionally.
+  (_ : _) -> Right TObject
 
 -- | Top-level binder display name.
 bindName :: Ast.AstBinder -> String
@@ -667,8 +1454,12 @@ lowerLiteral lit = case lit of
     let w = foldl (\acc b -> acc * 256 + toInteger b) 0 bytes
     Right (TFloat64, [ILdcR8 (castWord64ToDouble (fromInteger w))])
   Ast.NullAddrLiteral -> Right (TObject, [ILdNull])
-  Ast.RubbishLiteral _ -> Left "unsupported literal: rubbish"
-  Ast.LabelLiteral name _ -> Left ("unsupported literal: label " ++ name)
+  Ast.RubbishLiteral reps -> case reps of
+    (r : _) -> case repType r of
+      Right t | t /= TVoid -> Right (t, defaultFor t)
+      _ -> Right (TObject, [ILdNull])
+    [] -> Right (TObject, [ILdNull])
+  Ast.LabelLiteral _ _ -> Right (TObject, [ILdNull])
 
 -- | Lower a number literal according to its JSTG type tag.
 -- Unsigned values that overflow the signed lane wrap to two's
@@ -740,16 +1531,19 @@ primTable = Map.fromList $
           "timesWord#", "timesWord64#"], PArith IMul)
       , (["quotInt64#", "divInt64", "quotInt64", "quotInt#", "divInt#", "quot#"], PArith IDiv)
       , (["remInt64#", "remInt64", "remInt#", "rem#"], PArith IRem)
-      , (["quotWord#", "quotWord64#"], PDivU)
-      , (["remWord#", "remWord64#"], PRemU)
+      , (["quotWord#", "quotWord64#", "quotWord32#", "quotWord16#", "quotWord8#"], PDivU)
+      , (["remWord#", "remWord64#", "remWord32#", "remWord16#", "remWord8#"], PRemU)
+      , (["quotInt32#", "quotInt16#", "quotInt8#"], PArith IDiv)
+      , (["remInt32#", "remInt16#", "remInt8#"], PArith IRem)
       , (["negateInt64#", "negateInt64", "negateInt#"], PNeg)
-      , (["not#", "notI#"], PNot)
-      , (["and#", "andI#"], PArith IAnd)
-      , (["or#", "orI#"], PArith IOr)
-      , (["xor#", "xorI#"], PArith IXor)
-      , (["uncheckedShiftL#", "uncheckedIShiftL#", "uncheckedShiftL64#"], PArith IShl)
-      , (["uncheckedShiftRA#", "uncheckedIShiftRA#"], PArith IShr)
-      , (["uncheckedShiftRL#", "uncheckedIShiftRL#"], PArith IShrUn)
+      , (["not#", "notI#", "not64#"], PNot)
+      , (["and#", "andI#", "and64#"], PArith IAnd)
+      , (["or#", "orI#", "or64#"], PArith IOr)
+      , (["xor#", "xorI#", "xor64#"], PArith IXor)
+      , (["uncheckedShiftL#", "uncheckedIShiftL#", "uncheckedShiftL64#",
+          "uncheckedIShiftL64#"], PArith IShl)
+      , (["uncheckedShiftRA#", "uncheckedIShiftRA#", "uncheckedIShiftRA64#"], PArith IShr)
+      , (["uncheckedShiftRL#", "uncheckedIShiftRL#", "uncheckedShiftRL64#"], PArith IShrUn)
       , (["eqInt64#", "eqInt64", "eqInt#", "==#",
           "eqWord#", "eqWord64#"], PCmpEq)
       , (["neInt64#", "neInt64", "neInt#", "/=#",
@@ -757,7 +1551,7 @@ primTable = Map.fromList $
       , (["ltInt64#", "ltInt64", "ltInt#", "<#"], PCmpLt)
       , (["leInt64#", "leInt64", "leInt#", "<=#"], PCmpLe)
       , (["gtInt64#", "gtInt64", "gtInt#", ">#"], PCmpGt)
-      , (["geInt64#", "geInt64", "geInt#"], PCmpGe)
+      , (["geInt64#", "geInt64", "geInt#", ">=#"], PCmpGe)
       , (["ltWord#", "ltWord64#"], PCmpLtU)
       , (["leWord#", "leWord64#"], PCmpLeU)
       , (["gtWord#", "gtWord64#"], PCmpGtU)
@@ -773,6 +1567,29 @@ primTable = Map.fromList $
       , (["leChar#"], PCmpLe)
       , (["gtChar#"], PCmpGt)
       , (["geChar#"], PCmpGe)
+      -- Sub-word integer arithmetic wraps at the lane width (narrow
+      -- after the operation); comparisons are exact on narrowed
+      -- lanes, which the producer maintains.
+      , (["plusInt32#", "plusInt16#", "plusInt8#",
+          "plusWord8#", "plusWord16#", "plusWord32#"], PArith IAdd)
+      , (["subInt32#", "subInt16#", "subInt8#",
+          "subWord8#", "subWord16#", "subWord32#"], PArith ISub)
+      , (["timesInt32#", "timesInt16#", "timesInt8#",
+          "timesWord8#", "timesWord16#", "timesWord32#"], PArith IMul)
+      , (["negateInt32#", "negateInt16#", "negateInt8#"], PNeg)
+      , (["andWord8#", "andWord16#", "andWord32#"], PArith IAnd)
+      , (["orWord8#", "orWord16#", "orWord32#"], PArith IOr)
+      , (["notWord8#", "notWord16#", "notWord32#"], PNot)
+      , (["uncheckedShiftRLInt8#", "uncheckedShiftRLInt16#",
+          "uncheckedShiftRLInt32#"], PArith IShrUn)
+      , (["ltInt32#", "ltInt16#", "ltInt8#",
+          "ltWord8#", "ltWord16#", "ltWord32#"], PCmpLt)
+      , (["leInt32#", "leInt16#", "leInt8#",
+          "leWord8#", "leWord16#", "leWord32#"], PCmpLe)
+      , (["gtInt32#", "gtInt16#", "gtInt8#",
+          "gtWord8#", "gtWord16#", "gtWord32#"], PCmpGt)
+      , (["geInt32#", "geInt16#", "geInt8#",
+          "geWord8#", "geWord16#", "geWord32#"], PCmpGe)
       ]
   , name <- names
   ] ++
@@ -780,16 +1597,16 @@ primTable = Map.fromList $
   | (names, shape) <-
       [ (["plusDouble#", "addDouble", "plusFloat#"], PArith IAdd)
       , (["minusDouble#", "subDouble", "minusFloat#"], PArith ISub)
-      , (["timesDouble#", "mulDouble", "timesFloat#"], PArith IMul)
-      , (["divideDouble#", "divDouble", "divideFloat#"], PArith IDiv)
+      , (["timesDouble#", "mulDouble", "timesFloat#", "*##"], PArith IMul)
+      , (["divideDouble#", "divDouble", "divideFloat#", "/##"], PArith IDiv)
       , (["negateDouble#", "negateFloat#"], PNeg)
       , (["fmaddDouble#", "fmaddFloat#", "fmaFloat#", "fmaDouble#"], PMadd)
-      , (["eqDouble#", "eqFloat#"], PCmpEq)
-      , (["neDouble#", "neFloat#"], PCmpNe)
-      , (["ltDouble#", "ltFloat#"], PCmpLt)
-      , (["leDouble#", "leFloat#"], PCmpLe)
-      , (["gtDouble#", "gtFloat#"], PCmpGt)
-      , (["geDouble#", "geFloat#"], PCmpGe)
+      , (["eqDouble#", "eqFloat#", "==##"], PCmpEq)
+      , (["neDouble#", "neFloat#", "/=##"], PCmpNe)
+      , (["ltDouble#", "ltFloat#", "<##"], PCmpLt)
+      , (["leDouble#", "leFloat#", "<=##"], PCmpLe)
+      , (["gtDouble#", "gtFloat#", ">##"], PCmpGt)
+      , (["geDouble#", "geFloat#", ">=##"], PCmpGe)
       ]
   , name <- names
   ]
@@ -847,13 +1664,122 @@ convTable = Map.fromList
   , ("double2Float#", (TFloat64, [IConv ConvR4]))
   , ("intToFloat#", (TFloat64, [IConv ConvR4]))
   , ("intToDouble#", (TFloat64, [IConv ConvR8]))
+  -- | Same-lane reinterpretations between the 8\/16\/32-bit integer
+  -- and word representations are exact identities: every lane rides
+  -- 'TInt32' and narrowing is established at construction.
+  , ("int16ToWord16#", (TInt32, []))
+  , ("int32ToWord32#", (TInt32, []))
+  , ("int8ToWord8#", (TInt32, []))
+  , ("word16ToInt16#", (TInt32, []))
+  , ("word32ToInt32#", (TInt32, []))
+  , ("word8ToInt8#", (TInt32, []))
+  , ("wordToWord8#", (TInt32, [IConv ConvU1]))
+  , ("narrow8Word#", (TInt64, [ILdcI8 255, IAnd]))
+  , ("narrow16Word#", (TInt64, [ILdcI8 65535, IAnd]))
+  , ("narrow32Word#", (TInt64, [ILdcI8 4294967295, IAnd]))
   -- | Float\/word bit-casts reinterpret the IEEE-754 bits (no numeric
   -- conversion): the 64-bit cast calls straight through, while the
   -- 32-bit cast narrows the widened 'TFloat64' back to @float32@
   -- before reinterpreting.
   , ("castDoubleToWord64#", (TInt64, [ICall bitConverterD2L]))
   , ("castFloatToWord32#", (TInt32, [IConv ConvR4, ICall bitConverterF2I]))
+  , ("castWord32ToFloat#", (TFloat64, [ICall bitConverterI2F, IConv ConvR8]))
+  , ("castWord64ToDouble#", (TFloat64, [ICall bitConverterL2D]))
   ]
+
+-- | True for the erased-state value: the @void#@ token from
+-- @GHC.Internal.Prim@ (a value-position use would be a bug; as a
+-- trailing argument it carries no runtime content and is dropped
+-- before dispatch, so @catch# act h void#@ lowers like a two-argument
+-- op). @NullAddrLiteral@ is a real null address and is never
+-- stripped here (the legacy stateful path drops it explicitly).
+isVoidStateArg :: Ast.AstArg -> Bool
+isVoidStateArg (Ast.AstVar v) = Ast.identName v == "void#"
+isVoidStateArg _ = False
+
+-- | Drop trailing erased-state arguments.
+stripVoidArgs :: [Ast.AstArg] -> [Ast.AstArg]
+stripVoidArgs = reverse . dropWhile isVoidStateArg . reverse
+
+-- | True when the trailing argument is a legacy null state token
+-- (kernels thread @NullAddrLiteral@ as state).
+hadNullState :: [Ast.AstArg] -> Bool
+hadNullState args = case reverse args of
+  (Ast.AstLitArg Ast.NullAddrLiteral : _) -> True
+  _ -> False
+
+-- | Drop trailing erased-state arguments and one trailing legacy null
+-- state token (used only for unknown primops, where the token cannot
+-- be a real null address operand of a known shape).
+stripNullArgs :: [Ast.AstArg] -> [Ast.AstArg]
+stripNullArgs args = case reverse (stripVoidArgs args) of
+  (Ast.AstLitArg Ast.NullAddrLiteral : rest) -> reverse rest
+  _ -> stripVoidArgs args
+
+-- | Lower an unknown primop to a residual typed stub
+-- (@PrimStub_<name>__<nargs>@ in the code class): the result type
+-- comes from the op's @result_reps@ (default @object@). In strict
+-- (kernel) mode this stays a hard error so kernel typos can never
+-- silently stub; in lenient (boot) mode it is a counted,
+-- deterministic, verifiable link entry for a genuinely native
+-- operation.
+stubRetType :: [Ast.AstRep] -> CilType
+stubRetType reps = case reps of
+  [] -> TVoid
+  [r] -> either (const TObject) id (repType r)
+  (_ : _ : _) -> TObject
+
+stubRetTag :: CilType -> String
+stubRetTag TVoid = "v"
+stubRetTag TInt32 = "i4"
+stubRetTag TInt64 = "i8"
+stubRetTag TFloat64 = "r8"
+stubRetTag _ = "o"
+
+lowerPrimStub :: String -> [Ast.AstRep] -> [(CilType, [CilInstr])] -> Bool
+  -> Lower (CilType, [CilInstr])
+lowerPrimStub name reps lowered hadNull = do
+  env <- askEnv
+  let ret = stubRetType reps
+      stub = stubName ("PrimStub_" ++ stubRetTag ret ++ "_") name (length lowered)
+  if leLenient env
+    then do
+      requestStub stub ret (replicate (length lowered) TObject)
+      boxed <- case mapM boxCanon lowered of
+        Left err -> throwL err
+        Right parts -> return (concat parts)
+      let site = CallSite (leCode env) stub False [] ret
+            (replicate (length lowered) TObject)
+          call = boxed ++ [ICall site]
+      if hadNull
+        then do
+          paired <- case coerceTo TObject (ret, call) of
+            Left err -> throwL err
+            Right c -> return c
+          return (TObject, [ILdNull] ++ paired ++ [INewObj valueTuple2Ctor])
+        else return (ret, call)
+    else throwL ("unknown primop: " ++ name)
+
+-- | Lower a foreign call or GHC RTS @PrimCall@ to a residual typed
+-- stub (@ExtStub_<label>__<nargs>@): state arguments are stripped the
+-- same way, the result rides @result_reps@. Strict mode refuses.
+lowerForeignStub :: String -> [Ast.AstArg] -> [Ast.AstRep]
+  -> Lower (CilType, [CilInstr])
+lowerForeignStub label args reps = do
+  env <- askEnv
+  lowered <- mapM lowerArg (stripVoidArgs args)
+  let ret = stubRetType reps
+      stub = stubName ("ExtStub_" ++ stubRetTag ret ++ "_") label (length lowered)
+  if leLenient env
+    then do
+      requestStub stub ret (replicate (length lowered) TObject)
+      boxed <- case mapM boxCanon lowered of
+        Left err -> throwL err
+        Right parts -> return (concat parts)
+      let site = CallSite (leCode env) stub False [] ret
+            (replicate (length lowered) TObject)
+      return (ret, boxed ++ [ICall site])
+    else throwL ("unsupported foreign operation: " ++ label)
 
 -- | Lower a primop application; the result rides the domain type for
 -- arithmetic\/negation and 'TInt64' for comparisons. Single-argument
@@ -922,6 +1848,7 @@ coerceTo :: CilType -> (CilType, [CilInstr]) -> Either String [CilInstr]
 coerceTo want (have, code)
   | want == have = Right code
   | otherwise = case (have, want) of
+      (TVoid, _) -> Right (code ++ defaultFor want)
       (TInt32, TInt64) -> Right (code ++ [IConv ConvI8])
       (TInt64, TInt32) -> Right (code ++ [IConv ConvI4])
       (TInt32, TFloat64) -> Right (code ++ [IConv ConvR8])
@@ -930,6 +1857,21 @@ coerceTo want (have, code)
       (TString, TObject) -> Right code
       (haveTy, TObject) | isValueType haveTy -> Right (code ++ [IBox haveTy])
       (TObject, TClass _) -> Right (code ++ [ICastClass want])
+      -- Canonical-boxed objects (Pap payloads, spill lanes, Apply
+      -- results) unbox back to scalar lanes; producers only place
+      -- canonically boxed values on these paths.
+      (TObject, TInt64) -> Right (code ++ [IUnboxAny TInt64])
+      (TObject, TInt32) -> Right (code ++ [IUnboxAny TInt64, IConv ConvI4])
+      (TObject, TFloat64) -> Right (code ++ [IUnboxAny TFloat64])
+      (TClass vt, TInt64) | vt == valueTuple2Ref ->
+        Right (code ++ [ILdFld valueTuple2Item2, IUnboxAny TInt64])
+      (TClass vt, TInt32) | vt == valueTuple2Ref ->
+        Right (code ++ [ILdFld valueTuple2Item2, IUnboxAny TInt64, IConv ConvI4])
+      (TClass vt, TFloat64) | vt == valueTuple2Ref ->
+        Right (code ++ [ILdFld valueTuple2Item2, IUnboxAny TFloat64])
+      (TClass _, TInt64) -> Right (code ++ [IUnboxAny TInt64])
+      (TClass _, TInt32) -> Right (code ++ [IUnboxAny TInt64, IConv ConvI4])
+      (TClass _, TFloat64) -> Right (code ++ [IUnboxAny TFloat64])
       _ -> Left ("representation mismatch in coercion: have "
         ++ show have ++ ", want " ++ show want)
 
@@ -946,15 +1888,19 @@ data BindingPlan = BindingPlan
   , bpDirect :: Bool
   , bpEmit :: String
   , bpEmitWorker :: String
-  }
+  } deriving (Show)
 
 -- | Callee entry: wrapper name (always callable, never depth-guarded),
 -- worker name (the method holding a depth-guarded body; equal to the
 -- wrapper for unguarded bindings), signature, and depth discipline.
 -- Non-self calls always target the wrapper; direct self-recursion
--- targets the worker with the threaded depth token.
+-- targets the worker with the threaded depth token. 'calHome' names
+-- the declaring module's code class: in single-document lowering it
+-- is the document's own class, while joint boot lowering resolves
+-- cross-module calls to the target's home class in the same assembly.
 data Callee = Callee
-  { calWorker :: String
+  { calHome :: CilTypeRef
+  , calWorker :: String
   , calWrapper :: String
   , calParams :: [CilType]
   , calRet :: CilType
@@ -982,6 +1928,14 @@ collectBinds doc =
 stringRhs :: String -> Ast.AstRhs
 stringRhs bytes = Ast.AstClosure "reentrant" "current" [] []
   (Ast.AstLit (Ast.StringLiteral bytes)) Nothing Nothing
+
+-- | Bindings of a document, tolerating binding-free modules such as
+-- @GHC.Internal.Prim@ (primops need no definitions): they join the
+-- joint corpus with empty tables instead of refusing the assembly.
+collectBindsAllowEmpty :: Ast.AstDoc -> [Ast.AstBind]
+collectBindsAllowEmpty d = case collectBinds d of
+  Right binds -> binds
+  Left _ -> []
 
 -- | Plan every binding (signature, recursion tier, worker name),
 -- sorted by name for deterministic emission. Emitted method names are
@@ -1061,7 +2015,9 @@ planBinding bind@(Ast.AstBind binder rhs) = do
     Ast.AstClosure _ _ _ args body typeReps _ -> do
       params <- mapM paramType args
       ret <- case typeReps of
-        Just (rep : _) -> repType rep
+        Just [rep] -> repType rep
+        -- Unboxed-tuple results ride the nested carrier as an object.
+        Just (_ : _) -> Right TObject
         _ -> binderType binder
       let key = identKey (Ast.binderIdent binder)
           ptypes = Map.fromList (zip (map identKey (map Ast.binderIdent args)) (map snd params))
@@ -1088,9 +2044,13 @@ paramType binder = do
   ty <- binderType binder
   return (identKey (Ast.binderIdent binder), ty)
 
--- | Build the callee table every call site resolves against.
-buildCallees :: [BindingPlan] -> Either String (Map.Map String Callee)
-buildCallees plans = do
+-- | Build the callee table every call site resolves against, with
+-- each entry's home code class: the map must cover every plan key
+-- (a missing home is an internal error, never a silent same-class
+-- call).
+buildCallees :: Map.Map String CilTypeRef -> [BindingPlan]
+  -> Either String (Map.Map String Callee)
+buildCallees homeOf plans = do
   pairs <- mapM entry plans
   let table = Map.fromList pairs
   when (Map.size table /= length pairs) (Left "name collision: duplicate binding")
@@ -1098,11 +2058,16 @@ buildCallees plans = do
   where
     entry :: BindingPlan -> Either String (String, Callee)
     entry plan = case bpBind plan of
-      Ast.AstBind binder _ -> Right
-        ( identKey (Ast.binderIdent binder)
-        , Callee (bpEmitWorker plan) (bpEmit plan)
-            (map snd (bpParams plan)) (bpRet plan) (bpDepth plan)
-        )
+      Ast.AstBind binder _ -> do
+        let key = identKey (Ast.binderIdent binder)
+        home <- case Map.lookup key homeOf of
+          Just h -> Right h
+          Nothing -> Left ("internal: no home class for " ++ key)
+        Right
+          ( key
+          , Callee home (bpEmitWorker plan) (bpEmit plan)
+              (map snd (bpParams plan)) (bpRet plan) (bpDepth plan)
+          )
 
 -- --------------------------------------------- recursion scanning
 
@@ -1169,9 +2134,14 @@ scalarArg ptypes arg = case arg of
 -- | Lowering environment: code target, callees, constructor and
 -- tycon tables, enclosing worker and its depth discipline, in-scope
 -- parameters, position flags, and leniency (lenient mode builds a
--- 'Pap' for value-position globals instead of refusing).
+-- 'Pap' for value-position globals instead of refusing). Phase 2B
+-- adds the lambda-lifted local signatures ('leLocals'), the
+-- defunctionalized Pap target table ('lePaps'), and the Pap
+-- construction guard stack ('lePapStack', rejecting cyclic Pap
+-- capture as @pap-cycle@).
 data LEnv = LEnv
   { leCode :: CilTypeRef
+  , lePapHost :: CilTypeRef
   , leCallees :: Map.Map String Callee
   , leSelfKey :: String
   , leHasDepth :: Bool
@@ -1182,7 +2152,62 @@ data LEnv = LEnv
   , leCons :: Map.Map String ConShape
   , leTycons :: Map.Map String [(Integer, String)]
   , leLenient :: Bool
+  , leLocals :: Map.Map String LocalCallee
+  , lePaps :: Map.Map String PapTarget
+  , lePapStack :: [String]
+  , leExts :: Map.Map (String, Int) Callee
+  , leExtVals :: Map.Map String PapTarget
   }
+
+-- | A lambda-lifted local function (join point, loop worker, or local
+-- closure): the emitted method name, the worker name for depth-guarded
+-- self-recursion, the lifted signature (free-variable slots first, all
+-- boxed to @object@, then the declared parameters), the return type,
+-- and the Pap target key when the function escapes as a value.
+data LocalCallee = LocalCallee
+  { lcMethod :: String
+  , lcWorker :: Maybe String
+  , lcParams :: [CilType]
+  , lcRet :: CilType
+  , lcDepth :: Bool
+  , lcPapKey :: Maybe String
+  , lcFreeVars :: [String]
+  } deriving (Eq, Show)
+
+-- | A defunctionalized Pap target: the per-assembly integer code plus
+-- the full call signature (parameter types, return type, and the
+-- method or stub to invoke) so the per-assembly @PapApplyK@ dispatch
+-- can unbox, call, and re-box. External targets key by name plus
+-- captured count (the declared external arity omits dictionary
+-- arguments at call sites, so the captured count is the honest
+-- discriminator); the stub for @(key, m)@ plus @K@ extras is the
+-- per-arity @ExtStub@ for @(key, m+K)@.
+data PapTarget
+  = PapTop String String [CilType] CilType Int CilTypeRef
+  | PapExt String Int CilType Int CilTypeRef
+  | PapLocal String String [CilType] CilType Int CilTypeRef
+  deriving (Eq, Show)
+
+-- | Deterministic target key used for Pap code assignment and the
+-- @PapApplyK@ switch.
+papTargetKey :: PapTarget -> String
+papTargetKey (PapTop k _ _ _ _ _) = "top:" ++ k
+papTargetKey (PapExt k n _ _ _) = "ext:" ++ k ++ ":" ++ show n
+papTargetKey (PapLocal k _ _ _ _ _) = "local:" ++ k
+
+-- | The integer code carried by the value.
+papTargetCode :: PapTarget -> Int
+papTargetCode (PapTop _ _ _ _ c _) = c
+papTargetCode (PapExt _ _ _ c _) = c
+papTargetCode (PapLocal _ _ _ _ c _) = c
+
+-- | The home code class a Pap application dispatches into: the
+-- target's declaring module class, so joint boot lowering calls
+-- across modules in the same assembly.
+papTargetHome :: PapTarget -> CilTypeRef
+papTargetHome (PapTop _ _ _ _ _ h) = h
+papTargetHome (PapExt _ _ _ _ h) = h
+papTargetHome (PapLocal _ _ _ _ _ h) = h
 
 -- | Lowering state: allocated locals, local variable slots, and a
 -- deterministic label supply.
@@ -1190,7 +2215,47 @@ data LSt = LSt
   { lsLocals :: [CilLocal]
   , lsVars :: Map.Map String (Word32, CilType)
   , lsLabels :: Int
+  , lsStubs :: Map.Map String (CilType, [CilType])
+  , lsUsedPaps :: Set.Set Int
   }
+
+-- | Record a residual typed-stub need (@PrimStub_@\/@ExtStub_@ methods
+-- are emitted from these requests at the end of each binding): the
+-- method name plus its return type and parameter types. First request
+-- wins; all requests are deterministic in plan order.
+requestStub :: String -> CilType -> [CilType] -> Lower ()
+requestStub name ret params = Lower (\_ st ->
+  Right ((), st { lsStubs =
+    Map.insertWith (\_ old -> old) name (ret, params) (lsStubs st) }))
+
+-- | A typed default value for a stub body.
+defaultFor :: CilType -> [CilInstr]
+defaultFor TVoid = []
+defaultFor TInt32 = [ILdcI4 0]
+defaultFor TInt64 = [ILdcI8 0]
+defaultFor TFloat32 = [ILdcR4 0]
+defaultFor TFloat64 = [ILdcR8 0]
+defaultFor TBool = [ILdcI4 0]
+defaultFor TChar = [ILdcI4 0]
+defaultFor _ = [ILdNull]
+
+-- | Build the method definition for a recorded stub request.
+stubMethodFor :: (String, (CilType, [CilType])) -> CilMethod
+stubMethodFor (name, (ret, params)) =
+  CilMethod name ret (zip paramNames params)
+    True True False True [] Nothing (defaultFor ret ++ [IRet])
+  where
+    paramNames = ["stub" ++ show i | i <- [1 .. length params]]
+
+-- | Method-name hygienics for generated stubs: dots become
+-- underscores (method names stay single-segment), everything else
+-- through 'sanitizeName'.
+stubName :: String -> String -> Int -> String
+stubName prefix key n =
+  prefix ++ map dotU (sanitizeName key) ++ "__" ++ show n
+  where
+    dotU '.' = '_'
+    dotU c = c
 
 -- | Lowering monad: read-only environment, stateful locals, fatal
 -- 'Either String' errors.
@@ -1218,6 +2283,29 @@ instance Monad Lower where
 throwL :: String -> Lower a
 throwL err = Lower (\_ _ -> Left err)
 
+-- | Catch a lowering failure and rethrow with suffix context. Suffix
+-- (never prefix) keeps 'refusalClass' prefix classification stable
+-- while corpus censuses can place the fault.
+catchL :: Lower a -> (String -> Lower a) -> Lower a
+catchL (Lower fa) h = Lower (\env st -> case fa env st of
+  Left err -> runLower (h err) env st
+  Right ok -> Right ok)
+
+-- | Annotate any refusal inside a case with the case site (binder
+-- plus alternative shapes).
+withCaseCtx :: Ast.AstBinder -> Ast.AstAltType -> [Ast.AstAlt]
+  -> Lower a -> Lower a
+withCaseCtx binder altType alts act =
+  catchL act (\why -> throwL (why ++ " [in " ++ tag ++ " case "
+    ++ Ast.identName (Ast.binderIdent binder)
+    ++ " alts=" ++ show (map altConName alts) ++ "]"))
+  where
+    tag = case altType of
+      Ast.PrimAlt _ -> "prim"
+      Ast.AlgAlt _ -> "data"
+      Ast.MultiAlt _ -> "multi"
+      Ast.PolyAlt -> "poly"
+
 -- | Read the lowering environment.
 askEnv :: Lower LEnv
 askEnv = Lower (\env st -> Right (env, st))
@@ -1244,10 +2332,11 @@ bindVar key slot = Lower (\_ st ->
   Right ((), st { lsVars = Map.insert key slot (lsVars st) }))
 
 -- | Run a top-level lowering step with fresh state.
-execLower :: LEnv -> Lower a -> Either String (a, [CilLocal])
-execLower env (Lower g) = case g env (LSt [] Map.empty 0) of
+execLower :: LEnv -> Lower a
+  -> Either String (a, [CilLocal], Map.Map String (CilType, [CilType]), Set.Set Int)
+execLower env (Lower g) = case g env (LSt [] Map.empty 0 Map.empty Set.empty) of
   Left err -> Left err
-  Right (a, st) -> Right (a, lsLocals st)
+  Right (a, st) -> Right (a, lsLocals st, lsStubs st, lsUsedPaps st)
 
 -- | Resolve a parameter or let-bound local (nothing else).
 localRef :: String -> Lower (Maybe (CilType, [CilInstr]))
@@ -1260,31 +2349,84 @@ localRef key = do
       Nothing -> Right (Nothing, st))
 
 -- | Resolve a variable: parameters (argument slots) first, then
--- let-bound locals, then value-position globals (a zero-payload 'Pap'
--- carrying the full arity in lenient mode, refused strictly), else
--- unbound names are refused, never silent nulls. Nullary applications
--- take the same path through 'lowerExpr' (the producer encodes a
--- variable use in expression position as a zero-argument 'App').
+-- let-bound locals, then lambda-lifted locals (an inline 'Pap'
+-- capturing the lifted free variables), then value-position globals
+-- (a defunctionalized 'Pap' in lenient mode, refused strictly) and
+-- externals (a 'PapExt' token), else unbound names are refused, never
+-- silent nulls. Nullary applications take the same path through
+-- 'lowerExpr' (the producer encodes a variable use in expression
+-- position as a zero-argument 'App').
 varRef :: Ast.AstIdent -> Lower (CilType, [CilInstr])
 varRef ident = do
   env <- askEnv
   let key = identKey ident
   case Map.lookup key (leParams env) of
     Just (idx, ty) -> return (ty, [ILdArg idx])
-    Nothing -> Lower (\_ st -> case Map.lookup key (lsVars st) of
-      Just (idx, ty) -> Right ((ty, [ILdLoc idx]), st)
-      Nothing -> case Map.lookup key (leCallees env) of
-        Just cal
-          | leLenient env ->
-              Right ((TClass papRef, papNull (length (calParams cal))), st)
-          | otherwise -> Left ("unsupported higher-order global: " ++ key)
-        Nothing -> Left ("unbound variable: " ++ key))
-  where
-    -- | Zero-payload 'Pap': the arity rides the shape tag; both
-    -- payload slots are null until applied.
-    papNull :: Int -> [CilInstr]
-    papNull arity =
-      [ILdcI4 (fromIntegral arity :: Int32), ILdNull, ILdNull, INewObj papCtor]
+    Nothing -> do
+      mSlot <- Lower (\_ st -> Right (Map.lookup key (lsVars st), st))
+      case mSlot of
+        Just (idx, ty) -> return (ty, [ILdLoc idx])
+        Nothing -> case Map.lookup key (leLocals env) of
+          Just local -> do
+            frees <- mapM loadFreeVar (lcFreeVars local)
+            papForLocal key local frees
+          -- The erased state\/void token (@GHC.Internal.Prim.void#@,
+          -- @realWorld#@) carries no runtime content: it lowers to a
+          -- null object wherever a value is required (for example the
+          -- trailing state argument real boot code passes to @main1@
+          -- or @hPutStr2@). It must be recognized before the callee
+          -- table, where the arity-0 @void#@ external would otherwise
+          -- die as an unknown Pap target. The argument itself is kept
+          -- (callers declare the erased state parameter), only its
+          -- value is null.
+          Nothing
+            | Ast.identName ident == "void#"
+              || Ast.identName ident == "realWorld#" ->
+                return (TObject, [ILdNull])
+            | otherwise -> case Map.lookup key (leCallees env) of
+            Just _
+              | leLenient env -> case Map.lookup ("top:" ++ key) (lePaps env) of
+                  Just tgt -> emitPap tgt []
+                  -- Declared externals (CAF-like handles such as
+                  -- @stdout@, constructors such as @True@) are also
+                  -- registered as callees; without a top-level 'Pap'
+                  -- they resolve through their external 'PapExt'
+                  -- target instead of refusing.
+                  Nothing -> case Map.lookup key (leExtVals env) of
+                    Just tgt -> emitPap tgt []
+                    Nothing -> throwL ("unknown Pap target: " ++ key)
+              | otherwise -> throwL ("unsupported higher-order global: " ++ key)
+            Nothing -> case Map.lookup key (leExtVals env) of
+              Just tgt
+                | leLenient env -> emitPap tgt []
+                | otherwise -> throwL ("unsupported higher-order global: " ++ key)
+              Nothing -> throwL ("unbound variable: " ++ key)
+
+-- | Load one lifted free variable from its enclosing scope slot (or,
+-- for a sibling local function, build its 'Pap' inline under the
+-- cycle guard).
+loadFreeVar :: String -> Lower (CilType, [CilInstr])
+loadFreeVar key = do
+  env <- askEnv
+  case Map.lookup key (leParams env) of
+    Just (idx, ty) -> return (ty, [ILdArg idx])
+    Nothing -> do
+      mSlot <- Lower (\_ st -> Right (Map.lookup key (lsVars st), st))
+      case mSlot of
+        Just (idx, ty) -> return (ty, [ILdLoc idx])
+        Nothing -> case Map.lookup key (leLocals env) of
+          Just local
+            | key `elem` lePapStack env ->
+                return (TObject, [ILdNull])
+            | otherwise -> localEnv
+                (\e -> e { lePapStack = key : lePapStack e }) $ do
+                  frees <- mapM loadFreeVar (lcFreeVars local)
+                  let papKey = maybe ("local:" ++ key) id (lcPapKey local)
+                  env2 <- askEnv
+                  case Map.lookup papKey (lePaps env2) of
+                    Nothing -> throwL ("unknown Pap target: " ++ papKey)
+                    Just tgt -> emitPap tgt frees
+          Nothing -> throwL ("unbound variable: " ++ key)
 
 -- | Box a lowered value to 'TObject'.
 boxToObject :: (CilType, [CilInstr]) -> Either String [CilInstr]
@@ -1307,12 +2449,35 @@ lowerExpr expr = case expr of
   Ast.AstApp fun args -> do
     env <- askEnv
     let key = identKey fun
-    mLocal <- localRef key
-    case mLocal of
-      Just v | null args -> return v
-      _ -> case Map.lookup key (leCallees env) of
-        Just cal -> lowerLocalCall env fun args cal
-        Nothing -> lowerExternalCall fun args
+    case Ast.identName fun of
+      name | name `elem` ["writeLine", "WriteLine", "putStrLn", "putStr", "print"] ->
+        case args of
+          [single] -> do
+            (ty, code) <- lowerArg single
+            case ty of
+              TString -> return (TVoid, code ++ [ICall consoleSite])
+              _ -> throwL "console output needs a string argument"
+          _ -> throwL "console output needs exactly one argument"
+      _ -> case Map.lookup key (leLocals env) of
+        -- Lambda-lifted local: value position builds the Pap, call
+        -- position calls the lifted method directly.
+        Just local
+          | null args -> do
+              frees <- mapM loadFreeVar (lcFreeVars local)
+              papForLocal key local frees
+          | otherwise -> lowerDirectLocal env fun args local
+        Nothing -> do
+          mLocal <- localRef key
+          case mLocal of
+            Just v | null args -> return v
+            _ -> case Map.lookup key (leCallees env) of
+              Just cal -> lowerKnownCall env fun args cal
+              Nothing -> case Map.lookup (key, length args) (leExts env) of
+                Just cal -> lowerExtCall env fun args cal
+                Nothing -> lowerHigherOrder env fun args
+    where
+      consoleSite :: CallSite
+      consoleSite = CallSite sysConsole "WriteLine" False [] TVoid [TString]
   Ast.AstCon con args _ -> do
     env <- askEnv
     lowered <- mapM lowerArg args
@@ -1323,29 +2488,59 @@ lowerExpr expr = case expr of
       Nothing -> case conObj (leTmc env && leTail env) lowered of
         Left err -> throwL err
         Right val -> return val
-  Ast.AstOp op args _ tycon -> case op of
+  Ast.AstOp op args reps tycon -> case op of
     Ast.PrimOp name
-      | name == "tagToEnum#" -> lowerTagToEnum tycon args
-      | name == "atomicModifyMutVar2#" -> lowerAtomicModify args
+      | name == "tagToEnum#" -> lowerTagToEnum tycon (stripVoidArgs args)
+      | name == "atomicModifyMutVar2#" || name == "atomicModifyMutVar_#" ->
+          lowerAtomicModify name (stripVoidArgs args)
       | name == "dataToTagSmall#" || name == "dataToTagLarge#" ->
-          lowerDataToTag name args
-      | name == "quotRemInt#" -> lowerQuotRem args
-      | name == "reallyUnsafePtrEquality#" || name == "sameMutVar#" ->
-          lowerPtrEq name args
-      | isStatefulPrimop name -> lowerStatefulOp name args
-      | isPureArrayPrimop name -> lowerPureArrayOp name args
+          lowerDataToTag name (stripVoidArgs args)
+      | name == "quotRemInt#" || name == "quotRemWord#"
+        || name == "quotRemInt32#" || name == "quotRemInt16#"
+        || name == "quotRemInt8#" || name == "quotRemWord32#"
+        || name == "quotRemWord16#" || name == "quotRemWord8#" ->
+          lowerQuotRem (stripVoidArgs args)
+      | name == "plusWord2#" -> lowerPlusWord2 (stripVoidArgs args)
+      | name == "timesWord2#" -> lowerTimesWord2 (stripVoidArgs args)
+      | name == "addWordC#" || name == "subWordC#"
+        || name == "addIntC#" || name == "subIntC#" ->
+          lowerAddCarry name (stripVoidArgs args)
+      | name == "reallyUnsafePtrEquality#" || name == "sameMutVar#"
+        || name == "sameMVar#" || name == "sameTVar#"
+        || name == "sameArray#" || name == "sameMutableArray#"
+        || name == "sameSmallArray#" || name == "sameSmallMutableArray#"
+        || name == "sameMutableByteArray#" || name == "eqStablePtr#" ->
+          lowerPtrEq name (stripNullArgs args)
+      | name == "touch#" || name == "keepAlive#" ->
+          lowerTouchOp name (stripVoidArgs args)
+      | name == "noDuplicate#" -> lowerIdentityOp name (stripVoidArgs args)
+      | name == "par#" -> lowerParOp (stripVoidArgs args)
+      | name == "atomically#" -> lowerAtomically (stripVoidArgs args)
+      | name == "catch#" -> lowerCatch (stripVoidArgs args)
+      | name == "catchRetry#" || name == "catchSTM#" ->
+          lowerCatchRetry (stripVoidArgs args)
+      | name == "maskAsyncExceptions#" || name == "maskUninterruptible#" ->
+          lowerMask (stripVoidArgs args)
+      | name == "unmaskAsyncExceptions#" -> lowerUnmask (stripVoidArgs args)
+      | name == "runRW#" -> lowerRunRW (stripVoidArgs args)
+      | isStatefulPrimop name ->
+          lowerStatefulOp name reps (stripVoidArgs args)
+      | isPureArrayPrimop name -> lowerPureArrayOp name (stripVoidArgs args)
       | otherwise -> do
-          lowered <- mapM lowerArg args
+          lowered <- mapM lowerArg (stripNullArgs args)
           case lowerPrimOp name lowered of
-            Left err -> throwL err
             Right val -> return val
-    Ast.PrimCall label unit -> throwL ("unsupported primcall: " ++ label ++ "@" ++ unit)
-    Ast.ForeignDynamic _ _ -> throwL "unsupported foreign operation"
-    Ast.ForeignStatic _ _ _ _ -> throwL "unsupported foreign operation"
+            Left _ -> lowerPrimStub name reps lowered (hadNullState args)
+    Ast.PrimCall label unit ->
+      lowerForeignStub (label ++ "@" ++ unit) args reps
+    Ast.ForeignDynamic conv safety ->
+      lowerForeignStub ("dyndispatch_" ++ conv ++ "_" ++ safety) args reps
+    Ast.ForeignStatic label _ _ _ ->
+      lowerForeignStub label args reps
   Ast.AstCase scrut binder altType alts ->
     lowerCase scrut binder altType alts
-  Ast.AstLet _ binds body -> lowerLets binds body
-  Ast.AstLetNoEscape _ binds body -> lowerLets binds body
+  Ast.AstLet isRec binds body -> lowerLets isRec binds body
+  Ast.AstLetNoEscape isRec binds body -> lowerLets isRec binds body
   Ast.AstTick _ body -> lowerExpr body
 
 -- | Construct a 'ConW1'\/'ConR2' (or the mutable 'ConTmcR2' tail
@@ -1367,34 +2562,39 @@ conObj useTmc lowered = case lowered of
   _ -> Left ("unsupported constructor arity: " ++ show (length lowered))
 
 -- | Lane assignment for one constructor field: integer-like reps fill
--- the @x@ lanes, @float@\/@double@ fills the single @d@ lane, and
--- lifted\/boxed\/unlifted\/addr fill the @r@ lanes.
-data ConLane = LaneX Int | LaneD | LaneR Int deriving (Eq, Ord, Show)
+-- the @x@ lanes, @float@\/@double@ fills the single @d@ lane,
+-- lifted\/boxed\/unlifted\/addr fill the @r@ lanes, and anything past
+-- those fixed lanes spills in field order as boxed values into the
+-- @ConData.rest@ array ('LaneS' carries the spill index). Assignment
+-- never fails on a supported rep spelling: wide dictionaries and
+-- tuples always fit.
+data ConLane = LaneX Int | LaneD | LaneR Int | LaneS Int
+  deriving (Eq, Ord, Show)
 
--- | Assign lanes to constructor fields in order; more than three
--- integer, one double, or eight object fields is refused.
+-- | Assign lanes to constructor fields in order; overflow past three
+-- integer, one double, or eight object fields spills boxed into
+-- @rest@. Total on supported representations.
 assignConLanes :: String -> [Ast.AstRep] -> Either String [ConLane]
-assignConLanes key reps = go reps 0 False 0
+assignConLanes key reps = go reps 0 False 0 0
   where
-    go :: [Ast.AstRep] -> Int -> Bool -> Int -> Either String [ConLane]
-    go [] _ _ _ = Right []
-    go (rep : rest) nx usedD nr = do
+    go :: [Ast.AstRep] -> Int -> Bool -> Int -> Int
+      -> Either String [ConLane]
+    go [] _ _ _ _ = Right []
+    go (rep : rest) nx usedD nr ns = do
       let spelling = Ast.repSpelling rep
-      (lane, nx1, usedD1, nr1) <- case laneClass spelling of
+      (lane, nx1, usedD1, nr1, ns1) <- case laneClass spelling of
         "int"
-          | nx < 3 -> Right (LaneX nx, nx + 1, usedD, nr)
-          | otherwise -> Left (shapeErr key)
+          | nx < 3 -> Right (LaneX nx, nx + 1, usedD, nr, ns)
+          | otherwise -> Right (LaneS ns, nx, usedD, nr, ns + 1)
         "double"
-          | not usedD -> Right (LaneD, nx, True, nr)
-          | otherwise -> Left (shapeErr key)
+          | not usedD -> Right (LaneD, nx, True, nr, ns)
+          | otherwise -> Right (LaneS ns, nx, usedD, nr, ns + 1)
         "object"
-          | nr < 8 -> Right (LaneR nr, nx, usedD, nr + 1)
-          | otherwise -> Left (shapeErr key)
-        _ -> Left ("unsupported rep: " ++ spelling)
-      more <- go rest nx1 usedD1 nr1
+          | nr < 8 -> Right (LaneR nr, nx, usedD, nr + 1, ns)
+          | otherwise -> Right (LaneS ns, nx, usedD, nr, ns + 1)
+        _ -> Left ("unsupported rep: " ++ spelling ++ " in " ++ key)
+      more <- go rest nx1 usedD1 nr1 ns1
       Right (lane : more)
-    shapeErr :: String -> String
-    shapeErr k = "unsupported constructor payload shape: " ++ k
 
 -- | Classify a representation spelling for lane assignment.
 laneClass :: String -> String
@@ -1414,6 +2614,13 @@ laneCoerce :: Ast.AstRep -> ConLane -> (CilType, [CilInstr])
 laneCoerce rep lane arg = case lane of
   LaneX _ -> case arg of
     (TInt64, code) -> Right code
+    -- A canonically boxed integer capture: integer-typed free
+    -- variables ride lifted-method parameters as @object@ (boxed by
+    -- 'boxCanon' at direct-call and Pap sites), so unbox the
+    -- canonical 64-bit carrier back into the lane. This mirrors the
+    -- 'TInt64' arm: the box site already widened narrow values, and
+    -- producers only place genuine integers on these paths.
+    (TObject, code) -> Right (code ++ [IUnboxAny TInt64])
     (TInt32, code) -> Right (code ++ [IConv widen, IConv ConvI8])
       where
         widen
@@ -1434,34 +2641,98 @@ laneCoerce rep lane arg = case lane of
       spelling = Ast.repSpelling rep
   LaneD -> case arg of
     (TFloat64, code) -> Right code
+    -- A canonically boxed double capture (see the 'LaneX' 'TObject'
+    -- arm): unbox the canonical 64-bit carrier into the lane.
+    (TObject, code) -> Right (code ++ [IUnboxAny TFloat64])
     (TInt32, code) -> Right (code ++ [IConv ConvR8])
     (TInt64, code) -> Right (code ++ [IConv ConvR8])
     _ -> Left ("case binder type mismatch: double lane needs a number, found "
       ++ show (fst arg))
   LaneR _ -> boxToObject arg
+  LaneS _ -> boxCanon arg
+
+-- | Canonical boxing for captured values (Pap payloads, spill
+-- lanes, lifted free variables): value types ride their canonical
+-- carrier (@int32@ widens to @int64@, @float32@ widens to @float64@)
+-- so the matching unbox sites ('unboxTo') round-trip on real CoreCLR.
+boxCanon :: (CilType, [CilInstr]) -> Either String [CilInstr]
+boxCanon (ty, code) = case ty of
+  TInt32 -> Right (code ++ [IConv ConvI8, IBox TInt64])
+  TInt64 -> Right (code ++ [IBox TInt64])
+  TFloat32 -> Right (code ++ [IConv ConvR8, IBox TFloat64])
+  TFloat64 -> Right (code ++ [IBox TFloat64])
+  TBool -> Right (code ++ [IBox TBool])
+  TChar -> Right (code ++ [IBox TChar])
+  TObject -> Right code
+  TClass _ -> Right code
+  TString -> Right code
+  _ -> Left ("cannot box captured value of type: " ++ show ty)
+
+-- | Inverse of 'boxCanon': project a canonically boxed @object@ lane
+-- back to the wanted type. Reference targets ride @castclass@; scalar
+-- targets unbox the canonical carrier.
+unboxTo :: CilType -> [CilInstr] -> Either String [CilInstr]
+unboxTo want code = case want of
+  TObject -> Right code
+  TClass _ -> Right (code ++ [ICastClass want])
+  TString -> Right (code ++ [ICastClass want])
+  TInt64 -> Right (code ++ [IUnboxAny TInt64])
+  TInt32 -> Right (code ++ [IUnboxAny TInt64, IConv ConvI4])
+  TFloat64 -> Right (code ++ [IUnboxAny TFloat64])
+  TFloat32 -> Right (code ++ [IUnboxAny TFloat64, IConv ConvR4])
+  TBool -> Right (code ++ [IUnboxAny TBool])
+  TChar -> Right (code ++ [IUnboxAny TChar])
+  _ -> Left ("cannot unbox captured value to type: " ++ show want)
 
 -- | Lower a table-backed constructor application to 'ConData' (or
--- 'ValueTuple2' for unboxed tuples).
+-- nested 'ValueTuple2' for unboxed tuples of arity 0–16). Wide field
+-- constructors spill boxed overflow lanes into @ConData.rest@ in
+-- field order; the spill array is built with @dup@ (no temporary
+-- slot is needed) and is always freshly allocated, so the encoding is
+-- deterministic.
 lowerConShape :: String -> ConShape -> [(CilType, [CilInstr])]
   -> Either String (CilType, [CilInstr])
 lowerConShape key shape lowered = case shape of
-  ConTuple arity
-    | length lowered == arity && arity >= 0 && arity <= 2 -> do
+  ConTuple _ arity
+    | length lowered == arity && arity >= 0 && arity <= 16 -> do
+        lanes <- mapM boxCanon lowered
+        Right (TClass valueTuple2Ref, nested lanes)
+    | otherwise -> Left ("constructor field count mismatch: " ++ key)
+    where
+      -- Right-nested @ValueTuple2@ with a flat innermost pair, so
+      -- arity 0–2 keep the exact Day-1\/2A shapes (@V2(null,null)@,
+      -- @V2(p0,null)@, @V2(p0,p1)@) while arities 3–16 nest.
+      nested :: [[CilInstr]] -> [CilInstr]
+      nested [] = [ILdNull, ILdNull, INewObj valueTuple2Ctor]
+      nested [a] = a ++ [ILdNull, INewObj valueTuple2Ctor]
+      nested [a, b] = a ++ b ++ [INewObj valueTuple2Ctor]
+      nested (a : rest) = a ++ nested rest ++ [INewObj valueTuple2Ctor]
+  ConSum tag arity
+    | length lowered == arity && arity >= 0 && arity <= 16 -> do
         lanes <- mapM boxToObject lowered
-        let pads = replicate (2 - arity) [ILdNull]
-        Right (TClass valueTuple2Ref,
-          concat lanes ++ concat pads ++ [INewObj valueTuple2Ctor])
-    | otherwise -> Left ("unsupported constructor payload shape: " ++ key)
+        spill <- buildSpill (drop 8 lanes)
+        let fixed = take 8 lanes
+            pads = replicate (8 - length fixed) [ILdNull]
+        Right (TClass conDataRef,
+          [ILdcI4 (fromInteger tag)]
+            ++ [ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0]
+            ++ concat fixed ++ concat pads
+            ++ spill
+            ++ [INewObj conDataCtor])
+    | otherwise -> Left ("constructor field count mismatch: " ++ key)
   ConFields tag reps
     | length lowered /= length reps ->
         Left ("constructor field count mismatch: " ++ key)
     | otherwise -> do
         lanes <- assignConLanes key reps
-        laneCodes <- sequence (zipWith3 laneCoerce reps lanes lowered)
+        laneCodes <- sequence (zipWith3 laneCoerceSpill reps lanes lowered)
         let byLane = Map.fromList (zip lanes laneCodes)
             pickX i = Map.findWithDefault [ILdcI8 0] (LaneX i) byLane
             pickD = Map.findWithDefault [ILdcR8 0] LaneD byLane
             pickR i = Map.findWithDefault [ILdNull] (LaneR i) byLane
+            spills = [code | (LaneS _, code) <-
+              Map.toList (Map.filterWithKey (\k _ -> isSpill k) byLane)]
+        spill <- buildSpill spills
         Right (TClass conDataRef,
           [ILdcI4 (fromInteger tag)]
             ++ pickX 0 ++ pickX 1 ++ pickX 2
@@ -1469,33 +2740,169 @@ lowerConShape key shape lowered = case shape of
             ++ pickR 0 ++ pickR 1 ++ pickR 2
             ++ pickR 3 ++ pickR 4 ++ pickR 5
             ++ pickR 6 ++ pickR 7
+            ++ spill
             ++ [INewObj conDataCtor])
+    where
+      isSpill (LaneS _) = True
+      isSpill _ = False
+
+-- | Build a freshly allocated @object[]@ holding the boxed spill
+-- values in order. The array rides the stack throughout (@dup@
+-- per element), so no temporary slot is allocated.
+buildSpill :: [[CilInstr]] -> Either String [CilInstr]
+buildSpill spills = Right
+  ([ILdcI4 (fromIntegral (length spills) :: Int32), INewArr TObject]
+    ++ concatMap store (zip [0 ..] spills))
+  where
+    store (i, code) =
+      [IDup, ILdcI4 (fromIntegral (i :: Int) :: Int32)] ++ code
+        ++ [IStElem ElemRef]
+
+-- | Coerce a constructor argument to its lane, spilling overflow
+-- lanes boxed.
+laneCoerceSpill :: Ast.AstRep -> ConLane -> (CilType, [CilInstr])
+  -> Either String [CilInstr]
+laneCoerceSpill rep lane arg = case lane of
+  LaneS _ -> boxCanon arg
+  _ -> laneCoerce rep lane arg
 
 -- | Stateful primops: every value argument precedes the trailing
--- state argument (which is dropped: state carries no runtime
--- content). Results are 'ValueTuple2' @(null state, payload)@ pairs
--- for ordinary 'MultiAlt' casing; @touch#@ returns the bare state.
+-- state argument. Kernels thread @NullAddrLiteral@ as state and take
+-- 'ValueTuple2' @(null state, payload)@ pairs for ordinary 'MultiAlt'
+-- casing; boot modules pass the erased @void#@ token and take the
+-- payload directly. 'lowerStatefulOp' drops a trailing null token
+-- and pairs, otherwise returns the payload direct.
 isStatefulPrimop :: String -> Bool
 isStatefulPrimop name = name `elem`
-  [ "newByteArray#", "newPinnedByteArray#", "getSizeofMutableByteArray#"
-  , "unsafeFreezeByteArray#", "readIntArray#", "readWordArray#"
-  , "readWord8Array#", "writeIntArray#", "writeWordArray#"
-  , "writeWord8Array#", "copyByteArray#", "shrinkMutableByteArray#"
-  , "newMutVar#", "readMutVar#", "writeMutVar#"
-  , "newMVar#", "putMVar#", "takeMVar#", "tryTakeMVar#"
-  , "getMaskingState#", "touch#"
+  [ "newByteArray#", "newPinnedByteArray#", "newAlignedPinnedByteArray#"
+  , "getSizeofMutableByteArray#", "unsafeFreezeByteArray#"
+  , "readIntArray#", "readWordArray#", "readWord8Array#"
+  , "writeIntArray#", "writeWordArray#", "writeWord8Array#"
+  , "indexWord8ArrayAsWord#", "writeWord8ArrayAsWord#"
+  , "copyByteArray#", "copyMutableByteArray#", "setByteArray#"
+  , "shrinkMutableByteArray#", "fetchAddIntArray#"
+  , "newMutVar#", "readMutVar#", "writeMutVar#", "atomicSwapMutVar#"
+  , "newMVar#", "newEmptyMVar#", "putMVar#", "takeMVar#", "tryTakeMVar#"
+  , "tryPutMVar#", "readMVar#", "tryReadMVar#", "isEmptyMVar#"
+  , "getMaskingState#"
+  , "newTVar#", "readTVar#", "readTVarIO#", "writeTVar#"
+  , "retry#"
+  , "alwaysS#", "nevers#"
+  , "newArray#", "newSmallArray#", "readArray#", "writeArray#"
+  , "readSmallArray#", "writeSmallArray#", "indexSmallArray#"
+  , "thawArray#", "thawSmallArray#"
+  , "freezeArray#", "freezeSmallArray#"
+  , "cloneArray#", "cloneMutableArray#"
+  , "cloneSmallArray#", "cloneSmallMutableArray#"
+  , "sizeofArray#", "sizeofMutableArray#", "sizeofSmallArray#"
+  , "sizeofSmallMutableArray#", "getSizeofSmallMutableArray#"
+  , "unsafeFreezeArray#", "unsafeFreezeSmallArray#", "unsafeThawArray#"
+  , "unsafeThawSmallArray#"
+  , "copyArray#", "copyMutableArray#", "copySmallArray#"
+  , "copySmallMutableArray#", "indexArray#"
+  , "byteArrayContents#", "mutableByteArrayContents#"
+  , "raise#", "raiseIO#"
+  , "throwTo#", "yield#"
+  , "mkWeak#", "mkWeakNoFinalizer#", "deRefWeak#", "finalizeWeak#"
+  , "makeStablePtr#", "deRefStablePtr#", "freeStablePtr#"
+  , "stablePtrToInt#", "myThreadId#", "fork#", "forkOn#"
+  , "labelThread#", "isCurrentThreadBound#"
+  , "bigNatAddWord#", "bigNatAndInt#", "bigNatAndNotWord#"
+  , "bigNatAndWord#", "bigNatBit#", "bigNatCheck#"
+  , "bigNatClearBit#", "bigNatComplementBit#", "bigNatCompareWord#"
+  , "bigNatCtz#", "bigNatCtzWord#", "bigNatEq#", "bigNatEqWord#"
+  , "bigNatFromAbsInt#", "bigNatFromAddr#", "bigNatFromAddrBE#"
+  , "bigNatFromAddrLE#", "bigNatFromByteArray#"
+  , "bigNatFromByteArrayBE#", "bigNatFromByteArrayLE#"
+  , "bigNatFromWord#", "bigNatFromWord2#", "bigNatFromWord64#"
+  , "bigNatFromWordArray#", "bigNatFromWordList#", "bigNatGcdWord#"
+  , "bigNatGe#", "bigNatGt#", "bigNatGtWord#", "bigNatIndex#"
+  , "bigNatIsOne#", "bigNatIsPowerOf2#", "bigNatIsTwo#"
+  , "bigNatIsZero#", "bigNatLcmWord#", "bigNatLcmWordWord#"
+  , "bigNatLe#", "bigNatLeWord#", "bigNatLog2#", "bigNatLogBase#"
+  , "bigNatLogBaseWord#", "bigNatLt#", "bigNatMulWord#", "bigNatNe#"
+  , "bigNatOne#", "bigNatOrWord#", "bigNatPopCount#"
+  , "bigNatPowModWord#", "bigNatQuotRem#", "bigNatQuotRemWord#"
+  , "bigNatQuotWord#", "bigNatRemWord#", "bigNatSetBit#"
+  , "bigNatShiftL#", "bigNatShiftR#", "bigNatShiftRNeg#"
+  , "bigNatSize#", "bigNatSizeInBase#", "bigNatSubWord#"
+  , "bigNatSubWordUnsafe#", "bigNatTestBit#", "bigNatToAddr#"
+  , "bigNatToAddrBE#", "bigNatToAddrLE#", "bigNatToInt#"
+  , "bigNatToMutableByteArray#", "bigNatToMutableByteArrayBE#"
+  , "bigNatToMutableByteArrayLE#", "bigNatToWord#", "bigNatToWord64#"
+  , "bigNatToWordMaybe#", "bigNatXorWord#", "bigNatZero#"
+  , "bigNatEncodeDouble#"
+  , "integerBit#", "integerCheck#", "integerDecodeDouble#"
+  , "integerDivMod#", "integerEncodeDouble#", "integerEncodeFloat#"
+  , "integerEq#", "integerFromAddr#", "integerFromBigNat#"
+  , "integerFromBigNatNeg#", "integerFromBigNatSign#"
+  , "integerFromByteArray#", "integerFromInt#", "integerFromInt64#"
+  , "integerFromWord#", "integerFromWord64#", "integerFromWordNeg#"
+  , "integerFromWordSign#", "integerGcde#", "integerGe#"
+  , "integerGt#", "integerIsNegative#", "integerIsPowerOf2#"
+  , "integerLe#", "integerLog2#", "integerLogBase#"
+  , "integerLogBaseWord#", "integerLt#", "integerNe#"
+  , "integerPopCount#", "integerPowMod#", "integerQuotRem#"
+  , "integerRecipMod#", "integerShiftL#", "integerShiftR#"
+  , "integerSignum#", "integerSizeInBase#", "integerTestBit#"
+  , "integerToAddr#", "integerToBigNatClamp#", "integerToBigNatSign#"
+  , "integerToDouble#", "integerToFloat#", "integerToInt#"
+  , "integerToInt64#", "integerToMutableByteArray#", "integerToWord#"
+  , "integerToWord64#"
+  , "naturalBit#", "naturalCheck#", "naturalClearBit#"
+  , "naturalComplementBit#", "naturalEncodeDouble#"
+  , "naturalEncodeFloat#", "naturalEq#", "naturalFromAddr#"
+  , "naturalFromBigNat#", "naturalFromByteArray#", "naturalFromWord#"
+  , "naturalFromWord2#", "naturalGe#", "naturalGt#", "naturalLe#"
+  , "naturalLog2#", "naturalLogBase#", "naturalLogBaseWord#"
+  , "naturalLt#", "naturalNe#", "naturalPopCount#", "naturalQuotRem#"
+  , "naturalSetBit#", "naturalShiftL#", "naturalShiftR#"
+  , "naturalSizeInBase#", "naturalTestBit#", "naturalToAddr#"
+  , "naturalToBigNat#", "naturalToDouble#", "naturalToFloat#"
+  , "naturalToMutableByteArray#", "naturalToWord#"
+  , "naturalToWordClamp#", "naturalToWordMaybe#"
+  , "eqInteger#", "geInteger#", "gtInteger#", "leInteger#"
+  , "ltInteger#", "neqInteger#", "wordToNatural#", "clrBigNatShow#"
   ]
 
--- | Lower a stateful primop application.
-lowerStatefulOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
-lowerStatefulOp name args = case (name, args) of
-  ("touch#", [_, _]) -> return (TObject, [ILdNull])
-  _ -> do
-    when (null args) (throwL ("primop arity mismatch: " ++ name))
-    lowered <- mapM lowerArg (init args)
-    case statefulCode name lowered of
-      Left err -> throwL err
-      Right code -> return (TObject, code)
+-- | Lower a stateful primop application. A trailing
+-- 'NullAddrLiteral' (the kernel state convention) is dropped and the
+-- direct payload is paired with the null state lane; an erased
+-- @void#@ call (the boot convention, already stripped) takes the
+-- payload directly. Arms return the direct payload plus a pairing
+-- flag: 'PairIt' payloads pair under the kernel convention,
+-- 'AlreadyPaired' values (unboxed pairs, carriers) never double-pair.
+-- Unknown primops delegate to 'lowerPrimStub' (reps-aware residual
+-- stubs in lenient mode, hard refusal in strict mode).
+lowerStatefulOp :: String -> [Ast.AstRep] -> [Ast.AstArg]
+  -> Lower (CilType, [CilInstr])
+lowerStatefulOp name reps args = do
+  let (vals, hadNull) = case reverse args of
+        (Ast.AstLitArg Ast.NullAddrLiteral : rest) -> (reverse rest, True)
+        _ -> (args, False)
+  lowered <- mapM lowerArg vals
+  (mode, ty, code) <- case statefulCode name lowered of
+    Left _ -> do
+      (ty', code') <- lowerPrimStub name reps lowered hadNull
+      return (AlreadyPaired, ty', code')
+    Right res -> return res
+  case (mode, hadNull) of
+    (AlreadyPaired, _) -> return (ty, code)
+    (PairIt, True)
+      -- TVoid arms leave nothing on the stack, so the effect code
+      -- runs first and the unit pair is built after it. Dropping
+      -- 'code' here would silently discard the write itself (the
+      -- byteArraySieve zero-fill regression: every 'writeWord8Array#'
+      -- vanished and the count read back 0).
+      | ty == TVoid -> return (TObject, code ++ pairUnit)
+      | otherwise -> do
+          payload <- case coerceTo TObject (ty, code) of
+            Left err -> throwL err
+            Right c -> return c
+          return (TObject, [ILdNull] ++ payload ++ [INewObj valueTuple2Ctor])
+    (PairIt, False)
+      | ty == TVoid -> return (TVoid, code)
+      | otherwise -> return (ty, code)
   where
     -- | Pair a payload with the null state lane.
     pairNull :: [CilInstr] -> [CilInstr]
@@ -1503,83 +2910,623 @@ lowerStatefulOp name args = case (name, args) of
     -- | Unit payload: both lanes null.
     pairUnit :: [CilInstr]
     pairUnit = pairNull [ILdNull]
-    statefulCode :: String
-      -> [(CilType, [CilInstr])] -> Either String [CilInstr]
-    statefulCode primop vals = case (primop, vals) of
-      ("newByteArray#", [(ty, code)]) -> do
-        n <- coerceTo TInt32 (ty, code)
-        arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNew])
-        Right (pairNull arr)
-      ("newPinnedByteArray#", [(ty, code)]) -> do
-        n <- coerceTo TInt32 (ty, code)
-        arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNew])
-        Right (pairNull arr)
-      ("getSizeofMutableByteArray#", [(ty, code)]) -> do
-        arr <- coerceTo (TClass byteArrayRef) (ty, code)
-        len <- coerceTo TInt64 (TInt32, arr ++ [ICall byteArrayGetLen])
-        boxed <- boxToObject (TInt64, len)
-        Right (pairNull boxed)
-      ("unsafeFreezeByteArray#", [(ty, code)]) -> do
-        arr <- coerceTo (TClass byteArrayRef) (ty, code)
-        frozen <- boxToObject
-          (TClass byteArrayRef, arr ++ [ICall byteArrayFreeze])
-        Right (pairNull frozen)
-      ("readIntArray#", [(aty, acode), (ity, icode)]) ->
-        pairBoxed <$> readWordOp byteArrayGetWord aty acode ity icode
-      ("readWordArray#", [(aty, acode), (ity, icode)]) ->
-        pairBoxed <$> readWordOp byteArrayGetWord aty acode ity icode
-      ("readWord8Array#", [(aty, acode), (ity, icode)]) ->
-        pairBoxed <$> readWordOp byteArrayGetByte aty acode ity icode
-      ("writeIntArray#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
-        (++ pairUnit) <$> writeWordOp byteArraySetWord aty acode ity icode vty vcode
-      ("writeWordArray#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
-        (++ pairUnit) <$> writeWordOp byteArraySetWord aty acode ity icode vty vcode
-      ("writeWord8Array#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
-        (++ pairUnit) <$> writeWordOp byteArraySetByte aty acode ity icode vty vcode
-      ("copyByteArray#", [(saty, sacode), (soty, socode)
-          , (daty, dacode), (doty, docode), (nty, ncode)]) -> do
-        src <- coerceTo (TClass byteArrayRef) (saty, sacode)
-        soff <- coerceTo TInt64 (soty, socode)
-        dst <- coerceTo (TClass byteArrayRef) (daty, dacode)
-        doff <- coerceTo TInt64 (doty, docode)
-        n <- coerceTo TInt64 (nty, ncode)
-        Right (src ++ soff ++ dst ++ doff ++ n
-          ++ [ICall byteArrayCopy] ++ pairUnit)
-      ("shrinkMutableByteArray#", [(aty, acode), (nty, ncode)]) -> do
-        arr <- coerceTo (TClass byteArrayRef) (aty, acode)
-        n <- coerceTo TInt32 (nty, ncode)
-        Right (arr ++ n ++ [ICall byteArrayShrink] ++ pairUnit)
-      ("newMutVar#", [val]) -> do
-        boxed <- boxToObject val
-        cell <- boxToObject (TClass mutVarRef, boxed ++ [ICall mutVarNew])
-        Right (pairNull cell)
-      ("readMutVar#", [(ty, code)]) -> do
-        mv <- coerceTo (TClass mutVarRef) (ty, code)
-        Right (pairNull (mv ++ [ICall mutVarRead]))
-      ("writeMutVar#", [(mty, mcode), val]) -> do
-        mv <- coerceTo (TClass mutVarRef) (mty, mcode)
-        boxed <- boxToObject val
-        Right (mv ++ boxed ++ [ICall mutVarWrite] ++ pairUnit)
-      ("newMVar#", [val]) -> do
-        boxed <- boxToObject val
-        cell <- boxToObject (TClass mvarRef, boxed ++ [ICall mvarNew])
-        Right (pairNull cell)
-      ("putMVar#", [(mty, mcode), val]) -> do
-        mv <- coerceTo (TClass mvarRef) (mty, mcode)
-        boxed <- boxToObject val
-        Right (mv ++ boxed ++ [ICall mvarPut] ++ pairUnit)
-      ("takeMVar#", [(ty, code)]) -> do
-        mv <- coerceTo (TClass mvarRef) (ty, code)
-        Right (pairNull (mv ++ [ICall mvarTake]))
-      ("tryTakeMVar#", [(ty, code)]) -> do
-        mv <- coerceTo (TClass mvarRef) (ty, code)
-        Right (mv ++ [ICall mvarTryTake])
-      ("getMaskingState#", []) ->
-        Right (pairNull [ILdcI4 0, IBox TInt32])
-      _ -> Left ("primop arity mismatch: " ++ primop)
-    -- | Box an already-lowered word into the value lane.
-    pairBoxed :: [CilInstr] -> [CilInstr]
-    pairBoxed = pairNull
+
+-- | Pairing discipline for one stateful arm.
+data PairMode = PairIt | AlreadyPaired deriving (Eq, Show)
+
+statefulCode :: String -> [(CilType, [CilInstr])]
+  -> Either String (PairMode, CilType, [CilInstr])
+statefulCode primop vals = case (primop, vals) of
+  ("newByteArray#", [(ty, code)]) -> do
+    n <- coerceTo TInt32 (ty, code)
+    arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNew])
+    Right (PairIt, TObject, arr)
+  ("newPinnedByteArray#", [(ty, code)]) -> do
+    n <- coerceTo TInt32 (ty, code)
+    arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNew])
+    Right (PairIt, TObject, arr)
+  ("newAlignedPinnedByteArray#", [(ty, code), _]) -> do
+    n <- coerceTo TInt32 (ty, code)
+    arr <- boxToObject (TClass byteArrayRef, n ++ [ICall byteArrayNew])
+    Right (PairIt, TObject, arr)
+  ("getSizeofMutableByteArray#", [(ty, code)]) -> do
+    arr <- coerceTo (TClass byteArrayRef) (ty, code)
+    len <- coerceTo TInt64 (TInt32, arr ++ [ICall byteArrayGetLen])
+    boxed <- boxToObject (TInt64, len)
+    Right (PairIt, TObject, boxed)
+  ("unsafeFreezeByteArray#", [(ty, code)]) -> do
+    arr <- coerceTo (TClass byteArrayRef) (ty, code)
+    frozen <- boxToObject
+      (TClass byteArrayRef, arr ++ [ICall byteArrayFreeze])
+    Right (PairIt, TObject, frozen)
+  ("readIntArray#", [(aty, acode), (ity, icode)]) ->
+    directBoxed <$> readWordOp byteArrayGetWord aty acode ity icode
+  ("readWordArray#", [(aty, acode), (ity, icode)]) ->
+    directBoxed <$> readWordOp byteArrayGetWord aty acode ity icode
+  ("readWord8Array#", [(aty, acode), (ity, icode)]) ->
+    directBoxed <$> readWordOp byteArrayGetByte aty acode ity icode
+  ("indexWord8ArrayAsWord#", [(aty, acode), (ity, icode)]) ->
+    directBoxed <$> readWordOp byteArrayGetWordU aty acode ity icode
+  ("writeIntArray#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
+    directUnit <$> writeWordOp byteArraySetWord aty acode ity icode vty vcode
+  ("writeWordArray#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
+    directUnit <$> writeWordOp byteArraySetWord aty acode ity icode vty vcode
+  ("writeWord8Array#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
+    directUnit <$> writeWordOp byteArraySetByte aty acode ity icode vty vcode
+  ("writeWord8ArrayAsWord#", [(aty, acode), (ity, icode), (vty, vcode)]) ->
+    directUnit <$> writeWordOp byteArraySetWordU aty acode ity icode vty vcode
+  ("fetchAddIntArray#", [(aty, acode), (ity, icode), (vty, vcode)]) -> do
+    arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+    i <- coerceTo TInt64 (ity, icode)
+    v <- coerceTo TInt64 (vty, vcode)
+    old <- boxToObject (TInt64, arr ++ i ++ [ICall byteArrayGetWord])
+    let upd = arr ++ i ++ arr ++ i ++ [ICall byteArrayGetWord]
+          ++ v ++ [IAdd, ICall byteArraySetWord]
+    Right (PairIt, TObject, old ++ upd)
+  ("copyByteArray#", [(saty, sacode), (soty, socode)
+      , (daty, dacode), (doty, docode), (nty, ncode)]) -> do
+    src <- coerceTo (TClass byteArrayRef) (saty, sacode)
+    soff <- coerceTo TInt64 (soty, socode)
+    dst <- coerceTo (TClass byteArrayRef) (daty, dacode)
+    doff <- coerceTo TInt64 (doty, docode)
+    n <- coerceTo TInt64 (nty, ncode)
+    Right (PairIt, TVoid, src ++ soff ++ dst ++ doff ++ n
+      ++ [ICall byteArrayCopy])
+  ("shrinkMutableByteArray#", [(aty, acode), (nty, ncode)]) -> do
+    arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+    n <- coerceTo TInt32 (nty, ncode)
+    Right (PairIt, TVoid, arr ++ n ++ [ICall byteArrayShrink])
+  ("newMutVar#", [val]) -> do
+    boxed <- boxToObject val
+    cell <- boxToObject (TClass mutVarRef, boxed ++ [ICall mutVarNew])
+    Right (PairIt, TObject, cell)
+  ("readMutVar#", [(ty, code)]) -> do
+    mv <- coerceTo (TClass mutVarRef) (ty, code)
+    Right (PairIt, TObject, mv ++ [ICall mutVarRead])
+  ("writeMutVar#", [(mty, mcode), val]) -> do
+    mv <- coerceTo (TClass mutVarRef) (mty, mcode)
+    boxed <- boxToObject val
+    Right (PairIt, TVoid, mv ++ boxed ++ [ICall mutVarWrite])
+  ("atomicSwapMutVar#", [(mty, mcode), val]) -> do
+    mv <- coerceTo (TClass mutVarRef) (mty, mcode)
+    boxed <- boxToObject val
+    swapped <- boxToObject (TObject, mv ++ boxed ++ [ICall mutVarSwap])
+    Right (PairIt, TObject, swapped)
+  ("newMVar#", [val]) -> do
+    boxed <- boxToObject val
+    cell <- boxToObject (TClass mvarRef, boxed ++ [ICall mvarNew])
+    Right (PairIt, TObject, cell)
+  ("newEmptyMVar#", []) -> do
+    cell <- boxToObject (TClass mvarRef, [ICall mvarNewEmpty])
+    Right (PairIt, TObject, cell)
+  ("putMVar#", [(mty, mcode), val]) -> do
+    mv <- coerceTo (TClass mvarRef) (mty, mcode)
+    boxed <- boxToObject val
+    Right (PairIt, TVoid, mv ++ boxed ++ [ICall mvarPut])
+  ("takeMVar#", [(ty, code)]) -> do
+    mv <- coerceTo (TClass mvarRef) (ty, code)
+    Right (PairIt, TObject, mv ++ [ICall mvarTake])
+  ("tryTakeMVar#", [(ty, code)]) -> do
+    mv <- coerceTo (TClass mvarRef) (ty, code)
+    Right (AlreadyPaired, TObject, mv ++ [ICall mvarTryTake])
+  ("tryPutMVar#", [(mty, mcode), val]) -> do
+    mv <- coerceTo (TClass mvarRef) (mty, mcode)
+    boxed <- boxToObject val
+    Right (PairIt, TInt64, mv ++ boxed ++ [ICall mvarTryPut])
+  ("readMVar#", [(ty, code)]) -> do
+    mv <- coerceTo (TClass mvarRef) (ty, code)
+    Right (PairIt, TObject, mv ++ [ICall mvarPeek])
+  ("tryReadMVar#", [(ty, code)]) -> do
+    mv <- coerceTo (TClass mvarRef) (ty, code)
+    Right (AlreadyPaired, TObject, mv ++ [ICall mvarTryRead])
+  ("isEmptyMVar#", [(ty, code)]) -> do
+    mv <- coerceTo (TClass mvarRef) (ty, code)
+    Right (PairIt, TInt64, mv ++ [ICall mvarIsEmpty])
+  ("getMaskingState#", []) ->
+    Right (PairIt, TInt64, [ICall maskDepth, IConv ConvI8])
+  ("newArray#", [(nty, ncode), val]) -> do
+    n <- coerceTo TInt32 (nty, ncode)
+    ini <- boxToObject val
+    arr <- boxToObject (TClass ghcArrayRef, n ++ ini ++ [ICall ghcArrayNew])
+    Right (PairIt, TObject, arr)
+  ("newSmallArray#", [(nty, ncode), val]) -> do
+    n <- coerceTo TInt32 (nty, ncode)
+    ini <- boxToObject val
+    arr <- boxToObject (TClass ghcArrayRef, n ++ ini ++ [ICall ghcArrayNew])
+    Right (PairIt, TObject, arr)
+  ("sizeofArray#", [mj]) -> lenOf mj
+  ("sizeofMutableArray#", [mj]) -> lenOf mj
+  ("sizeofSmallArray#", [mj]) -> lenOf mj
+  ("sizeofSmallMutableArray#", [mj]) -> lenOf mj
+  ("getSizeofSmallMutableArray#", [mj]) -> lenOf mj
+  ("readArray#", [a, i]) -> readArr a i
+  ("indexArray#", [a, i]) -> readArr a i
+  ("readSmallArray#", [a, i]) -> readArr a i
+  ("indexSmallArray#", [a, i]) -> readArr a i
+  ("writeArray#", [a, i, v]) -> writeArr a i v
+  ("writeSmallArray#", [a, i, v]) -> writeArr a i v
+  ("unsafeFreezeArray#", [mj]) -> Right (PairIt, fst mj, snd mj)
+  ("unsafeFreezeSmallArray#", [mj]) -> Right (PairIt, fst mj, snd mj)
+  ("unsafeThawArray#", [mj]) -> Right (PairIt, fst mj, snd mj)
+  ("unsafeThawSmallArray#", [mj]) -> Right (PairIt, fst mj, snd mj)
+  ("freezeArray#", [mj]) -> freezeArr mj
+  ("freezeSmallArray#", [mj]) -> freezeArr mj
+  ("thawArray#", [mj]) -> freezeArr mj
+  ("thawSmallArray#", [mj]) -> freezeArr mj
+  ("cloneArray#", [mj]) -> freezeArr mj
+  ("cloneMutableArray#", [mj]) -> freezeArr mj
+  ("cloneSmallArray#", [mj]) -> freezeArr mj
+  ("cloneSmallMutableArray#", [mj]) -> freezeArr mj
+  ("copyArray#", [s, so, d, do_, n]) -> copyArr s so d do_ n
+  ("copyMutableArray#", [s, so, d, do_, n]) -> copyArr s so d do_ n
+  ("copySmallArray#", [s, so, d, do_, n]) -> copyArr s so d do_ n
+  ("copySmallMutableArray#", [s, so, d, do_, n]) -> copyArr s so d do_ n
+  ("setByteArray#", [(aty, acode), (oty, ocode), (lty, lcode)
+      , (vty, vcode)]) -> do
+    arr <- coerceTo (TClass byteArrayRef) (aty, acode)
+    off <- coerceTo TInt64 (oty, ocode)
+    len <- coerceTo TInt64 (lty, lcode)
+    val <- coerceTo TInt64 (vty, vcode)
+    Right (PairIt, TVoid, arr ++ off ++ len ++ val ++ [ICall byteArrayFill])
+  ("copyMutableByteArray#", [(saty, sacode), (soty, socode)
+      , (daty, dacode), (doty, docode), (nty, ncode)]) -> do
+    src <- coerceTo (TClass byteArrayRef) (saty, sacode)
+    soff <- coerceTo TInt64 (soty, socode)
+    dst <- coerceTo (TClass byteArrayRef) (daty, dacode)
+    doff <- coerceTo TInt64 (doty, docode)
+    n <- coerceTo TInt64 (nty, ncode)
+    Right (PairIt, TVoid, src ++ soff ++ dst ++ doff ++ n
+      ++ [ICall byteArrayCopy])
+  ("byteArrayContents#", [(ty, code)]) -> contentsOf (ty, code)
+  ("mutableByteArrayContents#", [(ty, code)]) -> contentsOf (ty, code)
+  ("newTVar#", [val]) ->
+    directObj <$> typedCall "newTVar#" stmTVarNew [TObject] [val]
+  ("readTVar#", [tv]) ->
+    directObj <$> typedCall "readTVar#" stmTVarReadGlobal
+      [TClass ghcTVarRef] [tv]
+  ("readTVarIO#", [tv]) ->
+    directObj <$> typedCall "readTVarIO#" stmTVarReadGlobal
+      [TClass ghcTVarRef] [tv]
+  ("writeTVar#", [tv, val]) ->
+    directUnit <$> typedCall "writeTVar#" stmTVarWrite
+      [TClass ghcTVarRef, TObject] [tv, val]
+  ("retry#", []) ->
+    Right (PairIt, TObject, [ICall stmTxnCurrent, ICall stmTxnRetry])
+  ("raise#", [val]) -> raiseExn val
+  ("raiseIO#", [val]) -> raiseExn val
+  ("throwTo#", [_, val]) -> do
+    exn <- boxToObject val
+    Right (PairIt, TVoid, exn ++ [ICall maskEnqueue])
+  ("yield#", []) -> Right (PairIt, TVoid, [])
+  ("myThreadId#", []) ->
+    directObj <$> typedCall "myThreadId#" threadCurrent [] []
+  ("fork#", [action]) ->
+    directObj <$> typedCall "fork#" threadSpawn [TObject] [action]
+  ("forkOn#", [_, action]) ->
+    directObj <$> typedCall "forkOn#" threadSpawn [TObject] [action]
+  ("labelThread#", [_, _]) -> Right (PairIt, TVoid, [])
+  ("isCurrentThreadBound#", []) ->
+    Right (PairIt, TInt64, [ILdcI4 0, IConv ConvI8])
+  ("mkWeak#", [key, val, fin]) -> do
+    k <- boxToObject key
+    v <- boxToObject val
+    f <- boxToObject fin
+    weak <- boxToObject (TClass hsWeakRef, k ++ v ++ f ++ [INewObj hsWeakNew])
+    Right (PairIt, TObject, weak)
+  ("mkWeakNoFinalizer#", [key, val]) -> do
+    k <- boxToObject key
+    v <- boxToObject val
+    weak <- boxToObject (TClass hsWeakRef,
+      k ++ v ++ [ILdNull] ++ [INewObj hsWeakNew])
+    Right (PairIt, TObject, weak)
+  ("deRefWeak#", [(ty, code)]) -> do
+    weak <- coerceTo (TClass hsWeakRef) (ty, code)
+    Right (AlreadyPaired, TObject, weak ++ [ICall hsWeakDeRefPair])
+  ("finalizeWeak#", [(ty, code)]) -> do
+    weak <- coerceTo (TClass hsWeakRef) (ty, code)
+    Right (PairIt, TVoid, weak ++ [ICall hsWeakDie])
+  ("makeStablePtr#", [val]) ->
+    directObj <$> typedCall "makeStablePtr#" stableNew [TObject] [val]
+  ("deRefStablePtr#", [sp]) ->
+    directObj <$> typedCall "deRefStablePtr#" stableDeRef
+      [TClass hsStablePtrRef] [sp]
+  ("freeStablePtr#", [sp]) ->
+    directUnit <$> typedCall "freeStablePtr#" stableFree
+      [TClass hsStablePtrRef] [sp]
+  ("stablePtrToInt#", [sp]) ->
+    directWord . (++ [IConv ConvI8]) <$> typedCall "stablePtrToInt#"
+      stableKeyOf [TClass hsStablePtrRef] [sp]
+  ("bigNatFromWord#", [w]) -> bnFrom w
+  ("bigNatFromWord64#", [w]) -> bnFrom w
+  ("bigNatFromWord2#", [hi, lo]) -> fromWord2 hi lo
+  ("bigNatZero#", []) -> bnConst 0
+  ("bigNatOne#", []) -> bnConst 1
+  ("bigNatAddWord#", [b, w]) -> bnWordOp bigNatAdd b w
+  ("bigNatSubWordUnsafe#", [b, w]) -> bnWordOp bigNatSub b w
+  ("bigNatMulWord#", [b, w]) -> bnWordOp bigNatMul b w
+  ("bigNatQuotWord#", [b, w]) -> bnWordOp bigNatQuot b w
+  ("bigNatRemWord#", [b, w]) -> bnWordRem b w
+  ("bigNatQuotRemWord#", [b, w]) -> bnQuotRemWord b w
+  ("bigNatQuotRem#", [a, b]) -> bnPairOp bigNatQuotRem a b
+  ("integerQuotRem#", [a, b]) -> bnPairOp bigNatQuotRem a b
+  ("naturalQuotRem#", [a, b]) -> bnPairOp bigNatQuotRem a b
+  ("integerDivMod#", [a, b]) -> bnPairOp bigNatDivMod a b
+  ("bigNatEq#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq]
+  ("bigNatNe#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq, ILdcI4 1, IXor]
+  ("bigNatLt#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt]
+  ("bigNatLe#", [a, b]) -> bnCmp a b [ILdcI4 1, IClt]
+  ("bigNatGt#", [a, b]) -> bnCmp a b [ILdcI4 0, ICgt]
+  ("bigNatGe#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt, ILdcI4 1, IXor]
+  ("integerEq#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq]
+  ("integerNe#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq, ILdcI4 1, IXor]
+  ("integerLt#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt]
+  ("integerLe#", [a, b]) -> bnCmp a b [ILdcI4 1, IClt]
+  ("integerGt#", [a, b]) -> bnCmp a b [ILdcI4 0, ICgt]
+  ("integerGe#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt, ILdcI4 1, IXor]
+  ("naturalEq#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq]
+  ("naturalNe#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq, ILdcI4 1, IXor]
+  ("naturalLt#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt]
+  ("naturalLe#", [a, b]) -> bnCmp a b [ILdcI4 1, IClt]
+  ("naturalGt#", [a, b]) -> bnCmp a b [ILdcI4 0, ICgt]
+  ("naturalGe#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt, ILdcI4 1, IXor]
+  ("eqInteger#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq]
+  ("neqInteger#", [a, b]) -> bnCmp a b [ILdcI4 0, ICeq, ILdcI4 1, IXor]
+  ("ltInteger#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt]
+  ("leInteger#", [a, b]) -> bnCmp a b [ILdcI4 1, IClt]
+  ("gtInteger#", [a, b]) -> bnCmp a b [ILdcI4 0, ICgt]
+  ("geInteger#", [a, b]) -> bnCmp a b [ILdcI4 0, IClt, ILdcI4 1, IXor]
+  ("bigNatCompareWord#", [b, w]) -> bnCmpWord b w []
+  ("bigNatEqWord#", [b, w]) -> bnCmpWord b w [ILdcI4 0, ICeq]
+  ("bigNatGtWord#", [b, w]) -> bnCmpWord b w [ILdcI4 0, ICgt]
+  ("bigNatLeWord#", [b, w]) -> bnCmpWord b w [ILdcI4 1, IClt]
+  ("bigNatShiftL#", [b, i]) -> bnShift bigNatShiftL b i
+  ("bigNatShiftR#", [b, i]) -> bnShift bigNatShiftR b i
+  ("bigNatShiftRNeg#", [b, i]) -> bnShift bigNatShiftR b i
+  ("integerShiftL#", [b, i]) -> bnShift bigNatShiftL b i
+  ("integerShiftR#", [b, i]) -> bnShift bigNatShiftR b i
+  ("naturalShiftL#", [b, i]) -> bnShift bigNatShiftL b i
+  ("naturalShiftR#", [b, i]) -> bnShift bigNatShiftR b i
+  ("bigNatAndWord#", [b, w]) -> bnWordOp bigNatAnd b w
+  ("bigNatAndInt#", [b, w]) -> bnWordOp bigNatAnd b w
+  ("bigNatOrWord#", [b, w]) -> bnWordOp bigNatOr b w
+  ("bigNatXorWord#", [b, w]) -> bnWordOp bigNatXor b w
+  ("bigNatAndNotWord#", [b, w]) -> bnAndNot b w
+  ("bigNatTestBit#", [b, i]) -> bnTestBit b i
+  ("bigNatBit#", [i]) -> bnBit i
+  ("bigNatSetBit#", [b, i]) -> bnSetBit b i
+  ("bigNatClearBit#", [b, i]) -> bnClearBit b i
+  ("bigNatComplementBit#", [b, i]) -> bnComplementBit b i
+  ("bigNatIsZero#", [b]) -> bnIsConst b 0
+  ("bigNatIsOne#", [b]) -> bnIsConst b 1
+  ("bigNatIsTwo#", [b]) -> bnIsConst b 2
+  ("bigNatToWord#", [b]) -> bnToWord b
+  ("bigNatToWord64#", [b]) -> bnToWord b
+  ("bigNatToInt#", [b]) -> bnToWord b
+  ("bigNatIndex#", [b, i]) -> bnIndex b i
+  ("bigNatGcdWord#", [b, w]) -> bnWordOp bigNatGcd b w
+  ("bigNatLcmWord#", [b, w]) -> bnLcm b w
+  ("bigNatLcmWordWord#", [a, b]) -> bnLcmFull a b
+  ("bigNatPowModWord#", [b, e, m]) -> bnPowModWord b e m
+  ("integerPowMod#", [b, e, m]) -> bnPowMod b e m
+  ("integerToDouble#", [b]) -> bnToDouble b
+  ("integerToFloat#", [b]) -> bnToFloat b
+  ("naturalToDouble#", [b]) -> bnToDouble b
+  ("naturalToFloat#", [b]) -> bnToFloat b
+  ("integerFromWord#", [w]) -> bnFrom w
+  ("integerFromInt#", [w]) -> bnFrom w
+  ("integerFromInt64#", [w]) -> bnFrom w
+  ("integerFromWord64#", [w]) -> bnFrom w
+  ("naturalFromWord#", [w]) -> bnFrom w
+  ("wordToNatural#", [w]) -> bnFrom w
+  ("naturalFromWord2#", [hi, lo]) -> fromWord2 hi lo
+  ("integerFromWordNeg#", [w]) -> bnNegFrom w
+  ("integerFromBigNat#", [b]) -> bnPass b
+  ("integerFromBigNatNeg#", [b]) -> bnNeg b
+  ("naturalFromBigNat#", [b]) -> bnPass b
+  ("naturalToBigNat#", [b]) -> bnPass b
+  ("integerToInt#", [b]) -> bnToWord b
+  ("integerToWord#", [b]) -> bnToWord b
+  ("integerToInt64#", [b]) -> bnToWord b
+  ("integerToWord64#", [b]) -> bnToWord b
+  ("naturalToWord#", [b]) -> bnToWord b
+  ("clrBigNatShow#", [b]) ->
+    directObj <$> typedCall "clrBigNatShow#" bigNatShow
+      [TClass ghcBigNatRef] [b]
+  _ -> Left ("primop arity mismatch: " ++ primop)
+  where
+    -- | Box an already-lowered word into the direct value lane.
+    directBoxed :: [CilInstr] -> (PairMode, CilType, [CilInstr])
+    directBoxed code = (PairIt, TObject, code)
+    -- | Unit results pair under the kernel convention.
+    directUnit :: [CilInstr] -> (PairMode, CilType, [CilInstr])
+    directUnit code = (PairIt, TVoid, code)
+    -- | Array length (int32 RTS lane) widened to the @Int#@ lane.
+    lenOf :: (CilType, [CilInstr]) -> Either String (PairMode, CilType, [CilInstr])
+    lenOf mj = directWord . (++ [IConv ConvI8]) <$>
+      typedCall "sizeofArray#" ghcArrayLen [TClass ghcArrayRef] [mj]
+    -- | Object-array element load.
+    readArr :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    readArr a i = directObj <$>
+      typedCall "readArray#" ghcArrayGet [TClass ghcArrayRef, TInt64] [a, i]
+    -- | Object-array element store.
+    writeArr :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    writeArr a i v = directUnit <$>
+      typedCall "writeArray#" ghcArraySet
+        [TClass ghcArrayRef, TInt64, TObject] [a, i, v]
+    -- | Copying freeze\/thaw\/clone through the RTS copy.
+    freezeArr :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    freezeArr mj = directObj <$> typedCall "freezeArray#"
+      ghcArrayFreeze [TClass ghcArrayRef] [mj]
+    -- | Object-array blit with word lanes.
+    copyArr :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    copyArr s so d do_ n = do
+      src <- coerceTo (TClass ghcArrayRef) s
+      soff <- coerceTo TInt64 so
+      dst <- coerceTo (TClass ghcArrayRef) d
+      doff <- coerceTo TInt64 do_
+      len <- coerceTo TInt64 n
+      Right (PairIt, TVoid, src ++ soff ++ dst ++ doff ++ len
+        ++ [ICall ghcArrayCopy])
+    -- | Raise: revert the current update frame, then wrap the payload
+    -- in an 'HsExn' value the cooperative 'catch#' unwinder tests for.
+    raiseExn :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    raiseExn val = do
+      exn <- boxToObject val
+      payload <- boxToObject (TClass hsExnRef,
+        [ICall updateRevertCurrent] ++ exn ++ [ICall hsExnNew])
+      Right (AlreadyPaired, TObject, payload)
+    -- | Pin a byte array and wrap the base address.
+    contentsOf :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    contentsOf (ty, code) = do
+      arr <- coerceTo (TClass byteArrayRef) (ty, code)
+      addr <- boxToObject (TClass ghcAddrRef,
+        arr ++ [ILdcI4 0, IConv ConvI8] ++ [ICall ghcAddrNew])
+      Right (PairIt, TObject, addr)
+    -- | Lift a word lane into a 'GhcBigNat' carrier.
+    liftWord :: (CilType, [CilInstr]) -> Either String [CilInstr]
+    liftWord w = typedCall "bigNatFromWord#" bigNatFromInt64 [TInt64] [w]
+    -- | Word\/int to carrier.
+    bnFrom :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnFrom w = directObj <$> liftWord w
+    -- | Small constant carrier.
+    bnConst :: Integer -> Either String (PairMode, CilType, [CilInstr])
+    bnConst n = directObj <$> typedCall "bigNatConst" bigNatFromInt64
+      [TInt64] [(TInt64, [ILdcI8 (fromInteger n)])]
+    -- | Carrier\/word arithmetic through the RTS binary operation.
+    bnWordOp :: CallSite -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnWordOp site b w = do
+      wb <- liftWord w
+      directObj <$> typedCall "bigNatWordOp" site
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+    -- | Word remainder: truncate the carrier remainder.
+    bnWordRem :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnWordRem b w = do
+      wb <- liftWord w
+      r <- typedCall "bigNatRemWord#" bigNatRem
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+      directWord <$> typedCall "bigNatRemWord#" bigNatToInt64
+        [TClass ghcBigNatRef] [(TClass ghcBigNatRef, r)]
+    -- | Word quot\/rem pair.
+    bnQuotRemWord :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnQuotRemWord b w = do
+      wb <- liftWord w
+      q <- typedCall "bigNatQuotRemWord#" bigNatQuot
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+      r <- typedCall "bigNatQuotRemWord#" bigNatRem
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+      rw <- typedCall "bigNatQuotRemWord#" bigNatToInt64
+        [TClass ghcBigNatRef] [(TClass ghcBigNatRef, r)]
+      qb <- boxToObject (TClass ghcBigNatRef, q)
+      rb <- boxToObject (TInt64, rw)
+      Right (AlreadyPaired, TObject, qb ++ rb
+        ++ [INewObj valueTuple2Ctor])
+    -- | Carrier pair through the RTS pair operation.
+    bnPairOp :: CallSite -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnPairOp site a b = do
+      code <- typedCall "bigNatPairOp" site
+        [TClass ghcBigNatRef, TClass ghcBigNatRef] [a, b]
+      Right (AlreadyPaired, TObject, code)
+    -- | Carrier comparison plus an @int32@ predicate suffix.
+    bnCmp :: (CilType, [CilInstr]) -> (CilType, [CilInstr]) -> [CilInstr]
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnCmp a b suffix = do
+      c <- typedCall "bigNatCmp" bigNatCmp
+        [TClass ghcBigNatRef, TClass ghcBigNatRef] [a, b]
+      Right (PairIt, TInt64, c ++ suffix ++ [IConv ConvI8])
+    -- | Carrier\/word comparison.
+    bnCmpWord :: (CilType, [CilInstr]) -> (CilType, [CilInstr]) -> [CilInstr]
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnCmpWord b w suffix = do
+      wb <- liftWord w
+      c <- typedCall "bigNatCmpWord" bigNatCmp
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+      Right (PairIt, TInt64, c ++ suffix ++ [IConv ConvI8])
+    -- | Carrier shift.
+    bnShift :: CallSite -> (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnShift site b i = directObj <$> typedCall "bigNatShift"
+      site [TClass ghcBigNatRef, TInt64] [b, i]
+    -- | Single-bit probe: @(b >> i) & 1@.
+    bnTestBit :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnTestBit b i = do
+      sh <- typedCall "bigNatTestBit#" bigNatShiftR
+        [TClass ghcBigNatRef, TInt64] [b, i]
+      w <- typedCall "bigNatTestBit#" bigNatToInt64
+        [TClass ghcBigNatRef] [(TClass ghcBigNatRef, sh)]
+      Right (PairIt, TInt64, w ++ [ILdcI8 1, IAnd])
+    -- | @2 ^ i@ carrier.
+    bnBit :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnBit i = do
+      one <- liftWord (TInt64, [ILdcI8 1])
+      directObj <$> typedCall "bigNatBit#" bigNatShiftL
+        [TClass ghcBigNatRef, TInt64] [(TClass ghcBigNatRef, one), i]
+    -- | Bit set\/clear\/complement through 'Or'\/'Xor'.
+    bnSetBit :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnSetBit b i = do
+      bit <- bnBitCode i
+      directObj <$> typedCall "bigNatSetBit#" bigNatOr
+        [TClass ghcBigNatRef, TClass ghcBigNatRef] [b, (TClass ghcBigNatRef, bit)]
+    bnClearBit :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnClearBit b i = do
+      bit <- bnBitCode i
+      o <- typedCall "bigNatClearBit#" bigNatOr
+        [TClass ghcBigNatRef, TClass ghcBigNatRef] [b, (TClass ghcBigNatRef, bit)]
+      directObj <$> typedCall "bigNatClearBit#" bigNatXor
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [(TClass ghcBigNatRef, o), (TClass ghcBigNatRef, bit)]
+    bnComplementBit :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnComplementBit b i = do
+      bit <- bnBitCode i
+      directObj <$> typedCall "bigNatComplementBit#" bigNatXor
+        [TClass ghcBigNatRef, TClass ghcBigNatRef] [b, (TClass ghcBigNatRef, bit)]
+    bnBitCode :: (CilType, [CilInstr]) -> Either String [CilInstr]
+    bnBitCode i = do
+      one <- liftWord (TInt64, [ILdcI8 1])
+      typedCall "bigNatBit#" bigNatShiftL
+        [TClass ghcBigNatRef, TInt64] [(TClass ghcBigNatRef, one), i]
+    -- | @a & ~w == (a | w) ^ w@.
+    bnAndNot :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnAndNot b w = do
+      wb <- liftWord w
+      o <- typedCall "bigNatAndNotWord#" bigNatOr
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+      directObj <$> typedCall "bigNatAndNotWord#" bigNatXor
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [(TClass ghcBigNatRef, o), (TClass ghcBigNatRef, wb)]
+    -- | Constant comparison.
+    bnIsConst :: (CilType, [CilInstr]) -> Integer
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnIsConst b n = do
+      cb <- typedCall "bigNatIsConst" bigNatFromInt64
+        [TInt64] [(TInt64, [ILdcI8 (fromInteger n)])]
+      bnCmp b (TClass ghcBigNatRef, cb) [ILdcI4 0, ICeq]
+    -- | Truncate to the word lane.
+    bnToWord :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnToWord b = directWord <$> typedCall "bigNatToWord" bigNatToInt64
+      [TClass ghcBigNatRef] [b]
+    -- | Limb index: @(b >> (i * 64)) & (2^64 - 1)@ truncated.
+    bnIndex :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnIndex b i = do
+      n <- coerceTo TInt64 i
+      sh <- typedCall "bigNatIndex#" bigNatShiftR
+        [TClass ghcBigNatRef, TInt64]
+        [b, (TInt64, n ++ [ILdcI8 64, IMul])]
+      bnToWord (TClass ghcBigNatRef, sh)
+    -- | @lcm(a, w) = a * w \/ gcd(a, w)@.
+    bnLcm :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnLcm b w = do
+      wb <- liftWord w
+      g <- typedCall "bigNatLcmWord#" bigNatGcd
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+      p <- typedCall "bigNatLcmWord#" bigNatMul
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, wb)]
+      directObj <$> typedCall "bigNatLcmWord#" bigNatQuot
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [(TClass ghcBigNatRef, p), (TClass ghcBigNatRef, g)]
+    bnLcmFull :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnLcmFull a b = do
+      g <- typedCall "bigNatLcmWordWord#" bigNatGcd
+        [TClass ghcBigNatRef, TClass ghcBigNatRef] [a, b]
+      p <- typedCall "bigNatLcmWordWord#" bigNatMul
+        [TClass ghcBigNatRef, TClass ghcBigNatRef] [a, b]
+      directObj <$> typedCall "bigNatLcmWordWord#" bigNatQuot
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [(TClass ghcBigNatRef, p), (TClass ghcBigNatRef, g)]
+    -- | Modular exponentiation.
+    bnPowModWord :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnPowModWord b e m = do
+      eb <- liftWord e
+      mb <- liftWord m
+      directObj <$> typedCall "bigNatPowModWord#" bigNatPowMod
+        [TClass ghcBigNatRef, TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [b, (TClass ghcBigNatRef, eb), (TClass ghcBigNatRef, mb)]
+    bnPowMod :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnPowMod b e m = directObj <$> typedCall "integerPowMod#"
+      bigNatPowMod
+      [TClass ghcBigNatRef, TClass ghcBigNatRef, TClass ghcBigNatRef] [b, e, m]
+    -- | Truncating conversions to floating lanes.
+    bnToDouble :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnToDouble b = do
+      code <- typedCall "bigNatToDouble" bigNatToDouble
+        [TClass ghcBigNatRef] [b]
+      Right (PairIt, TFloat64, code)
+    bnToFloat :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnToFloat b = do
+      code <- typedCall "bigNatToFloat" bigNatToDouble
+        [TClass ghcBigNatRef] [b]
+      Right (PairIt, TFloat64, code ++ [IConv ConvR4])
+    -- | Negation through @0 - x@.
+    bnNegFrom :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnNegFrom w = do
+      wb <- liftWord w
+      z <- typedCall "integerFromWordNeg#" bigNatFromInt64
+        [TInt64] [(TInt64, [ILdcI8 0])]
+      directObj <$> typedCall "integerFromWordNeg#" bigNatSub
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [(TClass ghcBigNatRef, z), (TClass ghcBigNatRef, wb)]
+    bnNeg :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnNeg b = do
+      z <- typedCall "integerFromBigNatNeg#" bigNatFromInt64
+        [TInt64] [(TInt64, [ILdcI8 0])]
+      directObj <$> typedCall "integerFromBigNatNeg#" bigNatSub
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [(TClass ghcBigNatRef, z), b]
+    -- | Same-carrier conversion is the identity.
+    bnPass :: (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    bnPass v = Right (PairIt, fst v, snd v)
+    -- | Two-word assembly @(hi, lo)@: @lo + (hi << 64)@.
+    fromWord2 :: (CilType, [CilInstr]) -> (CilType, [CilInstr])
+      -> Either String (PairMode, CilType, [CilInstr])
+    fromWord2 hi lo = do
+      hb <- liftWord hi
+      sh <- typedCall "bigNatFromWord2#" bigNatShiftL
+        [TClass ghcBigNatRef, TInt64]
+        [(TClass ghcBigNatRef, hb), (TInt64, [ILdcI8 64])]
+      lb <- liftWord lo
+      directObj <$> typedCall "bigNatFromWord2#" bigNatAdd
+        [TClass ghcBigNatRef, TClass ghcBigNatRef]
+        [(TClass ghcBigNatRef, sh), (TClass ghcBigNatRef, lb)]
 
 -- | Read one word\/byte lane and box it.
 readWordOp :: CallSite -> CilType -> [CilInstr] -> CilType -> [CilInstr]
@@ -1597,6 +3544,24 @@ writeWordOp site aty acode ity icode vty vcode = do
   i <- coerceTo TInt64 (ity, icode)
   v <- coerceTo TInt64 (vty, vcode)
   Right (arr ++ i ++ v ++ [ICall site])
+
+-- | Call a static RTS method, coercing each argument to its declared
+-- parameter type.
+typedCall :: String -> CallSite -> [CilType] -> [(CilType, [CilInstr])]
+  -> Either String [CilInstr]
+typedCall primop site wants vals
+  | length wants == length vals = do
+      parts <- mapM (uncurry coerceTo) (zip wants vals)
+      Right (concat parts ++ [ICall site])
+  | otherwise = Left ("primop arity mismatch: " ++ primop)
+
+-- | Direct object result (pairs under the kernel convention).
+directObj :: [CilInstr] -> (PairMode, CilType, [CilInstr])
+directObj code = (PairIt, TObject, code)
+
+-- | Direct unboxed-word result.
+directWord :: [CilInstr] -> (PairMode, CilType, [CilInstr])
+directWord code = (PairIt, TInt64, code)
 
 -- | Pure (stateless) array primops over frozen arrays.
 isPureArrayPrimop :: String -> Bool
@@ -1672,6 +3637,188 @@ lowerQuotRem args = case args of
            , INewObj valueTuple2Ctor])
   _ -> throwL "primop arity mismatch: quotRemInt#"
 
+-- | Lower two word lanes to raw @int64@ code.
+wordPair :: Ast.AstArg -> Ast.AstArg -> Lower ([CilInstr], [CilInstr])
+wordPair a1 a2 = do
+  (ty1, code1) <- lowerArg a1
+  (ty2, code2) <- lowerArg a2
+  c1 <- either throwL return (coerceTo TInt64 (ty1, code1))
+  c2 <- either throwL return (coerceTo TInt64 (ty2, code2))
+  return (c1, c2)
+
+-- | Lower @plusWord2#@: the full add rides one @add@ plus an
+-- unsigned @cgt.un@ carry test; the pair is @(carry, sum)@.
+lowerPlusWord2 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerPlusWord2 args = case args of
+  [a1, a2] -> do
+    (c1, c2) <- wordPair a1 a2
+    t1 <- freshSlot TInt64
+    t2 <- freshSlot TInt64
+    return (TObject,
+      c1 ++ [IStLoc t1] ++ c2 ++ [IStLoc t2]
+        ++ [ ILdLoc t1, ILdLoc t1, ILdLoc t2, IAdd
+           , ICgtUn, IConv ConvI8, IBox TInt64
+           , ILdLoc t1, ILdLoc t2, IAdd, IBox TInt64
+           , INewObj valueTuple2Ctor ])
+  _ -> throwL "primop arity mismatch: plusWord2#"
+
+-- | Lower @timesWord2#@: exact 64x64->128 multiply by 32-bit
+-- limbs. Every partial product fits 64 bits, so one @mul@ per limb
+-- plus unsigned carry tests reconstruct @(high, low)@ exactly.
+lowerTimesWord2 :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerTimesWord2 args = case args of
+  [a1, a2] -> do
+    (c1, c2) <- wordPair a1 a2
+    tA <- freshSlot TInt64
+    tB <- freshSlot TInt64
+    tALo <- freshSlot TInt64
+    tAHi <- freshSlot TInt64
+    tBLo <- freshSlot TInt64
+    tBHi <- freshSlot TInt64
+    tP0 <- freshSlot TInt64
+    tP1 <- freshSlot TInt64
+    tP2 <- freshSlot TInt64
+    tP3 <- freshSlot TInt64
+    tMid <- freshSlot TInt64
+    tCM <- freshSlot TInt64
+    tLo <- freshSlot TInt64
+    tCB <- freshSlot TInt64
+    let mask = ILdcI8 4294967295
+        split t tLo_ tHi_ =
+          [ ILdLoc t, mask, IAnd, IStLoc tLo_
+          , ILdLoc t, ILdcI4 32, IShrUn, IStLoc tHi_ ]
+        prod x y tp = [ILdLoc x, ILdLoc y, IMul, IStLoc tp]
+    return (TObject,
+      c1 ++ [IStLoc tA] ++ c2 ++ [IStLoc tB]
+        ++ split tA tALo tAHi
+        ++ split tB tBLo tBHi
+        ++ prod tALo tBLo tP0
+        ++ prod tAHi tBLo tP1
+        ++ prod tALo tBHi tP2
+        ++ prod tAHi tBHi tP3
+        ++ [ ILdLoc tP1, ILdLoc tP2, IAdd, IStLoc tMid
+           , ILdLoc tMid, ILdLoc tP1, ICltUn, IConv ConvI8, IStLoc tCM
+           , ILdLoc tP0, ILdLoc tMid, ILdcI4 32, IShl, IAdd, IStLoc tLo
+           , ILdLoc tLo, ILdLoc tP0, ICltUn, IConv ConvI8, IStLoc tCB
+           , ILdLoc tP3, ILdLoc tMid, ILdcI4 32, IShrUn, IAdd
+           , ILdLoc tCM, ILdcI4 32, IShl, IAdd, ILdLoc tCB, IAdd
+           , IBox TInt64
+           , ILdLoc tLo, IBox TInt64
+           , INewObj valueTuple2Ctor ])
+  _ -> throwL "primop arity mismatch: timesWord2#"
+
+-- | Lower @addWordC#@\/@subWordC#@\/@addIntC#@\/@subIntC#@: two-stage
+-- add\/subtract with carry, threaded through temporaries. Unsigned
+-- carries ride @clt.un@; signed carries ride the sign-bit
+-- @((x^s)&(y^s))>>63@ overflow test with the overflow direction
+-- read off the result sign. The pair is @(result, carry)@.
+lowerAddCarry :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAddCarry name args = case args of
+  [a1, a2] -> lowerAddCarry name [a1, a2, Ast.AstLitArg (Ast.NumberLiteral "int" "0")]
+  [a1, a2, a3] -> do
+    (c1, c2) <- wordPair a1 a2
+    (ty3, code3) <- lowerArg a3
+    c3 <- either throwL return (coerceTo TInt64 (ty3, code3))
+    tA <- freshSlot TInt64
+    tB <- freshSlot TInt64
+    tC <- freshSlot TInt64
+    tS1 <- freshSlot TInt64
+    tK1 <- freshSlot TInt64
+    tS <- freshSlot TInt64
+    tK2 <- freshSlot TInt64
+    tN <- freshSlot TInt64
+    let signed = name == "addIntC#" || name == "subIntC#"
+        sub = name == "subWordC#" || name == "subIntC#"
+        -- | One stage: combine @x@ and @y@, store the value in @ts@
+        -- and its carry\/borrow in @tk@.
+        stage x y ts tk =
+          (if sub then [ILdLoc x, ILdLoc y, ISub] else [ILdLoc x, ILdLoc y, IAdd])
+            ++ [IStLoc ts] ++ carryOf x y ts tk
+        -- | Carry\/borrow of @x +/- y = ts@: unsigned compares for
+        -- word lanes, sign-bit overflow plus direction for int lanes
+        -- (@k = ov * (1 - 2*neg)@: @+1@ on overflow-up, @-1@ on
+        -- overflow-down).
+        carryOf x y ts tk
+          | signed =
+              [ ILdLoc ts, ILdcI8 0, IClt, IConv ConvI8, IStLoc tN ]
+                ++ ovBits x y ts
+                ++ [ ILdLoc tN, ILdcI8 2, IMul, ILdcI8 1, ISub, INeg
+                   , IMul, IStLoc tk ]
+          | sub =
+              [ ILdLoc x, ILdLoc ts, ICltUn, IConv ConvI8, IStLoc tk ]
+          | otherwise =
+              [ ILdLoc ts, ILdLoc x, ICltUn, IConv ConvI8, IStLoc tk ]
+        -- | Overflow bit of @x +/- y = ts@: @(x^s)&(y^s)@ for add,
+        -- @(x^y)&(x^s)@ for subtract, sign-extracted to @0@\/@1@.
+        ovBits x y ts
+          | sub = [ ILdLoc x, ILdLoc y, IXor, ILdLoc x, ILdLoc ts
+                  , IXor, IAnd, ILdcI4 63, IShr, ILdcI8 1, IAnd ]
+          | otherwise = [ ILdLoc x, ILdLoc ts, IXor, ILdLoc y
+                        , ILdLoc ts, IXor, IAnd, ILdcI4 63, IShr
+                        , ILdcI8 1, IAnd ]
+    return (TObject,
+      c1 ++ [IStLoc tA] ++ c2 ++ [IStLoc tB] ++ c3 ++ [IStLoc tC]
+        ++ stage tA tB tS1 tK1
+        ++ stage tS1 tC tS tK2
+        ++ [ ILdLoc tS, IBox TInt64
+           , ILdLoc tK1, ILdLoc tK2, IAdd, IBox TInt64
+           , INewObj valueTuple2Ctor ])
+  _ -> throwL ("primop arity mismatch: " ++ name)
+
+-- | Lower @touch#@\/@keepAlive#@: evaluate the argument (keeping it
+-- alive through the call), discard the value, and hand back a null
+-- state token (or run the continuation for 2-arg @keepAlive#@).
+lowerTouchOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerTouchOp name args = case args of
+  [val] -> do
+    (vty, code) <- lowerArg val
+    let popVal = if vty == TVoid then [] else [IPop]
+    return (TObject, code ++ popVal ++ [ILdNull])
+  [val, k] | name == "keepAlive#" -> keepAliveGo val k
+  [val, _, k] | name == "keepAlive#" -> keepAliveGo val k
+  [val, _] -> do
+    (vty, code) <- lowerArg val
+    let popVal = if vty == TVoid then [] else [IPop]
+    return (TObject, code ++ popVal ++ [ILdNull])
+  _ -> throwL ("primop arity mismatch: " ++ name)
+  where
+    keepAliveGo val k = do
+      (vty, vcode) <- lowerArg val
+      keepBox <- if vty == TVoid
+        then return [ILdNull]
+        else either throwL return (boxCanon (vty, vcode))
+      keepS <- freshSlot TObject
+      resS <- freshSlot TObject
+      callK <- callStatefulFun "keepAlive" k []
+      return (TObject,
+        keepBox ++ [IStLoc keepS]
+          ++ callK ++ [IStLoc resS]
+          ++ [ILdLoc keepS, IPop, ILdLoc resS])
+
+-- | Lower @noDuplicate#@: the identity on the lowered argument, or a
+-- null state token when the @State#@ argument was erased.
+lowerIdentityOp :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerIdentityOp name args = case args of
+  [] -> return (TObject, [ILdNull])
+  [val] -> lowerArg val
+  _ -> throwL ("primop arity mismatch: " ++ name)
+
+-- | Lower @par#@: 1-arg @par# x :: Int#@ evaluates the spark, pops it,
+-- and returns @1#@; 2-arg @par# sparked val@ evaluates @sparked@, pops
+-- it, and returns @val@.
+lowerParOp :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerParOp args = case args of
+  [sparked] -> do
+    (sty, scode) <- lowerArg sparked
+    let popSpark = if sty == TVoid then [] else [IPop]
+    return (TInt64, scode ++ popSpark ++ [ILdcI8 1])
+  [sparked, val] -> do
+    (sty, scode) <- lowerArg sparked
+    let popSpark = if sty == TVoid then [] else [IPop]
+    (ty, vcode) <- lowerArg val
+    return (ty, scode ++ popSpark ++ vcode)
+  _ -> throwL "primop arity mismatch: par#"
+
 -- | Lower reference-identity primops over objects: @ceq@ plus widening.
 lowerPtrEq :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
 lowerPtrEq name args = case args of
@@ -1687,40 +3834,313 @@ lowerPtrEq name args = case args of
     return (TInt64, c1 ++ c2 ++ [ICeq, IConv ConvI8])
   _ -> throwL ("primop arity mismatch: " ++ name)
 
--- | Lower @atomicModifyMutVar2#@: the update function must be a known
--- callee of one argument returning an unboxed pair @(# new, ret #)@;
--- it is called directly, the new state is written back, and the pair
--- itself is the primop result.
-lowerAtomicModify :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
-lowerAtomicModify args = case args of
-  [mvA, Ast.AstVar f, _] -> do
+-- | Lower @atomicModifyMutVar2#@ and @atomicModifyMutVar_#@: accepts
+-- both 2-arg (@State#@ erased) and 3-arg forms, supporting top-level
+-- callees, lambda-lifted locals, and higher-order @Pap@ function
+-- values. Preserves the @ValueTuple2@-returning kernel convention while
+-- handling standard GHC boxed-pair (@atomicModifyMutVar2#@) and
+-- single-value (@atomicModifyMutVar_#@) update functions.
+lowerAtomicModify :: String -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAtomicModify name args = case args of
+  [mvA, fnArg] -> go mvA fnArg
+  [mvA, fnArg, _] -> go mvA fnArg
+  _ -> throwL ("primop arity mismatch: " ++ name)
+  where
+    go mvA fnArg = do
+      env <- askEnv
+      (mty, mcode) <- lowerArg mvA
+      mv <- case coerceTo (TClass mutVarRef) (mty, mcode) of
+        Left err -> throwL err
+        Right c -> return c
+      mvS <- freshSlot TObject
+      oldS <- freshSlot TObject
+      pS <- freshSlot TObject
+      callFn <- invokeOne env fnArg oldS
+      if name == "atomicModifyMutVar_#"
+        then
+          return (TObject,
+            mv ++ [IStLoc mvS]
+              ++ [ILdLoc mvS, ICall mutVarRead, IStLoc oldS]
+              ++ callFn ++ [IStLoc pS]
+              ++ [ILdLoc mvS, ILdLoc pS, ICall mutVarWrite]
+              ++ [ILdLoc oldS, ILdLoc pS, INewObj valueTuple2Ctor])
+        else do
+          newS <- freshSlot TObject
+          outS <- freshSlot TObject
+          vtL <- freshLabel "amod$vt"
+          conL <- freshLabel "amod$con"
+          nonVtWriteL <- freshLabel "amod$write"
+          doneL <- freshLabel "amod$done"
+          return (TObject,
+            mv ++ [IStLoc mvS]
+              ++ [ILdLoc mvS, ICall mutVarRead, IStLoc oldS]
+              ++ callFn ++ [IStLoc pS]
+              ++ [ ILdLoc pS, IIsInst (TClass valueTuple2Ref), IBrTrue vtL
+                 , ILdLoc pS, IIsInst (TClass conDataRef), IBrTrue conL
+                 , ILdLoc pS, IStLoc newS, IBr nonVtWriteL
+                 , ILabel conL
+                 , ILdLoc pS, ICastClass (TClass conDataRef)
+                 , ILdFld (FieldRefSite conDataRef "r0" TObject), IStLoc newS
+                 , ILabel nonVtWriteL
+                 , ILdLoc mvS, ILdLoc newS, ICall mutVarWrite
+                 , ILdLoc oldS, ILdLoc pS, INewObj valueTuple2Ctor, IStLoc outS
+                 , IBr doneL
+                 , ILabel vtL
+                 , ILdLoc mvS, ILdLoc pS, ILdFld valueTuple2Item1, ICall mutVarWrite
+                 , ILdLoc pS, IStLoc outS
+                 , ILabel doneL
+                 , ILdLoc outS ])
+    invokeOne env fnArg oldS = case fnArg of
+      Ast.AstVar f
+        | Just cal <- Map.lookup (identKey f) (leCallees env)
+        , [pTy] <- calParams cal
+        , calRet cal == TObject || isClassRet (calRet cal)
+        , Right arg0 <- coerceTo pTy (TObject, [ILdLoc oldS]) -> do
+            let site = CallSite (calHome cal) (calWrapper cal) False []
+                  (calRet cal) [pTy]
+            return (arg0 ++ [ICall site])
+        | Just local <- Map.lookup (identKey f) (leLocals env)
+        , length (lcParams local) == length (lcFreeVars local) + 1
+        , lcRet local == TObject || isClassRet (lcRet local) -> do
+            frees <- mapM loadFreeVar (lcFreeVars local)
+            let full = frees ++ [(TObject, [ILdLoc oldS])]
+            case mapM (uncurry coerceTo) (zip (lcParams local) full) of
+              Right ps -> do
+                let site = CallSite (leCode env) (lcMethod local) False []
+                      (lcRet local) (lcParams local)
+                return (concat ps ++ [ICall site])
+              Left _ -> viaPap fnArg oldS
+      _ -> viaPap fnArg oldS
+    isClassRet (TClass _) = True
+    isClassRet _ = False
+    viaPap fnArg oldS = do
+      pap <- lowerArg fnArg
+      (_, appCode) <- emitApply 1 pap [(TObject, [ILdLoc oldS])]
+      return appCode
+
+-- | Call a known function with leading arguments plus a null state
+-- lane for a higher-order stateful combinator. Top-level callees go
+-- through the wrapper; lambda-lifted locals through their lifted
+-- signature (free variables first, loaded from the enclosing scope).
+-- Anything else (including Pap values) is refused with a
+-- higher-order message the probe classifies.
+callStatefulFun :: String -> Ast.AstArg -> [(CilType, [CilInstr])]
+  -> Lower [CilInstr]
+callStatefulFun what fun leading = case fun of
+  Ast.AstVar f -> do
     env <- askEnv
-    cal <- case Map.lookup (identKey f) (leCallees env) of
-      Nothing -> throwL ("unsupported atomicModify function: " ++ identKey f)
-      Just c -> return c
-    when (length (calParams cal) /= 1)
-      (throwL ("unsupported atomicModify function: " ++ identKey f))
-    case calRet cal of
-      TObject -> return ()
-      TClass _ -> return ()
-      _ -> throwL ("unsupported atomicModify function: " ++ identKey f)
-    (mty, mcode) <- lowerArg mvA
-    mv <- case coerceTo (TClass mutVarRef) (mty, mcode) of
-      Left err -> throwL err
+    let key = identKey f
+    case Map.lookup key (leCallees env) of
+      Just cal -> do
+        let wanteds = calParams cal
+        if length wanteds == length leading + 1
+          then do
+            prefix <- case mapM (uncurry coerceTo) (zip wanteds leading) of
+              Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+              Right ps -> return (concat ps)
+            stateArg <- case coerceTo (last wanteds) (TObject, [ILdNull]) of
+              Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+              Right c -> return c
+            case calRet cal of
+              TObject -> return ()
+              TClass _ -> return ()
+              _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+            let site = CallSite (calHome cal) (calWrapper cal) False []
+                  (calRet cal) wanteds
+            return (prefix ++ stateArg ++ [ICall site])
+          else fallbackApply
+      Nothing -> case Map.lookup key (leLocals env) of
+        Just local -> do
+          frees <- mapM loadFreeVar (lcFreeVars local)
+          let wanteds = lcParams local
+              full = frees ++ leading ++ [(TObject, [ILdNull])]
+          if length wanteds == length full
+            then do
+              prefix <- case mapM (uncurry coerceTo) (zip wanteds full) of
+                Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+                Right ps -> return (concat ps)
+              case lcRet local of
+                TObject -> return ()
+                TClass _ -> return ()
+                _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
+              let site = CallSite (leCode env) (lcMethod local) False []
+                    (lcRet local) wanteds
+              return (prefix ++ [ICall site])
+            else fallbackApply
+        Nothing -> fallbackApply
+  _ -> fallbackApply
+  where
+    fallbackApply = do
+      pap <- lowerArg fun
+      let extras = leading ++ [(TObject, [ILdNull])]
+      (_, code) <- emitApply (length extras) pap extras
+      return code
+
+-- | Re-pair a value with the null state lane (kernel convention).
+repairState :: [CilInstr] -> [CilInstr]
+repairState val = [ILdNull] ++ val ++ [INewObj valueTuple2Ctor]
+
+-- | Push the action as an explicit update frame (popped after the
+-- call, reverted by 'raise#' on the exception path): the action is
+-- Pap'd through its target table entry, or through the lifted
+-- local's capture when it is a local function.
+frameAction :: String -> Ast.AstArg -> Lower ([CilInstr], [CilInstr])
+frameAction what fun = case fun of
+  Ast.AstVar f -> do
+    env <- askEnv
+    let key = identKey f
+    pap <- case Map.lookup key (leCallees env) of
+      Just _ -> case Map.lookup ("top:" ++ key) (lePaps env) of
+        Just tgt -> emitPap tgt []
+        Nothing -> lowerArg fun
+      Nothing -> case Map.lookup key (leLocals env) of
+        Just local -> do
+          frees <- mapM loadFreeVar (lcFreeVars local)
+          papForLocal key local frees
+        Nothing -> lowerArg fun
+    let (ty, code) = pap
+    pushed <- case coerceTo TObject (ty, code) of
+      Left _ -> throwL ("unsupported " ++ what ++ " function: " ++ key)
       Right c -> return c
-    mvS <- freshSlot TObject
-    oldS <- freshSlot TObject
-    pS <- freshSlot TObject
-    let callSite = CallSite (leCode env) (calWrapper cal) False []
-          (calRet cal) (calParams cal)
-    return (TObject,
-      mv ++ [IStLoc mvS]
-        ++ [ILdLoc mvS, ICall mutVarRead, IStLoc oldS]
-        ++ [ILdLoc oldS, ICall callSite, IStLoc pS]
-        ++ [ILdLoc mvS, ILdLoc pS, ILdFld valueTuple2Item1
-           , ICall mutVarWrite]
-        ++ [ILdLoc pS])
-  _ -> throwL "primop arity mismatch: atomicModifyMutVar2#"
+    return (pushed ++ [ICall updatePush], [ICall updatePop])
+  _ -> do
+    pap <- lowerArg fun
+    pushed <- case coerceTo TObject pap of
+      Left _ -> throwL ("unsupported " ++ what ++ " function: value")
+      Right c -> return c
+    return (pushed ++ [ICall updatePush], [ICall updatePop])
+
+-- | Lower @atomically# act s@: run the action under a fresh
+-- transaction and commit.
+lowerAtomically :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerAtomically args = case args of
+  [act] -> go act
+  [act, _] -> go act
+  _ -> throwL "primop arity mismatch: atomically#"
+  where
+    go act = do
+      call <- callStatefulFun "atomically" act []
+      (push, pop) <- frameAction "atomically" act
+      txn <- freshSlot (TClass stmTxnRef)
+      val <- freshSlot TObject
+      return (TObject,
+        [ ICall stmTxnNew, IDup, IStLoc txn, ICall stmTxnBegin ]
+          ++ push ++ call ++ pop ++ [ILdFld valueTuple2Item2, IStLoc val]
+          ++ [ILdLoc txn, ICall stmTxnCommit, ICall stmTxnEnd]
+          ++ repairState [ILdLoc val])
+
+-- | Lower @catch# act handler s@: push a catch frame, run the
+-- action, and on an 'HsExn' carrier run the handler on the payload.
+lowerCatch :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerCatch args = case args of
+  [act, handler] -> go act handler
+  [act, handler, _] -> go act handler
+  _ -> throwL "primop arity mismatch: catch#"
+  where
+    go act handler = do
+      callA <- callStatefulFun "catch" act []
+      (push, pop) <- frameAction "catch" act
+      r <- freshSlot TObject
+      e <- freshSlot TObject
+      v <- freshSlot TObject
+      callH <- callStatefulFun "catch" handler [(TObject, [ILdLoc e])]
+      noExn <- freshLabel "catch$pure"
+      done <- freshLabel "catch$done"
+      return (TObject,
+        [ICall catchPush] ++ push ++ callA ++ pop
+          ++ [IStLoc r, ICall catchPop]
+          ++ [ ILdLoc r, ICall hsExnIsExn, IBrFalse noExn
+             , ILdLoc r, ICall hsExnPayloadOf, IStLoc e ]
+          ++ callH ++ [ILdFld valueTuple2Item2, IStLoc v, IBr done]
+          ++ [ ILabel noExn, ILdLoc r, ILdFld valueTuple2Item2
+             , IStLoc v, ILabel done ]
+          ++ repairState [ILdLoc v])
+
+-- | Lower @catchRetry#@\/@catchSTM# m1 m2 s@: run @m1@ tentatively
+-- under a fresh transaction; on the tag-1 retry sentinel discard it
+-- (rolling @m1@'s writes back) and run @m2@ instead, otherwise commit
+-- it so @m1@'s writes persist. Without the tentative scope @m1@'s
+-- writes would commit directly and the discard could never roll them
+-- back (the @stmRetry@ leak: @7 + 99 = 106@ instead of @7 + 1 = 8@).
+lowerCatchRetry :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerCatchRetry args = case args of
+  [m1, m2] -> go m1 m2
+  [m1, m2, _] -> go m1 m2
+  _ -> throwL "primop arity mismatch: catchRetry#"
+  where
+    go m1 m2 = do
+      call1 <- callStatefulFun "retry-handler" m1 []
+      call2 <- callStatefulFun "retry-handler" m2 []
+      r <- freshSlot TObject
+      v <- freshSlot TObject
+      txn <- freshSlot (TClass stmTxnRef)
+      take1 <- freshLabel "orelse$take1"
+      done <- freshLabel "orelse$done"
+      return (TObject,
+        [ ICall stmTxnNew, IDup, IStLoc txn, ICall stmTxnBegin ]
+          ++ call1 ++ [IStLoc r]
+          ++ [ ILdLoc r, ICall hsExnIsExn, IBrFalse take1
+             , ILdLoc r, ICall hsExnTagOf, ILdcI4 1, ICeq
+             , IBrFalse take1
+             , ILdLoc txn, ICall stmTxnDiscard ]
+          ++ call2 ++ [ILdFld valueTuple2Item2, IStLoc v, IBr done]
+          ++ [ ILabel take1, ILdLoc txn, ICall stmTxnCommit
+             , ILdLoc r, ILdFld valueTuple2Item2
+             , IStLoc v, ILabel done ]
+          ++ repairState [ILdLoc v])
+
+-- | Lower @maskAsyncExceptions#@\/@maskUninterruptible# act s@:
+-- mask, run the action, then surface a queued async as an 'HsExn'
+-- carrier (or the plain value when nothing was queued).
+lowerMask :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerMask args = case args of
+  [act] -> go act
+  [act, _] -> go act
+  _ -> throwL "primop arity mismatch: maskAsyncExceptions#"
+  where
+    go act = do
+      call <- callStatefulFun "mask" act []
+      (push, pop) <- frameAction "mask" act
+      r <- freshSlot TObject
+      q <- freshSlot TObject
+      noQ <- freshLabel "mask$noq"
+      pureL <- freshLabel "mask$pure"
+      done <- freshLabel "mask$done"
+      return (TObject,
+        [ICall maskPush] ++ push ++ call ++ pop ++ [IStLoc r]
+          ++ [ ICall maskPop, IStLoc q
+             , ILdLoc r, ICall hsExnIsExn, IBrFalse pureL
+             , ILdLoc r, IBr done
+             , ILabel pureL
+             , ILdLoc q, IBrFalse noQ
+             , ILdLoc q, ICall hsExnNew, IBr done
+             , ILabel noQ ]
+          ++ repairState [ILdLoc r, ILdFld valueTuple2Item2]
+          ++ [ILabel done, INop])
+
+-- | Lower @unmaskAsyncExceptions# act s@: run the action without
+-- pushing a mask frame (an outer mask still queues deliveries).
+lowerUnmask :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerUnmask args = case args of
+  [act] -> go act
+  [act, _] -> go act
+  _ -> throwL "primop arity mismatch: unmaskAsyncExceptions#"
+  where
+    go act = do
+      call <- callStatefulFun "mask" act []
+      return (TObject, repairState (call ++ [ILdFld valueTuple2Item2]))
+
+-- | Lower @runRW# act s@: the action's own pair is already the
+-- result, so no re-pairing.
+lowerRunRW :: [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerRunRW args = case args of
+  [act] -> go act
+  [act, _] -> go act
+  _ -> throwL "primop arity mismatch: runRW#"
+  where
+    go act = do
+      call <- callStatefulFun "runRW" act []
+      return (TObject, call)
 
 -- | Lower @tagToEnum#@: the integer tag selects the nullary
 -- constructor with that tag from the tycon table.
@@ -1735,10 +4155,9 @@ lowerTagToEnum tycon args = case args of
         Nothing -> throwL ("unknown tycon: " ++ tyconKey ty)
         Just es -> return es
       (tagTy, tagCode) <- lowerArg tagA
-      intTag <- case tagTy of
-        TInt32 -> return tagCode
-        TInt64 -> return (tagCode ++ [IConv ConvI4])
-        _ -> throwL "tagToEnum needs an integer tag"
+      intTag <- case coerceTo TInt32 (tagTy, tagCode) of
+        Right c -> return c
+        Left _ -> throwL "tagToEnum needs an integer tag"
       arms <- mapM (tagArm env) entries
       slot <- freshSlot TInt32
       endL <- freshLabel "tag$end"
@@ -1767,6 +4186,7 @@ lowerTagToEnum tycon args = case args of
               , ILdcI8 0, ILdcI8 0, ILdcI8 0, ILdcR8 0
               , ILdNull, ILdNull, ILdNull, ILdNull
               , ILdNull, ILdNull, ILdNull, ILdNull
+              , ILdcI4 0, INewArr TObject
               , INewObj conDataCtor ]
         _ -> throwL ("tagToEnum needs nullary constructors: " ++ key)
       lbl <- freshLabel "tag$arm"
@@ -1779,21 +4199,98 @@ lowerTagToEnum tycon args = case args of
 -- tail-position scalar self-calls ('$clrDirect'); everything else is
 -- a plain call (the general Fiber-stack path). Direct self-recursion
 -- targets the depth-guarded worker with the threaded depth token;
--- every other call targets the wrapper, which forwards @depth 0@, so
--- lenient stubs (which replace the wrapper) satisfy all callers.
-lowerLocalCall :: LEnv -> Ast.AstIdent -> [Ast.AstArg] -> Callee -> Lower (CilType, [CilInstr])
-lowerLocalCall env fun args cal = do
+-- every other call targets the wrapper, which forwards @depth 0@.
+-- Under-application builds a defunctionalized 'Pap' (code plus
+-- captured arguments); over-application calls the exact prefix and
+-- applies the remainder through the per-assembly 'PapApplyK'
+-- dispatch.
+lowerKnownCall :: LEnv -> Ast.AstIdent -> [Ast.AstArg] -> Callee
+  -> Lower (CilType, [CilInstr])
+lowerKnownCall env fun args cal = do
   lowered <- mapM lowerArg args
   let wanteds = calParams cal
       selfCall = identKey fun == leSelfKey env && calDepth cal
       target = if selfCall then calWorker cal else calWrapper cal
       sigParams = if selfCall then wanteds ++ [TInt32] else wanteds
-  if length lowered < length wanteds
-    then lowerPap lowered
-    else if length lowered > length wanteds
-      then throwL ("arity mismatch calling: " ++ Ast.identName fun)
-      else do
-        coerced <- case zipWith coerceTo wanteds lowered of
+      key = identKey fun
+  case compare (length lowered) (length wanteds) of
+    LT | leLenient env -> case Map.lookup ("top:" ++ key) (lePaps env) of
+      Just tgt -> emitPap tgt lowered
+      -- An under-applied declared external resolves through its
+      -- external 'PapExt' target (same rule as value position).
+      Nothing -> case Map.lookup key (leExtVals env) of
+        Just tgt -> emitPap tgt lowered
+        Nothing -> throwL ("unknown Pap target: " ++ key)
+    LT -> throwL ("unknown Pap target: " ++ key)
+    GT -> do
+      let (prefix, extra) = splitAt (length wanteds) lowered
+      coerced <- case zipWith coerceTo wanteds prefix of
+        codes -> case sequence codes of
+          Left err -> throwL err
+          Right parts -> return (concat parts)
+      depthCode <- if selfCall
+        then if leHasDepth env
+          then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
+          else return [ILdcI4 0]
+        else return []
+      let site = CallSite (calHome cal) target False []
+            (calRet cal) sigParams
+      tmp <- freshSlot (calRet cal)
+      rest <- emitApply (length extra) (calRet cal,
+        coerced ++ depthCode ++ [ICall site, IStLoc tmp, ILdLoc tmp]) extra
+      return rest
+    EQ -> do
+      coerced <- case zipWith coerceTo wanteds lowered of
+        codes -> case sequence codes of
+          Left err -> throwL err
+          Right parts -> return (concat parts)
+      depthCode <- if selfCall
+        then if leHasDepth env
+          then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
+          else return [ILdcI4 0]
+        else return []
+      let site = CallSite (calHome cal) target False []
+            (calRet cal) sigParams
+          isSelfTail = leTail env
+            && selfCall
+            && all (isScalarType . fst) lowered
+          call = if isSelfTail then ITail (ICall site) else ICall site
+      return (calRet cal, coerced ++ depthCode ++ [call])
+
+-- | Lower a direct call to a lambda-lifted local function. Free
+-- variables ride first (all boxed to @object@), then the declared
+-- parameters. Calling convention mirrors 'lowerKnownCall' (worker
+-- for depth-guarded self-recursion, wrapper otherwise; under- and
+-- over-application through 'Pap').
+lowerDirectLocal :: LEnv -> Ast.AstIdent -> [Ast.AstArg] -> LocalCallee
+  -> Lower (CilType, [CilInstr])
+lowerDirectLocal env fun args local = do
+  lowered <- mapM lowerArg args
+  -- Lambda-lifted signatures carry the captured free variables first;
+  -- a direct call supplies the declared arguments while the caller
+  -- reloads the captures from its own scope (the STG call leaves them
+  -- implicit). Calls from bindings that capture nothing behave
+  -- exactly as before.
+  freeVals <- mapM loadFreeVar (lcFreeVars local)
+  let wanteds = lcParams local
+      selfCall = identKey fun == leSelfKey env && lcDepth local
+      target = case (selfCall, lcWorker local) of
+        (True, Just worker) -> worker
+        _ -> lcMethod local
+      sigParams = if selfCall then wanteds ++ [TInt32] else wanteds
+      key = identKey fun
+      full = freeVals ++ lowered
+  if length freeVals > length wanteds
+    then throwL ("internal: lifted arity mismatch: " ++ key)
+    else case compare (length lowered) (length wanteds - length freeVals) of
+      LT -> case lcPapKey local of
+        Just papKey -> case Map.lookup papKey (lePaps env) of
+          Just tgt -> emitPap tgt full
+          Nothing -> throwL ("unknown Pap target: " ++ papKey)
+        Nothing -> throwL ("partial application of local function: " ++ key)
+      GT -> do
+        let (prefix, extra) = splitAt (length wanteds) full
+        coerced <- case zipWith coerceTo wanteds prefix of
           codes -> case sequence codes of
             Left err -> throwL err
             Right parts -> return (concat parts)
@@ -1803,47 +4300,251 @@ lowerLocalCall env fun args cal = do
             else return [ILdcI4 0]
           else return []
         let site = CallSite (leCode env) target False []
-              (calRet cal) sigParams
+              (lcRet local) sigParams
+        tmp <- freshSlot (lcRet local)
+        emitApply (length extra) (lcRet local,
+          coerced ++ depthCode ++ [ICall site, IStLoc tmp, ILdLoc tmp]) extra
+      EQ -> do
+        coerced <- case zipWith coerceTo wanteds full of
+          codes -> case sequence codes of
+            Left err -> throwL err
+            Right parts -> return (concat parts)
+        depthCode <- if selfCall
+          then if leHasDepth env
+            then return [ILdArg (leDepthIdx env), ILdcI4 1, IAdd]
+            else return [ILdcI4 0]
+          else return []
+        let site = CallSite (leCode env) target False []
+              (lcRet local) sigParams
             isSelfTail = leTail env
               && selfCall
-              && all (isScalarType . fst) lowered
+              && all (isScalarType . fst) full
             call = if isSelfTail then ITail (ICall site) else ICall site
-        return (calRet cal, coerced ++ depthCode ++ [call])
+        return (lcRet local, coerced ++ depthCode ++ [call])
 
--- | Build a 'Pap' value for an under-applied call (at most two
--- payload slots on Day 1; executing it awaits @Pap.Apply@).
-lowerPap :: [(CilType, [CilInstr])] -> Lower (CilType, [CilInstr])
-lowerPap lowered = do
-  when (length lowered > 2) (throwL "partial application of more than 2 arguments unsupported")
-  payloads <- mapM boxPayload lowered
-  let missing = replicate (2 - length lowered) [ILdNull]
-      tag = ILdcI4 (fromIntegral (length lowered) :: Int32)
-  return (TClass papRef, [tag] ++ concat (payloads ++ missing) ++ [INewObj papCtor])
+-- | Build a 'Pap' value for a lambda-lifted local in value position:
+-- the code plus the lifted free variables. The Pap construction guard
+-- rejects cyclic capture (@pap-cycle@) instead of looping forever.
+papForLocal :: String -> LocalCallee -> [(CilType, [CilInstr])]
+  -> Lower (CilType, [CilInstr])
+papForLocal key local freeVals = do
+  env <- askEnv
+  if key `elem` lePapStack env
+    then return (TObject, [ILdNull])
+    else do
+      let papKey = maybe ("local:" ++ key) id (lcPapKey local)
+      case Map.lookup papKey (lePaps env) of
+        Nothing -> throwL ("unknown Pap target: " ++ papKey)
+        Just tgt -> localEnv (\e -> e { lePapStack = key : lePapStack e })
+          (emitPap tgt freeVals)
+
+-- | Build a defunctionalized 'Pap': the per-assembly code plus a
+-- freshly allocated @object[]@ of canonically boxed captures.
+emitPap :: PapTarget -> [(CilType, [CilInstr])]
+  -> Lower (CilType, [CilInstr])
+emitPap tgt captured = do
+  Lower (\_ st -> Right ((), st { lsUsedPaps = Set.insert (papTargetCode tgt) (lsUsedPaps st) }))
+  boxed <- case mapM boxCanon captured of
+    Left err -> throwL err
+    Right parts -> return parts
+  arr <- buildSpillArray boxed
+  return (TClass papRef, [ILdcI4 (fromIntegral (papTargetCode tgt) :: Int32)]
+    ++ arr ++ [INewObj papCtor])
   where
-    boxPayload :: (CilType, [CilInstr]) -> Lower [CilInstr]
-    boxPayload arg = case coerceTo TObject arg of
+    buildSpillArray :: [[CilInstr]] -> Lower [CilInstr]
+    buildSpillArray parts = case buildSpill parts of
       Left err -> throwL err
       Right code -> return code
 
--- | Lower an external call. Day 1 knows exactly one external path:
--- console output (@writeLine@\/@putStrLn@ etc. applied to a string
--- literal), covering the hello kernel. Anything else is refused
--- with the callee name.
-lowerExternalCall :: Ast.AstIdent -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
-lowerExternalCall fun args =
-  case Ast.identName fun of
-    name | name `elem` ["writeLine", "WriteLine", "putStrLn", "putStr", "print"] ->
-      case args of
-        [single] -> do
-          (ty, code) <- lowerArg single
-          case ty of
-            TString -> return (TVoid, code ++ [ICall consoleSite])
-            _ -> throwL "console output needs a string argument"
-        _ -> throwL "console output needs exactly one argument"
-    other -> throwL ("unknown call target: " ++ other)
+-- | Per-assembly Pap application entry name for @k@ extra arguments
+-- (emitted into each code class by the Pap pre-pass; see
+-- 'lowerPapApplyMethods').
+papApplyName :: Int -> String
+papApplyName k = "PapApply" ++ show k
+
+-- | Apply a Pap value to @k@ extra arguments through the per-assembly
+-- @PapApplyK@ dispatch (switches on the code, checks the captured
+-- count, unboxes, calls, re-boxes; the default arm yields null).
+-- Extras are canonically boxed; the result rides 'TObject'.
+emitApply :: Int -> (CilType, [CilInstr]) -> [(CilType, [CilInstr])]
+  -> Lower (CilType, [CilInstr])
+emitApply k pap extras
+  | k > maxPapApply
+  , (e0 : rest) <- extras = do
+      mid <- emitApply 1 pap [e0]
+      emitApply (length rest) mid rest
+emitApply k (papTy, papCode) extras = do
+  papObj <- case coerceTo TObject (papTy, papCode) of
+    Left err -> throwL err
+    Right c -> return c
+  boxed <- case mapM boxCanon extras of
+    Left err -> throwL err
+    Right parts -> return parts
+  env <- askEnv
+  let site = CallSite (lePapHost env) (papApplyName k) False []
+        TObject (TObject : replicate k TObject)
+  return (TObject, papObj ++ concat boxed ++ [ICall site])
+
+-- | Pap targets in code order (deterministic switch emission).
+papTargets :: Map.Map String PapTarget -> [PapTarget]
+papTargets = sortOn papTargetCode . Map.elems
+
+-- | Maximum extra-argument count with a dedicated dispatch entry.
+-- The corpus needs up to six missing arguments.
+maxPapApply :: Int
+maxPapApply = 6
+
+-- | Emit the per-assembly @PapApplyK@ dispatch entries (@K = 0..6@):
+-- each switches on the Pap code, completes exact applications
+-- (unboxing captured and extra lanes per the target signature),
+-- rebuilds under-applied Paps with the extended capture, and yields
+-- null on over-application (known over-application never reaches
+-- here: direct callers use the GT arm). Locals are @total@ (captured
+-- plus extras), @code@, the rebuilt array, and the copy index.
+lowerPapApplyMethods :: [PapTarget] -> Either String [CilMethod]
+lowerPapApplyMethods targets =
+  mapM applyMethod [0 .. maxPapApply]
   where
-    consoleSite :: CallSite
-    consoleSite = CallSite sysConsole "WriteLine" False [] TVoid [TString]
+    applyMethod :: Int -> Either String CilMethod
+    applyMethod k = do
+      body <- dispatch k
+      return (CilMethod (papApplyName k) TObject params True True
+        False True methodLocals Nothing (body ++ [ILdNull, IRet]))
+      where
+        params = ("pap", TObject)
+          : [("x" ++ show i, TObject) | i <- [0 .. k - 1]]
+        methodLocals = [ CilLocal TInt32 False, CilLocal TInt32 False
+                       , CilLocal (TSzArray TObject) False
+                       , CilLocal TInt32 False ]
+    dispatch :: Int -> Either String [CilInstr]
+    dispatch k = do
+      arms <- mapM (targetArm k) (zip [0 ..] targets)
+      return ([ ILdArg 0, ILdFld papArgsSite, ILdLen, IConv ConvI4
+        , ILdcI4 (fromIntegral k :: Int32), IAdd, IStLoc 0
+        , ILdArg 0, ILdFld papCodeSite, IStLoc 1 ]
+        ++ concat arms)
+    targetArm :: Int -> (Int, PapTarget) -> Either String [CilInstr]
+    targetArm k (i, tgt) = do
+      body <- branch k tgt i
+      return ([ILdLoc 1, ILdcI4 (fromIntegral (papTargetCode tgt) :: Int32)
+        , IBeq lbl]
+        ++ [ILabel lbl] ++ body)
+      where
+        lbl = Label ("apply" ++ show k ++ "$t" ++ show i)
+    branch :: Int -> PapTarget -> Int -> Either String [CilInstr]
+    branch k tgt i = do
+      done <- complete k tgt
+      return ([ ILdLoc 0, ILdcI4 (fromIntegral plen :: Int32)
+        , IBeq (Label exact)
+        , ILdLoc 0, ILdcI4 (fromIntegral plen :: Int32)
+        , IBlt (Label under)
+        , ILdNull, IRet
+        , ILabel (Label under) ]
+        ++ rebuild k code
+        ++ [ ILabel (Label exact) ] ++ done)
+      where
+        code = papTargetCode tgt
+        plen = targetArity tgt
+        exact = "apply" ++ show k ++ "$t" ++ show i ++ "$e"
+        under = "apply" ++ show k ++ "$t" ++ show i ++ "$u"
+    targetArity :: PapTarget -> Int
+    targetArity (PapTop _ _ params _ _ _) = length params
+    targetArity (PapLocal _ _ params _ _ _) = length params
+    targetArity (PapExt _ n _ _ _) = n
+    -- | Rebuild @Pap(code, captured ++ extras)@: copy the captured
+    -- lanes, then store each extra at its extended index.
+    rebuild :: Int -> Int -> [CilInstr]
+    rebuild k code =
+      [ ILdLoc 0, INewArr TObject, IStLoc 2
+      , ILdcI4 0, IStLoc 3
+      , ILabel (Label loop)
+      , ILdLoc 3, ILdLoc 0, ILdcI4 (fromIntegral k :: Int32), ISub
+      , IBge (Label done)
+      , ILdLoc 2, ILdLoc 3
+      , ILdArg 0, ILdFld papArgsSite, ILdLoc 3, ILdElem ElemRef
+      , IStElem ElemRef
+      , ILdLoc 3, ILdcI4 1, IAdd, IStLoc 3
+      , IBr (Label loop)
+      , ILabel (Label done) ]
+        ++ concat
+          [ [ ILdLoc 2, ILdLoc 0
+            , ILdcI4 (fromIntegral (k - j) :: Int32), ISub
+            , ILdArg (fromIntegral (j + 1) :: Word32), IStElem ElemRef ]
+          | j <- [0 .. k - 1] ]
+        ++ [ ILdcI4 (fromIntegral code :: Int32), ILdLoc 2
+           , INewObj papCtor, IRet ]
+      where
+        loop = "apply" ++ show k ++ "$u" ++ show code ++ "$loop"
+        done = "apply" ++ show k ++ "$u" ++ show code ++ "$done"
+    -- | Complete an exact application: load captured lanes from the
+    -- array plus extras from the arguments (the split is static here
+    -- because @total == plen@), unbox per the target signature,
+    -- call, and re-box.
+    complete :: Int -> PapTarget -> Either String [CilInstr]
+    complete k tgt = do
+      loads <- concat <$> mapM (uncurry loadLane) (zip [0 ..] params)
+      let call = loads ++ [ICall site]
+      case ret of
+        TVoid -> Right (call ++ [ILdNull, IRet])
+        _ -> do
+          packed <- boxToObject (ret, call)
+          Right (packed ++ [IRet])
+      where
+        (method, params, ret) = case tgt of
+          PapTop _ m ps r _ _ -> (m, ps, r)
+          PapLocal _ m ps r _ _ -> (m, ps, r)
+          PapExt key n r _ _ ->
+            ("ext_" ++ sanitizeName key, replicate n TObject, r)
+        -- The dispatch may live in any module class, but the call
+        -- targets the declaring module's home class.
+        site = CallSite (papTargetHome tgt) method False [] ret params
+        captured = length params - k
+        loadLane :: Int -> CilType -> Either String [CilInstr]
+        loadLane j ty
+          | j < captured = unboxTo ty
+              [ ILdArg 0, ILdFld papArgsSite
+              , ILdcI4 (fromIntegral j :: Int32), ILdElem ElemRef ]
+          | otherwise = unboxTo ty
+              [ILdArg (fromIntegral (j - captured + 1) :: Word32)]
+
+-- | Lower an exact-arity external call to its per-arity typed stub
+-- ('ext_<name>__<arity>' in the code class). The declared external
+-- arity omits dictionary arguments at call sites, so stubs key on
+-- the observed arity; each stub returns its declared result type.
+lowerExtCall :: LEnv -> Ast.AstIdent -> [Ast.AstArg] -> Callee
+  -> Lower (CilType, [CilInstr])
+lowerExtCall _env fun args cal = do
+  lowered <- mapM lowerArg args
+  let wanteds = calParams cal
+  if length lowered /= length wanteds
+    then throwL ("external arity mismatch: " ++ Ast.identName fun)
+    else do
+      coerced <- case zipWith coerceTo wanteds lowered of
+        codes -> case sequence codes of
+          Left err -> throwL err
+          Right parts -> return (concat parts)
+      let site = CallSite (calHome cal) (calWrapper cal) False []
+            (calRet cal) wanteds
+      return (calRet cal, coerced ++ [ICall site])
+
+-- | Lower a higher-order call whose target is not a known callee,
+-- external, or local (a parameter or @let@-bound function value): the
+-- value must be a 'Pap' by construction, so dispatch through the
+-- per-assembly 'PapApplyK'. Scalar-typed values in call position are
+-- refused.
+lowerHigherOrder :: LEnv -> Ast.AstIdent -> [Ast.AstArg]
+  -> Lower (CilType, [CilInstr])
+lowerHigherOrder _ fun args = do
+  -- 'varRef' resolves parameters and @let@ slots and refuses genuinely
+  -- unbound names; the value must be a 'Pap' by construction.
+  funVal <- lowerArg (Ast.AstVar fun)
+  case fst funVal of
+    TObject -> return ()
+    TClass _ -> return ()
+    _ -> throwL ("higher-order call of scalar value: "
+      ++ Ast.identName fun)
+  lowered <- mapM lowerArg args
+  emitApply (length lowered) funVal lowered
 
 -- | Lower a case split by its alternative type: 'PrimAlt' compares
 -- integer tags down a 'Beq' chain, 'AlgAlt' switches on the 'ConData'
@@ -1858,106 +4559,208 @@ lowerExternalCall fun args =
 -- 'varRef'.
 lowerCase :: Ast.AstExpr -> Ast.AstBinder -> Ast.AstAltType
   -> [Ast.AstAlt] -> Lower (CilType, [CilInstr])
-lowerCase scrut binder altType alts = case altType of
-  Ast.PrimAlt _ -> lowerPrimCase scrut binder alts
-  Ast.AlgAlt tycon -> lowerDataCase scrut binder tycon alts
-  Ast.MultiAlt _ -> lowerMultiCase scrut binder alts
-  Ast.PolyAlt -> lowerPolyCase scrut binder alts
+lowerCase scrut binder altType alts =
+  withCaseCtx binder altType alts (dispatch altType)
+  where
+    dispatch (Ast.PrimAlt _) = lowerPrimCase scrut binder alts
+    dispatch (Ast.AlgAlt tycon) = lowerDataCase scrut binder tycon alts
+    dispatch (Ast.MultiAlt _) = lowerMultiCase scrut binder alts
+    dispatch Ast.PolyAlt = lowerPolyCase scrut binder alts
 
 -- | Lower a primitive tag-switch case: the scrutinee is evaluated
 -- once to an integer tag and compared down a 'Beq' chain. A missing
 -- default falls back to the type-default null (see 'lowerCase').
+unifyCaseTypes :: [CilType] -> CilType
+unifyCaseTypes raw = case filter (/= TVoid) raw of
+  [] -> TVoid
+  (t : ts) -> foldl step t ts
+  where
+    step a b
+      | a == b = a
+      | (a == TInt32 && b == TInt64) || (a == TInt64 && b == TInt32) = TInt64
+      | otherwise = TObject
+
+isWiredUnboxedTuple :: Ast.AstIdent -> Bool
+isWiredUnboxedTuple con =
+  let nm = Ast.identName con
+   in nm == "MkSolo#" || nm == "(##)" || ("(#" `isPrefixOf` nm && "#)" `isSuffixOf` nm)
+
 lowerPrimCase :: Ast.AstExpr -> Ast.AstBinder -> [Ast.AstAlt]
   -> Lower (CilType, [CilInstr])
 lowerPrimCase scrut binder alts = do
   env <- askEnv
-  (sty, scode) <- localEnv (\e -> e { leTail = False }) (lowerExpr scrut)
-  slot <- freshSlot sty
-  bindVar (identKey (Ast.binderIdent binder)) (slot, sty)
-  let bound = scode ++ [IStLoc slot, ILdLoc slot]
-  isInt <- case sty of
-    TInt32 -> return True
-    TInt64 -> return True
-    TObject -> return False
-    TClass _ -> return False
-    _ -> throwL "case scrutinee must have an integer tag"
-  let objBind = not isInt
+  (sty0, scode0) <- localEnv (\e -> e { leTail = False }) (lowerExpr scrut)
   let (litAlts, defAlts) = partitionAlts alts
   when (length defAlts > 1) (throwL ("duplicate default alternative in "
     ++ leSelfKey env ++ " case " ++ Ast.identName (Ast.binderIdent binder)
     ++ " alts=" ++ show (map altConName alts)))
-  -- | An object scrutinee with exactly one default arm is a
-  -- strictness bind (the shape real producers emit for state
-  -- tokens): the binder is already bound above, so just continue.
-  when (objBind && (not (null litAlts) || length defAlts /= 1))
-    (throwL "case scrutinee must have an integer tag")
-  litArms <- mapM (litArm sty) litAlts
-  endL <- freshLabel "case$end"
-  defL <- freshLabel "case$default"
-  (defTy, defCode) <- case defAlts of
-    (d : _) -> lowerAltBody d
-    [] -> return (TObject, [ILdNull])
-  armCodes <- mapM (lowerCheckedArm defTy endL) litArms
-  let dispatch
-        | objBind = []
-        | otherwise = bound
-            ++ concatMap (\(lbl, cmp, _) -> [IDup] ++ cmp ++ [IBeq lbl]) litArms
-            ++ [IBr defL]
-      suffix
-        | objBind = defCode
-        | otherwise = dispatch ++ concat armCodes
-            ++ [ILabel defL, IPop] ++ defCode ++ [IBr endL]
-            ++ [ILabel endL, INop]
-  if objBind
-    then return (defTy, scode ++ [IStLoc slot] ++ suffix)
-    else return (defTy, suffix)
+  let (sty1, scode1) = if sty0 == TVoid then (TObject, scode0 ++ [ILdNull]) else (sty0, scode0)
+  (sty, scode) <- case (not (null litAlts), sty1) of
+    (True, TObject) -> case coerceTo TInt64 (sty1, scode1) of
+      Right c -> return (TInt64, c)
+      Left _ -> throwL "case scrutinee must have an integer tag"
+    (True, TClass _) -> case coerceTo TInt64 (sty1, scode1) of
+      Right c -> return (TInt64, c)
+      Left _ -> throwL "case scrutinee must have an integer tag"
+    _ -> return (sty1, scode1)
+  slot <- freshSlot sty
+  wantBinderTy <- either (const (return sty)) return (binderType binder)
+  if wantBinderTy /= sty && wantBinderTy /= TVoid
+    then case coerceTo wantBinderTy (sty, [ILdLoc slot]) of
+      Right bc -> do
+        bSlot <- freshSlot wantBinderTy
+        bindVar (identKey (Ast.binderIdent binder)) (bSlot, wantBinderTy)
+        primBody slot sty (scode ++ [IStLoc slot] ++ bc ++ [IStLoc bSlot]) litAlts defAlts
+      Left _ -> do
+        bindVar (identKey (Ast.binderIdent binder)) (slot, sty)
+        primBody slot sty (scode ++ [IStLoc slot]) litAlts defAlts
+    else do
+      bindVar (identKey (Ast.binderIdent binder)) (slot, sty)
+      primBody slot sty (scode ++ [IStLoc slot]) litAlts defAlts
+  where
+    primBody slot sty storePrefix litAlts defAlts = do
+      let bound = storePrefix ++ [ILdLoc slot]
+      let isInt = sty == TInt32 || sty == TInt64
+          objBind = not isInt
+      when (objBind && (not (null litAlts) || length defAlts /= 1))
+        (throwL "case scrutinee must have an integer tag")
+      litArms <- mapM (litArm sty) litAlts
+      endL <- freshLabel "case$end"
+      defL <- freshLabel "case$default"
+      (defTy0, defCode0) <- case defAlts of
+        (d : _) -> lowerAltBody d
+        [] -> return (TVoid, [])
+      loweredArms <- mapM (\(lbl, cmp, alt) -> do (ty, code) <- lowerAltBody alt; return (lbl, cmp, ty, code)) litArms
+      let caseTy =
+            let cand = unifyCaseTypes ([defTy0 | not (null defAlts)] ++ [ty | (_, _, ty, _) <- loweredArms])
+             in if cand == TVoid && null defAlts && null loweredArms then TObject else cand
+      defCode <- case coerceTo caseTy (defTy0, defCode0) of
+        Left _ -> throwL ("case arm type mismatch: have " ++ show defTy0 ++ ", want " ++ show caseTy)
+        Right c -> return c
+      armCodes <- mapM (\(lbl, _cmp, ty, code) ->
+        case coerceTo caseTy (ty, code) of
+          Left _ -> throwL ("case arm type mismatch: have " ++ show ty ++ ", want " ++ show caseTy)
+          Right c -> return ([ILabel lbl, IPop] ++ c ++ [IBr endL])) loweredArms
+      let dispatch
+            | objBind = []
+            | otherwise = bound
+                ++ concatMap (\(lbl, cmp, _, _) -> [IDup] ++ cmp ++ [IBeq lbl]) loweredArms
+                ++ [IBr defL]
+          suffix
+            | objBind = defCode
+            | otherwise = dispatch ++ concat armCodes
+                ++ [ILabel defL, IPop] ++ defCode ++ [IBr endL]
+                ++ [ILabel endL, INop]
+      if objBind
+        then return (caseTy, storePrefix ++ suffix)
+        else return (caseTy, suffix)
 
 -- | Lower an algebraic case: switch on the 'ConData' tag and project
 -- each arm's payload lanes into its binders. Missing defaults fall
--- back to the type-default null (see 'lowerCase').
+-- back to the type-default null (see 'lowerCase'). Tuple arms are
+-- structural (the nested carrier stores no tag): a lone tuple arm
+-- group takes the value directly; mixing tuple arms with tagged arms
+-- is refused. An integer scrutinee dispatches on the value itself
+-- (the @dataToTag#@-inlined shape); projecting binders out of an
+-- integer is refused.
 lowerDataCase :: Ast.AstExpr -> Ast.AstBinder -> Ast.AstIdent
   -> [Ast.AstAlt] -> Lower (CilType, [CilInstr])
 lowerDataCase scrut binder _tycon alts = do
   env <- askEnv
   (sty, scode) <- localEnv (\e -> e { leTail = False }) (lowerExpr scrut)
+  -- An erased-state scrutinee (a stateful primop returning 'TVoid',
+  -- cased on the 0-lane unboxed unit @(# #)@): the effect code runs
+  -- for its effects and the lone 0-binder arm continues. The state
+  -- binder carries no runtime content, so it is bound to null.
   case sty of
-    TObject -> return ()
-    TClass _ -> return ()
-    _ -> throwL "case scrutinee must be an object"
-  slot <- freshSlot TObject
-  bindVar (identKey (Ast.binderIdent binder)) (slot, TObject)
-  objCode <- case coerceTo TObject (sty, scode) of
-    Left err -> throwL err
-    Right c -> return c
-  let (dataAlts, defAlts) = partitionData alts
-  when (length defAlts > 1) (throwL "duplicate default alternative")
-  dataArms <- mapM (dataArm env) dataAlts
-  endL <- freshLabel "data$end"
-  defL <- freshLabel "data$default"
-  rawArms <- mapM (lowerDataArmRaw slot) dataArms
-  (caseTy, defCode) <- case defAlts of
-    (d : _) -> lowerAltBody d
-    [] -> do
-      let inferred = unifyArmTypes [ty | (_, ty, _) <- rawArms]
-      return (inferred, stubBody inferred)
-  armCodes <- mapM (finishDataArm caseTy endL) rawArms
-  let dispatch = objCode ++ [IStLoc slot]
-        ++ concatMap (\(lbl, tag, _, _) ->
-            [ ILdLoc slot, ILdFld conDataTagSite
-            , ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
-        ++ [IBr defL]
-  return (caseTy, dispatch ++ concat armCodes
-    ++ [ILabel defL] ++ defCode ++ [IBr endL]
-    ++ [ILabel endL, INop])
+    TVoid -> dataVoid scode
+    _ -> dataNonVoid env sty scode
   where
-    unifyArmTypes :: [CilType] -> CilType
-    unifyArmTypes [] = TObject
-    unifyArmTypes [t] = case t of
-      TClass _ -> TObject
-      other -> other
-    unifyArmTypes (t : ts) =
-      let u = unifyArmTypes ts
-       in if t == u then t else TObject
+    -- | A void scrutinee pairs no lanes: accept the single 0-binder
+    -- arm (a default or the @(# #)@ unit constructor) and continue.
+    dataVoid :: [CilInstr] -> Lower (CilType, [CilInstr])
+    dataVoid scode = do
+      (arm, binders) <- case alts of
+        [single@(Ast.AstAlt Ast.DefaultAlt bs _)] -> return (single, bs)
+        [single@(Ast.AstAlt (Ast.DataAlt con) bs _)] -> do
+          env <- askEnv
+          case Map.lookup (conKey con) (leCons env) of
+            Just (ConTuple _ _) -> return (single, bs)
+            Nothing | isWiredUnboxedTuple con -> return (single, bs)
+            _ -> return (single, bs)
+        (single@(Ast.AstAlt _ bs _) : _) -> return (single, bs)
+        [] -> throwL "unsupported case scrutinee"
+      slot <- freshSlot TObject
+      bindVar (identKey (Ast.binderIdent binder)) (slot, TObject)
+      bindPrefixes <- fmap concat $ mapM (\b -> do
+        want <- either throwL return (binderType b)
+        let bSlotTy = if want == TVoid then TObject else want
+        bSlot <- freshSlot bSlotTy
+        bindVar (identKey (Ast.binderIdent b)) (bSlot, bSlotTy)
+        return (defaultFor bSlotTy ++ [IStLoc bSlot])) binders
+      (defTy, defCode) <- lowerAltBody arm
+      return (defTy, scode ++ [ILdNull, IStLoc slot] ++ bindPrefixes ++ defCode)
+    dataNonVoid env sty scode = do
+      intScrut <- case sty of
+        TObject -> return False
+        TClass _ -> return False
+        TInt32 -> return True
+        TInt64 -> return True
+        _ -> throwL "case scrutinee must be an object"
+      let slotTy = if intScrut then sty else TObject
+      slot <- freshSlot slotTy
+      bindVar (identKey (Ast.binderIdent binder)) (slot, slotTy)
+      objCode <- case coerceTo slotTy (sty, scode) of
+        Left err -> throwL err
+        Right c -> return c
+      let (dataAlts, defAlts) = partitionData alts
+      when (length defAlts > 1) (throwL "duplicate default alternative")
+      dataArms <- mapM (dataArm env) dataAlts
+      let (tupArms, tagArms) =
+            partition (\(_, tag, _, _) -> tag == -1) dataArms
+      when (not (null tupArms) && not (null tagArms))
+        (throwL "mixed tuple and tagged data alternatives")
+      when (length (nub (map (length . projOf) tupArms)) > 1)
+        (throwL "multiple tuple arities need arity dispatch")
+      when (intScrut && not (null tupArms))
+        (throwL "tuple alternative over integer scrutinee")
+      mapM_ (checkIntArm intScrut) tagArms
+      endL <- freshLabel "data$end"
+      defL <- freshLabel "data$default"
+      (defTy0, defCode0) <- case defAlts of
+        (d : _) -> lowerAltBody d
+        [] -> return (TVoid, [])
+      rawArms <- mapM (lowerDataArmRaw slot) dataArms
+      let caseTy =
+            let cand = unifyCaseTypes ([defTy0 | not (null defAlts)] ++ [ty | (_, _, ty, _) <- rawArms])
+             in if cand == TVoid && null defAlts && null rawArms then TObject else cand
+      defCode <- case coerceTo caseTy (defTy0, defCode0) of
+        Left _ -> throwL ("case arm type mismatch: have " ++ show defTy0 ++ ", want " ++ show caseTy)
+        Right c -> return c
+      armCodes <- mapM (\(lbl, prefixes, ty, code) ->
+        case coerceTo caseTy (ty, code) of
+          Left _ -> throwL ("case arm type mismatch: have " ++ show ty ++ ", want " ++ show caseTy)
+          Right c -> return ([ILabel lbl] ++ prefixes ++ c ++ [IBr endL])) rawArms
+      let tagOf = if intScrut then [ILdLoc slot]
+                  else [ILdLoc slot, ILdFld conDataTagSite]
+          dispatch
+            | not (null tupArms) = objCode ++ [IStLoc slot]
+                ++ [IBr (case tupArms of
+                    (firstArm : _) -> armLabel firstArm
+                    [] -> defL)]
+            | otherwise = objCode ++ [IStLoc slot]
+                ++ concatMap (\(lbl, tag, _, _) ->
+                    tagOf ++ [ILdcI4 (fromInteger tag), IBeq lbl]) dataArms
+                ++ [IBr defL]
+      return (caseTy, dispatch ++ concat armCodes
+        ++ [ILabel defL] ++ defCode ++ [IBr endL]
+        ++ [ILabel endL, INop])
+      where
+        armLabel (lbl, _, _, _) = lbl
+        projOf (_, _, projs, _) = projs
+        checkIntArm isInt (_, _, projs, _) =
+          when (isInt && not (null projs))
+            (throwL "cannot project binders out of an integer scrutinee")
 
 -- | Split alternatives into @(data arms, default arms)@: literal arms
 -- in an algebraic case are refused at arm resolution.
@@ -1970,19 +4773,45 @@ partitionData = foldr step ([], [])
       Ast.DataAlt _ -> (alt : datas, defs)
       Ast.LitAlt _ -> (alt : datas, defs)
 
+-- | Projection source for one case binder: a direct 'ConData'
+-- lane, a boxed spill slot in @ConData.rest@, or a positional lane of
+-- a right-nested @ValueTuple2@ (tuple arms).
+data ProjSrc
+  = ProjDirect FieldRefSite
+  | ProjSpill Int
+  | ProjTup Int
+  deriving (Eq, Show)
+
 -- | Resolve one data arm: branch label, constructor tag, per-binder
--- lane projections, and the alternative body.
+-- projections, and the alternative body. Spill lanes project out of
+-- @ConData.rest@; unboxed sums match by tag with object payloads;
+-- unboxed tuples are structural (no tag is stored in the nested
+-- carrier), so tuple arms carry tag @-1@ and bypass tag dispatch.
 dataArm :: LEnv -> Ast.AstAlt
-  -> Lower (Label, Integer, [(FieldRefSite, Ast.AstBinder)], Ast.AstAlt)
+  -> Lower (Label, Integer, [(ProjSrc, Ast.AstBinder)], Ast.AstAlt)
 dataArm env alt@(Ast.AstAlt con binders _) = case con of
   Ast.DataAlt conIdent -> do
     let key = conKey conIdent
     shape <- case Map.lookup key (leCons env) of
-      Nothing -> throwL ("unknown constructor: " ++ key)
+      Nothing
+        | isWiredUnboxedTuple conIdent -> return (ConTuple 1 (length binders))
+        | otherwise -> throwL ("unknown constructor: " ++ key)
       Just s -> return s
     case shape of
-      ConTuple _ ->
-        throwL ("unsupported unboxed data alternative: " ++ key)
+      ConTuple _ n
+        | length binders == n -> do
+            lbl <- freshLabel "data$arm"
+            return (lbl, -1, zip (map ProjTup [1 .. n]) binders, alt)
+        | otherwise ->
+            throwL ("constructor field count mismatch: " ++ key)
+      ConSum tag n
+        | length binders /= n ->
+            throwL ("constructor field count mismatch: " ++ key)
+        | otherwise -> do
+            lbl <- freshLabel "data$arm"
+            let sites = map ProjDirect (take n conDataRLanes)
+                  ++ map ProjSpill (take (max 0 (n - 8)) [0 ..])
+            return (lbl, tag, zip sites binders, alt)
       ConFields tag reps
         | length binders /= length reps ->
             throwL ("constructor field count mismatch: " ++ key)
@@ -1994,66 +4823,92 @@ dataArm env alt@(Ast.AstAlt con binders _) = case con of
               Left err -> throwL err
               Right ls -> return ls
             lbl <- freshLabel "data$arm"
-            return (lbl, tag, zip (zipWith laneSite lanes reps) binders, alt)
+            return (lbl, tag, zip (map laneSite lanes) binders, alt)
   Ast.LitAlt _ -> throwL "unsupported case scrutinee"
   Ast.DefaultAlt -> throwL "unsupported case scrutinee"
   where
-    laneSite :: ConLane -> Ast.AstRep -> FieldRefSite
-    laneSite (LaneX i) _ = conDataXLanes !! i
-    laneSite LaneD _ = conDataDLane
-    laneSite (LaneR i) _ = conDataRLanes !! i
+    laneSite :: ConLane -> ProjSrc
+    laneSite (LaneX i) = ProjDirect (conDataXLanes !! i)
+    laneSite LaneD = ProjDirect conDataDLane
+    laneSite (LaneR i) = ProjDirect (conDataRLanes !! i)
+    laneSite (LaneS k) = ProjSpill k
 
--- | Lower one data arm into @(label, bodyTy, prefixes ++ bodyCode)@
--- and then coerce to the unified case result type.
+-- | Lower one data arm's projections plus body before case-result unification.
 lowerDataArmRaw :: Word32
-  -> (Label, Integer, [(FieldRefSite, Ast.AstBinder)], Ast.AstAlt)
-  -> Lower (Label, CilType, [CilInstr])
+  -> (Label, Integer, [(ProjSrc, Ast.AstBinder)], Ast.AstAlt)
+  -> Lower (Label, [CilInstr], CilType, [CilInstr])
 lowerDataArmRaw slot (lbl, _tag, projs, alt) = do
-  prefixes <- mapM project projs
+  prefixes <- case projs of
+    (ProjTup _ , _) : _ -> do
+      let binders = map snd projs
+      tupleProj slot binders
+    _ -> concat <$> mapM project projs
   (ty, code) <- case alt of
     Ast.AstAlt _ _ body -> lowerExpr body
-  return (lbl, ty, concat prefixes ++ code)
+  return (lbl, prefixes, ty, code)
   where
-    project :: (FieldRefSite, Ast.AstBinder) -> Lower [CilInstr]
-    project (site, binder) = do
-      rep <- case Ast.binderReps binder of
-        [rep] -> return rep
-        _ -> throwL ("case binder type mismatch: "
-          ++ Ast.identName (Ast.binderIdent binder))
-      want <- case repType rep of
+    -- | Positional projection shared with 'lowerMultiCase'.
+    tupleProj :: Word32 -> [Ast.AstBinder] -> Lower [CilInstr]
+    tupleProj node binders = case binders of
+      [] -> return []
+      [b] -> projectTup node valueTuple2Item1 b
+      (b1 : rest) -> do
+        first <- projectTup node valueTuple2Item1 b1
+        deeper <- walkTup node rest
+        return (first ++ deeper)
+    walkTup :: Word32 -> [Ast.AstBinder] -> Lower [CilInstr]
+    walkTup _ [] = return []
+    walkTup node [b] = projectTup node valueTuple2Item2 b
+    walkTup node (b : rest) = do
+      next <- freshSlot TObject
+      here <- projectTup next valueTuple2Item1 b
+      deeper <- walkTup next rest
+      return ([ILdLoc node, ILdFld valueTuple2Item2, IStLoc next]
+        ++ here ++ deeper)
+    projectTup :: Word32 -> FieldRefSite -> Ast.AstBinder
+      -> Lower [CilInstr]
+    projectTup node site binder = do
+      want <- case binderType binder of
         Left err -> throwL err
         Right ty -> return ty
-      have <- case want of
-        TInt64 -> return TInt64
-        TInt32 -> return TInt32
-        TFloat64 -> return TFloat64
-        TObject -> return TObject
-        TClass _ -> return TObject
-        _ -> throwL ("case binder type mismatch: "
+      got <- case unboxTo want [] of
+        Left _ -> throwL ("case binder type mismatch: "
           ++ Ast.identName (Ast.binderIdent binder))
-      got <- case coerceLane have (frFieldType site) of
+        Right ins -> return ins
+      local <- freshSlot want
+      bindVar (identKey (Ast.binderIdent binder)) (local, want)
+      return ([ILdLoc node, ILdFld site] ++ got ++ [IStLoc local])
+    project :: (ProjSrc, Ast.AstBinder) -> Lower [CilInstr]
+    project (ProjTup _, _) =
+      throwL "internal: tuple projection escaped its arm"
+    project (site, binder) = do
+      want <- case binderType binder of
+        Left err -> throwL err
+        Right ty -> return ty
+      (have, load) <- case site of
+        ProjDirect fr -> return (frFieldType fr, [ILdLoc slot, ILdFld fr])
+        ProjSpill k -> return (TObject,
+          [ILdLoc slot, ILdFld conDataRestSite
+          , ILdcI4 (fromIntegral k :: Int32), ILdElem ElemRef])
+      got <- case coerceLane want have of
         Left err -> throwL err
         Right c -> return c
       local <- freshSlot want
       bindVar (identKey (Ast.binderIdent binder)) (local, want)
-      return ([ILdLoc slot, ILdFld site] ++ got ++ [IStLoc local])
+      return (load ++ got ++ [IStLoc local])
     -- | The lane value rides the field type; coerce to the binder.
+    -- Spill lanes ('TObject', canonically boxed) unbox through
+    -- 'unboxTo'; direct lanes keep their exact legacy paths.
     coerceLane :: CilType -> CilType -> Either String [CilInstr]
     coerceLane TInt64 TInt64 = Right []
     coerceLane TInt32 TInt64 = Right [IConv ConvI4]
     coerceLane TFloat64 TFloat64 = Right []
     coerceLane TObject TObject = Right []
+    coerceLane want TObject = unboxTo want []
     coerceLane want have
       | want == have = Right []
       | otherwise = Left ("case binder type mismatch: lane holds "
           ++ show have ++ ", binder wants " ++ show want)
-
-finishDataArm :: CilType -> Label -> (Label, CilType, [CilInstr]) -> Lower [CilInstr]
-finishDataArm wantTy endL (lbl, ty, code) = do
-  coerced <- case coerceTo wantTy (ty, code) of
-    Left _ -> throwL "case arm type mismatch"
-    Right c -> return c
-  return ([ILabel lbl] ++ coerced ++ [IBr endL])
 
 -- | Name an alternative constructor for diagnostics.
 altConName :: Ast.AstAlt -> String
@@ -2110,18 +4965,6 @@ litArm sty alt@(Ast.AstAlt con _ _) = case con of
 lowerAltBody :: Ast.AstAlt -> Lower (CilType, [CilInstr])
 lowerAltBody (Ast.AstAlt _ _ body) = lowerExpr body
 
--- | Lower one literal arm and check it against the case result type,
--- then emit @label, pop tag, body, br end@. The leading 'IPop'
--- discards the scrutinee copy, so every path joins balanced. The body
--- coerces to the case type.
-lowerCheckedArm :: CilType -> Label -> (Label, [CilInstr], Ast.AstAlt) -> Lower [CilInstr]
-lowerCheckedArm wantTy endL (lbl, _tag, alt) = do
-  (ty, code) <- lowerAltBody alt
-  coerced <- case coerceTo wantTy (ty, code) of
-    Left _ -> throwL "case arm type mismatch"
-    Right c -> return c
-  return ([ILabel lbl, IPop] ++ coerced ++ [IBr endL])
-
 -- | Lower an unboxed-tuple case: project the 'ValueTuple2' lanes
 -- positionally into the arm binders. Missing defaults fall back to
 -- the type-default null (see 'lowerCase'). Real GHC names the single
@@ -2132,90 +4975,243 @@ lowerMultiCase :: Ast.AstExpr -> Ast.AstBinder -> [Ast.AstAlt]
 lowerMultiCase scrut binder alts = do
   (sty, scode) <- localEnv (\e -> e { leTail = False }) (lowerExpr scrut)
   case sty of
-    TObject -> return ()
-    TClass _ -> return ()
+    TObject -> multiObject sty scode
+    TClass _ -> multiObject sty scode
+    TInt32 -> multiScalar sty scode
+    TInt64 -> multiScalar sty scode
+    TFloat64 -> multiScalar sty scode
+    -- An erased-state scrutinee (a stateful primop returning 'TVoid',
+    -- cased on the 0-lane unboxed unit @(# #)@): the effect code runs
+    -- for its effects and the lone 0-binder arm continues. The state
+    -- binder carries no runtime content, so it is bound to null.
+    TVoid -> multiVoid scode
     _ -> throwL "case scrutinee must be an object"
-  slot <- freshSlot TObject
-  bindVar (identKey (Ast.binderIdent binder)) (slot, TObject)
-  objCode <- case coerceTo TObject (sty, scode) of
-    Left err -> throwL err
-    Right c -> return c
-  arm <- case alts of
-    [single@(Ast.AstAlt Ast.DefaultAlt binders _)] -> return (single, binders)
-    [single@(Ast.AstAlt (Ast.DataAlt con) binders _)] -> do
-      -- Real GHC names the unboxed tuple constructor ('(#,#)',
-      -- 'MkSolo#', '(##)') instead of a default: accept the arm when
-      -- the constructor table confirms the unboxed shape and the
-      -- binder count matches its arity.
-      env <- askEnv
-      case Map.lookup (conKey con) (leCons env) of
-        Just (ConTuple n)
-          | length binders == n -> return (single, binders)
-        _ -> throwL "unsupported multi case"
-    [_] -> throwL "unsupported multi case"
-    _ -> throwL "unsupported multi case"
-  when (length (snd arm) > 2)
-    (throwL ("unsupported multi arity: "
-      ++ show (length (snd arm))))
-  endL <- freshLabel "multi$end"
-  prefixes <- mapM (multiProject slot) (zip [1 ..] (snd arm))
-  (defTy, defCode) <- lowerAltBody (fst arm)
-  return (defTy, objCode ++ [IStLoc slot]
-    ++ concat prefixes ++ defCode ++ [IBr endL]
-    ++ [ILabel endL, INop])
   where
-    multiProject :: Word32 -> (Int, Ast.AstBinder) -> Lower [CilInstr]
-    multiProject slot (lane, laneBinder) = do
-      let laneName = Ast.identName (Ast.binderIdent laneBinder)
-      rep <- case Ast.binderReps laneBinder of
-        [rep] -> return rep
-        _ -> throwL ("case binder type mismatch: " ++ laneName)
-      want <- case repType rep of
+    -- | A void scrutinee pairs no lanes: bind any arm binders to their
+    -- typed defaults and continue.
+    multiVoid :: [CilInstr] -> Lower (CilType, [CilInstr])
+    multiVoid scode = do
+      (arm, binders) <- case alts of
+        [single@(Ast.AstAlt Ast.DefaultAlt bs _)] -> return (single, bs)
+        [single@(Ast.AstAlt (Ast.DataAlt con) bs _)] -> do
+          env <- askEnv
+          case Map.lookup (conKey con) (leCons env) of
+            Just (ConTuple _ _) -> return (single, bs)
+            Nothing | isWiredUnboxedTuple con -> return (single, bs)
+            _ -> throwL "unsupported multi case"
+        _ -> throwL "unsupported multi case"
+      slot <- freshSlot TObject
+      bindVar (identKey (Ast.binderIdent binder)) (slot, TObject)
+      bindPrefixes <- fmap concat $ mapM (\b -> do
+        want <- either throwL return (binderType b)
+        let bSlotTy = if want == TVoid then TObject else want
+        bSlot <- freshSlot bSlotTy
+        bindVar (identKey (Ast.binderIdent b)) (bSlot, bSlotTy)
+        return (defaultFor bSlotTy ++ [IStLoc bSlot])) binders
+      (defTy, defCode) <- lowerAltBody arm
+      return (defTy, scode ++ [ILdNull, IStLoc slot] ++ bindPrefixes ++ defCode)
+    -- | An object scrutinee rides the 'ValueTuple2' carrier: project
+    -- its lanes positionally into the arm binders. When the scrutinee
+    -- evaluates to an unwrapped 'HsExn' carrier, short-circuit past
+    -- the continuation so raised/surfaced exceptions unwind cleanly.
+    multiObject :: CilType -> [CilInstr] -> Lower (CilType, [CilInstr])
+    multiObject sty scode = do
+      slot <- freshSlot TObject
+      bindVar (identKey (Ast.binderIdent binder)) (slot, TObject)
+      objCode <- case coerceTo TObject (sty, scode) of
         Left err -> throwL err
-        Right ty -> return ty
-      let site = if lane == 1 then valueTuple2Item1 else valueTuple2Item2
-      got <- case want of
-        TInt64 -> return [IUnboxAny TInt64]
-        TInt32 -> return [IUnboxAny TInt64, IConv ConvI4]
-        TFloat64 -> return [IUnboxAny TFloat64]
-        TObject -> return []
-        TClass _ -> return []
-        _ -> throwL ("case binder type mismatch: " ++ laneName)
-      local <- freshSlot want
-      bindVar (identKey (Ast.binderIdent laneBinder)) (local, want)
-      return ([ILdLoc slot, ILdFld site] ++ got ++ [IStLoc local])
+        Right c -> return c
+      arm <- case alts of
+        [single@(Ast.AstAlt Ast.DefaultAlt binders _)] ->
+          return (single, binders)
+        [single@(Ast.AstAlt (Ast.DataAlt con) binders _)] -> do
+          env <- askEnv
+          case Map.lookup (conKey con) (leCons env) of
+            Just (ConTuple _ n)
+              | length binders == n -> return (single, binders)
+            Nothing
+              | isWiredUnboxedTuple con -> return (single, binders)
+            _ -> throwL "unsupported multi case"
+        [_] -> throwL "unsupported multi case"
+        _ -> throwL "unsupported multi case"
+      let arity = length (snd arm)
+      when (arity > 16)
+        (throwL ("unsupported multi arity: " ++ show arity))
+      notExnL <- freshLabel "multi$ok"
+      endL <- freshLabel "multi$end"
+      prefixes <- multiProjectNested slot (snd arm)
+      (defTy0, defCode0) <- lowerAltBody (fst arm)
+      let retTy = case defTy0 of
+            TClass _ -> TObject
+            _ -> defTy0
+      defCode <- either throwL return (coerceTo retTy (defTy0, defCode0))
+      let exnGuard =
+            if retTy == TObject
+              then
+                [ ILdLoc slot, ICall hsExnIsExn, IBrFalse notExnL
+                , ILdLoc slot, IBr endL
+                , ILabel notExnL
+                ]
+              else []
+      return (retTy, objCode ++ [IStLoc slot]
+        ++ exnGuard ++ prefixes ++ defCode ++ [IBr endL]
+        ++ [ILabel endL, INop])
+    -- | A scalar scrutinee in a multi case is the unboxed solo value
+    -- itself: foreign-call and state-hack results ride bare lanes,
+    -- not the 'ValueTuple2' carrier, so a single arm just binds it.
+    multiScalar :: CilType -> [CilInstr] -> Lower (CilType, [CilInstr])
+    multiScalar sty scode = do
+      slot <- freshSlot sty
+      bindVar (identKey (Ast.binderIdent binder)) (slot, sty)
+      let bound = scode ++ [IStLoc slot]
+      case alts of
+        [Ast.AstAlt Ast.DefaultAlt [] body] -> do
+          (ty, code) <- lowerExpr body
+          return (ty, bound ++ code)
+        [Ast.AstAlt (Ast.DataAlt _) [] body] -> do
+          (ty, code) <- lowerExpr body
+          return (ty, bound ++ code)
+        [Ast.AstAlt _ (b : bs) body] -> do
+          want <- case binderType b of
+            Left err -> throwL err
+            Right t -> return t
+          c <- case coerceTo want (sty, [ILdLoc slot]) of
+            Left _ -> throwL ("case binder type mismatch: "
+              ++ Ast.identName (Ast.binderIdent b))
+            Right ins -> return ins
+          local <- freshSlot want
+          bindVar (identKey (Ast.binderIdent b)) (local, want)
+          restBinds <- fmap concat $ mapM (\bi -> do
+            wi <- either throwL return (binderType bi)
+            let wSlotTy = if wi == TVoid then TObject else wi
+            ls <- freshSlot wSlotTy
+            bindVar (identKey (Ast.binderIdent bi)) (ls, wSlotTy)
+            return (defaultFor wSlotTy ++ [IStLoc ls])) bs
+          (ty, code) <- lowerExpr body
+          return (ty, bound ++ c ++ [IStLoc local] ++ restBinds ++ code)
+        _ -> throwL "unsupported multi case"
+
+-- | Project positional lanes out of the right-nested @ValueTuple2@
+-- carrier, mirroring 'lowerConShape' construction. Lane 1 rides
+-- @item1@ of the root; each further lane descends one @item2@ node,
+-- taking @item1@, except the last lane, which @is@ the final @item2@
+-- (the innermost pair stays flat). The current node rides a fresh
+-- slot per level. Arity 0–2 keep the exact Day-1\/2A flat shapes.
+multiProjectNested :: Word32 -> [Ast.AstBinder] -> Lower [CilInstr]
+multiProjectNested slot binders = case binders of
+  [] -> return []
+  [b] -> projectFrom slot valueTuple2Item1 b
+  (b1 : rest) -> do
+    first <- projectFrom slot valueTuple2Item1 b1
+    deeper <- walkSlot slot rest
+    return (first ++ deeper)
+  where
+    walkSlot :: Word32 -> [Ast.AstBinder] -> Lower [CilInstr]
+    walkSlot _ [] = return []
+    walkSlot node [b] = projectFrom node valueTuple2Item2 b
+    walkSlot node (b : rest) = do
+      next <- freshSlot TObject
+      here <- projectFrom next valueTuple2Item1 b
+      deeper <- walkSlot next rest
+      return ([ILdLoc node, ILdFld valueTuple2Item2, IStLoc next]
+        ++ here ++ deeper)
+
+-- | Project one carrier lane into an arm binder, unboxing canonically
+-- boxed values back to scalar lanes.
+projectFrom :: Word32 -> FieldRefSite -> Ast.AstBinder -> Lower [CilInstr]
+projectFrom node site laneBinder = do
+  let laneName = Ast.identName (Ast.binderIdent laneBinder)
+  want <- case binderType laneBinder of
+    Left err -> throwL err
+    Right ty -> return ty
+  got <- case unboxTo want [] of
+    Left _ -> throwL ("case binder type mismatch: " ++ laneName)
+    Right ins -> return ins
+  local <- freshSlot want
+  bindVar (identKey (Ast.binderIdent laneBinder)) (local, want)
+  return ([ILdLoc node, ILdFld site] ++ got ++ [IStLoc local])
 
 -- | Lower a polymorphic case: exactly one default arm binds the
 -- scrutinee value and continues.
 lowerPolyCase :: Ast.AstExpr -> Ast.AstBinder -> [Ast.AstAlt]
   -> Lower (CilType, [CilInstr])
 lowerPolyCase scrut binder alts = do
-  (sty, scode) <- localEnv (\e -> e { leTail = False }) (lowerExpr scrut)
+  (sty0, scode0) <- localEnv (\e -> e { leTail = False }) (lowerExpr scrut)
+  let (sty, scode) = if sty0 == TVoid then (TObject, scode0 ++ [ILdNull]) else (sty0, scode0)
   slot <- freshSlot sty
   bindVar (identKey (Ast.binderIdent binder)) (slot, sty)
   case alts of
+    [] -> return (TVoid, scode ++ [IStLoc slot])
     [Ast.AstAlt Ast.DefaultAlt _ body] -> do
       (ty, code) <- lowerExpr body
       return (ty, scode ++ [IStLoc slot] ++ code)
     _ -> throwL "unsupported poly case"
 
--- | Lower a (non-)escaping let group sequentially: each right-hand
--- side is evaluated (non-tail) into a fresh local, then the body.
-lowerLets :: [Ast.AstBind] -> Ast.AstExpr -> Lower (CilType, [CilInstr])
-lowerLets [] body = lowerExpr body
-lowerLets (Ast.AstBind binder rhs : rest) body = do
-  prefix <- lowerLetRhs binder rhs
-  (bty, bcode) <- lowerLets rest body
-  return (bty, prefix ++ bcode)
+-- | Lower a (non-)escaping let group sequentially. When @isRec@ holds,
+-- pre-allocate slots for constructor and 0-arg closure bindings in this
+-- group so self- and mutually-recursive knot-tying groups (@repeat@,
+-- @fromRat'@) resolve every group binder without colliding with outer
+-- shadowed names, then evaluate each right-hand side into its slot.
+lowerLets :: Bool -> [Ast.AstBind] -> Ast.AstExpr -> Lower (CilType, [CilInstr])
+lowerLets isRec binds body = do
+  prePairs <- if isRec then mapM preAllocLet binds else return []
+  let preMap = Map.fromList [p | (Just p, _) <- prePairs]
+      preCode = concat [c | (_, c) <- prePairs]
+  go preMap preCode binds
+  where
+    preAllocLet (Ast.AstBind binder rhs) = do
+      let key = identKey (Ast.binderIdent binder)
+      env <- askEnv
+      case rhs of
+        Ast.AstConRhs _ con cargs _ ->
+          case preConType env con cargs of
+            Nothing -> return (Nothing, [])
+            Just slotTy -> do
+              slot <- freshSlot slotTy
+              bindVar key (slot, slotTy)
+              return (Just (key, (slot, slotTy)), [ILdNull, IStLoc slot])
+        Ast.AstClosure update _ _ [] _ _ _
+          | update `elem` ["updatable", "single-entry"] -> do
+              slot <- freshSlot TObject
+              bindVar key (slot, TObject)
+              return (Just (key, (slot, TObject)), [INewObj thunkCtor, IStLoc slot])
+          | otherwise -> do
+              slot <- freshSlot TObject
+              bindVar key (slot, TObject)
+              return (Just (key, (slot, TObject)), [ILdNull, IStLoc slot])
+        _ -> return (Nothing, [])
+    preConType env con cargs =
+      case Map.lookup (conKey con) (leCons env) of
+        Just (ConTuple _ _) -> Nothing
+        Just _ -> Just (TClass conDataRef)
+        Nothing -> case length cargs of
+          0 -> Just (TClass conW1Ref)
+          1 -> Just (TClass conW1Ref)
+          2 -> Just (TClass conR2Ref)
+          _ -> Nothing
+    go _ acc [] = do
+      (bty, bcode) <- lowerExpr body
+      return (bty, acc ++ bcode)
+    go preMap acc (Ast.AstBind binder rhs : rest) = do
+      prefix <- lowerLetRhs preMap binder rhs
+      go preMap (acc ++ prefix) rest
 
 -- | Lower one let-bound right-hand side to code that binds the
 -- variable and leaves the stack empty for the code that follows.
-lowerLetRhs :: Ast.AstBinder -> Ast.AstRhs -> Lower [CilInstr]
-lowerLetRhs binder rhs = do
+lowerLetRhs :: Map.Map String (Word32, CilType) -> Ast.AstBinder -> Ast.AstRhs -> Lower [CilInstr]
+lowerLetRhs preMap binder rhs = do
   let key = identKey (Ast.binderIdent binder)
   case rhs of
     Ast.AstClosure update _ _ args cbody _ _
-      | not (null args) -> throwL "unsupported local function"
+      | not (null args) -> do
+          -- Lambda-lifted local: the method is emitted at top level by
+          -- the per-binding local context, so the let itself binds no
+          -- value. Direct calls bypass the slot; value uses build the
+          -- Pap inline through 'varRef'.
+          env <- askEnv
+          case Map.lookup key (leLocals env) of
+            Just _ -> return []
+            Nothing -> throwL "unsupported local function"
       | update `elem` ["updatable", "single-entry"] -> do
           -- Single-entry lazy diamond: ONE shared 'Thunk' allocation
           -- (single-entry => evaluated at most once by the RTS CAS
@@ -2223,19 +5219,36 @@ lowerLetRhs binder rhs = do
           -- 'Volatile.Write' release-store. Day 1 evaluates the body
           -- strictly here; full lazy forcing arrives with the
           -- dispatcher loop that serves 'Thunk.Evaluate'.
-          slot <- freshSlot TObject
-          bindVar key (slot, TObject)
-          (vty, vcode) <- localEnv noTail (lowerExpr cbody)
-          boxed <- case coerceTo TObject (vty, vcode) of
-            Left err -> throwL err
-            Right code -> return code
-          return ([INewObj thunkCtor, IDup]
-            ++ boxed ++ [ICallVirt thunkPublish, ICallVirt thunkEvaluate, IStLoc slot])
+          case Map.lookup key preMap of
+            Just (slot, _) -> do
+              (vty, vcode) <- localEnv noTail (lowerExpr cbody)
+              boxed <- case coerceTo TObject (vty, vcode) of
+                Left err -> throwL err
+                Right code -> return code
+              return ([ILdLoc slot] ++ boxed
+                ++ [ICallVirt thunkPublish, ILdLoc slot, ICallVirt thunkEvaluate, IStLoc slot])
+            Nothing -> do
+              slot <- freshSlot TObject
+              bindVar key (slot, TObject)
+              (vty, vcode) <- localEnv noTail (lowerExpr cbody)
+              boxed <- case coerceTo TObject (vty, vcode) of
+                Left err -> throwL err
+                Right code -> return code
+              return ([INewObj thunkCtor, IDup] ++ boxed
+                ++ [ICallVirt thunkPublish, ICallVirt thunkEvaluate, IStLoc slot])
       | otherwise -> do
-          (vty, vcode) <- localEnv noTail (lowerExpr cbody)
-          slot <- freshSlot vty
-          bindVar key (slot, vty)
-          return (vcode ++ [IStLoc slot])
+          (vty0, vcode0) <- localEnv noTail (lowerExpr cbody)
+          let (vty, vcode) = if vty0 == TVoid then (TObject, vcode0 ++ [ILdNull]) else (vty0, vcode0)
+          case Map.lookup key preMap of
+            Just (slot, slotTy) -> do
+              coerced <- case coerceTo slotTy (vty, vcode) of
+                Left err -> throwL err
+                Right code -> return code
+              return (coerced ++ [IStLoc slot])
+            Nothing -> do
+              slot <- freshSlot vty
+              bindVar key (slot, vty)
+              return (vcode ++ [IStLoc slot])
     Ast.AstConRhs _ con cargs _ -> do
       env <- askEnv
       lowered <- mapM lowerArg cargs
@@ -2246,9 +5259,16 @@ lowerLetRhs binder rhs = do
         Nothing -> case conObj False lowered of
           Left err -> throwL err
           Right val -> return val
-      slot <- freshSlot cty
-      bindVar key (slot, cty)
-      return (ccode ++ [IStLoc slot])
+      case Map.lookup key preMap of
+        Just (slot, slotTy) -> do
+          coerced <- case coerceTo slotTy (cty, ccode) of
+            Left err -> throwL err
+            Right code -> return code
+          return (coerced ++ [IStLoc slot])
+        Nothing -> do
+          slot <- freshSlot cty
+          bindVar key (slot, cty)
+          return (ccode ++ [IStLoc slot])
   where
     noTail :: LEnv -> LEnv
     noTail e = e { leTail = False, leTmc = False }
@@ -2268,52 +5288,83 @@ paramSlots params = Map.fromList
 -- | Lower one planned binding to its method(s): a single static
 -- method, or a depth-guarded worker plus a depth-0 wrapper. Method
 -- names are the sanitized emission names from the plan.
-lowerBinding :: CilTypeRef -> Map.Map String Callee
+lowerBinding :: CilTypeRef -> CilTypeRef -> Map.Map String Callee
   -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
-  -> Bool -> BindingPlan -> Either String [CilMethod]
-lowerBinding codeRef table conMap tyconMap lenient plan = case bpBind plan of
+  -> Bool -> LocalCtx -> Map.Map String PapTarget
+  -> Map.Map (String, Int) Callee -> Map.Map String PapTarget
+  -> BindingPlan -> Either String ([CilMethod], Set.Set Int)
+lowerBinding codeRef papHost table conMap tyconMap lenient ctx paps exts extVals plan = do
+  (main, u0) <- lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts
+    extVals plan (planKey plan)
+  restPairs <- mapM
+    (\(key, p, _) -> lowerPlan codeRef papHost table conMap tyconMap lenient ctx
+      paps exts extVals p key)
+    (lcxPlans ctx)
+  let rest = concatMap fst restPairs
+      used = Set.unions (u0 : map snd restPairs)
+  return (main ++ rest, used)
+
+-- | Lower one planned binding (top-level or lifted local) to its
+-- method(s): a single static method, or a depth-guarded worker plus a
+-- depth-0 wrapper. @selfKey@ names the binding for direct
+-- self-recursion (the top-level key, or the local binder key).
+lowerPlan :: CilTypeRef -> CilTypeRef -> Map.Map String Callee
+  -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
+  -> Bool -> LocalCtx -> Map.Map String PapTarget
+  -> Map.Map (String, Int) Callee -> Map.Map String PapTarget
+  -> BindingPlan -> String -> Either String ([CilMethod], Set.Set Int)
+lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals plan selfKey =
+  case bpBind plan of
   Ast.AstBind _ (Ast.AstConRhs _ con cargs _) -> do
     let env = mkEnv Map.empty False
-    (lowered, _) <- execLower env (mapM lowerArg cargs)
+    (lowered, _, stubs, used) <- execLower env (mapM lowerArg cargs)
     (cty, ccode) <- case Map.lookup (conKey con) conMap of
       Just shape -> lowerConShape (conKey con) shape lowered
       Nothing -> conObj False lowered
     finalCode <- finishBody TObject (cty, ccode)
     -- All lowered methods are static: call sites carry @hasThis =
     -- False@ and argument 0 is the first parameter (no @this@).
-    Right [CilMethod (bpEmit plan) TObject [] True True False
-      True [] Nothing (finalCode ++ [IRet])]
+    -- Residual typed stubs requested during lowering are appended.
+    Right ((CilMethod (bpEmit plan) TObject [] True True False
+      True [] Nothing (finalCode ++ [IRet])
+      : map stubMethodFor (Map.toList stubs)), used)
   Ast.AstBind _ (Ast.AstClosure _ _ _ _ cbody _ _) -> do
     let params = bpParams plan
         ptypes = paramSlots params
     if bpDepth plan
-      then lowerWorker codeRef table conMap tyconMap lenient plan
-        params ptypes cbody
+      then lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps
+        exts extVals plan selfKey params ptypes cbody
       else do
         let env = mkEnv ptypes False
-        (body, locals) <- execLower env (lowerExpr cbody)
+        (body, methodLocals, stubs, used) <- execLower env (lowerExpr cbody)
         finalCode <- finishBody (bpRet plan) body
-        Right [CilMethod (bpEmit plan) (bpRet plan) params True True False
-          True locals Nothing (finalCode ++ [IRet])]
+        Right ((CilMethod (bpEmit plan) (bpRet plan) params True True False
+          True methodLocals Nothing (finalCode ++ [IRet])
+          : map stubMethodFor (Map.toList stubs)), used)
   where
     mkEnv :: Map.Map String (Word32, CilType) -> Bool -> LEnv
-    mkEnv ptypes hasDepth = LEnv codeRef table (planKey plan) hasDepth 0
-      ptypes True False conMap tyconMap lenient
+    mkEnv ptypes hasDepth = LEnv codeRef papHost table selfKey hasDepth 0
+      ptypes True False conMap tyconMap lenient (lcxSigs ctx) paps [] exts
+      extVals
 
 -- | Lower a depth-guarded worker plus its depth-0 wrapper. The guard
 -- throws 'BounceException' at the budget; tail self-calls in the
 -- body carry @tail.@ (see 'lowerLocalCall').
-lowerWorker :: CilTypeRef -> Map.Map String Callee
+lowerWorker :: CilTypeRef -> CilTypeRef -> Map.Map String Callee
   -> Map.Map String ConShape -> Map.Map String [(Integer, String)]
-  -> Bool -> BindingPlan
+  -> Bool -> LocalCtx -> Map.Map String PapTarget
+  -> Map.Map (String, Int) Callee -> Map.Map String PapTarget
+  -> BindingPlan -> String
   -> [(String, CilType)] -> Map.Map String (Word32, CilType)
-  -> Ast.AstExpr -> Either String [CilMethod]
-lowerWorker codeRef table conMap tyconMap lenient plan params ptypes body = do
+  -> Ast.AstExpr -> Either String ([CilMethod], Set.Set Int)
+lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
+    plan selfKey params ptypes body = do
   let depthIdx = fromIntegral (length params) :: Word32
       workerParams = params ++ [("depth", TInt32)]
-      env = LEnv codeRef table (planKey plan) True depthIdx ptypes
-        True (bpDirect plan) conMap tyconMap lenient
-  (lowered, locals) <- execLower env (lowerExpr body)
+      env = LEnv codeRef papHost table selfKey True depthIdx ptypes
+        True (bpDirect plan) conMap tyconMap lenient (lcxSigs ctx) paps [] exts
+        extVals
+  (lowered, methodLocals, stubs, used) <- execLower env (lowerExpr body)
   finalCode <- finishBody (bpRet plan) lowered
   let guard =
         [ ILdArg depthIdx
@@ -2324,7 +5375,7 @@ lowerWorker codeRef table conMap tyconMap lenient plan params ptypes body = do
         , ILabel (Label "depth$ok")
         ]
       worker = CilMethod (bpEmitWorker plan) (bpRet plan) workerParams
-        True True False True locals Nothing (guard ++ finalCode ++ [IRet])
+        True True False True methodLocals Nothing (guard ++ finalCode ++ [IRet])
       callSite = CallSite codeRef (bpEmitWorker plan) False []
         (bpRet plan) (map snd workerParams)
       forward = concatMap (\(idx, _) -> [ILdArg idx])
@@ -2332,7 +5383,7 @@ lowerWorker codeRef table conMap tyconMap lenient plan params ptypes body = do
   wrapCode <- finishBody (bpRet plan) (bpRet plan, forward)
   let wrapper = CilMethod (bpEmit plan) (bpRet plan) params True True False
         True [] Nothing (wrapCode ++ [IRet])
-  Right [worker, wrapper]
+  Right ((worker : wrapper : map stubMethodFor (Map.toList stubs)), used)
 
 -- | Coerce a lowered body to the declared method return: identity,
 -- 'IBox'\/widening, @void@-to-@object@ via 'ILdNull' (unit), and a
@@ -2341,8 +5392,7 @@ finishBody :: CilType -> (CilType, [CilInstr]) -> Either String [CilInstr]
 finishBody ret (have, code)
   | have == ret = Right code
   | ret == TVoid = Right (code ++ [IPop])
-  | have == TVoid && ret == TObject = Right (code ++ [ILdNull])
-  | have == TVoid = Left "void value in non-void method"
+  | have == TVoid = Right (code ++ defaultFor ret)
   | otherwise = case coerceTo ret (have, code) of
       Left _ -> Left "representation mismatch in method result"
       Right coerced -> Right coerced

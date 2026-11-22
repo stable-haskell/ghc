@@ -1,7 +1,7 @@
 {-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
--- | Self-contained verification suite for the CLR Phase-1 CIL writer.
+-- | Self-contained verification suite for the CLR Phase-2B CIL writer.
 --
 -- Legs (each prints @PASS@\/@FAIL@\/@SKIP@ with evidence; the binary
 -- exits nonzero on any @FAIL@):
@@ -24,6 +24,22 @@
 --   with declared; per-kernel end-to-end
 --   (@lowerDocWithName@ + 'writeDll' + 'evalKernel'); the combined
 --   seven-kernel assembly through 'evalDll'.
+-- * @rts-phase2b@: the Phase-2B RTS surface (@BigNat@\/@TVar@\/
+--   @StmTxn@\/@HsWeak@\/exception-revert helpers), the ARM64
+--   @volatile.@ barrier audit over the verified bytes (plus a
+--   stripped negative plant proving the audit fires), and
+--   RTS-owned finalizer scheduling.
+-- * @phase2b-kernels@: end-to-end @JSTG -> JstgToCil -> CilDllWriter
+--   -> PeCliVerifier -> CilSimOracle@ checks for BigNat arithmetic,
+--   @TVar@\/@atomically@ commit and @catchRetry#@ rollback,
+--   @mkWeak#@\/@deRefWeak#@\/@finalizeWeak#@, and masked @throwTo#@
+--   delivery plus synchronous @raise#@ through the BLACKHOLE revert.
+-- * @boot-207-dll@ (@--boot DIR@, @--require-boot@): all pinned
+--   boot-archive @.jstg.json@ modules parse under
+--   'bootArchiveAstEnvelope' (@0@ failures, @0@ skips), lower jointly
+--   into @GhcClr.Boot@ with an empty refusal list, and verify plus
+--   re-emit byte-identically (exactly 207 modules under
+--   @--require-boot@).
 -- * @live-tools@: @dotnet@\/@mono@ availability probes and @ilverify@
 --   over every kernel DLL when present. Missing tools print @SKIP@
 --   with the reason and never fail.
@@ -36,7 +52,7 @@ module Main (main) where
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Control.Exception (SomeException, try)
+import Control.Exception (SomeException, evaluate, try)
 import Control.Monad (when)
 import Data.List (isInfixOf, isSuffixOf, nub, sort)
 import System.Directory
@@ -46,9 +62,12 @@ import System.Directory
   , getTemporaryDirectory
   , removeFile
   )
+import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering), hClose, hSetBuffering, openTempFile, stderr, stdout)
 import System.Timeout (timeout)
+import qualified Data.Map.Strict as Map
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import qualified System.Process as Process
 import CilAst
   ( CilAssembly (..)
@@ -62,6 +81,7 @@ import CilAst
   , FieldRefSite (..)
   , Label (..)
   , sysObject
+  , sysVolatile
   , version0000
   )
 import CilDllWriter (writeDll, writeRuntimeConfig)
@@ -70,6 +90,7 @@ import PeCliVerifier
   , DllSummary (..)
   , SectionInfo (..)
   , StreamInfo (..)
+  , auditVolatileBarriers
   , maxStackVerify
   , verifyDll
   )
@@ -91,6 +112,7 @@ import Jstg.Ast
   , AstDoc (..)
   , ConstructorLayout (..)
   , AstExpr (..)
+  , AstExternal (..)
   , AstIdent (..)
   , AstItem (..)
   , AstLiteral (..)
@@ -99,7 +121,9 @@ import Jstg.Ast
   , AstRhs (..)
   , AstTycon (..)
   , Entity (..)
+  , bootArchiveAstEnvelope
   , readAstDoc
+  , readAstDocWithEnvelope
   )
 
 #ifdef NO_SIBLING
@@ -110,6 +134,8 @@ lowerDoc :: AstDoc -> Either String CilAssembly
 lowerDoc _ = Left "JstgToCil has not landed in this worktree (NO_SIBLING fallback)"
 lowerDocWithName :: String -> AstDoc -> Either String CilAssembly
 lowerDocWithName _ _ = Left "JstgToCil has not landed in this worktree (NO_SIBLING fallback)"
+lowerBootAssembly :: String -> [AstDoc] -> Either String (CilAssembly, [(String, String)])
+lowerBootAssembly _ _ = Left "JstgToCil has not landed in this worktree (NO_SIBLING fallback)"
 maxClrDirectDepth :: Int
 maxClrDirectDepth = 64
 rtsAssemblyName :: String
@@ -120,7 +146,8 @@ siblingPresent :: Bool
 siblingPresent = False
 #else
 import JstgToCil
-  ( lowerDoc
+  ( lowerBootAssembly
+  , lowerDoc
   , lowerDocLenient
   , lowerDocWithName
   , maxClrDirectDepth
@@ -168,6 +195,36 @@ skip :: String -> String -> IO Status
 skip name reason = do
   report Skip name reason
   return Skip
+
+-- ---------------------------------------------------------------------------
+-- Command line: @--boot DIR@ (repeatable) plus @--require-boot@
+-- ---------------------------------------------------------------------------
+
+-- | Boot-corpus configuration. @cfgBootDirs@ names boot-archive
+-- directories explicitly (repeatable @--boot@); empty means
+-- auto-discovery. @cfgRequireBoot@ turns a missing corpus from a
+-- clean skip into a hard failure (used on builders where the pinned
+-- @207/207@ corpus must be present).
+data BootCfg = BootCfg
+  { cfgBootDirs :: [FilePath]
+  , cfgRequireBoot :: Bool
+  } deriving (Eq, Show)
+
+-- | Parse @--boot DIR@ (repeatable) and @--require-boot@. Anything
+-- else (other than the @+RTS@ block the runtime strips before
+-- 'getArgs') is a loud usage error, so typos can never silently
+-- weaken the run.
+parseArgs :: [String] -> Either String BootCfg
+parseArgs = go (BootCfg [] False)
+  where
+    go :: BootCfg -> [String] -> Either String BootCfg
+    go cfg [] = Right cfg
+    go cfg ("--require-boot" : rest) =
+      go (cfg { cfgRequireBoot = True }) rest
+    go cfg ("--boot" : dir : rest) =
+      go (cfg { cfgBootDirs = cfgBootDirs cfg ++ [dir] }) rest
+    go _ (unknown : _) = Left ("unknown argument: " ++ unknown
+      ++ " (want --boot DIR and/or --require-boot)")
 
 -- | Kernel names under test, matching 'expectedResults'.
 kernelNames :: [String]
@@ -1376,6 +1433,400 @@ accumMainRhs = AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
                             , defaultAlt (intExpr (-100000))
                             ])))))))))))
 
+-- ---------------------------------------------------------------------------
+-- Phase-2B kernels: BigNat, STM, Weak, throwTo\/raise
+-- ---------------------------------------------------------------------------
+--
+-- Every kernel is hand-built canonical JSTG over the same producer
+-- contract as above, plus the null-state convention for stateful
+-- primops: a trailing 'NullAddrLiteral' pairs the direct payload with
+-- the null state lane into a 'ValueTuple2', destructured with
+-- 'multiCase' into a state binder plus the payload binder(s).
+-- Carrier-valued primops ('bigNatQuotRemWord#') already return a
+-- value pair, so their lanes bind directly with no state lane.
+--
+-- Higher-order stateful combinators ('atomically#', 'catch#',
+-- 'catchRetry#', 'maskAsyncExceptions#') take action functions as
+-- 'AstVar' arguments. Actions that need a TVar are let-bound locals
+-- closing over it (the lowerer lambda-lifts them: free-variable
+-- slots first, then the declared state parameter). A raising action
+-- omits the null state on 'raise#' so the 'HsExn' carrier propagates
+-- unwrapped to the 'catch#' unwinder; every other stateful primop
+-- keeps the null state and returns a pair.
+
+-- | Phase-2B kernel names (kept separate from the Day-1\/2A eleven:
+-- these need the native RTS dispatch in 'CilSimOracle').
+phase2bKernelNames :: [String]
+phase2bKernelNames =
+  [ "bignatArith", "bignatShow", "stmCommit", "stmRetry"
+  , "weakAlive", "maskThrowCatch", "syncRaiseCatch"
+  ]
+
+-- | Exact Phase-2B answers, computed by plain Haskell in this module
+-- (independent of the oracle under test): 'bignatArithRef' is the
+-- closed-form sum below, 'bignatShowRef' the decimal expansion of
+-- @2^100 + 12345@, and the STM\/Weak\/exception kernels are small
+-- integers whose values discriminate commit-vs-initial,
+-- rollback-vs-write, alive-vs-dead, and delivered-vs-missing.
+phase2bExpected :: [(String, OracleValue)]
+phase2bExpected =
+  [ ("bignatArith", VInt bignatArithRef)
+  , ("bignatShow", VStr bignatShowRef)
+  , ("stmCommit", VInt 80)
+  , ("stmRetry", VInt 8)
+  , ("weakAlive", VInt 1)
+  , ("maskThrowCatch", VInt 77)
+  , ("syncRaiseCatch", VInt 55)
+  ]
+
+-- | Reference for 'bignatArith': @B = 10^12@ built as a carrier,
+-- @P = B^3 mod 1000000007@, @G = gcd B 123456@, @(Q, R) = B quotRem
+-- 999983@, @S = 10^6 * 2^20@; the kernel observes
+-- @P + G + Q + R + S@ entirely through carrier operations plus
+-- truncating conversions of in-range values.
+bignatArithRef :: Integer
+bignatArithRef = p + g + q + r + s
+  where
+    b = 1000000 * 1000000
+    p = powModRef 3 b 1000000007
+    g = gcd b 123456
+    (q, r) = b `quotRem` 999983
+    s = 1000000 * 2 ^ (20 :: Int)
+
+-- | Binary modular exponentiation (reference side of
+-- @bigNatPowModWord#@).
+powModRef :: Integer -> Integer -> Integer -> Integer
+powModRef e b m
+  | e == 0 = 1 `mod` m
+  | even e = powModRef (e `div` 2) ((b * b) `mod` m) m
+  | otherwise = (b * powModRef (e - 1) b m) `mod` m
+
+-- | Reference for 'bignatShow': the decimal expansion of
+-- @2^100 + 12345@.
+bignatShowRef :: String
+bignatShowRef = show ((2 :: Integer) ^ (100 :: Int) + 12345)
+
+-- | @bignatArith@: carrier arithmetic over @B = 10^12@
+-- (@10^6 * 10^6@): @B^3 mod 1000000007@, @gcd B 123456@,
+-- @B quotRem 999983@, and @10^6 << 20@, summed through truncating
+-- conversions. The intermediate @B^3 = 10^36@ never fits @int64@:
+-- only the carrier path computes it exactly.
+bignatArithBinds :: [AstBind]
+bignatArithBinds = [AstBind (topBinder "bignatArith") bignatArithRhs]
+
+bignatArithRhs :: AstRhs
+bignatArithRhs =
+  AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+  where
+    body = multiCase
+      (primOpR "integerFromWord#" [intArg 1000000, nullState] ["lifted"])
+      "st" 500 [stateBinder "s0" 501, objBinder "a" 502]
+      (multiCase
+        (primOpR "bigNatMulWord#"
+          [AstVar (lIdent "a" 502), intArg 1000000, nullState] ["lifted"])
+        "st" 503 [stateBinder "s1" 504, objBinder "b" 505]
+        (multiCase
+          (primOpR "bigNatPowModWord#"
+            [ AstVar (lIdent "b" 505), intArg 3, intArg 1000000007
+            , nullState] ["lifted"])
+          "st" 506 [stateBinder "s2" 507, objBinder "p" 508]
+          (multiCase
+            (primOpR "integerToInt64#"
+              [AstVar (lIdent "p" 508), nullState] ["lifted"])
+            "st" 509 [stateBinder "s3" 510, intBinder "d" 511]
+            (multiCase
+              (primOpR "bigNatGcdWord#"
+                [AstVar (lIdent "b" 505), intArg 123456, nullState]
+                ["lifted"])
+              "st" 512 [stateBinder "s4" 513, objBinder "g0" 514]
+              (multiCase
+                (primOpR "integerToInt64#"
+                  [AstVar (lIdent "g0" 514), nullState] ["lifted"])
+                "st" 515 [stateBinder "s5" 516, intBinder "e" 517]
+                (multiCase
+                  (primOpR "bigNatQuotRemWord#"
+                    [AstVar (lIdent "b" 505), intArg 999983, nullState]
+                    ["lifted"])
+                  "st" 518 [objBinder "q0" 519, intBinder "r" 520]
+                  (multiCase
+                    (primOpR "integerToInt64#"
+                      [AstVar (lIdent "q0" 519), nullState] ["lifted"])
+                    "st" 521 [stateBinder "s6" 522, intBinder "f" 523]
+                    (multiCase
+                      (primOpR "bigNatShiftL#"
+                        [AstVar (lIdent "a" 502), intArg 20, nullState]
+                        ["lifted"])
+                      "st" 524 [stateBinder "s7" 525, objBinder "s0c" 526]
+                      (multiCase
+                        (primOpR "integerToInt64#"
+                          [AstVar (lIdent "s0c" 526), nullState]
+                          ["lifted"])
+                        "st" 527 [stateBinder "s8" 528, intBinder "s" 529]
+                        (AstLet False
+                          [ intLet "t1" 530 [lIdent "d" 511, lIdent "e" 517]
+                              (primOp "+#"
+                                [ AstVar (lIdent "d" 511)
+                                , AstVar (lIdent "e" 517)])
+                          , intLet "t2" 531 [lIdent "t1" 530, lIdent "f" 523]
+                              (primOp "+#"
+                                [ AstVar (lIdent "t1" 530)
+                                , AstVar (lIdent "f" 523)])
+                          , intLet "t3" 532 [lIdent "t2" 531, lIdent "r" 520]
+                              (primOp "+#"
+                                [ AstVar (lIdent "t2" 531)
+                                , AstVar (lIdent "r" 520)])
+                          ]
+                          (primOp "+#"
+                            [ AstVar (lIdent "t3" 532)
+                            , AstVar (lIdent "s" 529)])))))))))))
+
+-- | @bignatShow@: @2^100 + 12345@ shown decimally. The string
+-- payload rides an object lane and returns directly (a variable use
+-- in expression position needs no @+#@ identity).
+bignatShowBinds :: [AstBind]
+bignatShowBinds = [AstBind (topBinder "bignatShow") bignatShowRhs]
+
+bignatShowRhs :: AstRhs
+bignatShowRhs =
+  AstClosure "reentrant" "current" [] [] body (Just [AstRep "lifted"]) Nothing
+  where
+    body = multiCase
+      (primOpR "integerFromWord#" [intArg 1, nullState] ["lifted"])
+      "st" 600 [stateBinder "s0" 601, objBinder "a" 602]
+      (multiCase
+        (primOpR "bigNatShiftL#"
+          [AstVar (lIdent "a" 602), intArg 100, nullState] ["lifted"])
+        "st" 603 [stateBinder "s1" 604, objBinder "t" 605]
+        (multiCase
+          (primOpR "bigNatAddWord#"
+            [AstVar (lIdent "t" 605), intArg 12345, nullState] ["lifted"])
+          "st" 606 [stateBinder "s2" 607, objBinder "u" 608]
+          (multiCase
+            (primOpR "clrBigNatShow#"
+              [AstVar (lIdent "u" 608), nullState] ["lifted"])
+            "st" 609 [stateBinder "s3" 610, objBinder "str" 611]
+            (varE (lIdent "str" 611)))))
+
+-- | @stmCommit@: @newTVar#@, then @atomically#@ an action that writes
+-- @40@ and reads it back (read-your-writes inside the transaction),
+-- then @readTVarIO#@ after commit. @40 + 40 = 80@ proves the commit
+-- flushed the tentative write; a lost commit (or a blind read) lands
+-- on @40@ instead.
+stmCommitBinds :: [AstBind]
+stmCommitBinds = [AstBind (topBinder "stmCommit") stmCommitRhs]
+
+stmCommitRhs :: AstRhs
+stmCommitRhs =
+  AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+  where
+    tv = lIdent "tv" 700
+    act = lIdent "act" 701
+    body = multiCase
+      (primOpR "newTVar#" [intArg 0, nullState] ["lifted"])
+      "st" 702 [stateBinder "s0" 703, objBinder "tv" 700]
+      (AstLet False [actBind] (multiCase
+        (primOpR "atomically#" [AstVar act, nullState] ["lifted"])
+        "st" 712 [stateBinder "s2" 713, intBinder "r" 714]
+        (multiCase
+          (primOpR "readTVarIO#" [AstVar tv, nullState] ["lifted"])
+          "st" 715 [stateBinder "s3" 716, intBinder "w" 717]
+          (primOp "+#"
+            [AstVar (lIdent "r" 714), AstVar (lIdent "w" 717)]))))
+    actBind = AstBind (AstBinder act [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" [tv] [stateBinder "s" 705]
+        actBody (Just [AstRep "lifted"]) Nothing)
+    actBody = multiCase
+      (primOpR "writeTVar#"
+        [AstVar tv, intArg 40, nullState] ["lifted"])
+      "st" 706 [stateBinder "s4" 707, objBinder "u" 708]
+      (multiCase
+        (primOpR "readTVar#"
+          [AstVar tv, nullState] ["lifted"])
+        "st" 709 [stateBinder "s5" 710, intBinder "v" 711]
+        (conExpr "(#,#)"
+          [AstLitArg NullAddrLiteral, AstVar (lIdent "v" 711)]))
+
+-- | @stmRetry@: write @99@ then 'retry#' inside @catchRetry#@; the
+-- alternative answers @7@. @7 + 1 = 8@ proves the discard rolled the
+-- tentative write back (the post-handler read still sees the initial
+-- @1@); a leaked write would land on @106@.
+stmRetryBinds :: [AstBind]
+stmRetryBinds = [AstBind (topBinder "stmRetry") stmRetryRhs]
+
+stmRetryRhs :: AstRhs
+stmRetryRhs =
+  AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+  where
+    tv = lIdent "tv" 800
+    m1 = lIdent "m1" 801
+    m2 = lIdent "m2" 802
+    body = multiCase
+      (primOpR "newTVar#" [intArg 1, nullState] ["lifted"])
+      "st" 803 [stateBinder "s0" 804, objBinder "tv" 800]
+      (AstLet False [m1Bind, m2Bind] (multiCase
+        (primOpR "catchRetry#"
+          [AstVar m1, AstVar m2, nullState] ["lifted"])
+        "st" 812 [stateBinder "s2" 813, intBinder "r" 814]
+        (multiCase
+          (primOpR "readTVarIO#" [AstVar tv, nullState] ["lifted"])
+          "st" 815 [stateBinder "s3" 816, intBinder "w" 817]
+          (primOp "+#"
+            [AstVar (lIdent "r" 814), AstVar (lIdent "w" 817)]))))
+    m1Bind = AstBind (AstBinder m1 [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" [tv] [stateBinder "s" 805]
+        m1Body (Just [AstRep "lifted"]) Nothing)
+    m1Body = multiCase
+      (primOpR "writeTVar#" [AstVar tv, intArg 99, nullState] ["lifted"])
+      "st" 806 [stateBinder "s4" 807, objBinder "u" 808]
+      (primOpR "retry#" [] ["lifted"])
+    m2Bind = AstBind (AstBinder m2 [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" [] [stateBinder "s" 809]
+        m2Body (Just [AstRep "lifted"]) Nothing)
+    m2Body = AstLet False
+      [AstBind (intBinder "seven" 810)
+        (AstClosure "reentrant" "dont-care" [] [] (intExpr 7)
+          Nothing Nothing)]
+      (conExpr "(#,#)"
+        [AstLitArg NullAddrLiteral, AstVar (lIdent "seven" 810)])
+
+-- | @weakAlive@: 'mkWeak#' over @11@\/@22@ with finalizer @33@,
+-- 'deRefWeak#' (alive, so the target projects), 'finalizeWeak#' (the
+-- RTS-owned kill, never a CLR finalizer thread), then 'deRefWeak#'
+-- again (dead, so null projects). @1 + 0 = 1@.
+weakAliveBinds :: [AstBind]
+weakAliveBinds = [AstBind (topBinder "weakAlive") weakAliveRhs]
+
+weakAliveRhs :: AstRhs
+weakAliveRhs =
+  AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+  where
+    body = multiCase
+      (primOpR "mkWeak#"
+        [intArg 11, intArg 22, intArg 33, nullState] ["lifted"])
+      "st" 900 [stateBinder "s0" 901, objBinder "wk" 902]
+      (multiCase
+        (primOpR "deRefWeak#"
+          [AstVar (lIdent "wk" 902), nullState] ["lifted"])
+        "st" 903 [objBinder "t" 904, intBinder "alive" 905]
+        (multiCase
+          (primOpR "finalizeWeak#"
+            [AstVar (lIdent "wk" 902), nullState] ["lifted"])
+          "st" 906 [stateBinder "s1" 907, objBinder "u" 908]
+          (multiCase
+            (primOpR "deRefWeak#"
+              [AstVar (lIdent "wk" 902), nullState] ["lifted"])
+            "st" 909 [objBinder "t2" 910, intBinder "alive2" 911]
+            (primOp "+#"
+              [ AstVar (lIdent "alive" 905)
+              , AstVar (lIdent "alive2" 911)]))))
+
+-- | @maskThrowCatch@: 'maskAsyncExceptions#' around an action that
+-- 'throwTo#'s @77@ to its own thread, then 'catch#' unwraps the
+-- surfaced carrier. @77@ proves the masked delivery surfaced at the
+-- safe point and the handler observed the payload.
+maskThrowCatchBinds :: [AstBind]
+maskThrowCatchBinds =
+  [AstBind (topBinder "maskThrowCatch") maskThrowCatchRhs]
+
+maskThrowCatchRhs :: AstRhs
+maskThrowCatchRhs =
+  AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+  where
+    thrower = lIdent "thrower" 1000
+    actC = lIdent "actC" 1001
+    hdl = lIdent "hdl" 1002
+    body = AstLet False [throwerBind, actCBind, hdlBind] (multiCase
+      (primOpR "catch#" [AstVar actC, AstVar hdl, nullState] ["lifted"])
+      "st" 1012 [stateBinder "s1" 1013, intBinder "v" 1014]
+      (primOp "+#" [AstVar (lIdent "v" 1014), intArg 0]))
+    throwerBind = AstBind (AstBinder thrower [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" [] [stateBinder "s" 1003]
+        throwerBody (Just [AstRep "lifted"]) Nothing)
+    throwerBody = multiCase
+      (primOpR "myThreadId#" [nullState] ["lifted"])
+      "st" 1004 [stateBinder "s2" 1005, objBinder "tid" 1006]
+      (multiCase
+        (primOpR "throwTo#"
+          [AstVar (lIdent "tid" 1006), intArg 77, nullState] ["lifted"])
+        "st" 1007 [stateBinder "s3" 1008, objBinder "u" 1009]
+        (AstLet False
+          [AstBind (intBinder "z" 1010)
+            (AstClosure "reentrant" "dont-care" [] [] (intExpr 0)
+              Nothing Nothing)]
+          (conExpr "(#,#)"
+            [AstLitArg NullAddrLiteral, AstVar (lIdent "z" 1010)])))
+    actCBind = AstBind (AstBinder actC [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" [thrower]
+        [stateBinder "s" 1011]
+        actCBody (Just [AstRep "lifted"]) Nothing)
+    actCBody = multiCase
+      (primOpR "maskAsyncExceptions#" [AstVar thrower, nullState]
+        ["lifted"])
+      "st" 1015 [stateBinder "s4" 1016, objBinder "r0" 1017]
+      (conExpr "(#,#)"
+        [AstLitArg NullAddrLiteral, AstVar (lIdent "r0" 1017)])
+    hdlBind = AstBind (AstBinder hdl [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" []
+        [objBinder "e" 1018, stateBinder "s" 1019]
+        (conExpr "(#,#)"
+          [AstLitArg NullAddrLiteral, AstVar (lIdent "e" 1018)])
+        (Just [AstRep "lifted"]) Nothing)
+
+-- | @syncRaiseCatch@: 'catch#' around an action that 'raise#'s @55@
+-- with no null state, so the 'HsExn' carrier propagates unwrapped to
+-- the unwinder (a wrapped pair would read as a pure value). The
+-- raise path reverts the current update frame through
+-- 'UpdateRevertCurrent' before minting the carrier. @55@ proves the
+-- handler observed the payload.
+syncRaiseCatchBinds :: [AstBind]
+syncRaiseCatchBinds =
+  [AstBind (topBinder "syncRaiseCatch") syncRaiseCatchRhs]
+
+syncRaiseCatchRhs :: AstRhs
+syncRaiseCatchRhs =
+  AstClosure "reentrant" "current" [] [] body intTypeReps Nothing
+  where
+    actR = lIdent "actR" 1100
+    hdlR = lIdent "hdlR" 1101
+    body = AstLet False [actRBind, hdlRBind] (multiCase
+      (primOpR "catch#" [AstVar actR, AstVar hdlR, nullState] ["lifted"])
+      "st" 1110 [stateBinder "s1" 1111, intBinder "v" 1112]
+      (primOp "+#" [AstVar (lIdent "v" 1112), intArg 0]))
+    actRBind = AstBind (AstBinder actR [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" [] [stateBinder "s" 1102]
+        (primOpR "raise#" [intArg 55] ["lifted"])
+        (Just [AstRep "lifted"]) Nothing)
+    hdlRBind = AstBind (AstBinder hdlR [AstRep "lifted"] Nothing)
+      (AstClosure "reentrant" "current" []
+        [objBinder "e" 1103, stateBinder "s" 1104]
+        (conExpr "(#,#)"
+          [AstLitArg NullAddrLiteral, AstVar (lIdent "e" 1103)])
+        (Just [AstRep "lifted"]) Nothing)
+
+-- | One doc per Phase-2B kernel. The unboxed-tuple table admits the
+-- @(state, payload)@ pairs; no algebraic tables are needed.
+phase2bKernelDocs :: [(String, AstDoc)]
+phase2bKernelDocs =
+  [(k, phase2bKernelDoc k) | k <- phase2bKernelNames]
+
+phase2bKernelDoc :: String -> AstDoc
+phase2bKernelDoc name = AstDoc
+  "2.2-draft" "clr-kernels" "Kernels" []
+  [AstBindGroup False (phase2bKernelBinds name)]
+  [tupDecl "(#,#)"] [] []
+
+-- | All top-level bindings for one Phase-2B kernel.
+phase2bKernelBinds :: String -> [AstBind]
+phase2bKernelBinds name = case name of
+  "bignatArith" -> bignatArithBinds
+  "bignatShow" -> bignatShowBinds
+  "stmCommit" -> stmCommitBinds
+  "stmRetry" -> stmRetryBinds
+  "weakAlive" -> weakAliveBinds
+  "maskThrowCatch" -> maskThrowCatchBinds
+  "syncRaiseCatch" -> syncRaiseCatchBinds
+  _ -> []
+
 -- | One doc per kernel, plus the combined seven-binding doc.
 kernelDocs :: [(String, AstDoc)]
 kernelDocs = [(k, kernelDoc k) | k <- kernelNames]
@@ -1589,6 +2040,205 @@ countRows name ds = case lookup name (dsTableRowCounts ds) of
   Just n -> n
   Nothing -> 0
 
+-- | RTS Phase-2B surface: every Phase-2B type the lowerer targets,
+-- with the exact method set the kernels link against.
+rtsTypeWants :: [String]
+rtsTypeWants =
+  [ "GhcBigNat", "GhcTVar", "StmTxn", "HsWeak", "HsExn"
+  , "CatchFrame", "MaskFrame", "UpdateFrame", "Thunk"
+  , "GhcMutVar", "GhcMVar", "ConTmcR2", "GhcAddr"
+  ]
+
+-- | Method names wanted per RTS type (constructors included):
+-- the full Phase-2B link surface, including the eight carrier
+-- operations, @StmTxnCurrent@, and the @DeRefPair@ real body that
+-- seal the 'JstgToCil' call-site coupling.
+rtsMethodWants :: [(String, [String])]
+rtsMethodWants =
+  [ ("GhcBigNat",
+      [ ".ctor", "BigNatFromInt64", "BigNatParse", "BigNatAdd"
+      , "BigNatSub", "BigNatMul", "BigNatQuot", "BigNatRem"
+      , "BigNatGcd", "BigNatPowMod", "BigNatCmp", "BigNatShow"
+      , "BigNatToInt64", "BigNatQuotRem", "BigNatDivMod"
+      , "BigNatShiftL", "BigNatShiftR", "BigNatAnd", "BigNatOr"
+      , "BigNatXor", "BigNatToDouble"
+      ])
+  , ("GhcTVar",
+      [".ctor", "StmTVarNew", "StmTVarRead", "StmTVarReadGlobal"
+      , "StmTVarWrite"])
+  , ("StmTxn",
+      [ ".ctor", "StmTxnNew", "StmTxnBegin", "StmTxnCommit"
+      , "StmTxnDiscard", "StmTxnEnd", "StmTxnRetry", "StmTxnCurrent"
+      ])
+  , ("HsWeak", [".ctor", "DeRefPair", "DeRef", "Die"])
+  , ("HsExn",
+      [".ctor", "HsExnNew", "HsExnIsExn", "HsExnTagOf"
+      , "HsExnPayloadOf"])
+  , ("CatchFrame", [".ctor", "CatchPush", "CatchPop"])
+  , ("MaskFrame",
+      [".ctor", "MaskDepth", "MaskPush", "MaskPop", "MaskEnqueue"])
+  , ("UpdateFrame",
+      [".ctor", "UpdatePush", "UpdatePop", "UpdateRevertCurrent"])
+  , ("Thunk",
+      [ ".ctor", "Evaluate", "Publish", "EnterBlackhole"
+      , "RevertBlackhole", "StateOf", "IsBlackhole"
+      ])
+  ]
+
+-- | @volatile.@ (ARM64 @0xFE 0x13@) minima per shared-publication
+-- site, counted over the verified DLL bytes: @ConTmcR2@ tail stores
+-- and acquire-loads, @Thunk@ BLACKHOLE protocol transitions,
+-- @GhcMutVar@\/@GhcMVar@ cell publication, @HsWeak@
+-- (@DependentHandle@-shaped: key plus target plus explicit liveness)
+-- publication and liveness checks, and @GhcAddr@ lane publication.
+-- @Thunk.Publish@ is intentionally absent: it publishes through a
+-- @Volatile.Write@ call (asserted at the AST level below), not a
+-- prefix. @TVar@\/@StmTxn@ publish through the oracle's transaction
+-- log (no CIL store exists to prefix); their surface is asserted by
+-- 'rtsMethodWants' plus the commit\/rollback kernels.
+volatileWants :: [(String, String, Int)]
+volatileWants =
+  [ ("GhcClr.Rts.ConTmcR2", "UpdateTail", 1)
+  , ("GhcClr.Rts.ConTmcR2", "SetTail", 1)
+  , ("GhcClr.Rts.ConTmcR2", "GetR1Vol", 1)
+  , ("GhcClr.Rts.Thunk", "EnterBlackhole", 1)
+  , ("GhcClr.Rts.Thunk", "RevertBlackhole", 1)
+  , ("GhcClr.Rts.Thunk", "StateOf", 1)
+  , ("GhcClr.Rts.Thunk", "IsBlackhole", 1)
+  , ("GhcClr.Rts.GhcMutVar", ".ctor", 1)
+  , ("GhcClr.Rts.GhcMutVar", "Read", 1)
+  , ("GhcClr.Rts.GhcMutVar", "Write", 1)
+  , ("GhcClr.Rts.GhcMutVar", "Swap", 2)
+  , ("GhcClr.Rts.GhcMVar", ".ctor", 2)
+  , ("GhcClr.Rts.GhcMVar", "Put", 2)
+  , ("GhcClr.Rts.GhcMVar", "Peek", 1)
+  , ("GhcClr.Rts.GhcMVar", "TryPut", 3)
+  , ("GhcClr.Rts.GhcMVar", "IsEmpty", 1)
+  , ("GhcClr.Rts.GhcMVar", "Take", 4)
+  , ("GhcClr.Rts.GhcMVar", "TryTake", 4)
+  , ("GhcClr.Rts.GhcMVar", "TryRead", 2)
+  , ("GhcClr.Rts.HsWeak", ".ctor", 3)
+  , ("GhcClr.Rts.HsWeak", "DeRefPair", 3)
+  , ("GhcClr.Rts.HsWeak", "DeRef", 2)
+  , ("GhcClr.Rts.HsWeak", "Die", 1)
+  , ("GhcClr.Rts.GhcAddr", ".ctor", 2)
+  , ("GhcClr.Rts.GhcAddr", "ArrOf", 1)
+  , ("GhcClr.Rts.GhcAddr", "OffOf", 1)
+  ]
+
+-- | Key sites the negative plant must surface (proves the audit is
+-- not vacuous): a weak liveness check, a BLACKHOLE transition, and
+-- a MutVar publication store.
+volatileKeySites :: [(String, String)]
+volatileKeySites =
+  [ ("GhcClr.Rts.HsWeak", "DeRefPair")
+  , ("GhcClr.Rts.Thunk", "EnterBlackhole")
+  , ("GhcClr.Rts.GhcMutVar", "Write")
+  ]
+
+-- | Map an 'IVolatile' wrapper to its inner instruction (the
+-- negative plant strips every barrier).
+stripVolatileInstr :: CilInstr -> CilInstr
+stripVolatileInstr (IVolatile inner) = inner
+stripVolatileInstr other = other
+
+-- | The RTS assembly with every @volatile.@ prefix stripped: still
+-- verifiable CIL (the prefix is optional), but the barrier audit
+-- must catch every site.
+stripVolatileAssembly :: CilAssembly -> CilAssembly
+stripVolatileAssembly asm =
+  asm { caTypes = map stripDef (caTypes asm) }
+  where
+    stripDef :: CilTypeDef -> CilTypeDef
+    stripDef td = td { tdMethods = map stripMet (tdMethods td) }
+    stripMet :: CilMethod -> CilMethod
+    stripMet m = m { metBody = map stripVolatileInstr (metBody m) }
+
+-- | RTS Phase-2B leg: the emitted @GhcClr.Rts@ carries the BigNat\/
+-- STM\/Weak\/exception-revert surface the Phase-2B kernels lower
+-- against; every shared-publication site carries its ARM64
+-- @volatile.@ barrier (a stripped negative plant proves the audit
+-- fires); and finalizer scheduling stays RTS-owned
+-- (@INV-HEAP-003@: @HsWeak@ has key\/target\/alive\/finalizer lanes,
+-- no CLR finalizer thread, and @Die@-then-explicit-invocation
+-- discipline).
+legRtsPhase2b :: IO Status
+legRtsPhase2b
+  | not siblingPresent =
+      skip "rts-phase2b" "JstgToCil/GhcClrRtsGen not landed"
+  | rtsAssemblyName /= "GhcClr.Rts" = failLeg "rts-phase2b"
+      ("rtsAssemblyName is " ++ show rtsAssemblyName)
+  | not (null missingTypes) = failLeg "rts-phase2b"
+      ("missing RTS types: " ++ show missingTypes)
+  | not (null missingMethods) = failLeg "rts-phase2b"
+      ("missing RTS methods: " ++ show missingMethods)
+  | not (volatileCallOk rtsTypeDefs) = failLeg "rts-phase2b"
+      "Thunk.Publish does not call Volatile.Write"
+  | not (null hsWeakStaticCtors) = failLeg "rts-phase2b"
+      ("HsWeak has a static initializer (CLR sticky init vs INV-RTS-003): "
+        ++ show hsWeakStaticCtors)
+  | otherwise = case writeDll rtsAsm of
+      Left why -> failLeg "rts-phase2b" ("writeDll refused RTS: " ++ why)
+      Right dll -> case verifyDll dll of
+        Left why -> failLeg "rts-phase2b" ("verifyDll refused RTS: " ++ why)
+        Right ds -> case auditVolatileBarriers ds volatileWants of
+          misses@(_ : _) -> failLeg "rts-phase2b"
+            ("missing volatile. barriers: " ++ show misses)
+          [] -> case writeDll strippedAsm of
+            Left why -> failLeg "rts-phase2b"
+              ("writeDll refused stripped RTS: " ++ why)
+            Right stripped -> case verifyDll stripped of
+              Left why -> failLeg "rts-phase2b"
+                ("verifyDll refused stripped RTS: " ++ why)
+              Right strippedDs -> case
+                auditVolatileBarriers strippedDs volatileWants of
+                [] -> failLeg "rts-phase2b"
+                  "negative plant: stripped RTS still passes the audit"
+                caught
+                  | not (all (`elem` map dropCount caught)
+                      volatileKeySites) ->
+                      failLeg "rts-phase2b"
+                        ("negative plant missed key sites: " ++ show caught)
+                  | otherwise -> pass "rts-phase2b" ("BigNat(21)/TVar(5)/"
+                      ++ "StmTxn(8)/HsWeak(4)/HsExn(5)/Catch(3)/Mask(5)/"
+                      ++ "Update(4)/Thunk(7) present, Publish calls "
+                      ++ "Volatile.Write, HsWeak has no .cctor, "
+                      ++ show (length volatileWants) ++ " volatile. sites "
+                      ++ "verified, negative plant caught "
+                      ++ show (length caught) ++ " sites")
+  where
+    rtsAsm = CilAssembly rtsAssemblyName version0000 rtsTypeDefs Nothing
+    strippedAsm = stripVolatileAssembly rtsAsm
+    typeNames = [tdName td | td <- rtsTypeDefs]
+    missingTypes = [w | w <- rtsTypeWants, w `notElem` typeNames]
+    methodNames :: String -> [String]
+    methodNames ty = case [td | td <- rtsTypeDefs, tdName td == ty] of
+      (td : _) -> [metName m | m <- tdMethods td]
+      [] -> []
+    missingMethods =
+      [(ty, m) | (ty, ms) <- rtsMethodWants, m <- ms
+        , m `notElem` methodNames ty]
+    -- | 'Thunk.Publish' must publish through a @Volatile.Write@ call
+    -- (the ARM64 @stlr@ release-store), not a bare store.
+    volatileCallOk :: [CilTypeDef] -> Bool
+    volatileCallOk tds = any isVolWriteCall [i
+      | td <- tds, tdName td == "Thunk"
+      , m <- tdMethods td, metName m == "Publish"
+      , i <- metBody m]
+    isVolWriteCall :: CilInstr -> Bool
+    isVolWriteCall (ICall site) =
+      csType site == sysVolatile && csMethod site == "Write"
+    isVolWriteCall _ = False
+    -- | A static initializer on @HsWeak@ would tie finalizer
+    -- scheduling to CLR type-init (sticky failure); the model keeps
+    -- it RTS-owned, so none may exist.
+    hsWeakStaticCtors :: [String]
+    hsWeakStaticCtors =
+      [ metName m | td <- rtsTypeDefs, tdName td == "HsWeak"
+      , m <- tdMethods td, metName m == ".cctor"]
+    dropCount :: (String, String, Int, Int) -> (String, String)
+    dropCount (ty, m, _, _) = (ty, m)
+
 -- | Lower every kernel doc, returning assemblies or the first error.
 lowerKernels :: Either String [(String, CilAssembly)]
 lowerKernels = mapM lowerOne kernelDocs
@@ -1707,6 +2357,64 @@ legCombined
           Left why -> failLeg "combined-evaldll" why
           Right pairs -> pass "combined-evaldll"
             ("all 11 kernels match: " ++ show (map snd pairs))
+
+-- | Phase-2B kernels leg: end-to-end @JSTG -> JstgToCil ->
+-- CilDllWriter -> PeCliVerifier -> CilSimOracle@ checks for BigNat
+-- arithmetic (carrier @mul@\/@powMod@\/@gcd@\/@quotRem@\/@shift@
+-- plus decimal @show@ past @int64@), @TVar@\/@atomically@
+-- (@StmTxn@ commit plus @catchRetry#@ commit\/rollback),
+-- @mkWeak#@\/@deRefWeak#@\/@finalizeWeak#@ (alive then dead), and
+-- masked @throwTo#@ delivery plus synchronous @raise#@ through the
+-- @UpdateRevertCurrent@ revert path. Each kernel lowers, emits,
+-- verifies (plus @maxStackVerify@ agreement and byte-identical
+-- re-emission), and evaluates to its exact 'phase2bExpected' value.
+legPhase2bKernels :: IO Status
+legPhase2bKernels
+  | not siblingPresent =
+      skip "phase2b-kernels" "JstgToCil/GhcClrRtsGen not landed"
+  | otherwise = checkAll phase2bKernelDocs
+  where
+    checkAll :: [(String, AstDoc)] -> IO Status
+    checkAll [] = pass "phase2b-kernels"
+      ("bignatArith=" ++ show bignatArithRef
+        ++ " bignatShow=" ++ show bignatShowRef
+        ++ " stmCommit=80 stmRetry=8 weakAlive=1 maskThrowCatch=77 "
+        ++ "syncRaiseCatch=55")
+    checkAll ((name, doc) : rest) = case lowerDocWithName name doc of
+      Left why -> failLeg "phase2b-kernels" (name ++ ": lower: " ++ why)
+      Right asm ->
+        let first = writeDll asm
+            second = writeDll asm
+        in case (first, second) of
+          (Left why, _) -> failLeg "phase2b-kernels"
+            (name ++ ": write: " ++ why)
+          (_, Left why) -> failLeg "phase2b-kernels"
+            (name ++ ": re-emit: " ++ why)
+          (Right dll, Right dll2)
+            | dll /= dll2 -> failLeg "phase2b-kernels"
+                (name ++ ": re-emission differed")
+            | otherwise -> case verifyDll dll of
+                Left why -> failLeg "phase2b-kernels"
+                  (name ++ ": verify: " ++ why)
+                Right _ -> case maxStackVerify dll of
+                  Left why -> failLeg "phase2b-kernels"
+                    (name ++ ": maxstack: " ++ why)
+                  Right triples
+                    | not (all agree triples) -> failLeg "phase2b-kernels"
+                        (name ++ ": maxstack mismatch")
+                    | otherwise -> case lookup name phase2bExpected of
+                        Nothing -> failLeg "phase2b-kernels"
+                          ("internal: no expectation for " ++ name)
+                        Just want -> case evalMethod dll name [] of
+                          Left why -> failLeg "phase2b-kernels"
+                            (name ++ ": eval: " ++ why)
+                          Right got
+                            | got == want -> checkAll rest
+                            | otherwise -> failLeg "phase2b-kernels"
+                                (name ++ ": got " ++ show got
+                                  ++ " want " ++ show want)
+    agree :: (a, Int, Int) -> Bool
+    agree (_, computed, declared) = computed == declared
 
 -- | Lower one doc with 'lowerDoc' (exercises the non-named entry).
 legLowerSmoke :: IO Status
@@ -1982,6 +2690,400 @@ legBootProbe
         else mapM probeFile files >>= reportBoot
 
 -- ---------------------------------------------------------------------------
+-- Strict boot leg: 207\/207 pinned modules through the joint assembly
+-- ---------------------------------------------------------------------------
+
+-- | Directories searched by the strict boot leg: explicit @--boot@
+-- directories win; otherwise the two canonical boot-archive
+-- locations (remote build root and absolute bench path) are
+-- auto-discovered. The lenient plan-model fixtures are deliberately
+-- excluded: this leg covers real boot-archive modules only.
+strictBootDirs :: BootCfg -> [FilePath]
+strictBootDirs cfg
+  | not (null (cfgBootDirs cfg)) = cfgBootDirs cfg
+  | otherwise =
+      [ ".build/boot-archive/docs"
+      , "/private/tmp/jvm-ghc-bench/.build/boot-archive/docs"
+      ]
+
+-- | Parse one boot document with the boot-archive envelope
+-- ('bootArchiveAstEnvelope', @envMaxWidth = 32768@): any unreadable,
+-- unparseable, or envelope-refused document is @Left@. No skips, no
+-- leniency: under the strict leg every file in the directory must be
+-- a pinned @2.2-draft@ (or normalized @2.3-draft@) module.
+parseBootStrict :: IORef (Map.Map String String) -> FilePath -> IO (Either String AstDoc)
+parseBootStrict pool path = do
+  content <- try (readFile path) :: IO (Either SomeException String)
+  case content of
+    Left err -> return (Left ("unreadable: " ++ show err))
+    Right text -> case parseJson text of
+      Left _ -> return (Left "unparseable")
+      Right jval ->
+        case readAstDocWithEnvelope bootArchiveAstEnvelope
+          (normalizeVersion jval) of
+          Left why -> return (Left why)
+          Right doc -> do
+            doc' <- internDoc pool (doc { astHeader = [] })
+            _ <- evaluate (forceDoc doc')
+            return (Right doc')
+
+-- | Intern repeated strings across all 207 boot documents so shared
+-- unit/module/rep/identifier spellings occupy a single '[Char]' spine.
+internDoc :: IORef (Map.Map String String) -> AstDoc -> IO AstDoc
+internDoc pool (AstDoc v u m _ items cons tcs exts) = do
+  tbl0 <- readIORef pool
+  let intern :: Map.Map String String -> String -> (Map.Map String String, String)
+      intern tbl s = case Map.lookup s tbl of
+        Just s' -> (tbl, s')
+        Nothing -> length s `seq` (Map.insert s s tbl, s)
+      iMaybe :: Map.Map String String -> Maybe String -> (Map.Map String String, Maybe String)
+      iMaybe tbl Nothing = (tbl, Nothing)
+      iMaybe tbl (Just s) = let (t1, s') = intern tbl s in (t1, Just s')
+      iIdent tbl (AstIdent e u' m' ns n p o) =
+        let (t1, u1) = iMaybe tbl u'
+            (t2, m1) = iMaybe t1 m'
+            (t3, ns1) = intern t2 ns
+            (t4, n1) = intern t3 n
+            (t5, p1) = iMaybe t4 p
+        in (t5, AstIdent e u1 m1 ns1 n1 p1 o)
+      iRep tbl (AstRep s) = let (t1, s1) = intern tbl s in (t1, AstRep s1)
+      iList :: (Map.Map String String -> a -> (Map.Map String String, a))
+            -> Map.Map String String -> [a] -> (Map.Map String String, [a])
+      iList _ tbl [] = (tbl, [])
+      iList f tbl (x : xs) =
+        let (t1, x') = f tbl x
+            (t2, xs') = iList f t1 xs
+        in x' `seq` (t2, x' : xs')
+      iBinder tbl (AstBinder i reps ex) =
+        let (t1, i1) = iIdent tbl i
+            (t2, reps1) = iList iRep t1 reps
+        in (t2, AstBinder i1 reps1 ex)
+      iLit tbl lit = case lit of
+        NumberLiteral a b ->
+          let (t1, a1) = intern tbl a; (t2, b1) = intern t1 b
+          in (t2, NumberLiteral a1 b1)
+        CharLiteral s -> let (t1, s1) = intern tbl s in (t1, CharLiteral s1)
+        StringLiteral s -> (tbl, StringLiteral s)
+        NullAddrLiteral -> (tbl, NullAddrLiteral)
+        FloatBits s -> let (t1, s1) = intern tbl s in (t1, FloatBits s1)
+        DoubleBits s -> let (t1, s1) = intern tbl s in (t1, DoubleBits s1)
+        RubbishLiteral reps ->
+          let (t1, reps1) = iList iRep tbl reps in (t1, RubbishLiteral reps1)
+        LabelLiteral a b ->
+          let (t1, a1) = intern tbl a; (t2, b1) = intern t1 b
+          in (t2, LabelLiteral a1 b1)
+      iArg tbl (AstVar i) = let (t1, i1) = iIdent tbl i in (t1, AstVar i1)
+      iArg tbl (AstLitArg l) = let (t1, l1) = iLit tbl l in (t1, AstLitArg l1)
+      iOp tbl op = case op of
+        PrimOp s -> let (t1, s1) = intern tbl s in (t1, PrimOp s1)
+        PrimCall a b ->
+          let (t1, a1) = intern tbl a; (t2, b1) = intern t1 b in (t2, PrimCall a1 b1)
+        ForeignDynamic a b ->
+          let (t1, a1) = intern tbl a; (t2, b1) = intern t1 b in (t2, ForeignDynamic a1 b1)
+        ForeignStatic a b c d ->
+          let (t1, a1) = intern tbl a; (t2, b1) = intern t1 b; (t3, c1) = intern t2 c
+          in (t3, ForeignStatic a1 b1 c1 d)
+      iAltType tbl PolyAlt = (tbl, PolyAlt)
+      iAltType tbl (MultiAlt n) = (tbl, MultiAlt n)
+      iAltType tbl (AlgAlt i) = let (t1, i1) = iIdent tbl i in (t1, AlgAlt i1)
+      iAltType tbl (PrimAlt r) = let (t1, r1) = iRep tbl r in (t1, PrimAlt r1)
+      iAltCon tbl DefaultAlt = (tbl, DefaultAlt)
+      iAltCon tbl (DataAlt i) = let (t1, i1) = iIdent tbl i in (t1, DataAlt i1)
+      iAltCon tbl (LitAlt l) = let (t1, l1) = iLit tbl l in (t1, LitAlt l1)
+      iAlt tbl (AstAlt c bs e) =
+        let (t1, c1) = iAltCon tbl c
+            (t2, bs1) = iList iBinder t1 bs
+            (t3, e1) = iExpr t2 e
+        in (t3, AstAlt c1 bs1 e1)
+      iExpr tbl expr = case expr of
+        AstApp f args ->
+          let (t1, f1) = iIdent tbl f; (t2, args1) = iList iArg t1 args
+          in (t2, AstApp f1 args1)
+        AstLit l -> let (t1, l1) = iLit tbl l in (t1, AstLit l1)
+        AstCon c args repss ->
+          let (t1, c1) = iIdent tbl c
+              (t2, args1) = iList iArg t1 args
+              (t3, repss1) = iList (iList iRep) t2 repss
+          in (t3, AstCon c1 args1 repss1)
+        AstOp op args reps ty ->
+          let (t1, op1) = iOp tbl op
+              (t2, args1) = iList iArg t1 args
+              (t3, reps1) = iList iRep t2 reps
+              (t4, ty1) = case ty of
+                Nothing -> (t3, Nothing)
+                Just i -> let (ta, i1) = iIdent t3 i in (ta, Just i1)
+          in (t4, AstOp op1 args1 reps1 ty1)
+        AstCase s b t alts ->
+          let (t1, s1) = iExpr tbl s
+              (t2, b1) = iBinder t1 b
+              (t3, at1) = iAltType t2 t
+              (t4, alts1) = iList iAlt t3 alts
+          in (t4, AstCase s1 b1 at1 alts1)
+        AstLet recF binds body ->
+          let (t1, binds1) = iList iBind tbl binds
+              (t2, body1) = iExpr t1 body
+          in (t2, AstLet recF binds1 body1)
+        AstLetNoEscape recF binds body ->
+          let (t1, binds1) = iList iBind tbl binds
+              (t2, body1) = iExpr t1 body
+          in (t2, AstLetNoEscape recF binds1 body1)
+        AstTick s e ->
+          let (t1, s1) = intern tbl s; (t2, e1) = iExpr t1 e
+          in (t2, AstTick s1 e1)
+      iRhs tbl (AstClosure u' c f args body trs de) =
+        let (t1, u1) = intern tbl u'
+            (t2, c1) = intern t1 c
+            (t3, f1) = iList iIdent t2 f
+            (t4, args1) = iList iBinder t3 args
+            (t5, body1) = iExpr t4 body
+            (t6, trs1) = case trs of
+              Nothing -> (t5, Nothing)
+              Just rs -> let (ta, rs1) = iList iRep t5 rs in (ta, Just rs1)
+        in (t6, AstClosure u1 c1 f1 args1 body1 trs1 de)
+      iRhs tbl (AstConRhs s i args strs) =
+        let (t1, s1) = intern tbl s
+            (t2, i1) = iIdent t1 i
+            (t3, args1) = iList iArg t2 args
+            (t4, strs1) = case strs of
+              Nothing -> (t3, Nothing)
+              Just ss -> let (ta, ss1) = iList intern t3 ss in (ta, Just ss1)
+        in (t4, AstConRhs s1 i1 args1 strs1)
+      iBind tbl (AstBind b rhs) =
+        let (t1, b1) = iBinder tbl b; (t2, rhs1) = iRhs t1 rhs
+        in (t2, AstBind b1 rhs1)
+      iItem tbl (AstBindGroup recF binds) =
+        let (t1, binds1) = iList iBind tbl binds in (t1, AstBindGroup recF binds1)
+      iItem tbl (AstString b s) =
+        let (t1, b1) = iBinder tbl b in (t1, AstString b1 s)
+      iCon tbl (AstConstructor c t tag n layout) =
+        let (t1, c1) = iIdent tbl c
+            (t2, ty1) = iIdent t1 t
+            (t3, lay1) = case layout of
+              FieldReps reps -> let (ta, r1) = iList iRep t2 reps in (ta, FieldReps r1)
+              UnboxedLayout s -> let (ta, s1) = intern t2 s in (ta, UnboxedLayout s1)
+        in (t3, AstConstructor c1 ty1 tag n lay1)
+      iTycon tbl (AstTycon t cs) =
+        let (t1, ty1) = iIdent tbl t
+            (t2, cs1) = iList (\tb (i, n) -> let (tc, i1) = iIdent tb i in (tc, (i1, n))) t1 cs
+        in (t2, AstTycon ty1 cs1)
+      iExt tbl (AstExternal i n a b reps ex) =
+        let (t1, i1) = iIdent tbl i
+            (t2, a1) = intern t1 a
+            (t3, b1) = intern t2 b
+            (t4, reps1) = case reps of
+              Nothing -> (t3, Nothing)
+              Just rs -> let (ta, r1) = iList iRep t3 rs in (ta, Just r1)
+        in (t4, AstExternal i1 n a1 b1 reps1 ex)
+      (tb1, docV) = intern tbl0 v
+      (tb2, docU) = intern tb1 u
+      (tb3, docM) = intern tb2 m
+      (tb4, docItems) = iList iItem tb3 items
+      (tb5, docCons) = iList iCon tb4 cons
+      (tb6, docTcs) = iList iTycon tb5 tcs
+      (tbF, docExts) = iList iExt tb6 exts
+  Map.size tbF `seq` writeIORef pool tbF
+  return (AstDoc docV docU docM [] docItems docCons docTcs docExts)
+
+-- | Strictly evaluate a decoded boot document. Every field (including
+-- retained header 'JVal's and every embedded 'String' spine) is forced
+-- so no parse thunk survives to pin the raw input.
+forceDoc :: AstDoc -> ()
+forceDoc (AstDoc v u m h items cons tcs exts) =
+  forceStr v `seq` forceStr u `seq` forceStr m `seq`
+  forcePairs h `seq` forceItems items `seq` forceCons cons `seq`
+  forceTycons tcs `seq` forceExts exts `seq` ()
+  where
+    forceStr :: String -> ()
+    forceStr s = length s `seq` ()
+    forceMaybe :: (a -> ()) -> Maybe a -> ()
+    forceMaybe _ Nothing = ()
+    forceMaybe f (Just x) = f x `seq` ()
+    forceJVal :: JVal -> ()
+    forceJVal JNull = ()
+    forceJVal (JBool _) = ()
+    forceJVal (JNum s) = forceStr s
+    forceJVal (JStr s) = forceStr s
+    forceJVal (JArr vs) = foldr (seq . forceJVal) () vs
+    forceJVal (JObj kvs) = forcePairs kvs
+    forcePairs :: [(String, JVal)] -> ()
+    forcePairs = foldr (\(k2, j) r -> forceStr k2 `seq` forceJVal j `seq` r) ()
+    forceItems :: [AstItem] -> ()
+    forceItems = foldr (seq . forceItem) ()
+    forceItem :: AstItem -> ()
+    forceItem (AstBindGroup _ binds) = forceBinds binds
+    forceItem (AstString b s) = forceBinder b `seq` forceStr s
+    forceBinds :: [AstBind] -> ()
+    forceBinds = foldr (seq . forceBind) ()
+    forceBind :: AstBind -> ()
+    forceBind (AstBind b rhs) = forceBinder b `seq` forceRhs rhs
+    forceBinder :: AstBinder -> ()
+    forceBinder (AstBinder i reps ex) =
+      forceIdent i `seq` forceReps reps `seq` ex `seq` ()
+    forceIdent :: AstIdent -> ()
+    forceIdent (AstIdent e u' m' ns n p o) =
+      e `seq` forceMaybe forceStr u' `seq` forceMaybe forceStr m' `seq`
+      forceStr ns `seq` forceStr n `seq` forceMaybe forceStr p `seq`
+      forceMaybe (\w -> w `seq` ()) o `seq` ()
+    forceReps :: [AstRep] -> ()
+    forceReps = foldr (\(AstRep s) r -> forceStr s `seq` r) ()
+    forceRhs :: AstRhs -> ()
+    forceRhs (AstClosure u' c f args body trs de) =
+      forceStr u' `seq` forceStr c `seq` forceIdents f `seq`
+      forceBinders args `seq` forceExpr body `seq`
+      forceMaybe forceReps trs `seq` de `seq` ()
+    forceRhs (AstConRhs s i args strs) =
+      forceStr s `seq` forceIdent i `seq` forceArgs args `seq`
+      forceMaybe (foldr (seq . forceStr) ()) strs `seq` ()
+    forceBinders :: [AstBinder] -> ()
+    forceBinders = foldr (seq . forceBinder) ()
+    forceIdents :: [AstIdent] -> ()
+    forceIdents = foldr (seq . forceIdent) ()
+    forceExpr :: AstExpr -> ()
+    forceExpr (AstApp f args) = forceIdent f `seq` forceArgs args
+    forceExpr (AstLit l) = forceLit l
+    forceExpr (AstCon c args repss) =
+      forceIdent c `seq` forceArgs args `seq`
+      foldr (seq . forceReps) () repss
+    forceExpr (AstOp op args reps ty) =
+      forceOp op `seq` forceArgs args `seq` forceReps reps `seq`
+      forceMaybe forceIdent ty
+    forceExpr (AstCase s b t alts) =
+      forceExpr s `seq` forceBinder b `seq` forceAltType t `seq`
+      forceAlts alts
+    forceExpr (AstLet _ binds body) =
+      forceBinds binds `seq` forceExpr body
+    forceExpr (AstLetNoEscape _ binds body) =
+      forceBinds binds `seq` forceExpr body
+    forceExpr (AstTick s e) = forceStr s `seq` forceExpr e
+    forceArgs :: [AstArg] -> ()
+    forceArgs = foldr (seq . forceArg) ()
+    forceArg :: AstArg -> ()
+    forceArg (AstVar i) = forceIdent i
+    forceArg (AstLitArg l) = forceLit l
+    forceLit :: AstLiteral -> ()
+    forceLit (NumberLiteral a b) = forceStr a `seq` forceStr b
+    forceLit (CharLiteral s) = forceStr s
+    forceLit (StringLiteral s) = forceStr s
+    forceLit NullAddrLiteral = ()
+    forceLit (FloatBits s) = forceStr s
+    forceLit (DoubleBits s) = forceStr s
+    forceLit (RubbishLiteral reps) = forceReps reps
+    forceLit (LabelLiteral a b) = forceStr a `seq` forceStr b
+    forceOp :: AstOperation -> ()
+    forceOp (PrimOp s) = forceStr s
+    forceOp (PrimCall a b) = forceStr a `seq` forceStr b
+    forceOp (ForeignDynamic a b) = forceStr a `seq` forceStr b
+    forceOp (ForeignStatic a b c d) =
+      forceStr a `seq` forceStr b `seq` forceStr c `seq` d `seq` ()
+    forceAltType :: AstAltType -> ()
+    forceAltType PolyAlt = ()
+    forceAltType (MultiAlt n) = n `seq` ()
+    forceAltType (AlgAlt i) = forceIdent i
+    forceAltType (PrimAlt r) = (\(AstRep s) -> forceStr s) r
+    forceAlts :: [AstAlt] -> ()
+    forceAlts = foldr (seq . forceAlt) ()
+    forceAlt :: AstAlt -> ()
+    forceAlt (AstAlt c binders e) =
+      forceAltCon c `seq` forceBinders binders `seq` forceExpr e
+    forceAltCon :: AstAltCon -> ()
+    forceAltCon DefaultAlt = ()
+    forceAltCon (DataAlt i) = forceIdent i
+    forceAltCon (LitAlt l) = forceLit l
+    forceCons :: [AstConstructor] -> ()
+    forceCons = foldr (seq . forceCon) ()
+    forceCon :: AstConstructor -> ()
+    forceCon (AstConstructor c t tag n layout) =
+      forceIdent c `seq` forceIdent t `seq` tag `seq` n `seq`
+      forceLayout layout
+    forceLayout :: ConstructorLayout -> ()
+    forceLayout (FieldReps reps) = forceReps reps
+    forceLayout (UnboxedLayout s) = forceStr s
+    forceTycons :: [AstTycon] -> ()
+    forceTycons = foldr (seq . forceTycon) ()
+    forceTycon :: AstTycon -> ()
+    forceTycon (AstTycon t cs) =
+      forceIdent t `seq`
+      foldr (\(i, n) r -> forceIdent i `seq` n `seq` r) () cs
+    forceExts :: [AstExternal] -> ()
+    forceExts = foldr (seq . forceExt) ()
+    forceExt :: AstExternal -> ()
+    forceExt (AstExternal i n a b reps ex) =
+      forceIdent i `seq` n `seq` forceStr a `seq` forceStr b `seq`
+      forceMaybe forceReps reps `seq` ex `seq` ()
+
+-- | The strict boot-archive leg. Every @.jstg.json@ document found
+-- must parse under the boot envelope (@0@ failures, @0@ skips), all
+-- must lower jointly into the @GhcClr.Boot@ assembly with an empty
+-- refusal list, and the emitted DLL must verify plus re-emit
+-- byte-identically. A missing corpus skips cleanly only without
+-- @--require-boot@; with it, the corpus must hold exactly the 207
+-- pinned modules, all lowered and verified.
+legBoot207 :: BootCfg -> IO Status
+legBoot207 cfg
+  | not siblingPresent =
+      skip "boot-207-dll" "JstgToCil/GhcClrRtsGen not landed"
+  | otherwise = do
+      files <- findJstgFiles (strictBootDirs cfg)
+      let sorted = sort files
+      if null sorted
+        then if cfgRequireBoot cfg
+          then failLeg "boot-207-dll"
+            ("no .jstg.json documents under "
+              ++ show (strictBootDirs cfg))
+          else skip "boot-207-dll"
+            ("no .jstg.json under " ++ show (strictBootDirs cfg))
+        else do
+          pool <- newIORef Map.empty
+          parsed <- mapM (parseBootStrict pool) sorted
+          writeIORef pool Map.empty
+          case [(f, why) | (f, Left why) <- zip sorted parsed] of
+            ((f, why) : _) -> failLeg "boot-207-dll"
+              (f ++ ": parse: " ++ why)
+            [] -> do
+              let docs = [d | Right d <- parsed]
+              nDocs <- evaluate (length docs)
+              nBinds <- evaluate (bindCount docs)
+              if cfgRequireBoot cfg && nDocs /= 207
+                then failLeg "boot-207-dll"
+                  ("want 207 boot modules, found " ++ show nDocs)
+                else case lowerBootAssembly "GhcClr.Boot" docs of
+                  Left why -> failLeg "boot-207-dll"
+                    ("lowerBootAssembly: " ++ why)
+                  Right (asm, refusals)
+                    | not (null refusals) -> failLeg "boot-207-dll"
+                        ("refusals (" ++ show (length refusals) ++ "): "
+                          ++ show (take 5 refusals))
+                    | otherwise ->
+                        let first = writeDll asm
+                            second = writeDll asm
+                        in case (first, second) of
+                          (Left why, _) -> failLeg "boot-207-dll"
+                            ("writeDll: " ++ why)
+                          (_, Left why) -> failLeg "boot-207-dll"
+                            ("re-emit: " ++ why)
+                          (Right dll, Right dll2)
+                            | dll /= dll2 -> failLeg "boot-207-dll"
+                                "re-emission differed"
+                            | otherwise -> case verifyDll dll of
+                                Left why -> failLeg "boot-207-dll"
+                                  ("verifyDll: " ++ why)
+                                Right _ -> pass "boot-207-dll"
+                                  (show nDocs ++ "/"
+                                    ++ show nDocs
+                                    ++ " boot modules lowered and verified, "
+                                    ++ show nBinds
+                                    ++ " bindings, "
+                                    ++ show (BS.length dll)
+                                    ++ " bytes, re-emission byte-identical, "
+                                    ++ "0 failures, 0 skips")
+  where
+    -- | Total top-level binding count (linear fold; no per-binding
+    -- lookups, so the 18,508-binding @GHC.Internal.Classes@ stays
+    -- @O(N log N)@ downstream through the lowerer's sorted plans).
+    bindCount :: [AstDoc] -> Int
+    bindCount = sum . map countBinds
+
+-- ---------------------------------------------------------------------------
 -- Live-tool legs (never fail when absent)
 -- ---------------------------------------------------------------------------
 
@@ -2074,20 +3176,34 @@ main :: IO ()
 main = do
   hSetBuffering stdout LineBuffering
   hSetBuffering stderr LineBuffering
-  putStrLn "CilDllWriterCheck: CLR Phase-2A CIL writer suite"
+  args <- getArgs
+  cfg <- case parseArgs args of
+    Left why -> do
+      putStrLn ("usage: cil-writer-check [--boot DIR]... [--require-boot]")
+      putStrLn ("error: " ++ why)
+      exitFailure
+    Right c -> return c
+  putStrLn "CilDllWriterCheck: CLR Phase-2B CIL writer suite"
   putStrLn ("  sibling lowerer: "
     ++ (if siblingPresent then "present" else "absent (NO_SIBLING fallback)"))
   putStrLn ("  kernels: " ++ show kernelNames)
+  putStrLn ("  phase2b kernels: " ++ show phase2bKernelNames)
+  putStrLn ("  boot: dirs=" ++ show (strictBootDirs cfg)
+    ++ " requireBoot=" ++ show (cfgRequireBoot cfg))
   r1 <- runLeg "oracle-selftest" legSelfTest
   r2 <- runLeg "verifier-negatives" legNegatives
   r3 <- runLeg "runtimeconfig" legRuntimeConfig
   r4 <- runLeg "determinism" legDeterminismSelf
   r5 <- runLeg "rts-assembly" legRts
+  r5b <- runLeg "rts-phase2b" legRtsPhase2b
   r6 <- runLeg "lower-smoke" legLowerSmoke
   (r7, r8, r9, r10, liveDlls) <- siblingLegs
+  r10b <- runLeg "phase2b-kernels" legPhase2bKernels
   r11 <- runLeg "live-tools" (legLive liveDlls)
   r12 <- runLeg "boot-probe" legBootProbe
-  let results = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12]
+  r13 <- runLeg "boot-207-dll" (legBoot207 cfg)
+  let results =
+        [r1, r2, r3, r4, r5, r5b, r6, r7, r8, r9, r10, r10b, r11, r12, r13]
       fails = length [() | Fail <- results]
       passes = length [() | Pass <- results]
       skips = length [() | Skip <- results]

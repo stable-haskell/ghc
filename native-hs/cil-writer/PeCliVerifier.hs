@@ -32,6 +32,7 @@
 module PeCliVerifier
   ( verifyDll
   , maxStackVerify
+  , auditVolatileBarriers
   , listMethods
   , DllSummary (..)
   , SectionInfo (..)
@@ -141,6 +142,7 @@ data DllSummary = DllSummary
   , dsTableRowCounts :: [(String, Int)]
   , dsBlobHeap :: ByteString
   , dsMethodDefs :: [(Int, Word32, Word32, String)]
+  , dsMethodParents :: [(Int, String)]
   , dsMemberRefs :: [(Int, Word32, Word32, String)]
   , dsStandAloneSigs :: [(Int, Word32)]
   , dsMethodSpecs :: [(Int, Word32, Word32)]
@@ -525,6 +527,7 @@ data TablesEnv = TablesEnv
   , teBlob :: ByteString
   , teRowCounts :: [(Word8, Int)]
   , teTypeDefs :: [(Word32, Word32, Word32)]
+  , teTypeDefMethods :: [Word32]
   , teTypeRefs :: [(Word32, Word32, Word32)]
   , teMethodDefs :: [(Int, Word32, Word32, Word32)]
   , teMemberRefs :: [(Int, Word32, Word32, Word32)]
@@ -749,7 +752,7 @@ parseTables heapT strings us guidSize blob = do
   (env0, tableEnd) <- parseAllRows heapT (24 + 4 * length setBits)
     setBits counts colWidths
     (TablesEnv strings us guidSize blob counts
-      [] [] [] [] [] [] [] [] [] [] [] (major, minor) heapSizes)
+      [] [] [] [] [] [] [] [] [] [] [] [] (major, minor) heapSizes)
   _ <- checkTailPadding heapT tableEnd
   env1 <- checkSortInvariants env0 sortedLo sortedHi
   checkSignatures env1
@@ -792,7 +795,9 @@ ingestRows env t rows = case t of
     Right env { teTypeRefs = teTypeRefs env ++ tds }
   2 -> do
     tds <- mapM (ingestTypeDefRow env) (zip [1 ..] rows)
-    Right env { teTypeDefs = teTypeDefs env ++ tds }
+    Right env { teTypeDefs = teTypeDefs env ++ tds
+      , teTypeDefMethods = teTypeDefMethods env
+          ++ [ml | [_, _, _, _, _, ml] <- rows] }
   4 -> do
     fns <- mapM (ingestFieldRow env) (zip [1 ..] rows)
     Right env { teFields = teFields env ++ fns }
@@ -1979,14 +1984,14 @@ decodeCode env rva code size = go 0 []
 
     checkBoundaries :: [DecodedInstr] -> Either String ()
     checkBoundaries instrs = do
-      let starts = map diOffset instrs
-      mapM_ (checkInstr starts) instrs
+      let startMap = Map.fromDistinctAscList [(diOffset i, ()) | i <- instrs]
+      mapM_ (checkInstr startMap) instrs
       where
-        checkInstr :: [Int] -> DecodedInstr -> Either String ()
+        checkInstr :: Map Int () -> DecodedInstr -> Either String ()
         checkInstr sts i = mapM_ (checkOne sts i) (diTargets i)
-        checkOne :: [Int] -> DecodedInstr -> Int -> Either String ()
+        checkOne :: Map Int () -> DecodedInstr -> Int -> Either String ()
         checkOne sts i t =
-          if t == size || t `elem` sts
+          if t == size || Map.member t sts
             then Right ()
             else Left ("branch target " ++ show t ++ " of " ++ diName i
               ++ " at body RVA 0x" ++ hex8 rva ++ " offset "
@@ -1995,25 +2000,25 @@ decodeCode env rva code size = go 0 []
               ++ show size ++ ")")
 
     checkTailCalls :: [DecodedInstr] -> Either String ()
-    checkTailCalls instrs = mapM_ checkOne (zip [0 ..] instrs)
+    checkTailCalls = goTail
       where
         isPrefix :: DecodedInstr -> Bool
         isPrefix i = diName i `elem` ["volatile.", "unaligned.", "tail.",
           "constrained.", "no.", "readonly."]
-        checkOne :: (Int, DecodedInstr) -> Either String ()
-        checkOne (idx, i) =
-          if diName i /= "tail."
-            then Right ()
-            else case dropWhile isPrefix (drop (idx + 1) instrs) of
-              (nxt : _) ->
-                if diName nxt `elem` ["call", "calli", "callvirt"]
-                  then Right ()
-                  else Left ("tail. prefix at body RVA 0x" ++ hex8 rva
-                    ++ " offset " ++ show (diOffset i) ++ " is followed by "
-                    ++ diName nxt ++ " (need call/calli/callvirt)")
+        goTail :: [DecodedInstr] -> Either String ()
+        goTail [] = Right ()
+        goTail (i : rest)
+          | diName i /= "tail." = goTail rest
+          | otherwise = case dropWhile isPrefix rest of
+              (nxt : _)
+                | diName nxt `elem` ["call", "calli", "callvirt"] -> goTail rest
+                | otherwise ->
+                    Left ("tail. prefix at body RVA 0x" ++ hex8 rva
+                      ++ " offset " ++ show (diOffset i) ++ " is followed by "
+                      ++ diName nxt ++ " (need call/calli/callvirt)")
               [] -> Left ("tail. prefix at body RVA 0x" ++ hex8 rva
-                ++ " offset " ++ show (diOffset i)
-                ++ " has no following call")
+                      ++ " offset " ++ show (diOffset i)
+                      ++ " has no following call")
 
 -- ---------------------------------------------------------------------------
 -- Method bodies (Tiny/Fat headers + exception sections)
@@ -2121,9 +2126,9 @@ parseMethodSections bs pos codeSize = do
     else Right (clauses, pos + dataSize)
 
 -- | Parse one method body at the given RVA.
-parseBody :: ByteString -> [SectionInfo] -> TablesEnv -> Word32
+parseBody :: ByteString -> [SectionInfo] -> TablesEnv -> (Int, Map Int Word32) -> Word32
   -> Either String MethodBodyInfo
-parseBody bs secs env rva = do
+parseBody bs secs env (saCount, saMap) rva = do
   fileOff <- rvaToFile secs rva "method body"
   case sectionAt secs fileOff of
     Nothing -> Left ("method body RVA 0x" ++ hex8 rva
@@ -2211,13 +2216,13 @@ parseBody bs secs env rva = do
             ++ hex8 tok ++ " (expected StandAloneSig 0x11......)")
       | otherwise = do
           let rid = fromIntegral (tok .&. 0x00FFFFFF) :: Int
-              n = length (teStandAloneSigs env)
+              n = saCount
           if rid < 1 || rid > n
             then Left ("method body RVA 0x" ++ hex8 rva
               ++ " has locals token 0x" ++ hex8 tok ++ " (StandAloneSig has "
               ++ show n ++ " rows)")
             else Right ()
-          sigI <- case lookup rid (teStandAloneSigs env) of
+          sigI <- case Map.lookup rid saMap of
             Nothing -> Left ("internal: StandAloneSig row " ++ show rid
               ++ " missing")
             Just s -> Right s
@@ -2263,9 +2268,11 @@ verifyDll bs = do
   walkLengthHeap "#Blob" heapB
   env <- parseTables heapT heapS heapU (BS.length heapG) heapB
   let bodyRvas = [rva | (_, rva, _, _) <- teMethodDefs env, rva /= 0]
-  bodies <- mapM (parseBody bs secs env) bodyRvas
+      saPair = (length (teStandAloneSigs env), Map.fromList (teStandAloneSigs env))
+  bodies <- mapM (parseBody bs secs env saPair) bodyRvas
   mNames <- mapM (resolveMethodName env) (teMethodDefs env)
   mrNames <- mapM (resolveMemberName env) (teMemberRefs env)
+  methodParents <- resolveMethodParents env
   let methodRows = zipWith (\(rid, rva, _, sigI) nm -> (rid, rva, sigI, nm))
         (teMethodDefs env) mNames
       memberRows = zipWith (\(rid, cls, _, sigI) nm -> (rid, cls, sigI, nm))
@@ -2280,6 +2287,7 @@ verifyDll bs = do
     , dsTableRowCounts = [(tableIdName t, n) | (t, n) <- teRowCounts env]
     , dsBlobHeap = heapB
     , dsMethodDefs = methodRows
+    , dsMethodParents = methodParents
     , dsMemberRefs = memberRows
     , dsStandAloneSigs = teStandAloneSigs env
     , dsMethodSpecs = teMethodSpecs env
@@ -2294,6 +2302,67 @@ verifyDll bs = do
     resolveMemberName env (_, _, nameI, _) = do
       nm <- resolveString env nameI
       Right nm
+
+-- | Map every MethodDef row to its declaring TypeDef's dotted name,
+-- derived from the TypeDef @methodList@ ranges (ECMA-335 II.22.37:
+-- each TypeDef owns the contiguous MethodDef run starting at its
+-- @methodList@). Out-of-range lists contribute no rows; the module
+-- table's pseudo-class resolves as @"\<Module\>"@.
+resolveMethodParents :: TablesEnv -> Either String [(Int, String)]
+resolveMethodParents env = do
+  qualified <- mapM qual (zip [1 ..] (teTypeDefs env))
+  let nMethods = length (teMethodDefs env)
+      lists = take (length qualified) (teTypeDefMethods env ++ repeat 0)
+      nexts = drop 1 lists ++ [fromIntegral nMethods + 1]
+      ranges = zip3 qualified lists nexts
+  return
+    [ (rid, name)
+    | (name, loW, hiW) <- ranges
+    , let lo = max 1 (fromIntegral loW :: Int)
+          hi = min nMethods (fromIntegral hiW - 1 :: Int)
+    , rid <- [lo .. hi]
+    ]
+  where
+    qual :: (Int, (Word32, Word32, Word32)) -> Either String String
+    qual (r, (_, nameI, nsI)) = do
+      ns <- resolveString env nsI
+      nm <- resolveString env nameI
+      if null nm && r == 1
+        then Right "<Module>"
+        else Right (ns ++ "." ++ nm)
+
+-- | Count @volatile.@ prefixes in one decoded method body.
+countVolatile :: MethodBodyInfo -> Int
+countVolatile b = length [() | i <- mbiInstrs b, diName i == "volatile."]
+
+-- | Audit @volatile.@ (ARM64 @0xFE 0x13@) barriers over named RTS
+-- methods: for each @(type, method, minimum)@ expectation, report the
+-- misses as @(type, method, want, got)@. Method identity is the
+-- declaring TypeDef's dotted name (via 'dsMethodParents') plus the
+-- MethodDef name; the maximum prefix count across same-named bodies
+-- is compared (shared expectations cover overloads), and a method
+-- with no decoded body counts as zero. An empty result means every
+-- shared-publication site carries its barrier; a stripped assembly
+-- surfaces here, which is how the Phase-2B negative plant proves
+-- detection.
+auditVolatileBarriers :: DllSummary -> [(String, String, Int)]
+  -> [(String, String, Int, Int)]
+auditVolatileBarriers ds wants =
+  [(ty, meth, want, got) | (ty, meth, want) <- wants
+    , let got = bestOf ty meth, got < want]
+  where
+    parentMap :: Map Int String
+    parentMap = Map.fromList (dsMethodParents ds)
+    bestOf :: String -> String -> Int
+    bestOf ty meth = maximum (0 :
+      [countVolatile b | b <- dsMethodBodies ds, bodyOf ty meth b])
+    bodyOf :: String -> String -> MethodBodyInfo -> Bool
+    bodyOf ty meth b =
+      any (matchRva (mbiRva b)) (dsMethodDefs ds)
+      where
+        matchRva :: Word32 -> (Int, Word32, Word32, String) -> Bool
+        matchRva rva (rid, r, _, nm) = r == rva && nm == meth
+          && Map.lookup rid parentMap == Just ty
 
 -- | Best-effort (name, token) list for MethodDef and MemberRef rows.
 -- Never fails: odd names fall back to a placeholder.
@@ -2310,23 +2379,23 @@ listMethods ds =
 
 data CallEnv = CallEnv
   { ceBlob :: ByteString
-  , ceMethodSigs :: [(Int, Word32)]
-  , ceMemberSigs :: [(Int, Word32)]
-  , ceStandAlone :: [(Int, Word32)]
-  , ceMethodSpecs :: [(Int, Word32, Word32)]
+  , ceMethodSigs :: Map Int Word32
+  , ceMemberSigs :: Map Int Word32
+  , ceStandAlone :: Map Int Word32
+  , ceMethodSpecs :: Map Int (Word32, Word32)
   }
 
 callEnvOf :: DllSummary -> CallEnv
 callEnvOf ds = CallEnv
   { ceBlob = dsBlobHeap ds
-  , ceMethodSigs = [(rid, sigI) | (rid, _, sigI, _) <- dsMethodDefs ds]
-  , ceMemberSigs = [(rid, sigI) | (rid, _, sigI, _) <- dsMemberRefs ds]
-  , ceStandAlone = dsStandAloneSigs ds
-  , ceMethodSpecs = dsMethodSpecs ds
+  , ceMethodSigs = Map.fromList [(rid, sigI) | (rid, _, sigI, _) <- dsMethodDefs ds]
+  , ceMemberSigs = Map.fromList [(rid, sigI) | (rid, _, sigI, _) <- dsMemberRefs ds]
+  , ceStandAlone = Map.fromList (dsStandAloneSigs ds)
+  , ceMethodSpecs = Map.fromList [(r, (m, i)) | (r, m, i) <- dsMethodSpecs ds]
   }
 
-lookupSig :: String -> [(Int, Word32)] -> Int -> Either String Word32
-lookupSig what assocs rid = case lookup rid assocs of
+lookupSig :: String -> Map Int Word32 -> Int -> Either String Word32
+lookupSig what assocs rid = case Map.lookup rid assocs of
   Nothing -> Left (what ++ " row " ++ show rid ++ " does not exist")
   Just s -> Right s
 
@@ -2373,8 +2442,7 @@ resolveCall ce isNewObj tok =
             ("call target MemberRef row " ++ show rid)
           Right (sigPopsPushes ms isNewObj)
     0x2B -> do
-      (methCoded, _inst) <- case lookup rid
-          [(r, (m, i)) | (r, m, i) <- ceMethodSpecs ce] of
+      (methCoded, _inst) <- case Map.lookup rid (ceMethodSpecs ce) of
         Nothing -> Left ("MethodSpec row " ++ show rid ++ " does not exist")
         Just p -> Right p
       let tag = methCoded .&. 0x01
@@ -2407,22 +2475,21 @@ runStack ce hasRet instrs handlers codeSize rva = do
     Nothing -> Left ("method body RVA 0x" ++ hex8 rva
       ++ " has no instruction at offset 0")
     Just _ -> Right ()
-  seeds <- fmap concat (mapM handlerSeed handlers)
+  seeds <- fmap concat (mapM (handlerSeed imap) handlers)
   let startHeights = Map.fromList ((0, 0) : seeds)
       work = (0, 0) : seeds
   go imap work startHeights 0
   where
-    handlerSeed :: EhClauseInfo -> Either String [(Int, Int)]
-    handlerSeed eh = do
-      let starts = [diOffset i | i <- instrs]
-          atBoundary :: String -> Int -> Either String (Maybe (Int, Int))
+    handlerSeed :: Map Int DecodedInstr -> EhClauseInfo -> Either String [(Int, Int)]
+    handlerSeed startMap eh = do
+      let atBoundary :: String -> Int -> Either String (Maybe (Int, Int))
           atBoundary what off
             | off == codeSize = Right Nothing
             | off < 0 || off > codeSize =
                 Left ("EH " ++ what ++ " offset " ++ show off
                   ++ " is outside the method body (code size "
                   ++ show codeSize ++ ") at body RVA 0x" ++ hex8 rva)
-            | off `elem` starts = Right (Just (off, 1))
+            | Map.member off startMap = Right (Just (off, 1))
             | otherwise = Left ("EH " ++ what ++ " offset " ++ show off
                 ++ " is not an instruction boundary at body RVA 0x"
                 ++ hex8 rva)

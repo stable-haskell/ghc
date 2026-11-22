@@ -193,14 +193,15 @@ internBlob bs hb = case Map.lookup bs (hbBlobMap hb) of
 -- zero-filled and each interned entry splatted at its offset. Gaps
 -- cannot occur (offsets were allocated densely), but any gap reads as
 -- zero, matching the heap readers.
-materialize :: Word32 -> [(Word32, [Word8])] -> [Word8]
-materialize total entries = go 0 (sortBy (comparing fst) entries)
+materialize :: Word32 -> [(Word32, [Word8])] -> BS.ByteString
+materialize total entries = BS.concat (go 0 (sortBy (comparing fst) entries))
   where
-    go :: Word32 -> [(Word32, [Word8])] -> [Word8]
-    go pos [] = replicate (fromIntegral (total - pos)) 0x00
+    go :: Word32 -> [(Word32, [Word8])] -> [BS.ByteString]
+    go pos [] = [BS.replicate (fromIntegral (total - pos)) 0x00]
     go pos ((off, bs) : rest) =
-      replicate (fromIntegral (off - pos)) 0x00 ++ bs
-        ++ go (off + fromIntegral (length bs)) rest
+      BS.replicate (fromIntegral (off - pos)) 0x00
+        : BS.pack bs
+        : go (off + fromIntegral (length bs)) rest
 
 -- | @#Strings@ heap entries: UTF-8 plus NUL terminator.
 stringEntries :: HeapB -> [(Word32, [Word8])]
@@ -329,7 +330,8 @@ checkAssembly asm = do
       names = map typeFullName tds
   check (length names == length (dedup names)) "duplicate type full name"
   let typeMap = Map.fromList [(typeFullName td, td) | td <- tds]
-  mapM_ (checkType typeMap) tds
+      memberIdx = Map.fromList [(typeFullName td, indexMembers td) | td <- tds]
+  mapM_ (checkType typeMap memberIdx) tds
   case caEntryPoint asm of
     Nothing -> Right ()
     Just ep -> checkEntryPoint typeMap ep
@@ -366,17 +368,27 @@ lookupMethod td name =
     [m] -> Just m
     _ -> Nothing
 
--- | Look a field up by name in a type definition.
-lookupField :: CilTypeDef -> String -> Maybe CilField
-lookupField td name =
-  case filter (\f -> fldName f == name) (tdFields td) of
-    [f] -> Just f
-    _ -> Nothing
+-- | Per-type member index for call\/field validation. A linear scan
+-- per instruction is quadratic on the 18,508-method
+-- @GHC.Internal.Classes@ code class (every call site re-scans every
+-- method); the index keeps the whole 207-module verification linear.
+data MemberIndex = MemberIndex
+  { miMethods :: !(Map.Map String CilMethod)
+  , miFields :: !(Map.Map String CilField)
+  } deriving (Show)
+
+-- | Build the member index for one type definition.
+indexMembers :: CilTypeDef -> MemberIndex
+indexMembers td = MemberIndex
+  (Map.fromList [(metName m, m) | m <- tdMethods td])
+  (Map.fromList [(fldName f, f) | f <- tdFields td])
 
 -- | Validate one type definition and its members.
 checkType
-  :: Map.Map (String, String) CilTypeDef -> CilTypeDef -> Either String ()
-checkType typeMap td = do
+  :: Map.Map (String, String) CilTypeDef
+  -> Map.Map (String, String) MemberIndex
+  -> CilTypeDef -> Either String ()
+checkType typeMap memberIdx td = do
   check (not (null (tdName td)))
     ("empty type name in namespace " ++ tdNamespace td)
   check (not (null (tdMethods td)))
@@ -389,7 +401,7 @@ checkType typeMap td = do
     ("duplicate field name in type " ++ show (typeFullName td))
   mapM_ checkField (tdFields td)
   let localSet = Map.keysSet typeMap
-  mapM_ (checkMethod typeMap localSet td) (tdMethods td)
+  mapM_ (checkMethod localSet memberIdx) (tdMethods td)
 
 -- | Field names must be non-empty and types non-void.
 checkField :: CilField -> Either String ()
@@ -399,18 +411,17 @@ checkField f = do
 
 -- | Validate one method: signature, locals, then every instruction.
 checkMethod
-  :: Map.Map (String, String) CilTypeDef
-  -> Set.Set (String, String)
-  -> CilTypeDef
+  :: Set.Set (String, String)
+  -> Map.Map (String, String) MemberIndex
   -> CilMethod
   -> Either String ()
-checkMethod typeMap localSet td m = do
+checkMethod localSet memberIdx m = do
   check (not (null (metName m))) "empty method name"
   mapM_ checkSigType (map snd (metParams m))
   mapM_ checkSigType (map locType (metLocals m))
   check (noMVars (metReturn m)) "mvar outside generic signature"
   checkLabels (metBody m)
-  mapM_ (checkInstr typeMap localSet td m) (metBody m)
+  mapM_ (checkInstr localSet memberIdx m) (metBody m)
   where
     checkSigType :: CilType -> Either String ()
     checkSigType t = do
@@ -455,13 +466,12 @@ checkLabels body = do
 
 -- | Validate one instruction against its method context.
 checkInstr
-  :: Map.Map (String, String) CilTypeDef
-  -> Set.Set (String, String)
-  -> CilTypeDef
+  :: Set.Set (String, String)
+  -> Map.Map (String, String) MemberIndex
   -> CilMethod
   -> CilInstr
   -> Either String ()
-checkInstr typeMap localSet td m instr =
+checkInstr localSet memberIdx m instr =
   let nargs = fromIntegral (length (metParams m))
         + (if metStatic m then 0 else 1) :: Word32
       nlocs = fromIntegral (length (metLocals m)) :: Word32
@@ -486,16 +496,16 @@ checkInstr typeMap localSet td m instr =
     ILdLocA n -> locOk n
     ILdInd _ -> Right ()
     IStInd _ -> Right ()
-    ILdFld site -> checkFieldSite typeMap localSet site
-    ILdFldA site -> checkFieldSite typeMap localSet site
-    IStFld site -> checkFieldSite typeMap localSet site
-    ILdSFld site -> checkFieldSite typeMap localSet site
-    IStSFld site -> checkFieldSite typeMap localSet site
-    INewObj site -> checkCallSite typeMap localSet True site
-    ICall site -> checkCallSite typeMap localSet False site
+    ILdFld site -> checkFieldSite localSet memberIdx site
+    ILdFldA site -> checkFieldSite localSet memberIdx site
+    IStFld site -> checkFieldSite localSet memberIdx site
+    ILdSFld site -> checkFieldSite localSet memberIdx site
+    IStSFld site -> checkFieldSite localSet memberIdx site
+    INewObj site -> checkCallSite localSet memberIdx True site
+    ICall site -> checkCallSite localSet memberIdx False site
     ICallVirt site -> do
       check (csHasThis site) "callvirt needs an instance site"
-      checkCallSite typeMap localSet False site
+      checkCallSite localSet memberIdx False site
     IRet -> Right ()
     IAdd -> Right ()
     ISub -> Right ()
@@ -544,8 +554,8 @@ checkInstr typeMap localSet td m instr =
     ILdElem _ -> Right ()
     IStElem _ -> Right ()
     IThrow -> Right ()
-    IVolatile inner -> checkPrefix inner >> checkInstr typeMap localSet td m inner
-    ITail inner -> checkPrefix inner >> checkInstr typeMap localSet td m inner
+    IVolatile inner -> checkPrefix inner >> checkInstr localSet memberIdx m inner
+    ITail inner -> checkPrefix inner >> checkInstr localSet memberIdx m inner
   where
     checkPrefix :: CilInstr -> Either String ()
     checkPrefix inner = case inner of
@@ -559,11 +569,11 @@ checkInstr typeMap localSet td m instr =
 
 -- | Validate a field access site.
 checkFieldSite
-  :: Map.Map (String, String) CilTypeDef
-  -> Set.Set (String, String)
+  :: Set.Set (String, String)
+  -> Map.Map (String, String) MemberIndex
   -> FieldRefSite
   -> Either String ()
-checkFieldSite typeMap localSet site = do
+checkFieldSite localSet memberIdx site = do
   check (not (null (frName site))) "empty field name"
   check (not (isVoidType (frFieldType site))) "void field type"
   case ctrAssembly (frType site) of
@@ -571,22 +581,22 @@ checkFieldSite typeMap localSet site = do
       let key = (ctrNamespace (frType site), ctrName (frType site))
       check (Set.member key localSet)
         ("unknown local field parent " ++ show key)
-      td <- maybe (Left "CilDllWriter: internal error") Right
-        (Map.lookup key typeMap)
+      idx <- maybe (Left "CilDllWriter: internal error") Right
+        (Map.lookup key memberIdx)
       f <- maybe (Left ("CilDllWriter: unknown field " ++ frName site))
-        Right (lookupField td (frName site))
+        Right (Map.lookup (frName site) (miFields idx))
       check (fldType f == frFieldType site) "field type mismatch"
     Just ext ->
       check (ext == mscorlibName) ("unsupported external assembly " ++ ext)
 
 -- | Validate a call site. @isNewObj@ selects @.ctor@ discipline.
 checkCallSite
-  :: Map.Map (String, String) CilTypeDef
-  -> Set.Set (String, String)
+  :: Set.Set (String, String)
+  -> Map.Map (String, String) MemberIndex
   -> Bool
   -> CallSite
   -> Either String ()
-checkCallSite typeMap localSet isNewObj site = do
+checkCallSite localSet memberIdx isNewObj site = do
   check (not (null (csMethod site))) "empty method name"
   let genArgs = csGenericArgs site
   checkSiteType True (csReturn site)
@@ -604,11 +614,11 @@ checkCallSite typeMap localSet isNewObj site = do
       let key = (ctrNamespace (csType site), ctrName (csType site))
       check (Set.member key localSet)
         ("unknown local call target " ++ show key)
-      td <- maybe (Left "CilDllWriter: internal error") Right
-        (Map.lookup key typeMap)
+      idx <- maybe (Left "CilDllWriter: internal error") Right
+        (Map.lookup key memberIdx)
       let want = if isNewObj then ".ctor" else csMethod site
       m <- maybe (Left ("CilDllWriter: unknown method " ++ want)) Right
-        (lookupMethod td want)
+        (Map.lookup want (miMethods idx))
       check (csHasThis site == not (metStatic m)) "hasThis mismatch"
       check (length (csParams site) == length (metParams m))
         "parameter count mismatch"
@@ -925,7 +935,9 @@ isShortBranch instr = case instr of
 -- | Encoded size of one instruction. @longs@ holds the indexes of
 -- branch instructions using the long form.
 instrSize :: Set.Set Int -> Int -> CilInstr -> Int
-instrSize longs idx instr = case strip instr of
+instrSize longs idx instr = case instr of
+  IVolatile inner -> 2 + instrSize longs idx inner
+  ITail inner -> 2 + instrSize longs idx inner
   ILabel _ -> 0
   INop -> 1
   ILdcI4 v
@@ -1002,8 +1014,6 @@ instrSize longs idx instr = case strip instr of
   ILdElem _ -> 1
   IStElem _ -> 1
   IThrow -> 1
-  IVolatile inner -> 2 + instrSize longs idx inner
-  ITail inner -> 2 + instrSize longs idx inner
   where
     argSize :: Word32 -> Int
     argSize n
@@ -1012,11 +1022,6 @@ instrSize longs idx instr = case strip instr of
       | otherwise = 4
     branchSize :: Int
     branchSize = if Set.member idx longs then 5 else 2
-    strip :: CilInstr -> CilInstr
-    strip i = case i of
-      IVolatile inner -> strip inner
-      ITail inner -> strip inner
-      _ -> i
 
 -- | Resolve branch forms to a fixpoint: start all-short, grow the
 -- branches whose 1-byte delta does not reach, repeat. Growth is
@@ -1024,37 +1029,40 @@ instrSize longs idx instr = case strip instr of
 -- per-instruction offsets, sizes, and the long-form branch set.
 layoutSizes
   :: [CilInstr] -> Map.Map String Int
-  -> Either String ([Int], [Int], Set.Set Int)
+  -> Either String (Map.Map Int Int, Map.Map Int Int, Set.Set Int)
 layoutSizes real defs = go Set.empty 0
   where
     n = length real
-    go :: Set.Set Int -> Int -> Either String ([Int], [Int], Set.Set Int)
+    indexed = zip [0 ..] real
+    go :: Set.Set Int -> Int -> Either String (Map.Map Int Int, Map.Map Int Int, Set.Set Int)
     go longs iter = do
       check (iter <= n + 1) "branch layout failed to converge"
-      let sizes = [instrSize longs idx i | (idx, i) <- zip [0 ..] real]
-          offsets = take n (scanl (+) 0 sizes)
+      let sizesList = [instrSize longs idx i | (idx, i) <- indexed]
+          offsetsList = take n (scanl (+) 0 sizesList)
+          sizes = Map.fromDistinctAscList (zip [0 ..] sizesList)
+          offsets = Map.fromDistinctAscList (zip [0 ..] offsetsList)
           grown = Set.fromList
-            [idx | (idx, i) <- zip [0 ..] real
+            [idx | (idx, i) <- indexed
                  , isShortBranch i
                  , not (fitsShort offsets idx i)]
           longs' = Set.union longs grown
       if longs' == longs
         then Right (offsets, sizes, longs)
         else go longs' (iter + 1)
-    fitsShort :: [Int] -> Int -> CilInstr -> Bool
+    fitsShort :: Map.Map Int Int -> Int -> CilInstr -> Bool
     fitsShort offsets idx instr =
       all (targetFits offsets idx) (branchTargets instr)
-    targetFits :: [Int] -> Int -> Label -> Bool
+    targetFits :: Map.Map Int Int -> Int -> Label -> Bool
     targetFits offsets idx (Label name) =
       case Map.lookup name defs of
         Nothing -> True
         Just t ->
-          let d = (offsets !! t) - (offsets !! idx + 2)
+          let d = (offsets Map.! t) - (offsets Map.! idx + 2)
           in -128 <= d && d <= 127
 
 -- | Encode one instruction to bytes (offsets/sizes from 'layoutSizes').
 encodeInstr
-  :: Link -> [CilInstr] -> Map.Map String Int -> [Int] -> [Int]
+  :: Link -> [CilInstr] -> Map.Map String Int -> Map.Map Int Int -> Map.Map Int Int
   -> Set.Set Int -> Int -> CilInstr
   -> Either String [Word8]
 encodeInstr lk real defs offsets sizes longs idx instr = case instr of
@@ -1158,8 +1166,8 @@ encodeInstr lk real defs offsets sizes longs idx instr = case instr of
     encBranch shortOp longOp (Label name) = do
       t <- maybe (Left "CilDllWriter: missing label") Right
         (Map.lookup name defs)
-      let endOff = offsets !! idx + sizes !! idx
-          delta = fromIntegral (offsets !! t - endOff) :: Int32
+      let endOff = offsets Map.! idx + sizes Map.! idx
+          delta = fromIntegral (offsets Map.! t - endOff) :: Int32
       if Set.member idx longs
         then Right (longOp : i32 delta)
         else Right [shortOp, fromIntegral delta]
@@ -1167,8 +1175,8 @@ encodeInstr lk real defs offsets sizes longs idx instr = case instr of
     switchDelta _ (Label name) = do
       t <- maybe (Left "CilDllWriter: missing label") Right
         (Map.lookup name defs)
-      let endOff = offsets !! idx + sizes !! idx
-      Right (fromIntegral (offsets !! t - endOff))
+      let endOff = offsets Map.! idx + sizes Map.! idx
+      Right (fromIntegral (offsets Map.! t - endOff))
 
 -- | Single-byte @ldind.*@ opcode (ECMA-335 III).
 encInd :: IndKind -> Word8
@@ -1341,6 +1349,7 @@ analyzeStack
 analyzeStack m real defs = go (Map.singleton 0 0) [0] 0
   where
     n = length real
+    realMap = Map.fromDistinctAscList (zip [0 ..] real)
     hasRet = not (isVoidType (metReturn m))
     go :: Map.Map Int Int -> [Int] -> Int -> Either String Int
     go _ [] peak = Right peak
@@ -1349,7 +1358,7 @@ analyzeStack m real defs = go (Map.singleton 0 0) [0] 0
       | otherwise = case Map.lookup idx depths of
           Nothing -> go depths work peak
           Just depth -> do
-            let instr = real !! idx
+            let instr = realMap Map.! idx
                 (pops, pushes, ends) = stackEffect instr
             check (depth >= pops) "stack underflow"
             let depthAfter = depth - pops
@@ -1417,22 +1426,23 @@ analyzeStack m real defs = go (Map.singleton 0 0) [0] 0
 
 -- | Encode one method: layout, bytes, computed maxStack (verified
 -- against 'metMaxStack' when pinned).
-encodeBody :: Link -> CilMethod -> Either String ([Word8], Int)
+encodeBody :: Link -> CilMethod -> Either String (BS.ByteString, Int)
 encodeBody lk m = do
   let (defs, real) = stripLabels (metBody m)
   check (not (null real)) "empty method body"
   (offsets, sizes, longs) <- layoutSizes real defs
-  bytes <- concat <$> mapM (encodeOne lk real defs offsets sizes longs)
+  chunks <- mapM (encodeOne lk real defs offsets sizes longs)
     (zip [0 ..] real)
-  peak <- analyzeStack m real defs
+  let packed = BS.pack (concat chunks)
+  peak <- packed `seq` analyzeStack m real defs
   case metMaxStack m of
-    Nothing -> Right (bytes, peak)
+    Nothing -> Right (packed, peak)
     Just h -> do
       check (h == peak) "maxStack mismatch"
-      Right (bytes, peak)
+      Right (packed, peak)
   where
     encodeOne
-      :: Link -> [CilInstr] -> Map.Map String Int -> [Int] -> [Int]
+      :: Link -> [CilInstr] -> Map.Map String Int -> Map.Map Int Int -> Map.Map Int Int
       -> Set.Set Int -> (Int, CilInstr) -> Either String [Word8]
     encodeOne l realInstrs d o s ls (idx, instr) =
       encodeInstr l realInstrs d o s ls idx instr
@@ -1724,40 +1734,92 @@ heapBlob hb b = maybe (Left "CilDllWriter: missing blob") Right
   (Map.lookup b (hbBlobMap hb))
 
 -- | Emit all metadata tables. @rvas@ runs parallel to
--- 'moAllMethods'. Returns the @#~@ stream bytes.
-emitTables :: CilAssembly -> Model -> [Word32] -> Either String [Word8]
+-- 'moAllMethods'. Returns the @#~@ stream bytes, sizing simple and
+-- coded table indices to 2 or 4 bytes per ECMA-335 II.24.2.6.
+emitTables :: CilAssembly -> Model -> [Word32] -> Either String BS.ByteString
 emitTables asm model rvas = do
   let hb = moHeap model
       asmName = caName asm
       fldStarts = starts (moAllFields model) (moTypeDefs model)
       methStarts = starts (moAllMethods model) (moTypeDefs model)
-      paramStarts = init (scanl (+) 1
-        [length (metParams (snd pr)) | pr <- moAllMethods model])
+      paramCounts = [length (metParams (snd pr)) | pr <- moAllMethods model]
+      paramStarts = init (scanl (+) 1 paramCounts)
+      nModule = 1 :: Int
+      nTypeRef = length (moExternals model)
+      nTypeDef = 1 + length (moTypeDefs model)
+      nField = length (moAllFields model)
+      nMethodDef = length (moAllMethods model)
+      nParam = sum paramCounts
+      nMemberRef = length (moMemberKeys model)
+      nCustomAttr = 1 :: Int
+      nStandAlone = length (moStandAloneBlobs model)
+      nTypeSpec = length (moTypeSpecBlobs model)
+      nAssembly = 1 :: Int
+      nAssemblyRef = 1 :: Int
+      nMethodSpec = length (moMethodSpecKeys model)
+      rowsOf :: Word8 -> Int
+      rowsOf t = case t of
+        0 -> nModule
+        1 -> nTypeRef
+        2 -> nTypeDef
+        4 -> nField
+        6 -> nMethodDef
+        8 -> nParam
+        10 -> nMemberRef
+        12 -> nCustomAttr
+        17 -> nStandAlone
+        27 -> nTypeSpec
+        32 -> nAssembly
+        35 -> nAssemblyRef
+        43 -> nMethodSpec
+        _ -> 0
+      ridW :: Word8 -> Int
+      ridW t = if rowsOf t < 65536 then 2 else 4
+      codedW :: Int -> [Word8] -> Int
+      codedW tagBits ts =
+        let mx = maximum (0 : map rowsOf ts)
+        in if mx * ((1 :: Int) `shiftL` tagBits) < 65536 then 2 else 4
+      wTypeDefOrRef = codedW 2 [2, 1, 27]
+      wResScope = codedW 2 [0, 3, 35, 1]
+      wMemRefParent = codedW 3 [2, 1, 3, 6, 27]
+      wMethodDefOrRef = codedW 1 [6, 10]
+      wHasCustomAttr = codedW 5
+        [6, 4, 1, 2, 8, 9, 10, 0, 14, 23, 20, 17, 26, 27, 32, 33, 39, 40, 38, 41, 43]
+      wCustomAttrType = codedW 3 [6, 10]
+      wFieldRid = ridW 4
+      wMethodRid = ridW 6
+      wParamRid = ridW 8
+      encW :: Int -> Word32 -> Either String [Word8]
+      encW 2 v = coded16 v
+      encW _ v = Right (u32 v)
   strModule <- heapStr hb "<Module>"
   check (length (moAllMethods model) == length rvas) "internal error"
   check (length (moAllMethods model) == length (moMethodSigBlobs model))
     "internal error"
   check (length (moAllFields model) == length (moFieldSigBlobs model))
     "internal error"
-  typedefRows <- mapM typedefRowBytes
+  typedefRows <- mapM (typedefRowBytes encW wTypeDefOrRef wFieldRid wMethodRid)
     (zip3 (moTypeDefs model) fldStarts methStarts)
+  modExt <- encW wTypeDefOrRef 0
+  modFl <- encW wFieldRid 1
+  modMl <- encW wMethodRid 1
   let moduleRowBytes =
-        u32 0 ++ u32 strModule ++ u32 0 ++ u16 0 ++ u16 1 ++ u16 1
-  typerefRows <- mapM typerefRowBytes (moExternals model)
+        u32 0 ++ u32 strModule ++ u32 0 ++ modExt ++ modFl ++ modMl
+  typerefRows <- mapM (typerefRowBytes encW wResScope) (moExternals model)
   fieldRows <- mapM fieldRowBytes (zip (moAllFields model)
     (moFieldSigBlobs model))
-  methodRows <- mapM methodRowBytes
+  methodRows <- mapM (methodRowBytes encW wParamRid)
     (zip3 (moAllMethods model) (moMethodSigBlobs model)
       (zip rvas paramStarts))
   paramRows <- mapM paramRowBytes (moAllMethods model)
-  memberRows <- mapM memberRowBytes (moMemberKeys model)
-  customRows <- customAttrRowBytes
+  memberRows <- mapM (memberRowBytes encW wMemRefParent) (moMemberKeys model)
+  customRows <- customAttrRowBytes encW wHasCustomAttr wCustomAttrType
   saRows <- mapM (heapBlob hb) (moStandAloneBlobs model)
   tsRows <- mapM (heapBlob hb) (moTypeSpecBlobs model)
   pktIdx <- heapBlob hb (moPktBlob model)
   asmNameIdx <- heapStr hb asmName
   mscorlibIdx <- heapStr hb mscorlibName
-  msRows <- mapM methodSpecRowBytes (moMethodSpecKeys model)
+  msRows <- mapM (methodSpecRowBytes encW wMethodDefOrRef) (moMethodSpecKeys model)
   let tables =
         [ (tModule, [u16 0 ++ u32 strModule ++ u32 1 ++ u32 0 ++ u32 0])
         , (tTypeRef, typerefRows)
@@ -1780,19 +1842,23 @@ emitTables asm model rvas = do
       sorted = bit (fromIntegral tCustomAttr) :: Word64
       counts = concatMap (\(_, rows) -> u32 (fromIntegral (length rows)))
         present
-      body = concat (concatMap snd present)
-  Right (u32 0 ++ [0x02, 0x00] ++ [0x07] ++ [0x00]
-    ++ u64 valid ++ u64 sorted ++ counts ++ body)
+      hdr = BS.pack (u32 0 ++ [0x02, 0x00] ++ [0x07] ++ [0x00]
+        ++ u64 valid ++ u64 sorted ++ counts)
+      rowChunks = [BS.pack r | (_, rows) <- present, r <- rows]
+  Right (BS.concat (hdr : rowChunks))
   where
     checkCount :: Int -> Either String ()
-    checkCount c = check (c <= 0x3FFF) "table too large"
+    checkCount c = check (c <= 0x00FFFFFF) "table too large"
     starts :: [(CilTypeDef, b)] -> [CilTypeDef] -> [Int]
-    starts members typedefs = init (scanl (+) 1
-      [length [() | (td', _) <- members
-                  , typeFullName td' == typeFullName td]
-        | td <- typedefs])
-    typedefRowBytes :: (CilTypeDef, Int, Int) -> Either String [Word8]
-    typedefRowBytes (td, fl0, ml0) = do
+    starts members typedefs =
+      let byTd = Map.fromListWith (+)
+            [(typeFullName td', 1 :: Int) | (td', _) <- members]
+      in init (scanl (+) 1
+          [Map.findWithDefault 0 (typeFullName td) byTd | td <- typedefs])
+    typedefRowBytes
+      :: (Int -> Word32 -> Either String [Word8]) -> Int -> Int -> Int
+      -> (CilTypeDef, Int, Int) -> Either String [Word8]
+    typedefRowBytes encW wTdr wFl wMl (td, fl0, ml0) = do
       let hb = moHeap model
       extCoded <- encodeTypeDefOrRef
         (if ctrAssembly (tdExtends td) == Nothing
@@ -1806,17 +1872,20 @@ emitTables asm model rvas = do
             Nothing -> TDORTypeDef 0)
       nameIdx <- heapStr hb (tdName td)
       nsIdx <- heapStr hb (tdNamespace td)
-      fl <- coded16 (fromIntegral fl0)
-      ml <- coded16 (fromIntegral ml0)
-      ext <- coded16 extCoded
+      fl <- encW wFl (fromIntegral fl0)
+      ml <- encW wMl (fromIntegral ml0)
+      ext <- encW wTdr extCoded
       Right (u32 (typeDefFlags td) ++ u32 nameIdx ++ u32 nsIdx
         ++ ext ++ fl ++ ml)
-    typerefRowBytes :: CilTypeRef -> Either String [Word8]
-    typerefRowBytes ref = do
+    typerefRowBytes
+      :: (Int -> Word32 -> Either String [Word8]) -> Int
+      -> CilTypeRef -> Either String [Word8]
+    typerefRowBytes encW wRs ref = do
       let hb = moHeap model
       nameIdx <- heapStr hb (ctrName ref)
       nsIdx <- heapStr hb (ctrNamespace ref)
-      Right (u16 0x0006 ++ u32 nameIdx ++ u32 nsIdx)
+      rs <- encW wRs 0x0006
+      Right (rs ++ u32 nameIdx ++ u32 nsIdx)
     fieldRowBytes
       :: ((CilTypeDef, CilField), [Word8]) -> Either String [Word8]
     fieldRowBytes ((_, f), sig) = do
@@ -1825,13 +1894,14 @@ emitTables asm model rvas = do
       sigIdx <- heapBlob hb sig
       Right (u16 (fieldFlags f) ++ u32 nameIdx ++ u32 sigIdx)
     methodRowBytes
-      :: ((CilTypeDef, CilMethod), [Word8], (Word32, Int))
+      :: (Int -> Word32 -> Either String [Word8]) -> Int
+      -> ((CilTypeDef, CilMethod), [Word8], (Word32, Int))
       -> Either String [Word8]
-    methodRowBytes ((_, m), sig, (rva, pl0)) = do
+    methodRowBytes encW wPl ((_, m), sig, (rva, pl0)) = do
       let hb = moHeap model
       nameIdx <- heapStr hb (metName m)
       sigIdx <- heapBlob hb sig
-      pl <- coded16 (fromIntegral pl0)
+      pl <- encW wPl (fromIntegral pl0)
       Right (u32 rva ++ u16 0 ++ u16 (methodFlags m)
         ++ u32 nameIdx ++ u32 sigIdx ++ pl)
     paramRowBytes :: (CilTypeDef, CilMethod) -> Either String [[Word8]]
@@ -1844,15 +1914,18 @@ emitTables asm model rvas = do
       sq <- coded16 (fromIntegral seqNo)
       Right (u16 0 ++ sq ++ u32 nameIdx)
     memberRowBytes
-      :: (Word32, String, [Word8]) -> Either String [Word8]
-    memberRowBytes (parent, name, sig) = do
+      :: (Int -> Word32 -> Either String [Word8]) -> Int
+      -> (Word32, String, [Word8]) -> Either String [Word8]
+    memberRowBytes encW wMrp (parent, name, sig) = do
       let hb = moHeap model
       nameIdx <- heapStr hb name
       sigIdx <- heapBlob hb sig
-      pc <- coded16 parent
+      pc <- encW wMrp parent
       Right (pc ++ u32 nameIdx ++ u32 sigIdx)
-    customAttrRowBytes :: Either String [[Word8]]
-    customAttrRowBytes = do
+    customAttrRowBytes
+      :: (Int -> Word32 -> Either String [Word8]) -> Int -> Int
+      -> Either String [[Word8]]
+    customAttrRowBytes encW wHca wCat = do
       let hb = moHeap model
           keys = moMemberKeys model
           memberRow = Map.fromList (zip keys [1 ..])
@@ -1863,17 +1936,19 @@ emitTables asm model rvas = do
         Nothing -> Left "CilDllWriter: missing attribute parent"
       mrefRow <- maybe (Left "CilDllWriter: missing attribute ctor") Right
         (Map.lookup (attrParent, ".ctor", attrSig) memberRow)
-      typ <- coded16 ((mrefRow `shiftL` 3) .|. 3)
+      typ <- encW wCat ((mrefRow `shiftL` 3) .|. 3)
       valIdx <- heapBlob hb (moCustomAttrBlob model)
       -- ECMA-335 II.24.2.6 @HasCustomAttribute@: the title attribute
       -- is owned by the Assembly (row 1, tag 14).
-      parent <- coded16 ((1 `shiftL` 5) .|. 14)
+      parent <- encW wHca ((1 `shiftL` 5) .|. 14)
       Right [parent ++ typ ++ u32 valIdx]
-    methodSpecRowBytes :: (Word32, [Word8]) -> Either String [Word8]
-    methodSpecRowBytes (mrefTok, inst) = do
+    methodSpecRowBytes
+      :: (Int -> Word32 -> Either String [Word8]) -> Int
+      -> (Word32, [Word8]) -> Either String [Word8]
+    methodSpecRowBytes encW wMdr (mrefTok, inst) = do
       let hb = moHeap model
           methCoded = ((mrefTok .&. 0x00FFFFFF) `shiftL` 1) .|. 1
-      mc <- coded16 methCoded
+      mc <- encW wMdr methCoded
       instIdx <- heapBlob hb inst
       Right (mc ++ u32 instIdx)
     assemblyRowBytes :: Word32 -> [Word8]
@@ -1910,10 +1985,12 @@ paddedName s =
 -- | Assemble the metadata root (BSJB): header, stream headers, and
 -- 4-aligned stream data. Offsets are relative to the root start.
 emitMetadataRoot
-  :: [Word8] -> [Word8] -> [Word8] -> [Word8] -> [Word8] -> [Word8]
-emitMetadataRoot tilde strs us guid blob =
-  header ++ streamHeaders ++ streamData
+  :: BS.ByteString -> BS.ByteString -> [Word8] -> BS.ByteString -> BS.ByteString
+  -> BS.ByteString
+emitMetadataRoot tilde strs guidList blob us =
+  BS.concat ([BS.pack header, BS.pack streamHeaders] ++ streamData)
   where
+    guid = BS.pack guidList
     verBytes = encodeUtf8 metadataVersionString ++ [0x00]
     verPad = (4 - length verBytes `mod` 4) `mod` 4
     verPadded = verBytes ++ replicate verPad 0x00
@@ -1928,20 +2005,20 @@ emitMetadataRoot tilde strs us guid blob =
     headersSize =
       sum [8 + length (paddedName name) | (name, _) <- streams]
     offsets = init (scanl (+) (headerSize + headersSize)
-      (map (alignStream . length . snd) streams))
+      (map (alignStream . BS.length . snd) streams))
     alignStream :: Int -> Int
     alignStream n = n + (4 - n `mod` 4) `mod` 4
     header = u32 0x424A5342 ++ u16 1 ++ u16 1 ++ u32 0
       ++ u32 (fromIntegral (length verPadded)) ++ verPadded
       ++ u16 0 ++ u16 (fromIntegral (length streams))
     streamHeaders = concat
-      [ u32 (fromIntegral off) ++ u32 (fromIntegral (length bytes))
+      [ u32 (fromIntegral off) ++ u32 (fromIntegral (BS.length bytes))
         ++ paddedName name
       | ((name, bytes), off) <- zip streams offsets
       ]
     streamData = concatMap (padStream . snd) streams
-    padStream :: [Word8] -> [Word8]
-    padStream bs = bs ++ replicate ((4 - length bs `mod` 4) `mod` 4) 0x00
+    padStream :: BS.ByteString -> [BS.ByteString]
+    padStream bs = [bs, BS.replicate ((4 - BS.length bs `mod` 4) `mod` 4) 0x00]
 
 -- ------------------------------------------------------------- PE image
 
@@ -1964,13 +2041,20 @@ sectionHeader name vsize vaddr rawsize rawptr chars =
 
 -- | Assemble the full PE32+ file. @textPad@ already contains the
 -- method bodies plus alignment padding up to @metaOff@.
-emitPE :: [Word8] -> [Word8] -> [Word8] -> Word32 -> BS.ByteString
+emitPE :: [Word8] -> BS.ByteString -> BS.ByteString -> Word32 -> BS.ByteString
 emitPE cliBytes textPad metaBytes metaOff =
-  BS.pack fileBytes
+  BS.concat
+    [ BS.pack headersPadded
+    , BS.pack cliBytes
+    , textPad
+    , metaBytes
+    , BS.replicate (fromIntegral rawText - textContentLen) 0x00
+    , BS.pack relocRaw
+    ]
   where
-    textContent = cliBytes ++ textPad ++ metaBytes
-    textVSize = metaOff + fromIntegral (length metaBytes)
-    rawText = alignUp (fromIntegral (length textContent)) peFileAlignment
+    textContentLen = length cliBytes + BS.length textPad + BS.length metaBytes
+    textVSize = metaOff + fromIntegral (BS.length metaBytes)
+    rawText = alignUp (fromIntegral textContentLen) peFileAlignment
     relocContent =
       u32 peTextRVA ++ u32 12 ++ u16 0 ++ u16 0
     relocRVA = alignUp (peTextRVA + textVSize) peSectionAlignment
@@ -1998,11 +2082,8 @@ emitPE cliBytes textPad metaBytes metaOff =
     headers = dos ++ peSig ++ coff ++ opt ++ textSec ++ relocSec
     headersPadded = headers
       ++ replicate (fromIntegral peFileAlignment - length headers) 0x00
-    textRaw = textContent
-      ++ replicate (fromIntegral rawText - length textContent) 0x00
     relocRaw = relocContent
       ++ replicate (fromIntegral peFileAlignment - length relocContent) 0x00
-    fileBytes = headersPadded ++ textRaw ++ relocRaw
 
 -- ---------------------------------------------------------- public API
 
@@ -2024,55 +2105,54 @@ writeDll asm = do
       us = materialize (hbUSNext hb) (usEntries hb)
       guid = contentGuid (caName asm)
       blob = materialize (hbBlobNext hb) (blobEntries hb)
-      meta = emitMetadataRoot tildeBytes strs us guid blob
+      meta = emitMetadataRoot tildeBytes strs guid blob us
       metaOff = alignUp (fromIntegral (bodyEnd placed)) 4
       metaRVA = peTextRVA + metaOff
-      cliBytes = emitCLI metaRVA (fromIntegral (length meta))
+      cliBytes = emitCLI metaRVA (fromIntegral (BS.length meta))
         (moMethodRow model) (caEntryPoint asm)
-      textPad = padBodies cliSize placed
-        ++ replicate (fromIntegral metaOff - bodyEnd placed) 0x00
+      textPad = BS.concat
+        (padBodies cliSize placed
+          ++ [BS.replicate (fromIntegral metaOff - bodyEnd placed) 0x00])
   entryCheck (moMethodRow model) (caEntryPoint asm)
   Right (emitPE cliBytes textPad meta metaOff)
   where
     cliSize :: Int
     cliSize = 72
-    -- | End offset of the last body (bodies are laid out in order,
-    -- so the maximum end is the final one).
-    bodyEnd :: [(Word32, [Word8])] -> Int
+    bodyEnd :: [(Word32, BS.ByteString)] -> Int
     bodyEnd [] = cliSize
-    bodyEnd pds = maximum
-      [fromIntegral off + length bytes | (off, bytes) <- pds]
-    -- | Bodies with alignment padding between them, so each body in
-    -- the file starts at its recorded offset (the RVAs assume the
-    -- aligned layout).
-    padBodies :: Int -> [(Word32, [Word8])] -> [Word8]
+    bodyEnd pds =
+      let (off, bytes) = last pds
+      in fromIntegral off + BS.length bytes
+    padBodies :: Int -> [(Word32, BS.ByteString)] -> [BS.ByteString]
     padBodies _ [] = []
     padBodies pos ((off, bytes) : rest) =
-      replicate (fromIntegral off - pos) 0x00 ++ bytes
-        ++ padBodies (fromIntegral off + length bytes) rest
-    layoutBodies :: [([Word8], [Word8])] -> [(Word32, [Word8])]
+      BS.replicate (fromIntegral off - pos) 0x00
+        : bytes
+        : padBodies (fromIntegral off + BS.length bytes) rest
+    layoutBodies :: [([Word8], BS.ByteString)] -> [(Word32, BS.ByteString)]
     layoutBodies = go (fromIntegral cliSize)
       where
-        go :: Word32 -> [([Word8], [Word8])] -> [(Word32, [Word8])]
+        go :: Word32 -> [([Word8], BS.ByteString)] -> [(Word32, BS.ByteString)]
         go _ [] = []
         go off ((hdr, code) : rest) =
-          let bytes = hdr ++ code
-              next = alignUp (off + fromIntegral (length bytes)) 4
-          in (off, bytes) : go next rest
+          let bytes = BS.append (BS.pack hdr) code
+              next = alignUp (off + fromIntegral (BS.length bytes)) 4
+          in bytes `seq` ((off, bytes) : go next rest)
     bodyHeader
-      :: Link -> ((CilTypeDef, CilMethod), ([Word8], Int))
-      -> Either String ([Word8], [Word8])
+      :: Link -> ((CilTypeDef, CilMethod), (BS.ByteString, Int))
+      -> Either String ([Word8], BS.ByteString)
     bodyHeader l ((_, m), (code, peak)) = do
+      let codeLen = BS.length code
       check (peak <= 0xFFFF) "maxstack overflow"
-      check (length code <= 0x3FFFFFFF) "method body too large"
+      check (codeLen <= 0x3FFFFFFF) "method body too large"
       tok <- localTokOf l m
       let tiny = null (metLocals m)
-            && length code < 64 && peak <= 8
+            && codeLen < 64 && peak <= 8
       if tiny
-        then Right ([0x02 .|. fromIntegral (length code `shiftL` 2)], code)
+        then Right ([0x02 .|. fromIntegral (codeLen `shiftL` 2)], code)
         else Right (u16 (0x3003 .|. (if metInitLocals m then 0x0010 else 0))
           ++ u16 (fromIntegral peak)
-          ++ u32 (fromIntegral (length code)) ++ u32 tok, code)
+          ++ u32 (fromIntegral codeLen) ++ u32 tok, code)
     localTokOf :: Link -> CilMethod -> Either String Word32
     localTokOf l m
       | null (metLocals m) = Right 0

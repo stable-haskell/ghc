@@ -70,6 +70,27 @@
 -- silently wrapping. @.Un@ comparisons and @div.un@\/@rem.un@
 -- convert through 64-bit wraparound, matching CIL unsigned order.
 --
+-- Phase-2B native dispatch (by declaring TypeDef plus method name,
+-- resolved through the verifier's MethodDef parent map): @GhcBigNat@
+-- arithmetic runs on Haskell @Integer@ ('VBigNat' carriers, exact,
+-- never wrapping); @GhcTVar@\/@StmTxn@ run an explicit transaction
+-- log with read-your-writes, commit-merge, and discard-rollback;
+-- @HsExn@ mints tag-@0@\/tag-@1@ carriers tested by membership;
+-- @HsStablePtr@ mints integer keys; @CatchFrame@ counts regions;
+-- @MaskFrame@ nests masking with a pending-@throwTo#@ queue surfaced
+-- at safe points; @UpdateFrame@ balances forced regions (popping an
+-- empty stack is loud; @UpdateRevertCurrent@ is mark-only so the
+-- trailing pop stays balanced). @HsWeak@ needs no dispatch: @.ctor@,
+-- @DeRefPair@, and @Die@ are real verifiable bodies. Methods with
+-- real bodies execute normally; sentinel bodies outside this list
+-- (@BigNatParse@, @BigNatQuotRem@, @BigNatDivMod@) fail loudly.
+--
+-- @brtrue@\/@brfalse@ branch on zero-or-null (integers by value,
+-- null references as false, live references as true); all other
+-- conditional branches stay integer-only. @VBigNat@ flows only
+-- through carrier operations, canonical boxing, and object lanes;
+-- anything else touching a carrier fails loudly.
+--
 -- @hello@ split (documented, not silent): the kernel prints, so it has
 -- no integer result to compute. @hello@ passes iff the method body
 -- contains an @ldstr@ instruction plus a @call@ to a @MemberRef@
@@ -126,6 +147,12 @@ import PeCliVerifier
 -- (void). 'VNull' is the null reference (@ldnull@); 'VRef' is a live
 -- object on the oracle heap (fresh small integers naming 'SimObj'
 -- entries, starting at 1; never confused with 'VInt' payloads).
+-- 'VBigNat' is an arbitrary-precision Phase-2B carrier: an opaque
+-- RTS identity whose arithmetic runs natively in this module with
+-- Haskell @Integer@ semantics (never overflowing, never wrapping);
+-- only the carrier operations listed in the header ever produce or
+-- consume one, and anything else touching a carrier fails loudly
+-- instead of silently coercing it.
 data OracleValue
   = VInt Integer
   | VDouble Double
@@ -133,6 +160,7 @@ data OracleValue
   | VUnit
   | VNull
   | VRef Int
+  | VBigNat Integer
   deriving (Eq, Show)
 
 -- | Exact native answers, computed by plain Haskell in this module.
@@ -334,14 +362,61 @@ data SimArray = SimArray
   } deriving (Eq, Show)
 
 -- | The oracle heap: a fresh-reference counter plus the objects.
+-- 'hpRts' carries the Phase-2B runtime state (STM log, exception
+-- carriers, masking queue, stable table) threaded with the heap, so
+-- every heap update preserves it without changing the machine
+-- signature: 'nextHeap' and allocation carry it automatically.
 data Heap = Heap
   { hpNext :: Int
   , hpObjs :: IntMap.IntMap SimObj
+  , hpRts :: RtsState
   } deriving (Eq, Show)
 
 -- | Empty heap; references start at 1.
 emptyHeap :: Heap
-emptyHeap = Heap 1 IntMap.empty
+emptyHeap = Heap 1 IntMap.empty emptyRtsState
+
+-- | One open software-transactional-memory transaction: the token
+-- reference minted by @StmTxnNew@ plus the tentative writes of this
+-- nesting level. Frames nest innermost-first; committing merges into
+-- the parent frame (or into the committed map at the outermost
+-- level), discarding drops the frame (the @retry#@ rollback).
+data TxnFrame = TxnFrame
+  { txnToken :: Int
+  , txnWrites :: IntMap.IntMap OracleValue
+  } deriving (Eq, Show)
+
+-- | Phase-2B runtime state for natively executed RTS methods
+-- (@GhcBigNat@ arithmetic is pure and needs no state; everything
+-- below models @INV-RTS-001..002@: no host threads, no preemption,
+-- delivery only at safe points, single-level commit discipline).
+data RtsState = RtsState
+  { rtsTVarCommitted :: IntMap.IntMap OracleValue
+  , rtsTxnStack :: [TxnFrame]
+  , rtsStableNext :: Int
+  , rtsStable :: IntMap.IntMap (Int, OracleValue)
+  , rtsMaskDepth :: Int
+  , rtsPending :: [OracleValue]
+  , rtsCatchDepth :: Int
+  , rtsUpdates :: [OracleValue]
+  , rtsExns :: IntMap.IntMap (Integer, OracleValue)
+  } deriving (Eq, Show)
+
+-- | Empty runtime state: no TVars, no open transaction, stable keys
+-- from 1, unmasked, no queued async, no catch or update frames, and
+-- no exception carriers.
+emptyRtsState :: RtsState
+emptyRtsState = RtsState
+  { rtsTVarCommitted = IntMap.empty
+  , rtsTxnStack = []
+  , rtsStableNext = 1
+  , rtsStable = IntMap.empty
+  , rtsMaskDepth = 0
+  , rtsPending = []
+  , rtsCatchDepth = 0
+  , rtsUpdates = []
+  , rtsExns = IntMap.empty
+  }
 
 -- | Allocate an object with no fields and no array payload.
 allocObj :: String -> Heap -> (Int, Heap)
@@ -386,6 +461,527 @@ memberRefRow ds rid =
   case [(cls, sigI, nm) | (r, cls, sigI, nm) <- dsMemberRefs ds, r == rid] of
     (row : _) -> Right row
     [] -> Left ("CilSimOracle: unknown MemberRef row " ++ show rid)
+
+-- | The declaring TypeDef's dotted name for a MethodDef row, or the
+-- empty string when the verifier recorded no parent (defensive: an
+-- unknown parent is never native, so execution falls through to the
+-- real body and fails loudly on sentinel bodies as before).
+lookupParent :: DllSummary -> Int -> String
+lookupParent ds rid = case lookup rid (dsMethodParents ds) of
+  Just p -> p
+  Nothing -> ""
+
+-- | Short type name: the segment after the last dot.
+shortParent :: String -> String
+shortParent = reverse . takeWhile (/= '.') . reverse
+
+-- ---------------------------------------------------------------------------
+-- Native RTS dispatch (Phase 2B)
+-- ---------------------------------------------------------------------------
+
+-- | Intercept natively implemented RTS methods. Returns 'Nothing'
+-- when the target is not a native RTS method (the caller then
+-- executes the real body); 'Just' carries the updated heap, the
+-- updated static store, and the optional return value ('Nothing'
+-- for void methods, which push nothing). Arity mismatches,
+-- ill-typed arguments, and unimplemented carriers are all 'Left':
+-- never silent. Methods with real verifiable bodies ('Thunk.*',
+-- 'HsWeak.DeRefPair', 'GhcMutVar.*', 'HsThread.*', ...) are NOT
+-- intercepted and execute normally.
+nativeRtsCall :: String -> String -> [OracleValue] -> Heap -> FieldStore
+  -> Int -> Either String (Maybe (Heap, FieldStore, Maybe OracleValue))
+nativeRtsCall parent mname params heap store pc = case parent of
+  "GhcBigNat" -> Just <$> nativeBigNat mname params heap store pc
+  "GhcTVar" -> Just <$> nativeTVar mname params heap store pc
+  "StmTxn" -> Just <$> nativeStm mname params heap store pc
+  "HsExn" -> Just <$> nativeExn mname params heap store pc
+  "HsStablePtr" -> Just <$> nativeStable mname params heap store pc
+  "CatchFrame" -> Just <$> nativeCatch mname params heap store pc
+  "MaskFrame" -> Just <$> nativeMask mname params heap store pc
+  "UpdateFrame" -> Just <$> nativeUpdate mname params heap store pc
+  _ -> Right Nothing
+
+-- | Void native result.
+retVoid :: Heap -> FieldStore -> (Heap, FieldStore, Maybe OracleValue)
+retVoid h s = (h, s, Nothing)
+
+-- | Value native result.
+retVal :: Heap -> FieldStore -> OracleValue
+  -> (Heap, FieldStore, Maybe OracleValue)
+retVal h s v = (h, s, Just v)
+
+-- | Update the runtime state inside the heap.
+withRts :: Heap -> (RtsState -> RtsState) -> Heap
+withRts h f = h { hpRts = f (hpRts h) }
+
+-- | Project a BigNat carrier; anything else is loud.
+asBig :: OracleValue -> Int -> String -> Either String Integer
+asBig (VBigNat a) _ _ = Right a
+asBig v pc what = Left ("CilSimOracle: " ++ what
+  ++ " needs a BigNat carrier, found " ++ show v
+  ++ " (offset " ++ show pc ++ ")")
+
+-- | Project a TVar reference; anything else is loud.
+asTVar :: OracleValue -> Int -> String -> Either String Int
+asTVar (VRef r) _ _ = Right r
+asTVar v pc what = Left ("CilSimOracle: " ++ what
+  ++ " needs a TVar reference, found " ++ show v
+  ++ " (offset " ++ show pc ++ ")")
+
+-- | Look up a TVar's committed value; unknown references are loud
+-- (a read or write through a non-TVar is a model violation, never a
+-- default).
+committedOf :: RtsState -> Int -> Int -> String
+  -> Either String OracleValue
+committedOf rts tv pc what =
+  case IntMap.lookup tv (rtsTVarCommitted rts) of
+    Just v -> Right v
+    Nothing -> Left ("CilSimOracle: " ++ what ++ " through unknown TVar "
+      ++ show tv ++ " (offset " ++ show pc ++ ")")
+
+-- | Arbitrary-precision carrier arithmetic with Haskell @Integer@
+-- semantics. 'BigNatQuotRem', 'BigNatDivMod', and 'BigNatParse' stay
+-- loud: pair carriers need verifier field tokens the summary does
+-- not expose, and no primop decodes decimal input (kernels show
+-- values through 'BigNatShow').
+nativeBigNat :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeBigNat meth params heap store pc = case meth of
+  "BigNatFromInt64" -> case params of
+    [VInt a] -> Right (retVal heap store (VBigNat a))
+    _ -> arity 1
+  "BigNatAdd" -> binop (+) params
+  "BigNatSub" -> binop (-) params
+  "BigNatMul" -> binop (*) params
+  "BigNatQuot" -> binDivOp quot params
+  "BigNatRem" -> binDivOp rem params
+  "BigNatGcd" -> binop gcd params
+  "BigNatPowMod" -> case params of
+    [x, e, m] -> do
+      b <- asBig x pc meth
+      k <- asBig e pc meth
+      d <- asBig m pc meth
+      if d == 0
+        then Left ("CilSimOracle: " ++ meth ++ " with zero modulus"
+          ++ " (offset " ++ show pc ++ ")")
+        else if k < 0
+          then Left ("CilSimOracle: " ++ meth ++ " with negative exponent"
+            ++ " (offset " ++ show pc ++ ")")
+          else Right (retVal heap store (VBigNat (powMod k b d)))
+    _ -> arity 3
+  "BigNatCmp" -> case params of
+    [x, y] -> do
+      a <- asBig x pc meth
+      b <- asBig y pc meth
+      Right (retVal heap store (VInt (case compare a b of
+        LT -> -1
+        EQ -> 0
+        GT -> 1)))
+    _ -> arity 2
+  "BigNatShow" -> case params of
+    [x] -> do
+      a <- asBig x pc meth
+      Right (retVal heap store (VStr (show a)))
+    _ -> arity 1
+  "BigNatToInt64" -> case params of
+    [x] -> do
+      a <- asBig x pc meth
+      VInt <$> intGuard a >>= \v -> Right (retVal heap store v)
+    _ -> arity 1
+  "BigNatShiftL" -> binShift shiftL params
+  "BigNatShiftR" -> binShift shiftR params
+  "BigNatAnd" -> binop (.&.) params
+  "BigNatOr" -> binop (.|.) params
+  "BigNatXor" -> binop xorI params
+  "BigNatToDouble" -> case params of
+    [x] -> do
+      a <- asBig x pc meth
+      Right (retVal heap store (VDouble (fromIntegral a)))
+    _ -> arity 1
+  _ -> Left ("CilSimOracle: GhcBigNat." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: GhcBigNat." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
+    binop :: (Integer -> Integer -> Integer) -> [OracleValue]
+      -> Either String (Heap, FieldStore, Maybe OracleValue)
+    binop op [x, y] = do
+      a <- asBig x pc meth
+      b <- asBig y pc meth
+      Right (retVal heap store (VBigNat (op a b)))
+    binop _ _ = arity 2
+    binDivOp :: (Integer -> Integer -> Integer) -> [OracleValue]
+      -> Either String (Heap, FieldStore, Maybe OracleValue)
+    binDivOp op [x, y] = do
+      a <- asBig x pc meth
+      b <- asBig y pc meth
+      if b == 0
+        then Left ("CilSimOracle: " ++ meth ++ " division by zero"
+          ++ " (offset " ++ show pc ++ ")")
+        else Right (retVal heap store (VBigNat (op a b)))
+    binDivOp _ _ = arity 2
+    binShift :: (Integer -> Int -> Integer) -> [OracleValue]
+      -> Either String (Heap, FieldStore, Maybe OracleValue)
+    binShift op [x, y] = do
+      a <- asBig x pc meth
+      n <- asInt y pc (meth ++ " count")
+      if n < 0 || n > 1000000
+        then Left ("CilSimOracle: " ++ meth ++ " count " ++ show n
+          ++ " refused (offset " ++ show pc ++ ")")
+        else Right (retVal heap store (VBigNat (op a (fromIntegral n))))
+    binShift _ _ = arity 2
+
+-- | Binary modular exponentiation.
+powMod :: Integer -> Integer -> Integer -> Integer
+powMod e b m
+  | e == 0 = 1 `mod` m
+  | even e = powMod (e `div` 2) ((b * b) `mod` m) m
+  | otherwise = (b * powMod (e - 1) b m) `mod` m
+
+-- | TVar operations over the committed map plus the open
+-- transaction log. Reads observe the innermost tentative write
+-- first (read-your-writes); writes land tentatively while a
+-- transaction is open and commit directly outside one (the
+-- @readTVarIO#@\/@writeTVar#@ leniency).
+nativeTVar :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeTVar meth params heap store pc = case meth of
+  "StmTVarNew" -> case params of
+    [val] ->
+      let (r, h1) = allocObj "GhcTVar" heap
+          h2 = withRts h1 (\rts -> rts { rtsTVarCommitted =
+            IntMap.insert r val (rtsTVarCommitted rts) })
+      in Right (retVal h2 store (VRef r))
+    _ -> arity 1
+  "StmTVarRead" -> readTV params
+  "StmTVarReadGlobal" -> readTV params
+  "StmTVarWrite" -> case params of
+    [tvV, val] -> do
+      tv <- asTVar tvV pc meth
+      rts <- checkTVar tv
+      let rts2 = case rtsTxnStack rts of
+            [] -> rts { rtsTVarCommitted =
+              IntMap.insert tv val (rtsTVarCommitted rts) }
+            (f : fs) -> rts { rtsTxnStack =
+              f { txnWrites = IntMap.insert tv val (txnWrites f) } : fs }
+      Right (retVoid (withRts heap (const rts2)) store)
+    _ -> arity 2
+  _ -> Left ("CilSimOracle: GhcTVar." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: GhcTVar." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
+    checkTVar :: Int -> Either String RtsState
+    checkTVar tv = do
+      let rts = hpRts heap
+      _ <- committedOf rts tv pc meth
+      Right rts
+    readTV :: [OracleValue]
+      -> Either String (Heap, FieldStore, Maybe OracleValue)
+    readTV [tvV] = do
+      tv <- asTVar tvV pc meth
+      rts <- checkTVar tv
+      Right (retVal heap store (visibleOf rts tv))
+    readTV _ = arity 1
+    visibleOf :: RtsState -> Int -> OracleValue
+    visibleOf rts tv = case [v | f <- rtsTxnStack rts
+        , Just v <- [IntMap.lookup tv (txnWrites f)]] of
+      (v : _) -> v
+      [] -> case IntMap.lookup tv (rtsTVarCommitted rts) of
+        Just v -> v
+        Nothing -> VNull
+
+-- | Transaction token operations. Committing merges an inner frame
+-- into its parent (or flushes to the committed map at the outermost
+-- level); discarding drops the frame (the @retry#@ rollback);
+-- @StmTxnEnd@ pops a leftover frame if present (idempotent marker).
+nativeStm :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeStm meth params heap store pc = case meth of
+  "StmTxnNew" -> case params of
+    [] ->
+      let (r, h1) = allocObj "StmTxn" heap
+      in Right (retVal h1 store (VRef r))
+    _ -> arity 0
+  "StmTxnBegin" -> case params of
+    [VRef t] -> Right (retVoid
+      (withRts heap (\rts -> rts { rtsTxnStack =
+        TxnFrame t IntMap.empty : rtsTxnStack rts })) store)
+    [v] -> Left ("CilSimOracle: " ++ meth
+      ++ " needs a transaction token, found " ++ show v
+      ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  "StmTxnCommit" -> case params of
+    [VRef t] -> do
+      rts <- openTxn "commit"
+      (f, fs) <- popTop rts
+      if txnToken f /= t
+        then Left ("CilSimOracle: StmTxnCommit token mismatch"
+          ++ " (offset " ++ show pc ++ ")")
+        else Right (retVoid (withRts heap (const (mergeOrFlush rts f fs))) store)
+    [v] -> Left ("CilSimOracle: " ++ meth
+      ++ " needs a transaction token, found " ++ show v
+      ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  "StmTxnDiscard" -> case params of
+    [VRef t] -> do
+      rts <- openTxn "discard"
+      (f, fs) <- popTop rts
+      if txnToken f /= t
+        then Left ("CilSimOracle: StmTxnDiscard token mismatch"
+          ++ " (offset " ++ show pc ++ ")")
+        else Right (retVoid (withRts heap (const (rts { rtsTxnStack = fs }))) store)
+    [v] -> Left ("CilSimOracle: " ++ meth
+      ++ " needs a transaction token, found " ++ show v
+      ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  "StmTxnEnd" -> case params of
+    [] -> Right (retVoid
+      (withRts heap (\rts -> rts { rtsTxnStack =
+        case rtsTxnStack rts of
+          [] -> []
+          (_ : fs) -> fs })) store)
+    _ -> arity 0
+  "StmTxnRetry" -> case params of
+    [_] ->
+      let (r, h1) = allocObj "HsExn" heap
+          h2 = withRts h1 (\rts -> rts { rtsExns =
+            IntMap.insert r (1, VNull) (rtsExns rts) })
+      in Right (retVal h2 store (VRef r))
+    _ -> arity 1
+  "StmTxnCurrent" -> case params of
+    [] ->
+      let rts = hpRts heap
+      in case rtsTxnStack rts of
+        (f : _) -> Right (retVal heap store (VRef (txnToken f)))
+        [] ->
+          let (r, h1) = allocObj "StmTxn" heap
+              h2 = withRts h1 (\s -> s { rtsTxnStack =
+                [TxnFrame r IntMap.empty] })
+          in Right (retVal h2 store (VRef r))
+    _ -> arity 0
+  _ -> Left ("CilSimOracle: StmTxn." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: StmTxn." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
+    openTxn :: String -> Either String RtsState
+    openTxn what = case rtsTxnStack (hpRts heap) of
+      [] -> Left ("CilSimOracle: StmTxn" ++ what
+        ++ " with no open transaction (offset " ++ show pc ++ ")")
+      _ -> Right (hpRts heap)
+    popTop :: RtsState -> Either String (TxnFrame, [TxnFrame])
+    popTop rts = case rtsTxnStack rts of
+      [] -> Left "CilSimOracle: internal empty transaction pop"
+      (f : fs) -> Right (f, fs)
+    mergeOrFlush :: RtsState -> TxnFrame -> [TxnFrame] -> RtsState
+    mergeOrFlush rts f fs = case fs of
+      [] -> rts { rtsTxnStack = []
+        , rtsTVarCommitted =
+            IntMap.union (txnWrites f) (rtsTVarCommitted rts) }
+      (g : gs) -> rts { rtsTxnStack =
+        g { txnWrites = IntMap.union (txnWrites f) (txnWrites g) } : gs }
+
+-- | Exception carriers: minted identities in 'rtsExns' (the
+-- oracle's @isinst@ is identity and cannot test family membership,
+-- and @brfalse@ cannot branch on a reference, so @HsExnIsExn@ tests
+-- membership exactly). Tag @0@ is a synchronous exception, @1@ an
+-- STM retry request; @throwTo#@ payloads arrive tag-@0@ through the
+-- mask queue.
+nativeExn :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeExn meth params heap store pc = case meth of
+  "HsExnNew" -> case params of
+    [v] ->
+      let (r, h1) = allocObj "HsExn" heap
+          h2 = withRts h1 (\rts -> rts { rtsExns =
+            IntMap.insert r (0, v) (rtsExns rts) })
+      in Right (retVal h2 store (VRef r))
+    _ -> arity 1
+  "HsExnIsExn" -> case params of
+    [VRef r] -> Right (retVal heap store
+      (VInt (if IntMap.member r (rtsExns (hpRts heap)) then 1 else 0)))
+    [_] -> Right (retVal heap store (VInt 0))
+    _ -> arity 1
+  "HsExnTagOf" -> case params of
+    [VRef r] -> case IntMap.lookup r (rtsExns (hpRts heap)) of
+      Just (tag, _) -> Right (retVal heap store (VInt tag))
+      Nothing -> Left ("CilSimOracle: HsExnTagOf of non-carrier "
+        ++ show r ++ " (offset " ++ show pc ++ ")")
+    [v] -> Left ("CilSimOracle: HsExnTagOf needs an exception carrier,"
+      ++ " found " ++ show v ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  "HsExnPayloadOf" -> case params of
+    [VRef r] -> case IntMap.lookup r (rtsExns (hpRts heap)) of
+      Just (_, v) -> Right (retVal heap store v)
+      Nothing -> Left ("CilSimOracle: HsExnPayloadOf of non-carrier "
+        ++ show r ++ " (offset " ++ show pc ++ ")")
+    [v] -> Left ("CilSimOracle: HsExnPayloadOf needs an exception carrier,"
+      ++ " found " ++ show v ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  _ -> Left ("CilSimOracle: HsExn." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: HsExn." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
+
+-- | Stable pointers: integer keys minted from a dedicated counter
+-- (single-capability exact), associated in 'rtsStable'. Freeing an
+-- unknown reference is loud.
+nativeStable :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeStable meth params heap store pc = case meth of
+  "StableNew" -> case params of
+    [v] ->
+      let rts = hpRts heap
+          key = rtsStableNext rts
+          (r, h1) = allocObj "HsStablePtr" heap
+          h2 = withRts h1 (\s -> s { rtsStableNext = key + 1
+            , rtsStable = IntMap.insert r (key, v) (rtsStable s) })
+      in Right (retVal h2 store (VRef r))
+    _ -> arity 1
+  "StableDeRef" -> case params of
+    [VRef r] -> case IntMap.lookup r (rtsStable (hpRts heap)) of
+      Just (_, v) -> Right (retVal heap store v)
+      Nothing -> Left ("CilSimOracle: StableDeRef of unknown pointer "
+        ++ show r ++ " (offset " ++ show pc ++ ")")
+    [v] -> Left ("CilSimOracle: StableDeRef needs a stable pointer,"
+      ++ " found " ++ show v ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  "StableFree" -> case params of
+    [VRef r] ->
+      if IntMap.member r (rtsStable (hpRts heap))
+        then Right (retVoid
+          (withRts heap (\s -> s { rtsStable =
+            IntMap.delete r (rtsStable s) })) store)
+        else Left ("CilSimOracle: StableFree of unknown pointer "
+          ++ show r ++ " (offset " ++ show pc ++ ")")
+    [v] -> Left ("CilSimOracle: StableFree needs a stable pointer,"
+      ++ " found " ++ show v ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  "StableKeyOf" -> case params of
+    [VRef r] -> case IntMap.lookup r (rtsStable (hpRts heap)) of
+      Just (key, _) -> Right (retVal heap store (VInt (fromIntegral key)))
+      Nothing -> Left ("CilSimOracle: StableKeyOf of unknown pointer "
+        ++ show r ++ " (offset " ++ show pc ++ ")")
+    [v] -> Left ("CilSimOracle: StableKeyOf needs a stable pointer,"
+      ++ " found " ++ show v ++ " (offset " ++ show pc ++ ")")
+    _ -> arity 1
+  _ -> Left ("CilSimOracle: HsStablePtr." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: HsStablePtr." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
+
+-- | Catch frames: explicit-Haskell-stack markers, counted only (the
+-- value-level carrier discipline needs no oracle unwinding).
+nativeCatch :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeCatch meth params heap store pc = case meth of
+  "CatchPush" -> case params of
+    [] -> Right (retVoid
+      (withRts heap (\s -> s { rtsCatchDepth = rtsCatchDepth s + 1 })) store)
+    _ -> arity 0
+  "CatchPop" -> case params of
+    [] -> do
+      let d = rtsCatchDepth (hpRts heap)
+      if d <= 0
+        then Left ("CilSimOracle: CatchPop with no catch frame"
+          ++ " (offset " ++ show pc ++ ")")
+        else Right (retVoid
+          (withRts heap (\s -> s { rtsCatchDepth = d - 1 })) store)
+    _ -> arity 0
+  _ -> Left ("CilSimOracle: CatchFrame." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: CatchFrame." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
+
+-- | Masking plus the pending-@throwTo#@ queue. Delivery surfaces at
+-- safe points (@MaskPop@), never by preemption (@INV-RTS-001@): an
+-- empty queue pops to null (the @mask$noq@ path), a queued payload
+-- to its object.
+nativeMask :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeMask meth params heap store pc = case meth of
+  "MaskDepth" -> case params of
+    [] -> Right (retVal heap store
+      (VInt (fromIntegral (rtsMaskDepth (hpRts heap)))))
+    _ -> arity 0
+  "MaskPush" -> case params of
+    [] -> Right (retVoid
+      (withRts heap (\s -> s { rtsMaskDepth = rtsMaskDepth s + 1 })) store)
+    _ -> arity 0
+  "MaskPop" -> case params of
+    [] -> do
+      let rts = hpRts heap
+      if rtsMaskDepth rts <= 0
+        then Left ("CilSimOracle: MaskPop with no mask frame"
+          ++ " (offset " ++ show pc ++ ")")
+        else case rtsPending rts of
+          [] -> Right (retVal
+            (withRts heap (\s -> s { rtsMaskDepth = rtsMaskDepth s - 1 }))
+            store VNull)
+          (q : qs) -> Right (retVal
+            (withRts heap (\s -> s { rtsMaskDepth = rtsMaskDepth s - 1
+              , rtsPending = qs })) store q)
+    _ -> arity 0
+  "MaskEnqueue" -> case params of
+    [v] -> Right (retVoid
+      (withRts heap (\s -> s { rtsPending = rtsPending s ++ [v] })) store)
+    _ -> arity 1
+  _ -> Left ("CilSimOracle: MaskFrame." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: MaskFrame." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
+
+-- | Update frames: the explicit-Haskell-stack markers the lowerer
+-- pushes around each forced region. Popping an empty stack is loud
+-- (unbalanced regions are a lowering bug, never a no-op);
+-- @UpdateRevertCurrent@ is mark-only by construction — the claiming
+-- frame stays balanced for the trailing @UpdatePop@, and the
+-- BLACKHOLE revert itself is the RTS-owned 'Thunk.RevertBlackhole'
+-- discipline the rts-phase2b leg audits structurally.
+nativeUpdate :: String -> [OracleValue] -> Heap -> FieldStore -> Int
+  -> Either String (Heap, FieldStore, Maybe OracleValue)
+nativeUpdate meth params heap store pc = case meth of
+  "UpdatePush" -> case params of
+    [v] -> Right (retVoid
+      (withRts heap (\s -> s { rtsUpdates = v : rtsUpdates s }))
+      store)
+    _ -> arity 1
+  "UpdatePop" -> case params of
+    [] -> case rtsUpdates (hpRts heap) of
+      [] -> Left ("CilSimOracle: UpdatePop with no update frame"
+        ++ " (offset " ++ show pc ++ ")")
+      (_ : us) -> Right (retVoid
+        (withRts heap (\s -> s { rtsUpdates = us })) store)
+    _ -> arity 0
+  "UpdateRevertCurrent" -> case params of
+    [] -> Right (retVoid heap store)
+    _ -> arity 0
+  _ -> Left ("CilSimOracle: UpdateFrame." ++ meth
+    ++ " is not implemented in the oracle (offset " ++ show pc ++ ")")
+  where
+    arity :: Int -> Either String (Heap, FieldStore, Maybe OracleValue)
+    arity n = Left ("CilSimOracle: UpdateFrame." ++ meth ++ " needs "
+      ++ show n ++ " argument(s), found " ++ show (length params)
+      ++ " (offset " ++ show pc ++ ")")
 
 -- ---------------------------------------------------------------------------
 -- Public entry points
@@ -1088,11 +1684,13 @@ stepOne env ds store heap fr rest fuel = do
           then next (fr { frPc = t, frStack = stack2 }) rest
           else Left ("CilSimOracle: branch target " ++ show t
             ++ " is not an instruction boundary")
-      condJump :: Int -> [OracleValue] -> (Integer -> Bool) -> Int -> Int
+      condJump :: Int -> [OracleValue]
+        -> (OracleValue -> Either String Bool) -> Int -> Int
         -> Either String OracleValue
       condJump pc stack test t isize2 = do
-        (a, stack2) <- popInt stack pc "brcond"
-        if test a
+        (v, stack2) <- pop1 stack pc "brcond"
+        taken <- test v
+        if taken
           then jumpTo t stack2
           else next (fr { frPc = pc + isize2, frStack = stack2 }) rest
       condJump2 :: Int -> [OracleValue] -> (Integer -> Integer -> Bool) -> Int
@@ -1130,11 +1728,21 @@ stepOne env ds store heap fr rest fuel = do
               if length params /= sigParamCount sig
                 then Left "CilSimOracle: internal argument count mismatch"
                 else Right ()
-              let argMap = IntMap.fromList (zip [0 ..] params)
-                  calleeFr = Frame calleeCode 0 [] IntMap.empty argMap
-                    (sigHasThis sig) thisV Nothing
-                  caller = fr { frPc = frPc fr + isize, frStack = stack2 }
-              machine fuel1 env ds store heap (calleeFr : caller : rest)
+              mname <- methodDefName ds rid
+              let parent = shortParent (lookupParent ds rid)
+              intercepted <- nativeRtsCall parent mname params heap store
+                (frPc fr)
+              case intercepted of
+                Just (heap2, store2, mret) -> do
+                  let caller = fr { frPc = frPc fr + isize
+                    , frStack = maybe stack2 (: stack2) mret }
+                  machine fuel1 env ds store2 heap2 (caller : rest)
+                Nothing -> do
+                  let argMap = IntMap.fromList (zip [0 ..] params)
+                      calleeFr = Frame calleeCode 0 [] IntMap.empty argMap
+                        (sigHasThis sig) thisV Nothing
+                      caller = fr { frPc = frPc fr + isize, frStack = stack2 }
+                  machine fuel1 env ds store heap (calleeFr : caller : rest)
           0x0A -> doBaseCtor rid
           _ -> Left ("CilSimOracle: external call to token 0x"
             ++ showHex32 callee
@@ -1159,11 +1767,9 @@ stepOne env ds store heap fr rest fuel = do
             r <- asRef o (frPc fr) "Thunk.Evaluate"
             obj <- heapLookup heap r (frPc fr) "Thunk.Evaluate"
             case IntMap.elems (soFields obj) of
-              (val : _) -> advanceWith val s2
+              (val : _) -> next (fr { frPc = frPc fr + isize, frStack = val : s2 }) rest
               [] -> Left "CilSimOracle: Thunk.Evaluate on uninitialized Thunk"
           _ -> Left ("CilSimOracle: call to unknown MethodDef row " ++ show rid)
-      advanceWith :: OracleValue -> [OracleValue] -> Either String OracleValue
-      advanceWith val s2 = next (fr { frPc = frPc fr + isize, frStack = val : s2 }) rest
       -- | An external @.ctor@ call is a base-constructor no-op: Day-1
       -- @.ctor@ bodies only chain to @System.Object@\/@System.Exception@
       -- (zero arguments), which initialize nothing the oracle reads.
@@ -1359,8 +1965,10 @@ stepOne env ds store heap fr rest fuel = do
           ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
       advance (w : stack2)
     OBr t -> jumpTo t (frStack fr)
-    OBrTrue t -> condJump (frPc fr) (frStack fr) (/= 0) t isize
-    OBrFalse t -> condJump (frPc fr) (frStack fr) (== 0) t isize
+    OBrTrue t -> condJump (frPc fr) (frStack fr)
+      (\v -> brTruthy v (frPc fr) "brtrue") t isize
+    OBrFalse t -> condJump (frPc fr) (frStack fr)
+      (\v -> not <$> brTruthy v (frPc fr) "brfalse") t isize
     OBeq t -> condJump2 (frPc fr) (frStack fr) (==) t isize False
     OBge t -> condJump2 (frPc fr) (frStack fr) (>=) t isize False
     OBgeUn t -> condJump2 (frPc fr) (frStack fr) (>=) t isize True
@@ -1428,13 +2036,17 @@ stepOne env ds store heap fr rest fuel = do
     -- | Reference casts are identity on Day-1 paths: 'castclass' keeps
     -- a live reference (or null), and 'isinst' keeps a live reference
     -- of the tested family (or null). Day-1 assemblies contain no
-    -- failing cast, so no hierarchy check can observe a difference;
-    -- casting an integer fails loudly instead.
+    -- failing cast, so no hierarchy check can observe a difference.
+    -- BigNat carriers pass through identically: they are
+    -- genuinely-typed RTS identities (object lanes round-trip them
+    -- through 'castclass' back to the carrier type), never a failing
+    -- cast; casting an integer fails loudly instead.
     OIsInst _ -> do
       (v, stack2) <- pop1 (frStack fr) (frPc fr) "isinst"
       case v of
         VNull -> advance (VNull : stack2)
         VRef _ -> advance (v : stack2)
+        VBigNat _ -> advance (v : stack2)
         _ -> Left ("CilSimOracle: isinst needs a reference, found "
           ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
     OCastClass _ -> do
@@ -1442,6 +2054,7 @@ stepOne env ds store heap fr rest fuel = do
       case v of
         VNull -> advance (VNull : stack2)
         VRef _ -> advance (v : stack2)
+        VBigNat _ -> advance (v : stack2)
         _ -> Left ("CilSimOracle: castclass needs a reference, found "
           ++ show v ++ " (offset " ++ show (frPc fr) ++ ")")
     ONewArr _ -> do
@@ -1535,6 +2148,19 @@ asInt :: OracleValue -> Int -> String -> Either String Integer
 asInt (VInt a) _ _ = Right a
 asInt v pc what = Left ("CilSimOracle: " ++ what ++ " needs an integer, found "
   ++ show v ++ " (offset " ++ show pc ++ ")")
+
+-- | CIL @brtrue@/@brfalse@ truthiness: nonzero integers are true;
+-- null references are false and live references true (ECMA-335
+-- III.1.8.1.3.4 branches on zero-or-null). Anything else is loud:
+-- the mask-queue null test rides this rule, while arithmetic
+-- conditions stay integer-only through 'condJump2'.
+brTruthy :: OracleValue -> Int -> String -> Either String Bool
+brTruthy (VInt a) _ _ = Right (a /= 0)
+brTruthy VNull _ _ = Right False
+brTruthy (VRef _) _ _ = Right True
+brTruthy v pc what = Left ("CilSimOracle: " ++ what
+  ++ " needs an integer or reference, found " ++ show v
+  ++ " (offset " ++ show pc ++ ")")
 
 -- | Pop N values (head-first).
 popN :: Int -> [OracleValue] -> Int -> String

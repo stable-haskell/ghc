@@ -80,12 +80,25 @@ rtsTypeDefs =
   , dispatcherDef
   , capabilityDef
   , bounceExceptionDef
+  , nativeStubExceptionDef
   , conDataDef
   , valueTuple2Def
   , ghcByteArrayDef
   , ghcMutVarDef
   , ghcMVarDef
   , mvarEmptyExceptionDef
+  , ghcArrayDef
+  , ghcTVarDef
+  , stmTxnDef
+  , ghcBigNatDef
+  , ghcAddrDef
+  , hsExnDef
+  , hsWeakDef
+  , hsStablePtrDef
+  , hsThreadDef
+  , catchFrameDef
+  , maskFrameDef
+  , updateFrameDef
   ]
 
 -- ------------------------------------------------------------ helpers
@@ -208,7 +221,17 @@ conTmcR2Def = mkClass "ConTmcR2" True False
   , mkMethod "GetR0" TObject [] False [ILdArg 0, ILdFld conTmcR2R0, IRet]
   , mkMethod "GetR1" TObject [] False [ILdArg 0, ILdFld conTmcR2R1, IRet]
   , mkMethod "UpdateTail" TVoid [("value", TObject)] False
-      [ ILdArg 0, ILdFldA conTmcR2R1, ILdArg 1, IStInd IndRef, IRet ]
+      [ ILdArg 0, ILdFldA conTmcR2R1, ILdArg 1
+      , IVolatile (IStInd IndRef), IRet ]
+  -- | Oracle-safe tail store: plain @volatile. stfld@ (release) with no
+  -- managed pointer, so the differential oracle executes the TMC freeze
+  -- path while real CoreCLR gets the ARM64 release barrier.
+  , mkMethod "SetTail" TVoid [("value", TObject)] False
+      [ ILdArg 0, ILdArg 1, IVolatile (IStFld conTmcR2R1), IRet ]
+  -- | Acquire-load of the mutable tail cell (ARM64 @ldar@; @volatile.@
+  -- prefix, executed by the oracle as a plain load).
+  , mkMethod "GetR1Vol" TObject [] False
+      [ ILdArg 0, IVolatile (ILdFld conTmcR2R1), IRet ]
   ]
 
 -- -------------------------------------------------------------- Thunk
@@ -280,6 +303,27 @@ thunkDef = mkClass "Thunk" True False
       , ICall thunkWriteSite
       , IRet
       ]
+  -- | Enter the @BLACKHOLE@: the claiming fiber installs its own
+  -- freshly allocated marker (no static sentinel is read, so the
+  -- oracle — which never runs @.cctor@ — and real CoreCLR agree).
+  -- Release-store, so the claim is visible to every capability.
+  , mkMethod "EnterBlackhole" TVoid [("marker", TObject)] False
+      [ ILdArg 0, ILdArg 1, IVolatile (IStFld thunkState), IRet ]
+  -- | Revert a @BLACKHOLE@ to the original @UNEVAL@ sentinel after a
+  -- synchronous @raise#@ or an asynchronous @throwTo@ unwinds through
+  -- the claiming @UpdateFrame@ (@INV-RTS-002@, @INV-STACK-001..002@).
+  -- A second force re-evaluates cleanly instead of deadlocking.
+  , mkMethod "RevertBlackhole" TVoid [] False
+      [ ILdArg 0, ILdSFld thunkUneval
+      , IVolatile (IStFld thunkState), IRet ]
+  -- | Acquire-load of the state word for the blackhole protocol.
+  , mkMethod "StateOf" TObject [] False
+      [ ILdArg 0, IVolatile (ILdFld thunkState), IRet ]
+  -- | Reference-identity test against the claim marker.
+  , mkMethod "IsBlackhole" TInt32 [("marker", TObject)] False
+      [ ILdArg 0, IVolatile (ILdFld thunkState), ILdArg 1, ICeq
+      , IRet
+      ]
   ]
 
 -- ---------------------------------------------------------------- Pap
@@ -287,35 +331,46 @@ thunkDef = mkClass "Thunk" True False
 papRef :: CilTypeRef
 papRef = rtsRef "Pap"
 
-papShape :: FieldRefSite
-papShape = FieldRefSite papRef "ShapeTag" TInt32
+papCodeSite :: FieldRefSite
+papCodeSite = FieldRefSite papRef "code" TInt32
 
--- | Flat partial-application carrier. @ShapeTag@ selects the arity
--- shape; @Apply@ dispatches on it with a single CIL @switch@ jump
--- table (never a virtual lane per shape).
+papArgsSite :: FieldRefSite
+papArgsSite = FieldRefSite papRef "args" (TSzArray TObject)
+
+-- | Per-assembly Pap application entry shape (emitted by the lowerer
+-- into each code class, not by the RTS): @PapApplyK(pap, x0..xK-1)@
+-- switches on @Pap.code@ and calls the target with the captured
+-- arguments plus the @K@ extras, boxing scalar results to @object@.
+-- (The single definition lives in 'JstgToCil'.)
+
+-- | Defunctionalized partial-application carrier (Phase 2B). @code@
+-- is a per-assembly function token assigned by the lowerer's Pap
+-- pre-pass (one code per same-module target plus one per external
+-- token); @args@ holds the captured arguments in order as an
+-- @object[]@, so under-application of any arity (the corpus needs up
+-- to 6 missing arguments against 64-parameter functions) shares one
+-- shape. Application is dispatched by per-assembly @PapApplyK@
+-- methods the lowerer emits into the code class (a @switch@ over the
+-- codes in scope for that assembly); cross-module codes fall into
+-- the default arm (documented: defunctionalization is
+-- per-assembly). Both lanes are plain fields; the code is fixed at
+-- construction while @args@ is freshly allocated per Pap.
 papDef :: CilTypeDef
 papDef = mkClass "Pap" True False
-  [ CilField "ShapeTag" TInt32 False True True
-  , CilField "p0" TObject False True True
-  , CilField "p1" TObject False True True
+  [ CilField "code" TInt32 False True False
+  , CilField "args" (TSzArray TObject) False True False
   ]
   [ mkMethod ".ctor" TVoid
-      [("tag", TInt32), ("p0", TObject), ("p1", TObject)] False
+      [("code", TInt32), ("args", TSzArray TObject)] False
       (baseCtorCall ++
-        [ ILdArg 0, ILdArg 1, IStFld papShape
-        , ILdArg 0, ILdArg 2, IStFld (FieldRefSite papRef "p0" TObject)
-        , ILdArg 0, ILdArg 3, IStFld (FieldRefSite papRef "p1" TObject)
+        [ ILdArg 0, ILdArg 1, IVolatile (IStFld papCodeSite)
+        , ILdArg 0, ILdArg 2, IStFld papArgsSite
         , IRet
         ])
-  , mkMethod "Apply" TObject [("pap", TObject)] True
-      [ ILdArg 0, ICastClass (TClass papRef), ILdFld papShape
-      , ISwitch [Label "apply$0", Label "apply$1"]
-      , IBr (Label "apply$default")
-      , ILabel (Label "apply$0"), ILdArg 0, IBr (Label "apply$end")
-      , ILabel (Label "apply$1"), ILdArg 0, IBr (Label "apply$end")
-      , ILabel (Label "apply$default"), ILdNull, IBr (Label "apply$end")
-      , ILabel (Label "apply$end"), IRet
-      ]
+  , mkMethod "CodeOf" TInt32 [] False
+      [ ILdArg 0, IVolatile (ILdFld papCodeSite), IRet ]
+  , mkMethod "ArgsOf" (TSzArray TObject) [] False
+      [ ILdArg 0, ILdFld papArgsSite, IRet ]
   ]
 
 -- -------------------------------------------------------------- Fiber
@@ -428,17 +483,49 @@ conDataRef = rtsRef "ConData"
 conDataTag :: FieldRefSite
 conDataTag = FieldRefSite conDataRef "tag" TInt32
 
+conDataRest :: FieldRefSite
+conDataRest = FieldRefSite conDataRef "rest" (TSzArray TObject)
+
+-- | Loud failure for native-implemented RTS methods. Every method
+-- the differential oracle implements natively (@BigNat*@, @Stm*@)
+-- carries a verifiable body that throws this instead, so accidental
+-- execution outside the oracle fails loudly rather than silently
+-- computing a wrong answer (and @ilverify@ still accepts the body).
+nativeStubExceptionDef :: CilTypeDef
+nativeStubExceptionDef = CilTypeDef
+  { tdNamespace = rtsAssemblyName
+  , tdName = "NativeStubException"
+  , tdPublic = True
+  , tdSealed = True
+  , tdAbstract = False
+  , tdExtends = sysException
+  , tdFields = []
+  , tdMethods = [mkMethod ".ctor" TVoid [] False
+      [ILdArg 0, ICall exnCtorSite, IRet]]
+  }
+
+-- | Throw the native-stub sentinel (method bodies below are replaced
+-- by 'CilSimOracle.nativeRtsCall' under interpretation).
+nativeThrow :: [CilInstr]
+nativeThrow = [INewObj nativeStubCtor, IThrow]
+  where
+    nativeStubCtor = CallSite (rtsRef "NativeStubException") ".ctor"
+      True [] TVoid []
+
 -- | General algebraic constructor carrier: a GHC info-table tag plus
 -- mixed payload lanes (three @int64@, one @float64@, eight @object@).
 -- The JSTG constructor table (@field_reps@) decides the lane
 -- assignment in field order (integer-like reps fill @x0@..@x2@,
 -- @float@\/@double@ fills @d0@, lifted\/boxed\/unlifted\/addr fill
--- @r0@..@r7@); shapes beyond that are refused at lowering time. Eight
--- object lanes cover class-dictionary constructors through @Ord@
--- (eight lifted methods), the widest dictionary in the boot corpus.
--- Only @tag@ is @initonly@; payload lanes are plain fields so the
--- verifier accepts constructor-time stores without interior-pointer
--- machinery.
+-- @r0@..@r7@); further fields spill in field order as boxed values
+-- into @rest@ (Phase 2B: class dictionaries through @C:Floating@,
+-- 23-to-35-lane tuples and @HasCallStack@ @SrcLoc@ records all
+-- lower). Eight object lanes cover class-dictionary constructors
+-- through @Ord@ (eight lifted methods). Only @tag@ is @initonly@;
+-- payload lanes are plain fields so the verifier accepts
+-- constructor-time stores without interior-pointer machinery. The
+-- tag-only constructor-time stores are the memory-model negative
+-- control: no @volatile.@ prefix is emitted in @.ctor@ bodies.
 conDataDef :: CilTypeDef
 conDataDef = mkClass "ConData" True False
   [ CilField "tag" TInt32 False True True
@@ -454,6 +541,7 @@ conDataDef = mkClass "ConData" True False
   , CilField "r5" TObject False True False
   , CilField "r6" TObject False True False
   , CilField "r7" TObject False True False
+  , CilField "rest" (TSzArray TObject) False True False
   ]
   [ mkMethod ".ctor" TVoid
       [ ("tag", TInt32), ("x0", TInt64), ("x1", TInt64)
@@ -461,6 +549,7 @@ conDataDef = mkClass "ConData" True False
       , ("r0", TObject), ("r1", TObject), ("r2", TObject)
       , ("r3", TObject), ("r4", TObject), ("r5", TObject)
       , ("r6", TObject), ("r7", TObject)
+      , ("rest", TSzArray TObject)
       ] False
       (baseCtorCall ++
         [ ILdArg 0, ILdArg 1, IStFld conDataTag
@@ -476,6 +565,7 @@ conDataDef = mkClass "ConData" True False
         , ILdArg 0, ILdArg 11, IStFld (FieldRefSite conDataRef "r5" TObject)
         , ILdArg 0, ILdArg 12, IStFld (FieldRefSite conDataRef "r6" TObject)
         , ILdArg 0, ILdArg 13, IStFld (FieldRefSite conDataRef "r7" TObject)
+        , ILdArg 0, ILdArg 14, IStFld conDataRest
         , IRet
         ])
   , mkMethod "GetTag" TInt32 [] False [ILdArg 0, ILdFld conDataTag, IRet]
@@ -520,6 +610,9 @@ byteArrayBuf = FieldRefSite byteArrayRef "buf" (TSzArray TObject)
 byteArrayLen :: FieldRefSite
 byteArrayLen = FieldRefSite byteArrayRef "nbytes" TInt32
 
+byteArrayObuf :: FieldRefSite
+byteArrayObuf = FieldRefSite byteArrayRef "obuf" (TSzArray TObject)
+
 byteArrayCtor :: CallSite
 byteArrayCtor = CallSite byteArrayRef ".ctor" True [] TVoid [TInt32]
 
@@ -543,12 +636,14 @@ ghcByteArrayDef :: CilTypeDef
 ghcByteArrayDef = mkClass "GhcByteArray" True False
   [ CilField "buf" (TSzArray TObject) False True False
   , CilField "nbytes" TInt32 False True False
+  , CilField "obuf" (TSzArray TObject) False True False
   ]
   [ (mkMethod ".ctor" TVoid [("nbytes", TInt32)] False
       (baseCtorCall ++
         [ ILdArg 1, ILdcI4 7, IAdd, ILdcI4 8, IDiv, INewArr TObject
         , IStLoc 0
         , ILdArg 0, ILdLoc 0, IStFld byteArrayBuf
+        , ILdArg 0, ILdArg 1, INewArr TObject, IStFld byteArrayObuf
         , ILdArg 0, ILdArg 1, IStFld byteArrayLen
         , ILdcI4 0, IStLoc 1
         , ILabel (Label "fill$loop")
@@ -641,6 +736,130 @@ ghcByteArrayDef = mkClass "GhcByteArray" True False
       , ILdArg 0, ILdArg 1, IStFld byteArrayLen
       , ILabel (Label "shrink$done"), IRet
       ]
+  -- | Object lane for @Addr#@\/@StablePtr#@ elements addressed by byte
+  -- offset (parallel @obuf@; reference reads are null-safe, so no
+  -- init loop is needed).
+  , mkMethod "GetObj" TObject
+      [("arr", TClass byteArrayRef), ("i", TInt64)] True
+      [ ILdArg 0, IVolatile (ILdFld byteArrayObuf)
+      , ILdArg 1, IConv ConvI4, ILdElem ElemRef
+      , IRet
+      ]
+  , mkMethod "SetObj" TVoid
+      [("arr", TClass byteArrayRef), ("i", TInt64), ("v", TObject)] True
+      [ ILdArg 0, IVolatile (ILdFld byteArrayObuf)
+      , ILdArg 1, IConv ConvI4, ILdArg 2
+      , IStElem ElemRef, IRet
+      ]
+  -- | Byte fill for @setAddrRange#@ (volatile release per byte;
+  -- single-capability exact).
+  , mkStaticLocals "Fill" TVoid
+      [ ("arr", TClass byteArrayRef), ("off", TInt64)
+      , ("n", TInt64), ("byte", TInt64)
+      ] [CilLocal TInt64 False]
+      [ ILdcI8 0, IStLoc 0
+      , ILabel (Label "fillr$loop")
+      , ILdLoc 0, ILdArg 2, IBge (Label "fillr$done")
+      , ILdArg 0, ILdArg 1, ILdLoc 0, IAdd, ILdArg 3
+      , ICall (CallSite byteArrayRef "SetByte" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , ILdLoc 0, ILdcI8 1, IAdd, IStLoc 0
+      , IBr (Label "fillr$loop")
+      , ILabel (Label "fillr$done"), IRet
+      ]
+  -- | Unaligned little-endian 32-bit load for @Int32#@\/@Word32#@\/
+  -- @Char#@\/@WideChar#@ @*OffAddr#@ primops (any byte offset; exact
+  -- on little-endian hosts, which covers the supported profiles).
+  , mkStaticLocals "GetWord32U" TInt64
+      [("arr", TClass byteArrayRef), ("i", TInt64)]
+      [CilLocal TInt64 False, CilLocal TInt64 False]
+      [ ILdArg 0, ILdArg 1
+      , ICall (CallSite byteArrayRef "GetByte" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , IStLoc 0
+      , ILdArg 0, ILdArg 1, ILdcI8 1, IAdd
+      , ICall (CallSite byteArrayRef "GetByte" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , ILdcI8 8, IShl, ILdLoc 0, IOr, IStLoc 0
+      , ILdArg 0, ILdArg 1, ILdcI8 2, IAdd
+      , ICall (CallSite byteArrayRef "GetByte" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , ILdcI8 16, IShl, ILdLoc 0, IOr, IStLoc 0
+      , ILdArg 0, ILdArg 1, ILdcI8 3, IAdd
+      , ICall (CallSite byteArrayRef "GetByte" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , ILdcI8 24, IShl, ILdLoc 0, IOr, IStLoc 1
+      , ILdLoc 1, IRet
+      ]
+  , mkStaticLocals "SetWord32U" TVoid
+      [ ("arr", TClass byteArrayRef), ("i", TInt64), ("v", TInt64) ]
+      [CilLocal TInt64 False]
+      [ ILdArg 0, ILdArg 1, ILdArg 2, ILdcI8 255, IAnd
+      , ICall (CallSite byteArrayRef "SetByte" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , ILdArg 0, ILdArg 1, ILdcI8 1, IAdd
+      , ILdArg 2, ILdcI8 8, IShrUn, ILdcI8 255, IAnd
+      , ICall (CallSite byteArrayRef "SetByte" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , ILdArg 0, ILdArg 1, ILdcI8 2, IAdd
+      , ILdArg 2, ILdcI8 16, IShrUn, ILdcI8 255, IAnd
+      , ICall (CallSite byteArrayRef "SetByte" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , ILdArg 0, ILdArg 1, ILdcI8 3, IAdd
+      , ILdArg 2, ILdcI8 24, IShrUn, ILdcI8 255, IAnd
+      , ICall (CallSite byteArrayRef "SetByte" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , IRet
+      ]
+  -- | Unaligned little-endian 64-bit load\/store for word-sized
+  -- @*OffAddr#@ primops at arbitrary byte offsets.
+  , mkStaticLocals "GetWordU" TInt64
+      [("arr", TClass byteArrayRef), ("i", TInt64)]
+      [CilLocal TInt64 False, CilLocal TInt64 False]
+      [ ILdArg 0, ILdArg 1
+      , ICall (CallSite byteArrayRef "GetWord32U" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , IStLoc 0
+      , ILdArg 0, ILdArg 1, ILdcI8 4, IAdd
+      , ICall (CallSite byteArrayRef "GetWord32U" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , ILdcI8 32, IShl, ILdLoc 0, IOr, IStLoc 1
+      , ILdLoc 1, IRet
+      ]
+  , mkStaticLocals "SetWordU" TVoid
+      [ ("arr", TClass byteArrayRef), ("i", TInt64), ("v", TInt64) ]
+      [CilLocal TInt64 False]
+      [ ILdArg 0, ILdArg 1, ILdArg 2, ILdcI8 4294967295, IAnd
+      , ICall (CallSite byteArrayRef "SetWord32U" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , ILdArg 0, ILdArg 1, ILdcI8 4, IAdd
+      , ILdArg 2, ILdcI8 32, IShrUn
+      , ICall (CallSite byteArrayRef "SetWord32U" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , IRet
+      ]
+  -- | Memory copy between address ranges for @copyAddrToAddr#@ and
+  -- @copyAddrToByteArray#@ (byte-exact; overlap resolves
+  -- low-to-high, matching the non-overlapping primop; overlapping
+  -- copies use the same direction as the existing @Copy@).
+  , mkStaticLocals "Blit" TVoid
+      [ ("src", TClass byteArrayRef), ("srcOff", TInt64)
+      , ("dst", TClass byteArrayRef), ("dstOff", TInt64)
+      , ("n", TInt64)
+      ] [CilLocal TInt64 False]
+      [ ILdcI8 0, IStLoc 0
+      , ILabel (Label "blit$loop")
+      , ILdLoc 0, ILdArg 4, IBge (Label "blit$done")
+      , ILdArg 2, ILdArg 3, ILdLoc 0, IAdd
+      , ILdArg 0, ILdArg 1, ILdLoc 0, IAdd
+      , ICall (CallSite byteArrayRef "GetByte" False []
+          TInt64 [TClass byteArrayRef, TInt64])
+      , ICall (CallSite byteArrayRef "SetByte" False []
+          TVoid [TClass byteArrayRef, TInt64, TInt64])
+      , ILdLoc 0, ILdcI8 1, IAdd, IStLoc 0
+      , IBr (Label "blit$loop")
+      , ILabel (Label "blit$done"), IRet
+      ]
   ]
 
 -- -------------------------------------------------------- GhcMutVar
@@ -652,25 +871,36 @@ mutVarCell :: FieldRefSite
 mutVarCell = FieldRefSite mutVarRef "cell" TObject
 
 -- | @MutVar#@ cell: a single GC-tracked object slot with acquire
--- (read) and release (write) field semantics at the CIL level. The
--- strict @atomicModifyMutVar2#@ step is inlined by the lowerer as a
--- direct call of the known update function, so no helper is needed
--- here.
+-- (read) and release (write) field semantics at the CIL level
+-- (@volatile.@ prefix: ARM64 @ldar@\/@stlr@, since ECMA-335
+-- @initonly@ carries no release fence on ARM64 CoreCLR unlike JVM
+-- JLS 17.5 @final@). The strict @atomicModifyMutVar2#@ step is
+-- inlined by the lowerer as a direct call of the known update
+-- function, so no helper is needed here. @Swap@ serves
+-- @atomicSwapMutVar#@ with read-modify-write order (exact under the
+-- single-capability model; multi-cap needs @INV-RTS-004@ CAS).
 ghcMutVarDef :: CilTypeDef
 ghcMutVarDef = mkClass "GhcMutVar" True False
   [ CilField "cell" TObject False True False ]
   [ mkMethod ".ctor" TVoid [("value", TObject)] False
-      (baseCtorCall ++ [ILdArg 0, ILdArg 1, IStFld mutVarCell, IRet])
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IVolatile (IStFld mutVarCell), IRet ])
   , mkMethod "New" (TClass mutVarRef) [("value", TObject)] True
       [ ILdArg 0
       , INewObj (CallSite mutVarRef ".ctor" True [] TVoid [TObject])
       , IRet
       ]
   , mkMethod "Read" TObject [("mv", TClass mutVarRef)] True
-      [ ILdArg 0, ILdFld mutVarCell, IRet ]
+      [ ILdArg 0, IVolatile (ILdFld mutVarCell), IRet ]
   , mkMethod "Write" TVoid
       [("mv", TClass mutVarRef), ("value", TObject)] True
-      [ ILdArg 0, ILdArg 1, IStFld mutVarCell, IRet ]
+      [ ILdArg 0, ILdArg 1, IVolatile (IStFld mutVarCell), IRet ]
+  , mkStaticLocals "Swap" TObject
+      [("mv", TClass mutVarRef), ("value", TObject)] [CilLocal TObject False]
+      [ ILdArg 0, IVolatile (ILdFld mutVarCell), IStLoc 0
+      , ILdArg 0, ILdArg 1, IVolatile (IStFld mutVarCell)
+      , ILdLoc 0, IRet
+      ]
   ]
 
 -- ----------------------------------------------------------- GhcMVar
@@ -698,8 +928,8 @@ ghcMVarDef = mkClass "GhcMVar" True False
   ]
   [ mkMethod ".ctor" TVoid [("value", TObject), ("full", TInt32)] False
       (baseCtorCall ++
-        [ ILdArg 0, ILdArg 1, IStFld mvarCell
-        , ILdArg 0, ILdArg 2, IStFld mvarFull
+        [ ILdArg 0, ILdArg 1, IVolatile (IStFld mvarCell)
+        , ILdArg 0, ILdArg 2, IVolatile (IStFld mvarFull)
         , IRet
         ])
   , mkMethod "New" (TClass mvarRef) [("value", TObject)] True
@@ -714,29 +944,62 @@ ghcMVarDef = mkClass "GhcMVar" True False
       ]
   , mkMethod "Put" TVoid
       [("mv", TClass mvarRef), ("value", TObject)] True
-      [ ILdArg 0, ILdArg 1, IStFld mvarCell
-      , ILdArg 0, ILdcI4 1, IStFld mvarFull
+      [ ILdArg 0, ILdArg 1, IVolatile (IStFld mvarCell)
+      , ILdArg 0, ILdcI4 1, IVolatile (IStFld mvarFull)
       , IRet
+      ]
+  -- | Non-destructive peek for @readMVar#@ (the full flag decides).
+  , mkMethod "Peek" TObject [("mv", TClass mvarRef)] True
+      [ ILdArg 0, IVolatile (ILdFld mvarCell), IRet ]
+  -- | @tryPutMVar#@: @1@ on success, @0@ when full.
+  , mkStaticLocals "TryPut" TInt32
+      [("mv", TClass mvarRef), ("value", TObject)] []
+      [ ILdArg 0, IVolatile (ILdFld mvarFull)
+      , IBrTrue (Label "tryput$full")
+      , ILdArg 0, ILdArg 1, IVolatile (IStFld mvarCell)
+      , ILdArg 0, ILdcI4 1, IVolatile (IStFld mvarFull)
+      , ILdcI4 1, IRet
+      , ILabel (Label "tryput$full"), ILdcI4 0, IRet
+      ]
+  -- | @isEmptyMVar#@: @1@ when empty, @0@ when full.
+  , mkMethod "IsEmpty" TInt32 [("mv", TClass mvarRef)] True
+      [ ILdArg 0, IVolatile (ILdFld mvarFull)
+      , IBrTrue (Label "isempty$full")
+      , ILdcI4 1, IRet
+      , ILabel (Label "isempty$full"), ILdcI4 0, IRet
       ]
   , mkStaticLocals "Take" TObject
       [("mv", TClass mvarRef)] [CilLocal TObject False]
-      [ ILdArg 0, ILdFld mvarFull, IBrFalse (Label "take$empty")
-      , ILdArg 0, ILdFld mvarCell, IStLoc 0
-      , ILdArg 0, ILdNull, IStFld mvarCell
-      , ILdArg 0, ILdcI4 0, IStFld mvarFull
+      [ ILdArg 0, IVolatile (ILdFld mvarFull), IBrFalse (Label "take$empty")
+      , ILdArg 0, IVolatile (ILdFld mvarCell), IStLoc 0
+      , ILdArg 0, ILdNull, IVolatile (IStFld mvarCell)
+      , ILdArg 0, ILdcI4 0, IVolatile (IStFld mvarFull)
       , ILdLoc 0, IRet
       , ILabel (Label "take$empty")
       , INewObj mvarEmptyCtor, IThrow
       ]
   , mkStaticLocals "TryTake" (TClass valueTuple2Ref)
       [("mv", TClass mvarRef)] [CilLocal TObject False]
-      [ ILdArg 0, ILdFld mvarFull, IBrFalse (Label "try$empty")
-      , ILdArg 0, ILdFld mvarCell, IStLoc 0
-      , ILdArg 0, ILdNull, IStFld mvarCell
-      , ILdArg 0, ILdcI4 0, IStFld mvarFull
+      [ ILdArg 0, IVolatile (ILdFld mvarFull), IBrFalse (Label "try$empty")
+      , ILdArg 0, IVolatile (ILdFld mvarCell), IStLoc 0
+      , ILdArg 0, ILdNull, IVolatile (IStFld mvarCell)
+      , ILdArg 0, ILdcI4 0, IVolatile (IStFld mvarFull)
       , ILdcI4 1, IBox TInt32, ILdLoc 0
       , INewObj valueTuple2Ctor, IRet
       , ILabel (Label "try$empty")
+      , ILdcI4 0, IBox TInt32, ILdNull
+      , INewObj valueTuple2Ctor, IRet
+      ]
+  -- | Non-destructive @tryReadMVar#@: the flag rides the first lane,
+  -- the peeked value the second.
+  , mkMethod "TryRead" (TClass valueTuple2Ref)
+      [("mv", TClass mvarRef)] True
+      [ ILdArg 0, IVolatile (ILdFld mvarFull)
+      , IBrFalse (Label "tryread$empty")
+      , ILdcI4 1, IBox TInt32
+      , ILdArg 0, IVolatile (ILdFld mvarCell)
+      , INewObj valueTuple2Ctor, IRet
+      , ILabel (Label "tryread$empty")
       , ILdcI4 0, IBox TInt32, ILdNull
       , INewObj valueTuple2Ctor, IRet
       ]
@@ -757,3 +1020,592 @@ mvarEmptyExceptionDef = CilTypeDef
   , tdMethods = [mkMethod ".ctor" TVoid [] False
       [ILdArg 0, ICall exnCtorSite, IRet]]
   }
+
+-- ------------------------------------------------------------ GhcArray
+
+ghcArrayRef :: CilTypeRef
+ghcArrayRef = rtsRef "GhcArray"
+
+ghcArrayLen :: FieldRefSite
+ghcArrayLen = FieldRefSite ghcArrayRef "len" TInt32
+
+ghcArrayArr :: FieldRefSite
+ghcArrayArr = FieldRefSite ghcArrayRef "arr" (TSzArray TObject)
+
+-- | @Array#@\/@MutableArray#@\/@SmallArray#@ carrier (one runtime type;
+-- mutability is a static STG discipline, exactly like @GhcByteArray@
+-- for @ByteArray#@\/@MutableByteArray#@). Elements are lifted values
+-- in an @object[]@; freezing copies the elements. All accesses carry
+-- @volatile.@ (shared-publication rule; the oracle executes them as
+-- plain loads\/stores).
+ghcArrayDef :: CilTypeDef
+ghcArrayDef = mkClass "GhcArray" True False
+  [ CilField "len" TInt32 False True False
+  , CilField "arr" (TSzArray TObject) False True False
+  ]
+  [ (mkMethod ".ctor" TVoid [("n", TInt32)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IStFld ghcArrayLen
+        , ILdArg 0, ILdArg 1, INewArr TObject, IStFld ghcArrayArr
+        , IRet
+        ]))
+  , mkMethod "New" (TClass ghcArrayRef)
+      [("n", TInt32), ("init", TObject)] True
+      [ ILdArg 0, INewObj (CallSite ghcArrayRef ".ctor" True []
+          TVoid [TInt32])
+      , IStLoc 0
+      , ILdLoc 0, ILdArg 1
+      , ICall (CallSite ghcArrayRef "Fill" False []
+          TVoid [TClass ghcArrayRef, TObject])
+      , ILdLoc 0, IRet
+      ]
+      `withLocals` [CilLocal (TClass ghcArrayRef) False]
+  , mkStaticLocals "Fill" TVoid
+      [("arr", TClass ghcArrayRef), ("v", TObject)]
+      [CilLocal TInt32 False]
+      [ ILdcI4 0, IStLoc 0
+      , ILabel (Label "arrfill$loop")
+      , ILdLoc 0, ILdArg 0, IVolatile (ILdFld ghcArrayLen)
+      , IBge (Label "arrfill$done")
+      , ILdArg 0, IVolatile (ILdFld ghcArrayArr), ILdLoc 0, ILdArg 1
+      , IStElem ElemRef
+      , ILdLoc 0, ILdcI4 1, IAdd, IStLoc 0
+      , IBr (Label "arrfill$loop")
+      , ILabel (Label "arrfill$done"), IRet
+      ]
+  , mkMethod "Len" TInt32 [("arr", TClass ghcArrayRef)] True
+      [ ILdArg 0, IVolatile (ILdFld ghcArrayLen), IRet ]
+  , mkMethod "Get" TObject
+      [("arr", TClass ghcArrayRef), ("i", TInt64)] True
+      [ ILdArg 0, IVolatile (ILdFld ghcArrayArr)
+      , ILdArg 1, IConv ConvI4, ILdElem ElemRef
+      , IRet
+      ]
+  , mkMethod "Set" TVoid
+      [("arr", TClass ghcArrayRef), ("i", TInt64), ("v", TObject)] True
+      [ ILdArg 0, IVolatile (ILdFld ghcArrayArr)
+      , ILdArg 1, IConv ConvI4, ILdArg 2
+      , IStElem ElemRef, IRet
+      ]
+  , mkStaticLocals "Copy" TVoid
+      [ ("src", TClass ghcArrayRef), ("srcOff", TInt64)
+      , ("dst", TClass ghcArrayRef), ("dstOff", TInt64)
+      , ("n", TInt64)
+      ] [CilLocal TInt64 False]
+      [ ILdcI8 0, IStLoc 0
+      , ILabel (Label "arrcopy$loop")
+      , ILdLoc 0, ILdArg 4, IBge (Label "arrcopy$done")
+      , ILdArg 2, ILdArg 3, ILdLoc 0, IAdd
+      , ILdArg 0, ILdArg 1, ILdLoc 0, IAdd
+      , ICall (CallSite ghcArrayRef "Get" False []
+          TObject [TClass ghcArrayRef, TInt64])
+      , ICall (CallSite ghcArrayRef "Set" False []
+          TVoid [TClass ghcArrayRef, TInt64, TObject])
+      , ILdLoc 0, ILdcI8 1, IAdd, IStLoc 0
+      , IBr (Label "arrcopy$loop")
+      , ILabel (Label "arrcopy$done"), IRet
+      ]
+  , mkStaticLocals "Freeze" (TClass ghcArrayRef)
+      [("arr", TClass ghcArrayRef)]
+      [CilLocal (TClass ghcArrayRef) False, CilLocal TInt32 False]
+      [ ILdArg 0, IVolatile (ILdFld ghcArrayLen), IStLoc 1
+      , ILdLoc 1, ILdNull
+      , ICall (CallSite ghcArrayRef "New" False []
+          (TClass ghcArrayRef) [TInt32, TObject])
+      , IStLoc 0
+      , ILdArg 0, ILdcI8 0, ILdLoc 0, ILdcI8 0
+      , ILdLoc 1, IConv ConvI8
+      , ICall (CallSite ghcArrayRef "Copy" False [] TVoid
+          [TClass ghcArrayRef, TInt64, TClass ghcArrayRef, TInt64, TInt64])
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+-- | Attach explicit locals to a method built by 'mkMethod'.
+withLocals :: CilMethod -> [CilLocal] -> CilMethod
+withLocals m ls = m { metLocals = ls }
+
+-- ------------------------------------------------------------- GhcTVar
+
+ghcTVarRef :: CilTypeRef
+ghcTVarRef = rtsRef "GhcTVar"
+
+-- | @TVar#@ identity token. Committed values and tentative
+-- transaction writes both live in the differential oracle's
+-- transaction log ('CilSimOracle.nativeRtsCall' @Stm*@ keyed by token
+-- identity), never in managed fields, so a rolled-back @retry#@
+-- never touches committed state and @volatile.@ has no CIL store to
+-- prefix here (the barrier story for STM is the oracle's sequential
+-- log semantics, documented with the STM kernel).
+ghcTVarDef :: CilTypeDef
+ghcTVarDef = mkClass "GhcTVar" True False
+  [ CilField "tag" TInt32 False True True ]
+  [ mkMethod ".ctor" TVoid [] False (baseCtorCall ++
+      [ ILdArg 0, ILdcI4 0
+      , IStFld (FieldRefSite ghcTVarRef "tag" TInt32)
+      , IRet
+      ])
+  , mkMethod "StmTVarNew" (TClass ghcTVarRef) [("val", TObject)] True nativeThrow
+  , mkMethod "StmTVarRead" TObject
+      [("txn", TObject), ("tv", TClass ghcTVarRef)] True nativeThrow
+  , mkMethod "StmTVarReadGlobal" TObject [("tv", TClass ghcTVarRef)]
+      True nativeThrow
+  , mkMethod "StmTVarWrite" TVoid
+      [("tv", TClass ghcTVarRef), ("newVal", TObject)] True nativeThrow
+  ]
+
+-- | Software-transactional-memory transaction token. @StmTxnBegin@
+-- installs the token as current (nesting shares the outer token's
+-- log scope only through the oracle's explicit stack, documented
+-- with the kernel); @StmTxnCommit@ flushes tentative writes to the
+-- committed map; @StmTxnDiscard@ drops them (the @retry#@\/
+-- @catchRetry#@ rollback); @StmTxnRetry@ flags the transaction and
+-- mints the @HsExn@ tag-@1@ carrier. All bodies are native in the
+-- oracle and throw the sentinel under direct execution.
+stmTxnRef :: CilTypeRef
+stmTxnRef = rtsRef "StmTxn"
+
+stmTxnDef :: CilTypeDef
+stmTxnDef = mkClass "StmTxn" True False
+  [ CilField "tag" TInt32 False True True ]
+  [ mkMethod ".ctor" TVoid [] False (baseCtorCall ++
+      [ ILdArg 0, ILdcI4 0
+      , IStFld (FieldRefSite stmTxnRef "tag" TInt32)
+      , IRet
+      ])
+  , mkMethod "StmTxnNew" (TClass stmTxnRef) [] True nativeThrow
+  , mkMethod "StmTxnBegin" TVoid [("txn", TClass stmTxnRef)] True nativeThrow
+  , mkMethod "StmTxnCommit" TVoid [("txn", TClass stmTxnRef)]
+      True nativeThrow
+  , mkMethod "StmTxnDiscard" TVoid [("txn", TClass stmTxnRef)]
+      True nativeThrow
+  , mkMethod "StmTxnEnd" TVoid [] True nativeThrow
+  , mkMethod "StmTxnRetry" TObject [("txn", TClass stmTxnRef)]
+      True nativeThrow
+  -- | The ambient transaction for @retry#@: the RTS hands back the
+  -- current open transaction, beginning a fresh one when idle. Native
+  -- in the oracle (explicit transaction-log stack in @RtsState@);
+  -- throws the sentinel under direct execution.
+  , mkMethod "StmTxnCurrent" (TClass stmTxnRef) [] True nativeThrow
+  ]
+
+-- ----------------------------------------------------------- GhcBigNat
+
+ghcBigNatRef :: CilTypeRef
+ghcBigNatRef = rtsRef "GhcBigNat"
+
+-- | Arbitrary-precision @BigNat@\/@Integer@ carrier (Phase 2B). Values
+-- are opaque identity objects; every arithmetic operation is a static
+-- @BigNat*@ method the differential oracle implements natively with
+-- Haskell @Integer@ semantics ('CilSimOracle.nativeRtsCall'), so
+-- @2^100 + 2^200@, @fib 200@, 1024-bit @mul@\/@quotRem@\/@gcd@\/
+-- @powMod@ and decimal @show@ are bit-exact. The verifiable bodies
+-- below throw the native-stub sentinel (loud on accidental direct
+-- execution). Method names start uppercase, which Haskell source
+-- binders can never produce, so the oracle's by-name dispatch cannot
+-- collide with guest code.
+ghcBigNatDef :: CilTypeDef
+ghcBigNatDef = mkClass "GhcBigNat" True False
+  [ CilField "tag" TInt32 False True True ]
+  [ mkMethod ".ctor" TVoid [] False (baseCtorCall ++
+      [ ILdArg 0, ILdcI4 0, IStFld (FieldRefSite ghcBigNatRef "tag" TInt32)
+      , IRet
+      ])
+  , mkMethod "BigNatFromInt64" (TClass ghcBigNatRef) [("x", TInt64)]
+      True nativeThrow
+  , mkMethod "BigNatParse" (TClass ghcBigNatRef) [("s", TString)]
+      True nativeThrow
+  , mkMethod "BigNatAdd" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatSub" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatMul" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatQuot" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatRem" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatGcd" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatPowMod" (TClass ghcBigNatRef)
+      [ ("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)
+      , ("m", TClass ghcBigNatRef) ]
+      True nativeThrow
+  , mkMethod "BigNatCmp" TInt32
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatShow" TString [("a", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatToInt64" TInt64 [("a", TClass ghcBigNatRef)]
+      True nativeThrow
+  -- | Carrier pair operations for @bigNatQuotRem#@\/@integerQuotRem#@\/
+  -- @naturalQuotRem#@ (truncating) and @integerDivMod#@ (flooring),
+  -- returning the shared two-object 'ValueTuple2' carrier the lowerer
+  -- projects with @$unboxed@-pair casing. Native in the oracle
+  -- (Haskell @Integer@ @quotRem@\/@divMod@); sentinel under direct
+  -- execution.
+  , mkMethod "BigNatQuotRem" (TClass valueTuple2Ref)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatDivMod" (TClass valueTuple2Ref)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  -- | Shifts over the (non-negative) bit count lane. Native in the
+  -- oracle (@shiftL@\/@shiftR@ on @Integer@); sentinel under direct
+  -- execution.
+  , mkMethod "BigNatShiftL" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("n", TInt64)]
+      True nativeThrow
+  , mkMethod "BigNatShiftR" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("n", TInt64)]
+      True nativeThrow
+  -- | Bitwise operations over non-negative carriers. Native in the
+  -- oracle; sentinel under direct execution.
+  , mkMethod "BigNatAnd" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatOr" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  , mkMethod "BigNatXor" (TClass ghcBigNatRef)
+      [("a", TClass ghcBigNatRef), ("b", TClass ghcBigNatRef)]
+      True nativeThrow
+  -- | Truncating conversion to the double lane. Native in the oracle
+  -- (@fromIntegral@ on @Integer@); sentinel under direct execution.
+  , mkMethod "BigNatToDouble" TFloat64 [("a", TClass ghcBigNatRef)]
+      True nativeThrow
+  ]
+
+-- ------------------------------------------------------------- GhcAddr
+
+ghcAddrRef :: CilTypeRef
+ghcAddrRef = rtsRef "GhcAddr"
+
+ghcAddrArr :: FieldRefSite
+ghcAddrArr = FieldRefSite ghcAddrRef "arr" (TClass byteArrayRef)
+
+ghcAddrOff :: FieldRefSite
+ghcAddrOff = FieldRefSite ghcAddrRef "off" TInt64
+
+-- | @Addr#@ as @(array, byte-offset)@ (Phase 2B). Interior addresses
+-- stay inside their owning @GhcByteArray@, so every @*OffAddr#@
+-- primop lowers to ordinary @GhcByteArray@ word\/byte\/object lanes;
+-- raw machine addresses from @int2Addr#@ carry a null array (never
+-- dereferenceable, matching the sandbox rule that generated programs
+-- get no ambient address space). All lanes are @volatile.@ at the
+-- CIL level for the shared-publication rule.
+ghcAddrDef :: CilTypeDef
+ghcAddrDef = mkClass "GhcAddr" True False
+  [ CilField "arr" (TClass byteArrayRef) False True False
+  , CilField "off" TInt64 False True False
+  ]
+  [ mkMethod ".ctor" TVoid
+      [("arr", TClass byteArrayRef), ("off", TInt64)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IVolatile (IStFld ghcAddrArr)
+        , ILdArg 0, ILdArg 2, IConv ConvI8
+        , IVolatile (IStFld ghcAddrOff)
+        , IRet
+        ])
+  , mkMethod "New" (TClass ghcAddrRef)
+      [("arr", TClass byteArrayRef), ("off", TInt64)] True
+      [ ILdArg 0, ILdArg 1
+      , INewObj (CallSite ghcAddrRef ".ctor" True []
+          TVoid [TClass byteArrayRef, TInt64])
+      , IRet
+      ]
+  , mkMethod "ArrOf" (TClass byteArrayRef) [("addr", TClass ghcAddrRef)]
+      True
+      [ ILdArg 0, IVolatile (ILdFld ghcAddrArr), IRet ]
+  , mkMethod "OffOf" TInt64 [("addr", TClass ghcAddrRef)] True
+      [ ILdArg 0, IVolatile (ILdFld ghcAddrOff), IRet ]
+  ]
+
+-- --------------------------------------------------------------- HsExn
+
+hsExnRef :: CilTypeRef
+hsExnRef = rtsRef "HsExn"
+
+hsExnTag :: FieldRefSite
+hsExnTag = FieldRefSite hsExnRef "tag" TInt32
+
+hsExnPayload :: FieldRefSite
+hsExnPayload = FieldRefSite hsExnRef "payload" TObject
+
+-- | Value-level exception carrier for the explicit Haskell stack
+-- (@INV-STACK-001..002@: no CIL SEH is ever emitted). @tag@ @0@ is a
+-- synchronous Haskell exception (@raise#@\/@raiseIO#@ and the
+-- @raiseOverflow#@ family), @1@ is an STM @retry#@ request, @2@ is an
+-- asynchronous @throwTo#@ delivery. @catch#@\/@catchRetry#@ inspect
+-- the carrier with @IsExn@ and resume with the payload; there is no
+-- stack unwinding because the Haskell stack is data.
+hsExnDef :: CilTypeDef
+hsExnDef = mkClass "HsExn" True False
+  [ CilField "tag" TInt32 False True True
+  , CilField "payload" TObject False True True
+  ]
+  [ mkMethod ".ctor" TVoid [("tag", TInt32), ("payload", TObject)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IStFld hsExnTag
+        , ILdArg 0, ILdArg 2, IStFld hsExnPayload
+        , IRet
+        ])
+  -- | Mint a tag-@0@ synchronous carrier. The oracle records the
+  -- token in its carrier set ('CilSimOracle.nativeRtsCall'), so
+  -- @HsExnIsExn@ stays exact (the oracle's @isinst@ is identity and
+  -- cannot test family membership, and @brfalse@ cannot branch on a
+  -- reference).
+  , mkMethod "HsExnNew" (TClass hsExnRef) [("payload", TObject)]
+      True nativeThrow
+  -- | @1@ for minted carriers, @0@ otherwise (null included).
+  , mkMethod "HsExnIsExn" TInt32 [("val", TObject)] True nativeThrow
+  , mkMethod "HsExnTagOf" TInt32 [("val", TObject)] True nativeThrow
+  , mkMethod "HsExnPayloadOf" TObject [("val", TObject)] True nativeThrow
+  ]
+
+-- -------------------------------------------------------------- HsWeak
+
+hsWeakRef :: CilTypeRef
+hsWeakRef = rtsRef "HsWeak"
+
+hsWeakKey :: FieldRefSite
+hsWeakKey = FieldRefSite hsWeakRef "key" TObject
+
+hsWeakTarget :: FieldRefSite
+hsWeakTarget = FieldRefSite hsWeakRef "target" TObject
+
+hsWeakAlive :: FieldRefSite
+hsWeakAlive = FieldRefSite hsWeakRef "alive" TInt32
+
+hsWeakFinalizer :: FieldRefSite
+hsWeakFinalizer = FieldRefSite hsWeakRef "finalizer" TObject
+
+-- | Haskell @Weak#@ (@MakeHaskellWeak@, @INV-HEAP-003@). Reachability
+-- is an ordinary object edge (@target@): the model keeps the target
+-- alive exactly while the weak is alive, and Haskell finalizer
+-- scheduling stays RTS-owned — @Die@ runs first, then the lowerer
+-- invokes the finalizer @Pap@ explicitly, never on a CLR finalizer
+-- thread. @DependentHandle@ is the future CoreCLR carrier for this
+-- edge; the object-graph shape is already handle-shaped (@key@ plus
+-- @target@ plus explicit liveness) so the swap is mechanical. The
+-- @key@ lane carries the @mkWeak#@ key object (GHC's weak identity);
+-- it rides @volatile.@ publication with @target@.
+hsWeakDef :: CilTypeDef
+hsWeakDef = mkClass "HsWeak" True False
+  [ CilField "key" TObject False True False
+  , CilField "target" TObject False True False
+  , CilField "alive" TInt32 False True False
+  , CilField "finalizer" TObject False True True
+  ]
+  [ mkMethod ".ctor" TVoid
+      [("key", TObject), ("target", TObject), ("finalizer", TObject)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IVolatile (IStFld hsWeakKey)
+        , ILdArg 0, ILdArg 2, IVolatile (IStFld hsWeakTarget)
+        , ILdArg 0, ILdcI4 1, IVolatile (IStFld hsWeakAlive)
+        , ILdArg 0, ILdArg 3, IStFld hsWeakFinalizer
+        , IRet
+        ])
+  -- | @deRefWeak#@: the @(target-or-null, alive-flag)@ pair over the
+  -- shared two-object @ValueTuple2@ carrier (projected with
+  -- @$unboxed@-pair casing). Real verifiable CIL: the alive check
+  -- branches, the flag boxes canonically (@Int64@, matching the
+  -- lowerer's unboxing), and both lanes publish under @volatile.@
+  -- (shared-publication rule).
+  , mkMethod "DeRefPair" (TClass valueTuple2Ref)
+      [("weak", TClass hsWeakRef)] True
+      [ ILdArg 0, IVolatile (ILdFld hsWeakAlive)
+      , IBrFalse (Label "derefPair$dead")
+      , ILdArg 0, IVolatile (ILdFld hsWeakTarget)
+      , ILdArg 0, IVolatile (ILdFld hsWeakAlive)
+      , IConv ConvI8, IBox TInt64
+      , INewObj valueTuple2Ctor, IRet
+      , ILabel (Label "derefPair$dead")
+      , ILdNull
+      , ILdcI4 0, IConv ConvI8, IBox TInt64
+      , INewObj valueTuple2Ctor, IRet
+      ]
+  -- | @deRefWeak#@ single-lane projection: the target while alive,
+  -- else null.
+  , mkStaticLocals "DeRef" TObject [("weak", TClass hsWeakRef)]
+      [CilLocal TObject False]
+      [ ILdArg 0, IVolatile (ILdFld hsWeakAlive)
+      , IBrFalse (Label "deref$dead")
+      , ILdArg 0, IVolatile (ILdFld hsWeakTarget), IStLoc 0
+      , ILdLoc 0, IRet
+      , ILabel (Label "deref$dead"), ILdNull, IRet
+      ]
+  -- | Kill the weak without running the finalizer (@mkWeak#@ teardown
+  -- and @addCFinalizerToWeak#@ paths use the lowerer's explicit
+  -- finalizer invocation instead).
+  , mkMethod "Die" TVoid [("weak", TClass hsWeakRef)] True
+      [ ILdArg 0, ILdcI4 0, IVolatile (IStFld hsWeakAlive), IRet ]
+  ]
+
+-- -------------------------------------------------------- HsStablePtr
+
+hsStablePtrRef :: CilTypeRef
+hsStablePtrRef = rtsRef "HsStablePtr"
+
+hsStablePtrKey :: FieldRefSite
+hsStablePtrKey = FieldRefSite hsStablePtrRef "key" TInt32
+
+-- | @StablePtr#@ as an integer key minted natively
+-- ('CilSimOracle.nativeRtsCall' keeps the key-to-value association in
+-- @RtsState@; no @.cctor@, no static roots, so the oracle and CoreCLR
+-- agree). @eqStablePtr#@ compares keys with @ceq@ in the lowerer. The
+-- verifiable bodies throw the sentinel under direct execution.
+hsStablePtrDef :: CilTypeDef
+hsStablePtrDef = mkClass "HsStablePtr" True False
+  [ CilField "key" TInt32 False True True ]
+  [ mkMethod ".ctor" TVoid [("key", TInt32)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IStFld hsStablePtrKey, IRet ])
+  , mkMethod "StableNew" (TClass hsStablePtrRef) [("val", TObject)]
+      True nativeThrow
+  , mkMethod "StableDeRef" TObject [("sp", TClass hsStablePtrRef)]
+      True nativeThrow
+  , mkMethod "StableFree" TVoid [("sp", TClass hsStablePtrRef)]
+      True nativeThrow
+  , mkMethod "StableKeyOf" TInt32 [("sp", TClass hsStablePtrRef)]
+      True nativeThrow
+  ]
+
+-- ------------------------------------------------------------ HsThread
+
+hsThreadRef :: CilTypeRef
+hsThreadRef = rtsRef "HsThread"
+
+hsThreadTid :: FieldRefSite
+hsThreadTid = FieldRefSite hsThreadRef "tid" TInt32
+
+hsThreadCounter :: FieldRefSite
+hsThreadCounter = FieldRefSite hsThreadRef "nextTid" TInt32
+
+-- | @ThreadId#@ carrier. @Current@ hands out consecutive identifiers
+-- from a lazily installed static counter (single-capability exact;
+-- @INV-RTS-001@: RTS thread identity is never a CLR managed-thread
+-- or virtual-thread identity). @fork#@\/@forkOn#@ lower to @Spawn@
+-- plus an immediate unit value: the child action is verified, never
+-- scheduled (no scheduler on this tier).
+hsThreadDef :: CilTypeDef
+hsThreadDef = mkClass "HsThread" True False
+  [ CilField "tid" TInt32 False True True
+  , CilField "nextTid" TInt32 True True False
+  ]
+  [ mkMethod ".ctor" TVoid [("tid", TInt32)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IStFld hsThreadTid, IRet ])
+  , mkStaticLocals "Current" (TClass hsThreadRef) []
+      [CilLocal TInt32 False]
+      [ ILdSFld hsThreadCounter, IStLoc 0
+      , ILdLoc 0, ILdcI4 1, IAdd, IStSFld hsThreadCounter
+      , ILdLoc 0
+      , INewObj (CallSite hsThreadRef ".ctor" True [] TVoid [TInt32])
+      , IRet
+      ]
+  , mkMethod "Spawn" (TClass hsThreadRef) [("action", TObject)] True
+      [ ICall (CallSite hsThreadRef "Current" False []
+          (TClass hsThreadRef) [])
+      , IRet
+      ]
+  , mkMethod "TidOf" TInt32 [("tid", TClass hsThreadRef)] True
+      [ ILdArg 0, ILdFld hsThreadTid, IRet ]
+  ]
+
+-- ---------------------------------------------------------- CatchFrame
+
+catchFrameRef :: CilTypeRef
+catchFrameRef = rtsRef "CatchFrame"
+
+catchFrameLink :: FieldRefSite
+catchFrameLink = FieldRefSite catchFrameRef "link" TObject
+
+-- | Explicit-Haskell-stack catch region marker (@INV-STACK-001..002@).
+-- The lowerer pushes one around every @catch#@\/@catchSTM#@\/
+-- @catchRetry#@ action and pops it on both the value and the carrier
+-- paths, so the frame discipline is data even though delivery itself
+-- is value-level. Push\/pop run natively in the oracle (an explicit
+-- frame stack in @RtsState@); the verifiable bodies throw the
+-- sentinel under direct execution.
+catchFrameDef :: CilTypeDef
+catchFrameDef = mkClass "CatchFrame" True False
+  [ CilField "link" TObject False True True
+  ]
+  [ mkMethod ".ctor" TVoid [("link", TObject)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IStFld catchFrameLink, IRet ])
+  , mkMethod "CatchPush" TVoid [] True nativeThrow
+  , mkMethod "CatchPop" TVoid [] True nativeThrow
+  ]
+
+-- ------------------------------------------------------------ MaskFrame
+
+maskFrameRef :: CilTypeRef
+maskFrameRef = rtsRef "MaskFrame"
+
+maskFrameLink :: FieldRefSite
+maskFrameLink = FieldRefSite maskFrameRef "link" TObject
+
+-- | Async-exception masking state plus the pending-@throwTo#@ queue
+-- (@INV-RTS-002@). @MaskPush@ nests one masking level; @MaskPop@
+-- restores and returns the queued delivery (or null): delivery happens
+-- at safe points (@catch#@ entry, @MaskPop@ return-value check),
+-- never by preemption (@INV-RTS-001@). All state runs natively in the
+-- oracle's @RtsState@ (mask depth plus an explicit pending queue);
+-- the verifiable bodies throw the sentinel under direct execution.
+maskFrameDef :: CilTypeDef
+maskFrameDef = mkClass "MaskFrame" True False
+  [ CilField "link" TObject False True True
+  ]
+  [ mkMethod ".ctor" TVoid [("link", TObject)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IStFld maskFrameLink, IRet ])
+  , mkMethod "MaskDepth" TInt32 [] True nativeThrow
+  , mkMethod "MaskPush" TVoid [] True nativeThrow
+  , mkMethod "MaskPop" TObject [] True nativeThrow
+  , mkMethod "MaskEnqueue" TVoid [("exn", TObject)] True nativeThrow
+  ]
+
+-- ---------------------------------------------------------- UpdateFrame
+
+updateFrameRef :: CilTypeRef
+updateFrameRef = rtsRef "UpdateFrame"
+
+updateFrameThunk :: FieldRefSite
+updateFrameThunk = FieldRefSite updateFrameRef "thunk" TObject
+
+updateFrameLink :: FieldRefSite
+updateFrameLink = FieldRefSite updateFrameRef "link" TObject
+
+-- | Explicit-Haskell-stack update marker (@INV-STACK-001..002@). The
+-- lowerer pushes one around each forced region that entered a
+-- @BLACKHOLE@; a synchronous @raise#@ or an asynchronous @throwTo@
+-- delivery reverts the marker's thunk through
+-- @Thunk.RevertBlackhole@ instead of deadlocking on the stuck
+-- @BLACKHOLE@, so a second force re-evaluates cleanly. The frame
+-- stack runs natively in the oracle's @RtsState@ (the oracle cannot
+-- branch on object references, so a CIL null-guarded pop is
+-- unexecutable there); the verifiable bodies throw the sentinel
+-- under direct execution.
+updateFrameDef :: CilTypeDef
+updateFrameDef = mkClass "UpdateFrame" True False
+  [ CilField "thunk" TObject False True True
+  , CilField "link" TObject False True True
+  ]
+  [ mkMethod ".ctor" TVoid [("thunk", TObject), ("link", TObject)] False
+      (baseCtorCall ++
+        [ ILdArg 0, ILdArg 1, IStFld updateFrameThunk
+        , ILdArg 0, ILdArg 2, IStFld updateFrameLink
+        , IRet
+        ])
+  , mkMethod "UpdatePush" TVoid [("thunk", TObject)] True nativeThrow
+  , mkMethod "UpdatePop" TVoid [] True nativeThrow
+  , mkMethod "UpdateRevertCurrent" TVoid [] True nativeThrow
+  ]
