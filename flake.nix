@@ -111,6 +111,8 @@
               python312Packages.jsonschema
               llvmPackages_21.llvm
               temurin-bin-25
+              dotnetCorePackages.sdk_10_0
+              wasmtime
               haskell.compiler.ghc984
               cabal-install
               autoconf
@@ -122,6 +124,8 @@
               zlib
             ];
             JAVA_HOME = "${pkgs.temurin-bin-25}";
+            DOTNET_ROOT = "${pkgs.dotnetCorePackages.sdk_10_0}/share/dotnet";
+            DOTNET_CLI_TELEMETRY_OPTOUT = "1";
             GHC0 = "${pkgs.haskell.compiler.ghc984}/bin/ghc";
             GHC_JVM_PROFILE = "stable-ghc-9.14";
             GHC_JVM_SRC = "${ghc-src}";
