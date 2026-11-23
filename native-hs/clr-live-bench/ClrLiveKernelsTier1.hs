@@ -525,12 +525,12 @@ papType =
         , ILdArg 0, ILdArg 1, IStFld papFldA
         , ILdArg 0, ILdArg 2, IStFld papFldB
         , IRet
-        ] Nothing
+        ] Nothing False
     , CilMethod "Apply" TInt64 [("x", TInt64)]
         False True True True [] Nothing
         [ ILdArg 1, ILdArg 0, ILdFld papFldA, IAdd, ILdcI8 33, IMul
         , ILdArg 0, ILdFld papFldB, IAdd, IRet
-        ] Nothing
+        ] Nothing False
     ]
 
 -- | @Run@: fresh @new Pap(a, b)@ per element, virtual @Apply(x)@ per call.
@@ -724,7 +724,7 @@ nodeType =
         , ILdArg 0, ILdArg 4, IStFld nodeValF
         , ILdArg 0, ILdArg 5, IStFld nodeRightF
         , IRet
-        ] Nothing
+        ] Nothing False
     ]
 
 -- | @IsRed(t)@: 1 iff @t@ is non-null with color 0.

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | @ClrLiveBenchCorpus@: the canonical 22-cell native-vs-JVM live
+-- | @ClrLiveBenchCorpus@: the canonical 39-cell native-vs-JVM live
 -- benchmark corpus behind @benchmarks\/suite\/manifest.json@.
 --
 -- Each 'LiveCell' names one @(benchmark, variant)@ cell from the suite
@@ -13,9 +13,9 @@
 -- Expected outputs were established by running the native suite kernels
 -- under GHC 9.14 (@--seed 0 --warmup 0 --iterations 1@) and cross-checked
 -- against an independent Python replication of each kernel. The @ffi@
--- cell links the allowlisted @ffi_helper.c@ helper (@bench_transform@);
--- the @exception-catch-unwind:sync@ cell is deterministic
--- (@seed + rounds * depth@) by construction.
+-- cells link the allowlisted @ffi_helper.c@ helper (@bench_transform@,
+-- @bench_call_cb@); the concurrency cells are deterministic by
+-- construction (exact joins, fund conservation, fixpoint renders).
 --
 -- Pure Haskell, @base@ only, no 'IO'.
 module ClrLiveBenchCorpus
@@ -417,14 +417,274 @@ cellExceptionSync =
     )
 
 -- ---------------------------------------------------------------------------
+-- Tier 2b cells
+-- ---------------------------------------------------------------------------
+
+cellBignumShow :: LiveCell
+cellBignumShow =
+  mkCell
+    "bignum-arith-show"
+    "show"
+    "5624\n"
+    ( "show ((2 :: Integer) ^ (4096 :: Int) + 1)\n"
+        ++ "digitFold = foldl' (\\a c -> a + ord c - ord '0') 0\n"
+    )
+    ( "Decimal show of 2^4096 + 1 with a strict left fold over the "
+        ++ "rendered digits (bits 4096, seed 1): show-path allocation "
+        ++ "with a digit-sum oracle."
+    )
+
+cellBignumSentinel :: LiveCell
+cellBignumSentinel =
+  mkCell
+    "bignum-arith-show"
+    "sentinel-t22671"
+    "315653\n"
+    ( "rendered = show ((2 :: Integer) ^ (2 ^ (20 :: Int)) + 0)\n"
+        ++ "n = length rendered -- must be 315653\n"
+    )
+    ( "T22671 decimal-length show sentinel over 2^(2^20) (seed 0): the "
+        ++ "show path must render exactly 315653 digits; the oracle is "
+        ++ "the checked digit count."
+    )
+
+cellByteStringBuilder :: LiveCell
+cellByteStringBuilder =
+  mkCell
+    "bytestring-builder-binary"
+    "default"
+    "46447452\n"
+    ( "encodeRec seed i = widBytes ++ tagBytes ++ payloadBytes\n"
+        ++ "verifyRoom buf base wid tag payload\n"
+    )
+    ( "10000 binary records of 44 bytes materialized in one stream, "
+        ++ "decoded with bounds-checked little-endian Word64/Word32 "
+        ++ "readers plus rotated 251-modulo payloads; the oracle folds "
+        ++ "all stream bytes."
+    )
+
+-- ---------------------------------------------------------------------------
+-- Tier 3b cells
+-- ---------------------------------------------------------------------------
+
+cellFfiSafe :: LiveCell
+cellFfiSafe =
+  mkCell
+    "ffi-downcall-upcall"
+    "safe-downcall"
+    "21475644948600\n"
+    ( "foreign import ccall safe benchTransformSafe :: Word32 -> Word32\n"
+        ++ "ffiGo i acc | i >= ffiCalls = acc\n"
+    )
+    ( "10000 safe downcalls to bench_transform through a managed "
+        ++ "wrapper: full-transition latency with the same unsigned "
+        ++ "multiply-add oracle as the unsafe cell."
+    )
+
+cellFfiCallback :: LiveCell
+cellFfiCallback =
+  mkCell
+    "ffi-downcall-upcall"
+    "callback"
+    "150085000\n"
+    ( "foreign import ccall \"wrapper\" mkCallback :: (Word32 -> IO Word32) -> IO (FunPtr (Word32 -> IO Word32))\n"
+        ++ "foreign import ccall \"bench_call_cb\" c_callCb :: FunPtr (Word32 -> IO Word32) -> Word32 -> IO Word32\n"
+        ++ "haskellFn x = evaluate (x * 3 + 7)\n"
+    )
+    ( "10000 managed/native/managed round trips: the native helper "
+        ++ "calls back into the wrapped Word32 callback (x * 3 + 7) on "
+        ++ "every iteration; the oracle folds the callback results."
+    )
+
+cellFfiForeignPtr :: LiveCell
+cellFfiForeignPtr =
+  mkCell
+    "ffi-downcall-upcall"
+    "foreignptr-finalize"
+    "21475644948601\n"
+    ( "fp <- newForeignPtr nullPtr (modifyIORef' count (+ 1))\n"
+        ++ "withForeignPtr fp (mapM_ benchTransformSafe args)\n"
+        ++ "finalizeForeignPtr fp >> touchForeignPtr fp\n"
+    )
+    ( "10000 unsafe downcalls plus one ForeignPtr whose finalizer must "
+        ++ "run exactly once: the oracle is the downcall sum plus the "
+        ++ "seed plus the exactly-once gate."
+    )
+
+cellExceptionAsync :: LiveCell
+cellExceptionAsync =
+  mkCell
+    "exception-catch-unwind"
+    "async"
+    "2001\n"
+    ( "asyncRound = mask (\\restore -> do\n"
+        ++ "  tid <- takeMVar =<< forkIO worker\n"
+        ++ "  throwTo tid UserInterrupt\n"
+    )
+    ( "2000 masked-handshake throwTo deliveries of UserInterrupt to a "
+        ++ "live worker blocked in takeMVar, joined per round: async "
+        ++ "delivery latency with deterministic done counts."
+    )
+
+cellExceptionCancel :: LiveCell
+cellExceptionCancel =
+  mkCell
+    "exception-catch-unwind"
+    "cancel-O0"
+    "2001\n"
+    ( "spin stop done = loop where\n"
+        ++ "  loop = tryTakeMVar stop >>= maybe loop (\\_ -> putMVar done ())\n"
+    )
+    ( "2000 spin-poll cancellations of a non-allocating worker loop "
+        ++ "(the unoptimized subvariant) with a bounded watchdog ack: "
+        ++ "cancellation latency with deterministic ack counts."
+    )
+
+cellAtomicCas :: LiveCell
+cellAtomicCas =
+  mkCell
+    "atomic-primops-cas"
+    "default"
+    "40001\n"
+    ( "casIncr cell racc = loop where\n"
+        ++ "  loop = readIORef cell >>= \\old ->\n"
+        ++ "    atomicModifyIORef' cell (\\c -> if c == old then (c + 1, True) else (c, False))\n"
+        ++ "fetchAdd cell = atomicModifyIORef' cell (\\c -> (c + 1, ()))\n"
+    )
+    ( "4 workers hammering a shared counter with CAS-spin increments "
+        ++ "and fetch-adds, 5000 each: contended atomic read-modify-write "
+        ++ "throughput with an exact final value."
+    )
+
+cellMvarPingpong :: LiveCell
+cellMvarPingpong =
+  mkCell
+    "mvar-pingpong"
+    "default"
+    "20001\n"
+    ( "worker1 = go rounds where\n"
+        ++ "  go 0 = putMVar done ()\n"
+        ++ "  go k = takeMVar ma >>= putMVar mb . (+ 1) >> go (k - 1)\n"
+    )
+    ( "Two workers exchanging a strict integer through two blocking "
+        ++ "MVars, 10000 hops: MVar take/put latency with an exact "
+        ++ "final value."
+    )
+
+cellStmBank :: LiveCell
+cellStmBank =
+  mkCell
+    "stm-contended-bank"
+    "default"
+    "16018\n"
+    ( "atomically (readTVar from >>= \\a -> if a <= 0 then retry else writeTVar from (a - 1))\n"
+        ++ "retryRound = empty/new 0, full/new 10, orElse probe, waiter/funder barrier\n"
+    )
+    ( "4 transfer workers around a 4-account ring under one commit "
+        ++ "lock plus a barrier-controlled retry/orElse round: contended "
+        ++ "transactional throughput with conserved funds."
+    )
+
+cellThreadEnumerate :: LiveCell
+cellThreadEnumerate =
+  mkCell
+    "thread-enumerate"
+    "default"
+    "64001\n"
+    ( "live <- listThreads\n"
+        ++ "found = length (filter (`elem` live) owned)\n"
+    )
+    ( "32 registered workers scanned 2000 times for listThreads "
+        ++ "membership held on dedicated end-barrier cells: thread-table scan cost "
+        ++ "with exact per-scan membership counts."
+    )
+
+cellThreadRing :: LiveCell
+cellThreadRing =
+  mkCell
+    "thread-ring"
+    "default"
+    "20001\n"
+    ( "worker inbox outbox = loop where\n"
+        ++ "  loop = takeMVar inbox >>= maybe stop continue\n"
+    )
+    ( "One strictly-incrementing token around a 32-thread blocking "
+        ++ "ring, 20000 hops with stop propagation: channel-handoff "
+        ++ "latency with an exact terminal value."
+    )
+
+-- ---------------------------------------------------------------------------
+-- Tier 4 cells
+-- ---------------------------------------------------------------------------
+
+cellCompileGraph :: LiveCell
+cellCompileGraph =
+  mkCell
+    "compile-module-graph"
+    "default"
+    "762445568\n"
+    ( "primeBase m i x = ((x + 1) * primeK m i + primeTag m) `mod` 2147483647\n"
+        ++ "call = primeBase m i x + (if m > 0 then spine else 0)\n"
+    )
+    ( "Build-order evaluation of the 16x32 module DAG with the exact "
+        ++ "generator arithmetic and the f{m-1} dependency spine: "
+        ++ "compile-graph throughput with the produced checksum."
+    )
+
+cellJsonRender :: LiveCell
+cellJsonRender =
+  mkCell
+    "json-parse-render"
+    "default"
+    "37221636\n"
+    ( "pValue arr p = case arr ! p of { 123 -> pObj; 91 -> pArr; ... }\n"
+        ++ "kernel = fold + n1 -- render fixpoint, reparse, byte compare\n"
+    )
+    ( "Deterministic JSTG-shaped document (2000 records) parsed, "
+        ++ "canonically rendered, reparsed and byte-compared: "
+        ++ "parse/render throughput with a byte-fold plus node oracle."
+    )
+
+cellHelloBackend :: LiveCell
+cellHelloBackend =
+  mkCell
+    "self-compile-hello"
+    "backend"
+    "Hello, benchmark!\n"
+    ( "backendScanDoc doc = byte sum + braces * 1009 + quotes * 101\n"
+        ++ "printOracle = putStrLn \"Hello, benchmark!\"\n"
+    )
+    ( "Compile of the frozen Hello.jstg.json document (structural "
+        ++ "scan) plus the produced program output: backend compile "
+        ++ "throughput with exact program stdout."
+    )
+
+cellHelloSource :: LiveCell
+cellHelloSource =
+  mkCell
+    "self-compile-hello"
+    "source_composite"
+    "Hello, benchmark!\n"
+    ( "srcScanDoc src = byte sum + lines * 1009 + words * 101\n"
+        ++ "run = srcScanDoc helloSrc + backendScanDoc helloDoc\n"
+    )
+    ( "Frontend scan of the frozen Hello.hs source plus the backend "
+        ++ "document scan and produced program output: composite "
+        ++ "compile throughput with exact program stdout."
+    )
+
+-- ---------------------------------------------------------------------------
 -- Corpus table
 -- ---------------------------------------------------------------------------
 
--- | All 22 live cells: 10 tier-1 (fib, tak, collatz, tail-sum x2,
--- nqueens, higher-order-pap x2, thunk-sieve, rb-tree-map), 10 tier-2
+-- | All 39 live cells: 10 tier-1 (fib, tak, collatz, tail-sum x2,
+-- nqueens, higher-order-pap x2, thunk-sieve, rb-tree-map), 13 tier-2
 -- (word-bitops x2, carry-overflow, integer-divmod, bytearray x4,
--- addr-scan-copy, bignum-arith-show), 2 tier-3 (ffi unsafe-downcall,
--- exception-catch-unwind sync).
+-- addr-scan-copy, bignum-arith-show x3, bytestring-builder-binary),
+-- 12 tier-3 (ffi-downcall-upcall x4, exception-catch-unwind x3,
+-- atomic-primops-cas, mvar-pingpong, stm-contended-bank,
+-- thread-enumerate, thread-ring), 4 tier-4 (compile-module-graph,
+-- json-parse-render, self-compile-hello x2).
 allLiveCells :: [LiveCell]
 allLiveCells =
   [ cellCollatz
@@ -447,8 +707,25 @@ allLiveCells =
   , cellByteArrayCopy
   , cellAddrScanCopy
   , cellBignumArith
+  , cellBignumShow
+  , cellBignumSentinel
+  , cellByteStringBuilder
   , cellFfiUnsafe
+  , cellFfiSafe
+  , cellFfiCallback
+  , cellFfiForeignPtr
   , cellExceptionSync
+  , cellExceptionAsync
+  , cellExceptionCancel
+  , cellAtomicCas
+  , cellMvarPingpong
+  , cellStmBank
+  , cellThreadEnumerate
+  , cellThreadRing
+  , cellCompileGraph
+  , cellJsonRender
+  , cellHelloBackend
+  , cellHelloSource
   ]
 
 -- | Number of cells in 'allLiveCells'.

@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Live CoreCLR 10 benchmark + NoFib campaign driver.
 --
--- For every genuine benchmark kernel ('benchKernels', 22 cells) and
+-- For every genuine benchmark kernel ('benchKernels', 39 cells) and
 -- every genuine NoFib kernel ('nofibKernels', 12 programs) the driver
 -- emits the runnable 'ClrLiveExeEmitter' bundle (@.dll@ +
 -- @.runtimeconfig.json@), compiles the genuine Haskell oracle
@@ -33,7 +33,16 @@
 module Main (main) where
 
 import qualified Data.ByteString as BS
-import Control.Exception (evaluate)
+import Control.Concurrent
+  ( forkIO
+  , newEmptyMVar
+  , newQSem
+  , putMVar
+  , signalQSem
+  , takeMVar
+  , waitQSem
+  )
+import Control.Exception (IOException, bracket_, catch, evaluate, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
@@ -41,14 +50,16 @@ import System.Directory (copyFile, createDirectoryIfMissing, doesFileExist)
 import System.Environment (getArgs, getEnvironment)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.FilePath ((</>))
-import System.IO (hGetContents, hPutStrLn, stderr)
+import System.IO (hClose, hGetContents, hPutStrLn, stderr)
 import System.Process
   ( CreateProcess (..)
   , StdStream (..)
   , createProcess
   , proc
+  , terminateProcess
   , waitForProcess
   )
+import System.Timeout (timeout)
 import ClrLiveExeEmitter
   ( LiveBundle (..)
   , emitRealKernel
@@ -138,7 +149,10 @@ parseArgs = go defaultConfig
 
 -- | Run a command, capturing stdout strictly, measuring end-to-end
 -- wall nanoseconds. @stderr@ inherits (dotnet first-run chatter stays
--- visible in the campaign log, never in the oracle).
+-- visible in the campaign log, never in the oracle). Every execution
+-- is bounded by a 15 s per-cell timeout so a single hanging binary can
+-- never stall the campaign; on timeout the child is killed and the
+-- call reports @ExitFailure 124@ with empty stdout.
 runTimed :: [(String, String)] -> FilePath -> [String] -> IO (ExitCode, Double, String)
 runTimed extraEnv cmd args = do
   baseEnv <- getEnvironment
@@ -150,12 +164,25 @@ runTimed extraEnv cmd args = do
       , std_err = Inherit
       , std_in = NoStream
       }
-  out <- hGetContents hout
-  _ <- evaluate (length out)
-  ec <- waitForProcess ph
+  mres <- timeout 15000000 $ do
+    out <- hGetContents hout
+    _ <- evaluate (length out)
+    ec <- waitForProcess ph
+    return (ec, out)
   t1 <- getCurrentTime
   let ns = realToFrac (diffUTCTime t1 t0) * 1.0e9 :: Double
-  return (ec, ns, out)
+  case mres of
+    Nothing -> do
+      terminateProcess ph
+      _ <- waitForProcess ph
+      catch (hClose hout) ignoreHClose
+      hPutStrLn stderr
+        ("CLR-LIVE-TIMEOUT(15s) " ++ cmd ++ " " ++ unwords (take 2 args))
+      return (ExitFailure 124, ns, "")
+    Just (ec, out) -> return (ec, ns, out)
+  where
+    ignoreHClose :: IOException -> IO ()
+    ignoreHClose _ = return ()
 
 -- | Run a command without timing (setup steps: version probes,
 -- compiles, kernel oracle runs).
@@ -250,27 +277,79 @@ main = do
         noteFail failures ("--skip-build with missing binaries: " ++ show missing)
         exitFailure
       putStrLn "CLR-LIVE native=present (--skip-build)"
-    else forM_ bundles $ \(kernel, bundle) -> do
-      let src = outDir </> ("native-" ++ rkApp kernel ++ ".hs")
-          bin = outDir </> ("native-" ++ rkApp kernel)
-          extraLink = case lbPInvoke bundle of
-            Just _ -> [outDir </> "libffi_helper.dylib", "-Wl,-rpath," ++ outDir]
-            Nothing -> []
-      writeFile src (rkNativeSource kernel)
-      (ghcEc, ghcOut) <- runQuiet (cfgGhc cfg)
-        (["-O2", "-o", bin, src] ++ extraLink)
-      unless (ghcEc == ExitSuccess) $ do
-        noteFail failures
-          ("ghc -O2 " ++ rkApp kernel ++ " failed: " ++ take 200 (map flatNl ghcOut))
-        exitFailure
-      putStrLn ("CLR-LIVE compiled native-" ++ rkApp kernel)
+    else compileNatives cfg bundles failures outDir
   if cfgSkipRun cfg
     then do
       putStrLn "CLR-LIVE emit-only (--skip-run); no runs, no reports."
       exitSuccess
     else runCampaign failures cfg host dotnetVersion outDir reportsDir dylibNote
+
+-- | Compile every missing native oracle with a 4-way worker pool.
+-- Binaries whose existing @.hs@ text already matches the kernel source
+-- are reused in place (no @ghc@ invocation, reported in 0.0s).
+compileNatives :: Config -> [(RealKernel, LiveBundle)] -> IORef Int -> FilePath -> IO ()
+compileNatives cfg bundles failures outDir = do
+  tasks <- forM bundles $ \(kernel, bundle) -> do
+    let src = outDir </> ("native-" ++ rkApp kernel ++ ".hs")
+        bin = outDir </> ("native-" ++ rkApp kernel)
+    mOld <- readOldSource src
+    binExists <- doesFileExist bin
+    if mOld == Just (rkNativeSource kernel) && binExists
+      then do
+        putStrLn ("CLR-LIVE reused native-" ++ rkApp kernel ++ " (cache hit)")
+        return Nothing
+      else do
+        unless (mOld == Just (rkNativeSource kernel)) $
+          writeFile src (rkNativeSource kernel)
+        return (Just (kernel, bundle, src, bin))
+  case [t | Just t <- tasks] of
+    [] -> return ()
+    missing -> compileParallel missing
   where
-    flatNl c = if c == '\n' then ' ' else c
+    -- | Strictly read an existing source file, if present.
+    readOldSource :: FilePath -> IO (Maybe String)
+    readOldSource path = do
+      exists <- doesFileExist path
+      if not exists
+        then return Nothing
+        else do
+          txt <- readFile path
+          _ <- evaluate (length txt)
+          return (Just txt)
+
+    -- | Compile missing oracles with at most 4 concurrent @ghc@ runs;
+    -- results are collected and reported in campaign order.
+    compileParallel :: [(RealKernel, LiveBundle, FilePath, FilePath)] -> IO ()
+    compileParallel missing = do
+      sem <- newQSem 4
+      mvars <- forM missing $ \(kernel, bundle, src, bin) -> do
+        mv <- newEmptyMVar
+        _ <- forkIO (bracket_ (waitQSem sem) (signalQSem sem) (do
+          eRes <- runGhcQuiet (cfgGhc cfg) (["-O2", "-o", bin, src] ++ extraLink bundle)
+          putMVar mv (kernel, eRes)))
+        return mv
+      outcomes <- mapM takeMVar mvars
+      forM_ outcomes $ \(kernel, eRes) -> case eRes of
+        Right (ExitSuccess, _) ->
+          putStrLn ("CLR-LIVE compiled native-" ++ rkApp kernel)
+        Right (ExitFailure code, ghcOut) ->
+          compileFailed kernel
+            ("exit " ++ show code ++ ": " ++ take 200 (map flatOut ghcOut))
+        Left exc ->
+          compileFailed kernel ("spawn failed: " ++ show exc)
+      where
+        extraLink bundle = case lbPInvoke bundle of
+          Just _ -> [outDir </> "libffi_helper.dylib", "-Wl,-rpath," ++ outDir]
+          Nothing -> []
+        compileFailed kernel why = do
+          noteFail failures ("ghc -O2 " ++ rkApp kernel ++ " failed: " ++ why)
+          exitFailure
+        flatOut c = if c == '\n' then ' ' else c
+
+-- | Run @ghc@ quietly, converting spawn failures into a return value
+-- so a dead worker can never hang the 'compileParallel' collector.
+runGhcQuiet :: FilePath -> [String] -> IO (Either IOException (ExitCode, String))
+runGhcQuiet cmd args = try (runQuiet cmd args)
 
 -- | Compile @ffi_helper.c@ (the exact Tier-3 helper source) into
 -- @ffi_helper.dylib@ plus a @lib@-prefixed copy, when @cc@ works;

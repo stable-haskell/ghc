@@ -56,6 +56,8 @@ module LlvmPhaseBExpandedEmitter
   , and64
   , or64
   , xor64
+  , and1
+  , or1
   , icmp64
   , select64
   , truncTo32
@@ -80,8 +82,17 @@ module LlvmPhaseBExpandedEmitter
   , switchTo
   , allocaArray
   , gepArray
+  , gepGlobalArray
+  , gepGlobalBytes
   , load64
   , store64
+  , loadAtomic64
+  , storeAtomic64
+  , atomicAdd64
+  , atomicXchg64
+  , cmpxchg64
+  , load8
+  , loadPtr
   , callGot
   , putcharDecl
   , memcpyDecl
@@ -93,6 +104,16 @@ module LlvmPhaseBExpandedEmitter
   , uaddOvDecl
   , ffiAddDecl
   , ffiMulAddDecl
+  , ffiCallCbDecl
+  , ffiFinAllocDecl
+  , ffiFinTouchDecl
+  , ffiFinFinalizeDecl
+  , pthreadCreateDecl
+  , pthreadJoinDecl
+  , extFuncSpec
+  , mutableI64Global
+  , mutableI64ArrayGlobal
+  , cstringGlobal
   , printI64
   , printI64Ln
   , printNewline
@@ -106,6 +127,7 @@ module LlvmPhaseBExpandedEmitter
 import LlvmBitcodeAst
 import LlvmCastEliminator (producesResult)
 
+import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
 -- ---------------------------------------------------------------------------
@@ -353,6 +375,20 @@ or64 = bin64 BOr
 xor64 :: LlvmValue -> LlvmValue -> B LlvmValue
 xor64 = bin64 BXor
 
+-- | @i1@ boolean and for combining comparison results (the @i64@
+-- 'and64' rejects @i1@ operands; bridge to @i64@ with 'select64'
+-- when the result feeds arithmetic).
+and1 :: LlvmValue -> LlvmValue -> B LlvmValue
+and1 a b = do
+  k <- emitT (IBinop BAnd [] i1 a b)
+  return (val k)
+
+-- | @i1@ boolean or for combining comparison results (see 'and1').
+or1 :: LlvmValue -> LlvmValue -> B LlvmValue
+or1 a b = do
+  k <- emitT (IBinop BOr [] i1 a b)
+  return (val k)
+
 -- | @i64@ integer comparison.
 icmp64 :: ICmpPred -> LlvmValue -> LlvmValue -> B LlvmValue
 icmp64 pr a b = do
@@ -500,6 +536,24 @@ gepArray n base idx = do
                 base [c64 0, idx])
   return (val k)
 
+-- | Typed @getelementptr@ into a @[n x i64]@ global: @&@g@[idx]@. The
+-- base is a 'ValGlobal' (hence 'TyPtr'); no cast is involved.
+gepGlobalArray :: Integer -> LlvmValue -> LlvmValue -> B LlvmValue
+gepGlobalArray n base idx = do
+  k <- emitT (IGetElementPtr True (TyArray (fromIntegral n) i64)
+                base [c64 0, idx])
+  return (val k)
+
+-- | Typed @getelementptr@ into a @[n x i8]@ byte-fixture global (see
+-- 'cstringGlobal'): @&@g@[idx]@ with single-byte stride. Byte readers
+-- must use this (not 'gepGlobalArray', whose @i64@ stride would sample
+-- every eighth byte and run out of bounds).
+gepGlobalBytes :: Integer -> LlvmValue -> LlvmValue -> B LlvmValue
+gepGlobalBytes n base idx = do
+  k <- emitT (IGetElementPtr True (TyArray (fromIntegral n) i8)
+                base [c64 0, idx])
+  return (val k)
+
 -- | 8-byte aligned @i64@ load.
 load64 :: LlvmValue -> B LlvmValue
 load64 p = do
@@ -511,6 +565,51 @@ store64 :: LlvmValue -> LlvmValue -> B ()
 store64 v p = do
   _ <- emit (IStore v p (Just 8) False)
   return ()
+
+-- | @seq_cst@ atomic @i64@ load (8-byte aligned, system scope).
+loadAtomic64 :: LlvmValue -> B LlvmValue
+loadAtomic64 p = do
+  k <- emitT (ILoadAtomic i64 p 8 AOSeqCst SyncSystem)
+  return (val k)
+
+-- | @seq_cst@ atomic @i64@ store (8-byte aligned, system scope).
+storeAtomic64 :: LlvmValue -> LlvmValue -> B ()
+storeAtomic64 v p = do
+  _ <- emit (IStoreAtomic v p 8 AOSeqCst SyncSystem)
+  return ()
+
+-- | @seq_cst@ atomic fetch-add on an @i64@ cell; returns the old value.
+atomicAdd64 :: LlvmValue -> LlvmValue -> B LlvmValue
+atomicAdd64 p v = do
+  k <- emitT (IAtomicRMW RMWAdd p v AOSeqCst SyncSystem False (Just 8))
+  return (val k)
+
+-- | @seq_cst@ atomic exchange on an @i64@ cell; returns the old value.
+atomicXchg64 :: LlvmValue -> LlvmValue -> B LlvmValue
+atomicXchg64 p v = do
+  k <- emitT (IAtomicRMW RMWXchg p v AOSeqCst SyncSystem False (Just 8))
+  return (val k)
+
+-- | @seq_cst@ strong compare-exchange on an @i64@ cell. Returns
+-- @(old, success)@ where @success@ is an @i1@ value.
+cmpxchg64 :: LlvmValue -> LlvmValue -> LlvmValue -> B (LlvmValue, LlvmValue)
+cmpxchg64 p cmp new = do
+  k <- emitT (ICmpXchg False p cmp new AOSeqCst AOSeqCst SyncSystem (Just 8))
+  oldV <- emitT (IExtractValue (val k) [0])
+  okV <- emitT (IExtractValue (val k) [1])
+  return (val oldV, val okV)
+
+-- | @i8@ load (for scanning embedded byte fixtures).
+load8 :: LlvmValue -> B LlvmValue
+load8 p = do
+  k <- emitT (ILoad i8 p (Just 1) False)
+  return (val k)
+
+-- | Opaque-@ptr@ load (8-byte aligned).
+loadPtr :: LlvmValue -> B LlvmValue
+loadPtr p = do
+  k <- emitT (ILoad ptr p (Just 8) False)
+  return (val k)
 
 -- ---------------------------------------------------------------------------
 -- * GOT-indirect dispatch
@@ -575,6 +674,97 @@ ffiAddDecl = extDecl "wo60_ffi_add" CCC i64 [i64, i64]
 -- | @declare i64 @wo60_ffi_muladd(i64, i64, i64)@ (test @.dylib@ helper).
 ffiMulAddDecl :: LlvmFunc
 ffiMulAddDecl = extDecl "wo60_ffi_muladd" CCC i64 [i64, i64, i64]
+
+-- | @declare i64 @wo67_ffi_call_cb(ptr, i64)@: synchronous C trampoline
+-- that invokes the callback. The callee travels as an opaque @ptr@
+-- ('ValGlobal' of the callback function, never a cast).
+ffiCallCbDecl :: LlvmFunc
+ffiCallCbDecl = extDecl "wo67_ffi_call_cb" CCC i64 [ptr, i64]
+
+-- | @declare i64 @wo67_fin_alloc()@: allocate a finalizable handle.
+ffiFinAllocDecl :: LlvmFunc
+ffiFinAllocDecl = extDecl "wo67_fin_alloc" CCC i64 []
+
+-- | @declare i64 @wo67_fin_touch(i64)@: use a finalizable handle.
+ffiFinTouchDecl :: LlvmFunc
+ffiFinTouchDecl = extDecl "wo67_fin_touch" CCC i64 [i64]
+
+-- | @declare i64 @wo67_fin_finalize(i64)@: run finalizers exactly once,
+-- returning the exactly-once count.
+ffiFinFinalizeDecl :: LlvmFunc
+ffiFinFinalizeDecl = extDecl "wo67_fin_finalize" CCC i64 [i64]
+
+-- | @declare i32 @pthread_create(ptr, ptr, ptr, ptr)@ (libc). The third
+-- operand is the start routine as an opaque @ptr@; passing a 'ValGlobal'
+-- function address needs no cast in opaque-pointer mode.
+pthreadCreateDecl :: LlvmFunc
+pthreadCreateDecl = extDecl "pthread_create" CCC i32 [ptr, ptr, ptr, ptr]
+
+-- | @declare i32 @pthread_join(ptr, ptr)@ (libc, unused by the suite:
+-- completion is observed through atomic done-counters, which keeps all
+-- thread handles out of the IR and preserves the zero-cast audit).
+pthreadJoinDecl :: LlvmFunc
+pthreadJoinDecl = extDecl "pthread_join" CCC i32 [ptr, ptr]
+
+-- | External-linkage @CCC@ definition spec (for C-visible callbacks:
+-- the C trampoline calls them by symbol name, so no function pointer
+-- ever crosses the IR).
+extFuncSpec :: String -> LlvmType -> [(LlvmType, [LlvmAttr])] -> FuncSpec
+extFuncSpec name ret params = FuncSpec
+  { fsName = name
+  , fsLinkage = LExternal
+  , fsCallConv = CCC
+  , fsRet = ret
+  , fsParams = params
+  , fsAttrs = [ANounwind, AWillReturn]
+  , fsSection = Nothing
+  }
+
+-- | Mutable @i64@ global initialized to @n@ (shared atomic cell).
+mutableI64Global :: String -> Integer -> LlvmGlobal
+mutableI64Global name n = LlvmGlobal
+  { globName = name
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = i64
+  , globInit = Just (ConstInt i64 n)
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
+-- | Mutable @[n x i64]@ global initialized to zero (shared array cell).
+mutableI64ArrayGlobal :: String -> Integer -> LlvmGlobal
+mutableI64ArrayGlobal name n = LlvmGlobal
+  { globName = name
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyArray (fromIntegral n) i64
+  , globInit = Just ConstZeroInit
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
+-- | Read-only @[n+1 x i8]@ global holding a byte fixture (@c"..."@).
+-- @n@ is the 'String' length; the trailing NUL is implicit.
+cstringGlobal :: String -> String -> LlvmGlobal
+cstringGlobal name text = LlvmGlobal
+  { globName = name
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = True
+  , globType = TyArray (fromIntegral (length text + 1)) i8
+  , globInit = Just (ConstCString (BS.pack (map (fromIntegral . fromEnum) text)))
+  , globSection = Nothing
+  , globAlign = Just 1
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
 
 -- ---------------------------------------------------------------------------
 -- * Decimal printing

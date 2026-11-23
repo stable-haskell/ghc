@@ -36,6 +36,7 @@ module CilBlobSig
   , encodeLocalVarSig
   , decodeLocalVarSig
   , encodeCustomAttributeString
+  , encodeCustomAttributeTypeArray
   , encodeUtf8
   , encodeUtf16LE
   ) where
@@ -185,6 +186,9 @@ encodeTypeSig resolve ty = case ty of
   TUInt8 -> Right [0x05]
   TInt32 -> Right [0x08]
   TInt64 -> Right [0x0A]
+  -- ECMA-335 II.23.1.16 @ELEMENT_TYPE_I@: the delegate
+  -- @.ctor(object, native int)@ second parameter.
+  TNativeInt -> Right [0x18]
   TFloat32 -> Right [0x0C]
   TFloat64 -> Right [0x0D]
   TString -> Right [0x0E]
@@ -235,6 +239,7 @@ decodeTypeSig unresolve bytes = case bytes of
     0x05 -> Right (TUInt8, rest)
     0x08 -> Right (TInt32, rest)
     0x0A -> Right (TInt64, rest)
+    0x18 -> Right (TNativeInt, rest)
     0x0C -> Right (TFloat32, rest)
     0x0D -> Right (TFloat64, rest)
     0x0E -> Right (TString, rest)
@@ -444,6 +449,28 @@ encodeCustomAttributeString :: String -> [Word8]
 encodeCustomAttributeString title =
   [0x01, 0x00] ++ serString title ++ [0x00, 0x00]
   where
+    serString :: String -> [Word8]
+    serString s =
+      let bs = encodeUtf8 s
+      in encodeCompressedUInt (fromIntegral (length bs)) ++ bs
+
+-- | Custom-attribute blob (ECMA-335 II.23.3) for a constructor taking a
+-- single @System.Type[]@ fixed argument (such as
+-- @UnmanagedCallersOnlyAttribute(Type[])@): @0x0001@ prolog, the
+-- element count as a 4-byte little-endian unsigned integer, one
+-- @SerString@ per assembly-qualified type name, @NumNamed = 0@.
+encodeCustomAttributeTypeArray :: [String] -> [Word8]
+encodeCustomAttributeTypeArray typeNames =
+  [0x01, 0x00] ++ u32le (length typeNames)
+    ++ concatMap serString typeNames ++ [0x00, 0x00]
+  where
+    u32le :: Int -> [Word8]
+    u32le n =
+      [ fromIntegral n
+      , fromIntegral (n `shiftR` 8)
+      , fromIntegral (n `shiftR` 16)
+      , fromIntegral (n `shiftR` 24)
+      ]
     serString :: String -> [Word8]
     serString s =
       let bs = encodeUtf8 s

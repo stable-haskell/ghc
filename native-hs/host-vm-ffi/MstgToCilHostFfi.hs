@@ -101,7 +101,7 @@ objCtor = CallSite sysObject ".ctor" True [] TVoid []
 mkMethod :: String -> CilType -> [(String, CilType)] -> Bool -> [CilType] -> [CilInstr] -> CilMethod
 mkMethod name ret params isStatic locals body =
   CilMethod name ret params isStatic True False True
-    (map (\t -> CilLocal t False) locals) Nothing body Nothing
+    (map (\t -> CilLocal t False) locals) Nothing body Nothing False
 
 mkPublicSealed :: String -> [CilField] -> [CilMethod] -> CilTypeDef
 mkPublicSealed name fields methods =

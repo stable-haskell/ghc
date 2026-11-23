@@ -23,16 +23,20 @@
 -- * No @calli@/@jmp@/@cpobj@/@ldobj@/@stobj@/@initobj@/@initblk@/
 --   @cpblk@/@localloc@/@ldtoken@/@sizeof@/@box@-bare-@unbox@/
 --   @refany*@/@mkrefany@/@ckfinite@. Day-1 kernels do not need them.
+--   @ldftn@ ('ILdftn') is supported for managed callbacks marked with
+--   'metUnmanagedCallersOnly'.
 -- * No generic type or method /definitions/ (no type parameters on
 --   'CilTypeDef' or 'CilMethod'); generic /instantiation/ is fully
 --   supported via 'TGenericInst' (TypeSpec) and generic call sites
 --   (MethodSpec with 'TMVar' placeholders).
--- * No unsigned 32/64-bit scalar element types (@uint32@/@uint64@/
---   @native uint@): use 'TInt32'/'TInt64' with the unsigned CIL
---   operators. 'TUInt8' exists for genuine 1-byte array storage
---   (@ELEMENT_TYPE_U1@).
+-- * No unsigned 32/64-bit scalar element types (@uint32@/@uint64@):
+--   use 'TInt32'/'TInt64' with the unsigned CIL operators. 'TUInt8'
+--   exists for genuine 1-byte array storage (@ELEMENT_TYPE_U1@) and
+--   'TNativeInt' for the delegate @.ctor(object, native int)@ second
+--   parameter (@ELEMENT_TYPE_I@, ECMA-335 II.14.6).
 -- * No explicit layout or general custom-attribute surface beyond what
---   'CilDllWriter' emits for the assembly itself. Managed P/Invoke
+--   'CilDllWriter' emits for the assembly itself and for
+--   'metUnmanagedCallersOnly' methods. Managed P/Invoke
 --   declarations ('CilPInvoke', @ImplMap@/@ModuleRef@) are supported for
 --   allowlisted leaf downcalls; general marshaling is out of scope.
 module CilAst
@@ -54,12 +58,14 @@ module CilAst
   , net10Ref
   , rtObject
   , rtString
+  , rtSystemType
   , rtByte
   , rtException
   , rtStopwatch
   , rtConsole
   , rtDllImportAttr
   , rtSuppressGCTransitionAttr
+  , rtUnmanagedCallersOnlyAttr
   , rtTitleAttr
   , CilType (..)
   , isVoidType
@@ -180,6 +186,11 @@ rtObject = net10Ref "System.Runtime" "System" "Object"
 rtString :: CilTypeRef
 rtString = net10Ref "System.Runtime" "System" "String"
 
+-- | @[System.Runtime]System.Type@ (fixed-argument element type for
+-- attribute blobs such as @UnmanagedCallersOnlyAttribute(Type[])@).
+rtSystemType :: CilTypeRef
+rtSystemType = net10Ref "System.Runtime" "System" "Type"
+
 -- | @[System.Runtime]System.Byte@ (token type for 'TUInt8' arrays).
 rtByte :: CilTypeRef
 rtByte = net10Ref "System.Runtime" "System" "Byte"
@@ -207,6 +218,12 @@ rtSuppressGCTransitionAttr =
   net10Ref "System.Runtime" "System.Runtime.InteropServices"
     "SuppressGCTransitionAttribute"
 
+-- | @[System.Runtime]System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute@.
+rtUnmanagedCallersOnlyAttr :: CilTypeRef
+rtUnmanagedCallersOnlyAttr =
+  net10Ref "System.Runtime" "System.Runtime.InteropServices"
+    "UnmanagedCallersOnlyAttribute"
+
 -- | @[System.Runtime]System.Reflection.AssemblyTitleAttribute@: the
 -- .NET 10 title-attribute parent for 'System.Runtime'-based assemblies
 -- (type-forwarded at load like the other core types).
@@ -220,6 +237,7 @@ data CilType
   = TVoid
   | TInt32
   | TInt64
+  | TNativeInt
   | TFloat32
   | TFloat64
   | TBool
@@ -264,6 +282,11 @@ data CilPInvoke = CilPInvoke
 -- 'metMaxStack' optionally pins the expected evaluation-stack depth;
 -- the writer always computes it and refuses on mismatch.
 -- 'metPInvoke' marks an unmanaged-leaf downcall (no body is emitted).
+-- 'metUnmanagedCallersOnly' marks a managed method callable from
+-- native code: the writer emits the
+-- @System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute@
+-- custom attribute on its @MethodDef@ row, and its address can be
+-- loaded with 'ILdftn' and passed to a P\/Invoke leaf.
 data CilMethod = CilMethod
   { metName :: String
   , metReturn :: CilType
@@ -276,6 +299,7 @@ data CilMethod = CilMethod
   , metMaxStack :: Maybe Int
   , metBody :: [CilInstr]
   , metPInvoke :: Maybe CilPInvoke
+  , metUnmanagedCallersOnly :: Bool
   } deriving (Eq, Show)
 
 -- | A method local: type plus the ECMA-335 PINNED modifier bit.
@@ -338,6 +362,11 @@ data CilInstr
   | INewObj CallSite
   | ICall CallSite
   | ICallVirt CallSite
+  -- | 'ILdftn' loads the native function pointer of a method
+  -- (ECMA-335 @ldftn@, a @MethodDefOrRef@ token). A method marked
+  -- with 'metUnmanagedCallersOnly' yields a pointer that native code
+  -- can call back through a P\/Invoke leaf.
+  | ILdftn CallSite
   | IRet
   | IAdd | ISub | IMul | IDiv | IDivUn | IRem | IRemUn
   | IAnd | IOr | IXor | IShl | IShr | IShrUn

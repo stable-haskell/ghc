@@ -1,11 +1,13 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 -- | Comprehensive verification for the @LLVM Phase B@ expanded suite
--- (@WO60@): re-lints every raw and 'BitcodeOpt'-piped module, re-checks
--- Post-@TNTC@ split tables, re-runs @llvm-dis@ cast audits (via saved
--- @.ll@), re-runs @opt -passes=verify,default\<O2\>@, re-verifies exact
--- stdout parity, and validates both dashboard JSON reports. Exits @0@
--- iff at least 650 assertions hold with zero failures.
+-- (@WO67@: 39 benchmark cells plus 12 NoFib programs): re-lints every
+-- raw and 'BitcodeOpt'-piped module, re-checks Post-@TNTC@ split
+-- tables, re-runs @llvm-dis@ cast audits (via saved @.ll@), re-runs
+-- @opt -passes=verify,default\<O2\>@, re-verifies exact stdout parity,
+-- and validates both dashboard JSON reports (35 warm plus 39 cold
+-- bench entries). Exits @0@ iff at least 1450 assertions hold with
+-- zero failures.
 --
 -- > LlvmPhaseBExpandedCheck [--workdir DIR] [--blocks N]
 --
@@ -67,7 +69,36 @@ expectedBench =
   , ("bignum-arith-show", "sentinel-t22671")
   , ("ffi-downcall-upcall", "unsafe-downcall")
   , ("ffi-downcall-upcall", "safe-downcall")
+  , ("atomic-primops-cas", "default")
+  , ("bytestring-builder-binary", "default")
+  , ("exception-catch-unwind", "sync")
+  , ("exception-catch-unwind", "async")
+  , ("exception-catch-unwind", "cancel-O0")
+  , ("ffi-downcall-upcall", "callback")
+  , ("ffi-downcall-upcall", "foreignptr-finalize")
+  , ("json-parse-render", "default")
+  , ("mvar-pingpong", "default")
+  , ("stm-contended-bank", "default")
+  , ("thread-enumerate", "default")
+  , ("thread-ring", "default")
+  , ("compile-module-graph", "default")
+  , ("self-compile-hello", "backend")
+  , ("self-compile-hello", "source_composite")
   ]
+
+-- | The four cold-only cells (cold-e2e entries only, never warm-jit).
+expectedColdOnly :: [(String, String)]
+expectedColdOnly =
+  [ ("compile-module-graph", "default")
+  , ("self-compile-hello", "backend")
+  , ("self-compile-hello", "source_composite")
+  , ("exception-catch-unwind", "cancel-O0")
+  ]
+
+-- | The 35 warm cells (both warm-jit and cold-e2e entries).
+expectedWarm :: [(String, String)]
+expectedWarm =
+  [ cell | cell <- expectedBench, cell `notElem` expectedColdOnly ]
 
 expectedNofib :: [String]
 expectedNofib =
@@ -248,23 +279,23 @@ countSub needle = go
 
 schemaChecks :: Int -> String -> String -> [Assertion]
 schemaChecks blocks benchText nofibText =
-  [ ("bench: 24 warm cells",
-      countSub "\"mode\":\"warm-jit\"" benchText == 24)
-  , ("bench: 24 cold cells",
-      countSub "\"mode\":\"cold-e2e\"" benchText == 24)
-  , ("bench: runtime llvm_phaseb x49 (header+48 cells)",
-      countSub "\"runtime\":\"llvm_phaseb\"" benchText == 49)
-  , ("bench: 49 blocks fields (header+48 cells)",
-      length (extractNums "blocks" benchText) == 49)
-  , ("bench: all blocks>=5",
+  [ ("bench: 35 warm cells",
+      countSub "\"mode\":\"warm-jit\"" benchText == 35)
+  , ("bench: 39 cold cells",
+      countSub "\"mode\":\"cold-e2e\"" benchText == 39)
+  , ("bench: runtime llvm_phaseb x75 (header+74 cells)",
+      countSub "\"runtime\":\"llvm_phaseb\"" benchText == 75)
+  , ("bench: 75 blocks fields (header+74 cells)",
+      length (extractNums "blocks" benchText) == 75)
+  , ("bench: all blocks==" ++ show blocks,
       not (null (extractNums "blocks" benchText))
-        && all (>= 5) (extractNums "blocks" benchText))
-  , ("bench: 48 native means>0",
-      length (filter (> 0) (extractNums "native_mean_ns" benchText)) == 48)
-  , ("bench: 48 llvm means>0",
-      length (filter (> 0) (extractNums "jvm_mean_ns" benchText)) == 48)
-  , ("bench: 48 ratios>0",
-      length (filter (> 0) (extractNums "ratio" benchText)) == 48)
+        && all (== fromIntegral blocks) (extractNums "blocks" benchText))
+  , ("bench: 74 native means>0",
+      length (filter (> 0) (extractNums "native_mean_ns" benchText)) == 74)
+  , ("bench: 74 llvm means>0",
+      length (filter (> 0) (extractNums "jvm_mean_ns" benchText)) == 74)
+  , ("bench: 74 ratios>0",
+      length (filter (> 0) (extractNums "ratio" benchText)) == 74)
   , ("bench: host pinned",
       "\"host\":\"aarch64-darwin-3.lan\"" `isInfixOf` benchText)
   , ("nofib: 12 byte-identical",
@@ -276,23 +307,33 @@ schemaChecks blocks benchText nofibText =
   , ("nofib: expected blocks",
       ("\"blocks\":" ++ show blocks) `isInfixOf` nofibText)
   ]
-  ++ [ ( "bench cell present: " ++ b ++ ":" ++ v
+  ++ [ ( "bench warm cell present: " ++ b ++ ":" ++ v
        , ("\"benchmark\":\"" ++ b ++ "\",\"variant\":\"" ++ v
           ++ "\",\"mode\":\"warm-jit\"") `isInfixOf` benchText
          && ("\"benchmark\":\"" ++ b ++ "\",\"variant\":\"" ++ v
           ++ "\",\"mode\":\"cold-e2e\"") `isInfixOf` benchText
        )
-     | (b, v) <- expectedBench
+     | (b, v) <- expectedWarm
+     ]
+  ++ [ ( "bench cold-only cell present: " ++ b ++ ":" ++ v
+       , ("\"benchmark\":\"" ++ b ++ "\",\"variant\":\"" ++ v
+          ++ "\",\"mode\":\"cold-e2e\"") `isInfixOf` benchText
+         && not (("\"benchmark\":\"" ++ b ++ "\",\"variant\":\"" ++ v
+          ++ "\",\"mode\":\"warm-jit\"") `isInfixOf` benchText)
+       )
+     | (b, v) <- expectedColdOnly
      ]
   ++ [ ( "nofib program present: " ++ n
        , ("\"benchmark\":\"" ++ n ++ "\"") `isInfixOf` nofibText)
      | n <- expectedNofib
      ]
-  ++ [ ("bench: 24 distinct cells expected",
-         length expectedBench == 24)
+  ++ [ ("bench: 39 distinct cells expected",
+         length expectedBench == 39)
+     , ("bench: 35 warm cells expected", length expectedWarm == 35)
+     , ("bench: 4 cold-only cells expected", length expectedColdOnly == 4)
      , ("nofib: 12 programs expected", length expectedNofib == 12)
-     , ( "corpus: 24 bench items live"
-       , length [wi | wi <- allWorkItems, wiKind wi == "bench"] == 24)
+     , ( "corpus: 39 bench items live"
+       , length [wi | wi <- allWorkItems, wiKind wi == "bench"] == 39)
      , ( "corpus: 12 nofib items live"
        , length [wi | wi <- allWorkItems, wiKind wi == "nofib"] == 12)
      ]
@@ -323,16 +364,16 @@ main = do
   evText <- readFile (evidencePath work)
   let schema = schemaChecks blocks benchText nofibText
       evLines = filter (not . null) (lines evText)
-      ev = assert "evidence: 36 items" (length evLines == 36)
+      ev = assert "evidence: 51 items" (length evLines == 51)
   let allAsserts = ast ++ arts ++ schema ++ ev
       failures = [label | (label, ok) <- allAsserts, not ok]
   putStrLn ("assertions: " ++ show (length allAsserts)
     ++ " failures: " ++ show (length failures))
-  when (length allAsserts < 650) $
-    putStrLn "CHECK VIOLATION: fewer than 650 assertions"
+  when (length allAsserts < 1450) $
+    putStrLn "CHECK VIOLATION: fewer than 1450 assertions"
   mapM_ (\label -> putStrLn ("FAIL " ++ label)) failures
   unless (null failures) $
     hPutStrLn stderr (show (length failures) ++ " check failures")
-  if null failures && length allAsserts >= 650
+  if null failures && length allAsserts >= 1450
     then putStrLn "OVERALL check: PASS"
     else exitWith (ExitFailure 1)

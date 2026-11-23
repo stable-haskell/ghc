@@ -4,7 +4,8 @@
 -- ('ClrLiveMain') and its assertion suite ('ClrLiveCheck').
 --
 -- Every benchmark cell is a genuine 'RealKernel' ('tier1Kernels' ++
--- 'tier2Kernels' ++ 'tier3Kernels', 22 cells) and every NoFib program a
+-- 'tier2Kernels' ++ 'tier2bKernels' ++ 'tier3Kernels' ++ 'tier4Kernels',
+-- 39 cells) and every NoFib program a
 -- genuine 'RealKernel' ('nofibKernels', 12 programs). Each kernel's CIL
 -- assembly (via 'mkTimedAssembly') prints the exact oracle stdout
 -- lines, then @---TIMING---@, then the accumulation of the 5 timed
@@ -58,15 +59,19 @@ module ClrLiveRunner
 import ClrLiveKernelCommon (RealKernel (..), timingDelimiter)
 import ClrLiveKernelsTier1 (tier1Kernels)
 import ClrLiveKernelsTier2 (tier2Kernels)
+import ClrLiveKernelsTier2b (tier2bKernels)
 import ClrLiveKernelsTier3 (tier3Kernels)
+import ClrLiveKernelsTier4 (tier4Kernels)
 import Data.Char (ord)
 import Data.List (intercalate)
 
 -- ------------------------------------------------------------ kernel lists
 
--- | The 22 genuine benchmark kernels: 10 tier-1, 10 tier-2, 2 tier-3.
+-- | The 39 genuine benchmark kernels: 10 tier-1, 10 tier-2, 3 tier-2b,
+-- 12 tier-3, 4 tier-4.
 benchKernels :: [RealKernel]
-benchKernels = tier1Kernels ++ tier2Kernels ++ tier3Kernels
+benchKernels =
+  tier1Kernels ++ tier2Kernels ++ tier2bKernels ++ tier3Kernels ++ tier4Kernels
 
 -- | @(benchmark, variant)@ ids of every bench kernel.
 benchKernelIds :: [(String, String)]

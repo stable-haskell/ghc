@@ -113,8 +113,8 @@ emitterFacts =
   , ("return_call kernels >= 2", length (filter (hasReturnCall . liveProgram) allKernels) >= 2)
   , ("benchBlocks == 5", benchBlocks == 5)
   , ("benchWarmup == 3", benchWarmup == 3)
-  , ("kernel count == 31", length allKernels == 31)
-  , ("kernel names unique", length (nub (map liveKernelProgramName allKernels)) == 31)
+  , ("kernel count == 51", length allKernels == 51)
+  , ("kernel names unique", length (nub (map liveKernelProgramName allKernels)) == 51)
   ]
 
 -- | Per-cell bench corpus checks (9 each).
@@ -138,8 +138,8 @@ cellChecks cell =
 -- | Bench corpus globals.
 benchFacts :: [Check]
 benchFacts =
-  [ ("bench cell count == 19", length liveBenchCells == 19)
-  , ("bench live names unique", length (nub (map lbcLiveName liveBenchCells)) == 19)
+  [ ("bench cell count == 39", length liveBenchCells == 39)
+  , ("bench live names unique", length (nub (map lbcLiveName liveBenchCells)) == 39)
   , ("every bench cell resolves", all ((/= Nothing) . cellKernel) liveBenchCells)
   ]
 
@@ -351,6 +351,12 @@ regressionChecks =
   , ("rb header clear of arena", hasPat (liveProgram LKRbTree) [0x41, 0x80, 0x80, 0x07])
   , ("rb header overlap absent", not (hasPat (liveProgram LKRbTree) [0x41, 0x80, 0x80, 0x06]))
   , ("rb header key is -inf", hasPat (liveProgram LKRbTree) [0x42, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7F])
+  -- WO67e: the bignum @show@ zero-scan clears its done flag in the
+  -- @then@ branch (nonzero limb observed) and leaves the @else@ empty;
+  -- the inverted revision validated but looped forever once every
+  -- remaining limb read zero.
+  , ("bignum show zero-scan then-clears present", hasPat (liveProgram LKBignumShow) [0x04, 0x40, 0x41, 0x00, 0x21, 0x04, 0x0B])
+  , ("bignum show zero-scan else-clears absent", not (hasPat (liveProgram LKBignumShow) [0x04, 0x40, 0x05, 0x41, 0x00, 0x21, 0x04, 0x0B]))
   ]
 
 -- | Flag-scoping checks (WO58e): general bench/NoFib runs carry no

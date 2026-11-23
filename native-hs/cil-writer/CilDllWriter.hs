@@ -54,13 +54,16 @@ import CilAst
   , isVoidType
   , rtByte
   , rtSuppressGCTransitionAttr
+  , rtSystemType
   , rtTitleAttr
+  , rtUnmanagedCallersOnlyAttr
   )
 import CilBlobSig
   ( TypeDefOrRef (..)
   , TypeRefResolver
   , encodeCompressedUInt
   , encodeCustomAttributeString
+  , encodeCustomAttributeTypeArray
   , encodeFieldSig
   , encodeLocalVarSig
   , encodeMethodDefSig
@@ -73,7 +76,7 @@ import CilBlobSig
 import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
-import Data.List (foldl', sortBy)
+import Data.List (sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
@@ -407,6 +410,9 @@ tokenRefsOf ty = case ty of
   TVoid -> []
   TInt32 -> [sysInt32]
   TInt64 -> [sysInt64]
+  -- @native int@ never appears in an instruction type-token position
+  -- (it only occurs in the delegate @.ctor@ signature blob).
+  TNativeInt -> []
   TFloat32 -> [sysSingle]
   TFloat64 -> [sysDouble]
   TBool -> [sysBoolean]
@@ -541,7 +547,7 @@ checkType policy typeMap memberIdx td = do
     ("duplicate field name in type " ++ show (typeFullName td))
   mapM_ checkField (tdFields td)
   let localSet = Map.keysSet typeMap
-  mapM_ (checkMethod policy localSet memberIdx) (tdMethods td)
+  mapM_ (checkMethod policy localSet memberIdx td) (tdMethods td)
 
 -- | Field names must be non-empty and types non-void.
 checkField :: CilField -> Either String ()
@@ -549,25 +555,40 @@ checkField f = do
   check (not (null (fldName f))) "empty field name"
   check (not (isVoidType (fldType f))) "void field type"
 
--- | Validate one method: signature, locals, then every instruction.
--- A 'metPInvoke' method is an unmanaged-leaf downcall: it must be
--- static and non-virtual with an empty body and no locals.
--- | Method validation under the policy.
+-- | Validate one method under the policy: signature, locals, then every
+-- instruction. A 'metPInvoke' method is an unmanaged-leaf downcall: it
+-- must be static and non-virtual with an empty body and no locals. A
+-- runtime method of a @MulticastDelegate@ subclass ('isRuntimeManaged')
+-- is the dual case: an instance method with an empty body and no locals
+-- whose implementation the runtime provides (ECMA-335 II.14.6).
 checkMethod
   :: ClrHostFfiPolicy
   -> Set.Set (String, String)
   -> Map.Map (String, String) MemberIndex
+  -> CilTypeDef
   -> CilMethod
   -> Either String ()
-checkMethod policy localSet memberIdx m = do
+checkMethod policy localSet memberIdx parent m = do
   check (not (null (metName m))) "empty method name"
   mapM_ checkSigType (map snd (metParams m))
   mapM_ checkSigType (map locType (metLocals m))
   check (noMVars (metReturn m)) "mvar outside generic signature"
+  check (not (metUnmanagedCallersOnly m) || metStatic m)
+    "uco method must be static"
+  check (not (metUnmanagedCallersOnly m) || not (metVirtual m))
+    "uco method must be non-virtual"
+  check (not (metUnmanagedCallersOnly m) || metPInvoke m == Nothing)
+    "uco method must not be pinvoke"
   case metPInvoke m of
-    Nothing -> do
-      checkLabels (metBody m)
-      mapM_ (checkInstr policy localSet memberIdx m) (metBody m)
+    Nothing
+      | isRuntimeManaged parent m -> do
+          check (not (metStatic m)) "runtime method must be an instance method"
+          check (null (metLocals m)) "runtime method must have no locals"
+          check (not (metUnmanagedCallersOnly m))
+            "runtime method must not be unmanaged-callers-only"
+      | otherwise -> do
+          checkLabels (metBody m)
+          mapM_ (checkInstr policy localSet memberIdx m) (metBody m)
     Just pinv -> do
       check (metStatic m) "pinvoke method must be static"
       check (not (metVirtual m)) "pinvoke method must be non-virtual"
@@ -660,6 +681,7 @@ checkInstr policy localSet memberIdx m instr =
     ICallVirt site -> do
       check (csHasThis site) "callvirt needs an instance site"
       checkCallSite policy localSet memberIdx False site
+    ILdftn site -> checkCallSite policy localSet memberIdx False site
     IRet -> Right ()
     IAdd -> Right ()
     ISub -> Right ()
@@ -840,7 +862,7 @@ collectRefs policy asm typeMap = do
     "unsupported external assembly"
   let codeRefs = allRefs tds
       titleAttr = titleAttrFor policy codeRefs
-      attrRefs = titleAttr : pinvokeAttrRefs tds
+      attrRefs = titleAttr : pinvokeAttrRefs tds ++ ucoAttrRefs tds
   check (all (supportedExt policy) attrRefs) "unsupported external assembly"
   Right (dedup (codeRefs ++ attrRefs), dedup (allSpecs tds))
   where
@@ -851,13 +873,15 @@ collectRefs policy asm typeMap = do
       Set.member (ctrNamespace r, ctrName r) localSet
     pinvokeAttrRefs :: [CilTypeDef] -> [CilTypeRef]
     pinvokeAttrRefs ds
-      | any hasPInvoke (concatMap tdMethods ds) =
+      | any needsSuppressGcTransition (concatMap tdMethods ds) =
           [rtSuppressGCTransitionAttr]
       | otherwise = []
-    hasPInvoke :: CilMethod -> Bool
-    hasPInvoke m = case metPInvoke m of
-      Nothing -> False
-      Just _ -> True
+    -- | The attribute parent for methods callable from native code.
+    ucoAttrRefs :: [CilTypeDef] -> [CilTypeRef]
+    ucoAttrRefs ds
+      | any metUnmanagedCallersOnly (concatMap tdMethods ds) =
+          [rtUnmanagedCallersOnlyAttr, rtSystemType]
+      | otherwise = []
     allRefs :: [CilTypeDef] -> [CilTypeRef]
     allRefs ds = concatMap refsOfType ds
     refsOfType :: CilTypeDef -> [CilTypeRef]
@@ -886,6 +910,7 @@ collectRefs policy asm typeMap = do
       INewObj site -> callRefs site
       ICall site -> callRefs site
       ICallVirt site -> callRefs site
+      ILdftn site -> callRefs site
       IVolatile inner -> refsOfInstr inner
       ITail inner -> refsOfInstr inner
       _ -> []
@@ -1003,6 +1028,7 @@ typeToken lk ty = case ty of
   TObject -> refToken lk (CilTypeRef (Just mscorlibName) "System" "Object")
   TVoid -> Left "CilDllWriter: void has no type token"
   TMVar _ -> Left "CilDllWriter: mvar has no type token"
+  TNativeInt -> Left "CilDllWriter: native int has no type token"
   TSzArray _ -> specToken lk ty
   TGenericInst _ _ -> specToken lk ty
   where
@@ -1146,6 +1172,7 @@ instrSize longs idx instr = case instr of
   INewObj _ -> 5
   ICall _ -> 5
   ICallVirt _ -> 5
+  ILdftn _ -> 6
   IRet -> 1
   IAdd -> 1
   ISub -> 1
@@ -1277,6 +1304,8 @@ encodeInstr lk real defs offsets sizes longs idx instr = case instr of
   INewObj site -> (0x73 :) . u32 <$> callToken lk True site
   ICall site -> (0x28 :) . u32 <$> callToken lk False site
   ICallVirt site -> (0x6F :) . u32 <$> callToken lk False site
+  -- ECMA-335 III: @ldftn@ is @0xFE 0x06@ (a @MethodDefOrRef@ token).
+  ILdftn site -> (\tok -> 0xFE : 0x06 : u32 tok) <$> callToken lk False site
   IRet -> Right [0x2A]
   IAdd -> Right [0x58]
   ISub -> Right [0x59]
@@ -1463,6 +1492,7 @@ stackEffect instr = case instr of
   INewObj site -> (length (csParams site), 1, False)
   ICall site -> (callPops site, callPushes site, False)
   ICallVirt site -> (callPops site, callPushes site, False)
+  ILdftn _ -> (0, 1, False)
   IRet -> (0, 0, True)
   IAdd -> (2, 1, False)
   ISub -> (2, 1, False)
@@ -1697,14 +1727,14 @@ buildModel policy asm typeMap refs specTypes = do
   methodSigBlobs <- mapM (methodSig resolver) allMethods
   fieldSigBlobs <- mapM (fieldSig resolver) allFields
   memberKeys <- collectMemberKeys typeRefRow resolver allMethods
-    titleAttr (not (null pinvokes))
+    titleAttr (any (needsSuppressGcTransition . snd) allMethods)
   let memberRow = Map.fromList (zip memberKeys [1 ..])
   methodSpecKeys <-
     collectMethodSpecKeys typeRefRow memberRow resolver allMethods
   standAloneBlobs <- mapM (standAlone resolver) allMethods
   typeSpecBlobs <- mapM (encodeTypeSig resolver) specTypes
   customAttrs <- collectCustomAttrs titleAttr resolver typeRefRow memberRow
-    methodRow pinvokes (caName asm)
+    methodRow allMethods pinvokes (caName asm)
   let customAttrBlob = encodeCustomAttributeString (caName asm)
       pktBlobs = map (extAssemblyPktWith policy) asmRefNames
       strs = ["<Module>", caName asm] ++ asmRefNames
@@ -1801,6 +1831,49 @@ isPInvoke m = case metPInvoke m of
   Nothing -> False
   Just _ -> True
 
+-- | True for a P/Invoke leaf whose signature is entirely blittable
+-- (no objects, strings, arrays, or delegates): only such leaves may
+-- carry @SuppressGCTransitionAttribute@. A leaf that calls back into
+-- the runtime (for example a delegate parameter for reverse
+-- P/Invoke) must keep the GC transition; the documented consequences
+-- of invalid use are GC starvation, immediate runtime termination,
+-- or data corruption.
+needsSuppressGcTransition :: CilMethod -> Bool
+needsSuppressGcTransition m = case metPInvoke m of
+  Nothing -> False
+  Just _ -> all isBlittable (metReturn m : map snd (metParams m))
+  where
+    isBlittable :: CilType -> Bool
+    isBlittable t = case t of
+      TVoid -> True
+      TInt32 -> True
+      TInt64 -> True
+      TNativeInt -> True
+      TFloat32 -> True
+      TFloat64 -> True
+      TUInt8 -> True
+      TBool -> False
+      TChar -> False
+      TString -> False
+      TObject -> False
+      TClass _ -> False
+      TValueType _ -> False
+      TSzArray _ -> False
+      TGenericInst _ _ -> False
+      TMVar _ -> False
+
+-- | True for the runtime-provided methods of a
+-- @System.MulticastDelegate@ subclass (the @.ctor(object, native int)@
+-- and @Invoke@ pair): ECMA-335 II.14.6 mandates @ImplFlags = runtime@
+-- (@0x0003@) with @RVA = 0@ and an empty body, exactly like the
+-- P/Invoke leaves but without any @ImplMap@ row.
+isRuntimeManaged :: CilTypeDef -> CilMethod -> Bool
+isRuntimeManaged td m =
+  ctrNamespace (tdExtends td) == "System"
+  && ctrName (tdExtends td) == "MulticastDelegate"
+  && metPInvoke m == Nothing
+  && null (metBody m)
+
 -- | @SuppressGCTransitionAttribute@ value blob: prolog plus zero
 -- fixed and zero named arguments.
 suppressGcBlob :: [Word8]
@@ -1808,10 +1881,13 @@ suppressGcBlob = [0x01, 0x00, 0x00, 0x00]
 
 -- | MemberRef keys in body-traversal order plus the custom-attribute
 -- constructors: (parent coded MemberRefParent, name, signature blob).
--- The title-attribute @.ctor@ uses the assembly's title parent; when
--- P/Invoke methods exist @SuppressGCTransitionAttribute.ctor()@ joins in
+-- The title-attribute @.ctor@ uses the assembly's title parent; when a
+-- blittable P/Invoke leaf exists ('needsSuppressGcTransition')
+-- @SuppressGCTransitionAttribute.ctor()@ joins in
 -- (@DllImportAttribute@ is a pseudo-custom attribute encoded via
--- @MethodDef.PinvokeImpl@ + @ImplMap@ per ECMA-335 II.21.2.1).
+-- @MethodDef.PinvokeImpl@ + @ImplMap@ per ECMA-335 II.21.2.1); when
+-- 'metUnmanagedCallersOnly' methods exist
+-- @UnmanagedCallersOnlyAttribute.ctor()@ joins in the same way.
 collectMemberKeys
   :: Map.Map CilTypeRef Word32
   -> TypeRefResolver
@@ -1831,7 +1907,15 @@ collectMemberKeys typeRefRow resolver allMethods titleAttr hasPInvoke = do
       check (gcParent /= 0) "missing SuppressGCTransition attribute parent"
       Right [(gcParent, ".ctor", gcSig)]
     else Right []
-  Right (dedup (keys ++ [(attrParent, ".ctor", attrSig)] ++ extra))
+  ucoExtra <- if any (metUnmanagedCallersOnly . snd) allMethods
+    then do
+      ucoSig <- encodeMethodRefSig resolver True 0 TVoid
+        [TSzArray (TClass rtSystemType)]
+      ucoParent <- parentCoded rtUnmanagedCallersOnlyAttr
+      check (ucoParent /= 0) "missing UnmanagedCallersOnly attribute parent"
+      Right [(ucoParent, ".ctor", ucoSig)]
+    else Right []
+  Right (dedup (keys ++ [(attrParent, ".ctor", attrSig)] ++ extra ++ ucoExtra))
   where
     keysOfMethod
       :: (CilTypeDef, CilMethod) -> Either String [(Word32, String, [Word8])]
@@ -1841,6 +1925,7 @@ collectMemberKeys typeRefRow resolver allMethods titleAttr hasPInvoke = do
       INewObj site -> siteKey site
       ICall site -> siteKey site
       ICallVirt site -> siteKey site
+      ILdftn site -> siteKey site
       ILdFld site -> fieldKeyOf site
       ILdFldA site -> fieldKeyOf site
       IStFld site -> fieldKeyOf site
@@ -1872,7 +1957,9 @@ collectMemberKeys typeRefRow resolver allMethods titleAttr hasPInvoke = do
 
 -- | CustomAttribute rows for the assembly: the title attribute owned
 -- by the Assembly plus, per P/Invoke MethodDef row, the
--- @DllImport@ and @SuppressGCTransition@ attributes. Each row is
+-- @DllImport@ and @SuppressGCTransition@ attributes, plus one
+-- @UnmanagedCallersOnly@ attribute per 'metUnmanagedCallersOnly'
+-- MethodDef row. Each row is
 -- (parent coded @HasCustomAttribute@, type coded
 -- @CustomAttributeType@, value blob), sorted by (parent, type) so the
 -- table keeps its sorted order with any MethodDef row layout.
@@ -1883,18 +1970,20 @@ collectCustomAttrs
   -> Map.Map (Word32, String, [Word8]) Word32
   -> Map.Map (String, String, String) Word32
   -> [(CilTypeDef, CilMethod)]
+  -> [(CilTypeDef, CilMethod)]
   -> String
   -> Either String [(Word32, Word32, [Word8])]
 collectCustomAttrs titleAttr resolver typeRefRow memberRow methodRow
-    pinvokes asmName = do
+    allMethods pinvokes asmName = do
   attrSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
   titleMref <- lookupMRef titleAttr ".ctor" attrSig
   let titleParent = (1 `shiftL` 5) .|. 14
       titleType = (titleMref `shiftL` 3) .|. 3
       titleBlob = encodeCustomAttributeString asmName
   pinvokeRows <- mapM pinvokeAttrs pinvokes
+  ucoRows <- mapM ucoAttrs (filter (metUnmanagedCallersOnly . snd) allMethods)
   Right (sortPairs ((titleParent, titleType, titleBlob)
-    : concat pinvokeRows))
+    : concat pinvokeRows ++ concat ucoRows))
   where
     sortPairs :: [(Word32, Word32, [Word8])] -> [(Word32, Word32, [Word8])]
     sortPairs = sortBy (\(a1, t1, _) (a2, t2, _) -> compare (a1, t1) (a2, t2))
@@ -1909,15 +1998,34 @@ collectCustomAttrs titleAttr resolver typeRefRow memberRow methodRow
         (Map.lookup (parent, name, sig) memberRow)
     pinvokeAttrs
       :: (CilTypeDef, CilMethod) -> Either String [(Word32, Word32, [Word8])]
-    pinvokeAttrs (td, m) = case metPInvoke m of
-      Nothing -> Right []
-      Just _ -> do
+    pinvokeAttrs (td, m)
+      | not (needsSuppressGcTransition m) = Right []
+      | otherwise = do
         row <- maybe (Left "CilDllWriter: unlinked pinvoke method") Right
           (Map.lookup (methodKey td m) methodRow)
         gcSig <- encodeMethodRefSig resolver True 0 TVoid []
         gcMref <- lookupMRef rtSuppressGCTransitionAttr ".ctor" gcSig
         let parent = (row `shiftL` 5) .|. 0
         Right [(parent, (gcMref `shiftL` 3) .|. 3, suppressGcBlob)]
+    ucoAttrs
+      :: (CilTypeDef, CilMethod) -> Either String [(Word32, Word32, [Word8])]
+    ucoAttrs (td, m) = do
+      row <- maybe (Left "CilDllWriter: unlinked uco method") Right
+        (Map.lookup (methodKey td m) methodRow)
+      ucoSig <- encodeMethodRefSig resolver True 0 TVoid
+        [TSzArray (TClass rtSystemType)]
+      ucoMref <- lookupMRef rtUnmanagedCallersOnlyAttr ".ctor" ucoSig
+      let parent = (row `shiftL` 5) .|. 0
+      -- Explicit cdecl calling convention: ldftn-obtained pointers to
+      -- parameterless-attribute methods are rejected by the runtime
+      -- verifier, so the convention must be spelled out.
+      Right [(parent, (ucoMref `shiftL` 3) .|. 3, ucoBlob)]
+      where
+        ucoBlob = encodeCustomAttributeTypeArray
+          [ "System.Runtime.CompilerServices.CallConvCdecl, System.Runtime"
+              ++ ", Version=10.0.0.0, Culture=neutral"
+              ++ ", PublicKeyToken=b03f5f7f11d50a3a"
+          ]
 
 -- | MethodSpec keys: (memberref token, instantiation blob), sorted by
 -- (token, blob) per the sorted-tables rule.
@@ -1988,12 +2096,17 @@ fieldFlags f =
 
 -- | Method flags: visibility, HideBySig, Static, Virtual/NewSlot,
 -- SpecialName/RTSpecialName for @.ctor@/@.cctor@.
+--
+-- A virtual method named @Finalize@ clears @NewSlot@: ECMA-335 only
+-- treats it as the @System.Object.Finalize@ override (and the GC
+-- only calls it as a finalizer) when it reuses the base slot. Every
+-- other virtual method keeps @NewSlot@.
 methodFlags :: CilMethod -> Word32
 methodFlags m =
   (if metPublic m then 0x0006 else 0x0001)
     .|. 0x0080
     .|. (if metStatic m then 0x0010 else 0x0000)
-    .|. (if metVirtual m then 0x0040 .|. 0x0100 else 0x0000)
+    .|. (if metVirtual m then 0x0040 .|. (if metName m == "Finalize" then 0x0000 else 0x0100) else 0x0000)
     .|. (if metName m == ".ctor" || metName m == ".cctor"
       then 0x0800 .|. 0x1000 else 0x0000)
 
@@ -2204,10 +2317,12 @@ emitTables policy asm model rvas = do
       :: (Int -> Word32 -> Either String [Word8]) -> Int
       -> ((CilTypeDef, CilMethod), [Word8], (Word32, Int))
       -> Either String [Word8]
-    methodRowBytes encW wPl ((_, m), sig, (rva, pl0)) = do
+    methodRowBytes encW wPl ((td, m), sig, (rva, pl0)) = do
       let hb = moHeap model
           (implFlags, extraFlags) = case metPInvoke m of
-            Nothing -> (0, 0)
+            Nothing
+              | isRuntimeManaged td m -> (0x0003, 0)
+              | otherwise -> (0, 0)
             Just _ -> (0x0080, 0x2000)
       nameIdx <- heapStr hb (metName m)
       sigIdx <- heapBlob hb sig
@@ -2500,7 +2615,8 @@ writeDllAnyCpuWithExts exts asm = writeDllWithPolicy PeAnyCpu policy asm
     policy = ClrHostFfiPolicy (map dotnet10FrameworkAssembly exts)
 
 -- | Encode a .NET assembly in the requested PE flavor. Unmanaged-leaf
--- (@P/Invoke@) methods emit no body and take RVA 0.
+-- (@P/Invoke@) methods and runtime-provided delegate methods
+-- ('isRuntimeManaged', ECMA-335 II.14.6) emit no body and take RVA 0.
 writeDllWith :: PeFlavor -> CilAssembly -> Either String BS.ByteString
 writeDllWith flavor asm = writeDllWithPolicy flavor defaultClrHostFfiPolicy asm
 
@@ -2516,7 +2632,12 @@ writeDllWithPolicy flavor policy asm = do
   model <- buildModel policy asm typeMap refs specTypes
   let lk = moLink model
       hb = moHeap model
-      managed = [(td, m) | (td, m) <- moAllMethods model, not (isPInvoke m)]
+      managed =
+        [ (td, m)
+        | (td, m) <- moAllMethods model
+        , not (isPInvoke m)
+        , not (isRuntimeManaged td m)
+        ]
   bodies <- mapM (encodeBody lk . snd) managed
   headers <- mapM (bodyHeader lk) (zip managed bodies)
   let placed = layoutBodies headers

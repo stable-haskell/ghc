@@ -1887,7 +1887,7 @@ downSite = CallSite selfType "DownSum" False [] TInt32 [TInt32]
 -- | A static method with no locals and no pinned max stack.
 plainMethod :: String -> CilType -> [(String, CilType)] -> [CilInstr] -> CilMethod
 plainMethod name ret params body = CilMethod
-  name ret params True True False True [] Nothing body Nothing
+  name ret params True True False True [] Nothing body Nothing False
 
 -- | Local reference to the hand-built box type.
 boxRef :: CilTypeRef
@@ -1921,7 +1921,7 @@ selfTestAsm = CilAssembly "OracleSelfTest" version0000 [td, boxDef] Nothing
       [CilMethod ".ctor" TVoid [("v", TInt32)] False True False
         True [] Nothing
         [ILdArg 0, ICall objBase, ILdArg 0, ILdArg 1, IStFld boxFld, IRet]
-        Nothing]
+        Nothing False]
     mBoxed = plainMethod "Boxed42" TInt32 []
       [ILdcI4 42, INewObj boxCtor, IIsInst boxCls, ICastClass boxCls,
         ILdFld boxFld, IRet]

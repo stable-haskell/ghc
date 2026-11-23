@@ -100,13 +100,13 @@ barrierAsm = CilAssembly "aot-bar" version0000
           , IVolatile (IStSFld barField)
           , IVolatile (ILdSFld barField)
           , IRet
-          ] Nothing
+          ] Nothing False
       , CilMethod "nested" TInt32 [] True True False True [] Nothing
           [ ILdcI4 7
           , IVolatile IPop
           , ILdcI4 3
           , IRet
-          ] Nothing
+          ] Nothing False
           ]
       ]
   ] Nothing
@@ -130,7 +130,7 @@ nestedAsm :: CilAssembly
 nestedAsm = CilAssembly "aot-nest" version0000
   [ CilTypeDef "T" "K" True True False sysObject []
       [ CilMethod "m" TVoid [] False True False True [] Nothing
-          [IVolatile (IVolatile INop), IRet] Nothing
+          [IVolatile (IVolatile INop), IRet] Nothing False
       ]
   ] Nothing
 

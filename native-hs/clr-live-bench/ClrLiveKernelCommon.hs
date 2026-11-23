@@ -31,6 +31,7 @@ module ClrLiveKernelCommon
   , printOracleSite
   , printU64Site
   , staticMethod
+  , staticUcoMethod
   , mkTimedAssembly
   , mkNativeSource
   , timingDelimiter
@@ -123,7 +124,13 @@ printU64Site = CallSite progRef "PrintU64" False [] TVoid [TInt64]
 -- | Static method with writer-computed max stack and no P/Invoke.
 staticMethod :: String -> CilType -> [(String, CilType)] -> [CilLocal] -> [CilInstr] -> CilMethod
 staticMethod name ret params locals body =
-  CilMethod name ret params True True False True locals Nothing body Nothing
+  CilMethod name ret params True True False True locals Nothing body Nothing False
+
+-- | Static method callable from native code via @ldftn@: the writer
+-- emits @UnmanagedCallersOnlyAttribute@ on its @MethodDef@ row.
+staticUcoMethod :: String -> CilType -> [(String, CilType)] -> [CilLocal] -> [CilInstr] -> CilMethod
+staticUcoMethod name ret params locals body =
+  CilMethod name ret params True True False True locals Nothing body Nothing True
 
 -- | The stdout delimiter separating oracle lines from timing lines.
 timingDelimiter :: String
@@ -191,7 +198,7 @@ timedMainMethod = CilMethod "Main" TVoid [("args", TSzArray TString)]
     , ILdLoc 7, ICall writeI64Site
     , IRet
     ])
-  Nothing
+  Nothing False
   where
     -- | One timed iteration storing ns into local @slot@.
     timedIter :: Word32 -> [CilInstr]
@@ -218,18 +225,34 @@ mkTimedAssembly app program extras = CilAssembly
     programWithMain = program
       { tdMethods = tdMethods program ++ [printU64MethodFull, timedMainMethod] }
 
--- Imports needed by every native oracle.
+-- Imports needed by every native oracle, including the Tier-3
+-- concurrency kernels (atomic-primops-cas, mvar-pingpong,
+-- stm-contended-bank, thread-ring, thread-enumerate, the
+-- exception-catch-unwind pair) and the FFI kernels (downcall
+-- callback, foreignptr finalizer). Unused imports only warn: oracle
+-- builds run without @-Werror@.
 nativeImports :: [String]
 nativeImports =
-  [ "import Control.Exception (evaluate)"
+  [ "import Control.Concurrent (ThreadId, forkIO, killThread, myThreadId, threadDelay, throwTo, yield)"
+  , "import Control.Concurrent.MVar (MVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, swapMVar, takeMVar, tryPutMVar, tryTakeMVar)"
+  , "import Control.Concurrent.STM (STM, TVar, atomically, newTVar, newTVarIO, orElse, readTVar, readTVarIO, retry, writeTVar)"
+  , "import Control.Exception (AsyncException (..), ErrorCall (..), Handler (..), IOException (..), SomeException, bracket, bracket_, catch, catches, evaluate, finally, fromException, mask, mask_, throw, throwIO, toException, try, uninterruptibleMask)"
+  , "import Control.Monad (forM, forM_, replicateM, replicateM_, unless, void, when)"
   , "import Data.Array (Array, listArray, (!), (//), elems)"
   , "import Data.Bits (Bits (..), FiniteBits (..), xor, popCount, countLeadingZeros, countTrailingZeros)"
   , "import Data.Char (chr, ord)"
+  , "import Data.IORef (IORef, atomicModifyIORef, atomicModifyIORef', modifyIORef, modifyIORef', newIORef, readIORef, writeIORef)"
   , "import Data.Int (Int8, Int16, Int32, Int64)"
   , "import Data.List (foldl')"
   , "import Data.Word (Word8, Word16, Word32, Word64, byteSwap32, byteSwap64)"
+  , "import Foreign.Concurrent (newForeignPtr)"
+  , "import Foreign.ForeignPtr (FinalizerPtr, ForeignPtr, addForeignPtrFinalizer, finalizeForeignPtr, newForeignPtr_, touchForeignPtr, withForeignPtr)"
+  , "import Foreign.Ptr (FunPtr, Ptr, nullFunPtr, nullPtr)"
+  , "import GHC.Conc (listThreads)"
   , "import GHC.Clock (getMonotonicTimeNSec)"
   , "import System.Environment (getArgs)"
+  , "import System.IO.Unsafe (unsafePerformIO)"
+  , "import System.Timeout (timeout)"
   ]
 
 -- | Build the full genuine Haskell oracle source from kernel code
@@ -252,7 +275,7 @@ mkNativeSource kernelCode =
       indent4 s = if null s then "" else "    " ++ s
   in unlines
     ( [ "-- SPDX-License-Identifier: Apache-2.0"
-      , "{-# OPTIONS_GHC -fno-full-laziness -fno-cse -Wno-unused-local-binds #-}"
+      , "{-# OPTIONS_GHC -fno-full-laziness -fno-cse #-}"
       , "{-# LANGUAGE BangPatterns, ForeignFunctionInterface, ScopedTypeVariables #-}"
       , "-- Genuine native oracle: same kernel, in-process warmup+timed loop."
       , "module Main (main) where"

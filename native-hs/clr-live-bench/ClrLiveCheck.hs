@@ -45,7 +45,9 @@ import ClrLiveKernelCommon
   )
 import ClrLiveKernelsTier1 (tier1Kernels)
 import ClrLiveKernelsTier2 (tier2Kernels)
+import ClrLiveKernelsTier2b (tier2bKernels)
 import ClrLiveKernelsTier3 (ffiHelperCSource, ffiHelperHSource, tier3Kernels)
+import ClrLiveKernelsTier4 (tier4Kernels)
 import ClrLiveNofibCorpus
   ( LiveProgram (..)
   , allPrograms
@@ -106,23 +108,25 @@ leg ref name body = do
 
 -- ------------------------------------------------------------ legs
 
--- | Corpus table shape: 22 cells, ids, lookup roundtrips, and the
+-- | Corpus table shape: 39 cells, ids, lookup roundtrips, and the
 -- genuine kernel list counts.
 legCorpusCounts :: IORef Tally -> IO ()
 legCorpusCounts ref = do
-  check ref "liveCellCount == 22" (liveCellCount == 22)
-  check ref "length allLiveCells == 22" (length allLiveCells == 22)
-  check ref "length liveCellIds == 22" (length liveCellIds == 22)
+  check ref "liveCellCount == 39" (liveCellCount == 39)
+  check ref "length allLiveCells == 39" (length allLiveCells == 39)
+  check ref "length liveCellIds == 39" (length liveCellIds == 39)
   check ref "length allPrograms == 12" (length allPrograms == 12)
   check ref "length programNames == 12" (length programNames == 12)
   check ref "programNames == map lpBench"
     (programNames == map lpBench allPrograms)
   check ref "length tier1Kernels == 10" (length tier1Kernels == 10)
   check ref "length tier2Kernels == 10" (length tier2Kernels == 10)
-  check ref "length tier3Kernels == 2" (length tier3Kernels == 2)
-  check ref "length benchKernels == 22" (length benchKernels == 22)
+  check ref "length tier2bKernels == 3" (length tier2bKernels == 3)
+  check ref "length tier3Kernels == 12" (length tier3Kernels == 12)
+  check ref "length tier4Kernels == 4" (length tier4Kernels == 4)
+  check ref "length benchKernels == 39" (length benchKernels == 39)
   check ref "length nofibKernels == 12" (length nofibKernels == 12)
-  check ref "length benchKernelIds == 22" (length benchKernelIds == 22)
+  check ref "length benchKernelIds == 39" (length benchKernelIds == 39)
   forM_ allLiveCells $ \cell -> do
     let tag = cellBenchmark cell ++ ":" ++ cellVariant cell
     check ref ("lookup " ++ tag) $
@@ -155,12 +159,12 @@ legCorpusIntegrity ref = forM_ allLiveCells $ \cell -> do
 -- | Uniqueness across the campaign (ids, tags, app names, kernel names).
 legUniqueness :: IORef Tally -> IO ()
 legUniqueness ref = do
-  check ref "cell ids unique" (length (nub liveCellIds) == 22)
-  check ref "kernel ids unique" (length (nub benchKernelIds) == 22)
+  check ref "cell ids unique" (length (nub liveCellIds) == 39)
+  check ref "kernel ids unique" (length (nub benchKernelIds) == 39)
   check ref "kernel tags unique"
-    (length (nub [rkBenchmark k ++ ":" ++ rkVariant k | k <- benchKernels]) == 22)
+    (length (nub [rkBenchmark k ++ ":" ++ rkVariant k | k <- benchKernels]) == 39)
   let apps = map rkApp benchKernels ++ map rkApp nofibKernels
-  check ref "kernel app names unique" (length (nub apps) == 34)
+  check ref "kernel app names unique" (length (nub apps) == 51)
   check ref "nofib names unique" (length (nub programNames) == 12)
   check ref "nofib kernel names match corpus"
     (nub (map rkBenchmark nofibKernels) == nub programNames)
@@ -232,6 +236,20 @@ legKernelShape ref = forM_ (benchKernels ++ nofibKernels) $ \k -> do
     ("getMonotonicTimeNSec" `isInfixOf` src)
   check ref (tag ++ " native evaluate") ("evaluate run" `isInfixOf` src)
   check ref (tag ++ " native timing delimiter") ("---TIMING---" `isInfixOf` src)
+  -- WO67e: every generated oracle must carry balanced parens; a single
+  -- stray @)@ (as in the async @forkIO@ block) is a hard @ghc@ parse
+  -- failure for the whole campaign build.
+  check ref (tag ++ " native parens balanced") (balanced (rkNativeSource k))
+  -- WO67f: GHC 9.14 rejects unrecognised warning flags ([GHC-93741])
+  -- on the command line; oracle builds carry no warning flags at all
+  -- (unused imports only warn, builds run without @-Werror@).
+  check ref (tag ++ " native no Wno flags") (not ("-Wno-" `isInfixOf` src))
+  -- WO67f: the self-compile-hello scans thread exactly six counters;
+  -- a seventh zero at a @backendScanDoc@ call site is a hard
+  -- @ghc@ arity error ([GHC-39999]) for the whole campaign build.
+  when (rkApp k == "live-hello-backend" || rkApp k == "live-hello-source") $
+    check ref (tag ++ " hello scan six counters")
+      ("go 0 0 0 0 0 0 (map ord doc)" `isInfixOf` src)
   check ref (tag ++ " stdout LF-terminated") (endsNewline True (rkExpectedStdout k))
   check ref (tag ++ " stdout no CR") ('\r' `notElem` rkExpectedStdout k)
   where
@@ -239,6 +257,9 @@ legKernelShape ref = forM_ (benchKernels ++ nofibKernels) $ \k -> do
     progOf k = find (\td -> tdName td == "Program") (caTypes (rkAssembly k))
     findMethod :: CilTypeDef -> String -> Maybe CilMethod
     findMethod td name = find (\m -> metName m == name) (tdMethods td)
+    balanced :: String -> Bool
+    balanced s =
+      length (filter (== '(') s) == length (filter (== ')') s)
 
 -- | Emitter: bundle success, bytes, runtimeconfig, notes, determinism,
 -- and the real FFI leaf placement.
@@ -270,10 +291,14 @@ legEmitter ref = forM_ (benchKernels ++ nofibKernels) $ \k -> do
         Just dll2 -> do
           check ref (tag ++ " re-emit ok") True
           check ref (tag ++ " emit deterministic") (dll2 == lbDll bundle)
-      if rkBenchmark k == "ffi-downcall-upcall"
-        then check ref (tag ++ " real PInvoke leaf")
-          (lbPInvoke bundle == Just ("ffi_helper", "bench_transform"))
-        else check ref (tag ++ " no PInvoke leaf") (lbPInvoke bundle == Nothing)
+      case (rkBenchmark k, rkVariant k) of
+        ("ffi-downcall-upcall", "callback") ->
+          check ref (tag ++ " real PInvoke leaf")
+            (lbPInvoke bundle == Just ("ffi_helper", "bench_call_cb"))
+        ("ffi-downcall-upcall", _) ->
+          check ref (tag ++ " real PInvoke leaf")
+            (lbPInvoke bundle == Just ("ffi_helper", "bench_transform"))
+        _ -> check ref (tag ++ " no PInvoke leaf") (lbPInvoke bundle == Nothing)
 
 -- | FFI helper source: the exact @ffi_helper.c@ constants.
 legFfi :: IORef Tally -> IO ()
@@ -420,7 +445,7 @@ main = do
   Tally total failures <- readIORef ref
   putStrLn ("CLR-LIVE-CHECK: " ++ show total ++ " assertions, "
     ++ show failures ++ " failures")
-  when (total < 600) $ do
-    putStrLn "CLR-LIVE-CHECK: assertion budget < 600"
+  when (total < 2000) $ do
+    putStrLn "CLR-LIVE-CHECK: assertion budget < 2000"
     exitFailure
   if failures == 0 then exitSuccess else exitFailure

@@ -44,18 +44,22 @@ module WasmGcLiveRunner
 
 import qualified Data.ByteString as BS
 import Control.Concurrent (threadDelay)
-import Control.Exception (IOException, bracket_, catch, try)
+import Control.Exception (IOException, bracket_, catch, evaluate, try)
 import Control.Monad (replicateM)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Directory (createDirectory, createDirectoryIfMissing, removeDirectory)
 import System.Exit (ExitCode (..))
-import System.IO (hPutStrLn, stderr)
+import System.IO (hClose, hGetContents, hPutStrLn, stderr)
 import System.Process
   ( CreateProcess (..)
+  , StdStream (..)
+  , createProcess
   , proc
   , readCreateProcessWithExitCode
-  , readProcess
+  , terminateProcess
+  , waitForProcess
   )
+import System.Timeout (timeout)
 import WasmGcLiveBenchCorpus
   ( LiveBenchCell (..)
   , cellId
@@ -268,8 +272,8 @@ runWasmtimeJitCapped cfg wasm =
 -- | Precompile a @.wasm@ binary to @.cwasm@ with the campaign flags.
 compileAot :: LiveConfig -> FilePath -> FilePath -> IO ()
 compileAot cfg wasm cwasm = withCtx ("wasmtime compile " ++ wasm) (do
-  _ <- readProcess (cfgWasmtime cfg)
-    (["compile"] ++ wasmFeatureArgs cfg ++ [wasm, "-o", cwasm]) ""
+  _ <- runWasmtimeBounded (cfgWasmtime cfg)
+    (["compile"] ++ wasmFeatureArgs cfg ++ [wasm, "-o", cwasm])
   return ())
 
 -- | Run a precompiled @.cwasm@ binary; return @(stdout, ns)@.
@@ -278,14 +282,43 @@ runWasmtimeAot cfg cwasm =
   timeRead (cfgWasmtime cfg)
     (["run", "--allow-precompiled"] ++ wasmFeatureArgs cfg ++ [cwasm])
 
--- | Time an external command; return @(stdout, elapsedNs)@.
+-- | Time an external command; return @(stdout, elapsedNs)@. Every
+-- execution is bounded by a 15 s per-cell timeout so a single hanging
+-- binary can never stall the campaign; on timeout the child is killed
+-- and the call fails loudly.
 timeRead :: FilePath -> [String] -> IO (String, Double)
 timeRead cmd args = do
   t0 <- getCurrentTime
-  out <- readProcess cmd args ""
-  length out `seq` return ()
+  (_, Just hout, _, ph) <-
+    createProcess (proc cmd args)
+      { std_out = CreatePipe
+      , std_err = Inherit
+      , std_in = NoStream
+      }
+  mres <- timeout 15000000 $ do
+    out <- hGetContents hout
+    _ <- evaluate (length out)
+    ec <- waitForProcess ph
+    return (ec, out)
   t1 <- getCurrentTime
-  return (out, realToFrac (diffUTCTime t1 t0) * 1e9)
+  let ns = realToFrac (diffUTCTime t1 t0) * 1e9 :: Double
+  case mres of
+    Nothing -> do
+      terminateProcess ph
+      _ <- waitForProcess ph
+      catch (hClose hout) ignoreHClose
+      ioError (userError ("TIMEOUT(15s) " ++ cmd ++ " " ++ unwords (take 2 args)))
+    Just (_ec, out) -> do
+      length out `seq` return ()
+      return (out, ns)
+  where
+    ignoreHClose :: IOException -> IO ()
+    ignoreHClose _ = return ()
+
+-- | Run a @wasmtime@ subcommand to completion under the per-cell
+-- bound (precompilation and multi-module probes share it).
+runWasmtimeBounded :: FilePath -> [String] -> IO String
+runWasmtimeBounded cmd args = fmap fst (timeRead cmd args)
 
 -- | Parse live stdout or fail with a short diagnostic.
 mustParse :: (String, Double) -> IO (String, [Double])
@@ -437,10 +470,10 @@ runMultiModule cfg = withCtx "multi-module pair" (do
         ["run", "--allow-precompiled"]
           ++ wasmFeatureArgs cfg
           ++ ["--preload", "lib=" ++ pre, appC]
-  out <- readProcess (cfgWasmtime cfg) (runArgs libC) ""
+  out <- runWasmtimeBounded (cfgWasmtime cfg) (runArgs libC)
   require (firstLineOf out == Just "78") ("multi-module AOT line 1 is not 78: " ++ show (take 60 out))
-  outJit <- readProcess (cfgWasmtime cfg)
-    (["run"] ++ wasmFeatureArgs cfg ++ ["--preload", "lib=" ++ libPath, appPath]) ""
+  outJit <- runWasmtimeBounded (cfgWasmtime cfg)
+    (["run"] ++ wasmFeatureArgs cfg ++ ["--preload", "lib=" ++ libPath, appPath])
   require (firstLineOf outJit == Just "78") ("multi-module JIT line 1 is not 78: " ++ show (take 60 outJit))
   return "multi-module lib.wasm/app.wasm: JIT + AOT(.cwasm) line 1 is 78 (byte-identical)")
 

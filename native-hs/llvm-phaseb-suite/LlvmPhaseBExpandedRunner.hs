@@ -37,6 +37,8 @@ module LlvmPhaseBExpandedRunner
   , WorkItem (..)
   , allWorkItems
   , needsFfiLib
+  , coldOnlyCells
+  , isColdOnly
   , runBuildPhase
   , runTimingPhase
   ) where
@@ -48,6 +50,7 @@ import BitcodeOpt (runBitcodePipeline)
 import LlvmIrQualityAudit (prototypeAgreement)
 import LlvmPhaseBExpandedCorpus (BenchCell (..), benchCells)
 import LlvmPhaseBExpandedCorpus2 (benchCells2)
+import LlvmPhaseBExpandedCorpus3 (benchCells3)
 import LlvmPhaseBNofibSuite (NofibProg (..), nofibProgs)
 
 import Control.Concurrent (threadDelay)
@@ -148,11 +151,26 @@ data WorkItem = WorkItem
 needsFfiLib :: WorkItem -> Bool
 needsFfiLib wi = wiKind wi == "bench" && wiKey wi == "ffi-downcall-upcall"
 
--- | All 24 benchmark cells plus all 12 NoFib programs.
+-- | Cold-only cells: measured cold-e2e only, never warm-jit. These are
+-- the Tier 4 compile cells plus the @cancel-O0@ watchdog subvariant.
+coldOnlyCells :: [(String, String)]
+coldOnlyCells =
+  [ ("compile-module-graph", "default")
+  , ("self-compile-hello", "backend")
+  , ("self-compile-hello", "source_composite")
+  , ("exception-catch-unwind", "cancel-O0")
+  ]
+
+-- | True for cold-only benchmark cells.
+isColdOnly :: WorkItem -> Bool
+isColdOnly wi = wiKind wi == "bench"
+  && (wiKey wi, wiVariant wi) `elem` coldOnlyCells
+
+-- | All 39 benchmark cells plus all 12 NoFib programs.
 allWorkItems :: [WorkItem]
 allWorkItems =
   [ WorkItem "bench" (bcBench c) (bcVariant c) "bench" (bcOracle c) (bcModule c)
-  | c <- benchCells ++ benchCells2
+  | c <- benchCells ++ benchCells2 ++ benchCells3
   ]
   ++ [ WorkItem "nofib" (npName p) "default" (npCategory p)
          (npOracle p) (npModule p)
@@ -168,7 +186,7 @@ itemDir work wi = work </> (wiKind wi ++ "--" ++ sanitize (wiKey wi)
 
 -- | Workdir paths for the two dashboard JSON reports.
 benchSummaryWorkPath :: FilePath -> FilePath
-benchSummaryWorkPath work = work </> "llvm-phaseb-expanded-bench-summary.json"
+benchSummaryWorkPath work = work </> "llvm-phaseb-expanded-bench.json"
 
 -- | Workdir path for the NoFib dashboard JSON report.
 nofibSummaryWorkPath :: FilePath -> FilePath
@@ -275,6 +293,30 @@ jstr s = "\"" ++ concatMap esc s ++ "\""
     esc '\n' = "\\n"
     esc c = [c]
 
+-- | True when an item's previous build outputs can be reused: the
+-- oracle source and the pretty-printed module both match the current
+-- inputs and both binaries exist. The expensive @ghc -O2@ rerun is
+-- then skipped; emission, audits, the @clang@ link and the parity
+-- runs still execute on every campaign.
+checkBuildCache :: WorkItem -> FilePath -> FilePath -> FilePath -> FilePath -> IO Bool
+checkBuildCache wi oracleHs moduleShow nativeApp app = do
+  mOldOracle <- readOld oracleHs
+  mOldModule <- readOld moduleShow
+  haveNative <- doesFileExist nativeApp
+  haveLlvm <- doesFileExist app
+  return (mOldOracle == Just (wiOracle wi)
+    && mOldModule == Just (show (wiModule wi))
+    && haveNative && haveLlvm)
+  where
+    readOld :: FilePath -> IO (Maybe String)
+    readOld path = do
+      exists <- doesFileExist path
+      if not exists
+        then return Nothing
+        else do
+          txt <- readFile path
+          length txt `seq` return (Just txt)
+
 -- | Build one item end to end. Returns evidence on success.
 buildItem :: Config -> FilePath -> WorkItem -> IO (Either String BuildEvidence)
 buildItem cfg dylib wi = do
@@ -284,6 +326,7 @@ buildItem cfg dylib wi = do
       oracleHs = dir </> "Oracle.hs"
       nativeObj = dir </> "native-obj"
       nativeApp = dir </> "native-app"
+      moduleShow = dir </> "Module.show"
       rawBc = dir </> "raw.bc"
       pipeBc = dir </> "pipe.bc"
       rawLl = dir </> "raw.ll"
@@ -291,15 +334,32 @@ buildItem cfg dylib wi = do
       app = dir </> "app"
       nativeOut = dir </> "native.out"
       llvmOut = dir </> "llvm.out"
-  resetDir dir
-  createDirectoryIfMissing True nativeObj
-  writeFile oracleHs (wiOracle wi)
-  -- Native oracle build.
-  (ghcCode, _out, ghcErr) <- readProcessWithExitCode (cfgGhc cfg)
-    ["-O2", "-outputdir", nativeObj, oracleHs, "-o", nativeApp] ""
-  if not (isOk ghcCode)
-    then return (Left (label ++ ": native ghc -O2 failed: " ++ take 500 ghcErr))
-    else do
+  createDirectoryIfMissing True dir
+  eGhc <- do
+    cached <- checkBuildCache wi oracleHs moduleShow nativeApp app
+    if cached
+      then do
+        putStrLn ("reused " ++ label ++ " native-app (cache hit)")
+        return (Right ())
+      else do
+        resetDir dir
+        createDirectoryIfMissing True nativeObj
+        writeFile oracleHs (wiOracle wi)
+        writeFile moduleShow (show (wiModule wi))
+        -- Native oracle build: @-O2@ with full-laziness and CSE disabled
+        -- so each printed value is recomputed (zero CAF memoization),
+        -- matching the direct-plus-GOT double evaluation of the LLVM
+        -- binaries.
+        (ghcCode, _out, ghcErr) <- readProcessWithExitCode (cfgGhc cfg)
+          ["-O2", "-fno-full-laziness", "-fno-cse", "-outputdir", nativeObj
+          , oracleHs, "-o", nativeApp] ""
+        if isOk ghcCode
+          then return (Right ())
+          else return
+            (Left (label ++ ": native ghc -O2 failed: " ++ take 500 ghcErr))
+  case eGhc of
+    Left err -> return (Left err)
+    Right () -> do
       -- Pure-Haskell .bc emission + lint on the raw module.
       writeBitcodeFile rawBc (wiModule wi)
       let lintRaw = lintModule (wiModule wi)
@@ -398,11 +458,40 @@ buildFfiLib cfg = do
 ffiHelperSrc :: String
 ffiHelperSrc = unlines
   [ "// SPDX-License-Identifier: Apache-2.0"
-  , "// Minimal C RTS stub for WO60 FFI downcall cells."
+  , "// Minimal C RTS stub for WO60/WO67 FFI downcall cells: pure,"
+  , "// deterministic integer helpers linked as a test .dylib. The LLVM"
+  , "// modules call these directly (unsafe-downcall) or through a"
+  , "// GOT-dispatch trampoline (safe-downcall) with zero casts."
+  , "// WO67 adds a synchronous callback trampoline (the callee is an"
+  , "// LLVM function reached by symbol name, never as a bitcast"
+  , "// function-pointer operand) and exactly-once finalizer helpers"
+  , "// with per-handle state, so every kernel rerun observes n=1."
   , "#include <stdint.h>"
   , "int64_t wo60_ffi_add(int64_t a, int64_t b) { return a + b; }"
   , "int64_t wo60_ffi_muladd(int64_t a, int64_t b, int64_t c) {"
   , "  return a * b + c;"
+  , "}"
+  , "int64_t wo67_ffi_call_cb(int64_t (*f)(int64_t), int64_t x) {"
+  , "  return f(x);"
+  , "}"
+  , "static int64_t wo67_fin_next = 1;"
+  , "static int64_t wo67_fin_live = 0;"
+  , "static int64_t wo67_fin_done = 0;"
+  , "int64_t wo67_fin_alloc(void) {"
+  , "  int64_t h = wo67_fin_next++;"
+  , "  wo67_fin_live = h;"
+  , "  return h;"
+  , "}"
+  , "int64_t wo67_fin_touch(int64_t h) {"
+  , "  return (h == wo67_fin_live) ? h : -1;"
+  , "}"
+  , "int64_t wo67_fin_finalize(int64_t h) {"
+  , "  if (h == wo67_fin_live && h != wo67_fin_done) {"
+  , "    wo67_fin_live = 0;"
+  , "    wo67_fin_done = h;"
+  , "    return 1;"
+  , "  }"
+  , "  return -1000;"
   , "}"
   ]
 
@@ -511,11 +600,23 @@ measurePaired label app expected blocks = do
         Right coldSamples ->
           return (Right (PairedMeans (meanNS warmSamples) (meanNS coldSamples)))
 
+-- | Measure cold (fresh spawns) means only; warm slots reuse the cold
+-- means so downstream reporters stay total.
+measureCold :: String -> FilePath -> String -> Int -> IO (Either String PairedMeans)
+measureCold label app expected blocks = do
+  eCold <- timeBinary (label ++ ":cold") app expected blocks False
+  case eCold of
+    Left err -> return (Left err)
+    Right coldSamples ->
+      let m = meanNS coldSamples
+      in return (Right (PairedMeans m m))
+
 -- | Timed result for one item: native vs LLVM paired means.
 data TimedItem = TimedItem
   { tiItem :: !WorkItem
   , tiNative :: !PairedMeans
   , tiLlvm :: !PairedMeans
+  , tiColdOnly :: !Bool
   }
 
 timeItem :: Config -> WorkItem -> IO (Either String TimedItem)
@@ -525,24 +626,27 @@ timeItem cfg wi = do
         ++ (if wiKind wi == "bench" then ":" ++ wiVariant wi else "")
       nativeApp = dir </> "native-app"
       app = dir </> "app"
+      cold = isColdOnly wi
+      measure = if cold then measureCold else measurePaired
   eExpected <- runOnce nativeApp
   case eExpected of
     Left err -> return (Left (label ++ ": " ++ err))
     Right expected -> do
-      eNative <- measurePaired (label ++ ":native") nativeApp expected
+      eNative <- measure (label ++ ":native") nativeApp expected
         (cfgBlocks cfg)
       case eNative of
         Left err -> return (Left err)
         Right nativeMeans -> do
-          eLlvm <- measurePaired (label ++ ":llvm") app expected
+          eLlvm <- measure (label ++ ":llvm") app expected
             (cfgBlocks cfg)
           case eLlvm of
             Left err -> return (Left err)
             Right llvmMeans -> do
-              printf "  %s native warm=%.1fms cold=%.1fms llvm warm=%.1fms cold=%.1fms\n"
+              printf "  %s native warm=%.1fms cold=%.1fms llvm warm=%.1fms cold=%.1fms%s\n"
                 label (pmWarm nativeMeans / 1e6) (pmCold nativeMeans / 1e6)
                 (pmWarm llvmMeans / 1e6) (pmCold llvmMeans / 1e6)
-              return (Right (TimedItem wi nativeMeans llvmMeans))
+                (if cold then " (cold-only)" else "" :: String)
+              return (Right (TimedItem wi nativeMeans llvmMeans cold))
 
 classifyRatio :: Double -> String
 classifyRatio r
@@ -573,6 +677,8 @@ benchCellJson ti blocks warm =
     ratio = lMs / nMs
 
 -- | Dashboard bench report (@perf_dashboard.py --ingest-llvm-bench-json@).
+-- Warm cells emit @warm-jit@ plus @cold-e2e@ entries; cold-only cells
+-- emit @cold-e2e@ entries only.
 benchReportJson :: Config -> [TimedItem] -> String
 benchReportJson cfg tis =
   "{\n"
@@ -582,7 +688,8 @@ benchReportJson cfg tis =
   ++ jstr "host" ++ ":" ++ jstr (cfgHost cfg) ++ ",\n"
   ++ jstr "blocks" ++ ":" ++ show (cfgBlocks cfg) ++ ",\n"
   ++ jstr "cells" ++ ":[\n"
-  ++ concatLines ([benchCellJson ti (cfgBlocks cfg) True | ti <- tis]
+  ++ concatLines ([benchCellJson ti (cfgBlocks cfg) True
+                    | ti <- tis, not (tiColdOnly ti)]
     ++ [benchCellJson ti (cfgBlocks cfg) False | ti <- tis])
   ++ "\n]\n}\n"
   where

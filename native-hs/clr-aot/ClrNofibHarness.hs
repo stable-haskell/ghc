@@ -108,7 +108,7 @@ kCall name params ret = CallSite kernelsRef name False [] ret params
 mkStatic :: String -> CilType -> [(String, CilType)] -> [CilType] -> [CilInstr] -> CilMethod
 mkStatic name ret params locals body =
   CilMethod name ret params True True False True
-    (map (`CilLocal` False) locals) Nothing body Nothing
+    (map (`CilLocal` False) locals) Nothing body Nothing False
 
 -- | One class holding the given static methods (plus optional statics).
 mkKernelsClass :: [CilField] -> [CilMethod] -> CilTypeDef
@@ -463,7 +463,7 @@ nodeDef = CilTypeDef
           , ILdArg 0, ILdArg 2, IStFld nodeLeft
           , ILdArg 0, ILdArg 3, IStFld nodeRight
           , IRet
-          ] Nothing
+          ] Nothing False
       ]
   }
 

@@ -402,7 +402,7 @@ evilAsm :: CilAssembly
 evilAsm = CilAssembly "Evil" (CilVersion 1 0 0 0)
   [ CilTypeDef "G" "Evil" True False False sysObject []
       [ CilMethod "ClosureLeak" TVoid [] True True False True []
-          Nothing [IRet] Nothing
+          Nothing [IRet] Nothing False
       ]
   ]
   Nothing

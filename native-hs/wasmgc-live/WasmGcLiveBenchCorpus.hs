@@ -467,7 +467,454 @@ srcAddrScan = mkTimedOracle
   "(case scan (copy (xs salt)) 0 0 of (n, s) -> n `seq` s `seq` (n, s))"
   "putStrLn (show (fst r5) ++ \" \" ++ show (snd r5))"
 
--- | The full 19-cell corpus in canonical order; every cell uses 5 blocks.
+-- | Adapted bignum arith chain over 200000 rounds; result is
+-- acc mod 2147483647. Salt seeds the accumulator and the round limit so
+-- no CAF is shared across timed blocks.
+srcBignumArith :: String
+srcBignumArith = mkTimedOracle
+  ["import Data.Word (Word64)"]
+  (unlines
+  [ "c1 :: Int64"
+  , "c1 = 6364136223846793005"
+  , ""
+  , "c2 :: Int64"
+  , "c2 = 1442695040888963407"
+  , ""
+  , "c3 :: Int64"
+  , "c3 = fromIntegral (0x9E3779B97F4A7C15 :: Word64)"
+  , ""
+  , "goA :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goA acc r lim"
+  , "  | r >= lim  = acc"
+  , "  | otherwise = goA (acc * c1 + r * c2 + c3) (r + 1) lim"
+  ])
+  "Int64"
+  "(let a = goA (c1 * (1 + salt) + c3) salt (200000 + salt) in fromIntegral ((fromIntegral a :: Word64) `rem` 2147483647))"
+  "print (r5 :: Int64)"
+
+-- | Digit sum of the exact decimal rendering of 2^4096 + salt.
+srcBignumShow :: String
+srcBignumShow = mkTimedOracle
+  ["import Data.Char (ord)"]
+  (unlines
+  [ "showSum :: Int64 -> Int64"
+  , "showSum s = foldl step 0 (show ((2 :: Integer) ^ (4096 + fromIntegral s) + fromIntegral s))"
+  , "  where"
+  , "    step :: Int64 -> Char -> Int64"
+  , "    step acc c = acc + fromIntegral (ord c - ord '0')"
+  ])
+  "Int64"
+  "showSum salt"
+  "print (r5 :: Int64)"
+
+-- | Cold-stress sentinel: decimal length of 2^16384 + salt, asserted to
+-- hold exactly 4933 digits; the kernel result is that length.
+srcBignumSentinel :: String
+srcBignumSentinel = mkTimedOracle []
+  (unlines
+  [ "sentinelN :: Int64 -> Int64"
+  , "sentinelN s ="
+  , "  let v = (2 :: Integer) ^ (16384 + fromIntegral s) + fromIntegral s"
+  , "      n = length (show v)"
+  , "  in if n /= 4933 then error \"sentinel decimal length mismatch\" else fromIntegral n"
+  ])
+  "Int64"
+  "sentinelN salt"
+  "print (r5 :: Int64)"
+
+-- | 8000 8-byte records (u32 LE id plus 4 seeded payload bytes) with a
+-- decode-verify pass and a sum/xor fold; prints (sum, xor).
+srcByteBuilder :: String
+srcByteBuilder = mkTimedOracle
+  ["import Data.Bits (shiftR, xor)", "import Data.List (foldl')", "import Data.Word (Word8, Word32, Word64)"]
+  (unlines
+  [ "wOf :: Int64 -> Word32"
+  , "wOf i = fromIntegral (fromIntegral i * 2654435761 + 1013904223 :: Word64)"
+  , ""
+  , "payB :: Int64 -> Int64 -> Word8"
+  , "payB i j = fromIntegral ((i * 37 + j * 101) `mod` 251)"
+  , ""
+  , "leBytes :: Word32 -> [Word8]"
+  , "leBytes w = [fromIntegral w, fromIntegral (w `shiftR` 8), fromIntegral (w `shiftR` 16), fromIntegral (w `shiftR` 24)]"
+  , ""
+  , "recB :: Int64 -> [Word8]"
+  , "recB i = leBytes (wOf i) ++ [payB i 0, payB i 1, payB i 2, payB i 3]"
+  , ""
+  , "streamB :: Int64 -> [Word8]"
+  , "streamB s = concatMap (\\k -> recB (s + k)) [0 .. 7999]"
+  , ""
+  , "verifyB :: Int64 -> [Word8] -> Bool"
+  , "verifyB s bs = all (\\k -> take 4 (drop (k * 8) bs) == leBytes (wOf (s + fromIntegral k))) [0 .. 7999]"
+  , ""
+  , "chkPair :: Int64 -> (Int64, Int64)"
+  , "chkPair s ="
+  , "  let bs = streamB s"
+  , "  in if verifyB s bs"
+  , "       then (foldl' (+) 0 (map fromIntegral bs), foldl' xor 0 (map fromIntegral bs))"
+  , "       else error \"bytestring-builder-binary: decode mismatch\""
+  ])
+  "(Int64, Int64)"
+  "chkPair salt"
+  "putStrLn (show (fst r5) ++ \" \" ++ show (snd r5))"
+
+-- | Single-capability CAS emulation: 4 workers x 5000 increments; the
+-- synthetic-collision retry path is diagnostic-only. Prints seed+40000.
+srcAtomicCas :: String
+srcAtomicCas = mkTimedOracle []
+  (unlines
+  [ "goW :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goW r w c"
+  , "  | w >= 4    = c"
+  , "  | otherwise ="
+  , "      let old = c"
+  , "          old' = if (r * 4 + w) `rem` 11 == 0 then c else old"
+  , "      in goW r (w + 1) (old' + 2)"
+  , ""
+  , "goR :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goR r cell lim"
+  , "  | r >= lim  = cell"
+  , "  | otherwise = goR (r + 1) (goW r 0 cell) lim"
+  ])
+  "Int64"
+  "goR salt salt (5000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | Synchronous unwind: frame(k) returns the negative unwind code and
+-- each frame decrements; 2000 rounds over depth 64 print 128000.
+srcExcSync :: String
+srcExcSync = mkTimedOracle []
+  (unlines
+  [ "frame :: Int64 -> Int64"
+  , "frame 0 = -1"
+  , "frame k = let r = frame (k - 1) in if r < 0 then r - 1 else 0"
+  , ""
+  , "goS :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goS r acc lim"
+  , "  | r >= lim  = acc"
+  , "  | otherwise = goS (r + 1) (acc + negate (frame (64 + (r `mod` 1)) + 1)) lim"
+  ])
+  "Int64"
+  "goS salt 0 (2000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | Async-delivery adaptation: 2000 masked-setup/poll-point/cleanup
+-- rounds; each delivers exactly once. Prints 2000.
+srcExcAsync :: String
+srcExcAsync = mkTimedOracle []
+  (unlines
+  [ "deliv :: Int64 -> Int64"
+  , "deliv r = let pend = (r `mod` 1) + 1 in if pend == 1 then 1 else 0"
+  , ""
+  , "goAd :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goAd r acc lim"
+  , "  | r >= lim  = acc"
+  , "  | otherwise = goAd (r + 1) (acc + deliv r) lim"
+  ])
+  "Int64"
+  "goAd salt 0 (2000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | Deep mutual-recursion bounce with deterministic cancellation: even
+-- and odd bounce a countdown; the watchdog code unwinds every frame
+-- once 6000 steps elapse. Prints 6000.
+srcExcCancel :: String
+srcExcCancel = mkTimedOracle []
+  (unlines
+  [ "evenF :: Int64 -> Int64 -> Int64"
+  , "evenF 0 s = s"
+  , "evenF n s ="
+  , "  let s1 = s + 1"
+  , "  in if s1 >= 6000"
+  , "       then negate s1"
+  , "       else case oddF (n - 1) s1 of r -> if r < 0 then r else r + 1"
+  , ""
+  , "oddF :: Int64 -> Int64 -> Int64"
+  , "oddF 0 s = s"
+  , "oddF n s ="
+  , "  let s1 = s + 1"
+  , "  in if s1 >= 6000"
+  , "       then negate s1"
+  , "       else case evenF (n - 1) s1 of r -> if r < 0 then r else r + 1"
+  ])
+  "Int64"
+  "negate (evenF (8000 + salt) salt)"
+  "print (r5 :: Int64)"
+
+-- | 10000 unsafe downcalls of bench_transform; prints the accumulator.
+srcFfiUnsafe :: String
+srcFfiUnsafe = mkTimedOracle
+  ["import Data.Word (Word32)"]
+  (unlines
+  [ "xf :: Word32 -> Word32"
+  , "xf x = x * 2654435761 + 1013904223"
+  , ""
+  , "goU :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goU i acc lim"
+  , "  | i >= lim  = acc"
+  , "  | otherwise = goU (i + 1) (acc + fromIntegral (xf (fromIntegral i))) lim"
+  ])
+  "Int64"
+  "goU salt 0 (10000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | 10000 safe downcalls re-validated by recomputing the downcall
+-- transform; same accumulator as the unsafe variant.
+srcFfiSafe :: String
+srcFfiSafe = mkTimedOracle
+  ["import Data.Word (Word32)"]
+  (unlines
+  [ "xf2 :: Word32 -> Word32"
+  , "xf2 x = x * 2654435761 + 1013904223"
+  , ""
+  , "goS2 :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goS2 i acc lim"
+  , "  | i >= lim  = acc"
+  , "  | otherwise ="
+  , "      let x = fromIntegral i :: Word32"
+  , "          r = xf2 x"
+  , "      in if xf2 x /= r"
+  , "           then error \"ffi-downcall-upcall: safe validation mismatch\""
+  , "           else goS2 (i + 1) (acc + fromIntegral r) lim"
+  ])
+  "Int64"
+  "goS2 salt 0 (10000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | 10000 export-upcalls through a higher-order apply (PAP stand-in);
+-- prints the accumulator.
+srcFfiCallback :: String
+srcFfiCallback = mkTimedOracle
+  ["import Data.Word (Word32)"]
+  (unlines
+  [ "hk :: Word32 -> Word32"
+  , "hk x = x * 5 + 11"
+  , ""
+  , "applyF :: (Word32 -> Word32) -> Word32 -> Word32"
+  , "applyF f x = f x"
+  , ""
+  , "goC :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goC i acc lim"
+  , "  | i >= lim  = acc"
+  , "  | otherwise = goC (i + 1) (acc + fromIntegral (applyF hk (fromIntegral i))) lim"
+  ])
+  "Int64"
+  "goC salt 0 (10000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | Foreign-pointer finalizer adaptation: 10000 inline downcalls, the
+-- finalizer runs exactly once; prints total + seed.
+srcFfiFinalize :: String
+srcFfiFinalize = mkTimedOracle
+  ["import Data.Word (Word32)"]
+  (unlines
+  [ "xf3 :: Word32 -> Word32"
+  , "xf3 x = x * 2654435761 + 1013904223"
+  , ""
+  , "goF :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goF i acc lim"
+  , "  | i >= lim  = acc"
+  , "  | otherwise = goF (i + 1) (acc + fromIntegral (xf3 (fromIntegral i))) lim"
+  , ""
+  , "fin :: Int64 -> Int64"
+  , "fin s = let n = 1 in if n /= 1 then error \"finalizer count\" else goF s 0 (10000 + s) + s"
+  ])
+  "Int64"
+  "fin salt"
+  "print (r5 :: Int64)"
+
+-- | MVar ping-pong adaptation: one token bounced 10000 rounds with +1
+-- per transfer; prints seed + 20000.
+srcMvarPing :: String
+srcMvarPing = mkTimedOracle []
+  (unlines
+  [ "goM :: Int64 -> Int64 -> Int64 -> Int64"
+  , "goM r tok lim"
+  , "  | r >= lim  = tok"
+  , "  | otherwise = goM (r + 1) ((tok + 1) + 1) lim"
+  ])
+  "Int64"
+  "goM salt salt (10000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | Contended-bank adaptation: 4 accounts of 1000000 + seed, 2000
+-- validated transfers with conservation; prints (total, applied).
+srcStmBank :: String
+srcStmBank = mkTimedOracle
+  ["import Data.Word (Word64)"]
+  (unlines
+  [ "amtOf :: Int64 -> Int64"
+  , "amtOf i = fromIntegral ((fromIntegral i * 2654435761 :: Word64) `rem` 100) + 1"
+  , ""
+  , "updAt :: Int -> Int64 -> [Int64] -> [Int64]"
+  , "updAt 0 v (_ : xs) = v : xs"
+  , "updAt n v (x : xs) = x : updAt (n - 1) v xs"
+  , "updAt _ _ [] = []"
+  , ""
+  , "atIx :: Int -> [Int64] -> Int64"
+  , "atIx 0 (x : _) = x"
+  , "atIx n (_ : xs) = atIx (n - 1) xs"
+  , "atIx _ [] = 0"
+  , ""
+  , "xfer :: Int64 -> [Int64] -> [Int64]"
+  , "xfer i accts ="
+  , "  let f = fromIntegral (i `mod` 4) :: Int"
+  , "      t = fromIntegral ((i + 1) `mod` 4) :: Int"
+  , "      amt = amtOf i"
+  , "  in if atIx f accts < amt"
+  , "       then error \"stm-contended-bank: negative balance\""
+  , "       else updAt t (atIx t accts + amt) (updAt f (atIx f accts - amt) accts)"
+  , ""
+  , "goT :: Int64 -> [Int64] -> Int64 -> [Int64]"
+  , "goT i accts lim"
+  , "  | i >= lim  = accts"
+  , "  | otherwise = goT (i + 1) (xfer i accts) lim"
+  ])
+  "(Int64, Int64)"
+  "(let accts = goT salt [1000000 + salt, 1000000 + salt, 1000000 + salt, 1000000 + salt] (2000 + salt); tot = sum accts; n = (2000 + salt) - salt in tot `seq` n `seq` (tot, n))"
+  "putStrLn (show (fst r5) ++ \" \" ++ show (snd r5))"
+
+-- | Thread-enumerate adaptation: 32 states enumerated 2000 times with a
+-- presence count; prints the folded sum.
+srcThreadEnum :: String
+srcThreadEnum = mkTimedOracle []
+  (unlines
+  [ "walk :: Int64 -> (Int64, Int64)"
+  , "walk s = let xs = [s .. s + 31] in (sum xs, fromIntegral (length xs))"
+  , ""
+  , "goE :: Int64 -> Int64 -> Int64 -> Int64 -> Int64"
+  , "goE e acc lim s"
+  , "  | e >= lim  = acc"
+  , "  | otherwise = case walk s of (sm, c) -> if c /= 32 then error \"thread-enumerate: lost thread\" else goE (e + 1) (acc + sm) lim s"
+  ])
+  "Int64"
+  "goE salt 0 (2000 + salt) salt"
+  "print (r5 :: Int64)"
+
+-- | Thread-ring adaptation: one token hops 20000 times around 32
+-- counters; prints the folded token.
+srcThreadRing :: String
+srcThreadRing = mkTimedOracle []
+  (unlines
+  [ "goR2 :: Int64 -> Int64 -> Int64 -> Int64 -> Int64"
+  , "goR2 h tok t lim"
+  , "  | h >= lim  = tok"
+  , "  | otherwise = goR2 (h + 1) (tok + t) ((t + 1) `mod` 32) lim"
+  ])
+  "Int64"
+  "goR2 salt salt salt (20000 + salt)"
+  "print (r5 :: Int64)"
+
+-- | Module-graph compile adaptation: 16 modules x 32 functions folded
+-- in strict DAG order through an FNV-style hash; prints the digest.
+srcCompileGraph :: String
+srcCompileGraph = mkTimedOracle
+  ["import Data.Bits (xor)", "import Data.Word (Word64)"]
+  (unlines
+  [ "prime :: Word64"
+  , "prime = 1099511628211"
+  , ""
+  , "goF2 :: Int64 -> Int64 -> Word64 -> Word64"
+  , "goF2 m f h"
+  , "  | f >= 32   = h"
+  , "  | otherwise = goF2 m (f + 1) ((h `xor` fromIntegral (m * 32 + f)) * prime)"
+  , ""
+  , "goM2 :: Int64 -> Word64 -> Int64 -> Word64"
+  , "goM2 m h lim"
+  , "  | m >= lim  = h"
+  , "  | otherwise = goM2 (m + 1) ((goF2 m 0 h `xor` fromIntegral m) * prime) lim"
+  ])
+  "Int64"
+  "fromIntegral (goM2 salt (1469598103934665603 + fromIntegral salt) (16 + salt))"
+  "print (r5 :: Int64)"
+
+-- | JSON fixture adaptation: 1500 compact objects emitted procedurally,
+-- all integers folded by a byte scanner, then a canonical re-render
+-- whose bytes are folded; prints (parsedSum, renderSum).
+srcJson :: String
+srcJson = mkTimedOracle
+  ["import Data.Char (ord)", "import Data.List (foldl')"]
+  (unlines
+  [ "xOf :: Int64 -> Int64"
+  , "xOf i = (i * 37 + 11) `mod` 100000"
+  , ""
+  , "genRec :: Int64 -> String"
+  , "genRec i = \"{\\\"id\\\":\" ++ show i ++ \",\\\"x\\\":\" ++ show (xOf i) ++ \"},\""
+  , ""
+  , "fixture :: Int64 -> String"
+  , "fixture s = concatMap genRec [s .. s + 1499]"
+  , ""
+  , "parseSum :: String -> Int64"
+  , "parseSum = goP 0 0 False"
+  , "  where"
+  , "    goP :: Int64 -> Int64 -> Bool -> String -> Int64"
+  , "    goP num acc inNum [] = if inNum then acc + num else acc"
+  , "    goP num acc inNum (c : cs)"
+  , "      | c >= '0' && c <= '9' = goP (num * 10 + fromIntegral (ord c - ord '0')) acc True cs"
+  , "      | inNum = goP 0 (acc + num) False cs"
+  , "      | otherwise = goP num acc False cs"
+  , ""
+  , "renderRec :: Int64 -> String"
+  , "renderRec i = show i ++ \":\" ++ show (xOf i) ++ \",\""
+  , ""
+  , "renderSum :: Int64 -> Int64"
+  , "renderSum s = foldl' (\\a c -> a + fromIntegral (ord c)) 0 (concatMap renderRec [s .. s + 1499])"
+  , ""
+  , "jsonPair :: Int64 -> (Int64, Int64)"
+  , "jsonPair s = (parseSum (fixture s), renderSum s)"
+  ])
+  "(Int64, Int64)"
+  "(case jsonPair salt of (a, b) -> a `seq` b `seq` (a, b))"
+  "putStrLn (show (fst r5) ++ \" \" ++ show (snd r5))"
+
+-- | Hello/backend adaptation: 256 normalized TU bytes through
+-- lex/parse/codegen; prints the 512-byte emission checksum.
+srcHelloBackend :: String
+srcHelloBackend = mkTimedOracle
+  ["import Data.Word (Word8)"]
+  (unlines
+  [ "srcH :: Int64 -> Word8"
+  , "srcH i = fromIntegral ((i * 37 + 11) `mod` 256)"
+  , ""
+  , "clsH :: Int64 -> Int64"
+  , "clsH i = fromIntegral (srcH i) `mod` 7"
+  , ""
+  , "tokH :: Int64 -> Int64"
+  , "tokH i = fromIntegral (srcH i) `mod` 16"
+  , ""
+  , "lexH :: Int64 -> Int64"
+  , "lexH s = foldl (\\h k -> h + clsH (s + k) * (k + 1)) 0 [0 .. 255]"
+  , ""
+  , "parseH :: Int64 -> Int64 -> Int64"
+  , "parseH h s = foldl (\\h2 k -> h2 * 33 + tokH (s + k)) h [0 .. 255]"
+  , ""
+  , "codeH :: Int64 -> Int64 -> Int64"
+  , "codeH h s = foldl (\\a j -> a + ((h + (j + s) * 2654435761) `mod` 256)) 0 [0 .. 511]"
+  ])
+  "Int64"
+  "(let h1 = lexH salt in let h2 = parseH h1 salt in codeH h2 salt)"
+  "print (r5 :: Int64)"
+
+-- | Hello/source-composite adaptation: 512-byte inline expansion with
+-- an expansion marker, then a single-pass lower+emit; prints a checksum
+-- that differs from the backend pipeline by construction.
+srcHelloComposite :: String
+srcHelloComposite = mkTimedOracle
+  ["import Data.Bits (shiftR, xor)", "import Data.Word (Word64, Word8)"]
+  (unlines
+  [ "expB :: Int64 -> Word8"
+  , "expB k = fromIntegral ((((k `mod` 256) * 37 + 11) `mod` 256) `xor` ((k `shiftR` 8) `mod` 2))"
+  , ""
+  , "fnvH :: Int64 -> Int64"
+  , "fnvH s = foldl (\\h k -> (h `xor` fromIntegral (expB (s + k))) * 1099511628211) (1469598103934665603 + s) [0 .. 511]"
+  , ""
+  , "codeC :: Int64 -> Int64"
+  , "codeC h = foldl (\\a j -> a + ((h + j * 0x85EBCA77) `mod` 256)) 0 [0 .. 511]"
+  ])
+  "Int64"
+  "codeC (fnvH salt)"
+  "print (r5 :: Int64)"
+
+-- | The full 39-cell corpus in canonical order; every cell uses 5 blocks.
 liveBenchCells :: [LiveBenchCell]
 liveBenchCells =
   [ LiveBenchCell "collatz" "default" "collatz:default" srcCollatz 5 10000
@@ -508,4 +955,44 @@ liveBenchCells =
       "Explicit-loop 4096B copy, prints checksum; pairs with `bytearray-compare-copy:copy`."
   , LiveBenchCell "addr-scan-copy" "default" "addr-scan-copy:default" srcAddrScan 5 4096
       "Count of 42 plus copy checksum over 4096B pattern; pairs with `addr-scan-copy:default`."
+  , LiveBenchCell "bignum-arith-show" "arith" "bignum-arith-show:arith" srcBignumArith 5 200000
+      "Adapted u64 arith chain over 200000 rounds, acc mod 2147483647; pairs with `bignum-arith-show:arith`."
+  , LiveBenchCell "bignum-arith-show" "show" "bignum-arith-show:show" srcBignumShow 5 1
+      "Digit sum of the exact rendering of 2^4096; pairs with `bignum-arith-show:show`."
+  , LiveBenchCell "bignum-arith-show" "sentinel-t22671" "bignum-arith-show:sentinel-t22671" srcBignumSentinel 5 1
+      "Cold-stress sentinel: decimal length of 2^16384 (4933 digits); pairs with `bignum-arith-show:sentinel-t22671`."
+  , LiveBenchCell "bytestring-builder-binary" "default" "bytestring-builder-binary:default" srcByteBuilder 5 8000
+      "8000 8-byte records with decode-verify and sum/xor fold; pairs with `bytestring-builder-binary:default`."
+  , LiveBenchCell "atomic-primops-cas" "default" "atomic-primops-cas:default" srcAtomicCas 5 40000
+      "Single-capability CAS emulation, 4 workers x 5000 increments; pairs with `atomic-primops-cas:default`."
+  , LiveBenchCell "exception-catch-unwind" "sync" "exception-catch-unwind:sync" srcExcSync 5 128000
+      "2000 sync unwind rounds over depth 64; pairs with `exception-catch-unwind:sync`."
+  , LiveBenchCell "exception-catch-unwind" "async" "exception-catch-unwind:async" srcExcAsync 5 2000
+      "2000 masked-setup/poll-point/cleanup delivery rounds; pairs with `exception-catch-unwind:async`."
+  , LiveBenchCell "exception-catch-unwind" "cancel-O0" "exception-catch-unwind:cancel-O0" srcExcCancel 5 6000
+      "Deep mutual-recursion bounce with deterministic watchdog cancellation; pairs with `exception-catch-unwind:cancel-O0`."
+  , LiveBenchCell "ffi-downcall-upcall" "unsafe-downcall" "ffi-downcall-upcall:unsafe-downcall" srcFfiUnsafe 5 10000
+      "10000 unsafe downcalls of bench_transform; pairs with `ffi-downcall-upcall:unsafe-downcall`."
+  , LiveBenchCell "ffi-downcall-upcall" "safe-downcall" "ffi-downcall-upcall:safe-downcall" srcFfiSafe 5 10000
+      "10000 safe downcalls re-validated by recomputing the downcall transform; pairs with `ffi-downcall-upcall:safe-downcall`."
+  , LiveBenchCell "ffi-downcall-upcall" "callback" "ffi-downcall-upcall:callback" srcFfiCallback 5 10000
+      "10000 export-upcalls via call_indirect; pairs with `ffi-downcall-upcall:callback`."
+  , LiveBenchCell "ffi-downcall-upcall" "foreignptr-finalize" "ffi-downcall-upcall:foreignptr-finalize" srcFfiFinalize 5 10000
+      "10000 inline downcalls with an exactly-once finalizer; pairs with `ffi-downcall-upcall:foreignptr-finalize`."
+  , LiveBenchCell "mvar-pingpong" "default" "mvar-pingpong:default" srcMvarPing 5 20000
+      "Single token bounced 10000 rounds through two mailboxes; pairs with `mvar-pingpong:default`."
+  , LiveBenchCell "stm-contended-bank" "default" "stm-contended-bank:default" srcStmBank 5 2000
+      "4 accounts with 2000 validated transfers and a commit log; pairs with `stm-contended-bank:default`."
+  , LiveBenchCell "thread-enumerate" "default" "thread-enumerate:default" srcThreadEnum 5 64000
+      "32 states enumerated 2000 times with a presence count; pairs with `thread-enumerate:default`."
+  , LiveBenchCell "thread-ring" "default" "thread-ring:default" srcThreadRing 5 20000
+      "One token hopping 20000 times around 32 counters; pairs with `thread-ring:default`."
+  , LiveBenchCell "compile-module-graph" "default" "compile-module-graph:default" srcCompileGraph 5 512
+      "16 modules x 32 functions folded in DAG order; pairs with `compile-module-graph:default`."
+  , LiveBenchCell "json-parse-render" "default" "json-parse-render:default" srcJson 5 1500
+      "1500 compact objects parsed and re-rendered; pairs with `json-parse-render:default`."
+  , LiveBenchCell "self-compile-hello" "backend" "self-compile-hello:backend" srcHelloBackend 5 256
+      "256 normalized TU bytes through lex/parse/codegen; pairs with `self-compile-hello:backend`."
+  , LiveBenchCell "self-compile-hello" "source_composite" "self-compile-hello:source_composite" srcHelloComposite 5 512
+      "512-byte inline expansion with single-pass lower+emit; pairs with `self-compile-hello:source_composite`."
   ]

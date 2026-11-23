@@ -341,7 +341,7 @@ dedupeMethods = go Map.empty
 -- signature, body returns the type default.
 stubMethod :: BindingPlan -> CilMethod
 stubMethod plan = CilMethod (bpEmit plan) (bpRet plan) (bpParams plan)
-  True True False True [] Nothing (stubBody (bpRet plan) ++ [IRet]) Nothing
+  True True False True [] Nothing (stubBody (bpRet plan) ++ [IRet]) Nothing False
 
 -- ------------------------------------------- Phase 2B pre-pass types
 
@@ -569,7 +569,7 @@ externalCallee home (Ast.AstExternal ident arity _ _ reps _) = do
       n = fromInteger arity :: Int
       params = [("arg" ++ show i, TObject) | i <- [1 .. n]]
       method = CilMethod stub ret params True True False
-        True [] Nothing (stubBody ret ++ [IRet]) Nothing
+        True [] Nothing (stubBody ret ++ [IRet]) Nothing False
   Right (key, Callee home stub stub (replicate n TObject) ret False, method)
 
 -- | Assembly Pap\/external pre-pass: deterministic integer codes for
@@ -2243,7 +2243,7 @@ defaultFor _ = [ILdNull]
 stubMethodFor :: (String, (CilType, [CilType])) -> CilMethod
 stubMethodFor (name, (ret, params)) =
   CilMethod name ret (zip paramNames params)
-    True True False True [] Nothing (defaultFor ret ++ [IRet]) Nothing
+    True True False True [] Nothing (defaultFor ret ++ [IRet]) Nothing False
   where
     paramNames = ["stub" ++ show i | i <- [1 .. length params]]
 
@@ -4412,7 +4412,7 @@ lowerPapApplyMethods targets =
     applyMethod k = do
       body <- dispatch k
       return (CilMethod (papApplyName k) TObject params True True
-        False True methodLocals Nothing (body ++ [ILdNull, IRet]) Nothing)
+        False True methodLocals Nothing (body ++ [ILdNull, IRet]) Nothing False)
       where
         params = ("pap", TObject)
           : [("x" ++ show i, TObject) | i <- [0 .. k - 1]]
@@ -5329,7 +5329,7 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
     -- False@ and argument 0 is the first parameter (no @this@).
     -- Residual typed stubs requested during lowering are appended.
     Right ((CilMethod (bpEmit plan) TObject [] True True False
-      True [] Nothing (finalCode ++ [IRet]) Nothing
+      True [] Nothing (finalCode ++ [IRet]) Nothing False
       : map stubMethodFor (Map.toList stubs)), used)
   Ast.AstBind _ (Ast.AstClosure _ _ _ _ cbody _ _) -> do
     let params = bpParams plan
@@ -5342,7 +5342,7 @@ lowerPlan codeRef papHost table conMap tyconMap lenient ctx paps exts extVals pl
         (body, methodLocals, stubs, used) <- execLower env (lowerExpr cbody)
         finalCode <- finishBody (bpRet plan) body
         Right ((CilMethod (bpEmit plan) (bpRet plan) params True True False
-          True methodLocals Nothing (finalCode ++ [IRet]) Nothing
+          True methodLocals Nothing (finalCode ++ [IRet]) Nothing False
           : map stubMethodFor (Map.toList stubs)), used)
   where
     mkEnv :: Map.Map String (Word32, CilType) -> Bool -> LEnv
@@ -5379,14 +5379,14 @@ lowerWorker codeRef papHost table conMap tyconMap lenient ctx paps exts extVals
         ]
       worker = CilMethod (bpEmitWorker plan) (bpRet plan) workerParams
         True True False True methodLocals Nothing (guard ++ finalCode ++ [IRet])
-        Nothing
+        Nothing False
       callSite = CallSite codeRef (bpEmitWorker plan) False []
         (bpRet plan) (map snd workerParams)
       forward = concatMap (\(idx, _) -> [ILdArg idx])
         (zip [0 ..] params) ++ [ILdcI4 0, ICall callSite]
   wrapCode <- finishBody (bpRet plan) (bpRet plan, forward)
   let wrapper = CilMethod (bpEmit plan) (bpRet plan) params True True False
-        True [] Nothing (wrapCode ++ [IRet]) Nothing
+        True [] Nothing (wrapCode ++ [IRet]) Nothing False
   Right ((worker : wrapper : map stubMethodFor (Map.toList stubs)), used)
 
 -- | Coerce a lowered body to the declared method return: identity,

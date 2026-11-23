@@ -60,6 +60,26 @@ data LiveKernel
   | LKExp3_8
   | LKAckermann
   | LKX2n1
+  | LKBignumArith
+  | LKBignumShow
+  | LKBignumSentinel
+  | LKByteBuilder
+  | LKAtomicCas
+  | LKExcSync
+  | LKExcAsync
+  | LKExcCancel
+  | LKFfiUnsafe
+  | LKFfiSafe
+  | LKFfiCallback
+  | LKFfiFinalize
+  | LKMvarPing
+  | LKStmBank
+  | LKThreadEnum
+  | LKThreadRing
+  | LKCompileGraph
+  | LKJson
+  | LKHelloBackend
+  | LKHelloComposite
   deriving (Eq, Show, Enum, Bounded)
 
 -- | Canonical live program name for each kernel.
@@ -95,6 +115,26 @@ liveKernelProgramName LKRfib = "nofib:rfib"
 liveKernelProgramName LKExp3_8 = "nofib:exp3_8"
 liveKernelProgramName LKAckermann = "nofib:ackermann"
 liveKernelProgramName LKX2n1 = "nofib:x2n1"
+liveKernelProgramName LKBignumArith = "bignum-arith-show:arith"
+liveKernelProgramName LKBignumShow = "bignum-arith-show:show"
+liveKernelProgramName LKBignumSentinel = "bignum-arith-show:sentinel-t22671"
+liveKernelProgramName LKByteBuilder = "bytestring-builder-binary:default"
+liveKernelProgramName LKAtomicCas = "atomic-primops-cas:default"
+liveKernelProgramName LKExcSync = "exception-catch-unwind:sync"
+liveKernelProgramName LKExcAsync = "exception-catch-unwind:async"
+liveKernelProgramName LKExcCancel = "exception-catch-unwind:cancel-O0"
+liveKernelProgramName LKFfiUnsafe = "ffi-downcall-upcall:unsafe-downcall"
+liveKernelProgramName LKFfiSafe = "ffi-downcall-upcall:safe-downcall"
+liveKernelProgramName LKFfiCallback = "ffi-downcall-upcall:callback"
+liveKernelProgramName LKFfiFinalize = "ffi-downcall-upcall:foreignptr-finalize"
+liveKernelProgramName LKMvarPing = "mvar-pingpong:default"
+liveKernelProgramName LKStmBank = "stm-contended-bank:default"
+liveKernelProgramName LKThreadEnum = "thread-enumerate:default"
+liveKernelProgramName LKThreadRing = "thread-ring:default"
+liveKernelProgramName LKCompileGraph = "compile-module-graph:default"
+liveKernelProgramName LKJson = "json-parse-render:default"
+liveKernelProgramName LKHelloBackend = "self-compile-hello:backend"
+liveKernelProgramName LKHelloComposite = "self-compile-hello:source_composite"
 
 -- | Fixed memory layout (also exported for the integrator).
 memIovsPtr, memNwrittenPtr, memClockPtr, memBufPtr, memArrayBase :: Word32
@@ -816,6 +856,483 @@ bernK gI =
 x0Word :: Integer
 x0Word = 0x123456789ABCDEF
 
+-- | Adapted bignum arith chain: acc = acc*C1 + r*C2 + C3 over 200000
+-- rounds (single-threaded adaptation of the multi-limb modular stress);
+-- result is acc mod 2147483647. Locals: acc(i64), r(i32).
+kBignumArith :: W
+kBignumArith =
+  c64 (6364136223846793005 + 0x9E3779B97F4A7C15) ++ st 0
+    ++ c32 0 ++ st 1 ++ blk btV [lop btV
+      [ g 0 ++ c64 6364136223846793005 ++ [0x7E]
+          ++ g 1 ++ [0xAD] ++ c64 1442695040888963407 ++ [0x7E]
+          ++ c64 0x9E3779B97F4A7C15 ++ [0x7C] ++ [0x7C] ++ st 0
+          ++ g 1 ++ c32 1 ++ [0x6A] ++ te 1 ++ c32 200000 ++ [0x48] ++ bri 0
+      ]]
+    ++ g 0 ++ c64 2147483647 ++ [0x82]
+
+-- | Decimal digits of 2^bit (bit a multiple of 32) over n u32 limbs at
+-- @memArrayBase@: repeated divide-by-10 from the top limb; leaves
+-- (digitCount, digitSum). Locals: count,sum,rem(i64), i,z(i32), cur(i64).
+kShowPow2 :: Integer -> Integer -> W
+kShowPow2 n top =
+  c32 0 ++ st 3 ++ blk btV [lop btV
+    [ g 3 ++ c32 n ++ [0x4E] ++ bri 1
+        ++ c32 aArr ++ g 3 ++ c32 4 ++ [0x6C] ++ [0x6A] ++ c32 0 ++ st32 0
+        ++ g 3 ++ c32 1 ++ [0x6A] ++ st 3 ++ br 0
+    ]]
+    ++ c32 (aArr + top * 4) ++ c32 1 ++ st32 0
+    ++ c64 0 ++ st 0 ++ c64 0 ++ st 1
+    ++ blk btV [lop btV
+      [ c32 1 ++ st 4 ++ c32 0 ++ st 3 ++ blk btV [lop btV
+          [ g 3 ++ c32 n ++ [0x4E] ++ bri 1
+              ++ c32 aArr ++ g 3 ++ c32 4 ++ [0x6C] ++ [0x6A] ++ ld32 0
+              ++ eif btV [c32 0 ++ st 4] []
+              ++ g 3 ++ c32 1 ++ [0x6A] ++ st 3 ++ br 0
+          ]]
+        ++ g 4 ++ bri 1
+        ++ c64 0 ++ st 2 ++ c32 n ++ c32 1 ++ [0x6B] ++ st 3 ++ blk btV [lop btV
+          [ g 3 ++ c32 0 ++ [0x48] ++ bri 1
+              ++ c32 aArr ++ g 3 ++ c32 4 ++ [0x6C] ++ [0x6A] ++ ld32 0 ++ [0xAD]
+              ++ g 2 ++ c64 0x100000000 ++ [0x7E] ++ [0x7C] ++ st 5
+              ++ g 5 ++ c64 10 ++ [0x82] ++ st 2
+              ++ c32 aArr ++ g 3 ++ c32 4 ++ [0x6C] ++ [0x6A]
+              ++ g 5 ++ c64 10 ++ [0x80] ++ [0xA7] ++ st32 0
+              ++ g 3 ++ c32 1 ++ [0x6B] ++ st 3 ++ br 0
+          ]]
+        ++ g 0 ++ c64 1 ++ [0x7C] ++ st 0
+        ++ g 1 ++ g 2 ++ [0x7C] ++ st 1
+        ++ br 0
+      ]]
+    ++ g 0 ++ g 1
+
+-- | Bytestring builder adaptation: 8000 8-byte records (u32 LE id plus
+-- 4 seeded payload bytes), a decode-verify pass, then a sum/xor fold;
+-- leaves (sum, xor). Locals: i(i32), sum,xor,w(i64), p,v(i32).
+kByteBuilder :: W
+kByteBuilder =
+  c32 0 ++ st 0 ++ blk btV [lop btV
+    [ g 0 ++ c32 8000 ++ [0x4E] ++ bri 1
+        ++ g 0 ++ [0xAD] ++ c64 2654435761 ++ [0x7E] ++ c64 1013904223 ++ [0x7C] ++ st 3
+        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ g 3 ++ [0xA7] ++ st32 0
+        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 4 ++ [0x6A]
+        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 251 ++ [0x70] ++ st8 0
+        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 5 ++ [0x6A]
+        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 101 ++ [0x6A] ++ c32 251 ++ [0x70] ++ st8 0
+        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 6 ++ [0x6A]
+        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 202 ++ [0x6A] ++ c32 251 ++ [0x70] ++ st8 0
+        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 7 ++ [0x6A]
+        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 303 ++ [0x6A] ++ c32 251 ++ [0x70] ++ st8 0
+        ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+    ]]
+    ++ c32 0 ++ st 0 ++ blk btV [lop btV
+      [ g 0 ++ c32 8000 ++ [0x4E] ++ bri 1
+          ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ ld32 0
+          ++ g 0 ++ c32 2654435761 ++ [0x6C] ++ c32 1013904223 ++ [0x6A]
+          ++ [0x46] ++ eif btV [] [[0x00]]
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+      ]]
+    ++ c64 0 ++ st 1 ++ c64 0 ++ st 2 ++ c32 0 ++ st 4 ++ blk btV [lop btV
+      [ g 4 ++ c32 64000 ++ [0x4E] ++ bri 1
+          ++ c32 aArr ++ g 4 ++ [0x6A] ++ ld8u 0 ++ st 5
+          ++ g 1 ++ g 5 ++ [0xAD] ++ [0x7C] ++ st 1
+          ++ g 2 ++ g 5 ++ [0xAD] ++ [0x85] ++ st 2
+          ++ g 4 ++ c32 1 ++ [0x6A] ++ st 4 ++ br 0
+      ]]
+    ++ g 1 ++ g 2
+
+-- | Single-capability CAS emulation: 4 workers x 5000 increments; each
+-- op does a CAS-load/add/store plus a fetch-add, with a deterministic
+-- synthetic-collision retry path ((r*4+w) mod 11). Locals:
+-- cell(i64), r,w(i32), retries(i64, diagnostic), old(i64).
+kAtomicCas :: W
+kAtomicCas =
+  c64 0 ++ st 0 ++ c64 0 ++ st 3
+    ++ c32 0 ++ st 1 ++ blk btV [lop btV
+      [ g 1 ++ c32 5000 ++ [0x4E] ++ bri 1
+          ++ c32 0 ++ st 2 ++ blk btV [lop btV
+            [ g 2 ++ c32 4 ++ [0x4E] ++ bri 1
+                ++ g 0 ++ st 4
+                ++ g 1 ++ c32 4 ++ [0x6C] ++ g 2 ++ [0x6A] ++ c32 11 ++ [0x70]
+                ++ eif btV [g 3 ++ c64 1 ++ [0x7C] ++ st 3 ++ g 0 ++ st 4] []
+                ++ g 4 ++ c64 1 ++ [0x7C] ++ st 0
+                ++ g 0 ++ c64 1 ++ [0x7C] ++ st 0
+                ++ g 2 ++ c32 1 ++ [0x6A] ++ st 2 ++ br 0
+            ]]
+          ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+      ]]
+    ++ g 0
+
+-- | Synchronous unwind: frame(k) returns -1 at the throw point and each
+-- unwinding frame decrements; the boundary negates. Locals: r(i64).
+syncFrame :: Integer -> W
+syncFrame self =
+  g 0 ++ [0x50] ++ eif bt64 [c64 (-1)]
+    [ g 0 ++ c64 1 ++ [0x7D] ++ cal self ++ st 1
+        ++ g 1 ++ c64 0 ++ [0x53] ++ eif bt64 [g 1 ++ c64 1 ++ [0x7D]] [c64 0]
+    ]
+
+-- | 2000 sync rounds over depth 64; result is 128000.
+-- Locals: acc(i64), r(i32).
+kExcSync :: W
+kExcSync =
+  c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ blk btV [lop btV
+    [ g 1 ++ c32 2000 ++ [0x4E] ++ bri 1
+        ++ g 0 ++ c64 0 ++ c64 64 ++ cal 5 ++ c64 1 ++ [0x7C] ++ [0x7D] ++ [0x7C] ++ st 0
+        ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+    ]]
+    ++ g 0
+
+-- | Async-delivery adaptation: 2000 masked-setup/poll-point/cleanup
+-- rounds; each delivers exactly once at its safe point. Locals:
+-- acc,mask,pend,res(i64), r(i32).
+kExcAsync :: W
+kExcAsync =
+  c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ c64 0 ++ st 2 ++ blk btV [lop btV
+    [ g 1 ++ c32 2000 ++ [0x4E] ++ bri 1
+        ++ g 2 ++ c64 1 ++ [0x7C] ++ st 2 ++ g 2 ++ c64 1 ++ [0x7D] ++ st 2
+        ++ c64 1 ++ st 3
+        ++ g 3 ++ c64 1 ++ [0x51] ++ eif bt64 [c64 0 ++ st 3 ++ c64 1] [c64 0] ++ st 4
+        ++ g 0 ++ g 4 ++ [0x7C] ++ st 0
+        ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+    ]]
+    ++ g 0
+
+-- | Deep mutual-recursion bounce with deterministic cancellation: even
+-- and odd bounce a countdown from 8000; once 6000 steps elapse the
+-- watchdog code unwinds through every frame. Locals: s1,r(i64).
+kBounce :: Integer -> W
+kBounce other =
+  g 0 ++ [0x50] ++ eif bt64 [g 1]
+    [ g 1 ++ c64 1 ++ [0x7C] ++ st 2
+        ++ g 2 ++ c64 6000 ++ [0x59] ++ eif bt64 [c64 0 ++ g 2 ++ [0x7D]]
+          [ g 0 ++ c64 1 ++ [0x7D] ++ g 2 ++ cal other ++ st 3
+              ++ g 3 ++ c64 0 ++ [0x53] ++ eif bt64 [g 3] [g 3 ++ c64 1 ++ [0x7C]]
+          ]
+    ]
+
+-- | Unsigned downcall transform mirroring bench_transform:
+-- (x*2654435761 + 1013904223) mod 2^32.
+kTransform :: W
+kTransform =
+  g 0 ++ c64 2654435761 ++ [0x7E] ++ c64 1013904223 ++ [0x7C]
+    ++ c64 0xFFFFFFFF ++ [0x83]
+
+-- | 10000 unsafe downcalls; result is the wrapped accumulator.
+-- Locals: acc(i64), i(i32).
+kFfiUnsafe :: W
+kFfiUnsafe =
+  c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ blk btV [lop btV
+    [ g 1 ++ c32 10000 ++ [0x4E] ++ bri 1
+        ++ g 0 ++ g 1 ++ [0xAD] ++ cal 5 ++ [0x7C] ++ st 0
+        ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+    ]]
+    ++ g 0
+
+-- | 10000 safe downcalls: each result is re-validated by recomputing
+-- the downcall transform and traps on mismatch; same accumulator.
+-- Locals: acc,r,chk(i64), i(i32).
+kFfiSafe :: W
+kFfiSafe =
+  c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ blk btV [lop btV
+    [ g 1 ++ c32 10000 ++ [0x4E] ++ bri 1
+        ++ g 1 ++ [0xAD] ++ cal 5 ++ st 2
+        ++ g 1 ++ [0xAD] ++ cal 5 ++ st 3
+        ++ g 3 ++ g 2 ++ [0x51] ++ eif btV [] [[0x00]]
+        ++ g 0 ++ g 2 ++ [0x7C] ++ st 0
+        ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+    ]]
+    ++ g 0
+
+-- | Export-upcall stand-in called through the funcref table:
+-- (x*5 + 11) mod 2^32.
+kHsCallback :: W
+kHsCallback =
+  g 0 ++ c64 5 ++ [0x7E] ++ c64 11 ++ [0x7C] ++ c64 0xFFFFFFFF ++ [0x83]
+
+-- | 10000 upcalls via call_indirect; result is the wrapped accumulator.
+-- Locals: acc(i64), i(i32).
+kFfiCallback :: W
+kFfiCallback =
+  c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ blk btV [lop btV
+    [ g 1 ++ c32 10000 ++ [0x4E] ++ bri 1
+        ++ g 0 ++ g 1 ++ [0xAD] ++ c32 0 ++ ci 5 0 ++ [0x7C] ++ st 0
+        ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+    ]]
+    ++ g 0
+
+-- | Foreign-pointer finalizer adaptation: one pinned slot, 10000 inline
+-- downcalls, then the finalizer runs exactly once (traps otherwise);
+-- result is total + seed. Locals: total(i64), i(i32), fin(i64).
+kFfiFinalize :: W
+kFfiFinalize =
+  c32 aArr ++ c64 0x46505F534C4F5431 ++ st64 0
+    ++ c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ blk btV [lop btV
+      [ g 1 ++ c32 10000 ++ [0x4E] ++ bri 1
+          ++ g 1 ++ [0xAD] ++ c64 2654435761 ++ [0x7E] ++ c64 1013904223 ++ [0x7C]
+          ++ c64 0xFFFFFFFF ++ [0x83] ++ st 3
+          ++ c32 aArr ++ g 1 ++ [0xAD] ++ st64 0
+          ++ g 0 ++ g 3 ++ [0x7C] ++ st 0
+          ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+      ]]
+    ++ c64 1 ++ st 2
+    ++ g 2 ++ c64 1 ++ [0x51] ++ eif btV [] [[0x00]]
+    ++ g 0
+
+-- | MVar ping-pong adaptation: two mailbox cells bounce one token for
+-- 10000 rounds with +1 per transfer; result is seed + 20000.
+-- Locals: token(i64), r(i32).
+kMvarPing :: W
+kMvarPing =
+  c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ blk btV [lop btV
+    [ g 1 ++ c32 10000 ++ [0x4E] ++ bri 1
+        ++ c32 aArr ++ g 0 ++ st64 0
+        ++ c32 aArr ++ ld64 0 ++ c64 1 ++ [0x7C] ++ st 0
+        ++ c32 (aArr + 8) ++ g 0 ++ st64 0
+        ++ c32 (aArr + 8) ++ ld64 0 ++ c64 1 ++ [0x7C] ++ st 0
+        ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+    ]]
+    ++ g 0
+
+-- | Contended-bank adaptation: 4 accounts of 1000000, 2000 validated
+-- transfers with an in-memory commit log; leaves (total, applied).
+-- Locals: i,from,to(i32), amt,bal,applied(i64).
+kStmBank :: W
+kStmBank =
+  c32 0 ++ st 0 ++ blk btV [lop btV
+    [ g 0 ++ c32 4 ++ [0x4E] ++ bri 1
+        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c64 1000000 ++ st64 0
+        ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+    ]]
+    ++ c64 0 ++ st 5 ++ c32 0 ++ st 0 ++ blk btV [lop btV
+      [ g 0 ++ c32 2000 ++ [0x4E] ++ bri 1
+          ++ g 0 ++ c32 4 ++ [0x70] ++ st 1
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ c32 4 ++ [0x70] ++ st 2
+          ++ g 0 ++ [0xAD] ++ c64 2654435761 ++ [0x7E] ++ c64 100 ++ [0x82]
+          ++ c64 1 ++ [0x7C] ++ st 3
+          ++ c32 aArr ++ g 1 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ ld64 0 ++ st 4
+          ++ g 4 ++ g 3 ++ [0x59] ++ eif btV [] [[0x00]]
+          ++ c32 aArr ++ g 1 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ g 4 ++ g 3 ++ [0x7D] ++ st64 0
+          ++ c32 aArr ++ g 2 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ ld64 0 ++ st 4
+          ++ c32 aArr ++ g 2 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ g 4 ++ g 3 ++ [0x7C] ++ st64 0
+          ++ c32 (aArr + 32) ++ g 0 ++ c32 24 ++ [0x6C] ++ [0x6A]
+          ++ g 1 ++ [0xAD] ++ st64 0
+          ++ c32 (aArr + 32) ++ g 0 ++ c32 24 ++ [0x6C] ++ [0x6A] ++ c32 8 ++ [0x6A]
+          ++ g 2 ++ [0xAD] ++ st64 0
+          ++ c32 (aArr + 32) ++ g 0 ++ c32 24 ++ [0x6C] ++ [0x6A] ++ c32 16 ++ [0x6A]
+          ++ g 3 ++ st64 0
+          ++ g 5 ++ c64 1 ++ [0x7C] ++ st 5
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+      ]]
+    ++ c32 aArr ++ ld64 0 ++ c32 (aArr + 8) ++ ld64 0 ++ [0x7C]
+    ++ c32 (aArr + 16) ++ ld64 0 ++ [0x7C] ++ c32 (aArr + 24) ++ ld64 0 ++ [0x7C]
+    ++ g 5
+
+-- | Thread-enumerate adaptation: 32 states enumerated 2000 times with a
+-- per-pass presence count (traps unless all 32 are seen); result is the
+-- folded sum. Locals: i,c,j(i32), acc,s(i64).
+kThreadEnum :: W
+kThreadEnum =
+  c32 0 ++ st 0 ++ blk btV [lop btV
+    [ g 0 ++ c32 32 ++ [0x4E] ++ bri 1
+        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ g 0 ++ [0xAD] ++ st64 0
+        ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+    ]]
+    ++ c64 0 ++ st 2 ++ c32 0 ++ st 0 ++ blk btV [lop btV
+      [ g 0 ++ c32 2000 ++ [0x4E] ++ bri 1
+          ++ c64 0 ++ st 3 ++ c32 0 ++ st 1 ++ c32 0 ++ st 4
+          ++ blk btV [lop btV
+            [ g 4 ++ c32 32 ++ [0x4E] ++ bri 1
+                ++ g 3 ++ c32 aArr ++ g 4 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ ld64 0 ++ [0x7C] ++ st 3
+                ++ g 4 ++ c32 1 ++ [0x6A] ++ st 4
+                ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+            ]]
+          ++ g 1 ++ c32 32 ++ [0x46] ++ eif btV [] [[0x00]]
+          ++ g 2 ++ g 3 ++ [0x7C] ++ st 2
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+      ]]
+    ++ g 2
+
+-- | Thread-ring adaptation: one token hops 20000 times around 32
+-- per-thread counters; result is the folded token. Locals:
+-- token(i64), h,t(i32).
+kThreadRing :: W
+kThreadRing =
+  c32 0 ++ st 1 ++ blk btV [lop btV
+    [ g 1 ++ c32 32 ++ [0x4E] ++ bri 1
+        ++ c32 aArr ++ g 1 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c64 0 ++ st64 0
+        ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+    ]]
+    ++ c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ c32 0 ++ st 2 ++ blk btV [lop btV
+      [ g 1 ++ c32 20000 ++ [0x4E] ++ bri 1
+          ++ g 0 ++ g 2 ++ [0xAD] ++ [0x7C] ++ st 0
+          ++ c32 aArr ++ g 2 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ ld64 0 ++ st 3
+          ++ c32 aArr ++ g 2 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ g 3 ++ c64 1 ++ [0x7C] ++ st64 0
+          ++ g 2 ++ c32 1 ++ [0x6A] ++ c32 31 ++ [0x71] ++ st 2
+          ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+      ]]
+    ++ g 0
+
+-- | Module-graph compile adaptation: 16 modules x 32 functions folded in
+-- strict DAG order through an FNV-style hash with a per-module link
+-- step. Locals: h(i64), m,f(i32).
+kCompileGraph :: W
+kCompileGraph =
+  c64 0x14650FB0739D0383 ++ st 0
+    ++ c32 0 ++ st 1 ++ blk btV [lop btV
+      [ g 1 ++ c32 16 ++ [0x4E] ++ bri 1
+          ++ c32 0 ++ st 2 ++ blk btV [lop btV
+            [ g 2 ++ c32 32 ++ [0x4E] ++ bri 1
+                ++ g 0 ++ g 1 ++ c32 32 ++ [0x6C] ++ g 2 ++ [0x6A] ++ [0xAD] ++ [0x85]
+                ++ c64 1099511628211 ++ [0x7E] ++ st 0
+                ++ g 2 ++ c32 1 ++ [0x6A] ++ st 2 ++ br 0
+            ]]
+          ++ g 0 ++ g 1 ++ [0xAD] ++ [0x85] ++ c64 1099511628211 ++ [0x7E] ++ st 0
+          ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+      ]]
+    ++ g 0
+
+-- | Unsigned decimal emitter: writes v in base 10 (no leading zeros)
+-- at [p], returns the end pointer. Clobbers locals d,v(i64).
+emitDec :: Integer -> Integer -> Integer -> Integer -> W
+emitDec p v d t =
+  c64 1 ++ st d
+    ++ blk btV [lop btV
+      [ g v ++ g d ++ [0x80] ++ c64 10 ++ [0x54] ++ bri 1
+          ++ g d ++ c64 10 ++ [0x7E] ++ st d ++ br 0
+      ]]
+    ++ blk btV [lop btV
+      [ g v ++ g d ++ [0x80] ++ [0xA7] ++ st t
+          ++ g p ++ c32 48 ++ g t ++ [0x6A] ++ st8 0
+          ++ g p ++ c32 1 ++ [0x6A] ++ st p
+          ++ g v ++ g d ++ [0x82] ++ st v
+          ++ g d ++ c64 10 ++ [0x80] ++ st d
+          ++ g d ++ [0x50] ++ bri 1 ++ br 0
+      ]]
+    ++ g p
+
+-- | JSON fixture adaptation: 1500 compact objects emitted procedurally,
+-- all integers folded by a byte scanner, then a canonical re-render
+-- whose bytes are folded; leaves (parsedSum, renderSum). Locals:
+-- i,p(i32), x,sum,rsum(i64), b,num,flag(i32), end(i32), plus emitDec's
+-- p,v,d,t mapped to locals 8..11.
+kJson :: W
+kJson =
+  c32 aArr ++ st 1 ++ c32 0 ++ st 0 ++ blk btV [lop btV
+    [ g 0 ++ c32 1500 ++ [0x4E] ++ bri 1
+        ++ g 1 ++ c32 0x7B ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x22 ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x69 ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x64 ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x22 ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x3A ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 0 ++ [0xAD] ++ st 9 ++ g 1 ++ st 8 ++ emitDec 8 9 10 11 ++ st 1
+        ++ g 1 ++ c32 0x2C ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x22 ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x78 ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x22 ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x3A ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 11 ++ [0x6A] ++ c32 100000 ++ [0x70] ++ [0xAD] ++ st 9
+        ++ g 1 ++ st 8 ++ emitDec 8 9 10 11 ++ st 1
+        ++ g 1 ++ c32 0x7D ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 1 ++ c32 0x2C ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+        ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+    ]]
+    ++ g 1 ++ st 12
+    ++ c64 0 ++ st 4 ++ c64 0 ++ st 5 ++ c32 0 ++ st 6 ++ c32 aArr ++ st 7
+    ++ blk btV [lop btV
+      [ g 7 ++ g 12 ++ [0x4E] ++ bri 1
+          ++ g 7 ++ ld8u 0 ++ st 2
+          ++ g 2 ++ c32 48 ++ [0x4E] ++ g 2 ++ c32 57 ++ [0x4D] ++ [0x71]
+          ++ eif btV
+            [ g 5 ++ c64 10 ++ [0x7E] ++ g 2 ++ [0xAD]
+                ++ c64 48 ++ [0x7D] ++ [0x7C] ++ st 5
+                ++ c32 1 ++ st 6
+            ]
+            [ g 6 ++ eif btV [g 4 ++ g 5 ++ [0x7C] ++ st 4 ++ c64 0 ++ st 5 ++ c32 0 ++ st 6] []
+            ]
+          ++ g 7 ++ c32 1 ++ [0x6A] ++ st 7 ++ br 0
+      ]]
+    ++ g 6 ++ eif btV [g 4 ++ g 5 ++ [0x7C] ++ st 4] []
+    ++ c32 (aArr + 0x8000) ++ st 1 ++ c32 0 ++ st 0 ++ blk btV [lop btV
+      [ g 0 ++ c32 1500 ++ [0x4E] ++ bri 1
+          ++ g 0 ++ [0xAD] ++ st 9 ++ g 1 ++ st 8 ++ emitDec 8 9 10 11 ++ st 1
+          ++ g 1 ++ c32 0x3A ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+          ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 11 ++ [0x6A] ++ c32 100000 ++ [0x70] ++ [0xAD] ++ st 9
+          ++ g 1 ++ st 8 ++ emitDec 8 9 10 11 ++ st 1
+          ++ g 1 ++ c32 0x2C ++ st8 0 ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+      ]]
+    ++ g 1 ++ st 12
+    ++ c64 0 ++ st 5 ++ c32 (aArr + 0x8000) ++ st 7 ++ blk btV [lop btV
+      [ g 7 ++ g 12 ++ [0x4E] ++ bri 1
+          ++ g 5 ++ g 7 ++ ld8u 0 ++ [0xAD] ++ [0x7C] ++ st 5
+          ++ g 7 ++ c32 1 ++ [0x6A] ++ st 7 ++ br 0
+      ]]
+    ++ g 4 ++ g 5
+
+-- | Hello/backend adaptation: 256 normalized TU bytes through
+-- lex/parse/codegen; result is the 512-byte emission checksum.
+-- Locals: i(i32), h1,h2,sum(i64), j(i32).
+kHelloBackend :: W
+kHelloBackend =
+  c32 0 ++ st 0 ++ blk btV [lop btV
+    [ g 0 ++ c32 256 ++ [0x4E] ++ bri 1
+        ++ c32 aArr ++ g 0 ++ [0x6A]
+        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 11 ++ [0x6A] ++ c32 255 ++ [0x71] ++ st8 0
+        ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+    ]]
+    ++ c64 0 ++ st 1 ++ c32 0 ++ st 0 ++ blk btV [lop btV
+      [ g 0 ++ c32 256 ++ [0x4E] ++ bri 1
+          ++ g 1 ++ c32 aArr ++ g 0 ++ [0x6A] ++ ld8u 0 ++ c32 7 ++ [0x70]
+          ++ [0xAD] ++ g 0 ++ [0xAD] ++ c64 1 ++ [0x7C] ++ [0x7E] ++ [0x7C] ++ st 1
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+      ]]
+    ++ g 1 ++ st 2 ++ c32 0 ++ st 0 ++ blk btV [lop btV
+      [ g 0 ++ c32 256 ++ [0x4E] ++ bri 1
+          ++ g 2 ++ c64 33 ++ [0x7E]
+          ++ c32 aArr ++ g 0 ++ [0x6A] ++ ld8u 0 ++ c32 15 ++ [0x71] ++ [0xAD]
+          ++ [0x7C] ++ st 2
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+      ]]
+    ++ c64 0 ++ st 3 ++ c32 0 ++ st 4 ++ blk btV [lop btV
+      [ g 4 ++ c32 512 ++ [0x4E] ++ bri 1
+          ++ g 2 ++ g 4 ++ [0xAD] ++ c64 2654435761 ++ [0x7E] ++ [0x7C] ++ c64 255 ++ [0x83] ++ st 5
+          ++ c32 (aArr + 256) ++ g 4 ++ [0x6A] ++ g 5 ++ [0xA7] ++ st8 0
+          ++ g 3 ++ g 5 ++ [0x7C] ++ st 3
+          ++ g 4 ++ c32 1 ++ [0x6A] ++ st 4 ++ br 0
+      ]]
+    ++ g 3
+
+-- | Hello/source-composite adaptation: 512-byte inline expansion with an
+-- expansion marker, then a single-pass lower+emit; result differs from
+-- the backend pipeline by construction. Locals: k(i32), acc(i64),
+-- j(i32), cd(i64).
+kHelloComposite :: W
+kHelloComposite =
+  c32 0 ++ st 0 ++ blk btV [lop btV
+    [ g 0 ++ c32 512 ++ [0x4E] ++ bri 1
+        ++ c32 (aArr + 256) ++ g 0 ++ [0x6A]
+        ++ g 0 ++ c32 255 ++ [0x71] ++ c32 37 ++ [0x6C] ++ c32 11 ++ [0x6A]
+        ++ c32 255 ++ [0x71] ++ g 0 ++ c32 8 ++ [0x75] ++ c32 1 ++ [0x71] ++ [0x73]
+        ++ st8 0
+        ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+    ]]
+    ++ c64 0x14650FB0739D0383 ++ st 1
+    ++ c32 0 ++ st 0 ++ blk btV [lop btV
+      [ g 0 ++ c32 512 ++ [0x4E] ++ bri 1
+          ++ g 1 ++ c32 (aArr + 256) ++ g 0 ++ [0x6A] ++ ld8u 0 ++ [0xAD] ++ [0x85]
+          ++ c64 1099511628211 ++ [0x7E] ++ st 1
+          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
+      ]]
+    ++ c64 0 ++ st 3
+    ++ c32 0 ++ st 2 ++ blk btV [lop btV
+      [ g 2 ++ c32 512 ++ [0x4E] ++ bri 1
+          ++ g 3 ++ g 1 ++ g 2 ++ [0xAD] ++ c64 0x85EBCA77 ++ [0x7E] ++ [0x7C]
+          ++ c64 255 ++ [0x83] ++ [0x7C] ++ st 3
+          ++ g 2 ++ c32 1 ++ [0x6A] ++ st 2 ++ br 0
+      ]]
+    ++ g 3
+
 -- | Complete standalone WASI module for a kernel.
 liveProgram :: LiveKernel -> BS.ByteString
 liveProgram LKCollatz = stdMod tK1 [] kCollatz [0x7E, 0x7E, 0x7E, 0x7E] [] 1 Nothing []
@@ -866,6 +1383,35 @@ liveProgram LKAckermann = stdMod tK1 [tH2] (c64 3 ++ c64 6 ++ cal 5) [] [(5, [],
 liveProgram LKX2n1 =
   stdMod tK1 [] (iter1e6 (c64 1 ++ st 0) (g 0 ++ g 0 ++ [0x7C] ++ c64 1 ++ [0x7C] ++ st 0))
     [0x7E, 0x7E, 0x7F] [] 1 Nothing []
+liveProgram LKBignumArith = stdMod tK1 [] kBignumArith [0x7E, 0x7F] [] 1 Nothing []
+liveProgram LKBignumShow = stdMod tK1 [] (kShowPow2 160 128 ++ st 1 ++ [0x1A] ++ g 1) [0x7E, 0x7E, 0x7E, 0x7F, 0x7F, 0x7E] [] 1 Nothing []
+liveProgram LKBignumSentinel =
+  stdMod tK1 [] (kShowPow2 576 512 ++ [0x1A]) [0x7E, 0x7E, 0x7E, 0x7F, 0x7F, 0x7E] [] 1 Nothing []
+liveProgram LKByteBuilder = stdMod tK2 [] kByteBuilder [0x7F, 0x7E, 0x7E, 0x7E, 0x7F, 0x7F] [] 2 Nothing []
+liveProgram LKAtomicCas = stdMod tK1 [] kAtomicCas [0x7E, 0x7F, 0x7F, 0x7E, 0x7E] [] 1 Nothing []
+liveProgram LKExcSync =
+  stdMod tK1 [tH1] kExcSync [0x7E, 0x7F] [(5, [0x7E], syncFrame 5)] 1 Nothing []
+liveProgram LKExcAsync = stdMod tK1 [] kExcAsync [0x7E, 0x7F, 0x7E, 0x7E, 0x7E] [] 1 Nothing []
+liveProgram LKExcCancel =
+  stdMod tK1 [tH2, tH2] (c64 0 ++ c64 8000 ++ c64 0 ++ cal 5 ++ [0x7D]) []
+    [(5, [0x7E, 0x7E], kBounce 6), (6, [0x7E, 0x7E], kBounce 5)] 1 Nothing []
+liveProgram LKFfiUnsafe =
+  stdMod tK1 [tH1] kFfiUnsafe [0x7E, 0x7F] [(5, [], kTransform)] 1 Nothing []
+liveProgram LKFfiSafe =
+  stdMod tK1 [tH1] kFfiSafe [0x7E, 0x7F, 0x7E, 0x7E] [(5, [], kTransform)] 1 Nothing []
+liveProgram LKFfiCallback =
+  stdMod tK1 [tH1] kFfiCallback [0x7E, 0x7F] [(5, [], kHsCallback)] 1 (Just 5) []
+liveProgram LKFfiFinalize = stdMod tK1 [] kFfiFinalize [0x7E, 0x7F, 0x7E, 0x7E] [] 1 Nothing []
+liveProgram LKMvarPing = stdMod tK1 [] kMvarPing [0x7E, 0x7F] [] 1 Nothing []
+liveProgram LKStmBank = stdMod tK2 [] kStmBank [0x7F, 0x7F, 0x7F, 0x7E, 0x7E, 0x7E] [] 2 Nothing []
+liveProgram LKThreadEnum = stdMod tK1 [] kThreadEnum [0x7F, 0x7F, 0x7E, 0x7E, 0x7F] [] 1 Nothing []
+liveProgram LKThreadRing = stdMod tK1 [] kThreadRing [0x7E, 0x7F, 0x7F, 0x7E] [] 1 Nothing []
+liveProgram LKCompileGraph = stdMod tK1 [] kCompileGraph [0x7E, 0x7F, 0x7F] [] 1 Nothing []
+liveProgram LKJson =
+  stdMod tK2 [] kJson [0x7F, 0x7F, 0x7F, 0x7E, 0x7E, 0x7E, 0x7F, 0x7F, 0x7F, 0x7E, 0x7E, 0x7F, 0x7F]
+    [] 2 Nothing []
+liveProgram LKHelloBackend = stdMod tK1 [] kHelloBackend [0x7F, 0x7E, 0x7E, 0x7E, 0x7F, 0x7E] [] 1 Nothing []
+liveProgram LKHelloComposite = stdMod tK1 [] kHelloComposite [0x7F, 0x7E, 0x7F, 0x7E] [] 1 Nothing []
 
 -- | @(lib.wasm, app.wasm)@: lib exports lib_add/lib_square with no
 -- imports; app imports them as @lib.*@ plus WASI fd_write and prints
