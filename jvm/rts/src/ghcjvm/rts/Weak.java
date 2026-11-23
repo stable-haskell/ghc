@@ -210,8 +210,18 @@ public final class Weak {
    * allocated on the first {@link #addC}: pure Haskell weaks and {@code
    * mkWeakNoFinalizer#} / {@code PlainForeignPtr} allocations never pay for
    * an {@code ArrayDeque} plus its {@code Object[16]} table.
+   *
+   * <p>W29AN: the lone finalizer lives in {@link #singleC} with no deque at
+   * all (the foreignptr-finalize round shape: one {@code mkNoFinalizer} plus
+   * one {@code addC} plus one explicit finalize). A second attach spills the
+   * older scalar into a fresh deque behind the new head, preserving
+   * newest-first order. Exactly one of the two representations holds state:
+   * {@code singleC != null} implies {@code cFinalizers == null} and vice
+   * versa. All readers below hold the instance monitor.
    */
   private ArrayDeque<CFinalizer> cFinalizers;
+  /** W29AN: lone attached C finalizer (null when the deque owns the set). */
+  private CFinalizer singleC;
   /**
    * Intrusive registry links. Guarded by {@code STRIPE_LOCKS[stripe]};
    * {@code null} when unlinked. Written only under the stripe monitor at
@@ -297,7 +307,7 @@ public final class Weak {
   /** Number of attached C finalizers (test observable). */
   int cFinalizerCount() {
     synchronized (this) {
-      return cFinalizers == null ? 0 : cFinalizers.size();
+      return (cFinalizers == null ? 0 : cFinalizers.size()) + (singleC == null ? 0 : 1);
     }
   }
 
@@ -309,7 +319,7 @@ public final class Weak {
    */
   boolean hasAnyFinalizer() {
     synchronized (this) {
-      return action != null || cFinalizers != null;
+      return action != null || cFinalizers != null || singleC != null;
     }
   }
 
@@ -326,7 +336,10 @@ public final class Weak {
   /** Newest-first copy of the attached C finalizers (test observable). */
   static List<CFinalizer> peekCFinalizers(Weak w) {
     synchronized (w) {
-      return w.cFinalizers == null ? new ArrayList<>() : new ArrayList<>(w.cFinalizers);
+      if (w.cFinalizers != null) {
+        return new ArrayList<>(w.cFinalizers);
+      }
+      return w.singleC == null ? new ArrayList<>() : new ArrayList<>(List.of(w.singleC));
     }
   }
 
@@ -587,10 +600,21 @@ public final class Weak {
         clearStaleRefs(f);
         return Abi.RETURN;
       }
-      if (w.cFinalizers == null) {
-        w.cFinalizers = new ArrayDeque<>();
+      // W29AN: a lone finalizer stays scalar (no deque, no table); the
+      // second attach spills the older scalar behind the new head, keeping
+      // newest-first order.
+      CFinalizer c = new CFinalizer(fn, parg, flag, earg);
+      if (w.cFinalizers != null) {
+        w.cFinalizers.addFirst(c);
+      } else if (w.singleC != null) {
+        ArrayDeque<CFinalizer> dq = new ArrayDeque<>();
+        dq.addFirst(c);
+        dq.addLast(w.singleC);
+        w.singleC = null;
+        w.cFinalizers = dq;
+      } else {
+        w.singleC = c;
       }
-      w.cFinalizers.addFirst(new CFinalizer(fn, parg, flag, earg));
     }
     f.w[0] = 1;
     clearStaleRefs(f);
@@ -656,9 +680,11 @@ public final class Weak {
       // foreignptr-finalize shape): a lone finalizer needs no ArrayList
       // copy, exactly like the empty case. Multi-finalizer LIFO order
       // keeps the defensive copy (newest-first iteration below).
+      // W29AN: the lone finalizer is usually the scalar (no deque at all).
       ArrayDeque<CFinalizer> backing = w.cFinalizers;
+      CFinalizer single = w.singleC;
       due = (backing == null)
-          ? List.of()
+          ? (single == null ? List.of() : List.of(single))
           : (backing.size() == 1) ? List.of(backing.peekFirst()) : new ArrayList<>(backing);
       // D-099: validate before the winning claim so a refusal leaves the
       // weak LIVE with its action intact instead of dropping it post-claim.
@@ -671,6 +697,7 @@ public final class Weak {
       }
       frozenAction = w.action;
       w.cFinalizers = null;
+      w.singleC = null;
       w.key = null;
       w.value = null;
       w.action = null;
@@ -781,7 +808,11 @@ public final class Weak {
   void validateCFinalizers() {
     List<CFinalizer> due;
     synchronized (this) {
-      due = cFinalizers == null ? List.of() : new ArrayList<>(cFinalizers);
+      if (cFinalizers != null) {
+        due = new ArrayList<>(cFinalizers);
+      } else {
+        due = singleC == null ? List.of() : List.of(singleC);
+      }
     }
     validateCFinalizers(due);
   }
@@ -843,11 +874,16 @@ public final class Weak {
   /** Take and clear the attached C finalizers under the instance monitor. */
   static List<CFinalizer> takeCFinalizers(Weak w) {
     synchronized (w) {
-      if (w.cFinalizers == null) {
+      if (w.cFinalizers != null) {
+        List<CFinalizer> due = new ArrayList<>(w.cFinalizers);
+        w.cFinalizers = null;
+        return due;
+      }
+      if (w.singleC == null) {
         return List.of();
       }
-      List<CFinalizer> due = new ArrayList<>(w.cFinalizers);
-      w.cFinalizers = null;
+      List<CFinalizer> due = List.of(w.singleC);
+      w.singleC = null;
       return due;
     }
   }
@@ -868,8 +904,17 @@ public final class Weak {
       Object[] triple = new Object[] {w.key, w.value, w.action};
       // No-finalizer fast path: a null backing stays null into the Death
       // record (which maps it to an immutable empty list), so finalizer-free
-      // deaths allocate no C-finalizer list at all.
-      ArrayList<CFinalizer> due = w.cFinalizers == null ? null : new ArrayList<>(w.cFinalizers);
+      // deaths allocate no C-finalizer list at all. W29AN: a lone scalar
+      // finalizer travels in a one-element list (no deque was ever built).
+      ArrayList<CFinalizer> due;
+      if (w.cFinalizers != null) {
+        due = new ArrayList<>(w.cFinalizers);
+      } else if (w.singleC != null) {
+        due = new ArrayList<>(1);
+        due.add(w.singleC);
+      } else {
+        due = null;
+      }
       // D-099: validate before the winning claim so a refusal leaves the
       // weak LIVE (retryable next pass) instead of dropping the Death
       // record's Haskell action after the claim already won.
@@ -881,6 +926,7 @@ public final class Weak {
         return null;
       }
       w.cFinalizers = null;
+      w.singleC = null;
       w.key = null;
       w.value = null;
       w.action = null;

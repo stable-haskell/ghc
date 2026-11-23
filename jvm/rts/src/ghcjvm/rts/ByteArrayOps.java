@@ -678,8 +678,65 @@ public final class ByteArrayOps {
     return casInt32(asBA(ba), i, expected, desired);
   }
 
+  /**
+   * W29AN: bounded cover spins before the exact locked path serializes a
+   * hot high-half contention miss.
+   */
+  private static final int CAS_INT32_COVER_SPIN = 8;
+
+  /**
+   * W29AN: monitor-free 32-bit CAS cover through the 64-bit word lane.
+   *
+   * <p>The int lane at element {@code i} (byte offset {@code o = 4*i}) sits
+   * in the aligned 64-bit word {@code w = o & ~7} at shift {@code (o & 7) *
+   * 8} (little-endian, matching the words[] lane). The CAS runs as a
+   * neighbor-preserving word cover ({@link #casWord} with a masked RMW and
+   * bounded retries), so uncontended cells pay volatile array ops instead
+   * of the Pin monitor plus gate plus segment dispatch.
+   *
+   * <p>Linearizable for the int lane: each winning cover CAS is the lane's
+   * linearization point (neighbors preserved bit-for-bit), and each observed
+   * lane mismatch returns the current lane witness without storing, exactly
+   * like the locked path. Any refusal from the wider cover span (frozen,
+   * out-of-bounds on a sub-word array, lifted intersection) falls back to
+   * the exact 4-byte locked path below, which reproduces the precise fault
+   * or success — observable behavior is identical, including the
+   * sign-extended witness.
+   *
+   * <p>INV-RTS-004: the cover uses the same volatile word VarHandles as the
+   * word lanes. Coherence with borrowed Addr atomics holds: the
+   * monitor-free word lane only applies when no native view exists (pin is
+   * null), and any pinned or aliased cell runs the exact gated path here or
+   * inside the cover word ops.
+   */
   public static long casInt32(ByteArray ba, long i, long expected, long desired) {
-    return asBA(ba).casInt32(elem(i, 4), (int) expected, (int) desired);
+    ByteArray a = asBA(ba);
+    try {
+      int o = elem(i, 4);
+      int w = o & ~7;
+      int shift = (o & 7) * 8;
+      int e = (int) expected;
+      int d = (int) desired;
+      long mask = 0xFFFFFFFFL << shift;
+      long insert = ((long) d & 0xFFFFFFFFL) << shift;
+      for (int attempt = 0; ; attempt++) {
+        long cur64 = a.atomicReadWord(w);
+        int cur32 = (int) (cur64 >>> shift);
+        if (cur32 != e) {
+          return cur32;
+        }
+        long next64 = (cur64 & ~mask) | insert;
+        if (a.casWord(w, cur64, next64) == cur64) {
+          return e;
+        }
+        if (attempt >= CAS_INT32_COVER_SPIN) {
+          break;
+        }
+      }
+    } catch (RuntimeException coverMiss) {
+      // Fall through to the exact path, which reproduces the precise fault.
+    }
+    return a.casInt32(elem(i, 4), (int) expected, (int) desired);
   }
 
   public static long casInt64(Object ba, long i, long expected, long desired) {

@@ -3894,7 +3894,9 @@ public final class Scheduler implements Waker {
     // self-owned caps are drained here (the drain discipline requires
     // the owning carrier); foreign-owned caps are drained by their owner
     // and unbound caps by the per-capability bind-and-drain below.
-    for (Capability c : caps) {
+    // W29AN: indexed loop (zero Iterator allocation per step, same order).
+    for (int i = 0, n = caps.size(); i < n; i++) {
+      Capability c = caps.get(i);
       if (c.inboxPending && c.carrier == self) {
         drainOwnerInbox(c);
       }
