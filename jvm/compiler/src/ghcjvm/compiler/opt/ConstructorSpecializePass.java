@@ -97,6 +97,11 @@ import java.util.Set;
  *       sites are unaffected; in strict scrutinee position the inlined
  *       body is evaluated exactly once per site as before. Size guard: at
  *       most 64 nodes, alpha-freshened against every taken key.</li>
+ *   <li>Growth budget: each rewritten top-level closure stops iterating
+ *       once its body exceeds three times (or 256 nodes more than) its
+ *       initial size. This bounds the compounding a case-float cascade can
+ *       produce across fixpoint sweeps on deep handler stacks, while every
+ *       measured parser specialization settles far below the bound.</li>
  * </ol>
  *
  * <p>Net effect on the hot parsers: non-recursive wrappers ({@code expect},
@@ -118,6 +123,8 @@ public final class ConstructorSpecializePass implements JstgPass {
   public static final String SCRUT_INLINE = "scrutinee-inline";
 
   private static final int MAX_ITERS = 25;
+  private static final long GROWTH_COUNT_CAP = 1_000_000L;
+  private static final long GROWTH_SLACK = 256L;
   private static final int MAX_CALLEE_NODES = 64;
   private static final int MAX_INNER_ALTS = 4;
   private static final int MAX_COPIES = 8;
@@ -285,12 +292,30 @@ public final class ConstructorSpecializePass implements JstgPass {
       return b;
     }
     Expr body = cl.body();
+    // Growth budget: case-float duplicates the outer case into every inner
+    // arm (up to MAX_COPIES per step), and each of the 25 fixpoint sweeps can
+    // re-expose floatable nests inside the copies. On deep handler stacks
+    // (freer/codensity-style Either layers over recursive loops, as in
+    // nofib real/eff/CSD) that compounds exponentially and can push a
+    // recursive handler past the downstream direct-lowering size caps, where
+    // the loop falls back to slow heap continuations. Stop iterating a
+    // binder once its body exceeds three times (or 256 nodes more than) its
+    // initial size: every measured Either/Tuple2 specialization (including
+    // the full Jstg.Json parser family) settles far below that bound, while
+    // a compounding blowup trips it within a few sweeps. Fail-closed: the
+    // binder keeps its input body, and earlier shrinking rewrites still
+    // apply below.
+    long initial = nodeCount(body, GROWTH_COUNT_CAP);
+    long cap = Math.max(3 * initial, initial + GROWTH_SLACK);
     for (int i = 0; i < MAX_ITERS; i++) {
       Expr next = rewriteOnce(ctx, c, body);
       if (next == body) {
         break;
       }
       body = next;
+      if (nodeCount(body, cap + 1) > cap) {
+        break;
+      }
     }
     if (body == cl.body()) {
       return b;

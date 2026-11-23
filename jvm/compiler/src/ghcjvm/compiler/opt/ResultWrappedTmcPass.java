@@ -108,6 +108,20 @@ import java.util.Set;
  * the recursion site; fresh worker/accumulator keys. A {@code Maybe}-
  * wrapped variant is not implemented: no fixture pins its shape, so it is
  * left for a follow-up rather than guessed.
+ *
+ * <p>Pair-built-element variant (recorded as
+ * {@code either-right-tuple-tmc-pair-elem}): the {@code restOfObject} shape,
+ * where the accumulated element is itself a freshly built {@code (,)} cell
+ * (such as {@code (key, val)}) rather than a bare unpacked variable. The
+ * recursion-result chain then holds three single-use {@code ConRhs} lets
+ * ({@code (,) key val}, {@code (:) pair more}, {@code (,) cell r3}); the
+ * worker rebuilds the element pair per step (a plain pair cell, never
+ * slab-routed) and threads it into the slab accumulator exactly as the
+ * classic rule threads the bare element. Extra fail-closed gates: both pair
+ * fields are variables with exactly one definition each on the descent
+ * path, single uses outside the recursion arguments, distinct from every
+ * vanishing binder, and at least one field is the strictly unpacked value
+ * that anchors the {@code Either}/{@code Tuple2} chain.
  */
 public final class ResultWrappedTmcPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -115,6 +129,14 @@ public final class ResultWrappedTmcPass implements JstgPass {
 
   /** Rule name for match/rewrite statistics. */
   private static final String RULE = "either-right-tuple-tmc";
+
+  /**
+   * Pair-built-element variant ({@code restOfObject} shape): the accumulated
+   * element is itself a freshly built {@code (,)} cell (such as
+   * {@code (key, val)}) instead of a bare unpacked variable. Recorded
+   * separately so the classic {@code restOfArray} counts stay comparable.
+   */
+  private static final String RULE_PAIR_ELEM = "either-right-tuple-tmc-pair-elem";
 
   /** Fresh-key ordinal base for worker-local idents (mirrors the sink pass). */
   private static final int FRESH_LOCAL_BASE = 1000000;
@@ -353,15 +375,30 @@ public final class ResultWrappedTmcPass implements JstgPass {
     if (self == null) {
       return null;
     }
-    ctx.recordMatch(NAME, RULE);
+    String rule = self.pairElem() ? RULE_PAIR_ELEM : RULE;
+    ctx.recordMatch(NAME, rule);
     // Element key must be the unpacked value; uses must be single and the
-    // recursion argument must not capture vanishing binders.
-    if (!self.elemKey().equals(d.valKey)) {
-      return null;
-    }
-    if (countUses(d.selfCase, self.elemKey()) - countUsesArgs(self.xArgs(), self.elemKey())
-        != 1) {
-      return null;
+    // recursion argument must not capture vanishing binders. The pair-built
+    // variant instead pins both pair fields to single path definitions with
+    // single uses outside the recursion arguments.
+    if (!self.pairElem()) {
+      if (!self.elemKey().equals(d.valKey)) {
+        return null;
+      }
+      if (countUses(d.selfCase, self.elemKey()) - countUsesArgs(self.xArgs(), self.elemKey())
+          != 1) {
+        return null;
+      }
+    } else {
+      for (String field : List.of(self.elemKeyAIdent().key(), self.elemKeyBIdent().key())) {
+        if (countUses(d.selfCase, field) - countUsesArgs(self.xArgs(), field) != 1) {
+          return null;
+        }
+      }
+      if (countUses(d.selfCase, self.elemPairCellKey())
+          - countUsesArgs(self.xArgs(), self.elemPairCellKey()) != 1) {
+        return null;
+      }
     }
     if (countUses(d.selfCase, self.moreKey()) - countUsesArgs(self.xArgs(), self.moreKey())
         != 1) {
@@ -382,15 +419,21 @@ public final class ResultWrappedTmcPass implements JstgPass {
       }
     }
     // Element key bound exactly once on the path (its unpack): no shadowing
-    // between the unpack and the recursion site.
-    int valDefs = 0;
-    for (String k : d.pathBinders) {
-      if (k.equals(d.valKey)) {
-        valDefs++;
+    // between the unpack and the recursion site. The pair-built variant
+    // requires the same of both pair fields.
+    List<String> elemFields = self.pairElem()
+        ? List.of(self.elemKeyAIdent().key(), self.elemKeyBIdent().key())
+        : List.of(d.valKey);
+    for (String field : elemFields) {
+      int valDefs = 0;
+      for (String k : d.pathBinders) {
+        if (k.equals(field)) {
+          valDefs++;
+        }
       }
-    }
-    if (valDefs != 1) {
-      return null;
+      if (valDefs != 1) {
+        return null;
+      }
     }
     // Exactly one terminator build outside the recursion case.
     List<ReverseArm> revs = new ArrayList<>();
@@ -409,20 +452,32 @@ public final class ResultWrappedTmcPass implements JstgPass {
     // slab lane is enabled and to a plain Con.R2 cell when disabled.
     Ident acc1Ident = freshLocal("tmc_slab_acc");
     Ident revIdent = freshLocal("tmc_rev");
-    if (loopIdent == null || accIdent == null || acc1Ident == null || revIdent == null) {
+    Ident elemPairIdent = self.pairElem() ? freshLocal("tmc_elem_acc") : null;
+    if (loopIdent == null || accIdent == null || acc1Ident == null || revIdent == null
+        || (self.pairElem() && elemPairIdent == null)) {
       return null;
     }
     Binder accBinder = new Binder(accIdent, List.of(Rep.LIFTED), false);
-    // acc1 = val : acc at the recursion site.
+    // acc1 = val : acc at the recursion site. The pair-built variant first
+    // rebuilds the (key, val) element cell (a plain pair, never slab-routed),
+    // then threads it into the slab accumulator cell.
+    Ident accHeadIdent = self.pairElem() ? elemPairIdent : self.elemIdent();
     Bind acc1Bind = new Bind(new Binder(acc1Ident, List.of(Rep.LIFTED), false),
         new ConRhs(self.consCcs(), consIdent,
-            List.of(new VarArg(self.elemIdent()), new VarArg(accIdent)),
+            List.of(new VarArg(accHeadIdent), new VarArg(accIdent)),
             self.consTicks()));
     List<Arg> loopArgs = new ArrayList<>();
     loopArgs.add(new VarArg(acc1Ident));
     loopArgs.addAll(self.xArgs());
     Expr loopCall = new App(loopIdent, List.copyOf(loopArgs));
-    Expr replacement = new LetE(false, false, List.of(acc1Bind), loopCall);
+    Expr replacement = self.pairElem()
+        ? new LetE(false, false,
+            List.of(new Bind(new Binder(elemPairIdent, List.of(Rep.LIFTED), false),
+                new ConRhs(self.elemPairCcs(), pairIdent,
+                    List.of(new VarArg(self.elemKeyAIdent()), new VarArg(self.elemKeyBIdent())),
+                    self.elemPairTicks()))),
+            new LetE(false, false, List.of(acc1Bind), loopCall))
+        : new LetE(false, false, List.of(acc1Bind), loopCall);
     // rev = flip acc, where flip is the shared non-recursive module helper
     // `tmc_flip_rev[_<N>](xs) = reverse xs`. The slab accumulator is fully
     // evaluated, but rev itself is demanded repeatedly (force/render/equality
@@ -469,7 +524,7 @@ public final class ResultWrappedTmcPass implements JstgPass {
     }
     Closure entryCl = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
         new App(loopIdent, List.copyOf(entryArgs)), cl.typeReps(), cl.deadEnd());
-    ctx.recordRewrite(NAME, RULE);
+    ctx.recordRewrite(NAME, rule);
     return new TmcSite(new Bind(b.binder(), entryCl), workerBind);
   }
 
@@ -624,7 +679,14 @@ public final class ResultWrappedTmcPass implements JstgPass {
   private record SelfCase(List<Arg> xArgs, String elemKey, Ident elemIdent,
       String moreKey, String r3Key, String consCellKey, String pairCellKey,
       String leftBinderKey, String r2Key, String caseBinderKey,
-      List<String> internalBinders, String consCcs, List<String> consTicks) {}
+      List<String> internalBinders, String consCcs, List<String> consTicks,
+      String elemPairCellKey, Ident elemKeyAIdent, Ident elemKeyBIdent,
+      String elemPairCcs, List<String> elemPairTicks) {
+    /** True for the pair-built-element ({@code restOfObject}) variant. */
+    boolean pairElem() {
+      return elemPairCellKey != null;
+    }
+  }
 
   private static SelfCase matchSelfCase(CaseE sc, Closure cl, String fKey,
       Ident leftIdent, Ident rightIdent, Ident pairIdent, Ident consIdent,
@@ -701,11 +763,12 @@ public final class ResultWrappedTmcPass implements JstgPass {
         || ce.args().size() != 1 || !(ce.args().get(0) instanceof VarArg pv)) {
       return null;
     }
-    if (chain.size() != 2) {
+    if (chain.size() != 2 && chain.size() != 3) {
       return null;
     }
     Bind consBind = null;
     Bind pairBind = null;
+    Bind elemPairBind = null;
     for (Bind bnd : chain) {
       if (!(bnd.rhs() instanceof ConRhs)) {
         return null;
@@ -717,26 +780,87 @@ public final class ResultWrappedTmcPass implements JstgPass {
         }
         consBind = bnd;
       } else if (cr.con().key().equals(pairIdent.key()) && cr.args().size() == 2) {
-        if (pairBind != null) {
+        if (chain.size() == 2) {
+          if (pairBind != null) {
+            return null;
+          }
+          pairBind = bnd;
+        } else if (pairBind == null) {
+          pairBind = bnd;
+        } else if (elemPairBind == null) {
+          elemPairBind = bnd;
+        } else {
           return null;
         }
-        pairBind = bnd;
       } else {
         return null;
       }
     }
-    if (consBind == null || pairBind == null) {
+    if (consBind == null || pairBind == null
+        || (chain.size() == 3) != (elemPairBind != null)) {
       return null;
+    }
+    if (elemPairBind != null) {
+      boolean firstIsOuter =
+          pairBind.binder().id().key().equals(pv.id().key());
+      boolean secondIsOuter =
+          elemPairBind.binder().id().key().equals(pv.id().key());
+      if (firstIsOuter == secondIsOuter) {
+        return null;
+      }
+      if (secondIsOuter) {
+        Bind swap = pairBind;
+        pairBind = elemPairBind;
+        elemPairBind = swap;
+      }
     }
     ConRhs consCr = (ConRhs) consBind.rhs();
     ConRhs pairCr = (ConRhs) pairBind.rhs();
-    if (!(consCr.args().get(0) instanceof VarArg ev)
-        || !(consCr.args().get(1) instanceof VarArg mv)
+    if (!(consCr.args().get(1) instanceof VarArg mv)
         || !mv.id().key().equals(moreKey)) {
       return null;
     }
-    if (!ev.id().key().equals(valKey)) {
-      return null;
+    String elemPairCellKey = null;
+    Ident elemKeyAIdent = null;
+    Ident elemKeyBIdent = null;
+    String elemPairCcs = null;
+    List<String> elemPairTicks = null;
+    String classicElemKey = null;
+    Ident classicElemIdent = null;
+    if (elemPairBind == null) {
+      if (!(consCr.args().get(0) instanceof VarArg ev)) {
+        return null;
+      }
+      if (!ev.id().key().equals(valKey)) {
+        return null;
+      }
+      classicElemKey = ev.id().key();
+      classicElemIdent = ev.id();
+    } else {
+      if (!(consCr.args().get(0) instanceof VarArg ceHead)
+          || !ceHead.id().key().equals(elemPairBind.binder().id().key())) {
+        return null;
+      }
+      ConRhs elemCr = (ConRhs) elemPairBind.rhs();
+      if (!(elemCr.args().get(0) instanceof VarArg ka)
+          || !(elemCr.args().get(1) instanceof VarArg kb)) {
+        return null;
+      }
+      Set<String> claimed = new HashSet<>(List.of(wKey, lKey, r2Key, moreKey, r3Key,
+          t.binder().id().key(), consBind.binder().id().key(),
+          pairBind.binder().id().key(), elemPairBind.binder().id().key()));
+      if (!claimed.add(ka.id().key()) || !claimed.add(kb.id().key())) {
+        return null;
+      }
+      if (valKey == null
+          || (!ka.id().key().equals(valKey) && !kb.id().key().equals(valKey))) {
+        return null;
+      }
+      elemPairCellKey = elemPairBind.binder().id().key();
+      elemKeyAIdent = ka.id();
+      elemKeyBIdent = kb.id();
+      elemPairCcs = elemCr.ccs();
+      elemPairTicks = elemCr.ticks();
     }
     if (!(pairCr.args().get(0) instanceof VarArg cv)
         || !(pairCr.args().get(1) instanceof VarArg rv)
@@ -757,9 +881,15 @@ public final class ResultWrappedTmcPass implements JstgPass {
     for (Bind bnd : chain) {
       internal.add(bnd.binder().id().key());
     }
-    return new SelfCase(List.copyOf(s.args()), ev.id().key(), ev.id(), moreKey, r3Key,
+    if (elemPairBind == null) {
+      return new SelfCase(List.copyOf(s.args()), classicElemKey, classicElemIdent, moreKey,
+          r3Key, consBind.binder().id().key(), pairBind.binder().id().key(), lKey, r2Key,
+          wKey, internal, consCr.ccs(), consCr.ticks(), null, null, null, null, null);
+    }
+    return new SelfCase(List.copyOf(s.args()), elemPairCellKey, null, moreKey, r3Key,
         consBind.binder().id().key(), pairBind.binder().id().key(), lKey, r2Key, wKey,
-        internal, consCr.ccs(), consCr.ticks());
+        internal, consCr.ccs(), consCr.ticks(), elemPairCellKey, elemKeyAIdent,
+        elemKeyBIdent, elemPairCcs, elemPairTicks);
   }
 
   /**
