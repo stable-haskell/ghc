@@ -562,6 +562,15 @@ WAVE_OPTIMIZATIONS: dict[str, str] = {
         "Post-TNTC GOT (`0.42x` / `0.50x` geomean): Temurin warm `1.28x` (all-time best, `53.0x` gain from `67.9x` baseline!), "
         "cold `7.25x` (all-time best!); Graal warm `1.44x`, cold `7.67x` (all-time best!); NoFib `114/118` byte-identical on both JVMs!"
     ),
+    "wave-35i": (
+        "Waves 33D + 34T (v1–v3) + 34U-V2 (`BigNatOps`) — demand-driven cold fast-link & content-addressed `~/.cache` "
+        "native-asset vnode reuse, fuse-first `ResultWrappedTmcPass` ordering after `StreamFoldFusionPass` with geometric "
+        "`8/32/256` `Con.TmcSlab` & zero-alloc `0/1`-element `Con.R2` fast path, and `BigNatOps` `divmod`/`mod`/`pow2` "
+        "fast paths (`higher-order-pap:fusion` `-14.8%` to `1.16x`, `bignum:show` `-11.5%` to `5.93x`, `bignum:arith` "
+        "`-5.2%` to `6.49x`, `json-parse-render` `-5.2%` to `2.03x`, `integer-divmod` `-4.8%` to `2.09x`): Temurin warm "
+        "`1.27x` (`1.2721x`, all-time best, `53.4x` gain from `67.9x` baseline!), cold `7.03x` (`-3.0%`, all-time best!); "
+        "Graal warm `1.50x` (`23/35 < 2.0x`!), cold `7.64x` (all-time best!); NoFib `114/118` byte-identical on both JVMs!"
+    ),
 }
 # Alias: a bare ``wave-1`` (never ingested alone) shares the Wave 1+2 note.
 WAVE_OPTIMIZATIONS["wave-1"] = WAVE_OPTIMIZATIONS["wave-2"]
@@ -601,7 +610,7 @@ WAVE_ORDER: list[str] = (
     + ["wave-23", "wave-24", "wave-25", "wave-26", "wave-26a", "wave-26b", "wave-27", "wave-28"]
     + ["wave-28a", "wave-28b", "wave-28c", "wave-28d", "wave-28e", "wave-28f"]
     + [f"wave-{n}" for n in range(29, 35)]
-    + ["wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s", "wave-35", "wave-35d", "wave-35h"]
+    + ["wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s", "wave-35", "wave-35d", "wave-35h", "wave-35i"]
 )
 
 # Wave registry: short label -> ``{"order": <topological index>}``.
@@ -3540,16 +3549,16 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
     ]
     series: list[tuple[str, list[float]]] = []
     if warm and all(isinstance(v, (int, float)) for v in warm):
-        series.append(("warm-jit", [float(v) for v in warm]))
+        series.append(("Temurin 25 warm", [float(v) for v in warm]))
     if cold and all(isinstance(v, (int, float)) for v in cold):
-        series.append(("cold-e2e", [float(v) for v in cold]))
+        series.append(("Temurin 25 cold", [float(v) for v in cold]))
     has_mb = any(
         isinstance(s, dict) and snapshot_has_multibackend(s) for s in snapshots
     )
     sparse_notes: list[str] = []
     if has_mb:
         for summary_key, _backend, label, _dashed in _MULTIBACKEND_TREND_SERIES:
-            if summary_key == "suite_warm":
+            if summary_key in ("suite_warm", "suite_cold"):
                 continue
             mb_vals = [_multibackend_series_value(s, summary_key) for s in snapshots]
             present = [(i, v) for i, v in enumerate(mb_vals) if isinstance(v, float)]
@@ -3562,7 +3571,7 @@ def mermaid_trend_chart(snapshots: list[dict]) -> str:
                 cells_txt = _multibackend_series_cells(snapshots[last_idx], summary_key)
                 sparse_notes.append(
                     f"{label} `{fmt_ratio(last_val)}` "
-                    f"(`log10 {math.log10(last_val):+.3f}`, {cells_txt} cells "
+                    f"(`log10 {math.log10(last_val):+.3f}`, {cells_txt} benchmarks "
                     f"@ `{labels[last_idx]}`)"
                 )
     nums = [v for _, vals in series for v in vals]
@@ -4145,7 +4154,7 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     mb_series: list[tuple[str, str, str, bool, list[float | None]]] = []
     if has_mb:
         for summary_key, backend, label, dashed in _MULTIBACKEND_TREND_SERIES:
-            if summary_key == "suite_warm":
+            if summary_key in ("suite_warm", "suite_cold"):
                 continue
             vals = [_multibackend_series_value(s, summary_key) for s in snapshots]
             if any(isinstance(v, float) for v in vals):
@@ -4243,8 +4252,8 @@ def svg_trend(snapshots: list[dict], width: int = 880,
         )
     n = len(snapshots)
     for series, color, name, summary_key in (
-        (warm, "#0f766e", "warm-jit geomean", "suite_warm"),
-        (cold, "#6b7280", "cold-e2e geomean", "suite_cold"),
+        (warm, "#0f766e", "Temurin 25 warm", "suite_warm"),
+        (cold, "#6b7280", "Temurin 25 cold", "suite_cold"),
     ):
         indexed = [
             (i, v)
@@ -4281,10 +4290,17 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f"{fmt_ratio(fit_first)} -&gt; {fmt_ratio(fit_last)} "
                 f"({per_wave_pct:+.1f}%/wave)</title></line>"
             )
-        for (x, y), (_, v) in zip(pts, indexed):
+        for (x, y), (i, v) in zip(pts, indexed):
+            cells_txt = _multibackend_series_cells(snapshots[i], summary_key)
+            bench_suffix = (
+                f" ({xml_escape(cells_txt)} benchmarks)"
+                if cells_txt != "n/a"
+                else ""
+            )
             parts.append(
                 f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{color}">'
-                f"<title>{xml_escape(name)}: {fmt_ratio(v)}</title></circle>"
+                f"<title>{xml_escape(name)}: {fmt_ratio(v)}"
+                f"{bench_suffix}</title></circle>"
             )
         if has_mb:
             parts.append("</g>")
@@ -4338,7 +4354,7 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
                 f'fill="{color}">'
                 f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
-                f"({xml_escape(cells_txt)} cells)</title></circle>"
+                f"({xml_escape(cells_txt)} benchmarks)</title></circle>"
             )
         parts.append("</g>")
     y_lab = base_y + 10
@@ -5711,7 +5727,7 @@ def svg_multibackend_trend(snapshots: list[dict], width: int = 880,
                 f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="4" '
                 f'fill="{color}">'
                 f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
-                f"({xml_escape(cells_txt)} cells)</title></circle>"
+                f"({xml_escape(cells_txt)} benchmarks)</title></circle>"
             )
         parts.append("</g>")
     y_lab = base_y + 10
