@@ -5720,20 +5720,6 @@ final class JvmDirectWorkerLowering {
     return List.copyOf(ps);
   }
 
-  /** W24: whether binary-call guard amortization is enabled (default true). */
-  static final String JVM_DIRECT_AMORTIZE_PROPERTY = "ghcjvm.jvmDirectAmortize";
-
-  static boolean amortizeEnabled() {
-    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_AMORTIZE_PROPERTY, "true"));
-  }
-
-  /** W24: whether self-tail loop-invariant shuffle elision is enabled. */
-  static final String JVM_DIRECT_INVARIANT_ELIDE_PROPERTY = "ghcjvm.jvmDirectInvariantElide";
-
-  static boolean invariantElideEnabled() {
-    return Boolean.parseBoolean(System.getProperty(JVM_DIRECT_INVARIANT_ELIDE_PROPERTY, "true"));
-  }
-
   /**
    * W24: emit the body of a {@code b<N>$jvmDirect} worker. The method
    * signature is {@code (Fiber, formals.., int depth) -> long/Object}.
@@ -5771,9 +5757,8 @@ final class JvmDirectWorkerLowering {
     // W28F-3F: counted Integer recurrence loops lower to one pre-trained
     // RTS loop runner (zero per-round allocation). Anything the planner
     // refuses falls through to the normal worker below, so a planner
-    // miss is a missed optimization, never a miscompile. Disabled with
-    // the toggle (legacy byte shapes).
-    if (!info.wordResult() && countedIntegerLoopEnabled()) {
+    // miss is a missed optimization, never a miscompile.
+    if (!info.wordResult()) {
       CountedIntegerLoopPlan counted = CountedIntegerLoopPlan.tryPlanQuiet(cl, ctx, info, emitter.env);
       if (counted != null) {
         counted.emit(emitter);
@@ -7086,12 +7071,6 @@ final class JvmDirectWorkerLowering {
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_int, CD_Object,
           Codegen.CD_OBJECT_ARR, CD_long.arrayType(), CD_String, CD_String);
 
-  /** W28F-3F: kill switch for counted {@code Integer} loop lowering (default true). */
-  static final String COUNTED_LOOP_PROPERTY = "ghcjvm.jvmDirect.countedIntegerLoop";
-
-  static boolean countedIntegerLoopEnabled() {
-    return Boolean.parseBoolean(System.getProperty(COUNTED_LOOP_PROPERTY, "true"));
-  }
   private static final ClassDesc CD_BA = ClassDesc.of("ghcjvm.rts.ByteArray");
   private static final ClassDesc CD_BA_OPS = ClassDesc.of("ghcjvm.rts.ByteArrayOps");
   /** W29G: pure RTS {@code ThreadId#} foreign helpers (see section contract). */
@@ -8834,8 +8813,7 @@ final class JvmDirectWorkerLowering {
             invariant.add(true);
             continue;
           }
-          if (invariantElideEnabled()
-              && isSelfLocal(app.args().get(i - base), rec.formals().get(i))) {
+          if (isSelfLocal(app.args().get(i - base), rec.formals().get(i))) {
             tmps.add(null);
             invariant.add(true);
             continue;
@@ -9013,15 +8991,13 @@ final class JvmDirectWorkerLowering {
      * dominated later call).
      */
     void depthCheck() {
-      if (depthProven && amortizeEnabled()) {
+      if (depthProven) {
         return;
       }
       refDepthAbort();
       m.cb.iload(rec.depth().slot());
       m.cb.ifle(depthAbortLab);
-      if (amortizeEnabled()) {
-        depthProven = true;
-      }
+      depthProven = true;
     }
 
     /**
@@ -11640,7 +11616,7 @@ final class JvmDirectWorkerLowering {
           tmps.add(null);
           continue;
         }
-        if (invariantElideEnabled() && isSelfLocal(app.args().get(i), ij.formals().get(i))) {
+        if (isSelfLocal(app.args().get(i), ij.formals().get(i))) {
           tmps.add(null);
           continue;
         }

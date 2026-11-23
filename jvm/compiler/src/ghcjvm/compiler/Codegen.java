@@ -9776,10 +9776,9 @@ final class Codegen {
     // register loop is never re-matched (the fused loop has no foldl'
     // shape); both passes are fail-closed, so either order preserves
     // non-matching shapes exactly.
-    LetE foldFused = FoldShowLowering.isEnabled()
-        ? FoldShowLowering.rewriteLet(specFused, doc.constructors(),
-            RegionEscapeLowering.scopeKeys(m))
-        : specFused;
+    LetE foldFused =
+        FoldShowLowering.rewriteLet(specFused, doc.constructors(),
+            RegionEscapeLowering.scopeKeys(m));
     // W20-6: fuse single-use staged unknown applications (let p1 =
     // App(f, args1) in App(p1, args2) -> App(f, args1 ++ args2)) before
     // region analysis, so the fused shape is what escape analysis and

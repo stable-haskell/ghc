@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 379,
+    "total": 375,
     "keep-user": 45,
-    "keep-diagnostic": 62,
-    "retire-commit-default": 60,
+    "keep-diagnostic": 65,
+    "retire-commit-default": 53,
     "retire-dead": 212,
-    "sysprop": 111,
-    "env": 255,
+    "sysprop": 104,
+    "env": 258,
     "compiler-flag": 13
   },
   "flags": [
@@ -218,7 +218,7 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "off unless passed (bare --opt-mstg runs default 6-pass pipeline; --opt-mstg=<passes> selects passes)",
-      "production_reads": 83,
+      "production_reads": 91,
       "production_mentions": 0,
       "test_refs": 0,
       "override_refs": 0,
@@ -2079,8 +2079,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
-      "production_mentions": 3,
+      "production_reads": 2,
+      "production_mentions": 4,
       "test_refs": 19,
       "override_refs": 4,
       "hot_reads": 0,
@@ -2108,6 +2108,18 @@
         {
           "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
           "line": 504,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 459,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 463,
           "role": "read",
           "detail": "get"
         },
@@ -2228,13 +2240,103 @@
       ]
     },
     {
+      "name": "GHC_DAEMON_CORES",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 1,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 587,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 591,
+          "role": "read",
+          "detail": "get"
+        }
+      ]
+    },
+    {
+      "name": "GHC_DAEMON_IDLE_MS",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 2,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 600,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 605,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1372,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_DAEMON_IDLE_SECS",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 1,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 600,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 606,
+          "role": "read",
+          "detail": "get"
+        }
+      ]
+    },
+    {
       "name": "GHC_DAEMON_SOCKET",
       "kind": "env",
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
-      "production_mentions": 2,
+      "production_reads": 2,
+      "production_mentions": 6,
       "test_refs": 18,
       "override_refs": 2,
       "hot_reads": 0,
@@ -2256,6 +2358,36 @@
         {
           "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
           "line": 518,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 24,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 403,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 486,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 1278,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 1279,
           "role": "mention",
           "detail": "mention"
         },
@@ -2375,7 +2507,7 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
+      "production_reads": 2,
       "production_mentions": 2,
       "test_refs": 21,
       "override_refs": 4,
@@ -2398,6 +2530,12 @@
         {
           "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
           "line": 503,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 494,
           "role": "read",
           "detail": "get"
         },
@@ -4507,8 +4645,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
-      "production_mentions": 0,
+      "production_reads": 2,
+      "production_mentions": 1,
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 0,
@@ -4520,6 +4658,18 @@
           "line": 526,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 587,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 592,
+          "role": "read",
+          "detail": "get"
         }
       ]
     },
@@ -4529,8 +4679,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
-      "production_mentions": 0,
+      "production_reads": 2,
+      "production_mentions": 1,
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 0,
@@ -4540,6 +4690,18 @@
         {
           "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
           "line": 534,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 601,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 607,
           "role": "read",
           "detail": "get"
         }
@@ -4619,8 +4781,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 4,
-      "production_mentions": 3,
+      "production_reads": 5,
+      "production_mentions": 5,
       "test_refs": 17,
       "override_refs": 2,
       "hot_reads": 0,
@@ -4644,6 +4806,24 @@
           "line": 518,
           "role": "mention",
           "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 25,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 404,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 490,
+          "role": "read",
+          "detail": "get"
         },
         {
           "file": "scripts/ghc_client_wrapper.py",
@@ -8523,8 +8703,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 2,
-      "production_mentions": 3,
+      "production_reads": 3,
+      "production_mentions": 7,
       "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 0,
@@ -8548,6 +8728,36 @@
           "line": 338,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 560,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 568,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1661,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1665,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1669,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "scripts/ghc_client_wrapper.py",
@@ -12453,8 +12663,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
-      "production_mentions": 3,
+      "production_reads": 2,
+      "production_mentions": 7,
       "test_refs": 8,
       "override_refs": 0,
       "hot_reads": 0,
@@ -12482,6 +12692,36 @@
         {
           "file": "native-hs/classfile-writer/PureCompilerDaemon.hs",
           "line": 1624,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 562,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 570,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1661,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1665,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1669,
           "role": "mention",
           "detail": "mention"
         },
@@ -13263,8 +13503,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 2,
-      "production_mentions": 3,
+      "production_reads": 3,
+      "production_mentions": 7,
       "test_refs": 11,
       "override_refs": 0,
       "hot_reads": 0,
@@ -13288,6 +13528,36 @@
           "line": 337,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 560,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 567,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1660,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1664,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1668,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "scripts/ghc_client_wrapper.py",
@@ -14469,8 +14739,8 @@
       "bucket": "keep-user",
       "rationale": "Supported user-facing runtime/driver contract.",
       "default": "unset",
-      "production_reads": 1,
-      "production_mentions": 2,
+      "production_reads": 2,
+      "production_mentions": 6,
       "test_refs": 22,
       "override_refs": 0,
       "hot_reads": 0,
@@ -14494,6 +14764,36 @@
           "line": 339,
           "role": "read",
           "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 562,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
+          "line": 569,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1660,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1664,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "native-hs/unified-mstg-driver/UnifiedMstgDriverCheck.hs",
+          "line": 1668,
+          "role": "mention",
+          "detail": "mention"
         },
         {
           "file": "tests/e2e/test_unified_driver_daemon.py",
@@ -14885,19 +15185,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 24307,
+          "line": 24306,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25783,
+          "line": 25782,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 29573,
+          "line": 29572,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -15240,7 +15540,7 @@
       "production_reads": 1,
       "production_mentions": 1,
       "test_refs": 4,
-      "override_refs": 19,
+      "override_refs": 20,
       "hot_reads": 2,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/JarMain.java:61",
       "values_seen": [],
@@ -15289,15 +15589,21 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1662,
+          "line": 1853,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1670,
+          "line": 1860,
           "role": "read",
           "detail": "System.getProperty=unset"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
+          "line": 1888,
+          "role": "override",
+          "detail": "-Dflag"
         },
         {
           "file": "native-hs/classfile-writer/PureCompilerMain.hs",
@@ -15793,7 +16099,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 13321,
+          "line": 13320,
           "role": "override",
           "detail": "-D=false."
         },
@@ -15899,7 +16205,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 6119,
+          "line": 6170,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -16058,34 +16364,6 @@
       ]
     },
     {
-      "name": "ghcjvm.codegen.importBootstrap",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:336",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 319,
-          "role": "override",
-          "detail": "-Dflag"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 336,
-          "role": "read",
-          "detail": "System.getProperty=true"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.codegen.importBootstrapForce",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -16096,7 +16374,7 @@
       "test_refs": 6,
       "override_refs": 4,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:346",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java:337",
       "values_seen": [],
       "defining": [
         {
@@ -16107,25 +16385,25 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 329,
+          "line": 326,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 346,
+          "line": 337,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 446,
+          "line": 437,
           "role": "override",
           "detail": "-D=true}."
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/ImportDirectLowering.java",
-          "line": 534,
+          "line": 525,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -16247,7 +16525,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 19788,
+          "line": 19787,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -16617,7 +16895,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10599,
+          "line": 10598,
           "role": "override",
           "detail": "-D=false"
         },
@@ -16759,7 +17037,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10575,
+          "line": 10574,
           "role": "override",
           "detail": "-D=false."
         },
@@ -17571,19 +17849,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3769,
+          "line": 3799,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3910,
+          "line": 3940,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3917,
+          "line": 3947,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17950,34 +18228,6 @@
       ]
     },
     {
-      "name": "ghcjvm.foldShowFusion",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental foldShowFusion wave/ISO switch: commit to a single default (in-repo default 'true') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "true",
-      "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 0,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/FoldShowLowering.java:87",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/FoldShowLowering.java",
-          "line": 82,
-          "role": "override",
-          "detail": "-D=false}"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/FoldShowLowering.java",
-          "line": 87,
-          "role": "read",
-          "detail": "parseBoolean(getProperty)=true"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.gen",
       "kind": "sysprop",
       "bucket": "retire-dead",
@@ -18062,28 +18312,6 @@
       ]
     },
     {
-      "name": "ghcjvm.jvmDirect.countedIntegerLoop",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental jvmDirect wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:7090",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 7090,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
       "name": "ghcjvm.jvmDirect.hoDevirt",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -18118,50 +18346,6 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave31SimdAndDevirtCheck.java",
           "line": 1830,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.jvmDirectAmortize",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental jvmDirectAmortize wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5724",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 5724,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.jvmDirectInvariantElide",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental jvmDirectInvariantElide wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:5731",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 5731,
           "role": "mention",
           "detail": "literal"
         }
@@ -18547,7 +18731,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 19720,
+          "line": 19719,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -19335,7 +19519,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/NativeBootstrap.java",
-          "line": 128,
+          "line": 131,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -19731,7 +19915,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 5365,
+          "line": 5343,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -19826,24 +20010,24 @@
       "test_refs": 3,
       "override_refs": 3,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java:239",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java:219",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 231,
+          "line": 211,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 239,
+          "line": 219,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 4868,
+          "line": 4846,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -19862,56 +20046,6 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave21PureDictAndBinaryRecCheck.java",
           "line": 676,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.pureRecLocalFuel",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental pureRecLocalFuel wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 1,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java:196",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 189,
-          "role": "override",
-          "detail": "-D=false}"
-        },
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 196,
-          "role": "mention",
-          "detail": "literal"
-        }
-      ]
-    },
-    {
-      "name": "ghcjvm.pureRecSimdTile",
-      "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental pureRecSimdTile wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "unset",
-      "production_reads": 0,
-      "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 0,
-      "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java:208",
-      "values_seen": [],
-      "defining": [
-        {
-          "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 208,
           "role": "mention",
           "detail": "literal"
         }
@@ -20235,7 +20369,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 9804,
+          "line": 9803,
           "role": "override",
           "detail": "-D=false."
         },
@@ -20502,18 +20636,18 @@
       "test_refs": 14,
       "override_refs": 4,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:22874",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:22873",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 22869,
+          "line": 22868,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 22874,
+          "line": 22873,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -20836,30 +20970,30 @@
       "test_refs": 3,
       "override_refs": 1,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:3918",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:3948",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3911,
+          "line": 3941,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3918,
+          "line": 3948,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3921,
+          "line": 3951,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3926,
+          "line": 3956,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21825,13 +21959,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 28965,
+          "line": 28964,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 28969,
+          "line": 28968,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -21861,7 +21995,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 113,
+          "line": 114,
           "role": "override",
           "detail": "-D=true"
         },

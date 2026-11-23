@@ -185,32 +185,12 @@ final class PureWorkerLowering {
   static final int SIMD_TILE = 1024;
 
   /**
-   * W31 kill switch for leaf self-tail activation-local fuel countdown:
-   * when {@code -Dghcjvm.pureRecLocalFuel=false}, every self-tail backedge
-   * keeps the legacy per-iteration heap {@code Fiber.fuel} RMW. The default
-   * ({@code true}) caches one quantum in an {@code int} JVM local: the hot
-   * backedge pays {@code iinc}/{@code iload}/{@code ifgt} with zero heap
-   * traffic, and the four abort gates are polled only at quantum
-   * exhaustion. Read dynamically so harnesses can A/B both modes in one JVM.
+   * W31: leaf self-tail activation-local fuel countdown (committed default).
+   * Every self-tail backedge caches one quantum in an {@code int} JVM local:
+   * the hot backedge pays {@code iinc}/{@code iload}/{@code ifgt} with zero
+   * heap traffic, and the four abort gates are polled only at quantum
+   * exhaustion.
    */
-  static final String PURE_REC_LOCAL_FUEL_PROPERTY = "ghcjvm.pureRecLocalFuel";
-
-  /** Whether activation-local fuel countdown is enabled (default true). */
-  static boolean pureRecLocalFuelEnabled() {
-    return Boolean.parseBoolean(System.getProperty(PURE_REC_LOCAL_FUEL_PROPERTY, "true"));
-  }
-
-  /**
-   * W31 kill switch for {@code 1024}-iteration outer-fuel strip-mining of
-   * canonical counted self-tail loops (default {@code true}). Read
-   * dynamically so harnesses can A/B both modes in one JVM.
-   */
-  static final String PURE_REC_SIMD_TILE_PROPERTY = "ghcjvm.pureRecSimdTile";
-
-  /** Whether {@code 1024}-iteration strip-mining is enabled (default true). */
-  static boolean pureRecSimdTileEnabled() {
-    return Boolean.parseBoolean(System.getProperty(PURE_REC_SIMD_TILE_PROPERTY, "true"));
-  }
 
   /** W31: number of workers strip-mined into {@code 1024}-iteration tiles. */
   private static final java.util.concurrent.atomic.AtomicLong TILED_LOOPS =
@@ -3292,9 +3272,8 @@ final class PureWorkerLowering {
    * dummy value, so the root callsite can run the explicit-stack fallback.
    *
    * <p>W31: leaf self-tail workers run on activation-local fuel (an {@code
-   * int} countdown; see {@link #PURE_REC_LOCAL_FUEL_PROPERTY}), and
-   * canonical counted loops additionally gain a {@code 1024}-iteration
-   * strip-mined inner tile (see {@link #PURE_REC_SIMD_TILE_PROPERTY}).
+   * int} countdown), and canonical counted loops additionally gain a {@code
+   * 1024}-iteration strip-mined inner tile.
    */
   static void emitPureRec(Codegen.Method m, Closure cl, Ctx ctx, RecInfo info)
       throws Codegen.Failure {
@@ -3314,8 +3293,7 @@ final class PureWorkerLowering {
     // calls are fuel-exact either way). P1-5: a value-position self call
     // would mint PURE_QUANTUM fiber fuel per looping inner activation, so
     // it disables local fuel (legacy heap quantum preserved bit-for-bit).
-    emitter.useLocalFuel = pureRecLocalFuelEnabled()
-        && callsSelfTail(cl.body(), info.selfKey())
+    emitter.useLocalFuel = callsSelfTail(cl.body(), info.selfKey())
         && !hasValueSelfCall(cl.body(), info.selfKey(), true)
         && !hasNestedPureRecCall(ctx, cl.body(), info.selfKey());
     if (emitter.useLocalFuel) {
@@ -3325,7 +3303,7 @@ final class PureWorkerLowering {
     }
     // W31: strip-mined inner tile for canonical counted loops (needs local
     // fuel: the tile charges 1024 iterations once against the local pool).
-    emitter.tilePlan = pureRecSimdTileEnabled() && emitter.useLocalFuel
+    emitter.tilePlan = emitter.useLocalFuel
         ? matchTilePlan(ctx, cl, info) : null;
     if (emitter.tilePlan != null) {
       emitter.tileCount = new Codegen.Local(m.next, false);
