@@ -325,9 +325,6 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (out != null) {
         return out;
       }
-      if (!isSpecializeTargetAlts(cur.alts())) {
-        return cur;
-      }
       out = tryCaseFloat(ctx, c, cur);
       if (out != null) {
         return out;
@@ -406,58 +403,6 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static boolean hasSingleBoxedResult(Closure cl) {
     return cl.typeReps() == null
         || (cl.typeReps().size() == 1 && isBoxedRep(cl.typeReps().get(0)));
-  }
-
-  /**
-   * Restrict case-float, case-into-let, and scrutinee-inline to multi-arm sum
-   * dispatches (e.g. {@code Either}, {@code Maybe}, {@code List}) and
-   * multi-field product unpacks (e.g. {@code (,)}, {@code (,,)}). Single-field
-   * scalar unboxings ({@code I#}, {@code W64#}, ...) and default-only WHNF
-   * {@code seq} cases must stay untouched so worker/wrapper and {@code NOINLINE}
-   * boundaries ({@code word-bitops:wrapper}, {@code tak}, {@code nqueens}) are
-   * never bloated or defeated.
-   */
-  private static boolean isSpecializeTargetAlts(List<Alt> alts) {
-    int dataCount = 0;
-    int maxBinders = 0;
-    boolean hasDefault = false;
-    for (Alt a : alts) {
-      if ("data".equals(a.c()) && a.con() != null) {
-        dataCount++;
-        if (a.binders().size() > maxBinders) {
-          maxBinders = a.binders().size();
-        }
-      } else if ("default".equals(a.c())) {
-        hasDefault = true;
-      }
-    }
-    return dataCount >= 2 || (dataCount == 1 && (maxBinders >= 2 || hasDefault));
-  }
-
-  private static boolean bodyHasBoxedAlgCon(Ctx ctxC, Expr e) {
-    if (e instanceof ConE ce) {
-      return isBoxedAlgCon(ctxC, ce.con());
-    }
-    if (e instanceof CaseE ce) {
-      for (Alt a : ce.alts()) {
-        if (bodyHasBoxedAlgCon(ctxC, a.rhs())) {
-          return true;
-        }
-      }
-      return false;
-    }
-    if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof ConRhs cr && isBoxedAlgCon(ctxC, cr.con())) {
-          return true;
-        }
-      }
-      return bodyHasBoxedAlgCon(ctxC, l.body());
-    }
-    if (e instanceof TickE t) {
-      return bodyHasBoxedAlgCon(ctxC, t.body());
-    }
-    return false;
   }
 
   /**
@@ -829,7 +774,6 @@ public final class ConstructorSpecializePass implements JstgPass {
         && hasSingleBoxedResult(c)
         && !containsTick(c.body())
         && nodeCount(c.body(), MAX_SAT_NODES + 1) <= MAX_SAT_NODES
-        && bodyHasBoxedAlgCon(ctxC, c.body())
         && !selfRefers(c.body(), b.binder().id().key())) {
       Map<String, Ident> ren = new HashMap<>();
       for (Ident f : c.free()) {
@@ -1001,6 +945,24 @@ public final class ConstructorSpecializePass implements JstgPass {
 
   // ---------------------------------------------------------- scrutinee-inline
 
+  private static boolean isScalarUnboxOrSeqAlts(List<Alt> alts) {
+    if (alts.size() != 1) {
+      return false;
+    }
+    Alt a0 = alts.get(0);
+    if ("default".equals(a0.c()) || "lit".equals(a0.c())) {
+      return true;
+    }
+    if (a0.binders().isEmpty()) {
+      return true;
+    }
+    if (a0.binders().size() == 1) {
+      List<Rep> reps = a0.binders().get(0).reps();
+      return reps.size() != 1 || !isBoxedRep(reps.get(0));
+    }
+    return false;
+  }
+
   /**
    * {@code case (f a1..an) of alts} inlines a same-module, non-recursive,
    * non-bottoming closure at a saturated case-scrutinee call with atomic
@@ -1008,7 +970,8 @@ public final class ConstructorSpecializePass implements JstgPass {
    * alpha-freshened and the formals are substituted capture-safely.
    */
   private Expr tryScrutineeInline(OptCtx ctx, Ctx c, CaseE ce) {
-    if (!(ce.scrut() instanceof App app) || app.args().isEmpty()) {
+    if (!(ce.scrut() instanceof App app) || app.args().isEmpty()
+        || isScalarUnboxOrSeqAlts(ce.alts())) {
       return null;
     }
     for (Arg a : app.args()) {
