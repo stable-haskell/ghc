@@ -1,0 +1,1397 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Json;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Wave 34Z-P2: constructor specialization for {@code Either}-wrapped
+ * recursive-descent parsers ({@code "constructor-specialize"}).
+ *
+ * <p>Gate findings (real {@code json-parse-render} {@code -O1}
+ * {@code Jstg.Json} + {@code program.jar} bytecode on M4 Max):
+ *
+ * <ul>
+ *   <li>{@code b350} builds one {@code Con$R2} (the {@code (,)} pair) plus
+ *       one {@code Con$R1} (the {@code Right}) on the success path;
+ *       {@code b51$direct} builds {@code Con$R2}+{@code Con$R1} at three
+ *       return points; {@code b94}/{@code b99} build
+ *       {@code Con$R1}+{@code Con$R2}+{@code Con$R1}. The consumers
+ *       ({@code b232}/{@code b94}/{@code b81}/{@code b49}) immediately
+ *       {@code enterForCaseReturn} + {@code pushContinuation}, unpack the
+ *       pair fields, and re-wrap upstream. The {@code Right (val, rest)}
+ *       layer is pure per-step overhead: the pair's {@code rest} is always
+ *       an existing input suffix and the parsed value is rebuilt by the
+ *       caller anyway.</li>
+ *   <li>JSTG shape: every {@code Right}/{@code Left}/{@code (,)} site takes
+ *       a single {@code *_sat} variable; every {@code Either} case (25)
+ *       scrutinizes an {@code App} (a recursive parser call) or a
+ *       {@code List} case whose arms return {@code Either}; every
+ *       {@code Tuple2} case (26) unpacks the success payload. The success
+ *       arms build updatable {@code *_sat} thunks that case the sub-result
+ *       and re-wrap it, so each descent level allocates a thunk plus a
+ *       {@code Right} plus a pair.</li>
+ * </ul>
+ *
+ * <p>Rewrite (all rules fail closed, iterated to fixpoint):
+ *
+ * <ol>
+ *   <li>{@code either-case-float}: {@code case (case X of Pi -&gt; Ei) of Qj
+ *       -&gt; Fj} becomes {@code case X of Pi -&gt; case Ei of Qj -&gt; Fj}.
+ *       Evaluation order is unchanged (X, then the taken Ei, then the
+ *       taken Fj), so strictness, divergence, and tick scopes (the inner
+ *       scrutinee may not be a {@code TickE}) are preserved. Size guard:
+ *       at most 4 inner arms and at most 8 outer&times;inner copies.</li>
+ *   <li>{@code either-con-reduce}: {@code case (Con C args) of alts} selects
+ *       the matching arm (data constructor by key, literal by value,
+ *       {@code default} as fallback) and substitutes the atomic args for
+ *       the arm binders via {@link Substitution} (capture-avoiding; null
+ *       fails closed). Fails closed when no arm matches, when arities
+ *       disagree, or when the case binder is used in the arm body.</li>
+ *   <li>{@code satellite-inline}: {@code case x of alts} where a
+ *       non-recursive enclosing {@code let} binds {@code x} exactly once
+ *       to a constructor application (expression {@code ConE} or
+ *       {@code ConRhs} with atomic args) inlines the constructor into the
+ *       scrutinee; a constructor-bound variable that is never used is
+ *       dropped. Atomic constructor arguments duplicate no work, and the
+ *       single scrutinee use keeps the allocation count identical until
+ *       {@code either-con-reduce} removes it. Uses under a closure are
+ *       refused (inlining under a lambda would duplicate the allocation
+ *       per call).</li>
+ *   <li>{@code scrutinee-inline}: {@code case (f a1..an) of alts} inlines
+ *       the body of a same-module, non-recursive, non-{@code deadEnd}
+ *       closure at a saturated case-scrutinee call with atomic args, then
+ *       lets the rules above collapse the exposed constructors. The
+ *       original binding is kept (everything here is exported), so other
+ *       sites are unaffected; in strict scrutinee position the inlined
+ *       body is evaluated exactly once per site as before. Size guard: at
+ *       most 64 nodes, alpha-freshened against every taken key.</li>
+ * </ol>
+ *
+ * <p>Net effect on the hot parsers: non-recursive wrappers ({@code expect},
+ * {@code literal}, small {@code lvl} helpers) collapse at their
+ * case-scrutinee use sites into flat decision trees with no {@code Right},
+ * {@code Left}, pair, or error-thunk allocation on the success path; nested
+ * {@code Either}-over-{@code List} dispatches float and reduce within each
+ * recursive parser. Recursive boundary constructors (the value itself) are
+ * still built exactly once per value, as the type requires.
+ */
+public final class ConstructorSpecializePass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "constructor-specialize";
+
+  /** Rule names for match/rewrite statistics. */
+  public static final String CASE_FLOAT = "either-case-float";
+  public static final String CON_REDUCE = "either-con-reduce";
+  public static final String SAT_INLINE = "satellite-inline";
+  public static final String SCRUT_INLINE = "scrutinee-inline";
+
+  private static final int MAX_ITERS = 25;
+  private static final int MAX_CALLEE_NODES = 64;
+  private static final int MAX_INNER_ALTS = 4;
+  private static final int MAX_COPIES = 8;
+  private static final int MAX_SAT_NODES = 32;
+  private static final int FRESH_BASE = 2000000;
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    Ctx c = new Ctx(doc);
+    List<Item> items = new ArrayList<>();
+    boolean changed = false;
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        List<Bind> binds = new ArrayList<>();
+        for (Bind b : g.binds()) {
+          Bind nb = rewriteTop(ctx, c, g.rec(), b);
+          binds.add(nb);
+          if (nb != b) {
+            changed = true;
+          }
+        }
+        items.add(changed && sameRefs(binds, g.binds()) ? item
+            : new BindGroup(g.rec(), List.copyOf(binds)));
+      } else {
+        items.add(item);
+      }
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  private static boolean sameRefs(List<Bind> a, List<Bind> b) {
+    if (a.size() != b.size()) {
+      return false;
+    }
+    for (int i = 0; i < a.size(); i++) {
+      if (a.get(i) != b.get(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Per-run scope: module top-level binds plus the fresh-name supply. */
+  private static final class Ctx {
+    final Map<String, Bind> tops = new LinkedHashMap<>();
+    final Map<String, Boolean> topRec = new HashMap<>();
+    final Set<String> taken = new HashSet<>();
+    int freshSeq;
+
+    Ctx(Doc doc) {
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            tops.put(b.binder().id().key(), b);
+            topRec.put(b.binder().id().key(), g.rec());
+            taken.add(b.binder().id().key());
+            collectKeysBind(b, taken);
+          }
+        }
+      }
+      if (doc.externals() != null) {
+        taken.addAll(doc.externals().keySet());
+      }
+      if (doc.constructors() != null) {
+        taken.addAll(doc.constructors().keySet());
+      }
+      if (doc.tycons() != null) {
+        taken.addAll(doc.tycons().keySet());
+      }
+    }
+
+    Ident mint(Ident like, String why) {
+      String base = like.name() + "$cs" + why;
+      for (int i = 0; ; i++) {
+        String nm = i == 0 ? base : base + i;
+        int ord = FRESH_BASE + freshSeq;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("entity", "binding");
+        if (like.module() != null) {
+          m.put("module", like.module());
+          m.put("unit", like.unit());
+        }
+        m.put("name", nm);
+        m.put("ns", like.ns() == null ? "v" : like.ns());
+        m.put("ord", ord);
+        Ident id = new Ident(Json.render(m), like.entity(), like.unit(),
+            like.module(), like.ns(), nm, like.parent(), ord);
+        freshSeq++;
+        if (taken.add(id.key())) {
+          return id;
+        }
+      }
+    }
+  }
+
+  private static void collectKeysBind(Bind b, Set<String> out) {
+    out.add(b.binder().id().key());
+    if (b.rhs() instanceof Closure c) {
+      for (Binder a : c.args()) {
+        out.add(a.id().key());
+      }
+      collectKeysExpr(c.body(), out);
+    } else if (b.rhs() instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        if (a instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    }
+  }
+
+  private static void collectKeysExpr(Expr e, Set<String> out) {
+    if (e instanceof App a) {
+      out.add(a.fun().key());
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof ConE ce) {
+      out.add(ce.con().key());
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          out.add(v.id().key());
+        }
+      }
+    } else if (e instanceof CaseE ce) {
+      out.add(ce.binder().id().key());
+      collectKeysExpr(ce.scrut(), out);
+      for (Alt a : ce.alts()) {
+        for (Binder bd : a.binders()) {
+          out.add(bd.id().key());
+        }
+        collectKeysExpr(a.rhs(), out);
+      }
+    } else if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        collectKeysBind(b, out);
+      }
+      collectKeysExpr(l.body(), out);
+    } else if (e instanceof TickE t) {
+      collectKeysExpr(t.body(), out);
+    }
+  }
+
+  private Bind rewriteTop(OptCtx ctx, Ctx c, boolean rec, Bind b) {
+    if (!(b.rhs() instanceof Closure cl)) {
+      return b;
+    }
+    Expr body = cl.body();
+    for (int i = 0; i < MAX_ITERS; i++) {
+      Expr next = rewriteOnce(ctx, c, body);
+      if (next == body) {
+        break;
+      }
+      body = next;
+    }
+    if (body == cl.body()) {
+      return b;
+    }
+    return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+        cl.args(), body, cl.typeReps(), cl.deadEnd()));
+  }
+
+  /**
+   * One bottom-up sweep: children first, then the first applicable rule at
+   * this node. Returns the same reference when nothing fires.
+   */
+  private Expr rewriteOnce(OptCtx ctx, Ctx c, Expr e) {
+    if (e instanceof CaseE ce) {
+      Expr scrut = rewriteOnce(ctx, c, ce.scrut());
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != ce.scrut();
+      for (Alt a : ce.alts()) {
+        Expr rhs = rewriteOnce(ctx, c, a.rhs());
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      CaseE cur = changed
+          ? new CaseE(scrut, ce.binder(), ce.altType(), List.copyOf(alts)) : ce;
+      Expr out = tryConReduce(ctx, cur);
+      if (out != null) {
+        return out;
+      }
+      out = tryCaseFloat(ctx, cur);
+      if (out != null) {
+        return out;
+      }
+      out = tryCaseIntoLet(ctx, cur);
+      if (out != null) {
+        return out;
+      }
+      out = tryScrutineeInline(ctx, c, cur);
+      if (out != null) {
+        return out;
+      }
+      return cur;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = rewriteBindOnce(ctx, c, b);
+        if (nb != b) {
+          changed = true;
+        }
+        binds.add(nb);
+      }
+      Expr body = rewriteOnce(ctx, c, l.body());
+      if (body != l.body()) {
+        changed = true;
+      }
+      LetE cur = changed
+          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+      Expr sat = trySatelliteInline(ctx, cur);
+      return sat != null ? sat : cur;
+    }
+    if (e instanceof TickE t) {
+      Expr body = rewriteOnce(ctx, c, t.body());
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  private Bind rewriteBindOnce(OptCtx ctx, Ctx c, Bind b) {
+    if (b.rhs() instanceof Closure cl) {
+      Expr body = rewriteOnce(ctx, c, cl.body());
+      if (body != cl.body()) {
+        return new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+            cl.args(), body, cl.typeReps(), cl.deadEnd()));
+      }
+    }
+    return b;
+  }
+
+  // ---------------------------------------------------------- con-reduce
+
+  /**
+   * {@code case (Con C args) of alts}: select the matching arm and
+   * substitute the atomic args for the arm binders.
+   */
+  private Expr tryConReduce(OptCtx ctx, CaseE ce) {
+    if (!(ce.scrut() instanceof ConE con)) {
+      return null;
+    }
+    ctx.recordMatch(NAME, CON_REDUCE);
+    Alt def = null;
+    Alt hit = null;
+    for (Alt a : ce.alts()) {
+      if ("default".equals(a.c())) {
+        if (def == null) {
+          def = a;
+        }
+        continue;
+      }
+      if ("data".equals(a.c()) && a.con() != null
+          && a.con().key().equals(con.con().key())) {
+        if (hit != null) {
+          return null;
+        }
+        hit = a;
+        continue;
+      }
+      if ("lit".equals(a.c()) && con.args().size() == 1
+          && a.lit() != null && matchLitCon(con, a.lit())) {
+        if (hit != null) {
+          return null;
+        }
+        hit = a;
+      }
+    }
+    // A default arm on a multi-arm case may be partial (the scrutinee
+    // constructor could match a missing arm), so the default is only
+    // taken when it is the sole arm or when a data/lit arm matched.
+    Alt sel = hit != null ? hit : (ce.alts().size() == 1 ? def : null);
+    if (sel == null) {
+      return null;
+    }
+    if (hit != null && sel.binders().size() != con.args().size()) {
+      return null;
+    }
+    if (freeVars(sel.rhs()).contains(ce.binder().id().key())) {
+      return null;
+    }
+    Expr out;
+    if (hit != null) {
+      Map<String, Arg> sub = new HashMap<>();
+      for (int i = 0; i < sel.binders().size(); i++) {
+        sub.put(sel.binders().get(i).id().key(), con.args().get(i));
+      }
+      out = Substitution.apply(sub, sel.rhs());
+    } else {
+      out = sel.rhs();
+    }
+    if (out == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, CON_REDUCE);
+    return out;
+  }
+
+  /** Literal scrutinee check for single-field unboxed constructors. */
+  private static boolean matchLitCon(ConE con, Lit lit) {
+    if (con.args().size() != 1 || !(con.args().get(0) instanceof LitArg la)) {
+      return false;
+    }
+    return la.lit().equals(lit);
+  }
+
+  // ---------------------------------------------------------- case-float
+
+  /**
+   * {@code case (case X of Pi -&gt; Ei) of Qj -&gt; Fj} floats the outer
+   * case into each inner arm. Guards: the inner scrutinee is not a tick,
+   * the inner case binder is unused in every arm body (it disappears),
+   * no inner-arm binder captures a variable free in the outer arms, and
+   * the copy budget holds.
+   */
+  private Expr tryCaseFloat(OptCtx ctx, CaseE outer) {
+    if (!(outer.scrut() instanceof CaseE inner)) {
+      return null;
+    }
+    if (inner.scrut() instanceof TickE) {
+      return null;
+    }
+    if (inner.alts().isEmpty() || inner.alts().size() > MAX_INNER_ALTS) {
+      return null;
+    }
+    if (outer.alts().size() * inner.alts().size() > MAX_COPIES) {
+      return null;
+    }
+    // Productivity: every inner arm must expose reduction material (a
+    // constructor for con-reduce, a nested case for a further float, an
+    // application for scrutinee-inline, or a transparent let thereof).
+    // Otherwise the float only duplicates the outer case for no gain.
+    for (Alt a : inner.alts()) {
+      if (!reducingBody(a.rhs())) {
+        return null;
+      }
+    }
+    String innerBinder = inner.binder().id().key();
+    Set<String> outerFree = freeVarsAlts(outer.binder(), outer.alts());
+    // The inner binder is preserved (the replacement case node rebinds the
+    // same key over the same scrutinee), so arm bodies using it keep their
+    // meaning. Outer arm bodies must not reference it: after the float
+    // they would resolve to the preserved binder instead of outer scope.
+    if (outerFree.contains(innerBinder)) {
+      return null;
+    }
+    List<Alt> arms = new ArrayList<>();
+    for (Alt a : inner.alts()) {
+      Set<String> armBinds = new HashSet<>();
+      for (Binder bd : a.binders()) {
+        armBinds.add(bd.id().key());
+      }
+      boolean captures = armBinds.contains(outer.binder().id().key());
+      if (!captures) {
+        for (String k : armBinds) {
+          if (outerFree.contains(k)) {
+            captures = true;
+            break;
+          }
+        }
+      }
+      if (captures) {
+        return null;
+      }
+      List<Alt> copies = new ArrayList<>();
+      for (Alt q : outer.alts()) {
+        copies.add(new Alt(q.c(), q.con(), q.lit(), q.binders(), q.rhs()));
+      }
+      Expr pushed = new CaseE(a.rhs(), outer.binder(), outer.altType(),
+          List.copyOf(copies));
+      arms.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), pushed));
+    }
+    ctx.recordMatch(NAME, CASE_FLOAT);
+    ctx.recordRewrite(NAME, CASE_FLOAT);
+    return new CaseE(inner.scrut(), inner.binder(), inner.altType(),
+        List.copyOf(arms));
+  }
+
+  /**
+   * True when a case arm body can make progress under an outer case: a
+   * constructor (con-reduce), a nested case (further float), an
+   * application (scrutinee-inline or a join-point call), or a transparent
+   * non-recursive let around one of those.
+   */
+  private static boolean reducingBody(Expr e) {
+    if (e instanceof ConE || e instanceof CaseE || e instanceof App) {
+      return true;
+    }
+    if (e instanceof LetE l && !l.rec()) {
+      return reducingBody(l.body());
+    }
+    return false;
+  }
+
+  // ---------------------------------------------------------- case-into-let
+
+  /**
+   * Float a case into a let scrutinee: {@code case (let bs in B) of alts}
+   * becomes {@code let bs in case B of alts} when a constructor-bound
+   * satellite is in scope (the float exposes it to {@code
+   * satellite-inline}/{@code either-con-reduce}).
+   *
+   * <p>True when floating the case into the let can expose a reduction: the
+   * let holds a constructor satellite used by the body, or the body is a
+   * constructor, a nested case, or a join-point call (a nullary call of a
+   * let-bound closure) that the satellite rules then consume.
+   */
+  private static boolean caseIntoLetUseful(LetE l) {
+    Expr body = l.body();
+    if (body instanceof ConE || body instanceof CaseE) {
+      return true;
+    }
+    if (body instanceof App a && a.args().isEmpty()) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(a.fun().key())
+            && b.rhs() instanceof Closure) {
+          return true;
+        }
+      }
+    }
+    Set<String> conKeys = new HashSet<>();
+    for (Bind b : l.binds()) {
+      if (b.rhs() instanceof ConRhs) {
+        conKeys.add(b.binder().id().key());
+      }
+    }
+    if (!conKeys.isEmpty()) {
+      Set<String> bodyFree = freeVars(l.body());
+      for (String k : conKeys) {
+        if (bodyFree.contains(k)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private Expr tryCaseIntoLet(OptCtx ctx, CaseE ce) {
+    if (!(ce.scrut() instanceof LetE l) || l.rec()) {
+      return null;
+    }
+    if (l.body() instanceof TickE) {
+      return null;
+    }
+    // The moved case lands under the let's binders: none of its free
+    // variables may coincide with them, or they would be captured.
+    Set<String> letKeys = new HashSet<>();
+    for (Bind b : l.binds()) {
+      letKeys.add(b.binder().id().key());
+    }
+    Set<String> outerFree = freeVarsAlts(ce.binder(), ce.alts());
+    for (String k : letKeys) {
+      if (outerFree.contains(k)) {
+        return null;
+      }
+    }
+    if (!caseIntoLetUseful(l)) {
+      return null;
+    }
+    ctx.recordMatch(NAME, SAT_INLINE);
+    CaseE inner = new CaseE(l.body(), ce.binder(), ce.altType(), ce.alts());
+    ctx.recordRewrite(NAME, SAT_INLINE);
+    return new LetE(l.noEscape(), l.rec(), l.binds(), inner);
+  }
+
+  // ---------------------------------------------------------- satellite-inline
+
+  /**
+   * In a non-recursive {@code let}, a constructor-bound satellite used
+   * exactly once as a case scrutinee inlines into that scrutinee (a later
+   * sweep reduces it), and a constructor-bound satellite that is never
+   * used is dropped. Only constructor applications are inlined, so no work
+   * is duplicated; uses under a closure are refused.
+   */
+  private Expr trySatelliteInline(OptCtx ctx, LetE l) {
+    if (l.rec()) {
+      return null;
+    }
+    Map<String, Expr> conOf = new LinkedHashMap<>();
+    for (Bind b : l.binds()) {
+      Expr con = satelliteExpr(b);
+      if (con != null) {
+        conOf.put(b.binder().id().key(), con);
+      }
+    }
+    if (conOf.isEmpty()) {
+      return null;
+    }
+    Map<String, Integer> counts = new HashMap<>();
+    Map<String, Boolean> underClosure = new HashMap<>();
+    Map<String, Boolean> scrutineeUse = new HashMap<>();
+    for (String k : conOf.keySet()) {
+      counts.put(k, 0);
+      underClosure.put(k, false);
+      scrutineeUse.put(k, false);
+    }
+    for (Bind b : l.binds()) {
+      scanSatUses(b.rhs(), conOf.keySet(), counts, underClosure, scrutineeUse, true);
+    }
+    scanSatUses(l.body(), conOf.keySet(), counts, underClosure, scrutineeUse, false);
+    // At most one rewrite per sweep; the outer fixpoint re-sweeps.
+    for (int i = 0; i < l.binds().size(); i++) {
+      Bind b = l.binds().get(i);
+      String key = b.binder().id().key();
+      if (!conOf.containsKey(key)) {
+        continue;
+      }
+      int n = counts.getOrDefault(key, 0);
+      if (n == 0) {
+        ctx.recordMatch(NAME, SAT_INLINE);
+        List<Bind> rest = new ArrayList<>(l.binds());
+        rest.remove(i);
+        ctx.recordRewrite(NAME, SAT_INLINE);
+        return rest.isEmpty() ? l.body()
+            : new LetE(l.noEscape(), l.rec(), List.copyOf(rest), l.body());
+      }
+      if (n == 1 && !underClosure.getOrDefault(key, true)
+          && scrutineeUse.getOrDefault(key, false)) {
+        InlineResult inlined = inlineOneScrutinee(l, key, conOf.get(key));
+        if (inlined == null) {
+          continue;
+        }
+        ctx.recordMatch(NAME, SAT_INLINE);
+        ctx.recordRewrite(NAME, SAT_INLINE);
+        return inlined.expr();
+      }
+    }
+    return null;
+  }
+
+  /** The outcome of inlining one satellite into its scrutinee use. */
+  private record InlineResult(Expr expr) {}
+
+  /**
+   * Inline the satellite into its single scrutinee use, wherever that use
+   * lives (a bind RHS in this group or the group body), and drop the
+   * satellite bind. Returns null when the use is not a plain top-level
+   * {@code case key of alts} scrutinee.
+   */
+  private InlineResult inlineOneScrutinee(LetE l, String key, Expr con) {
+    List<Bind> binds = new ArrayList<>();
+    boolean done = false;
+    boolean inRhs = false;
+    for (Bind b : l.binds()) {
+      if (!done && !b.binder().id().key().equals(key)
+          && b.rhs() instanceof Closure c) {
+        Expr r = replaceScrutinee(c.body(), key, con);
+        if (r != null) {
+          Closure nc = new Closure(c.update(), c.ccs(), c.free(), c.args(), r,
+              c.typeReps(), c.deadEnd());
+          binds.add(new Bind(b.binder(), nc));
+          done = true;
+          inRhs = true;
+          continue;
+        }
+      }
+      binds.add(b);
+    }
+    Expr body = l.body();
+    if (!done) {
+      Expr r = replaceScrutinee(body, key, con);
+      if (r == null) {
+        return null;
+      }
+      body = r;
+      done = true;
+    }
+    if (!done) {
+      return null;
+    }
+    List<Bind> rest = new ArrayList<>();
+    for (Bind b : binds) {
+      if (!b.binder().id().key().equals(key)) {
+        rest.add(b);
+      }
+    }
+    Expr out = rest.isEmpty() ? body
+        : new LetE(l.noEscape(), l.rec(), List.copyOf(rest), body);
+    if (!inRhs && body == l.body() && rest.size() == l.binds().size()) {
+      return null;
+    }
+    return new InlineResult(out);
+  }
+
+  /**
+   * The inlinable expression behind a {@code let} satellite RHS: a
+   * constructor application, or the body of a nullary, non-bottoming,
+   * non-self-referential closure (a join point or an error/value thunk)
+   * small enough to duplicate safely. Anything else is left alone.
+   */
+  private static Expr satelliteExpr(Bind b) {
+    Rhs rhs = b.rhs();
+    if (rhs instanceof ConRhs cr) {
+      return new ConE(cr.con(), cr.args(), List.of());
+    }
+    if (rhs instanceof Closure c && c.args().isEmpty() && !c.deadEnd()
+        && nodeCount(c.body(), MAX_SAT_NODES + 1) <= MAX_SAT_NODES
+        && !selfRefers(c.body(), b.binder().id().key())) {
+      return c.body();
+    }
+    return null;
+  }
+
+  /**
+   * Count satellite uses. {@code inRhs} marks bind RHSs (a same-key bind
+   * shadows); {@code scrutineeUse} records a use as a case scrutinee
+   * outside any closure.
+   */
+  private static void scanSatUses(Rhs rhs, Set<String> keys,
+      Map<String, Integer> counts, Map<String, Boolean> underClosure,
+      Map<String, Boolean> scrutineeUse, boolean inRhs) {
+    if (rhs instanceof Closure c) {
+      scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
+          new HashSet<>(), true);
+    } else if (rhs instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        countArg(a, keys, counts, underClosure, scrutineeUse, false, false,
+            new HashSet<>());
+      }
+    }
+  }
+
+  private static void scanSatUses(Expr e, Set<String> keys,
+      Map<String, Integer> counts, Map<String, Boolean> underClosure,
+      Map<String, Boolean> scrutineeUse, boolean underCl) {
+    scanSatUsesExpr(e, keys, counts, underClosure, scrutineeUse, new HashSet<>(), underCl);
+  }
+
+  private static void scanSatUsesExpr(Expr e, Set<String> keys,
+      Map<String, Integer> counts, Map<String, Boolean> underClosure,
+      Map<String, Boolean> scrutineeUse, Set<String> shadowed, boolean underCl) {
+    if (e instanceof App a) {
+      if (!shadowed.contains(a.fun().key()) && keys.contains(a.fun().key())
+          && a.args().isEmpty()) {
+        counts.merge(a.fun().key(), 1, Integer::sum);
+        if (underCl) {
+          underClosure.put(a.fun().key(), true);
+        }
+      }
+      for (Arg arg : a.args()) {
+        countArg(arg, keys, counts, underClosure, scrutineeUse, underCl, false, shadowed);
+      }
+      return;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        countArg(arg, keys, counts, underClosure, scrutineeUse, underCl, false, shadowed);
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        countArg(arg, keys, counts, underClosure, scrutineeUse, underCl, false, shadowed);
+      }
+      return;
+    }
+    if (e instanceof CaseE ce) {
+      scanScrutinee(ce.scrut(), keys, counts, underClosure, scrutineeUse, shadowed, underCl);
+      Set<String> inner = new HashSet<>(shadowed);
+      inner.add(ce.binder().id().key());
+      for (Alt a : ce.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          alt.add(bd.id().key());
+        }
+        scanSatUsesExpr(a.rhs(), keys, counts, underClosure, scrutineeUse, alt, underCl);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(shadowed);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c) {
+          scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
+              extend(rhsScope, c.args()), true);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg a : cr.args()) {
+            countArg(a, keys, counts, underClosure, scrutineeUse, true, false, rhsScope);
+          }
+        }
+      }
+      Set<String> body = new HashSet<>(shadowed);
+      for (Bind b : l.binds()) {
+        body.add(b.binder().id().key());
+      }
+      scanSatUsesExpr(l.body(), keys, counts, underClosure, scrutineeUse, body, underCl);
+      return;
+    }
+    if (e instanceof TickE t) {
+      scanSatUsesExpr(t.body(), keys, counts, underClosure, scrutineeUse, shadowed, underCl);
+    }
+  }
+
+  private static Set<String> extend(Set<String> base, List<Binder> args) {
+    Set<String> out = new HashSet<>(base);
+    for (Binder b : args) {
+      out.add(b.id().key());
+    }
+    return out;
+  }
+
+  private static void scanScrutinee(Expr s, Set<String> keys,
+      Map<String, Integer> counts, Map<String, Boolean> underClosure,
+      Map<String, Boolean> scrutineeUse, Set<String> shadowed, boolean underCl) {
+    if (s instanceof App a && a.args().isEmpty()
+        && !shadowed.contains(a.fun().key()) && keys.contains(a.fun().key())) {
+      counts.merge(a.fun().key(), 1, Integer::sum);
+      if (underCl) {
+        underClosure.put(a.fun().key(), true);
+      } else {
+        scrutineeUse.put(a.fun().key(), true);
+      }
+      return;
+    }
+    scanSatUsesExpr(s, keys, counts, underClosure, scrutineeUse, shadowed, underCl);
+  }
+
+  private static void countArg(Arg arg, Set<String> keys,
+      Map<String, Integer> counts, Map<String, Boolean> underClosure,
+      Map<String, Boolean> scrutineeUse, boolean underCl, boolean scrut,
+      Set<String> shadowed) {
+    if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+        && keys.contains(v.id().key())) {
+      counts.merge(v.id().key(), 1, Integer::sum);
+      if (underCl) {
+        underClosure.put(v.id().key(), true);
+      } else if (scrut) {
+        scrutineeUse.put(v.id().key(), true);
+      }
+    }
+  }
+
+  /** Replace a top-level {@code case key of alts} scrutinee with {@code con}. */
+  private static Expr replaceScrutinee(Expr e, String key, Expr con) {
+    if (e instanceof CaseE ce) {
+      if (ce.scrut() instanceof App a && a.args().isEmpty()
+          && a.fun().key().equals(key)) {
+        return new CaseE(con, ce.binder(), ce.altType(), ce.alts());
+      }
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------- scrutinee-inline
+
+  /**
+   * {@code case (f a1..an) of alts} inlines a same-module, non-recursive,
+   * non-bottoming closure at a saturated case-scrutinee call with atomic
+   * args. The original binding is kept; the inlined copy is
+   * alpha-freshened and the formals are substituted capture-safely.
+   */
+  private Expr tryScrutineeInline(OptCtx ctx, Ctx c, CaseE ce) {
+    if (!(ce.scrut() instanceof App app) || app.args().isEmpty()) {
+      return null;
+    }
+    for (Arg a : app.args()) {
+      if (!(a instanceof VarArg) && !(a instanceof LitArg)) {
+        return null;
+      }
+    }
+    Bind callee = c.tops.get(app.fun().key());
+    if (callee == null || Boolean.TRUE.equals(c.topRec.get(app.fun().key()))) {
+      return null;
+    }
+    if (!(callee.rhs() instanceof Closure cl) || cl.deadEnd()) {
+      return null;
+    }
+    // The call is saturated with at least one atomic argument in strict
+    // scrutinee position, so the callee body is evaluated exactly once per
+    // site either way: inlining duplicates code, never work. (Nullary
+    // applications are excluded above, which is where sharing an updatable
+    // thunk across sites would duplicate evaluation.)
+    if (cl.args().size() != app.args().size()) {
+      return null;
+    }
+    if (nodeCount(cl.body(), MAX_CALLEE_NODES + 1) > MAX_CALLEE_NODES) {
+      return null;
+    }
+    if (containsTick(cl.body())) {
+      return null;
+    }
+    if (selfRefers(cl.body(), app.fun().key())) {
+      return null;
+    }
+    ctx.recordMatch(NAME, SCRUT_INLINE);
+    FreshClosure fresh = freshenClosure(c, cl);
+    if (fresh == null || fresh.args().size() != app.args().size()) {
+      return null;
+    }
+    // Map the freshened formals to the call args.
+    Map<String, Arg> sub = new HashMap<>();
+    for (int i = 0; i < fresh.args().size(); i++) {
+      sub.put(fresh.args().get(i).id().key(), app.args().get(i));
+    }
+    Expr inlined = Substitution.apply(sub, fresh.body());
+    if (inlined == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, SCRUT_INLINE);
+    return new CaseE(inlined, ce.binder(), ce.altType(), ce.alts());
+  }
+
+  // (countUses remains for self-reference checks via selfRefers.)
+
+  // ---------------------------------------------------------- free variables
+
+  private static Set<String> freeVars(Expr e) {
+    Set<String> out = new HashSet<>();
+    freeVarsInto(e, out, new HashSet<>());
+    return out;
+  }
+
+  private static Set<String> freeVarsAlts(Binder binder, List<Alt> alts) {
+    Set<String> out = new HashSet<>();
+    for (Alt a : alts) {
+      Set<String> shadowed = new HashSet<>();
+      shadowed.add(binder.id().key());
+      for (Binder bd : a.binders()) {
+        shadowed.add(bd.id().key());
+      }
+      freeVarsInto(a.rhs(), out, shadowed);
+    }
+    return out;
+  }
+
+  private static void freeVarsInto(Expr e, Set<String> out, Set<String> shadowed) {
+    if (e instanceof App a) {
+      if (!shadowed.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE ce) {
+      freeVarsInto(ce.scrut(), out, shadowed);
+      Set<String> inner = new HashSet<>(shadowed);
+      inner.add(ce.binder().id().key());
+      for (Alt a : ce.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          alt.add(bd.id().key());
+        }
+        freeVarsInto(a.rhs(), out, alt);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsScope = new HashSet<>(shadowed);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder bd : cl.args()) {
+            inner.add(bd.id().key());
+          }
+          freeVarsInto(cl.body(), out, inner);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())) {
+              out.add(v.id().key());
+            }
+          }
+        }
+      }
+      Set<String> body = new HashSet<>(shadowed);
+      for (Bind b : l.binds()) {
+        body.add(b.binder().id().key());
+      }
+      freeVarsInto(l.body(), out, body);
+      return;
+    }
+    if (e instanceof TickE t) {
+      freeVarsInto(t.body(), out, shadowed);
+    }
+  }
+
+  private static long countUses(Expr e, String key, Set<String> shadowed) {
+    if (e instanceof App a) {
+      long n = (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) ? 1 : 0;
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof ConE ce) {
+      long n = 0;
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof OpE o) {
+      long n = 0;
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          n++;
+        }
+      }
+      return n;
+    }
+    if (e instanceof CaseE ce) {
+      long n = countUses(ce.scrut(), key, shadowed);
+      Set<String> inner = new HashSet<>(shadowed);
+      inner.add(ce.binder().id().key());
+      for (Alt a : ce.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          alt.add(bd.id().key());
+        }
+        n += countUses(a.rhs(), key, alt);
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      long n = 0;
+      Set<String> rhsScope = new HashSet<>(shadowed);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> inner = new HashSet<>(rhsScope);
+          for (Binder bd : cl.args()) {
+            inner.add(bd.id().key());
+          }
+          n += countUses(cl.body(), key, inner);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && !rhsScope.contains(v.id().key())
+                && v.id().key().equals(key)) {
+              n++;
+            }
+          }
+        }
+      }
+      Set<String> body = new HashSet<>(shadowed);
+      for (Bind b : l.binds()) {
+        body.add(b.binder().id().key());
+      }
+      return n + countUses(l.body(), key, body);
+    }
+    if (e instanceof TickE t) {
+      return countUses(t.body(), key, shadowed);
+    }
+    return 0;
+  }
+
+  private static long nodeCount(Expr e, long cap) {
+    if (cap <= 0) {
+      return cap;
+    }
+    long n = 1;
+    if (e instanceof App || e instanceof ConE || e instanceof OpE || e instanceof LitE) {
+      return n;
+    }
+    if (e instanceof CaseE ce) {
+      n += nodeCount(ce.scrut(), cap - n);
+      for (Alt a : ce.alts()) {
+        n += nodeCount(a.rhs(), cap - n);
+        if (n >= cap) {
+          return n;
+        }
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          n += nodeCount(cl.body(), cap - n);
+        } else {
+          n += 1;
+        }
+        if (n >= cap) {
+          return n;
+        }
+      }
+      return n + nodeCount(l.body(), cap - n);
+    }
+    if (e instanceof TickE t) {
+      return n + nodeCount(t.body(), cap - n);
+    }
+    return n;
+  }
+
+  private static boolean containsTick(Expr e) {
+    if (e instanceof TickE) {
+      return true;
+    }
+    if (e instanceof CaseE ce) {
+      if (containsTick(ce.scrut())) {
+        return true;
+      }
+      for (Alt a : ce.alts()) {
+        if (containsTick(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && containsTick(cl.body())) {
+          return true;
+        }
+      }
+      return containsTick(l.body());
+    }
+    return false;
+  }
+
+  private static boolean selfRefers(Expr e, String key) {
+    return countUses(e, key, new HashSet<>()) > 0;
+  }
+
+  // ---------------------------------------------------------- freshening
+
+  /** An alpha-freshened closure copy with its renamed formals. */
+  private record FreshClosure(List<Binder> args, Expr body) {}
+
+  /**
+   * Alpha-rename every locally bound key in a copied callee closure (its
+   * formals first, so the call-site substitution targets the fresh keys),
+   * so the inlined copy can never capture or be captured. Returns null on
+   * any shape that cannot be renamed exactly.
+   */
+  private FreshClosure freshenClosure(Ctx c, Closure cl) {
+    Map<String, Ident> ren = new HashMap<>();
+    List<Binder> args = new ArrayList<>();
+    for (Binder bd : cl.args()) {
+      Binder f = freshBinder(c, ren, bd);
+      if (f == null) {
+        return null;
+      }
+      args.add(f);
+    }
+    Expr body = freshenExpr(c, cl.body(), ren);
+    if (body == null) {
+      return null;
+    }
+    return new FreshClosure(List.copyOf(args), body);
+  }
+
+  private Expr freshenExpr(Ctx c, Expr e, Map<String, Ident> ren) {
+    if (e instanceof App a) {
+      Ident fun = mapped(c, ren, a.fun());
+      if (fun == null) {
+        return null;
+      }
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v) {
+          Ident id = mapped(c, ren, v.id());
+          if (id == null) {
+            return null;
+          }
+          args.add(new VarArg(id));
+        } else {
+          args.add(arg);
+        }
+      }
+      return new App(fun, List.copyOf(args));
+    }
+    if (e instanceof ConE ce) {
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v) {
+          Ident id = mapped(c, ren, v.id());
+          if (id == null) {
+            return null;
+          }
+          args.add(new VarArg(id));
+        } else {
+          args.add(arg);
+        }
+      }
+      return new ConE(ce.con(), List.copyOf(args), ce.argReps());
+    }
+    if (e instanceof OpE o) {
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v) {
+          Ident id = mapped(c, ren, v.id());
+          if (id == null) {
+            return null;
+          }
+          args.add(new VarArg(id));
+        } else {
+          args.add(arg);
+        }
+      }
+      return new OpE(o.op(), List.copyOf(args), o.resultReps(), o.resultTycon());
+    }
+    if (e instanceof CaseE ce) {
+      Map<String, Ident> inner = new HashMap<>(ren);
+      Binder nb = freshBinder(c, inner, ce.binder());
+      if (nb == null) {
+        return null;
+      }
+      Expr scrut = freshenExpr(c, ce.scrut(), ren);
+      if (scrut == null) {
+        return null;
+      }
+      List<Alt> alts = new ArrayList<>();
+      for (Alt a : ce.alts()) {
+        Map<String, Ident> alt = new HashMap<>(inner);
+        List<Binder> binders = new ArrayList<>();
+        for (Binder bd : a.binders()) {
+          Binder f = freshBinder(c, alt, bd);
+          if (f == null) {
+            return null;
+          }
+          binders.add(f);
+        }
+        Expr rhs = freshenExpr(c, a.rhs(), alt);
+        if (rhs == null) {
+          return null;
+        }
+        alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(binders), rhs));
+      }
+      return new CaseE(scrut, nb, ce.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Ident> inner = new HashMap<>(ren);
+      for (Bind b : l.binds()) {
+        Ident nid = c.mint(b.binder().id(), "let");
+        inner.put(b.binder().id().key(), nid);
+      }
+      Map<String, Ident> rhsScope = l.rec() ? inner : new HashMap<>(ren);
+      // Non-recursive RHSs see earlier binds: extend progressively.
+      List<Bind> binds = new ArrayList<>();
+      Map<String, Ident> progressive = new HashMap<>(rhsScope);
+      for (Bind b : l.binds()) {
+        Rhs rhs = freshenRhs(c, b.rhs(), progressive);
+        if (rhs == null) {
+          return null;
+        }
+        binds.add(new Bind(new Binder(inner.get(b.binder().id().key()),
+            b.binder().reps(), b.binder().exported()), rhs));
+        if (!l.rec()) {
+          progressive.put(b.binder().id().key(), inner.get(b.binder().id().key()));
+        }
+      }
+      Expr bdy = freshenExpr(c, l.body(), inner);
+      if (bdy == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), bdy);
+    }
+    if (e instanceof TickE t) {
+      return null;
+    }
+    return e;
+  }
+
+  private Rhs freshenRhs(Ctx c, Rhs rhs, Map<String, Ident> scope) {
+    if (rhs instanceof Closure cl) {
+      Map<String, Ident> inner = new HashMap<>(scope);
+      List<Binder> args = new ArrayList<>();
+      for (Binder bd : cl.args()) {
+        Binder f = freshBinder(c, inner, bd);
+        if (f == null) {
+          return null;
+        }
+        args.add(f);
+      }
+      List<Ident> free = new ArrayList<>();
+      for (Ident f : cl.free()) {
+        Ident id = mapped(c, scope, f);
+        if (id == null) {
+          return null;
+        }
+        free.add(id);
+      }
+      Expr body = freshenExpr(c, cl.body(), inner);
+      if (body == null) {
+        return null;
+      }
+      return new Closure(cl.update(), cl.ccs(), List.copyOf(free),
+          List.copyOf(args), body, cl.typeReps(), cl.deadEnd());
+    }
+    if (rhs instanceof ConRhs cr) {
+      List<Arg> args = new ArrayList<>();
+      for (Arg arg : cr.args()) {
+        if (arg instanceof VarArg v) {
+          Ident id = mapped(c, scope, v.id());
+          if (id == null) {
+            return null;
+          }
+          args.add(new VarArg(id));
+        } else {
+          args.add(arg);
+        }
+      }
+      return new ConRhs(cr.ccs(), cr.con(), List.copyOf(args), cr.ticks());
+    }
+    return rhs;
+  }
+
+  private Binder freshBinder(Ctx c, Map<String, Ident> scope, Binder bd) {
+    Ident nid = c.mint(bd.id(), "b");
+    scope.put(bd.id().key(), nid);
+    return new Binder(nid, bd.reps(), bd.exported());
+  }
+
+  /**
+   * Resolve an identifier through the rename map; identifiers not in the
+   * map refer to module scope and pass through unchanged.
+   */
+  private static Ident mapped(Ctx c, Map<String, Ident> ren, Ident id) {
+    Ident hit = ren.get(id.key());
+    if (hit != null) {
+      return hit;
+    }
+    if (c.taken.contains(id.key())) {
+      return id;
+    }
+    return null;
+  }
+
+}
+

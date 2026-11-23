@@ -655,7 +655,7 @@ public final class Wave34TTmcSlabJsonSub2xCheck {
       }
       List<String> want = List.of("char-builder-sink",
           "peephole-licm", "counted-array-loop", "stream-fold",
-          "peephole-licm", "result-wrapped-tmc",
+          "peephole-licm", "result-wrapped-tmc", "constructor-specialize",
           "known-hof-specialize", "lambda-lift");
       check(names.equals(want), "w34t-pass-order", names.toString());
       int fold = names.indexOf("stream-fold");

@@ -27,8 +27,9 @@ import java.util.Set;
  *
  * <p>Specs: {@code "none"}/{@code ""} runs zero passes and returns the
  * document identically; {@code "default"} runs
- * {@code [char-builder-sink, result-wrapped-tmc, peephole-licm, counted-array-loop,
- * stream-fold, peephole-licm, known-hof-specialize, lambda-lift]}; otherwise a comma-separated pass list.
+ * {@code [char-builder-sink, peephole-licm, counted-array-loop,
+ * stream-fold, peephole-licm, result-wrapped-tmc, constructor-specialize,
+ * known-hof-specialize, lambda-lift]}; otherwise a comma-separated pass list.
  * Unknown names fail closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
@@ -111,10 +112,16 @@ public final class JstgOpt {
       // survivor lists use TMC. Its slab accumulator cells lower to
       // Con.tmcSlabPrepend (plain Con.R2 under
       // -Dghcjvm.w34q.disable=true) and its terminator to materializeTmcSlab.
+      // Wave 34Z-P2: ConstructorSpecializePass ("constructor-specialize")
+      // runs in default AFTER ResultWrappedTmcPass and BEFORE
+      // KnownHofSpecializePass, so TMC still sees the same list-producer
+      // shapes as before (its pinned either-right-tuple-tmc site is
+      // unaffected) while Either/Tuple2 case trees are floated and reduced
+      // on TMC-settled input before HOF specialization and lambda lifting.
       return List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new ResultWrappedTmcPass(),
-          new KnownHofSpecializePass(), new LambdaLiftPass());
+          new ConstructorSpecializePass(), new KnownHofSpecializePass(), new LambdaLiftPass());
     }
     List<JstgPass> out = new ArrayList<>();
     for (String name : spec.split(",")) {
@@ -135,6 +142,7 @@ public final class JstgOpt {
       case "peephole-licm" -> new PeepholeLicmPass();
       case "stream-fold" -> new StreamFoldFusionPass();
       case "counted-array-loop" -> new CountedArrayLoopPass();
+      case "constructor-specialize" -> new ConstructorSpecializePass();
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "lambda-lift" -> new LambdaLiftPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
