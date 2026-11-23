@@ -8883,6 +8883,24 @@ public final class BigNatOps {
    * and {@code rem(-3, 5) == -3} never take this lane.
    */
   static boolean isSmallVsWide(Con ca, Con cb) {
+    // W34AM: O(1) raw byte-length fast lane (zero limb loads on the miss
+    // path beyond two top-limb peeks, zero loops): two positive-IP
+    // backings with caBytes < cbBytes prove 0 < ca < cb by limb count
+    // alone (ca.eff <= caBytes/8 < cbBytes/8 == cb.eff once both top
+    // limbs read non-zero, so both lengths are exact limb multiples).
+    // Ragged, empty, or zero-top backings fall through to the exact legs
+    // below; a zero-magnitude dividend never takes this lane (its top
+    // peek is zero, so the slow path keeps canonical IS(0) sharing).
+    if (ca instanceof Con.R1 ra && cb instanceof Con.R1 rb && ca.info != null && cb.info != null
+        && ca.info.tag == 2 && cb.info.tag == 2
+        && ra.r0 instanceof ByteArray ba && rb.r0 instanceof ByteArray bm) {
+      int caLen = ba.length();
+      int cbLen = bm.length();
+      if (caLen > 0 && cbLen > 0 && (caLen & 7) == 0 && (cbLen & 7) == 0 && caLen < cbLen
+          && ba.readInt64(caLen - 8) != 0L && bm.readInt64(cbLen - 8) != 0L) {
+        return true;
+      }
+    }
     // W28F-3E: zero-volatile canonical fast path (branchless, inlinable):
     // a canonical positive IP modulus answers from raw words[] alone.
     if (cb instanceof Con.R1 rb && cb.info != null && cb.info.tag == 2

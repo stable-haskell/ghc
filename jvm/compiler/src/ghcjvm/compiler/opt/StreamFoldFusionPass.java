@@ -2963,6 +2963,7 @@ public final class StreamFoldFusionPass implements JstgPass {
     final Map<String, Ident> idents = new HashMap<>();
     final Map<String, Integer> depth = new HashMap<>();
     final Map<String, ShowConsumer> consumers = new HashMap<>();
+    final Map<String, ShowLengthConsumer> lenConsumers = new HashMap<>();
     final Set<String> taken;
     final Set<String> topKeys;
     final Doc doc;
@@ -3898,6 +3899,288 @@ public final class StreamFoldFusionPass implements JstgPass {
     return fused;
   }
 
+  // ----------------------------------- W34AM length-over-show fusion
+  //
+  // A length-counting loop over a show list (e.g. {@code sentinel}
+  // {@code length (show (2 ^ (2 ^ 20)))}): GHC unboxes the counter to a
+  // two-formal worker {@code (acc:int, xs:lifted)} whose {@code []} arm
+  // returns without a self call and whose {@code (:) y ys} arm never
+  // scrutinizes {@code y} and tail-calls itself once with
+  // {@code acc +# 1} over the consumed tail. The fused form renders the
+  // same bytes once and adds the digit count directly:
+  //
+  // <pre>
+  //   case n of nB { default -&gt;
+  //     case integerToStringBytes# nB of bytes { default -&gt;
+  //     case sizeofByteArray# bytes of len { default -&gt;
+  //       case len ==# 0# of { 1# -&gt; &lt;original call&gt;; default -&gt;
+  //         case acc0 +# len of r { default -&gt; &lt;base[acc:=r]&gt; } } } } }
+  // </pre>
+  //
+  // No per-element loop survives: the result is independent of every
+  // element by construction (the step references the head nowhere and
+  // bumps the accumulator by exactly one). The {@code ==# 0#} slow leg
+  // keeps the original call (show never renders empty, so emptiness
+  // means an invalid peek and the legacy spine runs exactly). All
+  // synthesized nodes reuse the proven show-fold primop chain above.
+
+  /** A recognized length-counting show consumer loop. */
+  private record ShowLengthConsumer(Bind bind, Closure cl, String accKey, String listKey,
+      String headKey, String tailKey, Expr baseRhs, Expr stepRhs,
+      Set<String> freeKeys, Map<String, Integer> freeDepths) {}
+
+  /**
+   * Recognize a length-counting consumer. A {@code C#} data match on the
+   * head belongs to the char-consumer lane ({@link #matchShowConsumer});
+   * only a passthrough (or a single unused head-seq case) qualifies here.
+   * Null on any other shape (fail-closed).
+   */
+  private ShowLengthConsumer matchShowLengthConsumer(Bind b) {
+    if (!(b.rhs() instanceof Closure cl) || cl.args().size() != 2) {
+      return null;
+    }
+    Rep accRep = singleRep(cl.args().get(0));
+    Rep listRep = singleRep(cl.args().get(1));
+    if (accRep == null || accRep.kind() != Rep.Kind.INT
+        || listRep == null || listRep.kind() != Rep.Kind.LIFTED) {
+      return null;
+    }
+    if (!"jumped-to".equals(cl.update()) && !"reentrant".equals(cl.update())) {
+      return null;
+    }
+    if (cl.typeReps() == null || cl.typeReps().size() != 1) {
+      return null;
+    }
+    String selfKey = b.binder().id().key();
+    String accKey = cl.args().get(0).id().key();
+    String listKey = cl.args().get(1).id().key();
+    Expr body = stripShowTicks(cl.body());
+    if (!(body instanceof CaseE lc) || !"alg".equals(lc.altType().t())) {
+      return null;
+    }
+    Expr scrut = stripShowTicks(lc.scrut());
+    if (!(scrut instanceof App sapp) || !sapp.args().isEmpty()
+        || !listKey.equals(sapp.fun().key())) {
+      return null;
+    }
+    if (lc.alts().size() != 2) {
+      return null;
+    }
+    Alt nilArm = null;
+    Alt consArm = null;
+    for (Alt a : lc.alts()) {
+      if ("data".equals(a.c()) && a.con() != null && "[]".equals(a.con().name())
+          && "GHC.Internal.Types".equals(a.con().module()) && a.binders().isEmpty()) {
+        nilArm = a;
+      } else if ("data".equals(a.c()) && a.con() != null && ":".equals(a.con().name())
+          && "GHC.Internal.Types".equals(a.con().module()) && a.binders().size() == 2) {
+        consArm = a;
+      }
+    }
+    if (nilArm == null || consArm == null) {
+      return null;
+    }
+    Rep headRep = singleRep(consArm.binders().get(0));
+    Rep tailRep = singleRep(consArm.binders().get(1));
+    if (headRep == null || headRep.kind() != Rep.Kind.LIFTED
+        || tailRep == null || tailRep.kind() != Rep.Kind.LIFTED) {
+      return null;
+    }
+    String headKey = consArm.binders().get(0).id().key();
+    String tailKey = consArm.binders().get(1).id().key();
+    Expr consRhs = stripShowTicks(consArm.rhs());
+    if (consRhs instanceof CaseE hc) {
+      Expr hscrut = stripShowTicks(hc.scrut());
+      if (hscrut instanceof App happ && happ.args().isEmpty()
+          && headKey.equals(happ.fun().key())) {
+        if (hc.alts().size() != 1 || !"default".equals(hc.alts().get(0).c())
+            || !hc.alts().get(0).binders().isEmpty() || hc.binder() == null
+            || freeShowKeys(hc.alts().get(0).rhs()).contains(hc.binder().id().key())) {
+          return null;
+        }
+        consRhs = stripShowTicks(hc.alts().get(0).rhs());
+      }
+    }
+    Expr stepRhs = consRhs;
+    Expr baseRhs = nilArm.rhs();
+    if (countSelfCalls(stepRhs, selfKey) != 1 || countSelfCalls(baseRhs, selfKey) != 0) {
+      return null;
+    }
+    if (freeShowKeys(stepRhs).contains(headKey)) {
+      return null;
+    }
+    if (lengthTailBump(stepRhs, selfKey, accKey, tailKey) == null) {
+      return null;
+    }
+    Set<String> freeKeys = new HashSet<>();
+    for (Ident f : cl.free()) {
+      if (!selfKey.equals(f.key())) {
+        freeKeys.add(f.key());
+      }
+    }
+    return new ShowLengthConsumer(b, cl, accKey, listKey, headKey, tailKey,
+        baseRhs, stepRhs, Set.copyOf(freeKeys), Map.of());
+  }
+
+  /**
+   * The single self tail call of a length step: the spine from
+   * {@code step} to the self call crosses only single-default-arm cases,
+   * exactly one of which computes {@code acc +# 1} (either operand order),
+   * and the self call takes that bumped value over a valid (possibly
+   * seq-aliased) tail. Null otherwise.
+   */
+  private App lengthTailBump(Expr step, String selfKey, String accKey, String tailKey) {
+    List<App> selfCalls = new ArrayList<>();
+    collectSelfCalls(step, selfKey, selfCalls);
+    if (selfCalls.size() != 1) {
+      return null;
+    }
+    App target = selfCalls.get(0);
+    Expr cur = stripShowTicks(step);
+    int bumps = 0;
+    String bumpBinder = null;
+    for (int depth = 0; depth < 32; depth++) {
+      if (cur == target) {
+        if (target.args() == null || target.args().size() != 2
+            || !(target.args().get(1) instanceof VarArg)) {
+          return null;
+        }
+        if (!validShowTailKeys(step, tailKey)
+            .contains(((VarArg) target.args().get(1)).id().key())) {
+          return null;
+        }
+        Arg a0 = target.args().get(0);
+        if (a0 instanceof VarArg v && bumps == 1 && v.id().key().equals(bumpBinder)) {
+          return target;
+        }
+        return null;
+      }
+      if (cur instanceof CaseE c && c.alts().size() == 1
+          && "default".equals(c.alts().get(0).c())
+          && c.alts().get(0).binders().isEmpty()) {
+        Expr scrut = stripShowTicks(c.scrut());
+        if (scrut instanceof OpE bump && bump.op() != null
+            && "primop".equals(bump.op().k()) && "+#".equals(bump.op().name())
+            && bump.args() != null && bump.args().size() == 2
+            && accKey.equals(bumpFormal(bump.args().get(0), bump.args().get(1)))) {
+          if (c.binder() == null) {
+            return null;
+          }
+          bumps++;
+          bumpBinder = c.binder().id().key();
+        } else if (scrut instanceof App seq && seq.args() != null && seq.args().isEmpty()
+            && seq.fun() != null
+            && (accKey.equals(seq.fun().key()) || tailKey.equals(seq.fun().key()))) {
+          // Pass-through seq on the already-evaluated accumulator or tail.
+        } else {
+          return null;
+        }
+        cur = stripShowTicks(c.alts().get(0).rhs());
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /** Try to fuse one length-consumer call site. Null when the shape refuses. */
+  private Expr tryFuseShowLengthCall(OptCtx ctx, App call, ShowScope s) {
+    ShowLengthConsumer cd = s.lenConsumers.get(call.fun().key());
+    if (cd == null || call.args() == null || call.args().size() != 2
+        || !s.lets.get(call.fun().key()).equals(cd.bind())) {
+      return null;
+    }
+    Arg accArg = call.args().get(0);
+    if (!(call.args().get(1) instanceof VarArg listArg)) {
+      return null;
+    }
+    boolean accOk = accArg instanceof LitArg la && la.lit() != null
+        && "number".equals(la.lit().kind()) && "int".equals(la.lit().type());
+    if (!accOk && accArg instanceof VarArg va) {
+      Rep r = s.reps.get(va.id().key());
+      accOk = r != null && r.kind() == Rep.Kind.INT;
+    }
+    if (!accOk) {
+      return null;
+    }
+    ShowProducer prod = resolveShowProducer(listArg.id().key(), s);
+    if (prod == null || !s.idents.containsKey(prod.n().key())) {
+      return null;
+    }
+    for (String fk : cd.freeKeys()) {
+      Integer atDef = cd.freeDepths().get(fk);
+      if (!s.idents.containsKey(fk) || !atDef.equals(s.depth.get(fk))) {
+        return null;
+      }
+    }
+    return buildShowLengthFused(ctx, cd, call, accArg, prod, s);
+  }
+
+  /**
+   * Build the fused length for a matched counting call: render once, add
+   * the digit count to the call-site accumulator, replay the consumer's
+   * {@code []} arm. Null on refusal.
+   */
+  private Expr buildShowLengthFused(OptCtx ctx, ShowLengthConsumer cd, App call, Arg accArg,
+      ShowProducer prod, ShowScope s) {
+    String goKey = call.fun().key();
+    Ident nUse = s.idents.get(prod.n().key());
+    Binder bytesB = new Binder(showFresh("sff_y", s), List.of(Rep.UNLIFTED), false);
+    Binder lenB = new Binder(showFresh("sff_n", s), List.of(Rep.INT), false);
+    Binder nB = new Binder(showFresh("sff_v", s), List.of(Rep.LIFTED), false);
+    Binder qB = new Binder(showFresh("sff_q", s), List.of(Rep.INT), false);
+    Binder resB = new Binder(showFresh("sff_r", s), List.of(Rep.INT), false);
+    Expr exitExpr = substShowVars(cd.baseRhs(),
+        Map.of(cd.accKey(), new VarArg(resB.id())), Set.of(cd.accKey()));
+    if (countSelfCalls(exitExpr, goKey) != 0) {
+      return null;
+    }
+    Set<String> exitFree = freeShowKeys(exitExpr);
+    if (exitFree.contains(cd.listKey()) || exitFree.contains(cd.headKey())
+        || exitFree.contains(cd.tailKey()) || exitFree.contains(cd.accKey())) {
+      return null;
+    }
+    Expr fastBody = new CaseE(
+        new OpE(showPrimop("+#"), List.of(accArg, new VarArg(lenB.id())),
+            List.of(Rep.INT), null),
+        resB, primIntAlt(),
+        List.of(new Alt("default", null, null, List.of(), exitExpr)));
+    String listKey = ((VarArg) call.args().get(1)).id().key();
+    Expr caseProd = s.caseScrut.get(listKey);
+    Expr slowRhs = call;
+    if (caseProd != null) {
+      Binder slowListB = new Binder(showFresh("sff_slist", s), List.of(Rep.LIFTED), false);
+      App slowCall = new App(call.fun(), List.of(accArg, new VarArg(slowListB.id())));
+      slowRhs = new CaseE(caseProd, slowListB, new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), slowCall)));
+    }
+    Alt slowArm = new Alt("lit", null, showIntLit(1), List.of(), slowRhs);
+    Alt fastArm = new Alt("default", null, null, List.of(), fastBody);
+    Expr emptyTest = new CaseE(
+        new OpE(showPrimop("==#"),
+            List.of(new VarArg(lenB.id()), new LitArg(showIntLit(0))),
+            List.of(Rep.INT), null),
+        qB, primIntAlt(), List.of(slowArm, fastArm));
+    Alt lenArm = new Alt("default", null, null, List.of(), emptyTest);
+    Expr lenCase = new CaseE(
+        new OpE(showPrimop("sizeofByteArray#"), List.of(new VarArg(bytesB.id())),
+            List.of(Rep.INT), null),
+        lenB, primIntAlt(), List.of(lenArm));
+    Expr bytesCase = new CaseE(
+        new OpE(showPrimop("integerToStringBytes#"), List.of(new VarArg(nUse)),
+            List.of(Rep.UNLIFTED), null),
+        bytesB, new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), lenCase)));
+    Expr fused = new CaseE(new App(nUse, List.of()), nB,
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), bytesCase)));
+    ctx.recordRewrite(NAME, "show-length");
+    if (caseProd != null) {
+      s.sunkCaseBinders.add(listKey);
+    }
+    return fused;
+  }
+
   private static void collectSelfCalls(Expr e, String selfKey, List<App> out) {
     if (e instanceof App app) {
       if (app.fun() != null && selfKey.equals(app.fun().key())) {
@@ -4148,6 +4431,12 @@ public final class StreamFoldFusionPass implements JstgPass {
           return fused;
         }
       }
+      if (app.fun() != null && s.lenConsumers.containsKey(app.fun().key())) {
+        Expr fused = tryFuseShowLengthCall(ctx, app, s);
+        if (fused != null) {
+          return fused;
+        }
+      }
       return e;
     }
     if (e instanceof LetE l) {
@@ -4178,6 +4467,19 @@ public final class StreamFoldFusionPass implements JstgPass {
                 new ShowConsumer(cd.bind(), cd.cl(), cd.accKey(), cd.listKey(),
                     cd.headKey(), cd.tailKey(), cd.chKey(), cd.baseRhs(),
                     cd.stepRhs(), cd.freeKeys(), Map.copyOf(fd)),
+                undo);
+          }
+          ShowLengthConsumer lc = matchShowLengthConsumer(b);
+          if (lc != null) {
+            ctx.recordMatch(NAME, "show-length-candidate");
+            Map<String, Integer> fd = new HashMap<>();
+            for (String fk : lc.freeKeys()) {
+              fd.put(fk, s.depth.getOrDefault(fk, -1));
+            }
+            showPut(s.lenConsumers, b.binder().id().key(),
+                new ShowLengthConsumer(lc.bind(), lc.cl(), lc.accKey(), lc.listKey(),
+                    lc.headKey(), lc.tailKey(), lc.baseRhs(), lc.stepRhs(),
+                    lc.freeKeys(), Map.copyOf(fd)),
                 undo);
           }
           Bind nb = b;
