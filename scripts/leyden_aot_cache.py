@@ -314,7 +314,10 @@ AOT_LOG_STDERR = "-Xlog:aot:stderr"
 #: (``linkRootFast`` x20 on the emitted image plus one deferred demand
 #: wave), so stale v8 caches missing the fast-link/wave profile
 #: invalidate.
-SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v9"
+#: v10: v9 plus the v4 wired-image fill/arg ``Info`` shapes (deferred
+#: ``FUNC``/``CAF`` references resolve through lazy proxies/cells), so
+#: stale v9 caches missing the lazy-proxy/cell profile invalidate.
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v10"
 #: Warm-JIT RTS-only key domain (no ``hs/*`` boot classes in ``shared.jar``).
 SHARED_WARM_KEY_DOMAIN = "ghc-jvm-shared-leyden-warm-v1"
 

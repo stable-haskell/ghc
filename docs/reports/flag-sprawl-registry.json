@@ -2893,7 +2893,7 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 414,
+          "line": 417,
           "role": "mention",
           "detail": "mention"
         },
@@ -8415,19 +8415,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 332,
+          "line": 335,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 360,
+          "line": 363,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 823,
+          "line": 826,
           "role": "mention",
           "detail": "mention"
         },
@@ -15071,31 +15071,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1083,
+          "line": 1127,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1132,
+          "line": 1176,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1272,
+          "line": 1316,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1280,
+          "line": 1324,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1360,
+          "line": 1404,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -15171,19 +15171,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 355,
+          "line": 358,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 360,
+          "line": 363,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 824,
+          "line": 827,
           "role": "override",
           "detail": "-D=false"
         },
@@ -15289,13 +15289,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1571,
+          "line": 1662,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/WiredImage.java",
-          "line": 1579,
+          "line": 1670,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -15319,19 +15319,19 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 870,
+          "line": 873,
           "role": "override",
           "detail": "-D=<program>"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 872,
+          "line": 875,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 889,
+          "line": 892,
           "role": "override",
           "detail": "-D={program_jar}"
         },
@@ -15899,7 +15899,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 5569,
+          "line": 5935,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -18178,18 +18178,18 @@
       "test_refs": 13,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:402",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:445",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 384,
+          "line": 427,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 402,
+          "line": 445,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20039,7 +20039,7 @@
         },
         {
           "file": "scripts/leyden_aot_cache.py",
-          "line": 875,
+          "line": 878,
           "role": "override",
           "detail": "-D=true"
         },

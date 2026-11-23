@@ -176,10 +176,16 @@ public final class WiredImage {
    * {@code linkRoot} execution plan after the per-module rows, so cold
    * forks skip {@code .link.json} inflation and {@code Json.parse}
    * entirely; v3 adds per-import-slot {@code Info} shapes so lazy
-   * import proxies carry exact descriptors). The parser still reads v1
-   * (rows only, legacy link path) and v2 (no shapes: imports stay eager).
+   * import proxies carry exact descriptors; v4 adds per-fill and
+   * per-static-arg {@code Info} shapes so deferred {@code FUNC}
+   * references build exact lazy proxies (instead of pulling their owners
+   * into the wave) and deferred {@code CAF} references allocate
+   * demand-materializing cells, and stops carrying the plan static-owner
+   * list (superseded by derived static-use homes). The parser still reads
+   * v1 (rows only, legacy link path), v2 (no shapes: imports stay eager),
+   * and v3 (no fill shapes: static/CAF edges stay eager).
    */
-  private static final int VERSION = 3;
+  private static final int VERSION = 4;
 
   /** Oldest image version this runtime reads (v1: rows only). */
   private static final int MIN_VERSION = 1;
@@ -402,12 +408,21 @@ public final class WiredImage {
     public final int label;
     /** Owner module-table index. */
     public final int owner;
+    /**
+     * Exact {@code Info} shape recorded from the validating link's live
+     * entry (v4 only; null on older images). Deferred {@code FUNCTION}
+     * fills build exact lazy proxies from it; deferred {@code THUNK}
+     * fills name the demand cell from it. A null shape keeps the owner
+     * in the wave (the v3 eager behavior).
+     */
+    public final ImportShape shape;
 
-    public FastFill(int slot, String key, int label, int owner) {
+    public FastFill(int slot, String key, int label, int owner, ImportShape shape) {
       this.slot = slot;
       this.key = key;
       this.label = label;
       this.owner = owner;
+      this.shape = shape;
     }
   }
 
@@ -436,9 +451,15 @@ public final class WiredImage {
     public final String what;
     /** Raw address bytes (ADDR only). */
     public final byte[] addrBytes;
+    /**
+     * Exact {@code Info} shape for FUNC/CAF args (v4 only; null on older
+     * images and every other flavor). Deferred owners build exact lazy
+     * proxies/cells from it; a null shape keeps the owner in the wave.
+     */
+    public final ImportShape shape;
 
     public FastArg(int flavor, long word, String key, int owner, int label,
-        String name, String what, byte[] addrBytes) {
+        String name, String what, byte[] addrBytes, ImportShape shape) {
       this.flavor = flavor;
       this.word = word;
       this.key = key == null ? "" : key;
@@ -447,6 +468,7 @@ public final class WiredImage {
       this.name = name == null ? "" : name;
       this.what = what;
       this.addrBytes = addrBytes == null ? null : addrBytes.clone();
+      this.shape = shape;
     }
   }
 
@@ -476,7 +498,12 @@ public final class WiredImage {
     public final List<FastFill> ownCafs;
     public final List<FastFill> closureFunctions;
     public final List<FastFill> closureCafs;
-    /** Static-owner module-table indices. */
+    /**
+     * Static-owner module-table indices (v3 and older images only; v4
+     * emits this empty — the wave closure derives static-use homes from
+     * the slot lists instead, and deferred function/CAF references
+     * resolve through lazy proxies/cells).
+     */
     public final List<Integer> staticOwners;
 
     public FastModule(String modulePrefix, List<FastCon> constructors,
@@ -937,6 +964,13 @@ public final class WiredImage {
         }
         out.writeInt(a.owner);
         out.writeInt(a.label);
+        // Wave 33F: v4 images always carry the exact entry shape (the
+        // emitter fail-closed refuses a missing or mis-kinded entry, so
+        // a null here is an internal defect, never a legacy gap).
+        if (a.shape == null) {
+          throw new IOException("wired-image: function/caf arg without shape");
+        }
+        writeShape(out, a.shape);
       }
       case FastArg.STATIC -> {
         out.writeUTF(a.key);
@@ -973,7 +1007,27 @@ public final class WiredImage {
         throw new IOException("wired-image: fill owner out of range");
       }
       out.writeInt(f.owner);
+      // Wave 33F: v4 fills always carry the exact entry shape (same
+      // fail-closed emitter contract as static-arg shapes above).
+      if (f.shape == null) {
+        throw new IOException("wired-image: fill without shape");
+      }
+      writeShape(out, f.shape);
     }
+  }
+
+  /**
+   * Write one exact entry shape (v4 fill/arg section; always present).
+   * Same field order and bounds as the v3 per-import shapes.
+   */
+  private static void writeShape(DataOutputStream out, ImportShape sh) throws IOException {
+    out.writeUTF(sh.name);
+    out.writeInt(sh.kind);
+    out.writeInt(sh.wordArgs);
+    out.writeInt(sh.refArgs);
+    out.writeInt(sh.formalArity);
+    out.writeInt(sh.wordSlots);
+    out.writeInt(sh.refSlots);
   }
 
   /**
@@ -1121,7 +1175,7 @@ public final class WiredImage {
         if (foreignBit == 1) {
           throw new Linker.Refused("wired-image: foreign images carry no fast plan");
         }
-        fastPlan = readFastPlan(in, count);
+        fastPlan = readFastPlan(in, count, version);
       }
       if (in.read() != -1) {
         throw new Linker.Refused("wired-image: trailing bytes");
@@ -1146,7 +1200,7 @@ public final class WiredImage {
   }
 
   /** Parse the v2 fast plan (bounds-checked, fail-closed). */
-  private static FastPlan readFastPlan(DataInputStream in, int tableSize) throws Linker.Refused {
+  private static FastPlan readFastPlan(DataInputStream in, int tableSize, int version) throws Linker.Refused {
     try {
       String rootDeclaringModule = in.readUTF();
       String rootIdKey = in.readUTF();
@@ -1191,7 +1245,7 @@ public final class WiredImage {
       }
       List<FastModule> fastModules = new ArrayList<>(tableSize);
       for (int m = 0; m < tableSize; m++) {
-        fastModules.add(readFastModule(in, tableSize));
+        fastModules.add(readFastModule(in, tableSize, version));
       }
       int slotKeyCount = in.readInt();
       if (slotKeyCount < 0 || slotKeyCount > 100_000) {
@@ -1247,7 +1301,7 @@ public final class WiredImage {
         }
         List<FastArg> args = new ArrayList<>(argCount);
         for (int j = 0; j < argCount; j++) {
-          args.add(readFastArg(in, tableSize));
+          args.add(readFastArg(in, tableSize, version));
         }
         defs.add(new FastStaticDef(staticKey, conKey, args));
       }
@@ -1298,7 +1352,7 @@ public final class WiredImage {
   }
 
   /** Parse one per-module plan record (bounds-checked, fail-closed). */
-  private static FastModule readFastModule(DataInputStream in, int tableSize) throws Linker.Refused {
+  private static FastModule readFastModule(DataInputStream in, int tableSize, int version) throws Linker.Refused {
     try {
       String modulePrefix = in.readUTF();
       if (modulePrefix.isEmpty()) {
@@ -1352,10 +1406,10 @@ public final class WiredImage {
         }
         statics.add(new FastStatic(flavor, key, addrBytes));
       }
-      List<FastFill> cafFills = readFills(in, tableSize);
-      List<FastFill> ownCafs = readFills(in, tableSize);
-      List<FastFill> closureFunctions = readFills(in, tableSize);
-      List<FastFill> closureCafs = readFills(in, tableSize);
+      List<FastFill> cafFills = readFills(in, tableSize, version);
+      List<FastFill> ownCafs = readFills(in, tableSize, version);
+      List<FastFill> closureFunctions = readFills(in, tableSize, version);
+      List<FastFill> closureCafs = readFills(in, tableSize, version);
       int ownerCount = in.readInt();
       if (ownerCount < 0 || ownerCount > 100_000) {
         throw new Linker.Refused("wired-image: bad static owner count " + ownerCount);
@@ -1368,6 +1422,12 @@ public final class WiredImage {
         }
         staticOwners.add(owner);
       }
+      // Wave 33F: v4 emits no plan static owners (derived static-use
+      // homes plus lazy proxies cover the closure); a non-empty list is
+      // a corrupt or foreign image, never a legacy gap.
+      if (version >= 4 && !staticOwners.isEmpty()) {
+        throw new Linker.Refused("wired-image: v4 image carries static owners");
+      }
       return new FastModule(modulePrefix, cons, statics, cafFills, ownCafs,
           closureFunctions, closureCafs, staticOwners);
     } catch (EOFException e) {
@@ -1378,7 +1438,7 @@ public final class WiredImage {
   }
 
   /** Parse one deferred-fill list (bounds-checked, fail-closed). */
-  private static List<FastFill> readFills(DataInputStream in, int tableSize) throws Linker.Refused {
+  private static List<FastFill> readFills(DataInputStream in, int tableSize, int version) throws Linker.Refused {
     int count;
     try {
       count = in.readInt();
@@ -1398,7 +1458,10 @@ public final class WiredImage {
         if (slot < 0 || key.isEmpty() || owner < 0 || owner >= tableSize) {
           throw new Linker.Refused("wired-image: bad fast fill");
         }
-        out.add(new FastFill(slot, key, label, owner));
+        // Wave 33F: v4 fills always carry the exact entry shape; older
+        // images carry none (their static/CAF edges stay eager).
+        ImportShape shape = version >= 4 ? readShape(in) : null;
+        out.add(new FastFill(slot, key, label, owner, shape));
       }
     } catch (IOException e) {
       throw new Linker.Refused("wired-image: truncated fills: " + e.getMessage());
@@ -1406,20 +1469,45 @@ public final class WiredImage {
     return out;
   }
 
+  /**
+   * Parse one exact entry shape (v4 fill/arg section). Same field order
+   * as the writer; kinds are fail-closed to the two fill flavors.
+   */
+  private static ImportShape readShape(DataInputStream in) throws Linker.Refused {
+    try {
+      String name = in.readUTF();
+      int kind = in.readInt();
+      int wordArgs = in.readInt();
+      int refArgs = in.readInt();
+      int formalArity = in.readInt();
+      int wordSlots = in.readInt();
+      int refSlots = in.readInt();
+      if (name.isEmpty() || wordArgs < 0 || refArgs < 0 || formalArity < 0
+          || wordSlots < 0 || refSlots < 0
+          || (kind != Abi.FUNCTION && kind != Abi.THUNK)) {
+        throw new Linker.Refused("wired-image: bad entry shape");
+      }
+      return new ImportShape(name, kind, wordArgs, refArgs, formalArity,
+          wordSlots, refSlots);
+    } catch (IOException e) {
+      throw new Linker.Refused("wired-image: truncated entry shape: " + e.getMessage());
+    }
+  }
+
   /** Parse one static-constructor argument (bounds-checked, fail-closed). */
-  private static FastArg readFastArg(DataInputStream in, int tableSize) throws Linker.Refused {
+  private static FastArg readFastArg(DataInputStream in, int tableSize, int version) throws Linker.Refused {
     try {
       int flavor = in.readUnsignedByte();
       switch (flavor) {
         case FastArg.WORD -> {
-          return new FastArg(flavor, in.readLong(), "", -1, -1, "", null, null);
+          return new FastArg(flavor, in.readLong(), "", -1, -1, "", null, null, null);
         }
         case FastArg.NULLARY -> {
           String key = in.readUTF();
           if (key.isEmpty()) {
             throw new Linker.Refused("wired-image: bad nullary arg");
           }
-          return new FastArg(flavor, 0, key, -1, -1, "", null, null);
+          return new FastArg(flavor, 0, key, -1, -1, "", null, null, null);
         }
         case FastArg.ADDR -> {
           String key = in.readUTF();
@@ -1429,7 +1517,7 @@ public final class WiredImage {
           }
           byte[] bytes = new byte[len];
           in.readFully(bytes);
-          return new FastArg(flavor, 0, key, -1, -1, "", null, bytes);
+          return new FastArg(flavor, 0, key, -1, -1, "", null, bytes, null);
         }
         case FastArg.FUNC, FastArg.CAF -> {
           String key = in.readUTF();
@@ -1438,7 +1526,10 @@ public final class WiredImage {
           if (key.isEmpty() || owner < 0 || owner >= tableSize) {
             throw new Linker.Refused("wired-image: bad function/caf arg");
           }
-          return new FastArg(flavor, 0, key, owner, label, "", null, null);
+          // Wave 33F: v4 function/caf args always carry the exact entry
+          // shape; older images carry none (their owners stay eager).
+          ImportShape shape = version >= 4 ? readShape(in) : null;
+          return new FastArg(flavor, 0, key, owner, label, "", null, null, shape);
         }
         case FastArg.STATIC -> {
           String key = in.readUTF();
@@ -1446,7 +1537,7 @@ public final class WiredImage {
           if (key.isEmpty() || owner < 0 || owner >= tableSize) {
             throw new Linker.Refused("wired-image: bad static arg");
           }
-          return new FastArg(flavor, 0, key, owner, -1, "", null, null);
+          return new FastArg(flavor, 0, key, owner, -1, "", null, null, null);
         }
         case FastArg.LABEL -> {
           String name = in.readUTF();
@@ -1458,10 +1549,10 @@ public final class WiredImage {
           if (name.isEmpty()) {
             throw new Linker.Refused("wired-image: bad label arg");
           }
-          return new FastArg(flavor, 0, "", -1, -1, name, what, null);
+          return new FastArg(flavor, 0, "", -1, -1, name, what, null, null);
         }
         case FastArg.NULL_ADDR -> {
-          return new FastArg(flavor, 0, "", -1, -1, "", null, null);
+          return new FastArg(flavor, 0, "", -1, -1, "", null, null, null);
         }
         default -> throw new Linker.Refused("wired-image: bad static arg flavor " + flavor);
       }

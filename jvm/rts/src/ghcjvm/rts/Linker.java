@@ -88,21 +88,38 @@ public final class Linker {
   /**
    * A reachable cross-module CAF slot. The cell cannot be built during {@link #plan}: it needs the owning module's
    * instance. {@link #link} fills it from the owner's registered cell in one pass after all instances exist.
+   * The shape is the recorded entry descriptor (v4 fast images; null on
+   * validating links and older images): a deferred owner allocates a
+   * demand-materializing cell from it instead of joining the wave.
    */
-  private record CafFill(int index, String module, String key, int label) {}
+  private record CafFill(int index, String module, String key, int label, WiredImage.ImportShape shape) {}
 
   /**
    * A reachable own-CAF slot. The module's constructor already wrote the
    * registry resident; the fill pass writes the same resident again and
    * asserts identity, so the two writes are one logical writer (XR-7).
+   * The shape is the recorded entry descriptor (v4 fast images; null on
+   * validating links and older images), reused when re-emitting an image
+   * from a fast link whose owner is still deferred.
    */
-  private record OwnCaf(int index, String key, int label) {}
+  private record OwnCaf(int index, String key, int label, WiredImage.ImportShape shape) {}
 
-  /** A reachable lifted binding value whose function PAP needs its owner's constructed instance. */
-  private record ClosureFunctionFill(int index, String owner, String key, int label) {}
+  /**
+   * A reachable lifted binding value whose function PAP needs its owner's constructed instance. The shape is the
+   * recorded entry descriptor (v4 fast images; null on validating links
+   * and older images): a deferred owner builds an exact lazy proxy from
+   * it instead of joining the wave.
+   */
+  private record ClosureFunctionFill(
+      int index, String owner, String key, int label, WiredImage.ImportShape shape) {}
 
-  /** A reachable lifted CAF binding value; an owner module's slot still asserts its constructor-written resident. */
-  private record ClosureCafFill(int index, String owner, String key, int label) {}
+  /**
+   * A reachable lifted CAF binding value; an owner module's slot still asserts its constructor-written resident.
+   * The shape names the demand cell when the owner is deferred (v4 fast
+   * images; null on validating links and older images).
+   */
+  private record ClosureCafFill(
+      int index, String owner, String key, int label, WiredImage.ImportShape shape) {}
 
   /** A statics-array slot naming a deferred static constructor. */
   private record Slot(String module, int index) {}
@@ -126,25 +143,39 @@ public final class Linker {
     /** Label-literal discriminator ({@code function}/{@code data}), LABEL only; null when unrecorded. */
     final String what;
 
-    private StaticArg(int flavor, long word, String key, String owner, int label, String what) {
+    /**
+     * Recorded entry descriptor for FUNC/CAF args (v4 fast images; null
+     * on validating links and older images): a deferred owner builds an
+     * exact lazy proxy/cell from it instead of joining the wave.
+     */
+    final WiredImage.ImportShape shape;
+
+    private StaticArg(int flavor, long word, String key, String owner, int label, String what,
+        WiredImage.ImportShape shape) {
       this.flavor = flavor;
       this.word = word;
       this.key = key;
       this.owner = owner;
       this.label = label;
       this.what = what;
+      this.shape = shape;
     }
 
     static StaticArg word(long word) {
-      return new StaticArg(WORD, word, null, null, -1, null);
+      return new StaticArg(WORD, word, null, null, -1, null, null);
     }
 
     static StaticArg target(int flavor, String key, String owner, int label) {
-      return new StaticArg(flavor, 0, key, owner, label, null);
+      return new StaticArg(flavor, 0, key, owner, label, null, null);
+    }
+
+    static StaticArg target(int flavor, String key, String owner, int label,
+        WiredImage.ImportShape shape) {
+      return new StaticArg(flavor, 0, key, owner, label, null, shape);
     }
 
     static StaticArg label(String name, String what) {
-      return new StaticArg(LABEL, 0, name, null, -1, what);
+      return new StaticArg(LABEL, 0, name, null, -1, what, null);
     }
   }
 
@@ -338,6 +369,18 @@ public final class Linker {
    * filling one member requires every intra-SCC sibling to be defined.
    */
   private final List<int[]> fastSccMembers = new ArrayList<>();
+  /**
+   * Wave 33F: per-module static-use homes, parallel to {@link #fastTable}.
+   * Entry {@code i} lists the sorted module-table indices whose static
+   * groups build a value used by one of module {@code i}'s statics slots
+   * (a static USE names its defining home directly, unlike function/CAF
+   * references, which resolve through lazy proxies/cells). The wave
+   * closure pulls every listed home, so a wave's fill never observes a
+   * null static slot. Derived at plan load from the slot lists plus the
+   * group homes (present in every image version); orphan (home-less)
+   * statics need no edge and are skipped.
+   */
+  private int[][] fastStaticUseHomes = new int[0][];
   /**
    * Wave 33E-P2: installed lazy import proxies (identity map from proxy
    * {@code Info} to its deferred owner). Wave materialization patches
@@ -1015,6 +1058,7 @@ public final class Linker {
     fastImportShapes.clear();
     fastImportDepIdx = new int[0][];
     fastSccMembers.clear();
+    fastStaticUseHomes = new int[0][];
     lazyImportProxies.clear();
     fastCommitted = false;
     inLinkWave = false;
@@ -2258,23 +2302,24 @@ public final class Linker {
       List<CafFill> cafFills = new ArrayList<>(fast.cafFills.size());
       for (WiredImage.FastFill f : fast.cafFills) {
         checkFastSlot(module, fast.statics.size(), f.slot, "fill");
-        cafFills.add(new CafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label));
+        cafFills.add(new CafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label, f.shape));
       }
       List<OwnCaf> ownCafs = new ArrayList<>(fast.ownCafs.size());
       for (WiredImage.FastFill f : fast.ownCafs) {
         checkFastSlot(module, fast.statics.size(), f.slot, "fill");
-        ownCafs.add(new OwnCaf(f.slot, f.key, f.label));
+        ownCafs.add(new OwnCaf(f.slot, f.key, f.label, f.shape));
       }
       List<ClosureFunctionFill> closureFunctions = new ArrayList<>(fast.closureFunctions.size());
       for (WiredImage.FastFill f : fast.closureFunctions) {
         checkFastSlot(module, fast.statics.size(), f.slot, "fill");
         closureFunctions.add(
-            new ClosureFunctionFill(f.slot, wired.moduleAt(f.owner), f.key, f.label));
+            new ClosureFunctionFill(f.slot, wired.moduleAt(f.owner), f.key, f.label, f.shape));
       }
       List<ClosureCafFill> closureCafs = new ArrayList<>(fast.closureCafs.size());
       for (WiredImage.FastFill f : fast.closureCafs) {
         checkFastSlot(module, fast.statics.size(), f.slot, "fill");
-        closureCafs.add(new ClosureCafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label));
+        closureCafs.add(
+            new ClosureCafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label, f.shape));
       }
       List<String> owners = new ArrayList<>(fast.staticOwners.size());
       for (int owner : fast.staticOwners) {
@@ -2382,6 +2427,38 @@ public final class Linker {
         }
       }
     }
+    // Wave 33F: derive per-module static-use homes (see the field): for
+    // every recorded static USE slot, the used static's group home joins
+    // the user's wave. Homes resolve through the same name index as the
+    // import deps; orphan (home-less) statics build unconditionally, so
+    // they contribute no edge.
+    fastStaticUseHomes = new int[table.size()][];
+    List<java.util.Set<Integer>> useHomes = new ArrayList<>(table.size());
+    for (int i = 0; i < table.size(); i++) {
+      useHomes.add(new java.util.TreeSet<>());
+    }
+    for (Map.Entry<String, List<Slot>> e : staticSlots.entrySet()) {
+      String homeModule = fastStaticHome.get(e.getKey());
+      if (homeModule == null) {
+        continue;
+      }
+      Integer homeIdx = fastIndexOf.get(homeModule);
+      if (homeIdx == null) {
+        throw new Refused("wired-image: static use home " + homeModule + " not planned");
+      }
+      for (Slot s : e.getValue()) {
+        Integer userIdx = fastIndexOf.get(s.module());
+        if (userIdx == null) {
+          throw new Refused("wired-image: static slot owner " + s.module() + " not planned");
+        }
+        if (!userIdx.equals(homeIdx)) {
+          useHomes.get(userIdx).add(homeIdx);
+        }
+      }
+    }
+    for (int i = 0; i < table.size(); i++) {
+      fastStaticUseHomes[i] = useHomes.get(i).stream().mapToInt(Integer::intValue).toArray();
+    }
     fastDirects = List.copyOf(plan.directs);
     // Wave 33D: freeze the integer-indexed side tables. Every table
     // entry is planned (populateFastPlan refused otherwise above), so
@@ -2474,9 +2551,9 @@ public final class Linker {
           yield StaticArg.target(StaticArg.ADDR, a.key, null, -1);
         }
         case WiredImage.FastArg.FUNC -> StaticArg.target(StaticArg.FUNC, a.key,
-            table.get(a.owner), a.label);
+            table.get(a.owner), a.label, a.shape);
         case WiredImage.FastArg.CAF -> StaticArg.target(StaticArg.CAF, a.key,
-            table.get(a.owner), a.label);
+            table.get(a.owner), a.label, a.shape);
         case WiredImage.FastArg.STATIC -> StaticArg.target(StaticArg.STATIC, a.key,
             table.get(a.owner), -1);
         case WiredImage.FastArg.LABEL -> StaticArg.label(a.name, a.what);
@@ -2789,11 +2866,11 @@ public final class Linker {
             }
             owners.add(target.module());
             closureFunctions.add(new ClosureFunctionFill(k, target.module(), sk,
-                Json.num(target.entry().get("label"), "label")));
+                Json.num(target.entry().get("label"), "label"), null));
           } else if ("caf".equals(targetKind)) {
             owners.add(target.module());
             closureCafs.add(new ClosureCafFill(k, target.module(), sk,
-                Json.num(target.entry().get("label"), "label")));
+                Json.num(target.entry().get("label"), "label"), null));
           } else if ("static".equals(targetKind)) {
             staticSlots.computeIfAbsent(sk, x -> new ArrayList<>()).add(new Slot(module, k));
             deferred.add(sk);
@@ -3250,6 +3327,201 @@ public final class Linker {
       }
       it.remove();
     }
+  }
+
+  /**
+   * Wave 33F: entry funnel for lazy CAF cells. Like {@link LazyImportCode},
+   * every override funnels into {@link #run}: the proxy {@code Info}
+   * identity is stable from fill time, so every slot naming the CAF (own
+   * fills, cross-module fills, closure slots, static-constructor fields)
+   * shares the one canonical {@link CafRegistry} cell. The cell is
+   * allocation-identical to an eager CAF cell (envless {@link Thunk} with
+   * {@code caf} set, registered under the defining key); only its entry
+   * code is lazy. Forcing the cell materializes the owner's wave on first
+   * touch (while the {@link ThunkUpdate} frame is already pushed, so the
+   * real body settles the same cell) and tail-calls the real body. Never
+   * published as a module singleton; never trusted.
+   */
+  private final class LazyCafCode extends Code {
+    private final int ownerIdx;
+    private final int label;
+    /** Registry key of the canonical cell (debugging and refusal text). */
+    private final String cafKey;
+    /** Recorded entry name; the bound real entry must match it exactly. */
+    private final String expectName;
+    private Info proxy;
+
+    LazyCafCode(int ownerIdx, int label, String cafKey, String expectName) {
+      this.ownerIdx = ownerIdx;
+      this.label = label;
+      this.cafKey = cafKey;
+      this.expectName = expectName;
+    }
+
+    void bind(Info proxy) {
+      this.proxy = proxy;
+    }
+
+    @Override
+    public Info info(int label) {
+      return proxy;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return enterLazyCaf(ownerIdx, this.label, cafKey, expectName, f);
+    }
+  }
+
+  /**
+   * Wave 33F: build the lazy CAF cell for one deferred-owner reference
+   * (CAF fill, closure CAF slot, or static-constructor CAF field). The
+   * shape comes from the v4 record (fail-closed when absent or
+   * mis-kinded: without an exact descriptor the owner stays in the wave
+   * instead of guessing). The cell registers as the canonical {@link
+   * CafRegistry} resident under the defining key, so the owner's later
+   * wave adopts it (constructor and fill both take the resident) and
+   * every slot shares one evaluation.
+   */
+  private Object lazyCafCell(String context, String ownerModule, int depIdx,
+      String key, int label, WiredImage.ImportShape shape) throws Refused {
+    if (shape == null) {
+      throw new Refused(context + " names CAF " + prettyKey(key) + " in deferred module "
+          + ownerModule + " without a recorded shape");
+    }
+    if (shape.kind != Abi.THUNK) {
+      throw new Refused(context + " names CAF " + prettyKey(key) + " which recorded a "
+          + infoKindName(shape.kind) + " shape, not a THUNK");
+    }
+    String rk = cafKey(ownerModule, key);
+    Object resident = CafRegistry.lookup(rk);
+    if (resident != null) {
+      return resident;
+    }
+    LazyCafCode lazy = new LazyCafCode(depIdx, label, rk, shape.name);
+    Info proxy = Info.thunk(lazy, label, shape.name);
+    lazy.bind(proxy);
+    return CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(proxy));
+  }
+
+  /**
+   * Wave 33F: materialize the touched CAF owner's wave, then tail-enter
+   * the real CAF body. Runs with the claiming fiber's {@link ThunkUpdate}
+   * frame already pushed (or before the claim, when the cell is entered
+   * through a non-claiming path), so the body's value settles the same
+   * canonical cell either way. The bound entry's name must match the
+   * recorded shape; any skew fails closed. Idempotent: a materialized
+   * owner short-circuits to a direct tail call.
+   */
+  private int enterLazyCaf(int ownerIdx, int label, String rk, String expectName, Fiber f) {
+    try {
+      materializeWaveByIndex(ownerIdx);
+    } catch (Refused | Loader.Rejected | Json.Refused e) {
+      throw new IllegalStateException(
+          "lazy CAF materialization failed for " + rk, e);
+    }
+    Code real = fastCode[ownerIdx];
+    if (real == null) {
+      throw new IllegalStateException(
+          "lazy CAF owner " + fastTable.get(ownerIdx) + " still not materialized");
+    }
+    Info entry;
+    try {
+      entry = real.info(label);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "lazy CAF " + rk + " has no Info at label " + label, e);
+    }
+    if (entry == null || entry.kind != Abi.THUNK) {
+      throw new IllegalStateException("lazy CAF " + rk + " labels no THUNK info");
+    }
+    if (!expectName.equals(entry.name)) {
+      throw new IllegalStateException("lazy CAF " + rk + " labels " + entry.name
+          + ", not the recorded " + expectName);
+    }
+    return real.run(label, f);
+  }
+
+  /**
+   * Wave 33F: build the lazy function proxy for one deferred-owner
+   * reference (closure-function fill or static-constructor FUNC field).
+   * Same exact-shape contract as {@link #lazyImportProxy}, but the shape
+   * comes from the v4 fill/arg record instead of the import table (the
+   * proxy is wrapped in a PAP or captured in a static field, so it keeps
+   * forwarding through its own entry after the owner's wave; only import
+   * arrays are patched).
+   */
+  private Info lazyFuncProxy(int depIdx, int label, WiredImage.ImportShape shape,
+      String context, String key) throws Refused {
+    if (shape == null) {
+      throw new Refused(context + " names function " + prettyKey(key)
+          + " in a deferred module without a recorded shape");
+    }
+    if (shape.kind != Abi.FUNCTION) {
+      throw new Refused(context + " names function " + prettyKey(key) + " which recorded a "
+          + infoKindName(shape.kind) + " shape, not a FUNCTION");
+    }
+    if (shape.formalArity < 1) {
+      throw new Refused(context + " names function " + prettyKey(key)
+          + " with formal arity " + shape.formalArity);
+    }
+    LazyImportCode lazy = new LazyImportCode(this, depIdx, label);
+    Info proxy = Info.blockWithFormal(lazy, label, Abi.FUNCTION, shape.name, shape.wordArgs,
+        shape.refArgs, shape.formalArity, shape.wordSlots, shape.refSlots);
+    lazy.bind(proxy);
+    lazyImportProxies.put(proxy, new LazyImportTarget(depIdx, label));
+    return proxy;
+  }
+
+  /**
+   * Wave 33F: table index of a planned-but-not-yet-defined owner on a
+   * lazy fast link, or -1 when the reference stays eager (owner already
+   * materialized, unplanned, or the link is not a lazy fast link, where
+   * the validating path keeps every reference eager).
+   */
+  private int deferredOwner(String owner) {
+    if (lazyEager == null || !fastPlanActive || fastTable.isEmpty()) {
+      return -1;
+    }
+    Integer idx = fastIndexOf.get(owner);
+    if (idx == null || fastCode[idx] != null) {
+      return -1;
+    }
+    return idx;
+  }
+
+  /**
+   * Wave 33F: true when a fill/static-arg edge keeps its owner in the
+   * wave. A still-deferred owner with a recorded exact shape resolves
+   * through a lazy proxy/cell instead; a shapeless edge stays eager
+   * (older images and validating links carry no fill shapes).
+   */
+  private boolean eagerFillEdge(String owner, WiredImage.ImportShape shape) {
+    return shape == null || deferredOwner(owner) < 0;
+  }
+
+  /**
+   * Wave 33F: the eager closure-CAF resident (the live name/kind checks
+   * against the defined owner's entry, sharing the one canonical {@link
+   * CafRegistry} cell). The deferred branch of {@link #fillOneModule}
+   * allocates the demand cell instead and re-checks the recorded shape
+   * when the cell is first forced.
+   */
+  private Object closureCafResident(String context, String owner, String key, int label, String ck)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Info info = ownerInfo(context, owner, key, label);
+    if (!ck.equals(info.name)) {
+      throw new Refused(context + " label resolves to " + info.name);
+    }
+    if (info.kind != Abi.THUNK) {
+      throw new Refused(context + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
+    }
+    String rk = cafKey(owner, key);
+    Object resident = CafRegistry.lookup(rk);
+    if (resident == null) {
+      resident = CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
+    }
+    return resident;
   }
 
   /**
@@ -4054,15 +4326,17 @@ public final class Linker {
         statics.add(new WiredImage.FastStatic(WiredImage.FastStatic.DEFERRED, "", null));
       }
     }
-    List<Integer> owners = new ArrayList<>(plan.staticOwners().size());
-    for (String owner : plan.staticOwners()) {
-      owners.add(requireTableIndex(index, owner, "static owner"));
-    }
+    // Wave 33F: v4 emits no plan static owners. The wave closure derives
+    // static-use homes from the slot lists instead, and deferred
+    // function/CAF references resolve through lazy proxies/cells, so the
+    // eager owner list would only reintroduce the static/CAF wave
+    // explosion it once closed over. (The validating plan still records
+    // owners for its own legacy scope walk.)
     return new WiredImage.FastModule(plan.modulePrefix(), cons, statics,
         emitFastFills(plan.cafFills(), module, index), emitFastFills(plan.ownCafs(), module, index),
         emitFastFills(plan.closureFunctions(), module, index),
         emitFastFills(plan.closureCafs(), module, index),
-        owners);
+        List.of());
   }
 
   /**
@@ -4120,6 +4394,46 @@ public final class Linker {
   }
 
   /**
+   * Wave 33F: exact entry shape for one fill, recorded from the
+   * validating link's live entry (fail-closed on a missing instance,
+   * a missing label, or a mis-kinded entry). A plan-carried shape (a
+   * fast link re-emitting its own v4 image, whose owner may still be
+   * deferred) is reused after a kind re-check instead.
+   */
+  private WiredImage.ImportShape fillShape(String context, String ownerModule, int label,
+      int wantKind, WiredImage.ImportShape planShape) throws Refused {
+    if (planShape != null) {
+      if (planShape.kind != wantKind) {
+        throw new Refused("wired-image: fill " + context + " recorded kind "
+            + planShape.kind + ", not " + wantKind);
+      }
+      return planShape;
+    }
+    Code owner = instances.get(ownerModule);
+    if (owner == null) {
+      throw new Refused(
+          "wired-image: fill " + context + " owner " + ownerModule + " was never instantiated");
+    }
+    Info info;
+    try {
+      info = owner.info(label);
+    } catch (RuntimeException e) {
+      throw new Refused("wired-image: fill " + context + " has no Info at label " + label
+          + " in " + ownerModule);
+    }
+    if (info == null) {
+      throw new Refused("wired-image: fill " + context + " has no Info at label " + label
+          + " in " + ownerModule);
+    }
+    if (info.kind != wantKind) {
+      throw new Refused("wired-image: fill " + context + " labels a " + infoKindName(info.kind)
+          + " info, not a " + infoKindName(wantKind));
+    }
+    return new WiredImage.ImportShape(info.name, info.kind, info.wordArgs, info.refArgs,
+        info.formalArity, info.wordSlots, info.refSlots);
+  }
+
+  /**
    * Wave 35D v2: one deferred fill with its owner resolved to a table
    * index. Own-CAF fills name their home module through {@code home}.
    */
@@ -4129,16 +4443,24 @@ public final class Linker {
     for (Object f : fills) {
       if (f instanceof CafFill fill) {
         out.add(new WiredImage.FastFill(fill.index(), fill.key(), fill.label(),
-            requireTableIndex(index, fill.module(), "fill owner")));
+            requireTableIndex(index, fill.module(), "fill owner"),
+            fillShape("caf " + prettyKey(fill.key()), fill.module(), fill.label(),
+                Abi.THUNK, fill.shape())));
       } else if (f instanceof OwnCaf own) {
         out.add(new WiredImage.FastFill(own.index(), own.key(), own.label(),
-            requireTableIndex(index, home, "fill owner")));
+            requireTableIndex(index, home, "fill owner"),
+            fillShape("own-caf " + prettyKey(own.key()), home, own.label(),
+                Abi.THUNK, own.shape())));
       } else if (f instanceof ClosureFunctionFill fun) {
         out.add(new WiredImage.FastFill(fun.index(), fun.key(), fun.label(),
-            requireTableIndex(index, fun.owner(), "fill owner")));
+            requireTableIndex(index, fun.owner(), "fill owner"),
+            fillShape("closure function " + prettyKey(fun.key()), fun.owner(), fun.label(),
+                Abi.FUNCTION, fun.shape())));
       } else if (f instanceof ClosureCafFill caf) {
         out.add(new WiredImage.FastFill(caf.index(), caf.key(), caf.label(),
-            requireTableIndex(index, caf.owner(), "fill owner")));
+            requireTableIndex(index, caf.owner(), "fill owner"),
+            fillShape("closure caf " + prettyKey(caf.key()), caf.owner(), caf.label(),
+                Abi.THUNK, caf.shape())));
       } else {
         throw new Refused("wired-image: unknown fill");
       }
@@ -4150,21 +4472,24 @@ public final class Linker {
   private WiredImage.FastArg emitFastArg(StaticArg a, Map<String, Integer> index) throws Refused {
     return switch (a.flavor) {
       case StaticArg.WORD -> new WiredImage.FastArg(WiredImage.FastArg.WORD, a.word,
-          "", -1, -1, "", null, null);
+          "", -1, -1, "", null, null, null);
       case StaticArg.NULLARY -> new WiredImage.FastArg(WiredImage.FastArg.NULLARY, 0,
-          a.key, -1, -1, "", null, null);
+          a.key, -1, -1, "", null, null, null);
       case StaticArg.ADDR -> new WiredImage.FastArg(WiredImage.FastArg.ADDR, 0,
-          a.key, -1, -1, "", null, addrBytesOf(a.key));
+          a.key, -1, -1, "", null, addrBytesOf(a.key), null);
       case StaticArg.FUNC -> new WiredImage.FastArg(WiredImage.FastArg.FUNC, 0,
-          a.key, requireTableIndex(index, a.owner, "static arg owner"), a.label, "", null, null);
+          a.key, requireTableIndex(index, a.owner, "static arg owner"), a.label, "", null, null,
+          fillShape("static func " + prettyKey(a.key), a.owner, a.label,
+              Abi.FUNCTION, a.shape));
       case StaticArg.CAF -> new WiredImage.FastArg(WiredImage.FastArg.CAF, 0,
-          a.key, requireTableIndex(index, a.owner, "static arg owner"), a.label, "", null, null);
+          a.key, requireTableIndex(index, a.owner, "static arg owner"), a.label, "", null, null,
+          fillShape("static caf " + prettyKey(a.key), a.owner, a.label, Abi.THUNK, a.shape));
       case StaticArg.STATIC -> new WiredImage.FastArg(WiredImage.FastArg.STATIC, 0,
-          a.key, requireTableIndex(index, a.owner, "static arg owner"), -1, "", null, null);
+          a.key, requireTableIndex(index, a.owner, "static arg owner"), -1, "", null, null, null);
       case StaticArg.LABEL -> new WiredImage.FastArg(WiredImage.FastArg.LABEL, 0,
-          "", -1, -1, a.key, a.what, null);
+          "", -1, -1, a.key, a.what, null, null);
       case StaticArg.NULL_ADDR -> new WiredImage.FastArg(WiredImage.FastArg.NULL_ADDR, 0,
-          "", -1, -1, "", null, null);
+          "", -1, -1, "", null, null, null);
       default -> throw new Refused("wired-image: bad static arg flavor");
     };
   }
@@ -4436,23 +4761,40 @@ public final class Linker {
           }
         }
         for (CafFill f : p.cafFills()) {
-          if (pushWaveBit(bits, work, f.module())) {
+          // Wave 33F: a shaped deferred owner allocates the demand cell
+          // in the fill instead of joining the wave.
+          if (eagerFillEdge(f.module(), f.shape()) && pushWaveBit(bits, work, f.module())) {
             progress = true;
           }
         }
         for (ClosureFunctionFill f : p.closureFunctions()) {
-          if (pushWaveBit(bits, work, f.owner())) {
+          // Wave 33F: a shaped deferred owner builds an exact lazy proxy
+          // in the fill instead of joining the wave.
+          if (eagerFillEdge(f.owner(), f.shape()) && pushWaveBit(bits, work, f.owner())) {
             progress = true;
           }
         }
         for (ClosureCafFill c : p.closureCafs()) {
-          if (pushWaveBit(bits, work, c.owner())) {
+          // Wave 33F: a shaped deferred owner allocates the demand cell
+          // in the fill instead of joining the wave.
+          if (eagerFillEdge(c.owner(), c.shape()) && pushWaveBit(bits, work, c.owner())) {
             progress = true;
           }
         }
         for (String owner : p.staticOwners()) {
           if (pushWaveBit(bits, work, owner)) {
             progress = true;
+          }
+        }
+        // Wave 33F: every static group home whose value this module's
+        // statics slots use joins the wave, so the fill never observes a
+        // null static slot.
+        if (i < fastStaticUseHomes.length) {
+          for (int home : fastStaticUseHomes[i]) {
+            if (home >= 0 && home < fastTable.size()
+                && pushWaveBit(bits, work, fastTable.get(home))) {
+              progress = true;
+            }
           }
         }
       }
@@ -4471,7 +4813,9 @@ public final class Linker {
           }
           for (StaticArg a : def.args()) {
             if (a.flavor == StaticArg.FUNC || a.flavor == StaticArg.CAF) {
-              if (pushWaveBit(bits, work, a.owner)) {
+              // Wave 33F: a shaped deferred owner builds a lazy proxy/cell
+              // at build time instead of joining the wave.
+              if (eagerFillEdge(a.owner, a.shape) && pushWaveBit(bits, work, a.owner)) {
                 progress = true;
               }
             } else if (a.flavor == StaticArg.STATIC) {
@@ -4972,7 +5316,13 @@ public final class Linker {
       }
     }
     for (CafFill f : p.cafFills()) {
-      p.statics()[f.index()] = cafCell("static ", f.key(), f.module(), f.key(), f.label());
+      // Wave 33F: a deferred owner allocates the demand cell instead of
+      // joining the wave; the recorded shape names it (fail-closed when
+      // absent, which keeps shapeless images on the old eager closure).
+      int dep = deferredOwner(f.module());
+      p.statics()[f.index()] = dep >= 0
+          ? lazyCafCell("static ", f.module(), dep, f.key(), f.label(), f.shape())
+          : cafCell("static ", f.key(), f.module(), f.key(), f.label());
     }
     for (OwnCaf o : p.ownCafs()) {
       Object resident = cafCell("own CAF slot ", o.key(), module, o.key(), o.label());
@@ -4985,7 +5335,13 @@ public final class Linker {
     for (ClosureFunctionFill f : p.closureFunctions()) {
       Object value = staticValues.get(f.key());
       if (value == null) {
-        value = closureFunctionValue(f.owner(), f.key(), f.label());
+        // Wave 33F: same deferred-owner proxy as CAF fills (the PAP keeps
+        // forwarding through its proxy after the owner's wave, so no
+        // patching is needed).
+        int dep = deferredOwner(f.owner());
+        value = dep >= 0
+            ? Pap.ofFunction(lazyFuncProxy(dep, f.label(), f.shape(), "closure slot ", f.key()))
+            : closureFunctionValue(f.owner(), f.key(), f.label());
         staticValues.put(f.key(), value);
       }
       p.statics()[f.index()] = value;
@@ -4994,19 +5350,16 @@ public final class Linker {
       // OPT-14: parse the key text once (memoized); reuse for the
       // happy-path comparison and every refusal below.
       String ck = prettyCached(c.key());
-      Info info = ownerInfo("closure slot " + ck, c.owner(), c.key(), c.label());
-      if (!ck.equals(info.name)) {
-        throw new Refused("closure slot " + ck + " label resolves to " + info.name);
-      }
-      if (info.kind != Abi.THUNK) {
-        throw new Refused("closure slot " + ck + " labels a " + infoKindName(info.kind) + " info, not a THUNK");
-      }
-      // OPT-14: reuse the resident cell when the CAF key is already
-      // registered instead of allocating a fresh thunk per slot.
-      String rk = cafKey(c.owner(), c.key());
-      Object resident = CafRegistry.lookup(rk);
-      if (resident == null) {
-        resident = CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
+      // Wave 33F: a deferred owner allocates the demand cell; the live
+      // name/kind checks below only run for defined owners (the cell
+      // re-checks them against the recorded shape when first forced).
+      int dep = deferredOwner(c.owner());
+      Object resident;
+      if (dep >= 0) {
+        resident = lazyCafCell("closure slot " + ck, c.owner(), dep, c.key(), c.label(),
+            c.shape());
+      } else {
+        resident = closureCafResident("closure slot " + ck, c.owner(), c.key(), c.label(), ck);
       }
       if (c.owner().equals(module)) {
         Object current = p.statics()[c.index()];
@@ -5041,8 +5394,21 @@ public final class Linker {
         case StaticArg.WORD -> words.add(a.word);
         case StaticArg.NULLARY -> refs.add(nullaryValue(a.key));
         case StaticArg.ADDR -> refs.add(addrValue(a.key));
-        case StaticArg.FUNC -> refs.add(functionValue(key, a.owner, a.key, a.label));
-        case StaticArg.CAF -> refs.add(cafCell("static ", key, a.owner, a.key, a.label));
+        // Wave 33F: a shaped deferred owner builds an exact lazy
+        // proxy/cell instead of joining the wave (shapeless edges stay
+        // eager and demand-materialize through ownerInfo, as before).
+        case StaticArg.FUNC -> {
+          int dep = deferredOwner(a.owner);
+          refs.add(dep >= 0 && a.shape != null
+              ? Pap.ofFunction(lazyFuncProxy(dep, a.label, a.shape, "static " + prettyKey(key), a.key))
+              : functionValue(key, a.owner, a.key, a.label));
+        }
+        case StaticArg.CAF -> {
+          int dep = deferredOwner(a.owner);
+          refs.add(dep >= 0 && a.shape != null
+              ? lazyCafCell("static " + prettyKey(key), a.owner, dep, a.key, a.label, a.shape)
+              : cafCell("static ", key, a.owner, a.key, a.label));
+        }
         case StaticArg.STATIC -> {
           Object v = staticValues.get(a.key);
           if (v == null && holders != null) {
@@ -5278,9 +5644,9 @@ public final class Linker {
     }
     int label = Json.num(target.entry().get("label"), "label");
     if (target.module().equals(module)) {
-      ownCafs.add(new OwnCaf(index, sk, label));
+      ownCafs.add(new OwnCaf(index, sk, label, null));
     } else {
-      cafFills.add(new CafFill(index, target.module(), sk, label));
+      cafFills.add(new CafFill(index, target.module(), sk, label, null));
     }
   }
 
