@@ -928,7 +928,8 @@ class RunFarmTests(unittest.TestCase):
         def fake_jvm(driver: object, bench_id: str, plan: dict,
                      extra: list[str], build_dir: Path, out_jar: Path,
                      timeout: float,
-                     hc_opts: list[str] | None = None) -> dict:
+                     hc_opts: list[str] | None = None,
+                     **_kwargs: object) -> dict:
             out_jar.write_bytes(b"jar")
             return {"status": "ok"}
 
@@ -1010,7 +1011,8 @@ class RunFarmTests(unittest.TestCase):
             def fake_jvm(driver: object, bench_id: str, plan: dict,
                          extra: list[str], build_dir: Path, out_jar: Path,
                          timeout: float,
-                         hc_opts: list[str] | None = None) -> dict:
+                         hc_opts: list[str] | None = None,
+                         **_kwargs: object) -> dict:
                 out_jar.write_bytes(b"jar")
                 return {"status": "ok"}
 
@@ -1509,7 +1511,8 @@ class RunBenchmarkRatioTests(unittest.TestCase):
         def fake_jvm(driver: object, bench_id: str, plan: dict,
                      extra: list[str], build_dir: Path, out_jar: Path,
                      timeout: float,
-                     hc_opts: list[str] | None = None) -> dict:
+                     hc_opts: list[str] | None = None,
+                     **_kwargs: object) -> dict:
             out_jar.write_bytes(b"jar")
             return {"status": "ok"}
 
@@ -1835,7 +1838,8 @@ class HcOptsForwardingTests(unittest.TestCase):
             def fake_jvm(driver: object, bench_id: str, plan: dict,
                          extra: list[str], build_dir: Path, out_jar: Path,
                          timeout: float,
-                         hc_opts: list[str] | None = None) -> dict:
+                         hc_opts: list[str] | None = None,
+                         **_kwargs: object) -> dict:
                 seen_jvm["hc_opts"] = list(hc_opts or [])
                 seen_jvm["extra"] = list(extra)
                 seen_jvm["jvm_files"] = [str(path) for path in
@@ -2370,7 +2374,8 @@ class PerBenchmarkOverrideTests(unittest.TestCase):
             def fake_jvm(driver: object, bench_id: str, plan: dict,
                          extra: list[str], build_dir: Path, out_jar: Path,
                          timeout: float,
-                         hc_opts: list[str] | None = None) -> dict:
+                         hc_opts: list[str] | None = None,
+                         **_kwargs: object) -> dict:
                 out_jar.write_bytes(b"jar")
                 return {"status": "ok", "frontend_opt": "-O1"}
 
@@ -2507,7 +2512,8 @@ class AbbaInterleaveTests(unittest.TestCase):
         def fake_jvm(driver: object, bench_id: str, plan: dict,
                      extra: list[str], build_dir: Path, out_jar: Path,
                      timeout: float,
-                     hc_opts: list[str] | None = None) -> dict:
+                     hc_opts: list[str] | None = None,
+                     **_kwargs: object) -> dict:
             out_jar.write_bytes(b"jar")
             return {"status": "ok"}
 
