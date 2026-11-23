@@ -2891,6 +2891,20 @@ final class JvmDirectWorkerLowering {
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.VOID), List.of(Rep.INT))),
       Map.entry("writeIntArray#",
           sdef(List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.VOID), List.of())),
+      // W29Z-P3-T1: MutVar state ops (mirror MutVarFamily lane shapes
+      // exactly: the cell lane is the unlifted MutVar reference, the value
+      // lane is the lifted reference, the erased state token is last, and
+      // results list only the non-state components). readMutVar# answers
+      // one lifted reference; writeMutVar# answers none;
+      // atomicSwapMutVar# answers the previous reference. 2-result MutVar
+      // ops (casMutVar#, atomicModifyMutVar2#, atomicModifyMutVar_#) stay
+      // refused: no 2-result pair path exists (fail-closed, as before).
+      Map.entry("readMutVar#",
+          sdef(List.of(Rep.UNLIFTED, Rep.VOID), List.of(Rep.LIFTED))),
+      Map.entry("writeMutVar#",
+          sdef(List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of())),
+      Map.entry("atomicSwapMutVar#",
+          sdef(List.of(Rep.UNLIFTED, Rep.LIFTED, Rep.VOID), List.of(Rep.LIFTED))),
       // W29V: sequentially consistent ByteArray atomics (mirror
       // ByteArrayAtomicFamily/NarrowByteArrayCasFamily lane shapes
       // exactly). The idx lane is an element index carried as a long;
@@ -7059,6 +7073,13 @@ final class JvmDirectWorkerLowering {
   private static final MethodTypeDesc MT_BA_BA = MethodTypeDesc.of(CD_BA, CD_BA);
   private static final MethodTypeDesc MT_BAJJ_V =
       MethodTypeDesc.of(CD_void, CD_BA, CD_long, CD_long);
+  /** W29Z-P3-T1: MutVar RTS entry points (mirror MutVarFamily shapes). */
+  private static final ClassDesc CD_MUTVAR = ClassDesc.of("ghcjvm.rts.MutVar");
+  private static final MethodTypeDesc MT_MUTVAR_READ = MethodTypeDesc.of(CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_WRITE =
+      MethodTypeDesc.of(CD_void, CD_Object);
+  private static final MethodTypeDesc MT_MUTVAR_SWAP =
+      MethodTypeDesc.of(CD_Object, CD_Object);
   private static final MethodTypeDesc MT_BAJBAJJ_V =
       MethodTypeDesc.of(CD_void, CD_BA, CD_long, CD_BA, CD_long, CD_long);
   private static final MethodTypeDesc MT_BAJBAJJ_J =
@@ -10043,6 +10064,31 @@ final class JvmDirectWorkerLowering {
             loadArg(op.args().get(2));
             m.cb.invokestatic(CD_BA_OPS, "writeInt", MT_BAJJ_V);
           }
+        }
+        // W29Z-P3-T1: MutVar state ops. Call shapes mirror the MutVarFamily
+        // eager emitters exactly (checkcast + invokevirtual read/write/
+        // getAndSet), so committed values are identical. Unlike the W29V
+        // atomics there are no bounds checks anywhere on these paths, so
+        // no abort point follows any mutation and no DIRTY_ATOMIC
+        // sequencing is needed (strictly replay-safer than the
+        // bounds-checked writeIntArray# above, which takes the same
+        // clean-pass path through identical admission/emission channels).
+        case "readMutVar#" -> {
+          loadArg(op.args().get(0));
+          m.cb.checkcast(CD_MUTVAR);
+          m.cb.invokevirtual(CD_MUTVAR, "read", MT_MUTVAR_READ);
+        }
+        case "writeMutVar#" -> {
+          loadArg(op.args().get(0));
+          m.cb.checkcast(CD_MUTVAR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_MUTVAR, "write", MT_MUTVAR_WRITE);
+        }
+        case "atomicSwapMutVar#" -> {
+          loadArg(op.args().get(0));
+          m.cb.checkcast(CD_MUTVAR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_MUTVAR, "getAndSet", MT_MUTVAR_SWAP);
         }
         // W29V: sequentially consistent MutableByteArray# atomics. The
         // op name selects the exact RTS entry point the eager

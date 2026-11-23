@@ -1502,11 +1502,23 @@ public final class StmTxn {
     if (singleCapMounted && trace == NO_TRACE && RtsSwitchPoints.isSingleCapability()) {
       return finishInlineSingleCap(n);
     }
-    // W35B v2 (Gate-2): no optimistic pre-lock scan — first-try 1-4 TVar
-    // commits (the whole stm-contended-bank shape) go straight to the
-    // ordered commit locks and validate authoritatively under them. The
-    // pre-scan doubled volatile TVar version reads on every successful
-    // commit (the majority case) and widened the contention window.
+    // W35B v2 (Gate-2): first-try 1-4 TVar commits (the whole
+    // stm-contended-bank shape) go straight to the ordered commit locks
+    // and validate authoritatively under them while no concurrent
+    // invalidator can exist. W29Z-P3-T1 adds the contended-only
+    // optimistic pre-lock scan below: on a second capability a doomed
+    // inline commit otherwise pays the full ordered lockInline traffic
+    // before the authoritative validation fails it. readsStalePlain is
+    // lock-free (plain version reads, no allocation); versions only
+    // increase on commit, so a stale observation implies the locked check
+    // would fail too, while a fresh one proves nothing (TOCTOU:
+    // readsValidLocked below stays authoritative). Single-capability
+    // commits skip the scan exactly as before (the W35B success-path win
+    // is preserved where a stale observation is impossible).
+    if (!RtsSwitchPoints.isSingleCapability() && readsStalePlain()) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
     TVar a = null;
     TVar b = null;
     TVar c = null;
