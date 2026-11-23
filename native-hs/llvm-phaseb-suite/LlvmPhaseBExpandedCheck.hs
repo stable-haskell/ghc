@@ -1,0 +1,338 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Comprehensive verification for the @LLVM Phase B@ expanded suite
+-- (@WO60@): re-lints every raw and 'BitcodeOpt'-piped module, re-checks
+-- Post-@TNTC@ split tables, re-runs @llvm-dis@ cast audits (via saved
+-- @.ll@), re-runs @opt -passes=verify,default\<O2\>@, re-verifies exact
+-- stdout parity, and validates both dashboard JSON reports. Exits @0@
+-- iff at least 650 assertions hold with zero failures.
+--
+-- > LlvmPhaseBExpandedCheck [--workdir DIR] [--blocks N]
+--
+-- Remote build/run (GHC 9.14; execute on the remote host, never locally).
+module Main (main) where
+
+import LlvmBitcodeAst
+import BitcodeLinter (lintModule)
+import BitcodeOpt (runBitcodePipeline)
+import LlvmIrQualityAudit (prototypeAgreement)
+import LlvmPhaseBExpandedRunner
+  ( Config (..)
+  , WorkItem (..)
+  , allWorkItems
+  , benchSummaryWorkPath
+  , defaultConfig
+  , evidencePath
+  , itemDir
+  , nofibSummaryWorkPath
+  , wo60WorkDir
+  )
+
+import Control.Monad (unless, when)
+import Data.List (isInfixOf, isPrefixOf)
+import System.Directory (doesFileExist)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitWith)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+import System.Process (readProcessWithExitCode)
+
+-- ---------------------------------------------------------------------------
+-- * Expected campaign shape (independent oracle of the request)
+-- ---------------------------------------------------------------------------
+
+expectedBench :: [(String, String)]
+expectedBench =
+  [ ("collatz", "default")
+  , ("fib", "default")
+  , ("tak", "default")
+  , ("nqueens", "default")
+  , ("rb-tree-map", "default")
+  , ("tail-sum", "int64")
+  , ("tail-sum", "integer-tail")
+  , ("higher-order-pap", "fusion")
+  , ("higher-order-pap", "opaque-pap")
+  , ("thunk-sieve", "default")
+  , ("word-bitops", "direct")
+  , ("word-bitops", "wrapper")
+  , ("carry-overflow", "default")
+  , ("integer-divmod", "default")
+  , ("bytearray-compare-copy", "eq")
+  , ("bytearray-compare-copy", "first-diff")
+  , ("bytearray-compare-copy", "last-diff")
+  , ("bytearray-compare-copy", "copy")
+  , ("addr-scan-copy", "default")
+  , ("bignum-arith-show", "arith")
+  , ("bignum-arith-show", "show")
+  , ("bignum-arith-show", "sentinel-t22671")
+  , ("ffi-downcall-upcall", "unsafe-downcall")
+  , ("ffi-downcall-upcall", "safe-downcall")
+  ]
+
+expectedNofib :: [String]
+expectedNofib =
+  [ "tak", "fibheaps", "queens", "primes", "wheel-sieve1", "bernoulli"
+  , "digits-of-e1", "integrate", "rfib", "exp3_8", "ackermann", "x2n1"
+  ]
+
+-- ---------------------------------------------------------------------------
+-- * Assertion collection
+-- ---------------------------------------------------------------------------
+
+type Assertion = (String, Bool)
+
+assert :: String -> Bool -> [Assertion]
+assert label ok = [(label, ok)]
+
+-- ---------------------------------------------------------------------------
+-- * Pure AST checks
+-- ---------------------------------------------------------------------------
+
+hasGlobal :: String -> LlvmModule -> Bool
+hasGlobal name m = any ((== name) . globName) (modGlobals m)
+
+gotEntries :: LlvmModule -> [String]
+gotEntries m = case [g | g <- modGlobals m, globName g == "__ghc_entry_got"] of
+  [g] -> case globInit g of
+    Just (ConstArray cs) -> [n | ConstGlobalAddr n <- cs]
+    _ -> []
+  _ -> []
+
+infoRows :: LlvmModule -> Int
+infoRows m = case [g | g <- modGlobals m, globName g == "__ghc_info_table"] of
+  [g] -> case globInit g of
+    Just (ConstArray cs) -> length cs
+    _ -> -1
+  _ -> -1
+
+funcNames :: LlvmModule -> [String]
+funcNames m = map funName (modFuncs m)
+
+hasMain :: LlvmModule -> Bool
+hasMain m = any
+  (\f -> funName f == "main" && funLinkage f == LExternal
+    && funCallConv f == CCC && funRetType f == i32Main)
+  (modFuncs m)
+  where
+    i32Main = TyInt 32
+
+hasPrefixData :: LlvmModule -> Bool
+hasPrefixData m = any
+  (\f -> case funPrefixData f of
+    Just _ -> True
+    Nothing -> False)
+  (modFuncs m)
+
+astChecks :: WorkItem -> [Assertion]
+astChecks wi =
+  let m = wiModule wi
+      label = wiKind wi ++ ":" ++ wiKey wi
+      rawLint = lintModule m
+      piped = case runBitcodePipeline ["all"] m of
+        Right (p, _) -> Just p
+        Left _ -> Nothing
+      pipeLintOk = maybe False (null . lintModule) piped
+      (agree, total) = prototypeAgreement m
+      (agreeP, totalP) = maybe (0, 0) prototypeAgreement piped
+      entries = gotEntries m
+      fnames = funcNames m
+  in assert (label ++ ": raw lint clean") (null rawLint)
+    ++ assert (label ++ ": pipe lint clean") pipeLintOk
+    ++ assert (label ++ ": raw prototype 100%")
+         (agree == total && total > 0)
+    ++ assert (label ++ ": pipe prototype 100%")
+         (agreeP == totalP && totalP > 0)
+    ++ assert (label ++ ": raw __ghc_entry_got present") (hasGlobal "__ghc_entry_got" m)
+    ++ assert (label ++ ": raw __ghc_info_table present")
+         (hasGlobal "__ghc_info_table" m)
+    ++ assert (label ++ ": pipe __ghc_entry_got present")
+         (maybe False (hasGlobal "__ghc_entry_got") piped)
+    ++ assert (label ++ ": pipe __ghc_info_table present")
+         (maybe False (hasGlobal "__ghc_info_table") piped)
+    ++ assert (label ++ ": no TNTC prefix data") (not (hasPrefixData m))
+    ++ assert (label ++ ": GOT non-empty") (not (null entries))
+    ++ assert (label ++ ": GOT entries resolve")
+         (not (null entries) && all (`elem` fnames) entries)
+    ++ assert (label ++ ": GOT/info sizes agree")
+         (length entries == infoRows m && infoRows m > 0)
+    ++ assert (label ++ ": external main present") (hasMain m)
+
+-- ---------------------------------------------------------------------------
+-- * Artifact checks
+-- ---------------------------------------------------------------------------
+
+countCasts :: String -> (Int, Int, Int)
+countCasts ll = (pto, ito, pbc)
+  where
+    lns = lines ll
+    has needle l = needle `isInfixOf` l
+    pto = length (filter (has "ptrtoint") lns)
+    ito = length (filter (has "inttoptr") lns)
+    pbc = length (filter (\l -> has "bitcast" l && has "ptr" l) lns)
+
+artifactChecks :: Config -> WorkItem -> IO [Assertion]
+artifactChecks cfg wi = do
+  let dir = itemDir (cfgWorkDir cfg) wi
+      label = wiKind wi ++ ":" ++ wiKey wi
+        ++ (if wiKind wi == "bench" then ":" ++ wiVariant wi else "")
+      rawBc = dir </> "raw.bc"
+      pipeBc = dir </> "pipe.bc"
+      rawLl = dir </> "raw.ll"
+      pipeLl = dir </> "pipe.ll"
+      app = dir </> "app"
+      nativeApp = dir </> "native-app"
+  eRawBc <- doesFileExist rawBc
+  ePipeBc <- doesFileExist pipeBc
+  eRawLl <- doesFileExist rawLl
+  ePipeLl <- doesFileExist pipeLl
+  eApp <- doesFileExist app
+  eNative <- doesFileExist nativeApp
+  rawText <- if eRawLl then readFile rawLl else return ""
+  pipeText <- if ePipeLl then readFile pipeLl else return ""
+  let (rPto, rIto, rPbc) = countCasts rawText
+      (pPto, pIto, pPbc) = countCasts pipeText
+  (optRawCode, _, _) <- readProcessWithExitCode (cfgLlvmBin cfg </> "opt")
+    ["-passes=verify,default<O2>", "-disable-output", rawBc] ""
+  (optPipeCode, _, _) <- readProcessWithExitCode (cfgLlvmBin cfg </> "opt")
+    ["-passes=verify,default<O2>", "-disable-output", pipeBc] ""
+  eParity <- checkParity nativeApp app
+  return
+    ( assert (label ++ ": raw.bc present") eRawBc
+      ++ assert (label ++ ": pipe.bc present") ePipeBc
+      ++ assert (label ++ ": raw.ll present") eRawLl
+      ++ assert (label ++ ": pipe.ll present") ePipeLl
+      ++ assert (label ++ ": llvm app present") eApp
+      ++ assert (label ++ ": native app present") eNative
+      ++ assert (label ++ ": raw 0 ptrtoint") (eRawLl && rPto == 0)
+      ++ assert (label ++ ": raw 0 inttoptr") (eRawLl && rIto == 0)
+      ++ assert (label ++ ": raw 0 ptr-bitcast") (eRawLl && rPbc == 0)
+      ++ assert (label ++ ": pipe 0 ptrtoint") (ePipeLl && pPto == 0)
+      ++ assert (label ++ ": pipe 0 inttoptr") (ePipeLl && pIto == 0)
+      ++ assert (label ++ ": pipe 0 ptr-bitcast") (ePipeLl && pPbc == 0)
+      ++ assert (label ++ ": opt raw exit 0") (optRawCode == ExitSuccess)
+      ++ assert (label ++ ": opt pipe exit 0") (optPipeCode == ExitSuccess)
+      ++ assert (label ++ ": stdout parity") eParity
+    )
+
+checkParity :: FilePath -> FilePath -> IO Bool
+checkParity nativeApp app = do
+  (c1, o1, _) <- readProcessWithExitCode nativeApp [] ""
+  (c2, o2, _) <- readProcessWithExitCode app [] ""
+  return (c1 == ExitSuccess && c2 == ExitSuccess && o1 == o2
+    && not (null o1))
+
+-- ---------------------------------------------------------------------------
+-- * Dashboard JSON schema checks (text-level, format-pinned)
+-- ---------------------------------------------------------------------------
+
+-- | All @\"key\":number@ values in order of appearance.
+extractNums :: String -> String -> [Double]
+extractNums key = go
+  where
+    needle = "\"" ++ key ++ "\":"
+    go [] = []
+    go s@(_ : cs)
+      | needle `isPrefixOf` s = case reads (drop (length needle) s) of
+          [(n, _)] -> n : go cs
+          _ -> go cs
+      | otherwise = go cs
+
+countSub :: String -> String -> Int
+countSub needle = go
+  where
+    n = length needle
+    go [] = 0
+    go s@(_ : cs)
+      | needle `isPrefixOf` s = 1 + go (drop n s)
+      | otherwise = go cs
+
+schemaChecks :: Int -> String -> String -> [Assertion]
+schemaChecks blocks benchText nofibText =
+  [ ("bench: 24 warm cells",
+      countSub "\"mode\":\"warm-jit\"" benchText == 24)
+  , ("bench: 24 cold cells",
+      countSub "\"mode\":\"cold-e2e\"" benchText == 24)
+  , ("bench: runtime llvm_phaseb x49 (header+48 cells)",
+      countSub "\"runtime\":\"llvm_phaseb\"" benchText == 49)
+  , ("bench: 49 blocks fields (header+48 cells)",
+      length (extractNums "blocks" benchText) == 49)
+  , ("bench: all blocks>=5",
+      not (null (extractNums "blocks" benchText))
+        && all (>= 5) (extractNums "blocks" benchText))
+  , ("bench: 48 native means>0",
+      length (filter (> 0) (extractNums "native_mean_ns" benchText)) == 48)
+  , ("bench: 48 llvm means>0",
+      length (filter (> 0) (extractNums "jvm_mean_ns" benchText)) == 48)
+  , ("bench: 48 ratios>0",
+      length (filter (> 0) (extractNums "ratio" benchText)) == 48)
+  , ("bench: host pinned",
+      "\"host\":\"aarch64-darwin-3.lan\"" `isInfixOf` benchText)
+  , ("nofib: 12 byte-identical",
+      countSub "\"status\":\"ok (byte-identical)\"" nofibText == 12)
+  , ("nofib: 12 ratios>0",
+      length (filter (> 0) (extractNums "ratio_jvm_native" nofibText)) == 12)
+  , ("nofib: host pinned",
+      "\"host\":\"aarch64-darwin-3.lan\"" `isInfixOf` nofibText)
+  , ("nofib: expected blocks",
+      ("\"blocks\":" ++ show blocks) `isInfixOf` nofibText)
+  ]
+  ++ [ ( "bench cell present: " ++ b ++ ":" ++ v
+       , ("\"benchmark\":\"" ++ b ++ "\",\"variant\":\"" ++ v
+          ++ "\",\"mode\":\"warm-jit\"") `isInfixOf` benchText
+         && ("\"benchmark\":\"" ++ b ++ "\",\"variant\":\"" ++ v
+          ++ "\",\"mode\":\"cold-e2e\"") `isInfixOf` benchText
+       )
+     | (b, v) <- expectedBench
+     ]
+  ++ [ ( "nofib program present: " ++ n
+       , ("\"benchmark\":\"" ++ n ++ "\"") `isInfixOf` nofibText)
+     | n <- expectedNofib
+     ]
+  ++ [ ("bench: 24 distinct cells expected",
+         length expectedBench == 24)
+     , ("nofib: 12 programs expected", length expectedNofib == 12)
+     , ( "corpus: 24 bench items live"
+       , length [wi | wi <- allWorkItems, wiKind wi == "bench"] == 24)
+     , ( "corpus: 12 nofib items live"
+       , length [wi | wi <- allWorkItems, wiKind wi == "nofib"] == 12)
+     ]
+
+-- ---------------------------------------------------------------------------
+-- * Main
+-- ---------------------------------------------------------------------------
+
+parseArgs :: [String] -> (Int, FilePath)
+parseArgs = go (5, wo60WorkDir)
+  where
+    go acc [] = acc
+    go (_, work) ("--blocks" : n : rest) = case reads n of
+      [(k, "")] -> go (k, work) rest
+      _ -> go (5, work) rest
+    go (blocks, _) ("--workdir" : dir : rest) = go (blocks, dir) rest
+    go acc (_ : rest) = go acc rest
+
+main :: IO ()
+main = do
+  args <- getArgs
+  let (blocks, work) = parseArgs args
+  cfg <- defaultConfig blocks work
+  let ast = concatMap astChecks allWorkItems
+  arts <- fmap concat (mapM (artifactChecks cfg) allWorkItems)
+  benchText <- readFile (benchSummaryWorkPath work)
+  nofibText <- readFile (nofibSummaryWorkPath work)
+  evText <- readFile (evidencePath work)
+  let schema = schemaChecks blocks benchText nofibText
+      evLines = filter (not . null) (lines evText)
+      ev = assert "evidence: 36 items" (length evLines == 36)
+  let allAsserts = ast ++ arts ++ schema ++ ev
+      failures = [label | (label, ok) <- allAsserts, not ok]
+  putStrLn ("assertions: " ++ show (length allAsserts)
+    ++ " failures: " ++ show (length failures))
+  when (length allAsserts < 650) $
+    putStrLn "CHECK VIOLATION: fewer than 650 assertions"
+  mapM_ (\label -> putStrLn ("FAIL " ++ label)) failures
+  unless (null failures) $
+    hPutStrLn stderr (show (length failures) ++ " check failures")
+  if null failures && length allAsserts >= 650
+    then putStrLn "OVERALL check: PASS"
+    else exitWith (ExitFailure 1)

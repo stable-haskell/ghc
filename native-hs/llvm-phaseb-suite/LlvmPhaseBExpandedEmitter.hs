@@ -1,0 +1,744 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Shared Post-@TNTC@ zero-cast LLVM 21 bitcode emitter for the
+-- @LLVM Phase B@ expanded suite (@WO60@).
+--
+-- Provides a tiny instruction-builder monad ('B') that assigns 'ValTmp'
+-- indices automatically (so hand-written modules cannot misnumber SSA
+-- temporaries), typed @i64@ arithmetic smart constructors, decimal
+-- printing via @putchar@ recursion, GOT-indirect dispatch helpers, and
+-- the 'mkGhcModule' assembler emitting split read-only
+-- @__ghc_info_table@ metadata plus @__ghc_entry_got@ indirect dispatch
+-- (never inline @TNTC@ prefix data, never @ptrtoint@\/@inttoptr@\/
+-- pointer @bitcast@).
+--
+-- Remote build (GHC 9.14; execute on the remote host, never locally):
+--
+-- @
+-- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+-- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+--   -inative-hs/bitcode-pipe -c native-hs/llvm-phaseb-suite/LlvmPhaseBExpandedEmitter.hs \
+--   -outputdir /tmp/wo60-build
+-- @
+module LlvmPhaseBExpandedEmitter
+  ( i64
+  , i32
+  , i1
+  , i8
+  , ptr
+  , voidTy
+  , c64
+  , c32
+  , c1
+  , B
+  , runB
+  , emit
+  , emitT
+  , val
+  , arg
+  , glb
+  , constV
+  , startBlock
+  , FuncSpec (..)
+  , defSpec
+  , extDecl
+  , buildFunc
+  , add64
+  , sub64
+  , mul64
+  , udiv64
+  , sdiv64
+  , urem64
+  , srem64
+  , shl64
+  , lshr64
+  , ashr64
+  , and64
+  , or64
+  , xor64
+  , icmp64
+  , select64
+  , truncTo32
+  , zextTo64
+  , bin32
+  , urem32
+  , icmp32
+  , doubleConst
+  , fadd
+  , fmul
+  , fpToSI
+  , siToFP
+  , callGlobal
+  , callTail
+  , callMustTail
+  , callVal
+  , retV
+  , retVoid
+  , unreachable
+  , brTo
+  , condBrTo
+  , switchTo
+  , allocaArray
+  , gepArray
+  , load64
+  , store64
+  , callGot
+  , putcharDecl
+  , memcpyDecl
+  , memcmpDecl
+  , ctpopDecl
+  , ctlzDecl
+  , cttzDecl
+  , saddOvDecl
+  , uaddOvDecl
+  , ffiAddDecl
+  , ffiMulAddDecl
+  , printI64
+  , printI64Ln
+  , printNewline
+  , printStr
+  , GotEntry (..)
+  , mkGhcModule
+  , mkMain
+  , putcharCall
+  ) where
+
+import LlvmBitcodeAst
+import LlvmCastEliminator (producesResult)
+
+import Data.Word (Word64)
+
+-- ---------------------------------------------------------------------------
+-- * Types and constants
+-- ---------------------------------------------------------------------------
+
+-- | 64-bit integer type.
+i64 :: LlvmType
+i64 = TyInt 64
+
+-- | 32-bit integer type.
+i32 :: LlvmType
+i32 = TyInt 32
+
+-- | 1-bit integer (boolean) type.
+i1 :: LlvmType
+i1 = TyInt 1
+
+-- | 8-bit integer type.
+i8 :: LlvmType
+i8 = TyInt 8
+
+-- | Opaque pointer type.
+ptr :: LlvmType
+ptr = TyPtr
+
+-- | Void type (call results only).
+voidTy :: LlvmType
+voidTy = TyVoid
+
+-- | @i64@ constant value.
+c64 :: Integer -> LlvmValue
+c64 n = ValConst (ConstInt i64 n)
+
+-- | @i32@ constant value.
+c32 :: Integer -> LlvmValue
+c32 n = ValConst (ConstInt i32 n)
+
+-- | @i1@ boolean constant.
+c1 :: Bool -> LlvmValue
+c1 True = ValConst (ConstInt i1 1)
+c1 False = ValConst (ConstInt i1 0)
+
+-- ---------------------------------------------------------------------------
+-- * Builder monad
+-- ---------------------------------------------------------------------------
+
+-- | Builder state: next free 'ValTmp' index, current block name plus its
+-- instructions (reversed), and finished blocks (reversed).
+data BS = BS
+  { bsNext :: !Int
+  , bsCur :: !String
+  , bsCurInsts :: ![LlvmInst]
+  , bsDone :: ![LlvmBlock]
+  }
+
+-- | Instruction builder. 'emit' assigns result indices automatically
+-- following 'producesResult' numbering.
+newtype B a = B (BS -> (a, BS))
+
+-- | Run a builder against an explicit state (used by 'buildFunc').
+runB :: B a -> BS -> (a, BS)
+runB (B g) = g
+
+instance Functor B where
+  fmap f (B g) = B (\s -> let (a, sNext) = g s in (f a, sNext))
+
+instance Applicative B where
+  pure a = B (\s -> (a, s))
+  (B f) <*> (B g) = B (\s ->
+    let (h, s1) = f s
+        (a, s2) = g s1
+    in (h a, s2))
+
+instance Monad B where
+  (B g) >>= k = B (\s ->
+    let (a, s1) = g s
+        B h = k a
+    in h s1)
+
+-- | Emit one instruction. Returns its 'ValTmp' index when it produces a
+-- result, 'Nothing' otherwise (terminators included).
+emit :: LlvmInst -> B (Maybe Int)
+emit inst = B (\s ->
+  if producesResult inst
+    then (Just (bsNext s), s { bsNext = bsNext s + 1
+                            , bsCurInsts = inst : bsCurInsts s })
+    else (Nothing, s { bsCurInsts = inst : bsCurInsts s }))
+
+-- | Emit one result-producing instruction, returning its index. Fails
+-- loudly on terminators so misuse is caught at generation time.
+emitT :: LlvmInst -> B Int
+emitT inst = do
+  m <- emit inst
+  case m of
+    Just k -> return k
+    Nothing -> error "LlvmPhaseBExpandedEmitter.emitT: no result"
+
+-- | Reference an emitted temporary.
+val :: Int -> LlvmValue
+val = ValTmp
+
+-- | Reference a function argument.
+arg :: Int -> LlvmValue
+arg = ValArg
+
+-- | Reference a module global \/ function.
+glb :: String -> LlvmValue
+glb = ValGlobal
+
+-- | Embed a constant.
+constV :: LlvmConst -> LlvmValue
+constV = ValConst
+
+-- | Close the current block and start a new one.
+startBlock :: String -> B ()
+startBlock name = B (\s ->
+  let blk = LlvmBlock (bsCur s) (reverse (bsCurInsts s))
+  in ((), s { bsCur = name, bsCurInsts = [], bsDone = blk : bsDone s }))
+
+-- | Function specification.
+data FuncSpec = FuncSpec
+  { fsName :: !String
+  , fsLinkage :: !Linkage
+  , fsCallConv :: !CallConv
+  , fsRet :: !LlvmType
+  , fsParams :: ![(LlvmType, [LlvmAttr])]
+  , fsAttrs :: ![LlvmAttr]
+  , fsSection :: !(Maybe String)
+  }
+
+-- | Default internal @fastcc@ definition spec.
+defSpec :: String -> LlvmType -> [(LlvmType, [LlvmAttr])] -> FuncSpec
+defSpec name ret params = FuncSpec
+  { fsName = name
+  , fsLinkage = LInternal
+  , fsCallConv = CCFast
+  , fsRet = ret
+  , fsParams = params
+  , fsAttrs = [ANounwind, AWillReturn]
+  , fsSection = Nothing
+  }
+
+-- | External declaration (no body).
+extDecl :: String -> CallConv -> LlvmType -> [LlvmType] -> LlvmFunc
+extDecl name cc ret params = LlvmFunc
+  { funName = name
+  , funLinkage = LExternal
+  , funVisibility = VDefault
+  , funCallConv = cc
+  , funRetType = ret
+  , funParams = [(t, []) | t <- params]
+  , funRetAttrs = []
+  , funAttrs = [ANounwind]
+  , funSection = Nothing
+  , funAlign = Nothing
+  , funUnnamedAddr = UANone
+  , funPrefixData = Nothing
+  , funBody = Nothing
+  }
+
+-- | Run a builder into a function definition (entry block is @entry@).
+buildFunc :: FuncSpec -> B () -> LlvmFunc
+buildFunc spec b =
+  let (B g) = b
+      s0 = BS 0 "entry" [] []
+      (_, s1) = g s0
+      lastBlk = LlvmBlock (bsCur s1) (reverse (bsCurInsts s1))
+      blocks = reverse (lastBlk : bsDone s1)
+  in LlvmFunc
+    { funName = fsName spec
+    , funLinkage = fsLinkage spec
+    , funVisibility = VDefault
+    , funCallConv = fsCallConv spec
+    , funRetType = fsRet spec
+    , funParams = fsParams spec
+    , funRetAttrs = []
+    , funAttrs = fsAttrs spec
+    , funSection = fsSection spec
+    , funAlign = Nothing
+    , funUnnamedAddr = UANone
+    , funPrefixData = Nothing
+    , funBody = Just blocks
+    }
+
+-- ---------------------------------------------------------------------------
+-- * Arithmetic smart constructors (@i64@)
+-- ---------------------------------------------------------------------------
+
+-- | @i64@ binary operation.
+bin64 :: Binop -> LlvmValue -> LlvmValue -> B LlvmValue
+bin64 op a b = do
+  k <- emitT (IBinop op [] i64 a b)
+  return (val k)
+
+-- | @i64@ addition.
+add64 :: LlvmValue -> LlvmValue -> B LlvmValue
+add64 = bin64 BAdd
+
+-- | @i64@ subtraction.
+sub64 :: LlvmValue -> LlvmValue -> B LlvmValue
+sub64 = bin64 BSub
+
+-- | @i64@ multiplication.
+mul64 :: LlvmValue -> LlvmValue -> B LlvmValue
+mul64 = bin64 BMul
+
+-- | @i64@ unsigned division.
+udiv64 :: LlvmValue -> LlvmValue -> B LlvmValue
+udiv64 = bin64 BUDiv
+
+-- | @i64@ signed division.
+sdiv64 :: LlvmValue -> LlvmValue -> B LlvmValue
+sdiv64 = bin64 BSDiv
+
+-- | @i64@ unsigned remainder.
+urem64 :: LlvmValue -> LlvmValue -> B LlvmValue
+urem64 = bin64 BURem
+
+-- | @i64@ signed remainder.
+srem64 :: LlvmValue -> LlvmValue -> B LlvmValue
+srem64 = bin64 BSRem
+
+-- | @i64@ shift left.
+shl64 :: LlvmValue -> LlvmValue -> B LlvmValue
+shl64 = bin64 BShl
+
+-- | @i64@ logical shift right.
+lshr64 :: LlvmValue -> LlvmValue -> B LlvmValue
+lshr64 = bin64 BLShr
+
+-- | @i64@ arithmetic shift right.
+ashr64 :: LlvmValue -> LlvmValue -> B LlvmValue
+ashr64 = bin64 BAShr
+
+-- | @i64@ bitwise and.
+and64 :: LlvmValue -> LlvmValue -> B LlvmValue
+and64 = bin64 BAnd
+
+-- | @i64@ bitwise or.
+or64 :: LlvmValue -> LlvmValue -> B LlvmValue
+or64 = bin64 BOr
+
+-- | @i64@ bitwise xor.
+xor64 :: LlvmValue -> LlvmValue -> B LlvmValue
+xor64 = bin64 BXor
+
+-- | @i64@ integer comparison.
+icmp64 :: ICmpPred -> LlvmValue -> LlvmValue -> B LlvmValue
+icmp64 pr a b = do
+  k <- emitT (ICmp pr i64 a b)
+  return (val k)
+
+-- | @i64@ select.
+select64 :: LlvmValue -> LlvmValue -> LlvmValue -> B LlvmValue
+select64 c t e = do
+  k <- emitT (ISelect i64 c t e)
+  return (val k)
+
+-- | Truncate @i64@ to @i32@.
+truncTo32 :: LlvmValue -> B LlvmValue
+truncTo32 a = do
+  k <- emitT (ICast CTrunc a i32)
+  return (val k)
+
+-- | Zero-extend @i32@ to @i64@.
+zextTo64 :: LlvmValue -> B LlvmValue
+zextTo64 a = do
+  k <- emitT (ICast CZExt a i64)
+  return (val k)
+
+-- | @i32@ binary operation (used for @argc@-derived GOT slots).
+bin32 :: Binop -> LlvmValue -> LlvmValue -> B LlvmValue
+bin32 op a b = do
+  k <- emitT (IBinop op [] i32 a b)
+  return (val k)
+
+-- | @i32@ unsigned remainder.
+urem32 :: LlvmValue -> LlvmValue -> B LlvmValue
+urem32 = bin32 BURem
+
+-- | @i32@ comparison.
+icmp32 :: ICmpPred -> LlvmValue -> LlvmValue -> B LlvmValue
+icmp32 pr a b = do
+  k <- emitT (ICmp pr i32 a b)
+  return (val k)
+
+-- | Double constant.
+doubleConst :: Double -> LlvmValue
+doubleConst d = ValConst (ConstDouble d)
+
+-- | Double addition.
+fadd :: LlvmValue -> LlvmValue -> B LlvmValue
+fadd a b = do
+  k <- emitT (IBinop BFAdd [] TyDouble a b)
+  return (val k)
+
+-- | Double multiplication.
+fmul :: LlvmValue -> LlvmValue -> B LlvmValue
+fmul a b = do
+  k <- emitT (IBinop BFMul [] TyDouble a b)
+  return (val k)
+
+-- | Double to @i64@ (truncate toward zero).
+fpToSI :: LlvmValue -> B LlvmValue
+fpToSI a = do
+  k <- emitT (ICast CFPToSI a i64)
+  return (val k)
+
+-- | @i64@ to double.
+siToFP :: LlvmValue -> B LlvmValue
+siToFP a = do
+  k <- emitT (ICast CSIToFP a TyDouble)
+  return (val k)
+
+-- ---------------------------------------------------------------------------
+-- * Calls and terminators
+-- ---------------------------------------------------------------------------
+
+-- | Direct call to a named global with an explicit function type.
+callGlobal :: String -> CallConv -> LlvmType -> [LlvmValue] -> B (Maybe Int)
+callGlobal name cc ty args =
+  emit (ICall TailNone cc ty (glb name) args [])
+
+-- | Tail-marked direct call (used for tail-recursive loops).
+callTail :: String -> CallConv -> LlvmType -> [LlvmValue] -> B (Maybe Int)
+callTail name cc ty args =
+  emit (ICall TailCall cc ty (glb name) args [])
+
+-- | @musttail@ direct call (zero-cast guaranteed tail recursion: caller
+-- and callee share one exact prototype).
+callMustTail :: String -> CallConv -> LlvmType -> [LlvmValue] -> B (Maybe Int)
+callMustTail name cc ty args =
+  emit (ICall TailMustTail cc ty (glb name) args [])
+
+-- | Call through an arbitrary callee value (used for GOT-indirect calls).
+callVal :: LlvmValue -> CallConv -> LlvmType -> [LlvmValue] -> B (Maybe Int)
+callVal callee cc ty args =
+  emit (ICall TailNone cc ty callee args [])
+
+-- | Return a typed value.
+retV :: LlvmType -> LlvmValue -> B ()
+retV ty v = do
+  _ <- emit (IRet (Just (ty, v)))
+  return ()
+
+-- | Return void.
+retVoid :: B ()
+retVoid = do
+  _ <- emit (IRet Nothing)
+  return ()
+
+-- | Unreachable terminator (closes blocks that never fall through).
+unreachable :: B ()
+unreachable = do
+  _ <- emit IUnreachable
+  return ()
+
+-- | Unconditional branch.
+brTo :: String -> B ()
+brTo dest = do
+  _ <- emit (IBr dest)
+  return ()
+
+-- | Conditional branch on an @i1@ value.
+condBrTo :: LlvmValue -> String -> String -> B ()
+condBrTo c x y = do
+  _ <- emit (ICondBr c x y)
+  return ()
+
+-- | Switch on an @i64@ scrutinee.
+switchTo :: LlvmValue -> String -> [(Integer, String)] -> B ()
+switchTo v dflt cases = do
+  _ <- emit (ISwitch i64 v dflt [(ConstInt i64 k, lab) | (k, lab) <- cases])
+  return ()
+
+-- ---------------------------------------------------------------------------
+-- * Memory (zero-cast typed GEP \/ load \/ store)
+-- ---------------------------------------------------------------------------
+
+-- | Allocate @[n x i64]@ on the stack (8-byte aligned).
+allocaArray :: Integer -> B LlvmValue
+allocaArray n = do
+  k <- emitT (IAlloca (TyArray (fromIntegral n) i64)
+                (ValConst (ConstInt i32 1)) (Just 8))
+  return (val k)
+
+-- | Typed @getelementptr@ into @[n x i64]@: @&base[idx]@.
+gepArray :: Integer -> LlvmValue -> LlvmValue -> B LlvmValue
+gepArray n base idx = do
+  k <- emitT (IGetElementPtr True (TyArray (fromIntegral n) i64)
+                base [c64 0, idx])
+  return (val k)
+
+-- | 8-byte aligned @i64@ load.
+load64 :: LlvmValue -> B LlvmValue
+load64 p = do
+  k <- emitT (ILoad i64 p (Just 8) False)
+  return (val k)
+
+-- | 8-byte aligned @i64@ store.
+store64 :: LlvmValue -> LlvmValue -> B ()
+store64 v p = do
+  _ <- emit (IStore v p (Just 8) False)
+  return ()
+
+-- ---------------------------------------------------------------------------
+-- * GOT-indirect dispatch
+-- ---------------------------------------------------------------------------
+
+-- | Indirect call through @__ghc_entry_got[slot]@: emits a typed
+-- @getelementptr@ into the constant opaque-@ptr@ array, a non-volatile
+-- load, and an indirect call at the given prototype. The slot is a
+-- VALUE: pass a loop-varying or @argc@-derived index when the indirect
+-- call must survive @opt -O2@ and Haskell-level devirtualization.
+callGot :: Integer -> LlvmValue -> CallConv -> LlvmType -> [LlvmValue]
+        -> B (Maybe Int)
+callGot gotSize slot cc ty args = do
+  gep <- emitT (IGetElementPtr True (TyArray (fromIntegral gotSize) ptr)
+                  (glb "__ghc_entry_got") [c64 0, slot])
+  ld <- emitT (ILoad ptr (val gep) (Just 8) False)
+  emit (ICall TailNone cc ty (val ld) args [])
+
+-- ---------------------------------------------------------------------------
+-- * External declarations
+-- ---------------------------------------------------------------------------
+
+-- | @declare i32 @putchar(i32)@.
+putcharDecl :: LlvmFunc
+putcharDecl = extDecl "putchar" CCC i32 [i32]
+
+-- | @declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)@.
+memcpyDecl :: LlvmFunc
+memcpyDecl =
+  extDecl "llvm.memcpy.p0.p0.i64" CCC TyVoid [ptr, ptr, i64, i1]
+
+-- | @declare i32 @memcmp(ptr, ptr, i64)@ (libc libcall, zero-cast).
+memcmpDecl :: LlvmFunc
+memcmpDecl = extDecl "memcmp" CCC i32 [ptr, ptr, i64]
+
+-- | @declare i64 @llvm.ctpop.i64(i64)@.
+ctpopDecl :: LlvmFunc
+ctpopDecl = extDecl "llvm.ctpop.i64" CCC i64 [i64]
+
+-- | @declare i64 @llvm.ctlz.i64(i64, i1)@.
+ctlzDecl :: LlvmFunc
+ctlzDecl = extDecl "llvm.ctlz.i64" CCC i64 [i64, i1]
+
+-- | @declare i64 @llvm.cttz.i64(i64, i1)@.
+cttzDecl :: LlvmFunc
+cttzDecl = extDecl "llvm.cttz.i64" CCC i64 [i64, i1]
+
+-- | @declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)@.
+saddOvDecl :: LlvmFunc
+saddOvDecl = extDecl "llvm.sadd.with.overflow.i64" CCC
+  (TyStruct False [i64, i1]) [i64, i64]
+
+-- | @declare {i64, i1} @llvm.uadd.with.overflow.i64(i64, i64)@.
+uaddOvDecl :: LlvmFunc
+uaddOvDecl = extDecl "llvm.uadd.with.overflow.i64" CCC
+  (TyStruct False [i64, i1]) [i64, i64]
+
+-- | @declare i64 @wo60_ffi_add(i64, i64)@ (test @.dylib@ helper).
+ffiAddDecl :: LlvmFunc
+ffiAddDecl = extDecl "wo60_ffi_add" CCC i64 [i64, i64]
+
+-- | @declare i64 @wo60_ffi_muladd(i64, i64, i64)@ (test @.dylib@ helper).
+ffiMulAddDecl :: LlvmFunc
+ffiMulAddDecl = extDecl "wo60_ffi_muladd" CCC i64 [i64, i64, i64]
+
+-- ---------------------------------------------------------------------------
+-- * Decimal printing
+-- ---------------------------------------------------------------------------
+
+-- | Emit @putchar(c)@ for an @i32@ character code.
+putcharCall :: LlvmValue -> B ()
+putcharCall ch = do
+  _ <- emit (ICall TailNone CCC (TyFun i32 [i32] False)
+              (glb "putchar") [ch] [])
+  return ()
+
+-- | Recursive unsigned @i64@ decimal printer (no loops, no casts beyond
+-- @i64@-to-@i32@ truncation of a single digit). Called by 'printI64'.
+printU64Name :: String
+printU64Name = "wo60_print_u64"
+
+printU64Func :: LlvmFunc
+printU64Func = buildFunc
+  (defSpec printU64Name i64 [(i64, [])])
+  { fsCallConv = CCC } $ do
+    q <- udiv64 (arg 0) (c64 10)
+    r <- urem64 (arg 0) (c64 10)
+    needRecurse <- icmp64 ICmpUge (arg 0) (c64 10)
+    condBrTo needRecurse "recurse" "digit"
+    startBlock "recurse"
+    _ <- callGlobal printU64Name CCC (TyFun i64 [i64] False) [q]
+    d1 <- add64 r (c64 48)
+    c1v <- truncTo32 d1
+    putcharCall c1v
+    retV i64 (c64 0)
+    startBlock "digit"
+    d2 <- add64 r (c64 48)
+    c2v <- truncTo32 d2
+    putcharCall c2v
+    retV i64 (c64 0)
+
+-- | Recursive signed @i64@ decimal printer (handles negatives).
+printI64Name :: String
+printI64Name = "wo60_print_i64"
+
+printI64Func :: LlvmFunc
+printI64Func = buildFunc
+  (defSpec printI64Name i64 [(i64, [])])
+  { fsCallConv = CCC } $ do
+    neg <- icmp64 ICmpSlt (arg 0) (c64 0)
+    condBrTo neg "neg" "pos"
+    startBlock "neg"
+    putcharCall (c32 45)
+    mag <- sub64 (c64 0) (arg 0)
+    _ <- callGlobal printU64Name CCC (TyFun i64 [i64] False) [mag]
+    retV i64 (c64 0)
+    startBlock "pos"
+    _ <- callGlobal printU64Name CCC (TyFun i64 [i64] False) [arg 0]
+    retV i64 (c64 0)
+
+-- | Print one @i64@ in decimal (no newline).
+printI64 :: LlvmValue -> B ()
+printI64 v = do
+  _ <- callGlobal printI64Name CCC (TyFun i64 [i64] False) [v]
+  return ()
+
+-- | Print one @i64@ in decimal followed by @\\n@.
+printI64Ln :: LlvmValue -> B ()
+printI64Ln v = do
+  printI64 v
+  printNewline
+
+-- | Print @\\n@.
+printNewline :: B ()
+printNewline = putcharCall (c32 10)
+
+-- | Print a short ASCII string (each byte one @putchar@ call).
+printStr :: String -> B ()
+printStr s = mapM_ (\ch -> putcharCall (c32 (toInteger (fromEnum ch)))) s
+
+-- ---------------------------------------------------------------------------
+-- * Module assembly (Post-TNTC split info tables)
+-- ---------------------------------------------------------------------------
+
+-- | One GOT-indexed entry: the code function plus its info-table row
+-- @(ptrBitmap, shapeBits, srtOrCost, kindArity)@.
+data GotEntry = GotEntry
+  { geName :: !String
+  , geFunc :: !LlvmFunc
+  , geInfo :: !(Word64, Word64, Word64, Word64)
+  } deriving (Eq, Show)
+
+infoRowType :: LlvmType
+infoRowType = TyStruct False [i64, i64, i64, i64]
+
+infoRow :: (Word64, Word64, Word64, Word64) -> LlvmConst
+infoRow (a, b, c, d) = ConstStruct
+  [ ConstInt i64 (fromIntegral a)
+  , ConstInt i64 (fromIntegral b)
+  , ConstInt i64 (fromIntegral c)
+  , ConstInt i64 (fromIntegral d)
+  ]
+
+-- | Assemble a complete Post-@TNTC@ module: @__ghc_entry_got@ (internal
+-- constant opaque-@ptr@ array of direct 'ConstGlobalAddr' elements) plus
+-- @__ghc_info_table@ (internal constant struct array, cold metadata kept
+-- out of the instruction stream), the entry functions, extra functions
+-- (typically @main@), extra globals (e.g. thunk state), and external
+-- declarations. Standard helpers (@putchar@, decimal printers) and the
+-- requested intrinsic\/libcall declarations are appended automatically.
+mkGhcModule :: String -> [GotEntry] -> [LlvmFunc] -> [LlvmGlobal]
+            -> [LlvmFunc] -> LlvmModule
+mkGhcModule source entries extraFuncs extraGlobals decls =
+  let n = length entries
+      gotTy = TyArray (fromIntegral n) ptr
+      gotGlobal = LlvmGlobal
+        { globName = "__ghc_entry_got"
+        , globLinkage = LInternal
+        , globVisibility = VDefault
+        , globIsConst = True
+        , globType = gotTy
+        , globInit = Just (ConstArray
+            [ ConstGlobalAddr (geName e) | e <- entries ])
+        , globSection = Just "__DATA,__got"
+        , globAlign = Just 8
+        , globUnnamedAddr = UANone
+        , globAttrs = []
+        }
+      infoTy = TyArray (fromIntegral n) infoRowType
+      infoGlobal = LlvmGlobal
+        { globName = "__ghc_info_table"
+        , globLinkage = LInternal
+        , globVisibility = VDefault
+        , globIsConst = True
+        , globType = infoTy
+        , globInit = Just (ConstArray [ infoRow (geInfo e)
+                                     | e <- entries ])
+        , globSection = Nothing
+        , globAlign = Just 8
+        , globUnnamedAddr = UANone
+        , globAttrs = []
+        }
+  in LlvmModule
+    { modTriple = "aarch64-apple-darwin"
+    , modDataLayout = ""
+    , modSourceFile = source
+    , modGlobals = [gotGlobal, infoGlobal] ++ extraGlobals
+    , modAliases = []
+    , modFuncs = [geFunc e | e <- entries]
+        ++ extraFuncs
+        ++ [printU64Func, printI64Func]
+        ++ [putcharDecl]
+        ++ decls
+    , modThinLtoSummary = False
+    }
+
+-- | Standard @main(i32 argc, ptr argv) -> i32@ wrapper spec.
+mainSpec :: String -> FuncSpec
+mainSpec name = FuncSpec
+  { fsName = name
+  , fsLinkage = LExternal
+  , fsCallConv = CCC
+  , fsRet = i32
+  , fsParams = [(i32, []), (ptr, [])]
+  , fsAttrs = [ANounwind]
+  , fsSection = Nothing
+  }
+
+-- | Build the external @main@: runs the body then returns @0@.
+mkMain :: B () -> LlvmFunc
+mkMain body = buildFunc (mainSpec "main") (body >> retV i32 (c32 0))

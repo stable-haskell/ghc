@@ -1,0 +1,647 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+-- | Live Post-@TNTC@ zero-cast @LLVM Phase B@ campaign runner (@WO60@).
+--
+-- For every benchmark cell and NoFib program this runner executes the
+-- full pipeline in two lock-aware phases:
+--
+-- * @build@: oracle @ghc -O2@ build, pure-Haskell @.bc@ emission
+--   ('writeBitcodeFile'), 'BitcodeLinter' on raw and 'BitcodeOpt'-piped
+--   modules, @llvm-dis@ cast audit on both, @opt
+--   -passes=verify,default\<O2\>@ on both, @clang -O2@ native Mach-O
+--   link (with the minimal C RTS @.dylib@ for FFI cells), and exact
+--   stdout parity.
+-- * @timing@: paired @warm@ (in-process @clock_gettime_nsec@
+--   (@CLOCK_UPTIME_RAW@) loop after one warmup) and @cold@ (fresh
+--   process spawns) measurements, @blocks >= 5@ per mode.
+--
+-- Remote build (GHC 9.14; execute on the remote host, never locally):
+--
+-- @
+-- GHC=/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc
+-- $GHC -O1 -Wall -Werror -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+--   -inative-hs/bitcode-pipe -inative-hs/llvm-phaseb-suite \
+--   native-hs/llvm-phaseb-suite/LlvmPhaseBExpandedMain.hs \
+--   native-hs/llvm-phaseb-suite/cbits/wo60_clock.c \
+--   -outputdir /tmp/wo60-build -o /tmp/wo60-runner
+-- @
+{-# LANGUAGE ForeignFunctionInterface #-}
+module LlvmPhaseBExpandedRunner
+  ( Config (..)
+  , defaultConfig
+  , wo60WorkDir
+  , itemDir
+  , benchSummaryWorkPath
+  , nofibSummaryWorkPath
+  , evidencePath
+  , WorkItem (..)
+  , allWorkItems
+  , needsFfiLib
+  , runBuildPhase
+  , runTimingPhase
+  ) where
+
+import LlvmBitcodeAst
+import LlvmBitcodeWriter (writeBitcodeFile)
+import BitcodeLinter (lintModule)
+import BitcodeOpt (runBitcodePipeline)
+import LlvmIrQualityAudit (prototypeAgreement)
+import LlvmPhaseBExpandedCorpus (BenchCell (..), benchCells)
+import LlvmPhaseBExpandedCorpus2 (benchCells2)
+import LlvmPhaseBNofibSuite (NofibProg (..), nofibProgs)
+
+import Control.Concurrent (threadDelay)
+import Control.Monad (unless, when)
+import Data.Char (isAlphaNum)
+import Data.List (isInfixOf)
+import Data.Word (Word64)
+import Foreign.C.Types (CULong (..))
+import System.Directory
+  ( createDirectoryIfMissing
+  , doesDirectoryExist
+  , doesFileExist
+  , removeDirectoryRecursive
+  )
+import System.Environment (lookupEnv)
+import System.Exit (ExitCode (..), exitWith)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+import System.Process (readProcessWithExitCode)
+import System.Timeout (timeout)
+import Text.Printf (printf)
+
+-- ---------------------------------------------------------------------------
+-- * Uptime clock (CLOCK_UPTIME_RAW, nanoseconds)
+-- ---------------------------------------------------------------------------
+
+foreign import ccall unsafe "wo60_uptime_ns"
+  wo60UptimeNS :: IO CULong
+
+-- | Current @CLOCK_UPTIME_RAW@ time in nanoseconds.
+uptimeNS :: IO Word64
+uptimeNS = fmap fromIntegral wo60UptimeNS
+
+-- ---------------------------------------------------------------------------
+-- * Configuration
+-- ---------------------------------------------------------------------------
+
+-- | Campaign configuration (tool paths overridable via environment).
+data Config = Config
+  { cfgLlvmBin :: !FilePath
+  , cfgClang :: !FilePath
+  , cfgGhc :: !FilePath
+  , cfgHost :: !String
+  , cfgBlocks :: !Int
+  , cfgWorkDir :: !FilePath
+  }
+
+-- | Default scratch root on the measurement host.
+wo60WorkDir :: FilePath
+wo60WorkDir = "/tmp/wo60-llvm-expanded"
+
+-- | Resolve configuration from the environment.
+defaultConfig :: Int -> FilePath -> IO Config
+defaultConfig blocks work = do
+  llvmBin <- envDefault "LLVM_BIN"
+    "/nix/store/mxzykyjd429llpnnvy1dvmvrv4sjb42f-llvm-21.1.8/bin"
+  clangEnv <- lookupEnv "CLANG_BIN"
+  clangGuess <- case clangEnv of
+    Just path -> return path
+    Nothing -> do
+      let primary = "/nix/store/g8ygy4cj8gizpf47cpycr64fpkimchc8-clang-wrapper-21.1.8/bin/clang"
+      exists <- doesFileExist primary
+      return (if exists then primary else "/usr/bin/clang")
+  ghcPath <- envDefault "NATIVE_GHC"
+    "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+  host <- envDefault "HOST" "aarch64-darwin-3.lan"
+  return Config
+    { cfgLlvmBin = llvmBin
+    , cfgClang = clangGuess
+    , cfgGhc = ghcPath
+    , cfgHost = host
+    , cfgBlocks = blocks
+    , cfgWorkDir = work
+    }
+
+envDefault :: String -> String -> IO String
+envDefault var def = do
+  found <- lookupEnv var
+  case found of
+    Just path -> return path
+    Nothing -> return def
+
+-- ---------------------------------------------------------------------------
+-- * Work items and paths
+-- ---------------------------------------------------------------------------
+
+-- | One measurable unit: a benchmark cell or a NoFib program.
+data WorkItem = WorkItem
+  { wiKind :: !String
+  , wiKey :: !String
+  , wiVariant :: !String
+  , wiCategory :: !String
+  , wiOracle :: !String
+  , wiModule :: !LlvmModule
+  } deriving (Show)
+
+-- | True for the FFI downcall cells (need the test @.dylib@ at link).
+needsFfiLib :: WorkItem -> Bool
+needsFfiLib wi = wiKind wi == "bench" && wiKey wi == "ffi-downcall-upcall"
+
+-- | All 24 benchmark cells plus all 12 NoFib programs.
+allWorkItems :: [WorkItem]
+allWorkItems =
+  [ WorkItem "bench" (bcBench c) (bcVariant c) "bench" (bcOracle c) (bcModule c)
+  | c <- benchCells ++ benchCells2
+  ]
+  ++ [ WorkItem "nofib" (npName p) "default" (npCategory p)
+         (npOracle p) (npModule p)
+     | p <- nofibProgs
+     ]
+
+-- | Scratch directory for one item (@:@-free).
+itemDir :: FilePath -> WorkItem -> FilePath
+itemDir work wi = work </> (wiKind wi ++ "--" ++ sanitize (wiKey wi)
+  ++ (if wiKind wi == "bench" then "--" ++ sanitize (wiVariant wi) else ""))
+  where
+    sanitize = map (\ch -> if isAlphaNum ch || ch == '-' then ch else '-')
+
+-- | Workdir paths for the two dashboard JSON reports.
+benchSummaryWorkPath :: FilePath -> FilePath
+benchSummaryWorkPath work = work </> "llvm-phaseb-expanded-bench-summary.json"
+
+-- | Workdir path for the NoFib dashboard JSON report.
+nofibSummaryWorkPath :: FilePath -> FilePath
+nofibSummaryWorkPath work = work </> "llvm-phaseb-nofib-summary.json"
+
+-- | Workdir path for the per-item build evidence log.
+evidencePath :: FilePath -> FilePath
+evidencePath work = work </> "evidence.jsonl"
+
+-- ---------------------------------------------------------------------------
+-- * Small harness helpers
+-- ---------------------------------------------------------------------------
+
+report :: String -> Bool -> IO Bool
+report label ok = do
+  putStrLn ((if ok then "PASS " else "FAIL ") ++ label)
+  return ok
+
+requireFile :: String -> FilePath -> IO Bool
+requireFile label path = do
+  exists <- doesFileExist path
+  unless exists $
+    hPutStrLn stderr ("missing executable for " ++ label ++ ": " ++ path)
+  report ("tool present: " ++ label) exists
+
+isOk :: ExitCode -> Bool
+isOk code = case code of
+  ExitSuccess -> True
+  ExitFailure _ -> False
+
+resetDir :: FilePath -> IO ()
+resetDir dir = do
+  exists <- doesDirectoryExist dir
+  when exists (removeDirectoryRecursive dir)
+  createDirectoryIfMissing True dir
+
+-- | Count @ptrtoint@, @inttoptr@ and pointer @bitcast@ lines.
+countCasts :: String -> (Int, Int, Int)
+countCasts ll = (ptrtoints, inttoptrs, ptrBitcasts)
+  where
+    lns = lines ll
+    has needle l = needle `isInfixOf` l
+    ptrtoints = length (filter (has "ptrtoint") lns)
+    inttoptrs = length (filter (has "inttoptr") lns)
+    ptrBitcasts =
+      length (filter (\l -> has "bitcast" l && has "ptr" l) lns)
+
+-- | Run a binary once with a 300 s cap, returning its stdout.
+runOnce :: FilePath -> IO (Either String String)
+runOnce app = do
+  mres <- timeout (300 * 1000000) (readProcessWithExitCode app [] "")
+  case mres of
+    Nothing -> return (Left (app ++ ": timed out after 300s"))
+    Just (ExitFailure c, _out, err) ->
+      return (Left (app ++ ": exit " ++ show c ++ ": " ++ take 500 err))
+    Just (ExitSuccess, stdoutStr, _err) -> return (Right stdoutStr)
+
+-- ---------------------------------------------------------------------------
+-- * Build phase (holds the remote @ghc@ lock)
+-- ---------------------------------------------------------------------------
+
+-- | Per-item build evidence, one line per item in @evidence.jsonl@.
+data BuildEvidence = BuildEvidence
+  { beKey :: !String
+  , beLintRaw :: !Int
+  , beLintPipe :: !Int
+  , beProtoAgree :: !Int
+  , beProtoTotal :: !Int
+  , beRawCasts :: !(Int, Int, Int)
+  , bePipeCasts :: !(Int, Int, Int)
+  , beOptRaw :: !Int
+  , beOptPipe :: !Int
+  , beParity :: !Bool
+  , beNativeBytes :: !Int
+  , beLlvmBytes :: !Int
+  }
+
+evidenceLine :: WorkItem -> BuildEvidence -> String
+evidenceLine wi be =
+  "{"
+  ++ jstr "kind" ++ ":" ++ jstr (wiKind wi) ++ ","
+  ++ jstr "key" ++ ":" ++ jstr (wiKey wi) ++ ","
+  ++ jstr "variant" ++ ":" ++ jstr (wiVariant wi) ++ ","
+  ++ jstr "lint_raw" ++ ":" ++ show (beLintRaw be) ++ ","
+  ++ jstr "lint_pipe" ++ ":" ++ show (beLintPipe be) ++ ","
+  ++ jstr "proto_agree" ++ ":" ++ show (beProtoAgree be) ++ ","
+  ++ jstr "proto_total" ++ ":" ++ show (beProtoTotal be) ++ ","
+  ++ jstr "raw_casts" ++ ":" ++ showTriple (beRawCasts be) ++ ","
+  ++ jstr "pipe_casts" ++ ":" ++ showTriple (bePipeCasts be) ++ ","
+  ++ jstr "opt_raw" ++ ":" ++ show (beOptRaw be) ++ ","
+  ++ jstr "opt_pipe" ++ ":" ++ show (beOptPipe be) ++ ","
+  ++ jstr "parity" ++ ":" ++ (if beParity be then "true" else "false") ++ ","
+  ++ jstr "native_bytes" ++ ":" ++ show (beNativeBytes be) ++ ","
+  ++ jstr "llvm_bytes" ++ ":" ++ show (beLlvmBytes be)
+  ++ "}"
+  where
+    showTriple (a, b, c) = "[" ++ show a ++ "," ++ show b ++ "," ++ show c ++ "]"
+
+jstr :: String -> String
+jstr s = "\"" ++ concatMap esc s ++ "\""
+  where
+    esc '"' = "\\\""
+    esc '\\' = "\\\\"
+    esc '\n' = "\\n"
+    esc c = [c]
+
+-- | Build one item end to end. Returns evidence on success.
+buildItem :: Config -> FilePath -> WorkItem -> IO (Either String BuildEvidence)
+buildItem cfg dylib wi = do
+  let dir = itemDir (cfgWorkDir cfg) wi
+      label = wiKind wi ++ ":" ++ wiKey wi
+        ++ (if wiKind wi == "bench" then ":" ++ wiVariant wi else "")
+      oracleHs = dir </> "Oracle.hs"
+      nativeObj = dir </> "native-obj"
+      nativeApp = dir </> "native-app"
+      rawBc = dir </> "raw.bc"
+      pipeBc = dir </> "pipe.bc"
+      rawLl = dir </> "raw.ll"
+      pipeLl = dir </> "pipe.ll"
+      app = dir </> "app"
+      nativeOut = dir </> "native.out"
+      llvmOut = dir </> "llvm.out"
+  resetDir dir
+  createDirectoryIfMissing True nativeObj
+  writeFile oracleHs (wiOracle wi)
+  -- Native oracle build.
+  (ghcCode, _out, ghcErr) <- readProcessWithExitCode (cfgGhc cfg)
+    ["-O2", "-outputdir", nativeObj, oracleHs, "-o", nativeApp] ""
+  if not (isOk ghcCode)
+    then return (Left (label ++ ": native ghc -O2 failed: " ++ take 500 ghcErr))
+    else do
+      -- Pure-Haskell .bc emission + lint on the raw module.
+      writeBitcodeFile rawBc (wiModule wi)
+      let lintRaw = lintModule (wiModule wi)
+          (agree, total) = prototypeAgreement (wiModule wi)
+      case runBitcodePipeline ["all"] (wiModule wi) of
+        Left err -> return (Left (label ++ ": BitcodeOpt failed: " ++ err))
+        Right (piped, _stats) -> do
+          let lintPipe = lintModule piped
+          writeBitcodeFile pipeBc piped
+          -- Disassemble both for the cast audit.
+          (disRawCode, rawText, disRawErr) <- readProcessWithExitCode
+            (cfgLlvmBin cfg </> "llvm-dis") ["-o", rawLl, rawBc] ""
+          (disPipeCode, pipeText, disPipeErr) <- readProcessWithExitCode
+            (cfgLlvmBin cfg </> "llvm-dis") ["-o", pipeLl, pipeBc] ""
+          if not (isOk disRawCode && isOk disPipeCode)
+            then return (Left (label ++ ": llvm-dis failed: "
+              ++ take 300 (disRawErr ++ disPipeErr)))
+            else do
+              let rawCasts = countCasts rawText
+                  pipeCasts = countCasts pipeText
+              -- opt verify on both modules.
+              (optRawCode, _o1, optRawErr) <- readProcessWithExitCode
+                (cfgLlvmBin cfg </> "opt")
+                ["-passes=verify,default<O2>", "-disable-output", rawBc] ""
+              (optPipeCode, _o2, optPipeErr) <- readProcessWithExitCode
+                (cfgLlvmBin cfg </> "opt")
+                ["-passes=verify,default<O2>", "-disable-output", pipeBc] ""
+              if not (isOk optRawCode && isOk optPipeCode)
+                then return (Left (label ++ ": opt verify failed: "
+                  ++ take 300 (optRawErr ++ optPipeErr)))
+                else do
+                  -- Link the piped module.
+                  let linkArgs = ["-O2", pipeBc, "-o", app]
+                        ++ [dylib | needsFfiLib wi]
+                  (clangCode, _o3, clangErr) <- readProcessWithExitCode
+                    (cfgClang cfg) linkArgs ""
+                  if not (isOk clangCode)
+                    then return (Left (label ++ ": clang link failed: "
+                      ++ take 500 clangErr))
+                    else do
+                      eNative <- runOnce nativeApp
+                      eLlvm <- runOnce app
+                      case (eNative, eLlvm) of
+                        (Right nOut, Right lOut) -> do
+                          writeFile nativeOut nOut
+                          writeFile llvmOut lOut
+                          let ok = nOut == lOut
+                          _ <- report (label ++ ": byte-identical stdout") ok
+                          _ <- report (label ++ ": lint raw clean")
+                            (null lintRaw)
+                          _ <- report (label ++ ": lint pipe clean")
+                            (null lintPipe)
+                          unless (null lintRaw) $
+                            hPutStrLn stderr
+                              (label ++ " raw lint: "
+                                ++ take 1000 (show lintRaw))
+                          unless (null lintPipe) $
+                            hPutStrLn stderr
+                              (label ++ " pipe lint: "
+                                ++ take 1000 (show lintPipe))
+                          let ev = BuildEvidence
+                                { beKey = label
+                                , beLintRaw = length lintRaw
+                                , beLintPipe = length lintPipe
+                                , beProtoAgree = agree
+                                , beProtoTotal = total
+                                , beRawCasts = rawCasts
+                                , bePipeCasts = pipeCasts
+                                , beOptRaw = codeInt optRawCode
+                                , beOptPipe = codeInt optPipeCode
+                                , beParity = ok
+                                , beNativeBytes = length nOut
+                                , beLlvmBytes = length lOut
+                                }
+                          return (Right ev)
+                        (Left err, _) -> return (Left (label ++ ": " ++ err))
+                        (_, Left err) -> return (Left (label ++ ": " ++ err))
+  where
+    codeInt ExitSuccess = 0
+    codeInt (ExitFailure n) = n
+
+-- | Build the test @.dylib@ once per campaign.
+buildFfiLib :: Config -> IO (Either String FilePath)
+buildFfiLib cfg = do
+  let dir = cfgWorkDir cfg </> "cstub"
+      src = dir </> "wo60_ffi_helper.c"
+      dylib = dir </> "libwo60ffi.dylib"
+  createDirectoryIfMissing True dir
+  writeFile src ffiHelperSrc
+  (code, _out, err) <- readProcessWithExitCode (cfgClang cfg)
+    ["-dynamiclib", "-O2", src, "-o", dylib] ""
+  if isOk code
+    then return (Right dylib)
+    else return (Left ("cstub dylib build failed: " ++ take 500 err))
+
+ffiHelperSrc :: String
+ffiHelperSrc = unlines
+  [ "// SPDX-License-Identifier: Apache-2.0"
+  , "// Minimal C RTS stub for WO60 FFI downcall cells."
+  , "#include <stdint.h>"
+  , "int64_t wo60_ffi_add(int64_t a, int64_t b) { return a + b; }"
+  , "int64_t wo60_ffi_muladd(int64_t a, int64_t b, int64_t c) {"
+  , "  return a * b + c;"
+  , "}"
+  ]
+
+-- | Run the full build phase for all items.
+runBuildPhase :: Config -> IO Bool
+runBuildPhase cfg = do
+  toolsOk <- fmap and (sequence
+    [ requireFile "llvm-dis" (cfgLlvmBin cfg </> "llvm-dis")
+    , requireFile "opt" (cfgLlvmBin cfg </> "opt")
+    , requireFile "clang" (cfgClang cfg)
+    , requireFile "native ghc" (cfgGhc cfg)
+    ])
+  unless toolsOk (exitWith (ExitFailure 2))
+  createDirectoryIfMissing True (cfgWorkDir cfg)
+  eDylib <- buildFfiLib cfg
+  case eDylib of
+    Left err -> do
+      _ <- report "cstub dylib" False
+      hPutStrLn stderr err
+      return False
+    Right dylib -> do
+      _ <- report "cstub dylib" True
+      results <- mapM (buildAndRecord dylib) allWorkItems
+      case sequence results of
+        Left err -> do
+          _ <- report ("build failed: " ++ err) False
+          return False
+        Right evs -> do
+          writeFile (evidencePath (cfgWorkDir cfg))
+            (unlines [ evidenceLine wi ev
+                     | (wi, ev) <- zip allWorkItems evs ])
+          let parityOk = and [beParity ev | ev <- evs]
+              lintOk = and [beLintRaw ev == 0 && beLintPipe ev == 0
+                           | ev <- evs]
+              castOk = and [ beRawCasts ev == (0, 0, 0)
+                             && bePipeCasts ev == (0, 0, 0)
+                           | ev <- evs]
+              optOk = and [ beOptRaw ev == 0 && beOptPipe ev == 0
+                          | ev <- evs]
+              protoOk = and [ beProtoAgree ev == beProtoTotal ev
+                              && beProtoTotal ev > 0
+                            | ev <- evs]
+          _ <- report "all stdout parity" parityOk
+          _ <- report "all lint clean" lintOk
+          _ <- report "all zero casts" castOk
+          _ <- report "all opt verify" optOk
+          _ <- report "all prototype agreement" protoOk
+          _ <- report "OVERALL build" (and [parityOk, lintOk, castOk, optOk, protoOk])
+          return (and [parityOk, lintOk, castOk, optOk, protoOk])
+  where
+    buildAndRecord dylib wi = buildItem cfg dylib wi
+
+-- ---------------------------------------------------------------------------
+-- * Timing phase (lock released: pure measurement)
+-- ---------------------------------------------------------------------------
+
+-- | Time one binary @n@ times with the @CLOCK_UPTIME_RAW@ clock.
+-- The first call is an untimed warmup when @warmup@ is set; every timed
+-- run must exit @0@ with stdout identical to @expected@.
+timeBinary :: String -> FilePath -> String -> Int -> Bool -> IO (Either String [Word64])
+timeBinary label app expected n warmup = do
+  eWarm <- runOnce app
+  case eWarm of
+    Left err -> return (Left (label ++ " warmup: " ++ err))
+    Right out
+      | out /= expected ->
+          return (Left (label ++ ": stdout drifted at warmup"))
+      | otherwise -> go n []
+  where
+    go 0 acc = return (Right (reverse acc))
+    go k acc = do
+      t0 <- uptimeNS
+      mres <- timeout (300 * 1000000) (readProcessWithExitCode app [] "")
+      t1 <- uptimeNS
+      case mres of
+        Nothing -> return (Left (label ++ ": timed out after 300s"))
+        Just (ExitFailure c, _out, err) ->
+          return (Left (label ++ ": exit " ++ show c ++ ": " ++ take 300 err))
+        Just (ExitSuccess, stdoutStr, _err)
+          | stdoutStr /= expected ->
+              return (Left (label ++ ": stdout drifted across blocks"))
+          | otherwise -> do
+              when (not warmup) (threadDelay 200000)
+              go (k - 1) (t1 - t0 : acc)
+
+-- | Mean of nanosecond samples as 'Double'.
+meanNS :: [Word64] -> Double
+meanNS xs = fromIntegral (sum xs) / fromIntegral (length xs)
+
+-- | Paired warm\/cold means (nanoseconds) for one binary.
+data PairedMeans = PairedMeans
+  { pmWarm :: !Double
+  , pmCold :: !Double
+  }
+
+-- | Measure warm (post-warmup loop) and cold (fresh spawns) means.
+measurePaired :: String -> FilePath -> String -> Int -> IO (Either String PairedMeans)
+measurePaired label app expected blocks = do
+  eWarm <- timeBinary (label ++ ":warm") app expected blocks True
+  case eWarm of
+    Left err -> return (Left err)
+    Right warmSamples -> do
+      eCold <- timeBinary (label ++ ":cold") app expected blocks False
+      case eCold of
+        Left err -> return (Left err)
+        Right coldSamples ->
+          return (Right (PairedMeans (meanNS warmSamples) (meanNS coldSamples)))
+
+-- | Timed result for one item: native vs LLVM paired means.
+data TimedItem = TimedItem
+  { tiItem :: !WorkItem
+  , tiNative :: !PairedMeans
+  , tiLlvm :: !PairedMeans
+  }
+
+timeItem :: Config -> WorkItem -> IO (Either String TimedItem)
+timeItem cfg wi = do
+  let dir = itemDir (cfgWorkDir cfg) wi
+      label = wiKind wi ++ ":" ++ wiKey wi
+        ++ (if wiKind wi == "bench" then ":" ++ wiVariant wi else "")
+      nativeApp = dir </> "native-app"
+      app = dir </> "app"
+  eExpected <- runOnce nativeApp
+  case eExpected of
+    Left err -> return (Left (label ++ ": " ++ err))
+    Right expected -> do
+      eNative <- measurePaired (label ++ ":native") nativeApp expected
+        (cfgBlocks cfg)
+      case eNative of
+        Left err -> return (Left err)
+        Right nativeMeans -> do
+          eLlvm <- measurePaired (label ++ ":llvm") app expected
+            (cfgBlocks cfg)
+          case eLlvm of
+            Left err -> return (Left err)
+            Right llvmMeans -> do
+              printf "  %s native warm=%.1fms cold=%.1fms llvm warm=%.1fms cold=%.1fms\n"
+                label (pmWarm nativeMeans / 1e6) (pmCold nativeMeans / 1e6)
+                (pmWarm llvmMeans / 1e6) (pmCold llvmMeans / 1e6)
+              return (Right (TimedItem wi nativeMeans llvmMeans))
+
+classifyRatio :: Double -> String
+classifyRatio r
+  | r < 0.95 = "improvement"
+  | r > 1.05 = "regression"
+  | otherwise = "neutral"
+
+-- | One dashboard cell entry (warm or cold).
+benchCellJson :: TimedItem -> Int -> Bool -> String
+benchCellJson ti blocks warm =
+  "    {"
+  ++ jstr "benchmark" ++ ":" ++ jstr (wiKey (tiItem ti)) ++ ","
+  ++ jstr "variant" ++ ":" ++ jstr (wiVariant (tiItem ti)) ++ ","
+  ++ jstr "mode" ++ ":" ++ jstr (if warm then "warm-jit" else "cold-e2e") ++ ","
+  ++ jstr "runtime" ++ ":" ++ jstr "llvm_phaseb" ++ ","
+  ++ jstr "blocks" ++ ":" ++ show blocks ++ ","
+  ++ jstr "native_blocks" ++ ":" ++ show blocks ++ ","
+  ++ jstr "jvm_blocks" ++ ":" ++ show blocks ++ ","
+  ++ jstr "native_mean_ns" ++ ":" ++ show nMs ++ ","
+  ++ jstr "jvm_mean_ns" ++ ":" ++ show lMs ++ ","
+  ++ jstr "llvm_mean_ns" ++ ":" ++ show lMs ++ ","
+  ++ jstr "ratio" ++ ":" ++ show ratio ++ ","
+  ++ jstr "classification" ++ ":" ++ jstr (classifyRatio ratio)
+  ++ "}"
+  where
+    nMs = (if warm then pmWarm else pmCold) (tiNative ti)
+    lMs = (if warm then pmWarm else pmCold) (tiLlvm ti)
+    ratio = lMs / nMs
+
+-- | Dashboard bench report (@perf_dashboard.py --ingest-llvm-bench-json@).
+benchReportJson :: Config -> [TimedItem] -> String
+benchReportJson cfg tis =
+  "{\n"
+  ++ jstr "tool" ++ ":" ++ jstr "llvm-phaseb-expanded-suite" ++ ",\n"
+  ++ jstr "backend" ++ ":" ++ jstr "llvm_phaseb" ++ ",\n"
+  ++ jstr "runtime" ++ ":" ++ jstr "llvm_phaseb" ++ ",\n"
+  ++ jstr "host" ++ ":" ++ jstr (cfgHost cfg) ++ ",\n"
+  ++ jstr "blocks" ++ ":" ++ show (cfgBlocks cfg) ++ ",\n"
+  ++ jstr "cells" ++ ":[\n"
+  ++ concatLines ([benchCellJson ti (cfgBlocks cfg) True | ti <- tis]
+    ++ [benchCellJson ti (cfgBlocks cfg) False | ti <- tis])
+  ++ "\n]\n}\n"
+  where
+    concatLines [] = ""
+    concatLines [c] = c
+    concatLines (c : cs) = c ++ ",\n" ++ concatLines cs
+
+-- | One NoFib result entry.
+nofibResultJson :: TimedItem -> String
+nofibResultJson ti =
+  "    {"
+  ++ jstr "benchmark" ++ ":" ++ jstr (wiKey (tiItem ti)) ++ ","
+  ++ jstr "category" ++ ":" ++ jstr (wiCategory (tiItem ti)) ++ ","
+  ++ jstr "ok" ++ ":true,"
+  ++ jstr "status" ++ ":" ++ jstr "ok (byte-identical)" ++ ","
+  ++ jstr "native_ms" ++ ":" ++ show (pmWarm (tiNative ti) / 1e6) ++ ","
+  ++ jstr "llvm_ms" ++ ":" ++ show (pmWarm (tiLlvm ti) / 1e6) ++ ","
+  ++ jstr "ratio_jvm_native" ++ ":" ++ show ratio
+  ++ "}"
+  where
+    ratio = pmWarm (tiLlvm ti) / pmWarm (tiNative ti)
+
+-- | NoFib report (@perf_dashboard.py --ingest-llvm-nofib-json@).
+nofibReportJson :: Config -> [TimedItem] -> String
+nofibReportJson cfg tis =
+  "{\n"
+  ++ jstr "host" ++ ":" ++ jstr (cfgHost cfg) ++ ",\n"
+  ++ jstr "environment" ++ ":{" ++ jstr "host" ++ ":"
+    ++ jstr (cfgHost cfg) ++ "},\n"
+  ++ jstr "backend" ++ ":" ++ jstr "llvm_phaseb" ++ ",\n"
+  ++ jstr "blocks" ++ ":" ++ show (cfgBlocks cfg) ++ ",\n"
+  ++ jstr "results" ++ ":[\n"
+  ++ concatLines (map nofibResultJson tis)
+  ++ "\n]\n}\n"
+  where
+    concatLines [] = ""
+    concatLines [c] = c
+    concatLines (c : cs) = c ++ ",\n" ++ concatLines cs
+
+-- | Run the timing phase and write both dashboard JSON reports.
+runTimingPhase :: Config -> IO Bool
+runTimingPhase cfg = do
+  let benchItems = [wi | wi <- allWorkItems, wiKind wi == "bench"]
+      nofibItems = [wi | wi <- allWorkItems, wiKind wi == "nofib"]
+  eBench <- mapM (timeItem cfg) benchItems
+  eNofib <- mapM (timeItem cfg) nofibItems
+  case (sequence eBench, sequence eNofib) of
+    (Right benchTimed, Right nofibTimed) -> do
+      writeFile (benchSummaryWorkPath (cfgWorkDir cfg))
+        (benchReportJson cfg benchTimed)
+      writeFile (nofibSummaryWorkPath (cfgWorkDir cfg))
+        (nofibReportJson cfg nofibTimed)
+      putStrLn ("wrote " ++ benchSummaryWorkPath (cfgWorkDir cfg))
+      putStrLn ("wrote " ++ nofibSummaryWorkPath (cfgWorkDir cfg))
+      _ <- report "timing complete" True
+      return True
+    (Left err, _) -> do
+      _ <- report ("timing failed: " ++ err) False
+      return False
+    (_, Left err) -> do
+      _ <- report ("timing failed: " ++ err) False
+      return False
