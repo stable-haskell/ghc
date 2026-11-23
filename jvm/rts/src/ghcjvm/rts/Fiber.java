@@ -2937,6 +2937,19 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * W69 kill-switch for {@link #tryUnwindZeroUpdateFast} (paired before/after
+   * microbenchmarks only): when set via {@link #setZeroUpdateFastDisabled},
+   * the probe always declines and every raise takes the exact pre-W69 scan +
+   * walk. Precedent: {@code StmTxn.setRetainLogForInspection}.
+   */
+  private static volatile boolean zeroUpdateFastDisabled = false;
+
+  /** Test/benchmark hook for {@link #zeroUpdateFastDisabled} (same package). */
+  static void setZeroUpdateFastDisabled(boolean disabled) {
+    zeroUpdateFastDisabled = disabled;
+  }
+
+  /**
    * W69 O(1)-decision direct unwind to the nearest {@code CatchFrame} when
    * zero live {@code ThunkUpdate} frames sit above it. Unbudgeted outline
    * (called from {@link #unwindRangeFast}, so the prefix stays under
@@ -2981,19 +2994,6 @@ public final class Fiber implements Stack {
    * @return {@link Abi#RAISE} with the handler on top for the dispatcher
    *   loop, or {@link Integer#MIN_VALUE} when declined.
    */
-  /**
-   * W69 kill-switch for {@link #tryUnwindZeroUpdateFast} (paired before/after
-   * microbenchmarks only): when set via {@link #setZeroUpdateFastDisabled},
-   * the probe always declines and every raise takes the exact pre-W69 scan +
-   * walk. Precedent: {@code StmTxn.setRetainLogForInspection}.
-   */
-  private static volatile boolean zeroUpdateFastDisabled = false;
-
-  /** Test/benchmark hook for {@link #zeroUpdateFastDisabled} (same package). */
-  static void setZeroUpdateFastDisabled(boolean disabled) {
-    zeroUpdateFastDisabled = disabled;
-  }
-
   private int tryUnwindZeroUpdateFast() {
     if (zeroUpdateFastDisabled) {
       return Integer.MIN_VALUE;
