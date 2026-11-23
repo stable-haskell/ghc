@@ -31,11 +31,16 @@ def _load_ok(path: Path | None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for r in rows:
         status = str(r.get("status", ""))
-        nat = r.get("native_median_ms")
-        jvm = r.get("jvm_median_ms")
+        nat = r.get("native_ms_median")
+        if nat is None:
+            nat = r.get("native_median_ms")
+        jvm = r.get("jvm_ms_median")
+        if jvm is None:
+            jvm = r.get("jvm_median_ms")
         if status.startswith("ok") and isinstance(nat, (int, float)) and isinstance(jvm, (int, float)):
             if nat > 0 and jvm > 0:
-                key = f"{r.get('category', '')}/{r.get('name', '')}".strip("/")
+                bname = r.get("benchmark") or r.get("name") or ""
+                key = f"{r.get('category', '')}/{bname}".strip("/")
                 out[key] = {
                     "native_ms": float(nat),
                     "jvm_ms": float(jvm),

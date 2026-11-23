@@ -1021,18 +1021,6 @@ public final class BigNatOps {
       s.sign[dst] = sign;
       return;
     }
-    // W34AD-P2: single-limb scale (the arithKernel `INT_FROM_W * 2-limb`
-    // products and every 1xN counted multiply): one schoolbook carry chain
-    // with a single `unsignedMultiplyHigh` per limb instead of the 2x2
-    // full-product combine (8 multiplies) or the wide-schoolbook setup.
-    if (la == 1) {
-      countedMulScale(s, dst, b, lb, s.limbs[a][0], sign);
-      return;
-    }
-    if (lb == 1) {
-      countedMulScale(s, dst, a, la, s.limbs[b][0], sign);
-      return;
-    }
     if (la <= 2 && lb <= 2) {
       countedMul2x2(s, dst, a, b, la, lb, sign);
       return;
@@ -1042,36 +1030,6 @@ public final class BigNatOps {
 
   private static long uCarry(long sum, long a) {
     return Long.compareUnsigned(sum, a) < 0 ? 1L : 0L;
-  }
-
-  /**
-   * Outlined single-limb scale `dst = mag[src] * w` (W34AD-P2, < 300B for
-   * C2 FreqInlineSize). Canonical: `n >= 2` limbs (the 1x1 leg stays
-   * above), `w != 0` (a canonical single limb is never zero), `sign != 0`.
-   * Aliasing-safe: the operand array is snapshotted before `dst` grows
-   * (see `addCountedMag`), so `dst == src` reads the pre-growth array.
-   */
-  private static void countedMulScale(LoopScratch s, int dst, int src, int n, long w, int sign) {
-    long[] aa = s.limbs[src];
-    ensureCountedCap(s, dst, n + 1);
-    long[] dd = s.limbs[dst];
-    long carry = 0L;
-    for (int i = 0; i < n; i++) {
-      long ai = aa[i];
-      long lo = ai * w;
-      long hi = Math.unsignedMultiplyHigh(ai, w);
-      long t = lo + carry;
-      long c = hi + (Long.compareUnsigned(t, lo) < 0 ? 1L : 0L);
-      dd[i] = t;
-      carry = c;
-    }
-    dd[n] = carry;
-    int m = n + 1;
-    while (m > 0 && dd[m - 1] == 0L) {
-      m--;
-    }
-    s.len[dst] = m;
-    s.sign[dst] = m == 0 ? 0 : sign;
   }
 
   /** Outlined `2x2` limb multiply (< 300B for C2 FreqInlineSize). */
@@ -11069,16 +11027,6 @@ public final class BigNatOps {
   private static Object prependDigitsFromAscii(
       Fiber f, byte[] buf, int off, int len, Object tail, Info infoCons, Info infoChar) {
     Con[] digitCache = new Con[10];
-    // W34AD-P2: when every digit resolves through the shared CHARLIKE
-    // table (the showKernel digit fold), resolve all 10 boxes once up
-    // front so the 1,234-iteration loop below hits `digitCache` every
-    // character with no per-character `boxChar` call. Non-charlike
-    // descriptors keep the lazy fresh-box fill exactly as before.
-    if (infoChar != null && infoChar.isCharLikeCon) {
-      for (int d = 0; d < 10; d++) {
-        digitCache[d] = Con.boxChar(infoChar, (long) ('0' + d));
-      }
-    }
     Con dashCache = null;
     Con openCache = null;
     Con closeCache = null;
@@ -11133,45 +11081,15 @@ public final class BigNatOps {
     return out;
   }
 
-  /**
-   * Write exactly 8 decimal digits of {@code v} ({@code 0 <= v < 10^8})
-   * via {@link #DEC_PAIRS} with fast 32-bit division (W34AD-P2: the
-   * sub-{@code 10^8} thirds of {@link #write19}; HotSpot C2 and GraalVM
-   * both lower 32-bit divisions far better than 64-bit ones).
-   */
-  private static void write8(byte[] buf, int off, int v) {
-    for (int i = 7; i >= 1; i -= 2) {
-      int q = v / 100;
-      int pair = v - q * 100;
-      v = q;
+  /** Write exactly 19 decimal digits of {@code v} ({@code v < 10^19}) via {@link #DEC_PAIRS}. */
+  private static void write19(byte[] buf, int off, long v) {
+    for (int i = 18; i >= 1; i -= 2) {
+      int pair = (int) Long.remainderUnsigned(v, 100L);
+      v = Long.divideUnsigned(v, 100L);
       buf[off + i - 1] = DEC_PAIRS[2 * pair];
       buf[off + i] = DEC_PAIRS[2 * pair + 1];
     }
-  }
-
-  /**
-   * Write exactly 19 decimal digits of {@code v} ({@code v < 10^19}) via
-   * {@link #DEC_PAIRS}. W34AD-P2: one split into {@code (hi3, mid8, lo8)}
-   * thirds with two unsigned 64-bit divisions by {@code 10^8} (the
-   * remainders ride the multiply-subtract recovery, so no second
-   * division) plus 32-bit formatting below, instead of nine 64-bit
-   * {@code divideUnsigned}/{@code remainderUnsigned} pairs. Byte-identical
-   * to the old two-digits-per-division loop.
-   */
-  private static void write19(byte[] buf, int off, long v) {
-    long q1 = Long.divideUnsigned(v, 100_000_000L);
-    // Wrapping recovery: q1 * 10^8 <= v < 2^64, so mod-2^64 subtraction is
-    // the exact remainder even when the signed product overflows.
-    int lo8 = (int) (v - q1 * 100_000_000L);
-    long q2 = Long.divideUnsigned(q1, 100_000_000L);
-    int mid8 = (int) (q1 - q2 * 100_000_000L);
-    int hi3 = (int) q2;
-    buf[off] = (byte) ('0' + hi3 / 100);
-    int hi2 = hi3 - (hi3 / 100) * 100;
-    buf[off + 1] = DEC_PAIRS[2 * hi2];
-    buf[off + 2] = DEC_PAIRS[2 * hi2 + 1];
-    write8(buf, off + 3, mid8);
-    write8(buf, off + 11, lo8);
+    buf[off] = (byte) ('0' + (int) v);
   }
 
   /**

@@ -420,56 +420,18 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static boolean isSpecializeTargetAlts(List<Alt> alts) {
     int dataCount = 0;
     int maxBinders = 0;
+    boolean hasDefault = false;
     for (Alt a : alts) {
       if ("data".equals(a.c()) && a.con() != null) {
         dataCount++;
         if (a.binders().size() > maxBinders) {
           maxBinders = a.binders().size();
         }
+      } else if ("default".equals(a.c())) {
+        hasDefault = true;
       }
     }
-    return dataCount >= 2 || (dataCount == 1 && maxBinders >= 2);
-  }
-
-  private static Set<String> dataAltConKeys(List<Alt> alts) {
-    Set<String> out = new HashSet<>();
-    for (Alt a : alts) {
-      if ("data".equals(a.c()) && a.con() != null) {
-        out.add(a.con().key());
-      }
-    }
-    return out;
-  }
-
-  private static boolean bodyBuildsAnyCon(Expr e, Set<String> targetCons) {
-    if (e instanceof ConE ce) {
-      return ce.con() != null && targetCons.contains(ce.con().key());
-    }
-    if (e instanceof CaseE ce) {
-      for (Alt a : ce.alts()) {
-        if (bodyBuildsAnyCon(a.rhs(), targetCons)) {
-          return true;
-        }
-      }
-      return false;
-    }
-    if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof ConRhs cr && cr.con() != null
-            && targetCons.contains(cr.con().key())) {
-          return true;
-        }
-        if (b.rhs() instanceof Closure cl && cl.args().isEmpty()
-            && bodyBuildsAnyCon(cl.body(), targetCons)) {
-          return true;
-        }
-      }
-      return bodyBuildsAnyCon(l.body(), targetCons);
-    }
-    if (e instanceof TickE t) {
-      return bodyBuildsAnyCon(t.body(), targetCons);
-    }
-    return false;
+    return dataCount >= 2 || (dataCount == 1 && (maxBinders >= 2 || hasDefault));
   }
 
   private static boolean bodyHasBoxedAlgCon(Ctx ctxC, Expr e) {
@@ -1077,10 +1039,6 @@ public final class ConstructorSpecializePass implements JstgPass {
       return null;
     }
     if (selfRefers(cl.body(), app.fun().key())) {
-      return null;
-    }
-    Set<String> targetCons = dataAltConKeys(ce.alts());
-    if (targetCons.isEmpty() || !bodyBuildsAnyCon(cl.body(), targetCons)) {
       return null;
     }
     FreshClosure fresh = freshenClosure(c, cl);
