@@ -1844,6 +1844,26 @@ public final class MallocOps {
   }
 
   /**
+   * W29AL: link-time verified-leaf verdict for one {@code (symbol, sig)}
+   * pair, shared by {@link FfiDowncallBootstrap#bootstrapIsVerifiedLeaf}.
+   * Resolves through {@link #resolveDowncallPlan} (the exact library state,
+   * renames, and binary verification the per-call path and {@code
+   * bootstrapPlanN} use) and reads the plan's verified-leaf bit, so the
+   * pre-call guard site links the identical verdict {@code bootstrapPlanN}
+   * binds one instruction later. Unresolvable or malformed pairs answer
+   * {@code false} (fully gated sequence); never throws.
+   */
+  public static boolean isVerifiedLeafPlan(String symbol, String sig) {
+    Object plan;
+    try {
+      plan = resolveDowncallPlan(symbol, sig);
+    } catch (RuntimeException ignored) {
+      return false;
+    }
+    return plan != null && planIsVerifiedLeaf(plan);
+  }
+
+  /**
    * W20-2: whether the plan may touch C stdio. Statically verified leaves
    * are proven call/syscall/global-free (they cannot touch {@code FILE*}
    * buffers), so they skip both {@link #markCStdioDirty} bumps; every other

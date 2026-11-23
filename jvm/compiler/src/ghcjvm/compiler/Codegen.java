@@ -751,6 +751,19 @@ final class Codegen {
   }
 
   /**
+   * W29AL: the allowlisted bootstrap for one {@code $jvmDirect}
+   * verified-leaf guard site. Same owner and descriptor as {@link
+   * #bsmForFfiArity} ({@code MT_FFI_BSM}: the trailing {@code String} is
+   * the FFI signature), so the {@link ghcjvm.rts.Loader} allowlist accepts
+   * the site unchanged; only the bootstrap name differs.
+   */
+  static java.lang.constant.DirectMethodHandleDesc bsmIsVerifiedLeaf() {
+    return java.lang.constant.MethodHandleDesc.ofMethod(
+        java.lang.constant.DirectMethodHandleDesc.Kind.STATIC,
+        CD_FFI_BOOTSTRAP, "bootstrapIsVerifiedLeaf", MT_FFI_BSM);
+  }
+
+  /**
    * W20-2: whether this user-foreign call takes the {@code invokedynamic
    * FfiDowncallBootstrap} fast path: {@code ccall unsafe} non-interruptible
    * static C symbols with {@code 0..6} scalar {@code long}-lane arguments

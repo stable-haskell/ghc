@@ -35,6 +35,7 @@ import ghcjvm.rts.JvmDirectSupport;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
+import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -667,6 +668,41 @@ final class JvmDirectWorkerLowering {
       }
       for (Alt a : c.alts()) {
         if (mentionsUserForeignOp(a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  /**
+   * W29AL: whether a body contains a statically gated unsafe C downcall
+   * outside the static pure-leaf set ({@link #isKnownPureLeafLabel}).
+   */
+  private static boolean mentionsGatedUserForeignOp(Expr e) {
+    if (e instanceof OpE op) {
+      return isDirectUserUnsafeForeignOp(op)
+          && op.op() != null
+          && !isKnownPureLeafLabel(op.op().name());
+    }
+    if (e instanceof TickE t) {
+      return mentionsGatedUserForeignOp(t.body());
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure c && mentionsGatedUserForeignOp(c.body())) {
+          return true;
+        }
+      }
+      return mentionsGatedUserForeignOp(l.body());
+    }
+    if (e instanceof CaseE c) {
+      if (mentionsGatedUserForeignOp(c.scrut())) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (mentionsGatedUserForeignOp(a.rhs())) {
           return true;
         }
       }
@@ -7588,6 +7624,12 @@ final class JvmDirectWorkerLowering {
       m.cb.goto_(abortLab);
       terminal();
       bind("entry-fuel-guard", ok, true);
+      if (mentionsGatedUserForeignOp(cl.body())) {
+        refYield();
+        m.cb.aload(1);
+        m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
+        m.cb.ifne(yieldAbortLab);
+      }
     }
 
     /**
@@ -9765,11 +9807,23 @@ final class JvmDirectWorkerLowering {
       // emit a dead block the Loader refuses). Every other label keeps
       // the eager-identical pre-call gate.
       boolean pureLeaf = isKnownPureLeafLabel(label);
+      // W29AL: entryGates emits one unconditional checkPostCall(f) ahead of
+      // the loop (satisfying w29v-precall-before-c and delivering any
+      // pre-existing raise before C ever executes), so both in-loop pre-call
+      // and post-call gates can be guarded by the link-time ConstantCallSite
+      // bootstrapIsVerifiedLeaf: C2 constant-folds both in-loop gates away
+      // for verified machine-code leaves while keeping both eager-identical
+      // per-iteration gates for unverified labels.
       if (!pureLeaf) {
         refYield();
+        Label skipPre = m.cb.newLabel();
+        m.cb.invokedynamic(DynamicCallSiteDesc.of(
+            Codegen.bsmIsVerifiedLeaf(), label, MethodTypeDesc.of(CD_boolean), sig.toString()));
+        m.cb.ifne(skipPre);
         m.cb.aload(1);
         m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
         m.cb.ifne(yieldAbortLab);
+        m.cb.labelBinding(skipPre);
       }
       for (int i = 0; i < n; i++) {
         loadArg(op.args().get(i));
@@ -9792,10 +9846,23 @@ final class JvmDirectWorkerLowering {
       // a concurrently-raised async defers (boundedly, by the leaf's
       // straight-line bound plus one loop trip) to the next poll. Every
       // other label keeps the eager-identical post-call gate.
+      // W29AL: link-time verified-leaf guard on the post-call gate (the
+      // sole elision site: the pre-call gate above stays unconditional so
+      // w29v-precall-before-c keeps holding). The bootstrapIsVerifiedLeaf
+      // site links ONCE per worker into a ConstantCallSite over
+      // MethodHandles.constant(boolean) — no ConcurrentHashMap probe, no
+      // extra locals — so C2 folds the constant and eliminates this
+      // post-call gate for verified leaves; unverified labels keep the
+      // exact gate.
       if (!pureLeaf) {
+        Label skipPost = m.cb.newLabel();
+        m.cb.invokedynamic(DynamicCallSiteDesc.of(
+            Codegen.bsmIsVerifiedLeaf(), label, MethodTypeDesc.of(CD_boolean), sig.toString()));
+        m.cb.ifne(skipPost);
         m.cb.aload(1);
         m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
         m.cb.ifne(yieldAbortLab);
+        m.cb.labelBinding(skipPost);
       }
       if (!hasResult) {
         return;

@@ -51,7 +51,8 @@ public final class FfiDowncallBootstrap {
       "bootstrapPlan3",
       "bootstrapPlan4",
       "bootstrapPlan5",
-      "bootstrapPlan6");
+      "bootstrapPlan6",
+      "bootstrapIsVerifiedLeaf");
 
   /**
    * The one exact bootstrap descriptor, mirrored by the compiler ({@code
@@ -187,6 +188,31 @@ public final class FfiDowncallBootstrap {
     } catch (RuntimeException e) {
       return null;
     }
+  }
+
+  /**
+   * W29AL: link one {@code $jvmDirect} verified-leaf guard site. The site
+   * carries the C symbol as its {@code invokedynamic} name, the {@code
+   * ()boolean} type, and the FFI signature as its single {@code
+   * CONSTANT_String} bootstrap argument (the exact shape {@link Loader}
+   * allowlists for this owner), so no loader change is needed. The verdict
+   * comes from {@link MallocOps#isVerifiedLeafPlan}, which resolves through
+   * {@link MallocOps#resolveDowncallPlan}: the guard links the identical
+   * verdict {@code bootstrapPlanN} binds, even when this site links one
+   * instruction earlier. The {@code ConstantCallSite} folds to a constant
+   * for HotSpot C2, dead-code-eliminating the guarded {@code
+   * MallocOps#checkPostCall} gates for verified leaves; every other symbol
+   * keeps the fully gated sequence with identical semantics.
+   */
+  public static CallSite bootstrapIsVerifiedLeaf(
+      MethodHandles.Lookup caller, String name, MethodType type, String sig) {
+    boolean leaf = false;
+    try {
+      leaf = MallocOps.isVerifiedLeafPlan(name, sig);
+    } catch (RuntimeException ignored) {
+      // Fail closed: an unresolvable pair keeps the gated sequence.
+    }
+    return new ConstantCallSite(MethodHandles.constant(boolean.class, leaf));
   }
 
   /**
