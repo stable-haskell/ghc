@@ -3272,6 +3272,21 @@ public final class Linker {
     private final int label;
     private Info proxy;
 
+    /**
+     * Wave 34AH: steady-state cache of the resolved owner entry. The first
+     * enter through {@link #run} resolves via {@link
+     * Linker#enterLazyImport} (synchronized materialization plus proxy
+     * patch) and records the winning {@link Code} here; every later enter
+     * tail-calls it directly with no monitor, no map scan, and no import
+     * re-resolution. Sound: a defined owner entry is never replaced (define
+     * paths only fill null slots), and the volatile write is program-ordered
+     * after the resolving thread's materialization, so any reader of a
+     * non-null entry observes a fully constructed target. PAPs created
+     * pre-patch keep their proxy identity and still reach the identical
+     * real entry; only the forwarding cost disappears.
+     */
+    private volatile Code resolved;
+
     LazyImportCode(Linker link, int ownerIdx, int label) {
       this.link = link;
       this.ownerIdx = ownerIdx;
@@ -3282,6 +3297,10 @@ public final class Linker {
       this.proxy = proxy;
     }
 
+    void noteResolved(Code real) {
+      resolved = real;
+    }
+
     @Override
     public Info info(int label) {
       return proxy;
@@ -3289,7 +3308,11 @@ public final class Linker {
 
     @Override
     public int run(int label, Fiber f) {
-      return link.enterLazyImport(ownerIdx, this.label, f);
+      Code target = resolved;
+      if (target != null) {
+        return target.run(this.label, f);
+      }
+      return link.enterLazyImport(ownerIdx, this.label, f, this);
     }
   }
 
@@ -3333,7 +3356,7 @@ public final class Linker {
    * (fast no-op below) or serializes behind it, and a still-missing
    * owner fails loudly instead of entering null.
    */
-  private int enterLazyImport(int ownerIdx, int label, Fiber f) {
+  private int enterLazyImport(int ownerIdx, int label, Fiber f, LazyImportCode memo) {
     try {
       materializeWaveByIndex(ownerIdx);
       patchLazyProxies(ownerIdx);
@@ -3346,6 +3369,9 @@ public final class Linker {
       throw new IllegalStateException(
           "lazy import owner " + fastTable.get(ownerIdx) + " still not materialized");
     }
+    if (memo != null) {
+      memo.noteResolved(real);
+    }
     return real.run(label, f);
   }
 
@@ -3354,7 +3380,9 @@ public final class Linker {
    * owner with its real entry, then drop the patched records. Import
    * arrays are the only proxy holders the linker can reach (PAPs
    * created pre-patch keep forwarding through their proxy, which stays
-   * sound: entry re-checks materialization and forwards).
+   * sound: the first entry re-checks materialization and forwards, and
+   * records the winner in the proxy's steady-state cache so later
+   * enters skip re-resolution).
    */
   private void patchLazyProxies(int ownerIdx) throws Refused {
     Code real = fastCode[ownerIdx];
