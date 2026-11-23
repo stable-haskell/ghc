@@ -2436,6 +2436,36 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Wave 29AE fused slots-0/1 handoff write: the MVar hand-off protocol
+   * always stages exactly slots 0 and 1 together (payload + null, or null
+   * + null), so one fused call pays one mount check and two plain stores
+   * instead of two full {@link #writeHandoffRef} trips (two bound checks,
+   * two mount checks, two branch ladders). Slots 0/1 never touch the
+   * overflow bank — mounted writes hit {@code r[0..1]}, parked writes hit
+   * the {@code parkR0}/{@code parkR1} fields plus the overflow mirror when
+   * present — so the fused write is structurally allocation-free on every
+   * hand-off, with identical post-state to the sequential pair (either
+   * order). Slots stay within the parked extent by construction.
+   */
+  public void writeHandoffRefs01(Object v0, Object v1) {
+    if (isMounted()) {
+      r[0] = v0;
+      r[1] = v1;
+      return;
+    }
+    parkR0 = v0;
+    parkR1 = v1;
+    if (savedR != null) {
+      if (savedR.length > 0) {
+        savedR[0] = v0;
+      }
+      if (savedR.length > 1) {
+        savedR[1] = v1;
+      }
+    }
+  }
+
+  /**
    * Slot-indexed reference handoff write (W14-2; see {@link #writeHandoffRef0}).
    *
    * <p>W14-4: staging a slot at/above 2 on a fiber whose overflow bank is
@@ -2861,6 +2891,12 @@ public final class Fiber implements Stack {
       return true;
     }
     for (int i = top - 2; i >= 0; i--) {
+      // Wave 29AE: the hinted slot just proved non-catch above (same array,
+      // same single-threaded raise, no interleaving write), so re-comparing
+      // it here is a wasted per-iteration probe pair on every hinted raise.
+      if (i == hint) {
+        continue;
+      }
       if (sInfo[i] == direct || sInfo[i] == compiled) {
         return true;
       }

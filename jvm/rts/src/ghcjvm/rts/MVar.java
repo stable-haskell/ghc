@@ -1627,9 +1627,9 @@ public final class MVar implements Blocker {
   /** Caller holds RtsLock; null r[0] is the put-resume completion marker. */
   private static void consumePut(Fiber f) {
     // W14-2: state-agnostic — mounted fibers clear the array lane, parked
-    // (unmounted) fibers clear the handoff slots.
-    f.writeHandoffRef(0, null);
-    f.writeHandoffRef(1, null);
+    // (unmounted) fibers clear the handoff slots. Wave 29AE: one fused
+    // slots-0/1 write (same post-state, one mount check).
+    f.writeHandoffRefs01(null, null);
   }
 
   /** Remove {@code f} from every waiter queue. Returns whether it was waiting. */
@@ -1794,9 +1794,9 @@ public final class MVar implements Blocker {
     Fiber fiber = w.fiber;
     // W14-2 WE-2: the waiter is parked (possibly unmounted); publish under
     // the lock through the handoff lane. Mounted waiters (standalone test
-    // fibers) take the array lane, exactly as before.
-    fiber.writeHandoffRef0(v);
-    fiber.writeHandoffRef(1, null);
+    // fibers) take the array lane, exactly as before. Wave 29AE: one fused
+    // slots-0/1 write (same post-state, one mount check, still zero-alloc).
+    fiber.writeHandoffRefs01(v, null);
     postWake(w);
   }
 

@@ -85,6 +85,14 @@ public final class MutVarFamily implements PrimopFamilySpi {
       cb.aload(a[2]);
       cb.invokevirtual(CD_MUTVAR, "compareAndExchange", MT_MUTVAR_CAX);
       // stack: prev
+      // Wave 29AE: raw-identity fast path. derefLinkHolder is a pure
+      // function of its input, so a raw prev == expect hit proves the
+      // holder-transparent match with zero static calls; only a raw miss
+      // pays the two derefLinkHolder resolves. Same verdict either way, no
+      // new slots, no stack-tax change.
+      cb.dup(); // prev, prev
+      cb.aload(a[1]); // prev, prev, expect
+      cb.if_acmpeq(ok); // raw hit -> success (stack: prev)
       cb.dup(); // prev, prev
       cb.invokestatic(CD_THUNK, "derefLinkHolder", O_O);
       cb.aload(a[1]); // prev, deref(prev), expect

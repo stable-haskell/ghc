@@ -58,6 +58,30 @@ public final class MutVar {
     }
   }
 
+  /**
+   * Wave 29AE unboxed-status CAS: holder-transparent compare-and-exchange
+   * (same XS-OD-4 match as {@link #compareAndExchange}) reporting only the
+   * GHC success flag — {@code 0} swapped, {@code 1} no swap — as an unboxed
+   * {@code int}. The previous cell value never escapes, so status-only
+   * callers keep no witness reference alive and pay no return-value
+   * allocation; the exchange itself is the same single inline
+   * {@link VarHandle#compareAndExchange} with the same acquire-match /
+   * volatile-commit linearization. Lock-free.
+   */
+  public int casStatus(Object expect, Object update) {
+    Object exp = Thunk.derefLinkHolder(expect);
+    for (;;) {
+      Object cur = VALUE.getAcquire(this);
+      if (Thunk.derefLinkHolder(cur) != exp) {
+        return 1;
+      }
+      Object witness = VALUE.compareAndExchange(this, cur, update);
+      if (witness == cur) {
+        return 0;
+      }
+    }
+  }
+
   /** Atomic swap (atomicSwapMutVar#). Returns the previous cell value. */
   public Object getAndSet(Object v) {
     return VALUE.getAndSet(this, v);
