@@ -457,6 +457,13 @@ public final class Fiber implements Stack {
       mvarWaiterCache.edge = null;
       mvarWaiterLive = false;
     }
+    // Wave 29AD: drop the reusable MVar edge for the same reason (a DONE
+    // fiber retained in the registry must not pin an MVar).
+    if (reusableMVarWaitEdge != null) {
+      reusableMVarWaitEdge.clearForMVarRelease();
+      reusableMVarWaitEdge = null;
+      reusableMVarWaitEdgeInUse = false;
+    }
     // Wave 29A: drop the cached USER wrapper so a DONE fiber retains no
     // thrown payload past termination (INV-HEAP-002). The cell itself is
     // fiber-private.
@@ -822,6 +829,22 @@ public final class Fiber implements Stack {
   boolean mvarWaiterLive = false;
 
   /**
+   * Wave 29AD fiber-private reusable {@code MVar} wait edge (zero per-park
+   * heap allocation while parked on at most one {@code MVar} at a time — the
+   * {@code mvar-pingpong}/{@code thread-ring} steady state). {@link MVar}
+   * rearms it per park (same identity, fresh resource/token) while {@code
+   * reusableMVarWaitEdgeInUse} is false; a second concurrent park (only
+   * reachable via re-park before the first park detached, e.g. throwTo
+   * cancel racing a re-park) falls back to a fresh edge and never disturbs
+   * the live one. Guarded by {@link RtsLock#LOCK} together with the
+   * {@code MVar} queues, exactly like the waiter cache above. Release clears
+   * the resource reference so no dead {@code MVar} stays retained
+   * (INV-HEAP-002: the cached edge retains only its owning fiber).
+   */
+  WaitEdge reusableMVarWaitEdge = null;
+  boolean reusableMVarWaitEdgeInUse = false;
+
+  /**
    * Async request deferred after {@link CancelResult#LOST}: raise at the
    * <em>next</em> safe point without undoing the hand-off (WE-5 / F7-4).
    *
@@ -983,6 +1006,26 @@ public final class Fiber implements Stack {
    * its requests until the death drain runs.
    */
   private ArrayDeque<AsyncReq> pending;
+
+  /**
+   * Wave 29AD exact pending-async hint: the number of requests currently in
+   * {@link #pending} (LIFO, newest first). Incremented in {@link
+   * #enqueueAsync} BEFORE the {@code addFirst} publishes the request, and
+   * decremented after every successful removal ({@link #pollAsync}, {@link
+   * #drainPendingAsync}), so the conservative read {@code asyncPendingHint
+   * != 0 && !pending.isEmpty()} in {@link #hasQueuedAsync} can never miss a
+   * queued request: a zero hint linearizes before the enqueue it skipped,
+   * and a nonzero hint re-checks the deque itself.
+   *
+   * <p>Every mutation runs under {@link RtsLock#LOCK} (Scheduler
+   * throwTo/blocked-indefinitely/fd completion drains, the Dispatcher locked
+   * {@code pollAsync} fallback) or on the carrier-confined pooled fiber
+   * (upcall-pool checkout/checkin); the volatile write/read pair is the
+   * cross-thread publication edge, exactly like the existing {@link
+   * #pollFlags} word it feeds. Monotonic per fiber (never negative: every
+   * decrement pairs with a successful removal).
+   */
+  volatile int asyncPendingHint;
 
   private String fault;
 
@@ -1350,7 +1393,15 @@ public final class Fiber implements Stack {
       rhw = p;
     }
     framesPushed++;
-    if (i.unwindKind != 0) {
+    // Wave 29AD: a non-catch special pushed with no catch recorded anywhere
+    // is a proven no-op inside noteSpecialPushSlow (the Wave 29T prefix
+    // returns before any store), so skip the call: every pushInfo caller on
+    // the catch-free trajectory (atomic-primops-cas Apply/ThunkUpdate pushes)
+    // saves the call plus the two-leg cold predicate. A catch push always
+    // records (it may establish the lowest catch), and anything pushed with
+    // a catch live keeps the exact record path.
+    if (i.unwindKind != 0
+        && (i.unwindKind == Info.UNWIND_CATCH || lowestCatchRsp != Integer.MAX_VALUE)) {
       noteSpecialPushSlow(i, p);
     }
   }
@@ -2352,8 +2403,17 @@ public final class Fiber implements Stack {
 
   /**
    * Wave 29Z queued leg of {@link #refreshPollFlags}, outlined for size.
+   *
+   * <p>Wave 29AD: the exact {@link #asyncPendingHint} short-circuits the
+   * deque probe when no async exception has ever been queued (or every
+   * queued request was polled/drained): a single volatile field load instead
+   * of chasing the deque's head/tail. A nonzero hint re-checks the deque
+   * itself, so delivery is never missed (INV-RTS-002).
    */
   private boolean hasQueuedAsync() {
+    if (asyncPendingHint == 0 && deferredAsync == null) {
+      return false;
+    }
     return deferredAsync != null || (this.pending != null && !this.pending.isEmpty());
   }
 
@@ -3091,6 +3151,10 @@ public final class Fiber implements Stack {
     if (pending == null) {
       pending = new ArrayDeque<>(4);
     }
+    // Wave 29AD: hint first (a zero-hint reader linearizes before this
+    // enqueue and correctly reports empty; a post-increment reader re-checks
+    // the deque and finds the request).
+    asyncPendingHint++;
     pending.addFirst(req);
     // Wave 19 Track 4: the queued leg of the poll word changes here.
     refreshPollFlags();
@@ -3106,7 +3170,17 @@ public final class Fiber implements Stack {
 
   /** Pop the most recently enqueued pending request (LIFO). */
   AsyncReq pollAsync() {
-    return pending == null ? null : pending.pollFirst();
+    if (pending == null) {
+      return null;
+    }
+    AsyncReq req = pending.pollFirst();
+    // Wave 29AD: decrement after the removal publishes it (a nonzero-hint
+    // reader re-checks the deque itself, so the transient over-count only
+    // costs a deque probe, never a miss).
+    if (req != null) {
+      asyncPendingHint--;
+    }
+    return req;
   }
 
   /**
@@ -3142,6 +3216,9 @@ public final class Fiber implements Stack {
       out.add(req);
     }
     pending = null;
+    // Wave 29AD: every drained request leaves the hint (exact accounting:
+    // this removed exactly out.size() queued requests).
+    asyncPendingHint -= out.size();
     return out;
   }
 

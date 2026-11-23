@@ -14853,7 +14853,7 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 6,
-      "test_refs": 393,
+      "test_refs": 394,
       "override_refs": 51,
       "hot_reads": 70,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1566",
@@ -17497,7 +17497,7 @@
       "default": "false",
       "production_reads": 23,
       "production_mentions": 2,
-      "test_refs": 178,
+      "test_refs": 179,
       "override_refs": 80,
       "hot_reads": 25,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
@@ -17571,19 +17571,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3726,
+          "line": 3803,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3867,
+          "line": 3944,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3874,
+          "line": 3951,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17613,13 +17613,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 890,
+          "line": 899,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/MVar.java",
-          "line": 895,
+          "line": 904,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -20836,30 +20836,30 @@
       "test_refs": 3,
       "override_refs": 1,
       "hot_reads": 3,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:3875",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Fiber.java:3952",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3868,
+          "line": 3945,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3875,
+          "line": 3952,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3878,
+          "line": 3955,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Fiber.java",
-          "line": 3883,
+          "line": 3960,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
