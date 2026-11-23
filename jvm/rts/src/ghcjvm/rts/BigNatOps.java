@@ -4668,7 +4668,11 @@ public final class BigNatOps {
   /**
    * Pure-limb Stein GCD of trimmed magnitudes, or {@code null} when either
    * side exceeds {@link #GCD_LIMB_CAP} (caller falls back to BigInteger).
-   * Zero inputs yield the other side trimmed (gcd(0,0) is empty).
+   * Zero inputs yield the other side trimmed (gcd(0,0) is empty). The
+   * working buffers are reused across steps ({@link #subLimbsInPlace},
+   * {@link #shrLimbsInPlace}: zero allocation per step); at most two
+   * limbs per side short-circuit through the register-only Lehmer
+   * basecase ({@link #gcdLehmer2}).
    */
   static long[] gcdLimbsPure(long[] a, int an, long[] b, int bn) {
     while (an > 0 && a[an - 1] == 0L) {
@@ -4693,67 +4697,161 @@ public final class BigNatOps {
     int tzU = ctzLimbs(u, ulen);
     int tzV = ctzLimbs(v, vlen);
     int shift = Math.min(tzU, tzV);
-    u = shrLimbsCopy(u, ulen, tzU);
-    ulen = u.length;
-    v = shrLimbsCopy(v, vlen, tzV);
-    vlen = v.length;
+    ulen = shrLimbsInPlace(u, ulen, tzU);
+    vlen = shrLimbsInPlace(v, vlen, tzV);
     // Both odd now (or empty only if input was zero, handled above).
+    // Lehmer basecase: at most two limbs per side reduce by the
+    // register-only 64-bit-quotient Euclid below (no per-step arrays).
+    if (ulen <= 2 && vlen <= 2) {
+      if (ulen == 1 && vlen == 1) {
+        return shlTrimmed(new long[]{gcdWordUnsigned(u[0], v[0])}, 1, shift);
+      }
+      long[] g = gcdLehmer2(ulen > 1 ? u[1] : 0L, u[0], vlen > 1 ? v[1] : 0L, v[0]);
+      return shlTrimmed(g, g.length, shift);
+    }
     while (true) {
       if (ulen == 0) {
-        long[] res = shiftLeftLimbs(v, shift);
-        int eff = res.length;
-        while (eff > 0 && res[eff - 1] == 0L) {
-          eff--;
-        }
-        return Arrays.copyOf(res, eff);
+        return shlTrimmed(v, vlen, shift);
       }
       if (vlen == 0) {
-        long[] res = shiftLeftLimbs(u, shift);
-        int eff = res.length;
-        while (eff > 0 && res[eff - 1] == 0L) {
-          eff--;
-        }
-        return Arrays.copyOf(res, eff);
+        return shlTrimmed(u, ulen, shift);
       }
-      if (ulen == 1 && vlen == 1) {
-        long g = gcdWordUnsigned(u[0], v[0]);
-        long[] res = shiftLeftLimbs(new long[]{g}, shift);
-        int eff = res.length;
-        while (eff > 0 && res[eff - 1] == 0L) {
-          eff--;
+      if (ulen <= 2 && vlen <= 2) {
+        if (ulen == 1 && vlen == 1) {
+          return shlTrimmed(new long[]{gcdWordUnsigned(u[0], v[0])}, 1, shift);
         }
-        return Arrays.copyOf(res, eff);
+        long[] g = gcdLehmer2(ulen > 1 ? u[1] : 0L, u[0], vlen > 1 ? v[1] : 0L, v[0]);
+        return shlTrimmed(g, g.length, shift);
       }
       int cmp = compareLimbs(u, ulen, v, vlen);
       if (cmp == 0) {
-        long[] res = shiftLeftLimbs(Arrays.copyOf(u, ulen), shift);
-        int eff = res.length;
-        while (eff > 0 && res[eff - 1] == 0L) {
-          eff--;
-        }
-        return Arrays.copyOf(res, eff);
+        return shlTrimmed(u, ulen, shift);
       }
       if (cmp > 0) {
-        // u = (u - v) stripped.
-        long[] d = subMag(Arrays.copyOf(u, ulen), Arrays.copyOf(v, vlen));
-        int dl = d.length;
-        while (dl > 0 && d[dl - 1] == 0L) {
-          dl--;
-        }
-        int tz = ctzLimbs(d, dl);
-        u = shrLimbsCopy(d, dl, tz);
-        ulen = u.length;
+        // u = (u - v) stripped, in place (working buffers reused: zero
+        // allocation per step; only the final shifted copy allocates).
+        ulen = subLimbsInPlace(u, ulen, v, vlen);
+        ulen = shrLimbsInPlace(u, ulen, ctzLimbs(u, ulen));
       } else {
-        long[] d = subMag(Arrays.copyOf(v, vlen), Arrays.copyOf(u, ulen));
-        int dl = d.length;
-        while (dl > 0 && d[dl - 1] == 0L) {
-          dl--;
-        }
-        int tz = ctzLimbs(d, dl);
-        v = shrLimbsCopy(d, dl, tz);
-        vlen = v.length;
+        vlen = subLimbsInPlace(v, vlen, u, ulen);
+        vlen = shrLimbsInPlace(v, vlen, ctzLimbs(v, vlen));
       }
     }
+  }
+
+  /**
+   * Lehmer basecase: register-only Euclid for magnitudes that fit two
+   * 64-bit limbs. Quotients come from the 64-bit {@link #div22} /
+   * {@link #quot128} estimators and each multiply-subtract stays in
+   * 128-bit {@link Math#unsignedMultiplyHigh} registers, so the whole
+   * reduction allocates nothing until the trimmed result. Requires
+   * {@code (a1:a0)} and {@code (b1:b0)} normalized (high zero limbs only
+   * where the caller trimmed past them); answers the trimmed GCD (zero
+   * only for gcd(0, 0)).
+   */
+  private static long[] gcdLehmer2(long a1, long a0, long b1, long b0) {
+    while ((b1 | b0) != 0L) {
+      if (b1 == 0L) {
+        long r = (a1 == 0L)
+            ? Long.remainderUnsigned(a0, b0)
+            : rem128(rem128(0L, a1, b0), a0, b0);
+        a1 = 0L;
+        a0 = b0;
+        b0 = r;
+      } else {
+        if (Long.compareUnsigned(a1, b1) < 0
+            || (a1 == b1 && Long.compareUnsigned(a0, b0) < 0)) {
+          long t1 = a1;
+          long t0 = a0;
+          a1 = b1;
+          a0 = b0;
+          b1 = t1;
+          b0 = t0;
+        }
+        if ((b1 | b0) == 0L) {
+          break;
+        }
+        if (b1 == 0L) {
+          continue;
+        }
+        long q = div22(a1, a0, b1, b0);
+        long pLo = q * b0;
+        long pHi = Math.unsignedMultiplyHigh(q, b0) + q * b1;
+        long r0 = a0 - pLo;
+        long borrow = Long.compareUnsigned(a0, pLo) < 0 ? 1L : 0L;
+        long r1 = a1 - pHi - borrow;
+        a1 = b1;
+        a0 = b0;
+        b1 = r1;
+        b0 = r0;
+      }
+    }
+    return a1 == 0L ? new long[]{a0} : new long[]{a0, a1};
+  }
+
+  /**
+   * {@code u[0..ulen) -= v[0..vlen)} in place (requires {@code u >= v});
+   * answers the trimmed length. Same borrow chain as
+   * {@link #subMag(long[], int, long[], int)} without the fresh array.
+   */
+  private static int subLimbsInPlace(long[] u, int ulen, long[] v, int vlen) {
+    long borrow = 0L;
+    for (int i = 0; i < ulen; i++) {
+      long ai = u[i];
+      long y = i < vlen ? v[i] : 0L;
+      long d = ai - y - borrow;
+      borrow = Long.compareUnsigned(ai, y) < 0 || (borrow != 0L && ai - y == 0L) ? 1L : 0L;
+      u[i] = d;
+    }
+    int eff = ulen;
+    while (eff > 0 && u[eff - 1] == 0L) {
+      eff--;
+    }
+    return eff;
+  }
+
+  /**
+   * Logical right shift of {@code a[0..n)} by {@code shift} bits in
+   * place (compacts toward index 0); answers the trimmed length (shifts
+   * at or past the bit length answer zero). Same layout as
+   * {@link #shrLimbsCopy} without the fresh array.
+   */
+  private static int shrLimbsInPlace(long[] a, int n, int shift) {
+    int wordShift = shift >>> 6;
+    int bitShift = shift & 63;
+    if (wordShift >= n) {
+      return 0;
+    }
+    int rn = n - wordShift;
+    if (bitShift == 0) {
+      if (wordShift != 0) {
+        System.arraycopy(a, wordShift, a, 0, rn);
+      }
+    } else {
+      for (int i = 0; i < rn; i++) {
+        long lo = a[i + wordShift] >>> bitShift;
+        long hi = (i + wordShift + 1 < n) ? (a[i + wordShift + 1] << (64 - bitShift)) : 0L;
+        a[i] = lo | hi;
+      }
+    }
+    int eff = rn;
+    while (eff > 0 && a[eff - 1] == 0L) {
+      eff--;
+    }
+    return eff;
+  }
+
+  /**
+   * Left shift of {@code x[0..n)} by {@code shift} bits, trimmed (the
+   * single allocating step of the Stein loop exits).
+   */
+  private static long[] shlTrimmed(long[] x, int n, int shift) {
+    long[] res = shiftLeftLimbs(Arrays.copyOf(x, n), shift);
+    int eff = res.length;
+    while (eff > 0 && res[eff - 1] == 0L) {
+      eff--;
+    }
+    return Arrays.copyOf(res, eff);
   }
 
   /**
