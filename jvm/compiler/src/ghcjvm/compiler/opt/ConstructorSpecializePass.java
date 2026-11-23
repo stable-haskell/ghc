@@ -347,7 +347,7 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
       LetE cur = changed
           ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
-      Expr sat = trySatelliteInline(ctx, cur);
+      Expr sat = trySatelliteInline(ctx, c, cur);
       return sat != null ? sat : cur;
     }
     if (e instanceof TickE t) {
@@ -378,7 +378,6 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (!(ce.scrut() instanceof ConE con)) {
       return null;
     }
-    ctx.recordMatch(NAME, CON_REDUCE);
     Alt def = null;
     Alt hit = null;
     for (Alt a : ce.alts()) {
@@ -430,6 +429,7 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (out == null) {
       return null;
     }
+    ctx.recordMatch(NAME, CON_REDUCE);
     ctx.recordRewrite(NAME, CON_REDUCE);
     return out;
   }
@@ -574,7 +574,7 @@ public final class ConstructorSpecializePass implements JstgPass {
   }
 
   private Expr tryCaseIntoLet(OptCtx ctx, CaseE ce) {
-    if (!(ce.scrut() instanceof LetE l) || l.rec()) {
+    if (!(ce.scrut() instanceof LetE l) || l.rec() || l.noEscape()) {
       return null;
     }
     if (l.body() instanceof TickE) {
@@ -610,13 +610,13 @@ public final class ConstructorSpecializePass implements JstgPass {
    * used is dropped. Only constructor applications are inlined, so no work
    * is duplicated; uses under a closure are refused.
    */
-  private Expr trySatelliteInline(OptCtx ctx, LetE l) {
+  private Expr trySatelliteInline(OptCtx ctx, Ctx c, LetE l) {
     if (l.rec()) {
       return null;
     }
     Map<String, Expr> conOf = new LinkedHashMap<>();
     for (Bind b : l.binds()) {
-      Expr con = satelliteExpr(b);
+      Expr con = satelliteExpr(c, b);
       if (con != null) {
         conOf.put(b.binder().id().key(), con);
       }
@@ -676,47 +676,18 @@ public final class ConstructorSpecializePass implements JstgPass {
    * {@code case key of alts} scrutinee.
    */
   private InlineResult inlineOneScrutinee(LetE l, String key, Expr con) {
-    List<Bind> binds = new ArrayList<>();
-    boolean done = false;
-    boolean inRhs = false;
-    for (Bind b : l.binds()) {
-      if (!done && !b.binder().id().key().equals(key)
-          && b.rhs() instanceof Closure c) {
-        Expr r = replaceScrutinee(c.body(), key, con);
-        if (r != null) {
-          Closure nc = new Closure(c.update(), c.ccs(), c.free(), c.args(), r,
-              c.typeReps(), c.deadEnd());
-          binds.add(new Bind(b.binder(), nc));
-          done = true;
-          inRhs = true;
-          continue;
-        }
-      }
-      binds.add(b);
-    }
-    Expr body = l.body();
-    if (!done) {
-      Expr r = replaceScrutinee(body, key, con);
-      if (r == null) {
-        return null;
-      }
-      body = r;
-      done = true;
-    }
-    if (!done) {
+    Expr body = replaceScrutinee(l.body(), key, con);
+    if (body == null) {
       return null;
     }
     List<Bind> rest = new ArrayList<>();
-    for (Bind b : binds) {
+    for (Bind b : l.binds()) {
       if (!b.binder().id().key().equals(key)) {
         rest.add(b);
       }
     }
     Expr out = rest.isEmpty() ? body
         : new LetE(l.noEscape(), l.rec(), List.copyOf(rest), body);
-    if (!inRhs && body == l.body() && rest.size() == l.binds().size()) {
-      return null;
-    }
     return new InlineResult(out);
   }
 
@@ -726,15 +697,20 @@ public final class ConstructorSpecializePass implements JstgPass {
    * non-self-referential closure (a join point or an error/value thunk)
    * small enough to duplicate safely. Anything else is left alone.
    */
-  private static Expr satelliteExpr(Bind b) {
+  private Expr satelliteExpr(Ctx ctxC, Bind b) {
     Rhs rhs = b.rhs();
     if (rhs instanceof ConRhs cr) {
       return new ConE(cr.con(), cr.args(), List.of());
     }
     if (rhs instanceof Closure c && c.args().isEmpty() && !c.deadEnd()
+        && !containsTick(c.body())
         && nodeCount(c.body(), MAX_SAT_NODES + 1) <= MAX_SAT_NODES
         && !selfRefers(c.body(), b.binder().id().key())) {
-      return c.body();
+      Map<String, Ident> ren = new HashMap<>();
+      for (Ident f : c.free()) {
+        ren.put(f.key(), f);
+      }
+      return freshenExpr(ctxC, c.body(), ren);
     }
     return null;
   }
@@ -748,11 +724,17 @@ public final class ConstructorSpecializePass implements JstgPass {
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
       Map<String, Boolean> scrutineeUse, boolean inRhs) {
     if (rhs instanceof Closure c) {
+      for (Ident f : c.free()) {
+        if (keys.contains(f.key())) {
+          counts.merge(f.key(), 1, Integer::sum);
+          underClosure.put(f.key(), true);
+        }
+      }
       scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
-          new HashSet<>(), true);
+          extend(new HashSet<>(), c.args()), true);
     } else if (rhs instanceof ConRhs cr) {
       for (Arg a : cr.args()) {
-        countArg(a, keys, counts, underClosure, scrutineeUse, false, false,
+        countArg(a, keys, counts, underClosure, scrutineeUse, true, false,
             new HashSet<>());
       }
     }
@@ -768,10 +750,9 @@ public final class ConstructorSpecializePass implements JstgPass {
       Map<String, Integer> counts, Map<String, Boolean> underClosure,
       Map<String, Boolean> scrutineeUse, Set<String> shadowed, boolean underCl) {
     if (e instanceof App a) {
-      if (!shadowed.contains(a.fun().key()) && keys.contains(a.fun().key())
-          && a.args().isEmpty()) {
+      if (!shadowed.contains(a.fun().key()) && keys.contains(a.fun().key())) {
         counts.merge(a.fun().key(), 1, Integer::sum);
-        if (underCl) {
+        if (underCl || !a.args().isEmpty()) {
           underClosure.put(a.fun().key(), true);
         }
       }
@@ -814,12 +795,21 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure c) {
+          for (Ident f : c.free()) {
+            if (!rhsScope.contains(f.key()) && keys.contains(f.key())) {
+              counts.merge(f.key(), 1, Integer::sum);
+              underClosure.put(f.key(), true);
+            }
+          }
           scanSatUsesExpr(c.body(), keys, counts, underClosure, scrutineeUse,
               extend(rhsScope, c.args()), true);
         } else if (b.rhs() instanceof ConRhs cr) {
           for (Arg a : cr.args()) {
             countArg(a, keys, counts, underClosure, scrutineeUse, true, false, rhsScope);
           }
+        }
+        if (!l.rec()) {
+          rhsScope.add(b.binder().id().key());
         }
       }
       Set<String> body = new HashSet<>(shadowed);
@@ -905,7 +895,7 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (callee == null || Boolean.TRUE.equals(c.topRec.get(app.fun().key()))) {
       return null;
     }
-    if (!(callee.rhs() instanceof Closure cl) || cl.deadEnd()) {
+    if (!(callee.rhs() instanceof Closure cl) || cl.deadEnd() || !cl.free().isEmpty()) {
       return null;
     }
     // The call is saturated with at least one atomic argument in strict
@@ -925,7 +915,6 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (selfRefers(cl.body(), app.fun().key())) {
       return null;
     }
-    ctx.recordMatch(NAME, SCRUT_INLINE);
     FreshClosure fresh = freshenClosure(c, cl);
     if (fresh == null || fresh.args().size() != app.args().size()) {
       return null;
@@ -939,6 +928,7 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (inlined == null) {
       return null;
     }
+    ctx.recordMatch(NAME, SCRUT_INLINE);
     ctx.recordRewrite(NAME, SCRUT_INLINE);
     return new CaseE(inlined, ce.binder(), ce.altType(), ce.alts());
   }
@@ -1016,6 +1006,11 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
       for (Bind b : l.binds()) {
         if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            if (!rhsScope.contains(f.key())) {
+              out.add(f.key());
+            }
+          }
           Set<String> inner = new HashSet<>(rhsScope);
           for (Binder bd : cl.args()) {
             inner.add(bd.id().key());
@@ -1027,6 +1022,9 @@ public final class ConstructorSpecializePass implements JstgPass {
               out.add(v.id().key());
             }
           }
+        }
+        if (!l.rec()) {
+          rhsScope.add(b.binder().id().key());
         }
       }
       Set<String> body = new HashSet<>(shadowed);
