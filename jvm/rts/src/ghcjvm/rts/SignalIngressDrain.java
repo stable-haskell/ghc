@@ -197,15 +197,37 @@ public final class SignalIngressDrain {
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
   private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
 
-  /** All-or-nothing native binding: {@code poll} + {@code read} + provenance. */
+  /** Downcall descriptors for the lazy {@code poll} + {@code read} lanes. */
+  private static final FunctionDescriptor DESC_POLL =
+      FunctionDescriptor.of(
+          ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS,
+          ValueLayout.JAVA_LONG,
+          ValueLayout.JAVA_INT);
+  private static final FunctionDescriptor DESC_READ =
+      FunctionDescriptor.of(
+          ValueLayout.JAVA_LONG,
+          ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS,
+          ValueLayout.JAVA_LONG);
+
+  /**
+   * Wave 33H lazy native binding: resolved {@code poll} + {@code read}
+   * addresses + provenance. Startup selection resolves both symbols
+   * eagerly (fail-closed); the two {@code downcallHandle} adapters
+   * link on first use.
+   */
   private static final class Binding {
-    final MethodHandle hPoll;
-    final MethodHandle hRead;
+    final MemorySegment pollAddr;
+    final MemorySegment readAddr;
+    volatile MethodHandle hPoll;
+    volatile MethodHandle hRead;
+    final Object handleLock = new Object();
     final String libc;
 
-    Binding(MethodHandle hPoll, MethodHandle hRead, String libc) {
-      this.hPoll = hPoll;
-      this.hRead = hRead;
+    Binding(MemorySegment pollAddr, MemorySegment readAddr, String libc) {
+      this.pollAddr = pollAddr;
+      this.readAddr = readAddr;
       this.libc = libc;
     }
   }
@@ -270,13 +292,12 @@ public final class SignalIngressDrain {
     }
   }
 
-  // The restricted calls below (explicit library loads + downcall links)
-  // are the entire native surface of this helper; the suppression is
-  // scoped to this method only, and the JVM still requires
-  // --enable-native-access at run time.
+  // The restricted call below (explicit library load) is part of the
+  // native surface of this helper; the downcall links moved to linkLane
+  // (lazy, on first use). The suppression is scoped to these methods
+  // only, and the JVM still requires --enable-native-access at run time.
   @SuppressWarnings("restricted")
   private static Binding bind() {
-    Linker linker = Linker.nativeLinker();
     RuntimeException last = null;
     String winLibc = null;
     MemorySegment pollAddr = null;
@@ -306,36 +327,58 @@ public final class SignalIngressDrain {
               + (last == null ? "" : ": " + last),
           last);
     }
+    // Wave 33H: symbols resolved (fail-closed above); adapters link on
+    // first use, so selection pays no downcallHandle cost.
+    return new Binding(pollAddr, readAddr, winLibc);
+  }
+
+  /** Lazily links (and memoizes) one downcall adapter; thread-safe per lane. */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkLane(
+      MemorySegment address, FunctionDescriptor descriptor, String name) {
     try {
       // int poll(struct pollfd *fds, nfds_t nfds, int timeout):
       // nfds_t is 64-bit unsigned on both profiles.
-      MethodHandle hPoll =
-          linker.downcallHandle(
-              pollAddr,
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.ADDRESS,
-                  ValueLayout.JAVA_LONG,
-                  ValueLayout.JAVA_INT),
-              Linker.Option.captureCallState("errno"));
-      MethodHandle hRead =
-          linker.downcallHandle(
-              readAddr,
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_LONG,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.ADDRESS,
-                  ValueLayout.JAVA_LONG),
-              Linker.Option.captureCallState("errno"));
-      return new Binding(hPoll, hRead, winLibc);
+      return Linker.nativeLinker()
+          .downcallHandle(address, descriptor, Linker.Option.captureCallState("errno"));
     } catch (IllegalStateException e) {
       throw e;
     } catch (RuntimeException e) {
       throw new IllegalStateException(
-          "SignalIngressDrain native-profile selection failed while linking: " + e, e);
+          "SignalIngressDrain downcall linking failed: " + name + ": " + e, e);
     } catch (Throwable t) {
       throw new IllegalStateException(
-          "SignalIngressDrain native-profile selection failed while linking: " + t, t);
+          "SignalIngressDrain downcall linking failed: " + name + ": " + t, t);
+    }
+  }
+
+  private static MethodHandle hPoll(Binding binding) {
+    MethodHandle h = binding.hPoll;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.hPoll;
+      if (h == null) {
+        h = linkLane(binding.pollAddr, DESC_POLL, "poll");
+        binding.hPoll = h;
+      }
+      return h;
+    }
+  }
+
+  private static MethodHandle hRead(Binding binding) {
+    MethodHandle h = binding.hRead;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.hRead;
+      if (h == null) {
+        h = linkLane(binding.readAddr, DESC_READ, "read");
+        binding.hRead = h;
+      }
+      return h;
     }
   }
 
@@ -441,7 +484,7 @@ public final class SignalIngressDrain {
         pfd.set(ValueLayout.JAVA_SHORT, POLLFD_OFF_EVENTS, POLLIN);
         int prc;
         try {
-          prc = (int) binding.hPoll.invokeExact(state, pfd, 1L, 0);
+          prc = (int) hPoll(binding).invokeExact(state, pfd, 1L, 0);
         } catch (Throwable t) {
           throw failed("poll", t);
         }
@@ -456,7 +499,7 @@ public final class SignalIngressDrain {
         MemorySegment buf = arena.allocate(want);
         long rrc;
         try {
-          rrc = (long) binding.hRead.invokeExact(state, rfd, buf, (long) want);
+          rrc = (long) hRead(binding).invokeExact(state, rfd, buf, (long) want);
         } catch (Throwable t) {
           throw failed("read", t);
         }

@@ -252,32 +252,70 @@ public final class PosixSignalOps {
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
   private static final MemoryLayout ERRNO_LAYOUT = Linker.Option.captureStateLayout();
 
+  /** Downcall descriptors for the lazy libc lanes (pipe, fcntl-get, fcntl-set, close). */
+  private static final FunctionDescriptor DESC_PIPE =
+      FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
+  private static final FunctionDescriptor DESC_FCNTL_GET =
+      FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+  private static final FunctionDescriptor DESC_FCNTL_SET =
+      FunctionDescriptor.of(
+          ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+  private static final FunctionDescriptor DESC_CLOSE =
+      FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
+
+  /** Downcall descriptors for the lazy libposixsignal lanes, {@link #POSI_NAMES} order. */
+  private static final FunctionDescriptor[] POSI_DESCRIPTORS = {
+    FunctionDescriptor.of(ValueLayout.JAVA_INT),
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT,
+        ValueLayout.JAVA_INT,
+        ValueLayout.ADDRESS,
+        ValueLayout.ADDRESS,
+        ValueLayout.ADDRESS),
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT,
+        ValueLayout.ADDRESS,
+        ValueLayout.JAVA_INT,
+        ValueLayout.ADDRESS),
+    FunctionDescriptor.of(ValueLayout.JAVA_LONG),
+    FunctionDescriptor.of(ValueLayout.JAVA_LONG),
+  };
+
   /**
-   * All-or-nothing native binding: libc handles (pipe, fcntl-get, fcntl-set,
-   * close), libposixsignal handles in {@link #POSI_NAMES} order, and both
-   * library paths for provenance.
+   * Wave 33H lazy native binding: resolved symbol addresses plus both
+   * library paths for provenance. Startup selection ({@link #bind})
+   * resolves every frozen symbol eagerly (fail-closed on a missing
+   * library or symbol) and links exactly one adapter — {@code
+   * posi_abi_version} for the ABI gate; every other {@code
+   * downcallHandle} adapter links on first use, so cold launches that
+   * never touch signals pay one adapter instead of eleven.
    */
   private static final class Binding {
-    final MethodHandle hPipe;
-    final MethodHandle hFcntlGet;
-    final MethodHandle hFcntlSet;
-    final MethodHandle hClose;
-    final MethodHandle[] posi;
+    final MemorySegment[] libcAddrs;
+    final MemorySegment[] posiAddrs;
+    volatile MethodHandle hPipe;
+    volatile MethodHandle hFcntlGet;
+    volatile MethodHandle hFcntlSet;
+    volatile MethodHandle hClose;
+    volatile MethodHandle[] posi;
+    final Object handleLock = new Object();
     final String libc;
     final String siglo;
 
     Binding(
-        MethodHandle hPipe,
-        MethodHandle hFcntlGet,
-        MethodHandle hFcntlSet,
-        MethodHandle hClose,
-        MethodHandle[] posi,
+        MemorySegment[] libcAddrs,
+        MemorySegment[] posiAddrs,
+        MethodHandle hAbiVersion,
         String libc,
         String siglo) {
-      this.hPipe = hPipe;
-      this.hFcntlGet = hFcntlGet;
-      this.hFcntlSet = hFcntlSet;
-      this.hClose = hClose;
+      this.libcAddrs = libcAddrs;
+      this.posiAddrs = posiAddrs;
+      MethodHandle[] posi = new MethodHandle[POSI_NAMES.length];
+      posi[POSI_ABI_VERSION] = hAbiVersion;
       this.posi = posi;
       this.libc = libc;
       this.siglo = siglo;
@@ -503,98 +541,22 @@ public final class PosixSignalOps {
                               + " in "
                               + sigloPath));
     }
+    // Wave 33H: link exactly one adapter eagerly — posi_abi_version
+    // for the ABI gate below. Every other adapter links on first use
+    // (see the hPipe/posix accessors), so selection stays fail-closed
+    // on library/symbol/ABI problems while skipping ten adapter spins.
     try {
-      MethodHandle hPipe =
-          linker.downcallHandle(
-              libcAddrs[LIBC_PIPE],
-              FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
-              Linker.Option.captureCallState("errno"));
-      // fcntl is variadic: both arities link with firstVariadicArg(2). A
-      // fixed-descriptor linkage delivers garbage varargs on Darwin/arm64
-      // (observed); the variadic linkage round-trips exactly.
-      MethodHandle hFcntlGet =
-          linker.downcallHandle(
-              libcAddrs[LIBC_FCNTL],
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-              Linker.Option.captureCallState("errno"),
-              Linker.Option.firstVariadicArg(2));
-      MethodHandle hFcntlSet =
-          linker.downcallHandle(
-              libcAddrs[LIBC_FCNTL],
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT),
-              Linker.Option.captureCallState("errno"),
-              Linker.Option.firstVariadicArg(2));
-      MethodHandle hClose =
-          linker.downcallHandle(
-              libcAddrs[LIBC_CLOSE],
-              FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-              Linker.Option.captureCallState("errno"));
-      MethodHandle[] posi = new MethodHandle[POSI_NAMES.length];
-      posi[POSI_ABI_VERSION] =
+      MethodHandle hAbiVersion =
           linker.downcallHandle(
               posiAddrs[POSI_ABI_VERSION],
-              FunctionDescriptor.of(ValueLayout.JAVA_INT),
+              POSI_DESCRIPTORS[POSI_ABI_VERSION],
               Linker.Option.captureCallState("errno"));
-      posi[POSI_INSTALL] =
-          linker.downcallHandle(
-              posiAddrs[POSI_INSTALL],
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT),
-              Linker.Option.captureCallState("errno"));
-      posi[POSI_RESTORE] =
-          linker.downcallHandle(
-              posiAddrs[POSI_RESTORE],
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT),
-              Linker.Option.captureCallState("errno"));
-      posi[POSI_DESCRIBE] =
-          linker.downcallHandle(
-              posiAddrs[POSI_DESCRIBE],
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.ADDRESS,
-                  ValueLayout.ADDRESS,
-                  ValueLayout.ADDRESS),
-              Linker.Option.captureCallState("errno"));
-      posi[POSI_MASK_SNAPSHOT] =
-          linker.downcallHandle(
-              posiAddrs[POSI_MASK_SNAPSHOT],
-              FunctionDescriptor.of(
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.ADDRESS,
-                  ValueLayout.JAVA_INT,
-                  ValueLayout.ADDRESS),
-              Linker.Option.captureCallState("errno"));
-      posi[POSI_LOST_EAGAIN] =
-          linker.downcallHandle(
-              posiAddrs[POSI_LOST_EAGAIN],
-              FunctionDescriptor.of(ValueLayout.JAVA_LONG),
-              Linker.Option.captureCallState("errno"));
-      posi[POSI_LOST_ERROR] =
-          linker.downcallHandle(
-              posiAddrs[POSI_LOST_ERROR],
-              FunctionDescriptor.of(ValueLayout.JAVA_LONG),
-              Linker.Option.captureCallState("errno"));
-      Binding binding =
-          new Binding(hPipe, hFcntlGet, hFcntlSet, hClose, posi, winLibc, sigloPath);
-      int abi = checkAbi(binding);
+      int abi = checkAbi(hAbiVersion);
       if (abi != POSI_ABI) {
         throw new IllegalStateException(
             "REFUSED: PosixSignalOps siglo ABI mismatch: got " + abi + ", want " + POSI_ABI);
       }
-      return binding;
+      return new Binding(libcAddrs, posiAddrs, hAbiVersion, winLibc, sigloPath);
     } catch (IllegalCallerException e) {
       throw new IllegalStateException(
           "REFUSED: PosixSignalOps native-profile selection denied while linking: " + e, e);
@@ -609,11 +571,131 @@ public final class PosixSignalOps {
     }
   }
 
-  /** Calls {@code posi_abi_version()} on a fully linked binding. */
-  private static int checkAbi(Binding binding) throws Throwable {
+  /** Calls {@code posi_abi_version()} through the eagerly linked ABI-gate adapter. */
+  private static int checkAbi(MethodHandle hAbiVersion) throws Throwable {
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
-      return (int) binding.posi[POSI_ABI_VERSION].invokeExact(state);
+      return (int) hAbiVersion.invokeExact(state);
+    }
+  }
+
+  /** Lazily links (and memoizes) one downcall adapter; thread-safe per lane. */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkLane(
+      MemorySegment address, FunctionDescriptor descriptor, String name) {
+    try {
+      return Linker.nativeLinker()
+          .downcallHandle(address, descriptor, Linker.Option.captureCallState("errno"));
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps native-profile selection denied while linking " + name + ": "
+              + e,
+          e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "PosixSignalOps downcall linking failed: " + name + ": " + e, e);
+    }
+  }
+
+  /** Lazily links the variadic {@code fcntl} adapters (get/set arity). */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkFcntl(
+      MemorySegment address, FunctionDescriptor descriptor, String name) {
+    // fcntl is variadic: both arities link with firstVariadicArg(2). A
+    // fixed-descriptor linkage delivers garbage varargs on Darwin/arm64
+    // (observed); the variadic linkage round-trips exactly.
+    try {
+      return Linker.nativeLinker()
+          .downcallHandle(
+              address,
+              descriptor,
+              Linker.Option.captureCallState("errno"),
+              Linker.Option.firstVariadicArg(2));
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSignalOps native-profile selection denied while linking " + name + ": "
+              + e,
+          e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "PosixSignalOps downcall linking failed: " + name + ": " + e, e);
+    }
+  }
+
+  private static MethodHandle hPipe(Binding binding) {
+    MethodHandle h = binding.hPipe;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.hPipe;
+      if (h == null) {
+        h = linkLane(binding.libcAddrs[LIBC_PIPE], DESC_PIPE, "pipe");
+        binding.hPipe = h;
+      }
+      return h;
+    }
+  }
+
+  private static MethodHandle hFcntlGet(Binding binding) {
+    MethodHandle h = binding.hFcntlGet;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.hFcntlGet;
+      if (h == null) {
+        h = linkFcntl(binding.libcAddrs[LIBC_FCNTL], DESC_FCNTL_GET, "fcntl-get");
+        binding.hFcntlGet = h;
+      }
+      return h;
+    }
+  }
+
+  private static MethodHandle hFcntlSet(Binding binding) {
+    MethodHandle h = binding.hFcntlSet;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.hFcntlSet;
+      if (h == null) {
+        h = linkFcntl(binding.libcAddrs[LIBC_FCNTL], DESC_FCNTL_SET, "fcntl-set");
+        binding.hFcntlSet = h;
+      }
+      return h;
+    }
+  }
+
+  private static MethodHandle hClose(Binding binding) {
+    MethodHandle h = binding.hClose;
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.hClose;
+      if (h == null) {
+        h = linkLane(binding.libcAddrs[LIBC_CLOSE], DESC_CLOSE, "close");
+        binding.hClose = h;
+      }
+      return h;
+    }
+  }
+
+  private static MethodHandle posi(Binding binding, int index) {
+    MethodHandle h = binding.posi[index];
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.posi[index];
+      if (h == null) {
+        h = linkLane(binding.posiAddrs[index], POSI_DESCRIPTORS[index], POSI_NAMES[index]);
+        MethodHandle[] next = binding.posi.clone();
+        next[index] = h;
+        binding.posi = next;
+      }
+      return h;
     }
   }
 
@@ -733,7 +815,7 @@ public final class PosixSignalOps {
       }
       try (Arena arena = Arena.ofConfined()) {
         MemorySegment state = arena.allocate(ERRNO_LAYOUT);
-        int rc = (int) binding.posi[POSI_INSTALL].invokeExact(state, sig, spi, writeFd);
+        int rc = (int) posi(binding, POSI_INSTALL).invokeExact(state, sig, spi, writeFd);
         if (rc == INSTALLED_RESTORE_FAILED) {
           // Installed-but-restore-failed (pinned native order: the record
           // belongs to the installed disposition): record the new SPI while
@@ -831,7 +913,7 @@ public final class PosixSignalOps {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
       MemorySegment fds = arena.allocate(8);
       fds.fill((byte) 0);
-      int rc = (int) binding.hPipe.invokeExact(state, fds);
+      int rc = (int) hPipe(binding).invokeExact(state, fds);
       if (rc != 0) {
         throw new IllegalStateException(
             "PosixSignalOps pipe failed, errno=" + capturedErrno(state));
@@ -844,7 +926,7 @@ public final class PosixSignalOps {
         throw new IllegalStateException(
             "PosixSignalOps pipe returned unusable fds rd=" + rd + " wr=" + wr);
       }
-      int flags = (int) binding.hFcntlGet.invokeExact(state, wr, F_GETFL);
+      int flags = (int) hFcntlGet(binding).invokeExact(state, wr, F_GETFL);
       if (flags < 0) {
         int errno = capturedErrno(state);
         closeBestEffort(binding, state, rd);
@@ -852,7 +934,7 @@ public final class PosixSignalOps {
         throw new IllegalStateException(
             "PosixSignalOps fcntl F_GETFL failed, errno=" + errno);
       }
-      rc = (int) binding.hFcntlSet.invokeExact(state, wr, F_SETFL, flags | nonblock);
+      rc = (int) hFcntlSet(binding).invokeExact(state, wr, F_SETFL, flags | nonblock);
       if (rc != 0) {
         int errno = capturedErrno(state);
         closeBestEffort(binding, state, rd);
@@ -860,7 +942,7 @@ public final class PosixSignalOps {
         throw new IllegalStateException(
             "PosixSignalOps fcntl F_SETFL failed, errno=" + errno);
       }
-      int check = (int) binding.hFcntlGet.invokeExact(state, wr, F_GETFL);
+      int check = (int) hFcntlGet(binding).invokeExact(state, wr, F_GETFL);
       if (check < 0 || (check & nonblock) == 0) {
         closeBestEffort(binding, state, rd);
         closeBestEffort(binding, state, wr);
@@ -885,7 +967,7 @@ public final class PosixSignalOps {
     }
     try {
       // Assigned for the exact invokeExact signature; the value is ignored.
-      int closeRc = (int) binding.hClose.invokeExact(state, fd);
+      int closeRc = (int) hClose(binding).invokeExact(state, fd);
     } catch (Throwable ignored) {
       // Best effort only.
     }
@@ -928,7 +1010,7 @@ public final class PosixSignalOps {
       MemorySegment flags = arena.allocate(ValueLayout.JAVA_INT);
       MemorySegment empty = arena.allocate(ValueLayout.JAVA_INT);
       int rc =
-          (int) binding.posi[POSI_DESCRIBE].invokeExact(state, sig, kind, flags, empty);
+          (int) posi(binding, POSI_DESCRIBE).invokeExact(state, sig, kind, flags, empty);
       if (rc != 0) {
         throw new IllegalStateException(
             "PosixSignalOps describe sig=" + sig + " failed, errno=" + capturedErrno(state));
@@ -962,7 +1044,7 @@ public final class PosixSignalOps {
       MemorySegment out = arena.allocate(128);
       out.fill((byte) 0);
       MemorySegment len = arena.allocate(ValueLayout.JAVA_INT);
-      int rc = (int) binding.posi[POSI_MASK_SNAPSHOT].invokeExact(state, out, 128, len);
+      int rc = (int) posi(binding, POSI_MASK_SNAPSHOT).invokeExact(state, out, 128, len);
       if (rc != 0) {
         throw new IllegalStateException(
             "PosixSignalOps maskSnapshot failed, errno=" + capturedErrno(state));
@@ -993,7 +1075,7 @@ public final class PosixSignalOps {
     }
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
-      int rc = (int) binding.posi[POSI_RESTORE].invokeExact(state, sig, kind, flags);
+      int rc = (int) posi(binding, POSI_RESTORE).invokeExact(state, sig, kind, flags);
       if (rc != 0) {
         throw new IllegalStateException(
             "PosixSignalOps restoreDisposition sig=" + sig + " failed, errno="
@@ -1019,7 +1101,7 @@ public final class PosixSignalOps {
     }
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
-      return (long) binding.posi[POSI_LOST_EAGAIN].invokeExact(state);
+      return (long) posi(binding, POSI_LOST_EAGAIN).invokeExact(state);
     } catch (IllegalStateException e) {
       throw e;
     } catch (Throwable t) {
@@ -1039,7 +1121,7 @@ public final class PosixSignalOps {
     }
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(ERRNO_LAYOUT);
-      return (long) binding.posi[POSI_LOST_ERROR].invokeExact(state);
+      return (long) posi(binding, POSI_LOST_ERROR).invokeExact(state);
     } catch (IllegalStateException e) {
       throw e;
     } catch (Throwable t) {

@@ -56,9 +56,12 @@ package ghcjvm.rts;
  * {@link PosixSignalOps} selection needs {@code -Dghcjvm.posi.lib=<absolute
  * libposixsignal path>} (the just-built C library), a prerequisite the five
  * libc/libm lanes do not share; folding it in would break the five-lane
- * fail-fast contract. Startup calls both pairs; nothing is lazy. The drain
- * ({@link SignalIngressDrain}) is selected here but runs only on the pinned
- * owner thread/capability at safe points — selection never starts polling.
+ * fail-fast contract. Startup calls both pairs; selection eagerly
+ * validates every library and symbol (fail-closed) while the expensive
+ * {@code downcallHandle} adapters link lazily on first use (Wave 33H).
+ * The drain ({@link SignalIngressDrain}) is selected here but runs only
+ * on the pinned owner thread/capability at safe points — selection never
+ * starts polling.
  */
 public final class NativeBootstrap {
   private NativeBootstrap() {}

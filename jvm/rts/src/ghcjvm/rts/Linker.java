@@ -2347,11 +2347,21 @@ public final class Linker {
         closureCafs.add(
             new ClosureCafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label, f.shape));
       }
-      List<String> owners = new ArrayList<>(fast.staticOwners.size());
-      for (int owner : fast.staticOwners) {
-        owners.add(wired.moduleAt(owner));
+      // Wave 33H: v4 images carry no static owners (superseded by the
+      // derived static-use homes below), so skip the resolve/sort/copy
+      // work per module when the list is empty; the Plan still observes
+      // the same immutable empty list.
+      List<String> owners;
+      if (fast.staticOwners.isEmpty()) {
+        owners = List.of();
+      } else {
+        List<String> resolved = new ArrayList<>(fast.staticOwners.size());
+        for (int owner : fast.staticOwners) {
+          resolved.add(wired.moduleAt(owner));
+        }
+        resolved.sort(null);
+        owners = List.copyOf(resolved);
       }
-      owners.sort(null);
       WiredImage.Row row = wired.row(module);
       if (row == null) {
         throw new Refused("wired-image: module " + module + " is not in the wired image");
@@ -2458,10 +2468,13 @@ public final class Linker {
     // the user's wave. Homes resolve through the same name index as the
     // import deps; orphan (home-less) statics build unconditionally, so
     // they contribute no edge.
+    // Wave 33H: most modules use no cross-module statics, so allocate
+    // the per-module home sets lazily (null = no edges = empty array).
+    // Every range check still runs fail-closed before any set fill.
     fastStaticUseHomes = new int[table.size()][];
     List<java.util.Set<Integer>> useHomes = new ArrayList<>(table.size());
     for (int i = 0; i < table.size(); i++) {
-      useHomes.add(new java.util.TreeSet<>());
+      useHomes.add(null);
     }
     for (Map.Entry<String, List<Slot>> e : staticSlots.entrySet()) {
       String homeModule = fastStaticHome.get(e.getKey());
@@ -2478,12 +2491,19 @@ public final class Linker {
           throw new Refused("wired-image: static slot owner " + s.module() + " not planned");
         }
         if (!userIdx.equals(homeIdx)) {
-          useHomes.get(userIdx).add(homeIdx);
+          java.util.Set<Integer> set = useHomes.get(userIdx);
+          if (set == null) {
+            set = new java.util.TreeSet<>();
+            useHomes.set(userIdx, set);
+          }
+          set.add(homeIdx);
         }
       }
     }
     for (int i = 0; i < table.size(); i++) {
-      fastStaticUseHomes[i] = useHomes.get(i).stream().mapToInt(Integer::intValue).toArray();
+      java.util.Set<Integer> set = useHomes.get(i);
+      fastStaticUseHomes[i] =
+          set == null ? new int[0] : set.stream().mapToInt(Integer::intValue).toArray();
     }
     fastDirects = List.copyOf(plan.directs);
     // Wave 33D: freeze the integer-indexed side tables. Every table
@@ -3696,6 +3716,37 @@ public final class Linker {
    * the trusted path so the caller falls back to fetch-and-verify.
    */
   private static boolean matchesTrustedSharedBoot(
+      String internalName, WiredImage.Row row, String linkJsonKey) {
+    // Wave 33H: when the test seam owns digests, use the exact Map path
+    // (preserves every Wave 35C seam expectation); otherwise answer from
+    // the zero-allocation binary-search table with zero per-entry
+    // String/byte[32]/map-node allocation.
+    if (WiredImage.sharedBootDigestsForTests != null) {
+      return matchesTrustedSharedBootMap(internalName, row, linkJsonKey);
+    }
+    WiredImage.BootDigestTable table = WiredImage.sharedBootDigestTable();
+    if (table == null || table.isEmpty()) {
+      return false;
+    }
+    if (!table.matchesDigest(internalName + ".class", row.classSha)) {
+      return false;
+    }
+    if (linkJsonKey == null) {
+      return false;
+    }
+    if (!table.matchesDigest(linkJsonKey, row.linkJsonSha)) {
+      return false;
+    }
+    for (int i = 0; i < row.companionSuffixes.size(); i++) {
+      if (!table.matchesDigest(
+          internalName + row.companionSuffixes.get(i) + ".class", row.companionShas.get(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean matchesTrustedSharedBootMap(
       String internalName, WiredImage.Row row, String linkJsonKey) {
     Map<String, byte[]> bootShas = WiredImage.sharedBootDigests();
     if (bootShas.isEmpty()) {

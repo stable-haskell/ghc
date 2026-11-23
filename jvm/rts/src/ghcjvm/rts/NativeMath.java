@@ -236,14 +236,24 @@ public final class NativeMath {
     throw new AssertionError("NativeMath undescribable row: " + row);
   }
 
-  /** All-or-nothing native binding: resolved addresses and downcalls. */
+  /**
+   * Wave 33H lazy native binding: resolved symbol addresses; the
+   * expensive {@code downcallHandle} adapters link on first use (see
+   * {@link #handle}/{@link #linkHandle}). Startup selection ({@link
+   * #bind}) still resolves all 34 symbols eagerly, fail-closed.
+   */
   private static final class Binding {
     final MemorySegment[] addresses;
-    final MethodHandle[] handles;
+    volatile MethodHandle[] handles;
+    final Object handleLock = new Object();
+    /** True once every linked handle used {@code critical(false)}. */
+    volatile boolean allCritical = true;
+    /** Number of handles linked so far (for the mode observation). */
+    volatile int linkedCount;
 
-    Binding(MemorySegment[] addresses, MethodHandle[] handles) {
+    Binding(MemorySegment[] addresses) {
       this.addresses = addresses;
-      this.handles = handles;
+      this.handles = new MethodHandle[TABLE.length];
     }
   }
 
@@ -337,13 +347,18 @@ public final class NativeMath {
     return binding.addresses[index].address();
   }
 
-  // The two restricted calls below (explicit library load + downcall link)
-  // are the entire native surface of this seam; the suppression is scoped
-  // to this method only, and the JVM still requires
-  // --enable-native-access at run time.
+  // The restricted call below (explicit library load) is part of the
+  // native surface of this seam; the downcall link moved to linkHandle
+  // (lazy, on first use). Suppression is scoped to these methods only,
+  // and the JVM still requires --enable-native-access at run time.
+  //
+  // <p>Startup contract: all 34 symbols must resolve here, eagerly, or
+  // selection throws leaving the pure profile in force (fail-closed
+  // exit 5 upstream). Only the downcallHandle adapter construction is
+  // deferred; the per-handle critical/standard mode still resolves
+  // exactly as before, on first use.
   @SuppressWarnings("restricted")
   private static Binding bind() {
-    Linker linker = Linker.nativeLinker();
     SymbolLookup lookup;
     try {
       lookup = SymbolLookup.libraryLookup(LIBRARY_PATH, Arena.global());
@@ -359,8 +374,6 @@ public final class NativeMath {
           e);
     }
     MemorySegment[] addresses = new MemorySegment[TABLE.length];
-    MethodHandle[] handles = new MethodHandle[TABLE.length];
-    boolean critical = true;
     for (int i = 0; i < TABLE.length; i++) {
       String name = NAMES[i];
       MemorySegment symbol = lookup.find(name).orElseThrow(
@@ -368,26 +381,8 @@ public final class NativeMath {
               "NativeMath native-profile selection failed: missing symbol "
                   + name + " in " + LIBRARY_PATH));
       addresses[i] = symbol;
-      try {
-        LinkResult linked = linkCritical(linker, symbol, DESCRIPTORS[i]);
-        handles[i] = linked.handle();
-        if (!linked.critical()) {
-          critical = false;
-        }
-      } catch (IllegalCallerException e) {
-        throw new IllegalStateException(
-            "REFUSED: NativeMath native-profile selection denied while linking "
-                + name + ": " + e,
-            e);
-      } catch (RuntimeException e) {
-        throw new IllegalStateException(
-            "NativeMath native-profile selection failed: cannot link "
-                + name + TABLE_VIEW.get(i).substring(name.length()) + ": " + e,
-            e);
-      }
     }
-    boundDowncallMode = critical ? "critical(false)" : "standard";
-    return new Binding(addresses, handles);
+    return new Binding(addresses);
   }
 
   /** One link attempt: the handle plus whether {@code critical(false)} applied. */
@@ -414,6 +409,40 @@ public final class NativeMath {
     }
   }
 
+  /**
+   * Lazily links (and memoizes) one downcall handle, preserving the
+   * W19-1 critical/standard discipline exactly; thread-safe per handle.
+   * The mode observation ({@link #boundDowncallMode}) resolves once
+   * every handle has linked, exactly as the eager selection recorded.
+   */
+  private static MethodHandle linkHandle(Binding binding, int index, String name) {
+    LinkResult linked;
+    try {
+      linked = linkCritical(
+          Linker.nativeLinker(), binding.addresses[index], DESCRIPTORS[index]);
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: NativeMath native-profile selection denied while linking "
+              + name + ": " + e,
+          e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException(
+          "NativeMath native-profile selection failed: cannot link "
+              + name + TABLE_VIEW.get(index).substring(name.length()) + ": " + e,
+          e);
+    }
+    synchronized (binding.handleLock) {
+      if (!linked.critical()) {
+        binding.allCritical = false;
+      }
+      binding.linkedCount++;
+      if (binding.linkedCount == TABLE.length) {
+        boundDowncallMode = binding.allCritical ? "critical(false)" : "standard";
+      }
+    }
+    return linked.handle();
+  }
+
   private static MethodHandle handle(int index, String facade) {
     Binding binding = nativeBinding;
     if (binding == null) {
@@ -421,7 +450,20 @@ public final class NativeMath {
           "REFUSED: NativeMath " + facade + " requires the native profile;"
               + " pure profile has no libm binding");
     }
-    return binding.handles[index];
+    MethodHandle h = binding.handles[index];
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.handles[index];
+      if (h == null) {
+        h = linkHandle(binding, index, NAMES[index]);
+        MethodHandle[] next = binding.handles.clone();
+        next[index] = h;
+        binding.handles = next;
+      }
+      return h;
+    }
   }
 
   private static IllegalStateException failed(String symbol, Throwable cause) {

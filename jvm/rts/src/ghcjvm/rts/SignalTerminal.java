@@ -222,12 +222,29 @@ final class SignalTerminal {
   private static final long ERRNO_OFF =
       CAPTURE_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
 
-  /** All-or-nothing native binding: downcalls for getpid and kill. */
-  private static final class Binding {
-    final MethodHandle[] handles;
+  /** Frozen getpid/kill symbols in dispatch order. */
+  private static final String[] NAMES = {"getpid", "kill"};
 
-    Binding(MethodHandle[] handles) {
-      this.handles = handles;
+  /** Downcall descriptors in dispatch order. */
+  private static final FunctionDescriptor[] DESCRIPTORS = {
+    FunctionDescriptor.of(ValueLayout.JAVA_INT),
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+  };
+
+  /**
+   * Wave 33H lazy native binding: resolved getpid/kill addresses.
+   * Startup selection resolves both symbols eagerly (fail-closed);
+   * the two {@code downcallHandle} adapters link on first use.
+   */
+  private static final class Binding {
+    final MemorySegment[] addresses;
+    volatile MethodHandle[] handles;
+    final Object handleLock = new Object();
+
+    Binding(MemorySegment[] addresses) {
+      this.addresses = addresses;
+      this.handles = new MethodHandle[NAMES.length];
     }
   }
 
@@ -284,10 +301,16 @@ final class SignalTerminal {
     }
   }
 
-  // The restricted calls below (explicit library lookup + downcall links
-  // with errno capture) are the entire native surface of this seam; the
-  // suppression is scoped to this method only, and the JVM still requires
+  // The restricted call below (explicit library lookup with errno
+  // capture) is part of the native surface of this seam; the downcall
+  // links moved to linkHandle (lazy, on first use). The suppression is
+  // scoped to these methods only, and the JVM still requires
   // --enable-native-access at run time.
+  //
+  // <p>Startup contract: both symbols must resolve here, eagerly, or
+  // selection throws leaving the pure profile in force (fail-closed
+  // exit 5 upstream). Only the downcallHandle adapter construction is
+  // deferred.
   @SuppressWarnings("restricted")
   private static Binding bind(String provider) {
     final SymbolLookup lookup;
@@ -300,36 +323,37 @@ final class SignalTerminal {
               + e,
           e);
     }
-    Linker linker = Linker.nativeLinker();
-    String[] names = {"getpid", "kill"};
-    FunctionDescriptor[] descriptors = {
-      FunctionDescriptor.of(ValueLayout.JAVA_INT),
-      FunctionDescriptor.of(
-          ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
-    };
-    MethodHandle[] handles = new MethodHandle[names.length];
-    for (int i = 0; i < names.length; i++) {
-      final MemorySegment symbol = lookup.find(names[i]).orElse(null);
+    MemorySegment[] addresses = new MemorySegment[NAMES.length];
+    for (int i = 0; i < NAMES.length; i++) {
+      final MemorySegment symbol = lookup.find(NAMES[i]).orElse(null);
       if (symbol == null) {
         throw new IllegalStateException(
             "SignalTerminal native-profile selection failed: provider " + provider
                 + " is missing symbol "
-                + names[i]);
+                + NAMES[i]);
       }
-      try {
-        handles[i] =
-            linker.downcallHandle(
-                symbol, descriptors[i], Linker.Option.captureCallState("errno"));
-      } catch (IllegalCallerException e) {
-        throw new IllegalStateException(
-            "REFUSED: SignalTerminal native-profile selection denied while linking "
-                + names[i]
-                + ": "
-                + e,
-            e);
-      }
+      addresses[i] = symbol;
     }
-    return new Binding(handles);
+    return new Binding(addresses);
+  }
+
+  /** Lazily links (and memoizes) one downcall adapter; thread-safe per lane. */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkHandle(Binding binding, int index) {
+    try {
+      return Linker.nativeLinker()
+          .downcallHandle(
+              binding.addresses[index],
+              DESCRIPTORS[index],
+              Linker.Option.captureCallState("errno"));
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: SignalTerminal native-profile selection denied while linking "
+              + NAMES[index]
+              + ": "
+              + e,
+          e);
+    }
   }
 
   private static MethodHandle handle(int index, String facade) {
@@ -339,7 +363,20 @@ final class SignalTerminal {
           "REFUSED: SignalTerminal " + facade + " requires the native profile;"
               + " pure profile has no getpid/kill binding");
     }
-    return binding.handles[index];
+    MethodHandle h = binding.handles[index];
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.handles[index];
+      if (h == null) {
+        h = linkHandle(binding, index);
+        MethodHandle[] next = binding.handles.clone();
+        next[index] = h;
+        binding.handles = next;
+      }
+      return h;
+    }
   }
 
   private static IllegalStateException failed(String symbol, Throwable cause) {

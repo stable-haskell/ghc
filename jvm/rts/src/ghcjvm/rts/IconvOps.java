@@ -179,13 +179,23 @@ public final class IconvOps {
    */
   private static final long MAX_CODESET_RECORD = 16L * 1024L;
 
-  /** All-or-nothing native binding: downcall handles plus the winning library path. */
+  /**
+   * Wave 33H lazy native binding: resolved symbol addresses plus the
+   * winning library path. Startup selection ({@link #bind}) resolves
+   * every frozen symbol eagerly (fail-closed {@code EXIT_LOAD} on a
+   * missing library or symbol); the expensive {@code downcallHandle}
+   * adapters link on first use ({@link #handle}/{@link #linkHandle}),
+   * so cold launches that never touch iconv pay no adapter cost.
+   */
   private static final class Binding {
-    final MethodHandle[] handles;
+    final MemorySegment[] addresses;
+    volatile MethodHandle[] handles;
+    final Object handleLock = new Object();
     final String library;
 
-    Binding(MethodHandle[] handles, String library) {
-      this.handles = handles;
+    Binding(MemorySegment[] addresses, String library) {
+      this.addresses = addresses;
+      this.handles = new MethodHandle[NAMES.length];
       this.library = library;
     }
   }
@@ -274,13 +284,17 @@ public final class IconvOps {
     }
   }
 
-  // The two restricted calls below (explicit library load + downcall link)
-  // are the entire native surface of this seam; the suppression is scoped
-  // to this method only, and the JVM still requires
-  // --enable-native-access at run time.
+  // The restricted call below (explicit library load) is part of the
+  // native surface of this seam; the downcall link moved to linkHandle
+  // (lazy, on first use). Suppression is scoped to these methods only,
+  // and the JVM still requires --enable-native-access at run time.
+  //
+  // <p>Startup contract: every frozen symbol must resolve here, eagerly,
+  // or selection throws leaving the pure profile in force (fail-closed
+  // exit 5 upstream). Only the downcallHandle adapter construction is
+  // deferred.
   @SuppressWarnings("restricted")
   private static Binding bind() {
-    Linker linker = Linker.nativeLinker();
     RuntimeException last = null;
     for (String candidate : LIBRARY_CANDIDATES) {
       SymbolLookup lookup;
@@ -303,26 +317,30 @@ public final class IconvOps {
       if (!complete) {
         continue;
       }
-      try {
-        MethodHandle[] handles = new MethodHandle[NAMES.length];
-        for (int i = 0; i < NAMES.length; i++) {
-          handles[i] =
-              linker.downcallHandle(
-                  addresses[i], DESCRIPTORS[i], Linker.Option.captureCallState("errno"));
-        }
-        return new Binding(handles, candidate);
-      } catch (IllegalCallerException e) {
-        throw new IllegalStateException(
-            "REFUSED: IconvOps native-profile selection denied while linking: " + e, e);
-      } catch (RuntimeException e) {
-        last = e;
-      }
+      return new Binding(addresses, candidate);
     }
     throw new IllegalStateException(
         "IconvOps native-profile selection failed: no frozen iconv candidate"
             + " provided every symbol"
             + (last == null ? "" : ": " + last),
         last);
+  }
+
+  /** Lazily links (and memoizes) one downcall handle; thread-safe per handle. */
+  @SuppressWarnings("restricted")
+  private static MethodHandle linkHandle(Binding binding, int index) {
+    try {
+      return Linker.nativeLinker()
+          .downcallHandle(
+              binding.addresses[index],
+              DESCRIPTORS[index],
+              Linker.Option.captureCallState("errno"));
+    } catch (IllegalCallerException e) {
+      throw new IllegalStateException(
+          "REFUSED: IconvOps native-profile selection denied while linking: " + e, e);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("IconvOps downcall linking failed: " + e, e);
+    }
   }
 
   private static MethodHandle handle(int index, String facade) {
@@ -332,7 +350,20 @@ public final class IconvOps {
           "REFUSED: IconvOps " + facade + " requires the native profile;"
               + " pure profile has no iconv binding");
     }
-    return binding.handles[index];
+    MethodHandle h = binding.handles[index];
+    if (h != null) {
+      return h;
+    }
+    synchronized (binding.handleLock) {
+      h = binding.handles[index];
+      if (h == null) {
+        h = linkHandle(binding, index);
+        MethodHandle[] next = binding.handles.clone();
+        next[index] = h;
+        binding.handles = next;
+      }
+      return h;
+    }
   }
 
   /**

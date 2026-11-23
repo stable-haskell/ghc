@@ -1658,6 +1658,232 @@ public final class WiredImage {
   }
 
   /**
+   * Wave 33H zero-allocation boot-digest table: the exact {@link
+   * #BOOT_DIGESTS_ENTRY} bytes plus per-entry offsets, parsed once and
+   * queried by UTF-8 byte binary search directly in {@code raw}. The
+   * script sorts entries, so the parse enforces strictly increasing
+   * order (duplicates or unsorted rows refuse); a lookup allocates one
+   * query byte array and never a per-entry {@code String}, {@code
+   * byte[32]}, or map node.
+   */
+  static final class BootDigestTable {
+    private final byte[] raw;
+    private final int[] offsets;
+    private final int count;
+
+    private BootDigestTable(byte[] raw, int[] offsets) {
+      this.raw = raw;
+      this.offsets = offsets;
+      this.count = offsets.length;
+    }
+
+    /** Number of digest rows. */
+    int size() {
+      return count;
+    }
+
+    /** True when the table holds no rows. */
+    boolean isEmpty() {
+      return count == 0;
+    }
+
+    /**
+     * Parse one {@code boot-digests.bin} image, fail-closed: bad magic,
+     * count, name length, truncation, duplicate/unsorted rows, or
+     * trailing bytes all throw. The input array is retained, never
+     * copied; callers must not mutate it afterwards.
+     */
+    static BootDigestTable parse(byte[] raw) throws IOException {
+      if (raw == null || raw.length < 12) {
+        throw new IOException("boot-digests: truncated header");
+      }
+      int pos = 0;
+      long magic = ((long) (raw[pos] & 0xFF) << 56) | ((long) (raw[pos + 1] & 0xFF) << 48)
+          | ((long) (raw[pos + 2] & 0xFF) << 40) | ((long) (raw[pos + 3] & 0xFF) << 32)
+          | ((long) (raw[pos + 4] & 0xFF) << 24) | ((long) (raw[pos + 5] & 0xFF) << 16)
+          | ((long) (raw[pos + 6] & 0xFF) << 8) | (raw[pos + 7] & 0xFF);
+      pos += 8;
+      if (magic != BOOT_DIGESTS_MAGIC) {
+        throw new IOException("boot-digests: bad magic");
+      }
+      int count = ((raw[pos] & 0xFF) << 24) | ((raw[pos + 1] & 0xFF) << 16)
+          | ((raw[pos + 2] & 0xFF) << 8) | (raw[pos + 3] & 0xFF);
+      pos += 4;
+      if (count < 0 || count > 100_000) {
+        throw new IOException("boot-digests: bad count " + count);
+      }
+      int[] offsets = new int[count];
+      int prevOff = -1;
+      for (int i = 0; i < count; i++) {
+        if (pos + 2 > raw.length) {
+          throw new IOException("boot-digests: truncated entry " + i);
+        }
+        int nameLen = ((raw[pos] & 0xFF) << 8) | (raw[pos + 1] & 0xFF);
+        if (pos + 2 + nameLen + 32 > raw.length) {
+          throw new IOException("boot-digests: truncated entry " + i);
+        }
+        offsets[i] = pos;
+        if (prevOff >= 0 && compareEntries(raw, prevOff, raw, pos) >= 0) {
+          throw new IOException("boot-digests: duplicate or unsorted entry " + i);
+        }
+        prevOff = pos;
+        pos += 2 + nameLen + 32;
+      }
+      if (pos != raw.length) {
+        throw new IOException("boot-digests: trailing bytes");
+      }
+      return new BootDigestTable(raw, offsets);
+    }
+
+    /** Unsigned lexicographic compare of two entries' name bytes. */
+    private static int compareEntries(byte[] a, int aOff, byte[] b, int bOff) {
+      int aLen = ((a[aOff] & 0xFF) << 8) | (a[aOff + 1] & 0xFF);
+      int bLen = ((b[bOff] & 0xFF) << 8) | (b[bOff + 1] & 0xFF);
+      int n = Math.min(aLen, bLen);
+      for (int i = 0; i < n; i++) {
+        int x = a[aOff + 2 + i] & 0xFF;
+        int y = b[bOff + 2 + i] & 0xFF;
+        if (x != y) {
+          return x - y;
+        }
+      }
+      return aLen - bLen;
+    }
+
+    /**
+     * True when {@code entryPath} is present and its recorded digest
+     * equals {@code expectedSha256}. A missing entry, a null entry, or
+     * a digest of the wrong length answers false (never throws): the
+     * caller falls back to fetch-and-verify.
+     */
+    boolean matchesDigest(String entryPath, byte[] expectedSha256) {
+      if (entryPath == null || expectedSha256 == null || expectedSha256.length != 32) {
+        return false;
+      }
+      byte[] query = entryPath.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      int lo = 0;
+      int hi = count - 1;
+      while (lo <= hi) {
+        int mid = (lo + hi) >>> 1;
+        int off = offsets[mid];
+        int cmp = compareQuery(query, raw, off);
+        if (cmp == 0) {
+          int nameLen = ((raw[off] & 0xFF) << 8) | (raw[off + 1] & 0xFF);
+          int shaOff = off + 2 + nameLen;
+          for (int i = 0; i < 32; i++) {
+            if (raw[shaOff + i] != expectedSha256[i]) {
+              return false;
+            }
+          }
+          return true;
+        }
+        if (cmp < 0) {
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      return false;
+    }
+
+    /** Unsigned lexicographic compare of a query against one entry's name bytes. */
+    private static int compareQuery(byte[] query, byte[] raw, int off) {
+      int nameLen = ((raw[off] & 0xFF) << 8) | (raw[off + 1] & 0xFF);
+      int n = Math.min(query.length, nameLen);
+      for (int i = 0; i < n; i++) {
+        int x = query[i] & 0xFF;
+        int y = raw[off + 2 + i] & 0xFF;
+        if (x != y) {
+          return x - y;
+        }
+      }
+      return query.length - nameLen;
+    }
+  }
+
+  private static volatile BootDigestTable cachedBootDigestTable;
+
+  /**
+   * Read the raw {@link #BOOT_DIGESTS_ENTRY} bytes visible to {@link
+   * JarMain}'s loader (the shared-JAR entry on Leyden {@code -cp}
+   * launches), falling back to {@link JarMain}'s own code-source JAR.
+   * Returns null when no table is visible. The caller parses once and
+   * caches; this method itself allocates only for the read.
+   */
+  static byte[] readBootDigestsRaw() {
+    try (java.io.InputStream in =
+        JarMain.class.getResourceAsStream("/" + BOOT_DIGESTS_ENTRY)) {
+      if (in != null) {
+        byte[] raw = in.readAllBytes();
+        if (raw.length > 0) {
+          return raw;
+        }
+      }
+    } catch (IOException | RuntimeException e) {
+      // Fall through to the code-source JAR probe below.
+    }
+    java.security.CodeSource cs = JarMain.class.getProtectionDomain().getCodeSource();
+    if (cs == null || cs.getLocation() == null) {
+      return null;
+    }
+    Path root;
+    try {
+      root = Path.of(cs.getLocation().toURI());
+    } catch (java.net.URISyntaxException | RuntimeException e) {
+      return null;
+    }
+    if (!Files.isRegularFile(root)) {
+      return null;
+    }
+    try (java.util.jar.JarFile jf = new java.util.jar.JarFile(root.toFile())) {
+      java.util.jar.JarEntry entry = jf.getJarEntry(BOOT_DIGESTS_ENTRY);
+      if (entry == null) {
+        return null;
+      }
+      try (java.io.InputStream in = jf.getInputStream(entry)) {
+        return in.readAllBytes();
+      }
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Cached zero-allocation shared-boot digest table for Leyden {@code
+   * -cp <shared.jar>:<program.jar>} launches ({@code -Dghcjvm.app.jar}
+   * set). Null when the test seam owns digests (the caller uses the
+   * {@code Map} seam instead), when no app jar is set, or when no table
+   * is visible or parses. A corrupt table is never cached: every call
+   * retries until a valid table appears.
+   */
+  private static boolean hasAppJar() {
+    String appJar = System.getProperty("ghcjvm.app.jar");
+    return appJar != null && !appJar.isEmpty();
+  }
+
+  static BootDigestTable sharedBootDigestTable() {
+    if (sharedBootDigestsForTests != null || !hasAppJar()) {
+      return null;
+    }
+    BootDigestTable hit = cachedBootDigestTable;
+    if (hit != null) {
+      return hit;
+    }
+    byte[] raw = readBootDigestsRaw();
+    if (raw == null || raw.length == 0) {
+      return null;
+    }
+    BootDigestTable parsed;
+    try {
+      parsed = BootDigestTable.parse(raw);
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+    cachedBootDigestTable = parsed;
+    return parsed;
+  }
+
+  /**
    * Cached shared-boot digest table for Leyden {@code -cp <shared.jar>:<program.jar>}
    * launches ({@code -Dghcjvm.app.jar} set). Empty on standalone {@code -jar}
    * or development-directory runs.
@@ -1667,8 +1893,7 @@ public final class WiredImage {
     if (testSeam != null) {
       return testSeam;
     }
-    String appJar = System.getProperty("ghcjvm.app.jar");
-    if (appJar == null || appJar.isEmpty()) {
+    if (!hasAppJar()) {
       return Map.of();
     }
     Map<String, byte[]> hit = cachedSharedBootDigests;
