@@ -184,12 +184,11 @@ final class PureWorkerLowering {
    */
   static final int SIMD_TILE = 1024;
 
-  /**
+  /*
    * W31: leaf self-tail activation-local fuel countdown (committed default).
-   * Every self-tail backedge caches one quantum in an {@code int} JVM local:
-   * the hot backedge pays {@code iinc}/{@code iload}/{@code ifgt} with zero
-   * heap traffic, and the four abort gates are polled only at quantum
-   * exhaustion.
+   * Every self-tail backedge caches one quantum in an int JVM local:
+   * the hot backedge pays iinc/iload/ifgt with zero heap traffic, and the
+   * four abort gates are polled only at quantum exhaustion.
    */
 
   /** W31: number of workers strip-mined into {@code 1024}-iteration tiles. */

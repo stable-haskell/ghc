@@ -314,8 +314,10 @@ public final class ImportDirectLowering {
   }
 
   /**
-   * Live {@code ImportBootstrap} / WHNF-elision gate (W17-int, committed
-   * default). Every {@link Reader}-registered document ({@code 2.0-draft ..
+   * True when the document links through {@code ImportBootstrap} / WHNF elision
+   * (W17-int, committed default).
+   *
+   * <p>Every {@link Reader}-registered document ({@code 2.0-draft ..
    * 2.3-draft}, i.e. {@link #docVersion(Doc)} non-null) links known
    * cross-module {@code $direct} calls through per-callsite {@code
    * invokedynamic ImportBootstrap} and elides provably-WHNF {@code Thunk}
@@ -329,7 +331,6 @@ public final class ImportDirectLowering {
    * oracle (INV-TEST-003). {@link #checkOptFacts} stays strictly
    * 2.3-gated below; 2.0 .. 2.2 JSON schema rules are unchanged.
    */
-  /** True when the document links through {@code ImportBootstrap} / WHNF elision. */
   public static boolean isImportBootstrapDoc(Doc doc) {
     if (docVersion(doc) != null) {
       return true;
