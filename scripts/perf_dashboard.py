@@ -1635,12 +1635,17 @@ BACKENDS: dict[str, dict[str, str]] = {
         "label": "LLVM Phase B", "family": "llvm",
         "color": "#009e73", "dash": "solid",
     },
+    "wasmgc_wasmtime47": {
+        "label": "Wasmtime 47", "family": "wasm",
+        "color": "#cc79a7", "dash": "solid",
+    },
 }
 
 BACKEND_FAMILIES: dict[str, str] = {
     "jvm": "JVM (Temurin / GraalVM)",
     "clr": "CLR (CoreCLR 10 / R2R / NativeAOT)",
     "llvm": "LLVM Phase B",
+    "wasm": "WasmGC (Wasmtime 47)",
 }
 
 # Per-backend summary metric keys recorded on snapshots (warm/cold geomeans
@@ -1656,10 +1661,13 @@ BACKEND_SUMMARY_KEYS = (
     "clr_nativeaot_cold",
     "llvm_phaseb_warm",
     "llvm_phaseb_cold",
+    "wasmgc_wasmtime47_warm",
+    "wasmgc_wasmtime47_cold",
 )
 BACKEND_NOFIB_KEYS = (
     "clr_nofib_summary",
     "llvm_phaseb_nofib_summary",
+    "wasmgc_nofib_summary",
 )
 
 # Canonical runtime tokens accepted per backend in campaign cell JSON.
@@ -1671,6 +1679,10 @@ _BACKEND_RUNTIME_ALIASES: dict[str, tuple[str, ...]] = {
     "clr_r2r": ("clr_r2r", "r2r", "readytorun", "crossgen2"),
     "clr_nativeaot": ("clr_nativeaot", "nativeaot", "clr_aot", "aot"),
     "llvm_phaseb": ("llvm_phaseb", "llvm", "phaseb", "phase-b"),
+    "wasmgc_wasmtime47": (
+        "wasmgc_wasmtime47", "wasmgc", "wasmtime", "wasmtime47",
+        "wasm", "wasm-gc",
+    ),
 }
 
 # Per-cell backend keys: ``{backend}_{warm|cold}_{ratio,ms,native_ms}``.
@@ -1845,7 +1857,8 @@ def snapshot_has_multibackend(snapshot: dict) -> bool:
     """
     for key in ("clr_net10_warm", "clr_net10_cold", "clr_r2r_cold",
                 "clr_nativeaot_warm", "clr_nativeaot_cold",
-                "llvm_phaseb_warm", "llvm_phaseb_cold"):
+                "llvm_phaseb_warm", "llvm_phaseb_cold",
+                "wasmgc_wasmtime47_warm", "wasmgc_wasmtime47_cold"):
         if isinstance(snapshot.get(key), dict):
             return True
     for key in BACKEND_NOFIB_KEYS:
@@ -1857,7 +1870,7 @@ def snapshot_has_multibackend(snapshot: dict) -> bool:
             if not isinstance(entry, dict):
                 continue
             for backend in ("clr_net10", "clr_r2r", "clr_nativeaot",
-                            "llvm_phaseb"):
+                            "llvm_phaseb", "wasmgc_wasmtime47"):
                 keys = _backend_cell_keys(backend)
                 if (entry.get(keys["warm_ratio"]) is not None
                         or entry.get(keys["cold_ratio"]) is not None):
@@ -1866,7 +1879,7 @@ def snapshot_has_multibackend(snapshot: dict) -> bool:
 
 
 def history_has_multibackend(history: dict) -> bool:
-    """True when any snapshot carries CLR/LLVM backend data."""
+    """True when any snapshot carries CLR/LLVM/WasmGC backend data."""
     for snap in history.get("snapshots", []) or []:
         if isinstance(snap, dict) and snapshot_has_multibackend(snap):
             return True
@@ -1895,7 +1908,8 @@ def backend_warm_ratios(
 def matched_head_to_head(
     cells: dict[str, dict],
     backends: tuple[str, ...] = ("temurin", "graalvm", "clr_net10",
-                                 "clr_nativeaot", "llvm_phaseb"),
+                                 "clr_nativeaot", "llvm_phaseb",
+                                 "wasmgc_wasmtime47"),
 ) -> dict[str, dict[str, float | int | None]]:
     """Head-to-head geomeans over the exact cell intersection.
 
@@ -1971,6 +1985,28 @@ def attach_llvm_nofib(
                 "(pass --allow-cross-host to override)"
             )
     snapshot["llvm_phaseb_nofib_summary"] = _build_nofib_summary(nofib_data)
+    return snapshot
+
+
+def attach_wasmgc_nofib(
+    snapshot: dict,
+    nofib_data: dict,
+    allow_cross_host: bool = False,
+) -> dict:
+    """Attach ``wasmgc_nofib_summary`` from byte-identical passes."""
+    if not isinstance(nofib_data, dict):
+        raise ValueError("perf_dashboard: nofib JSON must be an object")
+    if not allow_cross_host:
+        nofib_host = _extract_nofib_host(nofib_data)
+        snap_host = snapshot.get("host")
+        if (nofib_host is not None and isinstance(snap_host, str)
+                and snap_host and nofib_host != snap_host):
+            raise ValueError(
+                "perf_dashboard: refusing cross-host NoFib ingest: nofib "
+                f"host {nofib_host!r} != snapshot host {snap_host!r} "
+                "(pass --allow-cross-host to override)"
+            )
+    snapshot["wasmgc_nofib_summary"] = _build_nofib_summary(nofib_data)
     return snapshot
 
 
@@ -5567,6 +5603,8 @@ _MULTIBACKEND_TREND_SERIES: tuple[tuple[str, str, str, bool], ...] = (
     ("clr_nativeaot_cold", "clr_nativeaot", "NativeAOT cold", True),
     ("llvm_phaseb_warm", "llvm_phaseb", "LLVM Phase B warm", False),
     ("llvm_phaseb_cold", "llvm_phaseb", "LLVM Phase B cold", True),
+    ("wasmgc_wasmtime47_warm", "wasmgc_wasmtime47", "Wasmtime 47 warm", False),
+    ("wasmgc_wasmtime47_cold", "wasmgc_wasmtime47", "Wasmtime 47 cold", True),
 )
 
 
@@ -5784,7 +5822,8 @@ def render_multibackend_table_html(history: dict) -> str:
     if not head:
         return ""
     order = [b for b in ("temurin", "graalvm", "clr_net10",
-                         "clr_nativeaot", "llvm_phaseb") if b in head]
+                         "clr_nativeaot", "llvm_phaseb",
+                         "wasmgc_wasmtime47") if b in head]
     order += [b for b in head if b not in order]
     rows = []
     for backend in order:
@@ -5831,6 +5870,8 @@ def render_multibackend_filter_pills_html(history: dict) -> str:
         'CLR (CoreCLR 10 / R2R / NativeAOT)</label>'
         '<label><input type="checkbox" data-filter-family="llvm" checked> '
         'LLVM Phase B</label>'
+        '<label><input type="checkbox" data-filter-family="wasm" checked> '
+        'WasmGC (Wasmtime 47)</label>'
         '<label><input type="checkbox" data-filter-family="all" checked> '
         'All Backends</label>'
         '</div>'
@@ -5843,7 +5884,7 @@ def render_multibackend_filter_pills_html(history: dict) -> str:
         'var family=box.getAttribute("data-filter-family");'
         'if(family==="all"){boxes.forEach(function(other){'
         'if(other!==box){other.checked=box.checked;}});'
-        '["jvm","clr","llvm"].forEach(function(f){setFamily(f,box.checked);});}'
+        '["jvm","clr","llvm","wasm"].forEach(function(f){setFamily(f,box.checked);});}'
         'else{setFamily(family,box.checked);}});});})();</script>'
     )
 
@@ -5888,13 +5929,13 @@ def render_multibackend_markdown(history: dict) -> str:
     out = ["## Multi-backend summary (shared 1.00x native baseline)", ""]
     header = ("| Snapshot | Temurin warm | GraalVM warm | CoreCLR 10 warm | "
               "CoreCLR 10 cold | R2R cold | NativeAOT warm | "
-              "LLVM Phase B warm |")
-    out += [header, "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+              "LLVM Phase B warm | Wasmtime 47 warm |")
+    out += [header, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for snap in snapshots:
         cols = [f"`{snap.get('id')}`"]
         for key in ("suite_warm", "graalvm_warm", "clr_net10_warm",
                     "clr_net10_cold", "clr_r2r_cold", "clr_nativeaot_warm",
-                    "llvm_phaseb_warm"):
+                    "llvm_phaseb_warm", "wasmgc_wasmtime47_warm"):
             if key == "suite_warm":
                 summary = snap.get("suite_summary") or {}
                 geo = summary.get("geomean_warm_ratio")
@@ -5913,7 +5954,8 @@ def render_multibackend_markdown(history: dict) -> str:
     head = matched_head_to_head(latest.get("cells", {}) or {})
     if head:
         order = [b for b in ("temurin", "graalvm", "clr_net10",
-                             "clr_nativeaot", "llvm_phaseb") if b in head]
+                             "clr_nativeaot", "llvm_phaseb",
+                             "wasmgc_wasmtime47") if b in head]
         order += [b for b in head if b not in order]
         matched_cells = next(iter(head.values()))["matched_cells"]
         out += [f"## Matched-cells head-to-head (`{latest.get('id')}`)",
@@ -6273,6 +6315,8 @@ def _store_backend_summaries(
         warm_key, cold_key = "clr_nativeaot_warm", "clr_nativeaot_cold"
     elif backend == "llvm_phaseb":
         warm_key, cold_key = "llvm_phaseb_warm", "llvm_phaseb_cold"
+    elif backend == "wasmgc_wasmtime47":
+        warm_key, cold_key = "wasmgc_wasmtime47_warm", "wasmgc_wasmtime47_cold"
     else:
         warm_key, cold_key = f"{backend}_warm", f"{backend}_cold"
     snapshot[warm_key] = summary["warm"]
@@ -6328,6 +6372,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ingest-llvm-nofib-json", type=Path, default=None,
                         help="ingest LLVM Phase B NoFib JSON into "
                         "snapshot['llvm_phaseb_nofib_summary']")
+    parser.add_argument("--ingest-wasm-bench-json", type=Path, action="append",
+                        default=[],
+                        help="ingest WasmGC (Wasmtime 47) campaign JSON "
+                        "(runtime wasmgc_wasmtime47/wasmgc/wasmtime); merges "
+                        "per-cell wasmgc_wasmtime47 ratios without touching "
+                        "JVM cells")
+    parser.add_argument("--ingest-wasm-nofib-json", type=Path, default=None,
+                        help="ingest WasmGC (Wasmtime 47) NoFib JSON into "
+                        "snapshot['wasmgc_nofib_summary']")
     parser.add_argument("--allow-partial-tier", action="store_true", default=False,
                         help="allow longitudinal --ingest-bench-json with a "
                         "partial --tier 1,2,3 summary (default rejects: "
@@ -6567,7 +6620,9 @@ def main(argv: list[str] | None = None) -> int:
                     "clr_net10_warm", "clr_net10_cold", "clr_r2r_cold",
                     "clr_nativeaot_warm", "clr_nativeaot_cold",
                     "llvm_phaseb_warm", "llvm_phaseb_cold",
-                    "clr_nofib_summary", "llvm_phaseb_nofib_summary"):
+                    "wasmgc_wasmtime47_warm", "wasmgc_wasmtime47_cold",
+                    "clr_nofib_summary", "llvm_phaseb_nofib_summary",
+                    "wasmgc_nofib_summary"):
                 if _bkey in existing and _bkey not in snapshot:
                     snapshot[_bkey] = existing[_bkey]
             if "graalvm_warm" in existing and not (graal_warm or graal_cold):
@@ -6584,7 +6639,8 @@ def main(argv: list[str] | None = None) -> int:
                 if not isinstance(_entry, dict):
                     continue
                 for _backend in ("graalvm", "clr_net10", "clr_r2r",
-                                "clr_nativeaot", "llvm_phaseb"):
+                                "clr_nativeaot", "llvm_phaseb",
+                                "wasmgc_wasmtime47"):
                     _keys = _backend_cell_keys(_backend)
                     for _slot in _keys.values():
                         if (_slot in _existing_entry
@@ -6746,6 +6802,7 @@ def main(argv: list[str] | None = None) -> int:
         ("clr-aot", args.ingest_clr_aot_bench_json, ["clr_nativeaot",
                                                     "clr_r2r"]),
         ("llvm", args.ingest_llvm_bench_json, ["llvm_phaseb"]),
+        ("wasm", args.ingest_wasm_bench_json, ["wasmgc_wasmtime47"]),
     ]
     if any(paths for _, paths, _ in backend_ingest_plan):
         if args.id is None:
@@ -6972,6 +7029,8 @@ def main(argv: list[str] | None = None) -> int:
          attach_clr_nofib, "clr"),
         ("--ingest-llvm-nofib-json", args.ingest_llvm_nofib_json,
          attach_llvm_nofib, "llvm"),
+        ("--ingest-wasm-nofib-json", args.ingest_wasm_nofib_json,
+         attach_wasmgc_nofib, "wasm"),
     ):
         if _nofib_path is None:
             continue

@@ -101,11 +101,12 @@ class BackendRegistryTests(unittest.TestCase):
 
     def test_backends_cover_all_four_families(self) -> None:
         for backend in ("temurin", "graalvm", "clr_net10", "clr_r2r",
-                        "clr_nativeaot", "llvm_phaseb"):
+                        "clr_nativeaot", "llvm_phaseb",
+                        "wasmgc_wasmtime47"):
             self.assertIn(backend, dash.BACKENDS)
             desc = dash.BACKENDS[backend]
             self.assertTrue(desc["label"])
-            self.assertIn(desc["family"], ("jvm", "clr", "llvm"))
+            self.assertIn(desc["family"], ("jvm", "clr", "llvm", "wasm"))
             self.assertTrue(desc["color"].startswith("#"))
             self.assertIn(desc["dash"], ("solid", "dashed"))
 
@@ -670,6 +671,48 @@ class BackendReingestTests(unittest.TestCase):
                 snap["cells"]["fib:default"]["clr_net10_warm_ratio"], 3.0)
             self.assertAlmostEqual(
                 snap["clr_net10_warm"]["geomean_ratio"], 3.0)
+
+    def test_wasmtime_bench_and_nofib_ingest_and_render(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            md_out = tmp_path / "dash.md"
+            html_out = tmp_path / "dash.html"
+            jvm = [_bench_entry("fib", "warm-jit", "temurin", 1.3),
+                   _bench_entry("fib", "cold-e2e", "temurin", 6.5)]
+            wasm = [_bench_entry("fib", "warm-jit", "wasmgc_wasmtime47", 1.8),
+                    _bench_entry("fib", "cold-e2e", "wasmtime", 2.4)]
+            nofib_path = tmp_path / "wasm-nofib.json"
+            nofib_path.write_text(json.dumps(_nofib_payload(4, 5)), encoding="utf-8")
+            self.assertEqual(dash.main([
+                "--history", str(history_path),
+                "--ingest-bench-json",
+                str(_write_cells(tmp_path, "j.json", jvm)),
+                "--id", "2026-11-23-wasm-smoke",
+            ]), 0)
+            self.assertEqual(dash.main([
+                "--history", str(history_path),
+                "--ingest-wasm-bench-json",
+                str(_write_cells(tmp_path, "w.json", wasm)),
+                "--ingest-wasm-nofib-json", str(nofib_path),
+                "--id", "2026-11-23-wasm-smoke",
+                "--allow-partial-backend-cells",
+                "--render",
+                "--md-out", str(md_out),
+                "--html-out", str(html_out),
+            ]), 0)
+            snap = dash.load_history(history_path)["snapshots"][0]
+            self.assertAlmostEqual(
+                snap["wasmgc_wasmtime47_warm"]["geomean_ratio"], 1.8)
+            self.assertAlmostEqual(
+                snap["wasmgc_wasmtime47_cold"]["geomean_ratio"], 2.4)
+            self.assertEqual(snap["wasmgc_nofib_summary"]["passed"], 4)
+            html = html_out.read_text(encoding="utf-8")
+            md = md_out.read_text(encoding="utf-8")
+            self.assertIn("Wasmtime 47 warm: 1.80x (1/39 benchmarks)", html)
+            self.assertIn("Wasmtime 47 cold: 2.40x (1/39 benchmarks)", html)
+            self.assertIn('data-filter-family="wasm"', html)
+            self.assertIn("Wasmtime 47 warm", md)
 
 
 if __name__ == "__main__":
