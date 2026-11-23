@@ -143,6 +143,17 @@ public final class StmTxn {
   private Map<TVar, TVar.Snapshot> overflowReads;
   private Map<TVar, Object> overflowWrites;
   private List<TVar> overflowOrder;
+  /**
+   * Wave 29AK reusable flat-sort scratch for 5-8 TVar commits (see {@link
+   * #finishInner}). Lazily allocated on the first 5-8 TVar commit of this
+   * pooled root, then reused across commits: the old per-commit {@code new
+   * TVar[8]} paid one TLAB array per 5-8 TVar transaction. Fiber-private
+   * (roots are pooled per fiber; nested children never touch the flat path),
+   * single-threaded like the log itself, so no synchronization is needed.
+   * Slots are cleared on every exit (commit, overflow fallback, or throw) so
+   * a pooled transaction never retains TVar references (INV-HEAP-002).
+   */
+  private TVar[] flatScratch;
   private boolean retryRequested;
   /** Inconsistent nested observations condemn this transaction and its ancestors. */
   private boolean condemned;
@@ -236,6 +247,25 @@ public final class StmTxn {
   }
 
   /**
+   * Wave 29AK test seam: true when the reusable 5-8 TVar flat scratch
+   * currently retains a {@link TVar} reference. Production commits clear the
+   * scratch on every exit, so a pooled transaction observes {@code false}
+   * here after {@link #finish}; a {@code true} observation proves a pooled
+   * retention leak (INV-HEAP-002).
+   */
+  boolean flatScratchRetainedForTest() {
+    if (flatScratch == null) {
+      return false;
+    }
+    for (TVar tv : flatScratch) {
+      if (tv != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Reset this transaction to an empty root log over {@code trace}
    * (W17-4 pooling). The parent chain is untouched: only parentless roots
    * are ever pooled.
@@ -294,6 +324,11 @@ public final class StmTxn {
     overflowReads = null;
     overflowWrites = null;
     overflowOrder = null;
+    if (flatScratch != null) {
+      for (int i = 0; i < flatScratch.length; i++) {
+        flatScratch[i] = null;
+      }
+    }
     retryRequested = false;
     condemned = false;
   }
@@ -346,6 +381,11 @@ public final class StmTxn {
     overflowReads = null;
     overflowWrites = null;
     overflowOrder = null;
+    if (flatScratch != null) {
+      for (int i = 0; i < flatScratch.length; i++) {
+        flatScratch[i] = null;
+      }
+    }
     retryRequested = false;
     condemned = false;
   }
@@ -1318,8 +1358,9 @@ public final class StmTxn {
    * transactions): same ordered locking, optimistic revalidation, write
    * application (payload-before-version) and deferred-wake protocol as
    * {@link #commitUnderLocks}, without the union-set/lock-order
-   * allocations. The array is a commit-local (never escapes, no release
-   * protocol, no pooled retention: INV-HEAP-002 holds by construction).
+   * allocations. The array is the caller-owned reusable scratch (see {@link
+   * #finishInner}): it never escapes this commit, and the caller clears it
+   * on every exit, so no pooled retention outlives the commit (INV-HEAP-002).
    */
   private Outcome commitUnderLocksFlat(Fiber fiber, TVar[] order, int n) {
     // W35B v2 (Gate-2): optimistic pre-lock validation, gated on the
@@ -1470,18 +1511,36 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return finishInline(fiber);
     }
-    // W35B v2 (Gate-2): 5-8 TVar transactions commit over a plain local
-    // flat array (linear scan + insertion sort on lockOrderId) without the
-    // IdentityHashMap/ArrayList union-set/lock-order allocations. The W35B
-    // ThreadLocal sort scratch is gone: on virtual-thread carriers
-    // ThreadLocal.get() hashes into a per-virtual-thread map and defeats
-    // escape analysis. A TLAB-allocated 8-element local is cheaper, never
-    // migrates across carriers, and cannot leak (no release protocol);
-    // larger transactions keep the exact general path.
-    TVar[] flat = new TVar[FLAT_SORT_CAP];
+    // Wave 29AK: 5-8 TVar transactions commit over the reusable fiber-private
+    // flat scratch (linear scan + insertion sort on lockOrderId) without the
+    // IdentityHashMap/ArrayList union-set/lock-order allocations and without
+    // the old per-commit TLAB 8-element array. The W35B ThreadLocal sort
+    // scratch is gone: on virtual-thread carriers ThreadLocal.get() hashes
+    // into a per-virtual-thread map and defeats escape analysis. The scratch
+    // travels with this pooled root (never shared across fibers, never
+    // re-entered mid-commit) and is cleared on every exit, so pooled
+    // retention stays empty (INV-HEAP-002); larger transactions keep the
+    // exact general path.
+    TVar[] flat = flatScratch;
+    if (flat == null) {
+      flat = new TVar[FLAT_SORT_CAP];
+      flatScratch = flat;
+    }
     int n = lockOrderFlat(flat);
     if (n >= 0) {
-      return commitUnderLocksFlat(fiber, flat, n);
+      try {
+        return commitUnderLocksFlat(fiber, flat, n);
+      } finally {
+        for (int i = 0; i < n; i++) {
+          flat[i] = null;
+        }
+      }
+    }
+    // Over 8 distinct TVars: lockOrderFlat may hold partial references, so
+    // scrub the whole scratch before the general path (same release the old
+    // commit-local array had by construction).
+    for (int i = 0; i < flat.length; i++) {
+      flat[i] = null;
     }
     List<TVar> locked = lockOrder();
     // W29F: the deferred list is allocated lazily inside commitUnderLocks

@@ -1822,11 +1822,11 @@ public final class MVar implements Blocker {
     Object token = w.edge;
     Scheduler sched = fiber.scheduler;
     if (sched != null) {
-      // W35B v2 (Gate-2): single-lock post — the bypass gate and the inbox
-      // fallback run inside ONE RtsLock acquisition (the old two-lock split
-      // acquired RtsLock twice on every -N4 wake since caps.size() == 4
-      // always failed the single-cap gate). Zero allocation on the bypass.
-      sched.postHandoffWake(fiber, token);
+      // Wave 29AK: every caller of postWake (putIntoEmptyLocked,
+      // wakePutterLocked, wakeAll) already holds RtsLock.LOCK, so fuse the
+      // wake directly into that same lock section with zero holdsLock VM call
+      // and zero nested monitor re-entry.
+      sched.postHandoffWakeLocked(fiber, token);
     } else {
       fiber.blockedOn = null;
       fiber.waitToken = null;

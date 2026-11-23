@@ -732,6 +732,16 @@ public final class ByteArrayOps {
 
   private static int elem(long i, int width) {
     // Refuse silent wrap of index×width (BA-8 / AR-7 sibling).
+    // Wave 29AK: hot atomic lanes pass small non-negative element indices
+    // (primop loops over 1-element cells use index 0 with width 4 or 8).
+    // When the product provably fits in an int, one multiply delivers the
+    // exact multiplyExact+toIntExact result with no overflow possible and no
+    // exception path: i < 2^28 with width 4 or 8 gives i*width < 2^31.
+    // Every other input (negative, huge, or odd width) keeps the exact path
+    // below with identical exceptions.
+    if (i >= 0 && i < (1L << 28) && (width == 4 || width == 8)) {
+      return (int) (i * width);
+    }
     long off;
     try {
       off = Math.multiplyExact(i, (long) width);

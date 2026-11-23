@@ -1767,38 +1767,53 @@ public final class Scheduler implements Waker {
       throw new NullPointerException("postHandoffWake");
     }
     synchronized (RtsLock.LOCK) {
-      int id = fiber.capId;
-      if (id < 0 || id >= caps.size()) {
-        throw new IllegalArgumentException("postHandoffWake: bad capId " + id);
+      postHandoffWakeLocked(fiber, token);
+    }
+  }
+
+  /**
+   * Wave 29AK single-cap fused hand-off wake. Identical gate and effects to
+   * {@link #postHandoffWake}, but the caller already holds {@link
+   * RtsLock#LOCK} (every {@code MVar} slow-path hand-off does: the
+   * put/take-into-empty section nests the per-{@code MVar} monitor inside
+   * the global lock), so no second acquisition is owed: the
+   * put/take hand-off and its wake apply inside ONE lock section instead of
+   * two nested reentrant trips. Multi-capability behavior is unchanged: the
+   * gate fails on {@code caps.size() != 1} and every effect below runs under
+   * the same lock the wrapper would have taken.
+   */
+  void postHandoffWakeLocked(Fiber fiber, Object token) {
+    int id = fiber.capId;
+    if (id < 0 || id >= caps.size()) {
+      throw new IllegalArgumentException("postHandoffWake: bad capId " + id);
+    }
+    Capability c = caps.get(id);
+    if (!recordTrace
+        && caps.size() == 1
+        && RtsSwitchPoints.isSingleCapability()
+        && (fastRuntimeAtInit || isFastRuntime())
+        && c.carrier == Thread.currentThread()
+        && c.dispatchingFiber != null
+        && c.inbox.isEmpty()
+        && !c.inboxPending
+        && pendingMigrationCount == 0
+        && fiber.state == FiberState.BLOCKED
+        && fiber.waitToken == token
+        && fiber.blockedOn instanceof MVar) {
+      if (token instanceof WaitEdge edge) {
+        edge.tryAwake();
       }
-      Capability c = caps.get(id);
-      if (!recordTrace
-          && caps.size() == 1
-          && RtsSwitchPoints.isSingleCapability()
-          && (fastRuntimeAtInit || isFastRuntime())
-          && c.carrier == Thread.currentThread()
-          && c.dispatchingFiber != null
-          && c.inbox.isEmpty()
-          && !c.inboxPending
-          && pendingMigrationCount == 0
-          && fiber.state == FiberState.BLOCKED
-          && fiber.waitToken == token
-          && fiber.blockedOn instanceof MVar) {
-        if (token instanceof WaitEdge edge) {
-          edge.tryAwake();
-        }
-        Object blocker = fiber.blockedOn;
-        fiber.blockedOn = null;
-        fiber.waitToken = null;
-        fiber.state = FiberState.READY;
-        unlinkThrowToWaiter(blocker, fiber);
-        enqueueLocked(fiber);
-        return;
-      }
-      c.inbox.addLast(new MessageHandOffComplete(fiber, token, MVar.HANDOFF_SLOT_ZERO));
-      if (recordTrace) {
-        trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
-      }
+      Object blocker = fiber.blockedOn;
+      fiber.blockedOn = null;
+      fiber.waitToken = null;
+      fiber.state = FiberState.READY;
+      unlinkThrowToWaiter(blocker, fiber);
+      enqueueLocked(fiber);
+      return;
+    }
+    c.inbox.addLast(new MessageHandOffComplete(fiber, token, MVar.HANDOFF_SLOT_ZERO));
+    if (recordTrace) {
+      trace.add("post " + MessageHandOffComplete.class.getSimpleName() + " " + fiber.id);
     }
   }
 
