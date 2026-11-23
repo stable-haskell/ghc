@@ -3199,23 +3199,39 @@ cMultiPrimOp name args reps st = do
           (arrayOps, arraySlot, stA) = boxArgsToArray defaults stM
       (carrierOps, stB) <- wrapCarrier (toInteger (length typesM)) arraySlot stA
       Right (VRef, discardVals splitM ++ arrayOps ++ carrierOps, stB)
-    intDivMod unsigned splitM _ stM = case splitM of
-      [(haveA, oA), (haveB, oB)] ->
-        let (qTmp, stA) = freshTemp VLong stM
-            (rTmp, stB) = freshTemp VLong stA
-            divOp = if unsigned
-              then OInvokeStatic "java/lang/Long" "divideUnsigned" "(JJ)J"
-              else OLongDiv
-            remOp = if unsigned
-              then OInvokeStatic "java/lang/Long" "remainderUnsigned" "(JJ)J"
-              else OLongRem
-            evalQ = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [divOp, OStoreLong qTmp]
-            evalR = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [remOp, OStoreLong rTmp]
-            boxed = [(VLong, [OLoadLong qTmp]), (VLong, [OLoadLong rTmp])]
-            (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
-        in do
-          (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
-          Right (VRef, evalQ ++ evalR ++ arrayOps ++ carrierOps, stD)
+    intDivMod unsigned splitM typesM stM = case splitM of
+      [(haveA, oA), (haveB, oB)]
+        -- Int-lane results (notably @quotRemInt#@) divide in 32-bit
+        -- @int@: the unboxed-tuple consumer unboxes each carrier
+        -- field to the binder reps, so the carrier must box exactly
+        -- what the consumer unboxes. A @Long@ carrier under @int@
+        -- binders fails at runtime (@Long cannot be cast to Integer@).
+        | all (== VInt) typesM ->
+            let (qTmp, stA) = freshTemp VInt stM
+                (rTmp, stB) = freshTemp VInt stA
+                evalQ = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OIDiv, OStoreInt qTmp]
+                evalR = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OIRem, OStoreInt rTmp]
+                boxed = [(VInt, [OLoadInt qTmp]), (VInt, [OLoadInt rTmp])]
+                (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
+            in do
+              (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
+              Right (VRef, evalQ ++ evalR ++ arrayOps ++ carrierOps, stD)
+        | otherwise ->
+            let (qTmp, stA) = freshTemp VLong stM
+                (rTmp, stB) = freshTemp VLong stA
+                divOp = if unsigned
+                  then OInvokeStatic "java/lang/Long" "divideUnsigned" "(JJ)J"
+                  else OLongDiv
+                remOp = if unsigned
+                  then OInvokeStatic "java/lang/Long" "remainderUnsigned" "(JJ)J"
+                  else OLongRem
+                evalQ = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [divOp, OStoreLong qTmp]
+                evalR = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [remOp, OStoreLong rTmp]
+                boxed = [(VLong, [OLoadLong qTmp]), (VLong, [OLoadLong rTmp])]
+                (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
+            in do
+              (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
+              Right (VRef, evalQ ++ evalR ++ arrayOps ++ carrierOps, stD)
       _ -> multiStub splitM (map repType reps) stM
     wrapCarrier arityM arraySlot stM
       | arityM >= 2 && arityM <= 4 = case tupleCarrier arityM of
