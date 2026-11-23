@@ -128,7 +128,7 @@ baseCtorCall = [ILdArg 0, ICall objCtorSite]
 -- @maxstack@ pin (the writer computes the depth itself).
 mkMethod :: String -> CilType -> [(String, CilType)] -> Bool -> [CilInstr] -> CilMethod
 mkMethod name ret params isStatic body =
-  CilMethod name ret params isStatic True False True [] Nothing body
+  CilMethod name ret params isStatic True False True [] Nothing body Nothing
 
 -- | Build a sealed (or abstract) public class extending
 -- @System.Object@ with no fields beyond those given.
@@ -620,7 +620,7 @@ byteArrayCtor = CallSite byteArrayRef ".ctor" True [] TVoid [TInt32]
 mkStaticLocals :: String -> CilType -> [(String, CilType)] -> [CilLocal]
   -> [CilInstr] -> CilMethod
 mkStaticLocals name ret params locals body =
-  CilMethod name ret params True True False True locals Nothing body
+  CilMethod name ret params True True False True locals Nothing body Nothing
 
 -- | @ByteArray#@\/@MutableByteArray#@ backing store: one @object[]@
 -- slot per 8-byte word holding a boxed @int64@ (so every access uses

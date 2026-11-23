@@ -27,10 +27,14 @@
 --   'CilTypeDef' or 'CilMethod'); generic /instantiation/ is fully
 --   supported via 'TGenericInst' (TypeSpec) and generic call sites
 --   (MethodSpec with 'TMVar' placeholders).
--- * No unsigned scalar element types (@uint32@/@uint64@/@native uint@):
---   use 'TInt32'/'TInt64' with the unsigned CIL operators.
--- * No P/Invoke, explicit layout, or custom-attribute surface beyond
---   what 'CilDllWriter' emits for the assembly itself.
+-- * No unsigned 32/64-bit scalar element types (@uint32@/@uint64@/
+--   @native uint@): use 'TInt32'/'TInt64' with the unsigned CIL
+--   operators. 'TUInt8' exists for genuine 1-byte array storage
+--   (@ELEMENT_TYPE_U1@).
+-- * No explicit layout or general custom-attribute surface beyond what
+--   'CilDllWriter' emits for the assembly itself. Managed P/Invoke
+--   declarations ('CilPInvoke', @ImplMap@/@ModuleRef@) are supported for
+--   allowlisted leaf downcalls; general marshaling is out of scope.
 module CilAst
   ( CilVersion (..)
   , version0000
@@ -47,9 +51,20 @@ module CilAst
   , sysInterlocked
   , sysVolatile
   , sysThread
+  , net10Ref
+  , rtObject
+  , rtString
+  , rtByte
+  , rtException
+  , rtStopwatch
+  , rtConsole
+  , rtDllImportAttr
+  , rtSuppressGCTransitionAttr
+  , rtTitleAttr
   , CilType (..)
   , isVoidType
   , CilField (..)
+  , CilPInvoke (..)
   , CilMethod (..)
   , CilLocal (..)
   , CallSite (..)
@@ -151,6 +166,54 @@ sysVolatile = mscorlibRef "System.Threading" "Volatile"
 sysThread :: CilTypeRef
 sysThread = mscorlibRef "System.Threading" "Thread"
 
+-- | Build a .NET 10 framework type reference: @[System.Runtime]@ owns
+-- most core types (resolved via type forwarders at load), while
+-- @[System.Console]@ owns 'System.Console'.
+net10Ref :: String -> String -> String -> CilTypeRef
+net10Ref asm ns name = CilTypeRef (Just asm) ns name
+
+-- | @[System.Runtime]System.Object@.
+rtObject :: CilTypeRef
+rtObject = net10Ref "System.Runtime" "System" "Object"
+
+-- | @[System.Runtime]System.String@.
+rtString :: CilTypeRef
+rtString = net10Ref "System.Runtime" "System" "String"
+
+-- | @[System.Runtime]System.Byte@ (token type for 'TUInt8' arrays).
+rtByte :: CilTypeRef
+rtByte = net10Ref "System.Runtime" "System" "Byte"
+
+-- | @[System.Runtime]System.Exception@.
+rtException :: CilTypeRef
+rtException = net10Ref "System.Runtime" "System" "Exception"
+
+-- | @[System.Runtime]System.Diagnostics.Stopwatch@.
+rtStopwatch :: CilTypeRef
+rtStopwatch = net10Ref "System.Runtime" "System.Diagnostics" "Stopwatch"
+
+-- | @[System.Console]System.Console@.
+rtConsole :: CilTypeRef
+rtConsole = net10Ref "System.Console" "System" "Console"
+
+-- | @[System.Runtime]System.Runtime.InteropServices.DllImportAttribute@.
+rtDllImportAttr :: CilTypeRef
+rtDllImportAttr =
+  net10Ref "System.Runtime" "System.Runtime.InteropServices" "DllImportAttribute"
+
+-- | @[System.Runtime]System.Runtime.InteropServices.SuppressGCTransitionAttribute@.
+rtSuppressGCTransitionAttr :: CilTypeRef
+rtSuppressGCTransitionAttr =
+  net10Ref "System.Runtime" "System.Runtime.InteropServices"
+    "SuppressGCTransitionAttribute"
+
+-- | @[System.Runtime]System.Reflection.AssemblyTitleAttribute@: the
+-- .NET 10 title-attribute parent for 'System.Runtime'-based assemblies
+-- (type-forwarded at load like the other core types).
+rtTitleAttr :: CilTypeRef
+rtTitleAttr =
+  net10Ref "System.Runtime" "System.Reflection" "AssemblyTitleAttribute"
+
 -- | Closed set of CIL types for signatures, locals and operands.
 -- Maps to ECMA-335 ELEMENT_TYPE codes in 'CilBlobSig'.
 data CilType
@@ -161,6 +224,7 @@ data CilType
   | TFloat64
   | TBool
   | TChar
+  | TUInt8
   | TString
   | TObject
   | TClass CilTypeRef
@@ -185,9 +249,21 @@ data CilField = CilField
   , fldInitOnly :: Bool
   } deriving (Eq, Show)
 
+-- | An unmanaged-leaf downcall descriptor for a static method. The
+-- method carries no CIL body; the writer emits a @PInvokeImpl@ MethodDef
+-- row plus @ModuleRef@/@ImplMap@ rows and the @DllImport@/
+-- @SuppressGCTransition@ custom attributes. @piFlags@ holds the
+-- ECMA-335 II.23.1.8 @PInvokeMap@ bits (charset + calling convention).
+data CilPInvoke = CilPInvoke
+  { piModule :: String
+  , piEntry :: String
+  , piFlags :: Word32
+  } deriving (Eq, Ord, Show)
+
 -- | A method: signature, locals, and the instruction list.
 -- 'metMaxStack' optionally pins the expected evaluation-stack depth;
 -- the writer always computes it and refuses on mismatch.
+-- 'metPInvoke' marks an unmanaged-leaf downcall (no body is emitted).
 data CilMethod = CilMethod
   { metName :: String
   , metReturn :: CilType
@@ -199,6 +275,7 @@ data CilMethod = CilMethod
   , metLocals :: [CilLocal]
   , metMaxStack :: Maybe Int
   , metBody :: [CilInstr]
+  , metPInvoke :: Maybe CilPInvoke
   } deriving (Eq, Show)
 
 -- | A method local: type plus the ECMA-335 PINNED modifier bit.

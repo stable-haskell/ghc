@@ -84,6 +84,12 @@ import CilAst
   , sysVolatile
   , version0000
   )
+import CilBlobSig
+  ( TypeRefResolver
+  , TypeRefUnresolver
+  , decodeTypeSig
+  , encodeTypeSig
+  )
 import CilDllWriter (writeDll, writeRuntimeConfig)
 import PeCliVerifier
   ( CliHeaderInfo (..)
@@ -1881,7 +1887,7 @@ downSite = CallSite selfType "DownSum" False [] TInt32 [TInt32]
 -- | A static method with no locals and no pinned max stack.
 plainMethod :: String -> CilType -> [(String, CilType)] -> [CilInstr] -> CilMethod
 plainMethod name ret params body = CilMethod
-  name ret params True True False True [] Nothing body
+  name ret params True True False True [] Nothing body Nothing
 
 -- | Local reference to the hand-built box type.
 boxRef :: CilTypeRef
@@ -1914,7 +1920,8 @@ selfTestAsm = CilAssembly "OracleSelfTest" version0000 [td, boxDef] Nothing
       [CilField "v" TInt32 False True False]
       [CilMethod ".ctor" TVoid [("v", TInt32)] False True False
         True [] Nothing
-        [ILdArg 0, ICall objBase, ILdArg 0, ILdArg 1, IStFld boxFld, IRet]]
+        [ILdArg 0, ICall objBase, ILdArg 0, ILdArg 1, IStFld boxFld, IRet]
+        Nothing]
     mBoxed = plainMethod "Boxed42" TInt32 []
       [ILdcI4 42, INewObj boxCtor, IIsInst boxCls, ICastClass boxCls,
         ILdFld boxFld, IRet]
@@ -1997,6 +2004,33 @@ legRuntimeConfig =
   in if "net10.0" `isInfixOf` content
     then pass "runtimeconfig" ("tfm net10.0 present: " ++ show content)
     else failLeg "runtimeconfig" ("missing net10.0: " ++ show content)
+
+-- | ELEMENT_TYPE codes per ECMA-335 II.23.1.16: @OBJECT@ is 0x1C and
+-- @SZARRAY@ is 0x1D (a stale writer table once emitted 0x1B\/0x1C,
+-- which CoreCLR 10 loads but 'verifyDll' rejects). Pins the exact
+-- bytes plus the decode round trip.
+legElementTypes :: IO Status
+legElementTypes =
+  let resolve :: TypeRefResolver
+      resolve _ = Left "element-type-codes: no TypeRefs in this leg"
+      unresolve :: TypeRefUnresolver
+      unresolve _ = Left "element-type-codes: no TypeDefs in this leg"
+  in case ( encodeTypeSig resolve TObject
+          , encodeTypeSig resolve (TSzArray TInt32)
+          ) of
+    (Right [0x1C], Right [0x1D, 0x08]) ->
+      case ( decodeTypeSig unresolve [0x1C]
+           , decodeTypeSig unresolve [0x1D, 0x08]
+           ) of
+        (Right (TObject, []), Right (TSzArray TInt32, [])) ->
+          pass "element-type-codes"
+            "OBJECT=[0x1C] SZARRAY(int32)=[0x1D,0x08] round trip"
+        (gotObject, gotArray) ->
+          failLeg "element-type-codes"
+            ("decode mismatch: " ++ show (gotObject, gotArray))
+    (gotObject, gotArray) ->
+      failLeg "element-type-codes"
+        ("encode mismatch: " ++ show (gotObject, gotArray))
 
 -- | Write determinism: the same assembly twice is byte-identical.
 legDeterminismSelf :: IO Status
@@ -3193,6 +3227,7 @@ main = do
   r1 <- runLeg "oracle-selftest" legSelfTest
   r2 <- runLeg "verifier-negatives" legNegatives
   r3 <- runLeg "runtimeconfig" legRuntimeConfig
+  r3b <- runLeg "element-type-codes" legElementTypes
   r4 <- runLeg "determinism" legDeterminismSelf
   r5 <- runLeg "rts-assembly" legRts
   r5b <- runLeg "rts-phase2b" legRtsPhase2b
@@ -3203,7 +3238,7 @@ main = do
   r12 <- runLeg "boot-probe" legBootProbe
   r13 <- runLeg "boot-207-dll" (legBoot207 cfg)
   let results =
-        [r1, r2, r3, r4, r5, r5b, r6, r7, r8, r9, r10, r10b, r11, r12, r13]
+        [r1, r2, r3, r3b, r4, r5, r5b, r6, r7, r8, r9, r10, r10b, r11, r12, r13]
       fails = length [() | Fail <- results]
       passes = length [() | Pass <- results]
       skips = length [() | Skip <- results]

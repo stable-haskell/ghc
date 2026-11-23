@@ -1,12 +1,16 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Deterministic pure-Haskell ECMA-335 PE32+/CIL binary emitter.
+-- | Deterministic pure-Haskell ECMA-335 PE32/PE32+ CIL binary emitter.
 --
 -- 'writeDll' turns a 'CilAst.CilAssembly' into a complete .NET
 -- @.dll@ image with zero host tool calls (@INV-COMP-006@): DOS stub,
 -- PE32+ headers (x64 machine), CLI header (@COR20@), metadata root
 -- (@BSJB@, version @v4.0.30319@), @#~@ tables, @#Strings@, @#US@,
 -- @#GUID@ and @#Blob@ heaps, and Tiny/Fat CIL method bodies laid out
--- in @.text@. Output is deterministic: metadata tables follow
+-- in @.text@. 'writeDllAnyCpu' emits the same CLI/metadata/CIL
+-- payload as an AnyCPU PE32 image (@Machine 0x014c@, @Magic 0x010b@,
+-- single @.text@ section, @CorFlags ILONLY@, data directory 14 = CLI
+-- header and every other directory zero) that CoreCLR loads on both
+-- x64 and ARM64 hosts. Output is deterministic: metadata tables follow
 -- ECMA-335 II.22 (sorted where required), heaps are interned in
 -- traversal order, the @#GUID@ is a content hash of the assembly
 -- name bytes, and every timestamp is a fixed constant.
@@ -16,6 +20,10 @@
 -- (CLI header), II.25.4 (method bodies), III (CIL opcodes).
 module CilDllWriter
   ( writeDll
+  , writeDllAnyCpu
+  , writeDllWith
+  , PeFlavor (..)
+  , pinvokeFlagsCdecl
   , writeRuntimeConfig
   ) where
 
@@ -27,6 +35,7 @@ import CilAst
   , CilInstr (..)
   , CilLocal (..)
   , CilMethod (..)
+  , CilPInvoke (..)
   , CilType (..)
   , CilTypeDef (..)
   , CilTypeRef (..)
@@ -37,6 +46,10 @@ import CilAst
   , IndKind (..)
   , Label (..)
   , isVoidType
+  , rtByte
+  , rtSuppressGCTransitionAttr
+  , rtDllImportAttr
+  , rtTitleAttr
   )
 import CilBlobSig
   ( TypeDefOrRef (..)
@@ -84,6 +97,10 @@ peTextRVA = 0x2000
 peImageBase :: Word64
 peImageBase = 0x140000000
 
+-- | Default image base for AnyCPU PE32 DLL images.
+peImageBase32 :: Word32
+peImageBase32 = 0x400000
+
 -- | CLI header flags: @COMIMAGE_FLAGS_ILONLY@.
 cliFlagsILOnly :: Word32
 cliFlagsILOnly = 0x00000001
@@ -95,6 +112,55 @@ metadataVersionString = "v4.0.30319"
 -- | External assembly scope allowed on Day-1, with its version.
 mscorlibName :: String
 mscorlibName = "mscorlib"
+
+-- | .NET 10 framework assemblies that carry type-forwarded core types.
+-- @System.Runtime@ owns @System.Object@/@String@/@Byte@/@Exception@/
+-- @Diagnostics.Stopwatch@/interop attributes; @System.Console@ owns
+-- @System.Console@. Both ship version @10.0.0.0@ with the shared
+-- framework public key token @b03f5f7f11d50a3a@.
+extSysRuntime, extSysConsole, extSysNumerics :: String
+extSysRuntime = "System.Runtime"
+extSysConsole = "System.Console"
+extSysNumerics = "System.Runtime.Numerics"
+
+-- | Every external assembly scope the writer accepts.
+supportedExts :: [String]
+supportedExts = [mscorlibName, extSysRuntime, extSysConsole, extSysNumerics]
+
+-- | Supported external reference (the legacy @mscorlib@ scope stays).
+supportedExt :: CilTypeRef -> Bool
+supportedExt r = ctrAssembly r == Just mscorlibName
+  || ctrAssembly r `elem` map Just supportedExts
+
+-- | Assembly version for an @AssemblyRef@ row: @4.0.0.0@ for the legacy
+-- scope, @10.0.0.0@ for the .NET 10 framework assemblies.
+extAssemblyVersion :: String -> (Word32, Word32, Word32, Word32)
+extAssemblyVersion name
+  | name == mscorlibName = (4, 0, 0, 0)
+  | otherwise = (10, 0, 0, 0)
+
+-- | Assembly public-key-token blob for an @AssemblyRef@ row: the ECMA
+-- key for the legacy scope, the shared framework token
+-- @b03f5f7f11d50a3a@ for the .NET 10 assemblies.
+extAssemblyPkt :: String -> [Word8]
+extAssemblyPkt name
+  | name == mscorlibName = [0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89]
+  | otherwise = [0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A]
+
+-- | Assembly-title attribute parent for an assembly: assemblies whose
+-- code references a .NET 10 framework scope use the type-forwarded
+-- @System.Runtime@ parent (leaving zero @mscorlib@ rows); every other
+-- assembly keeps the legacy @mscorlib@ parent byte-for-byte.
+titleAttrFor :: [CilTypeRef] -> CilTypeRef
+titleAttrFor refs
+  | any (`elem` [Just extSysRuntime, Just extSysConsole, Just extSysNumerics])
+      (map ctrAssembly refs) = rtTitleAttr
+  | otherwise = sysTitleAttr
+
+-- | @PInvokeMap@ flags for an unsafe cdecl leaf downcall with the
+-- C charset: @NoMangle | CharSetAnsi | CallConvCdecl@.
+pinvokeFlagsCdecl :: Word32
+pinvokeFlagsCdecl = 0x0001 .|. 0x0002 .|. 0x0200
 
 -- | @#Strings@ index 0 is the empty string (ECMA-335 II.24.2.3).
 emptyHeapStart :: Word32
@@ -282,6 +348,7 @@ tokenRefsOf ty = case ty of
   TChar -> [sysChar]
   TString -> [sysString]
   TObject -> [CilTypeRef (Just mscorlibName) "System" "Object"]
+  TUInt8 -> [rtByte]
   TClass r -> [r]
   TValueType r -> [r]
   TSzArray e -> tokenRefsOf e
@@ -349,7 +416,7 @@ checkVersion asm = mapM_ fits
     fits (what, n) =
       check (n <= 0xFFFF) ("bad assembly version " ++ what)
 
--- | The entry point must name a defined static method.
+-- | The entry point must name a defined static managed method.
 checkEntryPoint
   :: Map.Map (String, String) CilTypeDef -> CilEntryPoint -> Either String ()
 checkEntryPoint typeMap ep = do
@@ -360,6 +427,9 @@ checkEntryPoint typeMap ep = do
       ++ epMethod ep)) Right
     (lookupMethod td (epMethod ep))
   check (metStatic m) "entry point method must be static"
+  case metPInvoke m of
+    Nothing -> Right ()
+    Just _ -> Left "CilDllWriter: entry point method must be managed"
 
 -- | Look a method up by name in a type definition.
 lookupMethod :: CilTypeDef -> String -> Maybe CilMethod
@@ -410,6 +480,8 @@ checkField f = do
   check (not (isVoidType (fldType f))) "void field type"
 
 -- | Validate one method: signature, locals, then every instruction.
+-- A 'metPInvoke' method is an unmanaged-leaf downcall: it must be
+-- static and non-virtual with an empty body and no locals.
 checkMethod
   :: Set.Set (String, String)
   -> Map.Map (String, String) MemberIndex
@@ -420,8 +492,17 @@ checkMethod localSet memberIdx m = do
   mapM_ checkSigType (map snd (metParams m))
   mapM_ checkSigType (map locType (metLocals m))
   check (noMVars (metReturn m)) "mvar outside generic signature"
-  checkLabels (metBody m)
-  mapM_ (checkInstr localSet memberIdx m) (metBody m)
+  case metPInvoke m of
+    Nothing -> do
+      checkLabels (metBody m)
+      mapM_ (checkInstr localSet memberIdx m) (metBody m)
+    Just pinv -> do
+      check (metStatic m) "pinvoke method must be static"
+      check (not (metVirtual m)) "pinvoke method must be non-virtual"
+      check (null (metBody m)) "pinvoke method must have no body"
+      check (null (metLocals m)) "pinvoke method must have no locals"
+      check (not (null (piModule pinv))) "empty pinvoke module"
+      check (not (null (piEntry pinv))) "empty pinvoke entry point"
   where
     checkSigType :: CilType -> Either String ()
     checkSigType t = do
@@ -587,7 +668,7 @@ checkFieldSite localSet memberIdx site = do
         Right (Map.lookup (frName site) (miFields idx))
       check (fldType f == frFieldType site) "field type mismatch"
     Just ext ->
-      check (ext == mscorlibName) ("unsupported external assembly " ++ ext)
+      check (ext `elem` supportedExts) ("unsupported external assembly " ++ ext)
 
 -- | Validate a call site. @isNewObj@ selects @.ctor@ discipline.
 checkCallSite
@@ -625,7 +706,7 @@ checkCallSite localSet memberIdx isNewObj site = do
       check (csReturn site == metReturn m) "return type mismatch"
       whenNewObj site
     Just ext -> do
-      check (ext == mscorlibName) ("unsupported external assembly " ++ ext)
+      check (ext `elem` supportedExts) ("unsupported external assembly " ++ ext)
       whenNewObj site
   where
     checkSiteType :: Bool -> CilType -> Either String ()
@@ -660,9 +741,12 @@ tokenPosRefs t =
 
 -- | Collect every referenced 'CilTypeRef' in deterministic traversal
 -- order: extends, fields, method signatures, locals, then body order.
--- Local refs must name defined types; external refs must live in
--- @mscorlib@. Returns the distinct refs plus compound types that need
--- TypeSpec rows.
+-- Local refs must name defined types; external refs must live in one
+-- of 'supportedExts'. The assembly-title attribute parent follows
+-- 'titleAttrFor' (legacy @mscorlib@ unless the code references a .NET
+-- 10 framework scope); P/Invoke methods contribute their interop
+-- attribute refs. Returns the distinct refs plus compound types that
+-- need TypeSpec rows.
 collectRefs
   :: CilAssembly
   -> Map.Map (String, String) CilTypeDef
@@ -674,16 +758,26 @@ collectRefs asm typeMap = do
     "unknown local type reference"
   check (all (supportedExt) (filter (not . isLocal) (allRefs tds)))
     "unsupported external assembly"
-  Right (dedup (allRefs tds ++ [sysTitleAttr])
-        , dedup (allSpecs tds))
+  let codeRefs = allRefs tds
+      titleAttr = titleAttrFor codeRefs
+      attrRefs = titleAttr : pinvokeAttrRefs tds
+  check (all supportedExt attrRefs) "unsupported external assembly"
+  Right (dedup (codeRefs ++ attrRefs), dedup (allSpecs tds))
   where
     isLocal :: CilTypeRef -> Bool
     isLocal r = ctrAssembly r == Nothing
     definedLocal :: Set.Set (String, String) -> CilTypeRef -> Bool
     definedLocal localSet r =
       Set.member (ctrNamespace r, ctrName r) localSet
-    supportedExt :: CilTypeRef -> Bool
-    supportedExt r = ctrAssembly r == Just mscorlibName
+    pinvokeAttrRefs :: [CilTypeDef] -> [CilTypeRef]
+    pinvokeAttrRefs ds
+      | any hasPInvoke (concatMap tdMethods ds) =
+          [rtDllImportAttr, rtSuppressGCTransitionAttr]
+      | otherwise = []
+    hasPInvoke :: CilMethod -> Bool
+    hasPInvoke m = case metPInvoke m of
+      Nothing -> False
+      Just _ -> True
     allRefs :: [CilTypeDef] -> [CilTypeRef]
     allRefs ds = concatMap refsOfType ds
     refsOfType :: CilTypeDef -> [CilTypeRef]
@@ -762,6 +856,11 @@ tAssembly = 0x20
 tAssemblyRef = 0x23
 tMethodSpec = 0x2B
 
+-- | Interop table numbers (ECMA-335 II.22): @ModuleRef@ and @ImplMap@.
+tModuleRef, tImplMap :: Word32
+tModuleRef = 0x1A
+tImplMap = 0x1C
+
 -- | Metadata token prefixes (high byte = table number).
 tokTypeDef, tokTypeRef, tokField, tokMethodDef :: Word32 -> Word32
 tokTypeDef r = 0x02000000 .|. r
@@ -819,6 +918,7 @@ typeToken lk ty = case ty of
   TFloat64 -> refToken lk sysDouble
   TBool -> refToken lk sysBoolean
   TChar -> refToken lk sysChar
+  TUInt8 -> refToken lk rtByte
   TString -> refToken lk sysString
   TObject -> refToken lk (CilTypeRef (Just mscorlibName) "System" "Object")
   TVoid -> Left "CilDllWriter: void has no type token"
@@ -1461,6 +1561,8 @@ data Model = Model
   , moAllMethods :: [(CilTypeDef, CilMethod)]
   , moAllFields :: [(CilTypeDef, CilField)]
   , moExternals :: [CilTypeRef]
+  , moAsmRefNames :: [String]
+  , moTitleAttr :: CilTypeRef
   , moMemberKeys :: [(Word32, String, [Word8])]
   , moMethodSpecKeys :: [(Word32, [Word8])]
   , moStandAloneBlobs :: [[Word8]]
@@ -1468,7 +1570,9 @@ data Model = Model
   , moMethodSigBlobs :: [[Word8]]
   , moFieldSigBlobs :: [[Word8]]
   , moCustomAttrBlob :: [Word8]
-  , moPktBlob :: [Word8]
+  , moCustomAttrs :: [(Word32, Word32, [Word8])]
+  , moPktBlobs :: [[Word8]]
+  , moModuleRefs :: [String]
   , moHeap :: HeapB
   } deriving (Show)
 
@@ -1493,26 +1597,34 @@ buildModel asm typeMap refs specTypes = do
         Map.fromList (zip (map typeFullName tds) [2 ..])
       externals = [r | r <- refs, ctrAssembly r /= Nothing]
       typeRefRow = Map.fromList (zip externals [1 ..])
+      asmRefNames = dedup [a | Just a <- map ctrAssembly externals]
+      titleAttr = titleAttrFor externals
       allMethods = [(td, m) | td <- tds, m <- tdMethods td]
       methodRow = Map.fromList
         (zip (map (uncurry methodKey) allMethods) [1 ..])
       allFields = [(td, f) | td <- tds, f <- tdFields td]
       fieldRow = Map.fromList
         (zip (map (uncurry fieldKey) allFields) [1 ..])
+      pinvokes = [(td, m) | (td, m) <- allMethods, isPInvoke m]
+      moduleRefs = dedup [piModule pinv | (_, m) <- pinvokes
+                                      , Just pinv <- [metPInvoke m]]
       lk0 = Link typedefRow methodRow fieldRow typeRefRow Map.empty
         Map.empty Map.empty Map.empty Map.empty emptyHeapB typeMap
       resolver = mkResolver lk0
   methodSigBlobs <- mapM (methodSig resolver) allMethods
   fieldSigBlobs <- mapM (fieldSig resolver) allFields
   memberKeys <- collectMemberKeys typeRefRow resolver allMethods
+    titleAttr (not (null pinvokes))
   let memberRow = Map.fromList (zip memberKeys [1 ..])
   methodSpecKeys <-
     collectMethodSpecKeys typeRefRow memberRow resolver allMethods
   standAloneBlobs <- mapM (standAlone resolver) allMethods
   typeSpecBlobs <- mapM (encodeTypeSig resolver) specTypes
+  customAttrs <- collectCustomAttrs titleAttr resolver typeRefRow memberRow
+    methodRow pinvokes (caName asm)
   let customAttrBlob = encodeCustomAttributeString (caName asm)
-      pktBlob = [0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89]
-      strs = ["<Module>", caName asm, mscorlibName]
+      pktBlobs = map extAssemblyPkt asmRefNames
+      strs = ["<Module>", caName asm] ++ asmRefNames
         ++ concat
           [[ctrNamespace r, ctrName r] | r <- externals]
         ++ concat
@@ -1522,6 +1634,8 @@ buildModel asm typeMap refs specTypes = do
         ++ [pn | (_, m) <- allMethods, (pn, _) <- metParams m
                , not (null pn)]
         ++ [kn | (_, kn, _) <- memberKeys]
+        ++ moduleRefs
+        ++ [piEntry pinv | (_, m) <- pinvokes, Just pinv <- [metPInvoke m]]
       usStrs = dedup
         [s | (_, m) <- allMethods, s <- usOfBody (metBody m)]
       blobs = methodSigBlobs ++ fieldSigBlobs
@@ -1529,7 +1643,9 @@ buildModel asm typeMap refs specTypes = do
         ++ dedup standAloneBlobs
         ++ [inst | (_, inst) <- methodSpecKeys]
         ++ sortBy compare typeSpecBlobs
-        ++ [customAttrBlob, pktBlob]
+        ++ [customAttrBlob]
+        ++ [blob | (_, _, blob) <- customAttrs]
+        ++ pktBlobs
       hb = foldl' internOne emptyHeapB (map Left strs ++ map Right usStrs)
         `internBlobs` blobs
       saBlobs = dedup standAloneBlobs
@@ -1551,6 +1667,8 @@ buildModel asm typeMap refs specTypes = do
     , moAllMethods = allMethods
     , moAllFields = allFields
     , moExternals = externals
+    , moAsmRefNames = asmRefNames
+    , moTitleAttr = titleAttr
     , moMemberKeys = memberKeys
     , moMethodSpecKeys = methodSpecKeys
     , moStandAloneBlobs = dedup standAloneBlobs
@@ -1558,7 +1676,9 @@ buildModel asm typeMap refs specTypes = do
     , moMethodSigBlobs = methodSigBlobs
     , moFieldSigBlobs = fieldSigBlobs
     , moCustomAttrBlob = customAttrBlob
-    , moPktBlob = pktBlob
+    , moCustomAttrs = customAttrs
+    , moPktBlobs = pktBlobs
+    , moModuleRefs = moduleRefs
     , moHeap = hb
     }
   where
@@ -1592,21 +1712,57 @@ usOfBody = concatMap usOf
       ITail inner -> usOf inner
       _ -> []
 
+-- | True for an unmanaged-leaf downcall declaration.
+isPInvoke :: CilMethod -> Bool
+isPInvoke m = case metPInvoke m of
+  Nothing -> False
+  Just _ -> True
+
+-- | ECMA-335 II.23.3 @SerString@: compressed length plus UTF-8 bytes
+-- (@0xFF@ encodes null; we never emit null).
+serString :: String -> [Word8]
+serString s = encodeCompressedUInt (fromIntegral (length bs)) ++ bs
+  where
+    bs = encodeUtf8 s
+
+-- | @DllImportAttribute@ value blob for a module name: prolog plus the
+-- fixed @string@ argument and zero named arguments.
+dllImportBlob :: String -> [Word8]
+dllImportBlob modul = [0x01, 0x00] ++ serString modul ++ [0x00, 0x00]
+
+-- | @SuppressGCTransitionAttribute@ value blob: prolog plus zero
+-- fixed and zero named arguments.
+suppressGcBlob :: [Word8]
+suppressGcBlob = [0x01, 0x00, 0x00, 0x00]
+
 -- | MemberRef keys in body-traversal order plus the custom-attribute
--- constructor: (parent coded MemberRefParent, name, signature blob).
+-- constructors: (parent coded MemberRefParent, name, signature blob).
+-- The title-attribute @.ctor@ uses the assembly's title parent; when
+-- P/Invoke methods exist the @DllImportAttribute.ctor(string)@ and
+-- @SuppressGCTransitionAttribute.ctor()@ keys join in.
 collectMemberKeys
   :: Map.Map CilTypeRef Word32
   -> TypeRefResolver
   -> [(CilTypeDef, CilMethod)]
+  -> CilTypeRef
+  -> Bool
   -> Either String [(Word32, String, [Word8])]
-collectMemberKeys typeRefRow resolver allMethods = do
+collectMemberKeys typeRefRow resolver allMethods titleAttr hasPInvoke = do
   keys <- concat <$> mapM keysOfMethod allMethods
   attrSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
-  let attrParent = case Map.lookup sysTitleAttr typeRefRow of
-        Just row -> (row `shiftL` 3) .|. 1
-        Nothing -> 0
+  attrParent <- parentCoded titleAttr
   check (attrParent /= 0) "missing assembly attribute parent"
-  Right (dedup (keys ++ [(attrParent, ".ctor", attrSig)]))
+  extra <- if hasPInvoke
+    then do
+      dllSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
+      dllParent <- parentCoded rtDllImportAttr
+      check (dllParent /= 0) "missing DllImport attribute parent"
+      gcSig <- encodeMethodRefSig resolver True 0 TVoid []
+      gcParent <- parentCoded rtSuppressGCTransitionAttr
+      check (gcParent /= 0) "missing SuppressGCTransition attribute parent"
+      Right [(dllParent, ".ctor", dllSig), (gcParent, ".ctor", gcSig)]
+    else Right []
+  Right (dedup (keys ++ [(attrParent, ".ctor", attrSig)] ++ extra))
   where
     keysOfMethod
       :: (CilTypeDef, CilMethod) -> Either String [(Word32, String, [Word8])]
@@ -1644,6 +1800,59 @@ collectMemberKeys typeRefRow resolver allMethods = do
     parentCoded ref = case Map.lookup ref typeRefRow of
       Just row -> Right ((row `shiftL` 3) .|. 1)
       Nothing -> Left "CilDllWriter: unlinked memberref parent"
+
+-- | CustomAttribute rows for the assembly: the title attribute owned
+-- by the Assembly plus, per P/Invoke MethodDef row, the
+-- @DllImport@ and @SuppressGCTransition@ attributes. Each row is
+-- (parent coded @HasCustomAttribute@, type coded
+-- @CustomAttributeType@, value blob), sorted by (parent, type) so the
+-- table keeps its sorted order with any MethodDef row layout.
+collectCustomAttrs
+  :: CilTypeRef
+  -> TypeRefResolver
+  -> Map.Map CilTypeRef Word32
+  -> Map.Map (Word32, String, [Word8]) Word32
+  -> Map.Map (String, String, String) Word32
+  -> [(CilTypeDef, CilMethod)]
+  -> String
+  -> Either String [(Word32, Word32, [Word8])]
+collectCustomAttrs titleAttr resolver typeRefRow memberRow methodRow
+    pinvokes asmName = do
+  attrSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
+  titleMref <- lookupMRef titleAttr ".ctor" attrSig
+  let titleParent = (1 `shiftL` 5) .|. 14
+      titleType = (titleMref `shiftL` 3) .|. 3
+      titleBlob = encodeCustomAttributeString asmName
+  pinvokeRows <- mapM pinvokeAttrs pinvokes
+  Right (sortPairs ((titleParent, titleType, titleBlob)
+    : concat pinvokeRows))
+  where
+    sortPairs :: [(Word32, Word32, [Word8])] -> [(Word32, Word32, [Word8])]
+    sortPairs = sortBy (\(a1, t1, _) (a2, t2, _) -> compare (a1, t1) (a2, t2))
+    parentCoded :: CilTypeRef -> Either String Word32
+    parentCoded ref = case Map.lookup ref typeRefRow of
+      Just row -> Right ((row `shiftL` 3) .|. 1)
+      Nothing -> Left "CilDllWriter: unlinked attribute parent"
+    lookupMRef :: CilTypeRef -> String -> [Word8] -> Either String Word32
+    lookupMRef ref name sig = do
+      parent <- parentCoded ref
+      maybe (Left "CilDllWriter: missing attribute ctor") Right
+        (Map.lookup (parent, name, sig) memberRow)
+    pinvokeAttrs
+      :: (CilTypeDef, CilMethod) -> Either String [(Word32, Word32, [Word8])]
+    pinvokeAttrs (td, m) = case metPInvoke m of
+      Nothing -> Right []
+      Just pinv -> do
+        row <- maybe (Left "CilDllWriter: unlinked pinvoke method") Right
+          (Map.lookup (methodKey td m) methodRow)
+        dllSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
+        dllMref <- lookupMRef rtDllImportAttr ".ctor" dllSig
+        gcSig <- encodeMethodRefSig resolver True 0 TVoid []
+        gcMref <- lookupMRef rtSuppressGCTransitionAttr ".ctor" gcSig
+        let parent = (row `shiftL` 5) .|. 0
+        Right [ (parent, (dllMref `shiftL` 3) .|. 3, dllImportBlob (piModule pinv))
+              , (parent, (gcMref `shiftL` 3) .|. 3, suppressGcBlob)
+              ]
 
 -- | MethodSpec keys: (memberref token, instantiation blob), sorted by
 -- (token, blob) per the sorted-tables rule.
@@ -1751,12 +1960,14 @@ emitTables asm model rvas = do
       nMethodDef = length (moAllMethods model)
       nParam = sum paramCounts
       nMemberRef = length (moMemberKeys model)
-      nCustomAttr = 1 :: Int
+      nCustomAttr = length (moCustomAttrs model)
       nStandAlone = length (moStandAloneBlobs model)
       nTypeSpec = length (moTypeSpecBlobs model)
       nAssembly = 1 :: Int
-      nAssemblyRef = 1 :: Int
+      nAssemblyRef = length (moAsmRefNames model)
       nMethodSpec = length (moMethodSpecKeys model)
+      nModuleRef = length (moModuleRefs model)
+      nImplMap = length [m | (_, m) <- moAllMethods model, isPInvoke m]
       rowsOf :: Word8 -> Int
       rowsOf t = case t of
         0 -> nModule
@@ -1768,7 +1979,9 @@ emitTables asm model rvas = do
         10 -> nMemberRef
         12 -> nCustomAttr
         17 -> nStandAlone
+        26 -> nModuleRef
         27 -> nTypeSpec
+        28 -> nImplMap
         32 -> nAssembly
         35 -> nAssemblyRef
         43 -> nMethodSpec
@@ -1786,9 +1999,13 @@ emitTables asm model rvas = do
       wHasCustomAttr = codedW 5
         [6, 4, 1, 2, 8, 9, 10, 0, 14, 23, 20, 17, 26, 27, 32, 33, 39, 40, 38, 41, 43]
       wCustomAttrType = codedW 3 [6, 10]
+      wMemberForwarded = codedW 1 [6, 4]
+      wImportScope = codedW 2 [0, 26, 35, 1]
       wFieldRid = ridW 4
       wMethodRid = ridW 6
       wParamRid = ridW 8
+      asmRefRow = Map.fromList (zip (moAsmRefNames model) [1 ..])
+      moduleRefRow = Map.fromList (zip (moModuleRefs model) [1 ..])
       encW :: Int -> Word32 -> Either String [Word8]
       encW 2 v = coded16 v
       encW _ v = Right (u32 v)
@@ -1805,7 +2022,8 @@ emitTables asm model rvas = do
   modMl <- encW wMethodRid 1
   let moduleRowBytes =
         u32 0 ++ u32 strModule ++ u32 0 ++ modExt ++ modFl ++ modMl
-  typerefRows <- mapM (typerefRowBytes encW wResScope) (moExternals model)
+  typerefRows <- mapM (typerefRowBytes encW wResScope asmRefRow)
+    (moExternals model)
   fieldRows <- mapM fieldRowBytes (zip (moAllFields model)
     (moFieldSigBlobs model))
   methodRows <- mapM (methodRowBytes encW wParamRid)
@@ -1813,12 +2031,18 @@ emitTables asm model rvas = do
       (zip rvas paramStarts))
   paramRows <- mapM paramRowBytes (moAllMethods model)
   memberRows <- mapM (memberRowBytes encW wMemRefParent) (moMemberKeys model)
-  customRows <- customAttrRowBytes encW wHasCustomAttr wCustomAttrType
+  customRows <- mapM (customAttrRowBytes encW wHasCustomAttr wCustomAttrType)
+    (moCustomAttrs model)
   saRows <- mapM (heapBlob hb) (moStandAloneBlobs model)
   tsRows <- mapM (heapBlob hb) (moTypeSpecBlobs model)
-  pktIdx <- heapBlob hb (moPktBlob model)
+  pktIdxs <- mapM (heapBlob hb) (moPktBlobs model)
   asmNameIdx <- heapStr hb asmName
-  mscorlibIdx <- heapStr hb mscorlibName
+  asmRefRows <- mapM asmRefRowBytes (zip (moAsmRefNames model) pktIdxs)
+  moduleRows <- mapM moduleRefRowBytes (moModuleRefs model)
+  let pinvokeMethods =
+        [(td, m) | (td, m) <- moAllMethods model, isPInvoke m]
+  implRows <- mapM (implMapRowBytes encW wMemberForwarded wImportScope
+    moduleRefRow (moMethodRow model)) pinvokeMethods
   msRows <- mapM (methodSpecRowBytes encW wMethodDefOrRef) (moMethodSpecKeys model)
   let tables =
         [ (tModule, [u16 0 ++ u32 strModule ++ u32 1 ++ u32 0 ++ u32 0])
@@ -1832,8 +2056,10 @@ emitTables asm model rvas = do
         , (tStandAloneSig, map u32 saRows)
         , (tTypeSpec, map u32 tsRows)
         , (tAssembly, [assemblyRowBytes asmNameIdx])
-        , (tAssemblyRef, [assemblyRefRowBytes mscorlibIdx pktIdx])
+        , (tAssemblyRef, asmRefRows)
         , (tMethodSpec, msRows)
+        , (tModuleRef, moduleRows)
+        , (tImplMap, implRows)
         ]
       present = [(n, rows) | (n, rows) <- tables, not (null rows)]
   mapM_ (checkCount . length . snd) present
@@ -1878,13 +2104,20 @@ emitTables asm model rvas = do
       Right (u32 (typeDefFlags td) ++ u32 nameIdx ++ u32 nsIdx
         ++ ext ++ fl ++ ml)
     typerefRowBytes
-      :: (Int -> Word32 -> Either String [Word8]) -> Int
-      -> CilTypeRef -> Either String [Word8]
-    typerefRowBytes encW wRs ref = do
+      :: (Int -> Word32 -> Either String [Word8])
+      -> Int
+      -> Map.Map String Word32
+      -> CilTypeRef
+      -> Either String [Word8]
+    typerefRowBytes encW wRs asmRow ref = do
       let hb = moHeap model
       nameIdx <- heapStr hb (ctrName ref)
       nsIdx <- heapStr hb (ctrNamespace ref)
-      rs <- encW wRs 0x0006
+      rs <- case ctrAssembly ref of
+        Just extAsm -> case Map.lookup extAsm asmRow of
+          Just row -> encW wRs ((row `shiftL` 2) .|. 2)
+          Nothing -> Left "CilDllWriter: unlinked assemblyref"
+        Nothing -> Left "CilDllWriter: local typeref in typeref table"
       Right (rs ++ u32 nameIdx ++ u32 nsIdx)
     fieldRowBytes
       :: ((CilTypeDef, CilField), [Word8]) -> Either String [Word8]
@@ -1899,10 +2132,13 @@ emitTables asm model rvas = do
       -> Either String [Word8]
     methodRowBytes encW wPl ((_, m), sig, (rva, pl0)) = do
       let hb = moHeap model
+          (implFlags, extraFlags) = case metPInvoke m of
+            Nothing -> (0, 0)
+            Just pinv -> (piFlags pinv, 0x2000)
       nameIdx <- heapStr hb (metName m)
       sigIdx <- heapBlob hb sig
       pl <- encW wPl (fromIntegral pl0)
-      Right (u32 rva ++ u16 0 ++ u16 (methodFlags m)
+      Right (u32 rva ++ u16 implFlags ++ u16 (methodFlags m .|. extraFlags)
         ++ u32 nameIdx ++ u32 sigIdx ++ pl)
     paramRowBytes :: (CilTypeDef, CilMethod) -> Either String [[Word8]]
     paramRowBytes (_, m) =
@@ -1924,24 +2160,40 @@ emitTables asm model rvas = do
       Right (pc ++ u32 nameIdx ++ u32 sigIdx)
     customAttrRowBytes
       :: (Int -> Word32 -> Either String [Word8]) -> Int -> Int
-      -> Either String [[Word8]]
-    customAttrRowBytes encW wHca wCat = do
+      -> (Word32, Word32, [Word8]) -> Either String [Word8]
+    customAttrRowBytes encW wHca wCat (parentCoded, typeCoded, blob) = do
       let hb = moHeap model
-          keys = moMemberKeys model
-          memberRow = Map.fromList (zip keys [1 ..])
-      attrSig <- encodeMethodRefSig (mkResolver (moLink model))
-        True 0 TVoid [TString]
-      attrParent <- case Map.lookup sysTitleAttr (moTypeRefRow model) of
-        Just row -> Right ((row `shiftL` 3) .|. 1)
-        Nothing -> Left "CilDllWriter: missing attribute parent"
-      mrefRow <- maybe (Left "CilDllWriter: missing attribute ctor") Right
-        (Map.lookup (attrParent, ".ctor", attrSig) memberRow)
-      typ <- encW wCat ((mrefRow `shiftL` 3) .|. 3)
-      valIdx <- heapBlob hb (moCustomAttrBlob model)
-      -- ECMA-335 II.24.2.6 @HasCustomAttribute@: the title attribute
-      -- is owned by the Assembly (row 1, tag 14).
-      parent <- encW wHca ((1 `shiftL` 5) .|. 14)
-      Right [parent ++ typ ++ u32 valIdx]
+      parent <- encW wHca parentCoded
+      typ <- encW wCat typeCoded
+      valIdx <- heapBlob hb blob
+      Right (parent ++ typ ++ u32 valIdx)
+    moduleRefRowBytes :: String -> Either String [Word8]
+    moduleRefRowBytes name = do
+      nameIdx <- heapStr (moHeap model) name
+      Right (u32 nameIdx)
+    implMapRowBytes
+      :: (Int -> Word32 -> Either String [Word8])
+      -> Int
+      -> Int
+      -> Map.Map String Word32
+      -> Map.Map (String, String, String) Word32
+      -> (CilTypeDef, CilMethod)
+      -> Either String [Word8]
+    implMapRowBytes encW wMf wIs modRow methRow (td, m) =
+      case metPInvoke m of
+        Nothing -> Left "CilDllWriter: non-pinvoke method in ImplMap"
+        Just pinv -> do
+          let hb = moHeap model
+          methRid <- maybe (Left "CilDllWriter: unlinked pinvoke method")
+            Right (Map.lookup (methodKey td m) methRow)
+          modRid <- maybe (Left "CilDllWriter: unlinked moduleref") Right
+            (Map.lookup (piModule pinv) modRow)
+          entryIdx <- heapStr hb (piEntry pinv)
+          -- ECMA-335 II.24.2.6: @MemberForwarded@ tags MethodDef = 0
+          -- (one tag bit); @ImportScope@ tags ModuleRef = 1 (two bits).
+          mf <- encW wMf ((methRid `shiftL` 1) .|. 0)
+          scope <- encW wIs ((modRid `shiftL` 2) .|. 1)
+          Right (mf ++ u16 (piFlags pinv) ++ u32 entryIdx ++ scope)
     methodSpecRowBytes
       :: (Int -> Word32 -> Either String [Word8]) -> Int
       -> (Word32, [Word8]) -> Either String [Word8]
@@ -1959,10 +2211,12 @@ emitTables asm model rvas = do
         ++ u32 0 ++ u32 0 ++ u32 nameIdx ++ u32 0
       where
         ver = caVersion asm
-    assemblyRefRowBytes :: Word32 -> Word32 -> [Word8]
-    assemblyRefRowBytes nameIdx pktIdx =
-      u16 4 ++ u16 0 ++ u16 0 ++ u16 0 ++ u32 0
-        ++ u32 pktIdx ++ u32 nameIdx ++ u32 0 ++ u32 0
+    asmRefRowBytes :: (String, Word32) -> Either String [Word8]
+    asmRefRowBytes (name, pktIdx) = do
+      nameIdx <- heapStr (moHeap model) name
+      let (maj, mn, bld, rev) = extAssemblyVersion name
+      Right (u16 maj ++ u16 mn ++ u16 bld ++ u16 rev ++ u32 0
+        ++ u32 pktIdx ++ u32 nameIdx ++ u32 0 ++ u32 0)
 
 -- ---------------------------------------------- metadata root and heaps
 
@@ -2031,6 +2285,19 @@ dataDirs relocRVA textRVA =
     else u32 0 ++ u32 0
   | i <- [(0 :: Int) .. 15] ]
 
+-- | AnyCPU data directories: every directory is zero except #14, the
+-- CLI header. CoreCLR needs no @mscoree.dll@ import table or
+-- @.reloc@ section for an @ILONLY@ image.
+dataDirsAnyCpu :: Word32 -> [[Word8]]
+dataDirsAnyCpu textRVA =
+  [ if i == 14 then u32 textRVA ++ u32 72
+    else u32 0 ++ u32 0
+  | i <- [(0 :: Int) .. 15] ]
+
+-- | PE flavor selected by the public entry points.
+data PeFlavor = Pe64 | PeAnyCpu
+  deriving (Eq, Show)
+
 -- | Section header (40 bytes).
 sectionHeader
   :: String -> Word32 -> Word32 -> Word32 -> Word32 -> Word32 -> [Word8]
@@ -2039,10 +2306,22 @@ sectionHeader name vsize vaddr rawsize rawptr chars =
     ++ u32 vsize ++ u32 vaddr ++ u32 rawsize ++ u32 rawptr
     ++ u32 0 ++ u32 0 ++ u16 0 ++ u16 0 ++ u32 chars
 
--- | Assemble the full PE32+ file. @textPad@ already contains the
--- method bodies plus alignment padding up to @metaOff@.
-emitPE :: [Word8] -> BS.ByteString -> BS.ByteString -> Word32 -> BS.ByteString
-emitPE cliBytes textPad metaBytes metaOff =
+-- | Assemble the full PE file in the requested flavor. @textPad@
+-- already contains the method bodies plus alignment padding up to
+-- @metaOff@.
+emitPE
+  :: PeFlavor
+  -> [Word8]
+  -> BS.ByteString
+  -> BS.ByteString
+  -> Word32
+  -> BS.ByteString
+emitPE Pe64 = emitPE64
+emitPE PeAnyCpu = emitPE32
+
+-- | Assemble the full PE32+ file (x64, two sections).
+emitPE64 :: [Word8] -> BS.ByteString -> BS.ByteString -> Word32 -> BS.ByteString
+emitPE64 cliBytes textPad metaBytes metaOff =
   BS.concat
     [ BS.pack headersPadded
     , BS.pack cliBytes
@@ -2085,21 +2364,75 @@ emitPE cliBytes textPad metaBytes metaOff =
     relocRaw = relocContent
       ++ replicate (fromIntegral peFileAlignment - length relocContent) 0x00
 
+-- | Assemble the full AnyCPU PE32 file: @Machine 0x014c@,
+-- @Magic 0x010b@, a single @.text@ section at @vaddr 0x2000@, data
+-- directory 14 = CLI header and every other directory zero.
+emitPE32 :: [Word8] -> BS.ByteString -> BS.ByteString -> Word32 -> BS.ByteString
+emitPE32 cliBytes textPad metaBytes metaOff =
+  BS.concat
+    [ BS.pack headersPadded
+    , BS.pack cliBytes
+    , textPad
+    , metaBytes
+    , BS.replicate (fromIntegral rawText - textContentLen) 0x00
+    ]
+  where
+    textContentLen = length cliBytes + BS.length textPad + BS.length metaBytes
+    textVSize = metaOff + fromIntegral (BS.length metaBytes)
+    rawText = alignUp (fromIntegral textContentLen) peFileAlignment
+    sizeOfImage = alignUp (peTextRVA + textVSize) peSectionAlignment
+    dos = [0x4D, 0x5A] ++ replicate 58 0x00 ++ u32 0x80
+      ++ replicate 64 0x00
+    peSig = [0x50, 0x45, 0x00, 0x00]
+    coff = u16 0x014C ++ u16 1 ++ u32 peTimeDateStamp
+      ++ u32 0 ++ u32 0 ++ u16 0xE0 ++ u16 0x2022
+    opt = u16 0x010B ++ [14, 0]
+      ++ u32 rawText ++ u32 0 ++ u32 0 ++ u32 0
+      ++ u32 peTextRVA ++ u32 peTextRVA ++ u32 peImageBase32
+      ++ u32 peSectionAlignment ++ u32 peFileAlignment
+      ++ u16 6 ++ u16 0 ++ u16 0 ++ u16 0 ++ u16 6 ++ u16 0
+      ++ u32 0 ++ u32 sizeOfImage ++ u32 peFileAlignment ++ u32 0
+      ++ u16 3 ++ u16 0x8160
+      ++ u32 0x100000 ++ u32 0x1000 ++ u32 0x100000 ++ u32 0x1000
+      ++ u32 0 ++ u32 16
+      ++ concat (dataDirsAnyCpu peTextRVA)
+    textSec = sectionHeader ".text" textVSize peTextRVA rawText
+      peFileAlignment 0x60000020
+    headers = dos ++ peSig ++ coff ++ opt ++ textSec
+    headersPadded = headers
+      ++ replicate (fromIntegral peFileAlignment - length headers) 0x00
+
 -- ---------------------------------------------------------- public API
 
 -- | Encode a .NET assembly as a PE32+/CIL @.dll@ image. See the module
 -- header for the format contract. Malformed inputs refuse with 'Left'.
 writeDll :: CilAssembly -> Either String BS.ByteString
-writeDll asm = do
+writeDll = writeDllWith Pe64
+
+-- | Encode a .NET assembly as an AnyCPU PE32/CIL @.dll@ image (the
+-- @emitAnyCpuNet10PE@ shape): identical CLI header, metadata, and CIL
+-- payload to 'writeDll', wrapped for CoreCLR on x64 and ARM64 hosts.
+writeDllAnyCpu :: CilAssembly -> Either String BS.ByteString
+writeDllAnyCpu = writeDllWith PeAnyCpu
+
+-- | Encode a .NET assembly in the requested PE flavor. Unmanaged-leaf
+-- (@P/Invoke@) methods emit no body and take RVA 0.
+writeDllWith :: PeFlavor -> CilAssembly -> Either String BS.ByteString
+writeDllWith flavor asm = do
   typeMap <- checkAssembly asm
   (refs, specTypes) <- collectRefs asm typeMap
   model <- buildModel asm typeMap refs specTypes
   let lk = moLink model
       hb = moHeap model
-  bodies <- mapM (encodeBody lk . snd) (moAllMethods model)
-  headers <- mapM (bodyHeader lk) (zip (moAllMethods model) bodies)
+      managed = [(td, m) | (td, m) <- moAllMethods model, not (isPInvoke m)]
+  bodies <- mapM (encodeBody lk . snd) managed
+  headers <- mapM (bodyHeader lk) (zip managed bodies)
   let placed = layoutBodies headers
-      rvas = [peTextRVA + off | (off, _) <- placed]
+      rvaMap = Map.fromList
+        [(methodKey td m, peTextRVA + off)
+        | ((td, m), (off, _)) <- zip managed placed]
+      rvas = [Map.findWithDefault 0 (methodKey td m) rvaMap
+             | (td, m) <- moAllMethods model]
   tildeBytes <- emitTables asm model rvas
   let strs = materialize (hbStrNext hb) (stringEntries hb)
       us = materialize (hbUSNext hb) (usEntries hb)
@@ -2114,7 +2447,7 @@ writeDll asm = do
         (padBodies cliSize placed
           ++ [BS.replicate (fromIntegral metaOff - bodyEnd placed) 0x00])
   entryCheck (moMethodRow model) (caEntryPoint asm)
-  Right (emitPE cliBytes textPad meta metaOff)
+  Right (emitPE flavor cliBytes textPad meta metaOff)
   where
     cliSize :: Int
     cliSize = 72

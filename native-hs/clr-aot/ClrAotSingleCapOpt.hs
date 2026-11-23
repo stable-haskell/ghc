@@ -94,7 +94,7 @@ singleCapGuardType = CilTypeDef
       [ CilField "FrozenCapabilities" TInt32 True True True ]
   , tdMethods =
       [ CilMethod guardMethodName TInt32 [] True True False True [] Nothing
-          [ILdcI4 1, IRet]
+          [ILdcI4 1, IRet] Nothing
       ]
   }
 

@@ -7,8 +7,9 @@
 -- input is reported as @Left@ with a precise offset, table, row, or reason,
 -- never an exception. Coverage:
 --
--- * DOS (@MZ@) + @PE\\0\\0@ magics, COFF @Machine == 0x8664@ (AMD64),
---   @OptionalMagic == 0x20b@ (PE32+), @NumberOfRvaAndSizes >= 16@.
+-- * DOS (@MZ@) + @PE\\0\\0@ magics, COFF @Machine@/@OptionalMagic@
+--   pairs (@0x8664@/@0x20b@ PE32+, or @0x014c@/@0x10b@ AnyCPU PE32),
+--   @NumberOfRvaAndSizes >= 16@.
 -- * CLI header (@cb == 72@) reached through the data directory and backed
 --   by a section; MetaData RVA/size inside the CLI range.
 -- * Metadata root: @BSJB@ signature, version string, 4-aligned stream
@@ -325,36 +326,46 @@ parsePeHeaders bs = do
     else Right ()
   let coff = pe + 4
   machine <- getU16le bs coff
-  if machine /= 0x8664
-    then Left ("COFF Machine is 0x" ++ showHex machine ""
-      ++ " (expected 0x8664 AMD64)")
-    else Right ()
+  -- ECMA-335 PE flavors: x64 PE32+ (@0x8664@/@0x20b@) or AnyCPU
+  -- PE32 (@0x014c@/@0x10b@); cross combinations are rejected.
+  optMagic <- do
+    sizeOptW <- getU16le bs (coff + 16)
+    let sizeOpt0 = fromIntegral sizeOptW :: Int
+        opt0 = coff + 20
+    _ <- getSlice bs opt0 (min sizeOpt0 2)
+    getU16le bs opt0
+  case (machine, optMagic) of
+    (0x8664, 0x20B) -> Right ()
+    (0x014C, 0x10B) -> Right ()
+    _ -> Left ("COFF Machine/OptionalMagic is 0x" ++ showHex machine ""
+      ++ "/0x" ++ showHex optMagic ""
+      ++ " (expected 0x8664/0x20b PE32+ or 0x014c/0x10b AnyCPU PE32)")
   numSecsW <- getU16le bs (coff + 2)
   sizeOptW <- getU16le bs (coff + 16)
   let numSecs = fromIntegral numSecsW :: Int
       sizeOpt = fromIntegral sizeOptW :: Int
       opt = coff + 20
+      -- PE32+ optional headers are 112 bytes before the data
+      -- directories; PE32 headers are 96 bytes (narrow ImageBase and
+      -- stack/heap reserves).
+      dirBase = if optMagic == 0x10B then 96 else 112
+      optNeed = dirBase + 128
   if numSecs < 1 || numSecs > 96
     then Left ("COFF NumberOfSections is " ++ show numSecs
       ++ " (expected 1..96)")
     else Right ()
-  if sizeOpt < 240
+  if sizeOpt < optNeed
     then Left ("SizeOfOptionalHeader is " ++ show sizeOpt
-      ++ " (need >= 240 for 16 data directories)")
+      ++ " (need >= " ++ show optNeed ++ " for 16 data directories)")
     else Right ()
-  _ <- getSlice bs opt 240
-  optMagic <- getU16le bs opt
-  if optMagic /= 0x20B
-    then Left ("OptionalMagic is 0x" ++ showHex optMagic ""
-      ++ " (expected 0x20b PE32+)")
-    else Right ()
-  nRva <- getU32le bs (opt + 108)
+  _ <- getSlice bs opt optNeed
+  nRva <- getU32le bs (opt + dirBase - 4)
   if nRva < 16
     then Left ("NumberOfRvaAndSizes is " ++ show nRva
       ++ " (need >= 16 for the CLI directory)")
     else Right ()
-  cliRva <- getU32le bs (opt + 112 + 14 * 8)
-  cliSize <- getU32le bs (opt + 112 + 14 * 8 + 4)
+  cliRva <- getU32le bs (opt + dirBase + 14 * 8)
+  cliSize <- getU32le bs (opt + dirBase + 14 * 8 + 4)
   if cliSize < 72
     then Left ("CLI data directory size is " ++ show cliSize
       ++ " (need >= 72)")
@@ -475,7 +486,8 @@ knownTableNames =
   [ (0, "Module"), (1, "TypeRef"), (2, "TypeDef"), (4, "Field")
   , (6, "MethodDef"), (8, "Param"), (10, "MemberRef")
   , (12, "CustomAttribute")
-  , (17, "StandAloneSig"), (27, "TypeSpec"), (32, "Assembly")
+  , (17, "StandAloneSig"), (26, "ModuleRef"), (27, "TypeSpec")
+  , (28, "ImplMap"), (32, "Assembly")
   , (35, "AssemblyRef"), (43, "MethodSpec")
   ]
 
@@ -698,7 +710,7 @@ parseTables heapT strings us guidSize blob = do
       ++ tableIdName t ++ ") is set but not implemented by this verifier; "
       ++ "present tables must be among Module TypeRef TypeDef Field "
       ++ "MethodDef Param MemberRef CustomAttribute StandAloneSig "
-      ++ "TypeSpec Assembly AssemblyRef MethodSpec")
+      ++ "ModuleRef TypeSpec ImplMap Assembly AssemblyRef MethodSpec")
     [] -> Right ()
   let setBits = [t | t <- [0 .. 63], validHas validLo validHi t]
   counts <- mapM (\t -> do
@@ -734,6 +746,8 @@ parseTables heapT strings us guidSize blob = do
       wMethodDefOrRef = codedW 1 [6, 10]
       wHasCustomAttr = codedW 5 hasCustomAttributeTables
       wCustomAttrType = codedW 3 customAttributeTypeTables
+      wMemberForwarded = codedW 1 [6, 4]
+      wImportScope = codedW 2 [0, 26, 35, 1]
       colWidths t = case t of
         0 -> [2, strW, guidW, guidW, guidW]
         1 -> [wResScope, strW, strW]
@@ -744,7 +758,9 @@ parseTables heapT strings us guidSize blob = do
         10 -> [wMemRefParent, strW, blobW]
         12 -> [wHasCustomAttr, wCustomAttrType, blobW]
         17 -> [blobW]
+        26 -> [strW]
         27 -> [blobW]
+        28 -> [wMemberForwarded, 2, strW, wImportScope]
         32 -> [4, 2, 2, 2, 2, 4, blobW, strW, strW]
         35 -> [2, 2, 2, 2, 4, blobW, strW, strW, blobW]
         43 -> [wMethodDefOrRef, blobW]
@@ -817,10 +833,16 @@ ingestRows env t rows = case t of
     ss <- mapM (ingestSingleColBlob env "StandAloneSig") (zip [1 ..] rows)
     let withRid = zip [length (teStandAloneSigs env) + 1 ..] ss
     Right env { teStandAloneSigs = teStandAloneSigs env ++ withRid }
+  26 -> do
+    mapM_ (ingestModuleRefRow env) (zip [1 ..] rows)
+    Right env
   27 -> do
     ss <- mapM (ingestSingleColBlob env "TypeSpec") (zip [1 ..] rows)
     let withRid = zip [length (teTypeSpecs env) + 1 ..] ss
     Right env { teTypeSpecs = teTypeSpecs env ++ withRid }
+  28 -> do
+    mapM_ (ingestImplMapRow env) (zip [1 ..] rows)
+    Right env
   32 -> do
     ans <- mapM (ingestAssemblyRow env) (zip [1 ..] rows)
     Right env { teAssemblyNames = teAssemblyNames env ++ ans }
@@ -933,6 +955,34 @@ ingestSingleColBlob env ctx (r, cols) = case cols of
     Right sigI
   _ -> Left (ctx ++ " row " ++ show r ++ " has "
     ++ show (length cols) ++ " columns (expected 1)")
+
+-- | Validate one @ModuleRef@ row (ECMA-335 II.22.31): a single
+-- @#Strings@ module-name index.
+ingestModuleRefRow :: TablesEnv -> (Int, [Word32]) -> Either String ()
+ingestModuleRefRow env (r, cols) = case cols of
+  [nameI] -> checkStrIdx "ModuleRef" env r nameI
+  _ -> Left ("ModuleRef row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 1)")
+
+-- | Validate one @ImplMap@ row (ECMA-335 II.22.28): the forwarded
+-- member must be a @MethodDef@ row, the import name must sit in
+-- @#Strings@, and the scope must be a @ModuleRef@ row.
+ingestImplMapRow :: TablesEnv -> (Int, [Word32]) -> Either String ()
+ingestImplMapRow env (r, cols) = case cols of
+  [member, _flags, nameI, scope] -> do
+    (t, _) <- decodeCoded "ImplMap" env r 1 [6, 4] member
+    if t /= 6
+      then Left ("ImplMap row " ++ show r
+        ++ " forwards a non-MethodDef target")
+      else Right ()
+    checkStrIdx "ImplMap" env r nameI
+    (st, _) <- decodeCoded "ImplMap" env r 2 [0, 26, 35, 1] scope
+    if st /= 26
+      then Left ("ImplMap row " ++ show r
+        ++ " has a non-ModuleRef import scope")
+      else Right ()
+  _ -> Left ("ImplMap row " ++ show r ++ " has "
+    ++ show (length cols) ++ " columns (expected 4)")
 
 ingestAssemblyRow :: TablesEnv -> (Int, [Word32]) -> Either String Word32
 ingestAssemblyRow env (r, cols) = case cols of
@@ -1192,14 +1242,15 @@ decTypeBase (b : rest) = case b of
   0x16 -> Right (STTypedRef, rest)
   0x18 -> Right (STInt, rest)
   0x19 -> Right (STUInt, rest)
-  0x1A -> do
+  -- ECMA-335 II.23.1.16: @FNPTR@ is 0x1B, @OBJECT@ is 0x1C,
+  -- @SZARRAY@ is 0x1D; 0x1A is unused.
+  0x1B -> do
     (ms, r) <- decMethodSig rest
     Right (STFnPtr ms, r)
-  0x1B -> Right (STObject, rest)
-  0x1C -> do
+  0x1C -> Right (STObject, rest)
+  0x1D -> do
     (t, r) <- decType rest
     Right (STSzArray t, r)
-  -- ECMA-335 II.23.2.12: 0x1D is unused; @MVAR@ is 0x1E.
   0x1E -> do
     (n, r) <- decComp rest
     Right (STMVar n, r)
@@ -1385,7 +1436,7 @@ encTypeBase t = case t of
   STR4 -> Right [0x0C]
   STR8 -> Right [0x0D]
   STString -> Right [0x0E]
-  STObject -> Right [0x1B]
+  STObject -> Right [0x1C]
   STTypedRef -> Right [0x16]
   STInt -> Right [0x18]
   STUInt -> Right [0x19]
@@ -1409,7 +1460,7 @@ encTypeBase t = case t of
     Right (0x1E : np)
   STSzArray e -> do
     ep <- encType e
-    Right (0x1C : ep)
+    Right (0x1D : ep)
   STArray e rank sizes los -> do
     ep <- encType e
     rp <- encComp rank
@@ -1426,7 +1477,7 @@ encTypeBase t = case t of
     Right (0x15 : kp ++ hp ++ ap ++ concat aps)
   STFnPtr ms -> do
     mp <- encMethodSig ms
-    Right (0x1A : mp)
+    Right (0x1B : mp)
   STMod req c inner -> do
     mp <- encMods [(req, c)]
     ip <- encType inner

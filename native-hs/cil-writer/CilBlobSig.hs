@@ -182,20 +182,22 @@ encodeTypeSig resolve ty = case ty of
   TVoid -> Right [0x01]
   TBool -> Right [0x02]
   TChar -> Right [0x03]
+  TUInt8 -> Right [0x05]
   TInt32 -> Right [0x08]
   TInt64 -> Right [0x0A]
   TFloat32 -> Right [0x0C]
   TFloat64 -> Right [0x0D]
   TString -> Right [0x0E]
-  -- ECMA-335 II.23.2.12: @OBJECT@ is 0x1B, @SZARRAY@ is 0x1C.
-  TObject -> Right [0x1B]
+  -- ECMA-335 II.23.1.16: @FNPTR@ is 0x1B, @OBJECT@ is 0x1C,
+  -- @SZARRAY@ is 0x1D.
+  TObject -> Right [0x1C]
   TClass ref -> do
     coded <- resolve ref >>= encodeTypeDefOrRef
     Right (0x12 : encodeCompressedUInt coded)
   TValueType ref -> do
     coded <- resolve ref >>= encodeTypeDefOrRef
     Right (0x11 : encodeCompressedUInt coded)
-  TSzArray elemTy -> (0x1C :) <$> encodeTypeSig resolve elemTy
+  TSzArray elemTy -> (0x1D :) <$> encodeTypeSig resolve elemTy
   TGenericInst headTy args -> case headTy of
     TClass _ -> genericInst 0x12
     TValueType _ -> genericInst 0x11
@@ -230,15 +232,16 @@ decodeTypeSig unresolve bytes = case bytes of
     0x01 -> Right (TVoid, rest)
     0x02 -> Right (TBool, rest)
     0x03 -> Right (TChar, rest)
+    0x05 -> Right (TUInt8, rest)
     0x08 -> Right (TInt32, rest)
     0x0A -> Right (TInt64, rest)
     0x0C -> Right (TFloat32, rest)
     0x0D -> Right (TFloat64, rest)
     0x0E -> Right (TString, rest)
-    0x1B -> Right (TObject, rest)
+    0x1C -> Right (TObject, rest)
     0x11 -> classOrValue TValueType rest
     0x12 -> classOrValue TClass rest
-    0x1C -> do
+    0x1D -> do
       (elemTy, rest1) <- decodeTypeSig unresolve rest
       Right (TSzArray elemTy, rest1)
     0x15 -> case rest of
