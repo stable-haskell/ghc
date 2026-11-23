@@ -17,6 +17,7 @@ import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.Lit;
 import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
@@ -244,7 +245,7 @@ public final class FoldShowLowering {
     }
     Expr cur = stripTick(e);
     if (cur instanceof App app && isFoldlCall(app)) {
-      return buildFused(validateSite(app, env, binders), app, charCon, container, taken);
+      return buildFused(validateSite(app, env, binders), env, app, charCon, container, taken);
     }
     if (cur instanceof LetE l) {
       Map<String, Rhs> innerEnv = new LinkedHashMap<>(env);
@@ -428,11 +429,318 @@ public final class FoldShowLowering {
   }
 
   /**
+   * W34V: an inlinable consumer: the let's own 2-argument reentrant closure
+   * whose body can replace the per-byte higher-order call.
+   */
+  private record InlineUse(Closure consumer, Ident accFormal, Ident chFormal) {}
+
+  /**
+   * W34V: resolve the consumer {@code f} to an inlinable 2-argument closure.
+   * Returns non-null only when {@code f} is bound in the current {@code LetE}
+   * (top-level names are not visible from this hook, so they keep the legacy
+   * call) to a non-recursive {@code reentrant} closure of exactly two formals
+   * whose accumulator/character reps match the loop lanes and whose result rep
+   * matches, and whose body calls no let-bound closure (including itself) and
+   * never applies either formal as a function. Anything else keeps the legacy
+   * higher-order call: inlining is purely a fast path, never a semantic
+   * change.
+   */
+  private static InlineUse resolveInlineConsumer(
+      Map<String, Rhs> env, Site site, Rep charField) {
+    Rhs fRhs = env.get(site.fId().key());
+    if (!(fRhs instanceof Closure fc) || fc.body() == null) {
+      return null;
+    }
+    if (fc.args() == null || fc.args().size() != 2) {
+      return null;
+    }
+    if (!"reentrant".equals(fc.update())) {
+      return null;
+    }
+    if (fc.typeReps() == null || fc.typeReps().size() != 1
+        || !fc.typeReps().get(0).equals(site.zRep())) {
+      return null;
+    }
+    List<Rep> accReps = fc.args().get(0).reps();
+    List<Rep> chReps = fc.args().get(1).reps();
+    if (accReps == null || accReps.size() != 1 || !accReps.get(0).equals(site.zRep())
+        || chReps == null || chReps.size() != 1 || !chReps.get(0).equals(charField)) {
+      return null;
+    }
+    Set<String> closureKeys = new LinkedHashSet<>();
+    for (Map.Entry<String, Rhs> e : env.entrySet()) {
+      if (e.getValue() instanceof Closure) {
+        closureKeys.add(e.getKey());
+      }
+    }
+    Set<String> freeVars = new LinkedHashSet<>();
+    Set<String> freeFuns = new LinkedHashSet<>();
+    collectFreeRefs(fc.body(), new LinkedHashSet<>(), freeVars, freeFuns);
+    for (String k : freeVars) {
+      if (closureKeys.contains(k)) {
+        return null;
+      }
+    }
+    String accKey = fc.args().get(0).id().key();
+    String chKey = fc.args().get(1).id().key();
+    for (String k : freeFuns) {
+      if (closureKeys.contains(k) || k.equals(accKey) || k.equals(chKey)) {
+        return null;
+      }
+    }
+    return new InlineUse(fc, fc.args().get(0).id(), fc.args().get(1).id());
+  }
+
+  /**
+   * W34V: scope-correct free-reference collection. Reports variable keys
+   * ({@code VarArg} positions) and applied-function keys ({@code App} fun
+   * positions) that are not bound by an enclosing binder in {@code e} itself
+   * (closure args, let binders, case/alt binders shadow correctly).
+   */
+  private static void collectFreeRefs(
+      Expr e, Set<String> bound, Set<String> freeVars, Set<String> freeFuns) {
+    Expr cur = stripTick(e);
+    if (cur instanceof App app) {
+      if (app.fun() != null && !bound.contains(app.fun().key())) {
+        freeFuns.add(app.fun().key());
+      }
+      if (app.args() != null) {
+        for (Arg a : app.args()) {
+          if (a instanceof VarArg v && !bound.contains(v.id().key())) {
+            freeVars.add(v.id().key());
+          }
+        }
+      }
+      return;
+    }
+    if (cur instanceof ConE c) {
+      for (Arg a : c.args()) {
+        if (a instanceof VarArg v && !bound.contains(v.id().key())) {
+          freeVars.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (cur instanceof OpE o) {
+      for (Arg a : o.args()) {
+        if (a instanceof VarArg v && !bound.contains(v.id().key())) {
+          freeVars.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (cur instanceof LitE) {
+      return;
+    }
+    if (cur instanceof CaseE c) {
+      collectFreeRefs(c.scrut(), bound, freeVars, freeFuns);
+      Set<String> inner = new LinkedHashSet<>(bound);
+      inner.add(c.binder().id().key());
+      for (Alt alt : c.alts()) {
+        Set<String> altScope = new LinkedHashSet<>(inner);
+        for (Binder ab : alt.binders()) {
+          altScope.add(ab.id().key());
+        }
+        collectFreeRefs(alt.rhs(), altScope, freeVars, freeFuns);
+      }
+      return;
+    }
+    if (cur instanceof LetE l) {
+      Set<String> rhsScope = new LinkedHashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      Set<String> bodyScope = new LinkedHashSet<>(rhsScope);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> clScope = new LinkedHashSet<>(rhsScope);
+          for (Binder a : cl.args()) {
+            clScope.add(a.id().key());
+          }
+          collectFreeRefs(cl.body(), clScope, freeVars, freeFuns);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg a : cr.args()) {
+            if (a instanceof VarArg v && !rhsScope.contains(v.id().key())) {
+              freeVars.add(v.id().key());
+            }
+          }
+        }
+        if (!l.rec()) {
+          bodyScope.add(b.binder().id().key());
+          rhsScope.add(b.binder().id().key());
+        }
+      }
+      collectFreeRefs(l.body(), bodyScope, freeVars, freeFuns);
+    }
+  }
+
+  /**
+   * W34V: substitute the consumer formals with the loop lanes while
+   * freshening every binder inside the consumer body (never throws: the
+   * caller already validated the shape, and any internal mismatch throws a
+   * refusal that keeps the legacy call).
+   */
+  private static Expr inlineSubst(Expr body, Map<String, Ident> sub, Set<String> taken) {
+    return new Inliner(sub, taken).go(body, Map.of());
+  }
+
+  /** W34V: alpha-renaming substituter (one instance per inlined consumer). */
+  private static final class Inliner {
+    private final Map<String, Ident> sub;
+    private final Set<String> taken;
+
+    Inliner(Map<String, Ident> sub, Set<String> taken) {
+      this.sub = sub;
+      this.taken = taken;
+    }
+
+    private Ident lookup(Ident id, Map<String, Ident> ren) {
+      Ident r = ren.get(id.key());
+      if (r != null) {
+        return r;
+      }
+      Ident s = sub.get(id.key());
+      return s != null ? s : id;
+    }
+
+    private Binder freshBinder(Binder b, Map<String, Ident> ren) {
+      String base = b.id().name();
+      if (base == null || base.isEmpty()) {
+        base = "fsI";
+      }
+      String name = base;
+      if (taken.contains(name)) {
+        name = null;
+        for (int i = 0; i < 1000; i++) {
+          String cand = base + "$fv" + i;
+          if (!taken.contains(cand)) {
+            name = cand;
+            break;
+          }
+        }
+        if (name == null) {
+          throw refuse("fresh-name exhaustion for " + base);
+        }
+      }
+      taken.add(name);
+      Ident id = new Ident(name, "id", null, null, "value", name, null, 0);
+      Map<String, Ident> out = new LinkedHashMap<>(ren);
+      out.put(b.id().key(), id);
+      ren.clear();
+      ren.putAll(out);
+      return new Binder(id, b.reps(), false);
+    }
+
+    private Arg goArg(Arg a, Map<String, Ident> ren) {
+      if (a instanceof VarArg v) {
+        Ident r = lookup(v.id(), ren);
+        return r == v.id() ? a : new VarArg(r);
+      }
+      return a;
+    }
+
+    private List<Arg> goArgs(List<Arg> args, Map<String, Ident> ren) {
+      if (args == null) {
+        return List.of();
+      }
+      List<Arg> out = new ArrayList<>(args.size());
+      for (Arg a : args) {
+        out.add(goArg(a, ren));
+      }
+      return List.copyOf(out);
+    }
+
+    Expr go(Expr e, Map<String, Ident> ren) {
+      Expr cur = stripTick(e);
+      if (cur instanceof App app) {
+        return new App(app.fun(), goArgs(app.args(), ren));
+      }
+      if (cur instanceof ConE c) {
+        return new ConE(c.con(), goArgs(c.args(), ren), c.argReps());
+      }
+      if (cur instanceof OpE o) {
+        return new OpE(o.op(), goArgs(o.args(), ren), o.resultReps(), o.resultTycon());
+      }
+      if (cur instanceof LitE) {
+        return cur;
+      }
+      if (cur instanceof TickE t) {
+        return go(t.body(), ren);
+      }
+      if (cur instanceof CaseE c) {
+        Expr scrut = go(c.scrut(), ren);
+        Map<String, Ident> inner = new LinkedHashMap<>(ren);
+        Binder binder = freshBinder(c.binder(), inner);
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        for (Alt alt : c.alts()) {
+          Map<String, Ident> altScope = new LinkedHashMap<>(inner);
+          List<Binder> binders = new ArrayList<>(alt.binders().size());
+          for (Binder ab : alt.binders()) {
+            binders.add(freshBinder(ab, altScope));
+          }
+          alts.add(new Alt(alt.c(), alt.con(), alt.lit(), List.copyOf(binders),
+              go(alt.rhs(), altScope)));
+        }
+        return new CaseE(scrut, binder, c.altType(), List.copyOf(alts));
+      }
+      if (cur instanceof LetE l) {
+        List<Bind> binds = new ArrayList<>(l.binds().size());
+        Map<String, Ident> scope = new LinkedHashMap<>(ren);
+        if (l.rec()) {
+          for (Bind b : l.binds()) {
+            freshBinder(b.binder(), scope);
+          }
+          for (Bind b : l.binds()) {
+            binds.add(new Bind(lookupBind(b.binder(), scope), goRhs(b.rhs(), scope)));
+          }
+        } else {
+          for (Bind b : l.binds()) {
+            Rhs rhs = goRhs(b.rhs(), new LinkedHashMap<>(scope));
+            Binder fb = freshBinder(b.binder(), scope);
+            binds.add(new Bind(fb, rhs));
+          }
+        }
+        Expr body = go(l.body(), scope);
+        return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      }
+      throw refuse("inline: unsupported expression " + cur.getClass().getSimpleName());
+    }
+
+    private Binder lookupBind(Binder b, Map<String, Ident> ren) {
+      Ident r = ren.get(b.id().key());
+      return r != null ? new Binder(r, b.reps(), false) : b;
+    }
+
+    private Rhs goRhs(Rhs r, Map<String, Ident> ren) {
+      if (r instanceof ConRhs c) {
+        return new ConRhs(c.ccs(), c.con(), goArgs(c.args(), ren), c.ticks());
+      }
+      if (r instanceof Closure cl) {
+        Map<String, Ident> inner = new LinkedHashMap<>(ren);
+        List<Ident> free = new ArrayList<>(cl.free().size());
+        for (Ident f : cl.free()) {
+          free.add(lookup(f, ren));
+        }
+        List<Binder> args = new ArrayList<>(cl.args().size());
+        for (Binder a : cl.args()) {
+          args.add(freshBinder(a, inner));
+        }
+        return new Closure(cl.update(), cl.ccs(), List.copyOf(free), List.copyOf(args),
+            go(cl.body(), inner), cl.typeReps(), cl.deadEnd());
+      }
+      throw refuse("inline: unsupported rhs " + r.getClass().getSimpleName());
+    }
+  }
+
+  /**
    * Build the fused consumer loop for one site. {@code slow} is the
    * original application node, reused verbatim on the invalid-input leg.
    */
   private static Expr buildFused(
-      Site site, App slow, Constructor charCon, Closure container, Set<String> taken) {
+      Site site, Map<String, Rhs> env, App slow, Constructor charCon, Closure container,
+      Set<String> taken) {
     if (charCon == null) {
       throw refuse("no C# constructor in scope");
     }
@@ -452,13 +760,42 @@ public final class FoldShowLowering {
     Binder lenB = tmpBinder(taken, "fsL", Rep.INT);
     Binder nB = tmpBinder(taken, "fsV", Rep.LIFTED);
 
-    // go b i acc leng f =
+    // W34V: when the consumer resolves to a known non-recursive 2-argument
+    // reentrant closure, go drops the f parameter and inlines the consumer
+    // body with the accumulator formal bound to the loop accumulator and the
+    // character formal bound to the unboxed C# field: zero C# allocation and
+    // zero trampoline bounces per byte. Otherwise go keeps the legacy
+    // higher-order f parameter.
+    InlineUse inline = null;
+    try {
+      inline = resolveInlineConsumer(env, site, charField);
+    } catch (Bail b) {
+      inline = null;
+    }
+    List<Binder> goFormals;
+    List<Arg> recArgs;
+    List<Arg> initArgs;
+    if (inline != null) {
+      goFormals = List.of(bF, iF, accF, lenF);
+      recArgs = List.of(new VarArg(bF.id()), new VarArg(i2B.id()), new VarArg(rB.id()),
+          new VarArg(lenF.id()));
+      initArgs = List.of(new VarArg(bytesB.id()), new LitArg(intLit(0)), new VarArg(site.zId()),
+          new VarArg(lenB.id()));
+    } else {
+      goFormals = List.of(bF, iF, accF, lenF, fF);
+      recArgs = List.of(new VarArg(bF.id()), new VarArg(i2B.id()), new VarArg(rB.id()),
+          new VarArg(lenF.id()), new VarArg(fF.id()));
+      initArgs = List.of(new VarArg(bytesB.id()), new LitArg(intLit(0)), new VarArg(site.zId()),
+          new VarArg(lenB.id()), new VarArg(site.fId()));
+    }
+
+    // go b i acc leng [f] =
     //   case i <# leng of {
     //     1# -> case indexWord8Array# b i of w8 { default ->
     //           case chr# w8 of cw { default ->
     //           case C# cw of { C# ch ->
-    //             case f acc ch of r { default ->
-    //               case i +# 1# of i2 { default -> go b i2 r leng f } } } } };
+    //             case <f acc ch | inlined body> of r { default ->
+    //               case i +# 1# of i2 { default -> go b i2 r leng [f] } } } } };
     //     default -> acc }.
     // Every per-byte step is an ordinary node shape: primop cases bind
     // inline (no thunk allocation), the C# box is a case of a known
@@ -466,13 +803,23 @@ public final class FoldShowLowering {
     // foldl' (the surrounding case replays its seq).
     OpE bump = new OpE(primop("+#"),
         List.of(new VarArg(iF.id()), new LitArg(intLit(1))), List.of(Rep.INT), null);
-    App recCall = new App(goId, List.of(new VarArg(bF.id()), new VarArg(i2B.id()),
-        new VarArg(rB.id()), new VarArg(lenF.id()), new VarArg(fF.id())));
+    App recCall = new App(goId, recArgs);
     Expr bumpStep = primCase(bump, i2B, recCall);
-    Expr forceStep = new CaseE(
-        new App(site.fId(), List.of(new VarArg(accF.id()), new VarArg(chB.id()))), rB,
-        new AltType("poly", 0, null, null),
-        List.of(new Alt("default", null, null, List.of(), bumpStep)));
+    Expr forceStep;
+    if (inline != null) {
+      Map<String, Ident> sub = new LinkedHashMap<>();
+      sub.put(inline.accFormal().key(), accF.id());
+      sub.put(inline.chFormal().key(), chB.id());
+      Expr inlinedBody = inlineSubst(inline.consumer().body(), sub, taken);
+      forceStep = new CaseE(inlinedBody, rB,
+          new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), bumpStep)));
+    } else {
+      forceStep = new CaseE(
+          new App(site.fId(), List.of(new VarArg(accF.id()), new VarArg(chB.id()))), rB,
+          new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), bumpStep)));
+    }
     Expr boxStep = new CaseE(
         new ConE(charCon.id(), List.of(new VarArg(cwB.id())),
             List.of(List.of(charField))),
@@ -493,12 +840,11 @@ public final class FoldShowLowering {
     String update = container == null ? "reentrant" : container.update();
     String ccs = container == null ? "none" : container.ccs();
     boolean deadEnd = container != null && container.deadEnd();
-    Closure go = new Closure(update, ccs, List.of(), List.of(bF, iF, accF, lenF, fF), goBody,
+    Closure go = new Closure(update, ccs, List.of(), goFormals, goBody,
         List.of(site.zRep()), deadEnd);
     Expr loop = new LetE(true, true,
         List.of(new Bind(new Binder(goId, List.of(site.zRep()), false), go)),
-        new App(goId, List.of(new VarArg(bytesB.id()), new LitArg(intLit(0)),
-            new VarArg(site.zId()), new VarArg(lenB.id()), new VarArg(site.fId()))));
+        new App(goId, initArgs));
 
     // case len ==# 0# of { 1# -> slow; default -> loop }.
     Expr emptyTest = new CaseE(

@@ -17960,18 +17960,18 @@
       "test_refs": 0,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/FoldShowLowering.java:86",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/FoldShowLowering.java:87",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/FoldShowLowering.java",
-          "line": 81,
+          "line": 82,
           "role": "override",
           "detail": "-D=false}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/FoldShowLowering.java",
-          "line": 86,
+          "line": 87,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         }
@@ -18806,12 +18806,12 @@
       "test_refs": 9,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java:170",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java:171",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 170,
+          "line": 171,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21543,7 +21543,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 15,
+      "test_refs": 16,
       "override_refs": 2,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1280",
@@ -21636,6 +21636,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave29VJvmDirectUnsafeFfiAndAtomicCasCheck.java",
           "line": 1511,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34VBignumAndFfiSub2xCheck.java",
+          "line": 166,
           "role": "mention",
           "detail": "literal"
         },
@@ -21855,13 +21861,13 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 133,
+          "line": 134,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/PeepholeLicmPass.java",
-          "line": 138,
+          "line": 139,
           "role": "read",
           "detail": "System.getProperty=false"
         },

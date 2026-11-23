@@ -25,6 +25,7 @@ import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.Op;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.Rep;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.Primops;
@@ -171,17 +172,22 @@ public final class PeepholeLicmPass implements JstgPass {
     curIntegerToInt = findIntegerExternal(doc, "integerToInt#");
     curIntegerIS = findIntegerConstructor(doc, "IS");
     computeTotalTopBindings(doc, top.keySet());
+    pendingPow2Top.clear();
     List<Item> items = new ArrayList<>();
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         List<Bind> binds = new ArrayList<>();
         for (Bind b : g.binds()) {
-          binds.add(rewriteTopBind(ctx, b));
+          binds.add(outlineNestedPow2(ctx, rewriteTopBind(ctx, b)));
         }
         items.add(new BindGroup(g.rec(), List.copyOf(binds)));
       } else {
         items.add(item);
       }
+    }
+    if (!pendingPow2Top.isEmpty()) {
+      items.add(new BindGroup(false, List.copyOf(pendingPow2Top)));
+      pendingPow2Top.clear();
     }
     // W28F-3E phase 2: inline small non-recursive workers into recursive
     // loop bodies (top-level Rec groups and nested rec lets) over the
@@ -2937,6 +2943,340 @@ public final class PeepholeLicmPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, "case-con-fold");
     return rhs;
+  }
+
+  // ---------------- W34V nested (2 :: Integer) ^ exp outlining --------
+  //
+  // `(2 :: Integer) ^ bits` in `2 ^ bits - 159` or `show (2 ^ bits + ...)`
+  // is a NESTED `GHC.Internal.Real.^` application, so
+  // `BigNatIntrinsic.tryEmitPow2` (whole closure bodies only) never fires
+  // and the power runs GHC's generic repeated squaring. This rule outlines
+  // each eligible nested site into a fresh non-recursive top-level helper
+  // `pow2 = \k -> let two = integerFromInt 2# in ^ two k` and replaces the
+  // site with a saturated call. The helper body is exactly the shape
+  // `tryEmitPow2` matches (literal-`2` base, unboxed-`INT`/`WORD` or
+  // literal exponent formal), so Codegen routes it to the
+  // single-allocation `BigNatOps.pow2` O(1) bit-shift instead of twelve
+  // rounds of Haskell squaring.
+  //
+  // Fail-closed throughout: the base must resolve through non-recursive
+  // lets to `integerFromInt[#] 2`; the exponent must be a non-negative
+  // literal or an in-scope single-lane unboxed `INT`/`WORD` variable; the
+  // `two` thunk must capture no let-bound local (it moves out); and a
+  // closure whose whole body already matches keeps its shape for the direct
+  // prelude. Helpers are top-level (same `pendingTop` pattern as the stream
+  // fusion show-fold), so replacement sites at any depth need no free-list
+  // resync: the helper name is top-level visible everywhere. The helper
+  // carries no escaping closure in its let, so the worker-inliner never
+  // absorbs it back, and 0-argument thunks are never lambda-lifted, so the
+  // `two` binding stays put.
+
+  /** W34V: `(^)` spellings that can carry a `(2 :: Integer) ^ exp` site. */
+  private static final Set<String> POW2_HAT_MODULES = Set.of(
+      "GHC.Internal.Num", "GHC.Num", "GHC.Internal.Real", "GHC.Real");
+
+  /** W34V: one eligible nested `(2 :: Integer) ^ exp` site. */
+  private record Pow2Site(Closure twoThunk, Binder twoBinder, Ident hat, Ident fromInt,
+      Lit twoLit, Arg exp, List<Rep> expRep) {}
+
+  /** W34V: strip profiling ticks (mirrors the simplifier's view). */
+  private static Expr stripPow2Tick(Expr e) {
+    while (e instanceof TickE t) {
+      e = t.body();
+    }
+    return e;
+  }
+
+  /** W34V: single unboxed `INT`/`WORD` lane (mirrors the prelude gate). */
+  private static boolean isPow2IntWordRep(List<Rep> reps) {
+    if (reps == null || reps.size() != 1) {
+      return false;
+    }
+    Rep r = reps.get(0);
+    return !r.isRef() && !r.isVoid()
+        && (r.kind() == Rep.Kind.INT || r.kind() == Rep.Kind.WORD);
+  }
+
+  /**
+   * W34V: match one nested `(2 :: Integer) ^ exp` application. The exponent
+   * stays at the original site (still in scope there); only the `two`
+   * binding moves, so the caller separately checks it captures no local.
+   */
+  private static Pow2Site matchNestedPow2(
+      App app, Map<String, Rhs> env, Map<String, Binder> binders) {
+    if (app == null || app.fun() == null || !"^".equals(app.fun().name())
+        || app.fun().module() == null || !POW2_HAT_MODULES.contains(app.fun().module())) {
+      return null;
+    }
+    if (app.args() == null || app.args().size() != 2
+        || !(app.args().get(0) instanceof VarArg base)) {
+      return null;
+    }
+    Rhs baseRhs = env.get(base.id().key());
+    if (!(baseRhs instanceof Closure bc) || bc.args() == null || !bc.args().isEmpty()
+        || bc.body() == null) {
+      return null;
+    }
+    Map<String, Rhs> inner = new LinkedHashMap<>();
+    Expr cur = bc.body();
+    for (int depth = 0; depth < 8; depth++) {
+      cur = stripPow2Tick(cur);
+      if (cur instanceof LetE l) {
+        if (l.rec()) {
+          return null;
+        }
+        for (Bind b : l.binds()) {
+          inner.put(b.binder().id().key(), b.rhs());
+        }
+        cur = l.body();
+        continue;
+      }
+      break;
+    }
+    cur = stripPow2Tick(cur);
+    if (!(cur instanceof App from) || from.fun() == null
+        || !("integerFromInt".equals(from.fun().name())
+            || "integerFromInt#".equals(from.fun().name()))
+        || !"GHC.Internal.Bignum.Integer".equals(from.fun().module())
+        || from.args() == null || from.args().size() != 1
+        || !(from.args().get(0) instanceof LitArg lit) || lit.lit() == null
+        || !"number".equals(lit.lit().kind()) || !"2".equals(lit.lit().value())) {
+      return null;
+    }
+    Binder twoB = binders.get(base.id().key());
+    if (twoB == null || twoB.reps() == null || twoB.reps().isEmpty()) {
+      return null;
+    }
+    Arg exp = app.args().get(1);
+    List<Rep> expRep;
+    if (exp instanceof LitArg elit && elit.lit() != null
+        && "number".equals(elit.lit().kind())) {
+      long k;
+      try {
+        k = Long.parseLong(elit.lit().value());
+      } catch (NumberFormatException e) {
+        return null;
+      }
+      if (k < 0) {
+        return null;
+      }
+      expRep = List.of(Rep.INT);
+    } else if (exp instanceof VarArg v) {
+      Binder eb = binders.get(v.id().key());
+      if (eb == null || !isPow2IntWordRep(eb.reps())) {
+        return null;
+      }
+      expRep = eb.reps();
+    } else {
+      return null;
+    }
+    return new Pow2Site(bc, twoB, app.fun(), from.fun(), lit.lit(), exp, expRep);
+  }
+
+  /**
+   * W34V: true when the closure body already matches the whole-body `pow2`
+   * prelude shape (through non-recursive lets), so Codegen handles it and
+   * outlining would only add a call.
+   */
+  private static boolean isWholeBodyPow2(Closure c) {
+    if (c.body() == null) {
+      return false;
+    }
+    Map<String, Rhs> env = new LinkedHashMap<>();
+    Map<String, Binder> binders = new LinkedHashMap<>();
+    if (c.args() != null) {
+      for (Binder a : c.args()) {
+        binders.put(a.id().key(), a);
+      }
+    }
+    Expr cur = c.body();
+    for (int depth = 0; depth < 8; depth++) {
+      cur = stripPow2Tick(cur);
+      if (cur instanceof LetE l) {
+        if (l.rec()) {
+          return false;
+        }
+        for (Bind b : l.binds()) {
+          env.put(b.binder().id().key(), b.rhs());
+          binders.put(b.binder().id().key(), b.binder());
+        }
+        cur = l.body();
+        continue;
+      }
+      break;
+    }
+    cur = stripPow2Tick(cur);
+    return cur instanceof App app && matchNestedPow2(app, env, binders) != null;
+  }
+
+  /**
+   * W34V: top-level `pow2` helpers flushed by {@link #apply} (same
+   * `pendingTop` pattern as the stream fusion show-fold). One shared list
+   * per pass run; helpers reference only globals plus their own formal, so
+   * a single trailing non-recursive group holds them all.
+   */
+  private final List<Bind> pendingPow2Top = new ArrayList<>();
+
+  /**
+   * W34V: outline eligible nested `(2 :: Integer) ^ exp` sites in one
+   * top-level binding. Helpers go top-level (visible from every
+   * replacement site with no free-list resync); the rewritten body keeps
+   * its own lets untouched.
+   */
+  private Bind outlineNestedPow2(OptCtx ctx, Bind b) {
+    if (!(b.rhs() instanceof Closure c) || c.body() == null) {
+      return b;
+    }
+    if (isWholeBodyPow2(c)) {
+      return b;
+    }
+    Set<String> letKeys = new HashSet<>();
+    collectDeclaredKeys(c.body(), letKeys);
+    Map<String, Rhs> env = new LinkedHashMap<>();
+    Map<String, Binder> binders = new LinkedHashMap<>();
+    if (c.args() != null) {
+      for (Binder a : c.args()) {
+        binders.put(a.id().key(), a);
+      }
+    }
+    List<Bind> helpers = new ArrayList<>();
+    Expr body = outlinePow2Expr(ctx, c.body(), env, binders, letKeys, helpers);
+    if (helpers.isEmpty()) {
+      return b;
+    }
+    pendingPow2Top.addAll(helpers);
+    if (body == c.body()) {
+      return b;
+    }
+    Closure nc =
+        new Closure(c.update(), c.ccs(), c.free(), c.args(), body, c.typeReps(),
+            c.deadEnd());
+    return new Bind(b.binder(), nc);
+  }
+
+  /**
+   * W34V: traversal for {@link #outlineNestedPow2}. Rebuilds on the
+   * replacement path and returns the input node untouched when nothing fires
+   * below it.
+   */
+  private Expr outlinePow2Expr(OptCtx ctx, Expr e, Map<String, Rhs> env,
+      Map<String, Binder> binders, Set<String> letKeys, List<Bind> helpers) {
+    if (e instanceof App app) {
+      Pow2Site site = matchNestedPow2(app, env, binders);
+      if (site == null) {
+        return e;
+      }
+      for (String k : letKeys) {
+        if (occursFree(site.twoThunk().body(), k, new HashSet<>())) {
+          return e;
+        }
+      }
+      return outlinePow2Site(ctx, site, helpers);
+    }
+    if (e instanceof CaseE c) {
+      int n0 = helpers.size();
+      Expr scrut = outlinePow2Expr(ctx, c.scrut(), env, binders, letKeys, helpers);
+      Map<String, Rhs> env2 = new LinkedHashMap<>(env);
+      Map<String, Binder> binders2 = new LinkedHashMap<>(binders);
+      binders2.put(c.binder().id().key(), c.binder());
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt alt : c.alts()) {
+        Map<String, Rhs> altEnv = new LinkedHashMap<>(env2);
+        Map<String, Binder> altBinders = new LinkedHashMap<>(binders2);
+        for (Binder ab : alt.binders()) {
+          altEnv.remove(ab.id().key());
+          altBinders.put(ab.id().key(), ab);
+        }
+        Expr rhs = outlinePow2Expr(ctx, alt.rhs(), altEnv, altBinders, letKeys, helpers);
+        changed |= rhs != alt.rhs();
+        alts.add(rhs != alt.rhs()
+            ? new Alt(alt.c(), alt.con(), alt.lit(), alt.binders(), rhs)
+            : alt);
+      }
+      if (!changed && helpers.size() == n0) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      Map<String, Rhs> env2 = new LinkedHashMap<>(env);
+      Map<String, Binder> binders2 = new LinkedHashMap<>(binders);
+      if (!l.rec()) {
+        for (Bind b : l.binds()) {
+          env2.put(b.binder().id().key(), b.rhs());
+          binders2.put(b.binder().id().key(), b.binder());
+        }
+      } else {
+        for (Bind b : l.binds()) {
+          binders2.put(b.binder().id().key(), b.binder());
+        }
+      }
+      int n0 = helpers.size();
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl && cl.body() != null) {
+          Map<String, Binder> clBinders = new LinkedHashMap<>(binders2);
+          if (cl.args() != null) {
+            for (Binder a : cl.args()) {
+              clBinders.put(a.id().key(), a);
+            }
+          }
+          Expr rhsBody = outlinePow2Expr(ctx, cl.body(), env2, clBinders, letKeys, helpers);
+          if (rhsBody != cl.body()) {
+            nb = new Bind(b.binder(),
+                new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(), rhsBody,
+                    cl.typeReps(), cl.deadEnd()));
+            changed = true;
+          }
+        }
+        binds.add(nb);
+      }
+      Expr body = outlinePow2Expr(ctx, l.body(), env2, binders2, letKeys, helpers);
+      changed |= body != l.body();
+      if (!changed && helpers.size() == n0) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr body = outlinePow2Expr(ctx, t.body(), env, binders, letKeys, helpers);
+      return body != t.body() ? new TickE(t.tick(), body) : e;
+    }
+    return e;
+  }
+
+  /**
+   * W34V: synthesize the `pow2` helper for one site. The helper body is the
+   * exact whole-body prelude shape: the exponent formal (unboxed or
+   * literal-fed) plus a private `two` thunk rebuilt from the original
+   * `integerFromInt[#] 2` application (never shared nodes: every synthesized
+   * node is fresh except the global idents and the immutable literal).
+   */
+  private App outlinePow2Site(OptCtx ctx, Pow2Site site, List<Bind> helpers) {
+    // Free lists stay local-only (JstgVerify rule 3): the helper and its
+    // `two` thunk reference only globals plus their own binders, so both
+    // lists are empty and the helper name itself is top-level visible.
+    Binder hB = new Binder(freshLocal("pow2"), List.of(Rep.LIFTED), false);
+    Binder eB = new Binder(freshLocal("pow2k"), site.expRep(), false);
+    Binder tB = new Binder(freshLocal("pow2two"), site.twoBinder().reps(), false);
+    App twoApp = new App(site.fromInt(), List.of(new LitArg(site.twoLit())));
+    Closure twoCopy = new Closure(site.twoThunk().update(), site.twoThunk().ccs(),
+        List.of(), List.of(), twoApp, site.twoThunk().typeReps(),
+        site.twoThunk().deadEnd());
+    Closure helper = new Closure("reentrant", "none", List.of(), List.of(eB),
+        new LetE(false, false, List.of(new Bind(tB, twoCopy)),
+            new App(site.hat(),
+                List.of(new VarArg(tB.id()), new VarArg(eB.id())))),
+        List.of(Rep.LIFTED), false);
+    helpers.add(new Bind(hB, helper));
+    ctx.recordRewrite(NAME, "pow2-outline");
+    Arg exp = site.exp();
+    Arg expCopy =
+        exp instanceof VarArg v ? new VarArg(v.id()) : new LitArg(((LitArg) exp).lit());
+    return new App(hB.id(), List.of(expCopy));
   }
 
   /**

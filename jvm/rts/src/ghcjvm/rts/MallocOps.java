@@ -1880,6 +1880,36 @@ public final class MallocOps {
   }
 
   /**
+   * W34V: the verified leaf's pristine exact-type FFM downcall handle for
+   * {@code type}, or {@code null} when the plan is not a verified leaf or
+   * the pristine handle's type differs from {@code type}.
+   *
+   * <p>A verified leaf's {@link DowncallPlan#mh} is already the capture-free
+   * {@code critical(false)} downcall built from the plan's own descriptor,
+   * so when its type matches the call-site type exactly (e.g. a {@code
+   * word32 -> word32} leaf against an {@code (int)int} site) the bootstrap
+   * binds it directly with zero {@code MethodHandle} adapters: no {@code
+   * explicitCastArguments} widening/narrowing layer, no per-call carrier
+   * work, and the exact signed/unsigned narrowing semantics the {@code
+   * (long)long} adaptation was verified against ({@code Wave11FfiCriticalCheck},
+   * {@code Wave16FfiLeafVerifierAndIndyCheck}). Any type mismatch (pointer
+   * lanes, {@code void} returns against long-return sites, narrow carriers
+   * such as the GP-{@code word8} {@code char} lane) refuses with {@code
+   * null} so the caller keeps the existing adapted binding bit-for-bit.
+   */
+  public static java.lang.invoke.MethodHandle planExactLeafHandle(
+      Object planObj, java.lang.invoke.MethodType type) {
+    if (!(planObj instanceof DowncallPlan p) || !p.verifiedErrnoFreeLeaf() || type == null) {
+      return null;
+    }
+    java.lang.invoke.MethodHandle exact = p.mh();
+    if (exact != null && exact.type().equals(type)) {
+      return exact;
+    }
+    return null;
+  }
+
+  /**
    * W20-2: the plan's pre-adapted unboxed handle for {@code arity} ({@code
    * (MemorySegment, long x arity) -> long} on the capture-segment path,
    * {@code (long x arity) -> long} on the verified-leaf capture-free path),

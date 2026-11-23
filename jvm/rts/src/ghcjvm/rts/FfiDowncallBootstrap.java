@@ -100,9 +100,11 @@ public final class FfiDowncallBootstrap {
   }
 
   /**
-   * Link one FFI downcall site. A verified leaf whose unboxed handle
-   * matches {@code type} exactly binds directly; a verified leaf on an
-   * integral/{@code void} scalar shape also binds directly through an
+   * Link one FFI downcall site. A verified leaf whose pristine exact-type
+   * handle matches {@code type} binds directly with zero adapters; a
+   * verified leaf whose unboxed handle matches {@code type} exactly binds
+   * directly; a verified leaf on an integral/{@code void} scalar shape
+   * also binds directly through an
    * {@link MethodHandles#explicitCastArguments} adaptation of the same
    * handle (identical conversions to the {@code invokeForeignPlan<N>L}
    * scalar path, but with no per-call errno/carrier work); everything else
@@ -121,6 +123,13 @@ public final class FfiDowncallBootstrap {
       // invokeForeign with identical loud refusal at call time.
     }
     if (plan != null && MallocOps.planIsVerifiedLeaf(plan)) {
+      // W34V: prefer the plan's pristine exact-type critical(false) handle
+      // whenever it already has the call-site type (e.g. a word32 leaf
+      // against an (int)int site): zero MethodHandle adapters on the site.
+      MethodHandle exact = MallocOps.planExactLeafHandle(plan, type);
+      if (exact != null) {
+        return new ConstantCallSite(exact);
+      }
       MethodHandle direct = MallocOps.planLeafHandle(plan, arity);
       if (direct != null) {
         if (direct.type().equals(type)) {

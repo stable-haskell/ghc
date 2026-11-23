@@ -161,12 +161,20 @@ public final class Weak {
   }
 
   /**
-   * Pass-bookkeeping monitor: guards {@link #sizeAfterLastPass} only.
+   * Pass-bookkeeping monitor: serializes the trigger decision and the
+   * {@link #sizeAfterLastPass} update when the registry is over threshold.
    * Never nested with stripe or instance monitors (always sequential).
    */
   private static final Object PASS_LOCK = new Object();
-  /** Live registry size after the last completed pass. Guarded by {@link #PASS_LOCK}. */
-  private static int sizeAfterLastPass;
+  /**
+   * Live registry size after the last completed pass. Written under {@link
+   * #PASS_LOCK} by {@link #notePass}; read lock-free by the {@link
+   * #bounceIfTriggered} fast path below (a volatile read: always a recent
+   * completed-pass baseline, which can only make the trigger decision
+   * conservatively stale by one pass, rechecked under the monitor before
+   * any bounce).
+   */
+  private static volatile int sizeAfterLastPass;
   /** A pass is owed. Set by mutators, cleared by the pass. */
   private static volatile boolean pendingPass;
   /** The last pass aborted. Arms the hard-cap refusal. */
@@ -481,10 +489,19 @@ public final class Weak {
    * ({@code > HARD_CAP} yields; refusal stays in {@link #insert}).
    */
   private static int bounceIfTriggered(Fiber f, int size) {
-    int threshold;
     int minTrigger = Boolean.getBoolean("ghcjvm.allowUserFfi") ? 8192 : TRIGGER_MIN;
+    // W34V: lock-free fast path for the common far-below-threshold case
+    // (every ForeignPtr allocation pays this): one volatile baseline read
+    // and no monitor enter. Only an over-threshold size takes PASS_LOCK and
+    // rechecks the baseline there before recording the pending pass, so the
+    // trigger boundary (size T returns, T+1 yields) and the hard-cap refusal
+    // arm exactly what the locked check would decide.
+    int fastThreshold = Math.max(minTrigger, sizeAfterLastPass * 2);
+    if (size <= fastThreshold && size <= HARD_CAP) {
+      return Abi.RETURN;
+    }
     synchronized (PASS_LOCK) {
-      threshold = Math.max(minTrigger, sizeAfterLastPass * 2);
+      int threshold = Math.max(minTrigger, sizeAfterLastPass * 2);
       if (size <= threshold && size <= HARD_CAP) {
         return Abi.RETURN;
       }
