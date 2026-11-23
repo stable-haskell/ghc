@@ -89,7 +89,7 @@ public final class Wave29AEConcurrencyAndCasFastCheck {
         int sum = 0;
         for (CodeElement e : cmodel) {
           if (e instanceof Instruction i) {
-            sum += e.sizeInBytes();
+            sum += i.sizeInBytes();
           }
         }
         return sum;
