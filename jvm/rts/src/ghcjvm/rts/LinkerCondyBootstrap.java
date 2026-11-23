@@ -170,6 +170,7 @@ public final class LinkerCondyBootstrap {
     // S3: every linked constructor descriptor flows through here; feed
     // link-current IS/IP/IN on to BigNatOps (no-op for other descriptors).
     BigNatOps.noteConstructorInfo(info);
+    ListOps.notePublishedInfo(symbol, info);
   }
 
   /**
@@ -233,6 +234,7 @@ public final class LinkerCondyBootstrap {
   public static void resetForTest() {
     VALUES.clear();
     INFOS.clear();
+    ListOps.resetPublishedInfoForTest();
   }
 
   /** Test seam: look up a published value without resolving a condy. */

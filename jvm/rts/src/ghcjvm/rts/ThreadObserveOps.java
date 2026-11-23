@@ -470,7 +470,7 @@ public final class ThreadObserveOps {
   public static int wspanEvaluated(Fiber f, Object pred, Object xs,
       Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
     return ListOps.wspanEvaluated(f, pred, xs, infoCons, infoNil, nilCon,
-        infoChar != null ? infoChar : ListOps.canonicalCharInfo());
+        resolveCharInfoCached(infoChar));
   }
 
   /**
@@ -495,7 +495,7 @@ public final class ThreadObserveOps {
       Info infoCons, Info infoNil, Object nilCon,
       Object trueCon, Object falseCon, Info infoChar) {
     return ListOps.eqStringEvaluated(f, xs, ys, infoCons, infoNil, nilCon,
-        trueCon, falseCon, infoChar != null ? infoChar : ListOps.canonicalCharInfo());
+        trueCon, falseCon, resolveCharInfoCached(infoChar));
   }
 
   /**
@@ -649,7 +649,16 @@ public final class ThreadObserveOps {
     if (w34qDisabled()) {
       return ListOps.NO_PROGRESS;
     }
-    return ListOps.joinSepEvaluated(f, acc, xs, sep, infoCons, infoNil, nilCon, infoChar);
+    // Wave 34AO: resolve the canonical C# descriptor once here (cached) so the
+    // hot commas/intercalate lane skips ListOps' per-call link lookup too.
+    // Passing the canonical descriptor explicitly is exactly what the
+    // ListOps fallback would resolve to; a null miss still delegates so the
+    // lane refuses fail-closed inside ListOps with registers untouched.
+    Info resolved = resolveCharInfoCached(infoChar);
+    if (resolved == null) {
+      return ListOps.NO_PROGRESS;
+    }
+    return ListOps.joinSepEvaluated(f, acc, xs, sep, infoCons, infoNil, nilCon, resolved);
   }
 
   /**
@@ -678,9 +687,28 @@ public final class ThreadObserveOps {
    * declines every Wave 34Q {@link ThreadObserveOps} entry with {@code
    * NO_PROGRESS} so the ordinary STG body runs, making the disabled
    * pipeline exactly the pre-W34Q behavior for A/B comparison.
+   *
+   * <p>Wave 34AO: read once at class init (the flag is a launch-time
+   * {@code -D} for A/B runs) instead of a synchronized {@code
+   * System.getProperty} table lookup plus case-insensitive compare on
+   * every {@code joinSep}/{@code reverseFull}/TMC/index call.
    */
+  private static final boolean W34Q_DISABLED =
+      "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
+
   private static boolean w34qDisabled() {
-    return "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
+    return W34Q_DISABLED;
+  }
+
+  /**
+   * Wave 34AO: link-canonical {@code C#} descriptor lookup via {@link
+   * ListOps#canonicalCharInfo()}, backed by a single volatile field updated
+   * by {@link LinkerCondyBootstrap#publishInfo} (so sequential links and
+   * {@code resetForTest()} stay automatically consistent without any
+   * {@code ConcurrentHashMap} lookup on the hot path).
+   */
+  private static Info resolveCharInfoCached(Info explicit) {
+    return explicit != null ? explicit : ListOps.canonicalCharInfo();
   }
 
   /**
@@ -716,7 +744,7 @@ public final class ThreadObserveOps {
   public static int charEscapeSinkEvaluated(Fiber f, Object xs, Object tail, String spec,
       Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
     return ListOps.charEscapeSinkEvaluated(f, xs, tail, spec, infoCons, infoNil, nilCon,
-        infoChar != null ? infoChar : ListOps.canonicalCharInfo());
+        resolveCharInfoCached(infoChar));
   }
 
   /**
@@ -736,7 +764,6 @@ public final class ThreadObserveOps {
       Object replacement, Object ds,
       Info infoCons, Info infoNil, Object nilCon, Info infoChar) {
     return ListOps.replacePrefixEvaluated(f, len, needle, replacement, ds,
-        infoCons, infoNil, nilCon,
-        infoChar != null ? infoChar : ListOps.canonicalCharInfo());
+        infoCons, infoNil, nilCon, resolveCharInfoCached(infoChar));
   }
 }

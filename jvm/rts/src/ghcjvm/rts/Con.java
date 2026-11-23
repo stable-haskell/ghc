@@ -2349,7 +2349,8 @@ public abstract class Con {
    * direct {@code new Con.W1(info, w0)} instead of this seam.
    */
   public static Con boxChar(Info info, long w0) {
-    if (info != null && info.isCharLikeCon && w0 >= 0L && w0 <= 255L) {
+    // Wave 34AO: single unsigned range check (identical to 0 <= w0 <= 255).
+    if (info != null && info.isCharLikeCon && Long.compareUnsigned(w0, 256L) < 0) {
       Con.W1[] cache = info.boxedStaticCache;
       if (cache == null) {
         cache = initCharCacheSlow(info);
@@ -2366,7 +2367,8 @@ public abstract class Con {
    * literals inside the cached range.
    */
   public static Con.W1 boxCharW1(Info info, long w0) {
-    if (info != null && info.isCharLikeCon && w0 >= 0L && w0 <= 255L) {
+    // Wave 34AO: single unsigned range check (identical to 0 <= w0 <= 255).
+    if (info != null && info.isCharLikeCon && Long.compareUnsigned(w0, 256L) < 0) {
       Con.W1[] cache = info.boxedStaticCache;
       if (cache == null) {
         cache = initCharCacheSlow(info);

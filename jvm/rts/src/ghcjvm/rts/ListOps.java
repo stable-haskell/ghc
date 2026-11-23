@@ -126,6 +126,21 @@ final class ListOps {
     CHAR_BOX_KEY = Json.render(id);
   }
 
+  private static volatile Info publishedCharInfo;
+
+  static void notePublishedInfo(String symbol, Info info) {
+    if (CHAR_BOX_KEY.equals(symbol)) {
+      publishedCharInfo = info;
+    } else if (CONS_KEY.equals(symbol)) {
+      cachedConsInfo = info;
+    }
+  }
+
+  static void resetPublishedInfoForTest() {
+    publishedCharInfo = null;
+    cachedConsInfo = null;
+  }
+
   /**
    * The link-canonical {@code C#} descriptor when some linked module published it, else
    * null. Identity-compares equal to the {@code info} of every genuine {@code C#} box
@@ -135,7 +150,8 @@ final class ListOps {
    * {@code C#} box can be observed either, and the caller runs STG).
    */
   static Info canonicalCharInfo() {
-    return LinkerCondyBootstrap.publishedInfoForTest(CHAR_BOX_KEY);
+    Info hit = publishedCharInfo;
+    return hit != null ? hit : LinkerCondyBootstrap.publishedInfoForTest(CHAR_BOX_KEY);
   }
 
   /**

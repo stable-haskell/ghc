@@ -199,4 +199,465 @@ final class BigNatFastArithShow {
     }
     return new UnboxedRet.RetRR(q2, m);
   }
+
+  // W34AO: zero-input-clone 1..4-limb unsigned divider for the
+  // `integer-divmod` 64..256-bit shapes.
+  //
+  // Both magnitudes are read through `conLimb` (zero-copy `words[]` view
+  // when unpinned, else one `readInt64` per limb — never a
+  // `magLimbsCons`/`readMagLimbsNoCopy` clone) into scalar locals and
+  // divided with pure registers. The 1-limb-divisor leg runs straight
+  // top-down `quot128` steps; the 2..4-by-2..4 leg runs the same
+  // normalized base-2^64 Knuth D as `BigNatOps.quotRemSmall` (identical
+  // qhat clamp, adjust loop, and single add-back) over scalar `u0..u4`
+  // and `v0..v3` — zero scratch `long[]`, zero per-digit `prod`, zero
+  // `Arrays.copyOf` trims. Only the exact-size trimmed quotient and
+  // remainder backings are allocated (empty array means zero).
+  //
+  // Returns the trimmed truncating `[qm, rm]` pair, or null when the shape
+  // belongs to another leg: `bn <= 0` (caller owns zero), `an > 4 ||
+  // bn > 4` (wide leg), `an <= bn` (the `|a| <= |b|` shortcut and the
+  // same-length leg own those), both sides at most 2 limbs (the scalar
+  // leg owns those), or a ragged zero top limb (the exact leg owns it).
+  static long[][] quotRemTruncSmall(Con ca, Con cb, int an, int bn) {
+    if (ca == null || cb == null || bn <= 0 || an <= bn || an > 4 || bn > 4) {
+      return null;
+    }
+    if (an <= 2 && bn <= 2) {
+      return null;
+    }
+    long a0 = conLimb(ca, 0);
+    long a1 = conLimb(ca, 1);
+    long a2 = conLimb(ca, 2);
+    long a3 = conLimb(ca, 3);
+    long b0 = conLimb(cb, 0);
+    long b1 = conLimb(cb, 1);
+    long b2 = conLimb(cb, 2);
+    long b3 = conLimb(cb, 3);
+    long aTop = an == 4 ? a3 : an == 3 ? a2 : a1;
+    long bTop = bn == 4 ? b3 : bn == 3 ? b2 : bn == 2 ? b1 : b0;
+    if (aTop == 0L || bTop == 0L) {
+      return null;
+    }
+    if (bn == 1) {
+      return quotRem1Limb(a0, a1, a2, a3, an, b0);
+    }
+    return quotRemKnuth44(a0, a1, a2, a3, an, b0, b1, b2, b3, bn);
+  }
+
+  // W34AO: flooring counterpart of `quotRemTruncSmall` for the
+  // `divMod` half of `integer-divmod/checkPair`. Runs the truncating
+  // divider above, then folds the opposite-sign adjustment (`q + 1`,
+  // `|b| - |r|`) over the same scalar-reachable limbs — never a
+  // truncating `Con` pair adjusted via `integerSub`/`integerAdd`.
+  // Returns the trimmed flooring `[qm, rm]` pair, or null exactly when
+  // `quotRemTruncSmall` declines (plus a defensive null when the
+  // subtraction borrows out, which an exact remainder never does).
+  static long[][] quotRemFloorSmall(Con ca, Con cb, int an, int bn, int aSign, int bSign) {
+    long[][] tq = quotRemTruncSmall(ca, cb, an, bn);
+    if (tq == null || tq[1].length == 0 || aSign == bSign) {
+      return tq;
+    }
+    long[] qm = tq[0];
+    long[] rm = tq[1];
+    long[] q1 = new long[qm.length + 1];
+    long carry = 1L;
+    for (int i = 0; i < qm.length; i++) {
+      long s = qm[i] + carry;
+      carry = Long.compareUnsigned(s, qm[i]) < 0 ? 1L : 0L;
+      q1[i] = s;
+    }
+    q1[qm.length] = carry;
+    int qe = q1.length;
+    while (qe > 0 && q1[qe - 1] == 0L) {
+      qe--;
+    }
+    long[] qq = qe == q1.length ? q1 : Arrays.copyOf(q1, qe);
+    long[] mm = new long[bn];
+    long borrow = 0L;
+    for (int i = 0; i < bn; i++) {
+      long x = conLimb(cb, i);
+      long y = i < rm.length ? rm[i] : 0L;
+      long d = x - y - borrow;
+      borrow = Long.compareUnsigned(x, y) < 0
+          || (borrow != 0L && x - y == 0L) ? 1L : 0L;
+      mm[i] = d;
+    }
+    if (borrow != 0L) {
+      return null;
+    }
+    int me = bn;
+    while (me > 0 && mm[me - 1] == 0L) {
+      me--;
+    }
+    long[] mmT = me == bn ? mm : Arrays.copyOf(mm, me);
+    return new long[][] {qq, mmT};
+  }
+
+  private static final long[] EMPTY_MAG = new long[0];
+
+  private static final long MASK32 = 0xFFFF_FFFFL;
+
+  // W34AO: unsigned 128-by-64 division step `(u1:u0) / v`, bit-identical to
+  // the `BigNatOps` engine (same normalization, same two qhat correction
+  // loops). Duplicated here so the zero-clone lane never touches a
+  // caller-extracted limb array.
+  private static long quot128(long u1, long u0, long v) {
+    if (u1 == 0L) {
+      return Long.divideUnsigned(u0, v);
+    }
+    int s = Long.numberOfLeadingZeros(v);
+    long vn = v << s;
+    long vn1 = vn >>> 32;
+    long vn0 = vn & MASK32;
+    long un32 = s == 0 ? u1 : (u1 << s) | (u0 >>> (64 - s));
+    long un10 = u0 << s;
+    long un1 = un10 >>> 32;
+    long un0 = un10 & MASK32;
+    long q1 = Long.divideUnsigned(un32, vn1);
+    long rhat = un32 - q1 * vn1;
+    while ((q1 >>> 32) != 0L || Long.compareUnsigned(q1 * vn0, (rhat << 32) | un1) > 0) {
+      q1--;
+      rhat += vn1;
+      if ((rhat >>> 32) != 0L) {
+        break;
+      }
+    }
+    long un21 = (un32 << 32) + un1 - q1 * vn;
+    long q0 = Long.divideUnsigned(un21, vn1);
+    rhat = un21 - q0 * vn1;
+    while ((q0 >>> 32) != 0L || Long.compareUnsigned(q0 * vn0, (rhat << 32) | un0) > 0) {
+      q0--;
+      rhat += vn1;
+      if ((rhat >>> 32) != 0L) {
+        break;
+      }
+    }
+    return (q1 << 32) | q0;
+  }
+
+  // W34AO: 1-limb-divisor leg (`an` in 3..4, `bn == 1`): straight-line
+  // top-down `quot128` chain with the same guard-per-position and trim
+  // discipline as the `BigNatOps.quotRemSmall` `vn == 1` leg.
+  private static long[][] quotRem1Limb(long a0, long a1, long a2, long a3, int un, long d) {
+    long q0 = 0L;
+    long q1 = 0L;
+    long q2 = 0L;
+    long q3 = 0L;
+    long rem = 0L;
+    if (un > 3) {
+      long qi = quot128(rem, a3, d);
+      q3 = qi;
+      rem = a3 - qi * d;
+    }
+    if (un > 2) {
+      long qi = quot128(rem, a2, d);
+      q2 = qi;
+      rem = a2 - qi * d;
+    }
+    if (un > 1) {
+      long qi = quot128(rem, a1, d);
+      q1 = qi;
+      rem = a1 - qi * d;
+    }
+    {
+      long qi = quot128(rem, a0, d);
+      q0 = qi;
+      rem = a0 - qi * d;
+    }
+    int qn = un;
+    if (qn == 4 && q3 == 0L) {
+      qn = 3;
+    }
+    if (qn == 3 && q2 == 0L) {
+      qn = 2;
+    }
+    if (qn == 2 && q1 == 0L) {
+      qn = 1;
+    }
+    if (qn == 1 && q0 == 0L) {
+      qn = 0;
+    }
+    long[] qm;
+    if (qn == 4) {
+      qm = new long[] {q0, q1, q2, q3};
+    } else if (qn == 3) {
+      qm = new long[] {q0, q1, q2};
+    } else if (qn == 2) {
+      qm = new long[] {q0, q1};
+    } else if (qn == 1) {
+      qm = new long[] {q0};
+    } else {
+      qm = EMPTY_MAG;
+    }
+    return new long[][] {qm, rem == 0L ? EMPTY_MAG : new long[] {rem}};
+  }
+
+  private static long unAt(long u0, long u1, long u2, long u3, long u4, int i) {
+    return switch (i) {
+      case 0 -> u0;
+      case 1 -> u1;
+      case 2 -> u2;
+      case 3 -> u3;
+      case 4 -> u4;
+      default -> 0L;
+    };
+  }
+
+  private static long vnAt(long v0, long v1, long v2, long v3, int i) {
+    return switch (i) {
+      case 0 -> v0;
+      case 1 -> v1;
+      case 2 -> v2;
+      case 3 -> v3;
+      default -> 0L;
+    };
+  }
+
+  // W34AO: multi-limb leg (`2 <= bn < an <= 4`): normalized base-2^64
+  // Knuth D over scalar `u0..u4`/`v0..v3`, mirroring the
+  // `BigNatOps.quotRemSmall` multi-limb leg step for step (same qhat
+  // clamp, same two-decrement adjust bound, same single add-back).
+  private static long[][] quotRemKnuth44(long a0, long a1, long a2, long a3, int un,
+      long b0, long b1, long b2, long b3, int vn) {
+    long vTop = vn == 4 ? b3 : vn == 3 ? b2 : b1;
+    int shift = Long.numberOfLeadingZeros(vTop);
+    long v0;
+    long v1;
+    long v2;
+    long v3;
+    long u0;
+    long u1;
+    long u2;
+    long u3;
+    long u4;
+    if (shift == 0) {
+      v0 = b0;
+      v1 = vn > 1 ? b1 : 0L;
+      v2 = vn > 2 ? b2 : 0L;
+      v3 = vn > 3 ? b3 : 0L;
+      u0 = a0;
+      u1 = un > 1 ? a1 : 0L;
+      u2 = un > 2 ? a2 : 0L;
+      u3 = un > 3 ? a3 : 0L;
+      u4 = 0L;
+    } else {
+      int rsh = 64 - shift;
+      v0 = b0 << shift;
+      v1 = vn > 1 ? (b1 << shift) | (b0 >>> rsh) : 0L;
+      v2 = vn > 2 ? (b2 << shift) | (b1 >>> rsh) : 0L;
+      v3 = vn > 3 ? (b3 << shift) | (b2 >>> rsh) : 0L;
+      u0 = a0 << shift;
+      u1 = un > 1 ? (a1 << shift) | (a0 >>> rsh) : (a0 >>> rsh);
+      u2 = un > 2 ? (a2 << shift) | (a1 >>> rsh) : (un == 2 ? (a1 >>> rsh) : 0L);
+      u3 = un > 3 ? (a3 << shift) | (a2 >>> rsh) : (un == 3 ? (a2 >>> rsh) : 0L);
+      u4 = un == 4 ? (a3 >>> rsh) : 0L;
+    }
+    long vT = vnAt(v0, v1, v2, v3, vn - 1);
+    long vNm2 = vnAt(v0, v1, v2, v3, vn - 2);
+    long qd0 = 0L;
+    long qd1 = 0L;
+    long qd2 = 0L;
+    for (int j = un - vn; j >= 0; j--) {
+      long top = unAt(u0, u1, u2, u3, u4, j + vn);
+      long uMid = unAt(u0, u1, u2, u3, u4, j + vn - 1);
+      long qhat;
+      long rhat;
+      int rhatHi;
+      if (Long.compareUnsigned(top, vT) >= 0) {
+        qhat = -1L;
+        rhat = uMid + vT;
+        rhatHi = Long.compareUnsigned(rhat, uMid) < 0 ? 1 : 0;
+      } else {
+        qhat = quot128(top, uMid, vT);
+        rhat = uMid - qhat * vT;
+        rhatHi = 0;
+      }
+      long uJm2 = unAt(u0, u1, u2, u3, u4, j + vn - 2);
+      while (true) {
+        long ph = Math.unsignedMultiplyHigh(qhat, vNm2);
+        long pl = qhat * vNm2;
+        int c = rhatHi != 0 ? -1 : Long.compareUnsigned(ph, rhat);
+        if (c < 0 || (c == 0 && Long.compareUnsigned(pl, uJm2) <= 0)) {
+          break;
+        }
+        qhat--;
+        long nr = rhat + vT;
+        rhatHi += Long.compareUnsigned(nr, rhat) < 0 ? 1 : 0;
+        rhat = nr;
+        if (rhatHi >= 1) {
+          break;
+        }
+      }
+      long p0 = 0L;
+      long p1 = 0L;
+      long p2 = 0L;
+      long p3 = 0L;
+      long p4 = 0L;
+      long carry = 0L;
+      long carryTop = 0L;
+      for (int i = 0; i < vn; i++) {
+        long vi = vnAt(v0, v1, v2, v3, i);
+        long p1x = qhat * vi;
+        long ph = Math.unsignedMultiplyHigh(qhat, vi);
+        long t = p1x + carry;
+        long cc = Long.compareUnsigned(t, p1x) < 0 ? 1L : 0L;
+        t += carryTop;
+        cc += Long.compareUnsigned(t, carryTop) < 0 ? 1L : 0L;
+        if (i == 0) {
+          p0 = t;
+        } else if (i == 1) {
+          p1 = t;
+        } else if (i == 2) {
+          p2 = t;
+        } else {
+          p3 = t;
+        }
+        long nc = ph + cc;
+        carryTop = Long.compareUnsigned(nc, ph) < 0 ? 1L : 0L;
+        carry = nc;
+      }
+      if (vn == 0) {
+        p0 = carry;
+      } else if (vn == 1) {
+        p1 = carry;
+      } else if (vn == 2) {
+        p2 = carry;
+      } else if (vn == 3) {
+        p3 = carry;
+      } else {
+        p4 = carry;
+      }
+      long borrow = 0L;
+      for (int i = 0; i <= vn; i++) {
+        long pi = i == 0 ? p0 : i == 1 ? p1 : i == 2 ? p2 : i == 3 ? p3 : p4;
+        int idx = j + i;
+        long w = unAt(u0, u1, u2, u3, u4, idx);
+        boolean needWrap = borrow != 0L && pi == -1L;
+        long need = pi + borrow;
+        borrow = (needWrap || Long.compareUnsigned(w, need) < 0) ? 1L : 0L;
+        long nw = w - need;
+        if (idx == 0) {
+          u0 = nw;
+        } else if (idx == 1) {
+          u1 = nw;
+        } else if (idx == 2) {
+          u2 = nw;
+        } else if (idx == 3) {
+          u3 = nw;
+        } else {
+          u4 = nw;
+        }
+      }
+      if (borrow != 0L) {
+        qhat--;
+        long cb = 0L;
+        for (int i = 0; i < vn; i++) {
+          int idx = j + i;
+          long w = unAt(u0, u1, u2, u3, u4, idx);
+          long vi = vnAt(v0, v1, v2, v3, i);
+          long t = w + vi;
+          long cc = Long.compareUnsigned(t, w) < 0 ? 1L : 0L;
+          t += cb;
+          cc += Long.compareUnsigned(t, cb) < 0 ? 1L : 0L;
+          if (idx == 0) {
+            u0 = t;
+          } else if (idx == 1) {
+            u1 = t;
+          } else if (idx == 2) {
+            u2 = t;
+          } else if (idx == 3) {
+            u3 = t;
+          } else {
+            u4 = t;
+          }
+          cb = cc;
+        }
+        int idxT = j + vn;
+        long wT = unAt(u0, u1, u2, u3, u4, idxT);
+        long nT = wT + cb;
+        if (idxT == 0) {
+          u0 = nT;
+        } else if (idxT == 1) {
+          u1 = nT;
+        } else if (idxT == 2) {
+          u2 = nT;
+        } else if (idxT == 3) {
+          u3 = nT;
+        } else {
+          u4 = nT;
+        }
+      }
+      if (j == 0) {
+        qd0 = qhat;
+      } else if (j == 1) {
+        qd1 = qhat;
+      } else {
+        qd2 = qhat;
+      }
+    }
+    long r0;
+    long r1;
+    long r2;
+    long r3;
+    if (shift == 0) {
+      r0 = u0;
+      r1 = u1;
+      r2 = u2;
+      r3 = u3;
+    } else {
+      int rsh = 64 - shift;
+      r0 = vn > 1 ? (u0 >>> shift) | (u1 << rsh) : (u0 >>> shift);
+      r1 = vn > 2 ? (u1 >>> shift) | (u2 << rsh) : (vn == 2 ? (u1 >>> shift) : 0L);
+      r2 = vn > 3 ? (u2 >>> shift) | (u3 << rsh) : (vn == 3 ? (u2 >>> shift) : 0L);
+      r3 = vn == 4 ? (u3 >>> shift) : 0L;
+    }
+    int nd = un - vn + 1;
+    int qn = nd;
+    if (qn == 3 && qd2 == 0L) {
+      qn = 2;
+    }
+    if (qn == 2 && qd1 == 0L) {
+      qn = 1;
+    }
+    if (qn == 1 && qd0 == 0L) {
+      qn = 0;
+    }
+    long[] qm;
+    if (qn == 3) {
+      qm = new long[] {qd0, qd1, qd2};
+    } else if (qn == 2) {
+      qm = new long[] {qd0, qd1};
+    } else if (qn == 1) {
+      qm = new long[] {qd0};
+    } else {
+      qm = EMPTY_MAG;
+    }
+    int rn = vn;
+    if (rn == 4 && r3 == 0L) {
+      rn = 3;
+    }
+    if (rn == 3 && r2 == 0L) {
+      rn = 2;
+    }
+    if (rn == 2 && r1 == 0L) {
+      rn = 1;
+    }
+    if (rn == 1 && r0 == 0L) {
+      rn = 0;
+    }
+    long[] rm;
+    if (rn == 4) {
+      rm = new long[] {r0, r1, r2, r3};
+    } else if (rn == 3) {
+      rm = new long[] {r0, r1, r2};
+    } else if (rn == 2) {
+      rm = new long[] {r0, r1};
+    } else if (rn == 1) {
+      rm = new long[] {r0};
+    } else {
+      rm = EMPTY_MAG;
+    }
+    return new long[][] {qm, rm};
+  }
 }

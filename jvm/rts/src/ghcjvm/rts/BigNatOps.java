@@ -11721,6 +11721,39 @@ public final class BigNatOps {
   }
 
   /**
+   * W34AP: the {@code foldByteArrayLinear#} primop box. General affine
+   * left-fold over caller-supplied ASCII bytes: {@code acc_{k+1} =
+   * acc_k * accMul + byteMul * byte_k + addConst} with wrapping 64-bit
+   * {@code long} arithmetic (bit-for-bit identical to GHC {@code Int#}
+   * {@code *#}/{@code +#}/{@code -#}). The fast leg ({@code accMul ==
+   * 1}, e.g. digit sums and lengths) sums the raw unsigned bytes once so
+   * C2/Graal auto-vectorizes the single loop-carried dependency; the
+   * general leg (e.g. Horner {@code accMul == 10}) folds in order. A
+   * non-{@code ByteArray} box (never produced by the fused {@code
+   * integerToStringBytes#} entry) or an empty array answers {@code acc0}
+   * so the caller keeps its empty-means-slow-leg contract.
+   */
+  public static long foldByteArrayLinear(
+      Object rawBytes, long acc0, long accMul, long byteMul, long addConst) {
+    if (!(rawBytes instanceof ByteArray ba)) {
+      return acc0;
+    }
+    int len = ba.length();
+    if (accMul == 1L) {
+      long byteSum = 0L;
+      for (int i = 0; i < len; i++) {
+        byteSum += ba.readInt8(i) & 0xFFL;
+      }
+      return acc0 + byteMul * byteSum + addConst * (long) len;
+    }
+    long acc = acc0;
+    for (int i = 0; i < len; i++) {
+      acc = acc * accMul + byteMul * (ba.readInt8(i) & 0xFFL) + addConst;
+    }
+    return acc;
+  }
+
+  /**
    * {@code $fShowInteger_integerToString'}: prepend the decimal digits of a
    * non-negative {@code Integer} onto the (never forced) tail {@code cs}.
    * Negative inputs and oversized limb arrays return {@code false}.
