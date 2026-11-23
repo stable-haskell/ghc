@@ -77,6 +77,34 @@ public final class Dispatcher {
   }
 
   /**
+   * Cold null-{@code next} fault for the dispatch loop (WO-W29AR): the two
+   * block-entry sites shared one inline fault construction; outlining keeps
+   * the hot {@code runInner} smaller for C2. The exit-flush plus fault are
+   * exactly the replaced sequence.
+   */
+  private static int faultNullNext(Fiber f) {
+    AllocationCounterOps.exitNurseryBuffering(f);
+    return f.fault("null f.next");
+  }
+
+  /**
+   * Cold checking-mode live-extent fault for the dispatch loop (WO-W29AR):
+   * the two block-entry {@code checking} sites shared one inline violation
+   * construction; outlining keeps the hot {@code runInner} smaller for C2.
+   * Returns {@link Integer#MIN_VALUE} when the extent is clean (the caller
+   * continues), otherwise the fault status. The exit-flush plus fault are
+   * exactly the replaced sequence.
+   */
+  private static int faultLiveExtentIfBad(Fiber f, Info next) {
+    String violation = f.liveExtentViolation(next);
+    if (violation != null) {
+      AllocationCounterOps.exitNurseryBuffering(f);
+      return f.fault("live extent: " + violation);
+    }
+    return Integer.MIN_VALUE;
+  }
+
+  /**
    * The dispatch loop; {@link #run} binds the fiber around it.
    *
    * @param cap the capability scratch from {@link #mountForRun} (null for
@@ -154,8 +182,7 @@ public final class Dispatcher {
               }
               Info next = f.next;
               if (next == null) {
-                AllocationCounterOps.exitNurseryBuffering(f);
-                return f.fault("null f.next");
+                return faultNullNext(f);
               }
               // W12-4: buffer charges while running Haskell code.
               AllocationCounterOps.enterNurseryBuffering(f);
@@ -283,10 +310,9 @@ public final class Dispatcher {
             }
           }
           if (f.checking && f.next != null) {
-            String violation = f.liveExtentViolation(f.next);
-            if (violation != null) {
-              AllocationCounterOps.exitNurseryBuffering(f);
-              return f.fault("live extent: " + violation);
+            int bad = faultLiveExtentIfBad(f, f.next);
+            if (bad != Integer.MIN_VALUE) {
+              return bad;
             }
           }
           int delivered = pollAsync(f, "block");
@@ -296,8 +322,7 @@ public final class Dispatcher {
           }
           Info i = f.next;
           if (i == null) {
-            AllocationCounterOps.exitNurseryBuffering(f);
-            return f.fault("null f.next");
+            return faultNullNext(f);
           }
           // W12-4: buffer charges while running Haskell code.
           AllocationCounterOps.enterNurseryBuffering(f);
@@ -330,10 +355,9 @@ public final class Dispatcher {
           }
           drainAtSafePoint(f);
           if (f.checking && f.next != null) {
-            String violation = f.liveExtentViolation(f.next);
-            if (violation != null) {
-              AllocationCounterOps.exitNurseryBuffering(f);
-              return f.fault("live extent: " + violation);
+            int bad = faultLiveExtentIfBad(f, f.next);
+            if (bad != Integer.MIN_VALUE) {
+              return bad;
             }
           }
           int delivered = pollAsync(f, "yield");

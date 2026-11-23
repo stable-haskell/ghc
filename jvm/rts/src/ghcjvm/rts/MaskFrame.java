@@ -43,6 +43,19 @@ public final class MaskFrame extends Code {
   }
 
   /**
+   * Cold pending-async probe of {@link #finishInline} (WO-W29AR): the unmask
+   * boundary must bounce the dispatcher (zero {@code f.fuel}, return false)
+   * whenever a delivery could be due, so a pending {@code throwTo} is
+   * delivered at exactly this boundary (INV-RTS-002). Outlined so the hot
+   * clean-fiber path stays straight-line for C2. The short-circuit order
+   * (volatile {@code pollFlags} first, then the queued probe behind the
+   * no-async-throw switchpoint) is exactly the replaced condition.
+   */
+  private static boolean hasPendingDelivery(Fiber f) {
+    return f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync());
+  }
+
+  /**
    * Wave 30G: unified inline fast-path completion when the masked/unmasked
    * action returned {@link Abi#RETURN} directly across {@code applyVoid}.
    *
@@ -90,7 +103,9 @@ public final class MaskFrame extends Code {
     // flipped switchpoint; skip the queue probe while it still holds (the
     // pollFlags word stays authoritative either way). INV-RTS-002 intact:
     // any live throwTo flips the switchpoint and re-arms this check.
-    if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
+    // Outlined cold (WO-W29AR); see hasPendingDelivery for the identical
+    // condition.
+    if (hasPendingDelivery(f)) {
       f.fuel = 0L;
       return false;
     }

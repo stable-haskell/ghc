@@ -676,6 +676,46 @@ public final class CatchFrame extends Code {
     return FRAME;
   }
 
+  /**
+   * Cold {@code STM_RETRY} leg of {@link Compiled#unwind} (WO-W29AR): {@code
+   * retry#} propagates past {@code catch#} without running any handler,
+   * restoring the saved mask. Outlined so the hot USER standard-trampoline
+   * path stays straight-line for C2. The bulk pop, the per-slot clearing
+   * (INV-HEAP-002), the causal truncation, the mask restore, and the {@code
+   * RAISE} verdict are exactly the replaced sequence.
+   */
+  private static int unwindRetryCold(Fiber f) {
+    int p = f.rsp;
+    if (p >= 3) {
+      Object[] rs = f.rs;
+      rs[p - 1] = null;
+      rs[p - 2] = null;
+      rs[p - 3] = null;
+      f.rsp = p - 3;
+      f.truncateCausalToRsp(f.committedR + f.rsp);
+    } else {
+      f.popR(); // compiled Info
+      f.popR(); // trampoline
+      f.popR(); // handler closure
+    }
+    f.mask = (int) f.popW();
+    return Abi.RAISE;
+  }
+
+  /**
+   * Cold legacy-install leg of {@link Compiled#unwind} (WO-W29AR): custom
+   * (non-standard) trampolines install via the shared {@link
+   * #installHandler} tail with the handler closure in {@code r[1]}. Outlined
+   * so the hot standard-trampoline direct-apply path stays straight-line for
+   * C2. Register and mask effects are exactly the replaced sequence.
+   */
+  private static int installLegacyCold(
+      Fiber f, Info trampoline, Object closure, Object argument, boolean allowUserFfi) {
+    f.r[1] = closure;
+    installHandler(f, trampoline, argument, allowUserFfi);
+    return Abi.CONTINUE;
+  }
+
   /** Code for the compiled 1W2REF geometry ({@link #compiledFrame()}). */
   private static final class Compiled extends Code {
     private Compiled() {}
@@ -695,29 +735,10 @@ public final class CatchFrame extends Code {
       // equals-only shape.
       String tag = raised == null ? null : raised.tag();
       // STM retry bypasses the handler: drop both refs, restore the saved
-      // mask, keep propagating.
+      // mask, keep propagating. Outlined cold (WO-W29AR); see
+      // unwindRetryCold for the identical sequence.
       if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
-        // Wave 35A2: bulk pop of the 3 fused ref slots, mirroring
-        // popCompiledInline: the slots are all in the current segment when
-        // rsp >= 3, each slot is nulled (INV-HEAP-002), and the single
-        // causal truncation to the final depth matches the last of the
-        // three monotonic truncations. Cross-segment stacks keep the exact
-        // per-slot pops.
-        int p = f.rsp;
-        if (p >= 3) {
-          Object[] rs = f.rs;
-          rs[p - 1] = null;
-          rs[p - 2] = null;
-          rs[p - 3] = null;
-          f.rsp = p - 3;
-          f.truncateCausalToRsp(f.committedR + f.rsp);
-        } else {
-          f.popR(); // compiled Info
-          f.popR(); // trampoline
-          f.popR(); // handler closure
-        }
-        f.mask = (int) f.popW();
-        return Abi.RAISE;
+        return unwindRetryCold(f);
       }
       // Wave 35A2: same bulk pop for the handler-install leg (compiled
       // Info, trampoline, handler closure, bottom-to-top). Values the site
@@ -794,9 +815,9 @@ public final class CatchFrame extends Code {
         }
         return st;
       }
-      f.r[1] = closure;
-      installHandler(f, trampoline, argument, allowUserFfi);
-      return Abi.CONTINUE;
+      // Custom trampolines keep the exact legacy install path, outlined
+      // cold (WO-W29AR); see installLegacyCold for the identical sequence.
+      return installLegacyCold(f, trampoline, closure, argument, allowUserFfi);
     }
 
     private static Object resolveRtsExceptionCaf(Object arg) {
