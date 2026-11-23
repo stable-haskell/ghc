@@ -2,8 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tier 5 extended real-world Haskell benchmark suite runner (Section 12).
 
-Two modes:
+Modes:
 
+- ``--mode list``: print the runnable Tier 5 families (id, layer, path,
+  variants) honoring ``--layer``, ``--family``/``--families`` and
+  ``--include-blocked``. Blocked families (``aeson-megaparsec``) are
+  hidden by default and shown as ``blocked-pending-pin-approval`` only
+  when explicitly queried.
+- ``--mode validate-manifest``: schema- and consistency-check
+  ``benchmarks/suite/tier5/manifest.json`` against every ``bench.json``
+  (exit 0 when valid, exit 1 with diagnostics otherwise).
 - ``--mode measure``: fail-closed ``< 2.0x`` sequencing gate. Reads
   ``docs/reports/perf-history.json`` (latest snapshot, warm and cold cell
   ratios) and refuses (exit 2) with a diagnostic listing every existing
@@ -12,11 +20,15 @@ Two modes:
   board. This mode performs no compilation and no timing.
 - ``--mode oracle-smoke``: functional compilation + single small-scale
   parameter verification with the pinned native GHC 9.14 oracle. Each
-  runnable family (both variants of ``alex-happy-parsec-frontends``) is
-  compiled with ``-O1 -Wall -Werror`` and run twice with smoke-scale
+  selected runnable family (every variant of multi-variant families such
+  as ``alex-happy-parsec-frontends`` and ``bytestring-json-parsec``) is
+  compiled with ``-O1 -Wall -Werror`` (plus per-family ``ghc_flags`` from
+  ``bench.json``, e.g. ``-package ghc``) and run twice with smoke-scale
   parameters; the runner checks exit 0, a deterministic ``checksum`` line,
-  and byte-identical stdout across runs. Zero wall-clock performance
-  claims are recorded. ``aeson-megaparsec`` is reported as
+  and byte-identical stdout across runs. Selection honors ``--layer``
+  (``1``, ``2``, ``all``), ``--family``/``--families``, and
+  ``--variants``. Zero wall-clock performance claims are recorded.
+  ``aeson-megaparsec`` is reported as
   ``skipped-pending-pin-approval``, never as a pass.
 
 Compilation note: the shared ``benchmarks/harness/BenchmarkHarness.hs``
@@ -150,9 +162,156 @@ def runnable_families(manifest: dict, only: list[str] | None = None) -> list[tup
     return out
 
 
-def compile_argv(ghc: Path, family: dict, obj_dir: Path, exe: Path) -> list[str]:
+def normalize_layer(raw: str | None) -> str:
+    if raw in (None, "all"):
+        return "all"
+    if raw in ("1", "2"):
+        return raw
+    raise UsageError(f"--layer must be one of 1, 2, all (got {raw!r})")
+
+
+def select_families(
+    manifest: dict,
+    layer: str | None = None,
+    only: list[str] | None = None,
+    include_blocked: bool = False,
+) -> list[tuple[dict, dict | None]]:
+    """Layer- and family-filtered selection.
+
+    Blocked families are dropped unless ``include_blocked`` is set (in
+    which case they are returned with ``bench=None`` and reported as
+    skipped-pending-pin-approval, never built). Unknown ids and bad
+    layers are usage errors.
+    """
+    want = normalize_layer(layer)
+    if only:
+        known = {f.get("id") for f in manifest.get("families", [])}
+        for fid in only:
+            if fid not in known:
+                raise UsageError(f"unknown tier5 family: {fid}")
+    out: list[tuple[dict, dict | None]] = []
+    for family in manifest.get("families", []):
+        fid = family.get("id", "")
+        if only and fid not in only:
+            continue
+        if want != "all" and str(family.get("layer", "")) != want:
+            continue
+        bench = family_bench(family)
+        if bench is None and not include_blocked:
+            continue
+        out.append((family, bench))
+    return out
+
+
+def validate_tier5_manifest(manifest: dict) -> list[str]:
+    """Return a list of manifest/bench.json problems; empty means valid."""
+    errors: list[str] = []
+    if manifest.get("schema") != "ghcjvm-native-jvm-suite-manifest-v1":
+        errors.append(f"unexpected schema: {manifest.get('schema')!r}")
+    families = manifest.get("families", [])
+    seen: set[str] = set()
+    for family in families:
+        fid = family.get("id", "")
+        if not fid:
+            errors.append("family with empty id")
+            continue
+        if fid in seen:
+            errors.append(f"duplicate family id: {fid}")
+        seen.add(fid)
+        if family.get("tier") != 5:
+            errors.append(f"{fid}: tier must be 5 (got {family.get('tier')!r})")
+        layer = family.get("layer")
+        if layer not in (1, 2):
+            errors.append(f"{fid}: layer must be 1 or 2 (got {layer!r})")
+        path = family.get("path", "")
+        if not path or not str(path).startswith(f"layer{layer}/"):
+            errors.append(f"{fid}: path {path!r} does not match layer {layer}")
+        src_dir = TIER5_DIR / str(path)
+        if not src_dir.is_dir():
+            errors.append(f"{fid}: missing directory {src_dir}")
+            continue
+        if family.get("status") == "blocked-pending-pin-approval":
+            if family.get("variants"):
+                errors.append(f"{fid}: blocked family must have empty variants")
+            continue
+        bench = family_bench(family)
+        if bench is None:
+            errors.append(f"{fid}: runnable family has no bench.json")
+            continue
+        if bench.get("id") != fid:
+            errors.append(f"{fid}: bench.json id mismatch ({bench.get('id')!r})")
+        if bench.get("tier") != 5:
+            errors.append(f"{fid}: bench.json tier must be 5")
+        variants = bench.get("variants")
+        if not isinstance(variants, list) or not variants or not all(isinstance(v, str) for v in variants):
+            errors.append(f"{fid}: bench.json variants must be a non-empty string list")
+        params = bench.get("parameters")
+        smoke = bench.get("smoke_parameters")
+        if not isinstance(params, dict) or not params:
+            errors.append(f"{fid}: bench.json parameters must be a non-empty map")
+            params = {}
+        if not isinstance(smoke, dict) or not smoke:
+            errors.append(f"{fid}: bench.json smoke_parameters must be a non-empty map")
+            smoke = {}
+        for key, sval in smoke.items():
+            if key not in params:
+                errors.append(f"{fid}: smoke parameter {key!r} missing from parameters")
+            elif isinstance(sval, (int, float)) and isinstance(params[key], (int, float)):
+                if not sval < params[key]:
+                    errors.append(f"{fid}.{key}: smoke value {sval!r} is not smaller than full {params[key]!r}")
+        deps = bench.get("dependencies")
+        if not isinstance(deps, list) or not deps:
+            errors.append(f"{fid}: bench.json dependencies must be a non-empty list")
+        for mod in bench.get("modules", ["Main.hs"]):
+            if not (src_dir / mod).is_file():
+                errors.append(f"{fid}: listed module missing: {path}/{mod}")
+        if not (src_dir / "Main.hs").is_file():
+            errors.append(f"{fid}: missing Main.hs in {path}")
+        try:
+            check_ghc_flags(bench.get("ghc_flags"), fid)
+        except UsageError as exc:
+            errors.append(str(exc))
+    return errors
+
+
+def check_ghc_flags(flags: object, family_id: str) -> list[str]:
+    """Validate per-family ``ghc_flags`` from bench.json.
+
+    Only extra package/module affordances are allowed: ``-package <name>``
+    pairs and ``-hidden-package``/``-expose-package`` pairs, with plain
+    Haskell package names. Anything else is a usage error so the shared
+    ``-O1 -Wall -Werror`` baseline can never be weakened (INV-TEST-003).
+    """
+    if flags is None:
+        return []
+    if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
+        raise UsageError(f"family {family_id}: ghc_flags must be a list of strings")
+    allowed = {"-package", "-hidden-package", "-expose-package"}
+    out: list[str] = []
+    i = 0
+    while i < len(flags):
+        flag = flags[i]
+        if flag not in allowed:
+            raise UsageError(f"family {family_id}: ghc_flags entry not allowed: {flag!r}")
+        if i + 1 >= len(flags):
+            raise UsageError(f"family {family_id}: ghc_flags {flag!r} is missing its package name")
+        name = flags[i + 1]
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", name):
+            raise UsageError(f"family {family_id}: ghc_flags bad package name: {name!r}")
+        out += [flag, name]
+        i += 2
+    return out
+
+
+def compile_argv(
+    ghc: Path,
+    family: dict,
+    obj_dir: Path,
+    exe: Path,
+    bench: dict | None = None,
+) -> list[str]:
     src_dir = TIER5_DIR / family["path"]
-    return [
+    argv = [
         str(ghc),
         "-O1",
         "-Wall",
@@ -173,6 +332,10 @@ def compile_argv(ghc: Path, family: dict, obj_dir: Path, exe: Path) -> list[str]
         "-o",
         str(exe),
     ]
+    if bench:
+        # Insert before "--make": keeps "-outputdir <dir>" adjacent.
+        argv[10:10] = check_ghc_flags(bench.get("ghc_flags"), str(family.get("id", "?")))
+    return argv
 
 
 def smoke_argv(exe: Path, bench: dict, variant: str, seed: int) -> list[str]:
@@ -222,14 +385,14 @@ def run_child(argv: list[str], timeout_s: int) -> tuple[int, str, str]:
         raise TimeoutError(f"child timed out after {timeout_s}s: {argv[0]}")
 
 
-def compile_family(ghc: Path, family: dict, out: Path, timeout_s: int) -> Path:
+def compile_family(ghc: Path, family: dict, bench: dict | None, out: Path, timeout_s: int) -> Path:
     fid = family["id"]
     obj_dir = out / "obj" / fid
     obj_dir.mkdir(parents=True, exist_ok=True)
     bin_dir = out / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     exe = bin_dir / fid
-    argv = compile_argv(ghc, family, obj_dir, exe)
+    argv = compile_argv(ghc, family, obj_dir, exe, bench)
     code, stdout, stderr = run_child(argv, timeout_s)
     log = stdout + stderr
     if code != 0:
@@ -274,13 +437,42 @@ def cmd_measure(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_list(args: argparse.Namespace) -> int:
+    manifest = load_tier5_manifest()
+    only = sorted(set(args.family or []) | set(args.families or [])) or None
+    fams = select_families(manifest, args.layer, only, args.include_blocked)
+    for family, bench in fams:
+        fid = family["id"]
+        if bench is None:
+            print(f"FAMILY {fid} layer={family.get('layer')} path={family.get('path')} status=blocked-pending-pin-approval")
+        else:
+            variants = bench.get("variants", ["default"]) or ["default"]
+            print(f"FAMILY {fid} layer={family.get('layer')} path={family.get('path')} variants={','.join(variants)}")
+    print(f"tier5 families: {len(fams)} record(s)")
+    return 0
+
+
+def cmd_validate_manifest(args: argparse.Namespace) -> int:
+    _ = args
+    manifest = load_tier5_manifest()
+    errors = validate_tier5_manifest(manifest)
+    if errors:
+        for err in errors:
+            print(f"manifest INVALID: {err}", file=sys.stderr)
+        print(f"tier5 manifest INVALID: {len(errors)} problem(s)", file=sys.stderr)
+        return 1
+    print(f"tier5 manifest OK: {len(manifest.get('families', []))} families validated")
+    return 0
+
+
 def cmd_oracle_smoke(args: argparse.Namespace) -> int:
     ghc = Path(args.ghc)
     if not ghc.is_file():
         raise UsageError(f"--ghc not found: {ghc}")
     out = resolve_out(args.out)
     manifest = load_tier5_manifest()
-    fams = runnable_families(manifest, args.families)
+    only = sorted(set(args.family or []) | set(args.families or [])) or None
+    fams = select_families(manifest, args.layer, only, args.include_blocked)
     results: list[dict] = []
     failed = 0
     for family, bench in fams:
@@ -290,16 +482,21 @@ def cmd_oracle_smoke(args: argparse.Namespace) -> int:
             results.append({"id": fid, "status": "skipped-pending-pin-approval"})
             continue
         variants = bench.get("variants", ["default"]) or ["default"]
+        if args.variants:
+            wanted = [v for v in variants if v in args.variants]
+            if not wanted:
+                print(f"SKIP {fid} no matching --variants")
+                results.append({"id": fid, "status": "skipped-no-matching-variant"})
+                continue
+            variants = wanted
         try:
-            exe = compile_family(ghc, family, out, args.timeout)
+            exe = compile_family(ghc, family, bench, out, args.timeout)
         except (RuntimeError, TimeoutError) as exc:
             print(f"FAIL {fid} compile: {exc}", file=sys.stderr)
             results.append({"id": fid, "status": "compile-failed"})
             failed += 1
             continue
         for variant in variants:
-            if args.variants and fid == "alex-happy-parsec-frontends" and variant not in args.variants:
-                continue
             try:
                 checksum = smoke_family(exe, bench, variant, args.timeout)
             except (RuntimeError, TimeoutError, ValueError) as exc:
@@ -320,13 +517,16 @@ def cmd_oracle_smoke(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=TOOL, description="Tier 5 suite runner: <2.0x gate and oracle smoke.")
-    parser.add_argument("--mode", choices=["measure", "oracle-smoke"], required=True)
+    parser = argparse.ArgumentParser(prog=TOOL, description="Tier 5 suite runner: <2.0x gate, manifest validation, listing, and oracle smoke.")
+    parser.add_argument("--mode", choices=["measure", "oracle-smoke", "list", "validate-manifest"], required=True)
     parser.add_argument("--out", default=None, help="External scratch directory (required for oracle-smoke; must be outside the repo).")
     parser.add_argument("--ghc", default=str(DEFAULT_GHC))
     parser.add_argument("--perf-history", default=str(DEFAULT_PERF_HISTORY))
-    parser.add_argument("--families", nargs="*", default=None, help="Subset of family ids to smoke (default: all).")
-    parser.add_argument("--variants", nargs="*", default=None, help="Restrict alex-happy-parsec-frontends variants.")
+    parser.add_argument("--families", nargs="*", default=None, help="Subset of family ids to select (default: all).")
+    parser.add_argument("--family", action="append", default=None, help="Select one family id (repeatable; merges with --families).")
+    parser.add_argument("--layer", choices=["1", "2", "all"], default="all", help="Restrict selection to a layer (default: all).")
+    parser.add_argument("--variants", nargs="*", default=None, help="Restrict multi-variant families to these variants.")
+    parser.add_argument("--include-blocked", action="store_true", help="Include blocked families (reported as skipped-pending-pin-approval, never built).")
     parser.add_argument("--timeout", type=int, default=600)
     return parser
 
@@ -336,6 +536,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.mode == "measure":
             return cmd_measure(args)
+        if args.mode == "list":
+            return cmd_list(args)
+        if args.mode == "validate-manifest":
+            return cmd_validate_manifest(args)
         if not args.out:
             raise UsageError("--out is required for --mode oracle-smoke")
         return cmd_oracle_smoke(args)

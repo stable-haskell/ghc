@@ -195,6 +195,53 @@
       ]
     },
     {
+      "id": "bytestring-json-parsec",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/bytestring-json-parsec",
+      "variants": [
+        "stream-scan",
+        "parsec-schema"
+      ],
+      "parameters": {
+        "kilobytes": 2048
+      },
+      "smoke_parameters": {
+        "kilobytes": 64
+      },
+      "dependencies": [
+        "base",
+        "bytestring",
+        "text",
+        "parsec",
+        "containers",
+        "deepseq"
+      ]
+    },
+    {
+      "id": "ghc-api-core-lint",
+      "tier": 5,
+      "layer": 2,
+      "path": "layer2/ghc-api-core-lint",
+      "variants": [
+        "default"
+      ],
+      "parameters": {
+        "modules": 40
+      },
+      "smoke_parameters": {
+        "modules": 4
+      },
+      "dependencies": [
+        "base",
+        "ghc",
+        "containers",
+        "bytestring",
+        "filepath",
+        "directory"
+      ]
+    },
+    {
       "id": "aeson-megaparsec",
       "tier": 5,
       "layer": 2,

@@ -3,6 +3,13 @@
   "tier": 5,
   "module": "Main",
   "source": "Main.hs",
+  "modules": [
+    "CabalCorpusGen.hs",
+    "VersionConstraintSet.hs",
+    "ConflictBackjumpSolver.hs",
+    "InstallPlanRender.hs",
+    "Main.hs"
+  ],
   "variants": [
     "default"
   ],

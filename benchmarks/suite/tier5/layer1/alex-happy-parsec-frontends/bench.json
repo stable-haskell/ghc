@@ -27,6 +27,6 @@
     "containers"
   ],
   "immutable_setup": "deterministic .cabal-style corpus generated in prepare; per-iteration lexing and parsing allocate fresh state",
-  "oracle": "AST(table-driven) == AST(parsec) checked by the runner via identical checksums; parsed package count matches file count",
+  "oracle": "AST(table-driven) == AST(parsec) checked by the runner via identical deterministic checksums; parsed package count matches file count",
   "notes": "Hand-written Array table-driven DFA lexer plus runtime-constructed SLR(1) shift-reduce LR parser (ACTION/GOTO arrays) versus a Text.Parsec combinator frontend over a deterministic generated .cabal/Haskell-module corpus. Stands in for the alex/happy toolchain stages (no new pins) with identical ASTs required from both variants."
 }

@@ -1,0 +1,41 @@
+{
+  "id": "ghc-api-core-lint",
+  "tier": 5,
+  "module": "Main",
+  "source": "Main.hs",
+  "modules": [
+    "SyntheticHaskellGen.hs",
+    "CoreFoldLint.hs",
+    "Main.hs"
+  ],
+  "variants": [
+    "default"
+  ],
+  "parameters": {
+    "modules": 40
+  },
+  "smoke_parameters": {
+    "modules": 4
+  },
+  "parameter_bounds": {
+    "modules": [
+      1,
+      200
+    ]
+  },
+  "dependencies": [
+    "base",
+    "ghc",
+    "containers",
+    "bytestring",
+    "filepath",
+    "directory"
+  ],
+  "ghc_flags": [
+    "-package",
+    "ghc"
+  ],
+  "immutable_setup": "module count fixed in prepare; per-iteration synthetic sources are regenerated deterministically and staged to a fresh scratch directory",
+  "oracle": "every generated module parses, typechecks and desugars with zero errors, Core lint reports zero violations, deterministic checksum across runs",
+  "notes": "Multi-module in-memory GHC API pipeline over deterministically generated Haskell modules (arithmetic/ADT/fold-heavy code with cross-module imports): parse, typecheck and desugar each module to Core via the pinned -package ghc API, then run a total Core fold/lint (binder/expression counts, nesting depth, structural invariants) with a deterministic digest. The GHC libdir resolves from --ghc-libdir, then $GHC_LIBDIR, then ghc --print-libdir on PATH, falling back to the libdir baked into the linked ghc library (runGhc Nothing)."
+}
