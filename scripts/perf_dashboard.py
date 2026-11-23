@@ -5557,7 +5557,9 @@ def render_ab_html(experiments: list[dict]) -> str:
 # the historical warm-jit color so the chart stays comparable.
 _MULTIBACKEND_TREND_SERIES: tuple[tuple[str, str, str, bool], ...] = (
     ("suite_warm", "temurin", "Temurin 25 warm", False),
+    ("suite_cold", "temurin", "Temurin 25 cold", True),
     ("graalvm_warm", "graalvm", "GraalVM 25 warm", False),
+    ("graalvm_cold", "graalvm", "GraalVM 25 cold", True),
     ("clr_net10_warm", "clr_net10", "CoreCLR 10 warm", False),
     ("clr_net10_cold", "clr_net10", "CoreCLR 10 cold", True),
     ("clr_r2r_cold", "clr_r2r", "CoreCLR 10 R2R cold", True),
@@ -5572,6 +5574,8 @@ def _multibackend_series_value(snapshot: dict, summary_key: str) -> float | None
     """Warm/cold geomean for a trend series key (None when unresolved)."""
     if summary_key == "suite_warm":
         value = (snapshot.get("suite_summary") or {}).get("geomean_warm_ratio")
+    elif summary_key == "suite_cold":
+        value = (snapshot.get("suite_summary") or {}).get("geomean_cold_ratio")
     else:
         summary = snapshot.get(summary_key)
         value = (summary or {}).get("geomean_ratio") if isinstance(
@@ -5583,10 +5587,23 @@ def _multibackend_series_value(snapshot: dict, summary_key: str) -> float | None
 
 
 def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
-    """``resolved/total`` cell count for a trend series tooltip."""
+    """``resolved/total`` benchmark count for a trend series tooltip."""
     if summary_key == "suite_warm":
         summary = snapshot.get("suite_summary") or {}
         resolved = summary.get("paired_cells")
+        return f"{resolved}/{EXPECTED_BACKEND_CELLS}" if isinstance(
+            resolved, int) else "n/a"
+    if summary_key == "suite_cold":
+        summary = snapshot.get("suite_summary") or {}
+        resolved = summary.get("paired_cold_cells")
+        if not isinstance(resolved, int):
+            cold_cells = [
+                e for e in (snapshot.get("cells") or {}).values()
+                if isinstance(e, dict)
+                and isinstance(e.get("cold_ratio"), (int, float))
+                and e["cold_ratio"] > 0
+            ]
+            resolved = len(cold_cells) if cold_cells else None
         return f"{resolved}/{EXPECTED_BACKEND_CELLS}" if isinstance(
             resolved, int) else "n/a"
     summary = snapshot.get(summary_key)
@@ -5838,7 +5855,7 @@ def _multibackend_legend_swatches_html(history: dict) -> str:
     snapshots = history.get("snapshots", [])
     items: list[str] = []
     for summary_key, backend, label, dashed in _MULTIBACKEND_TREND_SERIES:
-        if summary_key == "suite_warm":
+        if summary_key in ("suite_warm", "suite_cold"):
             continue
         if not any(isinstance(
                 _multibackend_series_value(s, summary_key), float)
@@ -5936,10 +5953,10 @@ def render_html(history: dict) -> str:
         *([pills_html] if pills_html else []),
         svg_trend(snapshots),
         '<p class="legend"><span class="swatch" style="background:#0f766e"></span>'
-        "warm-jit geomean"
+        "Temurin 25 warm"
         '<span class="swatch" style="background:#6b7280"></span>'
-        f"cold-e2e geomean{extra_swatches} · y-axis: 0x floor, 1x parity (dashed), "
-        "log10 scale above 1x · dashed = log-linear trendline</p>",
+        f"Temurin 25 cold{extra_swatches} · y-axis: 0x floor, 1x parity (dashed), "
+        "log10 scale above 1x · dashed = cold / log-linear trendline</p>",
     ]
     if host_provenance_html_items(snapshots):
         parts.append("<h2>Host provenance</h2>")

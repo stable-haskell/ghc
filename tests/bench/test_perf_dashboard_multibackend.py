@@ -529,7 +529,7 @@ class InteractiveHtmlTests(unittest.TestCase):
         sec2 = html.index("<h2>2 · Per-cell warm ratios")
         self.assertLess(sec1, html.index("backend-filters"))
         self.assertLess(html.index("backend-filters"), sec2)
-        self.assertLess(html.index("CoreCLR 10 warm: 3.00x (2/39 cells)"), sec2)
+        self.assertLess(html.index("CoreCLR 10 warm: 3.00x (2/39 benchmarks)"), sec2)
         self.assertIn('data-filter-family="jvm"', html)
         self.assertIn('data-filter-family="clr"', html)
         self.assertIn('data-filter-family="llvm"', html)
@@ -539,12 +539,26 @@ class InteractiveHtmlTests(unittest.TestCase):
         html = dash.render_html(self._two_snap_history())
         self.assertIn('data-family="jvm"', html)
         self.assertIn('data-family="clr"', html)
+        self.assertIn("Temurin 25 warm", html)
+        self.assertIn("Temurin 25 cold", html)
         self.assertIn("CoreCLR 10 warm", html)
         self.assertIn("#0072b2", html)
 
     def test_tooltips_carry_exact_ratio_and_cell_counts(self) -> None:
-        html = dash.render_html(self._two_snap_history())
-        self.assertIn("CoreCLR 10 warm: 3.00x (2/39 cells)", html)
+        history = self._two_snap_history()
+        history["snapshots"][-1]["graalvm_warm"] = {
+            "paired_cells": 35, "resolved_cells": 35, "total_cells": 39,
+            "geomean_ratio": 1.5, "log10_geomean_ratio": math.log10(1.5),
+            "median_ratio": 1.5, "min_ratio": 0.9, "max_ratio": 2.5}
+        history["snapshots"][-1]["graalvm_cold"] = {
+            "paired_cells": 39, "resolved_cells": 39, "total_cells": 39,
+            "geomean_ratio": 7.64, "log10_geomean_ratio": math.log10(7.64),
+            "median_ratio": 8.0, "min_ratio": 2.0, "max_ratio": 15.0}
+        html = dash.render_html(history)
+        self.assertIn("Temurin 25 warm: 2.20x (5/39 benchmarks)", html)
+        self.assertIn("GraalVM 25 warm: 1.50x (35/39 benchmarks)", html)
+        self.assertIn("GraalVM 25 cold: 7.64x (39/39 benchmarks)", html)
+        self.assertIn("CoreCLR 10 warm: 3.00x (2/39 benchmarks)", html)
 
     def test_null_points_skipped_without_breaking_svg(self) -> None:
         # CLR resolves only in snap2: the series has one point, no path

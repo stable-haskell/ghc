@@ -109,8 +109,8 @@ xychart-beta
     line [1.832, 1.754, 1.684, 1.702, 1.708, 1.393, 1.393, 1.269, 1.217, 1.243, 1.097, 1.067, 1.175, 1.208, 1.194, 1.144, 1.093, 1.094, 1.105, 1.049, 1.051, 1.047, 1.047, 1.048, 1.045, 1.044, 1.042, 1.043, 1.043, 0.975, 0.888, 0.785, 0.580, 0.576, 0.542, 0.439, 0.352, 0.339, 0.338, 0.284, 0.256, 0.214, 0.143, 0.121, 0.116, 0.108, 0.105]
     line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847]
 ```
-_Lines in order: 1=warm-jit, 2=cold-e2e._
-_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.50x` (`log10 +0.176`, 35/39 cells @ `wave-35i`); LLVM Phase B warm `0.42x` (`log10 -0.381`, 8/39 cells @ `wave-35i`)._
+_Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
+_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.50x` (`log10 +0.176`, 35/39 benchmarks @ `wave-35i`); GraalVM 25 cold `7.64x` (`log10 +0.883`, 39/39 benchmarks @ `wave-35i`); LLVM Phase B warm `0.42x` (`log10 -0.381`, 8/39 benchmarks @ `wave-35i`)._
 
 ## Per-wave optimizations
 

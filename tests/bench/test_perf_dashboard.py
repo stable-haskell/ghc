@@ -3734,8 +3734,8 @@ class TrendZeroFloorTests(unittest.TestCase):
         self.assertIn("1.00x", svg)
         self.assertIn('stroke-dasharray="3,3"', svg)
         self.assertEqual(svg.count('class="trendline"'), 2)
-        self.assertIn("warm-jit geomean trendline:", svg)
-        self.assertIn("cold-e2e geomean trendline:", svg)
+        self.assertIn("Temurin 25 warm trendline:", svg)
+        self.assertIn("Temurin 25 cold trendline:", svg)
         self.assertIn("%/wave", svg)
 
     def test_mermaid_trend_starts_at_zero(self) -> None:
