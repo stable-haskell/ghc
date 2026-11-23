@@ -471,6 +471,10 @@ public final class CountedArrayLoopPass implements JstgPass {
     if (hasTick(loop.body())) {
       return null;
     }
+    Expr early = tryJoinUnroll(c, l, b, loop);
+    if (early != null) {
+      return early;
+    }
     if (!lanesAvailable()) {
       return null;
     }
@@ -1594,7 +1598,7 @@ public final class CountedArrayLoopPass implements JstgPass {
       Set<String> chainBinders) {}
 
   private static Expr tryFill(Ctx c, LetE l, Bind b, Closure loop, Head h) {
-    FMatch m = matchFillBody(h);
+    FMatch m = matchFillBody(c, loop, h);
     if (m == null) {
       return null;
     }
@@ -1645,13 +1649,13 @@ public final class CountedArrayLoopPass implements JstgPass {
    * nested single-argument store join that narrows, writes, steps, and
    * recurses.
    */
-  private static FMatch matchFillBody(Head h) {
+  private static FMatch matchFillBody(Ctx c, Closure loop, Head h) {
     if (h.exitBinderKey().equals(h.idxKey())) {
       return null;
     }
     String joinKey = findStoreJoin(h.bodyArm(), h.loopKey());
     if (joinKey == null) {
-      return null;
+      return matchInlineFillBody(c, loop, h);
     }
     Map<String, Integer> boundCounts = new HashMap<>();
     countBoundKeys(h.bodyArm(), boundCounts);
@@ -1705,11 +1709,150 @@ public final class CountedArrayLoopPass implements JstgPass {
         js.stateArg(), js.tupleCon(), js.multiAlt(), t.expr(), chain);
   }
 
+  /**
+   * Wave 34Z fallback: match a LICM-inlined constant fill. PeepholeLicmPass
+   * beta-reduces a single-use noEscape store join ({@code App(fj, [v])} whose
+   * body is the narrow/write/step chain) into the body arm directly, so
+   * {@link #findStoreJoin} finds no join and the classic path refuses. The
+   * inlined chain is matched with the shared {@link #matchStoreChain} core;
+   * the value root (the variable or int literal the narrow chain bottoms out
+   * at) must be loop-invariant under the same bar {@link #tryFill} applies
+   * to the buffer and length: not the index, not a loop argument, not bound
+   * inside the arm, and resolvable from outside the loop. Only shapes the
+   * classic path already rejects (no store join present) reach here, so
+   * existing rewrites are unaffected.
+   */
+  private static FMatch matchInlineFillBody(Ctx c, Closure loop, Head h) {
+    JStore js = matchStoreChain(h, h.bodyArm(), null);
+    if (js == null || js.valueRoot() == null) {
+      return null;
+    }
+    Expr valueSeg;
+    List<Rep> valueReps;
+    String rootKey;
+    if (js.valueRoot() instanceof LitArg ll) {
+      if (!"number".equals(ll.lit().kind()) || !"int".equals(ll.lit().type())) {
+        return null;
+      }
+      valueSeg = new LitE(ll.lit());
+      valueReps = INT;
+      rootKey = null;
+    } else if (js.valueRoot() instanceof VarArg vv) {
+      rootKey = vv.id().key();
+      if (rootKey.equals(h.idxKey()) || isLoopArg(h, rootKey)) {
+        return null;
+      }
+      Set<String> chain = new HashSet<>();
+      collectBoundKeys(h.bodyArm(), chain);
+      if (chain.contains(rootKey)) {
+        return null;
+      }
+      if (!resolvable(c, loop, h, rootKey)) {
+        return null;
+      }
+      valueReps = inlineValueReps(js.valueViaOp());
+      if (valueReps == null
+          || (!valueReps.equals(INT) && !valueReps.equals(WORD))) {
+        return null;
+      }
+      valueSeg = new App(vv.id(), List.of());
+    } else {
+      return null;
+    }
+    Set<String> chain = new HashSet<>();
+    collectBoundKeys(h.bodyArm(), chain);
+    return new FMatch(js.addr(), js.bufArg(), js.bufKey(), js.plusAddr(),
+        js.baseArg(), js.plusBaseKey(), null, rootKey, valueReps,
+        js.stateArg(), js.tupleCon(), js.multiAlt(), valueSeg, chain);
+  }
+
+  /**
+   * Recover the runtime rep of an inlined fill value root from the primop
+   * that directly consumed it. A well-typed narrow chain consumes its source
+   * at a fixed primop input rep, so the consuming op certifies the lane;
+   * {@code null} (a direct store with no narrowing) or a non-byte-lane
+   * input refuses.
+   */
+  private static List<Rep> inlineValueReps(String viaOp) {
+    if (viaOp == null) {
+      return null;
+    }
+    return switch (viaOp) {
+      case "int2Word#", "andI#" -> INT;
+      case "wordToWord8#", "and#" -> WORD;
+      default -> null;
+    };
+  }
+
+  /** Value root of a store chain: the narrow source plus its consuming op. */
+  private record VRoot(Arg root, String viaOp) {}
+
+  /**
+   * Follow single-source narrow definitions from the stored value down to
+   * the value root: the first argument not narrow-bound (a variable, kept
+   * with its identity) or a lone int literal bottoming out the chain.
+   * {@code viaOp} names the primop that directly consumed the root
+   * ({@code null} for a direct store with no narrowing).
+   */
+  private static VRoot deriveValueRoot(Arg storeValArg, Map<String, Def> defs,
+      String storeValKey) {
+    if (!(storeValArg instanceof VarArg)) {
+      return null;
+    }
+    Set<String> seen = new HashSet<>();
+    String k = storeValKey;
+    VarArg root = (VarArg) storeValArg;
+    String viaOp = null;
+    while (defs.containsKey(k)) {
+      if (!seen.add(k)) {
+        return null;
+      }
+      Def d = defs.get(k);
+      VarArg v = null;
+      int vars = 0;
+      LitArg lit = null;
+      int lits = 0;
+      for (Arg a : d.args()) {
+        if (a instanceof VarArg vv) {
+          vars++;
+          v = vv;
+        } else if (a instanceof LitArg ll) {
+          lits++;
+          lit = ll;
+        } else {
+          return null;
+        }
+      }
+      if (vars == 1) {
+        viaOp = d.op();
+        root = v;
+        k = v.id().key();
+      } else if (vars == 0 && lits == 1 && lit != null) {
+        return new VRoot(lit, d.op());
+      } else {
+        return null;
+      }
+    }
+    return new VRoot(root, viaOp);
+  }
+
   private record JStore(boolean addr, Arg bufArg, String bufKey, boolean plusAddr,
-      Arg baseArg, String plusBaseKey, Arg stateArg, Ident tupleCon, AltType multiAlt) {}
+      Arg baseArg, String plusBaseKey, Arg stateArg, Ident tupleCon, AltType multiAlt,
+      Arg valueRoot, String valueViaOp) {}
 
   /** Match the nested store join: narrow, write, step, tail-call the loop. */
   private static JStore matchJoinStore(Head h, Closure joinCl, String valueParamKey) {
+    return matchStoreChain(h, joinCl.body(), valueParamKey);
+  }
+
+  /**
+   * Shared narrow/write/step/tail-call chain matcher. {@code valueParamKey}
+   * names the store join's value parameter; {@code null} selects the Wave 34Z
+   * inlined shape, where PeepholeLicmPass already beta-reduced a single-use
+   * noEscape store join into the body arm and the value root is derived from
+   * the narrow chain instead (carried in the returned {@link JStore}).
+   */
+  private static JStore matchStoreChain(Head h, Expr body, String valueParamKeyOrNull) {
     Set<String> shadow = new HashSet<>();
     Map<String, Def> defs = new HashMap<>();
     Map<String, String> plusBases = new HashMap<>();
@@ -1724,7 +1867,8 @@ public final class CountedArrayLoopPass implements JstgPass {
     AltType multiAlt = null;
     String stepBinderKey = null;
     String storeValKey = null;
-    Expr e = joinCl.body();
+    Arg storeValArg = null;
+    Expr e = body;
     while (true) {
       if (e instanceof App tail) {
         if (!tail.fun().key().equals(h.loopKey())) {
@@ -1733,7 +1877,8 @@ public final class CountedArrayLoopPass implements JstgPass {
         if (tail.args().size() != h.args().size()) {
           return null;
         }
-        if (storeOp == null || stepBinderKey == null || storeValKey == null) {
+        if (storeOp == null || stepBinderKey == null || storeValKey == null
+            || storeValArg == null) {
           return null;
         }
         if (!argKey(tail.args().get(h.idxPos()), stepBinderKey)) {
@@ -1760,16 +1905,33 @@ public final class CountedArrayLoopPass implements JstgPass {
           }
           return null;
         }
-        if (!resolvesNarrowTo(defs, storeValKey, valueParamKey)) {
-          return null;
-        }
-        if (shadow.contains(valueParamKey)) {
-          return null;
+        Arg valueRoot;
+        String valueViaOp;
+        if (valueParamKeyOrNull != null) {
+          if (!resolvesNarrowTo(defs, storeValKey, valueParamKeyOrNull)) {
+            return null;
+          }
+          if (shadow.contains(valueParamKeyOrNull)) {
+            return null;
+          }
+          valueRoot = null;
+          valueViaOp = null;
+        } else {
+          VRoot vr = deriveValueRoot(storeValArg, defs, storeValKey);
+          if (vr == null || vr.root() == null) {
+            return null;
+          }
+          if (vr.root() instanceof VarArg rv
+              && shadow.contains(rv.id().key())) {
+            return null;
+          }
+          valueRoot = vr.root();
+          valueViaOp = vr.viaOp();
         }
         boolean addr = storeOp.equals("writeWord8OffAddr#");
         return new JStore(addr, bufArg, bufKey,
             plusBaseKey != null, baseArg, plusBaseKey, stateArg, tupleCon,
-            multiAlt);
+            multiAlt, valueRoot, valueViaOp);
       }
       if (!(e instanceof CaseE ce)) {
         return null;
@@ -1833,10 +1995,12 @@ public final class CountedArrayLoopPass implements JstgPass {
         tupleCon = alt.con();
         multiAlt = ce.altType();
         storeValKey = vw.id().key();
+        storeValArg = vw;
         // No shadow check here: the stored value legitimately comes from
         // the chain (a narrowing step over the join parameter, or the join
         // parameter itself). Provenance is enforced at the tail call by
-        // resolvesTo(storeValKey, valueParamKey) through narrow ops only.
+        // resolvesTo(storeValKey, valueParamKeyOrNull) through narrow ops
+        // only (or deriveValueRoot for the inlined shape below).
       } else if (F_NARROW_OPS.contains(on)) {
         if (on.equals("andI#") || on.equals("and#")) {
           boolean okLit = false;
@@ -3517,6 +3681,932 @@ public final class CountedArrayLoopPass implements JstgPass {
       return null;
     }
     return null;
+  }
+
+  // ------------------------------------------------------------ join-point counted unroll (Wave 34Z)
+
+  /**
+   * Wave 34Z join-point counted-loop unroll ({@code "join-counted-unroll"}).
+   *
+   * <p>Recognizes the GHC exitification shape of a counted strict loop with a
+   * peeled last iteration: a single-binding recursive {@code let} worker
+   * {@code W(i :: Int#, acc)} whose body is a common effect prefix (bounds
+   * guards, one {@code readWord8OffAddr#} load, {@code touch#}) ending in a
+   * switch dispatch {@code case i of L -> EXIT; _ -> FOLD}, where {@code FOLD}
+   * folds the loaded byte into {@code acc} and tail-calls {@code W(i + 1,
+   * acc')} and {@code EXIT} is a single call {@code E(...)} to an exit join
+   * bound outside this nest (which folds the final byte and continues the
+   * outer loop).
+   *
+   * <p>When the single entry call in the nest body passes a literal start
+   * index {@code i0 <= L} with trip count {@code T = L - i0 + 1 <= 64}, the
+   * rule replaces the entry call with {@code T} straight-line copies of the
+   * effect prefix (guards, loads, touches replicated verbatim with the same
+   * addresses, values, and error continuations, in the same order), each
+   * non-final copy continuing with its fold and the final copy continuing
+   * with the exit call, and drops the now-unreachable worker bind. The
+   * dispatch, the per-iteration join calls, and the index recomputation
+   * disappear; every load, guard, touch, and error edge is preserved
+   * bit-for-bit.
+   *
+   * <p>Soundness argument. The reference terminates exactly when the start
+   * index reaches {@code L} from below (the index provably advances by one
+   * per iteration, see the increment gate below), which the trip-count gate
+   * requires; divergent starts ({@code i0 > L}) are refused. Every unrolled
+   * copy performs exactly the reference iteration's effects with exactly the
+   * reference values (index equality follows by induction from the
+   * increment proof; the accumulator threads the reference fold results
+   * through the same case binders). Error arms are replicated verbatim, so
+   * out-of-bounds behavior (including {@code HasCallStack} payloads, which
+   * take the same computed index argument) fires at the same iteration with
+   * the same values. Ticks anywhere in the worker refuse the site (no
+   * profiling-count change), as do non-atomic entry arguments, shadowed
+   * worker/exit keys, and any callee bound inside the nest.
+   */
+  private static Expr tryJoinUnroll(Ctx c, LetE l, Bind b, Closure loop) {
+    if (loop.args().size() != 2) {
+      return null;
+    }
+    Binder idxB = loop.args().get(0);
+    Binder accB = loop.args().get(1);
+    if (!idxB.reps().equals(INT)) {
+      return null;
+    }
+    if (accB.reps().size() != 1 || accB.reps().get(0).isVoid()) {
+      return null;
+    }
+    String wKey = b.binder().id().key();
+    String idxKey = idxB.id().key();
+    String accKey = accB.id().key();
+    // The dispatch: exactly one `case idx of` with default + int-literal arms.
+    Dispatch d = findDispatch(loop.body(), idxKey);
+    if (d == null) {
+      return null;
+    }
+    if (!(d.exitAlt().rhs() instanceof App exitApp)) {
+      return null;
+    }
+    String exitKey = exitApp.fun().key();
+    if (exitKey.equals(wKey)) {
+      return null;
+    }
+    Expr fold = d.foldRhs();
+    // Exactly one self-call in the fold arm, no exit-join use.
+    List<App> selfCalls = collectApps(fold, wKey);
+    if (selfCalls.size() != 1) {
+      return null;
+    }
+    App selfCall = selfCalls.get(0);
+    if (selfCall.args().size() != 2 || !(selfCall.args().get(0) instanceof VarArg)
+        || !(selfCall.args().get(1) instanceof VarArg)) {
+      return null;
+    }
+    if (!collectApps(fold, exitKey).isEmpty()) {
+      return null;
+    }
+    // Every callee except the worker must resolve outside this nest, so the
+    // replicated copies observe the identical scope at the entry position.
+    Set<String> boundHere = new HashSet<>();
+    collectBindKeys(l, boundHere);
+    if (!boundHere.contains(wKey)) {
+      return null;
+    }
+    List<App> bodyApps = new ArrayList<>();
+    collectAllApps(loop.body(), bodyApps);
+    for (App a : bodyApps) {
+      String k = a.fun().key();
+      if (!k.equals(wKey) && boundHere.contains(k)) {
+        return null;
+      }
+    }
+    // No shadowing of the worker or the exit inside the fold arm.
+    Set<String> foldBinds = new HashSet<>();
+    collectBindKeys(fold, foldBinds);
+    if (foldBinds.contains(wKey) || foldBinds.contains(exitKey)) {
+      return null;
+    }
+    Set<String> bodyBinds = new HashSet<>();
+    collectBindKeys(loop.body(), bodyBinds);
+    if (bodyBinds.contains(exitKey)) {
+      return null;
+    }
+    // The index provably advances by exactly one: the self-call index
+    // argument is bound by a `+# [x, 1]` (either order) over the current
+    // index value (the formal, the dispatch binder, or one of their case
+    // aliases).
+    String nextIdxKey = ((VarArg) selfCall.args().get(0)).id().key();
+    String accNextKey = ((VarArg) selfCall.args().get(1)).id().key();
+    if (!indexAdvancesByOne(fold, nextIdxKey, idxKey,
+        d.node().binder().id().key())) {
+      return null;
+    }
+    // The single entry call in the nest body, with a literal start index.
+    // The nest body must not rebind the worker (no shadowing to resolve).
+    Set<String> restBinds = new HashSet<>();
+    collectBindKeys(l.body(), restBinds);
+    if (restBinds.contains(wKey)) {
+      return null;
+    }
+    List<App> entries = collectApps(l.body(), wKey);
+    if (entries.size() != 1) {
+      return null;
+    }
+    App entry = entries.get(0);
+    if (entry.args().size() != 2 || !(entry.args().get(0) instanceof LitArg)) {
+      return null;
+    }
+    long first;
+    try {
+      first = Long.parseLong(((LitArg) entry.args().get(0)).lit().value());
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    if (!"number".equals(((LitArg) entry.args().get(0)).lit().kind())
+        || !"int".equals(((LitArg) entry.args().get(0)).lit().type())) {
+      return null;
+    }
+    Arg accInit = entry.args().get(1);
+    if (!(accInit instanceof VarArg) && !(accInit instanceof LitArg)) {
+      return null;
+    }
+    long last = d.last();
+    if (first > last) {
+      return null;
+    }
+    long trips = last - first + 1;
+    if (trips < 1 || trips > 64) {
+      return null;
+    }
+    // Formals are never rebound inside the body (or substitution and the
+    // increment proof could resolve to a shadowing binder). The dispatch
+    // subtree binds nothing but its own binder (empty alt binders), so any
+    // body rebind is a genuine shadow.
+    if (bodyBinds.contains(idxKey) || bodyBinds.contains(accKey)) {
+      return null;
+    }
+    // The dispatch binder is bound exactly once (at the dispatch itself).
+    if (countBinds(loop.body(), d.node().binder().id().key()) != 1) {
+      return null;
+    }
+    // The only worker application in the whole body is the fold self-call,
+    // and the worker is never rebound in the body either.
+    if (bodyBinds.contains(wKey)) {
+      return null;
+    }
+    if (collectApps(loop.body(), wKey).size() != 1) {
+      return null;
+    }
+    // Nested closures must not capture the formals or the dispatch binder
+    // (a free list cannot name the per-iteration substitution values).
+    if (closureCaptures(loop.body(), idxKey, accKey,
+        d.node().binder().id().key())) {
+      return null;
+    }
+    // Build T straight-line copies.
+    Expr unrolled = UnrollCopier.build(c, loop.body(), d, idxKey, accKey,
+        accNextKey, selfCall, first, (int) trips, accInit);
+    if (unrolled == null) {
+      return null;
+    }
+    Expr rest = replaceAppByIdentity(l.body(), entry, unrolled);
+    if (rest == l.body()) {
+      return null;
+    }
+    c.ctx.recordMatch(NAME, "join-counted-unroll");
+    c.ctx.recordRewrite(NAME, "join-counted-unroll");
+    return rest;
+  }
+
+  /** Count binds introducing {@code key} under {@code e}. */
+  private static int countBinds(Expr e, String key) {
+    int n = 0;
+    if (e instanceof CaseE c) {
+      if (c.binder().id().key().equals(key)) {
+        n++;
+      }
+      n += countBinds(c.scrut(), key);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          if (b.id().key().equals(key)) {
+            n++;
+          }
+        }
+        n += countBinds(a.rhs(), key);
+      }
+      return n;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.binder().id().key().equals(key)) {
+          n++;
+        }
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            if (a.id().key().equals(key)) {
+              n++;
+            }
+          }
+          n += countBinds(cl.body(), key);
+        }
+      }
+      return n + countBinds(l.body(), key);
+    }
+    if (e instanceof TickE t) {
+      return countBinds(t.body(), key);
+    }
+    return 0;
+  }
+
+  /** True when a closure under {@code e} captures a substituted key in its free list. */
+  private static boolean closureCaptures(Expr e, String... keys) {
+    if (e instanceof CaseE c) {
+      if (closureCaptures(c.scrut(), keys)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (closureCaptures(a.rhs(), keys)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            for (String k : keys) {
+              if (f.key().equals(k)) {
+                return true;
+              }
+            }
+          }
+          if (closureCaptures(cl.body(), keys)) {
+            return true;
+          }
+        }
+      }
+      return closureCaptures(l.body(), keys);
+    }
+    if (e instanceof TickE t) {
+      return closureCaptures(t.body(), keys);
+    }
+    return false;
+  }
+
+  /** The peeled-dispatch split of a join-loop body. */
+  private record Dispatch(CaseE node, Alt foldAlt, Alt exitAlt, long last,
+      Expr foldRhs, App exitApp) {}
+
+  /**
+   * Find the single peeled dispatch in {@code body}: the only case whose
+   * scrutinee is a bare application of the index formal, with exactly a
+   * {@code default} arm (the fold) and an int-literal arm (the peeled last
+   * iteration). Fails closed on zero or several candidates.
+   */
+  private static Dispatch findDispatch(Expr body, String idxKey) {
+    List<CaseE> cands = new ArrayList<>();
+    collectIdxDispatches(body, idxKey, cands);
+    if (cands.size() != 1) {
+      return null;
+    }
+    CaseE ce = cands.get(0);
+    if (ce.alts().size() != 2) {
+      return null;
+    }
+    Alt def = null;
+    Alt lit = null;
+    for (Alt a : ce.alts()) {
+      if ("default".equals(a.c()) && a.binders().isEmpty()) {
+        if (def != null) {
+          return null;
+        }
+        def = a;
+      } else if ("lit".equals(a.c()) && a.binders().isEmpty() && a.lit() != null
+          && "number".equals(a.lit().kind()) && "int".equals(a.lit().type())
+          && a.lit().value() != null) {
+        if (lit != null) {
+          return null;
+        }
+        lit = a;
+      } else {
+        return null;
+      }
+    }
+    if (def == null || lit == null) {
+      return null;
+    }
+    long last;
+    try {
+      last = Long.parseLong(lit.lit().value());
+    } catch (NumberFormatException e) {
+      return null;
+    }
+    if (!(lit.rhs() instanceof App exitApp)) {
+      return null;
+    }
+    return new Dispatch(ce, def, lit, last, def.rhs(), exitApp);
+  }
+
+  /** Collect cases scrutinizing a bare application of {@code idxKey}. */
+  private static void collectIdxDispatches(Expr e, String idxKey, List<CaseE> out) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof App s && s.args().isEmpty()
+          && s.fun().key().equals(idxKey)) {
+        out.add(c);
+      }
+      collectIdxDispatches(c.scrut(), idxKey, out);
+      for (Alt a : c.alts()) {
+        collectIdxDispatches(a.rhs(), idxKey, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectIdxDispatches(cl.body(), idxKey, out);
+        }
+      }
+      collectIdxDispatches(l.body(), idxKey, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectIdxDispatches(t.body(), idxKey, out);
+      return;
+    }
+    if (e instanceof App a) {
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg) {
+          continue;
+        }
+      }
+      return;
+    }
+  }
+
+  /**
+   * Prove the loop index advances by exactly one per fold: the self-call
+   * index argument is case-bound to {@code +# [x, 1]} (either order) where
+   * {@code x} is the current index value (the formal or a case alias of a
+   * bare application of the formal).
+   */
+  private static boolean indexAdvancesByOne(Expr fold, String nextKey, String idxKey,
+      String dispatchAliasKey) {
+    Set<String> aliases = new HashSet<>();
+    aliases.add(idxKey);
+    if (dispatchAliasKey != null) {
+      // The dispatch `case idx of wild -> ...` binds wild to the index
+      // value itself; real -O1 folds step from the dispatch binder.
+      aliases.add(dispatchAliasKey);
+    }
+    collectIdxAliases(fold, idxKey, aliases);
+    List<CaseE> adds = new ArrayList<>();
+    collectPlusOneCases(fold, adds);
+    for (CaseE c : adds) {
+      if (!c.binder().id().key().equals(nextKey)) {
+        continue;
+      }
+      if (!(c.scrut() instanceof OpE o) || !"+#".equals(o.op().name())
+          || o.args().size() != 2) {
+        continue;
+      }
+      Arg a0 = o.args().get(0);
+      Arg a1 = o.args().get(1);
+      String other = null;
+      if (a0 instanceof LitArg && isIntLit(a0, "1") && a1 instanceof VarArg v1) {
+        other = v1.id().key();
+      } else if (a1 instanceof LitArg && isIntLit(a1, "1") && a0 instanceof VarArg v0) {
+        other = v0.id().key();
+      }
+      if (other != null && aliases.contains(other)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Case binders of bare applications of the index formal (value aliases). */
+  private static void collectIdxAliases(Expr e, String idxKey, Set<String> out) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof App s && s.args().isEmpty()
+          && s.fun().key().equals(idxKey)) {
+        out.add(c.binder().id().key());
+      }
+      collectIdxAliases(c.scrut(), idxKey, out);
+      for (Alt a : c.alts()) {
+        collectIdxAliases(a.rhs(), idxKey, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectIdxAliases(cl.body(), idxKey, out);
+        }
+      }
+      collectIdxAliases(l.body(), idxKey, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectIdxAliases(t.body(), idxKey, out);
+    }
+  }
+
+  /** Cases whose scrutinee is a {@code +#} application. */
+  private static void collectPlusOneCases(Expr e, List<CaseE> out) {
+    if (e instanceof CaseE c) {
+      if (c.scrut() instanceof OpE o && "+#".equals(o.op().name())) {
+        out.add(c);
+      }
+      collectPlusOneCases(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectPlusOneCases(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectPlusOneCases(cl.body(), out);
+        }
+      }
+      collectPlusOneCases(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectPlusOneCases(t.body(), out);
+    }
+  }
+
+  /** All application nodes in {@code e} with the given head key. */
+  private static List<App> collectApps(Expr e, String key) {
+    List<App> out = new ArrayList<>();
+    collectAppsInto(e, key, out);
+    return out;
+  }
+
+  private static void collectAppsInto(Expr e, String key, List<App> out) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key)) {
+        out.add(a);
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      return;
+    }
+    if (e instanceof OpE o) {
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectAppsInto(c.scrut(), key, out);
+      for (Alt a : c.alts()) {
+        collectAppsInto(a.rhs(), key, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectAppsInto(cl.body(), key, out);
+        }
+      }
+      collectAppsInto(l.body(), key, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectAppsInto(t.body(), key, out);
+      return;
+    }
+  }
+
+  /** Every application node in {@code e}, regardless of head. */
+  private static void collectAllApps(Expr e, List<App> out) {
+    if (e instanceof App a) {
+      out.add(a);
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectAllApps(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        collectAllApps(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          collectAllApps(cl.body(), out);
+        }
+      }
+      collectAllApps(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectAllApps(t.body(), out);
+    }
+  }
+
+  /** Every binder key introduced anywhere under {@code e}. */
+  private static void collectBindKeys(Expr e, Set<String> out) {
+    if (e instanceof CaseE c) {
+      out.add(c.binder().id().key());
+      collectBindKeys(c.scrut(), out);
+      for (Alt a : c.alts()) {
+        for (Binder b : a.binders()) {
+          out.add(b.id().key());
+        }
+        collectBindKeys(a.rhs(), out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        out.add(b.binder().id().key());
+        if (b.rhs() instanceof Closure cl) {
+          for (Binder a : cl.args()) {
+            out.add(a.id().key());
+          }
+          collectBindKeys(cl.body(), out);
+        }
+      }
+      collectBindKeys(l.body(), out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectBindKeys(t.body(), out);
+    }
+  }
+
+  /** Every binder key introduced anywhere under a let node (binds + body). */
+  private static void collectBindKeys(LetE l, Set<String> out) {
+    for (Bind b : l.binds()) {
+      out.add(b.binder().id().key());
+      if (b.rhs() instanceof Closure cl) {
+        for (Binder a : cl.args()) {
+          out.add(a.id().key());
+        }
+        collectBindKeys(cl.body(), out);
+      }
+    }
+    collectBindKeys(l.body(), out);
+  }
+
+  /**
+   * Replace the exact {@code target} application node (by identity) with
+   * {@code repl}, rebuilding the spine. Bind right-hand sides are descended
+   * into (the nest body provably binds no shadowing worker key, so
+   * resolution is unambiguous); scrutinees are descended as well.
+   */
+  private static Expr replaceAppByIdentity(Expr e, App target, Expr repl) {
+    if (e instanceof App a) {
+      return a == target ? repl : e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = replaceAppByIdentity(c.scrut(), target, repl);
+      List<Alt> alts = null;
+      for (int i = 0; i < c.alts().size(); i++) {
+        Alt a = c.alts().get(i);
+        Expr rhs = replaceAppByIdentity(a.rhs(), target, repl);
+        if (rhs != a.rhs()) {
+          if (alts == null) {
+            alts = new ArrayList<>(c.alts());
+          }
+          alts.set(i, new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+      }
+      if (scrut == c.scrut() && alts == null) {
+        return e;
+      }
+      return new CaseE(scrut, c.binder(), c.altType(),
+          alts == null ? c.alts() : List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = null;
+      for (int i = 0; i < l.binds().size(); i++) {
+        Bind b = l.binds().get(i);
+        if (b.rhs() instanceof Closure cl) {
+          Expr nb = replaceAppByIdentity(cl.body(), target, repl);
+          if (nb != cl.body()) {
+            if (binds == null) {
+              binds = new ArrayList<>(l.binds());
+            }
+            binds.set(i, new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+                cl.free(), cl.args(), nb, cl.typeReps(), cl.deadEnd())));
+          }
+        }
+      }
+      Expr body = replaceAppByIdentity(l.body(), target, repl);
+      if ((binds == null) && body == l.body()) {
+        return e;
+      }
+      return new LetE(l.noEscape(), l.rec(),
+          binds == null ? l.binds() : List.copyOf(binds), body);
+    }
+    if (e instanceof TickE t) {
+      Expr inner = replaceAppByIdentity(t.body(), target, repl);
+      return inner == t.body() ? e : new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  /**
+   * Straight-line copy builder for the unrolled iteration nest. Copy {@code k}
+   * replicates the effect prefix with the index formal substituted by
+   * {@code first + k}, the accumulator formal by the threaded value, and the
+   * dispatch binder by the same index literal; every other binder the copy
+   * introduces is renamed to a globally fresh ident. The copy's hole (at the
+   * dispatch position) holds the fold arm for non-final copies — with its
+   * self-call slot holding the next copy — and the substituted exit call for
+   * the final copy.
+   *
+   * <p>Two passes: the first mints every copy's freshening map and resolves
+   * the accumulator value entering each iteration (the image of the previous
+   * copy's self-call accumulator argument); the second assembles the copies
+   * inside-out.
+   */
+  private static final class UnrollCopier {
+    private UnrollCopier() {}
+
+    static Expr build(Ctx c, Expr body, Dispatch d, String idxKey, String accKey,
+        String accNextKey, App selfCall, long first, int trips, Arg accInit) {
+      // Every binder one copy may introduce (whole body minus the dropped
+      // dispatch node, whose binder is substituted, not renamed).
+      List<String> binderKeys = new ArrayList<>();
+      collectCopyBinders(body, d.node(), binderKeys, new HashSet<>());
+      List<Map<String, Ident>> fks = new ArrayList<>();
+      List<Arg> enters = new ArrayList<>();
+      Arg accOut = accInit;
+      for (int k = 0; k < trips; k++) {
+        Map<String, Ident> fk = new LinkedHashMap<>();
+        for (String key : binderKeys) {
+          fk.put(key, c.mint("ju"));
+        }
+        fks.add(fk);
+        enters.add(accOut);
+        accOut = nextAcc(fk, accNextKey, accKey, accOut, selfCall);
+        if (accOut == null) {
+          return null;
+        }
+      }
+      Expr next = null;
+      for (int k = trips - 1; k >= 0; k--) {
+        Map<String, Ident> fk = fks.get(k);
+        Map<String, Arg> s = new HashMap<>();
+        s.put(idxKey, new LitArg(intLit(Long.toString(first + k))));
+        s.put(accKey, enters.get(k));
+        s.put(d.node().binder().id().key(),
+            new LitArg(intLit(Long.toString(first + k))));
+        boolean isLast = (k == trips - 1);
+        Expr arm;
+        if (isLast) {
+          arm = new CopyState(s, fk, null, null).copy(d.exitAlt().rhs());
+        } else {
+          arm = new CopyState(s, fk, selfCall, next).copy(d.foldRhs());
+        }
+        if (arm == null) {
+          return null;
+        }
+        next = new CopyState(s, fk, d.node(), arm).copy(body);
+        if (next == null) {
+          return null;
+        }
+      }
+      return next;
+    }
+
+    /**
+     * The accumulator value flowing into the iteration after copy {@code k}:
+     * the freshened case binder holding this copy's fold result, the entering
+     * value when the self-call threads the formal through unchanged, or the
+     * named outer value when the self-call passes one (the gates prove the
+     * reference is loop-invariant, hence still in scope at the use).
+     */
+    private static Arg nextAcc(Map<String, Ident> fk, String accNextKey,
+        String accKey, Arg accOut, App selfCall) {
+      Arg raw = selfCall.args().get(1);
+      if (!(raw instanceof VarArg v)) {
+        return null;
+      }
+      String k = v.id().key();
+      if (k.equals(accKey)) {
+        return accOut;
+      }
+      Ident n = fk.get(k);
+      if (n != null) {
+        return new VarArg(n);
+      }
+      return raw;
+    }
+
+    /** Binder keys introduced under {@code e}, skipping the dispatch subtree. */
+    private static void collectCopyBinders(Expr e, CaseE skip, List<String> out,
+        Set<String> seen) {
+      if (e == skip) {
+        return;
+      }
+      if (e instanceof CaseE c) {
+        addBinder(c.binder(), out, seen);
+        collectCopyBinders(c.scrut(), skip, out, seen);
+        for (Alt a : c.alts()) {
+          for (Binder b : a.binders()) {
+            addBinder(b, out, seen);
+          }
+          collectCopyBinders(a.rhs(), skip, out, seen);
+        }
+        return;
+      }
+      if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          addBinder(b.binder(), out, seen);
+          if (b.rhs() instanceof Closure cl) {
+            for (Binder a : cl.args()) {
+              addBinder(a, out, seen);
+            }
+            collectCopyBinders(cl.body(), skip, out, seen);
+          }
+        }
+        collectCopyBinders(l.body(), skip, out, seen);
+        return;
+      }
+      if (e instanceof TickE t) {
+        collectCopyBinders(t.body(), skip, out, seen);
+      }
+    }
+
+    private static void addBinder(Binder b, List<String> out, Set<String> seen) {
+      if (seen.add(b.id().key())) {
+        out.add(b.id().key());
+      }
+    }
+  }
+
+  /**
+   * Freshening substitution copier. Every binder in the copied subtree maps
+   * to a per-copy fresh ident (fail-closed when a binder has none); formal
+   * references listed in {@code sub} map to the iteration's values. The
+   * matcher gates forbid any shadowing of substituted keys inside the copied
+   * subtree, so no scope tracking is needed. When {@code holeTarget} is
+   * non-null, that exact node is replaced by {@code holeFill} instead of
+   * being copied.
+   */
+  private static final class CopyState {
+    private final Map<String, Arg> sub;
+    private final Map<String, Ident> fresh;
+    private final Expr holeTarget;
+    private final Expr holeFill;
+
+    CopyState(Map<String, Arg> sub, Map<String, Ident> fresh, Expr holeTarget,
+        Expr holeFill) {
+      this.sub = sub;
+      this.fresh = fresh;
+      this.holeTarget = holeTarget;
+      this.holeFill = holeFill;
+    }
+
+    Expr copy(Expr e) {
+      if (e == null) {
+        return null;
+      }
+      if (holeTarget != null && e == holeTarget) {
+        return holeFill;
+      }
+      if (e instanceof App a) {
+        Ident fun = funOf(a.fun());
+        List<Arg> args = new ArrayList<>();
+        for (Arg arg : a.args()) {
+          args.add(copyArg(arg));
+        }
+        return new App(fun, List.copyOf(args));
+      }
+      if (e instanceof ConE c) {
+        List<Arg> args = new ArrayList<>();
+        for (Arg arg : c.args()) {
+          args.add(copyArg(arg));
+        }
+        return new ConE(c.con(), List.copyOf(args), c.argReps());
+      }
+      if (e instanceof LitE) {
+        return e;
+      }
+      if (e instanceof OpE o) {
+        List<Arg> args = new ArrayList<>();
+        for (Arg arg : o.args()) {
+          args.add(copyArg(arg));
+        }
+        return new OpE(o.op(), List.copyOf(args), o.resultReps(), o.resultTycon());
+      }
+      if (e instanceof CaseE c) {
+        Expr scrut = copy(c.scrut());
+        if (scrut == null) {
+          return null;
+        }
+        Binder binder = freshBinder(c.binder());
+        if (binder == null) {
+          return null;
+        }
+        List<Alt> alts = new ArrayList<>();
+        for (Alt a : c.alts()) {
+          List<Binder> binders = new ArrayList<>();
+          for (Binder b : a.binders()) {
+            Binder nb = freshBinder(b);
+            if (nb == null) {
+              return null;
+            }
+            binders.add(nb);
+          }
+          Expr rhs = copy(a.rhs());
+          if (rhs == null) {
+            return null;
+          }
+          alts.add(new Alt(a.c(), a.con(), a.lit(), List.copyOf(binders), rhs));
+        }
+        return new CaseE(scrut, binder, c.altType(), List.copyOf(alts));
+      }
+      if (e instanceof LetE l) {
+        List<Bind> binds = new ArrayList<>();
+        for (Bind b : l.binds()) {
+          Binder nb = freshBinder(b.binder());
+          if (nb == null) {
+            return null;
+          }
+          Rhs rhs;
+          if (b.rhs() instanceof Closure cl) {
+            List<Binder> args = new ArrayList<>();
+            for (Binder a : cl.args()) {
+              Binder na = freshBinder(a);
+              if (na == null) {
+                return null;
+              }
+              args.add(na);
+            }
+            List<Ident> free = copyIdents(cl.free());
+            Expr cbody = copy(cl.body());
+            if (cbody == null) {
+              return null;
+            }
+            rhs = new Closure(cl.update(), cl.ccs(), free, List.copyOf(args),
+                cbody, cl.typeReps(), cl.deadEnd());
+          } else if (b.rhs() instanceof ConRhs cr) {
+            List<Arg> args = new ArrayList<>();
+            for (Arg arg : cr.args()) {
+              args.add(copyArg(arg));
+            }
+            rhs = new ConRhs(cr.ccs(), cr.con(), List.copyOf(args), cr.ticks());
+          } else {
+            return null;
+          }
+          binds.add(new Bind(nb, rhs));
+        }
+        Expr body = copy(l.body());
+        if (body == null) {
+          return null;
+        }
+        return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body);
+      }
+      if (e instanceof TickE t) {
+        Expr inner = copy(t.body());
+        return inner == null ? null : new TickE(t.tick(), inner);
+      }
+      return null;
+    }
+
+    private Ident funOf(Ident f) {
+      Ident n = fresh.get(f.key());
+      return n == null ? f : n;
+    }
+
+    private Arg copyArg(Arg a) {
+      if (a instanceof VarArg v) {
+        String k = v.id().key();
+        Ident n = fresh.get(k);
+        if (n != null) {
+          return new VarArg(n);
+        }
+        Arg s = sub.get(k);
+        if (s != null) {
+          return s;
+        }
+        return a;
+      }
+      return a;
+    }
+
+    private Binder freshBinder(Binder b) {
+      Ident n = fresh.get(b.id().key());
+      if (n == null) {
+        return null;
+      }
+      return new Binder(n, b.reps(), b.exported());
+    }
+
+    private List<Ident> copyIdents(List<Ident> ids) {
+      List<Ident> out = new ArrayList<>();
+      for (Ident id : ids) {
+        Ident n = fresh.get(id.key());
+        out.add(n == null ? id : n);
+      }
+      return List.copyOf(out);
+    }
   }
 
 }
