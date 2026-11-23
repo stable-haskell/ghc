@@ -119,7 +119,7 @@ xychart-beta
     line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847, 0.796, 0.787]
 ```
 _Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
-_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.36x` (`log10 +0.133`, 35/39 benchmarks @ `wave-37`); GraalVM 25 cold `6.75x` (`log10 +0.829`, 39/39 benchmarks @ `wave-37`); CoreCLR 10 warm `0.61x` (`log10 -0.217`, 22/39 benchmarks @ `wave-36`); CoreCLR 10 cold `0.78x` (`log10 -0.107`, 22/39 benchmarks @ `wave-36`); LLVM Phase B warm `0.15x` (`log10 -0.826`, 24/39 benchmarks @ `wave-36`); LLVM Phase B cold `0.16x` (`log10 -0.787`, 24/39 benchmarks @ `wave-36`); Wasmtime 47 warm `0.23x` (`log10 -0.646`, 19/39 benchmarks @ `wave-36`); Wasmtime 47 cold `0.36x` (`log10 -0.445`, 19/39 benchmarks @ `wave-36`)._
+_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.36x` (`log10 +0.133`, 35/39 benchmarks @ `wave-37`); GraalVM 25 cold `6.75x` (`log10 +0.829`, 39/39 benchmarks @ `wave-37`); CoreCLR 10 warm `0.79x` (`log10 -0.102`, 39/39 benchmarks @ `wave-37`); CoreCLR 10 cold `1.32x` (`log10 +0.121`, 39/39 benchmarks @ `wave-37`); LLVM Phase B warm `0.21x` (`log10 -0.678`, 35/39 benchmarks @ `wave-37`); LLVM Phase B cold `0.20x` (`log10 -0.700`, 39/39 benchmarks @ `wave-37`); Wasmtime 47 warm `0.53x` (`log10 -0.279`, 39/39 benchmarks @ `wave-37`); Wasmtime 47 cold `0.42x` (`log10 -0.377`, 39/39 benchmarks @ `wave-37`)._
 
 <details>
 <summary><strong>Per-wave optimizations</strong> (49 waves)</summary>
@@ -554,18 +554,19 @@ _Marginal `ΔJVM/ΔNat` cancels the fixed cold-process startup offset on both si
 | `2026-11-23-post-wave35h-darwin4` | 1.28x (35/39) | 1.44x (35/39) | n/a | n/a | n/a | n/a | 0.42x (8/39) | n/a |
 | `2026-11-23-post-wave35i-darwin4` | 1.27x (35/39) | 1.50x (35/39) | 0.61x (22/39) | 0.78x (22/39) | n/a | n/a | 0.15x (24/39) | 0.23x (19/39) |
 | `2026-11-23-post-wave36-w29ag-darwin3` | 1.25x (35/39) | 1.41x (35/39) | 0.61x (22/39) | 0.78x (22/39) | n/a | n/a | 0.15x (24/39) | 0.23x (19/39) |
+| `2026-11-24-post-wave37-darwin4` | 1.28x (35/39) | 1.36x (35/39) | 0.79x (39/39) | 1.32x (39/39) | n/a | n/a | 0.21x (35/39) | 0.53x (39/39) |
 
-## Matched-cells head-to-head (`2026-11-23-post-wave36-w29ag-darwin3`)
+## Matched-cells head-to-head (`2026-11-24-post-wave37-darwin4`)
 
-Each backend's geomean over the exact intersection of 19 cells resolved on every backend below (`log10(Target/Native) == 0.0` is parity).
+Each backend's geomean over the exact intersection of 34 cells resolved on every backend below (`log10(Target/Native) == 0.0` is parity).
 
 | Backend | Overall geomean | Matched geomean | Matched cells | Resolved cells |
 | --- | --- | --- | --- | --- |
-| Temurin 25 | 1.25x | 0.59x | 19 | 35 |
-| GraalVM 25 | 1.41x | 0.63x | 19 | 35 |
-| CoreCLR 10 | 0.61x | 0.51x | 19 | 22 |
-| LLVM Phase B | 0.15x | 0.15x | 19 | 24 |
-| Wasmtime 47 | 0.23x | 0.23x | 19 | 19 |
+| Temurin 25 | 1.28x | 1.20x | 34 | 35 |
+| GraalVM 25 | 1.36x | 1.28x | 34 | 35 |
+| CoreCLR 10 | 0.79x | 0.73x | 34 | 39 |
+| LLVM Phase B | 0.21x | 0.20x | 34 | 35 |
+| Wasmtime 47 | 0.53x | 0.44x | 34 | 39 |
 
 
 ## Isolated & Feature-Toggle A/B Experiments
