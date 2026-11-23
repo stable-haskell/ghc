@@ -1007,26 +1007,6 @@ public final class Fiber implements Stack {
    */
   private ArrayDeque<AsyncReq> pending;
 
-  /**
-   * Wave 29AD exact pending-async hint: the number of requests currently in
-   * {@link #pending} (LIFO, newest first). Incremented in {@link
-   * #enqueueAsync} BEFORE the {@code addFirst} publishes the request, and
-   * decremented after every successful removal ({@link #pollAsync}, {@link
-   * #drainPendingAsync}), so the conservative read {@code asyncPendingHint
-   * != 0 && !pending.isEmpty()} in {@link #hasQueuedAsync} can never miss a
-   * queued request: a zero hint linearizes before the enqueue it skipped,
-   * and a nonzero hint re-checks the deque itself.
-   *
-   * <p>Every mutation runs under {@link RtsLock#LOCK} (Scheduler
-   * throwTo/blocked-indefinitely/fd completion drains, the Dispatcher locked
-   * {@code pollAsync} fallback) or on the carrier-confined pooled fiber
-   * (upcall-pool checkout/checkin); the volatile write/read pair is the
-   * cross-thread publication edge, exactly like the existing {@link
-   * #pollFlags} word it feeds. Monotonic per fiber (never negative: every
-   * decrement pairs with a successful removal).
-   */
-  volatile int asyncPendingHint;
-
   private String fault;
 
   public Fiber(long fuel, int stackLimit, boolean checking) {
@@ -2404,16 +2384,12 @@ public final class Fiber implements Stack {
   /**
    * Wave 29Z queued leg of {@link #refreshPollFlags}, outlined for size.
    *
-   * <p>Wave 29AD: the exact {@link #asyncPendingHint} short-circuits the
-   * deque probe when no async exception has ever been queued (or every
-   * queued request was polled/drained): a single volatile field load instead
-   * of chasing the deque's head/tail. A nonzero hint re-checks the deque
-   * itself, so delivery is never missed (INV-RTS-002).
+   * <p>Wave 29AD: {@link #pollAsync} and {@link #drainPendingAsync} both null
+   * {@link #pending} as soon as it drains empty, so {@code this.pending != null}
+   * short-circuits without touching an empty deque while staying compatible
+   * with white-box reflection probes.
    */
   private boolean hasQueuedAsync() {
-    if (asyncPendingHint == 0 && deferredAsync == null) {
-      return false;
-    }
     return deferredAsync != null || (this.pending != null && !this.pending.isEmpty());
   }
 
@@ -3151,10 +3127,6 @@ public final class Fiber implements Stack {
     if (pending == null) {
       pending = new ArrayDeque<>(4);
     }
-    // Wave 29AD: hint first (a zero-hint reader linearizes before this
-    // enqueue and correctly reports empty; a post-increment reader re-checks
-    // the deque and finds the request).
-    asyncPendingHint++;
     pending.addFirst(req);
     // Wave 19 Track 4: the queued leg of the poll word changes here.
     refreshPollFlags();
@@ -3174,11 +3146,8 @@ public final class Fiber implements Stack {
       return null;
     }
     AsyncReq req = pending.pollFirst();
-    // Wave 29AD: decrement after the removal publishes it (a nonzero-hint
-    // reader re-checks the deque itself, so the transient over-count only
-    // costs a deque probe, never a miss).
-    if (req != null) {
-      asyncPendingHint--;
+    if (pending.isEmpty()) {
+      pending = null;
     }
     return req;
   }
@@ -3216,9 +3185,6 @@ public final class Fiber implements Stack {
       out.add(req);
     }
     pending = null;
-    // Wave 29AD: every drained request leaves the hint (exact accounting:
-    // this removed exactly out.size() queued requests).
-    asyncPendingHint -= out.size();
     return out;
   }
 

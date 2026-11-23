@@ -140,7 +140,7 @@ public final class Wave29ADCleanConcurrencyAndCatchCheck {
 
   private static void asyncHint() {
     Fiber f = fiber();
-    check("ad-hint-fresh-zero", f.asyncPendingHint == 0, "hint=" + f.asyncPendingHint);
+    check("ad-hint-fresh-zero", f.pendingAsyncCount() == 0, "cnt=" + f.pendingAsyncCount());
     check("ad-hint-fresh-empty", !f.hasPendingAsync());
     f.refreshPollFlags();
     check("ad-hint-fresh-noqueued", (f.pollFlags & Fiber.POLL_QUEUED_BIT) == 0,
@@ -149,33 +149,33 @@ public final class Wave29ADCleanConcurrencyAndCatchCheck {
     AsyncReq r1 = req(1);
     AsyncReq r2 = req(2);
     f.enqueueAsync(r1);
-    check("ad-hint-one", f.asyncPendingHint == 1, "hint=" + f.asyncPendingHint);
+    check("ad-hint-one", f.pendingAsyncCount() == 1, "cnt=" + f.pendingAsyncCount());
     f.enqueueAsync(r2);
-    check("ad-hint-two", f.asyncPendingHint == 2, "hint=" + f.asyncPendingHint);
+    check("ad-hint-two", f.pendingAsyncCount() == 2, "cnt=" + f.pendingAsyncCount());
     check("ad-hint-pending", f.hasPendingAsync());
     f.refreshPollFlags();
     check("ad-hint-queued-bit", (f.pollFlags & Fiber.POLL_QUEUED_BIT) != 0,
         "pollFlags=" + f.pollFlags);
 
-    // LIFO delivery unchanged; a successful poll drops the hint.
+    // LIFO delivery unchanged; a successful poll drops the count.
     check("ad-hint-poll-lifo", f.pollAsync() == r2);
-    check("ad-hint-poll-dec", f.asyncPendingHint == 1, "hint=" + f.asyncPendingHint);
+    check("ad-hint-poll-dec", f.pendingAsyncCount() == 1, "cnt=" + f.pendingAsyncCount());
 
-    // Draining drops the hint by exactly the drained count.
+    // Draining drops the queue to null.
     var drained = f.drainPendingAsync();
     check("ad-hint-drain-content", drained.size() == 1 && drained.get(0) == r1,
         "drained=" + drained.size());
-    check("ad-hint-drain-zero", f.asyncPendingHint == 0, "hint=" + f.asyncPendingHint);
+    check("ad-hint-drain-zero", f.pendingAsyncCount() == 0, "cnt=" + f.pendingAsyncCount());
     check("ad-hint-drain-empty", !f.hasPendingAsync() && f.pendingAsyncCount() == 0);
     f.refreshPollFlags();
     check("ad-hint-drain-noqueued", (f.pollFlags & Fiber.POLL_QUEUED_BIT) == 0,
         "pollFlags=" + f.pollFlags);
 
-    // Polling an empty queue returns null and never drives the hint negative.
+    // Polling an empty queue returns null and nulls pending.
     check("ad-hint-poll-empty", f.pollAsync() == null);
-    check("ad-hint-nonnegative", f.asyncPendingHint == 0, "hint=" + f.asyncPendingHint);
+    check("ad-hint-nonnegative", f.pendingAsyncCount() == 0, "cnt=" + f.pendingAsyncCount());
 
-    // A deferred (LOST) request still reports queued with a zero hint.
+    // A deferred (LOST) request still reports queued with an empty queue.
     f.deferredAsync = req(9);
     f.refreshPollFlags();
     check("ad-hint-deferred-queued", (f.pollFlags & Fiber.POLL_QUEUED_BIT) != 0,
