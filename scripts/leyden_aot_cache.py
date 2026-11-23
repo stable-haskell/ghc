@@ -310,7 +310,11 @@ AOT_LOG_STDERR = "-Xlog:aot:stderr"
 #: v8: v7 plus the ``AotWarmupMain`` packed-``Info`` decode training turn
 #: (``Info.initPackedInfos`` both modes), so stale v7 caches missing the
 #: packed-decode profile invalidate.
-SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v8"
+#: v9: v8 plus the ``Main.trainLinkerWarmup`` fast-link loop
+#: (``linkRootFast`` x20 on the emitted image plus one deferred demand
+#: wave), so stale v8 caches missing the fast-link/wave profile
+#: invalidate.
+SHARED_KEY_DOMAIN = "ghc-jvm-shared-leyden-v9"
 #: Warm-JIT RTS-only key domain (no ``hs/*`` boot classes in ``shared.jar``).
 SHARED_WARM_KEY_DOMAIN = "ghc-jvm-shared-leyden-warm-v1"
 

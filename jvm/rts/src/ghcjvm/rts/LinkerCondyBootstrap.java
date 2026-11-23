@@ -71,10 +71,10 @@ public final class LinkerCondyBootstrap {
    * present-but-wrongly-typed entry never runs the hook (fail-closed);
    * hook failures propagate loudly.
    */
-  private static volatile java.util.concurrent.Callable<Boolean> demandMaterializer;
+  private static volatile java.util.function.Function<String, Boolean> demandMaterializer;
 
   /** Arm the demand hook (see {@link #demandMaterializer}). */
-  public static void setDemandMaterializer(java.util.concurrent.Callable<Boolean> hook) {
+  public static void setDemandMaterializer(java.util.function.Function<String, Boolean> hook) {
     demandMaterializer = hook;
   }
 
@@ -91,18 +91,21 @@ public final class LinkerCondyBootstrap {
   private static final ThreadLocal<Boolean> IN_DEMAND_HOOK =
       ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-  /** Run the demand hook once, fail-closed. Absent hook is a no-op. */
-  static void runDemandHook() {
+  /**
+   * Run the demand hook once for the missing owner module, fail-closed.
+   * Absent hook is a no-op.
+   */
+  static void runDemandHook(String ownerModule) {
     if (Boolean.TRUE.equals(IN_DEMAND_HOOK.get())) {
       return;
     }
-    java.util.concurrent.Callable<Boolean> hook = demandMaterializer;
+    java.util.function.Function<String, Boolean> hook = demandMaterializer;
     if (hook == null) {
       return;
     }
     IN_DEMAND_HOOK.set(Boolean.TRUE);
     try {
-      hook.call();
+      hook.apply(ownerModule);
     } catch (RuntimeException e) {
       throw e;
     } catch (Error e) {
@@ -196,7 +199,7 @@ public final class LinkerCondyBootstrap {
       // Wave 33D: first touch of a deferred module's settled immutable
       // materializes the cold set, then retries once; a settled universe
       // (or an unknown symbol) refuses exactly as before.
-      runDemandHook();
+      runDemandHook(module);
       value = VALUES.get(symbol);
       info = INFOS.get(symbol);
     }

@@ -95,10 +95,10 @@ public final class CafBootstrap {
    * MallocOps} hook: hook failures propagate loudly and the miss still
    * refuses when nothing materialized.
    */
-  private static volatile java.util.concurrent.Callable<Boolean> demandMaterializer;
+  private static volatile java.util.function.Function<String, Boolean> demandMaterializer;
 
   /** Arm the demand hook (see {@link #demandMaterializer}). */
-  public static void setDemandMaterializer(java.util.concurrent.Callable<Boolean> hook) {
+  public static void setDemandMaterializer(java.util.function.Function<String, Boolean> hook) {
     demandMaterializer = hook;
   }
 
@@ -115,18 +115,21 @@ public final class CafBootstrap {
   private static final ThreadLocal<Boolean> IN_DEMAND_HOOK =
       ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-  /** Run the demand hook once, fail-closed. Absent hook is a no-op. */
-  static void runDemandHook() {
+  /**
+   * Run the demand hook once for the missing owner module, fail-closed.
+   * Absent hook is a no-op.
+   */
+  static void runDemandHook(String ownerModule) {
     if (Boolean.TRUE.equals(IN_DEMAND_HOOK.get())) {
       return;
     }
-    java.util.concurrent.Callable<Boolean> hook = demandMaterializer;
+    java.util.function.Function<String, Boolean> hook = demandMaterializer;
     if (hook == null) {
       return;
     }
     IN_DEMAND_HOOK.set(Boolean.TRUE);
     try {
-      hook.call();
+      hook.apply(ownerModule);
     } catch (RuntimeException e) {
       throw e;
     } catch (Error e) {
@@ -248,7 +251,7 @@ public final class CafBootstrap {
       // Wave 33D: first touch of a deferred module's cell materializes
       // the cold set, then retries once; a settled universe (or an
       // unknown cell) refuses exactly as before.
-      runDemandHook();
+      runDemandHook(module);
       cell = CafRegistry.lookup(module + "." + symbol);
     }
     if (cell == null) {

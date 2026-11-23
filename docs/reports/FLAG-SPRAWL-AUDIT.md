@@ -31,7 +31,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `ghcjvm.fastRuntime` | 25 | 25 | `false` | `jvm/rts/src/ghcjvm/rts/Apply.java:36` | Commit to `false`; delete the property lookup and the non-default branch guarded by `ghcjvm.fastRuntime`. |
 | 2 | `ghcjvm.w34q.disable` | 8 | 8 | `false` | `jvm/compiler/src/ghcjvm/compiler/BytePackIntrinsic.java:325` | Commit to `false`; delete the property lookup and the non-default branch guarded by `ghcjvm.w34q.disable`. |
-| 3 | `ghcjvm.rts.directThunkForce` | 4 | 4 | `true` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:22792` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.directThunkForce`. |
+| 3 | `ghcjvm.rts.directThunkForce` | 4 | 4 | `true` | `jvm/compiler/src/ghcjvm/compiler/Codegen.java:22874` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.directThunkForce`. |
 | 4 | `ghcjvm.codegen.selectorThunk` | 3 | 3 | `true` | `jvm/compiler/src/ghcjvm/compiler/SelectorThunkLowering.java:61` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.selectorThunk`. |
 | 5 | `ghcjvm.codegen.singleEntryThunk` | 3 | 3 | `true` | `jvm/compiler/src/ghcjvm/compiler/SingleEntryThunkLowering.java:64` | Commit to `true`; delete the property lookup and the non-default branch guarded by `ghcjvm.codegen.singleEntryThunk`. |
 | 6 | `ghcjvm.rts.releaseBoundedTail` | 3 | 3 | `unset` | `jvm/rts/src/ghcjvm/rts/Fiber.java:3873` | Commit to `unset`; delete the property lookup and the non-default branch guarded by `ghcjvm.rts.releaseBoundedTail`. |

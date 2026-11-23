@@ -258,6 +258,15 @@ public final class Main {
               ImportBootstrap.resetForTests();
             }
           }
+          // Wave 33E-P2: train the fast link (linkRootFast on the
+          // just-emitted image, which matches the train root, so the
+          // fast path engages) plus one deferred demand wave, so the
+          // record run profiles WiredImage.parse, the integer side
+          // tables, Info.initPackedInfos, lazy proxies, and wave
+          // define/fill/patch instead of only the validating link.
+          if (!trainFastLink(lazy)) {
+            return -1;
+          }
         } catch (IOException e) {
           System.err.println("ghc-jvm: aot-train link warmup failed: " + e.getMessage());
           return -1;
@@ -306,6 +315,67 @@ public final class Main {
       CafRegistry.RUNTIME.resetForTest();
       ImportBootstrap.resetForTests();
     }
+  }
+
+  /**
+   * Wave 33E-P2: run the fast link ({@code linkRootFast}) twenty times
+   * over an in-memory image staged from the scanned jar (wired
+   * image plus every {@code hs/**} class and link manifest), then
+   * materialize one deferred demand wave. The image was just emitted
+   * for the train root, so the fast path always engages; without this
+   * the record run would profile only the validating link. Returns
+   * false after printing a loud failure (fail-closed: a half-trained
+   * cache is worse than none).
+   */
+  private static boolean trainFastLink(LazyJar lazy) {
+    Map<String, byte[]> fastFiles = new HashMap<>();
+    try {
+      Linker probe = new Linker(lazy);
+      byte[] image;
+      try {
+        probe.linkTrainTopHandlerRoot();
+        image = probe.emitWiredImage();
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+        ImportBootstrap.resetForTests();
+      }
+      fastFiles.put("META-INF/ghcjvm/wired-image.bin", image);
+      for (String name : lazy.entryNames()) {
+        if (name.startsWith("hs/")
+            && (name.endsWith(".class") || name.endsWith(".link.json"))) {
+          fastFiles.put(name, lazy.fetch(name));
+        }
+      }
+    } catch (Linker.Refused | Json.Refused | Loader.Rejected | IOException e) {
+      System.err.println("ghc-jvm: aot-train fast-link staging failed: " + e.getMessage());
+      return false;
+    }
+    for (int i = 0; i < 20; i++) {
+      CafRegistry.RUNTIME.resetForTest();
+      try {
+        Linker fastLinker = new Linker(fastFiles);
+        fastLinker.linkTrainTopHandlerRoot();
+        if (!fastLinker.fastPathEngagedForTest()) {
+          System.err.println("ghc-jvm: aot-train fast-link fell back to validating link");
+          return false;
+        }
+        // Train one demand wave (define/fill/patch) when the train root
+        // leaves anything deferred; all-eager images skip this leg.
+        java.util.List<String> deferred =
+            new java.util.ArrayList<>(fastLinker.deferredShards());
+        deferred.sort(null);
+        if (!deferred.isEmpty()) {
+          fastLinker.materializeWave(deferred.get(0));
+        }
+      } catch (Linker.Refused | Json.Refused | Loader.Rejected e) {
+        System.err.println("ghc-jvm: aot-train fast-link warmup failed: " + e.getMessage());
+        return false;
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+        ImportBootstrap.resetForTests();
+      }
+    }
+    return true;
   }
 
   /**

@@ -481,22 +481,64 @@ public final class Wave33DColdLazyLinkCheck {
         fastRoots[0] != null && fastRoots[0].kind == Abi.FUNCTION
             && fastRoots[0].formalArity == 1,
         "roots=" + Arrays.toString(fastRoots));
-    check("fast.defers-aux", fast.definedShards().equals(java.util.Set.of("Main", "Dep")),
+    // Wave 33E-P2: only the entry SCC is eager now; extra-SCC imports
+    // (here Main -> Dep) resolve through exact lazy proxies instead of
+    // pulling the whole import closure eager.
+    check("fast.defers-aux", fast.definedShards().equals(java.util.Set.of("Main")),
         "defined=" + fast.definedShards());
-    check("fast.deferred-is-aux", fast.deferredShards().equals(java.util.Set.of(AUX_MODULE)),
+    check("fast.deferred-is-aux",
+        fast.deferredShards().equals(java.util.Set.of("Dep", AUX_MODULE)),
         "deferred=" + fast.deferredShards());
+    check("fast.proxy-installed", fast.debugLazyProxyCount() == 1,
+        "proxies=" + fast.debugLazyProxyCount());
+    check("fast.no-flag", !Linker.isLazyShards() && fast.deferredShards().size() == 2,
+        "lazyShards=" + Linker.isLazyShards());
+    // Wave 33E-P2: the installed proxy carries the exact recorded
+    // shape (kind, descriptor, lanes) of the real Dep entry.
+    Info proxy = fast.debugImportInfo("Main", 0);
+    WiredImage.Row mainRow = WiredImage.parse(image).row("Main");
+    WiredImage.ImportShape recorded =
+        mainRow == null || mainRow.importShapes == null ? null : mainRow.importShapes.get(0);
+    check("fast.proxy-shape-exact",
+        proxy != null && proxy.kind == Abi.FUNCTION && recorded != null
+            && proxy.formalArity == 1 && proxy.formalArity == recorded.formalArity
+            && proxy.wordArgs == recorded.wordArgs && proxy.refArgs == recorded.refArgs
+            && proxy.wordSlots == recorded.wordSlots && proxy.refSlots == recorded.refSlots
+            && recorded.name.equals(proxy.name),
+        "proxy=" + (proxy == null ? "null"
+            : proxy.kind + "/" + proxy.formalArity + "/" + proxy.name));
+    // Wave 33E-P2: entering the proxy end-to-end materializes exactly
+    // the Dep wave (the stub body answers DONE), patches the import
+    // slot, and leaves no proxy behind.
+    Fiber entryFiber = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    int entered = proxy == null ? -1 : proxy.code.run(proxy.label, entryFiber);
+    check("fast.proxy-entry-materializes",
+        entered == Abi.DONE && fast.definedShards().contains("Dep")
+            && fast.debugLazyProxyCount() == 0
+            && fast.debugImportInfo("Main", 0) != proxy
+            && fast.debugImportInfo("Main", 0).kind == Abi.FUNCTION,
+        "status=" + entered + " defined=" + fast.definedShards()
+            + " proxies=" + fast.debugLazyProxyCount());
     check("fast.verifies-upfront",
         fast.verifiedShardCount() == 3
             && fast.verifiedShards().containsAll(List.of("Main", "Dep", AUX_MODULE)),
         "verified=" + fast.verifiedShards());
-    check("fast.no-flag", !Linker.isLazyShards() && fast.deferredShards().size() == 1,
-        "lazyShards=" + Linker.isLazyShards());
     check("fast.constructors",
         fast.debugConstructors().equals(legacy.debugConstructors()), "constructors differ");
     check("fast.scc", fast.debugSccOrder().equals(legacy.debugSccOrder()),
         "got=" + fast.debugSccOrder());
+    // Wave 33E-P2: the proxy entry above already waved Dep, so an
+    // explicit wave is an idempotent no-op; the full settle still
+    // defines whatever is left.
+    int waved = fast.materializeWave("Dep");
+    check("fast.wave-defines-one", waved == 0, "waved=" + waved);
+    check("fast.wave-leaves-aux",
+        fast.deferredShards().equals(java.util.Set.of(AUX_MODULE))
+            && fast.debugLazyProxyCount() == 0,
+        "deferred=" + fast.deferredShards()
+            + " proxies=" + fast.debugLazyProxyCount());
     int done = fast.materializeAuxiliary();
-    check("fast.wave-defines-one", done == 1, "done=" + done);
+    check("fast.settle-defines-aux", done == 1, "done=" + done);
     check("fast.wave-settles",
         fast.deferredShards().isEmpty() && fast.materializeAuxiliary() == 0,
         "deferred=" + fast.deferredShards());
@@ -595,7 +637,13 @@ public final class Wave33DColdLazyLinkCheck {
         "resolved=" + (resolved == null ? "null" : resolved.getClass().getName()));
     check("fast.condy-demand-defined", fast.definedShards().contains(AUX_MODULE),
         "defined=" + fast.definedShards());
-    check("fast.condy-wave-settled", fast.materializeAuxiliary() == 0,
+    // Wave 33E-P2: the condy demand wave scopes to the AUX closure;
+    // Dep stays deferred until the explicit settle.
+    check("fast.condy-wave-leaves-dep",
+        fast.deferredShards().equals(java.util.Set.of("Dep")),
+        "deferred=" + fast.deferredShards());
+    check("fast.condy-wave-settled",
+        fast.materializeAuxiliary() == 1 && fast.deferredShards().isEmpty(),
         "deferred=" + fast.deferredShards());
   }
 
@@ -618,7 +666,12 @@ public final class Wave33DColdLazyLinkCheck {
     check("fast.caf-demand-cell", cell != null, "no cell");
     check("fast.caf-demand-defined", fast.definedShards().contains(AUX_MODULE),
         "defined=" + fast.definedShards());
-    check("fast.caf-wave-settled", fast.materializeAuxiliary() == 0,
+    // Wave 33E-P2: same wave scoping as the condy leg above.
+    check("fast.caf-wave-leaves-dep",
+        fast.deferredShards().equals(java.util.Set.of("Dep")),
+        "deferred=" + fast.deferredShards());
+    check("fast.caf-wave-settled",
+        fast.materializeAuxiliary() == 1 && fast.deferredShards().isEmpty(),
         "deferred=" + fast.deferredShards());
   }
 
@@ -634,7 +687,7 @@ public final class Wave33DColdLazyLinkCheck {
     fastLink(wiredFiles, fastBox);
     Linker fast = fastBox[0];
     int done = fast.materializeAuxiliary();
-    check("settled.wave-defines-one", done == 1, "done=" + done);
+    check("settled.settle-defines-two", done == 2, "done=" + done);
     CafBootstrap.CafSite site = (CafBootstrap.CafSite) CafBootstrap.bootstrap(
         MethodHandles.lookup(), "caf", CafBootstrap.CALLSITE_TYPE, "main", "Nope", "nope");
     try {

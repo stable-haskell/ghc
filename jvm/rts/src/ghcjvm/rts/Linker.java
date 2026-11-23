@@ -320,6 +320,33 @@ public final class Linker {
   private Info[][] fastImportTables = new Info[0][];
   private boolean[] fastEager = new boolean[0];
   /**
+   * Wave 33E-P2: per-module import shapes (v3 images), parallel to {@link
+   * #fastTable}; a {@code null} slot list means the image carries no
+   * shapes (v1/v2: every import stays eager), a {@code null} entry marks
+   * a shape-absent slot (null dep: stays empty).
+   */
+  private final List<List<WiredImage.ImportShape>> fastImportShapes = new ArrayList<>();
+  /**
+   * Wave 33E-P2: pre-resolved integer import-dep indices, parallel to
+   * {@code fastPlans} slots ({@code -1} for null deps). The define/fill
+   * loops index these arrays instead of hashing dep names per slot.
+   */
+  private int[][] fastImportDepIdx = new int[0][];
+  /**
+   * Wave 33E-P2: SCC member indices, parallel to {@code plan.sccOrder}.
+   * Eager marking and wave computation are SCC-closed: defining or
+   * filling one member requires every intra-SCC sibling to be defined.
+   */
+  private final List<int[]> fastSccMembers = new ArrayList<>();
+  /**
+   * Wave 33E-P2: installed lazy import proxies (identity map from proxy
+   * {@code Info} to its deferred owner). Wave materialization patches
+   * every materialized import array through this map so post-wave reads
+   * hit the real entry directly.
+   */
+  private final Map<Info, LazyImportTarget> lazyImportProxies =
+      new java.util.IdentityHashMap<>();
+  /**
    * Wave 33D: true once the fast link's initial wave committed. {@link
    * #ownerInfo} demand-materializes only after this point; misses
    * during any wave stay fail-closed refusals (the eager closure is
@@ -985,6 +1012,10 @@ public final class Linker {
     fastCode = new Code[0];
     fastImportTables = new Info[0][];
     fastEager = new boolean[0];
+    fastImportShapes.clear();
+    fastImportDepIdx = new int[0][];
+    fastSccMembers.clear();
+    lazyImportProxies.clear();
     fastCommitted = false;
     inLinkWave = false;
   }
@@ -1486,10 +1517,11 @@ public final class Linker {
       }
     });
     // Wave 33D: a CAF-cell load that misses while cold shards are
-    // deferred demand-materializes the full deferred set (one cold
-    // wave, amortized) and retries; a settled universe is a no-op and
-    // the miss refuses exactly as before.
-    CafBootstrap.setDemandMaterializer(() -> {
+    // deferred demand-materializes and retries; a settled universe is
+    // a no-op and the miss refuses exactly as before. Wave 33E-P2: a
+    // planned owner materializes only its own wave; the validating
+    // path and unknown owners keep the old full-settle behavior.
+    CafBootstrap.setDemandMaterializer(owner -> {
       Linker l = weak.get();
       if (l == null) {
         CafBootstrap.clearDemandMaterializer();
@@ -1500,7 +1532,11 @@ public final class Linker {
             && l.pendingFastExtras.isEmpty()) {
           return false;
         }
-        l.materializeAuxiliary();
+        if (!l.fastPlanActive || !l.fastIndexOf.containsKey(owner)) {
+          l.materializeAuxiliary();
+        } else {
+          l.materializeWave(owner);
+        }
         return true;
       } catch (RuntimeException e) {
         throw e;
@@ -1512,9 +1548,10 @@ public final class Linker {
         disarmAllDemandHooksIfSettled(l);
       }
     });
-    // Wave 33D: same full-wave demand hook for settled-immutable condy
-    // misses (Info entry and the module-singleton static-direct load).
-    LinkerCondyBootstrap.setDemandMaterializer(() -> {
+    // Wave 33D: same demand hook for settled-immutable condy misses
+    // (Info entry and the module-singleton static-direct load). Wave
+    // 33E-P2: planned owners materialize only their own wave.
+    LinkerCondyBootstrap.setDemandMaterializer(owner -> {
       Linker l = weak.get();
       if (l == null) {
         LinkerCondyBootstrap.clearDemandMaterializer();
@@ -1525,7 +1562,11 @@ public final class Linker {
             && l.pendingFastExtras.isEmpty()) {
           return false;
         }
-        l.materializeAuxiliary();
+        if (!l.fastPlanActive || !l.fastIndexOf.containsKey(owner)) {
+          l.materializeAuxiliary();
+        } else {
+          l.materializeWave(owner);
+        }
         return true;
       } catch (RuntimeException e) {
         throw e;
@@ -2087,6 +2128,15 @@ public final class Linker {
   private List<FastExtraLink> populateFastPlan(WiredImage.FastPlan plan)
       throws Refused, Loader.Rejected, Json.Refused {
     List<String> table = wired.modules();
+    // Wave 33E-P2: the integer side tables resolve before the module
+    // loop so per-slot dep indices precompute inline (the arrays fill
+    // below once the module loop has validated every entry).
+    fastTable = List.copyOf(table);
+    fastIndexOf.clear();
+    for (int i = 0; i < table.size(); i++) {
+      fastIndexOf.put(table.get(i), i);
+    }
+    fastImportDepIdx = new int[table.size()][];
     for (int i = 0; i < table.size(); i++) {
       WiredImage.FastModule fast = plan.modules.get(i);
       for (WiredImage.FastCon c : fast.constructors) {
@@ -2188,6 +2238,17 @@ public final class Linker {
       plans.put(module, new Plan(row.className, fast.modulePrefix, importModules, importLabels,
           statics, cons, List.copyOf(cafFills), List.copyOf(ownCafs),
           List.copyOf(closureFunctions), List.copyOf(closureCafs), List.copyOf(owners)));
+      // Wave 33E-P2: carry the v3 import shapes (null when the image
+      // predates shapes) plus pre-resolved integer dep indices so the
+      // define/fill loops never hash dep names per slot. The loop runs in
+      // table order, so slot i is module index i.
+      fastImportShapes.add(row.importShapes);
+      int[] depIdx = new int[importModules.length];
+      for (int j = 0; j < depIdx.length; j++) {
+        Integer at = importModules[j] == null ? null : fastIndexOf.get(importModules[j]);
+        depIdx[j] = at == null ? -1 : at;
+      }
+      fastImportDepIdx[i] = depIdx;
     }
     sccOrder.clear();
     sccOf.clear();
@@ -2196,6 +2257,8 @@ public final class Linker {
       for (int idx : scc) {
         members.add(wired.moduleAt(idx));
       }
+      // Wave 33E-P2: integer SCC membership for SCC-closed eager/wave sets.
+      fastSccMembers.add(scc.clone());
       int sccId = sccOrder.size();
       for (String member : members) {
         sccOf.put(member, sccId);
@@ -2253,12 +2316,8 @@ public final class Linker {
     // Wave 33D: freeze the integer-indexed side tables. Every table
     // entry is planned (populateFastPlan refused otherwise above), so
     // every index resolves; the canonical maps stay populated for the
-    // validating-path readers, tests, and debug dumps.
-    fastTable = List.copyOf(table);
-    fastIndexOf.clear();
-    for (int i = 0; i < table.size(); i++) {
-      fastIndexOf.put(table.get(i), i);
-    }
+    // validating-path readers, tests, and debug dumps. (Table and
+    // name index resolve up front for the Wave 33E-P2 dep tables.)
     fastSccOf = new int[table.size()];
     fastPlans = new Plan[table.size()];
     fastCode = new Code[table.size()];
@@ -2939,18 +2998,28 @@ public final class Linker {
     int self = fastSccOf[idx];
     Info[] imports = new Info[p.importModules().length];
     for (int j = 0; j < imports.length; j++) {
-      String dep = p.importModules()[j];
-      if (dep == null) {
-        continue;
-      }
-      Integer depIdx = fastIndexOf.get(dep);
-      if (depIdx == null || fastSccOf[depIdx] == self) {
+      int depIdx = idx < fastImportDepIdx.length ? fastImportDepIdx[idx][j] : -1;
+      if (depIdx < 0) {
+        String dep = p.importModules()[j];
+        if (dep == null) {
+          continue;
+        }
+        // Pre-v3-image fallback (no integer table): resolve the old way.
+        Integer resolved = fastIndexOf.get(dep);
+        if (resolved == null || fastSccOf[resolved] == self) {
+          continue;
+        }
+        depIdx = resolved;
+      } else if (fastSccOf[depIdx] == self) {
         continue;
       }
       Code depCode = fastCode[depIdx];
       if (depCode == null) {
-        throw new Loader.Rejected(p.className() + ": import " + dep
-            + " was never instantiated (lazy shard not materialized)");
+        // Wave 33E-P2: planned but deferred extra-SCC import. A v3
+        // shape builds an exact proxy (materializes on first entry);
+        // without one we keep the old fail-closed refusal.
+        imports[j] = lazyImportProxy(idx, j, depIdx, p.importLabels()[j]);
+        continue;
       }
       imports[j] = depCode.info(p.importLabels()[j]);
     }
@@ -2971,6 +3040,146 @@ public final class Linker {
   }
 
   /**
+   * Wave 33E-P2: deferred owner of one lazy import proxy slot. The proxy
+   * {@code Info} carries the exact recorded shape; the target resolves
+   * (and the import arrays patch) on first entry through {@link
+   * LazyImportCode}.
+   */
+  private record LazyImportTarget(int ownerIdx, int label) {}
+
+  /**
+   * Wave 33E-P2: entry funnel for lazy import proxies. Every override
+   * funnels into {@link #run}: the {@code runDirect*} defaults in {@link
+   * Code} all delegate to {@code run}, the generated {@code b$direct}
+   * methods do not exist on this class (so {@code directEntry()} and
+   * {@code unboxedEntry()} resolve null and callers take their designed
+   * fallback path), and the proxy {@code Info} identity is stable from
+   * link time, so generic apply, PAP capture, and slot patching all see
+   * one object. Never published as a module singleton; never trusted.
+   */
+  private static final class LazyImportCode extends Code {
+    private final Linker link;
+    private final int ownerIdx;
+    private final int label;
+    private Info proxy;
+
+    LazyImportCode(Linker link, int ownerIdx, int label) {
+      this.link = link;
+      this.ownerIdx = ownerIdx;
+      this.label = label;
+    }
+
+    void bind(Info proxy) {
+      this.proxy = proxy;
+    }
+
+    @Override
+    public Info info(int label) {
+      return proxy;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      return link.enterLazyImport(ownerIdx, this.label, f);
+    }
+  }
+
+  /**
+   * Wave 33E-P2: build the lazy proxy for one extra-SCC import slot whose
+   * owner is planned but not yet materialized. The shape comes from the
+   * v3 record (never recomputed from reps); a missing shape or a
+   * non-FUNCTION kind refuses exactly like the old eager path instead of
+   * guessing. Called only from the fast initial define; waves define
+   * their full closure, so a wave-time miss stays fail-closed.
+   */
+  private Info lazyImportProxy(int ownerIdx, int slot, int depIdx, int label)
+      throws Loader.Rejected {
+    String dep = fastTable.get(depIdx);
+    List<WiredImage.ImportShape> shapes =
+        ownerIdx < fastImportShapes.size() ? fastImportShapes.get(ownerIdx) : null;
+    WiredImage.ImportShape sh =
+        shapes == null || slot >= shapes.size() ? null : shapes.get(slot);
+    if (sh == null) {
+      throw new Loader.Rejected(fastTable.get(ownerIdx) + ": import " + dep
+          + " was never instantiated (lazy shard not materialized)");
+    }
+    if (sh.kind != Abi.FUNCTION) {
+      throw new Loader.Rejected(fastTable.get(ownerIdx) + ": import " + dep
+          + " recorded kind " + sh.kind + " (not a function)");
+    }
+    LazyImportCode lazy = new LazyImportCode(this, depIdx, label);
+    Info proxy = Info.blockWithFormal(lazy, label, Abi.FUNCTION, sh.name, sh.wordArgs,
+        sh.refArgs, sh.formalArity, sh.wordSlots, sh.refSlots);
+    lazy.bind(proxy);
+    lazyImportProxies.put(proxy, new LazyImportTarget(depIdx, label));
+    return proxy;
+  }
+
+  /**
+   * Wave 33E-P2: materialize the touched owner's wave, patch every
+   * materialized import array from the proxy to the real entry, then
+   * tail-enter the real code. The proxy never appears on the Haskell
+   * stack; post-patch reads hit the real entry directly. Idempotent
+   * under races: a concurrent wave either already defined the owner
+   * (fast no-op below) or serializes behind it, and a still-missing
+   * owner fails loudly instead of entering null.
+   */
+  private int enterLazyImport(int ownerIdx, int label, Fiber f) {
+    try {
+      materializeWaveByIndex(ownerIdx);
+      patchLazyProxies(ownerIdx);
+    } catch (Refused | Loader.Rejected | Json.Refused e) {
+      throw new IllegalStateException(
+          "lazy import materialization failed for " + fastTable.get(ownerIdx), e);
+    }
+    Code real = fastCode[ownerIdx];
+    if (real == null) {
+      throw new IllegalStateException(
+          "lazy import owner " + fastTable.get(ownerIdx) + " still not materialized");
+    }
+    return real.run(label, f);
+  }
+
+  /**
+   * Wave 33E-P2: replace every installed proxy targeting a now-defined
+   * owner with its real entry, then drop the patched records. Import
+   * arrays are the only proxy holders the linker can reach (PAPs
+   * created pre-patch keep forwarding through their proxy, which stays
+   * sound: entry re-checks materialization and forwards).
+   */
+  private void patchLazyProxies(int ownerIdx) throws Refused {
+    Code real = fastCode[ownerIdx];
+    if (real == null) {
+      return;
+    }
+    java.util.Iterator<Map.Entry<Info, LazyImportTarget>> it =
+        lazyImportProxies.entrySet().iterator();
+    while (it.hasNext()) {
+      Map.Entry<Info, LazyImportTarget> e = it.next();
+      if (e.getValue().ownerIdx() != ownerIdx) {
+        continue;
+      }
+      Info entry = real.info(e.getValue().label());
+      if (entry == null) {
+        throw new Refused("lazy import owner " + fastTable.get(ownerIdx)
+            + " has no Info at label " + e.getValue().label());
+      }
+      Info proxy = e.getKey();
+      for (Info[] arr : fastImportTables) {
+        if (arr == null) {
+          continue;
+        }
+        for (int j = 0; j < arr.length; j++) {
+          if (arr[j] == proxy) {
+            arr[j] = entry;
+          }
+        }
+      }
+      it.remove();
+    }
+  }
+
+  /**
    * Wave 35C test seam: overrides the boot-parent loader for the
    * pre-verified fast path. Null (the default) means {@code
    * JarMain.class.getClassLoader()}. Tests set and reset it around one
@@ -2981,6 +3190,44 @@ public final class Linker {
   /** Modules whose bytes resolved through the pre-verified parent (snapshot for checks). */
   public Set<String> bootVerifiedModules() {
     return new LinkedHashSet<>(bootVerified);
+  }
+
+  /**
+   * Wave 33E-P2 test seam: whether this link populated its plans from
+   * the wired fast plan (i.e. {@code linkRootFast} engaged rather than
+   * the validating link). The AOT warmup asserts this so a silent
+   * fallback can never pass training half-blind.
+   */
+  boolean fastPathEngagedForTest() {
+    return fastPlanActive;
+  }
+
+  /**
+   * Wave 33E-P2 test seam: number of installed lazy import proxies.
+   * Proxies install at initial define for shaped deferred imports and
+   * drain as their owners' waves patch the import arrays.
+   */
+  public int debugLazyProxyCount() {
+    return lazyImportProxies.size();
+  }
+
+  /**
+   * Wave 33E-P2 test seam: the import-table entry for one materialized
+   * module slot (a real entry or an installed lazy proxy; null when
+   * the module or slot is unknown). Same-package checks use it to
+   * prove proxies install, carry exact shapes, enter end-to-end, and
+   * patch to the real entry.
+   */
+  Info debugImportInfo(String module, int slot) {
+    Integer idx = fastIndexOf.get(module);
+    if (idx == null || idx >= fastImportTables.length) {
+      return null;
+    }
+    Info[] arr = fastImportTables[idx];
+    if (arr == null || slot < 0 || slot >= arr.length) {
+      return null;
+    }
+    return arr[slot];
   }
 
   private final Set<String> bootVerified = new LinkedHashSet<>();
@@ -3486,8 +3733,30 @@ public final class Linker {
         suffixes.add(internal.substring(plan.modulePrefix().length()));
         shas.add(WiredImage.sha256(classBytesByInternal.get(internal)));
       }
+      // Wave 33E-P2 v3: snapshot exact import shapes from the validating
+      // link's real Infos (fail-closed: a null entry or non-FUNCTION kind
+      // for a wired dep refuses instead of recording a guess).
+      List<WiredImage.ImportShape> shapes = new ArrayList<>(targets.length);
+      Info[] wiredImports = importTables.get(module);
+      for (int j = 0; j < targets.length; j++) {
+        if (targets[j] < 0) {
+          shapes.add(null);
+          continue;
+        }
+        Info entry = wiredImports == null ? null : wiredImports[j];
+        if (entry == null) {
+          throw new Refused("wired-image: unfilled import slot " + j + " of " + module);
+        }
+        if (entry.kind != Abi.FUNCTION) {
+          throw new Refused("wired-image: import slot " + j + " of " + module
+              + " is not a function (kind " + entry.kind + ")");
+        }
+        shapes.add(new WiredImage.ImportShape(entry.name, entry.kind, entry.wordArgs,
+            entry.refArgs, entry.formalArity, entry.wordSlots, entry.refSlots));
+      }
       rows.add(new WiredImage.Row(module, plan.className(), WiredImage.sha256(classBytes),
-          WiredImage.sha256(linkJson), targets, plan.importLabels().clone(), suffixes, shas));
+          WiredImage.sha256(linkJson), targets, plan.importLabels().clone(), shapes,
+          suffixes, shas));
     }
     try {
       if (fastRootDeclaringModule == null) {
@@ -3879,64 +4148,31 @@ public final class Linker {
    * Wave 33D: unconditional entry-closure scope for the fast link (no
    * flag). The fast plan's rows are all digest-verified before this
    * runs, so deferring outside-closure modules is sound: the closure
-   * walk uses the same successor edges {@link #plan} uses (imports, CAF
-   * fills, closure fills, static owners), so no materialized module can
-   * name a deferred one. Walks the integer tables (no map churn) and
-   * publishes both the {@code lazyEager} set (existing wave machinery)
-   * and the {@code fastEager} bits (integer wave loops).
+   * walk uses the same successor edges {@link #plan} uses (CAF fills,
+   * closure fills, static owners), so no materialized module can name a
+   * deferred one through a static slot. Extra-SCC imports are NOT
+   * closure edges anymore (Wave 33E-P2): they resolve through exact
+   * lazy proxies built from the v3 import shapes, which materialize
+   * only the touched module's wave on first entry and then patch the
+   * import array. A module whose image predates shapes keeps every
+   * import eager (fail-safe: eagerly defined, exactly as before).
+   * Marking is SCC-closed: defining or filling one member requires
+   * every intra-SCC sibling to be defined. Walks integer tables (no
+   * map churn) and publishes both the {@code lazyEager} set (existing
+   * wave machinery) and the {@code fastEager} bits (integer wave loops).
    */
-  private void beginFastLazyScope(List<String> seeds) {
+  private void beginFastLazyScope(List<String> seeds) throws Refused {
     boolean[] eagerBits = new boolean[fastTable.size()];
-    Deque<Integer> work = new ArrayDeque<>();
     for (String seed : seeds) {
       Integer idx = fastIndexOf.get(seed);
       if (idx != null) {
-        work.push(idx);
+        eagerBits[idx] = true;
       }
     }
-    while (!work.isEmpty()) {
-      int i = work.pop();
-      if (eagerBits[i]) {
-        continue;
-      }
-      eagerBits[i] = true;
-      Plan p = fastPlans[i];
-      if (p == null) {
-        continue;
-      }
-      for (String dep : p.importModules()) {
-        if (dep != null) {
-          Integer idx = fastIndexOf.get(dep);
-          if (idx != null && !eagerBits[idx]) {
-            work.push(idx);
-          }
-        }
-      }
-      for (CafFill f : p.cafFills()) {
-        Integer idx = fastIndexOf.get(f.module());
-        if (idx != null && !eagerBits[idx]) {
-          work.push(idx);
-        }
-      }
-      for (ClosureFunctionFill f : p.closureFunctions()) {
-        Integer idx = fastIndexOf.get(f.owner());
-        if (idx != null && !eagerBits[idx]) {
-          work.push(idx);
-        }
-      }
-      for (ClosureCafFill c : p.closureCafs()) {
-        Integer idx = fastIndexOf.get(c.owner());
-        if (idx != null && !eagerBits[idx]) {
-          work.push(idx);
-        }
-      }
-      for (String owner : p.staticOwners()) {
-        Integer idx = fastIndexOf.get(owner);
-        if (idx != null && !eagerBits[idx]) {
-          work.push(idx);
-        }
-      }
-    }
+    // Wave 33E-P2: same edge closure as demand waves (static needs are
+    // eager, extra-SCC imports resolve through lazy proxies), closed to
+    // fixpoint including static-definition argument owners.
+    closeWaveSet(eagerBits);
     fastEager = eagerBits;
     Set<String> eager = new HashSet<>();
     for (int i = 0; i < fastTable.size(); i++) {
@@ -3951,10 +4187,10 @@ public final class Linker {
    * Wave 33D: demand-materialize the deferred owner of a link-time Info
    * reference. Fail-closed (today's refusal) while any wave holds its
    * stage or before the initial wave committed — a wave-time miss is a
-   * linker defect, never a cold shard. After commit, materializes the
-   * full deferred set (one amortized cold wave through the audited
-   * {@link #materializeAuxiliary} commit path) and re-checks; a still
-   * missing owner refuses exactly as before.
+   * linker defect, never a cold shard. After commit, materializes only
+   * the owner's own wave (Wave 33E-P2), not the whole deferred
+   * universe, and re-checks; a still missing owner refuses exactly as
+   * before.
    */
   private void ensureFastMaterialized(String ownerModule, String context, String key)
       throws Refused, Loader.Rejected, Json.Refused {
@@ -3966,11 +4202,263 @@ public final class Linker {
           context + " names " + prettyKey(key) + ", whose owner " + ownerModule
               + " was never instantiated");
     }
-    materializeAuxiliary();
+    materializeWave(ownerModule);
     if (!instances.containsKey(ownerModule)) {
       throw new Refused(
           context + " names " + prettyKey(key) + ", whose owner " + ownerModule
               + " was never instantiated");
+    }
+  }
+
+  /**
+   * Wave 33E-P2: define and fill exactly one deferred module's
+   * transitive wave (the module plus every module its define and fill
+   * need), in SCC order, then re-run the deferred formal-arity
+   * cross-check exactly like {@link #materializeAuxiliary}. The first
+   * touch of any deferred owner (lazy import proxy entry, condy miss,
+   * CAF miss, demand hook) lands here instead of materializing the
+   * whole deferred universe, so a cold fork that executes ~12 modules
+   * never defines the other ~155.
+   *
+   * <p>The wave is SCC-closed and closed under extra-SCC imports, CAF
+   * fills, closure fills, static owners, and static-definition argument
+   * owners, so the wave's define and fill never observe a missing
+   * owner; a closure miss would otherwise refuse fail-closed (a linker
+   * defect, never a cold shard). Reuses {@link #fillCafs} (which skips
+   * already materialized modules and already built statics) and patches
+   * lazy import proxies targeting the wave. Idempotent: an already
+   * defined owner returns 0. Does not touch stashed extras (entry
+   * roots, registered at the initial wave) and never runs before the
+   * initial wave commits (callers refuse first).
+   *
+   * @return the number of newly defined module classes
+   */
+  synchronized int materializeWave(String targetModule)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Integer target = fastIndexOf.get(targetModule);
+    if (target == null) {
+      throw new Refused("lazy wave: " + targetModule + " is not a planned module");
+    }
+    if (fastCode[target] != null) {
+      return 0;
+    }
+    if (!fastPlanActive || !fastCommitted || inLinkWave) {
+      throw new Refused("lazy wave: " + targetModule + " requested outside a committed link");
+    }
+    boolean[] wave = computeWave(target);
+    int before = definedShards.size();
+    inLinkWave = true;
+    CafRegistry.beginLinkStage();
+    try {
+      StartupTimings.Scope generatedPhase =
+          StartupTimings.begin("generated_class_load_init");
+      try {
+        for (List<String> scc : sccOrder) {
+          for (String module : scc) {
+            Integer idx = fastIndexOf.get(module);
+            if (idx != null && wave[idx] && fastCode[idx] == null) {
+              defineModuleAt(idx);
+            }
+          }
+        }
+      } finally {
+        generatedPhase.close();
+      }
+      fillCafs();
+      patchWaveProxies(wave);
+      checkFormalArity();
+      CafRegistry.commitLinkStage();
+    } catch (Throwable t) {
+      CafRegistry.abortLinkStageIfActive();
+      if (t instanceof Refused r) {
+        throw r;
+      }
+      if (t instanceof Loader.Rejected r) {
+        throw r;
+      }
+      if (t instanceof Json.Refused r) {
+        throw r;
+      }
+      if (t instanceof RuntimeException r) {
+        throw r;
+      }
+      if (t instanceof Error e) {
+        throw e;
+      }
+      throw new IllegalStateException("REFUSED: lazy wave materialization failed", t);
+    } finally {
+      inLinkWave = false;
+    }
+    CafBootstrap.flushPendingSeals();
+    return definedShards.size() - before;
+  }
+
+  /**
+   * Wave 33E-P2: like {@link #materializeWave(String)} but by integer
+   * index (proxy entry path, no name hash).
+   */
+  synchronized int materializeWaveByIndex(int targetIdx)
+      throws Refused, Loader.Rejected, Json.Refused {
+    if (targetIdx < 0 || targetIdx >= fastTable.size()) {
+      throw new Refused("lazy wave: module index out of range: " + targetIdx);
+    }
+    if (fastCode[targetIdx] != null) {
+      return 0;
+    }
+    return materializeWave(fastTable.get(targetIdx));
+  }
+
+  /**
+   * Wave 33E-P2: close a module set under every edge the wave's define
+   * and fill can observe, to fixpoint: the members' whole SCCs
+   * (defining or filling one member requires every intra-SCC sibling),
+   * extra-SCC import deps (only for shape-absent modules, whose imports
+   * stay eager; v3 modules resolve imports through lazy proxies), every
+   * static-need owner (CAF fills, closure fills, static owners), and
+   * every static-definition argument owner for groups homed inside the
+   * set or homed nowhere (FUNC/CAF args name their owner directly;
+   * STATIC args name a key whose defining home must join; null-home
+   * groups build in every wave, so their keys need no edge but their
+   * FUNC/CAF arg owners do). Already-defined modules contribute no
+   * edges (their own wave already closed them) and stay marked only if
+   * the caller marked them.
+   */
+  private void closeWaveSet(boolean[] bits) throws Refused {
+    Deque<Integer> work = new ArrayDeque<>();
+    for (int i = 0; i < bits.length; i++) {
+      if (bits[i]) {
+        work.push(i);
+      }
+    }
+    boolean progress = true;
+    while (progress) {
+      progress = false;
+      while (!work.isEmpty()) {
+        int i = work.pop();
+        if (fastCode[i] != null) {
+          continue;
+        }
+        if (!bits[i]) {
+          bits[i] = true;
+          progress = true;
+        }
+        for (int m : fastSccMembers.get(fastSccOf[i])) {
+          if (!bits[m] && fastCode[m] == null) {
+            bits[m] = true;
+            work.push(m);
+            progress = true;
+          }
+        }
+        Plan p = fastPlans[i];
+        if (p == null) {
+          throw new Refused("lazy wave: " + fastTable.get(i) + " is not planned");
+        }
+        if (i >= fastImportShapes.size() || fastImportShapes.get(i) == null) {
+          for (int depIdx : fastImportDepIdx[i]) {
+            if (depIdx >= 0 && !bits[depIdx] && fastCode[depIdx] == null) {
+              bits[depIdx] = true;
+              work.push(depIdx);
+              progress = true;
+            }
+          }
+        }
+        for (CafFill f : p.cafFills()) {
+          if (pushWaveBit(bits, work, f.module())) {
+            progress = true;
+          }
+        }
+        for (ClosureFunctionFill f : p.closureFunctions()) {
+          if (pushWaveBit(bits, work, f.owner())) {
+            progress = true;
+          }
+        }
+        for (ClosureCafFill c : p.closureCafs()) {
+          if (pushWaveBit(bits, work, c.owner())) {
+            progress = true;
+          }
+        }
+        for (String owner : p.staticOwners()) {
+          if (pushWaveBit(bits, work, owner)) {
+            progress = true;
+          }
+        }
+      }
+      for (List<String> group : buildOrder) {
+        if (group.isEmpty()) {
+          continue;
+        }
+        String home = fastStaticHome.get(group.get(0));
+        if (home != null && !waveBit(home, bits)) {
+          continue;
+        }
+        for (String k : group) {
+          StaticPlan def = staticPlans.get(k);
+          if (def == null) {
+            continue;
+          }
+          for (StaticArg a : def.args()) {
+            if (a.flavor == StaticArg.FUNC || a.flavor == StaticArg.CAF) {
+              if (pushWaveBit(bits, work, a.owner)) {
+                progress = true;
+              }
+            } else if (a.flavor == StaticArg.STATIC) {
+              String argHome = fastStaticHome.get(a.key);
+              if (argHome != null && pushWaveBit(bits, work, argHome)) {
+                progress = true;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Wave 33E-P2: mark one owner module for the wave set (skips null,
+   * unplanned, already-marked, and already-defined owners).
+   *
+   * @return true when the set grew
+   */
+  private boolean pushWaveBit(boolean[] bits, Deque<Integer> work, String owner) {
+    if (owner == null) {
+      return false;
+    }
+    Integer idx = fastIndexOf.get(owner);
+    if (idx == null || bits[idx] || fastCode[idx] != null) {
+      return false;
+    }
+    bits[idx] = true;
+    work.push(idx);
+    return true;
+  }
+
+  private boolean waveBit(String module, boolean[] bits) {
+    Integer idx = fastIndexOf.get(module);
+    return idx != null && bits[idx];
+  }
+
+  /**
+   * Wave 33E-P2: the transitive define+fill closure of one deferred
+   * module (see {@link #closeWaveSet} for the edge set).
+   */
+  private boolean[] computeWave(int targetIdx) throws Refused {
+    boolean[] wave = new boolean[fastTable.size()];
+    wave[targetIdx] = true;
+    closeWaveSet(wave);
+    return wave;
+  }
+
+  /**
+   * Wave 33E-P2: patch every installed proxy whose owner just
+   * materialized (same body as {@link #patchLazyProxies(int)} over a
+   * wave set; proxies targeting still-deferred owners keep forwarding
+   * through their own first touch).
+   */
+  private void patchWaveProxies(boolean[] wave) throws Refused {
+    for (int i = 0; i < wave.length; i++) {
+      if (wave[i]) {
+        patchLazyProxies(i);
+      }
     }
   }
 
@@ -4380,14 +4868,32 @@ public final class Linker {
    */
   private void fillOneModule(String module, Plan p, int self, Info[] imports)
       throws Refused, Loader.Rejected, Json.Refused {
+    int ownerIdx = fastPlanActive && !fastTable.isEmpty() ? fastIndexOf.getOrDefault(module, -1)
+        : -1;
     for (int j = 0; j < p.importModules().length; j++) {
+      if (ownerIdx >= 0) {
+        // Wave 33E-P2: integer-indexed intra-SCC fill (no dep-name hash).
+        // An unplanned dep refuses explicitly here (the old path faulted
+        // with an NPE on the unboxed index).
+        int depIdx = ownerIdx < fastImportDepIdx.length ? fastImportDepIdx[ownerIdx][j] : -1;
+        if (depIdx < 0 && p.importModules()[j] != null) {
+          throw new Refused("link: import " + p.importModules()[j] + " of " + module
+              + " is not a planned module");
+        }
+        if (depIdx >= 0 && fastSccOf[depIdx] == self) {
+          if (fastCode[depIdx] == null) {
+            throw new Refused("link: intra-SCC import " + fastTable.get(depIdx) + " of "
+                + module + " not defined before fill");
+          }
+          imports[j] = fastCode[depIdx].info(p.importLabels()[j]);
+        }
+        continue;
+      }
       String dep = p.importModules()[j];
       if (dep == null) {
         continue;
       }
-      Integer depScc = fastPlanActive && !fastTable.isEmpty()
-          ? fastSccOf[fastIndexOf.get(dep)]
-          : sccOf.get(dep);
+      Integer depScc = sccOf.get(dep);
       if (depScc == self) {
         imports[j] = fastOwnerCode(dep).info(p.importLabels()[j]);
       }

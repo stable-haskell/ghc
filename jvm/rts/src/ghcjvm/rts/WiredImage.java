@@ -175,12 +175,46 @@ public final class WiredImage {
    * Newest image version this runtime emits (v2 adds the pre-planned
    * {@code linkRoot} execution plan after the per-module rows, so cold
    * forks skip {@code .link.json} inflation and {@code Json.parse}
-   * entirely). The parser still reads v1 (rows only, legacy link path).
+   * entirely; v3 adds per-import-slot {@code Info} shapes so lazy
+   * import proxies carry exact descriptors). The parser still reads v1
+   * (rows only, legacy link path) and v2 (no shapes: imports stay eager).
    */
-  private static final int VERSION = 2;
+  private static final int VERSION = 3;
 
   /** Oldest image version this runtime reads (v1: rows only). */
   private static final int MIN_VERSION = 1;
+
+  /**
+   * Exact {@code Info} descriptor snapshot for one import slot, recorded
+   * at emit time from the validating link's real {@code Info} (never
+   * recomputed from reps). A lazy import proxy built from this shape is
+   * field-identical to the real entry, so generic apply, PAP capture,
+   * and reservation paths behave exactly as with the materialized owner.
+   * Imports are always {@code FUNCTION} (the validating link enforces
+   * it); any other recorded kind refuses at proxy build time.
+   */
+  public static final class ImportShape {
+    /** Entry name (error messages, stack traces). */
+    public final String name;
+    /** {@code Info} kind (always {@code Abi.FUNCTION} for imports). */
+    public final int kind;
+    public final int wordArgs;
+    public final int refArgs;
+    public final int formalArity;
+    public final int wordSlots;
+    public final int refSlots;
+
+    public ImportShape(String name, int kind, int wordArgs, int refArgs,
+        int formalArity, int wordSlots, int refSlots) {
+      this.name = name;
+      this.kind = kind;
+      this.wordArgs = wordArgs;
+      this.refArgs = refArgs;
+      this.formalArity = formalArity;
+      this.wordSlots = wordSlots;
+      this.refSlots = refSlots;
+    }
+  }
 
   /** One pre-linked module row. */
   public static final class Row {
@@ -199,13 +233,19 @@ public final class WiredImage {
     public final int[] importTargets;
     /** Per-import-slot labels, in manifest import order. */
     public final int[] importLabels;
+    /**
+     * Per-import-slot exact {@code Info} shapes, in manifest import order
+     * (v3 only; {@code null} entries mark shape-absent slots whose imports
+     * stay eager). Older images carry no list (v1/v2 parse as all-absent).
+     */
+    public final List<ImportShape> importShapes;
     /** Companion suffixes ({@code "$Con_w4r4"}) with their SHA-256 digests. */
     public final List<String> companionSuffixes;
     /** Companion digests parallel to {@link #companionSuffixes}. */
     public final List<byte[]> companionShas;
 
     Row(String module, String className, byte[] classSha, byte[] linkJsonSha,
-        int[] importTargets, int[] importLabels,
+        int[] importTargets, int[] importLabels, List<ImportShape> importShapes,
         List<String> companionSuffixes, List<byte[]> companionShas) {
       this.module = module;
       this.className = className;
@@ -213,6 +253,8 @@ public final class WiredImage {
       this.linkJsonSha = linkJsonSha;
       this.importTargets = importTargets;
       this.importLabels = importLabels;
+      this.importShapes = importShapes == null ? null
+          : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(importShapes));
       this.companionSuffixes = List.copyOf(companionSuffixes);
       this.companionShas = List.copyOf(companionShas);
     }
@@ -656,6 +698,26 @@ public final class WiredImage {
           throw new IOException("wired-image: missing manifest path for module " + r.module);
         }
         out.writeUTF(path == null ? "" : path);
+        // Wave 33E-P2 v3: per-import-slot exact shapes (absent slots stay
+        // eager at link time). Aligned with importTargets by slot.
+        if (r.importShapes == null || r.importShapes.size() != r.importTargets.length) {
+          throw new IOException("wired-image: v3 import shapes mismatch for module " + r.module);
+        }
+        out.writeInt(r.importShapes.size());
+        for (ImportShape sh : r.importShapes) {
+          if (sh == null) {
+            out.writeByte(0);
+            continue;
+          }
+          out.writeByte(1);
+          out.writeUTF(sh.name);
+          out.writeInt(sh.kind);
+          out.writeInt(sh.wordArgs);
+          out.writeInt(sh.refArgs);
+          out.writeInt(sh.formalArity);
+          out.writeInt(sh.wordSlots);
+          out.writeInt(sh.refSlots);
+        }
       }
       boolean hasPlan = plan != null && !foreign;
       if (plan != null && foreign) {
@@ -981,15 +1043,56 @@ public final class WiredImage {
           suffixes.add(suffix);
           shas.add(sha);
         }
-        modules.add(module);
-        rows.put(module, new Row(module, className, classSha, linkJsonSha,
-            targets, labels, suffixes, shas));
+        String linkJsonPath = "";
         if (version >= 2) {
-          String path = in.readUTF();
-          if (!path.isEmpty()) {
-            paths.put(module, path);
+          linkJsonPath = in.readUTF();
+          if (!linkJsonPath.isEmpty()) {
+            paths.put(module, linkJsonPath);
           }
         }
+        // Wave 33E-P2 v3: exact per-import shapes ride after the path.
+        // v1/v2 images carry none: every import stays eager.
+        List<ImportShape> shapes = null;
+        if (version >= 3) {
+          int shapeCount = in.readInt();
+          if (shapeCount != imports) {
+            throw new Linker.Refused("wired-image: shape count mismatch for " + module);
+          }
+          shapes = new ArrayList<>(shapeCount);
+          for (int j = 0; j < shapeCount; j++) {
+            int present = in.readUnsignedByte();
+            if (present != 0 && present != 1) {
+              throw new Linker.Refused("wired-image: bad shape flag for " + module);
+            }
+            if (present == 0) {
+              if (targets[j] >= 0) {
+                throw new Linker.Refused("wired-image: shape-absent wired import " + j
+                    + " of " + module);
+              }
+              shapes.add(null);
+              continue;
+            }
+            if (targets[j] < 0) {
+              throw new Linker.Refused("wired-image: shaped null import " + j + " of " + module);
+            }
+            String name = in.readUTF();
+            int kind = in.readInt();
+            int wordArgs = in.readInt();
+            int refArgs = in.readInt();
+            int formalArity = in.readInt();
+            int wordSlots = in.readInt();
+            int refSlots = in.readInt();
+            if (name.isEmpty() || wordArgs < 0 || refArgs < 0 || formalArity < 0
+                || wordSlots < 0 || refSlots < 0) {
+              throw new Linker.Refused("wired-image: bad shape for " + module);
+            }
+            shapes.add(new ImportShape(name, kind, wordArgs, refArgs, formalArity,
+                wordSlots, refSlots));
+          }
+        }
+        modules.add(module);
+        rows.put(module, new Row(module, className, classSha, linkJsonSha,
+            targets, labels, shapes, suffixes, shas));
       }
       if (version == 1) {
         if (in.read() != -1) {
