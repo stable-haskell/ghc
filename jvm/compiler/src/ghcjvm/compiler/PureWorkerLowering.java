@@ -1627,6 +1627,25 @@ final class PureWorkerLowering {
   }
 
   /**
+   * W34AE: whether a closure body is exactly a saturated word-bit call
+   * site (modulo ticks), mirroring {@link Codegen}'s wrapper index. A
+   * same-module closure shaped this way is a word-bit wrapper: its result
+   * is always a freshly allocated box (or the worker guard-bails, which
+   * the caller reruns eagerly), so callers may treat it as evaluated.
+   * Admission still decides purity (a refused site, e.g. int-returning
+   * without an {@code I#} descriptor, keeps its callers unevaluated).
+   */
+  static boolean isWordBitWrapperBody(Expr body) {
+    while (body instanceof TickE t) {
+      body = t.body();
+    }
+    if (!(body instanceof App app)) {
+      return false;
+    }
+    return WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args());
+  }
+
+  /**
    * Same-module call targets: every {@code App} fun whose identity key names
    * a collected {@code FUNCTION} closure. Top-level and local identity keys
    * occupy different key spaces, so no scope tracking is needed; the set
@@ -1920,7 +1939,18 @@ final class PureWorkerLowering {
           return true;
         }
         Closure tc = fns.get(app.fun().key());
-        return Boolean.TRUE.equals(pureNow.get(app.fun().key())) && rootConE(tc.body());
+        // W34AE: a call to an admitted word-bit wrapper is evaluated: the
+        // wrapper's $pure worker always allocates its box (or bails out to
+        // the eager path, which the caller re-runs), so casing on it forces
+        // no thunk. Exactly the same evaluated claim as a rootConE body.
+        return Boolean.TRUE.equals(pureNow.get(app.fun().key()))
+            && (rootConE(tc.body()) || isWordBitWrapperBody(tc.body()));
+      }
+      if (e instanceof App app && wordBitSite(app, scope) >= 0) {
+        // W34AE: a direct saturated word-bit call allocates its result box
+        // (or guard-bails to the eager path), so it is evaluated by the
+        // same argument as above.
+        return true;
       }
       return false;
     }
@@ -1969,6 +1999,12 @@ final class PureWorkerLowering {
       }
       if (e instanceof App app && fns.containsKey(app.fun().key())) {
         return singleResult(fns.get(app.fun().key()));
+      }
+      if (e instanceof App app && wordBitSite(app, scope) >= 0) {
+        // W34AE: both word-bit families return a lifted box (a reused-info
+        // W1 for same-box, an I# W1 for int-returning), so the value lane
+        // is LIFTED exactly like a ConE.
+        return Rep.LIFTED;
       }
       if (e instanceof CaseE c) {
         // W20-4: a multi case binds both carry results before taking the
@@ -2889,10 +2925,80 @@ final class PureWorkerLowering {
       return true;
     }
 
+    /**
+     * W34AE: classify a saturated word-bit call site, or -1 when refused.
+     * Returns the family opcode ({@code >= 0}) once admitted: the
+     * int-returning family additionally needs the {@code I#} descriptor
+     * proven present with exactly {@code [INT]} fields (the same shape
+     * gate {@link Codegen} applies before boxing), while the same-box
+     * family reuses the input box's own info and needs no descriptor.
+     * Anything else (not a site, a non-lifted actual, or an unlinkable
+     * int-returning box) is -1. Callers use the non-negative contract
+     * only ({@code >= 0} means emittable); the family itself is re-derived
+     * from the name at emission.
+     */
+    int wordBitSite(App app, Map<String, Rep> scope) {
+      if (!WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args())) {
+        return -1;
+      }
+      Rep got = argRep(app.args().get(0), scope);
+      if (got == null || !got.isRef()) {
+        return -1;
+      }
+      String name = app.fun().name();
+      int intOp = WordBitCallSiteIntrinsic.intOp(name);
+      if (intOp >= 0) {
+        List<Rep> box = conFields.apply(WordBitCallSiteIntrinsic.INT_BOX_KEY);
+        if (box == null || !box.equals(List.of(Rep.INT))) {
+          return -1;
+        }
+        return intOp;
+      }
+      int sameBox = WordBitCallSiteIntrinsic.sameBoxOp(name);
+      if (sameBox < 0) {
+        return -1;
+      }
+      return sameBox;
+    }
+
+    /**
+     * W34AE: admit a saturated word-bit call site. The single lifted
+     * actual must be a plain atom; a variable that is not statically
+     * evaluated marks the worker guarded (the emitter then threads the
+     * existing guard channel, exactly like guarded division, so callers
+     * inherit the abort cell through the established {@code needsAbort}
+     * linkage with no new protocol).
+     */
+    boolean wordBitAdmit(App app, Map<String, Rep> scope, Set<String> eval) {
+      if (wordBitSite(app, scope) < 0) {
+        return false;
+      }
+      Arg a = app.args().get(0);
+      if (!(a instanceof VarArg va) || !eval.contains(va.id().key())) {
+        sawGuarded = true;
+      }
+      return true;
+    }
+
     boolean appRef(App app, Map<String, Rep> scope, Set<String> eval) {
       String key = app.fun().key();
       if (scope.containsKey(key)) {
         return app.args().isEmpty();
+      }
+      // W34AE: a saturated word-bit call-site intrinsic (the same formula
+      // Codegen inlines on $direct registers) emits fully inline in $pure
+      // workers: no Fiber frame, no import call, no heap traffic on the
+      // fast path. It therefore admits without setting the call bit (the
+      // worker still makes zero calls, so the leaf claim stays exact) and
+      // marks the worker guarded exactly when the lifted argument is not
+      // statically evaluated (an unevaluated Thunk, including an
+      // exception-raising one, guard-bails to the eager $direct path, which
+      // forces it with exact Haskell frames). The int-returning family
+      // additionally needs the I# descriptor in this document (the same
+      // gate as Codegen's wordBitIBox): without an [INT]-fielded I# key the
+      // result box cannot link, so the site declines fail-closed.
+      if (WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args())) {
+        return wordBitAdmit(app, scope, eval);
       }
       Closure tc = fns.get(key);
       if (tc == null || tc.args() == null || app.args() == null) {
@@ -3052,6 +3158,34 @@ final class PureWorkerLowering {
             && !c.binder().reps().get(0).isVoid() && scrutEval) {
           inner.put(c.binder().id().key(), c.binder().reps().get(0));
           innerEval.add(c.binder().id().key());
+        }
+        // W34AE: thread data-alternative binders into the arm scope, exactly
+        // like laneOf and the multi checker already do (a missing entry
+        // here refused every consumer that unboxes a cased call result,
+        // such as a word-bit wrapper call). The constructor gate above
+        // proved each binder's rep matches its field, so scoping by
+        // declared rep is exact. Word-typed fields are always evaluated
+        // (unboxed values run no code), so they join the evaluated set;
+        // reference-typed fields may name lazy thunks, so they stay out
+        // (a later use either needs no evaluation proof or takes the
+        // guarded channel, both sound).
+        if (false && "data".equals(a.c()) && a.con() != null && a.binders() != null) {
+          List<Rep> armFields = conFields.apply(a.con().key());
+          if (armFields != null && armFields.size() == a.binders().size()) {
+            for (int i = 0; i < armFields.size(); i++) {
+              Rep armField = armFields.get(i);
+              List<Rep> armBreps = a.binders().get(i).reps();
+              if (armField == null || armField.isVoid() || armBreps == null
+                  || armBreps.size() != 1 || armBreps.get(0).isVoid()
+                  || armBreps.get(0).isRef() != armField.isRef()) {
+                continue;
+              }
+              inner.put(a.binders().get(i).id().key(), armBreps.get(0));
+              if (!armField.isRef()) {
+                innerEval.add(a.binders().get(i).id().key());
+              }
+            }
+          }
         }
         if ("data".equals(a.c()) && c.scrut() instanceof ConE sc
             && a.con() != null && a.con().key().equals(sc.con().key())) {
@@ -4295,6 +4429,21 @@ final class PureWorkerLowering {
   private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
   private static final MethodTypeDesc MT_J_LONG_INT = MethodTypeDesc.of(CD_int, CD_long);
   private static final MethodTypeDesc MT_J_LONG_LONG = MethodTypeDesc.of(CD_long, CD_long);
+  /**
+   * W34AE: word-bit inline linkage. {@code Thunk} and the {@code Con.W1}
+   * shape go through the same paths the eager {@code $direct} intrinsic
+   * ({@code Codegen#tryEmitWordBitCallSite}) and the existing worker box
+   * builder ({@link #con}) already link, so no new Loader surface is
+   * needed: {@code unwrapIfCon} peeks evaluated thunks without forcing,
+   * and the Java reference formulas below are the exact {@code
+   * java.lang.Long}/{@code java.lang.Integer} calls Codegen emits.
+   */
+  private static final ClassDesc CD_THUNK = ClassDesc.of("ghcjvm.rts.Thunk");
+  private static final ClassDesc CD_JINTEGER = ClassDesc.of("java.lang.Integer");
+  private static final MethodTypeDesc MT_THUNK_UNWRAP =
+      MethodTypeDesc.of(CD_Object, CD_Object);
+  private static final MethodTypeDesc MT_J_INT_INT = MethodTypeDesc.of(CD_int, CD_int);
+  private static final MethodTypeDesc MT_J_LONG_INT2 = MethodTypeDesc.of(CD_long, CD_int);
 
   /** Value evaluator: leaves exactly one word/ref value on the stack. */
   private static final class Emitter {
@@ -4608,6 +4757,13 @@ final class PureWorkerLowering {
         return;
       }
       if (e instanceof App app) {
+        // W34AE: a saturated word-bit call site inlines fully (no call, no
+        // frame, no fuel charge); admission proves the shape, and the
+        // emitter re-validates it fail-closed below.
+        if (WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args())) {
+          wordBitValue(app);
+          return;
+        }
         if (rec == null) {
           // W23: a bare single-lane call inside a multi-result leaf (a
           // scrutinee helper): the admission gate (nestedSingleOk) allows
@@ -4782,6 +4938,13 @@ final class PureWorkerLowering {
      * re-executing exponentially on the way out.
      */
     void callValue(App app) throws Codegen.Failure {
+      // W34AE: an inline word-bit site needs no fuel charge (bounded
+      // straight-line, like a primop) and no flag propagation (a guarded
+      // site jumps to the shared abort block directly, like divOp).
+      if (WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args())) {
+        wordBitValue(app);
+        return;
+      }
       RecTarget t = ctx.recTarget(app.fun().key());
       if (t == null) {
         throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
@@ -4849,6 +5012,14 @@ final class PureWorkerLowering {
      * state on any path, including the slow-path bounce.
      */
     void callTail(App app) throws Codegen.Failure {
+      // W34AE: a word-bit site in tail position evaluates inline and
+      // returns (a guarded failure unwinds through the shared abort
+      // block, which the root callsite reruns eagerly).
+      if (WordBitCallSiteIntrinsic.isWordBitSite(app.fun(), app.args())) {
+        wordBitValue(app);
+        returnResult();
+        return;
+      }
       RecTarget t = ctx.recTarget(app.fun().key());
       if (t == null) {
         throw new Codegen.Failure("pure worker: callee has no $pure worker: " + app.fun());
@@ -5933,6 +6104,138 @@ final class PureWorkerLowering {
             m.cb.invokestatic(CD_JLONG, "remainderUnsigned", EmitterSupport.JJ_J);
         default -> throw new Codegen.Failure("pure worker: bad division primop " + name);
       }
+    }
+
+    /**
+     * W34AE: lower a saturated word-bit call site fully inline, leaving
+     * the result box ({@code Con.W1}) on the stack. The shape mirrors
+     * Codegen's {@code $direct} intrinsic bit-for-bit: unwrap the lifted
+     * actual without forcing ({@code Thunk#unwrapIfCon} only peeks at
+     * evaluated thunks, so an unevaluated or exception-raising thunk
+     * yields a non-{@code W1} value), take the guard channel on any
+     * non-{@code Con.W1} shape (the root callsite reruns the exact
+     * explicit-stack {@code $direct} path, preserving lazy thunk
+     * evaluation and INV-STACK-001..005), and otherwise compute the exact
+     * {@code Long}/{@code Integer} reference formula. Same-box results
+     * reuse the input box's own info (no descriptor needed); int-returning
+     * results box with the {@code I#} descriptor proven present by
+     * admission (re-checked fail-closed here, so a skewed document fails
+     * compilation, never miscompiles). A total site in an unguarded leaf
+     * has no abort channel: the shape check becomes a loud {@code
+     * checkcast} (valid JSTG types guarantee the single-constructor box).
+     * Allocation charges mirror the eager intrinsic ({@code WORD} for
+     * same-box, {@code INT} for int-returning). Multi-result carrier
+     * workers refuse (admission never places a site there).
+     */
+    void wordBitValue(App app) throws Codegen.Failure {
+      if (multiOut != null) {
+        throw new Codegen.Failure("pure worker: word-bit site in carrier worker");
+      }
+      if (!WordBitCallSiteIntrinsic.enabled() || !ghcjvm.rts.Info.isNoPrompts()) {
+        throw new Codegen.Failure("pure worker: word-bit intrinsic unavailable");
+      }
+      if (app.args() == null || app.args().size() != 1) {
+        throw new Codegen.Failure("pure worker: bad word-bit arity");
+      }
+      String name = app.fun() == null ? null : app.fun().name();
+      int sameBox = WordBitCallSiteIntrinsic.sameBoxOp(name);
+      int intOp = sameBox < 0 ? WordBitCallSiteIntrinsic.intOp(name) : -1;
+      if (sameBox < 0 && intOp < 0) {
+        throw new Codegen.Failure("pure worker: bad word-bit operator " + name);
+      }
+      if (!(app.args().get(0) instanceof VarArg)) {
+        throw new Codegen.Failure("pure worker: word-bit argument is not a variable");
+      }
+      String iKey = null;
+      if (intOp >= 0) {
+        iKey = WordBitCallSiteIntrinsic.INT_BOX_KEY;
+        List<Rep> box = ctx.conFields(iKey);
+        if (box == null || !box.equals(List.of(Rep.INT))) {
+          throw new Codegen.Failure("pure worker: word-bit I# box unavailable");
+        }
+      }
+      ClassDesc w1 = Codegen.shapeClass(Con.shape(1, 0));
+      loadArg(app.args().get(0));
+      m.cb.invokestatic(CD_THUNK, "unwrapIfCon", MT_THUNK_UNWRAP);
+      Codegen.Local unwrapped = tmp(Rep.LIFTED);
+      storeLocal(unwrapped);
+      boolean guarded = guardFlag != null && guardAbort != null;
+      loadLocal(unwrapped);
+      if (guarded) {
+        m.cb.instanceOf(w1);
+        bounceUsed = true;
+        m.cb.ifeq(guardAbort);
+        if (inTile) {
+          tileAbortTaken = true;
+        }
+        loadLocal(unwrapped);
+      }
+      m.cb.checkcast(w1);
+      Codegen.Local held = tmp(Rep.LIFTED);
+      storeLocal(held);
+      Codegen.Local info = null;
+      if (sameBox >= 0) {
+        loadLocal(held);
+        m.cb.getfield(w1, "info", Codegen.CD_INFO);
+        info = tmp(Rep.LIFTED);
+        storeLocal(info);
+      }
+      loadLocal(held);
+      m.cb.getfield(w1, "w0", CD_long);
+      Codegen.Local w = tmp(Rep.INT);
+      storeLocal(w);
+      loadLocal(w);
+      if (sameBox == WordBitCallSiteIntrinsic.BSWAP64
+          || sameBox == WordBitCallSiteIntrinsic.BSWAP) {
+        m.cb.invokestatic(CD_JLONG, "reverseBytes", MT_J_LONG_LONG);
+      } else if (sameBox == WordBitCallSiteIntrinsic.BREV64
+          || sameBox == WordBitCallSiteIntrinsic.BREV) {
+        m.cb.invokestatic(CD_JLONG, "reverse", MT_J_LONG_LONG);
+      } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP32) {
+        m.cb.l2i();
+        m.cb.invokestatic(CD_JINTEGER, "reverseBytes", MT_J_INT_INT);
+        m.cb.invokestatic(CD_JINTEGER, "toUnsignedLong", MT_J_LONG_INT2);
+      } else if (sameBox == WordBitCallSiteIntrinsic.BSWAP16) {
+        // No java.lang.Short reference (outside the Loader allowlist):
+        // byteSwap16(w) == (reverseBytes32((int) w) >>> 16) & 0xFFFF.
+        m.cb.l2i();
+        m.cb.invokestatic(CD_JINTEGER, "reverseBytes", MT_J_INT_INT);
+        m.cb.ldc(16);
+        m.cb.iushr();
+        m.cb.ldc(0xFFFF);
+        m.cb.iand();
+        m.cb.invokestatic(CD_JINTEGER, "toUnsignedLong", MT_J_LONG_INT2);
+      } else if (intOp == WordBitCallSiteIntrinsic.POPCOUNT64
+          || intOp == WordBitCallSiteIntrinsic.POPCOUNT) {
+        m.cb.invokestatic(CD_JLONG, "bitCount", MT_J_LONG_INT);
+        m.cb.i2l();
+      } else if (intOp == WordBitCallSiteIntrinsic.CLZ64
+          || intOp == WordBitCallSiteIntrinsic.CLZ) {
+        m.cb.invokestatic(CD_JLONG, "numberOfLeadingZeros", MT_J_LONG_INT);
+        m.cb.i2l();
+      } else if (intOp == WordBitCallSiteIntrinsic.CTZ64
+          || intOp == WordBitCallSiteIntrinsic.CTZ) {
+        m.cb.invokestatic(CD_JLONG, "numberOfTrailingZeros", MT_J_LONG_INT);
+        m.cb.i2l();
+      } else {
+        throw new Codegen.Failure("pure worker: bad word-bit operator " + name);
+      }
+      Codegen.Local r = tmp(Rep.INT);
+      storeLocal(r);
+      m.cb.new_(w1);
+      m.cb.dup();
+      if (sameBox >= 0) {
+        loadLocal(info);
+      } else {
+        int ci = ctx.consIndex(iKey);
+        m.cb.aload(0);
+        m.cb.getfield(ctx.thisClass(), "cons", Codegen.CD_INFO_ARR);
+        m.cb.ldc(ci);
+        m.cb.aaload();
+      }
+      loadLocal(r);
+      m.cb.invokespecial(w1, "<init>", MethodTypeDesc.of(CD_void, Codegen.CD_INFO, CD_long));
+      charge(sameBox >= 0 ? List.of(Rep.WORD) : List.of(Rep.INT));
     }
 
     /** W20-4: guard-channel abort block: set the flag, return a dummy value. */

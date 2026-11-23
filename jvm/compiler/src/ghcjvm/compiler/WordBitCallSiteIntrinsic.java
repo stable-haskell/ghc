@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * Wave 32D Pillar 2: call-site classification for total unary
  * bit-manipulation functions in {@code ghc-internal:GHC.Internal.Word}.
  *
  * <p>This class owns the operator tables only (names, opcodes, lanes);
  * bytecode emission lives in {@link Codegen}, which alone can reach its
- * private frame and register helpers.
+ * private frame and register helpers. Wave 34AE adds the {@code $pure}
+ * shared site predicates plus the {@code I#} box key below ({@link
+ * PureWorkerLowering} inlines the same formulas into frameless workers;
+ * {@link Codegen} is untouched).
  *
  * <p>Two families, both saturated unary with a single lifted argument:
  * same-box ({@code Con.W1} in, {@code Con.W1} out, reusing the input box's
@@ -89,5 +95,54 @@ final class WordBitCallSiteIntrinsic {
   /** True when {@code name} is either word-bit family. */
   static boolean isWordBitOp(String name) {
     return sameBoxOp(name) >= 0 || intOp(name) >= 0;
+  }
+
+  /**
+   * Wave 34AE: the constructor identity triple all int-returning word-bit
+   * results box with. The {@code I#} box lives in {@code
+   * ghc-internal:GHC.Internal.Types} (data namespace, value name {@code
+   * I#}).
+   */
+  static final String INT_BOX_UNIT = "ghc-internal";
+  static final String INT_BOX_MODULE = "GHC.Internal.Types";
+  static final String INT_BOX_NAME = "I#";
+
+  /**
+   * Wave 34AE: canonical constructor-identity key of the {@code I#} box.
+   * JSTG identities render canonically (spec V3.1: a constructor identity
+   * is exactly {@code entity/unit/module/ns/name}, sorted by code point
+   * with no whitespace), so rendering that exact map reproduces the
+   * document's own {@code I#} key bit-for-bit whenever the frontend filed
+   * a spec-shaped identity. A frontend that files extra identity keys
+   * simply misses (the lookup below returns null) and admission declines
+   * fail-closed instead of linking the wrong constructor.
+   */
+  static final String INT_BOX_KEY = intBoxKey();
+
+  private static String intBoxKey() {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", "constructor");
+    m.put("unit", INT_BOX_UNIT);
+    m.put("module", INT_BOX_MODULE);
+    m.put("ns", "d");
+    m.put("name", INT_BOX_NAME);
+    return ghcjvm.rts.Json.render(m);
+  }
+
+  /**
+   * Wave 34AE: true for a saturated single-lifted-argument call site to a
+   * known word-bit function while the intrinsics are enabled. Shared by
+   * {@link PureWorkerLowering} admission and emission so both sides agree
+   * on the shape (which mirrors {@link Codegen}'s wrapper index: one
+   * formal, one saturated lifted actual).
+   */
+  static boolean isWordBitSite(Jstg.Ident fun, java.util.List<Jstg.Arg> args) {
+    return isKnownWordFun(fun)
+        && fun.name() != null
+        && isWordBitOp(fun.name())
+        && enabled()
+        && ghcjvm.rts.Info.isNoPrompts()
+        && args != null
+        && args.size() == 1;
   }
 }
