@@ -520,10 +520,11 @@ def split_rts_args(args: list[str]) -> tuple[list[str], list[str]]:
 
 
 def resolve_speed_args(make: dict, speed: str) -> tuple[str, list[str]]:
-    """Pick the argument list for ``--speed fast|norm`` with fallback.
+    """Pick the argument list for ``--speed fast|norm|slow`` with fallback.
 
     ``fast`` prefers ``FAST_OPTS``, then ``NORM_OPTS``, then ``SLOW_OPTS``;
-    ``norm`` prefers ``NORM_OPTS`` first. An empty list means the benchmark
+    ``norm`` prefers ``NORM_OPTS`` first; ``slow`` prefers ``SLOW_OPTS``,
+    then ``NORM_OPTS``, then ``FAST_OPTS``. An empty list means the benchmark
     takes no arguments.
     """
     order = (
@@ -533,6 +534,8 @@ def resolve_speed_args(make: dict, speed: str) -> tuple[str, list[str]]:
     )
     if speed == "norm":
         order = (order[1], order[0], order[2])
+    elif speed == "slow":
+        order = (order[2], order[1], order[0])
     for key, _label in order:
         if make.get(key):
             return key, list(make[key])
@@ -540,12 +543,13 @@ def resolve_speed_args(make: dict, speed: str) -> tuple[str, list[str]]:
 
 
 def golden_for(directory: Path, stem: str, speed: str) -> Path | None:
-    """Speed-appropriate golden stdout: ``<stem>.faststdout`` / ``<stem>.stdout``."""
-    candidates = (
-        (f"{stem}.faststdout", f"{stem}.stdout")
-        if speed == "fast"
-        else (f"{stem}.stdout", f"{stem}.faststdout")
-    )
+    """Speed-appropriate golden stdout: ``<stem>.{faststdout,stdout,slowstdout}``."""
+    if speed == "fast":
+        candidates = (f"{stem}.faststdout", f"{stem}.stdout", f"{stem}.slowstdout")
+    elif speed == "slow":
+        candidates = (f"{stem}.slowstdout", f"{stem}.stdout", f"{stem}.faststdout")
+    else:
+        candidates = (f"{stem}.stdout", f"{stem}.faststdout", f"{stem}.slowstdout")
     for name in candidates:
         path = directory / name
         if path.is_file():
@@ -559,15 +563,17 @@ def stdin_for(directory: Path, stem: str, speed: str, make: dict) -> Path | None
         explicit = directory / make["stdin_file"]
         if explicit.is_file():
             return explicit
-    fast_names = (f"{stem}.faststdin", f"{stem}.stdin")
-    norm_names = (f"{stem}.stdin", f"{stem}.faststdin")
-    names = fast_names if speed == "fast" else norm_names
+    if speed == "fast":
+        names = (f"{stem}.faststdin", f"{stem}.stdin", f"{stem}.slowstdin")
+    elif speed == "slow":
+        names = (f"{stem}.slowstdin", f"{stem}.stdin", f"{stem}.faststdin")
+    else:
+        names = (f"{stem}.stdin", f"{stem}.faststdin", f"{stem}.slowstdin")
     for name in names:
         path = directory / name
         if path.is_file():
             return path
-    slow = directory / f"{stem}.slowstdin"
-    return slow if slow.is_file() else None
+    return None
 
 
 _STDIN_TOKEN_RE = re.compile(r"[\w][\w.\-]*\.(?:faststdin|slowstdin|stdin)")
@@ -3754,8 +3760,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="comma list over imaginary,spectral,shootout,real")
     parser.add_argument("--only", default=None,
                         help="comma list of benchmark names (basename or hartel/wang)")
-    parser.add_argument("--speed", default="fast", choices=("fast", "norm"),
-                        help="FAST_OPTS (default) or NORM_OPTS with fallback")
+    parser.add_argument("--speed", default="fast", choices=("fast", "norm", "slow"),
+                        help="FAST_OPTS (default), NORM_OPTS, or SLOW_OPTS with fallback")
     # W20-6: default 3 forks so the cold fork-0 page-cache outlier cannot
     # skew the native baseline median by ~29% (median of [cold_0, warm_1,
     # warm_2] discards the cold fork). Fork counts stay explicit in every
