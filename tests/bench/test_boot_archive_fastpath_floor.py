@@ -35,9 +35,9 @@ BOOT_ARCHIVE_JAR = Path(
     "/Users/angerman/Projects/zw3rk/jvm-ghc/.build/boot-archive/"
     "boot-archive.jar"
 )
-TEMURIN_JAVAC = Path(
-    "/nix/store/p0fy6lv6h3f4sbax86n6mh08fpzw34hf-temurin-bin-25.0.3/"
-    "bin/javac"
+TEMURIN_JAVACS = (
+    Path("/nix/store/3v5vyawwnn1s0bh8162skqcjdhspkcak-temurin-bin-25.0.4/bin/javac"),
+    Path("/nix/store/p0fy6lv6h3f4sbax86n6mh08fpzw34hf-temurin-bin-25.0.3/bin/javac"),
 )
 
 # Conservative non-zero floors matching the current boot-archive build
@@ -78,6 +78,8 @@ public class FastPaths {
   static final String IMPORT_BOOT = "ghcjvm/rts/ImportBootstrap";
   static final String APPLY_BOOT = "ghcjvm/rts/ApplyBootstrap";
   static final String LINKER_BOOT = "ghcjvm/rts/LinkerCondyBootstrap";
+  // JVMS §4.4.7 Modified UTF-8: U+0000 (0xC0 0x80) + supplementary pair.
+  static final String PACKED_INFO = "packed\\u0000info\\u0000\\ud83d\\ude80";
 
   public int b0$direct() { return 1; }
   public int b1$pure() { return 2; }
@@ -92,8 +94,9 @@ public class FastPaths {
 
 def _javac() -> str | None:
     """Temurin javac path, falling back to PATH."""
-    if TEMURIN_JAVAC.is_file():
-        return str(TEMURIN_JAVAC)
+    for candidate in TEMURIN_JAVACS:
+        if candidate.is_file():
+            return str(candidate)
     return shutil.which("javac")
 
 
@@ -230,6 +233,17 @@ class SyntheticJarTests(unittest.TestCase):
             report = audit.audit_jar(jar_path)
             self.assertEqual(report["module_classes"], ["TopLevel.class"])
             self.assertEqual(len(report["methods_direct"]), 1)
+
+    def test_modified_utf8_nul_and_invalid_sequences(self) -> None:
+        _class_name, _methods, utf8s = audit.parse_classfile(
+            zipfile.ZipFile(self.jar_path).read(
+                "hs/probe/FastPaths.class"))
+        self.assertTrue(
+            any("packed\x00info\x00" in entry for entry in utf8s),
+            "Modified UTF-8 0xC0 0x80 NUL entry must decode cleanly")
+        for bad in (b"raw\x00nul", b"\xc0\x81", b"\xf0\x9f\x9a\x80", b"\xff"):
+            with self.assertRaises(audit.ClassfileError):
+                audit._decode_modified_utf8(bad)
 
 
 class BootArchiveFloorTests(unittest.TestCase):

@@ -70,6 +70,26 @@ class ClassfileError(ValueError):
     """Malformed classfile bytes."""
 
 
+def _decode_modified_utf8(raw: bytes) -> str:
+    """Decode JVMS §4.4.7 Modified UTF-8 ``CONSTANT_Utf8`` bytes.
+
+    Modified UTF-8 encodes ``U+0000`` as ``0xC0 0x80`` (forbidding raw
+    ``0x00`` bytes) and supplementary code points as two 3-byte CESU-8
+    surrogates (forbidding 4-byte ``0xF0..0xFF`` sequences).
+    """
+    if 0 in raw:
+        raise ClassfileError(
+            "invalid Utf8 entry: raw 0x00 byte forbidden in Modified UTF-8")
+    if raw and max(raw) >= 0xF0:
+        raise ClassfileError(
+            "invalid Utf8 entry: 4-byte UTF-8 sequence forbidden in Modified UTF-8")
+    try:
+        return raw.replace(b"\xc0\x80", b"\x00").decode(
+            "utf-8", errors="surrogatepass")
+    except UnicodeDecodeError as exc:
+        raise ClassfileError(f"invalid Utf8 entry: {exc}") from exc
+
+
 def parse_classfile(data: bytes) -> tuple[str, list[str], list[str]]:
     """Parse one ``.class`` file.
 
@@ -90,6 +110,7 @@ def parse_classfile(data: bytes) -> tuple[str, list[str], list[str]]:
     if cp_count < 1:
         raise ClassfileError(f"bad constant_pool_count {cp_count}")
     unpack_from = struct.unpack_from
+    find_nul = data.find
     table = _CP_SIZE
     # Index 0 is unused; longs/doubles consume an extra slot.
     utf8: dict[int, str] = {}
@@ -107,14 +128,17 @@ def parse_classfile(data: bytes) -> tuple[str, list[str], list[str]]:
                 raise ClassfileError("truncated Utf8 entry")
             length = (data[pos] << 8) | data[pos + 1]
             pos += 2
-            if pos + length > size_total:
+            end = pos + length
+            if end > size_total:
                 raise ClassfileError("truncated Utf8 bytes")
-            try:
-                text = data[pos:pos + length].decode("utf-8")
-            except UnicodeDecodeError as exc:
+            if find_nul(0, pos, end) != -1:
                 raise ClassfileError(
-                    f"invalid Utf8 entry: {exc}") from exc
-            pos += length
+                    "invalid Utf8 entry: raw 0x00 byte forbidden in Modified UTF-8")
+            try:
+                text = data[pos:end].decode("utf-8")
+            except UnicodeDecodeError:
+                text = _decode_modified_utf8(data[pos:end])
+            pos = end
             utf8[index] = text
             raw_utf8.append(text)
         elif tag < 21 and table[tag]:
