@@ -52,7 +52,9 @@ public final class MallocOps {
     // D-069/D-083: libc-heap borrows (calloc/malloc/realloc/...) free via the
     // cached libc free handle; ordinary external borrows (symbols, stubs)
     // fall through to seg.close() which refuses borrowed closes.
-    if (Boolean.getBoolean("ghcjvm.allowUserFfi") && seg.isLibcHeapBorrow()) {
+    // W34AD: pure field read first so non-borrowed frees (every plain
+    // malloc/close path) skip the synchronized system-property lookup.
+    if (seg.isLibcHeapBorrow() && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       // D-124: the lease consult and the close claim are atomic inside
       // claimCloseForLibcFree: an active lease refuses before any free, an
       // already-closed segment is an idempotent double-free no-op (libc

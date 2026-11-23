@@ -4139,6 +4139,83 @@ public final class BigNatOps {
     return r0 == 0L ? EMPTY_MAG : new long[]{r0};
   }
 
+  /**
+   * W34AD: trimmed quotient+remainder magnitudes of {@code (a1:a0) / (b1:b0)}
+   * in one division, or {@code null} on the same fallback shapes as {@link
+   * #quotMagSmall}/{@link #remMagSmall} (oversized shapes, zero divisor).
+   * Returns {@code [qm, rm]} (empty means zero) with exactly the outcomes
+   * the paired calls produce: {@code an < bn} answers {@code [0, a]},
+   * 1x1 needs one {@code divideUnsigned} plus a multiply-subtract instead
+   * of a second hardware division, 2x1 runs the quotient-limb chain once,
+   * and 2x2 runs {@link #div22} once with the {@code r = u - q*v} recovery
+   * copied verbatim from {@link #remMagSmall}. Callers that need both
+   * halves ({@code quotRem}/{@code divMod} pairs, exactness checks) halve
+   * the division work; single-need callers keep their lone leg.
+   */
+  private static long[][] quotRemMagSmall(
+      long a1, long a0, int an, long b1, long b0, int bn) {
+    if (bn <= 0 || bn > 2 || an > 2) {
+      return null;
+    }
+    if (an < bn) {
+      return new long[][]{EMPTY_MAG, dupMagSmall(a1, a0, an)};
+    }
+    if (bn == 1) {
+      if (b0 == 0L) {
+        return null;
+      }
+      if (an == 1) {
+        if (Long.compareUnsigned(a0, b0) < 0) {
+          return new long[][]{EMPTY_MAG, new long[]{a0}};
+        }
+        long q = Long.divideUnsigned(a0, b0);
+        long r = a0 - q * b0;
+        return new long[][]{
+            q == 0L ? EMPTY_MAG : new long[]{q}, r == 0L ? EMPTY_MAG : new long[]{r}};
+      }
+      long q1 = 0L;
+      long top = a1;
+      boolean twoWord = Long.compareUnsigned(a1, b0) >= 0;
+      if (twoWord) {
+        q1 = Long.divideUnsigned(a1, b0);
+        top = a1 - q1 * b0;
+      }
+      long q0 = quot128(top, a0, b0);
+      long r = a0 - q0 * b0;
+      long[] qm = twoWord ? new long[]{q0, q1} : (q0 == 0L ? EMPTY_MAG : new long[]{q0});
+      long[] rm = r == 0L ? EMPTY_MAG : new long[]{r};
+      return new long[][]{qm, rm};
+    }
+    // bn == 2, an == 2.
+    if (Long.compareUnsigned(a1, b1) < 0
+        || (a1 == b1 && Long.compareUnsigned(a0, b0) < 0)) {
+      return new long[][]{EMPTY_MAG, dupMagSmall(a1, a0, an)};
+    }
+    long q = div22(a1, a0, b1, b0);
+    // r = u - q*v, exact (div22 is exact, so q*v <= u), in pure longs
+    // (verbatim copy of the remMagSmall recovery, including its
+    // unreachable-null guard so outcomes cannot diverge).
+    long p0 = q * b0;
+    long p0h = Math.unsignedMultiplyHigh(q, b0);
+    long p1l = q * b1;
+    long p1h = Math.unsignedMultiplyHigh(q, b1);
+    long pmid = p0h + p1l;
+    long carry = Long.compareUnsigned(pmid, p0h) < 0 ? 1L : 0L;
+    if (p1h + carry != 0L) {
+      return null; // Unreachable: exact q keeps q*v below 2^128.
+    }
+    long r0 = a0 - p0;
+    long bor = Long.compareUnsigned(a0, p0) < 0 ? 1L : 0L;
+    long r1 = a1 - pmid - bor;
+    long[] rm;
+    if (r1 != 0L) {
+      rm = new long[]{r0, r1};
+    } else {
+      rm = r0 == 0L ? EMPTY_MAG : new long[]{r0};
+    }
+    return new long[][]{q == 0L ? EMPTY_MAG : new long[]{q}, rm};
+  }
+
   /** W26B: exact-size copy of a trimmed ≤2-limb magnitude (u < v leg). */
   private static long[] dupMagSmall(long a1, long a0, int an) {
     if (an >= 2) {
@@ -4168,12 +4245,13 @@ public final class BigNatOps {
     long a1 = ue > 1 ? u[1] : 0L;
     long a0 = ue > 0 ? u[0] : 0L;
     long b1 = ve > 1 ? v[1] : 0L;
-    long[] qm = quotMagSmall(a1, a0, ue, b1, v[0], ve);
-    long[] rm = remMagSmall(a1, a0, ue, b1, v[0], ve);
-    if (qm == null || rm == null || rm.length != 0) {
+    // W34AD: one combined division (callers are always exact here, so the
+    // remainder check below never wastes a quotient computation).
+    long[][] qr = quotRemMagSmall(a1, a0, ue, b1, v[0], ve);
+    if (qr == null || qr[1].length != 0) {
       return null;
     }
-    return qm;
+    return qr[0];
   }
 
   /** W26B: small magnitude plus one (the flooring quotient adjustment). */
@@ -4476,13 +4554,13 @@ public final class BigNatOps {
     int ae = effLen(av, nLimbs(av));
     int be = effLen(bv, nLimbs(bv));
     if (ae >= 1 && ae <= 2 && be >= 1 && be <= 2) {
-      long[] qm = quotMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
+      // W34AD: one combined division instead of a quotient pass plus a
+      // remainder pass (the pair op always needs both halves).
+      long[][] qr = quotRemMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
           be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
-      long[] rm = remMagSmall(ae > 1 ? av.readInt64(8) : 0L, av.readInt64(0), ae,
-          be > 1 ? bv.readInt64(8) : 0L, bv.readInt64(0), be);
-      if (qm != null && rm != null) {
-        f.r[0] = pack(qm, qm.length);
-        f.r[1] = rm.length == 0 ? ZERO : pack(rm, rm.length);
+      if (qr != null) {
+        f.r[0] = pack(qr[0], qr[0].length);
+        f.r[1] = qr[1].length == 0 ? ZERO : pack(qr[1], qr[1].length);
         return true;
       }
     }
@@ -7070,12 +7148,35 @@ public final class BigNatOps {
     if (an < 0 || bn < 0) {
       return null;
     }
-    long[] qm = quotMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an,
-        scalarLimb(b, 1), scalarLimb(b, 0), bn);
-    long[] rm = remMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an,
-        scalarLimb(b, 1), scalarLimb(b, 0), bn);
-    if (qm == null || rm == null) {
-      return null;
+    // W34AD: extract each limb once and divide once. A pair need takes the
+    // combined quotient+remainder; a single need keeps its lone leg, so a
+    // rem-only mod never pays for quotient digits it discards (truncation
+    // couples neither half, so lone legs are exact here).
+    long a1 = scalarLimb(a, 1);
+    long a0 = scalarLimb(a, 0);
+    long b1 = scalarLimb(b, 1);
+    long b0 = scalarLimb(b, 0);
+    long[] qm;
+    long[] rm;
+    if (need == (NEED_Q | NEED_R)) {
+      long[][] qr = quotRemMagSmall(a1, a0, an, b1, b0, bn);
+      if (qr == null) {
+        return null;
+      }
+      qm = qr[0];
+      rm = qr[1];
+    } else if ((need & NEED_Q) != 0) {
+      qm = quotMagSmall(a1, a0, an, b1, b0, bn);
+      rm = EMPTY_MAG;
+      if (qm == null) {
+        return null;
+      }
+    } else {
+      rm = remMagSmall(a1, a0, an, b1, b0, bn);
+      qm = EMPTY_MAG;
+      if (rm == null) {
+        return null;
+      }
     }
     int qs = qm.length == 0 ? 0 : (aSign == bSign ? 1 : -1);
     int rs = rm.length == 0 ? 0 : aSign;
@@ -7103,12 +7204,29 @@ public final class BigNatOps {
     if (an < 0 || bn < 0) {
       return null;
     }
+    // W34AD: divide once. The quotient need always pairs with the
+    // remainder-emptiness the floor branch tests, so it takes the combined
+    // division; a rem-only need adjusts from mb/rm alone and keeps its
+    // lone leg, never paying for discarded quotient digits.
     long b1 = scalarLimb(b, 1);
     long b0 = scalarLimb(b, 0);
-    long[] qm = quotMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an, b1, b0, bn);
-    long[] rm = remMagSmall(scalarLimb(a, 1), scalarLimb(a, 0), an, b1, b0, bn);
-    if (qm == null || rm == null) {
-      return null;
+    long a1 = scalarLimb(a, 1);
+    long a0 = scalarLimb(a, 0);
+    long[] qm;
+    long[] rm;
+    if ((need & NEED_Q) != 0) {
+      long[][] qr = quotRemMagSmall(a1, a0, an, b1, b0, bn);
+      if (qr == null) {
+        return null;
+      }
+      qm = qr[0];
+      rm = qr[1];
+    } else {
+      rm = remMagSmall(a1, a0, an, b1, b0, bn);
+      qm = EMPTY_MAG;
+      if (rm == null) {
+        return null;
+      }
     }
     int qs;
     int rs;
@@ -7231,10 +7349,30 @@ public final class BigNatOps {
     } else {
       return null;
     }
-    long[] qm = quotMagSmall(a1, a0, an, b1, b0, bn);
-    long[] rm = remMagSmall(a1, a0, an, b1, b0, bn);
-    if (qm == null || rm == null) {
-      return null;
+    // W34AD: divide once. Unsigned division couples neither half, so a
+    // pair need takes the combined division while a single need keeps its
+    // lone leg.
+    long[] qm;
+    long[] rm;
+    if (need == (NEED_Q | NEED_R)) {
+      long[][] qr = quotRemMagSmall(a1, a0, an, b1, b0, bn);
+      if (qr == null) {
+        return null;
+      }
+      qm = qr[0];
+      rm = qr[1];
+    } else if ((need & NEED_Q) != 0) {
+      qm = quotMagSmall(a1, a0, an, b1, b0, bn);
+      rm = EMPTY_MAG;
+      if (qm == null) {
+        return null;
+      }
+    } else {
+      rm = remMagSmall(a1, a0, an, b1, b0, bn);
+      qm = EMPTY_MAG;
+      if (rm == null) {
+        return null;
+      }
     }
     Con q = (need & NEED_Q) != 0 ? packUnsignedLimbs(f, qm, infoNS, infoNB) : null;
     Con r = (need & NEED_R) != 0 ? packUnsignedLimbs(f, rm, infoNS, infoNB) : null;

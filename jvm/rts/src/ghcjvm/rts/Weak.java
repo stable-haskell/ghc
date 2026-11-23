@@ -561,8 +561,10 @@ public final class Weak {
     if (!(env instanceof Addr earg)) {
       return f.fault("REFUSED: addCFinalizerToWeak# env pointer is not an Addr");
     }
+    // W34AD: test the pure field read first so PURE-address finalizers (every
+    // no-libdw attach) skip the synchronized system-property lookup below.
     boolean userNativeCFin =
-        Boolean.getBoolean("ghcjvm.allowUserFfi") && fn.profile() == Addr.Profile.NATIVE;
+        fn.profile() == Addr.Profile.NATIVE && Boolean.getBoolean("ghcjvm.allowUserFfi");
     if (!isPoolRelease(fn) && !isBacktraceFree(fn) && !userNativeCFin) {
       return f.fault("REFUSED: addCFinalizerToWeak# unknown function address"
           + " (only the two no-libdw finalizers)");
@@ -705,7 +707,9 @@ public final class Weak {
   static void runCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
       try {
-        if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile() == Addr.Profile.NATIVE) {
+        // W34AD: pure field read first (see addC).
+        if (c.fp.profile() == Addr.Profile.NATIVE
+            && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
           MallocOps.invokeCFinalizer(c.fp, c.ptr, c.flag, c.env);
           continue;
         }
@@ -737,7 +741,9 @@ public final class Weak {
    */
   static void validateCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
-      if (Boolean.getBoolean("ghcjvm.allowUserFfi") && c.fp.profile() == Addr.Profile.NATIVE) {
+      // W34AD: pure field read first (see addC).
+      if (c.fp.profile() == Addr.Profile.NATIVE
+          && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
         continue;
       }
       if (c.flag != 0) {
