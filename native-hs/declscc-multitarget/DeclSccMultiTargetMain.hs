@@ -1,0 +1,220 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @ghc-declscc-build@: DeclSCC unit-wide frontend to six real
+-- pure-Haskell binary targets.
+--
+-- Reads one Haskell unit (possibly several @.hs@ files; cross-file
+-- cycles form one 'DeclSCC' with zero @.hs-boot@ files), lowers it
+-- with 'DeclSccToMstg.compileDeclUnit', and fans out to all six
+-- binary targets through the real backend emitters: JVM @.jar@
+-- ('MstgToJvmClass'), CIL @.dll@ ('MstgToCilDll'), WasmGC @.wasm@
+-- ('MstgToWasmGc'), Mach-O @MH_EXECUTE@ ('MstgToArm64Atoms' plus
+-- 'MachOWriter'), ELF64 @EM_X86_64@ ('MstgToX86_64Atoms' plus
+-- 'X86_64ImageEmit'), and ELF64 @EM_RISCV@ ('MstgToRv64Atoms' plus
+-- 'Rv64ElfEmit'). Zero @.hs-boot@, zero external @clang@\/@javac@\/
+-- @python@: every byte is produced by linked-in Haskell code.
+--
+-- Build (from the worktree root):
+--
+-- @
+-- ghc --make -O1 -Wall -Werror -threaded \\
+--   -package base -package bytestring -package containers \\
+--   -package directory -package filepath \\
+--   -inative-hs\/declscc-multitarget -inative-hs\/decl-scc-frontend \\
+--   -inative-hs\/mstg-ir -inative-hs\/jstg-ast -inative-hs\/jstg-cas \\
+--   -inative-hs\/mstg-backend-bridge -inative-hs\/cil-writer \\
+--   -inative-hs\/classfile-writer -inative-hs\/wasmgc-writer \\
+--   -inative-hs\/image-writer -inative-hs\/x86_64-codegen \\
+--   -inative-hs\/riscv64-codegen \\
+--   -main-is Main native-hs\/declscc-multitarget\/DeclSccMultiTargetMain.hs \\
+--   -o bin\/ghc-declscc-build
+-- @
+module Main (main) where
+
+import qualified Data.ByteString as BS
+import Data.List (intercalate)
+import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Environment (getArgs)
+import System.Exit (die)
+import System.FilePath ((</>), (<.>))
+
+import DeclSccTargets
+  ( Target (..)
+  , allTargets
+  , emitTargetBytes
+  , parseTarget
+  , targetFileExt
+  , targetName
+  , topNames
+  )
+import DeclSccToMstg
+  ( DeclUnit (..)
+  , SccWork (..)
+  , compileDeclUnit
+  )
+import MstgAst (MstgModule (..))
+
+-- ------------------------------------------------------------ options
+
+data Options = Options
+  { oEntry :: String
+  , oTargets :: [Target]
+  , oCasDir :: FilePath
+  , oReuseAbi :: Bool
+  , oRegenCodegen :: Bool
+  , oJobs :: Int
+  , oOut :: Maybe FilePath
+  , oInputs :: [FilePath]
+  } deriving (Eq, Show)
+
+defaultOptions :: Options
+defaultOptions = Options
+  { oEntry = "main"
+  , oTargets = [TJvmJar]
+  , oCasDir = ".cas-declscc"
+  , oReuseAbi = False
+  , oRegenCodegen = False
+  , oJobs = 1
+  , oOut = Nothing
+  , oInputs = []
+  }
+
+usage :: String
+usage = unlines
+  [ "ghc-declscc-build: DeclSCC unit frontend to six binary targets"
+  , "usage: ghc-declscc-build --entry <name> --target <t> [--cas-dir <dir>]"
+  , "         [--reuse-abi] [--regen-codegen] [--jobs N] -o <out> <inputs...>"
+  , "  --entry <name>   exported closure to use as the program entry (default: main)"
+  , "  --target <t>     jvm-jar|cil-dll|wasmgc|darwin-arm64|linux-x86_64|linux-rv64|all"
+  , "                   (repeatable; default: jvm-jar)"
+  , "  --cas-dir <dir>  content-address cache directory (default: .cas-declscc)"
+  , "  --reuse-abi      reuse cached target bytes when per-SCC H_sem/H_mstg match"
+  , "  --regen-codegen  ignore the cache, re-emit every target, refresh the cache"
+  , "  --jobs N         frontend worker count, passed to compileDeclUnit (default: 1)"
+  , "  -o <out>         single target: output file; --target all: output directory"
+  ]
+
+parseArgs :: [String] -> Either String Options
+parseArgs = go defaultOptions
+  where
+    go opts [] = Right opts
+    go _ ["-o"] = Left "missing output path after -o"
+    go opts ("-o" : path : rest) = go (opts {oOut = Just path}) rest
+    go opts ("--entry" : name : rest) = go (opts {oEntry = name}) rest
+    go opts ("--cas-dir" : dir : rest) = go (opts {oCasDir = dir}) rest
+    go opts ("--jobs" : n : rest) = case reads n of
+      [(k, "")] | k >= 1 -> go (opts {oJobs = k}) rest
+      _ -> Left ("bad --jobs value: " ++ n ++ " (want a positive integer)")
+    go opts ("--reuse-abi" : rest) = go (opts {oReuseAbi = True}) rest
+    go opts ("--regen-codegen" : rest) = go (opts {oRegenCodegen = True}) rest
+    go opts ("--target" : name : rest)
+      | name == "all" = go (opts {oTargets = allTargets}) rest
+      | otherwise = case parseTarget name of
+          Right t -> go (opts {oTargets = oTargets opts ++ [t]}) rest
+          Left err -> Left err
+    go opts (flag : rest) = case break (== '=') flag of
+      ("--target", '=' : name)
+        | name == "all" -> go (opts {oTargets = allTargets}) rest
+        | otherwise -> case parseTarget name of
+            Right t -> go (opts {oTargets = oTargets opts ++ [t]}) rest
+            Left err -> Left err
+      ("--entry", '=' : name) -> go (opts {oEntry = name}) rest
+      ("--cas-dir", '=' : dir) -> go (opts {oCasDir = dir}) rest
+      ("--jobs", '=' : n) -> case go opts ["--jobs", n] of
+        Right optsNext -> go optsNext rest
+        Left err -> Left err
+      _ | take 1 flag == "-" -> Left ("unknown flag: " ++ flag ++ "\n" ++ usage)
+        | otherwise -> go (opts {oInputs = oInputs opts ++ [flag]}) rest
+
+-- ------------------------------------------------------------ CAS
+
+-- | Shared real emission ('DeclSccTargets.emitTargetBytes'): the CLI and
+-- the end-to-end check lower through the identical backend pipeline.
+emitTarget :: Target -> String -> MstgModule -> Either String BS.ByteString
+emitTarget = emitTargetBytes
+
+-- | Content fingerprint: entry plus every per-SCC H_sem\/H_mstg hash.
+fingerprint :: String -> Target -> DeclUnit -> String
+fingerprint entry target unit = unlines
+  ( ("entry=" ++ entry)
+  : ("target=" ++ targetName target)
+  : [ swKey w ++ " " ++ swHsem w ++ " " ++ swHmstg w | w <- duSccWork unit ]
+  )
+
+casKeyPath :: FilePath -> Target -> FilePath
+casKeyPath dir target = dir </> targetName target <.> "key"
+
+casBinPath :: FilePath -> Target -> FilePath
+casBinPath dir target = dir </> targetName target <.> "bin"
+
+-- | Emit one target, reusing cached bytes when '--reuse-abi' holds and
+-- the fingerprint matches. Returns the bytes plus a cache-note.
+buildOne
+  :: Options -> DeclUnit -> MstgModule -> Target
+  -> IO (Either String (BS.ByteString, String))
+buildOne opts unit mm target = do
+  let key = fingerprint (oEntry opts) target unit
+      kp = casKeyPath (oCasDir opts) target
+      bp = casBinPath (oCasDir opts) target
+  cached <-
+    if oReuseAbi opts && not (oRegenCodegen opts)
+      then do
+        keyHit <- doesFileExist kp
+        binHit <- doesFileExist bp
+        if keyHit && binHit
+          then do
+            old <- readFile kp
+            if old == key then fmap Just (BS.readFile bp) else return Nothing
+          else return Nothing
+      else return Nothing
+  case cached of
+    Just bs -> return (Right (bs, "reused-cas"))
+    Nothing -> case emitTarget target (oEntry opts) mm of
+      Left err -> return (Left err)
+      Right bs -> do
+        writeFile kp key
+        BS.writeFile bp bs
+        return (Right (bs, "emitted"))
+
+-- ------------------------------------------------------------ main
+
+main :: IO ()
+main = do
+  argv <- getArgs
+  opts <- case parseArgs argv of
+    Left err -> die err
+    Right opts -> return opts
+  out <- case oOut opts of
+    Nothing -> die ("missing -o <out>\n" ++ usage)
+    Just path -> return path
+  if null (oInputs opts)
+    then die ("no input files\n" ++ usage)
+    else return ()
+  if null (oEntry opts)
+    then die "empty --entry name"
+    else return ()
+  files <- mapM (\path -> fmap ((,) path) (readFile path)) (oInputs opts)
+  unit <- compileDeclUnit (oJobs opts) files >>= \caseResult ->
+    case caseResult of
+      Left err -> die ("declscc: " ++ err)
+      Right unit -> return unit
+  let mm = duModule unit
+  if oEntry opts `elem` topNames mm
+    then return ()
+    else die ("declscc: unknown entry: " ++ oEntry opts
+      ++ " (top-level: " ++ intercalate ", " (topNames mm) ++ ")")
+  createDirectoryIfMissing True (oCasDir opts)
+  let multi = length (oTargets opts) > 1
+  if multi then createDirectoryIfMissing True out else return ()
+  results <- mapM (buildOne opts unit mm) (oTargets opts)
+  case sequence results of
+    Left err -> die ("declscc: " ++ err)
+    Right outputs -> mapM_ (writeOne out multi (oEntry opts)) (zip (oTargets opts) outputs)
+  where
+    writeOne :: FilePath -> Bool -> String -> (Target, (BS.ByteString, String)) -> IO ()
+    writeOne out multi entry (target, (bs, note)) = do
+      let path
+            | multi = out </> (entry ++ "-" ++ targetName target <.> targetFileExt target)
+            | otherwise = out
+      BS.writeFile path bs
+      putStrLn (targetName target ++ ": " ++ show (BS.length bs)
+        ++ " bytes " ++ note ++ " -> " ++ path)
