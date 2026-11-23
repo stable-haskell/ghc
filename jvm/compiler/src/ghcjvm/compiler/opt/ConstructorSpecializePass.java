@@ -325,6 +325,9 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (out != null) {
         return out;
       }
+      if (!isSpecializeTargetAlts(cur.alts())) {
+        return cur;
+      }
       out = tryCaseFloat(ctx, c, cur);
       if (out != null) {
         return out;
@@ -403,6 +406,96 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static boolean hasSingleBoxedResult(Closure cl) {
     return cl.typeReps() == null
         || (cl.typeReps().size() == 1 && isBoxedRep(cl.typeReps().get(0)));
+  }
+
+  /**
+   * Restrict case-float, case-into-let, and scrutinee-inline to multi-arm sum
+   * dispatches (e.g. {@code Either}, {@code Maybe}, {@code List}) and
+   * multi-field product unpacks (e.g. {@code (,)}, {@code (,,)}). Single-field
+   * scalar unboxings ({@code I#}, {@code W64#}, ...) and default-only WHNF
+   * {@code seq} cases must stay untouched so worker/wrapper and {@code NOINLINE}
+   * boundaries ({@code word-bitops:wrapper}, {@code tak}, {@code nqueens}) are
+   * never bloated or defeated.
+   */
+  private static boolean isSpecializeTargetAlts(List<Alt> alts) {
+    int dataCount = 0;
+    int maxBinders = 0;
+    for (Alt a : alts) {
+      if ("data".equals(a.c()) && a.con() != null) {
+        dataCount++;
+        if (a.binders().size() > maxBinders) {
+          maxBinders = a.binders().size();
+        }
+      }
+    }
+    return dataCount >= 2 || (dataCount == 1 && maxBinders >= 2);
+  }
+
+  private static Set<String> dataAltConKeys(List<Alt> alts) {
+    Set<String> out = new HashSet<>();
+    for (Alt a : alts) {
+      if ("data".equals(a.c()) && a.con() != null) {
+        out.add(a.con().key());
+      }
+    }
+    return out;
+  }
+
+  private static boolean bodyBuildsAnyCon(Expr e, Set<String> targetCons) {
+    if (e instanceof ConE ce) {
+      return ce.con() != null && targetCons.contains(ce.con().key());
+    }
+    if (e instanceof CaseE ce) {
+      for (Alt a : ce.alts()) {
+        if (bodyBuildsAnyCon(a.rhs(), targetCons)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof ConRhs cr && cr.con() != null
+            && targetCons.contains(cr.con().key())) {
+          return true;
+        }
+        if (b.rhs() instanceof Closure cl && cl.args().isEmpty()
+            && bodyBuildsAnyCon(cl.body(), targetCons)) {
+          return true;
+        }
+      }
+      return bodyBuildsAnyCon(l.body(), targetCons);
+    }
+    if (e instanceof TickE t) {
+      return bodyBuildsAnyCon(t.body(), targetCons);
+    }
+    return false;
+  }
+
+  private static boolean bodyHasBoxedAlgCon(Ctx ctxC, Expr e) {
+    if (e instanceof ConE ce) {
+      return isBoxedAlgCon(ctxC, ce.con());
+    }
+    if (e instanceof CaseE ce) {
+      for (Alt a : ce.alts()) {
+        if (bodyHasBoxedAlgCon(ctxC, a.rhs())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof ConRhs cr && isBoxedAlgCon(ctxC, cr.con())) {
+          return true;
+        }
+      }
+      return bodyHasBoxedAlgCon(ctxC, l.body());
+    }
+    if (e instanceof TickE t) {
+      return bodyHasBoxedAlgCon(ctxC, t.body());
+    }
+    return false;
   }
 
   /**
@@ -774,6 +867,7 @@ public final class ConstructorSpecializePass implements JstgPass {
         && hasSingleBoxedResult(c)
         && !containsTick(c.body())
         && nodeCount(c.body(), MAX_SAT_NODES + 1) <= MAX_SAT_NODES
+        && bodyHasBoxedAlgCon(ctxC, c.body())
         && !selfRefers(c.body(), b.binder().id().key())) {
       Map<String, Ident> ren = new HashMap<>();
       for (Ident f : c.free()) {
@@ -983,6 +1077,10 @@ public final class ConstructorSpecializePass implements JstgPass {
       return null;
     }
     if (selfRefers(cl.body(), app.fun().key())) {
+      return null;
+    }
+    Set<String> targetCons = dataAltConKeys(ce.alts());
+    if (targetCons.isEmpty() || !bodyBuildsAnyCon(cl.body(), targetCons)) {
       return null;
     }
     FreshClosure fresh = freshenClosure(c, cl);
