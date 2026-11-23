@@ -272,11 +272,12 @@ normalizeAltOrder mm = mm {mstgItems = map normItem (mstgItems mm)}
 
 -- | Rewrite the named entry when it is a 0-argument closure whose
 -- result position case-returns a boxed @I#@: the unwrapping pushes
--- through result cases, @let@\/tick wrappers and a direct @I#@
--- construction, and every unwrapped arm becomes the bare @arg@ with
--- the binder and result reps reset to @int@. Total and fail-soft: any
--- other shape is returned unchanged (prune and the backends then fail
--- closed with their honest errors).
+-- through result cases, @let@\/tick\/charge wrappers and a direct @I#@
+-- construction (base-subset @MCon@ or optimizer @MAllocCon@ spelling),
+-- and every unwrapped arm becomes the bare @arg@ with the binder and
+-- result reps reset to @int@. Total and fail-soft: any other shape is
+-- returned unchanged (prune and the backends then fail closed with
+-- their honest errors).
 --
 -- Rationale: GHC rejects top-level unlifted bindings, so real Haskell
 -- sources can only offer @entry :: Int = I# \<unboxed kernel\>@, which
@@ -284,6 +285,10 @@ normalizeAltOrder mm = mm {mstgItems = map normItem (mstgItems mm)}
 -- invokes the entry as an integer-returning function, and 'MstgEval'
 -- agrees on the unboxed value, so the pipeline performs exactly this
 -- one unwrapping. @I#@ is pure boxing: dropping it preserves the value.
+-- 'MChargeBytes' is transparent cost accounting ('MstgEval' sees through
+-- it, every backend compiles the body), so it is preserved around the
+-- unwrapped body; @MAllocCon@ is the optimizer's spelling of the same
+-- direct construction 'MCon'.
 unboxIntEntry :: String -> MstgModule -> MstgModule
 unboxIntEntry entry mm = case entryBinders of
   [target] -> mm {mstgItems = map (unboxItem target) (mstgItems mm)}
@@ -319,7 +324,10 @@ unboxIntEntry entry mm = case entryBinders of
       MLet rec binds body -> MLet rec binds <$> unboxResult body
       MLetNoEscape rec binds body -> MLetNoEscape rec binds <$> unboxResult body
       MTick s body -> MTick s <$> unboxResult body
+      MChargeBytes n body -> MChargeBytes n <$> unboxResult body
       MCon con [arg]
+        | miName con == "I#" -> Just (argToExpr arg)
+      MAllocCon _ con [arg]
         | miName con == "I#" -> Just (argToExpr arg)
       _ -> Nothing
     unboxArmResult (MstgAlt con bs body) = MstgAlt con bs <$> unboxResult body

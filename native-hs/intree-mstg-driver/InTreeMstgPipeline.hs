@@ -1,0 +1,954 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE LambdaCase #-}
+-- | In-tree unified MSTG 3.0 pipeline (@native-hs/intree-mstg-driver@).
+--
+-- The complete pure-Haskell @GHC -> StgToMstg -> MstgOpt -> Multi-Backend@
+-- driver pipeline that the @MstgPlugin@ hook feeds in-process:
+--
+-- * 'compileHsToMstg' drives the pinned GHC 9.14 over @.hs@ sources
+--   through Parse\/Rename\/Typecheck\/Desugar\/SimplCore\/CorePrep\/
+--   CoreToStg\/stg2stg (unarise), captures codegen-input STG with
+--   'GhcJvm.Frontend.MstgPlugin.installMstgStgHook' (zero JSON
+--   intermediate file), and lowers every module in memory with
+--   'StgToMstg.exportMstgModule', then the 6-pass 'MstgOpt' pipeline.
+--   GHC writes its own @.hi@ files into owned scratch; this module
+--   writes the @.bmstg@ interface summaries (optimized MSTG plus the
+--   ABI @interface@ header) beside them.
+-- * 'loadIrModule' resumes from @.mstg@ \/ @-x mstg@, @.bmstg@ \/
+--   @-x bmstg@, and backwards-compatible @.jstg@ \/ @-x jstg@ inputs.
+-- * 'mergeForLink' merges multi-module packages (@LibA -> LibB -> Main@)
+--   into one closed module (entry-unboxed, entry-pruned, top-unique).
+-- * 'emitJarBytes' \/ 'emitDllBytes' \/ 'emitWasmBytes' \/ 'emitBcBytes'
+--   lower the merged module in memory to runnable @ClassFile v69@ @.jar@
+--   ('MstgToJvmClass' + manifest assembly), verified @PE32+@ @.dll@
+--   ('MstgToCilDll'), @WasmGC@ @.wasm@ ('MstgToWasmGc'), and LLVM
+--   @.bc@ ('MstgToLlvmBitcode').
+--
+-- Zero subprocesses, zero @java@\/@python@ at compile time
+-- ('INV-COMP-006'): the only 'IO' is file reads\/writes and the GHC API
+-- session itself.
+module InTreeMstgPipeline
+  ( InTreeTarget (..)
+  , parseInTreeTarget
+  , targetProfileOf
+  , InTreeConfig (..)
+  , defaultInTreeConfig
+  , CompiledModule (..)
+  , compileHsToMstg
+  , writeMstgOutputs
+  , loadIrModule
+  , applyOptPasses
+  , mergeForLink
+  , emitJarBytes
+  , emitDllBytes
+  , emitWasmBytes
+  , emitBcBytes
+  , verifyCommuteModule
+  , addIfaceHash
+  , resolveEntryName
+  , defaultLinkEntry
+  ) where
+
+import Control.Exception (SomeException, try)
+import Control.Monad (filterM, forM, forM_, unless, when)
+import Control.Monad.IO.Class (liftIO)
+import Data.IORef (newIORef, readIORef, modifyIORef')
+import Data.List (group, intercalate, isInfixOf, isSuffixOf, sort)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import qualified Data.ByteString as BS
+import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+
+import qualified GHC as G
+import GHC.Driver.Backend (backendName)
+import GHC.Driver.Backend.Internal (BackendName (..))
+import GHC.Driver.Env (hsc_HUG, hsc_logger)
+import GHC.Driver.Monad (getSession)
+import qualified GHC.Driver.Make as Make
+import GHC.Driver.Messager (Messager, batchMsg)
+import GHC.Driver.Session
+  ( DynFlags (..)
+  , GeneralFlag (..)
+  , ParMakeCount (..)
+  , gopt
+  , gopt_set
+  , isNoLink
+  , xopt
+  )
+import qualified GHC.LanguageExtensions.Type as LangExt
+import GHC.Platform.Ways (Way (..), hasWay)
+import GHC.Types.SourceFile (HscSource (..))
+import GHC.Types.Unique.Supply (initUniqSupply)
+import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
+import GHC.Unit.Home.ModInfo (hm_iface)
+import GHC.Unit.Module (Module, mkModule, moduleName, moduleNameString, moduleUnit)
+import GHC.Unit.Module.Graph (mgModSummaries)
+import GHC.Unit.Module.ModIface (mi_mod_hash)
+import GHC.Unit.Module.ModSummary (ms_home_imps, ms_hsc_src, ms_hspp_opts, ms_mod, ms_mod_name)
+import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
+import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.SourceError (throwErrors)
+import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Utils.TmpFs (TempDir (..))
+
+import GhcJvm.Frontend.Export (ExportInput (..), exportModule)
+import qualified GhcJvm.Frontend.Json as FJ
+import GhcJvm.Frontend.MstgPlugin
+  ( MstgPluginOptions (..)
+  , StgHookHandler (..)
+  , StgHookInput (..)
+  , defaultMstgPluginOptions
+  , installMstgStgHook
+  , mstgPluginVersion
+  )
+import Jstg.Ast (bootArchiveAstEnvelope, readAstDocWithEnvelope)
+import Jstg.Json (JVal (..), parseJson)
+import LlvmBitcodeWriter (encodeModule)
+import MstgAst
+  ( MstgAlt (..)
+  , MstgAltCon (..)
+  , MstgAltType (..)
+  , MstgBind (..)
+  , MstgBinder (..)
+  , MstgExpr (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgModule (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  , TargetProfile
+  , clr10Profile
+  , freeVarsExprSet
+  , jvm25Profile
+  , llvmPhaseBProfile
+  , wasmGcProfile
+  )
+import MstgBridge (fromJstgDoc, toJstgDoc)
+import MstgCodec (freezeBinary, freezeText)
+import MstgDriverPipeline (decodeDriverInput, resolveInputFormat, resolvePasses)
+import MstgLint (LintError (..), lintModule)
+import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgToCilDll (mstgToDll)
+import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
+import MstgToLlvmBitcode (lowerDocWith)
+import MstgToWasmGc (compileModule)
+import StgMultiTargetPipeline
+  ( checkUniqueTopNames
+  , mergeMstgModules
+  , normalizeAltOrder
+  , pruneDeadFromEntry
+  , unboxIntEntry
+  )
+import StgToMstg (StgInput (..), exportMstgModule)
+import WasmGcBinaryWriter (writeWasm)
+import WasmGcVerifier (verifyWasmGcBytes)
+
+-- ---------------------------------------------------------------------------
+-- Targets and configuration
+-- ---------------------------------------------------------------------------
+
+-- | The four managed link targets of the in-tree driver.
+data InTreeTarget
+  = TargetJvm25
+  | TargetClr10
+  | TargetWasmGc
+  | TargetLlvmPhaseB
+  deriving (Eq, Show, Enum, Bounded)
+
+-- | Parse a @--target@ spelling (fail closed; never silently default).
+parseInTreeTarget :: String -> Either String InTreeTarget
+parseInTreeTarget name = case name of
+  "jvm25" -> Right TargetJvm25
+  "jvm" -> Right TargetJvm25
+  "clr10" -> Right TargetClr10
+  "clr" -> Right TargetClr10
+  "wasmgc" -> Right TargetWasmGc
+  "llvm-phaseB" -> Right TargetLlvmPhaseB
+  "llvm" -> Right TargetLlvmPhaseB
+  _ -> Left ("unknown --target: " ++ name ++ " (want jvm25|clr10|wasmgc|llvm-phaseB)")
+
+-- | Optimizer profile per target.
+targetProfileOf :: InTreeTarget -> TargetProfile
+targetProfileOf TargetJvm25 = jvm25Profile
+targetProfileOf TargetClr10 = clr10Profile
+targetProfileOf TargetWasmGc = wasmGcProfile
+targetProfileOf TargetLlvmPhaseB = llvmPhaseBProfile
+
+-- | In-tree pipeline configuration.
+data InTreeConfig = InTreeConfig
+  { itcTarget :: InTreeTarget
+  , itcEntry :: String
+  , itcOptPasses :: Maybe [String]
+  -- ^ 'Nothing' = default 6-pass pipeline; @Just ps@ = exactly @ps@
+  -- (possibly @[]@ for zero passes).
+  , itcLint :: Bool
+  , itcVerifyCommute :: Bool
+  , itcLibdir :: Maybe FilePath
+  , itcGhcArgs :: [String]
+  -- ^ Extra GHC arguments (@-O1@, @-i@ dirs, defines). @-no-link@ is
+  -- always added by the driver.
+  , itcWorkDir :: FilePath
+  -- ^ Owned scratch root for GHC artifacts (@.hi@) and outputs.
+  , itcPluginOpts :: MstgPluginOptions
+  } deriving (Eq, Show)
+
+-- | Defaults: @jvm25@ target, @main@ entry, default pipeline, lint and
+-- commute verification on.
+defaultInTreeConfig :: FilePath -> InTreeConfig
+defaultInTreeConfig workDir = InTreeConfig
+  { itcTarget = TargetJvm25
+  , itcEntry = "main"
+  , itcOptPasses = Nothing
+  , itcLint = True
+  , itcVerifyCommute = True
+  , itcLibdir = Nothing
+  , itcGhcArgs = ["-O1"]
+  , itcWorkDir = workDir
+  , itcPluginOpts = defaultMstgPluginOptions
+  }
+
+-- | One compiled home module: pre-optimization ('cmDirect') and
+-- post-optimization ('cmOptimized') MSTG plus the ABI interface summary
+-- (own @.hi@ hash and sorted home-import hashes, mirroring the
+-- @ghc-jvm-frontend@ post-load document completion).
+data CompiledModule = CompiledModule
+  { cmName :: String
+  , cmIfaceHash :: Maybe String
+  , cmImports :: [(String, String)]
+  , cmDirect :: MstgModule
+  , cmOptimized :: MstgModule
+  } deriving (Eq, Show)
+
+-- ---------------------------------------------------------------------------
+-- GHC session: artifact isolation and refusal boundary
+-- ---------------------------------------------------------------------------
+
+-- | Force all GHC file outputs to owned scratch dirs under the work dir,
+-- never the source tree or shared build dirs.
+isolateInTreeArtifacts :: FilePath -> DynFlags -> IO DynFlags
+isolateInTreeArtifacts workDir df = do
+  let root = workDir </> "ghc-artifacts"
+      objDir = root </> "obj"
+      hi = root </> "hi"
+      hie = root </> "hie"
+      stub = root </> "stub"
+      dump = root </> "dump"
+      tmp = root </> "tmp"
+  forM_ [root, objDir, hi, hie, stub, dump, tmp] $ \d ->
+    createDirectoryIfMissing True d
+  pure
+    df
+      { objectDir = Just objDir
+      , hiDir = Just hi
+      , hieDir = Just hie
+      , stubDir = Just stub
+      , dumpDir = Just dump
+      , tmpDir = TempDir tmp
+      , outputFile_ = Nothing
+      , dynOutputFile_ = Nothing
+      , outputHi = Nothing
+      , dynOutputHi = Nothing
+      , dumpPrefixForce = Nothing
+      }
+
+-- | Flags whose effect on the hook path has not been measured. Mirrors
+-- the @--jstg-only@ refusal set; always on for the in-tree cutover.
+refusedInTreeFlags :: DynFlags -> [String]
+refusedInTreeFlags df =
+  concat
+    [ ["-fobject-determinism" | gopt Opt_ObjectDeterminism df]
+    , ["-prof" | hasWay (targetWays_ df) WayProf]
+    , ["-g" | debugLevel df > 0]
+    , ["-fhpc" | gopt Opt_Hpc df]
+    , ["in-tree pipeline requires effective -no-link" | not (isNoLink (ghcLink df))]
+    , ["-dcmm-lint is unsupported" | gopt Opt_DoCmmLinting df]
+    , ["home-module Template Haskell/QuasiQuotes are unsupported"
+      | xopt LangExt.TemplateHaskell df || xopt LangExt.QuasiQuotes df]
+    , ["-fbyte-code-and-object-code is unsupported"
+      | gopt Opt_ByteCodeAndObjectCode df]
+    , ["in-tree pipeline refuses byte-code interpreter backend (effective -fbyte-code)"
+      | gopt Opt_ByteCode df]
+    , ["-keep-s-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepSFiles df]
+    , ["-keep-hc-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepHcFiles df]
+    , ["-keep-hscpp-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepHscppFiles df]
+    , ["-keep-llvm-files is unsupported (artifact isolation)"
+      | gopt Opt_KeepLlvmFiles df]
+    , ["-j (more than one job)" | parallel (parMakeCount df)]
+    ]
+  where
+    parallel = \case
+      Nothing -> False
+      Just (ParMakeThisMany n) -> n > 1
+      Just _ -> True
+
+-- | Effective-backend boundary: any effective backend other than the
+-- oracle default object backend captured before user flags is refused.
+refusedInTreeBackend :: BackendName -> DynFlags -> [String]
+refusedInTreeBackend allowed df =
+  case backendName (backend df) of
+    name
+      | name == allowed -> []
+      | name == NoBackend ->
+          ["in-tree pipeline refuses effective no-code backend (effective -fno-code)"]
+      | name == Interpreter ->
+          ["in-tree pipeline refuses byte-code interpreter backend (effective -fbyte-code)"]
+      | otherwise ->
+          ["in-tree pipeline refuses effective backend " ++ show name
+            ++ " (expected " ++ show allowed ++ ")"]
+
+-- | The batch progress messager.
+batchInTreeMessager :: G.Ghc Messager
+batchInTreeMessager = pure batchMsg
+
+-- ---------------------------------------------------------------------------
+-- GHC session: compile @.hs@ sources to MSTG in memory
+-- ---------------------------------------------------------------------------
+
+-- | Compile @.hs@ sources end to end through GHC 9.14's 'GHC' API with
+-- the in-process 'MstgPlugin' STG hook: no JSON intermediate file, no
+-- external compile-time process. Returns one 'CompiledModule' per home
+-- module in capture order, or the collected failure messages.
+compileHsToMstg :: InTreeConfig -> [FilePath] -> IO (Either String [CompiledModule])
+compileHsToMstg cfg files = do
+  createDirectoryIfMissing True (itcWorkDir cfg)
+  result <-
+    (try (G.runGhc (itcLibdir cfg) compileBody) :: IO (Either SomeException ([Either [String] CompiledModule], [(String, [String])], [String])))
+  case result of
+    Left err -> pure (Left ("in-tree pipeline: " ++ show err))
+    Right (mods, fails, compiled) -> pure (collectOutputs mods fails compiled)
+  where
+   compileBody = do
+    env0 <- getSession
+    df0 <- G.getSessionDynFlags
+    let allowedBackend = backendName (backend df0)
+        ghcArgs = itcGhcArgs cfg ++ files ++ ["-no-link"]
+    (df1, fileArgs, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc ghcArgs)
+    let refused = refusedInTreeFlags df1 ++ refusedInTreeBackend allowedBackend df1
+    unless (null refused) $
+      liftIO (ioError (userError ("in-tree pipeline: refused flags: " ++ unwords refused)))
+    liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
+    dfIso <- liftIO (isolateInTreeArtifacts (itcWorkDir cfg) df1)
+    _ <- G.setSessionDynFlags (gopt_set dfIso Opt_ForceRecomp)
+    let optArg = last ("-O0" : filter isOptArg ghcArgs)
+        popts = (itcPluginOpts cfg) {mpoOpt = optArg}
+        profile = targetProfileOf (itcTarget cfg)
+    missing <- liftIO (filterM (fmap not . doesFileExist) (filter looksFileish (map unLoc fileArgs)))
+    unless (null missing) $
+      liftIO (ioError (userError ("in-tree pipeline: missing input files: " ++ unwords missing)))
+    targets <- mapM (\f -> G.guessTarget (unLoc f) Nothing Nothing) fileArgs
+    G.setTargets targets
+    messager <- batchInTreeMessager
+    (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
+    let summaryIndex =
+          Map.fromListWith (flip (++))
+            [(ms_mod ms, [ms]) | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
+        -- First summary of a module group. Groups are non-empty by
+        -- construction (built from singleton lists above); the empty
+        -- case fails loudly instead of using the partial 'head'.
+        firstOf what xs = case xs of
+          (y : _) -> y
+          [] -> error ("in-tree pipeline: empty module group for " ++ what)
+        flagIndex = Map.map (ms_hspp_opts . firstOf "flags") summaryIndex
+        importIndex =
+          Map.map (homeImports . firstOf "imports") summaryIndex
+    pending <- liftIO (newIORef [])
+    failures <- liftIO (newIORef [])
+    installMstgStgHook popts flagIndex (StgHookHandler (liftIO . pushStg pending))
+    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
+    unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
+    unless (G.succeeded res) $
+      liftIO (ioError (userError "in-tree pipeline: GHC compilation failed"))
+    hug <- hsc_HUG <$> getSession
+    held <- liftIO (readIORef pending)
+    mods <- forM (reverse held) $ \input ->
+      liftIO (processModule cfg profile hug importIndex input)
+    fails <- liftIO (readIORef failures)
+    pure (mods, fails, map (moduleNameString . ms_mod_name) (mgModSummaries graph))
+    where
+      pushStg ref input = modifyIORef' ref (input :)
+      homeImports ms =
+        [ mkModule (moduleUnit (ms_mod ms)) (unLoc n)
+        | (_, _, n) <- ms_home_imps ms
+        ]
+
+-- | The final per-module accounting: every graph module must have
+-- produced exactly one 'CompiledModule' and no failures may stand.
+collectOutputs
+  :: [Either [String] CompiledModule]
+  -> [(String, [String])]
+  -> [String]
+  -> Either String [CompiledModule]
+collectOutputs mods fails compiled =
+  case (concatMap (either id (const [])) mods, fails) of
+    ([], []) ->
+      let got = [cmName m | Right m <- mods]
+          missing = filter (`notElem` got) compiled
+      in if null missing
+           then Right [m | Right m <- mods]
+           else Left ("in-tree pipeline: no MSTG module captured for: " ++ unwords missing)
+    (errs, more) ->
+      Left (unlines (errs ++ [name ++ ": " ++ intercalate "; " msgs | (name, msgs) <- more]))
+
+-- | Lower one captured STG module: direct MSTG, lint, optimization,
+-- interface summary, and optional commute verification.
+processModule
+  :: InTreeConfig
+  -> TargetProfile
+  -> HomeUnitGraph
+  -> Map.Map Module [Module]
+  -> StgHookInput
+  -> IO (Either [String] CompiledModule)
+processModule cfg profile hug importIndex input = do
+  let this = shiModule input
+      name = moduleNameString (moduleName this)
+      sinput =
+        StgInput
+          { siModule = this
+          , siOpt = shiOpt input
+          , siOptFlags = shiOptFlags input
+          , siGhcVersion = shiGhcVersion input
+          , siFrontendVersion = mstgPluginVersion
+          , siTyCons = shiTyCons input
+          , siBinds = shiBinds input
+          }
+      einput =
+        ExportInput
+          { eiModule = this
+          , eiOpt = shiOpt input
+          , eiOptFlags = shiOptFlags input
+          , eiGhcVersion = shiGhcVersion input
+          , eiFrontendVersion = mstgPluginVersion
+          , eiTyCons = shiTyCons input
+          , eiBinds = shiBinds input
+          }
+  case exportMstgModule profile sinput of
+    Left msgs -> pure (Left [name ++ ": STG export failed: " ++ intercalate "; " msgs])
+    Right direct -> case checkLint direct of
+      Left msgs -> pure (Left [name ++ ": " ++ intercalate "; " msgs])
+      Right checked -> case applyOptPasses cfg checked of
+        Left msgs -> pure (Left [name ++ ": " ++ intercalate "; " msgs])
+        Right final -> do
+          own <- hashOf hug this
+          let imports = Map.findWithDefault [] this importIndex
+          deps <- fmap concat . forM imports $ \m ->
+            maybe [] (\h -> [(moduleNameString (moduleName m), h)]) <$> hashOf hug m
+          case own of
+            Nothing -> pure (Left [name ++ ": no interface after compilation"])
+            Just h -> do
+              let sortedDeps = nubSort deps
+                  finalI = addIfaceHash final h sortedDeps
+              case (if itcVerifyCommute cfg then verifyCommuteModule profile einput direct h sortedDeps else Right ()) of
+                Left msg -> pure (Left [name ++ ": " ++ msg])
+                Right () -> pure (Right CompiledModule
+                  { cmName = name
+                  , cmIfaceHash = Just h
+                  , cmImports = sortedDeps
+                  , cmDirect = direct
+                  , cmOptimized = finalI
+                  })
+  where
+    checkLint mm
+      | itcLint cfg = case lintModule mm of
+          Left errs -> Left (map (("lint: " ++) . fmtLint) errs)
+          Right () -> Right mm
+      | otherwise = Right mm
+
+-- | A home module's ABI hash; 'Nothing' for non-home modules.
+hashOf :: HomeUnitGraph -> Module -> IO (Maybe String)
+hashOf hug m = fmap (show . mi_mod_hash . hm_iface) <$> lookupHugByModule m hug
+
+-- | '@-O@, @-O0@, @-O1@, @-O2@': the arguments that select an
+-- optimisation level.
+isOptArg :: String -> Bool
+isOptArg a = a == "-O" || (take 2 a == "-O" && all (`elem` ['0' .. '9']) (drop 2 a) && length a > 2)
+
+-- | A leftover target that names a file (rather than a module): it must exist.
+looksFileish :: String -> Bool
+looksFileish f = "/" `isInfixOf` f || any (`isSuffixOf` f) [".hs", ".lhs", ".hsig", ".hs-boot"]
+
+-- | Sorted deduplication.
+nubSort :: Ord a => [a] -> [a]
+nubSort = concatMap (take 1) . group . sort
+
+-- | One lint error, human readable.
+fmtLint :: LintError -> String
+fmtLint err = "[" ++ lintScope err ++ "] " ++ lintMessage err
+
+-- ---------------------------------------------------------------------------
+-- Optimization, resume-from-IR, and multi-module linking
+-- ---------------------------------------------------------------------------
+
+-- | Run the configured pass pipeline over one module with the target
+-- profile and the configured lint switch. 'Nothing' selects the default
+-- 6-pass pipeline; @Just ps@ selects exactly @ps@ (possibly @[]@).
+applyOptPasses :: InTreeConfig -> MstgModule -> Either [String] MstgModule
+applyOptPasses cfg mm = do
+  passes <- case itcOptPasses cfg of
+    Nothing -> Right defaultPipeline
+    Just names -> case resolvePasses (Just names) of
+      Left why -> Left ["unknown opt pass: " ++ why]
+      Right ps -> Right ps
+  let env = (defaultOptEnv (targetProfileOf (itcTarget cfg))) {envLint = itcLint cfg}
+  case runMstgPipeline env passes mm of
+    Left errs -> Left (map (("opt: " ++) . fmtLint) errs)
+    Right mm2 -> Right mm2
+
+-- | Resume one module from @.mstg@ \/ @-x mstg@, @.bmstg@ \/ @-x bmstg@,
+-- or backwards-compatible @.jstg@ \/ @-x jstg@ bytes.
+loadIrModule :: TargetProfile -> Maybe String -> FilePath -> IO (Either String MstgModule)
+loadIrModule profile langOverride path = do
+  bytes <- BS.readFile path
+  case resolveInputFormat langOverride path of
+    Left why -> pure (Left ("in-tree pipeline: " ++ why))
+    Right fmt -> pure (decodeDriverInput profile fmt bytes)
+
+-- | Enter closed nullary top-level closures at value positions:
+-- rewrite @MVar f@ to @MApp f []@ when @f@ names a top-level
+-- 0-argument closure with no free variables. Entering such a closure
+-- is exactly forcing it, so the rewrite is semantics-preserving; it
+-- puts the linked unit in the shape every backend invokes. In
+-- particular the WasmGC backend resolves top-level references only in
+-- call position and honestly refuses value-position uses, so without
+-- this step a valid linked unit (a @case@ scrutinee over a home-module
+-- CAF) fails @compileModule@ with @unbound variable@. Total and
+-- fail-soft: thunks, static constructors and any other shape are left
+-- unchanged for the backends to refuse honestly.
+callNullaryTops :: MstgModule -> MstgModule
+callNullaryTops mm = mm {mstgItems = map callItem (mstgItems mm)}
+  where
+    nullary = Set.fromList
+      [ binderIdent binder
+      | item <- mstgItems mm
+      , MstgBind binder rhs <- bindsOf item
+      , isNullaryTop rhs
+      ]
+    isNullaryTop (MClosure _ _ free args _ _ _) = null args && null free
+    isNullaryTop _ = False
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+    callItem (MBindGroup rec binds) = MBindGroup rec (map callBind binds)
+    callItem item = item
+    callBind (MstgBind binder rhs) = MstgBind binder (callRhs rhs)
+    callRhs (MClosure uu cc free args body ty dd) =
+      MClosure uu cc free args (callExpr body) ty dd
+    callRhs (MThunk body) = MThunk (callExpr body)
+    callRhs (MSingleEntry body) = MSingleEntry (callExpr body)
+    callRhs rhs = rhs
+    callExpr (MVar ident)
+      | ident `Set.member` nullary = MApp ident []
+      | otherwise = MVar ident
+    callExpr (MCase scrut binder ty alts) =
+      MCase (callExpr scrut) binder ty (map callAlt alts)
+    callExpr (MLet rec binds body) =
+      MLet rec (map callBind binds) (callExpr body)
+    callExpr (MLetNoEscape rec binds body) =
+      MLetNoEscape rec (map callBind binds) (callExpr body)
+    callExpr (MTick name body) = MTick name (callExpr body)
+    callExpr (MSpeculativeEval n fast slow) =
+      MSpeculativeEval n (callExpr fast) (callExpr slow)
+    callExpr (MTmcLoop hole input nil cons fun tl) =
+      MTmcLoop hole input (callExpr nil) cons fun tl
+    callExpr (MSimdCountedLoop n idx bound body) =
+      MSimdCountedLoop n idx bound (callExpr body)
+    callExpr (MChargeBytes n body) = MChargeBytes n (callExpr body)
+    callExpr expr = expr
+    callAlt (MstgAlt con binders body) = MstgAlt con binders (callExpr body)
+
+-- | Totalize compiler-omitted defaults: GHC omits the @DEFAULT@
+-- alternative of a total match (such as @case x of I# b -> ...@), but
+-- the WasmGC backend compiles every case as a test chain that requires
+-- a trailing default alternative. Append a dead
+-- @MDefaultAlt [] -> MApp self []@ (a manifest loop) to any case whose
+-- last alternative is not a default, where @self@ is the enclosing
+-- top-level nullary closure. The arm is dead by GHC's own totality
+-- judgment, so it never executes; it only satisfies the backend's
+-- syntactic shape requirement. Cases under non-nullary tops are left
+-- for the backends to refuse honestly.
+totalizeCaseDefaults :: MstgModule -> MstgModule
+totalizeCaseDefaults mm = mm {mstgItems = map totalItem (mstgItems mm)}
+  where
+    selfOf binder rhs = case rhs of
+      MClosure _ _ free args _ _ _ | null args && null free -> Just (binderIdent binder)
+      _ -> Nothing
+    totalItem (MBindGroup rec binds) = MBindGroup rec (map totalBind binds)
+    totalItem item = item
+    totalBind (MstgBind binder rhs) = MstgBind binder (totalRhs (selfOf binder rhs) rhs)
+    totalRhs self (MClosure uu cc free args body ty dd) =
+      MClosure uu cc free args (totalExpr self body) ty dd
+    totalRhs self (MThunk body) = MThunk (totalExpr self body)
+    totalRhs self (MSingleEntry body) = MSingleEntry (totalExpr self body)
+    totalRhs _ rhs = rhs
+    totalExpr self (MCase scrut binder ty alts) =
+      MCase (totalExpr self scrut) binder ty (map (totalAlt self) (ensureDefault self alts))
+    totalExpr self (MLet rec binds body) =
+      MLet rec (map (totalLocal self) binds) (totalExpr self body)
+    totalExpr self (MLetNoEscape rec binds body) =
+      MLetNoEscape rec (map (totalLocal self) binds) (totalExpr self body)
+    totalExpr self (MTick name body) = MTick name (totalExpr self body)
+    totalExpr self (MSpeculativeEval n fast slow) =
+      MSpeculativeEval n (totalExpr self fast) (totalExpr self slow)
+    totalExpr self (MTmcLoop hole input nil cons fun tl) =
+      MTmcLoop hole input (totalExpr self nil) cons fun tl
+    totalExpr self (MSimdCountedLoop n idx bound body) =
+      MSimdCountedLoop n idx bound (totalExpr self body)
+    totalExpr self (MChargeBytes n body) = MChargeBytes n (totalExpr self body)
+    totalExpr _ expr = expr
+    totalLocal self (MstgBind binder rhs) = MstgBind binder (totalRhs self rhs)
+    totalAlt self (MstgAlt con binders body) = MstgAlt con binders (totalExpr self body)
+    ensureDefault (Just self) alts = case alts of
+      [] -> alts
+      _ -> case altConOf (last alts) of
+        MDefaultAlt -> alts
+        _ -> alts ++ [MstgAlt MDefaultAlt [] (MApp self [])]
+    ensureDefault Nothing alts = alts
+    altConOf (MstgAlt con _ _) = con
+
+-- | Unbox every nullary top-level @I#@-returning closure in a linked
+-- unit, not just the entry: 'unboxIntEntry' rewrites one named entry,
+-- but after linking @AppMain.main = case (bVal ()) of wild { I# b -> ... }@
+-- still scrutinizes a boxed @Int@ through the lifted binder @wild@, which
+-- the WasmGC backend honestly refuses (@unsupported representation
+-- spelling: lifted@). Folding 'unboxIntEntry' over every 0-argument
+-- top-level closure turns @LibB.bVal@ into a bare unboxed-@Int#@ producer
+-- end to end; the companion 'unboxIntCaseScrutinees' below repairs the
+-- case sites that scrutinized the old boxed shape. Total and fail-soft:
+-- 'unboxIntEntry' leaves every non-@I#@ shape unchanged for the backends
+-- to refuse honestly.
+unboxNullaryIntTops :: MstgModule -> MstgModule
+unboxNullaryIntTops mm = foldr unboxIntEntry mm nullaryNames
+  where
+    nullaryNames =
+      [ miName (binderIdent binder)
+      | item <- mstgItems mm
+      , MBindGroup _ binds <- [item]
+      , MstgBind binder rhs <- binds
+      , isNullaryTop rhs
+      ]
+    isNullaryTop (MClosure _ _ _ [] _ _ _) = True
+    isNullaryTop _ = False
+
+-- | Integer representation spellings the WasmGC backend lowers to its
+-- @i64@ lane (mirrors @intRepSpellings@ in @MstgToWasmGc@).
+isIntSpelling :: String -> Bool
+isIntSpelling spelling = spelling `elem`
+  ["int", "int8", "int16", "int32", "int64"
+  , "word", "word8", "word16", "word32", "word64"
+  ]
+
+-- | Rewrite @case (f ()) of wild { I# x -> body }@ (single @I#@ arm,
+-- unused case binder) to @case (f ()) of x { DEFAULT -> body }@ once @f@
+-- names a nullary top closure that 'unboxNullaryIntTops' already lowered to
+-- a bare unboxed-integer producer. The scrutinee value is exactly the
+-- integer the @I#@ pattern would unwrap, so dropping the boxing pattern
+-- preserves the value for every backend and for 'MstgEval'; the primitive
+-- case with its trailing default is the shape the WasmGC backend compiles.
+-- Anything else (used case binder, non-@I#@ constructor, a scrutinee that
+-- is not a call to an unboxed nullary top, a non-integer field binder) is
+-- left for the backends to refuse honestly.
+unboxIntCaseScrutinees :: MstgModule -> MstgModule
+unboxIntCaseScrutinees mm = mm {mstgItems = map goItem (mstgItems mm)}
+  where
+    -- Nullary tops already lowered to a bare integer result: GHC never
+    -- offers an unlifted top-level binding, so these are exactly the
+    -- closures 'unboxNullaryIntTops' produced (plus any optimizer-built
+    -- integer worker, which genuinely returns an integer as well).
+    intTops = Set.fromList
+      [ binderIdent binder
+      | item <- mstgItems mm
+      , MBindGroup _ binds <- [item]
+      , MstgBind binder rhs <- binds
+      , isIntTop rhs
+      ]
+    isIntTop (MClosure _ _ _ [] _ (Just [rep]) _) = isIntSpelling (repSpelling rep)
+    isIntTop _ = False
+    goItem (MBindGroup rec binds) = MBindGroup rec (map goBind binds)
+    goItem item = item
+    goBind (MstgBind binder rhs) = MstgBind binder (goRhs rhs)
+    goRhs (MClosure uu cc free args body ty dd) =
+      MClosure uu cc free args (goExpr body) ty dd
+    goRhs (MThunk body) = MThunk (goExpr body)
+    goRhs (MSingleEntry body) = MSingleEntry (goExpr body)
+    goRhs rhs = rhs
+    goAlt (MstgAlt con binders body) = MstgAlt con binders (goExpr body)
+    goExpr (MCase scrut binder _ty [MstgAlt (MDataAlt con) [field] rhs])
+      | miName con == "I#"
+      , isIntSpelling (singleRep field)
+      , isIntTopCall scrut
+      , binderIdent binder `Set.notMember` freeVarsExprSet rhs =
+        MCase (enterTop scrut) field (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] (goExpr rhs)]
+    goExpr (MCase scrut binder ty alts) =
+      MCase (goExpr scrut) binder ty (map goAlt alts)
+    goExpr (MLet rec binds body) =
+      MLet rec (map goBind binds) (goExpr body)
+    goExpr (MLetNoEscape rec binds body) =
+      MLetNoEscape rec (map goBind binds) (goExpr body)
+    goExpr (MTick name body) = MTick name (goExpr body)
+    goExpr (MSpeculativeEval n fast slow) =
+      MSpeculativeEval n (goExpr fast) (goExpr slow)
+    goExpr (MTmcLoop hole input nil cons fun tl) =
+      MTmcLoop hole input (goExpr nil) cons fun tl
+    goExpr (MSimdCountedLoop n idx bound body) =
+      MSimdCountedLoop n idx bound (goExpr body)
+    goExpr (MChargeBytes n body) = MChargeBytes n (goExpr body)
+    goExpr expr = expr
+    singleRep binder = case binderReps binder of
+      [rep] -> repSpelling rep
+      _ -> ""
+    isIntTopCall (MApp fun _) = fun `Set.member` intTops
+    isIntTopCall (MVar fun) = fun `Set.member` intTops
+    isIntTopCall _ = False
+    enterTop (MVar fun) = MApp fun []
+    enterTop scrut = scrut
+
+-- | Merge compiled package modules into one closed link unit: first
+-- module keeps its identity rows, alternative order normalized,
+-- value-position uses of closed nullary top closures entered as calls,
+-- the boxed-@Int@ entry unboxed, every nullary @I#@ top unboxed with its
+-- @I#@-scrutinizing cases revealed as primitive cases, compiler-omitted
+-- case defaults totalized, unreachable bindings pruned from the entry,
+-- top-level uniqueness enforced, and a final lint.
+mergeForLink :: Bool -> String -> [MstgModule] -> Either String MstgModule
+mergeForLink doLint entry mms = do
+  merged <- mergeMstgModules mms
+  let normalized = callNullaryTops (normalizeAltOrder merged)
+      unboxed = unboxIntEntry entry normalized
+      linked = totalizeCaseDefaults (unboxIntCaseScrutinees (unboxNullaryIntTops unboxed))
+  pruned <- pruneDeadFromEntry entry linked
+  _ <- checkUniqueTopNames pruned
+  if doLint
+    then case lintModule pruned of
+      Left errs -> Left ("link lint failed: " ++ unlines (map fmtLint (take 5 errs)))
+      Right () -> Right pruned
+    else Right pruned
+
+-- | Top-level occurrence names bound by a module, in module order.
+topOccNames :: MstgModule -> [String]
+topOccNames mm =
+  [miName (binderIdent binder) | item <- mstgItems mm, MstgBind binder _ <- itemBinds item]
+  where
+    itemBinds (MBindGroup _ binds) = binds
+    itemBinds _ = []
+
+-- | Last user-written top binder: GHC-generated binders (@$trModule@,
+-- @$w...@ workers) sort wherever GHC emits them, but user-written
+-- Haskell binders never start with @$@. Falls back to the plain last
+-- binder when every binder is generated.
+lastUserTop :: [String] -> Maybe String
+lastUserTop tops = case filter (not . isGen) tops of
+  (user : users) -> Just (last (user : users))
+  [] -> case tops of
+    [] -> Nothing
+    _ -> Just (last tops)
+  where
+    isGen ('$' : _) = True
+    isGen _ = False
+
+-- | Resolve the entry binding name: the requested name when bound, else
+-- the last user-written top-level binder. Fails closed on binder-less
+-- modules.
+resolveEntryName :: String -> MstgModule -> Either String String
+resolveEntryName want mm = case filter (== want) (topOccNames mm) of
+  (found : _) -> Right found
+  [] -> case lastUserTop (topOccNames mm) of
+    Just fallback -> Right fallback
+    Nothing -> Left "link: module has no top-level bindings"
+
+-- | Default link entry across modules: @main@ when any module binds
+-- it, else the last user-written top-level binder across the modules in
+-- order ('lastUserTop'), so a single-entry module without @main@ (such
+-- as @Fib@ offering @result@) resolves to the entry the user wrote; an
+-- explicit @--entry@ never falls back. Fails closed on binder-less
+-- inputs.
+defaultLinkEntry :: [MstgModule] -> Either String String
+defaultLinkEntry mms =
+  let tops = concatMap topOccNames mms
+  in case tops of
+    [] -> Left "link: no top-level bindings to choose a default entry from"
+    _ | "main" `elem` tops -> Right "main"
+      | otherwise -> case lastUserTop tops of
+          Just fallback -> Right fallback
+          Nothing -> Left "link: no top-level bindings to choose a default entry from"
+
+-- | Resolve the WasmGC entry closure identity: the requested name when
+-- it names a top-level closure, else the last user-written top-level
+-- closure (same rationale as 'resolveEntryName').
+resolveWasmEntry :: String -> MstgModule -> Either String MstgIdent
+resolveWasmEntry want mm = case filter ((== want) . miName) closures of
+  (found : _) -> Right found
+  [] -> case lastUserTop (map miName closures) of
+    Nothing -> Left "link: module has no top-level closures for the wasm entry"
+    Just fallback -> case filter ((== fallback) . miName) closures of
+      (found : _) -> Right found
+      [] -> Left "link: module has no top-level closures for the wasm entry"
+  where
+    closures =
+      [binderIdent binder | item <- mstgItems mm, MstgBind binder rhs <- itemBinds item, isClosure rhs]
+    itemBinds (MBindGroup _ binds) = binds
+    itemBinds _ = []
+    isClosure (MClosure {}) = True
+    isClosure _ = False
+
+-- ---------------------------------------------------------------------------
+-- Multi-backend emission (all in memory, zero subprocesses)
+-- ---------------------------------------------------------------------------
+
+-- | Normalize any module for backend emission: resolve the entry (the
+-- requested name when bound, else the default link entry) and run the
+-- link step without lint (entry-unbox, nullary-call normalization,
+-- entry pruning, top-uniqueness). Already-linked units pass through
+-- unchanged: every step is idempotent. Backend verification still
+-- fails closed on genuinely unsupported shapes.
+linkForEmit :: String -> MstgModule -> Either String (MstgModule, String)
+linkForEmit want mm = do
+  entry <- resolveEntryName want mm
+  linked <- mergeForLink False entry [mm]
+  Right (linked, entry)
+
+-- | Runnable @ClassFile v69@ @.jar@ bytes with a manifest @Main-Class@:
+-- the entry closure is evaluated and its @Int@ result printed.
+emitJarBytes :: MstgModule -> String -> Either String BS.ByteString
+emitJarBytes mm want = do
+  (linked, entry) <- linkForEmit want mm
+  mstgToJvmProgram linked entry [] >>= jvmAssembleJar
+
+-- | Verified @PE32+@ CIL @.dll@ bytes plus the runtimeconfig sidecar is
+-- the driver's job; here the bare verified @.dll@ image. The module is
+-- link-normalized first (the default link entry when the caller passes
+-- a single unlinked module), so single-module emission and
+-- sim-oracle evaluation agree.
+emitDllBytes :: MstgModule -> Either String BS.ByteString
+emitDllBytes mm = do
+  entry <- defaultLinkEntry [mm]
+  linked <- mergeForLink False entry [mm]
+  mstgToDll linked
+
+-- | Deterministic @WasmGC@ @.wasm@ image bytes whose entry closure is
+-- exported as @main@. The image is verified before it is returned.
+emitWasmBytes :: MstgModule -> String -> Either String BS.ByteString
+emitWasmBytes mm want = do
+  (linked, entryName) <- linkForEmit want mm
+  entry <- resolveWasmEntry entryName linked
+  wmod <- compileModule wasmGcProfile linked entry
+  let bytes = writeWasm wmod
+  _ <- verifyWasmGcBytes bytes
+  Right bytes
+
+-- | LLVM @.bc@ bitcode bytes via the JSTG bridge ('toJstgDoc' lowers
+-- every managed node back to valid base-subset JSTG first).
+emitBcBytes :: MstgModule -> String -> Either String BS.ByteString
+emitBcBytes mm want = do
+  (linked, entry) <- linkForEmit want mm
+  doc <- toJstgDoc linked
+  modul <- lowerDocWith (Just entry) doc
+  Right (encodeModule modul)
+
+-- ---------------------------------------------------------------------------
+-- Commute verification and interface summaries
+-- ---------------------------------------------------------------------------
+
+-- | Insert the post-load @interface@ header value (ABI hash plus sorted
+-- home imports) into the sorted header, mirroring the frontend's
+-- post-load document completion.
+addIfaceHash :: MstgModule -> String -> [(String, String)] -> MstgModule
+addIfaceHash mm h deps = mm {mstgHeader = before ++ [("interface", ifaceVal)] ++ after}
+  where
+    ifaceVal =
+      JObj
+        [ ("hash", JStr h)
+        , ("imports", JArr [JObj [("hash", JStr dh), ("module", JStr dm)] | (dm, dh) <- deps])
+        ]
+    (before, after) = span ((< "interface") . fst) (mstgHeader mm)
+
+-- | The commute check: @Export.exportModule@ on the same hook inputs,
+-- mapped through render->parse->normalize->read->lift, must equal the
+-- direct module. Both sides carry the post-load @interface@ header.
+verifyCommuteModule :: TargetProfile -> ExportInput -> MstgModule -> String -> [(String, String)] -> Either String ()
+verifyCommuteModule profile einput direct ownHash deps =
+  case exportModule einput of
+    Left msgs -> Left ("commute export failed: " ++ intercalate "; " msgs)
+    Right doc -> case parseJson (FJ.render (withInterfaceF ownHash sortedDeps doc)) of
+      Left err -> Left ("commute parse failed: " ++ err)
+      Right val ->
+        case readAstDocWithEnvelope bootArchiveAstEnvelope (normalizeCommuted val) of
+          Left err -> Left ("commute read failed: " ++ err)
+          Right ast -> case fromJstgDoc profile ast of
+            Left err -> Left ("commute lift failed: " ++ err)
+            Right back
+              | back == addIfaceHash direct ownHash sortedDeps -> Right ()
+              | otherwise ->
+                  Left "commute mismatch: bridge module differs from direct module"
+  where
+    sortedDeps = nubSort deps
+
+-- | The post-load document completion: prepend the @interface@ header.
+withInterfaceF :: String -> [(String, String)] -> FJ.J -> FJ.J
+withInterfaceF h deps (FJ.JObj kvs) =
+  FJ.JObj
+    ( ( "interface"
+      , FJ.obj
+          [ ("hash", FJ.JStr h)
+          , ("imports", FJ.JArr [FJ.obj [("hash", FJ.JStr dh), ("module", FJ.JStr dm)] | (dm, dh) <- deps])
+          ]
+      )
+        : kvs
+    )
+withInterfaceF _ _ other = other
+
+-- | JSTG 2.3-draft to 2.2-draft normalization for the commute check: the
+-- pinned reader admits exactly 2.2, so the top-level version, the
+-- profile ABI and the per-@binds[]@ 2.3 advisory facts are rewritten or
+-- dropped. Structurally fail-open.
+normalizeCommuted :: JVal -> JVal
+normalizeCommuted = walk
+  where
+    walk (JObj kvs) = dropAdvisory (JObj (map (fmap walk) kvs))
+    walk (JArr vs) = JArr (map walk vs)
+    walk v = v
+    dropAdvisory (JObj bfs)
+      | any ((== "binder") . fst) bfs && any ((== "rhs") . fst) bfs =
+          JObj [normField kv | kv@(k, _) <- bfs, k `notElem` ["tag_sig", "cpr", "one_shot", "strictness"]]
+      | otherwise = JObj (map normField bfs)
+    dropAdvisory v = v
+    normField ("version", JStr "2.3-draft") = ("version", JStr "2.2-draft")
+    normField ("jstg_abi", JStr "jstg-2.3-draft") = ("jstg_abi", JStr "jstg-2.2-draft")
+    normField (k, v) = (k, v)
+
+-- ---------------------------------------------------------------------------
+-- File outputs
+-- ---------------------------------------------------------------------------
+
+-- | Atomically write one file (temp plus rename).
+writeFileAtomic :: FilePath -> BS.ByteString -> IO ()
+writeFileAtomic final bytes = do
+  let tmp = final ++ ".tmp"
+  BS.writeFile tmp bytes
+  renameFile tmp final
+
+-- | Atomically write @DIR/<Module>.mstg@ (text codec) and\/or
+-- @DIR/<Module>.bmstg@ (binary codec, the @.bmstg@ interface summaries)
+-- for every compiled module, plus @-ddump-mstg-core@ style stderr dumps
+-- when requested. Returns the written paths.
+writeMstgOutputs :: Maybe FilePath -> Maybe FilePath -> Bool -> [CompiledModule] -> IO [FilePath]
+writeMstgOutputs mstgOut bmstgOut dump mods = do
+  forM_ (maybe [] (: []) mstgOut ++ maybe [] (: []) bmstgOut) (createDirectoryIfMissing True)
+  paths <- forM mods $ \m -> do
+    tm <- case mstgOut of
+      Nothing -> pure []
+      Just dir -> do
+        let path = dir </> cmName m ++ ".mstg"
+        writeFileAtomic path (freezeText (cmOptimized m))
+        pure [path]
+    tb <- case bmstgOut of
+      Nothing -> pure []
+      Just dir -> do
+        let path = dir </> cmName m ++ ".bmstg"
+        writeFileAtomic path (freezeBinary (cmOptimized m))
+        pure [path]
+    when dump (hPutStrLn stderr (show (cmOptimized m)))
+    pure (tm ++ tb)
+  pure (concat paths)

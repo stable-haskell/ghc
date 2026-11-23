@@ -1005,7 +1005,7 @@ exprExp mTail = \case
       pure . obj $
         [ ("e", JStr tag)
         , ("rec", JBool isRec)
-        , ("binds", JArr [obj ([("binder", x), ("rhs", rj)] ++ optFactsFields i rhs) | ((i, rhs), x, rj) <- zip3 ps binders rhss])
+        , ("binds", JArr [obj ([("binder", x), ("rhs", rj)] ++ optFactsFields i rhsStg) | ((i, rhsStg), x, rj) <- zip3 ps binders rhss])
         , ("body", bj)
         ]
     alt mTailAlt (GenStgAlt con bs r) = do
