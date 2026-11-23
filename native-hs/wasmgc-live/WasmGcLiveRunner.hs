@@ -1,0 +1,480 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Live wasmtime-47 campaign runner for the WasmGC WASI kernels.
+--
+-- Emits every Phase-2 'LiveKernel' as a standalone WASI Preview 1
+-- @.wasm@ binary, executes each binary LIVE under wasmtime 47.0.3 with
+-- @-W gc=y,function-references=y,tail-call=y@ (the
+-- @-W max-wasm-stack=65536@ cap applies ONLY to the explicit
+-- @return_call@ constant-stack proof), checks @.cwasm@ AOT
+-- precompilation (@wasmtime compile@ + @wasmtime run
+-- --allow-precompiled@), compiles the paired native @ghc -O2@ oracles,
+-- verifies 100% exact stdout parity, and measures paired warm
+-- (@warm-jit@, in-module block times) and cold (@cold-e2e@,
+-- fresh-process end-to-end) runtimes with @blocks >= 5@ on both sides.
+module WasmGcLiveRunner
+  ( LiveConfig (..)
+  , defaultLiveConfig
+  , allKernels
+  , kernelByProgramName
+  , cellKernel
+  , nofibKernelOf
+  , slugOf
+  , parseLiveStdout
+  , meanDouble
+  , withBuildLock
+  , writeOracleSource
+  , compileNativeIn
+  , compileNativeOracle
+  , emitKernelWasm
+  , wasmFeatureArgs
+  , wasmFeatureArgsCapped
+  , runWasmtimeJit
+  , runWasmtimeJitCapped
+  , compileAot
+  , runWasmtimeAot
+  , runBenchCell
+  , runNofibKernel
+  , runMultiModule
+  , runConstantStackProof
+  , runBenchCampaign
+  , runNofibCampaign
+  ) where
+
+import qualified Data.ByteString as BS
+import Control.Concurrent (threadDelay)
+import Control.Exception (IOException, bracket_, catch, try)
+import Control.Monad (replicateM)
+import Data.Time.Clock (diffUTCTime, getCurrentTime)
+import System.Directory (createDirectory, createDirectoryIfMissing, removeDirectory)
+import System.Exit (ExitCode (..))
+import System.IO (hPutStrLn, stderr)
+import System.Process
+  ( CreateProcess (..)
+  , proc
+  , readCreateProcessWithExitCode
+  , readProcess
+  )
+import WasmGcLiveBenchCorpus
+  ( LiveBenchCell (..)
+  , cellId
+  , cellNativeMain
+  , lbcBenchmark
+  , lbcItersPerBlock
+  , lbcLiveName
+  , lbcVariant
+  , liveBenchCells
+  )
+import WasmGcLiveJson
+  ( BenchLiveCell (..)
+  , NofibLiveResult (..)
+  , renderBenchCellLive
+  , renderNofibResultLive
+  )
+import WasmGcLiveNofibCorpus
+  ( LiveNofibKernel (..)
+  , liveNofibKernels
+  )
+import WasmGcLiveWasiEmitter
+  ( LiveKernel (..)
+  , hasReturnCall
+  , liveKernelProgramName
+  , liveProgram
+  , multiModulePair
+  )
+
+-- | Campaign configuration: tool paths, work directory, host label,
+-- runtime label recorded in the bench JSON, and the wasm stack cap.
+data LiveConfig = LiveConfig
+  { cfgWasmtime :: FilePath
+  , cfgGhc :: FilePath
+  , cfgWorkdir :: FilePath
+  , cfgHost :: String
+  , cfgRuntime :: String
+  , cfgStackCap :: Int
+  } deriving (Eq, Show)
+
+-- | Default campaign configuration for @aarch64-darwin-3.lan@.
+defaultLiveConfig :: FilePath -> LiveConfig
+defaultLiveConfig work = LiveConfig
+  { cfgWasmtime = "/nix/store/95mmkpjf1qzscqlvf47jhq97sb43jhl8-wasmtime-47.0.3/bin/wasmtime"
+  , cfgGhc = "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc"
+  , cfgWorkdir = work
+  , cfgHost = "aarch64-darwin-3.lan"
+  , cfgRuntime = "wasmgc_wasmtime47"
+  , cfgStackCap = 65536
+  }
+
+-- | All 31 live kernels in canonical 'Enum' order.
+allKernels :: [LiveKernel]
+allKernels = [minBound .. maxBound]
+
+-- | Look up a kernel by its canonical live program name.
+kernelByProgramName :: String -> Maybe LiveKernel
+kernelByProgramName name =
+  case [ k | k <- allKernels, liveKernelProgramName k == name ] of
+    (k : _) -> Just k
+    [] -> Nothing
+
+-- | The kernel paired with a bench cell, by live program name.
+cellKernel :: LiveBenchCell -> Maybe LiveKernel
+cellKernel = kernelByProgramName . lbcLiveName
+
+-- | The kernel paired with a NoFib kernel, by live program name.
+nofibKernelOf :: LiveNofibKernel -> Maybe LiveKernel
+nofibKernelOf = kernelByProgramName . lnkLiveName
+
+-- | Filesystem-safe slug for names such as @"collatz:default"@.
+slugOf :: String -> String
+slugOf = map fix
+  where
+    fix :: Char -> Char
+    fix ':' = '-'
+    fix '/' = '-'
+    fix c = c
+
+-- | Parse live stdout: line 1 is the result payload, lines 2-6 are the
+-- five per-block times in nanoseconds.
+parseLiveStdout :: String -> Maybe (String, [Double])
+parseLiveStdout out =
+  case lines (filter (/= '\r') out) of
+    (r : l1 : l2 : l3 : l4 : l5 : _) ->
+      case mapM readInt [l1, l2, l3, l4, l5] of
+        Just ns -> Just (r, map fromInteger ns)
+        Nothing -> Nothing
+    _ -> Nothing
+
+-- | First stdout line, if any.
+firstLineOf :: String -> Maybe String
+firstLineOf out =
+  case lines (filter (/= '\r') out) of
+    (l : _) -> Just l
+    [] -> Nothing
+
+-- | Strict full-consumption integer read.
+readInt :: String -> Maybe Integer
+readInt s =
+  case reads s of
+    [(n, "")] -> Just n
+    _ -> Nothing
+
+-- | Arithmetic mean; empty input gives 0.
+meanDouble :: [Double] -> Double
+meanDouble [] = 0
+meanDouble xs = sum xs / fromIntegral (length xs)
+
+-- | Fail with a plain message.
+require :: Bool -> String -> IO ()
+require True _ = return ()
+require False msg = ioError (userError msg)
+
+-- | Attach stage context to any 'IOException' from the inner action.
+withCtx :: String -> IO a -> IO a
+withCtx ctx act = catch act handler
+  where
+    handler :: IOException -> IO a
+    handler e = ioError (userError (ctx ++ ": " ++ show e))
+
+-- | Ignore any 'IOException' (lock release path only).
+ignoreIO :: IOException -> IO ()
+ignoreIO _ = return ()
+
+-- | Shared remote GHC build lock. Held ONLY around @ghc@ invocations;
+-- wasmtime runs never hold it. Implemented as an atomic lock directory
+-- with a bounded spin wait.
+withBuildLock :: IO a -> IO a
+withBuildLock = bracket_ acquire release
+  where
+    lockDir :: FilePath
+    lockDir = "/tmp/ghc-darwin3-build.lock"
+    acquire :: IO ()
+    acquire = spin (600 :: Int)
+    spin :: Int -> IO ()
+    spin n
+      | n <= 0 = ioError
+          (userError ("timed out waiting for " ++ lockDir))
+      | otherwise = do
+          r <- try (createDirectory lockDir)
+            :: IO (Either IOException ())
+          case r of
+            Right () -> return ()
+            Left _ -> threadDelay 500000 >> spin (n - 1)
+    release :: IO ()
+    release = catch (removeDirectory lockDir) ignoreIO
+
+-- | Progress line for long campaigns.
+note :: String -> IO ()
+note = hPutStrLn stderr
+
+-- | Write a native oracle source into a directory.
+writeOracleSource :: FilePath -> String -> IO ()
+writeOracleSource dir src = writeFile (dir ++ "/Main.hs") src
+
+-- | Compile @Main.hs@ with @ghc -O2@ inside the given directory.
+-- Holds the shared build lock only for the @ghc@ invocation itself;
+-- the full compiler log lands in @ghc.log@ next to the sources.
+compileNativeIn :: LiveConfig -> FilePath -> IO FilePath
+compileNativeIn cfg dir = withCtx ("ghc -O2 in " ++ dir) (do
+  let cp = (proc (cfgGhc cfg) ["-O2", "Main.hs", "-o", "prog"])
+        { cwd = Just dir }
+  (code, out, err) <- withBuildLock (readCreateProcessWithExitCode cp "")
+  writeFile (dir ++ "/ghc.log") (out ++ err)
+  case code of
+    ExitSuccess -> return (dir ++ "/prog")
+    ExitFailure n -> ioError
+      (userError ("ghc -O2 failed with exit " ++ show n ++ "; see " ++ dir ++ "/ghc.log")))
+
+-- | Create @workdir/slug@, write the oracle source, compile it.
+compileNativeOracle :: LiveConfig -> String -> String -> IO FilePath
+compileNativeOracle cfg slug src = do
+  let dir = cfgWorkdir cfg ++ "/" ++ slug
+  createDirectoryIfMissing True dir
+  writeOracleSource dir src
+  compileNativeIn cfg dir
+
+-- | Emit one kernel binary into the given directory.
+emitKernelWasm :: LiveConfig -> FilePath -> LiveKernel -> IO FilePath
+emitKernelWasm _ dir kernel = do
+  createDirectoryIfMissing True dir
+  let path = dir ++ "/" ++ slugOf (liveKernelProgramName kernel) ++ ".wasm"
+  BS.writeFile path (liveProgram kernel)
+  return path
+
+-- | Wasm proposal flags for general bench/NoFib runs. No stack cap:
+-- recursive tree/graph kernels (rb-tree walk, tak, queens, ackermann)
+-- need the default wasmtime stack, not the 64 KiB proof cap.
+wasmFeatureArgs :: LiveConfig -> [String]
+wasmFeatureArgs _ =
+  ["-W", "gc=y,function-references=y,tail-call=y"]
+
+-- | Wasm proposal flags plus the stack cap, for the explicit
+-- @return_call@ constant-stack proof only.
+wasmFeatureArgsCapped :: LiveConfig -> [String]
+wasmFeatureArgsCapped cfg =
+  wasmFeatureArgs cfg ++ ["-W", "max-wasm-stack=" ++ show (cfgStackCap cfg)]
+
+-- | Run a @.wasm@ binary under wasmtime JIT; return @(stdout, ns)@.
+runWasmtimeJit :: LiveConfig -> FilePath -> IO (String, Double)
+runWasmtimeJit cfg wasm =
+  timeRead (cfgWasmtime cfg) (["run"] ++ wasmFeatureArgs cfg ++ [wasm])
+
+-- | Run a @.wasm@ binary under wasmtime JIT with the stack cap; used
+-- only by the @return_call@ constant-stack proof.
+runWasmtimeJitCapped :: LiveConfig -> FilePath -> IO (String, Double)
+runWasmtimeJitCapped cfg wasm =
+  timeRead (cfgWasmtime cfg) (["run"] ++ wasmFeatureArgsCapped cfg ++ [wasm])
+
+-- | Precompile a @.wasm@ binary to @.cwasm@ with the campaign flags.
+compileAot :: LiveConfig -> FilePath -> FilePath -> IO ()
+compileAot cfg wasm cwasm = withCtx ("wasmtime compile " ++ wasm) (do
+  _ <- readProcess (cfgWasmtime cfg)
+    (["compile"] ++ wasmFeatureArgs cfg ++ [wasm, "-o", cwasm]) ""
+  return ())
+
+-- | Run a precompiled @.cwasm@ binary; return @(stdout, ns)@.
+runWasmtimeAot :: LiveConfig -> FilePath -> IO (String, Double)
+runWasmtimeAot cfg cwasm =
+  timeRead (cfgWasmtime cfg)
+    (["run", "--allow-precompiled"] ++ wasmFeatureArgs cfg ++ [cwasm])
+
+-- | Time an external command; return @(stdout, elapsedNs)@.
+timeRead :: FilePath -> [String] -> IO (String, Double)
+timeRead cmd args = do
+  t0 <- getCurrentTime
+  out <- readProcess cmd args ""
+  length out `seq` return ()
+  t1 <- getCurrentTime
+  return (out, realToFrac (diffUTCTime t1 t0) * 1e9)
+
+-- | Parse live stdout or fail with a short diagnostic.
+mustParse :: (String, Double) -> IO (String, [Double])
+mustParse (out, _) =
+  case parseLiveStdout out of
+    Just ok -> return ok
+    Nothing -> ioError
+      (userError ("unparseable live stdout: " ++ take 200 (filter (/= '\n') out)))
+
+-- | Resolve a live program name or fail.
+requireKernel :: String -> IO LiveKernel
+requireKernel name =
+  case kernelByProgramName name of
+    Just k -> return k
+    Nothing -> ioError (userError ("no live kernel named " ++ name))
+
+-- | Run a native oracle @n@ times; return @(resultLine, [ns])@.
+nativeSamples :: FilePath -> Int -> IO (String, [Double])
+nativeSamples prog n = do
+  timed <- replicateM n (timeRead prog [])
+  lns <- mapM firstLine (map fst timed)
+  case lns of
+    [] -> ioError (userError "no native oracle samples")
+    (first : rest) -> do
+      require (all (== first) rest) "native oracle stdout unstable across runs"
+      return (first, map snd timed)
+  where
+    firstLine :: String -> IO String
+    firstLine out =
+      case lines (filter (/= '\r') out) of
+        (l : _) -> return l
+        [] -> ioError (userError "empty native oracle stdout")
+
+-- | Run a wasm binary @n@ times under JIT; return external @[ns]@ after
+-- checking every run prints the expected result line.
+coldJitSamples :: LiveConfig -> FilePath -> String -> Int -> IO [Double]
+coldJitSamples cfg wasm expected n = do
+  timed <- replicateM n (runWasmtimeJit cfg wasm)
+  parsed <- mapM mustParse timed
+  require (all ((== expected) . fst) parsed) "JIT result line unstable across cold runs"
+  return (map snd timed)
+
+-- | Full paired campaign for one bench cell. Returns the rendered
+-- @warm-jit@ and @cold-e2e@ JSON cells. Fails on any parity, block
+-- count, AOT, or non-positive-mean gate.
+runBenchCell :: LiveConfig -> LiveBenchCell -> IO (String, String)
+runBenchCell cfg cell = withCtx ("bench cell " ++ cellId cell) (do
+  kernel <- requireKernel (lbcLiveName cell)
+  let dir = cfgWorkdir cfg ++ "/bench-" ++ slugOf (cellId cell)
+  createDirectoryIfMissing True dir
+  wasm <- emitKernelWasm cfg dir kernel
+  (jitLineA, _) <- mustParse =<< runWasmtimeJit cfg wasm
+  (jitLineB, warmBlocks) <- mustParse =<< runWasmtimeJit cfg wasm
+  require (jitLineA == jitLineB) "JIT result line unstable across warm runs"
+  require (length warmBlocks == 5) "expected exactly 5 warm blocks"
+  let cwasm = dir ++ "/prog.cwasm"
+  compileAot cfg wasm cwasm
+  (aotLine, _) <- mustParse =<< runWasmtimeAot cfg cwasm
+  require (aotLine == jitLineB) "AOT result differs from JIT result"
+  writeOracleSource dir (cellNativeMain cell)
+  prog <- compileNativeIn cfg dir
+  (natWarmLine, natWarm) <- nativeSamples prog 5
+  (natColdLine, natCold) <- nativeSamples prog 5
+  require (natWarmLine == jitLineB) "native oracle stdout differs from wasm stdout"
+  require (natColdLine == jitLineB) "native oracle stdout differs from wasm stdout (cold)"
+  coldJit <- coldJitSamples cfg wasm jitLineB 5
+  let jvmWarm = meanDouble warmBlocks
+      natWarmMean = meanDouble natWarm
+      jvmCold = meanDouble coldJit
+      natColdMean = meanDouble natCold
+  require (jvmWarm > 0 && natWarmMean > 0) "non-positive warm mean"
+  require (jvmCold > 0 && natColdMean > 0) "non-positive cold mean"
+  let mk mode jmn nmn = renderBenchCellLive (BenchLiveCell
+        { blcBenchmark = lbcBenchmark cell
+        , blcVariant = lbcVariant cell
+        , blcMode = mode
+        , blcRuntime = cfgRuntime cfg
+        , blcBlocks = 5
+        , blcNativeBlocks = 5
+        , blcJvmBlocks = 5
+        , blcNativeMeanNs = nmn
+        , blcTargetMeanNs = jmn
+        , blcRatio = jmn / nmn
+        })
+  return (mk "warm-jit" jvmWarm natWarmMean, mk "cold-e2e" jvmCold natColdMean))
+
+-- | Full paired campaign for one NoFib kernel. Returns the rendered
+-- JSON result. Fails on any parity, AOT, or non-positive-mean gate.
+runNofibKernel :: LiveConfig -> LiveNofibKernel -> IO String
+runNofibKernel cfg kernel = withCtx ("nofib " ++ lnkBenchmark kernel) (do
+  wasmKernel <- requireKernel (lnkLiveName kernel)
+  let dir = cfgWorkdir cfg ++ "/nofib-" ++ slugOf (lnkBenchmark kernel)
+  createDirectoryIfMissing True dir
+  writeOracleSource dir (lnkNativeHs kernel)
+  wasm <- emitKernelWasm cfg dir wasmKernel
+  (jitLineA, _) <- mustParse =<< runWasmtimeJit cfg wasm
+  (jitLineB, warmBlocks) <- mustParse =<< runWasmtimeJit cfg wasm
+  require (jitLineA == jitLineB) "JIT result line unstable across warm runs"
+  require (length warmBlocks == 5) "expected exactly 5 warm blocks"
+  let cwasm = dir ++ "/prog.cwasm"
+  compileAot cfg wasm cwasm
+  (aotLine, _) <- mustParse =<< runWasmtimeAot cfg cwasm
+  require (aotLine == jitLineB) "AOT result differs from JIT result"
+  prog <- compileNativeIn cfg dir
+  (natLine, natRuns) <- nativeSamples prog 5
+  require (natLine == jitLineB) "native oracle stdout differs from wasm stdout"
+  let jvmS = meanDouble warmBlocks / 1e9
+      natS = meanDouble natRuns / 1e9
+  require (jvmS > 0 && natS > 0) "non-positive mean"
+  return (renderNofibResultLive (NofibLiveResult
+    { nlrBenchmark = lnkBenchmark kernel
+    , nlrCategory = lnkCategory kernel
+    , nlrNativeMeanS = natS
+    , nlrTargetMeanS = jvmS
+    , nlrRatio = jvmS / natS
+    })))
+
+-- | Multi-module pair check: @lib.wasm@ + @app.wasm@ validate, AOT
+-- compile, and @app@ linked with @--preload lib=lib.wasm@ prints 78.
+runMultiModule :: LiveConfig -> IO String
+runMultiModule cfg = withCtx "multi-module pair" (do
+  let (lib, app) = multiModulePair
+      dir = cfgWorkdir cfg ++ "/multimod"
+      libPath = dir ++ "/lib.wasm"
+      appPath = dir ++ "/app.wasm"
+      libC = dir ++ "/lib.cwasm"
+      appC = dir ++ "/app.cwasm"
+  createDirectoryIfMissing True dir
+  BS.writeFile libPath lib
+  BS.writeFile appPath app
+  compileAot cfg libPath libC
+  compileAot cfg appPath appC
+  let runArgs pre =
+        ["run", "--allow-precompiled"]
+          ++ wasmFeatureArgs cfg
+          ++ ["--preload", "lib=" ++ pre, appC]
+  out <- readProcess (cfgWasmtime cfg) (runArgs libC) ""
+  require (firstLineOf out == Just "78") ("multi-module AOT line 1 is not 78: " ++ show (take 60 out))
+  outJit <- readProcess (cfgWasmtime cfg)
+    (["run"] ++ wasmFeatureArgs cfg ++ ["--preload", "lib=" ++ libPath, appPath]) ""
+  require (firstLineOf outJit == Just "78") ("multi-module JIT line 1 is not 78: " ++ show (take 60 outJit))
+  return "multi-module lib.wasm/app.wasm: JIT + AOT(.cwasm) line 1 is 78 (byte-identical)")
+
+-- | @return_call@ constant-stack proof: both tail-sum kernels carry a
+-- real @return_call@, run at least 100,000 steps, and exit cleanly with
+-- exact stdout parity under @-W max-wasm-stack=65536@.
+runConstantStackProof :: LiveConfig -> IO String
+runConstantStackProof cfg = withCtx "constant-stack proof" (do
+  let wants = ["tail-sum:int64", "tail-sum:integer-tail"]
+  msgs <- mapM checkOne wants
+  return ("return_call constant-stack proof under -W max-wasm-stack="
+    ++ show (cfgStackCap cfg) ++ ": " ++ unwords msgs))
+  where
+    checkOne :: String -> IO String
+    checkOne name = do
+      kernel <- requireKernel name
+      let dir = cfgWorkdir cfg ++ "/stack-" ++ slugOf name
+      createDirectoryIfMissing True dir
+      wasm <- emitKernelWasm cfg dir kernel
+      raw <- BS.readFile wasm
+      require (hasReturnCall raw) (name ++ ": no return_call in binary")
+      (line, _) <- mustParse =<< runWasmtimeJitCapped cfg wasm
+      case [ c | c <- liveBenchCells, lbcLiveName c == name ] of
+        (cell : _) -> do
+          require (lbcItersPerBlock cell >= 100000)
+            (name ++ ": fewer than 100000 timed steps")
+          writeOracleSource dir (cellNativeMain cell)
+          prog <- compileNativeIn cfg dir
+          (natLine, _) <- nativeSamples prog 1
+          require (natLine == line) (name ++ ": parity failure")
+          return (name ++ "(" ++ show (lbcItersPerBlock cell) ++ " steps, parity ok)")
+        [] -> ioError (userError ("no bench cell named " ++ name))
+
+-- | Run all bench cells; returns @[warm, cold]@ pairs in corpus order.
+runBenchCampaign :: LiveConfig -> IO [String]
+runBenchCampaign cfg = do
+  pairs <- mapM (runBenchCellLogged cfg) liveBenchCells
+  return (concatMap (\(w, c) -> [w, c]) pairs)
+
+-- | Run one bench cell with a progress note.
+runBenchCellLogged :: LiveConfig -> LiveBenchCell -> IO (String, String)
+runBenchCellLogged cfg cell = do
+  note ("[bench] " ++ cellId cell)
+  runBenchCell cfg cell
+
+-- | Run all NoFib kernels in canonical order.
+runNofibCampaign :: LiveConfig -> IO [String]
+runNofibCampaign cfg = mapM (runNofibLogged cfg) liveNofibKernels
+
+-- | Run one NoFib kernel with a progress note.
+runNofibLogged :: LiveConfig -> LiveNofibKernel -> IO String
+runNofibLogged cfg kernel = do
+  note ("[nofib] " ++ lnkBenchmark kernel)
+  runNofibKernel cfg kernel
