@@ -1471,6 +1471,7 @@ public final class Linker {
     MallocOps.clearDemandMaterializer();
     CafBootstrap.clearDemandMaterializer();
     LinkerCondyBootstrap.clearDemandMaterializer();
+    ImportBootstrap.clearDemandMaterializer();
   }
 
   /** Wave 33D: disarm every hook once nothing remains deferred. */
@@ -1555,6 +1556,38 @@ public final class Linker {
       Linker l = weak.get();
       if (l == null) {
         LinkerCondyBootstrap.clearDemandMaterializer();
+        return false;
+      }
+      try {
+        if (l.deferredShards().isEmpty() && l.pendingAuxExtras.isEmpty()
+            && l.pendingFastExtras.isEmpty()) {
+          return false;
+        }
+        if (!l.fastPlanActive || !l.fastIndexOf.containsKey(owner)) {
+          l.materializeAuxiliary();
+        } else {
+          l.materializeWave(owner);
+        }
+        return true;
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Error e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+      } finally {
+        disarmAllDemandHooksIfSettled(l);
+      }
+    });
+    // Wave 33E-P2 fix: same demand hook for cross-module $direct
+    // misses (TopHandler's eager invokedynamic into a deferred wave,
+    // e.g. GHC.Internal.Conc.Signal.setHandler1). The hook's owner
+    // coordinate is the callee module; planned owners materialize
+    // only their own wave, exactly like the CAF and condy legs above.
+    ImportBootstrap.setDemandMaterializer(owner -> {
+      Linker l = weak.get();
+      if (l == null) {
+        ImportBootstrap.clearDemandMaterializer();
         return false;
       }
       try {
@@ -2117,6 +2150,40 @@ public final class Linker {
   }
 
   /**
+   * Wave 33E-P2 fix: resolve one plan-carried constructor that lives in
+   * an unplanned (orphan-home) module. The constructor key is the
+   * rendered id JSON, so its home module parses back out; fetching and
+   * indexing that manifest mirrors the validating link exactly (which
+   * parses it through the static USE edge). Map-backed links indexed
+   * every manifest at construction, so the miss path only ever fires
+   * for lazy jars. Returns null when the key carries no module or the
+   * module has no manifest (callers refuse exactly as before).
+   */
+  private Info ensureConstructorIndexed(String conKey) throws Refused, Json.Refused {
+    Info info = constructors.get(conKey);
+    if (info != null) {
+      return info;
+    }
+    String home = constructorHomeModule(conKey);
+    if (home != null && ensureManifestParsed(home)) {
+      return constructors.get(conKey);
+    }
+    return null;
+  }
+
+  /** Extract the home module from a rendered constructor key, or null. */
+  private static String constructorHomeModule(String conKey) {
+    try {
+      Object parsed = Json.parse(
+          conKey.getBytes(java.nio.charset.StandardCharsets.UTF_8), Json.MAX_MANIFEST_DEPTH);
+      Object module = Json.obj(parsed, "constructor key").get("module");
+      return module instanceof String s && !s.isEmpty() ? s : null;
+    } catch (Json.Refused | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
    * Wave 35D v2: rebuild the complete link state from a verified fast
    * plan — constructors (published exactly like the validating link),
    * immediate static values, validated static definitions, deferred
@@ -2153,7 +2220,10 @@ public final class Linker {
       }
     }
     for (WiredImage.FastStaticDef d : plan.staticDefs) {
-      Info info = constructors.get(d.conKey);
+      // Wave 33E-P2 fix: an unplanned-home (orphan) static's constructor
+      // lives in a manifest the fast link never fetched; index it on
+      // demand exactly like the validating link instead of refusing.
+      Info info = ensureConstructorIndexed(d.conKey);
       if (info == null) {
         throw new Refused("static " + prettyKey(d.staticKey) + " names unknown constructor "
             + prettyKey(d.conKey));
@@ -2385,12 +2455,15 @@ public final class Linker {
    * validating link already ran every range, flavor, cycle, and
    * reachability check on these exact bytes.
    */
-  private StaticArg fastStaticArg(WiredImage.FastArg a, List<String> table) throws Refused {
+  private StaticArg fastStaticArg(WiredImage.FastArg a, List<String> table)
+      throws Refused, Json.Refused {
     try {
       return switch (a.flavor) {
         case WiredImage.FastArg.WORD -> StaticArg.word(a.word);
         case WiredImage.FastArg.NULLARY -> {
-          if (constructors.get(a.key) == null) {
+          // Wave 33E-P2 fix: same unplanned-home constructor fetch as
+          // the staticDefs loop above.
+          if (ensureConstructorIndexed(a.key) == null) {
             throw new Refused("static names unknown constructor " + prettyKey(a.key));
           }
           yield StaticArg.target(StaticArg.NULLARY, a.key, null, -1);

@@ -15899,7 +15899,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 5496,
+          "line": 5569,
           "role": "override",
           "detail": "-D=true}"
         },

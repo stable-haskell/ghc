@@ -5,7 +5,9 @@ import java.lang.classfile.ClassFile;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
+import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +17,8 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 /**
  * Wave 33D cold lazy-link check: sound demand-driven module
@@ -33,11 +37,16 @@ import java.util.Map;
  * bytes refuses before any {@code defineClass}; (4) a {@link
  * LinkerCondyBootstrap} miss for the deferred module's singleton
  * demand-materializes it and resolves; (5) a {@link CafBootstrap} cell
- * miss does the same through the slow path; (6) after the demand wave
+ * miss does the same through the slow path; (5b) an {@link
+ * ImportBootstrap} {@code $direct} miss for a deferred module
+ * demand-materializes its wave on first touch (the Cold Gate-2
+ * TopHandler-into-deferred-wave fault) and a real packaged
+ * {@code program.jar} engages {@code linkRootFast} with the auxiliary
+ * deferred; (6) after the demand wave
  * the fast link matches the validating link (defined, verified,
  * constructors, statics, SCC order, slot shape, static snapshot) and a
- * second wave is a no-op; (7) misses for unknown cells/symbols in the
- * settled universe still refuse loudly.
+ * second wave is a no-op; (7) misses for unknown cells/symbols/exports
+ * in the settled universe still refuse loudly.
  *
  * <p>Run: {@code java -cp <rts>:<rts-test>
  * ghcjvm.rts.Wave33DColdLazyLinkCheck}. Exits nonzero on any failure.
@@ -85,6 +94,8 @@ public final class Wave33DColdLazyLinkCheck {
       tamperedDeferredRefuses();
       condyMissDemandMaterializes();
       cafMissDemandMaterializes();
+      importMissDemandMaterializes();
+      packagedJarFastLinkEngages();
       settledUniverseRefuses();
     } finally {
       if (savedFfi == null) {
@@ -477,6 +488,7 @@ public final class Wave33DColdLazyLinkCheck {
     Linker[] fastBox = new Linker[1];
     Info[] fastRoots = fastLink(wiredFiles, fastBox);
     Linker fast = fastBox[0];
+    check("fast.engaged", fast.fastPathEngagedForTest(), "fell back to validating link");
     check("fast.entry",
         fastRoots[0] != null && fastRoots[0].kind == Abi.FUNCTION
             && fastRoots[0].formalArity == 1,
@@ -675,6 +687,124 @@ public final class Wave33DColdLazyLinkCheck {
         "deferred=" + fast.deferredShards());
   }
 
+  /**
+   * Wave 33E-P2 fix (Cold Gate-2): a cross-module {@code $direct} miss
+   * for a deferred module demand-materializes its wave on first touch.
+   * Mirrors the failed run, where eager TopHandler's
+   * {@code invokedynamic} into deferred
+   * {@code GHC.Internal.Conc.Signal.setHandler1} refused with
+   * {@code ImportBootstrap ... is not registered}: here Main's caller
+   * links while {@code Dep} is deferred, and the first call through the
+   * fallback site waves {@code Dep} in and runs it.
+   */
+  private static void importMissDemandMaterializes() throws Exception {
+    Map<String, byte[]> files = programFiles();
+    Linker[] legacyBox = new Linker[1];
+    validatingLink(files, legacyBox);
+    byte[] image = legacyBox[0].emitWiredImage();
+    Map<String, byte[]> wiredFiles = new HashMap<>(files);
+    wiredFiles.put(WiredImage.ENTRY, image);
+    Linker[] fastBox = new Linker[1];
+    fastLink(wiredFiles, fastBox);
+    Linker fast = fastBox[0];
+    check("fast.import-miss-before",
+        ImportBootstrap.lookup("main", "Dep", "dep") == null, "already registered");
+    // Dep is deferred, so the link-time bootstrap stays mutable (its
+    // fallback retries the registry on every call until Dep registers).
+    CallSite site = ImportBootstrap.bootstrap(MethodHandles.lookup(), "dep",
+        MethodType.methodType(int.class, Fiber.class), "main", "Dep", "dep", 1);
+    check("fast.import-miss-mutable", site instanceof java.lang.invoke.MutableCallSite,
+        "site=" + site.getClass().getSimpleName());
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+    int st = invokeDirect(site, f);
+    check("fast.import-demand-runs", st == Abi.DONE, "status=" + st);
+    check("fast.import-demand-registered",
+        ImportBootstrap.lookup("main", "Dep", "dep") != null, "still missing");
+    check("fast.import-demand-defined", fast.definedShards().contains("Dep"),
+        "defined=" + fast.definedShards());
+    // Wave-scoped like the condy/CAF legs: only Dep's wave lands; the
+    // auxiliary stays deferred until the explicit settle.
+    check("fast.import-wave-leaves-aux",
+        fast.deferredShards().equals(java.util.Set.of(AUX_MODULE)),
+        "deferred=" + fast.deferredShards());
+    check("fast.import-wave-settled",
+        fast.materializeAuxiliary() == 1 && fast.deferredShards().isEmpty(),
+        "deferred=" + fast.deferredShards());
+  }
+
+  /** Invoke a linked scalar {@code $direct} site, unwrapping checked throwables. */
+  private static int invokeDirect(CallSite site, Fiber f) throws Exception {
+    try {
+      return (int) site.getTarget().invoke(f);
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable t) {
+      throw new Exception(t);
+    }
+  }
+
+  /** Write an in-memory program image to a real packaged jar file. */
+  private static Path writeJar(Map<String, byte[]> files) throws Exception {
+    Path jar = scratch.resolve("wave33d-" + System.nanoTime() + ".jar");
+    try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+      for (Map.Entry<String, byte[]> e : files.entrySet()) {
+        out.putNextEntry(new JarEntry(e.getKey()));
+        out.write(e.getValue());
+        out.closeEntry();
+      }
+    }
+    return jar;
+  }
+
+  /**
+   * A real packaged {@code program.jar} (wired-image.bin plus
+   * {@code hs/**} entries, read through {@link Main.LazyJar}) engages
+   * {@code linkRootFast}, leaves the auxiliary deferred, and waves the
+   * deferred module in on the first {@code $direct} touch.
+   */
+  private static void packagedJarFastLinkEngages() throws Exception {
+    Map<String, byte[]> files = programFiles();
+    Linker[] legacyBox = new Linker[1];
+    validatingLink(files, legacyBox);
+    byte[] image = legacyBox[0].emitWiredImage();
+    Map<String, byte[]> wiredFiles = new HashMap<>(files);
+    wiredFiles.put(WiredImage.ENTRY, image);
+    Path jar = writeJar(wiredFiles);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+      Linker linker = new Linker(lazy);
+      CafRegistry.RUNTIME.resetForTest();
+      ImportBootstrap.resetForTests();
+      LinkerCondyBootstrap.resetForTest();
+      Info[] roots;
+      try {
+        roots = linker.linkRoot(packagedRootId(), "Main", 1, List.of(), List.of("lifted"));
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+      check("jar.engaged", linker.fastPathEngagedForTest(), "fell back to validating link");
+      check("jar.entry",
+          roots[0] != null && roots[0].kind == Abi.FUNCTION && roots[0].formalArity == 1,
+          "roots=" + Arrays.toString(roots));
+      check("jar.defers-aux",
+          linker.deferredShards().equals(java.util.Set.of("Dep", AUX_MODULE)),
+          "deferred=" + linker.deferredShards());
+      check("jar.verified-upfront",
+          linker.verifiedShardCount() == 3
+              && linker.verifiedShards().containsAll(List.of("Main", "Dep", AUX_MODULE)),
+          "verified=" + linker.verifiedShards());
+      CallSite site = ImportBootstrap.bootstrap(MethodHandles.lookup(), "dep",
+          MethodType.methodType(int.class, Fiber.class), "main", "Dep", "dep", 1);
+      Fiber f = new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false);
+      int st = invokeDirect(site, f);
+      check("jar.import-demand-runs", st == Abi.DONE, "status=" + st);
+      check("jar.import-demand-defined", linker.definedShards().contains("Dep"),
+          "defined=" + linker.definedShards());
+      check("jar.import-wave-leaves-aux",
+          linker.deferredShards().equals(java.util.Set.of(AUX_MODULE)),
+          "deferred=" + linker.deferredShards());
+    }
+  }
+
   /** Misses in the settled universe still refuse loudly. */
   private static void settledUniverseRefuses() throws Exception {
     Map<String, byte[]> files = programFiles();
@@ -702,6 +832,16 @@ public final class Wave33DColdLazyLinkCheck {
       check("settled.unknown-condy-refuses", false, "resolved an unknown symbol");
     } catch (BootstrapMethodError e) {
       check("settled.unknown-condy-refuses", true, String.valueOf(e.getMessage()));
+    }
+    // The demand hook disarms once settled: an unknown export still
+    // refuses fail-closed instead of materializing anything.
+    CallSite unknown = ImportBootstrap.bootstrap(MethodHandles.lookup(), "nope",
+        MethodType.methodType(int.class, Fiber.class), "main", "Nope", "nope", 0);
+    try {
+      Object resolved = invokeDirect(unknown, new Fiber(Abi.DEFAULT_FUEL, 1 << 20, false));
+      check("settled.unknown-import-refuses", false, "resolved to " + resolved);
+    } catch (IllegalStateException e) {
+      check("settled.unknown-import-refuses", true, e.getMessage());
     }
   }
 }

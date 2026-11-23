@@ -112,6 +112,75 @@ public final class ImportBootstrap {
     FROZEN.clear();
   }
 
+  /**
+   * Wave 33E-P2 fix: thread-safe demand-materialization hook armed by
+   * {@link Linker} while cold shards are deferred. A {@code $direct} miss
+   * for a deferred module runs the hook and retries once, so the first
+   * cross-module call into a deferred wave materializes that wave without
+   * an explicit {@link Linker#materializeAuxiliary} call. Fail-closed
+   * like the {@code CafBootstrap} hook: hook failures propagate loudly
+   * and the miss still refuses when nothing materialized.
+   */
+  private static volatile java.util.function.Function<String, Boolean> demandMaterializer;
+
+  /** Arm the demand hook (see {@link #demandMaterializer}). */
+  public static void setDemandMaterializer(java.util.function.Function<String, Boolean> hook) {
+    demandMaterializer = hook;
+  }
+
+  /** Disarm the demand hook; idempotent. */
+  public static void clearDemandMaterializer() {
+    demandMaterializer = null;
+  }
+
+  /**
+   * Reentrancy guard for the demand hook: materialization publishes
+   * exports back through {@link Linker}, which must not re-enter the
+   * hook on the same thread.
+   */
+  private static final ThreadLocal<Boolean> IN_DEMAND_HOOK =
+      ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  /**
+   * Run the demand hook once for the missing owner module, fail-closed.
+   * Absent hook is a no-op.
+   */
+  static void runDemandHook(String ownerModule) {
+    if (Boolean.TRUE.equals(IN_DEMAND_HOOK.get())) {
+      return;
+    }
+    java.util.function.Function<String, Boolean> hook = demandMaterializer;
+    if (hook == null) {
+      return;
+    }
+    IN_DEMAND_HOOK.set(Boolean.TRUE);
+    try {
+      hook.apply(ownerModule);
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Error e) {
+      throw e;
+    } catch (Exception e) {
+      throw new IllegalStateException("REFUSED: " + e.getMessage(), e);
+    } finally {
+      IN_DEMAND_HOOK.set(Boolean.FALSE);
+    }
+  }
+
+  /**
+   * Look up one registered export, demand-materializing its owner wave
+   * on a miss and retrying once. A settled universe (or an unknown
+   * owner) returns null exactly as before.
+   */
+  private static Info lookupWithDemand(String unit, String module, String symbol) {
+    Info target = lookup(unit, module, symbol);
+    if (target == null) {
+      runDemandHook(module);
+      target = lookup(unit, module, symbol);
+    }
+    return target;
+  }
+
   // ------------------------------------------------------------- linking
 
   /**
@@ -349,7 +418,9 @@ public final class ImportBootstrap {
       MutableCallSite site, String unit, String module, String symbol, int arity) {
     MethodType type = site.type();
     int[] lanes = lanesOf(type);
-    Info target = lookup(unit, module, symbol);
+    // Wave 33E-P2 fix: a deferred owner's wave materializes on first
+    // touch; a settled universe (or an unknown owner) still refuses.
+    Info target = lookupWithDemand(unit, module, symbol);
     if (target == null) {
       throw new IllegalStateException("REFUSED: ImportBootstrap " + unit + "." + module + "."
           + symbol + " is not registered (target module links after the caller, or never)");
@@ -613,6 +684,12 @@ public final class ImportBootstrap {
   private static MethodHandle resolveUnboxedDirect(MutableCallSite site, Info target,
       String unit, String module, String symbol, int words, int refs) {
     if (target == null) {
+      // Wave 33E-P2 fix: same demand wave as the scalar path (the
+      // per-shape fallback callers below re-fetch with the same helper,
+      // so their trailing trampoline invoke sees the same target).
+      target = lookupWithDemand(unit, module, symbol);
+    }
+    if (target == null) {
       throw new IllegalStateException("REFUSED: ImportBootstrap $unboxed " + unit + "." + module
           + "." + symbol + " is not registered (target module links after the caller, or never)");
     }
@@ -759,7 +836,7 @@ public final class ImportBootstrap {
 
   private static UnboxedRet fallbackUnboxed00(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f) throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 0);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f);
@@ -771,7 +848,7 @@ public final class ImportBootstrap {
 
   private static UnboxedRet fallbackUnboxed10(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, long w0) throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 0);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0);
@@ -784,7 +861,7 @@ public final class ImportBootstrap {
   private static UnboxedRet fallbackUnboxed20(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, long w0, long w1)
       throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 2, 0);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, w1);
@@ -797,7 +874,7 @@ public final class ImportBootstrap {
   private static UnboxedRet fallbackUnboxed30(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, long w0, long w1, long w2)
       throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 3, 0);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, w1, w2);
@@ -809,7 +886,7 @@ public final class ImportBootstrap {
 
   private static UnboxedRet fallbackUnboxed01(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, Object r0) throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 1);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, r0);
@@ -822,7 +899,7 @@ public final class ImportBootstrap {
   private static UnboxedRet fallbackUnboxed02(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, Object r0, Object r1)
       throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 2);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, r0, r1);
@@ -835,7 +912,7 @@ public final class ImportBootstrap {
   private static UnboxedRet fallbackUnboxed03(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, Object r0, Object r1, Object r2)
       throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 0, 3);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, r0, r1, r2);
@@ -848,7 +925,7 @@ public final class ImportBootstrap {
   private static UnboxedRet fallbackUnboxed11(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, long w0, Object r0)
       throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 1);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, r0);
@@ -861,7 +938,7 @@ public final class ImportBootstrap {
   private static UnboxedRet fallbackUnboxed21(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, long w0, long w1, Object r0)
       throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 2, 1);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, w1, r0);
@@ -874,7 +951,7 @@ public final class ImportBootstrap {
   private static UnboxedRet fallbackUnboxed12(MutableCallSite site, String unit, String module,
       String symbol, int arity, Class<?> carrier, Fiber f, long w0, Object r0,
       Object r1) throws Throwable {
-    Info target = lookup(unit, module, symbol);
+    Info target = lookupWithDemand(unit, module, symbol);
     MethodHandle direct = resolveUnboxedDirect(site, target, unit, module, symbol, 1, 2);
     if (direct != null) {
       return (UnboxedRet) direct.invoke(f, w0, r0, r1);
