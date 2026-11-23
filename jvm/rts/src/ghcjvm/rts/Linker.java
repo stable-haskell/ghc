@@ -219,7 +219,7 @@ public final class Linker {
     }
   }
 
-  private final Map<String, Map<String, Object>> manifests = new HashMap<>();
+  private final Map<String, Map<String, Object>> manifests = new HashMap<>(256);
   /**
    * Wave 35D lazy manifest index (lazy jar path only): candidate manifest
    * entry paths per module, inverted from {@code
@@ -230,12 +230,12 @@ public final class Linker {
    * refusal. Entry names that do not invert to a module are parsed eagerly
    * at construction (legacy parity; real program jars have none).
    */
-  private final Map<String, List<String>> manifestCandidates = new HashMap<>();
+  private final Map<String, List<String>> manifestCandidates = new HashMap<>(256);
   /** Lazy-path manifest entry paths already fetched. */
   private final Set<String> fetchedManifests = new HashSet<>();
   /** Whether the FFI full-manifest fallback already ran (lazy path only). */
   private boolean allManifestsParsed = false;
-  private final Map<String, Binding> bindings = new HashMap<>();
+  private final Map<String, Binding> bindings = new HashMap<>(4096);
   /**
    * OPT-14 binding indexes built once at construction so {@link #findEntry},
    * {@link #findRoot}, and {@link #reachExtraExceptionRoots} do not rescan
@@ -249,14 +249,14 @@ public final class Linker {
   record RootKey(
       String declaringModule, String entity, String unit, String module, String name, String ns) {}
 
-  private final Map<EntryKey, Binding> entryIndex = new HashMap<>();
-  private final Set<EntryKey> ambiguousEntries = new HashSet<>();
-  private final Map<RootKey, Binding> rootIndex = new HashMap<>();
+  private final Map<EntryKey, Binding> entryIndex = new HashMap<>(4096);
+  private final Set<EntryKey> ambiguousEntries = new HashSet<>(256);
+  private final Map<RootKey, Binding> rootIndex = new HashMap<>(1024);
   private final List<Binding> fstableExports = new ArrayList<>();
   /** OPT-14: memoized {@link #prettyKey} renders (parse once per distinct key). */
-  private final Map<String, String> prettyCache = new HashMap<>();
-  private final Map<String, Info> constructors = new HashMap<>();
-  private final Map<String, List<Object>> constructorReps = new HashMap<>();
+  private final Map<String, String> prettyCache = new HashMap<>(1024);
+  private final Map<String, Info> constructors = new HashMap<>(2048);
+  private final Map<String, List<Object>> constructorReps = new HashMap<>(2048);
   /**
    * Wave 35C: non-final so the lazy path can materialize the single shared
    * {@link Loader} after planning fetched exactly the reachable modules'
@@ -273,24 +273,24 @@ public final class Linker {
    */
   private final Main.LazyJar lazyJar;
   /** Wave 35C: class bytes fetched on demand, keyed by internal name. */
-  private final Map<String, byte[]> lazyClassBytes = new HashMap<>();
+  private final Map<String, byte[]> lazyClassBytes = new HashMap<>(256);
   /** Wave 35C: exact class bytes by internal name (emit + boot compare). */
-  private final Map<String, byte[]> classBytesByInternal = new HashMap<>();
+  private final Map<String, byte[]> classBytesByInternal = new HashMap<>(256);
   /** Wave 35C: exact manifest bytes by module (wired digest + emit). */
-  private final Map<String, byte[]> linkJsonByModule = new HashMap<>();
+  private final Map<String, byte[]> linkJsonByModule = new HashMap<>(256);
   /**
    * Wave 35D v2: manifest entry path by module (e.g. {@code
    * hs/main/Main.link.json}), recorded at ingest for the wired-image
    * manifest-path table and the fast-path digest verification.
    */
-  private final Map<String, String> manifestEntryByModule = new HashMap<>();
+  private final Map<String, String> manifestEntryByModule = new HashMap<>(256);
   /**
    * Wave 35D v2: IPE provenance per constructor key, captured at index
    * time (the link-time {@link Info} retains only a lazy supplier whose
    * captured strings are not readable, so the emitter needs its own copy).
    * Each value is {@code [unit, module, name]} with nulls as "".
    */
-  private final Map<String, String[]> constructorIpeByKey = new HashMap<>();
+  private final Map<String, String[]> constructorIpeByKey = new HashMap<>(2048);
   /**
    * Wave 35C pre-linked boot wiring (null when the jar carries no {@code
    * META-INF/ghcjvm/wired-image.bin}): per-module digests verified before
@@ -329,7 +329,7 @@ public final class Linker {
   /** Wave 35D v2: recorded import directs for {@link #checkFormalArity}. */
   private List<WiredImage.FastDirect> fastDirects = List.of();
   /** Wave 35D v2: static key to owning module (lazy fill-skip equivalence). */
-  private final Map<String, String> fastStaticHome = new HashMap<>();
+  private final Map<String, String> fastStaticHome = new HashMap<>(1024);
   /**
    * Wave 33D: integer-indexed fast-link side tables over the wired
    * module table ({@code 0..N-1} in {@link WiredImage#modules} order,
@@ -344,7 +344,7 @@ public final class Linker {
    * construction) and cannot be renumbered soundly.
    */
   private List<String> fastTable = List.of();
-  private final Map<String, Integer> fastIndexOf = new HashMap<>();
+  private final Map<String, Integer> fastIndexOf = new HashMap<>(256);
   private int[] fastSccOf = new int[0];
   private Plan[] fastPlans = new Plan[0];
   private Code[] fastCode = new Code[0];
@@ -690,11 +690,28 @@ public final class Linker {
     }
     String module = ingestManifest(name, bytes);
     indexManifest(module);
-    // Incremental OPT-14 lookup indexing for this module's bindings (the
-    // bulk buildLookupIndexes ran over the empty map at construction).
-    for (Binding b : bindings.values()) {
-      if (b.module().equals(module)) {
-        indexBindingLookups(b);
+    // Incremental OPT-14 lookup indexing for this module's bindings only
+    // (the bulk buildLookupIndexes ran over the empty map at construction).
+    // Scans the ingested manifest's binding list instead of all bindings,
+    // so on-demand fetches scale with demanded modules, not the jar size.
+    Map<String, Object> ingested = manifests.get(module);
+    if (ingested != null) {
+      for (Object b : Json.arr(ingested.get("bindings"), "bindings")) {
+        Map<String, Object> bm = Json.obj(b, "binding");
+        Object idRaw = bm.get("id");
+        if (idRaw == null) {
+          continue;
+        }
+        String bk;
+        try {
+          bk = key(idRaw);
+        } catch (Refused refused) {
+          continue;
+        }
+        Binding nb = bindings.get(bk);
+        if (nb != null && nb.module().equals(module)) {
+          indexBindingLookups(nb);
+        }
       }
     }
   }
@@ -2792,11 +2809,11 @@ public final class Linker {
    * #plan}.
    */
   private void planStarts(java.util.List<String> starts) throws Refused, Loader.Rejected, Json.Refused {
-    Map<String, Integer> index = new HashMap<>();
-    Map<String, Integer> low = new HashMap<>();
-    Map<String, Plan> checked = new HashMap<>();
+    Map<String, Integer> index = new HashMap<>(64);
+    Map<String, Integer> low = new HashMap<>(64);
+    Map<String, Plan> checked = new HashMap<>(64);
     Deque<String> sccStack = new ArrayDeque<>();
-    Set<String> onStack = new HashSet<>();
+    Set<String> onStack = new HashSet<>(64);
     int[] nextIndex = {0};
     Deque<ModuleFrame> stack = new ArrayDeque<>();
     for (String start : starts) {

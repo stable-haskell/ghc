@@ -60,18 +60,24 @@ public final class Json {
 
   /** Parse canonical JSON, refusing nesting deeper than {@code maxDepth}. */
   public static Object parse(byte[] bytes, int maxDepth) throws Refused {
-    String text;
-    try {
-      text =
-          StandardCharsets.UTF_8
-              .newDecoder()
-              .onMalformedInput(CodingErrorAction.REPORT)
-              .onUnmappableCharacter(CodingErrorAction.REPORT)
-              .decode(ByteBuffer.wrap(bytes))
-              .toString();
-    } catch (CharacterCodingException e) {
+    return parse(bytes, bytes.length, maxDepth);
+  }
+
+  /**
+   * Parse the first {@code length} bytes of {@code bytes} as canonical JSON.
+   * Cold-startup fast path for {@code entry.json}: the caller strips trailing
+   * ASCII whitespace by length instead of copying the array.
+   */
+  public static Object parsePrefix(byte[] bytes, int length) throws Refused {
+    return parse(bytes, length, Integer.MAX_VALUE);
+  }
+
+  /** Parse the first {@code length} bytes, refusing nesting deeper than {@code maxDepth}. */
+  public static Object parse(byte[] bytes, int length, int maxDepth) throws Refused {
+    if (length < 0 || length > bytes.length) {
       throw new Refused("V1.1: not valid UTF-8");
     }
+    String text = decodePrefix(bytes, length);
     if (!text.isEmpty() && text.charAt(0) == '﻿') {
       throw new Refused("V1.1: byte-order mark");
     }
@@ -81,6 +87,34 @@ public final class Json {
       throw new Refused("V1.1: trailing input at offset " + p.pos);
     }
     return v;
+  }
+
+  /**
+   * Decode the first {@code length} bytes as UTF-8. Pure-ASCII prefixes (the
+   * common manifest case) decode without a {@code CharsetDecoder} allocation;
+   * any high byte falls back to the strict validating decoder.
+   */
+  private static String decodePrefix(byte[] bytes, int length) throws Refused {
+    boolean ascii = true;
+    for (int i = 0; i < length; i++) {
+      if ((bytes[i] & 0x80) != 0) {
+        ascii = false;
+        break;
+      }
+    }
+    if (ascii) {
+      return new String(bytes, 0, length, StandardCharsets.US_ASCII);
+    }
+    try {
+      return StandardCharsets.UTF_8
+          .newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT)
+          .decode(ByteBuffer.wrap(bytes, 0, length))
+          .toString();
+    } catch (CharacterCodingException e) {
+      throw new Refused("V1.1: not valid UTF-8");
+    }
   }
 
   /** Canonical rendering of a value built from the types above. */
@@ -281,17 +315,20 @@ public final class Json {
       while (pos < s.length() && s.charAt(pos) >= '0' && s.charAt(pos) <= '9') {
         pos++;
       }
-      String digits = s.substring(start, pos);
-      if (digits.length() > 1 && digits.charAt(0) == '0') {
+      int digits = pos - start;
+      if (digits > 1 && s.charAt(start) == '0') {
         throw refuse("leading zero");
       }
       if (pos < s.length() && (s.charAt(pos) == '.' || s.charAt(pos) == 'e' || s.charAt(pos) == 'E')) {
         throw refuse("fraction or exponent");
       }
-      if (digits.length() > 10) {
+      if (digits == 0 || digits > 10) {
         throw refuse("number out of range");
       }
-      long n = Long.parseLong(digits);
+      long n = 0;
+      for (int i = start; i < pos; i++) {
+        n = n * 10 + (s.charAt(i) - '0');
+      }
       if (n >= (1L << 31)) {
         throw refuse("number out of range");
       }
@@ -300,7 +337,25 @@ public final class Json {
 
     private String string() throws Refused {
       pos++; // opening quote
-      StringBuilder sb = new StringBuilder();
+      int start = pos;
+      int end = start;
+      // Fast path: plain ASCII run with no escapes or controls ends at the
+      // next quote; substring once instead of per-char StringBuilder churn.
+      while (end < s.length()) {
+        char c = s.charAt(end);
+        if (c == '"') {
+          String out = s.substring(start, end);
+          pos = end + 1;
+          return out;
+        }
+        if (c == '\\' || c < 0x20) {
+          break;
+        }
+        end++;
+      }
+      StringBuilder sb = new StringBuilder(Math.max(16, end - start + 16));
+      sb.append(s, start, end);
+      pos = end;
       while (true) {
         if (pos >= s.length()) {
           throw refuse("unterminated string");
@@ -326,11 +381,12 @@ public final class Json {
           if (pos + 4 > s.length() || !s.startsWith("00", pos)) {
             throw refuse("only \\u00xx escapes of control characters are canonical");
           }
-          String hex = s.substring(pos + 2, pos + 4);
-          if (!hex.matches("[0-9a-f]{2}")) {
+          char h1 = s.charAt(pos + 2);
+          char h2 = s.charAt(pos + 3);
+          if (!isLowerHex(h1) || !isLowerHex(h2)) {
             throw refuse("escape hex must be lowercase");
           }
-          int code = Integer.parseInt(hex, 16);
+          int code = (hexVal(h1) << 4) | hexVal(h2);
           if (code >= 0x20) {
             throw refuse("escaped a character that is not a control character");
           }
@@ -342,15 +398,23 @@ public final class Json {
       }
     }
 
+    private static boolean isLowerHex(char c) {
+      return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    }
+
+    private static int hexVal(char c) {
+      return c <= '9' ? c - '0' : 10 + (c - 'a');
+    }
+
     private List<Object> array() throws Refused {
       enter();
       pos++;
-      List<Object> xs = new ArrayList<>();
       if (peek(']')) {
         pos++;
         depth--;
-        return Collections.unmodifiableList(xs);
+        return List.of();
       }
+      List<Object> xs = new ArrayList<>(8);
       while (true) {
         xs.add(value());
         if (peek(',')) {
@@ -368,7 +432,7 @@ public final class Json {
     private Map<String, Object> object() throws Refused {
       enter();
       pos++;
-      Map<String, Object> m = new LinkedHashMap<>();
+      Map<String, Object> m = new LinkedHashMap<>(16);
       if (peek('}')) {
         pos++;
         depth--;

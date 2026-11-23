@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -104,7 +103,7 @@ public final class WiredImage {
       }
       Map<String, Object> record;
       try {
-        record = Json.obj(Json.parse(Arrays.copyOf(raw, end)), "entry.json");
+        record = Json.obj(Json.parsePrefix(raw, end), "entry.json");
       } catch (Json.Refused e) {
         System.err.println("ghc-jvm: link refused: entry.json: " + e.getMessage());
         return Abi.EXIT_LINK;
@@ -1053,8 +1052,8 @@ public final class WiredImage {
         throw new Linker.Refused("wired-image: bad module count " + count);
       }
       List<String> modules = new ArrayList<>(count);
-      Map<String, Row> rows = new LinkedHashMap<>();
-      Map<String, String> paths = new LinkedHashMap<>();
+      Map<String, Row> rows = new LinkedHashMap<>(Math.max(16, count * 2));
+      Map<String, String> paths = new LinkedHashMap<>(Math.max(16, count * 2));
       for (int i = 0; i < count; i++) {
         String module = in.readUTF();
         String className = in.readUTF();
