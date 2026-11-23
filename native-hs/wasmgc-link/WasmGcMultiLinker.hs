@@ -1,0 +1,221 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Pure-Haskell static multi-module linker for MSTG 3.0 to WasmGC.
+--
+-- 'linkWasmModules' merges a @Lib + App@ family of 'MstgModule's
+-- into one deterministic @\0asm@ binary:
+--
+-- * 'mergeMstgModules' concatenates items in input order after
+--   checking target agreement, rejecting conflicting duplicate
+--   tycon\/datacon definitions and refusing any duplicate top-level
+--   definition (even an identical one);
+-- * 'linkReachable' dead-strips unreachable top-level functions from
+--   the entry closure (following function, variable and constructor
+--   references to a fixpoint, in module order);
+-- * one canonical 'MstgToWasmGc' compile over the merged, stripped
+--   module canonicalizes the cross-module rec-group GC struct\/func
+--   types (@0x4E@ @rec@), merges function\/global\/table indices and
+--   resolves cross-module closure references with a single set of
+--   RTS helpers (no duplicates by construction);
+-- * manifest digests use 'MstgCasHasher' SHA-256 (CommonCrypto on
+--   Darwin, OpenSSL elsewhere) and are never hand-rolled.
+module WasmGcMultiLinker
+  ( mergeMstgModules
+  , linkReachable
+  , linkWasmModule
+  , linkWasmModules
+  , linkWasmModulesWith
+  , manifestDigest
+  ) where
+
+import Data.ByteString (ByteString)
+import Data.List (intercalate)
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+
+import MstgAst
+import MstgCasHasher (hashRaw, hashToHex)
+import MstgToWasmGc (compileModule)
+import WasmGcAst (WasmModule)
+import WasmGcTailAndWasiAst (Phase2Config (..), Phase2Module (..), addWasiBridge, emitPhase2Bytes)
+
+-- ---------------------------------------------------------------------------
+-- Refusals and union helpers
+-- ---------------------------------------------------------------------------
+
+-- | Fail closed with the linker refusal prefix.
+refuse :: String -> Either String a
+refuse reason = Left ("refuse-wasmlink: " ++ reason)
+
+-- | Union keyed by the first projection; differing values under one
+-- key are a hard link error, identical duplicates collapse.
+unionOn :: (Ord k, Eq v, Show k) => (v -> k) -> [v] -> Either String [v]
+unionOn _ [] = Right []
+unionOn key (v : vs) = go (Map.singleton (key v) v) [v] vs
+  where
+    go _ acc [] = Right (reverse acc)
+    go seen acc (x : xs) = case Map.lookup (key x) seen of
+      Nothing -> go (Map.insert (key x) x seen) (x : acc) xs
+      Just y
+        | y == x -> go seen acc xs
+        | otherwise -> refuse ("conflicting duplicate definition: " ++ show (key x))
+
+-- ---------------------------------------------------------------------------
+-- Merging
+-- ---------------------------------------------------------------------------
+
+-- | Top-level binds of a module in order.
+topBinds :: MstgModule -> [MstgBind]
+topBinds mod_ = [bind | item <- mstgItems mod_, bind <- bindsOf item]
+  where
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+
+-- | Merge Lib + App modules: items concatenate in input order;
+-- tycons, datacons and externals union with conflict refusal on
+-- differing duplicate identities; duplicate top-level binders are
+-- refused even when identical (one definition per global, like a
+-- static linker). Targets must agree.
+mergeMstgModules :: [MstgModule] -> Either String MstgModule
+mergeMstgModules [] = refuse "no modules to link"
+mergeMstgModules mods@(first : _) = do
+  mapM_ (checkTarget (mstgTarget first)) mods
+  tycons <- unionOn tyconKey (concatMap mstgTyCons mods)
+  datacons <- unionOn dataconKey (concatMap mstgDataCons mods)
+  externals <- unionOn externalKey (concatMap mstgExternals mods)
+  _ <- noDupTop (concatMap topBinds mods)
+  Right
+    first
+      { mstgName = intercalate "+" (map mstgName mods)
+      , mstgDataCons = datacons
+      , mstgTyCons = tycons
+      , mstgExternals = externals
+      , mstgItems = concatMap mstgItems mods
+      }
+  where
+    checkTarget want mod_
+      | mstgTarget mod_ == want = Right ()
+      | otherwise =
+          refuse
+            ( "target mismatch: "
+                ++ mstgTarget mod_
+                ++ " (want "
+                ++ want
+                ++ ")"
+            )
+    tyconKey (MstgTyCon ident _) = ident
+    dataconKey (MstgDataCon con _ _ _ _) = con
+    externalKey (MstgExternal ident _ _ _ _ _) = ident
+    topKey (MstgBind binder _) = binderIdent binder
+    -- | Like a real static linker, duplicate top-level definitions
+    -- are refused even when they are identical: every global is
+    -- defined by exactly one module in the family.
+    noDupTop :: [MstgBind] -> Either String ()
+    noDupTop = go Set.empty
+      where
+        go _ [] = Right ()
+        go seen (b : rest)
+          | Set.member (topKey b) seen =
+              refuse ("duplicate top-level definition: " ++ show (topKey b))
+          | otherwise = go (Set.insert (topKey b) seen) rest
+
+-- ---------------------------------------------------------------------------
+-- Reachability (dead stripping)
+-- ---------------------------------------------------------------------------
+
+-- | Value-level references of a top-level right-hand side: free
+-- identifiers minus the closure's own parameters. Let-bound locals
+-- vanish in 'freeVarsRhsSet'; constructor and tycon references are
+-- type-level (the linker always keeps whole type tables) and are
+-- filtered during traversal in 'linkReachable', so data and thunk
+-- globals reached only through 'MVar' still survive stripping.
+refsTop :: MstgRhs -> Set.Set MstgIdent
+refsTop (MClosure _ _ free params body _ _) =
+  (Set.fromList free `Set.union` freeVarsExprSet body)
+    `Set.difference` Set.fromList (map binderIdent params)
+refsTop rhs = freeVarsRhsSet rhs
+
+-- | Top-level closures by binder, in module order, with their global
+-- references.
+closureTops :: MstgModule -> [(MstgIdent, Set.Set MstgIdent)]
+closureTops mod_ =
+  [ (binderIdent binder, refsTop rhs)
+  | item <- mstgItems mod_
+  , MstgBind binder rhs@(MClosure _ _ _ _ _ _ _) <- bindsOf item
+  ]
+  where
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+
+-- | Type-level identities (datacons and tycons, including tycon
+-- alternative constructors): reachability ignores them because the
+-- linker keeps whole type tables.
+typeIdents :: MstgModule -> Set.Set MstgIdent
+typeIdents mod_ =
+  Set.fromList $
+    [con | MstgDataCon con _ _ _ _ <- mstgDataCons mod_]
+      ++ [ty | MstgTyCon ty _ <- mstgTyCons mod_]
+      ++ [con | MstgTyCon _ cons <- mstgTyCons mod_, (con, _) <- cons]
+
+-- | Reachable top-level binders from the entry, depth-first in
+-- reference order. Unknown references are refused with context.
+linkReachable :: MstgModule -> MstgIdent -> Either String [MstgIdent]
+linkReachable mod_ entry = go [entry] Set.empty []
+  where
+    tops = Map.fromList (closureTops mod_)
+    binders = Set.fromList [binderIdent b | MstgBind b _ <- topBinds mod_]
+    types = typeIdents mod_
+    go [] _ acc = Right (reverse acc)
+    go (key : rest) seen acc
+      | Set.member key seen = go rest seen acc
+      | otherwise = case Map.lookup key tops of
+          Just refs ->
+            go (Set.toList refs ++ rest) (Set.insert key seen) (key : acc)
+          Nothing
+            | Set.member key binders -> go rest (Set.insert key seen) (key : acc)
+            | Set.member key types -> go rest (Set.insert key seen) acc
+            | otherwise -> refuse ("unknown entry or reference: " ++ show key)
+
+-- | Strip unreachable top-level binds, keeping module order and the
+-- full type tables (the canonical rec group is rebuilt by the
+-- single downstream compile).
+stripUnreachable :: MstgModule -> [MstgIdent] -> MstgModule
+stripUnreachable mod_ keep = mod_ {mstgItems = concatMap strip (mstgItems mod_)}
+  where
+    keepSet = Set.fromList keep
+    strip (MBindGroup rec binds) =
+      [MBindGroup rec [bind | bind@(MstgBind binder _) <- binds, Set.member (binderIdent binder) keepSet]]
+    strip item@(MStringItem _ _) = [item]
+
+-- ---------------------------------------------------------------------------
+-- Linking
+-- ---------------------------------------------------------------------------
+
+-- | Merge, dead-strip and compile a module family, returning the
+-- linked 'WasmModule' AST (no WASI bridge).
+linkWasmModule :: [MstgModule] -> MstgIdent -> Either String WasmModule
+linkWasmModule mods entry = do
+  merged <- mergeMstgModules mods
+  reach <- linkReachable merged entry
+  compileModule wasmGcProfile (stripUnreachable merged reach) entry
+
+-- | Merge, dead-strip, compile and emit one deterministic binary.
+linkWasmModules :: [MstgModule] -> MstgIdent -> Either String ByteString
+linkWasmModules mods entry = do
+  linked <- linkWasmModule mods entry
+  Right (emitPhase2Bytes (Phase2Module linked []))
+
+-- | Merge, dead-strip, compile, bridge and emit one deterministic
+-- binary under a phase-2 configuration (WASI memories\/imports).
+linkWasmModulesWith
+  :: [MstgModule] -> MstgIdent -> Phase2Config -> Either String ByteString
+linkWasmModulesWith mods entry cfg = do
+  merged <- mergeMstgModules mods
+  reach <- linkReachable merged entry
+  base <- compileModule wasmGcProfile (stripUnreachable merged reach) entry
+  bridged <- addWasiBridge cfg base
+  Right (emitPhase2Bytes (Phase2Module bridged (maybe [] (: []) (p2Memory cfg))))
+
+-- | Lowercase hex manifest digest of linked bytes via the OS
+-- cryptographic library ('MstgCasHasher'); never hand-rolled.
+manifestDigest :: ByteString -> String
+manifestDigest = hashToHex . hashRaw
