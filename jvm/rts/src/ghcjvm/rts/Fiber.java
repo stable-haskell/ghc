@@ -2778,18 +2778,11 @@ public final class Fiber implements Stack {
     // needs no bound repair: the trimmed top above is already written back.
     int idx = top - 1;
     Info topInfo = sInfo[idx];
-    // Wave 29X sync-catch hint: a recorded catch entry, validated against
-    // the current side stack (bounds plus catch identity). A hit proves the
-    // exact scan below would find that very entry (same array, pure
-    // existence check), so it skips the O(top) scan on nested re-raises; a
-    // miss runs the exact scan. The verdict never differs from the scan.
-    int hint = syncCatchHint;
-    boolean hintHit = hint >= 0
-        && hint < top
-        && (sInfo[hint] == catchDirect || sInfo[hint] == catchCompiled);
-    if (!hintHit
-        && topInfo != catchDirect && topInfo != catchCompiled
-        && !unwindRangeFastScanCatch(sInfo, top, catchDirect, catchCompiled)) {
+    // Wave 29AA: hint folded into the outlined scan (same verdict, prefix
+    // stays under budget). A hint hit proves the scan would find that very
+    // entry (same array, pure existence check), skipping the O(top) scan on
+    // nested re-raises; a miss runs the exact scan.
+    if (!unwindRangeFastScanCatch(sInfo, top, topInfo, syncCatchHint, catchDirect, catchCompiled)) {
       // Handler-less trajectory: leave the stack fully untouched for the
       // frame-by-frame loop (manual unwind drivers observe the armed
       // state exactly as before).
@@ -2815,13 +2808,22 @@ public final class Fiber implements Stack {
   }
 
   /**
-   * Wave 29T top-down fallback of the handler-presence check: the top entry
-   * is known not to be a catch, so the scan starts below it. Pure existence
-   * check; the verdict matches the old bottom-up scan exactly. Outlined so
-   * the {@link #unwindRangeFast} prefix stays under HotSpot C2 {@code
-   * FreqInlineSize}.
+   * Wave 29AA handler-presence check (unbudgeted outline): the top-identity
+   * and Wave 29X sync-catch hint probes run here instead of the {@link
+   * #unwindRangeFast} prefix so the prefix stays under HotSpot C2 {@code
+   * FreqInlineSize}. Pure existence checks; the verdict matches the old
+   * bottom-up scan exactly (a hint hit names an entry the loop below would
+   * find; the top probe short-circuits the loop's first comparison).
    */
-  private boolean unwindRangeFastScanCatch(Info[] sInfo, int top, Info direct, Info compiled) {
+  private boolean unwindRangeFastScanCatch(
+      Info[] sInfo, int top, Info topInfo, int hint, Info direct, Info compiled) {
+    if (topInfo == direct || topInfo == compiled) {
+      return true;
+    }
+    if (hint >= 0 && hint < top
+        && (sInfo[hint] == direct || sInfo[hint] == compiled)) {
+      return true;
+    }
     for (int i = top - 2; i >= 0; i--) {
       if (sInfo[i] == direct || sInfo[i] == compiled) {
         return true;
