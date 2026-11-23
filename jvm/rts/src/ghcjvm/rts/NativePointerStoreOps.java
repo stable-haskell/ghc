@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
-
 /**
  * Owner-preserving typed Addr stores for the F-A2 pointer-cell lane.
  *
@@ -98,18 +95,9 @@ public final class NativePointerStoreOps {
       }
 
       NativeSegment.PointerCellTable current = source.pointerCells();
-      Map<Long, NativeSegment.PointerCell> next = new LinkedHashMap<>();
-      if (current != null) {
-        for (Map.Entry<Long, NativeSegment.PointerCell> entry : current.cells().entrySet()) {
-          long other = entry.getKey();
-          if (at >= other + Long.BYTES || other >= at + Long.BYTES) {
-            next.put(entry.getKey(), entry.getValue());
-          }
-        }
-      }
-      if (newCell != null && bits != 0L) next.put(at, newCell);
-      NativeSegment.PointerCellTable replacement = next.isEmpty()
-          ? null : new NativeSegment.PointerCellTable(Map.copyOf(next));
+      NativeSegment.PointerCellTable replacement =
+          NativeSegment.PointerCellTable.putReplacingOverlaps(
+              current, at, (newCell != null && bits != 0L) ? newCell : null);
 
       // All shape, owner, span, readonly and lifted checks, plus immutable
       // replacement construction, precede the first byte change. The raw

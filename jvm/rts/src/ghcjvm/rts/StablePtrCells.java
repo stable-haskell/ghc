@@ -490,12 +490,7 @@ public final class StablePtrCells {
     if (fa2 == null) {
       return null;
     }
-    for (long other : fa2.cells().keySet()) {
-      if (at < other + 8 && other < at + 8) {
-        return other;
-      }
-    }
-    return null;
+    return fa2.firstOverlappingOffset(at);
   }
 
   /**

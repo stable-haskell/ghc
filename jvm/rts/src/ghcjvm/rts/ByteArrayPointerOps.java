@@ -100,7 +100,7 @@ public final class ByteArrayPointerOps {
     }
     if (base.owner instanceof NativeSegment seg) {
       NativeSegment.PointerCellTable table = seg.pointerCells();
-      if (table != null && table.cells().containsKey(at)) {
+      if (table != null && table.get(at) != null) {
         return base.readAddrOff(index);
       }
     }
@@ -135,7 +135,7 @@ public final class ByteArrayPointerOps {
     }
     if (base.owner instanceof NativeSegment seg) {
       NativeSegment.PointerCellTable table = seg.pointerCells();
-      if (table != null && table.cells().containsKey(at)) {
+      if (table != null && table.get(at) != null) {
         return base.readAddrOff(index);
       }
     }

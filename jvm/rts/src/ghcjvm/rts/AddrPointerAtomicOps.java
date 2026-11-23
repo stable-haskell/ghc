@@ -4,8 +4,6 @@ package ghcjvm.rts;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * Pointer-cell-aware atomic pointer CAS and exchange on {@code Addr}
@@ -300,20 +298,11 @@ public final class AddrPointerAtomicOps {
    */
   private static void publishAfterRmw(
       NativeSegment src, long at, UpdateWord uw, NativeSegment.PointerCellTable pre) {
-    Map<Long, NativeSegment.PointerCell> next = new LinkedHashMap<>();
-    if (pre != null) {
-      for (Map.Entry<Long, NativeSegment.PointerCell> entry : pre.cells().entrySet()) {
-        long other = entry.getKey();
-        if (at >= other + 8 || other >= at + 8) {
-          next.put(entry.getKey(), entry.getValue());
-        }
-      }
-    }
-    if (uw.target != null && uw.bits != 0L) {
-      next.put(at, new NativeSegment.PointerCell(uw.target, uw.targetOffset, uw.bits));
-    }
-    src.setPointerCells(
-        next.isEmpty() ? null : new NativeSegment.PointerCellTable(Map.copyOf(next)));
+    NativeSegment.PointerCell cell =
+        (uw.target != null && uw.bits != 0L)
+            ? new NativeSegment.PointerCell(uw.target, uw.targetOffset, uw.bits)
+            : null;
+    src.setPointerCells(NativeSegment.PointerCellTable.putReplacingOverlaps(pre, at, cell));
   }
 
   /**
@@ -346,7 +335,7 @@ public final class AddrPointerAtomicOps {
     if (witness == 0L) {
       return Addr.nullAddr();
     }
-    NativeSegment.PointerCell cell = pre == null ? null : pre.cells().get(at);
+    NativeSegment.PointerCell cell = pre == null ? null : pre.get(at);
     if (cell == null) {
       throw new IllegalStateException("REFUSED: " + op + " unregistered pointer cell at " + at);
     }

@@ -955,8 +955,7 @@ public final class Addr {
       }
       built.put(cellOff, new NativeSegment.PointerCell(target.owner(), targetOff, bits));
     }
-    NativeSegment.PointerCellTable table =
-        new NativeSegment.PointerCellTable(Map.copyOf(built));
+    NativeSegment.PointerCellTable table = NativeSegment.PointerCellTable.fromValidatedMap(built);
     source.setPointerCells(table);
   }
 
@@ -1029,7 +1028,7 @@ public final class Addr {
     if (bits == 0L) {
       return nullAddr();
     }
-    NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
+    NativeSegment.PointerCell cell = table == null ? null : table.get(at);
     if (cell == null) {
       // D-109/D-137: C-written cells in native-touched owners decode under
       // allowUserFfi as NATIVE external borrows (never pure); pure-only
@@ -2466,7 +2465,7 @@ public final class Addr {
     if (bits == 0L) {
       return nullAddr();
     }
-    NativeSegment.PointerCell cell = table == null ? null : table.cells().get(at);
+    NativeSegment.PointerCell cell = table == null ? null : table.get(at);
     if (cell == null) {
       if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
         return NativeSegment.borrowExternal(

@@ -8,7 +8,11 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Native storage through JDK FFM (Goal 0011 / ADR 0005). Allocated segments
@@ -333,8 +337,419 @@ public final class NativeSegment implements AutoCloseable {
   /** One immutable registered cell: target storage, offset, expected raw bits. */
   static record PointerCell(NativeSegment target, long targetOffset, long expectedBits) {}
 
-  /** Immutable completed table for one source owner, keyed by cell byte offset. */
-  static record PointerCellTable(Map<Long, PointerCell> cells) {}
+  /**
+   * Immutable completed table for one source owner, keyed by cell byte offset.
+   *
+   * <p>100% immutable persistent 64-way radix tree (W29AG): 8-byte-aligned
+   * offsets ({@code (at & 7) == 0}) index a persistent 64-ary radix over the
+   * word slot {@code at >>> 3} (6 bits per level; depth 1 covers up to 64
+   * words / 512 bytes, growing only with the largest stored slot), so
+   * lookup is a few array loads and an update clones only the nodes on its
+   * path — both O(1) in the cell count K, never O(K). Updates never mutate
+   * a published table: every node on the path is cloned, so a racing
+   * lock-free reader keeps observing its own snapshot (INV-RTS-004). An
+   * aligned {@code at} overlaps only the aligned slot {@code at} itself;
+   * unaligned byte offsets ride a secondary immutable sorted array (empty
+   * in the overwhelmingly common all-aligned case) holding every cell the
+   * radix cannot name. Removing the last cell yields the {@code null}
+   * table convention through {@link #putReplacingOverlaps}, so {@code
+   * source.pointerCells() == null} keeps its exact meaning. The {@link
+   * #cells()} view lazily materializes (and caches) an unmodifiable
+   * offset-ordered map for cold callers.
+   */
+  static final class PointerCellTable {
+    private static final int BITS = 6;
+    private static final int WIDTH = 1 << BITS;
+    private static final int MASK = WIDTH - 1;
+
+    /**
+     * Aligned radix root: null (no aligned cells), a {@code PointerCell[64]}
+     * leaf when {@code depth == 1}, or an {@code Object[64]} branch
+     * otherwise. Never mutated after publication; updates clone the path.
+     */
+    private final Object root;
+    /** Radix levels for the aligned tree (0 exactly when {@link #root} is null). */
+    private final int depth;
+    /** Number of aligned cells stored in the radix. */
+    private final int alignedCount;
+    /** Sorted unaligned offsets (null when none are registered). */
+    private final long[] unalignedKeys;
+    /** Cells parallel to {@link #unalignedKeys} (null when none are registered). */
+    private final PointerCell[] unalignedVals;
+    /** Lazily materialized unmodifiable offset-ordered view (cold paths only). */
+    private volatile Map<Long, PointerCell> cachedCells;
+
+    private PointerCellTable(
+        Object root, int depth, int alignedCount, long[] unalignedKeys, PointerCell[] unalignedVals) {
+      this.root = root;
+      this.depth = depth;
+      this.alignedCount = alignedCount;
+      this.unalignedKeys = unalignedKeys;
+      this.unalignedVals = unalignedVals;
+    }
+
+    /** Empty table (only {@link #fromValidatedMap} publishes one; removals yield null). */
+    private static PointerCellTable empty() {
+      return new PointerCellTable(null, 0, 0, null, null);
+    }
+
+    /** Total registered cells (aligned plus unaligned). */
+    int size() {
+      return alignedCount + (unalignedKeys == null ? 0 : unalignedKeys.length);
+    }
+
+    /**
+     * Zero-boxing primitive lookup of the exact cell at {@code at} (null
+     * when absent). Aligned offsets walk the radix; unaligned offsets
+     * binary-search the secondary array.
+     */
+    PointerCell get(long at) {
+      if ((at & 7L) == 0L) {
+        Object node = root;
+        if (node == null || at < 0) {
+          return null;
+        }
+        long slot = at >>> 3;
+        if ((slot >>> (BITS * depth)) != 0) {
+          return null;
+        }
+        for (int level = 0; level < depth - 1; level++) {
+          node = ((Object[]) node)[(int) ((slot >>> (BITS * (depth - 1 - level))) & MASK)];
+          if (node == null) {
+            return null;
+          }
+        }
+        return ((PointerCell[]) node)[(int) (slot & MASK)];
+      }
+      if (unalignedKeys == null) {
+        return null;
+      }
+      int i = Arrays.binarySearch(unalignedKeys, at);
+      return i >= 0 ? unalignedVals[i] : null;
+    }
+
+    /**
+     * Smallest registered offset whose full 8-byte cell overlaps {@code [at,
+     * at + 8)}, or null when every registered cell is disjoint from it. The
+     * ascending minimum keeps multi-overlap refusal messages deterministic.
+     */
+    Long firstOverlappingOffset(long at) {
+      Long best = null;
+      if ((at & 7L) == 0L) {
+        if (at >= 0 && get(at) != null) {
+          best = at;
+        }
+      } else {
+        long base = at & ~7L;
+        if (base >= 0 && get(base) != null) {
+          best = base;
+        }
+        if (base <= Long.MAX_VALUE - 8) {
+          long top = base + 8;
+          if (top >= 0 && get(top) != null && (best == null || top < best)) {
+            best = top;
+          }
+        }
+      }
+      if (unalignedKeys != null) {
+        for (long other : unalignedKeys) {
+          if (at < other + 8 && other < at + 8) {
+            if (best == null || other < best) {
+              best = other;
+            }
+            break;
+          }
+        }
+      }
+      return best;
+    }
+
+    /**
+     * O(1) persistent update for the typed-store lane: drops every cell
+     * overlapping {@code [at, at + 8)} and installs {@code newCellOrNull}
+     * (null removes only). Returns null when the result is empty, so the
+     * owner publishes null exactly as the flat-map lane did. The input
+     * table is never mutated. Callers must hold the source monitor, as
+     * before.
+     */
+    static PointerCellTable putReplacingOverlaps(
+        PointerCellTable current, long at, PointerCell newCellOrNull) {
+      PointerCellTable kept = removeOverlapping(current, at);
+      if (newCellOrNull == null) {
+        return (kept == null || kept.size() == 0) ? null : kept;
+      }
+      return putExact(kept, at, newCellOrNull);
+    }
+
+    /**
+     * Bulk install from an already-validated offset map (the {@code
+     * installPointerCells} lane, which keeps overlapping distinct offsets
+     * verbatim exactly as the flat map did). Returns an empty (non-null)
+     * table for empty input, matching the previous install behavior.
+     */
+    static PointerCellTable fromValidatedMap(Map<Long, PointerCell> built) {
+      if (built == null || built.isEmpty()) {
+        return empty();
+      }
+      long[] offs = new long[built.size()];
+      int i = 0;
+      for (long key : built.keySet()) {
+        offs[i++] = key;
+      }
+      Arrays.sort(offs);
+      PointerCellTable table = null;
+      for (long off : offs) {
+        PointerCell cell = built.get(off);
+        if (cell == null) {
+          throw new NullPointerException("null pointer cell at " + off);
+        }
+        table = putExact(table, off, cell);
+      }
+      return table;
+    }
+
+    /**
+     * Cold-path materialized view: an unmodifiable map of every registered
+     * cell in ascending offset order, cached on first use. Hot lanes must
+     * use {@link #get} / {@link #firstOverlappingOffset} instead.
+     */
+    Map<Long, PointerCell> cells() {
+      Map<Long, PointerCell> view = cachedCells;
+      if (view != null) {
+        return view;
+      }
+      TreeMap<Long, PointerCell> sorted = new TreeMap<>();
+      collectAligned(root, 0, depth, 0L, sorted);
+      if (unalignedKeys != null) {
+        for (int i = 0; i < unalignedKeys.length; i++) {
+          sorted.put(unalignedKeys[i], unalignedVals[i]);
+        }
+      }
+      Map<Long, PointerCell> built =
+          Collections.unmodifiableMap(new LinkedHashMap<>(sorted));
+      cachedCells = built;
+      return built;
+    }
+
+    /** Exact insert with no overlap removal (the install lane keeps overlaps verbatim). */
+    private static PointerCellTable putExact(PointerCellTable current, long at, PointerCell cell) {
+      if ((at & 7L) == 0L) {
+        Object root = current == null ? null : current.root;
+        int depth = current == null ? 0 : current.depth;
+        int alignedCount = current == null ? 0 : current.alignedCount;
+        long slot = at >>> 3;
+        int need = depthForSlot(slot);
+        if (need > depth) {
+          if (root != null) {
+            for (int i = depth; i < need; i++) {
+              Object[] wrap = new Object[WIDTH];
+              wrap[0] = root;
+              root = wrap;
+            }
+          }
+          depth = need;
+        }
+        int[] delta = new int[1];
+        root = putNode(root, 0, depth, slot, cell, delta);
+        alignedCount += delta[0];
+        long[] keys = current == null ? null : current.unalignedKeys;
+        PointerCell[] vals = current == null ? null : current.unalignedVals;
+        return new PointerCellTable(root, depth, alignedCount, keys, vals);
+      }
+      long[] keys = current == null || current.unalignedKeys == null
+          ? new long[0] : current.unalignedKeys;
+      PointerCell[] vals = current == null || current.unalignedVals == null
+          ? new PointerCell[0] : current.unalignedVals;
+      int i = Arrays.binarySearch(keys, at);
+      long[] nextKeys;
+      PointerCell[] nextVals;
+      if (i >= 0) {
+        nextKeys = keys.clone();
+        nextVals = vals.clone();
+        nextVals[i] = cell;
+      } else {
+        int atIndex = -i - 1;
+        nextKeys = new long[keys.length + 1];
+        nextVals = new PointerCell[vals.length + 1];
+        System.arraycopy(keys, 0, nextKeys, 0, atIndex);
+        System.arraycopy(vals, 0, nextVals, 0, atIndex);
+        nextKeys[atIndex] = at;
+        nextVals[atIndex] = cell;
+        System.arraycopy(keys, atIndex, nextKeys, atIndex + 1, keys.length - atIndex);
+        System.arraycopy(vals, atIndex, nextVals, atIndex + 1, vals.length - atIndex);
+      }
+      Object root = current == null ? null : current.root;
+      int depth = current == null ? 0 : current.depth;
+      int alignedCount = current == null ? 0 : current.alignedCount;
+      return new PointerCellTable(root, depth, alignedCount, nextKeys, nextVals);
+    }
+
+    /** Copy of {@code current} with every cell overlapping {@code [at, at+8)} dropped. */
+    private static PointerCellTable removeOverlapping(PointerCellTable current, long at) {
+      if (current == null) {
+        return null;
+      }
+      Object root = current.root;
+      int depth = current.depth;
+      int alignedCount = current.alignedCount;
+      if ((at & 7L) == 0L) {
+        // The only aligned offset in (at-8, at+8) is at itself.
+        if (root != null && at >= 0) {
+          long slot = at >>> 3;
+          if ((slot >>> (BITS * depth)) == 0) {
+            int[] delta = new int[1];
+            root = putNode(root, 0, depth, slot, null, delta);
+            alignedCount += delta[0];
+            if (root == null) {
+              depth = 0;
+            }
+          }
+        }
+      } else {
+        long base = at & ~7L;
+        if (root != null) {
+          if (base >= 0 && ((base >>> 3) >>> (BITS * depth)) == 0) {
+            int[] delta = new int[1];
+            root = putNode(root, 0, depth, base >>> 3, null, delta);
+            alignedCount += delta[0];
+          }
+          if (base <= Long.MAX_VALUE - 8) {
+            long top = base + 8;
+            if (root != null && top >= 0 && ((top >>> 3) >>> (BITS * depth)) == 0) {
+              int[] delta = new int[1];
+              root = putNode(root, 0, depth, top >>> 3, null, delta);
+              alignedCount += delta[0];
+            }
+          }
+          if (root == null) {
+            depth = 0;
+          }
+        }
+      }
+      long[] keys = current.unalignedKeys;
+      PointerCell[] vals = current.unalignedVals;
+      if (keys != null) {
+        int keep = 0;
+        for (long other : keys) {
+          if (at >= other + 8 || other >= at + 8) {
+            keep++;
+          }
+        }
+        if (keep != keys.length) {
+          if (keep == 0) {
+            keys = null;
+            vals = null;
+          } else {
+            long[] nextKeys = new long[keep];
+            PointerCell[] nextVals = new PointerCell[keep];
+            int j = 0;
+            for (int i = 0; i < keys.length; i++) {
+              long other = keys[i];
+              if (at >= other + 8 || other >= at + 8) {
+                nextKeys[j] = other;
+                nextVals[j] = vals[i];
+                j++;
+              }
+            }
+            keys = nextKeys;
+            vals = nextVals;
+          }
+        }
+      }
+      return new PointerCellTable(root, depth, alignedCount, keys, vals);
+    }
+
+    /** Radix levels needed to name {@code slot} (slot 0 still takes one leaf level). */
+    private static int depthForSlot(long slot) {
+      if (slot == 0) {
+        return 1;
+      }
+      return (64 - Long.numberOfLeadingZeros(slot) + (BITS - 1)) / BITS;
+    }
+
+    /**
+     * Persistent radix insert/remove of one aligned slot: clones the nodes
+     * on the path, leaves the input untouched. A removal that empties a
+     * subtree returns null so parents prune; {@code delta[0]} reports the
+     * aligned-cell count change (-1, 0, or +1).
+     */
+    private static Object putNode(
+        Object node, int level, int depth, long slot, PointerCell value, int[] delta) {
+      if (level == depth - 1) {
+        PointerCell[] leaf = (PointerCell[]) node;
+        int index = (int) (slot & MASK);
+        PointerCell prev = leaf == null ? null : leaf[index];
+        if (prev == value) {
+          return node;
+        }
+        if (prev == null && value != null) {
+          delta[0]++;
+        } else if (prev != null && value == null) {
+          delta[0]--;
+        }
+        PointerCell[] next = leaf == null ? new PointerCell[WIDTH] : leaf.clone();
+        next[index] = value;
+        if (value == null) {
+          for (PointerCell cell : next) {
+            if (cell != null) {
+              return next;
+            }
+          }
+          return null;
+        }
+        return next;
+      }
+      Object[] branch = (Object[]) node;
+      int index = (int) ((slot >>> (BITS * (depth - 1 - level))) & MASK);
+      Object child = branch == null ? null : branch[index];
+      Object nextChild = putNode(child, level + 1, depth, slot, value, delta);
+      if (nextChild == child) {
+        return node;
+      }
+      if (nextChild == null) {
+        boolean survivor = false;
+        if (branch != null) {
+          for (int i = 0; i < WIDTH; i++) {
+            if (i != index && branch[i] != null) {
+              survivor = true;
+              break;
+            }
+          }
+        }
+        if (!survivor) {
+          return null;
+        }
+        Object[] next = branch.clone();
+        next[index] = null;
+        return next;
+      }
+      Object[] next = branch == null ? new Object[WIDTH] : branch.clone();
+      next[index] = nextChild;
+      return next;
+    }
+
+    /** Ascending-offset walk of the aligned radix into {@code out}. */
+    private static void collectAligned(
+        Object node, int level, int depth, long prefix, Map<Long, PointerCell> out) {
+      if (node == null) {
+        return;
+      }
+      if (level == depth - 1) {
+        PointerCell[] leaf = (PointerCell[]) node;
+        for (int i = 0; i < WIDTH; i++) {
+          PointerCell cell = leaf[i];
+          if (cell != null) {
+            out.put((((prefix << BITS) | i) << 3), cell);
+          }
+        }
+        return;
+      }
+      Object[] branch = (Object[]) node;
+      for (int i = 0; i < WIDTH; i++) {
+        collectAligned(branch[i], level + 1, depth, (prefix << BITS) | i, out);
+      }
+    }
+  }
 
   /**
    * F-A2 source-owner-scoped immutable pointer-cell table (null when none
