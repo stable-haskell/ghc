@@ -100,7 +100,13 @@ public final class KillThreadOps {
    * boundary and pending async work drains promptly (INV-RTS-002).
    */
   public static boolean canResumeInline(Fiber f) {
-    return FAST_RUNTIME && !f.checking && f.pollFlags == 0 && !f.hasPendingAsync();
+    // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
+    // (same shape as MaskFrame.finishInline): verdict-identical, skips the
+    // virtual isEmpty call while no throwTo was ever queued.
+    return FAST_RUNTIME
+        && !f.checking
+        && f.pollFlags == 0
+        && (RtsSwitchPoints.isNoAsyncThrow() || !f.hasPendingAsync());
   }
 
   /**

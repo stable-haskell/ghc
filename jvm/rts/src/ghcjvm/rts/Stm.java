@@ -65,13 +65,18 @@ public final class Stm {
     txn.write(tv, value);
   }
 
-  /** {@code retry#}: mark txn and raise {@link HsException#STM_RETRY}. */
+  /**
+   * {@code retry#}: mark txn and raise {@link HsException#STM_RETRY}. Wave
+   * 29AF: raises the shared {@link HsException#STM_RETRY_SHARED} carrier
+   * instead of allocating a fresh wrapper per retry (identical tag, null
+   * payload, immutable — every consumer matches on the tag only).
+   */
   public static int retry(Fiber fiber) {
     StmTxn txn = fiber.currentTxn;
     if (txn != null) {
       txn.requestRetry();
     }
-    return fiber.raise(new HsException(HsException.STM_RETRY, null));
+    return fiber.raise(HsException.STM_RETRY_SHARED);
   }
 
   /**

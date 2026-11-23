@@ -4273,7 +4273,13 @@ public final class Fiber implements Stack {
     if (rsp <= 0 || stackDepthRefs() != expectedDepthRefs || rs[rsp - 1] != expectedReturnInfo) {
       return false;
     }
-    if (pollFlags != 0 || checking || hasPendingAsync() || inboxPending()) {
+    // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
+    // (same shape as MaskFrame.finishInline): verdict-identical, skips the
+    // virtual isEmpty call while no throwTo was ever queued.
+    if (pollFlags != 0
+        || checking
+        || (!RtsSwitchPoints.isNoAsyncThrow() && hasPendingAsync())
+        || inboxPending()) {
       return false;
     }
     if (fuel <= 1) {
@@ -4304,7 +4310,12 @@ public final class Fiber implements Stack {
     if (rsp <= 0 || stackDepthRefs() != expectedDepthRefs || rs[rsp - 1] != ApplyFrame.voidFrame()) {
       return false;
     }
-    if (pollFlags != 0 || hasPendingAsync() || checking) {
+    // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
+    // (same shape as MaskFrame.finishInline): verdict-identical, skips the
+    // virtual isEmpty call while no throwTo was ever queued.
+    if (pollFlags != 0
+        || (!RtsSwitchPoints.isNoAsyncThrow() && hasPendingAsync())
+        || checking) {
       fuel = 0L;
       return false;
     }

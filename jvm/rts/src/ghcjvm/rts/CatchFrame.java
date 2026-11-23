@@ -192,7 +192,10 @@ public final class CatchFrame extends Code {
     }
     f.popW(); // savedMask word
     f.dropTopSpecialIf(COMPILED);
-    if (f.pollFlags != 0 || f.hasPendingAsync()) {
+    // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
+    // (same shape as MaskFrame.finishInline): verdict-identical, skips the
+    // virtual isEmpty call while no throwTo was ever queued.
+    if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
       f.fuel = 0L;
       return false;
     }
@@ -262,7 +265,12 @@ public final class CatchFrame extends Code {
     if (f.checking || f.deliveringAsync) {
       return Integer.MIN_VALUE;
     }
-    if (f.pollFlags != 0 || f.hasPendingAsync() || f.fuel <= 1) {
+    // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
+    // (same shape as MaskFrame.finishInline): verdict-identical, skips the
+    // virtual isEmpty call while no throwTo was ever queued.
+    if (f.pollFlags != 0
+        || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())
+        || f.fuel <= 1) {
       return Integer.MIN_VALUE;
     }
     if (!isFastOrAllowUserFfi()) {

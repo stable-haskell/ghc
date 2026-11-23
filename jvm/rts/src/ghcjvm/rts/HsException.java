@@ -34,6 +34,18 @@ public final class HsException {
    */
   public static final String STM_RETRY = "stmRetry";
 
+  /**
+   * Wave 29AF shared STM-retry control carrier: every {@code retry#} raises
+   * this instance instead of allocating a fresh wrapper per retry (the
+   * contended-bank worker retries under contention on every transfer).
+   * Safe to share: the carrier is immutable (final tag, null payload),
+   * handlers never observe it (it propagates past {@code catch#}), every
+   * consumer matches on the tag only, and no {@code AsyncReq} ever carries
+   * it (all async requests carry {@code USER} payloads), so the
+   * {@code raised != req.exception} identity checks keep their verdicts.
+   */
+  public static final HsException STM_RETRY_SHARED = new HsException(STM_RETRY, null);
+
   private final String tag;
   private final Object payload;
 

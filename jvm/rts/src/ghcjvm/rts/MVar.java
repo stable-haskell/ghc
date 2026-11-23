@@ -912,6 +912,13 @@ public final class MVar implements Blocker {
    * state misses WITHOUT consuming fuel, including an undrained message
    * in the owner capability's inbox (INV-RTS-002: the slow path drains it
    * at the dispatcher boundary instead of letting an inline hit skip it).
+   *
+   * <p>Wave 29AF: the queued-async probe rides behind the no-async-throw
+   * switchpoint (same shape as MaskFrame.finishInline). While no throwTo was
+   * ever queued the fiber's pending queue is provably empty — the queue is
+   * created only in Fiber.enqueueAsync, which retires the speculation first —
+   * so the virtual isEmpty call is skipped with a verdict-identical miss.
+   * The deferred leg stays an exact plain read.
    */
   private static boolean fastSyncGate(Fiber f) {
     if (!FAST_RUNTIME || f.checking) {
@@ -920,7 +927,8 @@ public final class MVar implements Blocker {
     if (f.deliveringAsync || f.allocLimitEnabled || f.skipAsyncPoll) {
       return false;
     }
-    if (f.deferredAsync != null || f.hasPendingAsync()) {
+    if (f.deferredAsync != null
+        || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
       return false;
     }
     if (inboxPending(f)) {
