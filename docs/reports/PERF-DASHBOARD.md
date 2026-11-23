@@ -344,6 +344,200 @@ _Unified color-coded NoFib distribution: one sub-lane per wave in each category 
 | `wave-36` | 114/118 | 5.86x | 3.39x | 6.27x | 8.58x | 4.35x | 6.26x | 5.38x | 6.08x |
 
 
+## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)
+
+_Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is the canonical longitudinal slot; `norm` / `slow` grow input sizes to cancel cold-start effects (marginal `ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling._
+
+### Speed-stratified summary (latest stratified snapshot: `2026-11-23-post-wave36-w29ag-darwin3`)
+
+| Speed | Runtime | Passed / Total | Geomean | log10 | p10 / p50 / p90 | imaginary | real | shootout | spectral |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `fast` | Temurin | 114/118 | 5.86x | 0.768 | 3.39x / 6.27x / 8.58x | 4.35x | 6.08x | 5.38x | 6.26x |
+| `fast` | GraalVM | 114/118 | 7.87x | 0.896 | 3.88x / 8.66x / 13.1x | 5.13x | 7.79x | 6.08x | 9.10x |
+| `norm` | Temurin | 109/118 | 7.40x | 0.869 | 2.73x / 8.46x / 13.0x | 4.05x | 7.70x | 6.02x | 8.64x |
+
+### Longitudinal speed-stratified history
+
+| Snapshot | Commit | fast Geomean | norm Geomean | slow Geomean | Graal fast | Graal norm | Graal slow |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `2026-11-23-post-wave36-w29ag-darwin3` | `376457441` | 5.86x | 7.40x | n/a | 7.87x | n/a | n/a |
+
+### Asymptotic input-size scaling & superlinearity stratification (`fast` → `norm` → `slow`)
+
+_Marginal `ΔJVM/ΔNat` cancels the fixed cold-process startup offset on both sides (pairs with native growth `>= 25ms`); `Amp = (JVM_hi/JVM_lo)/(Nat_hi/Nat_lo)`._
+
+#### Sub-native / sublinear scaling highlights (marginal `ΔJVM/ΔNat <= 2.5x` or `Amp < 0.85x`, top 15)
+
+- `tak`: marginal `0.45x`, Amp `0.42x`
+- `gen_regexps`: marginal `0.79x`, Amp `0.42x`
+- `rfib`: marginal `0.86x`, Amp `0.56x`
+- `wheel-sieve1`: marginal `1.59x`, Amp `0.67x`
+- `x2n1`: marginal `1.85x`, Amp `0.72x`
+- `mandel2`: marginal `2.02x`, Amp `0.93x`
+- `binary-trees`: marginal `2.08x`, Amp `0.71x`
+- `treejoin`: marginal `2.40x`, Amp `0.82x`
+- `fft2`: marginal `4.18x`, Amp `0.82x`
+- `compress2`: marginal `5.31x`, Amp `0.83x`
+
+#### Superlinear / high-slope outliers (`Amp >= 1.5x` or top 15 by marginal `ΔJVM/ΔNat`)
+
+- `exact-reals`: Amp `3.98x`, marginal `45.51x`
+- `simple`: Amp `2.03x`, marginal `33.69x`
+- `puzzle`: Amp `2.13x`, marginal `32.10x`
+- `fluid`: Amp `1.73x`, marginal `23.70x`
+- `ansi`: Amp `2.07x`, marginal `19.05x`
+- `veritas`: Amp `1.79x`, marginal `18.74x`
+- `sphere`: Amp `1.53x`, marginal `18.59x`
+- `integrate`: Amp `2.11x`, marginal `18.55x`
+- `n-body`: Amp `2.35x`, marginal `16.46x`
+- `hidden`: Amp `1.51x`, marginal `16.03x`
+- `scs`: Amp `1.51x`, marginal `16.01x`
+- `mkhprog`: Amp `1.75x`, marginal `15.37x`
+- `hartel/listcompr`: Amp `2.06x`, marginal `15.18x`
+- `cryptarithm2`: Amp `2.23x`, marginal `15.02x`
+- `pidigits`: Amp `1.88x`, marginal `14.90x`
+- `para`: Amp `1.51x`, marginal `14.88x`
+- `knights`: Amp `1.85x`, marginal `14.78x`
+- `hartel/listcopy`: Amp `1.86x`, marginal `14.38x`
+- `banner`: Amp `1.72x`, marginal `14.30x`
+- `reptile`: Amp `2.00x`, marginal `13.59x`
+- `mate`: Amp `1.86x`, marginal `13.51x`
+- `eliza`: Amp `1.66x`, marginal `13.47x`
+- `gg`: Amp `1.50x`, marginal `13.44x`
+- `lcss`: Amp `1.58x`, marginal `13.17x`
+- `bernouilli`: Amp `1.64x`, marginal `12.97x`
+- `fish`: Amp `1.62x`, marginal `12.39x`
+- `hartel/genfft`: Amp `1.66x`, marginal `11.35x`
+- `lambda`: Amp `1.59x`, marginal `11.20x`
+- `grep`: Amp `1.59x`, marginal `10.88x`
+- `gcd`: Amp `1.68x`, marginal `10.81x`
+- `life`: Amp `1.65x`, marginal `10.66x`
+- `cse`: Amp `1.58x`, marginal `10.58x`
+
+<details>
+<summary><strong>All paired multi-speed NoFib benchmarks (114)</strong></summary>
+
+| Benchmark | fast (nat/jvm/ratio) | norm (nat/jvm/ratio) | slow (nat/jvm/ratio) | Nat Scale | JVM Scale | Amp | Marginal ΔJVM/ΔNat |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `exact-reals` | `324ms` / `2324ms` (`7.17x`) | `732ms` / `20910ms` (`28.5x`) | — | `2.26x` | `9.00x` | `3.98x` | **`45.51x`** |
+| `simple` | `347ms` / `4776ms` (`13.7x`) | `1186ms` / `33043ms` (`27.9x`) | — | `3.42x` | `6.92x` | `2.03x` | **`33.69x`** |
+| `puzzle` | `381ms` / `4341ms` (`11.4x`) | `1003ms` / `24321ms` (`24.2x`) | — | `2.63x` | `5.60x` | `2.13x` | **`32.10x`** |
+| `fluid` | `325ms` / `3306ms` (`10.2x`) | `719ms` / `12624ms` (`17.6x`) | — | `2.21x` | `3.82x` | `1.73x` | **`23.70x`** |
+| `ansi` | `322ms` / `2194ms` (`6.82x`) | `795ms` / `11210ms` (`14.1x`) | — | `2.47x` | `5.11x` | `2.07x` | **`19.05x`** |
+| `veritas` | `338ms` / `2573ms` (`7.62x`) | `740ms` / `10122ms` (`13.7x`) | — | `2.19x` | `3.93x` | `1.79x` | **`18.74x`** |
+| `sphere` | `351ms` / `3530ms` (`10.1x`) | `947ms` / `14614ms` (`15.4x`) | — | `2.70x` | `4.14x` | `1.53x` | **`18.59x`** |
+| `integrate` | `326ms` / `2008ms` (`6.15x`) | `727ms` / `9434ms` (`13.0x`) | — | `2.23x` | `4.70x` | `2.11x` | **`18.55x`** |
+| `anna` | `354ms` / `4373ms` (`12.3x`) | `1093ms` / `16789ms` (`15.4x`) | — | `3.09x` | `3.84x` | `1.24x` | **`16.80x`** |
+| `n-body` | `392ms` / `1625ms` (`4.14x`) | `717ms` / `6966ms` (`9.72x`) | — | `1.83x` | `4.29x` | `2.35x` | **`16.46x`** |
+| `hidden` | `336ms` / `3033ms` (`9.04x`) | `998ms` / `13646ms` (`13.7x`) | — | `2.97x` | `4.50x` | `1.51x` | **`16.03x`** |
+| `scs` | `352ms` / `2787ms` (`7.91x`) | `706ms` / `8457ms` (`12.0x`) | — | `2.01x` | `3.03x` | `1.51x` | **`16.01x`** |
+| `cryptarithm1` | `453ms` / `5014ms` (`11.1x`) | `837ms` / `10988ms` (`13.1x`) | — | `1.85x` | `2.19x` | `1.19x` | **`15.56x`** |
+| `mkhprog` | `351ms` / `2586ms` (`7.37x`) | `1129ms` / `14543ms` (`12.9x`) | — | `3.22x` | `5.62x` | `1.75x` | **`15.37x`** |
+| `hartel/listcompr` | `337ms` / `1831ms` (`5.44x`) | `823ms` / `9223ms` (`11.2x`) | — | `2.45x` | `5.04x` | `2.06x` | **`15.18x`** |
+| `cryptarithm2` | `564ms` / `2278ms` (`4.04x`) | `1029ms` / `9249ms` (`8.99x`) | — | `1.82x` | `4.06x` | `2.23x` | **`15.02x`** |
+| `pidigits` | `316ms` / `1881ms` (`5.96x`) | `762ms` / `8527ms` (`11.2x`) | — | `2.41x` | `4.53x` | `1.88x` | **`14.90x`** |
+| `para` | `362ms` / `2911ms` (`8.04x`) | `911ms` / `11087ms` (`12.2x`) | — | `2.52x` | `3.81x` | `1.51x` | **`14.88x`** |
+| `knights` | `390ms` / `2691ms` (`6.90x`) | `1515ms` / `19322ms` (`12.8x`) | — | `3.89x` | `7.18x` | `1.85x` | **`14.78x`** |
+| `hartel/listcopy` | `334ms` / `1976ms` (`5.92x`) | `833ms` / `9153ms` (`11.0x`) | — | `2.50x` | `4.63x` | `1.86x` | **`14.38x`** |
+| `banner` | `349ms` / `2336ms` (`6.70x`) | `945ms` / `10857ms` (`11.5x`) | — | `2.71x` | `4.65x` | `1.72x` | **`14.30x`** |
+| `hartel/nucleic2` | `338ms` / `2699ms` (`7.99x`) | `727ms` / `8189ms` (`11.3x`) | — | `2.15x` | `3.03x` | `1.41x` | **`14.09x`** |
+| `fem` | `392ms` / `3148ms` (`8.03x`) | `804ms` / `8958ms` (`11.1x`) | — | `2.05x` | `2.85x` | `1.39x` | **`14.09x`** |
+| `cacheprof` | `339ms` / `2934ms` (`8.66x`) | `797ms` / `9276ms` (`11.6x`) | — | `2.35x` | `3.16x` | `1.34x` | **`13.84x`** |
+| `parser` | `321ms` / `2320ms` (`7.23x`) | `737ms` / `7982ms` (`10.8x`) | — | `2.30x` | `3.44x` | `1.50x` | **`13.59x`** |
+| `reptile` | `334ms` / `1523ms` (`4.56x`) | `676ms` / `6166ms` (`9.13x`) | — | `2.02x` | `4.05x` | `2.00x` | **`13.59x`** |
+| `mate` | `308ms` / `1974ms` (`6.41x`) | `1381ms` / `16475ms` (`11.9x`) | — | `4.49x` | `8.35x` | `1.86x` | **`13.51x`** |
+| `eliza` | `353ms` / `2281ms` (`6.47x`) | `914ms` / `9841ms` (`10.8x`) | — | `2.59x` | `4.31x` | `1.66x` | **`13.47x`** |
+| `gg` | `335ms` / `2268ms` (`6.78x`) | `686ms` / `6984ms` (`10.2x`) | — | `2.05x` | `3.08x` | `1.50x` | **`13.44x`** |
+| `lcss` | `342ms` / `2369ms` (`6.93x`) | `963ms` / `10559ms` (`11.0x`) | — | `2.82x` | `4.46x` | `1.58x` | **`13.17x`** |
+| `fulsom` | `347ms` / `2244ms` (`6.46x`) | `519ms` / `4482ms` (`8.64x`) | — | `1.49x` | `2.00x` | `1.34x` | **`13.06x`** |
+| `bernouilli` | `311ms` / `2040ms` (`6.56x`) | `912ms` / `9837ms` (`10.8x`) | — | `2.93x` | `4.82x` | `1.64x` | **`12.97x`** |
+| `hartel/parstof` | `354ms` / `2542ms` (`7.17x`) | `821ms` / `8525ms` (`10.4x`) | — | `2.32x` | `3.35x` | `1.45x` | **`12.82x`** |
+| `rewrite` | `315ms` / `2360ms` (`7.48x`) | `791ms` / `8356ms` (`10.6x`) | — | `2.51x` | `3.54x` | `1.41x` | **`12.61x`** |
+| `fish` | `338ms` / `2053ms` (`6.07x`) | `840ms` / `8267ms` (`9.84x`) | — | `2.48x` | `4.03x` | `1.62x` | **`12.39x`** |
+| `dom-lt` | `435ms` / `4009ms` (`9.21x`) | `1207ms` / `13399ms` (`11.1x`) | — | `2.77x` | `3.34x` | `1.21x` | **`12.17x`** |
+| `expert` | `342ms` / `2544ms` (`7.44x`) | `840ms` / `8430ms` (`10.0x`) | — | `2.46x` | `3.31x` | `1.35x` | **`11.82x`** |
+| `hartel/sched` | `336ms` / `2164ms` (`6.43x`) | `860ms` / `8287ms` (`9.64x`) | — | `2.56x` | `3.83x` | `1.50x` | **`11.70x`** |
+| `primes` | `333ms` / `2135ms` (`6.40x`) | `741ms` / `6882ms` (`9.29x`) | — | `2.22x` | `3.22x` | `1.45x` | **`11.65x`** |
+| `hartel/genfft` | `325ms` / `1886ms` (`5.80x`) | `1046ms` / `10063ms` (`9.62x`) | — | `3.21x` | `5.34x` | `1.66x` | **`11.35x`** |
+| `pic` | `351ms` / `2532ms` (`7.22x`) | `634ms` / `5737ms` (`9.04x`) | — | `1.81x` | `2.27x` | `1.25x` | **`11.29x`** |
+| `awards` | `322ms` / `2441ms` (`7.57x`) | `1010ms` / `10159ms` (`10.1x`) | — | `3.13x` | `4.16x` | `1.33x` | **`11.23x`** |
+| `lambda` | `347ms` / `1987ms` (`5.73x`) | `915ms` / `8348ms` (`9.13x`) | — | `2.64x` | `4.20x` | `1.59x` | **`11.20x`** |
+| `prolog` | `321ms` / `2242ms` (`6.98x`) | `801ms` / `7546ms` (`9.42x`) | — | `2.50x` | `3.37x` | `1.35x` | **`11.05x`** |
+| `grep` | `335ms` / `1872ms` (`5.59x`) | `889ms` / `7898ms` (`8.88x`) | — | `2.65x` | `4.22x` | `1.59x` | **`10.88x`** |
+| `gcd` | `333ms` / `1659ms` (`4.98x`) | `801ms` / `6717ms` (`8.38x`) | — | `2.40x` | `4.05x` | `1.68x` | **`10.81x`** |
+| `hartel/transform` | `353ms` / `2398ms` (`6.79x`) | `875ms` / `7991ms` (`9.13x`) | — | `2.48x` | `3.33x` | `1.35x` | **`10.71x`** |
+| `life` | `322ms` / `1764ms` (`5.47x`) | `1043ms` / `9445ms` (`9.05x`) | — | `3.24x` | `5.35x` | `1.65x` | **`10.66x`** |
+| `cse` | `352ms` / `1896ms` (`5.38x`) | `878ms` / `7453ms` (`8.49x`) | — | `2.49x` | `3.93x` | `1.58x` | **`10.58x`** |
+| `gamteb` | `352ms` / `2847ms` (`8.09x`) | `1079ms` / `10360ms` (`9.60x`) | — | `3.07x` | `3.64x` | `1.19x` | **`10.33x`** |
+| `hartel/ida` | `347ms` / `2562ms` (`7.38x`) | `1110ms` / `10369ms` (`9.35x`) | — | `3.19x` | `4.05x` | `1.27x` | **`10.24x`** |
+| `hpg` | `334ms` / `2698ms` (`8.07x`) | `858ms` / `7746ms` (`9.03x`) | — | `2.57x` | `2.87x` | `1.12x` | **`9.64x`** |
+| `power` | `334ms` / `1907ms` (`5.71x`) | `783ms` / `6170ms` (`7.88x`) | — | `2.34x` | `3.24x` | `1.38x` | **`9.50x`** |
+| `linear` | `366ms` / `2672ms` (`7.30x`) | `1217ms` / `10757ms` (`8.84x`) | — | `3.32x` | `4.03x` | `1.21x` | **`9.50x`** |
+| `lift` | `335ms` / `2326ms` (`6.95x`) | `845ms` / `7099ms` (`8.40x`) | — | `2.52x` | `3.05x` | `1.21x` | **`9.36x`** |
+| `sorting` | `359ms` / `2248ms` (`6.26x`) | `1063ms` / `8836ms` (`8.31x`) | — | `2.96x` | `3.93x` | `1.33x` | **`9.36x`** |
+| `clausify` | `355ms` / `2109ms` (`5.94x`) | `830ms` / `6547ms` (`7.88x`) | — | `2.34x` | `3.10x` | `1.33x` | **`9.34x`** |
+| `primetest` | `322ms` / `1676ms` (`5.21x`) | `799ms` / `6066ms` (`7.59x`) | — | `2.48x` | `3.62x` | `1.46x` | **`9.19x`** |
+| `hartel/fft` | `326ms` / `1909ms` (`5.86x`) | `511ms` / `3597ms` (`7.04x`) | — | `1.57x` | `1.88x` | `1.20x` | **`9.10x`** |
+| `hartel/wave4main` | `341ms` / `2338ms` (`6.85x`) | `781ms` / `6330ms` (`8.11x`) | — | `2.29x` | `2.71x` | `1.18x` | **`9.09x`** |
+| `wheel-sieve2` | `333ms` / `1793ms` (`5.38x`) | `718ms` / `5137ms` (`7.15x`) | — | `2.16x` | `2.87x` | `1.33x` | **`8.68x`** |
+| `infer` | `338ms` / `2136ms` (`6.32x`) | `998ms` / `7817ms` (`7.84x`) | — | `2.95x` | `3.66x` | `1.24x` | **`8.61x`** |
+| `integer` | `334ms` / `1751ms` (`5.24x`) | `810ms` / `5850ms` (`7.22x`) | — | `2.43x` | `3.34x` | `1.38x` | **`8.61x`** |
+| `rsa` | `381ms` / `2123ms` (`5.58x`) | `1445ms` / `11224ms` (`7.77x`) | — | `3.79x` | `5.29x` | `1.39x` | **`8.55x`** |
+| `calendar` | `336ms` / `2038ms` (`6.07x`) | `1245ms` / `9766ms` (`7.84x`) | — | `3.71x` | `4.79x` | `1.29x` | **`8.50x`** |
+| `circsim` | `364ms` / `2447ms` (`6.71x`) | `1086ms` / `8442ms` (`7.77x`) | — | `2.98x` | `3.45x` | `1.16x` | **`8.30x`** |
+| `hartel/wang` | `340ms` / `2130ms` (`6.27x`) | `1041ms` / `7935ms` (`7.62x`) | — | `3.06x` | `3.73x` | `1.22x` | **`8.28x`** |
+| `compress` | `377ms` / `2653ms` (`7.04x`) | `767ms` / `5879ms` (`7.66x`) | — | `2.04x` | `2.22x` | `1.09x` | **`8.26x`** |
+| `digits-of-e2` | `328ms` / `1757ms` (`5.36x`) | `711ms` / `4889ms` (`6.88x`) | — | `2.17x` | `2.78x` | `1.28x` | **`8.18x`** |
+| `hartel/solid` | `404ms` / `2464ms` (`6.09x`) | `889ms` / `6422ms` (`7.23x`) | — | `2.20x` | `2.61x` | `1.19x` | **`8.18x`** |
+| `constraints` | `468ms` / `4197ms` (`8.97x`) | `1112ms` / `9402ms` (`8.46x`) | — | `2.38x` | `2.24x` | `0.94x` | **`8.08x`** |
+| `hartel/comp_lab_zift` | `352ms` / `2220ms` (`6.31x`) | `1141ms` / `8530ms` (`7.48x`) | — | `3.24x` | `3.84x` | `1.18x` | **`8.00x`** |
+| `cichelli` | `360ms` / `1946ms` (`5.40x`) | `1116ms` / `7789ms` (`6.98x`) | — | `3.10x` | `4.00x` | `1.29x` | **`7.74x`** |
+| `hartel/event` | `335ms` / `1943ms` (`5.79x`) | `1066ms` / `7551ms` (`7.09x`) | — | `3.18x` | `3.89x` | `1.22x` | **`7.68x`** |
+| `hartel/typecheck` | `353ms` / `1996ms` (`5.65x`) | `955ms` / `6552ms` (`6.86x`) | — | `2.70x` | `3.28x` | `1.21x` | **`7.57x`** |
+| `fibheaps` | `375ms` / `2431ms` (`6.49x`) | `1287ms` / `9265ms` (`7.20x`) | — | `3.43x` | `3.81x` | `1.11x` | **`7.49x`** |
+| `k-nucleotide` | `433ms` / `2985ms` (`6.90x`) | `1264ms` / `8849ms` (`7.00x`) | — | `2.92x` | `2.96x` | `1.02x` | **`7.06x`** |
+| `minimax` | `380ms` / `2115ms` (`5.56x`) | `1245ms` / `8004ms` (`6.43x`) | — | `3.28x` | `3.78x` | `1.16x` | **`6.81x`** |
+| `symalg` | `335ms` / `1984ms` (`5.93x`) | `941ms` / `6077ms` (`6.46x`) | — | `2.81x` | `3.06x` | `1.09x` | **`6.74x`** |
+| `paraffins` | `319ms` / `2152ms` (`6.74x`) | `834ms` / `5320ms` (`6.38x`) | — | `2.61x` | `2.47x` | `0.95x` | **`6.16x`** |
+| `mandel` | `339ms` / `1635ms` (`4.82x`) | `702ms` / `3850ms` (`5.48x`) | — | `2.07x` | `2.35x` | `1.14x` | **`6.10x`** |
+| `atom` | `324ms` / `1836ms` (`5.66x`) | `826ms` / `4866ms` (`5.89x`) | — | `2.54x` | `2.65x` | `1.04x` | **`6.05x`** |
+| `multiplier` | `349ms` / `1812ms` (`5.19x`) | `920ms` / `4985ms` (`5.42x`) | — | `2.63x` | `2.75x` | `1.04x` | **`5.56x`** |
+| `compress2` | `367ms` / `2776ms` (`7.57x`) | `829ms` / `5230ms` (`6.31x`) | — | `2.26x` | `1.88x` | `0.83x` | **`5.31x`** |
+| `bspt` | `398ms` / `1814ms` (`4.55x`) | `1414ms` / `6805ms` (`4.81x`) | — | `3.55x` | `3.75x` | `1.06x` | **`4.91x`** |
+| `queens` | `488ms` / `2056ms` (`4.21x`) | `1573ms` / `6870ms` (`4.37x`) | — | `3.22x` | `3.34x` | `1.04x` | **`4.44x`** |
+| `exp3_8` | `363ms` / `1404ms` (`3.87x`) | `1063ms` / `4448ms` (`4.19x`) | — | `2.93x` | `3.17x` | `1.08x` | **`4.35x`** |
+| `fft2` | `364ms` / `2055ms` (`5.65x`) | `1248ms` / `5752ms` (`4.61x`) | — | `3.43x` | `2.80x` | `0.82x` | **`4.18x`** |
+| `spectral-norm` | `345ms` / `1449ms` (`4.20x`) | `1315ms` / `5481ms` (`4.17x`) | — | `3.81x` | `3.78x` | `0.99x` | **`4.15x`** |
+| `digits-of-e1` | `320ms` / `1373ms` (`4.29x`) | `656ms` / `2518ms` (`3.84x`) | — | `2.05x` | `1.83x` | `0.90x` | **`3.41x`** |
+| `kahan` | `367ms` / `1134ms` (`3.09x`) | `1100ms` / `3016ms` (`2.74x`) | — | `3.00x` | `2.66x` | `0.89x` | **`2.57x`** |
+| `treejoin` | `568ms` / `1854ms` (`3.27x`) | `1716ms` / `4607ms` (`2.69x`) | — | `3.02x` | `2.48x` | `0.82x` | **`2.40x`** |
+| `binary-trees` | `335ms` / `1168ms` (`3.49x`) | `1184ms` / `2939ms` (`2.48x`) | — | `3.54x` | `2.52x` | `0.71x` | **`2.08x`** |
+| `mandel2` | `273ms` / `989ms` (`3.62x`) | `326ms` / `1097ms` (`3.36x`) | — | `1.19x` | `1.11x` | `0.93x` | **`2.02x`** |
+| `x2n1` | `331ms` / `1116ms` (`3.38x`) | `876ms` / `2126ms` (`2.43x`) | — | `2.65x` | `1.90x` | `0.72x` | **`1.85x`** |
+| `wheel-sieve1` | `353ms` / `1308ms` (`3.71x`) | `823ms` / `2054ms` (`2.50x`) | — | `2.33x` | `1.57x` | `0.67x` | **`1.59x`** |
+| `rfib` | `327ms` / `1008ms` (`3.09x`) | `846ms` / `1454ms` (`1.72x`) | — | `2.59x` | `1.44x` | `0.56x` | **`0.86x`** |
+| `gen_regexps` | `426ms` / `1370ms` (`3.21x`) | `1871ms` / `2516ms` (`1.34x`) | — | `4.39x` | `1.84x` | `0.42x` | **`0.79x`** |
+| `tak` | `351ms` / `995ms` (`2.84x`) | `1145ms` / `1354ms` (`1.18x`) | — | `3.26x` | `1.36x` | `0.42x` | **`0.45x`** |
+| `eff/VSD` | `297ms` / `824ms` (`2.78x`) | `294ms` / `841ms` (`2.86x`) | — | `0.99x` | `1.02x` | `1.03x` | — |
+| `eff/FS` | `484ms` / `4048ms` (`8.37x`) | `481ms` / `4117ms` (`8.57x`) | — | `0.99x` | `1.02x` | `1.02x` | — |
+| `eff/VS` | `932ms` / `1172ms` (`1.26x`) | `938ms` / `1182ms` (`1.26x`) | — | `1.01x` | `1.01x` | `1.00x` | — |
+| `eff/VSM` | `941ms` / `908ms` (`0.96x`) | `935ms` / `898ms` (`0.96x`) | — | `0.99x` | `0.99x` | `0.99x` | — |
+| `eff/CS` | `581ms` / `897ms` (`1.54x`) | `589ms` / `903ms` (`1.53x`) | — | `1.01x` | `1.01x` | `0.99x` | — |
+| `eff/S` | `668ms` / `1434ms` (`2.15x`) | `651ms` / `1372ms` (`2.11x`) | — | `0.97x` | `0.96x` | `0.98x` | — |
+| `last-piece` | `521ms` / `3725ms` (`7.16x`) | `528ms` / `3654ms` (`6.92x`) | — | `1.01x` | `0.98x` | `0.97x` | — |
+| `pretty` | `273ms` / `937ms` (`3.43x`) | `268ms` / `862ms` (`3.22x`) | — | `0.98x` | `0.92x` | `0.94x` | — |
+| `eff/CSD` | `590ms` / `38597ms` (`65.5x`) | `584ms` / `35696ms` (`61.1x`) | — | `0.99x` | `0.92x` | `0.93x` | — |
+| `scc` | `272ms` / `857ms` (`3.16x`) | `273ms` / `802ms` (`2.94x`) | — | `1.01x` | `0.94x` | `0.93x` | — |
+| `boyer` | `366ms` / `2402ms` (`6.56x`) | — | — | — | — | — | — |
+| `boyer2` | `353ms` / `2263ms` (`6.40x`) | — | — | — | — | — | — |
+| `fasta` | `333ms` / `1990ms` (`5.98x`) | — | — | — | — | — | — |
+| `maillist` | `777ms` / `3904ms` (`5.02x`) | — | — | — | — | — | — |
+| `reverse-complement` | `351ms` / `3086ms` (`8.79x`) | — | — | — | — | — | — |
+
+</details>
+
+
+
 ## Multi-backend summary (shared 1.00x native baseline)
 
 | Snapshot | Temurin warm | GraalVM warm | CoreCLR 10 warm | CoreCLR 10 cold | R2R cold | NativeAOT warm | LLVM Phase B warm | Wasmtime 47 warm |
@@ -401,6 +595,7 @@ _Standalone paired A/B runs (baseline flags off vs a single feature toggle on). 
 - Longitudinal wave snapshots require `--tier all` (39 cells including Tier-4 `json-parse-render`); partial `--tier 1,2,3` ingests are rejected unless `--allow-partial-tier` is passed.
 - `--reuse-native-from` preserves per-fork `native_fork_ns` / `native_geomean_ns` (never substituting the arithmetic-mean `native_mean_ns` into geometric-mean ratios) and keeps sub-tick `0 ns` cells (`bignum-arith-show:sentinel-t22671`) `unresolved`.
 - `nofib_summary` is strictly Temurin (`jvm_variant == "temurin"`); GraalVM NoFib JSONs use `--ingest-graal-nofib-json` (`graal_nofib_summary`).
+- Canonical NoFib slots are strictly `fast`: `norm`/`slow` runs are rejected from `nofib_summary` / `graal_nofib_summary` and ingest via `--ingest-nofib-norm-json` / `--ingest-nofib-slow-json` (`nofib_norm_summary` / `nofib_slow_summary`) and the GraalVM equivalents; per-benchmark `native_ms` / `jvm_ms` medians ride along for startup-cancelled marginal slopes.
 - Longitudinal `post-wave*` snapshots require `--claim-target <cell>[:<min_drop_pct>]` (default `>= 15%` drop on the wave's named sentinel cell) or `--min-geomean-drop-pct <pct>` (unless `--allow-plumbing-stage` is explicitly authorized); non-moving experiments belong in `--ingest-ab` (`opt-in` / `reject`).
 - Collateral regression caps ride along on every longitudinal `post-wave*` ingest (`--allow-plumbing-stage` opts out): paired warm geomean `+2%`, paired cold geomean `+5%`, per-cell warm `+25%` (baseline `jvm_warm_ms >= 5.0` ms, ratio *and* direct `jvm_ms` must both exceed the cap; `--allow-cell-regression <cell>` exempts named cells, recorded in `snapshot["method"]["allowed_cell_regressions"]`).
 - Sidecar `SPECULATION_ABORT_STORM` (`spec_attempts >= 10000` with `> 50%` aborts) and `ALLOCATION_SPIKE` (`>= 65536` bytes baseline rising `> 25%`) guards run on every ingest carrying `BenchLauncher` sidecar telemetry; `RtsSwitchPoints` state is recorded per fork (`switch_points`, `sp_single_fiber_unbounded`).
