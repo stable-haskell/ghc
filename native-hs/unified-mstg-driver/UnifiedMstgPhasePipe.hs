@@ -1,0 +1,527 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Unified STG/MSTG phase pipe: @StgToMstg -> MstgOpt@ phase table.
+--
+-- The pipe has four phases, reached in order:
+--
+-- * 'PhaseHs': Haskell sources (@.hs@\/@.lhs@). Lowered by the pinned-GHC
+--   @GHC.StgToMstg@ producer (post-unarise STG, in the GHC driver) or, in
+--   pure Haskell with zero @.hs-boot@ files, by the DeclSCC unit frontend
+--   ('lowerHsSources', via @DeclSccToMstg.compileDeclUnit@). Either route
+--   yields a normalized 'MstgModule' whose per-SCC work list ('huSccKeys')
+--   is already in dependency order.
+-- * 'PhaseMstg': a normalized @MSTG 3.0@ module decoded from @.mstg@\/
+--   @.mstg.sexpr@ (canonical S-expression, 'thawText') or adapted from
+--   @.jstg@\/@.jstg.json@ ('decodeJstgBytes', via @MstgBridge.fromJstgDoc@).
+--   @.mstg@ and @.mstg.sexpr@ are two spellings of the same canonical
+--   bytes: 'roundTripMstgBytes' re-freezes and demands byte identity.
+-- * 'PhaseMstgOpt': the shared 6-pass 'MstgOpt' pipeline
+--   ('runMstgOptPhase', lint boundary on) under the caller's target
+--   profile.
+-- * 'PhaseLink': per-target objects, owned by @UnifiedMultiTargetLink@.
+--
+-- Stops mirror the native driver: @-E@ stops after preprocessing, @-c@
+-- stops after per-module @.mstg@ objects, @-ddump-mstg-core@ dumps the
+-- post-optimization module and continues, @--mstg-out DIR@ writes per-module
+-- @.mstg@ files (and stops unless @-o@ is also given), and @-o FILE@
+-- links. Only @base@, @bytestring@ and @containers@ are used
+-- (INV-COMP-006).
+module UnifiedMstgPhasePipe
+  ( Phase (..)
+  , phaseName
+  , phaseProducer
+  , phaseSucc
+  , phaseTable
+  , InputLang (..)
+  , inputLangFor
+  , resolveInputLang
+  , phaseForInput
+  , PipeOptions (..)
+  , defaultPipeOptions
+  , parsePipeArgs
+  , StopRequest (..)
+  , planStops
+  , decodeMstgBytes
+  , decodeJstgBytes
+  , decodeInputBytes
+  , roundTripMstgBytes
+  , runMstgOptPhase
+  , mstgOutputName
+  , moduleKey
+  , moduleDepKeys
+  , topoModules
+  , flattenTopoLayers
+  , CasStore (..)
+  , CasStats (..)
+  , emptyCasStore
+  , casDigestModule
+  , casLookup
+  , casInsert
+  , casProbe
+  , casStoreModules
+  , sccLayerDigest
+  , HsUnit (..)
+  , lowerHsSources
+  ) where
+
+import qualified Data.ByteString as BS
+import Data.Graph (SCC (..), stronglyConnComp)
+import Data.List (isPrefixOf, isSuffixOf, sort)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (mapMaybe)
+import qualified Data.Set as Set
+import qualified DeclSccToMstg as Decl
+import Jstg.Ast (bootArchiveAstEnvelope, readAstDocWithEnvelope)
+import Jstg.Json (parseJson)
+import MstgAst
+import MstgBridge (fromJstgDoc)
+import MstgCasHasher (hashRaw, hashToHex)
+import MstgCodec (freezeBinary, freezeText, thawText, utf8ToString)
+import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
+import MstgLint (lintModule)
+import MstgOpt (defaultOptEnv, runMstgPipeline)
+
+-- ---------------------------------------------------------------------------
+-- Phase table: StgToMstg -> MstgOpt
+-- ---------------------------------------------------------------------------
+
+-- | The four unified pipeline phases, in execution order.
+data Phase
+  = PhaseHs
+  | PhaseMstg
+  | PhaseMstgOpt
+  | PhaseLink
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Short phase name used in dumps and diagnostics.
+phaseName :: Phase -> String
+phaseName PhaseHs = "StgToMstg"
+phaseName PhaseMstg = "Mstg"
+phaseName PhaseMstgOpt = "MstgOpt"
+phaseName PhaseLink = "Link"
+
+-- | What produces the phase value.
+phaseProducer :: Phase -> String
+phaseProducer PhaseHs =
+  "GHC.StgToMstg post-unarise STG producer, or the pure DeclSCC unit frontend"
+phaseProducer PhaseMstg =
+  "canonical MSTG 3.0 decode (.mstg/.mstg.sexpr thawText, .jstg adapter)"
+phaseProducer PhaseMstgOpt =
+  "shared 6-pass MstgOpt pipeline under the target profile (lint boundary on)"
+phaseProducer PhaseLink =
+  "UnifiedMultiTargetLink per-target objects (JAR, PE32+ DLL, WasmGC, Mach-O)"
+
+-- | The next phase, if any.
+phaseSucc :: Phase -> Maybe Phase
+phaseSucc PhaseHs = Just PhaseMstg
+phaseSucc PhaseMstg = Just PhaseMstgOpt
+phaseSucc PhaseMstgOpt = Just PhaseLink
+phaseSucc PhaseLink = Nothing
+
+-- | The full table: every phase with its producer. The table is total
+-- over 'Phase' (minBound..maxBound).
+phaseTable :: [(Phase, String)]
+phaseTable = [(phase, phaseProducer phase) | phase <- [minBound .. maxBound]]
+
+-- ---------------------------------------------------------------------------
+-- Input languages and suffix table
+-- ---------------------------------------------------------------------------
+
+-- | Admitted input languages.
+data InputLang
+  = LangHs
+  | LangLhs
+  | LangMstg
+  | LangMstgSexpr
+  | LangJstg
+  deriving (Eq, Show)
+
+-- | Language implied by a file suffix. @.mstg.sexpr@ is checked before
+-- @.mstg@; @.jstg.json@ before @.jstg@.
+inputLangFor :: FilePath -> Either String InputLang
+inputLangFor path
+  | ".mstg.sexpr" `isSuffixOf` path = Right LangMstgSexpr
+  | ".mstg" `isSuffixOf` path = Right LangMstg
+  | ".jstg.json" `isSuffixOf` path = Right LangJstg
+  | ".jstg" `isSuffixOf` path = Right LangJstg
+  | ".lhs" `isSuffixOf` path = Right LangLhs
+  | ".hs" `isSuffixOf` path = Right LangHs
+  | otherwise = Left ("unknown input suffix (want .hs/.lhs/.mstg/.mstg.sexpr/.jstg/.jstg.json): " ++ path)
+
+-- | Resolve the effective input language: an explicit @-x@ override wins,
+-- otherwise the file suffix decides. @-x mstg@ covers both @.mstg@
+-- spellings for transition compatibility.
+resolveInputLang :: Maybe String -> FilePath -> Either String InputLang
+resolveInputLang override path = case override of
+  Nothing -> inputLangFor path
+  Just lang -> case lang of
+    "hs" -> Right LangHs
+    "lhs" -> Right LangLhs
+    "mstg" -> Right LangMstg
+    "jstg" -> Right LangJstg
+    _ -> Left ("unknown -x language (want hs|lhs|mstg|jstg): " ++ lang)
+
+-- | The phase an input language enters at. Haskell sources enter at
+-- 'PhaseHs' (they still need the StgToMstg\/DeclSCC producer); every
+-- serialized IR enters at 'PhaseMstg'.
+phaseForInput :: InputLang -> Phase
+phaseForInput LangHs = PhaseHs
+phaseForInput LangLhs = PhaseHs
+phaseForInput LangMstg = PhaseMstg
+phaseForInput LangMstgSexpr = PhaseMstg
+phaseForInput LangJstg = PhaseMstg
+
+-- ---------------------------------------------------------------------------
+-- Driver options and stop planning
+-- ---------------------------------------------------------------------------
+
+-- | Pure pipe options: language override, stop flags, dumps, outputs and
+-- the @--opt-mstg@ pass selection (outer 'Nothing' = flag absent, which
+-- selects the default pipeline).
+data PipeOptions = PipeOptions
+  { poLangOverride :: Maybe String
+  , poStopPreprocess :: Bool
+  , poStopObjects :: Bool
+  , poDumpMstgCore :: Bool
+  , poMstgOut :: Maybe FilePath
+  , poOut :: Maybe FilePath
+  , poOptSel :: Maybe (Maybe [String])
+  } deriving (Eq, Show)
+
+-- | Defaults: no override, link to @a.out@ with the default pipeline.
+defaultPipeOptions :: PipeOptions
+defaultPipeOptions = PipeOptions
+  { poLangOverride = Nothing
+  , poStopPreprocess = False
+  , poStopObjects = False
+  , poDumpMstgCore = False
+  , poMstgOut = Nothing
+  , poOut = Nothing
+  , poOptSel = Nothing
+  }
+
+-- | Parse pipe flags plus input paths. Unknown @-@ flags are refused; the
+-- first @--@ ends flag parsing. @--opt-mstg[=passes]@ reuses the shared
+-- @MstgDriverPipeline@ spelling.
+parsePipeArgs :: [String] -> Either String (PipeOptions, [FilePath])
+parsePipeArgs = go defaultPipeOptions []
+  where
+    go opts paths [] = Right (opts, reverse paths)
+    go opts paths ("--" : rest) = Right (opts, reverse paths ++ rest)
+    go opts paths (arg : rest)
+      | arg == "-E" = go (opts {poStopPreprocess = True}) paths rest
+      | arg == "-c" = go (opts {poStopObjects = True}) paths rest
+      | arg == "-ddump-mstg-core" = go (opts {poDumpMstgCore = True}) paths rest
+      | arg == "--mstg-out" = need1 "--mstg-out" rest $ \val more ->
+          go (opts {poMstgOut = Just val}) paths more
+      | "--mstg-out=" `isPrefixOf` arg =
+          go (opts {poMstgOut = Just (drop (length "--mstg-out=") arg)}) paths rest
+      | arg == "--jstg-out" = need1 "--jstg-out" rest $ \val more ->
+          go (opts {poMstgOut = Just val}) paths more
+      | "--jstg-out=" `isPrefixOf` arg =
+          go (opts {poMstgOut = Just (drop (length "--jstg-out=") arg)}) paths rest
+      | arg == "-o" = need1 "-o" rest $ \val more ->
+          go (opts {poOut = Just val}) paths more
+      | arg == "-x" = need1 "-x" rest $ \val more ->
+          go (opts {poLangOverride = Just val}) paths more
+      | "-x" `isPrefixOf` arg && length arg > 2 =
+          go (opts {poLangOverride = Just (drop 2 arg)}) paths rest
+      | arg == "--opt-mstg" || "--opt-mstg=" `isPrefixOf` arg =
+          case parseOptMstg arg of
+            Left why -> Left why
+            Right sel -> go (opts {poOptSel = Just sel}) paths rest
+      | "-" `isPrefixOf` arg = Left ("unknown pipe flag: " ++ arg)
+      | otherwise = go opts (arg : paths) rest
+    need1 _ [] _ = Left "missing argument to flag"
+    need1 _ (val : more) k = k val more
+
+-- | Planned actions for one compilation, in execution order.
+data StopRequest
+  = StopPreprocess
+  | StopObjects
+  | DumpMstgCore
+  | WriteMstgOut FilePath
+  | LinkOut FilePath
+  deriving (Eq, Show)
+
+-- | Decide the plan from the options. @-E@ wins over everything (stop
+-- after preprocessing, no MSTG exists yet); @-c@ stops after per-module
+-- objects. @-ddump-mstg-core@ is a dump, not a stop: it is emitted and
+-- the compile continues. @--mstg-out DIR@ without @-o@ stops after the
+-- write; with @-o@ it writes and then links.
+planStops :: PipeOptions -> [StopRequest]
+planStops opts
+  | poStopPreprocess opts = [StopPreprocess]
+  | poStopObjects opts = [StopObjects]
+  | otherwise = dumps ++ outs
+  where
+    dumps = [DumpMstgCore | poDumpMstgCore opts]
+    outs = case (poMstgOut opts, poOut opts) of
+      (Just dir, Just out) -> [WriteMstgOut dir, LinkOut out]
+      (Just dir, Nothing) -> [WriteMstgOut dir]
+      (Nothing, Just out) -> [LinkOut out]
+      (Nothing, Nothing) -> [LinkOut "a.out"]
+
+-- ---------------------------------------------------------------------------
+-- Decoding: .mstg / .mstg.sexpr / .jstg
+-- ---------------------------------------------------------------------------
+
+-- | Decode canonical MSTG S-expression bytes. Both @.mstg@ and
+-- @.mstg.sexpr@ spellings decode here: they are the same canonical
+-- bytes ('freezeText').
+decodeMstgBytes :: BS.ByteString -> Either String MstgModule
+decodeMstgBytes = thawText
+
+-- | Adapt a @.jstg@\/@.jstg.json@ document to MSTG under the target
+-- profile. JSTG inputs are admitted under the finite boot-archive
+-- envelope, exactly like the Phase-0 driver.
+decodeJstgBytes :: TargetProfile -> BS.ByteString -> Either String MstgModule
+decodeJstgBytes profile bytes = do
+  text <- utf8ToString bytes
+  val <- parseJson text
+  doc <- readAstDocWithEnvelope bootArchiveAstEnvelope val
+  fromJstgDoc profile doc
+
+-- | Fail closed unless the module passes the lint boundary. Decoding is
+-- the phase entry, so validation happens here, before any class is
+-- written or any optimization runs.
+lintChecked :: MstgModule -> Either String MstgModule
+lintChecked mm = case lintModule mm of
+  Left errs -> Left (unlines (map show errs))
+  Right _ -> Right mm
+
+-- | Decode one input file to a normalized module. @.hs@\/@.lhs@ inputs
+-- never reach this function: they enter at 'PhaseHs' ('lowerHsSources').
+decodeInputBytes
+  :: TargetProfile -> InputLang -> BS.ByteString -> Either String MstgModule
+decodeInputBytes profile lang bytes =
+  (case lang of
+    LangHs -> Left "decode: .hs inputs need the StgToMstg/DeclSCC producer (PhaseHs)"
+    LangLhs -> Left "decode: .lhs inputs need the StgToMstg/DeclSCC producer (PhaseHs)"
+    LangMstg -> decodeMstgBytes bytes
+    LangMstgSexpr -> decodeMstgBytes bytes
+    LangJstg -> decodeJstgBytes profile bytes)
+    >>= lintChecked
+
+-- | Canonical round trip: thaw the bytes and re-freeze, demanding byte
+-- identity with the input. A canonical @.mstg@\/@.mstg.sexpr@ file
+-- satisfies this exactly; anything else is refused with its thaw error
+-- or a mismatch diagnostic.
+roundTripMstgBytes :: BS.ByteString -> Either String (MstgModule, Bool)
+roundTripMstgBytes bytes = do
+  mm <- thawText bytes
+  let refrozen = freezeText mm
+  if refrozen == bytes
+    then Right (mm, True)
+    else Left "round-trip: re-frozen .mstg bytes differ from the input (not canonical)"
+
+-- | Run the 'PhaseMstgOpt' pipeline: the selected passes (default: the
+-- full 6-pass pipeline) under the target profile with the lint boundary
+-- on. Any violation fails closed with the offending scope.
+runMstgOptPhase
+  :: TargetProfile -> Maybe [String] -> MstgModule -> Either String MstgModule
+runMstgOptPhase profile sel mm = do
+  passes <- resolvePasses sel
+  case runMstgPipeline (defaultOptEnv profile) passes mm of
+    Right optimized -> Right optimized
+    Left errs -> Left (unlines (map show errs))
+
+-- | Output file name for a decoded module inside @--mstg-out@: the input
+-- base name with a @.mstg@ extension (shared Phase-0 spelling).
+mstgOutputName :: FilePath -> FilePath -> FilePath
+mstgOutputName = driverOutputName
+
+-- ---------------------------------------------------------------------------
+-- Multi-module DeclSCC topo
+-- ---------------------------------------------------------------------------
+
+-- | Link identity of one module: its owning unit and module names.
+moduleKey :: MstgModule -> (String, String)
+moduleKey mm = (mstgUnit mm, mstgName mm)
+
+-- | Inter-module dependency keys of one module: every @(unit, module)@
+-- pair named by a qualified top-level reference (value, constructor,
+-- tycon or external identity) other than the module's own key. Local
+-- binders carry no unit\/module and never contribute.
+moduleDepKeys :: MstgModule -> Set.Set (String, String)
+moduleDepKeys mm = Set.delete (moduleKey mm) (Set.unions (itemRefs ++ tableRefs))
+  where
+    itemRefs =
+      [ refKeys (freeVarsRhsSet rhs)
+      | item <- mstgItems mm
+      , MstgBind _ rhs <- bindsOf item
+      ]
+    tableRefs =
+      [ Set.fromList (mapMaybe refUnitModule idents)
+      | idents <-
+          [ [con, tycon] | MstgDataCon con tycon _ _ _ <- mstgDataCons mm ]
+            ++ [ [ident] | MstgTyCon ident _ <- mstgTyCons mm ]
+            ++ [ [ident] | MstgExternal ident _ _ _ _ _ <- mstgExternals mm ]
+      ]
+    bindsOf (MBindGroup _ binds) = binds
+    bindsOf (MStringItem _ _) = []
+    refKeys = Set.fromList . mapMaybe refUnitModule . Set.toList
+    refUnitModule ident = case (miUnit ident, miModule ident) of
+      (Just unit, Just name) -> Just (unit, name)
+      _ -> Nothing
+
+-- | Layered topological order over modules: dependencies first, each
+-- layer sorted by module key. Strongly connected modules (a cross-module
+-- DeclSCC cycle) share one layer, sorted internally. Duplicate link keys
+-- keep the first module. Total: layers cover exactly the input modules.
+topoModules :: [MstgModule] -> [[MstgModule]]
+topoModules mms = map (map (byKey Map.!)) layerKeys
+  where
+    pairs = dedupeFirst [(moduleKey mm, mm) | mm <- mms]
+    byKey = Map.fromList pairs
+    keys = Map.keys byKey
+    inKeys = Set.fromList keys
+    deps key =
+      sort
+        [ dep
+        | dep <- Set.toList (moduleDepKeys (byKey Map.! key))
+        , dep `Set.member` inKeys
+        , dep /= key
+        ]
+    sccs = stronglyConnComp [(key, key, deps key) | key <- keys]
+    tagged = zip [0 :: Int ..] sccs
+    members (AcyclicSCC key) = [key]
+    members (CyclicSCC group) = group
+    idxOf = Map.fromList [(key, idx) | (idx, scc) <- tagged, key <- members scc]
+    at idx = snd (tagged !! idx)
+    sccDeps idx =
+      Set.toList
+        ( Set.fromList
+            [ idxOf Map.! dep
+            | key <- members (at idx)
+            , dep <- deps key
+            , (idxOf Map.! dep) /= idx
+            ]
+        )
+    -- Condensation depths by bounded relaxation: each pass recomputes
+    -- every depth from the previous pass only (no lazy knot), depths
+    -- grow monotonically along condensation edges, and the longest
+    -- dependency chain has fewer than 'n' edges, so the map stabilizes
+    -- after at most 'n' passes over 'n' SCCs.
+    depths :: Map.Map Int Int
+    depths = relax (Map.fromList [(idx, 0) | (idx, _) <- tagged])
+    relax current =
+      let next = Map.mapWithKey (\idx _ -> depthStep current idx) current
+       in if next == current then current else relax next
+    depthStep current idx = case sccDeps idx of
+      [] -> 0
+      ds -> 1 + maximum (map (current Map.!) ds)
+    keyDepth key = depths Map.! (idxOf Map.! key)
+    ordered = sort [(keyDepth key, key) | key <- keys]
+    layerKeys = groupLayers ordered
+    groupLayers [] = []
+    groupLayers ((depth, key) : rest) =
+      let (same, more) = span (\(depth2, _) -> depth2 == depth) rest
+       in (key : map snd same) : groupLayers more
+    dedupeFirst [] = []
+    dedupeFirst ((key, mm) : rest) =
+      (key, mm) : [(key2, mm2) | (key2, mm2) <- dedupeFirst rest, key2 /= key]
+
+-- | Link order: dependencies before dependents.
+flattenTopoLayers :: [[MstgModule]] -> [MstgModule]
+flattenTopoLayers = concat
+
+-- ---------------------------------------------------------------------------
+-- Content-addressed module cache
+-- ---------------------------------------------------------------------------
+
+-- | In-memory CAS: canonical @.bmstg@ bytes keyed by content digest.
+-- The caller performs file IO; this store is pure. @--reuse-abi@
+-- reuses entries whose digest matches; @--regen-codegen@ re-emits and
+-- refreshes them.
+newtype CasStore = CasStore {unCasStore :: Map.Map String BS.ByteString}
+  deriving (Eq, Show)
+
+-- | Hit\/miss accounting for one probe batch.
+data CasStats = CasStats
+  { casHits :: Int
+  , casMisses :: Int
+  } deriving (Eq, Show)
+
+-- | The empty store.
+emptyCasStore :: CasStore
+emptyCasStore = CasStore Map.empty
+
+-- | Content digest of one module: OS SHA-256 ('MstgCasHasher', never
+-- hand-written crypto) over the deterministic binary freeze. Two
+-- modules share a digest exactly when their canonical bytes agree,
+-- regardless of which file or worktree they came from.
+casDigestModule :: MstgModule -> String
+casDigestModule = hashToHex . hashRaw . freezeBinary
+
+-- | Look up a module's canonical bytes by content digest.
+casLookup :: CasStore -> MstgModule -> Maybe BS.ByteString
+casLookup (CasStore store) mm = Map.lookup (casDigestModule mm) store
+
+-- | Insert a module's canonical bytes under its content digest.
+casInsert :: CasStore -> MstgModule -> CasStore
+casInsert (CasStore store) mm =
+  CasStore (Map.insert (casDigestModule mm) (freezeBinary mm) store)
+
+-- | Split modules into cache misses (need emission) with hit\/miss
+-- accounting. Byte-identical reuse: a hit means the stored bytes equal
+-- what a fresh emission would freeze.
+casProbe :: CasStore -> [MstgModule] -> ([MstgModule], CasStats)
+casProbe store mms = (misses, CasStats hits (length misses))
+  where
+    misses = [mm | mm <- mms, casLookup store mm == Nothing]
+    hits = length mms - length misses
+
+-- | Insert a batch of freshly emitted modules.
+casStoreModules :: CasStore -> [MstgModule] -> CasStore
+casStoreModules = foldl casInsert
+
+-- | Digest of one topo layer: OS SHA-256 over the member canonical
+-- bytes concatenated in ascending digest order, so layer order and file
+-- layout never affect the key. ('MstgModule' has no 'Ord'; the
+-- 'Map' keys carry the order.)
+sccLayerDigest :: [MstgModule] -> String
+sccLayerDigest mms = hashToHex (hashRaw (BS.concat orderedBytes))
+  where
+    byDigest =
+      Map.fromListWith
+        (++)
+        [(casDigestModule mm, [freezeBinary mm]) | mm <- mms]
+    orderedBytes = concat (Map.elems byDigest)
+
+-- ---------------------------------------------------------------------------
+-- Haskell sources: DeclSCC producer (PhaseHs)
+-- ---------------------------------------------------------------------------
+
+-- | One lowered Haskell unit: the lint-clean merged module plus the
+-- per-SCC work list in dependency order. @huSccKeys@ are the
+-- deterministic @scc:occ1+occ2@ keys; @huSccHashes@ pairs each key with
+-- its @(H_sem, H_mstg)@ content hashes, which are the CAS identity of
+-- the SCC across file splits and rebuilds.
+data HsUnit = HsUnit
+  { huModule :: MstgModule
+  , huSccKeys :: [String]
+  , huSccHashes :: [(String, String, String)]
+  , huSccCount :: Int
+  , huModuleCount :: Int
+  } deriving (Eq, Show)
+
+-- | Lower @.hs@\/@.lhs@ sources through the pure DeclSCC unit frontend:
+-- parse, typecheck and lower the whole unit with zero @.hs-boot@ files,
+-- dissolving cross-file cycles into single SCC binding groups. The
+-- resulting module is lint-clean by construction ('DeclSccToMstg'
+-- refuses otherwise). The 'Int' argument is the frontend worker count.
+lowerHsSources :: Int -> [(FilePath, String)] -> IO (Either String HsUnit)
+lowerHsSources jobs files = do
+  result <- Decl.compileDeclUnit jobs files
+  case result of
+    Left err -> return (Left ("PhaseHs DeclSCC: " ++ err))
+    Right unit -> return (Right HsUnit
+      { huModule = Decl.duModule unit
+      , huSccKeys = map Decl.swKey (Decl.duSccWork unit)
+      , huSccHashes =
+          [ (Decl.swKey work, Decl.swHsem work, Decl.swHmstg work)
+          | work <- Decl.duSccWork unit
+          ]
+      , huSccCount = length (Decl.duSccWork unit)
+      , huModuleCount = length (Decl.duModules unit)
+      })

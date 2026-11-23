@@ -1,0 +1,604 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Unified STG\/MSTG driver main: one target-bound compiler binary with
+-- four staged copies.
+--
+-- Each copy is named @\<triple\>-ghc@ ('UnifiedTargetSettings') and
+-- compiles Haskell sources (plus @.mstg@\/@.mstg.sexpr@\/@.jstg@ inputs
+-- and stdin @-@) to exactly one bound target object:
+--
+-- * @jvm-unknown-java25-ghc@ links an executable @ClassFile v69@ JAR,
+-- * @clr-unknown-net10-ghc@ links a verified ECMA-335 @PE32+@ @.dll@
+--   plus its @.runtimeconfig.json@ sidecar (net10, @LatestMajor@),
+-- * @wasm32-wasi-wasmgc-ghc@ links a deterministic @.wasm@ image whose
+--   entry closure is exported as @main@ (run it with
+--   @wasmtime run -W gc=y,function-references=y,tail-call=y --invoke main@;
+--   the module deliberately carries no WASI imports and no start
+--   function, so a bare @wasmtime foo.wasm@ instantiates and exits 0),
+-- * @aarch64-apple-darwin-ghc@ links a @Mach-O arm64@ executable.
+--
+-- Supported flags: @--info@, @--print-libdir@ (with @--ghc-settings@),
+-- @--help@, @--version@, @-E@ (byte-passthrough preprocess), @-c@
+-- (per-module @.mstg@ objects), @-C@\/@-S@ (refused on every target in
+-- this slice: there is no C or assembly product), @-prof@ (refused:
+-- profiling lives in the separate @\<triple\>-prof-ghc@ bindist),
+-- @-ddump-mstg@ (pre-opt normalized module), @-ddump-mstg-core@
+-- (post-opt module), @--mstg-out DIR@ (write per-module @.mstg@ files;
+-- stops unless @-o@ is also given), @-o FILE@ (link), @-x LANG@,
+-- @--entry NAME@, @--daemon@\/@--daemon-serve@\/@--daemon-status@\/
+-- @--daemon-stop@\/@--no-daemon@\/@--socket PATH@ (target-isolated
+-- persistent compiler daemon, 'UnifiedGhcdDaemon'). Backwards
+-- compatibility: @-ddump-jstg@ is a spelling of @-ddump-mstg@ and
+-- @--jstg-out DIR@ is a spelling of @--mstg-out DIR@; @.jstg@ inputs
+-- decode through the same adapter. Parallelism flags (@-j@, @--jobs@,
+-- @-jsem@) are accepted and ignored: every compilation is
+-- single-worker inside the daemon's bounded pool.
+--
+-- Every byte of every artifact is produced by linked-in Haskell: no
+-- subprocess is ever spawned and no @python@\/@java@\/@javac@\/
+-- @dotnet@\/@wasmtime@ tool is ever consulted (INV-COMP-006). Only
+-- @base@, @bytestring@, @containers@, @directory@, @filepath@,
+-- @process@ and @unix@ are used.
+module Main (main) where
+
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BSC
+import Control.Exception (SomeException, try)
+import Control.Monad (unless)
+import Data.List (isPrefixOf, isSuffixOf)
+import Data.Maybe (fromMaybe)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory)
+import System.Environment (getArgs, getExecutablePath, getProgName)
+import System.Exit (ExitCode (..), exitWith)
+import System.FilePath
+  ( dropExtension
+  , isAbsolute
+  , takeDirectory
+  , takeFileName
+  , (</>)
+  )
+import System.IO (stderr)
+import MstgAst (MstgModule)
+import MstgCodec (freezeText, utf8ToString)
+import UnifiedCliFlags
+  ( CliFlags (..)
+  , InputLanguage (..)
+  , StopPhase (..)
+  , parseCliFlags
+  )
+import UnifiedGhcdDaemon
+  ( MstgJobRunner
+  , daemonDispatch
+  , hasStdinSource
+  )
+import UnifiedMstgPhasePipe
+  ( HsUnit (..)
+  , decodeInputBytes
+  , lowerHsSources
+  , resolveInputLang
+  , runMstgOptPhase
+  )
+import qualified UnifiedMstgPhasePipe as Pipe
+import UnifiedMultiTargetLink
+  ( LinkArtifact (..)
+  , LinkOptions (..)
+  , LinkTarget (..)
+  , defaultLinkOptions
+  , linkManifest
+  , linkModules
+  , linkTargetProfile
+  , prepareForLink
+  )
+import UnifiedTargetSettings
+  ( TargetTriple (..)
+  , ghcInfoFields
+  , mstgAbiVersion
+  , printLibdir
+  , profRefusal
+  , stopRefusal
+  , targetFromProgramName
+  , targetProgramName
+  )
+
+-- ------------------------------------------------------------ pre-pass
+-- Compatibility and convenience spellings, removed or rewritten before
+-- 'parseCliFlags' sees them ('parseCliFlags' owns the canonical flags).
+
+-- | Pre-pass outcome: cleaned argv plus the compatibility extras.
+data PrePass = PrePass
+  { ppArgs :: [String]
+  , ppDumpMstg :: Bool
+  , ppEntry :: String
+  , ppHelp :: Bool
+  , ppVersion :: Bool
+  } deriving (Eq, Show)
+
+-- | Defaults: link @main@, no compat dumps, no help\/version.
+defaultPrePass :: [String] -> PrePass
+defaultPrePass args = PrePass
+  { ppArgs = args
+  , ppDumpMstg = False
+  , ppEntry = "main"
+  , ppHelp = False
+  , ppVersion = False
+  }
+
+-- | Strip or rewrite compatibility spellings. Any @Left@ is a usage
+-- error (missing option operand).
+prePass :: [String] -> Either String PrePass
+prePass = go (defaultPrePass [])
+  where
+    go acc [] = Right acc {ppArgs = reverse (ppArgs acc)}
+    go acc ("-ddump-mstg" : rest) = go acc {ppDumpMstg = True} rest
+    go acc ("-ddump-jstg" : rest) = go acc {ppDumpMstg = True} rest
+    go acc ("--jstg-out" : dir : rest) =
+      go acc {ppArgs = dir : "--mstg-out" : ppArgs acc} rest
+    go acc ("--entry" : name : rest) = go acc {ppEntry = name} rest
+    go acc ("--help" : rest) = go acc {ppHelp = True} rest
+    go acc ("-h" : rest) = go acc {ppHelp = True} rest
+    go acc ("--version" : rest) = go acc {ppVersion = True} rest
+    go acc ("-j" : next : rest)
+      | all isDigit next = go acc rest
+      | otherwise = go acc {ppArgs = next : ppArgs acc} rest
+    go acc ("--jobs" : next : rest)
+      | all isDigit next = go acc rest
+      | otherwise = go acc {ppArgs = next : ppArgs acc} rest
+    go acc ("-jsem" : _ : rest) = go acc rest
+    go acc (arg : rest)
+      | "--jstg-out=" `isPrefixOf` arg =
+          go acc {ppArgs = ("--mstg-out=" ++ drop (length "--jstg-out=") arg) : ppArgs acc} rest
+      | "--entry=" `isPrefixOf` arg =
+          go acc {ppEntry = drop (length "--entry=") arg} rest
+      | "-j" `isPrefixOf` arg && length arg > 2 && all isDigit (drop 2 arg) = go acc rest
+      | "--jobs=" `isPrefixOf` arg = go acc rest
+      | "-jsem=" `isPrefixOf` arg = go acc rest
+      | arg == "--jstg-out" = Left "--jstg-out requires a directory argument"
+      | arg == "--entry" = Left "--entry requires a binder name argument"
+      | arg == "-jsem" = Left "-jsem requires a name argument"
+      | otherwise = go acc {ppArgs = arg : ppArgs acc} rest
+    isDigit c = c >= '0' && c <= '9'
+
+-- ------------------------------------------------------------ one-shot
+
+-- | One compilation outcome: exit code plus the exact stdout\/stderr
+-- bytes. The daemon runner and the direct driver share this value, so
+-- daemonized and single-process compilations observe identical bytes.
+data OneShot = OneShot
+  { osCode :: Int
+  , osOut :: BS.ByteString
+  , osErr :: BS.ByteString
+  } deriving (Eq, Show)
+
+-- | Encode a diagnostic line (ASCII only; every diagnostic here is).
+strBytes :: String -> BS.ByteString
+strBytes = BSC.pack
+
+-- | A failing one-shot with its message on stderr.
+failShot :: Int -> String -> OneShot
+failShot code msg = OneShot code BS.empty (strBytes msg)
+
+-- | Usage text naming the four bound program names.
+usageText :: String
+usageText = unlines
+  [ "usage: <triple>-ghc [options] inputs..."
+  , "  triples: jvm-unknown-java25-ghc clr-unknown-net10-ghc"
+  , "           wasm32-wasi-wasmgc-ghc aarch64-apple-darwin-ghc"
+  , "  --info               print the target info association list"
+  , "  --print-libdir       print the per-target library directory"
+  , "  --ghc-settings FILE  read the bindist topdir from FILE"
+  , "  -E                   preprocess inputs to stdout (passthrough)"
+  , "  -c                   stop after per-module .mstg objects"
+  , "  -o FILE              link the bound target object to FILE"
+  , "  --mstg-out DIR       write per-module .mstg files (--jstg-out: same)"
+  , "  -ddump-mstg          dump the pre-opt module (--ddump-jstg: same)"
+  , "  -ddump-mstg-core     dump the post-opt module and continue"
+  , "  -x LANG              hs|lhs|mstg|jstg (c|class|jar|java refused)"
+  , "  --entry NAME         entry binder (default: main)"
+  , "  --daemon ...         target-isolated persistent compiler daemon"
+  , "  -C/-S/-prof          refused: no C/asm product; profiling is a"
+  , "                       separate <triple>-prof-ghc bindist"
+  ]
+
+-- | Bound link target for each compiler triple.
+boundLink :: TargetTriple -> LinkTarget
+boundLink TargetJvm = LinkJvmJar
+boundLink TargetClr = LinkCilDll
+boundLink TargetWasmGc = LinkWasmGc
+boundLink TargetNativeAarch64Darwin = LinkDarwinMachO
+
+-- ------------------------------------------------------------ settings
+
+-- | Default installation top directory: the executable is expected at
+-- @\<top\>/bin/\<triple\>-ghc@, so the top is two levels up. Staged
+-- bindists that lay the compilers directly next to their @settings@
+-- files still resolve (their @--print-libdir@ is simply rooted one
+-- level higher); @--ghc-settings@ overrides with an explicit topdir.
+defaultTopDir :: FilePath -> FilePath
+defaultTopDir exePath = takeDirectory (takeDirectory exePath)
+
+-- | Read the bindist topdir from a @--ghc-settings@ file: the first
+-- @topdir:@\/@topdir @\/@topdir=@ line wins. 'Left' names the problem.
+settingsTopDir :: FilePath -> IO (Either String (Maybe FilePath))
+settingsTopDir path = do
+  contentResult <- try (readFile path) :: IO (Either SomeException String)
+  case contentResult of
+    Left ex -> return (Left ("cannot read --ghc-settings file " ++ path ++ ": " ++ show ex))
+    Right content -> return (Right (findTop (lines content)))
+  where
+    findTop [] = Nothing
+    findTop (line : rest) = case topValue (dropWhile (== ' ') line) of
+      Just dir | not (null dir) -> Just dir
+      _ -> findTop rest
+    topValue line
+      | "topdir:" `isPrefixOf` line = Just (trim (drop (length "topdir:") line))
+      | "topdir=" `isPrefixOf` line = Just (trim (drop (length "topdir=") line))
+      | "topdir " `isPrefixOf` line = Just (trim (drop (length "topdir") line))
+      | otherwise = Nothing
+    trim = reverse . dropWhile (== ' ') . reverse . dropWhile (== ' ')
+
+-- | Resolve the top directory: @--ghc-settings@ wins, else the
+-- executable layout. A missing settings file fails closed. Relative
+-- settings paths resolve against the client working directory first
+-- (the daemon server's process directory is unrelated).
+resolveTopDir :: FilePath -> FilePath -> Maybe FilePath -> IO (Either String FilePath)
+resolveTopDir exePath _ Nothing = return (Right (defaultTopDir exePath))
+resolveTopDir exePath cwd (Just settingsPath) = do
+  let candidate = if isAbsolute settingsPath then settingsPath else cwd </> settingsPath
+  have <- doesFileExist candidate
+  if not have
+    then return (Left ("--ghc-settings file does not exist: " ++ settingsPath))
+    else do
+      parsed <- settingsTopDir candidate
+      case parsed of
+        Left err -> return (Left err)
+        Right Nothing -> return (Right (defaultTopDir exePath))
+        Right (Just dir) -> return (Right dir)
+
+-- ------------------------------------------------------------ inputs
+
+-- | The @-x@ override as a 'resolveInputLang' language name, or 'Left'
+-- for input kinds this slice refuses (@c@, @class@, @jar@, @java@).
+overrideLanguage :: Maybe InputLanguage -> Either String (Maybe String)
+overrideLanguage Nothing = Right Nothing
+overrideLanguage (Just LangHs) = Right (Just "hs")
+overrideLanguage (Just LangLhs) = Right (Just "lhs")
+overrideLanguage (Just LangMstg) = Right (Just "mstg")
+overrideLanguage (Just LangJstg) = Right (Just "jstg")
+overrideLanguage (Just LangC) = Left "input language c is not supported in this slice (want hs|lhs|mstg|jstg)"
+overrideLanguage (Just LangClass) = Left "input language class is not supported in this slice (want hs|lhs|mstg|jstg)"
+overrideLanguage (Just LangJar) = Left "input language jar is not supported in this slice (want hs|lhs|mstg|jstg)"
+overrideLanguage (Just LangJava) = Left "input language java is not supported in this slice (want hs|lhs|mstg|jstg)"
+
+-- | Resolve one input path against the client working directory.
+resolveInputPath :: FilePath -> FilePath -> FilePath
+resolveInputPath cwd path
+  | path == "-" = path
+  | isAbsolute path = path
+  | otherwise = cwd </> path
+
+-- | Per-module @.mstg@ object name: the input base name with source and
+-- IR suffixes stripped plus @.mstg@. Stdin (@-@) maps to @stdin.mstg@.
+objectName :: FilePath -> FilePath
+objectName "-" = "stdin.mstg"
+objectName path = stripSrc (takeFileName path) ++ ".mstg"
+  where
+    stripSrc name
+      | ".mstg.sexpr" `isSuffixOf` name = take (length name - length ".mstg.sexpr") name
+      | ".jstg.json" `isSuffixOf` name = take (length name - length ".jstg.json") name
+      | ".mstg" `isSuffixOf` name = take (length name - length ".mstg") name
+      | ".jstg" `isSuffixOf` name = take (length name - length ".jstg") name
+      | ".lhs" `isSuffixOf` name = take (length name - length ".lhs") name
+      | ".hs" `isSuffixOf` name = take (length name - length ".hs") name
+      | otherwise = name
+
+-- | Read every input: files against @cwd@, @-@ from the stdin bytes
+-- (which requires @-x@). Returns @(displayName, bytes)@ pairs in
+-- command-line order.
+readInputs
+  :: FilePath -> Maybe String -> [FilePath] -> BS.ByteString
+  -> IO (Either String [(FilePath, BS.ByteString)])
+readInputs _ _ [] _ = return (Left "no input files")
+readInputs cwd langOpt paths stdinBs = go paths
+  where
+    go [] = return (Right [])
+    go (path : rest)
+      | path == "-" = case langOpt of
+          Nothing -> return (Left "stdin input - requires -x (want hs|lhs|mstg|jstg)")
+          Just _ -> fmap (fmap (("<stdin>", stdinBs) :)) (go rest)
+      | otherwise = do
+          let full = resolveInputPath cwd path
+          contentResult <- try (BS.readFile full) :: IO (Either SomeException BS.ByteString)
+          case contentResult of
+            Left _ -> return (Left ("input file does not exist: " ++ path))
+            Right bytes -> fmap (fmap ((path, bytes) :)) (go rest)
+
+-- ------------------------------------------------------------ modules
+
+-- | Lower every input to a normalized module: Haskell sources through
+-- the DeclSCC unit frontend ('PhaseHs': all @.hs@\/@.lhs@ files form
+-- one unit, so a single Haskell input list yields exactly one module),
+-- @.mstg@\/@.mstg.sexpr@ through the canonical thaw and @.jstg@
+-- through the target-profile adapter ('PhaseMstg'). Fails closed with
+-- the offending input named.
+lowerInputs
+  :: LinkTarget
+  -> Maybe String
+  -> [(FilePath, BS.ByteString)]
+  -> IO (Either String [(FilePath, MstgModule)])
+lowerInputs bound langOpt inputs = do
+  let (hsInputs, irInputs) = splitInputs inputs
+  hsResult <- lowerHsInputs hsInputs
+  case hsResult of
+    Left err -> return (Left err)
+    Right hsMods -> case lowerIrInputs irInputs of
+      Left err -> return (Left err)
+      Right irMods -> return (Right (hsMods ++ irMods))
+  where
+    splitInputs = foldr pick ([], [])
+    pick (name, bytes) (hs, ir) = case resolveInputLang langOpt name of
+      Right Pipe.LangHs -> ((name, bytes) : hs, ir)
+      Right Pipe.LangLhs -> ((name, bytes) : hs, ir)
+      _ -> (hs, (name, bytes) : ir)
+    lowerHsInputs [] = return (Right [])
+    lowerHsInputs files@((firstName, _) : _) = do
+      texts <- mapM toText files
+      case sequence texts of
+        Left err -> return (Left err)
+        Right sources -> do
+          lowered <- lowerHsSources 1 sources
+          case lowered of
+            Left err -> return (Left ("PhaseHs DeclSCC: " ++ err))
+            Right unit -> return (Right [(firstName, huModule unit)])
+    toText (name, bytes) = case utf8ToString bytes of
+      Left err -> return (Left (name ++ ": " ++ err))
+      Right text -> return (Right (name, text))
+    lowerIrInputs = mapM lowerIrOne
+    lowerIrOne (name, bytes) = case resolveInputLang langOpt name of
+      Left err -> Left (name ++ ": " ++ err)
+      Right Pipe.LangHs -> Left (name ++ ": internal error: Haskell input reached the IR decoder")
+      Right Pipe.LangLhs -> Left (name ++ ": internal error: Haskell input reached the IR decoder")
+      Right lang -> case decodeInputBytes (linkTargetProfile bound) lang bytes of
+        Left err -> Left (name ++ ": " ++ err)
+        Right mm -> Right (name, mm)
+
+-- ------------------------------------------------------------ compile
+
+-- | Format the @--info@ association list.
+infoText :: TargetTriple -> String
+infoText target = unlines
+  [key ++ ": " ++ value | (key, value) <- ghcInfoFields target]
+
+-- | Format the @--version@ line.
+versionText :: TargetTriple -> String
+versionText target =
+  targetProgramName target ++ " unified-mstg 1.0 (MSTG ABI " ++ mstgAbiVersion ++ ")"
+
+-- | Refuse @-C@\/@-S@: managed targets via 'stopRefusal'; the native
+-- target has no C or assembly product in this slice either, so it is
+-- refused with the same exit code and a slice message.
+refuseStop :: TargetTriple -> String -> OneShot
+refuseStop target flag = case stopRefusal target flag of
+  Left (code, msg) -> OneShot (exitCodeInt code) BS.empty (strBytes (msg ++ "\n"))
+  Right () -> failShot 2
+    (targetProgramName target ++ ": " ++ flag
+      ++ " is not supported on native " ++ targetProgramName target
+      ++ " in this slice (no C or assembly product; use -c or --mstg-out)\n")
+  where
+    exitCodeInt ExitSuccess = 0
+    exitCodeInt (ExitFailure n) = n
+
+-- | The full one-shot compile with no daemon involvement: parse,
+-- answer queries, enforce refusals, then lower and link. File paths
+-- are resolved against @cwd@ (never the process cwd, so concurrent
+-- daemon jobs stay isolated); @stdinBytes@ feeds @-@ inputs.
+runCompile :: TargetTriple -> FilePath -> [String] -> BS.ByteString -> IO OneShot
+runCompile target cwd argv stdinBs = do
+  exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
+  let exePath = case exeResult of
+        Right path -> path
+        Left _ -> targetProgramName target
+  case prePass argv of
+    Left err -> return (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
+    Right pp -> case parseCliFlags (ppArgs pp) of
+      Left err -> return (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
+      Right flags
+        | ppHelp pp -> return (OneShot 0 (strBytes usageText) BS.empty)
+        | ppVersion pp -> return (OneShot 0 (strBytes (versionText target ++ "\n")) BS.empty)
+        | flagInfo flags -> return (OneShot 0 (strBytes (infoText target)) BS.empty)
+        | flagPrintLibdir flags -> do
+            topResult <- resolveTopDir exePath cwd (flagGhcSettings flags)
+            case topResult of
+              Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+              Right top -> return (OneShot 0 (strBytes (printLibdir top target ++ "\n")) BS.empty)
+        | flagProf flags -> case profRefusal target of
+            Left (code, msg) -> return (OneShot (exitInt code) BS.empty (strBytes (msg ++ "\n")))
+            Right () -> return (failShot 1 "error: internal: -prof accepted on a vanilla compiler\n")
+        | flagStop flags == Just StopC -> return (refuseStop target "-C")
+        | flagStop flags == Just StopAsm -> return (refuseStop target "-S")
+        | otherwise -> do
+            settingsCheck <- resolveTopDir exePath cwd (flagGhcSettings flags)
+            case settingsCheck of
+              Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+              Right _ -> compileAndLink target cwd pp flags stdinBs
+  where
+    exitInt ExitSuccess = 0
+    exitInt (ExitFailure n) = n
+
+-- | Lower inputs and either preprocess, emit objects, or link.
+compileAndLink :: TargetTriple -> FilePath -> PrePass -> CliFlags -> BS.ByteString -> IO OneShot
+compileAndLink target cwd pp flags stdinBs = do
+  let bound = boundLink target
+  case overrideLanguage (flagInputLanguage flags) of
+    Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+    Right langOpt -> do
+      inputsResult <- readInputs cwd langOpt (flagInputs flags) stdinBs
+      case inputsResult of
+        Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+        Right inputs
+          | flagStop flags == Just StopPreprocess ->
+              return (OneShot 0 (BS.concat (map snd inputs)) BS.empty)
+          | otherwise -> do
+              lowered <- lowerInputs bound langOpt inputs
+              case lowered of
+                Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+                Right namedMods -> finishModules target cwd pp flags namedMods
+
+-- | Effective @--mstg-out@ directory. @--jstg-out@ is the
+-- backwards-compatible spelling: 'prePass' rewrites it before
+-- 'parseCliFlags', and this covers callers that parsed raw argv
+-- directly ('flagJstgOut' would otherwise be silently ignored and
+-- the compile would link instead of writing the directory).
+mstgOutDir :: CliFlags -> Maybe FilePath
+mstgOutDir flags = case flagMstgOut flags of
+  Just dir -> Just dir
+  Nothing -> flagJstgOut flags
+
+-- | Emit objects or link the lowered modules.
+finishModules
+  :: TargetTriple -> FilePath -> PrePass -> CliFlags -> [(FilePath, MstgModule)] -> IO OneShot
+finishModules target cwd pp flags namedMods = do
+  let bound = boundLink target
+      mods = map snd namedMods
+      linkOpts = defaultLinkOptions {loEntry = ppEntry pp, loOutStem = "a"}
+  case flagStop flags of
+    Just StopCompile -> emitObjects cwd (flagOutput flags) namedMods
+    _ -> case mstgOutDir flags of
+      Just dir -> do
+        written <- writeMstgOut cwd dir namedMods
+        case written of
+          Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+          Right () -> case flagOutput flags of
+            Nothing -> return (OneShot 0 BS.empty BS.empty)
+            Just _ -> linkBound target cwd pp flags bound linkOpts mods
+      Nothing -> linkBound target cwd pp flags bound linkOpts mods
+
+-- | Write per-module canonical @.mstg@ files into @dir@ (created).
+writeMstgOut :: FilePath -> FilePath -> [(FilePath, MstgModule)] -> IO (Either String ())
+writeMstgOut cwd dir namedMods = do
+  let full = resolveInputPath cwd dir
+  createResult <- try (createDirectoryIfMissing True full) :: IO (Either SomeException ())
+  case createResult of
+    Left ex -> return (Left ("cannot create --mstg-out directory " ++ dir ++ ": " ++ show ex))
+    Right () -> mapM_ writeOne namedMods >> return (Right ())
+  where
+    writeOne (name, mm) = BS.writeFile (fullOut name) (freezeText mm)
+    fullOut name = resolveInputPath cwd dir </> objectName name
+
+-- | @-c@: per-module @.mstg@ objects. A single module with @-o FILE@
+-- lands at @FILE@; multiple modules with @-o@ are refused.
+emitObjects :: FilePath -> Maybe FilePath -> [(FilePath, MstgModule)] -> IO OneShot
+emitObjects cwd outOpt namedMods = case (outOpt, namedMods) of
+  (Just _, _ : _ : _) ->
+    return (failShot 1 "error: -c with multiple modules requires no -o (one object per module)\n")
+  (Just out, [(_, mm)]) -> do
+    writeResult <- tryWrite (resolveInputPath cwd out) (freezeText mm)
+    case writeResult of
+      Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+      Right () -> return (OneShot 0 BS.empty BS.empty)
+  (_, mods) -> do
+    results <- mapM writeCwd mods
+    case [err | Left err <- results] of
+      (err : _) -> return (failShot 1 ("error: " ++ err ++ "\n"))
+      [] -> return (OneShot 0 BS.empty BS.empty)
+  where
+    writeCwd (name, mm) = tryWrite (cwd </> objectName name) (freezeText mm)
+    tryWrite path bytes = do
+      result <- try (BS.writeFile path bytes) :: IO (Either SomeException ())
+      case result of
+        Left ex -> return (Left ("cannot write object file " ++ path ++ ": " ++ show ex))
+        Right () -> return (Right ())
+
+-- | Merge, optionally dump, and link the bound target object.
+linkBound
+  :: TargetTriple -> FilePath -> PrePass -> CliFlags -> LinkTarget -> LinkOptions -> [MstgModule]
+  -> IO OneShot
+linkBound _target cwd pp flags bound linkOpts mods = do
+  let outPath = resolveInputPath cwd (fromMaybe "a.out" (flagOutput flags))
+      stemmed = linkOpts {loOutStem = dropExtension (takeFileName outPath)}
+  case prepareForLink stemmed mods of
+    Left err -> return (failShot 1 ("error: link: " ++ err ++ "\n"))
+    Right prepared -> do
+      let preDump = if ppDumpMstg pp then freezeText prepared else BS.empty
+      case runMstgOptPhase (linkTargetProfile bound) Nothing prepared of
+        Left err -> return (failShot 1 ("error: mstg-opt: " ++ err ++ "\n"))
+        Right _optimized ->
+          let postDump = if flagDumpMstgCore flags then freezeText _optimized else BS.empty
+          in case linkModules stemmed [bound] [prepared] of
+            Left err -> return (failShot 1 ("error: link: " ++ err ++ "\n"))
+            Right [] -> return (failShot 1 "error: link: no artifacts emitted\n")
+            Right [artifact] -> do
+              stored <- storeArtifact (takeDirectory outPath) outPath artifact
+              case stored of
+                Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+                Right () -> return
+                  (OneShot 0 (strBytes (linkManifest [artifact] ++ "\n")) (preDump <> postDump))
+            Right _ -> return (failShot 1 "error: link: bound compiler emitted several artifacts\n")
+
+-- | Store one linked artifact at the @-o@ path plus every sidecar next
+-- to it (so the CIL @.runtimeconfig.json@ sits beside the @.dll@ the
+-- real @dotnet@ host resolves). The manifest names the linker's
+-- canonical file names; the bytes are identical.
+storeArtifact :: FilePath -> FilePath -> LinkArtifact -> IO (Either String ())
+storeArtifact outDir outPath artifact = do
+  createResult <- try (createDirectoryIfMissing True outDir) :: IO (Either SomeException ())
+  case createResult of
+    Left ex -> return (Left ("cannot create output directory " ++ outDir ++ ": " ++ show ex))
+    Right () -> do
+      mainResult <- tryWrite outPath (laBytes artifact)
+      case mainResult of
+        Left err -> return (Left err)
+        Right () -> do
+          sideResults <- mapM writeSide (laSidecars artifact)
+          case [err | Left err <- sideResults] of
+            (err : _) -> return (Left err)
+            [] -> return (Right ())
+  where
+    writeSide (name, bytes) = tryWrite (outDir </> name) bytes
+    tryWrite path bytes = do
+      result <- try (BS.writeFile path bytes) :: IO (Either SomeException ())
+      case result of
+        Left ex -> return (Left ("cannot write " ++ path ++ ": " ++ show ex))
+        Right () -> return (Right ())
+
+-- ------------------------------------------------------------ driver
+
+-- | The daemon job runner: the same one-shot compile, in the server
+-- process, with paths resolved against the client working directory.
+-- No warm in-process state is claimed (@False@); the daemon's own
+-- content-addressed cache reports reuse as @cache_hits@.
+serverRunner :: TargetTriple -> MstgJobRunner
+serverRunner target cwd normArgv stdinBs = do
+  shot <- runCompile target cwd normArgv stdinBs
+  return (osCode shot, osOut shot, osErr shot, False)
+
+-- | Emit one outcome: stdout bytes, stderr bytes, then the exit code.
+emitShot :: OneShot -> IO ()
+emitShot shot = do
+  unless (BS.null (osOut shot)) (BS.putStr (osOut shot))
+  unless (BS.null (osErr shot)) (BS.hPutStr stderr (osErr shot))
+  exitWith (if osCode shot == 0 then ExitSuccess else ExitFailure (osCode shot))
+
+-- | Program entry: resolve the bound target from the executable name,
+-- route daemon modes, otherwise compile once in this process.
+main :: IO ()
+main = do
+  rawArgs <- getArgs
+  exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
+  progBase <- case exeResult of
+    Right path -> return (takeFileName path)
+    Left _ -> getProgName
+  case targetFromProgramName progBase of
+    Nothing -> do
+      BS.hPutStr stderr (strBytes (progBase ++ ": unknown target program name\n" ++ usageText))
+      exitWith (ExitFailure 1)
+    Just target -> case prePass rawArgs of
+      Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
+      Right pp -> case parseCliFlags (ppArgs pp) of
+        Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
+        Right flags0 -> do
+          handled <- daemonDispatch rawArgs flags0 target (serverRunner target)
+          unless handled $ do
+            stdinBs <- if hasStdinSource (ppArgs pp)
+              then BS.getContents
+              else return BS.empty
+            cwd <- getCurrentDirectory
+            emitShot =<< runCompile target cwd rawArgs stdinBs
