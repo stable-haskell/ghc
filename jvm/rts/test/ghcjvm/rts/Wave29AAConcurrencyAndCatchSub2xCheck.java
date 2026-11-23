@@ -190,6 +190,13 @@ public final class Wave29AAConcurrencyAndCatchSub2xCheck {
     check(tag + ": handler on top", f.topInfo() == CatchFrame.compiledFrame(),
         "top=" + f.topInfo());
     HsException first = f.raised;
+    if (FAST_MODE) {
+      // The pre-pass bulk-skips the popCatch return point and stops with
+      // COMPILED on top: every level takes the above == -1 entry of
+      // tryUnwindSyncRaiseInline (never the above == 0 AboveZero helper).
+      check(tag + ": above-minus-1 shape", f.rsp == depths[depth - 1] - 1,
+          "rsp=" + f.rsp + " depth=" + depths[depth - 1]);
+    }
 
     if (!FAST_MODE) {
       // Fail-closed decline: no fast runtime means the inline path must
@@ -208,6 +215,11 @@ public final class Wave29AAConcurrencyAndCatchSub2xCheck {
       int inline = CatchFrame.tryUnwindSyncRaiseInline(f, PopCode.POP, depths[k]);
       check(tag + ": level " + k + " sync-inline", inline != Integer.MIN_VALUE,
           "declined");
+      // The handler runs masked at least interruptibly (native
+      // Exception.cmm:601): no redundant restore is pushed when the
+      // raise-context mask is already INTERRUPTIBLE.
+      check(tag + ": level " + k + " mask", f.mask == Abi.MASKED_INTERRUPTIBLE,
+          "mask=" + f.mask);
       if (k > 0) {
         int rs = f.raiseUser(payload);
         if (rs != Abi.RAISE || f.raised == null || f.raised.payload() != payload) {
@@ -215,6 +227,8 @@ public final class Wave29AAConcurrencyAndCatchSub2xCheck {
               "st=" + rs + " raised=" + f.raised);
           return;
         }
+        check(tag + ": level " + k + " above-minus-1", f.rsp == depths[k - 1] - 1,
+            "rsp=" + f.rsp + " depth=" + depths[k - 1]);
         check(tag + ": level " + k + " wrapper reuse", f.raised == first,
             "reallocated");
       }
@@ -236,7 +250,13 @@ public final class Wave29AAConcurrencyAndCatchSub2xCheck {
         compiledLive = true;
       }
     }
-    check(tag + ": outer mask live", masksLive >= 1, "masks=" + masksLive);
+    // Exactly one live MaskFrame: the outer bracket_ mask. Every level's
+    // UNMASKED-to-INTERRUPTIBLE transition restore is popped by the next
+    // re-raise's pre-pass walk, and the final level pushes none at all
+    // because the outer mask itself satisfies topIsMaskFrame (native
+    // Exception.cmm:601: no restore when a matching MaskFrame is on top).
+    // Zero net MaskFrames across 64 re-throws: no redundant push/pop.
+    check(tag + ": outer mask live", masksLive == 1, "masks=" + masksLive);
     check(tag + ": no catch live below", !compiledLive, "stale catch frame");
     check(tag + ": slots nulled", slotsNulled(f, f.rsp, baseRsp),
         "retained above rsp=" + f.rsp);
