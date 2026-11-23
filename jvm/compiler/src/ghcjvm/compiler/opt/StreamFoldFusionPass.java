@@ -247,6 +247,13 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (strictFused != body) {
       body = strictFused;
     }
+    // W34X: unbox surviving Data.ByteString.index call sites cased on W8#
+    // (non-inlined index leftovers). Disjoint from the shapes above
+    // (single-call scrutinee, not producer loops).
+    Expr indexUnboxed = tryUnboxIndexCalls(ctx, c, body, ctors, topKeys, doc);
+    if (indexUnboxed != body) {
+      body = indexUnboxed;
+    }
     if (body != c.body()) {
       return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
           c.args(), body, c.typeReps(), c.deadEnd()));
@@ -11866,5 +11873,482 @@ public final class StreamFoldFusionPass implements JstgPass {
     pendingTop.add(
         new Bind(new Binder(workerTop, List.of(Rep.LIFTED), false), workerCl));
     return g1;
+  }
+
+  // ----------------------------------------- W34X bytestring-index-unboxed
+  //
+  // GHC normally inlines {@code Data.ByteString.index} (whose {@code
+  // HasCallStack} dictionary rides first, then the {@code ByteString},
+  // then the {@code Int}) into a bounds-checked {@code readWord8OffAddr#}
+  // + {@code touch#} body. When the call survives (a colder pipeline, a
+  // {@code NOINLINE} edge, cross-module recursion), every byte pays the
+  // lifted call plus the {@code I#}/{@code W8#} boxes. This section
+  // unboxes a surviving call site whose result is cased on {@code W8#}
+  // immediately:
+  //
+  // <pre>
+  //   case Data.ByteString.index($dIP, bs, idx) of wild { W8# w8# -&gt; rhs }
+  // </pre>
+  //
+  // <p>becomes (for trivial {@code bs}/{@code idx} variables with the
+  // {@code BS} descriptor resolved from the doc):
+  //
+  // <pre>
+  //   case idx of _ { I# i# -&gt;
+  //     case bs of _ { BS baddr bfp blen -&gt;
+  //       case i# &lt;# 0# of { default -&gt;
+  //         case i# &gt;=# blen of { default -&gt;
+  //           case readWord8OffAddr# baddr i# realWorld# of _
+  //             { MkSolo# w8#' -&gt;
+  //               case touch# bfp void# of _ { (##) -&gt; rhs[w8# := w8#'] } };
+  //         1# -&gt; ORIG };
+  //       1# -&gt; ORIG } } }
+  // </pre>
+  //
+  // <p>{@code ORIG} is the untouched original case, so negative and
+  // out-of-range indexes raise the exact {@code HasCallStack} error
+  // through the reference call (the dictionary is only forced on the
+  // error path in the reference body, hence never on the fast path).
+  // The fast path mirrors GHC's own inlined body operator-for-operator
+  // (same operand order, same checks in the same order, same helper,
+  // same keep-alive owner), so in-bounds bytes are identical and the
+  // only observable delta is dropped allocation. Every refusal below
+  // fails closed to the original call.
+
+  /** Resolved descriptors for one {@code bytestring-index-unboxed} rewrite. */
+  private record BsIndexScope(
+      Ident bsCon, Ident bsTycon, int addrPos, int fpPos, int lenPos,
+      boolean boxed, Ident fpCon, Ident fpTycon, int fpAddrPos, int fpContentsPos,
+      Ident iCon, Ident intTycon,
+      Ident mkSoloCon, Ident unitCon,
+      Ident realWorldId, Ident voidId) {}
+
+  private static boolean isBsIndexFun(Ident fun) {
+    if (fun == null) {
+      return false;
+    }
+    String m = fun.module();
+    String n = fun.name();
+    boolean mod = "Data.ByteString".equals(m)
+        || "Data.ByteString.Internal".equals(m)
+        || "Data.ByteString.Internal.Type".equals(m)
+        || "Data.ByteString.Char8".equals(m);
+    return mod && ("index".equals(n) || "$windex".equals(n));
+  }
+
+  private static int repPos(List<Rep> fields, Rep want) {
+    if (fields == null) {
+      return -1;
+    }
+    for (int i = 0; i < fields.size(); i++) {
+      if (want.equals(fields.get(i))) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private BsIndexScope matchBsIndexScope(Map<String, Constructor> ctors, Doc doc) {
+    Constructor bs = null;
+    boolean distinctBoxed = false;
+    boolean distinctUnpacked = false;
+    for (Constructor c : ctors.values()) {
+      if (!"BS".equals(c.id().name())) {
+        continue;
+      }
+      List<Rep> f = c.fieldReps();
+      if (f == null) {
+        continue;
+      }
+      boolean unpacked = f.size() == 3 && f.contains(Rep.ADDR)
+          && f.contains(Rep.LIFTED) && f.contains(Rep.INT);
+      boolean boxed = f.size() == 2 && f.contains(Rep.LIFTED) && f.contains(Rep.INT)
+          && !f.contains(Rep.ADDR);
+      if (!unpacked && !boxed) {
+        continue;
+      }
+      if (unpacked) {
+        distinctUnpacked = true;
+      } else {
+        distinctBoxed = true;
+      }
+      if (bs == null) {
+        bs = c;
+      }
+    }
+    // Refuse docs declaring both shapes: the call site carries no shape tag.
+    if (bs == null || (distinctBoxed && distinctUnpacked)) {
+      return null;
+    }
+    List<Rep> f = bs.fieldReps();
+    boolean boxed = f.size() == 2;
+    int addrPos = repPos(f, Rep.ADDR);
+    int fpPos = repPos(f, Rep.LIFTED);
+    int lenPos = repPos(f, Rep.INT);
+    if (fpPos < 0 || lenPos < 0 || (!boxed && addrPos < 0)) {
+      return null;
+    }
+    Constructor fp = null;
+    int fpAddrPos = -1;
+    int fpContentsPos = -1;
+    Ident fpTycon = null;
+    if (boxed) {
+      for (Constructor c : ctors.values()) {
+        if (!"ForeignPtr".equals(c.id().name())) {
+          continue;
+        }
+        List<Rep> ff = c.fieldReps();
+        if (ff != null && ff.size() == 2 && ff.contains(Rep.ADDR)
+            && ff.contains(Rep.LIFTED)) {
+          fp = c;
+          break;
+        }
+      }
+      if (fp == null) {
+        return null;
+      }
+      fpAddrPos = repPos(fp.fieldReps(), Rep.ADDR);
+      fpContentsPos = repPos(fp.fieldReps(), Rep.LIFTED);
+      if (fpAddrPos < 0 || fpContentsPos < 0) {
+        return null;
+      }
+      fpTycon = fp.tycon();
+      if (fpTycon == null) {
+        return null;
+      }
+    }
+    Constructor iCon = null;
+    for (Constructor c : ctors.values()) {
+      if ("I#".equals(c.id().name()) && c.fieldReps() != null
+          && c.fieldReps().equals(List.of(Rep.INT))) {
+        iCon = c;
+        break;
+      }
+    }
+    if (iCon == null || iCon.tycon() == null) {
+      return null;
+    }
+    Ident mkSoloCon = findConIdent(ctors, "MkSolo#");
+    Ident unitCon = findConIdent(ctors, "(##)");
+    Ident realWorldId = findPackExternal(doc, "realWorld#");
+    Ident voidId = findPackExternal(doc, "void#");
+    if (mkSoloCon == null || unitCon == null || realWorldId == null
+        || voidId == null || bs.tycon() == null) {
+      return null;
+    }
+    return new BsIndexScope(bs.id(), bs.tycon(), addrPos, fpPos, lenPos, boxed,
+        boxed ? fp.id() : null, fpTycon, fpAddrPos, fpContentsPos,
+        iCon.id(), iCon.tycon(), mkSoloCon, unitCon, realWorldId, voidId);
+  }
+
+  private Expr tryUnboxIndexCalls(OptCtx ctx, Closure top, Expr body,
+      Map<String, Constructor> ctors, Set<String> topKeys, Doc doc) {
+    BsIndexScope s = matchBsIndexScope(ctors, doc);
+    if (s == null) {
+      return body;
+    }
+    Set<String> taken = new HashSet<>(topKeys);
+    for (Binder a : top.args()) {
+      taken.add(a.id().key());
+    }
+    collectExprKeys(body, taken);
+    return unboxIndexInExpr(ctx, body, s, taken);
+  }
+
+  private Expr unboxIndexInExpr(OptCtx ctx, Expr e, BsIndexScope s,
+      Set<String> taken) {
+    if (e instanceof CaseE c) {
+      Expr scrut = unboxIndexInExpr(ctx, c.scrut(), s, taken);
+      List<Alt> alts = new ArrayList<>();
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = unboxIndexInExpr(ctx, a.rhs(), s, taken);
+        if (rhs != a.rhs()) {
+          changed = true;
+        }
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      CaseE rebuilt = changed
+          ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+      Expr fast = tryUnboxIndexCase(ctx, rebuilt, s, taken);
+      return fast != null ? fast : rebuilt;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>();
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          Expr cb = unboxIndexInExpr(ctx, cl.body(), s, taken);
+          if (cb != cl.body()) {
+            nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(),
+                cl.free(), cl.args(), cb, cl.typeReps(), cl.deadEnd()));
+            changed = true;
+          }
+        }
+        binds.add(nb);
+      }
+      Expr lb = unboxIndexInExpr(ctx, l.body(), s, taken);
+      if (lb != l.body()) {
+        changed = true;
+      }
+      return changed
+          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), lb) : l;
+    }
+    if (e instanceof TickE t) {
+      Expr inner = unboxIndexInExpr(ctx, t.body(), s, taken);
+      return inner == t.body() ? t : new TickE(t.tick(), inner);
+    }
+    return e;
+  }
+
+  private Ident freshIdx(String base, Set<String> taken) {
+    Ident id = freshLocalId(base, taken);
+    taken.add(id.key());
+    return id;
+  }
+
+  /** Whether {@code key} is referenced outside shadowing binders. */
+  private static boolean refMentionsKey(Expr e, String key, Set<String> shadowed) {
+    if (e instanceof App a) {
+      if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(key)) {
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof ConE ce) {
+      for (Arg arg : ce.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && !shadowed.contains(v.id().key())
+            && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE cx) {
+      if (refMentionsKey(cx.scrut(), key, shadowed)) {
+        return true;
+      }
+      Set<String> inner = new HashSet<>(shadowed);
+      if (cx.binder() != null && cx.binder().id() != null) {
+        inner.add(cx.binder().id().key());
+      }
+      for (Alt a : cx.alts()) {
+        Set<String> altScope = new HashSet<>(inner);
+        if (a.binders() != null) {
+          for (Binder b : a.binders()) {
+            if (b.id() != null) {
+              altScope.add(b.id().key());
+            }
+          }
+        }
+        if (refMentionsKey(a.rhs(), key, altScope)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      Set<String> inner = new HashSet<>(shadowed);
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> clScope = new HashSet<>(inner);
+          clScope.add(b.binder().id().key());
+          for (Binder a2 : cl.args()) {
+            clScope.add(a2.id().key());
+          }
+          if (refMentionsKey(cl.body(), key, clScope)) {
+            return true;
+          }
+        }
+        inner.add(b.binder().id().key());
+      }
+      return refMentionsKey(l.body(), key, inner);
+    }
+    if (e instanceof TickE t) {
+      return refMentionsKey(t.body(), key, shadowed);
+    }
+    return false;
+  }
+
+  private Expr tryUnboxIndexCase(OptCtx ctx, CaseE c, BsIndexScope s,
+      Set<String> taken) {
+    Expr scrut = stripPackTicks(c.scrut());
+    if (!(scrut instanceof App app) || !isBsIndexFun(app.fun())) {
+      return null;
+    }
+    List<Arg> args = app.args();
+    Ident bsId;
+    Ident idxId;
+    if (args.size() == 3) {
+      if (!(args.get(0) instanceof VarArg d0)
+          || d0.id() == null || d0.id().name() == null
+          || !d0.id().name().startsWith("$d")) {
+        return null;
+      }
+      if (!(args.get(1) instanceof VarArg b) || b.id() == null
+          || !(args.get(2) instanceof VarArg i) || i.id() == null) {
+        return null;
+      }
+      bsId = b.id();
+      idxId = i.id();
+    } else if (args.size() == 2) {
+      if (!(args.get(0) instanceof VarArg b) || b.id() == null
+          || !(args.get(1) instanceof VarArg i) || i.id() == null) {
+        return null;
+      }
+      bsId = b.id();
+      idxId = i.id();
+    } else {
+      return null;
+    }
+    if (c.binder() == null || c.binder().id() == null) {
+      return null;
+    }
+    if (c.alts() == null || c.alts().size() != 1) {
+      return null;
+    }
+    Alt alt = c.alts().get(0);
+    if (!"data".equals(alt.c()) || alt.con() == null
+        || !"W8#".equals(alt.con().name())) {
+      return null;
+    }
+    if (alt.binders() == null || alt.binders().size() != 1) {
+      return null;
+    }
+    Binder w8b = alt.binders().get(0);
+    if (w8b.id() == null || !Rep.WORD8.equals(singleRep(w8b))) {
+      return null;
+    }
+    // The boxed result itself must not escape through the case binder.
+    if (refMentionsKey(alt.rhs(), c.binder().id().key(), new HashSet<>())) {
+      return null;
+    }
+    ctx.recordMatch(NAME, "bytestring-index-candidate");
+    Binder iBind = new Binder(freshIdx("sff_bidx_b", taken),
+        List.of(Rep.LIFTED), false);
+    Binder iVal = new Binder(freshIdx("sff_bidx_i", taken),
+        List.of(Rep.INT), false);
+    Binder bsBind = new Binder(freshIdx("sff_bidx_bs", taken),
+        List.of(Rep.LIFTED), false);
+    Binder addrB = new Binder(freshIdx("sff_bidx_addr", taken),
+        List.of(Rep.ADDR), false);
+    Binder fpB = new Binder(freshIdx("sff_bidx_fp", taken),
+        List.of(Rep.LIFTED), false);
+    Binder lenB = new Binder(freshIdx("sff_bidx_len", taken),
+        List.of(Rep.INT), false);
+    Binder ltB = new Binder(freshIdx("sff_bidx_lt", taken),
+        List.of(Rep.INT), false);
+    Binder geB = new Binder(freshIdx("sff_bidx_ge", taken),
+        List.of(Rep.INT), false);
+    Binder rdB = new Binder(freshIdx("sff_bidx_rd", taken),
+        List.of(Rep.WORD8), false);
+    Binder w8New = new Binder(freshIdx("sff_bidx_w8", taken),
+        List.of(Rep.WORD8), false);
+    Binder tB = new Binder(freshIdx("sff_bidx_t", taken),
+        List.of(), false);
+    Map<String, Arg> sub = new HashMap<>();
+    sub.put(w8b.id().key(), new VarArg(w8New.id()));
+    Expr rhsSub = Substitution.apply(sub, alt.rhs());
+    if (rhsSub == null) {
+      return null;
+    }
+    // The keep-alive owner is the ForeignPtr contents in both shapes: the
+    // unpacked `BS` carries it inline, the boxed `BS` behind `ForeignPtr`.
+    Ident touchOwner = fpB.id();
+    Ident addrUse;
+    Binder fpBind = null;
+    Binder faddrB = null;
+    Binder fcontentsB = null;
+    if (s.boxed()) {
+      faddrB = new Binder(freshIdx("sff_bidx_faddr", taken),
+          List.of(Rep.ADDR), false);
+      fcontentsB = new Binder(freshIdx("sff_bidx_fcontents", taken),
+          List.of(Rep.LIFTED), false);
+      fpBind = new Binder(freshIdx("sff_bidx_fpb", taken),
+          List.of(Rep.LIFTED), false);
+      addrUse = faddrB.id();
+    } else {
+      addrUse = addrB.id();
+    }
+    // touch: case touch# owner void# of _ { (##) -> rhs }
+    Expr touchCase = new CaseE(
+        new OpE(packPrimop("touch#"),
+            List.of(new VarArg(touchOwner), new VarArg(s.voidId())),
+            List.of(), null),
+        tB, new AltType("multi", 0, null, null),
+        List.of(new Alt("data", s.unitCon(), null, List.of(), rhsSub)));
+    // read: case readWord8OffAddr# addr i realWorld# of _ { MkSolo# w8 -> touch }
+    Expr readCase = new CaseE(
+        new OpE(packPrimop("readWord8OffAddr#"),
+            List.of(new VarArg(addrUse), new VarArg(iVal.id()),
+                new VarArg(s.realWorldId())),
+            List.of(Rep.WORD8), null),
+        rdB, new AltType("multi", 1, null, null),
+        List.of(new Alt("data", s.mkSoloCon(), null, List.of(w8New), touchCase)));
+    // bounds: out-of-range legs keep the exact original call (with its
+    // HasCallStack dictionary), preserving error behavior bit-for-bit.
+    Expr geCase = new CaseE(
+        new OpE(packPrimop(">=#"),
+            List.of(new VarArg(iVal.id()), new VarArg(lenB.id())),
+            List.of(Rep.INT), null),
+        geB, new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), readCase),
+            new Alt("lit", null, packIntLit(1), List.of(), c)));
+    Expr ltCase = new CaseE(
+        new OpE(packPrimop("<#"),
+            List.of(new VarArg(iVal.id()), new LitArg(packIntLit(0))),
+            List.of(Rep.INT), null),
+        ltB, new AltType("prim", 0, null, Rep.INT),
+        List.of(new Alt("default", null, null, List.of(), geCase),
+            new Alt("lit", null, packIntLit(1), List.of(), c)));
+    Expr withAddr;
+    if (s.boxed()) {
+      // The boxed shape stores the address behind ForeignPtr: case it out.
+      // Positional binders mirror the descriptor field order exactly.
+      if (faddrB == null || fcontentsB == null || fpBind == null) {
+        return null;
+      }
+      Binder[] fpBinders = new Binder[2];
+      fpBinders[s.fpAddrPos()] = faddrB;
+      fpBinders[s.fpContentsPos()] = fcontentsB;
+      Expr fpCase = new CaseE(new App(fpB.id(), List.of()), fpBind,
+          new AltType("alg", 0, s.fpTycon(), null),
+          List.of(new Alt("data", s.fpCon(), null,
+              List.copyOf(List.of(fpBinders)), ltCase)));
+      withAddr = new CaseE(new App(bsId, List.of()), bsBind,
+          new AltType("alg", 0, s.bsTycon(), null),
+          List.of(new Alt("data", s.bsCon(), null, List.of(fpB, lenB), fpCase)));
+    } else {
+      Binder[] bsBinders = new Binder[3];
+      bsBinders[s.addrPos()] = addrB;
+      bsBinders[s.fpPos()] = fpB;
+      bsBinders[s.lenPos()] = lenB;
+      withAddr = new CaseE(new App(bsId, List.of()), bsBind,
+          new AltType("alg", 0, s.bsTycon(), null),
+          List.of(new Alt("data", s.bsCon(), null,
+              List.copyOf(List.of(bsBinders)), ltCase)));
+    }
+    Expr idxCase = new CaseE(new App(idxId, List.of()), iBind,
+        new AltType("alg", 0, s.intTycon(), null),
+        List.of(new Alt("data", s.iCon(), null, List.of(iVal), withAddr)));
+    ctx.recordRewrite(NAME, "bytestring-index-unboxed");
+    return idxCase;
   }
 }

@@ -2964,7 +2964,41 @@ final class JvmDirectWorkerLowering {
       Map.entry("readWord8OffAddr#",
           sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.WORD8))),
       Map.entry("writeWord8OffAddr#",
-          sdef(List.of(Rep.ADDR, Rep.INT, Rep.WORD8, Rep.VOID), List.of())));
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.WORD8, Rep.VOID), List.of())),
+      // W34X: multi-byte Word8As Addr# load/store (bytestring-builder
+      // encodeRecord LE words). Shapes mirror the eager OffAddr16/
+      // OffAddr32Byte/OffAddr64 families exactly: the reference lane is
+      // the Addr object, the int lane the raw byte offset (no element
+      // scaling: unaligned-tolerant), the value lane the narrow/wide
+      // lane for stores, the erased state token last. Reads answer one
+      // lane; writes answer none. No bounds pre-check here: the RTS
+      // entry points own the exact eager bounds/refusal behavior
+      // (checked token addition, FFM span faults, pure/static refusals
+      // raise in the helper, never in the worker).
+      Map.entry("readWord8OffAddrAsInt16#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.INT16))),
+      Map.entry("readWord8OffAddrAsWord16#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.WORD16))),
+      Map.entry("writeWord8OffAddrAsInt16#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.INT16, Rep.VOID), List.of())),
+      Map.entry("writeWord8OffAddrAsWord16#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.WORD16, Rep.VOID), List.of())),
+      Map.entry("readWord8OffAddrAsInt32#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.INT32))),
+      Map.entry("readWord8OffAddrAsWord32#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.WORD32))),
+      Map.entry("writeWord8OffAddrAsInt32#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.INT32, Rep.VOID), List.of())),
+      Map.entry("writeWord8OffAddrAsWord32#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.WORD32, Rep.VOID), List.of())),
+      Map.entry("readWord8OffAddrAsInt64#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.INT64))),
+      Map.entry("readWord8OffAddrAsWord64#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.VOID), List.of(Rep.WORD64))),
+      Map.entry("writeWord8OffAddrAsInt64#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.INT64, Rep.VOID), List.of())),
+      Map.entry("writeWord8OffAddrAsWord64#",
+          sdef(List.of(Rep.ADDR, Rep.INT, Rep.WORD64, Rep.VOID), List.of())));
 
   /**
    * W24b: whether an op name is a state-threaded primop (sequenced via a
@@ -3003,7 +3037,24 @@ final class JvmDirectWorkerLowering {
       Map.entry("indexCharOffAddr#",
           adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD)),
       Map.entry("indexWord8OffAddrAsChar#",
-          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD)));
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD)),
+      // W34X: pure multi-byte Word8As Addr# indexing (bytestring-builder
+      // little-endian readers over pinned buffers). Same unaligned
+      // byte-offset contract as the state-threaded reads above; effect
+      // difference is sequencing-only (F-P1), so the emitter issues the
+      // same load with no extra keep-alive.
+      Map.entry("indexWord8OffAddrAsInt16#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.INT16)),
+      Map.entry("indexWord8OffAddrAsWord16#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD16)),
+      Map.entry("indexWord8OffAddrAsInt32#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.INT32)),
+      Map.entry("indexWord8OffAddrAsWord32#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD32)),
+      Map.entry("indexWord8OffAddrAsInt64#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.INT64)),
+      Map.entry("indexWord8OffAddrAsWord64#",
+          adef(Rep.Kind.ADDR, Rep.Kind.INT, Rep.Kind.WORD64)));
 
   /**
    * W28G: whether an op name is {@code touch#}: the keep-alive fence
@@ -7063,6 +7114,18 @@ final class JvmDirectWorkerLowering {
       MethodTypeDesc.of(CD_char, CD_long);
   private static final MethodTypeDesc MT_ADDR_WRITE_INT8 =
       MethodTypeDesc.of(CD_void, CD_long, CD_byte);
+  /**
+   * W34X: multi-byte Word8As Addr# load/store descriptors. The helpers
+   * are the exact instance methods the eager OffAddr16/OffAddr32Byte/
+   * OffAddr64 families call ({@code long readInt16OffAt(long)}, {@code
+   * void writeInt16OffAt(long, long)}, and the 32/64-bit siblings), so
+   * the receiver plus offset (plus value for stores) shapes match
+   * bit-for-bit including the unaligned little-endian layout.
+   */
+  private static final MethodTypeDesc MT_ADDR_READ_OFF_AT =
+      MethodTypeDesc.of(CD_long, CD_long);
+  private static final MethodTypeDesc MT_ADDR_WRITE_OFF_AT =
+      MethodTypeDesc.of(CD_void, CD_long, CD_long);
   private static final MethodTypeDesc MT_BA_ADDR =
       MethodTypeDesc.of(CD_ADDR, CD_Object);
   private static final MethodTypeDesc MT_TOUCH =
@@ -9397,6 +9460,47 @@ final class JvmDirectWorkerLowering {
           m.cb.invokevirtual(CD_ADDR, "readCharOff", MT_ADDR_READ_CHAR);
           m.cb.i2l();
         }
+        // W34X: pure multi-byte Word8As indexing. Each arm issues the
+        // same load as its eager OffAddr16/OffAddr32Byte/OffAddr64 index
+        // sibling (same helper, same canonicalization: sign-extended
+        // Int16/Int32 via the helper/l2i-i2l, zero-extended Word16 via
+        // 0xffff and Word32 via 0xFFFFFFFF, full 64-bit passthrough).
+        case "indexWord8OffAddrAsInt16#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt16OffAt", MT_ADDR_READ_OFF_AT);
+        }
+        case "indexWord8OffAddrAsWord16#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt16OffAt", MT_ADDR_READ_OFF_AT);
+          m.cb.ldc(0xffffL);
+          m.cb.land();
+        }
+        case "indexWord8OffAddrAsInt32#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_ADDR_READ_OFF_AT);
+          m.cb.l2i();
+          m.cb.i2l();
+        }
+        case "indexWord8OffAddrAsWord32#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_ADDR_READ_OFF_AT);
+          m.cb.ldc(0xFFFF_FFFFL);
+          m.cb.land();
+        }
+        case "indexWord8OffAddrAsInt64#", "indexWord8OffAddrAsWord64#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt64OffAt", MT_ADDR_READ_OFF_AT);
+        }
         default -> throw new Codegen.Failure("jvmDirect: bad addr primop " + name);
       }
     }
@@ -10023,6 +10127,46 @@ final class JvmDirectWorkerLowering {
           m.cb.iand();
           m.cb.i2l();
         }
+        // W34X: state-threaded multi-byte Word8As loads. Same helper
+        // and canonicalization as the pure index arms above (sequencing
+        // through the multi case is the only difference, F-P1), so the
+        // delivered lane is bit-identical to the eager read sibling.
+        case "readWord8OffAddrAsInt16#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt16OffAt", MT_ADDR_READ_OFF_AT);
+        }
+        case "readWord8OffAddrAsWord16#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt16OffAt", MT_ADDR_READ_OFF_AT);
+          m.cb.ldc(0xffffL);
+          m.cb.land();
+        }
+        case "readWord8OffAddrAsInt32#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_ADDR_READ_OFF_AT);
+          m.cb.l2i();
+          m.cb.i2l();
+        }
+        case "readWord8OffAddrAsWord32#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt32OffAt", MT_ADDR_READ_OFF_AT);
+          m.cb.ldc(0xFFFF_FFFFL);
+          m.cb.land();
+        }
+        case "readWord8OffAddrAsInt64#", "readWord8OffAddrAsWord64#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          m.cb.invokevirtual(CD_ADDR, "readInt64OffAt", MT_ADDR_READ_OFF_AT);
+        }
         case "writeWord8OffAddr#" -> {
           loadAddrArg(op.args().get(0));
           m.cb.checkcast(CD_ADDR);
@@ -10031,6 +10175,35 @@ final class JvmDirectWorkerLowering {
           m.cb.l2i();
           m.cb.i2b();
           m.cb.invokevirtual(CD_ADDR, "writeInt8Off", MT_ADDR_WRITE_INT8);
+        }
+        // W34X: state-threaded multi-byte Word8As stores. Each arm
+        // issues the same store as its eager OffAddr16/OffAddr32Byte/
+        // OffAddr64 write sibling (same helper, same truncation: 16-bit
+        // stores narrow via l2i/i2s/i2l exactly like addWrites; 32/64-bit
+        // stores pass the lane through, storing the low bits).
+        case "writeWord8OffAddrAsInt16#", "writeWord8OffAddrAsWord16#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          loadArg(op.args().get(2));
+          m.cb.l2i();
+          m.cb.i2s();
+          m.cb.i2l();
+          m.cb.invokevirtual(CD_ADDR, "writeInt16OffAt", MT_ADDR_WRITE_OFF_AT);
+        }
+        case "writeWord8OffAddrAsInt32#", "writeWord8OffAddrAsWord32#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          loadArg(op.args().get(2));
+          m.cb.invokevirtual(CD_ADDR, "writeInt32OffAt", MT_ADDR_WRITE_OFF_AT);
+        }
+        case "writeWord8OffAddrAsInt64#", "writeWord8OffAddrAsWord64#" -> {
+          loadAddrArg(op.args().get(0));
+          m.cb.checkcast(CD_ADDR);
+          loadArg(op.args().get(1));
+          loadArg(op.args().get(2));
+          m.cb.invokevirtual(CD_ADDR, "writeInt64OffAt", MT_ADDR_WRITE_OFF_AT);
         }
         // W34D: 8-byte Int# element load/store. The idx lane is an
         // element index while boundsCheck works on byte offsets, so
