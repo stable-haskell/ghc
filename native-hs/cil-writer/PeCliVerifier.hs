@@ -746,8 +746,8 @@ parseTables heapT strings us guidSize blob = do
       wMethodDefOrRef = codedW 1 [6, 10]
       wHasCustomAttr = codedW 5 hasCustomAttributeTables
       wCustomAttrType = codedW 3 customAttributeTypeTables
-      wMemberForwarded = codedW 1 [6, 4]
-      wImportScope = codedW 2 [0, 26, 35, 1]
+      wMemberForwarded = codedW 1 [4, 6]
+      wImportScope = ridW 26
       colWidths t = case t of
         0 -> [2, strW, guidW, guidW, guidW]
         1 -> [wResScope, strW, strW]
@@ -760,7 +760,7 @@ parseTables heapT strings us guidSize blob = do
         17 -> [blobW]
         26 -> [strW]
         27 -> [blobW]
-        28 -> [wMemberForwarded, 2, strW, wImportScope]
+        28 -> [2, wMemberForwarded, strW, wImportScope]
         32 -> [4, 2, 2, 2, 2, 4, blobW, strW, strW]
         35 -> [2, 2, 2, 2, 4, blobW, strW, strW, blobW]
         43 -> [wMethodDefOrRef, blobW]
@@ -964,23 +964,23 @@ ingestModuleRefRow env (r, cols) = case cols of
   _ -> Left ("ModuleRef row " ++ show r ++ " has "
     ++ show (length cols) ++ " columns (expected 1)")
 
--- | Validate one @ImplMap@ row (ECMA-335 II.22.28): the forwarded
--- member must be a @MethodDef@ row, the import name must sit in
--- @#Strings@, and the scope must be a @ModuleRef@ row.
+-- | Validate one @ImplMap@ row (ECMA-335 II.22.20): MappingFlags,
+-- forwarded @MethodDef@ row, import name in @#Strings@, and @ModuleRef@
+-- simple RID scope.
 ingestImplMapRow :: TablesEnv -> (Int, [Word32]) -> Either String ()
 ingestImplMapRow env (r, cols) = case cols of
-  [member, _flags, nameI, scope] -> do
-    (t, _) <- decodeCoded "ImplMap" env r 1 [6, 4] member
+  [_flags, member, nameI, scope] -> do
+    (t, _) <- decodeCoded "ImplMap" env r 1 [4, 6] member
     if t /= 6
       then Left ("ImplMap row " ++ show r
         ++ " forwards a non-MethodDef target")
       else Right ()
     checkStrIdx "ImplMap" env r nameI
-    (st, _) <- decodeCoded "ImplMap" env r 2 [0, 26, 35, 1] scope
-    if st /= 26
-      then Left ("ImplMap row " ++ show r
-        ++ " has a non-ModuleRef import scope")
-      else Right ()
+    let modCount = lookupRows env 26
+    if scope >= 1 && fromIntegral scope <= modCount
+      then Right ()
+      else Left ("ImplMap row " ++ show r
+        ++ " has an out-of-range ModuleRef import scope")
   _ -> Left ("ImplMap row " ++ show r ++ " has "
     ++ show (length cols) ++ " columns (expected 4)")
 

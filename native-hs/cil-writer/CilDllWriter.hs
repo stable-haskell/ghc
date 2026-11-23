@@ -48,7 +48,6 @@ import CilAst
   , isVoidType
   , rtByte
   , rtSuppressGCTransitionAttr
-  , rtDllImportAttr
   , rtTitleAttr
   )
 import CilBlobSig
@@ -772,7 +771,7 @@ collectRefs asm typeMap = do
     pinvokeAttrRefs :: [CilTypeDef] -> [CilTypeRef]
     pinvokeAttrRefs ds
       | any hasPInvoke (concatMap tdMethods ds) =
-          [rtDllImportAttr, rtSuppressGCTransitionAttr]
+          [rtSuppressGCTransitionAttr]
       | otherwise = []
     hasPInvoke :: CilMethod -> Bool
     hasPInvoke m = case metPInvoke m of
@@ -1718,18 +1717,6 @@ isPInvoke m = case metPInvoke m of
   Nothing -> False
   Just _ -> True
 
--- | ECMA-335 II.23.3 @SerString@: compressed length plus UTF-8 bytes
--- (@0xFF@ encodes null; we never emit null).
-serString :: String -> [Word8]
-serString s = encodeCompressedUInt (fromIntegral (length bs)) ++ bs
-  where
-    bs = encodeUtf8 s
-
--- | @DllImportAttribute@ value blob for a module name: prolog plus the
--- fixed @string@ argument and zero named arguments.
-dllImportBlob :: String -> [Word8]
-dllImportBlob modul = [0x01, 0x00] ++ serString modul ++ [0x00, 0x00]
-
 -- | @SuppressGCTransitionAttribute@ value blob: prolog plus zero
 -- fixed and zero named arguments.
 suppressGcBlob :: [Word8]
@@ -1738,8 +1725,9 @@ suppressGcBlob = [0x01, 0x00, 0x00, 0x00]
 -- | MemberRef keys in body-traversal order plus the custom-attribute
 -- constructors: (parent coded MemberRefParent, name, signature blob).
 -- The title-attribute @.ctor@ uses the assembly's title parent; when
--- P/Invoke methods exist the @DllImportAttribute.ctor(string)@ and
--- @SuppressGCTransitionAttribute.ctor()@ keys join in.
+-- P/Invoke methods exist @SuppressGCTransitionAttribute.ctor()@ joins in
+-- (@DllImportAttribute@ is a pseudo-custom attribute encoded via
+-- @MethodDef.PinvokeImpl@ + @ImplMap@ per ECMA-335 II.21.2.1).
 collectMemberKeys
   :: Map.Map CilTypeRef Word32
   -> TypeRefResolver
@@ -1754,13 +1742,10 @@ collectMemberKeys typeRefRow resolver allMethods titleAttr hasPInvoke = do
   check (attrParent /= 0) "missing assembly attribute parent"
   extra <- if hasPInvoke
     then do
-      dllSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
-      dllParent <- parentCoded rtDllImportAttr
-      check (dllParent /= 0) "missing DllImport attribute parent"
       gcSig <- encodeMethodRefSig resolver True 0 TVoid []
       gcParent <- parentCoded rtSuppressGCTransitionAttr
       check (gcParent /= 0) "missing SuppressGCTransition attribute parent"
-      Right [(dllParent, ".ctor", dllSig), (gcParent, ".ctor", gcSig)]
+      Right [(gcParent, ".ctor", gcSig)]
     else Right []
   Right (dedup (keys ++ [(attrParent, ".ctor", attrSig)] ++ extra))
   where
@@ -1842,17 +1827,13 @@ collectCustomAttrs titleAttr resolver typeRefRow memberRow methodRow
       :: (CilTypeDef, CilMethod) -> Either String [(Word32, Word32, [Word8])]
     pinvokeAttrs (td, m) = case metPInvoke m of
       Nothing -> Right []
-      Just pinv -> do
+      Just _ -> do
         row <- maybe (Left "CilDllWriter: unlinked pinvoke method") Right
           (Map.lookup (methodKey td m) methodRow)
-        dllSig <- encodeMethodRefSig resolver True 0 TVoid [TString]
-        dllMref <- lookupMRef rtDllImportAttr ".ctor" dllSig
         gcSig <- encodeMethodRefSig resolver True 0 TVoid []
         gcMref <- lookupMRef rtSuppressGCTransitionAttr ".ctor" gcSig
         let parent = (row `shiftL` 5) .|. 0
-        Right [ (parent, (dllMref `shiftL` 3) .|. 3, dllImportBlob (piModule pinv))
-              , (parent, (gcMref `shiftL` 3) .|. 3, suppressGcBlob)
-              ]
+        Right [(parent, (gcMref `shiftL` 3) .|. 3, suppressGcBlob)]
 
 -- | MethodSpec keys: (memberref token, instantiation blob), sorted by
 -- (token, blob) per the sorted-tables rule.
@@ -1999,8 +1980,8 @@ emitTables asm model rvas = do
       wHasCustomAttr = codedW 5
         [6, 4, 1, 2, 8, 9, 10, 0, 14, 23, 20, 17, 26, 27, 32, 33, 39, 40, 38, 41, 43]
       wCustomAttrType = codedW 3 [6, 10]
-      wMemberForwarded = codedW 1 [6, 4]
-      wImportScope = codedW 2 [0, 26, 35, 1]
+      wMemberForwarded = codedW 1 [4, 6]
+      wImportScope = ridW 26
       wFieldRid = ridW 4
       wMethodRid = ridW 6
       wParamRid = ridW 8
@@ -2039,7 +2020,8 @@ emitTables asm model rvas = do
   asmNameIdx <- heapStr hb asmName
   asmRefRows <- mapM asmRefRowBytes (zip (moAsmRefNames model) pktIdxs)
   moduleRows <- mapM moduleRefRowBytes (moModuleRefs model)
-  let pinvokeMethods =
+  let pinvokeMethods = sortBy
+        (comparing (\(td, m) -> Map.lookup (methodKey td m) (moMethodRow model)))
         [(td, m) | (td, m) <- moAllMethods model, isPInvoke m]
   implRows <- mapM (implMapRowBytes encW wMemberForwarded wImportScope
     moduleRefRow (moMethodRow model)) pinvokeMethods
@@ -2054,18 +2036,19 @@ emitTables asm model rvas = do
         , (tMemberRef, memberRows)
         , (tCustomAttr, customRows)
         , (tStandAloneSig, map u32 saRows)
+        , (tModuleRef, moduleRows)
         , (tTypeSpec, map u32 tsRows)
+        , (tImplMap, implRows)
         , (tAssembly, [assemblyRowBytes asmNameIdx])
         , (tAssemblyRef, asmRefRows)
         , (tMethodSpec, msRows)
-        , (tModuleRef, moduleRows)
-        , (tImplMap, implRows)
         ]
       present = [(n, rows) | (n, rows) <- tables, not (null rows)]
   mapM_ (checkCount . length . snd) present
   let valid = foldl' (\mask (n, _) -> mask .|. bit (fromIntegral n))
         (0 :: Word64) present
-      sorted = bit (fromIntegral tCustomAttr) :: Word64
+      sorted = (bit (fromIntegral tCustomAttr)
+        .|. (if null implRows then 0 else bit (fromIntegral tImplMap))) :: Word64
       counts = concatMap (\(_, rows) -> u32 (fromIntegral (length rows)))
         present
       hdr = BS.pack (u32 0 ++ [0x02, 0x00] ++ [0x07] ++ [0x00]
@@ -2134,7 +2117,7 @@ emitTables asm model rvas = do
       let hb = moHeap model
           (implFlags, extraFlags) = case metPInvoke m of
             Nothing -> (0, 0)
-            Just pinv -> (piFlags pinv, 0x2000)
+            Just _ -> (0x0080, 0x2000)
       nameIdx <- heapStr hb (metName m)
       sigIdx <- heapBlob hb sig
       pl <- encW wPl (fromIntegral pl0)
@@ -2189,11 +2172,12 @@ emitTables asm model rvas = do
           modRid <- maybe (Left "CilDllWriter: unlinked moduleref") Right
             (Map.lookup (piModule pinv) modRow)
           entryIdx <- heapStr hb (piEntry pinv)
-          -- ECMA-335 II.24.2.6: @MemberForwarded@ tags MethodDef = 0
-          -- (one tag bit); @ImportScope@ tags ModuleRef = 1 (two bits).
-          mf <- encW wMf ((methRid `shiftL` 1) .|. 0)
-          scope <- encW wIs ((modRid `shiftL` 2) .|. 1)
-          Right (mf ++ u16 (piFlags pinv) ++ u32 entryIdx ++ scope)
+          -- ECMA-335 II.22.20 & II.24.2.6: MappingFlags (u16),
+          -- MemberForwarded (Field=0, MethodDef=1), ImportName (#Strings),
+          -- ImportScope (simple RID into ModuleRef table 0x1A).
+          mf <- encW wMf ((methRid `shiftL` 1) .|. 1)
+          scope <- encW wIs modRid
+          Right (u16 (piFlags pinv) ++ mf ++ u32 entryIdx ++ scope)
     methodSpecRowBytes
       :: (Int -> Word32 -> Either String [Word8]) -> Int
       -> (Word32, [Word8]) -> Either String [Word8]
