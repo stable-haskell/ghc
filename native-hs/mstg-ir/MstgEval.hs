@@ -18,6 +18,8 @@ module MstgEval
   ) where
 
 import qualified Data.Map.Strict as Map
+import Data.List (find, isPrefixOf)
+import Data.Maybe (mapMaybe)
 import MstgAst
 
 -- | Weak-head-normal values. Thunk fields stay lazy behind 'VThunkRef'.
@@ -308,8 +310,12 @@ evalPrimOp name vals = case (name, vals) of
 -- Case matching.
 
 matchAlts :: EvalValue -> MstgBinder -> [MstgAlt] -> LocalEnv -> Eval EvalValue
-matchAlts scrut binder alts env = go alts
+matchAlts scrut binder alts env = go ordered
   where
+    -- GHC Core/STG puts DEFAULT first; it must be tried LAST so that
+    -- MLitAlt/MDataAlt alternatives match before the fallthrough.
+    ordered = [a | a@(MstgAlt c _ _) <- alts, c /= MDefaultAlt]
+      ++ [a | a@(MstgAlt MDefaultAlt _ _) <- alts]
     go [] = throwE "no matching case alternative"
     go (MstgAlt con binders rhs : rest) = case con of
       MDefaultAlt -> case binders of
@@ -322,6 +328,12 @@ matchAlts scrut binder alts env = go alts
               evalExpr (zipWith (\b v -> (binderIdent b, toBinding v)) binders vals ++ (binderIdent binder, BVal scrut) : env) rhs
           | got == want -> throwE "constructor alternative arity mismatch"
           | otherwise -> go rest
+        -- Unboxed tuples evaluate to their constructor value as well;
+        -- match a "(#" constructor against a single non-constructor
+        -- scrutinee by binding it directly when arities allow.
+        _ | "(#" `isPrefixOf` miName want && length binders <= 1 ->
+          evalExpr (zipWith (\b _ -> (binderIdent b, BVal scrut)) binders [scrut]
+            ++ (binderIdent binder, BVal scrut) : env) rhs
         _ -> throwE "data alternative against non-constructor scrutinee"
       MLitAlt lit -> do
         want <- litValue lit
@@ -452,10 +464,23 @@ evalSimd env idx bound body = do
 -- Top-level entry points.
 
 globalEnv :: MstgModule -> GlobalEnv
-globalEnv mm = concatMap itemDefs (mstgItems mm)
+globalEnv mm = concatMap itemDefs (mstgItems mm) ++ mapMaybe extConDef (mstgExternals mm)
   where
     itemDefs (MBindGroup _ binds) = map bindDef binds
     itemDefs (MStringItem binder bytes) = [(binderIdent binder, GBytes bytes)]
+    -- Shared nullary constructors referenced as globals (GHC shares
+    -- e.g. @[]@ as a top-level @v@-namespace reference rather than
+    -- rebuilding it per use): resolve to the constructor value so
+    -- case alternatives match. The @d@-namespace identity is what
+    -- 'MDataAlt' patterns carry.
+    extConDef (MstgExternal ident arity _ _ _ _)
+      | arity == 0
+      , MstgIdent unit modul _ name parent ordinal <- ident
+      , let con = MstgIdent unit modul "d" name parent ordinal
+      , Just (MstgDataCon _ _ _ _ (FieldReps [])) <-
+          find (\(MstgDataCon c _ _ _ _) -> c == con) (mstgDataCons mm) =
+          Just (ident, GCon con [])
+      | otherwise = Nothing
     bindDef (MstgBind binder rhs) = case rhs of
       MClosure _ _ _ [] body _ _ -> (binderIdent binder, GThunk body)
       MClosure _ _ _ params body _ _ -> (binderIdent binder, GClosure params body)

@@ -1,0 +1,41 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Minimal build description for the BCOv2 register-bytecode artifact.
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror --make
+-- (see sibling mstg-omni.cabal integration notes).
+cabal-version:      2.4
+name:               bcov2
+version:            0.1.0.0
+synopsis:           BCOv2 typed register-bytecode AST and canonical codec
+description:
+  Portable artifact model for the typed, dual-bank register bytecode of
+  @lode/GIP-modernizing-ghc-bytecode-and-interpreter.md@: 'BcoV2Ast'
+  owns the in-memory shape, 'BcoV2Codec' owns the canonical bytes.
+  Hashing reuses the OS cryptographic library through 'MstgCasHasher';
+  nothing here hand-rolls SHA-256. Non-Darwin linking needs
+  @-optl-lcrypto@ from the caller (as in sibling check builds); Darwin
+  uses Apple CommonCrypto in libSystem with no extra flags.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../jstg-cas
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+  exposed-modules:
+      BcoV2Ast
+    , BcoV2Codec
+  other-modules:
+      MstgCasHasher
