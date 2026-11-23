@@ -21518,10 +21518,20 @@ final class Codegen {
   int emitInvokeHandlerRefVoid(Arg handlerArg, Val handlerVal, Method m) throws Failure {
     CodeBuilder cb = m.cb;
     Local exSlot = m.alloc(true);
+    // Wave 32F: inline the takeR(0) register pop (read f.r[0], clear f.r[0])
+    // instead of an invokevirtual. Values and clearing are byte-identical to
+    // Fiber.takeR (a plain bank read plus null store); the direct r-bank
+    // pattern mirrors catchHandlerTrampoline. One fewer virtual dispatch per
+    // inline catch-handler invocation on the synchronous catch/unwind path.
     cb.aload(1);
+    cb.getfield(CD_FIBER, "r", CD_OBJECT_ARR);
+    cb.dup();
     cb.ldc(0);
-    cb.invokevirtual(CD_FIBER, "takeR", MethodTypeDesc.of(CD_Object, CD_int));
+    cb.aaload();
     cb.astore(exSlot.slot());
+    cb.ldc(0);
+    cb.aconst_null();
+    cb.aastore();
     if (handlerArg instanceof VarArg va) {
       LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
       if (ldc != null && ldc.isRefVoidHandler()) {
