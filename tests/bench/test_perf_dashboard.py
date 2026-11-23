@@ -4853,5 +4853,368 @@ class CollateralCliTests(unittest.TestCase):
             allowed_cell_regressions=["slow90:default"])
 
 
+class NofibSpeedStratificationTests(unittest.TestCase):
+    """Stratified fast/norm/slow NoFib slots, guards, and rendering."""
+
+    def _entry(self, name: str, ratio: float, **overrides: object) -> dict:
+        entry: dict = {
+            "benchmark": name, "category": "real", "ok": True,
+            "status": "ok (byte-identical)", "ratio_jvm_native": ratio,
+            "native_ms_median": 100.0, "jvm_ms_median": 100.0 * ratio,
+        }
+        entry.update(overrides)
+        return entry
+
+    def _payload(self, speed: object = None,
+                 variant: object = None) -> dict:
+        payload: dict = {
+            "results": [
+                self._entry("sub", 50.0,
+                            native_ms_median=100.0, jvm_ms_median=5000.0),
+                self._entry("sup", 2.0,
+                            native_ms_median=100.0, jvm_ms_median=200.0),
+            ],
+        }
+        if speed is not None:
+            payload["speed"] = speed
+        if variant is not None:
+            payload["jvm_variant"] = variant
+        return payload
+
+    def _snapshot(self, snap_id: str = "2026-11-15-test") -> dict:
+        return dash.make_snapshot(
+            snapshot_id=snap_id,
+            timestamp="2026-11-15T00:00:00Z", commit="abc",
+            label="test",
+            warm={"a:v": {"native_ms": 1.0, "jvm_ms": 2.0, "ratio": 2.0}},
+            cold={}, tier_map={},
+        )
+
+    def _summary(self, speed: str, geo: float,
+                 benches: dict | None = None) -> dict:
+        return {
+            "speed": speed,
+            "benchmarks": benches if benches is not None else {},
+            "passed": 2, "total": 2,
+            "geomean_ratio": geo,
+            "log10_geomean_ratio": math.log10(geo),
+            "category_geomeans": {
+                "imaginary": geo * 1.1, "real": geo * 0.9,
+                "shootout": geo, "spectral": geo * 1.2,
+            },
+            "p10_ratio": 1.5, "p50_ratio": geo, "p90_ratio": 9.0,
+        }
+
+    def _strat_history(self) -> dict:
+        sub_f = {"category": "real", "ratio": 50.0,
+                 "native_ms": 100.0, "jvm_ms": 5000.0}
+        sup_f = {"category": "real", "ratio": 2.0,
+                 "native_ms": 100.0, "jvm_ms": 200.0}
+        # Marginal 0.50x (sub-native) and 6.44x / Amp 3.00x (superlinear).
+        sub_s = {"category": "real", "ratio": 5.45,
+                 "native_ms": 1000.0, "jvm_ms": 5450.0}
+        sup_s = {"category": "real", "ratio": 6.0,
+                 "native_ms": 1000.0, "jvm_ms": 6000.0}
+        return {
+            "schema_version": 1, "scale": "log10",
+            "snapshots": [
+                {
+                    "id": "2026-11-09-pre-wave1",
+                    "timestamp": "2026-11-09T00:00:00Z",
+                    "commit": "d860ad7db", "label": "pre",
+                    "suite_summary": {}, "cells": {},
+                    "nofib_summary": self._summary("fast", 6.0, {}),
+                },
+                {
+                    "id": "2026-11-15-post-wave99",
+                    "timestamp": "2026-11-15T00:00:00Z",
+                    "commit": "abc", "label": "strat",
+                    "suite_summary": {}, "cells": {},
+                    "nofib_summary": self._summary(
+                        "fast", 6.0, {"sub": sub_f, "sup": sup_f}),
+                    "nofib_slow_summary": self._summary(
+                        "slow", 5.0, {"sub": sub_s, "sup": sup_s}),
+                    "graal_nofib_norm_summary": self._summary(
+                        "norm", 4.0, {}),
+                },
+            ],
+        }
+
+    def test_build_summary_records_speed_and_ms(self) -> None:
+        data = {
+            "speed": "slow",
+            "results": [
+                self._entry("full", 10.0),
+                {"benchmark": "alt-spell", "category": "imaginary",
+                 "ok": True, "status": "ok (byte-identical)",
+                 "ratio_jvm_native": 20.0,
+                 "native_median_ms": 50.0, "jvm_median_ms": 1000.0},
+                {"benchmark": "no-ms", "category": "real",
+                 "ok": True, "status": "ok (byte-identical)",
+                 "ratio_jvm_native": 30.0},
+                {"benchmark": "zero-ms", "category": "real",
+                 "ok": True, "status": "ok (byte-identical)",
+                 "ratio_jvm_native": 40.0,
+                 "native_ms_median": 0.0, "jvm_ms_median": 5.0},
+            ],
+        }
+        summary = dash._build_nofib_summary(data)
+        self.assertEqual(summary["speed"], "slow")
+        # All legacy fields keep identical semantics.
+        for key in ("benchmarks", "passed", "total", "geomean_ratio",
+                    "log10_geomean_ratio", "category_geomeans",
+                    "p10_ratio", "p50_ratio", "p90_ratio", "min_ratio",
+                    "max_ratio", "slowest", "fastest"):
+            self.assertIn(key, summary)
+        self.assertEqual(summary["passed"], 4)
+        self.assertAlmostEqual(
+            summary["geomean_ratio"], dash.safe_geomean(
+                [10.0, 20.0, 30.0, 40.0]))
+        benches = summary["benchmarks"]
+        self.assertEqual(
+            benches["full"], {"category": "real", "ratio": 10.0,
+                              "native_ms": 100.0, "jvm_ms": 1000.0})
+        self.assertEqual(benches["alt-spell"]["native_ms"], 50.0)
+        self.assertEqual(benches["alt-spell"]["jvm_ms"], 1000.0)
+        self.assertNotIn("native_ms", benches["no-ms"])
+        self.assertNotIn("jvm_ms", benches["no-ms"])
+        self.assertNotIn("native_ms", benches["zero-ms"])
+
+    def test_build_summary_speed_defaults_fast(self) -> None:
+        summary = dash._build_nofib_summary(self._payload())
+        self.assertEqual(summary["speed"], "fast")
+        for speed in ("", "fast", "FAST"):
+            payload = self._payload(speed=speed)
+            self.assertEqual(
+                dash._build_nofib_summary(payload)["speed"], "fast")
+        with self.assertRaises(ValueError):
+            dash._build_nofib_summary(self._payload(speed="warp"))
+
+    def test_real_baseline_summary_is_fast_with_ms(self) -> None:
+        data = json.loads(NOFIB_JSON.read_text(encoding="utf-8"))
+        snap = self._snapshot()
+        dash.attach_nofib(snap, data)
+        summary = snap["nofib_summary"]
+        self.assertEqual(summary["speed"], "fast")
+        self.assertEqual(summary["passed"], 114)
+        for record in summary["benchmarks"].values():
+            self.assertGreater(record["native_ms"], 0)
+            self.assertGreater(record["jvm_ms"], 0)
+
+    def test_fast_slots_reject_norm_and_slow(self) -> None:
+        for speed in ("norm", "slow"):
+            with self.assertRaises(ValueError) as ctx:
+                dash.attach_nofib(self._snapshot(),
+                                  self._payload(speed=speed))
+            self.assertIn("fast", str(ctx.exception).lower())
+            snap = self._snapshot()
+            with self.assertRaises(ValueError):
+                dash.attach_nofib(snap, self._payload(speed=speed))
+            self.assertNotIn("nofib_summary", snap)
+            graal_snap = self._snapshot()
+            with self.assertRaises(ValueError):
+                dash.attach_graal_nofib(
+                    graal_snap,
+                    self._payload(speed=speed, variant="graal"))
+            self.assertNotIn("graal_nofib_summary", graal_snap)
+
+    def test_attach_nofib_speed_slots_and_guards(self) -> None:
+        cases = [
+            ("norm", "temurin", None, "nofib_norm_summary"),
+            ("slow", "temurin", None, "nofib_slow_summary"),
+            ("norm", "graal", "graal", "graal_nofib_norm_summary"),
+            ("slow", "graal", "graal", "graal_nofib_slow_summary"),
+        ]
+        for speed, variant, payload_variant, slot in cases:
+            snap = self._snapshot()
+            dash.attach_nofib_speed(
+                snap, self._payload(speed=speed,
+                                    variant=payload_variant),
+                speed=speed, variant=variant)
+            self.assertEqual(snap[slot]["speed"], speed)
+            self.assertIn("sub", snap[slot]["benchmarks"])
+            # Stratified ingest never touches the canonical fast slots.
+            self.assertNotIn("nofib_summary", snap)
+            self.assertNotIn("graal_nofib_summary", snap)
+        # Speed mismatch (including absent speed normalizing to fast).
+        for payload_speed in ("fast", None, "slow"):
+            with self.assertRaises(ValueError):
+                dash.attach_nofib_speed(
+                    self._snapshot(),
+                    self._payload(speed=payload_speed),
+                    speed="norm")
+        # Variant mismatch.
+        with self.assertRaises(ValueError):
+            dash.attach_nofib_speed(
+                self._snapshot(),
+                self._payload(speed="norm", variant="graal"),
+                speed="norm", variant="temurin")
+        with self.assertRaises(ValueError):
+            dash.attach_nofib_speed(
+                self._snapshot(),
+                self._payload(speed="norm", variant="temurin"),
+                speed="norm", variant="graal")
+        # Cross-host guard, then explicit override.
+        snap = self._snapshot()
+        snap["host"] = "host-a"
+        payload = self._payload(speed="norm")
+        payload["host"] = "host-b"
+        with self.assertRaises(ValueError):
+            dash.attach_nofib_speed(snap, payload, speed="norm")
+        dash.attach_nofib_speed(snap, payload, speed="norm",
+                               allow_cross_host=True)
+        self.assertEqual(snap["nofib_norm_summary"]["speed"], "norm")
+
+    def test_cli_stratified_ingest_fresh_and_nofib_into(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            dash.save_history(
+                history_path,
+                {"schema_version": 1, "scale": "log10", "snapshots": []})
+            bench_path = _write_cells(tmp_path / "bench.json", [
+                _warm_raw_cell("fib", ratio=20.0, jvm_ms=20.0,
+                               native_ms=1.0),
+            ])
+            norm_path = tmp_path / "norm.json"
+            norm_path.write_text(
+                json.dumps(self._payload(speed="norm")), encoding="utf-8")
+            slow_path = tmp_path / "slow.json"
+            slow_path.write_text(
+                json.dumps(self._payload(speed="slow")), encoding="utf-8")
+            snap_id = "2026-11-15-test-strat"
+            # Fresh snapshot creation: bench ingest + norm/slow in one call.
+            rc = dash.main([
+                "--history", str(history_path),
+                "--id", snap_id,
+                "--ingest-bench-json", str(bench_path),
+                "--ingest-nofib-norm-json", str(norm_path),
+                "--ingest-nofib-slow-json", str(slow_path),
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (snap,) = history["snapshots"]
+            self.assertEqual(snap["nofib_norm_summary"]["speed"], "norm")
+            self.assertEqual(snap["nofib_slow_summary"]["speed"], "slow")
+            self.assertIn("native_ms",
+                          snap["nofib_norm_summary"]["benchmarks"]["sub"])
+            self.assertNotIn("nofib_summary", snap)
+            # --nofib-into adds a Graal norm slot to the same snapshot.
+            graal_norm_path = tmp_path / "graal-norm.json"
+            graal_norm_path.write_text(
+                json.dumps(self._payload(speed="norm", variant="graal")),
+                encoding="utf-8")
+            rc = dash.main([
+                "--history", str(history_path),
+                "--nofib-into", snap_id,
+                "--ingest-graal-nofib-norm-json", str(graal_norm_path),
+            ])
+            self.assertEqual(rc, 0)
+            history = dash.load_history(history_path)
+            (snap,) = history["snapshots"]
+            self.assertEqual(
+                snap["graal_nofib_norm_summary"]["speed"], "norm")
+            # Earlier stratified slots survive the second ingest.
+            self.assertEqual(snap["nofib_norm_summary"]["speed"], "norm")
+            self.assertEqual(snap["nofib_slow_summary"]["speed"], "slow")
+            # A mismatched payload is rejected without touching the slot.
+            bad_path = tmp_path / "bad.json"
+            bad_path.write_text(
+                json.dumps(self._payload(speed="slow")), encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--nofib-into", snap_id,
+                    "--ingest-nofib-norm-json", str(bad_path),
+                ])
+            self.assertEqual(rc, 2)
+            history = dash.load_history(history_path)
+            (snap,) = history["snapshots"]
+            self.assertEqual(snap["nofib_norm_summary"]["speed"], "norm")
+
+    def test_cli_fast_flag_rejects_norm_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            history_path = tmp_path / "perf-history.json"
+            snap = self._snapshot()
+            dash.save_history(
+                history_path,
+                {"schema_version": 1, "scale": "log10",
+                 "snapshots": [snap]})
+            norm_path = tmp_path / "norm.json"
+            norm_path.write_text(
+                json.dumps(self._payload(speed="norm")), encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = dash.main([
+                    "--history", str(history_path),
+                    "--id", snap["id"],
+                    "--ingest-nofib-json", str(norm_path),
+                ])
+            self.assertEqual(rc, 2)
+            self.assertIn("norm", err.getvalue().lower())
+            history = dash.load_history(history_path)
+            self.assertNotIn("nofib_summary", history["snapshots"][0])
+
+    def test_render_markdown_stratified_tables_and_scaling(self) -> None:
+        md = dash.render_markdown(self._strat_history())
+        self.assertIn(
+            "## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)",
+            md)
+        self.assertIn(
+            "| Speed | Runtime | Passed / Total | Geomean | log10 |", md)
+        self.assertIn("| `fast` | Temurin | 2/2 | 6.00x |", md)
+        self.assertIn("| `slow` | Temurin | 2/2 | 5.00x |", md)
+        self.assertIn("| `norm` | GraalVM | 2/2 | 4.00x |", md)
+        self.assertIn("Longitudinal speed-stratified history", md)
+        self.assertIn(
+            "| Snapshot | Commit | fast Geomean | norm Geomean |", md)
+        self.assertIn("`2026-11-15-post-wave99`", md)
+        # Sub-native highlight (marginal < 1.0x) and superlinear outlier.
+        self.assertIn("marginal `0.50x`", md)
+        self.assertIn("Amp `3.00x`", md)
+        self.assertIn(
+            "| Benchmark | fast (nat/jvm/ratio) | norm (nat/jvm/ratio) |",
+            md)
+        self.assertIn("Marginal ΔJVM/ΔNat", md)
+
+    def test_render_html_stratified_card_and_badges(self) -> None:
+        html = dash.render_html(self._strat_history())
+        self.assertIn(
+            "<h2>4b · NoFib speed stratification (fast / norm / slow)</h2>",
+            html)
+        self.assertIn("Temurin slow: 5.00x", html)
+        self.assertIn("GraalVM norm: 4.00x", html)
+        self.assertIn("<svg", html)
+        self.assertIn("R_fast", html)
+        self.assertIn("Marginal", html)
+        # Green sub-native badge and amber superlinear badge.
+        self.assertIn("background:#dcfce7", html)
+        self.assertIn("background:#fef3c7", html)
+        self.assertIn("Sub-native", html)
+        self.assertIn("Superlinear", html)
+        self.assertIn("spectral", html)
+
+    def test_stratified_empty_state_fast_only(self) -> None:
+        history = {
+            "schema_version": 1, "scale": "log10",
+            "snapshots": [
+                _nofib_snap("2026-11-09-pre-wave1", {
+                    "a1": ("imaginary", 8.0),
+                }),
+            ],
+        }
+        self.assertEqual(
+            dash.render_nofib_stratified_markdown(
+                history["snapshots"]), "")
+        self.assertEqual(
+            dash.render_nofib_stratified_html(history["snapshots"]), "")
+        md = dash.render_markdown(history)
+        html = dash.render_html(history)
+        self.assertNotIn("4b ·", md)
+        self.assertNotIn("4b ·", html)
+
+
 if __name__ == "__main__":
     unittest.main()

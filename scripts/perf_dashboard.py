@@ -1384,6 +1384,62 @@ def _is_ok_nofib_result(entry: dict) -> bool:
 _TEMURIN_NOFIB_VARIANTS = ("", "temurin", "hotspot")
 _GRAAL_NOFIB_VARIANTS = ("", "graal", "graalvm")
 
+# NoFib input-size speeds (``scripts/run_nofib.py --speed``). The
+# canonical ``nofib_summary`` / ``graal_nofib_summary`` slots are strictly
+# the ``fast`` slots; ``norm`` / ``slow`` runs live in the stratified
+# ``nofib_norm_summary`` / ``nofib_slow_summary`` (and Graal equivalents)
+# so a ``norm``/``slow`` run can never pollute the longitudinal ``fast``
+# geomean.
+_NOFIB_SPEEDS = ("fast", "norm", "slow")
+_NOFIB_SPEED_SLOTS: dict[tuple[str, str], str] = {
+    ("temurin", "fast"): "nofib_summary",
+    ("temurin", "norm"): "nofib_norm_summary",
+    ("temurin", "slow"): "nofib_slow_summary",
+    ("graal", "fast"): "graal_nofib_summary",
+    ("graal", "norm"): "graal_nofib_norm_summary",
+    ("graal", "slow"): "graal_nofib_slow_summary",
+}
+
+
+def _normalize_nofib_speed(nofib_data: dict) -> str:
+    """Normalized NoFib input-size speed (``"fast"`` when absent/empty)."""
+    raw = nofib_data.get("speed")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return "fast"
+    speed = str(raw).strip().lower()
+    if speed not in _NOFIB_SPEEDS:
+        raise ValueError(
+            "perf_dashboard: nofib JSON has unsupported "
+            f"speed={raw!r} (expected one of 'fast', 'norm', 'slow')"
+        )
+    return speed
+
+
+def _nofib_entry_ms(entry: dict) -> tuple[float | None, float | None]:
+    """Per-entry ``(native_ms, jvm_ms)`` medians, or ``(None, None)``.
+
+    Accepts both ``*_ms_median`` (current ``run_nofib.py``) and
+    ``*_median_ms`` spellings; non-positive/non-finite values are
+    treated as absent so startup-cancelled marginal slopes only use
+    genuine measurements.
+    """
+    native = entry.get("native_ms_median")
+    if native is None:
+        native = entry.get("native_median_ms")
+    jvm = entry.get("jvm_ms_median")
+    if jvm is None:
+        jvm = entry.get("jvm_median_ms")
+    if (
+        isinstance(native, (int, float))
+        and isinstance(jvm, (int, float))
+        and math.isfinite(native)
+        and math.isfinite(jvm)
+        and native > 0
+        and jvm > 0
+    ):
+        return float(native), float(jvm)
+    return None, None
+
 
 def _nofib_variant(nofib_data: dict) -> str | None:
     """Normalized ``jvm_variant`` (None when the payload names none)."""
@@ -1440,14 +1496,20 @@ def _build_nofib_summary(nofib_data: dict) -> dict:
         candidate = nofib_data.get("host")
         if isinstance(candidate, str) and candidate.strip():
             nofib_host = candidate
+    benchmarks: dict[str, dict] = {}
+    for entry in ok_entries:
+        record: dict = {
+            "category": str(entry.get("category", "unknown")),
+            "ratio": float(entry["ratio_jvm_native"]),
+        }
+        native_ms, jvm_ms = _nofib_entry_ms(entry)
+        if native_ms is not None and jvm_ms is not None:
+            record["native_ms"] = native_ms
+            record["jvm_ms"] = jvm_ms
+        benchmarks[str(entry.get("benchmark"))] = record
     summary: dict = {
-        "benchmarks": {
-            str(e.get("benchmark")): {
-                "category": str(e.get("category", "unknown")),
-                "ratio": float(e["ratio_jvm_native"]),
-            }
-            for e in ok_entries
-        },
+        "benchmarks": benchmarks,
+        "speed": _normalize_nofib_speed(nofib_data),
         "passed": len(ok_entries),
         "total": len(results),
         "geomean_ratio": geomean_ratio,
@@ -1501,6 +1563,29 @@ def _extract_nofib_host(nofib_data: dict) -> str | None:
     return None
 
 
+def _explicit_nofib_speed(nofib_data: dict) -> str | None:
+    """Explicit ``speed`` token, or None when the payload names none."""
+    raw = nofib_data.get("speed")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    return str(raw).strip().lower()
+
+
+def _reject_non_fast_nofib_speed(
+    nofib_data: dict, norm_flag: str, slow_flag: str,
+) -> None:
+    """Reject ``norm``/``slow`` payloads from a canonical ``fast`` slot."""
+    explicit = _explicit_nofib_speed(nofib_data)
+    if explicit in ("norm", "slow"):
+        expected = norm_flag if explicit == "norm" else slow_flag
+        raise ValueError(
+            "perf_dashboard: refusing to ingest speed="
+            f"{explicit!r} NoFib JSON into the canonical 'fast' slot "
+            f"(use {expected} instead so the longitudinal 'fast' geomean "
+            "stays unpolluted)"
+        )
+
+
 def attach_nofib(
     snapshot: dict,
     nofib_data: dict,
@@ -1515,9 +1600,17 @@ def attach_nofib(
     Temurin/``hotspot`` are rejected (ingest those via
     ``attach_graal_nofib`` / ``--ingest-graal-nofib-json`` instead), so a
     GraalVM NoFib run can never overwrite the Temurin headline geomean.
+    The ``fast`` slot is also speed-guarded: payloads explicitly naming
+    ``speed`` ``"norm"``/``"slow"`` are rejected (ingest those via
+    ``attach_nofib_speed`` / ``--ingest-nofib-norm-json`` /
+    ``--ingest-nofib-slow-json`` instead).
     """
     if not isinstance(nofib_data, dict):
         raise ValueError("perf_dashboard: nofib JSON must be an object")
+    _reject_non_fast_nofib_speed(
+        nofib_data, "--ingest-nofib-norm-json",
+        "--ingest-nofib-slow-json",
+    )
     if not allow_cross_host:
         nofib_host = _extract_nofib_host(nofib_data)
         snap_host = snapshot.get("host")
@@ -1561,9 +1654,16 @@ def attach_graal_nofib(
     Same structure as ``nofib_summary`` but written to the GraalVM slot.
     Payloads whose ``jvm_variant`` names Temurin are rejected (ingest
     those via ``attach_nofib`` / ``--ingest-nofib-json`` instead).
+    The ``fast`` slot is also speed-guarded (use
+    ``--ingest-graal-nofib-norm-json`` /
+    ``--ingest-graal-nofib-slow-json`` for ``norm``/``slow`` runs).
     """
     if not isinstance(nofib_data, dict):
         raise ValueError("perf_dashboard: nofib JSON must be an object")
+    _reject_non_fast_nofib_speed(
+        nofib_data, "--ingest-graal-nofib-norm-json",
+        "--ingest-graal-nofib-slow-json",
+    )
     if not allow_cross_host:
         nofib_host = _extract_nofib_host(nofib_data)
         snap_host = snapshot.get("host")
@@ -1587,6 +1687,75 @@ def attach_graal_nofib(
             "attach_nofib for Temurin NoFib runs"
         )
     snapshot["graal_nofib_summary"] = _build_nofib_summary(nofib_data)
+    return snapshot
+
+
+def attach_nofib_speed(
+    snapshot: dict,
+    nofib_data: dict,
+    speed: str = "norm",
+    variant: str = "temurin",
+    allow_cross_host: bool = False,
+) -> dict:
+    """Attach a speed-stratified NoFib summary (``norm`` / ``slow``).
+
+    ``variant="temurin"`` writes ``nofib_norm_summary`` /
+    ``nofib_slow_summary``; ``variant="graal"`` writes
+    ``graal_nofib_norm_summary`` / ``graal_nofib_slow_summary``.
+    The payload's explicit ``speed`` must name the requested slot
+    (absent/empty ``speed`` normalizes to ``"fast"`` and is rejected),
+    the ``jvm_variant`` must satisfy the same slot rules as the matching
+    ``fast`` ingestor, and the cross-host guard applies unless
+    ``allow_cross_host`` is passed.
+    """
+    if not isinstance(nofib_data, dict):
+        raise ValueError("perf_dashboard: nofib JSON must be an object")
+    want = str(speed).strip().lower()
+    if want not in ("norm", "slow"):
+        raise ValueError(
+            "perf_dashboard: attach_nofib_speed expects speed 'norm' or "
+            f"'slow', got {speed!r}"
+        )
+    family = str(variant).strip().lower()
+    if family not in ("temurin", "graal"):
+        raise ValueError(
+            "perf_dashboard: attach_nofib_speed expects variant 'temurin' "
+            f"or 'graal', got {variant!r}"
+        )
+    got = _normalize_nofib_speed(nofib_data)
+    if got != want:
+        raise ValueError(
+            "perf_dashboard: refusing to ingest speed="
+            f"{got!r} NoFib JSON into the speed={want!r} slot"
+        )
+    if not allow_cross_host:
+        nofib_host = _extract_nofib_host(nofib_data)
+        snap_host = snapshot.get("host")
+        if (
+            nofib_host is not None
+            and isinstance(snap_host, str)
+            and snap_host
+            and nofib_host != snap_host
+        ):
+            raise ValueError(
+                "perf_dashboard: refusing cross-host NoFib ingest: nofib "
+                f"host {nofib_host!r} != snapshot host {snap_host!r} "
+                "(pass --allow-cross-host to override)"
+            )
+    jvm_variant = _nofib_variant(nofib_data)
+    if family == "temurin":
+        allowed = _TEMURIN_NOFIB_VARIANTS
+    else:
+        allowed = _GRAAL_NOFIB_VARIANTS
+    if jvm_variant is not None and jvm_variant not in allowed:
+        want_slot = "Temurin" if family == "temurin" else "GraalVM"
+        raise ValueError(
+            "perf_dashboard: attach_nofib_speed expected "
+            f"{want_slot} NoFib JSON for the speed={want!r} slot, got "
+            f"jvm_variant={jvm_variant!r}"
+        )
+    slot = _NOFIB_SPEED_SLOTS[(family, want)]
+    snapshot[slot] = _build_nofib_summary(nofib_data)
     return snapshot
 
 
@@ -3889,6 +4058,9 @@ def render_markdown(history: dict) -> str:
     nofib_md = render_nofib_unified_markdown(snapshots)
     if nofib_md:
         out += [nofib_md, ""]
+    strat_md = render_nofib_stratified_markdown(snapshots)
+    if strat_md:
+        out += [strat_md, ""]
     multibackend_md = render_multibackend_markdown(history)
     if multibackend_md:
         out += [multibackend_md, ""]
@@ -3916,6 +4088,12 @@ def render_markdown(history: dict) -> str:
         "- `nofib_summary` is strictly Temurin (`jvm_variant == "
         "\"temurin\"`); GraalVM NoFib JSONs use "
         "`--ingest-graal-nofib-json` (`graal_nofib_summary`).",
+        "- Canonical NoFib slots are strictly `fast`: `norm`/`slow` runs "
+        "are rejected from `nofib_summary` / `graal_nofib_summary` and "
+        "ingest via `--ingest-nofib-norm-json` / `--ingest-nofib-slow-json` "
+        "(`nofib_norm_summary` / `nofib_slow_summary`) and the GraalVM "
+        "equivalents; per-benchmark `native_ms` / `jvm_ms` medians ride "
+        "along for startup-cancelled marginal slopes.",
         "- Longitudinal `post-wave*` snapshots require `--claim-target "
         "<cell>[:<min_drop_pct>]` (default `>= 15%` drop on the wave's "
         "named sentinel cell) or `--min-geomean-drop-pct <pct>` (unless "
@@ -5372,6 +5550,659 @@ def render_nofib_unified_html(snapshots: list[dict]) -> str:
     )
 
 
+# --------------------------------------------------------------------------
+# NoFib speed stratification (fast / norm / slow)
+# --------------------------------------------------------------------------
+
+_STRAT_TEMURIN_SPEEDS: tuple[tuple[str, str], ...] = (
+    ("fast", "nofib_summary"),
+    ("norm", "nofib_norm_summary"),
+    ("slow", "nofib_slow_summary"),
+)
+_STRAT_GRAAL_SPEEDS: tuple[tuple[str, str], ...] = (
+    ("fast", "graal_nofib_summary"),
+    ("norm", "graal_nofib_norm_summary"),
+    ("slow", "graal_nofib_slow_summary"),
+)
+
+# Marginal slopes only use pairs with meaningful native work growth
+# (mirrors scripts/analyze_nofib_scaling.py).
+_MIN_NATIVE_DELTA_MS = 25.0
+
+# Chart colors for stratified speeds (Temurin solid, GraalVM translucent).
+_STRAT_SPEED_COLORS: dict[str, str] = {
+    "fast": "#0f766e",
+    "norm": "#0369a1",
+    "slow": "#b45309",
+}
+
+
+def _strat_summary_present(summary: object) -> bool:
+    """True when a NoFib speed slot carries renderable data."""
+    return isinstance(summary, dict) and (
+        bool(summary.get("benchmarks"))
+        or summary.get("geomean_ratio") is not None
+    )
+
+
+def _snapshot_stratified_summaries(
+    snapshot: dict,
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    """``(temurin, graal)`` speed to summary maps for one snapshot."""
+    temurin: dict[str, dict] = {}
+    for speed, slot in _STRAT_TEMURIN_SPEEDS:
+        summary = snapshot.get(slot)
+        if _strat_summary_present(summary):
+            temurin[speed] = summary
+    graal: dict[str, dict] = {}
+    for speed, slot in _STRAT_GRAAL_SPEEDS:
+        summary = snapshot.get(slot)
+        if _strat_summary_present(summary):
+            graal[speed] = summary
+    return temurin, graal
+
+
+def _snapshot_has_stratified_nofib(snapshot: dict) -> bool:
+    """True when a snapshot carries any ``norm``/``slow`` NoFib slot."""
+    if not isinstance(snapshot, dict):
+        return False
+    for _, slot in _STRAT_TEMURIN_SPEEDS[1:] + _STRAT_GRAAL_SPEEDS[1:]:
+        if _strat_summary_present(snapshot.get(slot)):
+            return True
+    return False
+
+
+def _stratified_snapshots(snapshots: list[dict]) -> list[dict]:
+    """Snapshots carrying any ``norm``/``slow`` NoFib slot (chronological)."""
+    return [s for s in snapshots if _snapshot_has_stratified_nofib(s)]
+
+
+def _stratified_scaling_rows(
+    fast_bench: dict,
+    norm_bench: dict,
+    slow_bench: dict,
+    *,
+    min_native_delta_ms: float = _MIN_NATIVE_DELTA_MS,
+) -> list[dict]:
+    """Paired multi-speed scaling rows (outermost available pair).
+
+    Mirrors ``scripts/analyze_nofib_scaling.compute_scaling_rows`` but
+    operates on ledger summary ``benchmarks`` maps (keyed by benchmark
+    name, carrying ``native_ms`` / ``jvm_ms`` / ``ratio``): ``lo`` is the
+    ``fast`` (else ``norm``) cell, ``hi`` is the ``slow`` (else ``norm``)
+    cell. ``marginal_ratio`` cancels the fixed cold-start offset on both
+    sides; ``amplification`` is ``(jvm_hi/jvm_lo)/(nat_hi/nat_lo)``.
+    """
+    names = sorted(set(fast_bench) | set(norm_bench) | set(slow_bench))
+    rows: list[dict] = []
+    for name in names:
+        fast = fast_bench.get(name)
+        norm = norm_bench.get(name)
+        slow = slow_bench.get(name)
+        lo = fast if isinstance(fast, dict) else norm
+        hi = slow if isinstance(slow, dict) else norm
+        nat_scale = None
+        jvm_scale = None
+        amp = None
+        marginal = None
+        if isinstance(lo, dict) and isinstance(hi, dict) and lo is not hi:
+            lo_nat = lo.get("native_ms")
+            lo_jvm = lo.get("jvm_ms")
+            hi_nat = hi.get("native_ms")
+            hi_jvm = hi.get("jvm_ms")
+            if all(
+                isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+                for v in (lo_nat, lo_jvm, hi_nat, hi_jvm)
+            ):
+                nat_scale = hi_nat / lo_nat
+                jvm_scale = hi_jvm / lo_jvm
+                if nat_scale > 0:
+                    amp = jvm_scale / nat_scale
+                if hi_nat - lo_nat >= min_native_delta_ms:
+                    marginal = (hi_jvm - lo_jvm) / (hi_nat - lo_nat)
+        rows.append({
+            "benchmark": name,
+            "fast": fast if isinstance(fast, dict) else None,
+            "norm": norm if isinstance(norm, dict) else None,
+            "slow": slow if isinstance(slow, dict) else None,
+            "native_scale": nat_scale,
+            "jvm_scale": jvm_scale,
+            "amplification": amp,
+            "marginal_ratio": marginal,
+        })
+    rows.sort(
+        key=lambda x: (
+            -(x["marginal_ratio"]
+              if x["marginal_ratio"] is not None else -1e9),
+            -(x["amplification"]
+              if x["amplification"] is not None else -1e9),
+            x["benchmark"],
+        )
+    )
+    return rows
+
+
+def _strat_speed_cell_md(cell: dict | None) -> str:
+    """``nat / jvm (ratio)`` cell text (``—`` when absent)."""
+    if not isinstance(cell, dict):
+        return "—"
+    ratio = cell.get("ratio")
+    ratio_txt = fmt_ratio(ratio) if isinstance(
+        ratio, (int, float)) else "—"
+    native = cell.get("native_ms")
+    jvm = cell.get("jvm_ms")
+    if (
+        isinstance(native, (int, float)) and math.isfinite(native)
+        and isinstance(jvm, (int, float)) and math.isfinite(jvm)
+    ):
+        return f"`{native:.0f}ms` / `{jvm:.0f}ms` (`{ratio_txt}`)"
+    return f"`{ratio_txt}`" if ratio_txt != "n/a" else "—"
+
+
+def _strat_summary_row_md(
+    speed: str, runtime: str, summary: dict,
+) -> str:
+    """One ``Speed | Runtime | ...`` Markdown table row."""
+    cats = summary.get("category_geomeans") or {}
+    p10 = summary.get("p10_ratio")
+    p50 = summary.get("p50_ratio")
+    p90 = summary.get("p90_ratio")
+    return (
+        f"| `{speed}` | {runtime} | {summary.get('passed')}/"
+        f"{summary.get('total')} | "
+        f"{fmt_ratio(summary.get('geomean_ratio'))} | "
+        f"{fmt_log10(summary.get('log10_geomean_ratio'))} | "
+        f"{fmt_ratio(p10)} / {fmt_ratio(p50)} / {fmt_ratio(p90)} | "
+        f"{fmt_ratio(cats.get('imaginary'))} | "
+        f"{fmt_ratio(cats.get('real'))} | "
+        f"{fmt_ratio(cats.get('shootout'))} | "
+        f"{fmt_ratio(cats.get('spectral'))} |"
+    )
+
+
+def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
+    """``NoFib Stratified by Speed`` Markdown section (``""`` when fast-only)."""
+    strat_snaps = _stratified_snapshots(snapshots)
+    if not strat_snaps:
+        return ""
+    latest = strat_snaps[-1]
+    temurin, graal = _snapshot_stratified_summaries(latest)
+    lines = [
+        "## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)",
+        "",
+        "_Temurin and GraalVM NoFib geomeans stratified by input-size "
+        "speed. `fast` is the canonical longitudinal slot; `norm` / "
+        "`slow` grow input sizes to cancel cold-start effects (marginal "
+        "`ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling._",
+        "",
+        "### Speed-stratified summary "
+        f"(latest stratified snapshot: `{latest.get('id')}`)",
+        "",
+        "| Speed | Runtime | Passed / Total | Geomean | log10 | "
+        "p10 / p50 / p90 | imaginary | real | shootout | spectral |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for speed in ("fast", "norm", "slow"):
+        if speed in temurin:
+            lines.append(_strat_summary_row_md(
+                speed, "Temurin", temurin[speed]))
+        if speed in graal:
+            lines.append(_strat_summary_row_md(
+                speed, "GraalVM", graal[speed]))
+    lines += [
+        "",
+        "### Longitudinal speed-stratified history",
+        "",
+        "| Snapshot | Commit | fast Geomean | norm Geomean | slow Geomean | "
+        "Graal fast | Graal norm | Graal slow |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for snap in strat_snaps:
+        snap_temurin, snap_graal = _snapshot_stratified_summaries(snap)
+        lines.append(
+            f"| `{snap.get('id')}` | `{snap.get('commit')}` | "
+            f"{fmt_ratio((snap_temurin.get('fast') or {}).get('geomean_ratio'))} | "
+            f"{fmt_ratio((snap_temurin.get('norm') or {}).get('geomean_ratio'))} | "
+            f"{fmt_ratio((snap_temurin.get('slow') or {}).get('geomean_ratio'))} | "
+            f"{fmt_ratio((snap_graal.get('fast') or {}).get('geomean_ratio'))} | "
+            f"{fmt_ratio((snap_graal.get('norm') or {}).get('geomean_ratio'))} | "
+            f"{fmt_ratio((snap_graal.get('slow') or {}).get('geomean_ratio'))} |"
+        )
+    speeds_present = [s for s in ("fast", "norm", "slow") if s in temurin]
+    if len(speeds_present) >= 2:
+        rows = _stratified_scaling_rows(
+            temurin.get("fast", {}).get("benchmarks") or {},
+            temurin.get("norm", {}).get("benchmarks") or {},
+            temurin.get("slow", {}).get("benchmarks") or {},
+        )
+        sub_native = [
+            r for r in rows
+            if (r["marginal_ratio"] is not None
+                and r["marginal_ratio"] <= 2.5)
+            or (r["amplification"] is not None
+                and r["amplification"] < 0.85)
+        ]
+        sub_native.sort(key=lambda r: (
+            r["marginal_ratio"] is None,
+            r["marginal_ratio"]
+            if r["marginal_ratio"] is not None else float("inf"),
+            -(r["amplification"]
+              if r["amplification"] is not None else -1e9),
+            r["benchmark"],
+        ))
+        sub_native = sub_native[:15]
+        superlinear = [
+            r for r in rows
+            if r["amplification"] is not None
+            and r["amplification"] >= 1.5
+        ]
+        seen = {id(r) for r in superlinear}
+        by_marginal = sorted(
+            (r for r in rows if r["marginal_ratio"] is not None),
+            key=lambda r: (-r["marginal_ratio"], r["benchmark"]),
+        )
+        for row in by_marginal:
+            if len(superlinear) >= 15:
+                break
+            if id(row) not in seen:
+                superlinear.append(row)
+                seen.add(id(row))
+        superlinear.sort(key=lambda r: (
+            r["marginal_ratio"] is None,
+            -(r["marginal_ratio"]
+              if r["marginal_ratio"] is not None else 0.0),
+            r["benchmark"],
+        ))
+        lines += [
+            "",
+            "### Asymptotic input-size scaling & superlinearity "
+            "stratification (`fast` → `norm` → `slow`)",
+            "",
+            "_Marginal `ΔJVM/ΔNat` cancels the fixed cold-process startup "
+            "offset on both sides (pairs with native growth "
+            f"`>= {_MIN_NATIVE_DELTA_MS:.0f}ms`); `Amp = "
+            "(JVM_hi/JVM_lo)/(Nat_hi/Nat_lo)`._",
+            "",
+            "#### Sub-native / sublinear scaling highlights "
+            "(marginal `ΔJVM/ΔNat <= 2.5x` or `Amp < 0.85x`, top 15)",
+            "",
+        ]
+        if sub_native:
+            for row in sub_native:
+                marginal_txt = (
+                    f"`{row['marginal_ratio']:.2f}x`"
+                    if row["marginal_ratio"] is not None else "—"
+                )
+                amp_txt = (
+                    f", Amp `{row['amplification']:.2f}x`"
+                    if row["amplification"] is not None else ""
+                )
+                lines.append(
+                    f"- `{row['benchmark']}`: marginal "
+                    f"{marginal_txt}{amp_txt}"
+                )
+        else:
+            lines.append(
+                "- _No sub-native pairs at the current thresholds._")
+        lines += [
+            "",
+            "#### Superlinear / high-slope outliers "
+            "(`Amp >= 1.5x` or top 15 by marginal `ΔJVM/ΔNat`)",
+            "",
+        ]
+        if superlinear:
+            for row in superlinear:
+                amp_txt = (
+                    f"`{row['amplification']:.2f}x`"
+                    if row["amplification"] is not None else "—"
+                )
+                marginal_txt = (
+                    f", marginal `{row['marginal_ratio']:.2f}x`"
+                    if row["marginal_ratio"] is not None else ""
+                )
+                lines.append(
+                    f"- `{row['benchmark']}`: Amp {amp_txt}{marginal_txt}"
+                )
+        else:
+            lines.append(
+                "- _No superlinear pairs at the current thresholds._")
+        lines += [
+            "",
+            "<details>",
+            "<summary><strong>All paired multi-speed NoFib benchmarks "
+            f"({len(rows)})</strong></summary>",
+            "",
+            "| Benchmark | fast (nat/jvm/ratio) | norm (nat/jvm/ratio) | "
+            "slow (nat/jvm/ratio) | Nat Scale | JVM Scale | Amp | "
+            "Marginal ΔJVM/ΔNat |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for row in rows:
+            nat_scale = row["native_scale"]
+            jvm_scale = row["jvm_scale"]
+            amp = row["amplification"]
+            marginal = row["marginal_ratio"]
+            lines.append(
+                f"| `{row['benchmark']}` | "
+                f"{_strat_speed_cell_md(row['fast'])} | "
+                f"{_strat_speed_cell_md(row['norm'])} | "
+                f"{_strat_speed_cell_md(row['slow'])} | "
+                f"{f'`{nat_scale:.2f}x`' if nat_scale is not None else '—'} | "
+                f"{f'`{jvm_scale:.2f}x`' if jvm_scale is not None else '—'} | "
+                f"{f'`{amp:.2f}x`' if amp is not None else '—'} | "
+                f"{f'**`{marginal:.2f}x`**' if marginal is not None else '—'} |"
+            )
+        lines += ["", "</details>", ""]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def svg_nofib_stratified(
+    temurin: dict[str, dict],
+    graal: dict[str, dict],
+    width: int = 880,
+) -> str:
+    """Grouped log10 chart of speed-stratified geomeans.
+
+    One row for the overall geomean plus one row per NoFib category
+    (``imaginary``, ``real``, ``shootout``, ``spectral``); each present
+    ``(runtime, speed)`` pair renders a dot at its geomean (Temurin
+    solid, GraalVM translucent).
+    """
+    series: list[tuple[str, str, str, dict, float | None]] = []
+    for speed in ("fast", "norm", "slow"):
+        if speed in temurin:
+            geo = temurin[speed].get("geomean_ratio")
+            series.append((
+                f"Temurin {speed}", _STRAT_SPEED_COLORS[speed], "1.0",
+                temurin[speed].get("category_geomeans") or {},
+                float(geo) if isinstance(geo, (int, float)) and geo > 0
+                else None,
+            ))
+        if speed in graal:
+            geo = graal[speed].get("geomean_ratio")
+            series.append((
+                f"GraalVM {speed}", _STRAT_SPEED_COLORS[speed], "0.45",
+                graal[speed].get("category_geomeans") or {},
+                float(geo) if isinstance(geo, (int, float)) and geo > 0
+                else None,
+            ))
+    overall: dict[str, float | None] = {
+        label: geo for label, _, _, _, geo in series
+    }
+    cats = ["overall"] + [
+        cat for cat in ("imaginary", "real", "shootout", "spectral")
+        if any(isinstance(geos.get(cat), (int, float)) and geos.get(cat) > 0  # type: ignore[operator]
+               for _, _, _, geos, _ in series)
+    ]
+    all_ratios = [
+        float(v) for v in overall.values()
+        if isinstance(v, (int, float)) and v > 0
+    ]
+    for _, _, _, geos, _ in series:
+        for cat in cats[1:]:
+            value = geos.get(cat)
+            if isinstance(value, (int, float)) and value > 0:
+                all_ratios.append(float(value))
+    if not series or not all_ratios:
+        return "<p class='legend'>No stratified nofib data.</p>"
+    lo = math.floor(math.log10(min(all_ratios)))
+    hi = math.ceil(math.log10(max(all_ratios)))
+    if hi <= lo:
+        hi = lo + 1
+    margin = {"l": 110, "r": 90, "t": 30, "b": 30}
+    plot_w = width - margin["l"] - margin["r"]
+    row_h = max(40, 22 + 12 * len(series))
+    height = margin["t"] + margin["b"] + row_h * len(cats)
+
+    def x_of(ratio: float) -> float:
+        return margin["l"] + (math.log10(ratio) - lo) / (hi - lo) * plot_w
+
+    parts = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="speed-stratified nofib geomeans, log axis">'
+    ]
+    for tick in LOG_TICKS_HTML:
+        if not (10 ** lo <= tick <= 10 ** hi):
+            continue
+        x = x_of(tick)
+        parts.append(
+            f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+            f'y2="{height - margin["b"] + 6}" stroke="#e5e7eb"/>'
+            f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
+            f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+        )
+    lane_h = (row_h - 20) / max(len(series), 1)
+    for ci, cat in enumerate(cats):
+        y0 = margin["t"] + ci * row_h
+        parts.append(
+            f'<text x="{margin["l"] - 8}" y="{y0 + row_h / 2:.1f}" '
+            'text-anchor="end" font-size="12" '
+            f'fill="#1f2937">{xml_escape(cat)}</text>'
+        )
+        for si, (label, color, opacity, geos, _) in enumerate(series):
+            value = overall[label] if cat == "overall" else geos.get(cat)
+            if not (isinstance(value, (int, float)) and value > 0):
+                continue
+            cy = y0 + 10 + (si + 0.5) * lane_h
+            parts.append(
+                f'<circle cx="{x_of(float(value)):.1f}" cy="{cy:.1f}" '
+                f'r="6" fill="{color}" opacity="{opacity}">'
+                f"<title>{xml_escape(label)} {xml_escape(cat)} geomean: "
+                f"{fmt_ratio(float(value))}</title></circle>"
+            )
+            parts.append(
+                f'<text x="{x_of(float(value)) + 9:.1f}" y="{cy + 4:.1f}" '
+                f'font-size="11" fill="#374151">'
+                f"{fmt_ratio(float(value))}</text>"
+            )
+    parts.append("</svg>")
+    legend = (
+        '<p class="legend">'
+        + "".join(
+            f'<span class="swatch" style="background:{color}"></span>'
+            f"{xml_escape(label)}"
+            for label, color, _, _, _ in series
+        )
+        + " · log10 axis; GraalVM translucent</p>"
+    )
+    return "".join(parts) + legend
+
+
+def _strat_pills_html(
+    temurin: dict[str, dict], graal: dict[str, dict],
+) -> str:
+    """KPI pills with per-speed geomeans (Temurin + GraalVM when present)."""
+    pills = []
+    for speed in ("fast", "norm", "slow"):
+        for runtime, summaries in (("Temurin", temurin), ("GraalVM", graal)):
+            summary = summaries.get(speed)
+            if summary is None:
+                continue
+            geo = summary.get("geomean_ratio")
+            pills.append(
+                '<span style="display:inline-block;padding:2px 10px;'
+                "border-radius:9999px;background:#f3f4f6;"
+                "border:1px solid #e5e7eb;font-weight:600;font-size:0.82rem;"
+                f'margin:2px 4px 2px 0">{xml_escape(runtime)} '
+                f"{xml_escape(speed)}: {fmt_ratio(geo)}</span>"
+            )
+    if not pills:
+        return ""
+    return "<p>" + "".join(pills) + "</p>"
+
+
+def _strat_summary_rows_html(
+    temurin: dict[str, dict], graal: dict[str, dict],
+) -> str:
+    """HTML rows for the speed-stratified summary table."""
+    rows = []
+    for speed in ("fast", "norm", "slow"):
+        for runtime, summaries in (("Temurin", temurin), ("GraalVM", graal)):
+            summary = summaries.get(speed)
+            if summary is None:
+                continue
+            cats = summary.get("category_geomeans") or {}
+            p10 = summary.get("p10_ratio")
+            p50 = summary.get("p50_ratio")
+            p90 = summary.get("p90_ratio")
+            rows.append(
+                "<tr>"
+                f"<td><code>{xml_escape(speed)}</code></td>"
+                f"<td>{xml_escape(runtime)}</td>"
+                f"<td class='num'>{summary.get('passed')}/"
+                f"{summary.get('total')}</td>"
+                f"<td class='num'>{fmt_ratio(summary.get('geomean_ratio'))}</td>"
+                f"<td class='num'>{fmt_log10(summary.get('log10_geomean_ratio'))}</td>"
+                f"<td class='num'>{fmt_ratio(p10)} / {fmt_ratio(p50)} / "
+                f"{fmt_ratio(p90)}</td>"
+                + "".join(
+                    f"<td class='num'>{fmt_ratio(cats.get(cat))}</td>"
+                    for cat in ("imaginary", "real", "shootout", "spectral")
+                )
+                + "</tr>"
+            )
+    return "".join(rows)
+
+
+def _strat_scaling_row_html(row: dict) -> str:
+    """One scaling-table HTML row with color-coded badges."""
+    amp = row["amplification"]
+    marginal = row["marginal_ratio"]
+    nat_scale = row["native_scale"]
+    jvm_scale = row["jvm_scale"]
+
+    def ratio_cell(cell: dict | None) -> str:
+        if not isinstance(cell, dict):
+            return "<td class='num'>—</td>"
+        ratio = cell.get("ratio")
+        txt = fmt_ratio(ratio) if isinstance(
+            ratio, (int, float)) else "—"
+        native = cell.get("native_ms")
+        jvm = cell.get("jvm_ms")
+        if (
+            isinstance(native, (int, float))
+            and isinstance(jvm, (int, float))
+        ):
+            return (
+                f"<td class='num' title='nat {native:.0f}ms, jvm {jvm:.0f}ms'>"
+                f"{txt}</td>"
+            )
+        return f"<td class='num'>{txt}</td>"
+
+    if isinstance(marginal, (int, float)):
+        if marginal <= 1.0:
+            badge = (
+                '<span style="background:#dcfce7;color:#166534;'
+                "padding:1px 8px;border-radius:9999px;font-weight:600\">"
+                f"{marginal:.2f}x</span>"
+            )
+        else:
+            badge = f"{marginal:.2f}x"
+        marginal_html = f"<td class='num'>{badge}</td>"
+    else:
+        marginal_html = "<td class='num'>—</td>"
+    if isinstance(amp, (int, float)):
+        if amp >= 1.5:
+            badge = (
+                '<span style="background:#fef3c7;color:#92400e;'
+                "padding:1px 8px;border-radius:9999px;font-weight:600\">"
+                f"{amp:.2f}x</span>"
+            )
+        else:
+            badge = f"{amp:.2f}x"
+        amp_html = f"<td class='num'>{badge}</td>"
+    else:
+        amp_html = "<td class='num'>—</td>"
+    nat_txt = f"{nat_scale:.2f}x" if isinstance(
+        nat_scale, (int, float)) else "—"
+    jvm_txt = f"{jvm_scale:.2f}x" if isinstance(
+        jvm_scale, (int, float)) else "—"
+    return (
+        f"<tr><td>{xml_escape(row['benchmark'])}</td>"
+        f"{ratio_cell(row['fast'])}"
+        f"{ratio_cell(row['norm'])}"
+        f"{ratio_cell(row['slow'])}"
+        f"<td class='num'>{nat_txt}</td>"
+        f"<td class='num'>{jvm_txt}</td>"
+        f"{amp_html}"
+        f"{marginal_html}</tr>"
+    )
+
+
+def render_nofib_stratified_html(snapshots: list[dict]) -> str:
+    """``NoFib Speed Stratification`` HTML card (``""`` when fast-only)."""
+    strat_snaps = _stratified_snapshots(snapshots)
+    if not strat_snaps:
+        return ""
+    latest = strat_snaps[-1]
+    temurin, graal = _snapshot_stratified_summaries(latest)
+    parts = [
+        "<h2>4b · NoFib speed stratification (fast / norm / slow)</h2>",
+        "<p>Temurin and GraalVM NoFib geomeans stratified by input-size "
+        "speed. <code>fast</code> is the canonical longitudinal slot; "
+        "<code>norm</code> / <code>slow</code> grow input sizes to cancel "
+        "cold-start effects (marginal <code>ΔJVM/ΔNat</code>) and expose "
+        "superlinear RTS/GC scaling.</p>",
+        _strat_pills_html(temurin, graal),
+        svg_nofib_stratified(temurin, graal),
+        "<table><tr><th>Speed</th><th>Runtime</th><th>Passed/Total</th>"
+        "<th>Geomean</th><th>log10</th><th>p10 / p50 / p90</th>"
+        "<th>imaginary</th><th>real</th><th>shootout</th>"
+        f"<th>spectral</th></tr>{_strat_summary_rows_html(temurin, graal)}"
+        "</table>",
+    ]
+    speeds_present = [s for s in ("fast", "norm", "slow") if s in temurin]
+    if len(speeds_present) >= 2:
+        rows = _stratified_scaling_rows(
+            temurin.get("fast", {}).get("benchmarks") or {},
+            temurin.get("norm", {}).get("benchmarks") or {},
+            temurin.get("slow", {}).get("benchmarks") or {},
+        )
+        sub_native = [
+            r for r in rows
+            if r["marginal_ratio"] is not None
+            and r["marginal_ratio"] <= 1.0
+        ]
+        superlinear = [
+            r for r in rows
+            if r["amplification"] is not None
+            and r["amplification"] >= 1.5
+        ]
+
+        def scaling_table(title: str, table_rows: list[dict],
+                          open: bool = False) -> str:
+            body = "".join(_strat_scaling_row_html(r) for r in table_rows)
+            tag = '<details class="fold-section" open>' if open else \
+                '<details class="fold-section">'
+            return (
+                f"{tag}<summary>{xml_escape(title)} "
+                f"({len(table_rows)})</summary>"
+                "<table><tr><th>Benchmark</th><th>R_fast</th><th>R_norm</th>"
+                "<th>R_slow</th><th>Nat Scale</th><th>JVM Scale</th>"
+                "<th>Amp</th><th>Marginal ΔJVM/ΔNat</th></tr>"
+                f"{body}</table></details>"
+            )
+
+        parts.append(
+            scaling_table("All paired multi-speed benchmarks", rows,
+                          open=True)
+        )
+        parts.append(
+            scaling_table(
+                "Sub-native ΔJVM/ΔNat ≤ 1.0x (JVM beats or matches native "
+                "once cold startup cancels)",
+                sub_native,
+            )
+        )
+        parts.append(
+            scaling_table("Superlinear Amp ≥ 1.5x (RTS/GC/heap bottlenecks "
+                          "masked at fast)",
+                          superlinear)
+        )
+    return "\n".join(p for p in parts if p)
+
+
 def _ab_entry_crashed_cells(entry: dict) -> list[str]:
     """Sorted union of crashed/dropped cells across an A/B entry.
 
@@ -6309,6 +7140,9 @@ def render_html(history: dict) -> str:
     nofib_html = render_nofib_unified_html(snapshots)
     if nofib_html:
         parts.append(nofib_html)
+    strat_html = render_nofib_stratified_html(snapshots)
+    if strat_html:
+        parts.append(strat_html)
     ab_html = render_ab_html(history.get("ab_experiments") or [])
     if ab_html:
         parts.append(ab_html)
@@ -6584,6 +7418,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ingest-bench-json", type=Path, action="append", default=[])
     parser.add_argument("--ingest-nofib-json", type=Path, default=None)
     parser.add_argument("--ingest-graal-nofib-json", type=Path, default=None)
+    parser.add_argument("--ingest-nofib-norm-json", type=Path, default=None,
+                        help="ingest Temurin norm-speed NoFib JSON into "
+                        "snapshot['nofib_norm_summary']")
+    parser.add_argument("--ingest-nofib-slow-json", type=Path, default=None,
+                        help="ingest Temurin slow-speed NoFib JSON into "
+                        "snapshot['nofib_slow_summary']")
+    parser.add_argument("--ingest-graal-nofib-norm-json", type=Path,
+                        default=None,
+                        help="ingest GraalVM norm-speed NoFib JSON into "
+                        "snapshot['graal_nofib_norm_summary']")
+    parser.add_argument("--ingest-graal-nofib-slow-json", type=Path,
+                        default=None,
+                        help="ingest GraalVM slow-speed NoFib JSON into "
+                        "snapshot['graal_nofib_slow_summary']")
     parser.add_argument("--ingest-clr-bench-json", type=Path, action="append",
                         default=[],
                         help="ingest CoreCLR 10 (RyuJIT) campaign JSON "
@@ -6911,6 +7759,15 @@ def main(argv: list[str] | None = None) -> int:
             snapshot["nofib_summary"] = existing["nofib_summary"]
         if existing is not None and "graal_nofib_summary" in existing:
             snapshot["graal_nofib_summary"] = existing["graal_nofib_summary"]
+        # Stratified speed slots survive bench rebuilds untouched, exactly
+        # like the canonical fast slots above.
+        if existing is not None:
+            for _speed_slot in (
+                    "nofib_norm_summary", "nofib_slow_summary",
+                    "graal_nofib_norm_summary",
+                    "graal_nofib_slow_summary"):
+                if _speed_slot in existing and _speed_slot not in snapshot:
+                    snapshot[_speed_slot] = existing[_speed_slot]
         is_new_wave_snapshot = (
             existing is None
             and bool(history.get("snapshots"))
@@ -7247,6 +8104,74 @@ def main(argv: list[str] | None = None) -> int:
         try:
             attach_graal_nofib(
                 snapshot, graal_nofib_data,
+                allow_cross_host=args.allow_cross_host)
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        history["snapshots"] = sorted(
+            history["snapshots"],
+            key=lambda s: (s.get("timestamp", ""), s.get("id", "")),
+        )
+        did_ingest = True
+
+    for _strat_flag, _strat_path, _strat_speed, _strat_variant in (
+        ("--ingest-nofib-norm-json", args.ingest_nofib_norm_json,
+         "norm", "temurin"),
+        ("--ingest-nofib-slow-json", args.ingest_nofib_slow_json,
+         "slow", "temurin"),
+        ("--ingest-graal-nofib-norm-json",
+         args.ingest_graal_nofib_norm_json, "norm", "graal"),
+        ("--ingest-graal-nofib-slow-json",
+         args.ingest_graal_nofib_slow_json, "slow", "graal"),
+    ):
+        if _strat_path is None:
+            continue
+        target_id = args.nofib_into or args.id
+        if target_id is None:
+            if not history.get("snapshots"):
+                print(
+                    f"perf_dashboard: {_strat_flag} requires --id, "
+                    "--nofib-into, or a non-empty history",
+                    file=sys.stderr,
+                )
+                return 2
+            target_id = history["snapshots"][-1]["id"]
+        snapshot = next(
+            (s for s in history.get("snapshots", []) if s.get("id") == target_id),
+            None,
+        )
+        if snapshot is None:
+            print(
+                f"perf_dashboard: no snapshot {target_id!r} for "
+                f"{_strat_flag[2:]} ingest",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            _strat_data = load_nofib_json(_strat_path)
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            return 2
+        if (
+            _is_longitudinal_wave_id(target_id)
+            and not args.allow_cross_host
+            and not snapshot.get("host")
+        ):
+            nofib_host = _extract_nofib_host(_strat_data)
+            expected_host = _canonical_wave_host(history, exclude_id=target_id)
+            if expected_host and nofib_host and nofib_host != expected_host:
+                print(
+                    "perf_dashboard: refusing cross-host longitudinal NoFib "
+                    f"ingest: nofib host {nofib_host!r} != expected wave "
+                    f"host {expected_host!r} (pass --allow-cross-host to "
+                    "override)",
+                    file=sys.stderr,
+                )
+                return 2
+        try:
+            attach_nofib_speed(
+                snapshot, _strat_data, speed=_strat_speed,
+                variant=_strat_variant,
                 allow_cross_host=args.allow_cross_host)
         except ValueError as exc:
             print(f"{exc}", file=sys.stderr)
