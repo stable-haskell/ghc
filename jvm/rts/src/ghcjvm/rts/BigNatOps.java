@@ -39,6 +39,8 @@ public final class BigNatOps {
    * side reaches this size (and whose shorter side has at least two limbs)
    * use {@link #mulLimbsKaratsuba}; everything smaller uses the schoolbook
    * engine. Both legs are pure {@code long[]} (zero {@code BigInteger}).
+   * W69: probed 24 (mul24 at 761ns Karatsuba vs 728ns schoolbook on
+   * aarch64-darwin-4) — schoolbook wins below 32, threshold stands.
    */
   private static final int KARATSUBA_THRESHOLD = 32;
 
@@ -65,15 +67,26 @@ public final class BigNatOps {
    * schoolbook/Karatsuba/Toom-3/Knuth-D/D&amp;C legs. The 1..16-limb (and
    * every {@code < 32}-limb) zero-alloc fast paths stay 100% intact, so
    * {@code integer-divmod} and {@code tail-sum:integer-tail} have zero
-   * regression; only shapes with {@code max(nA, nB) >= 32} (mul/sqr, both
-   * sides {@code >= 16}), {@code nDen >= 32 && nNum >= nDen} (quot/rem),
-   * and {@code mn >= 32} (powMod) take the {@link BigInteger} leg
-   * (show uses {@link #BIGINTEGER_SHOW_CROSSOVER}). 100% pure JDK ({@link #toBigInteger} /
+   * regression; only shapes with {@code max(nA, nB) >= 64} (mul, both
+   * sides {@code >= 16}), {@code max(nA, nB) >= 32} (sqr), {@code nDen >= 32
+   * && nNum >= nDen && nNum > 64} (quot/rem, plus the O(n) same-length
+   * leg at any size), and {@code mn >= 32} (powMod) take the {@link
+   * BigInteger} leg (show uses {@link #BIGINTEGER_SHOW_CROSSOVER}). 100%
+   * pure JDK ({@link #toBigInteger} /
    * {@link #fromBigInteger} below), zero {@code libgmp}/native FFI
    * (INV-FFI-001).
    */
-  private static final int BIGINTEGER_MUL_CROSSOVER = 32;
+  private static final int BIGINTEGER_MUL_CROSSOVER = 64;
   private static final int BIGINTEGER_MUL_MIN_BOTH = 16;
+  /**
+   * W69: pure-JDK {@link BigInteger} crossover for squares. The pure-limb
+   * square stays on schoolbook at every size (no Karatsuba/Toom-3 square
+   * leg), so squares ride {@link BigInteger} from 32 limbs while general
+   * multiplies use the pure Karatsuba leg in 32..63 (measured mul32 at
+   * 1247ns pure vs 1903ns BigInteger and sqr32 at 4747ns pure vs ~1900ns
+   * BigInteger on aarch64-darwin-4).
+   */
+  private static final int BIGINTEGER_SQR_CROSSOVER = 32;
   private static final int BIGINTEGER_QUOTREM_CROSSOVER = 32;
   private static final int BIGINTEGER_POWMOD_CROSSOVER = 32;
   /**
@@ -2504,9 +2517,10 @@ public final class BigNatOps {
       f.r[0] = pack(p, p.length);
       return true;
     }
-    // W28F: >= 32-limb BigInteger crossover on raw counts (both >= 16):
-    // skip the limbsOf staging copies and go straight through the
-    // endian-exact conversion. < 32 limbs fall through to pure limbs.
+    // W28F (W69: >= 64 limbs): BigInteger crossover on raw counts
+    // (both >= 16): skip the limbsOf staging copies and go straight
+    // through the endian-exact conversion. Smaller shapes fall through
+    // to pure limbs (Karatsuba in 32..63).
     if (Math.max(rn, sn) >= BIGINTEGER_MUL_CROSSOVER
         && Math.min(rn, sn) >= BIGINTEGER_MUL_MIN_BOTH) {
       f.r[0] = fromBigInteger(toBigInteger(av).multiply(toBigInteger(bv)));
@@ -2571,7 +2585,7 @@ public final class BigNatOps {
       return true;
     }
     // W28F: >= 32-limb square crossover on the raw count (no staging copy).
-    if (rn >= BIGINTEGER_MUL_CROSSOVER) {
+    if (rn >= BIGINTEGER_SQR_CROSSOVER) {
       BigInteger v = toBigInteger(av);
       f.r[0] = fromBigInteger(v.multiply(v));
       return true;
@@ -2637,9 +2651,11 @@ public final class BigNatOps {
     if (alen == 0 || blen == 0) {
       return new long[0];
     }
-    // W28F: >= 32-limb BigInteger crossover (both sides >= 16): C2/Graal
-    // intrinsified multiply beats Karatsuba/Toom-3 here. Smaller shapes stay
-    // 100% on the pure-limb legs above (1..16 fast paths intact).
+    // W28F (W69: >= 64 limbs): BigInteger crossover on raw counts
+    // (both sides >= 16): C2/Graal-intrinsified multiply beats Toom-3 here
+    // while 32..63-limb shapes stay on the pure Karatsuba leg (measured
+    // mul32 pure 1247ns vs BigInteger 1903ns on aarch64-darwin-4).
+    // Smaller shapes stay 100% on the pure-limb legs (1..16 fast paths intact).
     if (Math.max(alen, blen) >= BIGINTEGER_MUL_CROSSOVER
         && Math.min(alen, blen) >= BIGINTEGER_MUL_MIN_BOTH) {
       return bigIntegerToLimbs(
@@ -2757,7 +2773,7 @@ public final class BigNatOps {
     }
     // W28F: >= 32-limb square crossover (square is max == min >= 32, so the
     // both-sides->= 16 gate holds automatically). 1..16 fast paths intact.
-    if (alen >= BIGINTEGER_MUL_CROSSOVER) {
+    if (alen >= BIGINTEGER_SQR_CROSSOVER) {
       BigInteger v = limbsToBigInteger(a, alen);
       return bigIntegerToLimbs(v.multiply(v));
     }
@@ -3775,18 +3791,11 @@ public final class BigNatOps {
       return new long[][]{
           Arrays.copyOf(q, qn), rem == 0L ? new long[0] : new long[]{rem}};
     }
-    // W28F: >= 32-limb denominator (with nNum >= nDen) crossover to the
-    // C2/Graal-intrinsified Burnikel-Ziegler divideAndRemainder. 1-limb
-    // divisors stay on the hardware quot128 scan above (so a 64-limb
-    // dividend by 10^18 never enters slow multi-limb Knuth D); < 32-limb
-    // denominators stay on the limb-direct Knuth D below.
-    if (vn >= BIGINTEGER_QUOTREM_CROSSOVER && un >= vn) {
-      BigInteger[] qr = limbsToBigInteger(u, un).divideAndRemainder(limbsToBigInteger(v, vn));
-      return new long[][]{bigIntegerToLimbs(qr[0]), bigIntegerToLimbs(qr[1])};
-    }
-    // Wave 33N: same-limb-count unsigned division (un == vn >= 2) always yields
-    // a single 64-bit unsigned quotient word q0; compute directly in 64-bit
-    // limbs via quot128 + unsignedMultiplyHigh without base-2^32 array explosion.
+    // Wave 33N (W69: hoisted before the BigInteger leg): same-limb-count
+    // unsigned division (un == vn >= 2) always yields a single 64-bit
+    // unsigned quotient word q0; compute directly in 64-bit limbs via
+    // quot128 + unsignedMultiplyHigh without base-2^32 array explosion
+    // and without BigInteger conversions at any size (O(un) work).
     if (un == vn) {
       long[] rem = new long[un];
       long q0 = divSameLenInto(u, v, un, rem);
@@ -3797,6 +3806,19 @@ public final class BigNatOps {
       return new long[][]{
           q0 == 0L ? new long[0] : new long[]{q0},
           rEff == 0 ? new long[0] : (rEff == un ? rem : Arrays.copyOf(rem, rEff))};
+    }
+    // W28F: >= 32-limb denominator (with nNum >= nDen) crossover to the
+    // C2/Graal-intrinsified Burnikel-Ziegler divideAndRemainder. 1-limb
+    // divisors stay on the hardware quot128 scan above (so a 64-limb
+    // dividend by 10^18 never enters slow multi-limb Knuth D); < 32-limb
+    // denominators stay on the limb-direct Knuth D below.
+    // W69: dividends of at most 64 limbs also stay on the limb-direct
+    // Knuth D (measured 64x32 at 9.5us pure vs 14.9us BigInteger on
+    // aarch64-darwin-4; the pure O(m*n) base-2^32 loop wins while its
+    // digit work stays small, and only larger dividends ride BigInteger).
+    if (vn >= BIGINTEGER_QUOTREM_CROSSOVER && un > 64 && un >= vn) {
+      BigInteger[] qr = limbsToBigInteger(u, un).divideAndRemainder(limbsToBigInteger(v, vn));
+      return new long[][]{bigIntegerToLimbs(qr[0]), bigIntegerToLimbs(qr[1])};
     }
     // General multi-limb divisor: explode to base-2^32 digits (little-endian,
     // values held in long lanes so every product below 2^64 is exact).

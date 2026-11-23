@@ -331,6 +331,29 @@ public final class Fiber implements Stack {
    */
   int syncCatchHint = -1;
   /**
+   * W69: post-push {@code rsp} of the newest pushed {@code CatchFrame}, or
+   * {@link Integer#MAX_VALUE} when none is known. Set unconditionally on
+   * every catch push in {@link #pushInfo} (even when the side-stack record
+   * is skipped); removals never touch it. A stale-high value can only name
+   * a dead frame (pushes strictly grow {@code rsp}, so a live catch pushed
+   * later sits strictly higher), hence fails the slot-identity validation
+   * in {@link #tryUnwindZeroUpdateFast} and takes the exact slow path.
+   * Reset in {@link #clearSpecials} (bank identity change). An int pins no
+   * heap reference (INV-HEAP-002).
+   */
+  int topCatchRsp = Integer.MAX_VALUE;
+  /**
+   * W69: post-push {@code rsp} of the newest pushed {@code ThunkUpdate}, or
+   * {@link Integer#MIN_VALUE} when none is known. Set unconditionally on
+   * every update push in {@link #pushInfo}: the new push sits strictly above
+   * every live frame, so this always dominates every live update's depth
+   * (stale-low is impossible; stale-high only names dead frames and fails
+   * validation). Together with {@link #topCatchRsp} this proves the O(1)
+   * zero-update verdict in {@link #tryUnwindZeroUpdateFast}. Reset in
+   * {@link #clearSpecials}. An int pins no heap reference (INV-HEAP-002).
+   */
+  int topUpdateRsp = Integer.MIN_VALUE;
+  /**
    * W17-4 observability: number of bulk-skip jumps executed by {@link
    * #unwindRangeFast} on this fiber. Nonzero proves the range-unwind fast
    * path engaged (a frame-by-frame unwind never touches this). Package
@@ -338,6 +361,15 @@ public final class Fiber implements Stack {
    * semantic root.
    */
   long unwindFastJumps;
+  /**
+   * W69 observability: number of raises consumed by {@link
+   * #tryUnwindZeroUpdateFast} with the handler reached (zero live {@code
+   * ThunkUpdate} frames above the nearest {@code CatchFrame}, only {@code
+   * MaskFrame} restores plus default-frame bulk skips on the way). Package
+   * visible for the Wave 69 audit test; single-carrier only, never a
+   * semantic root.
+   */
+  long unwindZeroUpdateFast;
   /**
    * W17-4 pooled reusable root {@link StmTxn} (fiber-private). A committed
    * or aborted root transaction is reset and stashed here by {@link
@@ -1373,6 +1405,22 @@ public final class Fiber implements Stack {
       rhw = p;
     }
     framesPushed++;
+    // W69: O(1) gate tops. Unconditional on side-stack recording: the new
+    // push sits strictly above every live frame, so topCatchRsp always names
+    // the newest catch push and topUpdateRsp always dominates every live
+    // update's depth (see tryUnwindZeroUpdateFast for the exactness proof).
+    // One byte-compare on the normal-frame trajectory (predicted not-taken);
+    // all catch/update installs funnel through here (pushContinuation
+    // rejects specials in checking mode; no direct rs install ever places
+    // a CatchFrame or ThunkUpdate frame), the same funnel the side stack
+    // itself trusts.
+    if (i.unwindKind != Info.UNWIND_NORMAL) {
+      if (i.unwindKind == Info.UNWIND_CATCH) {
+        topCatchRsp = p;
+      } else if (i == ThunkUpdate.frame()) {
+        topUpdateRsp = p;
+      }
+    }
     // Wave 29AD: a non-catch special pushed with no catch recorded anywhere
     // is a proven no-op inside noteSpecialPushSlow (the Wave 29T prefix
     // returns before any store), so skip the call: every pushInfo caller on
@@ -1854,6 +1902,11 @@ public final class Fiber implements Stack {
       specialTop = 0;
     }
     lowestCatchRsp = Integer.MAX_VALUE;
+    // W69: rsp-relative tops belong to the old bank and must not validate
+    // against the new one (same rsp values could otherwise alias a live
+    // catch/update and fake the O(1) verdict).
+    topCatchRsp = Integer.MAX_VALUE;
+    topUpdateRsp = Integer.MIN_VALUE;
   }
 
   /**
@@ -2840,6 +2893,16 @@ public final class Fiber implements Stack {
       lowestCatchRsp = Integer.MAX_VALUE;
       return Abi.RAISE;
     }
+    // W69: O(1)-decision direct unwind (unbudgeted outline, so the prefix
+    // stays under budget): when the tracked nearest catch is live and no
+    // live ThunkUpdate sits above it, consume straight to the handler with
+    // only inline MaskFrame restores plus default-frame bulk skips. Declines
+    // (MIN_VALUE) with the stack untouched on any doubt; the exact scan +
+    // walk below then run unchanged.
+    int direct = tryUnwindZeroUpdateFast();
+    if (direct != Integer.MIN_VALUE) {
+      return direct;
+    }
     // The low > rsp case already returned above, so a missing handler here
     // needs no bound repair: the trimmed top above is already written back.
     int idx = top - 1;
@@ -2871,6 +2934,188 @@ public final class Fiber implements Stack {
       return Abi.RAISE;
     }
     return unwindRangeFastWalk();
+  }
+
+  /**
+   * W69 O(1)-decision direct unwind to the nearest {@code CatchFrame} when
+   * zero live {@code ThunkUpdate} frames sit above it. Unbudgeted outline
+   * (called from {@link #unwindRangeFast}, so the prefix stays under
+   * HotSpot C2 {@code FreqInlineSize}).
+   *
+   * <p>Decision ({@code O(1)}: four field loads, two slot loads, no scan):
+   * {@link #topCatchRsp} names the newest catch push and {@link
+   * #topUpdateRsp} dominates every live update's depth (both maintained in
+   * {@link #pushInfo}, where every catch/update install funnels — the same
+   * funnel the side stack itself trusts). The verdict is proven, not
+   * heuristic:
+   * <ul>
+   *   <li>Nearest: every catch push sets {@code topCatchRsp} to its own
+   *   post-push {@code rsp}, so any live catch above the tracked one would
+   *   have moved the field higher. Slot-identity validation ({@code
+   *   rs[tc-1]} still holds a {@code UNWIND_CATCH} frame) proves the tracked
+   *   catch itself is live; stale-high values fail it and decline.</li>
+   *   <li>Zero updates: a live update above the catch was pushed after the
+   *   catch (higher on the stack, hence a strictly greater post-push {@code
+   *   rsp}), and its push set {@code topUpdateRsp} to at least that depth
+   *   (later pushes only move the field to strictly greater depths while
+   *   the update lives, since pushes grow the stack; stale-low is
+   *   impossible). So {@code topUpdateRsp <= topCatchRsp} proves no live
+   *   update sits above the catch, and {@code ThunkUpdate} blackhole-revert
+   *   effects are vacuously exact (INV-STACK-002).</li>
+   * </ul>
+   *
+   * <p>Consume loop: bulk-skip default frames into the next special (one
+   * {@link #clearRefs} range, exactly like {@link #unwindRangeFastWalk}),
+   * pop live {@code MaskFrame}s inline (the exact {@link MaskFrame#unwind}
+   * effect on locals, INV-HEAP-002 nulling included, so {@code MaskState}
+   * restoration stays 100% exact per INV-RTS-002), drop slot-stale entries,
+   * and stop with the handler on top for the dispatcher loop. Any live
+   * non-mask, non-catch special (including any live update, which the
+   * verdict above rules out), any geometry doubt, an armed async delivery,
+   * or a catch entry that is not the tracked one writes back the
+   * well-formed partial state and declines ({@link Integer#MIN_VALUE}) so
+   * the exact scan + walk run instead. The shared tail (one write-back, one
+   * bound repair, at most one causal truncate) mirrors {@link
+   * #unwindRangeFastWalk} exactly.
+   *
+   * @return {@link Abi#RAISE} with the handler on top for the dispatcher
+   *   loop, or {@link Integer#MIN_VALUE} when declined.
+   */
+  /**
+   * W69 kill-switch for {@link #tryUnwindZeroUpdateFast} (paired before/after
+   * microbenchmarks only): when set via {@link #setZeroUpdateFastDisabled},
+   * the probe always declines and every raise takes the exact pre-W69 scan +
+   * walk. Precedent: {@code StmTxn.setRetainLogForInspection}.
+   */
+  private static volatile boolean zeroUpdateFastDisabled = false;
+
+  /** Test/benchmark hook for {@link #zeroUpdateFastDisabled} (same package). */
+  static void setZeroUpdateFastDisabled(boolean disabled) {
+    zeroUpdateFastDisabled = disabled;
+  }
+
+  private int tryUnwindZeroUpdateFast() {
+    if (zeroUpdateFastDisabled) {
+      return Integer.MIN_VALUE;
+    }
+    int tc = topCatchRsp;
+    if (tc == Integer.MAX_VALUE || topUpdateRsp > tc) {
+      return Integer.MIN_VALUE;
+    }
+    int curRsp = rsp;
+    int curWsp = wsp;
+    int top = specialTop;
+    if (tc > curRsp || top <= 0) {
+      return Integer.MIN_VALUE;
+    }
+    Object[] refs = rs;
+    Object slot = refs[tc - 1];
+    if (!(slot instanceof Info)) {
+      return Integer.MIN_VALUE;
+    }
+    Info handler = (Info) slot;
+    if (handler.unwindKind != Info.UNWIND_CATCH) {
+      return Integer.MIN_VALUE;
+    }
+    Info catchDirect = CatchFrame.frame();
+    Info catchCompiled = CatchFrame.compiledFrame();
+    if (handler != catchDirect && handler != catchCompiled) {
+      return Integer.MIN_VALUE;
+    }
+    int[] sRsp = specialRsp;
+    int[] sWsp = specialWsp;
+    Info[] sInfo = specialInfo;
+    long[] wsl = ws;
+    Info maskFrame = MaskFrame.frame();
+    for (;;) {
+      if (deliveringAsync) {
+        break;
+      }
+      if (curRsp == 0 || top <= 0) {
+        break;
+      }
+      int idx = top - 1;
+      int targetRsp = sRsp[idx];
+      int targetWsp = sWsp[idx];
+      Info target = sInfo[idx];
+      if (target == null
+          || targetRsp <= 0
+          || targetRsp > curRsp
+          || targetWsp > curWsp) {
+        break;
+      }
+      if (refs[targetRsp - 1] != target) {
+        // Stale entry (frame popped, slot reused by a default frame):
+        // drop it and continue from the next entry down.
+        sInfo[idx] = null;
+        top = idx;
+        continue;
+      }
+      if (target == catchDirect || target == catchCompiled) {
+        if (targetRsp != tc) {
+          // A live catch that is not the tracked nearest: the funnel
+          // invariant misfired. Fall back to the exact scan + walk, which
+          // stop at this (actually nearest) handler correctly.
+          rsp = curRsp;
+          wsp = curWsp;
+          specialTop = top;
+          return Integer.MIN_VALUE;
+        }
+        if (targetRsp < curRsp) {
+          // Default-unwind frames above the handler: bulk-skip them, then
+          // stop with the handler on top for the dispatcher loop.
+          clearRefs(refs, targetRsp, curRsp);
+          curRsp = targetRsp;
+          curWsp = targetWsp;
+          unwindFastJumps++;
+        }
+        unwindZeroUpdateFast++;
+        break;
+      }
+      if (targetRsp < curRsp) {
+        // Default-unwind frames above the special: bulk-skip them, exactly
+        // like the walk (word slots hold no references; the reference range
+        // is nulled exactly like per-slot popR, INV-HEAP-002).
+        clearRefs(refs, targetRsp, curRsp);
+        curRsp = targetRsp;
+        curWsp = targetWsp;
+        unwindFastJumps++;
+      }
+      if (target == maskFrame && targetWsp > 0) {
+        // Zero-call inline MaskFrame pop: exactly MaskFrame.unwind on
+        // locals (popR nulls the Info slot with causal truncation deferred
+        // to the tail; popW restores the mask).
+        sInfo[idx] = null;
+        top = idx;
+        refs[targetRsp - 1] = null;
+        curRsp = targetRsp - 1;
+        curWsp = targetWsp - 1;
+        mask = (int) wsl[curWsp];
+        continue;
+      }
+      // A live non-mask, non-catch special (a malformed MaskFrame, an
+      // AtomicallyFrame, a PromptFrame, or any live update, which the O(1)
+      // verdict above rules out): leave the well-formed remainder to the
+      // exact scan + walk. The entry stays recorded so the walk re-resolves
+      // it exactly as if this probe never ran.
+      rsp = curRsp;
+      wsp = curWsp;
+      specialTop = top;
+      return Integer.MIN_VALUE;
+    }
+    // Shared RAISE tail, mirroring unwindRangeFastWalk exactly: one
+    // write-back, one bound repair (exactly the trimSpecials post-state),
+    // and at most one causal truncate (only when pops lowered the stack).
+    if (curRsp != rsp) {
+      truncateCausalToRsp(committedR + curRsp);
+    }
+    specialTop = top;
+    rsp = curRsp;
+    wsp = curWsp;
+    if (top == 0 || lowestCatchRsp > curRsp) {
+      lowestCatchRsp = Integer.MAX_VALUE;
+    }
+    return Abi.RAISE;
   }
 
   /**
