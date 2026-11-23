@@ -322,7 +322,7 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (out != null) {
         return out;
       }
-      out = tryCaseFloat(ctx, cur);
+      out = tryCaseFloat(ctx, c, cur);
       if (out != null) {
         return out;
       }
@@ -483,7 +483,7 @@ public final class ConstructorSpecializePass implements JstgPass {
    * no inner-arm binder captures a variable free in the outer arms, and
    * the copy budget holds.
    */
-  private Expr tryCaseFloat(OptCtx ctx, CaseE outer) {
+  private Expr tryCaseFloat(OptCtx ctx, Ctx c, CaseE outer) {
     if (!(outer.scrut() instanceof CaseE inner) || !isAlgCase(inner)) {
       return null;
     }
@@ -515,7 +515,8 @@ public final class ConstructorSpecializePass implements JstgPass {
       return null;
     }
     List<Alt> arms = new ArrayList<>();
-    for (Alt a : inner.alts()) {
+    for (int armIdx = 0; armIdx < inner.alts().size(); armIdx++) {
+      Alt a = inner.alts().get(armIdx);
       Set<String> armBinds = new HashSet<>();
       for (Binder bd : a.binders()) {
         armBinds.add(bd.id().key());
@@ -532,18 +533,44 @@ public final class ConstructorSpecializePass implements JstgPass {
       if (captures) {
         return null;
       }
-      List<Alt> copies = new ArrayList<>();
-      for (Alt q : outer.alts()) {
-        copies.add(new Alt(q.c(), q.con(), q.lit(), q.binders(), q.rhs()));
+      Expr pushed = armIdx == 0
+          ? new CaseE(a.rhs(), outer.binder(), outer.altType(), outer.alts())
+          : freshenPushedCase(c, a.rhs(), outer);
+      if (pushed == null) {
+        return null;
       }
-      Expr pushed = new CaseE(a.rhs(), outer.binder(), outer.altType(),
-          List.copyOf(copies));
       arms.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), pushed));
     }
     ctx.recordMatch(NAME, CASE_FLOAT);
     ctx.recordRewrite(NAME, CASE_FLOAT);
     return new CaseE(inner.scrut(), inner.binder(), inner.altType(),
         List.copyOf(arms));
+  }
+
+  private Expr freshenPushedCase(Ctx c, Expr newScrut, CaseE outer) {
+    Map<String, Ident> inner = new HashMap<>();
+    Binder nb = freshBinder(c, inner, outer.binder());
+    if (nb == null) {
+      return null;
+    }
+    List<Alt> alts = new ArrayList<>();
+    for (Alt q : outer.alts()) {
+      Map<String, Ident> altScope = new HashMap<>(inner);
+      List<Binder> binders = new ArrayList<>();
+      for (Binder bd : q.binders()) {
+        Binder f = freshBinder(c, altScope, bd);
+        if (f == null) {
+          return null;
+        }
+        binders.add(f);
+      }
+      Expr rhs = freshenExpr(c, q.rhs(), altScope);
+      if (rhs == null) {
+        return null;
+      }
+      alts.add(new Alt(q.c(), q.con(), q.lit(), List.copyOf(binders), rhs));
+    }
+    return new CaseE(newScrut, nb, outer.altType(), List.copyOf(alts));
   }
 
   /**
