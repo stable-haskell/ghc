@@ -104,6 +104,8 @@ absHeap (-21) = Right HT_Struct
 absHeap (-22) = Right HT_Array
 absHeap (-16) = Right HT_Func
 absHeap (-13) = Right HT_NoFunc
+absHeap (-17) = Right HT_Extern
+absHeap (-14) = Right HT_NoExtern
 absHeap v = Left ("unknown abstract heap type: " ++ show v)
 
 pValType :: ByteString -> Off -> Either String (ValType, Off)
@@ -412,6 +414,8 @@ pGc bs o = do
       | sub == gcRefI31 = Right (I_RefI31, o')
       | sub == gcI31GetS = Right (I_I31GetS, o')
       | sub == gcI31GetU = Right (I_I31GetU, o')
+      | sub == gcAnyConvertExtern = Right (I_AnyConvertExtern, o')
+      | sub == gcExternConvertAny = Right (I_ExternConvertAny, o')
       | otherwise = Left ("unsupported GC sub-opcode: " ++ show sub)
     pRef con defNull o' = do
       (rt, o'') <- pRefFlex defNull bs o'

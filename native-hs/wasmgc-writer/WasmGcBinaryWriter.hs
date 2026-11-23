@@ -209,6 +209,8 @@ absByte HT_Struct = 0x6B
 absByte HT_Array = 0x6A
 absByte HT_Func = 0x70
 absByte HT_NoFunc = 0x73
+absByte HT_Extern = 0x6F
+absByte HT_NoExtern = 0x72
 absByte (HT_Var _) = 0x6E -- unreachable: concrete handled by callers
 
 -- | Block type: empty=0x40, value type as-is, type index as s33.
@@ -426,6 +428,8 @@ encInstr (I_ArrayGetS t) = [0xFB] ++ L.encodeU32 gcArrayGetS ++ L.encodeU32 t
 encInstr (I_ArrayGetU t) = [0xFB] ++ L.encodeU32 gcArrayGetU ++ L.encodeU32 t
 encInstr (I_ArraySet t) = [0xFB] ++ L.encodeU32 gcArraySet ++ L.encodeU32 t
 encInstr I_ArrayLen = [0xFB] ++ L.encodeU32 gcArrayLen
+encInstr I_AnyConvertExtern = [0xFB] ++ L.encodeU32 gcAnyConvertExtern
+encInstr I_ExternConvertAny = [0xFB] ++ L.encodeU32 gcExternConvertAny
 encInstr (I_RefTest rt) =
   [0xFB]
     ++ L.encodeU32 (if rtNullable rt then gcRefTestNull else gcRefTest)

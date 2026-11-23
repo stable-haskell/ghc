@@ -27,8 +27,9 @@
 --   label stack, using GC subtyping: concrete @t@ is a subtype of
 --   @s@ when equal or when @s@ is in the transitive declared
 --   supertypes; struct\/array\/i31 are below eq below any; nofunc is
---   below func; concrete struct\/array types sit below their abstract
---   heads; func is its own hierarchy (never below any); a non-null
+--   below func; noextern is below extern; concrete struct\/array
+--   types sit below their abstract heads; func and extern are
+--   disjoint hierarchies (neither below any); a non-null
 --   reference is below its nullable counterpart;
 -- * @struct.set@\/@array.set@ require a mutable field (and fail
 --   otherwise); @struct.get_s@\/@get_u@\/@array.get_s@\/@get_u@
@@ -179,6 +180,8 @@ absHeap (-21) = Right HT_Struct
 absHeap (-22) = Right HT_Array
 absHeap (-16) = Right HT_Func
 absHeap (-13) = Right HT_NoFunc
+absHeap (-17) = Right HT_Extern
+absHeap (-14) = Right HT_NoExtern
 absHeap v = Left ("unknown abstract heap type: " ++ show v)
 
 -- | Parse a value type.
@@ -530,6 +533,8 @@ pGc bs o = do
       | sub == gcRefI31 = Right (I_RefI31, o')
       | sub == gcI31GetS = Right (I_I31GetS, o')
       | sub == gcI31GetU = Right (I_I31GetU, o')
+      | sub == gcAnyConvertExtern = Right (I_AnyConvertExtern, o')
+      | sub == gcExternConvertAny = Right (I_ExternConvertAny, o')
       | otherwise = Left ("unsupported GC sub-opcode: " ++ show sub)
 
 -- ---------------------------------------------------------------------------
@@ -883,8 +888,9 @@ refSub cx r1 r2 =
 
 -- | Heap subtyping over the rec-group-aware declared-supertype closure
 -- plus the abstract lattice (struct\/array\/i31 below eq below any;
--- nofunc below func; concrete struct\/array types below their
--- abstract heads; func is its own hierarchy).
+-- nofunc below func; noextern below extern; concrete struct\/array
+-- types below their abstract heads; func and extern are disjoint
+-- hierarchies, neither below any).
 heapSub :: Ctx -> HeapType -> HeapType -> Bool
 heapSub _ a b | a == b = True
 heapSub cx (HT_Var t) (HT_Var s) = s `elem` declaredSupers cx t
@@ -902,6 +908,7 @@ heapSub _ HT_I31 HT_Eq = True
 heapSub _ HT_I31 HT_Any = True
 heapSub _ HT_Eq HT_Any = True
 heapSub _ HT_NoFunc HT_Func = True
+heapSub _ HT_NoExtern HT_Extern = True
 heapSub _ _ _ = False
 
 -- | 'Nothing' (unknown, from dead code) matches any expected type.
@@ -1234,6 +1241,16 @@ checkInstr cx _ st I_I31GetS = do
 checkInstr cx _ st I_I31GetU = do
   (_, st1) <- popRefOp cx "i31.get_u" (\r -> heapSub cx (rtHeap r) HT_I31) st
   Right (sPush VT_I32 st1)
+checkInstr cx _ st I_AnyConvertExtern = do
+  (mr, st1) <- popRefOp cx "any.convert_extern" (\r -> heapSub cx (rtHeap r) HT_Extern) st
+  case mr of
+    Nothing -> Right (sPush (VT_Ref (RefType True HT_Any)) st1)
+    Just r -> Right (sPush (VT_Ref (RefType (rtNullable r) HT_Any)) st1)
+checkInstr cx _ st I_ExternConvertAny = do
+  (mr, st1) <- popRefOp cx "extern.convert_any" (\r -> heapSub cx (rtHeap r) HT_Any) st
+  case mr of
+    Nothing -> Right (sPush (VT_Ref (RefType True HT_Extern)) st1)
+    Just r -> Right (sPush (VT_Ref (RefType (rtNullable r) HT_Extern)) st1)
 checkInstr cx _ st (I_StructNew t) = do
   fs <- structFields cx "struct.new" t
   st1 <- popsMatch cx (map (unpackStorage . ftStorage) fs) st

@@ -138,6 +138,7 @@ data RefV
   | RStruct !Int
   | RArray !Int
   | RI31 !Int32
+  | RExtern !RefV
   deriving (Eq, Show)
 
 -- | Simulated values with wrap-around integer semantics.
@@ -277,8 +278,8 @@ heapFromS33 v
       -22 -> Right HT_Array
       -20 -> Right HT_I31
       -15 -> Left "standalone none type unsupported"
-      -14 -> Left "extern type unsupported"
-      -17 -> Left "extern type unsupported"
+      -14 -> Right HT_NoExtern
+      -17 -> Right HT_Extern
       _ -> Left "unknown heap type"
 
 -- | Decode a heap type: single-byte abstract codes or an s33 index.
@@ -293,8 +294,8 @@ decodeHeapType bs o = do
     0x6B -> Right (HT_Struct, o + 1)
     0x6A -> Right (HT_Array, o + 1)
     0x6C -> Right (HT_I31, o + 1)
-    0x72 -> Left "extern type unsupported"
-    0x6F -> Left "extern type unsupported"
+    0x72 -> Right (HT_NoExtern, o + 1)
+    0x6F -> Right (HT_Extern, o + 1)
     0x71 -> Left "standalone none type unsupported"
     _ -> do
       (v, o1) <- decodeS33 bs o
@@ -316,6 +317,8 @@ decodeValType bs o = do
     0x6B -> Right (VT_Ref (RefType True HT_Struct), o + 1)
     0x6A -> Right (VT_Ref (RefType True HT_Array), o + 1)
     0x6C -> Right (VT_Ref (RefType True HT_I31), o + 1)
+    0x6F -> Right (VT_Ref (RefType True HT_Extern), o + 1)
+    0x72 -> Right (VT_Ref (RefType True HT_NoExtern), o + 1)
     0x73 -> Right (VT_Ref (RefType True HT_NoFunc), o + 1)
     0x63 -> do
       (ht, o1) <- decodeHeapType bs (o + 1)
@@ -323,8 +326,6 @@ decodeValType bs o = do
     0x64 -> do
       (ht, o1) <- decodeHeapType bs (o + 1)
       Right (VT_Ref (RefType False ht), o1)
-    0x6F -> Left "extern type unsupported"
-    0x72 -> Left "extern type unsupported"
     0x71 -> Left "standalone none type unsupported"
     _ -> Left "unknown value type"
 
@@ -431,6 +432,8 @@ decodeBlockType bs o = do
     0x6B -> Right (BT_Val (VT_Ref (RefType True HT_Struct)), o + 1)
     0x6A -> Right (BT_Val (VT_Ref (RefType True HT_Array)), o + 1)
     0x6C -> Right (BT_Val (VT_Ref (RefType True HT_I31)), o + 1)
+    0x6F -> Right (BT_Val (VT_Ref (RefType True HT_Extern)), o + 1)
+    0x72 -> Right (BT_Val (VT_Ref (RefType True HT_NoExtern)), o + 1)
     0x73 -> Right (BT_Val (VT_Ref (RefType True HT_NoFunc)), o + 1)
     0x63 -> do
       (rt, o1) <- decodeRefFlex True bs o
@@ -688,14 +691,19 @@ decodeGc bs sub o = case sub of
     (rt, o1) <- decodeRefFlex True bs o
     Right (I_RefCast rt, o1)
   0x18 -> do
-    (l, o1) <- decodeU32 bs o
-    (rt1, o2) <- decodeRefFlex True bs o1
-    (rt2, o3) <- decodeRefFlex True bs o2
+    flags <- byteAt bs o
+    (l, o1) <- decodeU32 bs (o + 1)
+    (h1, o2) <- decodeHeapType bs o1
+    (h2, o3) <- decodeHeapType bs o2
+    let rt1 = RefType (flags .&. 0x01 /= 0) h1
+        rt2 = RefType (flags .&. 0x02 /= 0) h2
     Right (I_BrOnCast l rt1 rt2, o3)
   0x19 -> Left "unsupported br_on_cast_fail"
   0x1C -> Right (I_RefI31, o)
   0x1D -> Right (I_I31GetS, o)
   0x1E -> Right (I_I31GetU, o)
+  0x1A -> Right (I_AnyConvertExtern, o)
+  0x1B -> Right (I_ExternConvertAny, o)
   _ -> Left "unsupported GC opcode"
   where
     getField con = do
@@ -1240,7 +1248,8 @@ lookupFunc st f
 -- | Heap subtype match for a non-null reference (null is handled by
 -- callers). Concrete indices match themselves or declared
 -- supertypes; struct\/array\/i31 are below eq below any;
--- function values match func; nofunc has no non-null inhabitants.
+-- function values match func; nofunc has no non-null inhabitants;
+-- wrapped externs match only extern (disjoint from any and func).
 heapMatches :: Interp -> RefV -> RefType -> Bool
 heapMatches st v (RefType _ ht) = case v of
   RNull -> False
@@ -1256,6 +1265,9 @@ heapMatches st v (RefType _ ht) = case v of
     _ -> False
   RStruct a -> structOrArray True a ht
   RArray a -> structOrArray False a ht
+  RExtern _ -> case ht of
+    HT_Extern -> True
+    _ -> False
   where
     structOrArray isStruct a htgt = case structTypeOf a of
       Nothing -> False
@@ -1587,6 +1599,18 @@ execOne st ins = case ins of
         if heapMatches st1 r rt2
           then Right (pushV (VRef r) st1, FBranch (fromIntegral l))
           else Right (pushV (VRef r) st1, FNext)
+  I_AnyConvertExtern -> do
+    (r, st1) <- popRef st
+    case r of
+      RNull -> Right (pushV (VRef RNull) st1, FNext)
+      RExtern inner -> Right (pushV (VRef inner) st1, FNext)
+      _ -> Left "any.convert_extern of non-extern"
+  I_ExternConvertAny -> do
+    (r, st1) <- popRef st
+    case r of
+      RNull -> Right (pushV (VRef RNull) st1, FNext)
+      RExtern _ -> Left "extern.convert_any of extern"
+      _ -> Right (pushV (VRef (RExtern r)) st1, FNext)
 
 -- ---------------------------------------------------------------------------
 -- Interpreter: integer and float ALU helpers

@@ -37,6 +37,7 @@ module WasmGcAst
   , gcArrayNewFixed, gcRefTest, gcRefTestNull, gcRefCast
   , gcRefCastNull, gcBrOnCast, gcBrOnCastFail, gcRefI31
   , gcI31GetS, gcI31GetU
+  , gcAnyConvertExtern, gcExternConvertAny
   ) where
 
 import Data.Word (Word8, Word32)
@@ -58,6 +59,8 @@ data HeapType
   | HT_Array
   | HT_Func
   | HT_NoFunc
+  | HT_Extern
+  | HT_NoExtern
   | HT_Var Word32
   deriving (Eq, Show)
 
@@ -171,6 +174,8 @@ data Instr
   | I_RefTest RefType
   | I_RefCast RefType
   | I_BrOnCast Word32 RefType RefType
+  | I_AnyConvertExtern
+  | I_ExternConvertAny
   deriving (Eq, Show)
 
 -- | A defined function: signature index, extra locals, body, name.
@@ -309,3 +314,7 @@ gcRefI31, gcI31GetS, gcI31GetU :: Word32
 gcRefI31 = 0x1C
 gcI31GetS = 0x1D
 gcI31GetU = 0x1E
+
+gcAnyConvertExtern, gcExternConvertAny :: Word32
+gcAnyConvertExtern = 0x1A
+gcExternConvertAny = 0x1B
