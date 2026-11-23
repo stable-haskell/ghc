@@ -14853,7 +14853,7 @@
       "default": "false",
       "production_reads": 64,
       "production_mentions": 6,
-      "test_refs": 387,
+      "test_refs": 391,
       "override_refs": 51,
       "hot_reads": 70,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1566",
@@ -15071,31 +15071,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1127,
+          "line": 1148,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1176,
+          "line": 1197,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1316,
+          "line": 1337,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1324,
+          "line": 1345,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 1404,
+          "line": 1425,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         }
@@ -15899,7 +15899,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 5935,
+          "line": 6119,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -18178,18 +18178,18 @@
       "test_refs": 13,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:445",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Linker.java:464",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 427,
+          "line": 446,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Linker.java",
-          "line": 445,
+          "line": 464,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },

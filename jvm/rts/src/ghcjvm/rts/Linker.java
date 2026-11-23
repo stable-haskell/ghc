@@ -365,8 +365,10 @@ public final class Linker {
   private int[][] fastImportDepIdx = new int[0][];
   /**
    * Wave 33E-P2: SCC member indices, parallel to {@code plan.sccOrder}.
-   * Eager marking and wave computation are SCC-closed: defining or
-   * filling one member requires every intra-SCC sibling to be defined.
+   * Wave 33G: only shape-absent (v1/v2) modules close over these —
+   * defining or filling one member requires every intra-SCC sibling.
+   * Shaped modules stay module-granular (same-wave imports resolve
+   * directly, deferred ones through exact lazy proxies).
    */
   private final List<int[]> fastSccMembers = new ArrayList<>();
   /**
@@ -381,6 +383,23 @@ public final class Linker {
    * statics need no edge and are skipped.
    */
   private int[][] fastStaticUseHomes = new int[0][];
+  /**
+   * Wave 33G: per-module fill-once bitset, parallel to {@link #fastTable}.
+   * A later demand wave skips modules an earlier wave already filled;
+   * already-materialized import arrays still update through {@link
+   * #patchWaveProxies} and CAF slots still share through the canonical
+   * {@link CafRegistry} resident, so skipping the refill loses no patch.
+   */
+  private boolean[] fastFilled = new boolean[0];
+  /**
+   * Wave 33G: the wave currently being defined and filled ({@link
+   * #fastEager} for the initial wave, the computed set for a demand
+   * wave), or null outside a wave. Lets {@link #defineModuleAt} leave
+   * same-wave imports blank for the fill to resolve directly (zero
+   * proxy) while deferred out-of-wave imports install a {@link
+   * LazyImportProxy} — intra-SCC slots included.
+   */
+  private boolean[] currentWaveBits = null;
   /**
    * Wave 33E-P2: installed lazy import proxies (identity map from proxy
    * {@code Info} to its deferred owner). Wave materialization patches
@@ -1059,6 +1078,8 @@ public final class Linker {
     fastImportDepIdx = new int[0][];
     fastSccMembers.clear();
     fastStaticUseHomes = new int[0][];
+    fastFilled = new boolean[0];
+    currentWaveBits = null;
     lazyImportProxies.clear();
     fastCommitted = false;
     inLinkWave = false;
@@ -2016,6 +2037,10 @@ public final class Linker {
     clearAllDemandHooks();
     Code entryCode;
     inLinkWave = true;
+    // Wave 33G: the initial wave is the eager set; define and fill read
+    // it to separate same-wave imports (direct, zero proxy) from
+    // deferred ones (exact proxy, intra-SCC included).
+    currentWaveBits = fastEager;
     CafRegistry.beginLinkStage();
     try {
       entryCode = instance(entryModule);
@@ -2027,6 +2052,7 @@ public final class Linker {
       CafRegistry.abortLinkStageIfActive();
       throw t;
     } finally {
+      currentWaveBits = null;
       inLinkWave = false;
     }
     checkFormalArity();
@@ -2470,6 +2496,7 @@ public final class Linker {
     fastCode = new Code[table.size()];
     fastImportTables = new Info[table.size()][];
     fastEager = new boolean[table.size()];
+    fastFilled = new boolean[table.size()];
     for (int i = 0; i < table.size(); i++) {
       String module = table.get(i);
       Integer scc = sccOf.get(module);
@@ -3146,6 +3173,11 @@ public final class Linker {
     }
     Plan p = fastPlans[idx];
     int self = fastSccOf[idx];
+    // Wave 33G: shape-absent (v1/v2) owners keep the legacy intra-SCC
+    // eager rule below; shaped owners resolve every deferred import
+    // through the wave rule (same-wave: blank for the fill; deferred:
+    // exact proxy), intra-SCC slots included.
+    boolean shapedOwner = idx < fastImportShapes.size() && fastImportShapes.get(idx) != null;
     Info[] imports = new Info[p.importModules().length];
     for (int j = 0; j < imports.length; j++) {
       int depIdx = idx < fastImportDepIdx.length ? fastImportDepIdx[idx][j] : -1;
@@ -3160,18 +3192,25 @@ public final class Linker {
           continue;
         }
         depIdx = resolved;
-      } else if (fastSccOf[depIdx] == self) {
+      } else if (fastSccOf[depIdx] == self && !shapedOwner) {
         continue;
       }
       Code depCode = fastCode[depIdx];
-      if (depCode == null) {
-        // Wave 33E-P2: planned but deferred extra-SCC import. A v3
-        // shape builds an exact proxy (materializes on first entry);
-        // without one we keep the old fail-closed refusal.
-        imports[j] = lazyImportProxy(idx, j, depIdx, p.importLabels()[j]);
+      if (depCode != null) {
+        // Already defined (this or an earlier wave): direct, zero proxy.
+        imports[j] = depCode.info(p.importLabels()[j]);
         continue;
       }
-      imports[j] = depCode.info(p.importLabels()[j]);
+      if (currentWaveBits != null && depIdx < currentWaveBits.length
+          && currentWaveBits[depIdx]) {
+        // Same wave: every member is defined before the fill, which
+        // resolves this slot directly — zero proxy allocation.
+        continue;
+      }
+      // Wave 33G: planned but deferred import, intra- and extra-SCC
+      // alike. A v3 shape builds an exact proxy (materializes on first
+      // entry); without one we keep the old fail-closed refusal.
+      imports[j] = lazyImportProxy(idx, j, depIdx, p.importLabels()[j]);
     }
     Class<?> cls = loadModuleClass(module, p);
     Code code;
@@ -3498,6 +3537,76 @@ public final class Linker {
    */
   private boolean eagerFillEdge(String owner, WiredImage.ImportShape shape) {
     return shape == null || deferredOwner(owner) < 0;
+  }
+
+  /**
+   * Wave 33G: true when a recorded shape can build the exact lazy
+   * proxy/cell the fill and static-build paths construct from it: the
+   * shape must be present, of the wanted {@code Info} kind, and (for
+   * functions) of positive formal arity — mirroring {@link
+   * #lazyFuncProxy} and {@link #lazyCafCell}'s fail-closed checks. A
+   * false here means the edge cannot lazy-resolve, so {@link
+   * #closeWaveSet} fail-safes the owner into the wave instead of letting
+   * any wave fail or refuse for it.
+   */
+  private static boolean lazyFillUsable(WiredImage.ImportShape shape, int wantKind, int minArity) {
+    if (shape == null || shape.kind != wantKind) {
+      return false;
+    }
+    return shape.formalArity >= minArity;
+  }
+
+  /**
+   * Wave 33G: the subset of a module's {@code staticOwners} that stay
+   * eager wave edges. Shape-absent modules keep every owner (legacy).
+   * For shaped modules a FUNC/CAF static-constructor argument with a
+   * usable shape resolves through a lazy proxy/cell at build time, so
+   * its owner needs no edge; every other edge stays eager — STATIC
+   * arguments (whose built value the wave must observe) and FUNC/CAF
+   * arguments whose shape is missing or unusable (fail-safe). Scans the
+   * statics this module's slots use; the per-run cache in {@link
+   * #closeWaveSet} keeps the fixpoint cheap.
+   */
+  private Set<String> computeEagerStaticOwners(int userIdx) {
+    Set<String> eager = new HashSet<>();
+    if (userIdx < 0 || userIdx >= fastTable.size()) {
+      return eager;
+    }
+    String user = fastTable.get(userIdx);
+    boolean shaped = userIdx < fastImportShapes.size() && fastImportShapes.get(userIdx) != null;
+    for (Map.Entry<String, List<Slot>> e : staticSlots.entrySet()) {
+      boolean used = false;
+      for (Slot s : e.getValue()) {
+        if (s.module().equals(user)) {
+          used = true;
+          break;
+        }
+      }
+      if (!used) {
+        continue;
+      }
+      StaticPlan def = staticPlans.get(e.getKey());
+      if (def == null) {
+        continue;
+      }
+      for (StaticArg a : def.args()) {
+        if ((a.flavor == StaticArg.FUNC || a.flavor == StaticArg.CAF)
+            && a.owner != null) {
+          if (!shaped) {
+            eager.add(a.owner);
+            continue;
+          }
+          int wantKind = a.flavor == StaticArg.FUNC ? Abi.FUNCTION : Abi.THUNK;
+          int minArity = a.flavor == StaticArg.FUNC ? 1 : 0;
+          if (!lazyFillUsable(a.shape, wantKind, minArity)) {
+            eager.add(a.owner);
+          }
+        } else if (a.flavor == StaticArg.STATIC && a.owner != null) {
+          eager.add(a.owner);
+        }
+      }
+    }
+    return eager;
   }
 
   /**
@@ -4554,8 +4663,8 @@ public final class Linker {
    * only the touched module's wave on first entry and then patch the
    * import array. A module whose image predates shapes keeps every
    * import eager (fail-safe: eagerly defined, exactly as before).
-   * Marking is SCC-closed: defining or filling one member requires
-   * every intra-SCC sibling to be defined. Walks integer tables (no
+   * Marking is SCC-closed only for shape-absent modules (Wave 33G);
+   * shaped modules stay module-granular. Walks integer tables (no
    * map churn) and publishes both the {@code lazyEager} set (existing
    * wave machinery) and the {@code fastEager} bits (integer wave loops).
    */
@@ -4618,16 +4727,18 @@ public final class Linker {
    * whole deferred universe, so a cold fork that executes ~12 modules
    * never defines the other ~155.
    *
-   * <p>The wave is SCC-closed and closed under extra-SCC imports, CAF
-   * fills, closure fills, static owners, and static-definition argument
-   * owners, so the wave's define and fill never observe a missing
-   * owner; a closure miss would otherwise refuse fail-closed (a linker
-   * defect, never a cold shard). Reuses {@link #fillCafs} (which skips
-   * already materialized modules and already built statics) and patches
-   * lazy import proxies targeting the wave. Idempotent: an already
-   * defined owner returns 0. Does not touch stashed extras (entry
-   * roots, registered at the initial wave) and never runs before the
-   * initial wave commits (callers refuse first).
+   * <p>The wave is closed under the synchronous define/fill edges
+   * (shape-absent SCC siblings and imports, eager fills and
+   * static-owner edges, static-use homes), so the wave's define and
+   * fill never observe a missing owner; a closure miss would otherwise
+   * refuse fail-closed (a linker defect, never a cold shard). Deferred
+   * shaped imports, CAF/closure fills, and static FUNC/CAF args resolve
+   * through exact lazy proxies/cells instead of joining the wave. Reuses
+   * {@link #fillCafs} (which skips already filled modules and already
+   * built statics) and patches lazy import proxies targeting the wave.
+   * Idempotent: an already defined owner returns 0. Does not touch
+   * stashed extras (entry roots, registered at the initial wave) and
+   * never runs before the initial wave commits (callers refuse first).
    *
    * @return the number of newly defined module classes
    */
@@ -4646,6 +4757,9 @@ public final class Linker {
     boolean[] wave = computeWave(target);
     int before = definedShards.size();
     inLinkWave = true;
+    // Wave 33G: same-wave imports resolve directly in the fill with zero
+    // proxy; deferred ones install exact proxies (intra-SCC included).
+    currentWaveBits = wave;
     CafRegistry.beginLinkStage();
     try {
       StartupTimings.Scope generatedPhase =
@@ -4685,6 +4799,7 @@ public final class Linker {
       }
       throw new IllegalStateException("REFUSED: lazy wave materialization failed", t);
     } finally {
+      currentWaveBits = null;
       inLinkWave = false;
     }
     CafBootstrap.flushPendingSeals();
@@ -4712,16 +4827,21 @@ public final class Linker {
    * (defining or filling one member requires every intra-SCC sibling),
    * extra-SCC import deps (only for shape-absent modules, whose imports
    * stay eager; v3 modules resolve imports through lazy proxies), every
-   * static-need owner (CAF fills, closure fills, static owners), and
-   * every static-definition argument owner for groups homed inside the
-   * set or homed nowhere (FUNC/CAF args name their owner directly;
-   * STATIC args name a key whose defining home must join; null-home
-   * groups build in every wave, so their keys need no edge but their
-   * FUNC/CAF arg owners do). Already-defined modules contribute no
-   * edges (their own wave already closed them) and stay marked only if
-   * the caller marked them.
+   * fill edge whose owner cannot lazy-resolve (shapeless or mis-shaped
+   * CAF/closure/static-arg references fail-safe back to eager), every
+   * eager static-owner edge, and every static-definition argument owner
+   * for groups homed inside the set or homed nowhere (FUNC/CAF args name
+   * their owner directly; STATIC args name a key whose defining home must
+   * join; null-home groups build in every wave, so their keys need no
+   * edge but their FUNC/CAF arg owners do). Shaped modules never expand
+   * their intra-SCC siblings: same-wave imports resolve directly in the
+   * fill and deferred ones install exact proxies. Already-defined
+   * modules contribute no edges (their own wave already closed them) and
+   * stay marked only if the caller marked them.
    */
   private void closeWaveSet(boolean[] bits) throws Refused {
+    // Wave 33G: per-module eager-static-owner cache for this closure run.
+    Map<Integer, Set<String>> eagerStaticOwners = new HashMap<>();
     Deque<Integer> work = new ArrayDeque<>();
     for (int i = 0; i < bits.length; i++) {
       if (bits[i]) {
@@ -4740,11 +4860,17 @@ public final class Linker {
           bits[i] = true;
           progress = true;
         }
-        for (int m : fastSccMembers.get(fastSccOf[i])) {
-          if (!bits[m] && fastCode[m] == null) {
-            bits[m] = true;
-            work.push(m);
-            progress = true;
+        // Wave 33G: the legacy SCC expansion runs only for
+        // shape-absent (v1/v2) modules. Shaped modules stay
+        // module-granular: same-wave imports resolve directly in the
+        // fill, deferred ones through exact lazy proxies.
+        if (i >= fastImportShapes.size() || fastImportShapes.get(i) == null) {
+          for (int m : fastSccMembers.get(fastSccOf[i])) {
+            if (!bits[m] && fastCode[m] == null) {
+              bits[m] = true;
+              work.push(m);
+              progress = true;
+            }
           }
         }
         Plan p = fastPlans[i];
@@ -4759,31 +4885,67 @@ public final class Linker {
               progress = true;
             }
           }
+        } else {
+          // Wave 33G: shaped modules add no eager import edge — unless
+          // the slot cannot build an exact proxy (missing or mis-kinded
+          // shape), in which case the owner fail-safes into the wave so
+          // no wave ever fails or refuses for it.
+          List<WiredImage.ImportShape> shapes = fastImportShapes.get(i);
+          int[] depIdxs = i < fastImportDepIdx.length ? fastImportDepIdx[i] : new int[0];
+          for (int j = 0; j < depIdxs.length; j++) {
+            int depIdx = depIdxs[j];
+            if (depIdx < 0 || bits[depIdx] || fastCode[depIdx] != null) {
+              continue;
+            }
+            WiredImage.ImportShape sh =
+                shapes == null || j >= shapes.size() ? null : shapes.get(j);
+            if (!lazyFillUsable(sh, Abi.FUNCTION, 1)
+                && pushWaveBit(bits, work, fastTable.get(depIdx))) {
+              progress = true;
+            }
+          }
         }
         for (CafFill f : p.cafFills()) {
           // Wave 33F: a shaped deferred owner allocates the demand cell
-          // in the fill instead of joining the wave.
-          if (eagerFillEdge(f.module(), f.shape()) && pushWaveBit(bits, work, f.module())) {
+          // in the fill instead of joining the wave. Wave 33G: a
+          // shapeless or mis-shaped edge fail-safes back to eager.
+          if (!lazyFillUsable(f.shape(), Abi.THUNK, 0)
+              && pushWaveBit(bits, work, f.module())) {
             progress = true;
           }
         }
         for (ClosureFunctionFill f : p.closureFunctions()) {
           // Wave 33F: a shaped deferred owner builds an exact lazy proxy
-          // in the fill instead of joining the wave.
-          if (eagerFillEdge(f.owner(), f.shape()) && pushWaveBit(bits, work, f.owner())) {
+          // in the fill instead of joining the wave. Wave 33G: a
+          // shapeless or mis-shaped edge fail-safes back to eager.
+          if (!lazyFillUsable(f.shape(), Abi.FUNCTION, 1)
+              && pushWaveBit(bits, work, f.owner())) {
             progress = true;
           }
         }
         for (ClosureCafFill c : p.closureCafs()) {
           // Wave 33F: a shaped deferred owner allocates the demand cell
-          // in the fill instead of joining the wave.
-          if (eagerFillEdge(c.owner(), c.shape()) && pushWaveBit(bits, work, c.owner())) {
+          // in the fill instead of joining the wave. Wave 33G: a
+          // shapeless or mis-shaped edge fail-safes back to eager.
+          if (!lazyFillUsable(c.shape(), Abi.THUNK, 0)
+              && pushWaveBit(bits, work, c.owner())) {
             progress = true;
           }
         }
+        // Wave 33G: shape-absent modules keep every static-owner edge
+        // (legacy). Shaped modules keep only eager edges (STATIC args
+        // and unusable FUNC/CAF shapes); usable FUNC/CAF args resolve
+        // through lazy proxies/cells at build time.
+        boolean shapedOwners =
+            i < fastImportShapes.size() && fastImportShapes.get(i) != null;
+        Set<String> eagerOwners = shapedOwners
+            ? eagerStaticOwners.computeIfAbsent(i, k -> computeEagerStaticOwners(k))
+            : Set.of();
         for (String owner : p.staticOwners()) {
-          if (pushWaveBit(bits, work, owner)) {
-            progress = true;
+          if (!shapedOwners || eagerOwners.contains(owner)) {
+            if (pushWaveBit(bits, work, owner)) {
+              progress = true;
+            }
           }
         }
         // Wave 33F: every static group home whose value this module's
@@ -4814,8 +4976,12 @@ public final class Linker {
           for (StaticArg a : def.args()) {
             if (a.flavor == StaticArg.FUNC || a.flavor == StaticArg.CAF) {
               // Wave 33F: a shaped deferred owner builds a lazy proxy/cell
-              // at build time instead of joining the wave.
-              if (eagerFillEdge(a.owner, a.shape) && pushWaveBit(bits, work, a.owner)) {
+              // at build time instead of joining the wave. Wave 33G: a
+              // shapeless or mis-shaped edge fail-safes back to eager.
+              int wantKind = a.flavor == StaticArg.FUNC ? Abi.FUNCTION : Abi.THUNK;
+              int minArity = a.flavor == StaticArg.FUNC ? 1 : 0;
+              if ((!lazyFillUsable(a.shape, wantKind, minArity) || eagerFillEdge(a.owner, a.shape))
+                  && pushWaveBit(bits, work, a.owner)) {
                 progress = true;
               }
             } else if (a.flavor == StaticArg.STATIC) {
@@ -5189,7 +5355,17 @@ public final class Linker {
           // Deferred: statics arrays wait for the materialization wave.
           continue;
         }
+        if (idx < fastFilled.length && fastFilled[idx]) {
+          // Wave 33G: already filled by an earlier wave. Import arrays
+          // still patch through patchWaveProxies and CAF slots still
+          // share through the canonical registry resident, so the refill
+          // is pure overhead — skip it.
+          continue;
+        }
         fillOneModule(fastTable.get(idx), fastPlans[idx], fastSccOf[idx], fastImportTables[idx]);
+        if (idx < fastFilled.length) {
+          fastFilled[idx] = true;
+        }
       }
     } else {
       List<String> modules = new ArrayList<>(plans.keySet());
@@ -5298,11 +5474,19 @@ public final class Linker {
               + " is not a planned module");
         }
         if (depIdx >= 0 && fastSccOf[depIdx] == self) {
-          if (fastCode[depIdx] == null) {
+          Code depCode = fastCode[depIdx];
+          if (depCode != null) {
+            // Defined (same wave: every member was defined before the
+            // fill; earlier wave: already there) — resolve directly
+            // with zero proxy allocation, intra- and extra-SCC alike.
+            imports[j] = depCode.info(p.importLabels()[j]);
+          } else if (imports[j] == null) {
             throw new Refused("link: intra-SCC import " + fastTable.get(depIdx) + " of "
                 + module + " not defined before fill");
           }
-          imports[j] = fastCode[depIdx].info(p.importLabels()[j]);
+          // Else the define installed a LazyImportProxy for a deferred
+          // out-of-wave owner: keep it. It patches to the real entry
+          // when the owner's wave materializes.
         }
         continue;
       }
