@@ -157,9 +157,9 @@ LOG_TICKS_MD = (1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 500.0, 1000.0, 2000.0)
 LOG_TICKS_HTML = (
     1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0,
 )
-# Sub-parity ticks for the dumbbell chart so 0.5x/0.25x cells sit inside
-# the plot region instead of overlapping the row titles.
-LOG_TICKS_DUMBELL = (0.25, 0.5) + LOG_TICKS_HTML
+# Sub-parity ticks for the dumbbell chart so <1x cells (including sub-0.25x
+# multi-backend ratios) sit cleanly inside the plot region.
+LOG_TICKS_DUMBELL = (0.01, 0.05, 0.1, 0.25, 0.5) + LOG_TICKS_HTML
 # Top of the log axis: log10(2000) so cells above 1000x (e.g. 1201.46x)
 # map strictly above the 1000x tick instead of clamping onto it.
 _MAX_LOG10 = math.log10(2000.0)
@@ -3802,9 +3802,18 @@ def render_markdown(history: dict) -> str:
         )
     provenance = host_provenance_lines(snapshots)
     if provenance:
-        out += ["## Host provenance", ""]
-        out += provenance
-        out += [""]
+        out += [
+            "<details>",
+            f"<summary><strong>Host provenance</strong> "
+            f"({len(provenance)} snapshots)</summary>",
+            "",
+            "## Host provenance",
+            "",
+            *provenance,
+            "",
+            "</details>",
+            "",
+        ]
     out += ["", "## Longitudinal trend (log10 geomean)", "", mermaid_trend_chart(snapshots), ""]
     per_wave_md = render_per_wave_markdown(snapshots)
     if per_wave_md:
@@ -4019,8 +4028,47 @@ svg text { font-family: system-ui, sans-serif; }
 .legend { font-size: 0.85rem; color: #4b5563; }
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
   margin: 0 4px -1px 12px; }
+details.fold-section { margin: 14px auto; border: 1px solid #e5e7eb;
+  border-radius: 6px; padding: 8px 14px; background: #f9fafb; }
+details.fold-section > summary { cursor: pointer; font-weight: 600;
+  font-size: 0.98rem; color: #1f2937; padding: 2px 0; }
+details.fold-section[open] > summary { margin-bottom: 10px;
+  border-bottom: 1px solid #e5e7eb; padding-bottom: 6px; }
+details.fold-section h2 { margin-top: 8px; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; background: #f3f4f6; padding: 1px 4px; border-radius: 3px; }
 """
+
+
+# Non-Temurin warm backend markers plotted on Chart 2 (svg_dumbbell), with
+# small vertical track offsets (px) so coincident ratios stay distinct and
+# individually hoverable.
+_DUMBBELL_EXTRA_BACKENDS: tuple[tuple[str, float], ...] = (
+    ("graalvm", -4.0),
+    ("clr_net10", 4.0),
+    ("clr_nativeaot", 5.5),
+    ("wasmgc_wasmtime47", -2.5),
+    ("llvm_phaseb", 2.5),
+)
+
+
+def _cell_warm_ratios(entry: object) -> list[float]:
+    """Positive finite warm ratios on *entry* across Temurin + extra backends."""
+    if not isinstance(entry, dict):
+        return []
+    out: list[float] = []
+    keys = ["warm_ratio"] + [
+        f"{backend}_warm_ratio" for backend, _ in _DUMBBELL_EXTRA_BACKENDS
+    ]
+    for key in keys:
+        ratio = entry.get(key)
+        if (
+            isinstance(ratio, (int, float))
+            and not isinstance(ratio, bool)
+            and math.isfinite(ratio)
+            and ratio > 0
+        ):
+            out.append(float(ratio))
+    return out
 
 
 def _svg_log_x(ratio: float, x0: float, plot_w: float,
@@ -4033,9 +4081,8 @@ def _svg_log_hi(old: dict, new: dict) -> float:
     hi = _MAX_LOG10
     for store in (old, new):
         for entry in store.values():
-            ratio = entry.get("warm_ratio")
-            if isinstance(ratio, (int, float)) and ratio > 0:
-                hi = max(hi, math.log10(float(ratio)))
+            for ratio in _cell_warm_ratios(entry):
+                hi = max(hi, math.log10(ratio))
     return hi
 
 
@@ -4053,15 +4100,9 @@ def _svg_log_lo(old: dict, new: dict) -> float:
     min_ratio: float | None = None
     for store in (old, new):
         for entry in store.values():
-            ratio = entry.get("warm_ratio")
-            if (
-                isinstance(ratio, (int, float))
-                and not isinstance(ratio, bool)
-                and math.isfinite(ratio)
-                and ratio > 0
-            ):
-                if min_ratio is None or float(ratio) < min_ratio:
-                    min_ratio = float(ratio)
+            for ratio in _cell_warm_ratios(entry):
+                if min_ratio is None or ratio < min_ratio:
+                    min_ratio = ratio
     if min_ratio is None:
         return math.log10(0.5)
     lo = math.log10(0.5) if min_ratio >= 0.55 else math.log10(0.25)
@@ -4478,10 +4519,22 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         f'fill="#4b5563">&lt;1x faster than native (left) \u00b7 1x parity '
         f"(dashed) \u2192 slower on target (right), log scale</text>"
     )
+    has_mb = any(
+        isinstance(entry, dict)
+        and any(
+            isinstance(entry.get(f"{backend}_warm_ratio"), (int, float))
+            and not isinstance(entry.get(f"{backend}_warm_ratio"), bool)
+            and math.isfinite(entry.get(f"{backend}_warm_ratio"))
+            and entry.get(f"{backend}_warm_ratio") > 0
+            for backend, _ in _DUMBBELL_EXTRA_BACKENDS
+        )
+        for entry in new.values()
+    )
     for i, cell_id in enumerate(cell_ids):
         y = margin["t"] + i * row_h + 10.0
-        old_ratio = old.get(cell_id, {}).get("warm_ratio")
-        new_ratio = new.get(cell_id, {}).get("warm_ratio")
+        new_entry = new.get(cell_id, {}) or {}
+        old_ratio = (old.get(cell_id, {}) or {}).get("warm_ratio")
+        new_ratio = new_entry.get("warm_ratio")
         old_ratio = (
             float(old_ratio)
             if isinstance(old_ratio, (int, float)) and old_ratio > 0
@@ -4497,6 +4550,8 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
             f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
             f'font-size="11" fill="#1f2937">{xml_escape(label)}</text>'
         )
+        if has_mb:
+            parts.append('<g data-backend="temurin" data-family="jvm">')
         color = "#6b7280"
         if old_ratio and new_ratio:
             ratio_gain = old_ratio / new_ratio
@@ -4534,6 +4589,50 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
                 f'<text x="{x:.1f}" y="{y + 15.5:.1f}" text-anchor="middle" '
                 f'font-size="10" fill="{color}">{fmt_ratio(new_ratio)}</text>'
             )
+        if has_mb:
+            parts.append("</g>")
+            for backend, dy in _DUMBBELL_EXTRA_BACKENDS:
+                b_ratio = new_entry.get(f"{backend}_warm_ratio")
+                if not (
+                    isinstance(b_ratio, (int, float))
+                    and not isinstance(b_ratio, bool)
+                    and math.isfinite(b_ratio)
+                    and b_ratio > 0
+                ):
+                    continue
+                b_info = BACKENDS[backend]
+                bx = _svg_log_x(
+                    float(b_ratio), margin["l"], plot_w, lo=lo, hi=hi
+                )
+                by = y + dy
+                b_ms = new_entry.get(f"{backend}_warm_ms")
+                b_nat = new_entry.get(f"{backend}_warm_native_ms")
+                ms_detail = ""
+                if (
+                    isinstance(b_ms, (int, float))
+                    and not isinstance(b_ms, bool)
+                    and math.isfinite(b_ms)
+                    and b_ms > 0
+                    and isinstance(b_nat, (int, float))
+                    and not isinstance(b_nat, bool)
+                    and math.isfinite(b_nat)
+                    and b_nat > 0
+                ):
+                    ms_detail = (
+                        f" ({float(b_ms):.3g} ms vs {float(b_nat):.3g} ms native)"
+                    )
+                parts.append(
+                    f'<g data-backend="{backend}" '
+                    f'data-family="{b_info["family"]}">'
+                    f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="3.8" '
+                    f'fill="{b_info["color"]}" stroke="#ffffff" '
+                    f'stroke-width="1" opacity="0.92">'
+                    f"<title>{xml_escape(b_info['label'])} warm @ "
+                    f"{xml_escape(new_short)} ({xml_escape(str(new_label))}) "
+                    f"\u00b7 {xml_escape(cell_id)}: "
+                    f"{fmt_ratio(float(b_ratio))}{xml_escape(ms_detail)}"
+                    f"</title></circle></g>"
+                )
     parts.append("</svg>")
     return "".join(parts)
 
@@ -4887,6 +4986,10 @@ def render_per_wave_markdown(snapshots: list[dict]) -> str:
     if not rows:
         return ""
     lines = [
+        "<details>",
+        f"<summary><strong>Per-wave optimizations</strong> "
+        f"({len(rows)} waves)</summary>",
+        "",
         "## Per-wave optimizations",
         "",
         "_High-level compiler & RTS optimizations per wave, with that "
@@ -4904,7 +5007,13 @@ def render_per_wave_markdown(snapshots: list[dict]) -> str:
             f"{fmt_ratio(row['nofib_geomean'])} | "
             f"{format_inline_markdown(row['summary'])} |"
         )
-    lines += ["", f"_Waves: {', '.join(r['wave'] for r in rows)}._", ""]
+    lines += [
+        "",
+        f"_Waves: {', '.join(r['wave'] for r in rows)}._",
+        "",
+        "</details>",
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -4925,6 +5034,8 @@ def render_per_wave_html(snapshots: list[dict]) -> str:
         for r in rows
     )
     return (
+        '<details class="fold-section">'
+        f"<summary>Per-wave optimizations ({len(rows)} waves)</summary>"
         "<h2>Per-wave optimizations</h2>"
         '<p class="legend">High-level compiler &amp; RTS optimizations per '
         "wave, with that wave's ingested warm/cold/NoFib geomeans. "
@@ -4933,6 +5044,7 @@ def render_per_wave_html(snapshots: list[dict]) -> str:
         "<th>Cold geomean</th><th>NoFib geomean</th>"
         "<th style='text-align:left'>Optimizations</th></tr>"
         f"{cells}</table>"
+        "</details>"
     )
 
 
@@ -5911,6 +6023,31 @@ def _multibackend_legend_swatches_html(history: dict) -> str:
     return (" " + " ".join(items)) if items else ""
 
 
+def _dumbbell_multibackend_swatches_html(cells: dict) -> str:
+    """Extra legend swatches for active non-Temurin warm markers on Chart 2."""
+    if not isinstance(cells, dict):
+        return ""
+    items: list[str] = []
+    for backend, _ in _DUMBBELL_EXTRA_BACKENDS:
+        key = f"{backend}_warm_ratio"
+        if not any(
+            isinstance(e, dict)
+            and isinstance(e.get(key), (int, float))
+            and not isinstance(e.get(key), bool)
+            and math.isfinite(e.get(key))
+            and e.get(key) > 0
+            for e in cells.values()
+        ):
+            continue
+        info = BACKENDS[backend]
+        items.append(
+            f'<span data-backend="{backend}" data-family="{info["family"]}">'
+            f'<span class="swatch" style="background:{info["color"]}"></span>'
+            f'{xml_escape(info["label"])} warm ●</span>'
+        )
+    return (" " + " ".join(items)) if items else ""
+
+
 def render_multibackend_html(history: dict) -> str:
     """Matched-cells head-to-head table (trend is unified in Section 1)."""
     if not history_has_multibackend(history):
@@ -6000,12 +6137,15 @@ def render_html(history: dict) -> str:
         f"Temurin 25 cold{extra_swatches} · y-axis: 0x floor, 1x parity (dashed), "
         "log10 scale above 1x · dashed = cold / log-linear trendline</p>",
     ]
-    if host_provenance_html_items(snapshots):
-        parts.append("<h2>Host provenance</h2>")
+    prov_items = host_provenance_html_items(snapshots)
+    if prov_items:
         parts.append(
+            '<details class="fold-section">'
+            f"<summary>Host provenance ({len(prov_items)} snapshots)</summary>"
+            "<h2>Host provenance</h2>"
             "<ul>"
-            + "".join(host_provenance_html_items(snapshots))
-            + "</ul>"
+            + "".join(prov_items)
+            + "</ul></details>"
         )
     per_wave_html = render_per_wave_html(snapshots)
     if per_wave_html:
@@ -6030,6 +6170,9 @@ def render_html(history: dict) -> str:
                 f"Ratio gain (×) = pre_ratio / post_ratio; JVM time "
                 f"speedup (×) = pre_jvm_ms / post_jvm_ms.</p>"
             )
+        dumbbell_swatches = _dumbbell_multibackend_swatches_html(
+            new.get("cells", {})
+        )
         parts += [
             "<h2>2 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
             svg_dumbbell(
@@ -6040,10 +6183,10 @@ def render_html(history: dict) -> str:
             '<span class="swatch" style="border:2px solid #6b7280; '
             'background:#fff"></span>pre-wave ○ '
             '<span class="swatch" style="background:#0f766e"></span>'
-            "post-wave, improved &gt;5% ● "
+            "Temurin 25 post, improved &gt;5% ● "
             '<span class="swatch" style="background:#6b7280"></span>within ±5% ● '
             '<span class="swatch" style="background:#b91c1c"></span>'
-            "regressed &gt;5% ●</p>",
+            f"regressed &gt;5% ●{dumbbell_swatches}</p>",
             "<h2>3 · Per-cell comparison table</h2>",
             "<table><tr><th>Cell</th><th>Pre ratio</th><th>Post ratio</th>"
             "<th>Ratio gain (×)</th><th>JVM time speedup (×)</th>"

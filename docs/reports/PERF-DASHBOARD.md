@@ -53,6 +53,9 @@ _All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, `10x` is `1.0`
 | `2026-11-22-post-wave35d-darwin4` | 2026-11-22T07:25:52Z | `ed9cca32b` | Post-Wave 34N/P + 35A..D + 29Z (9-wave string/exception/concurrency/cold-link batch, darwin-4) | 35 | 1.31x | 0.116 | 7.43x |
 | `2026-11-23-post-wave35h-darwin4` | 2026-11-22T21:05:25Z | `911832636` | Post-Wave 29X/Y/Z + 34Q-Fix/R/S + LLVM Phase B (10-wave RTS/FFI/BigNat/HOF batch, darwin-4) | 35 | 1.28x | 0.108 | 7.25x |
 | `2026-11-23-post-wave35i-darwin4` | 2026-11-22T23:58:09Z | `d6b7906cf` | Post-Wave 35I (W33D Cold Lazy-Link + W34T TmcSlab + W34U-V2 BigNat) | 35 | 1.27x | 0.105 | 7.03x |
+<details>
+<summary><strong>Host provenance</strong> (42 snapshots)</summary>
+
 ## Host provenance
 
 - `2026-11-12-post-wave5-darwin3`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=8.64, **[NOISY-HOST]**
@@ -98,6 +101,8 @@ _All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, `10x` is `1.0`
 - `2026-11-23-post-wave35h-darwin4`: host `aarch64-darwin-4`, ncpu=8, max_loadavg_1m=3.89
 - `2026-11-23-post-wave35i-darwin4`: host `aarch64-darwin-4`, ncpu=8, max_loadavg_1m=4.20
 
+</details>
+
 
 ## Longitudinal trend (log10 geomean)
 
@@ -111,6 +116,9 @@ xychart-beta
 ```
 _Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
 _Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.50x` (`log10 +0.176`, 35/39 benchmarks @ `wave-35i`); GraalVM 25 cold `7.64x` (`log10 +0.883`, 39/39 benchmarks @ `wave-35i`); CoreCLR 10 warm `0.61x` (`log10 -0.217`, 22/39 benchmarks @ `wave-35i`); CoreCLR 10 cold `0.78x` (`log10 -0.107`, 22/39 benchmarks @ `wave-35i`); LLVM Phase B warm `0.15x` (`log10 -0.826`, 24/39 benchmarks @ `wave-35i`); LLVM Phase B cold `0.16x` (`log10 -0.787`, 24/39 benchmarks @ `wave-35i`); Wasmtime 47 warm `0.23x` (`log10 -0.646`, 19/39 benchmarks @ `wave-35i`); Wasmtime 47 cold `0.36x` (`log10 -0.445`, 19/39 benchmarks @ `wave-35i`)._
+
+<details>
+<summary><strong>Per-wave optimizations</strong> (47 waves)</summary>
 
 ## Per-wave optimizations
 
@@ -167,6 +175,8 @@ _High-level compiler & RTS optimizations per wave, with that wave's ingested war
 | `wave-35i` | `d6b7906cf` | 1.27x | 7.03x | 5.98x | Waves 33D + 34T (v1–v3) + 34U-V2 (`BigNatOps`) — demand-driven cold fast-link & content-addressed `~/.cache` native-asset vnode reuse, fuse-first `ResultWrappedTmcPass` ordering after `StreamFoldFusionPass` with geometric `8/32/256` `Con.TmcSlab` & zero-alloc `0/1`-element `Con.R2` fast path, and `BigNatOps` `divmod`/`mod`/`pow2` fast paths (`higher-order-pap:fusion` `-14.8%` to `1.16x`, `bignum:show` `-11.5%` to `5.93x`, `bignum:arith` `-5.2%` to `6.49x`, `json-parse-render` `-5.2%` to `2.03x`, `integer-divmod` `-4.8%` to `2.09x`): Temurin warm `1.27x` (`1.2721x`, all-time best, `53.4x` gain from `67.9x` baseline!), cold `7.03x` (`-3.0%`, all-time best!); Graal warm `1.50x` (`23/35 < 2.0x`!), cold `7.64x` (all-time best!); NoFib `114/118` byte-identical on both JVMs! |
 
 _Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a, wave-24, wave-28d, wave-29, wave-28c, wave-30, wave-31, wave-32, wave-33, wave-33c, wave-33d, wave-34a, wave-34b, wave-34d, wave-34k, wave-29s, wave-35d, wave-35h, wave-35i._
+
+</details>
 
 
 ## Executive summary

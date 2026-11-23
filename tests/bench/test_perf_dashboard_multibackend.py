@@ -714,6 +714,102 @@ class BackendReingestTests(unittest.TestCase):
             self.assertIn('data-filter-family="wasm"', html)
             self.assertIn("Wasmtime 47 warm", md)
 
+    def test_dumbbell_plots_multibackend_markers_and_family_hooks(self) -> None:
+        import re
+
+        old = {"collatz:default": {"warm_ratio": 9.10}}
+        new = {
+            "collatz:default": {
+                "warm_ratio": 0.52,
+                "graalvm_warm_ratio": 0.53,
+                "clr_net10_warm_ratio": 2.96,
+                "clr_net10_warm_ms": 4.74,
+                "clr_net10_warm_native_ms": 1.61,
+                "wasmgc_wasmtime47_warm_ratio": 0.519,
+                "llvm_phaseb_warm_ratio": 0.005,
+            }
+        }
+        svg = dash.svg_dumbbell(
+            old, new, "2026-11-09-pre-wave1", "2026-11-23-post-wave35i"
+        )
+        for backend, family, label in (
+            ("temurin", "jvm", "wave-35i"),
+            ("graalvm", "jvm", "GraalVM 25 warm @ wave-35i"),
+            ("clr_net10", "clr", "CoreCLR 10 warm @ wave-35i"),
+            ("wasmgc_wasmtime47", "wasm", "Wasmtime 47 warm @ wave-35i"),
+            ("llvm_phaseb", "llvm", "LLVM Phase B warm @ wave-35i"),
+        ):
+            self.assertIn(
+                f'data-backend="{backend}" data-family="{family}"', svg
+            )
+            self.assertIn(label, svg)
+        self.assertIn("4.74 ms vs 1.61 ms native", svg)
+        for cx_s in re.findall(r'<circle cx="([0-9.]+)"', svg):
+            self.assertGreaterEqual(float(cx_s), 250.0)
+        swatches = dash._dumbbell_multibackend_swatches_html(new)
+        for label in ("GraalVM 25 warm", "CoreCLR 10 warm",
+                      "Wasmtime 47 warm", "LLVM Phase B warm"):
+            self.assertIn(label, swatches)
+
+    def test_host_provenance_and_per_wave_folded_by_default(self) -> None:
+        history = {
+            "schema_version": 1,
+            "snapshots": [
+                {
+                    "id": "2026-11-09-pre-wave1",
+                    "timestamp": "2026-11-09T00:00:00Z",
+                    "commit": "d860ad7db",
+                    "label": "baseline",
+                    "host": "aarch64-darwin-3",
+                    "ncpu": 8,
+                    "max_loadavg_1m": 2.1,
+                    "suite_summary": {
+                        "paired_cells": 1,
+                        "geomean_warm_ratio": 9.10,
+                        "log10_geomean_warm_ratio": 0.959,
+                        "geomean_cold_ratio": 12.0,
+                    },
+                    "cells": {"collatz:default": {"warm_ratio": 9.10}},
+                },
+                {
+                    "id": "2026-11-23-post-wave35i",
+                    "timestamp": "2026-11-23T00:00:00Z",
+                    "commit": "d6b7906cf",
+                    "label": "wave 35i",
+                    "host": "aarch64-darwin-4",
+                    "ncpu": 8,
+                    "max_loadavg_1m": 3.4,
+                    "suite_summary": {
+                        "paired_cells": 1,
+                        "geomean_warm_ratio": 1.27,
+                        "log10_geomean_warm_ratio": 0.104,
+                        "geomean_cold_ratio": 7.03,
+                    },
+                    "cells": {"collatz:default": {"warm_ratio": 0.52}},
+                },
+            ],
+        }
+        html = dash.render_html(history)
+        md = dash.render_markdown(history)
+        self.assertIn(
+            '<details class="fold-section"><summary>Host provenance (2 snapshots)</summary>',
+            html,
+        )
+        self.assertIn(
+            '<details class="fold-section"><summary>Per-wave optimizations (2 waves)</summary>',
+            html,
+        )
+        self.assertNotIn("<details open", html)
+        self.assertIn(
+            "<details>\n<summary><strong>Host provenance</strong> (2 snapshots)</summary>",
+            md,
+        )
+        self.assertIn(
+            "<details>\n<summary><strong>Per-wave optimizations</strong> (2 waves)</summary>",
+            md,
+        )
+        self.assertNotIn("<details open", md)
+
 
 if __name__ == "__main__":
     unittest.main()
