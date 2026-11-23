@@ -367,10 +367,17 @@ public final class TimerService {
   /**
    * W20-3: drop {@code h} from the deadline queue, polling when it is the
    * head (the uncontended single-shot shape: O(log n)) and scanning only
-   * otherwise. Caller holds {@link RtsLock#LOCK}.
+   * otherwise. Wave 29AI sub-5x: the lone-timer shape ({@code
+   * System.Timeout.timeout} arms exactly one deadline and cancels it before
+   * anything else is armed) clears in O(1) with no sift and no {@code
+   * equals} scan. Caller holds {@link RtsLock#LOCK}.
    */
   private void removeHandle(Handle h) {
-    if (q.peek() == h) {
+    if (q.size() == 1 && q.peek() == h) {
+      // Lone-timer cancel (the timeout-wrapper steady state): clear in O(1)
+      // with no poll sift. Any other shape keeps the exact poll/scan below.
+      q.clear();
+    } else if (q.peek() == h) {
       q.poll();
     } else {
       q.remove(h);
@@ -525,10 +532,24 @@ public final class TimerService {
    * Caller holds {@link RtsLock#LOCK}. Removes {@code e} by identity. Wave
    * 29V: backward indexed loop — zero allocation (no lambda, no
    * {@code BitSet}), O(1) for the common 1-element {@code timeout} case, and
-   * every identity match is removed in one pass.
+   * every identity match is removed in one pass. Wave 29AI sub-5x: the
+   * just-armed edge sits at the tail (link appends), so an immediate cancel
+   * prunes it with one indexed remove and no scan; anything else keeps the
+   * exact loop.
    */
   private void pruneEdgeLocked(WaitEdge e) {
-    for (int i = edges.size() - 1; i >= 0; i--) {
+    int n = edges.size();
+    if (n > 0 && edges.get(n - 1) == e) {
+      edges.remove(n - 1);
+      n--;
+      for (int i = n - 1; i >= 0; i--) {
+        if (edges.get(i) == e) {
+          edges.remove(i);
+        }
+      }
+      return;
+    }
+    for (int i = n - 1; i >= 0; i--) {
       if (edges.get(i) == e) {
         edges.remove(i);
       }

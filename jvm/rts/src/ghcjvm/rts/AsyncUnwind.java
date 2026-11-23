@@ -172,9 +172,14 @@ public final class AsyncUnwind {
         f.popR(); // Info
         Object raw = f.popR();
         if (raw instanceof Thunk thunk) {
-          List<ApStack.FrameSnap> chunk = new ArrayList<>(accum);
-          Collections.reverse(chunk); // bottom-first
-          thunk.publishApStack(new ApStack(chunk));
+          // Wave 29AI: accum is top-first; reverse it in place to bottom-first
+          // and let the ApStack constructor take its single defensive copy
+          // instead of copying the list twice (copy plus constructor copy).
+          // The post-publish state matches the old shape exactly: the
+          // published chunk holds every frame above this update, and accum
+          // restarts with only the fresh enter-updatee marker.
+          Collections.reverse(accum);
+          thunk.publishApStack(new ApStack(accum));
           accum.clear();
           accum.add(
               new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));

@@ -500,6 +500,23 @@ public final class CatchFrame extends Code {
   }
 
   /**
+   * Wave 29AI: shared raise-context mask-restore push for the two synchronous
+   * compiled-catch install tails ({@link #finishRaiseInline} and {@link
+   * Compiled#unwind}'s standard path). Pushes the restore exactly when the
+   * raise ran {@link Abi#UNMASKED} without a matching restore on top (native
+   * {@code Exception.cmm:601}); returns whether a restore was pushed.
+   * Outlined so both hot installers stay under their C2 inline budgets.
+   */
+  private static boolean pushMaskRestoreIfUnmasked(Fiber f, int raiseMask) {
+    if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
+      f.pushW(raiseMask);
+      f.pushInfo(MaskFrame.frame());
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Wave 29H: shared raise-install tail of {@link #tryUnwindSyncRaiseInline}
    * (handler-argument resolve, raise-context mask transition, delivery).
    * Called by both the post-{@code unwindRangeFast} fast path and {@link
@@ -512,12 +529,7 @@ public final class CatchFrame extends Code {
       argument = resolved;
     }
     int raiseMask = f.mask;
-    boolean pushedMaskRestore = false;
-    if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
-      f.pushW(raiseMask);
-      f.pushInfo(MaskFrame.frame());
-      pushedMaskRestore = true;
-    }
+    boolean pushedMaskRestore = pushMaskRestoreIfUnmasked(f, raiseMask);
     f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
     f.r[0] = argument;
     f.clearStackOverflowFault();
@@ -769,10 +781,7 @@ public final class CatchFrame extends Code {
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
         // Exact mask transition of installHandler above.
         int raiseMask = f.mask;
-        if (raiseMask == Abi.UNMASKED && !f.topIsMaskFrame(raiseMask)) {
-          f.pushW(raiseMask);
-          f.pushInfo(MaskFrame.frame());
-        }
+        pushMaskRestoreIfUnmasked(f, raiseMask);
         f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
         f.r[0] = null;
         f.r[1] = null;

@@ -2011,14 +2011,16 @@ public final class Fiber implements Stack {
     }
     // W3-5a: the snapshot shape stays the full register file (the ApStack
     // replay, ApStackVal, and bound checks pin the 256/257 geometry), but one
-    // transient ~2 KiB copy is gone: the live word bank is handed to the
-    // FrameSnap, whose constructor clones it defensively before this returns
-    // (single carrier, no interleaving, so no caller-visible aliasing). Only
-    // the +1-receiver ref array is still built fresh here.
+    // transient ~2 KiB copy is gone: the live word bank is cloned explicitly
+    // once and the fresh +1-receiver ref array is adopted without a second
+    // clone (single carrier, no interleaving, so no caller-visible aliasing).
     Object[] refs = new Object[r.length + 1];
     System.arraycopy(r, 0, refs, 0, r.length);
     refs[r.length] = receiver;
-    return new ApStack.FrameSnap(AsyncResume.frame(), w, refs);
+    // Wave 29AI: refs never escapes this method, so the adopting construction
+    // (documented for exactly this shape) drops the constructor's second
+    // clone; the explicit w.clone() keeps the live-bank defensive copy.
+    return ApStack.FrameSnap.adopt(AsyncResume.frame(), w.clone(), refs);
   }
 
   public int stackDepthWords() {
@@ -2137,13 +2139,26 @@ public final class Fiber implements Stack {
         }
       }
     } else if (lockHeld) {
-      Scheduler.pruneReplacedThrowToWait(fiber, blocker, null);
+      // Wave 29AI: the prune is a proven no-op when no throwTo wait was ever
+      // recorded (lastThrowToWaitIndex == null) and no wait is live
+      // (blockedOn == null): the last-index leg skips on the null index and
+      // the old-blocker leg returns on the null blocker. Skip the call; the
+      // idempotent null store below is unchanged.
+      if (fiber.lastThrowToWaitIndex != null || fiber.blockedOn != null) {
+        Scheduler.pruneReplacedThrowToWait(fiber, blocker, null);
+      }
       fiber.lastThrowToWaitIndex = null;
     } else {
-      synchronized (RtsLock.LOCK) {
-        Scheduler.pruneReplacedThrowToWait(fiber, blocker, null);
-        fiber.lastThrowToWaitIndex = null;
+      // Wave 29AI: same no-op proof as the lock-held leg, plus skipping one
+      // uncontended RtsLock enter/exit per MVar/STM/timer park on the
+      // exception-catch-unwind ping-pong trajectories (every async/cancel
+      // round parks with no throwTo wait live).
+      if (fiber.lastThrowToWaitIndex != null || fiber.blockedOn != null) {
+        synchronized (RtsLock.LOCK) {
+          Scheduler.pruneReplacedThrowToWait(fiber, blocker, null);
+        }
       }
+      fiber.lastThrowToWaitIndex = null;
     }
     blocker.link(fiber, edge);
     fiber.blockedOn = blocker;

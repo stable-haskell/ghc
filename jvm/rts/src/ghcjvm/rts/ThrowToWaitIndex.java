@@ -220,6 +220,10 @@ final class ThrowToWaitIndex {
    * none (so the death fast path allocates nothing). The caller filters
    * drained senders against live {@code blockedOn} state, mirroring the
    * legacy registry scan's skips (settled, DONE, or re-parked elsewhere).
+   * Wave 29AI sub-5x: the single-waiter death (one sender parked on a dying
+   * target, the {@code async} join shape) returns an immutable singleton
+   * with no {@code ArrayList} and no quadratic {@code contains} scan; the
+   * multi-waiter drain below is unchanged.
    */
   List<Fiber> removeAll(Fiber target) {
     if (target == null) {
@@ -228,6 +232,19 @@ final class ThrowToWaitIndex {
     IdentityHashMap<WaitEntry, Boolean> targets = byTarget.remove(target);
     if (targets == null || targets.isEmpty()) {
       return null;
+    }
+    if (targets.size() == 1) {
+      WaitEntry only = targets.keySet().iterator().next();
+      Fiber sender = only.sender;
+      IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
+      if (owned != null) {
+        owned.remove(only);
+        if (owned.isEmpty()) {
+          bySender.remove(sender);
+        }
+      }
+      waiterCount--;
+      return List.of(sender);
     }
     ArrayList<Fiber> out = new ArrayList<>(targets.size());
     for (WaitEntry e : targets.keySet()) {
