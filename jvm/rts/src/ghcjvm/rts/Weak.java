@@ -180,8 +180,16 @@ public final class Weak {
   /** The last pass aborted. Arms the hard-cap refusal. */
   private static volatile boolean lastPassFailed;
 
-  /** Owning stripe of the current thread. */
+  /**
+   * Owning stripe of the current thread. Under a single capability every
+   * stripe hashes to zero, so skip the {@code threadId} hash: the stripe
+   * is fixed at construction ({@link #stripe}) and {@code unlink} uses the
+   * stored stripe, so insert and unlink stay on stripe zero together.
+   */
   private static int stripeForCurrentThread() {
+    if (RtsSwitchPoints.isSingleCapability()) {
+      return 0;
+    }
     return ((int) Thread.currentThread().threadId()) & STRIPE_MASK;
   }
 
