@@ -1504,6 +1504,22 @@ public final class Scheduler implements Waker {
 
   /**
    * Ensure {@code f} is not on its capability run queue (park / block path).
+   *
+   * <p>Wave 29AS fused-handoff invariant: the contended {@code MVar} / {@code
+   * TVar} / timer park sections already hold {@link RtsLock#LOCK} across
+   * re-check, link, and {@code BLOCKED} publication, so this re-entrant
+   * dequeue is the only queue touch on the park path — one lock acquisition
+   * per ping-pong hop together with the fused {@link #postHandoffWakeLocked}
+   * wake and the chained {@link #tryChainNextLocked} dequeue, all observing
+   * the same {@link Capability#runq} as the single source of truth (no
+   * hidden handoff slot: {@link #takeNext}, {@link #tryBeginFastDispatch},
+   * {@link #serviceIdleAllowUserFfi}, {@link #shutdown}, and the idle
+   * deadlock walk all read {@code runq} / the inbox, so a parked fiber is
+   * visible to every one of them). The gate uses only live probes ({@link
+   * #isFastRuntime}, {@code caps.size}, {@link
+   * RtsSwitchPoints#isSingleCapability}), never {@link #fastRuntimeAtInit},
+   * so parked fibers behave identically with and without the fast-runtime
+   * flags.
    */
   public void block(Fiber f) {
     synchronized (RtsLock.LOCK) {
@@ -3779,7 +3795,17 @@ public final class Scheduler implements Waker {
     // empty-check, tick bump, activity open, dequeue, and marker record
     // into one lock section (see tryBeginFastDispatch). Any non-trivial
     // shape returns null and runs the exact slow path below.
-    if (isFastRuntime()
+    //
+    // Wave 29AS: single live fast-runtime observation per step. The two
+    // System.getProperty probes inside isFastRuntime() each take a
+    // synchronized property-table lock; re-reading them below for the
+    // ingress cadence would pay that pair twice per slow-path step. A
+    // mid-step toggle takes effect on the next step at the latest, which
+    // matches the honored toggle granularity (toggles apply between steps,
+    // never mid-dispatch). Uses only the live probe, never fastRuntimeAtInit,
+    // so unit tests without the fast-runtime flags keep exact behavior.
+    boolean fastRt = isFastRuntime();
+    if (fastRt
         && !recordTrace
         && ((c.ingressTick + 1) & 63) != 1
         && (timers == null || !timers.hasDueFast())
@@ -3807,7 +3833,7 @@ public final class Scheduler implements Waker {
       // Genuine idle: full ingress (timers + NIO) before the idle return,
       // so timers, NIO readiness, signals, and throwTo can never starve.
       pollIngress();
-    } else if (!isFastRuntime() || ((c.ingressTick++ & 63) == 0)) {
+    } else if (!fastRt || ((c.ingressTick++ & 63) == 0)) {
       pollIngress();
     } else if (timers != null) {
       timers.fireDue();

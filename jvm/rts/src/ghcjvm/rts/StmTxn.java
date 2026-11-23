@@ -87,6 +87,16 @@ public final class StmTxn {
   private static final int INLINE_CAP = 4;
 
   /**
+   * Wave 29AS abort sentinel for {@link #applyWritesTracedLocked}: returned
+   * by identity when a traced write fails its version check. The sentinel is
+   * a dedicated empty list, never a live wake list (live lists are either
+   * {@code null} or heap-allocated {@code ArrayList}s), so the identity
+   * comparison in {@code finishInline} cannot confuse an empty success with
+   * an abort.
+   */
+  private static final List<TVar.Watch> TRACED_ABORTED = List.of();
+
+  /**
    * Wave 29W kill switch: {@code -Dghcjvm.w29w.disable=true} restores every
    * pre-29W path (full scrub on acquire, fenced version re-reads) for exact
    * A/B comparison. Production enables the fast paths below.
@@ -430,6 +440,11 @@ public final class StmTxn {
     // hit/write/miss with no parent walk and no re-scan. Transactions
     // touching at most 2 read TVars and at most 1 written TVar (and every
     // hit at any inline size) allocate nothing here.
+    //
+    // Wave 29AS: the parent-walk/merge slow path lives in {@link #readSlow}
+    // so this hot entry stays small enough to inline into the
+    // atomically-loop caller (under HotSpot's FreqInlineSize); behavior is
+    // identical, only the outline moved.
     if (parent == null && overflowReads == null && overflowWrites == null) {
       int i = indexOf(tv);
       if (i >= 0) {
@@ -448,6 +463,18 @@ public final class StmTxn {
         return snapValAt(j);
       }
     }
+    return readSlow(tv);
+  }
+
+  /**
+   * Wave 29AS outlined slow path of {@link #read}: parent-walk hit/merge and
+   * the general log readers. Runs only when the inline parentless fast path
+   * above did not decide (nested transaction, overflow log, or a full inline
+   * log missing the TVar). Moved verbatim out of {@code read} so the hot
+   * entry stays small; opacity, {@code orElse} merge, retry registration,
+   * and {@code check} invariants are unchanged.
+   */
+  private Object readSlow(TVar tv) {
     if (!hasRead(tv)) {
       StmTxn owner = findEntryOwner(tv);
       if (owner == null) {
@@ -1656,20 +1683,14 @@ public final class StmTxn {
           }
         }
       } else {
-        for (int i = 0; i < n; i++) {
-          TVar tv = i == 0 ? a : i == 1 ? b : i == 2 ? c : d;
-          if (!hasWrite(tv)) {
-            continue;
-          }
-          // W29F: primitive version read — no Snapshot materialization.
-          long expect = snapshotVersionOf(tv);
-          if (deferred == null && tv.hasWatchers()) {
-            deferred = new ArrayList<>(Integer.bitCount(writeMask));
-          }
-          if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
-            note("stm-abort");
-            return Outcome.ABORTED;
-          }
+        // Wave 29AS: traced write application is outlined (test/observed
+        // transactions only) so the production NO_TRACE loop above keeps
+        // this hot method small; the abort sentinel preserves the exact
+        // pre-outline trace event below.
+        deferred = applyWritesTracedLocked(a, b, c, d, n);
+        if (deferred == TRACED_ABORTED) {
+          note("stm-abort");
+          return Outcome.ABORTED;
         }
       }
       note("stm-commit");
@@ -1685,6 +1706,37 @@ public final class StmTxn {
       TVar.postRetryWakes(pending, trace);
     }
     return Outcome.COMMITTED;
+  }
+
+  /**
+   * Wave 29AS outlined traced-path write application for {@link
+   * #finishInline} (test/observed transactions only; the production {@link
+   * #NO_TRACE} path keeps its direct-slot loop inline). Applies every written
+   * inline slot's payload under the already-held ordered commit locks,
+   * allocating the deferred wake list lazily exactly as the pre-outline loop
+   * did. Returns the deferred list (possibly {@code null} when no committed
+   * TVar drained watchers) on success, or {@link #TRACED_ABORTED} by identity
+   * when a version check failed. Caller holds the commit locks; lock ordering
+   * ({@code lockOrderId}), payload-before-version publication, and D-028
+   * deferred-wake discipline are unchanged.
+   */
+  private List<TVar.Watch> applyWritesTracedLocked(TVar a, TVar b, TVar c, TVar d, int n) {
+    List<TVar.Watch> deferred = null;
+    for (int i = 0; i < n; i++) {
+      TVar tv = i == 0 ? a : i == 1 ? b : i == 2 ? c : d;
+      if (!hasWrite(tv)) {
+        continue;
+      }
+      // W29F: primitive version read — no Snapshot materialization.
+      long expect = snapshotVersionOf(tv);
+      if (deferred == null && tv.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(writeMask));
+      }
+      if (!tv.applyWriteLocked(expect, writeOf(tv), deferred)) {
+        return TRACED_ABORTED;
+      }
+    }
+    return deferred;
   }
 
   /**
@@ -1791,7 +1843,10 @@ public final class StmTxn {
         note("stm-abort");
         return Outcome.ABORTED;
       }
-      for (TVar tv : locked) {
+      // Wave 29AS: indexed loop (zero Iterator allocation on the general
+      // >8-TVar path); element order and deferred discipline are unchanged.
+      for (int i = 0, n = locked.size(); i < n; i++) {
+        TVar tv = locked.get(i);
         if (!hasWrite(tv)) {
           continue;
         }

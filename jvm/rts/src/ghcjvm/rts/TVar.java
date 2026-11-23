@@ -417,7 +417,12 @@ public final class TVar {
   /** Exact claim boundary for bounded concurrency checks; production passes null. */
   static void collectRetryWakesSeam(
       List<Watch> deferred, List<MessageWakeup> out, Runnable afterSuccessfulClaim) {
-    for (Watch w : deferred) {
+    // Wave 29AS: indexed loop (zero Iterator allocation per committing
+    // transaction with watchers); claim order and the commitLocks -> RtsLock
+    // -> edge acquisition order are unchanged, and the loop never mutates
+    // the drained list itself.
+    for (int i = 0, n = deferred.size(); i < n; i++) {
+      Watch w = deferred.get(i);
       StmRetryGroup group = w.group;
       if (group == null) {
         // Pre-group producer: legacy per-edge settle.
@@ -480,7 +485,11 @@ public final class TVar {
    */
   static void postRetryWakes(List<MessageWakeup> pending, List<String> trace) {
     boolean tracing = StmTxn.isTracing(trace);
-    for (MessageWakeup m : pending) {
+    // Wave 29AS: indexed loop (zero Iterator allocation per woken commit);
+    // wake order and the post-commit-lock posting discipline (D-028) are
+    // unchanged, and the loop never mutates the pending list itself.
+    for (int i = 0, n = pending.size(); i < n; i++) {
+      MessageWakeup m = pending.get(i);
       if (tracing) {
         synchronized (RtsLock.LOCK) {
           trace.add("stm-wake");

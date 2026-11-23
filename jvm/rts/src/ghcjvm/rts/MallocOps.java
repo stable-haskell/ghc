@@ -3867,10 +3867,21 @@ public final class MallocOps {
   }
 
   /**
+   * Wave 29AS: cached native linker for the C-finalizer fast path below.
+   * {@link java.lang.foreign.Linker#nativeLinker} is provider machinery, not
+   * per-call state; resolving it once at class init removes one provider
+   * lookup per C-finalizer invocation with identical linkage semantics.
+   */
+  private static final java.lang.foreign.Linker NATIVE_LINKER =
+      java.lang.foreign.Linker.nativeLinker();
+
+  /**
    * WT-W6: cached native C-finalizer downcall handles by raw function-pointer
    * address. Linking via {@code Linker.nativeLinker().downcallHandle} on every
-   * finalizer invocation is the old cost; a hit here reuses the linked handle.
-   * One-address ({@code VOID (ADDRESS)}) and two-address ({@code VOID
+   * finalizer invocation is the old cost; a hit here reuses the linked handle
+   * (one {@code ConcurrentHashMap} get per finalizer per distinct function
+   * pointer, zero map traffic on the {@code malloc}/{@code free} round trip
+   * itself). One-address ({@code VOID (ADDRESS)}) and two-address ({@code VOID
    * (ADDRESS, ADDRESS)}) shapes have distinct descriptors, so they cache in
    * separate maps keyed by the same raw address.
    */
@@ -3917,7 +3928,8 @@ public final class MallocOps {
         return;
       }
     }
-    java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+    // Wave 29AS: NATIVE_LINKER (cached at class init) instead of a per-call
+    // Linker.nativeLinker() provider lookup; linkage semantics identical.
     Boolean prevInCFinalizer = IN_C_FINALIZER.get();
     IN_C_FINALIZER.set(Boolean.TRUE);
     int savedErrno = DeviceErrno.get();
@@ -3935,7 +3947,7 @@ public final class MallocOps {
         java.lang.invoke.MethodHandle mh = CFINALIZER_MH_1.get(fnAddr);
         if (mh == null) {
           java.lang.invoke.MethodHandle fresh =
-              linker.downcallHandle(
+              NATIVE_LINKER.downcallHandle(
                   fnSeg,
                   java.lang.foreign.FunctionDescriptor.ofVoid(
                       java.lang.foreign.ValueLayout.ADDRESS),
@@ -3948,7 +3960,7 @@ public final class MallocOps {
         java.lang.invoke.MethodHandle mh = CFINALIZER_MH_2.get(fnAddr);
         if (mh == null) {
           java.lang.invoke.MethodHandle fresh =
-              linker.downcallHandle(
+              NATIVE_LINKER.downcallHandle(
                   fnSeg,
                   java.lang.foreign.FunctionDescriptor.ofVoid(
                       java.lang.foreign.ValueLayout.ADDRESS,
