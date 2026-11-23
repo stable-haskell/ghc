@@ -26,6 +26,8 @@ module WasmGcLiveRunner
   , compileNativeIn
   , compileNativeOracle
   , emitKernelWasm
+  , nativeWarm
+  , nativeSamples
   , wasmFeatureArgs
   , wasmFeatureArgsCapped
   , runWasmtimeJit
@@ -300,7 +302,21 @@ requireKernel name =
     Just k -> return k
     Nothing -> ioError (userError ("no live kernel named " ++ name))
 
--- | Run a native oracle @n@ times; return @(resultLine, [ns])@.
+-- | Run a 6-line-protocol native oracle once and parse its 5 in-process
+-- @getMonotonicTimeNSec@ block deltas, identically to how
+-- 'runWasmtimeJit' output is parsed via 'mustParse'. This is the
+-- symmetric @warm-jit@ oracle: 3 untimed warmup iterations plus 5 timed
+-- in-process blocks, with no process-spawn/RTS-startup time included.
+nativeWarm :: FilePath -> IO (String, [Double])
+nativeWarm prog = do
+  (line, blocks) <- mustParse =<< timeRead prog []
+  require (length blocks == 5) "expected exactly 5 native warm blocks"
+  return (line, blocks)
+
+-- | Run a native oracle @n@ times; return @(resultLine, [externalNs])@.
+-- Each spawn executes the full 3-warmup + 5-block protocol in-process,
+-- so the returned means are fresh-process end-to-end times, symmetric
+-- with 'coldJitSamples' on the wasmtime side.
 nativeSamples :: FilePath -> Int -> IO (String, [Double])
 nativeSamples prog n = do
   timed <- replicateM n (timeRead prog [])
@@ -345,10 +361,11 @@ runBenchCell cfg cell = withCtx ("bench cell " ++ cellId cell) (do
   require (aotLine == jitLineB) "AOT result differs from JIT result"
   writeOracleSource dir (cellNativeMain cell)
   prog <- compileNativeIn cfg dir
-  (natWarmLine, natWarm) <- nativeSamples prog 5
+  (natWarmLine, natWarm) <- nativeWarm prog
   (natColdLine, natCold) <- nativeSamples prog 5
   require (natWarmLine == jitLineB) "native oracle stdout differs from wasm stdout"
   require (natColdLine == jitLineB) "native oracle stdout differs from wasm stdout (cold)"
+  require (natWarmLine == natColdLine) "native oracle stdout unstable across warm/cold runs"
   coldJit <- coldJitSamples cfg wasm jitLineB 5
   let jvmWarm = meanDouble warmBlocks
       natWarmMean = meanDouble natWarm
@@ -388,7 +405,7 @@ runNofibKernel cfg kernel = withCtx ("nofib " ++ lnkBenchmark kernel) (do
   (aotLine, _) <- mustParse =<< runWasmtimeAot cfg cwasm
   require (aotLine == jitLineB) "AOT result differs from JIT result"
   prog <- compileNativeIn cfg dir
-  (natLine, natRuns) <- nativeSamples prog 5
+  (natLine, natRuns) <- nativeWarm prog
   require (natLine == jitLineB) "native oracle stdout differs from wasm stdout"
   let jvmS = meanDouble warmBlocks / 1e9
       natS = meanDouble natRuns / 1e9

@@ -14,6 +14,12 @@ module WasmGcLiveNofibCorpus
   , nofibKernelByName
   ) where
 
+import WasmGcLiveBenchCorpus (mkTimedOracle)
+
+-- | Salt-fed single-shot sources shared by the NoFib oracles below.
+-- See 'mkTimedOracle': every oracle runs 3 untimed warmup iterations
+-- plus 5 timed in-process 'getMonotonicTimeNSec' blocks.
+
 -- | One NoFib kernel: benchmark name, NoFib category, sibling live
 -- program name, self-contained native Haskell source, and a one-line
 -- note describing the algorithm and the live name it pairs with.
@@ -28,27 +34,21 @@ data LiveNofibKernel = LiveNofibKernel
 -- | The twelve synthetic NoFib kernels, in canonical order.
 liveNofibKernels :: [LiveNofibKernel]
 liveNofibKernels =
-  [ LiveNofibKernel "tak" "spectral" "nofib:tak" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "tak :: Int64 -> Int64 -> Int64 -> Int64"
+  [ LiveNofibKernel "tak" "spectral" "nofib:tak" (mkTimedOracle []
+      (unlines
+      [ "tak :: Int64 -> Int64 -> Int64 -> Int64"
       , "tak x y z"
       , "  | x <= y    = z"
       , "  | otherwise = tak (tak (x - 1) y z) (tak (y - 1) z x) (tak (z - 1) x y)"
-      , ""
-      , "main :: IO ()"
-      , "main = print (tak 24 16 8)"
       ])
+      "Int64"
+      "tak (24 + salt) (16 + salt) (8 + salt)"
+      "print (r5 :: Int64)")
       "Takeuchi tak 24 16 8 recursion; pairs with nofib:tak (line-1 stdout equality; value computed-live)."
-  , LiveNofibKernel "fibheaps" "spectral" "nofib:fibheaps" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , "import Data.List (foldl')"
-      , ""
-      , "data Heap = Empty | Node Int64 [Heap]"
+  , LiveNofibKernel "fibheaps" "spectral" "nofib:fibheaps" (mkTimedOracle
+      ["import Data.List (foldl')"]
+      (unlines
+      [ "data Heap = Empty | Node Int64 [Heap]"
       , ""
       , "merge :: Heap -> Heap -> Heap"
       , "merge Empty h = h"
@@ -73,15 +73,14 @@ liveNofibKernels =
       , ""
       , "insert :: Int64 -> Heap -> Heap"
       , "insert x h = merge (Node x []) h"
-      , ""
-      , "main :: IO ()"
-      , "main = print (sum (drain (foldl' (flip insert) Empty [2000, 1999 .. 1])))"
       ])
+      "Int64"
+      "sum (drain (foldl' (flip insert) Empty [2000 + salt, 1999 + salt .. 1 + salt]))"
+      "print (r5 :: Int64)")
       "Hand-rolled pairing heap, 2000 inserts of [2000..1] then drain; prints checksum 2001000; pairs with nofib:fibheaps."
-  , LiveNofibKernel "queens" "spectral" "nofib:queens" (unlines
-      [ "module Main where"
-      , ""
-      , "count :: Int -> Int"
+  , LiveNofibKernel "queens" "spectral" "nofib:queens" (mkTimedOracle []
+      (unlines
+      [ "count :: Int -> Int"
       , "count n = go 0 []"
       , "  where"
       , "    go :: Int -> [Int] -> Int"
@@ -91,21 +90,18 @@ liveNofibKernels =
       , "    safe :: Int -> [Int] -> Int -> Bool"
       , "    safe _ [] _ = True"
       , "    safe c (q : qs) d = c /= q && abs (c - q) /= d && safe c qs (d + 1)"
-      , ""
-      , "main :: IO ()"
-      , "main = print (count 11)"
       ])
+      "Int"
+      "count (11 + fromIntegral salt)"
+      "print (r5 :: Int)")
       "Backtracking full-board queen count for N=11, prints 2680; pairs with nofib:queens."
-  , LiveNofibKernel "primes" "spectral" "nofib:primes" (unlines
-      [ "module Main where"
+  , LiveNofibKernel "primes" "spectral" "nofib:primes" (mkTimedOracle []
+      (unlines
+      [ "primesS :: Int64 -> [Int64]"
+      , "primesS s = (2 + s) : filter (isPrimeS s) [3 + s, 5 + s ..]"
       , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "primes :: [Int64]"
-      , "primes = 2 : filter isPrime [3, 5 ..]"
-      , ""
-      , "isPrime :: Int64 -> Bool"
-      , "isPrime n = check primes"
+      , "isPrimeS :: Int64 -> Int64 -> Bool"
+      , "isPrimeS s n = check (primesS s)"
       , "  where"
       , "    check :: [Int64] -> Bool"
       , "    check [] = True"
@@ -114,30 +110,24 @@ liveNofibKernels =
       , "      | p >= n         = True"
       , "      | n `mod` p == 0 = False"
       , "      | otherwise      = check ps"
-      , ""
-      , "main :: IO ()"
-      , "main = print (primes !! 2000)"
       ])
+      "Int64"
+      "primesS salt !! (2000 + fromIntegral salt)"
+      "print (r5 :: Int64)")
       "Trial-division prime stream, prints element (!!2000) 0-based (computed-live; one position past the famous 2000th prime 17389); pairs with nofib:primes."
-  , LiveNofibKernel "wheel-sieve1" "spectral" "nofib:wheel-sieve1" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "sieve :: [Int64] -> [Int64]"
+  , LiveNofibKernel "wheel-sieve1" "spectral" "nofib:wheel-sieve1" (mkTimedOracle []
+      (unlines
+      [ "sieve :: [Int64] -> [Int64]"
       , "sieve [] = []"
       , "sieve (p : xs) = p : sieve [ x | x <- xs, x `mod` p /= 0 ]"
-      , ""
-      , "main :: IO ()"
-      , "main = print (length (takeWhile (<= 50000) (sieve [2 .. 50000])))"
       ])
+      "Int"
+      "length (takeWhile (<= (50000 + salt)) (sieve [2 + salt .. 50000 + salt]))"
+      "print (r5 :: Int)")
       "Simple Eratosthenes list sieve counting primes <= 50000, prints 5133; pairs with nofib:wheel-sieve1."
-  , LiveNofibKernel "bernoulli" "imaginary" "nofib:bernoulli" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "-- Binary gcd (Stein) with non-negative result."
+  , LiveNofibKernel "bernoulli" "imaginary" "nofib:bernoulli" (mkTimedOracle []
+      (unlines
+      [ "-- Binary gcd (Stein) with non-negative result."
       , "gcd64 :: Int64 -> Int64 -> Int64"
       , "gcd64 a b = go (abs64 a) (abs64 b)"
       , "  where"
@@ -193,105 +183,84 @@ liveNofibKernels =
       , "          in go ((acc `div` g) * (m `div` (i `div` g))) (i + 1)"
       , ""
       , "-- Bernoulli recurrence: B_m = -1/(m+1) * sum_{k<m} C(m+1,k) B_k."
-      , "-- Shared table: each B_k is computed once, so bernoulli 30 runs"
-      , "-- in milliseconds instead of retrying the exponential naive tree."
-      , "bTable :: [Q]"
-      , "bTable = map bUp [0 ..]"
+      , "-- Salt-indexed table: each runOnce call builds a fresh table, so"
+      , "-- per-block work matches the sibling kernel (no cross-block CAF)."
+      , "bTableS :: Int64 -> [Q]"
+      , "bTableS s = map bUp [s ..]"
       , "  where"
       , "    bUp :: Int64 -> Q"
-      , "    bUp 0 = Q 1 1"
-      , "    bUp m = negQ (mulQ (mkQ 1 (m + 1)) total)"
+      , "    bUp m"
+      , "      | m == s    = Q 1 1"
+      , "      | otherwise = negQ (mulQ (mkQ 1 (m + 1 - s)) total)"
       , "      where"
       , "        total = foldr addQ (Q 0 1) terms"
-      , "        terms = [ mulQ (mkQ (choose (m + 1) k) 1) (bTable !! fromIntegral k)"
-      , "              | k <- [0 .. m - 1] ]"
+      , "        terms = [ mulQ (mkQ (choose (m + 1 - s) (k - s)) 1) (bTableS s !! fromIntegral (k - s))"
+      , "              | k <- [s .. m - 1] ]"
       , ""
-      , "bernoulli :: Int64 -> Q"
-      , "bernoulli m = bTable !! fromIntegral m"
-      , ""
-      , "main :: IO ()"
-      , "main = case bernoulli 30 of"
-      , "  Q n d -> putStrLn (show n ++ \" \" ++ show d)"
+      , "bernoulliS :: Int64 -> Int64 -> Q"
+      , "bernoulliS s m = bTableS s !! fromIntegral (m - s)"
       ])
+      "(Int64, Int64)"
+      "(case bernoulliS salt (30 + salt) of Q n d -> n `seq` d `seq` (n, d))"
+      "putStrLn (show (fst r5) ++ \" \" ++ show (snd r5))")
       "Exact B30 by Bernoulli recurrence on reduced (Int64,Int64) rationals with binary gcd, prints 'num den' (computed-live; illustrative unreduced pair not asserted); pairs with nofib:bernoulli."
-  , LiveNofibKernel "digits-of-e1" "imaginary" "nofib:digits-of-e1" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "fact :: Int64 -> Int64"
+  , LiveNofibKernel "digits-of-e1" "imaginary" "nofib:digits-of-e1" (mkTimedOracle []
+      (unlines
+      [ "fact :: Int64 -> Int64"
       , "fact 0 = 1"
       , "fact n = n * fact (n - 1)"
-      , ""
-      , "e12 :: Int64"
-      , "e12 = sum [ 1000000000000 `div` fact k | k <- [0 .. 17] ]"
-      , ""
-      , "main :: IO ()"
-      , "main = print e12"
       ])
+      "Int64"
+      "sum [1000000000000 `div` fact k | k <- [0 + salt .. 17 + salt]]"
+      "print (r5 :: Int64)")
       "Scaled reciprocal-factorial sum 10^12 div fact k for k=0..17 in Int64, prints e12 (computed-live); pairs with nofib:digits-of-e1."
-  , LiveNofibKernel "integrate" "imaginary" "nofib:integrate" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , "import Data.List (foldl')"
-      , ""
-      , "sq :: Int64 -> Int64 -> Int64"
+  , LiveNofibKernel "integrate" "imaginary" "nofib:integrate" (mkTimedOracle
+      ["import Data.List (foldl')"]
+      (unlines
+      [ "sq :: Int64 -> Int64 -> Int64"
       , "sq acc k = acc + k * k"
-      , ""
-      , "main :: IO ()"
-      , "main = print (foldl' sq 0 [1 .. 1000000])"
       ])
+      "Int64"
+      "foldl' sq 0 [1 + salt .. 1000000 + salt]"
+      "print (r5 :: Int64)")
       "Strict sum of k^2 for k=1..1000000 in Int64, prints 333333833333500000; pairs with nofib:integrate."
-  , LiveNofibKernel "rfib" "imaginary" "nofib:rfib" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "rfib :: Int64 -> Int64"
+  , LiveNofibKernel "rfib" "imaginary" "nofib:rfib" (mkTimedOracle []
+      (unlines
+      [ "rfib :: Int64 -> Int64"
       , "rfib 0 = 0"
       , "rfib 1 = 1"
       , "rfib n = rfib (n - 1) + rfib (n - 2) + 1"
-      , ""
-      , "main :: IO ()"
-      , "main = print (rfib 25)"
       ])
+      "Int64"
+      "rfib (25 + salt)"
+      "print (r5 :: Int64)")
       "Naive rfib with rfib n = rfib (n-1) + rfib (n-2) + 1 at n=25, prints 196417; pairs with nofib:rfib."
-  , LiveNofibKernel "exp3_8" "imaginary" "nofib:exp3_8" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , "import Data.List (foldl')"
-      , ""
-      , "main :: IO ()"
-      , "main = print (foldl' (*) 1 (replicate 8000000 3 :: [Int64]))"
-      ])
+  , LiveNofibKernel "exp3_8" "imaginary" "nofib:exp3_8" (mkTimedOracle
+      ["import Data.List (foldl')"]
+      ""
+      "Int64"
+      "foldl' (*) 1 (replicate (8000000 + fromIntegral salt) 3 :: [Int64])"
+      "print (r5 :: Int64)")
       "Strict product of 8,000,000 threes in wrapping Int64 (computed-live); pairs with nofib:exp3_8."
-  , LiveNofibKernel "ackermann" "imaginary" "nofib:ackermann" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "ack :: Int64 -> Int64 -> Int64"
+  , LiveNofibKernel "ackermann" "imaginary" "nofib:ackermann" (mkTimedOracle []
+      (unlines
+      [ "ack :: Int64 -> Int64 -> Int64"
       , "ack 0 n = n + 1"
       , "ack m 0 = ack (m - 1) 1"
       , "ack m n = ack (m - 1) (ack m (n - 1))"
-      , ""
-      , "main :: IO ()"
-      , "main = print (ack 3 6)"
       ])
+      "Int64"
+      "ack (3 + salt) (6 + salt)"
+      "print (r5 :: Int64)")
       "Naive Ackermann at (3,6), prints 509; pairs with nofib:ackermann."
-  , LiveNofibKernel "x2n1" "spectral" "nofib:x2n1" (unlines
-      [ "module Main where"
-      , ""
-      , "import Data.Int (Int64)"
-      , ""
-      , "step :: Int64 -> Int64"
+  , LiveNofibKernel "x2n1" "spectral" "nofib:x2n1" (mkTimedOracle []
+      (unlines
+      [ "step :: Int64 -> Int64"
       , "step x = 2 * x + 1"
-      , ""
-      , "main :: IO ()"
-      , "main = print (iterate step 1 !! 1000000)"
       ])
+      "Int64"
+      "iterate step (1 + salt) !! (1000000 + fromIntegral salt)"
+      "print (r5 :: Int64)")
       "Million-step iterate (2*x+1) from 1 in wrapping Int64, prints -1; pairs with nofib:x2n1."
   ]
 

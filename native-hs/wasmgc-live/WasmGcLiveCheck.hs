@@ -130,6 +130,9 @@ cellChecks cell =
      , (cid ++ " kernel resolves", cellKernel cell /= Nothing)
      , (cid ++ " notes non-empty", not (null (lbcNotes cell)))
      , (cid ++ " src substantial", length (lbcNativeHs cell) > 100)
+     , (cid ++ " timed protocol clock", "getMonotonicTimeNSec" `isInfixOf` lbcNativeHs cell)
+     , (cid ++ " timed protocol noinline", "{-# NOINLINE runOnce #-}" `isInfixOf` lbcNativeHs cell)
+     , (cid ++ " timed protocol salt", "runOnce salt" `isInfixOf` lbcNativeHs cell)
      ]
 
 -- | Bench corpus globals.
@@ -153,6 +156,9 @@ nofibChecks kernel =
      , (nm ++ " byName roundtrip", nofibKernelByName nm == Just kernel)
      , (nm ++ " notes non-empty", not (null (lnkNotes kernel)))
      , (nm ++ " src substantial", length (lnkNativeHs kernel) > 100)
+     , (nm ++ " timed protocol clock", "getMonotonicTimeNSec" `isInfixOf` lnkNativeHs kernel)
+     , (nm ++ " timed protocol noinline", "{-# NOINLINE runOnce #-}" `isInfixOf` lnkNativeHs kernel)
+     , (nm ++ " timed protocol salt", "runOnce salt" `isInfixOf` lnkNativeHs kernel)
      ]
 
 -- | NoFib corpus globals.
