@@ -1,0 +1,220 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Target-neutral @MSTG 3.0@ host-VM FFI AST (ADR 0032 §2).
+--
+-- All three managed targets share one two-direction boundary:
+-- host objects enter Haskell as 'HTObject' (zero handle table,
+-- 'HostRef' \/ 'ClrHostRef'), while Haskell closures escape to the
+-- host only behind registered 'HTHsHandle' roots ('HsHandle' \/
+-- 'ClrHsHandle'). 'HTRawClosureForbidden' exists solely to test the
+-- unconditional 'INV-HEAP-005' rejection: it must never survive
+-- verification.
+module HostVmFfiAst
+  ( HostTarget (..)
+  , HostType (..)
+  , HostCallSafety (..)
+  , HostOp (..)
+  , HostMemberKind (..)
+  , HostSig (..)
+  , HostImportDecl (..)
+  , HostExportDecl (..)
+  , HostFfiManifest (..)
+  , HostFfiPolicy (..)
+  , HostExpr (..)
+  , defaultHostFfiPolicy
+  , allowJavaFfi
+  , allowClrFfi
+  , manifestHash
+  , manifestCapabilities
+  , hostTypeName
+  ) where
+
+import Data.Int (Int32, Int64)
+import Data.List (intercalate, sort)
+import qualified Data.ByteString.Char8 as BC8
+import MstgCasHasher (hashRaw, hashToHex)
+
+-- | Managed host-VM target.
+data HostTarget
+  = HostJvm
+  | HostClr
+  deriving (Eq, Ord, Show)
+
+-- | Host-side types. 'HTObject' carries the host class in descriptor
+-- spelling: @java/lang/StringBuilder@ on JVM, or
+-- @[System.Runtime]System.Text.StringBuilder@ on CLR.
+-- 'HTAsync' wraps @CompletableFuture\<T\>@ \/ @Task\<T\>@ payloads.
+-- 'HTHsHandle' names a registered Haskell callback root.
+-- 'HTRawClosureForbidden' names a runtime-private closure type and is
+-- rejected unconditionally ('INV-HEAP-005').
+data HostType
+  = HTInt32
+  | HTInt64
+  | HTDouble
+  | HTBool
+  | HTString
+  | HTVoid
+  | HTObject String
+  | HTAsync HostType
+  | HTHsHandle String
+  | HTRawClosureForbidden String
+  deriving (Eq, Ord, Show)
+
+-- | Calling mode (ADR 0032 §2): fast inline leaf, capability-saving
+-- exception-wrapping call, or non-blocking future bridge.
+data HostCallSafety
+  = HostUnsafe
+  | HostSafe
+  | HostAsync
+  deriving (Eq, Ord, Show)
+
+-- | Target-neutral host interop operations (ADR 0032 §2).
+data HostOp
+  = MHostNew
+  | MHostCallStatic
+  | MHostCallVirtual
+  | MHostCallInterface
+  | MHostGetField
+  | MHostSetField
+  | MHostNull
+  | MHostIsNull
+  | MHostCast
+  | MHostExportHandle
+  deriving (Eq, Ord, Show)
+
+-- | Which member an import denotes.
+data HostMemberKind
+  = HMKConstructor
+  | HMKStaticMethod String
+  | HMKVirtualMethod String
+  | HMKInterfaceMethod String
+  | HMKGetField String
+  | HMKSetField String
+  deriving (Eq, Ord, Show)
+
+-- | Host method signature: parameter types plus return type.
+data HostSig = HostSig
+  { hsParams :: [HostType]
+  , hsReturn :: HostType
+  } deriving (Eq, Ord, Show)
+
+-- | One @foreign import jvm/dot-net@ declaration.
+data HostImportDecl = HostImportDecl
+  { hidTarget :: HostTarget
+  , hidSafety :: HostCallSafety
+  , hidOwner :: String
+  , hidMember :: HostMemberKind
+  , hidSig :: HostSig
+  , hidHsName :: String
+  , hidHsType :: String
+  , hidLine :: Int
+  } deriving (Eq, Ord, Show)
+
+-- | One @foreign export jvm/dot-net@ declaration: a Haskell closure
+-- published to the host behind a registered 'HTHsHandle' root.
+data HostExportDecl = HostExportDecl
+  { hedTarget :: HostTarget
+  , hedOwner :: String
+  , hedMethod :: String
+  , hedHsName :: String
+  , hedHsType :: String
+  , hedLine :: Int
+  } deriving (Eq, Ord, Show)
+
+-- | Audited compilation record (ADR 0032 §3): exact referenced host
+-- classes/assemblies, exported 'HTHsHandle' roots, capability flags,
+-- and a SHA-256 digest (via @MstgCasHasher@) over the canonical
+-- rendering.
+data HostFfiManifest = HostFfiManifest
+  { hfmImports :: [HostImportDecl]
+  , hfmExports :: [HostExportDecl]
+  , hfmHash :: String
+  , hfmCapabilities :: [String]
+  , hfmHostRefs :: [String]
+  , hfmExportRoots :: [String]
+  } deriving (Eq, Ord, Show)
+
+-- | Compile-time capability gates (ADR 0032 §3): both host FFIs are
+-- default-closed. Non-empty allowlists scope the admitted owners
+-- further (exact class or @pkg.*@ prefix globs on JVM; exact
+-- assembly\/type prefixes on CLR).
+data HostFfiPolicy = HostFfiPolicy
+  { hfpAllowJavaFfi :: Bool
+  , hfpJavaAllowlist :: [String]
+  , hfpAllowClrFfi :: Bool
+  , hfpClrAllowlist :: [String]
+  } deriving (Eq, Ord, Show)
+
+-- | Default-closed policy: both host FFIs refused.
+defaultHostFfiPolicy :: HostFfiPolicy
+defaultHostFfiPolicy = HostFfiPolicy False [] False []
+
+-- | Enable Java FFI with an optional owner allowlist.
+allowJavaFfi :: [String] -> HostFfiPolicy -> HostFfiPolicy
+allowJavaFfi allow pol = pol
+  { hfpAllowJavaFfi = True, hfpJavaAllowlist = allow }
+
+-- | Enable CLR FFI with an optional assembly allowlist.
+allowClrFfi :: [String] -> HostFfiPolicy -> HostFfiPolicy
+allowClrFfi allow pol = pol
+  { hfpAllowClrFfi = True, hfpClrAllowlist = allow }
+
+-- | Structured host kernel mini-IR. 'HCon' models a Haskell ADT
+-- constructor cell holding 'HostRef' fields directly (zero side
+-- table): the lowerers store the wrapped host object inline in the
+-- constructor. 'HCatch' recovers @safe@ calls into a fallback value;
+-- 'HAwait' parks on an async future without blocking carrier threads;
+-- 'HWithHandle' scopes a host -> Haskell callback root with explicit
+-- close\/dispose.
+data HostExpr
+  = HVar String
+  | HLitInt32 Int32
+  | HLitInt64 Int64
+  | HLitDouble Double
+  | HLitBool Bool
+  | HLitString String
+  | HNull HostType
+  | HLet String HostExpr HostExpr
+  | HCon String [HostExpr]
+  | HAdd HostExpr HostExpr
+  | HSub HostExpr HostExpr
+  | HMul HostExpr HostExpr
+  | HAppend HostExpr HostExpr
+  | HCall HostImportDecl [HostExpr]
+  | HIsNull HostExpr
+  | HCast HostType HostExpr
+  | HCatch HostExpr HostExpr
+  | HAwait HostExpr
+  | HWithHandle String HostExpr HostExpr
+  | HInvokeHandle String HostExpr
+  | HCloseHandle String
+  | HPrint HostExpr
+  | HSeq [HostExpr]
+  deriving (Eq, Ord, Show)
+
+-- | Short capability flags recorded in the manifest.
+manifestCapabilities :: HostFfiPolicy -> [String]
+manifestCapabilities pol =
+  [ "java-ffi" | hfpAllowJavaFfi pol ]
+  ++ [ "clr-ffi" | hfpAllowClrFfi pol ]
+
+-- | Canonical rendering hashed into the manifest (sorted, stable).
+manifestHash :: [HostImportDecl] -> [HostExportDecl] -> String
+manifestHash imps exps = hashToHex (hashRaw (BC8.pack canon))
+  where
+    canon = intercalate "\n" (sort (map show impSort ++ map show expSort))
+      ++ "\n"
+    impSort = map (\d -> (show (hidTarget d), hidHsName d, show d)) imps
+    expSort = map (\d -> (show (hedTarget d), hedHsName d, show d)) exps
+
+-- | Human-readable host type name for diagnostics.
+hostTypeName :: HostType -> String
+hostTypeName HTInt32 = "Int32"
+hostTypeName HTInt64 = "Int64"
+hostTypeName HTDouble = "Double"
+hostTypeName HTBool = "Bool"
+hostTypeName HTString = "String"
+hostTypeName HTVoid = "Void"
+hostTypeName (HTObject c) = "Object(" ++ c ++ ")"
+hostTypeName (HTAsync t) = "Async(" ++ hostTypeName t ++ ")"
+hostTypeName (HTHsHandle h) = "HsHandle(" ++ h ++ ")"
+hostTypeName (HTRawClosureForbidden c) = "RAW-CLOSURE-FORBIDDEN(" ++ c ++ ")"

@@ -1,0 +1,318 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Surface-syntax parser for managed host-VM FFI declarations
+-- (ADR 0032 §2). Accepts real Haskell surface text:
+--
+-- @
+-- foreign import jvm [unsafe|safe|async] "\<kind\> \<owner\>[.\<member\>] \<sig\>" hsName :: hsType
+-- foreign export jvm "\<owner\>.\<method\>" hsName :: hsType
+-- foreign import dotnet [unsafe|safe|async] "\<kind\> [Assembly]Namespace.Type[.\<member\>] [sig]" hsName :: hsType
+-- foreign export dotnet "\<Namespace.Type\>.\<Method\>" hsName :: hsType
+-- @
+--
+-- Every rejection carries a source line diagnostic. Unknown calling
+-- conventions or malformed descriptors are refused fail-closed.
+module HostVmFfiSurfaceParser
+  ( parseSurface
+  ) where
+
+import Data.Char (isSpace)
+import Data.List (isPrefixOf)
+import HostVmFfiAst
+
+-- | Parse surface text into imports and exports. Non-@foreign@ lines
+-- (including @--@ comments and blanks) are ignored so whole @.hs@
+-- files can be fed directly.
+parseSurface
+  :: String -> Either String ([HostImportDecl], [HostExportDecl])
+parseSurface src = go 1 [] [] (lines src)
+  where
+    go :: Int -> [HostImportDecl] -> [HostExportDecl] -> [String]
+       -> Either String ([HostImportDecl], [HostExportDecl])
+    go _ imps exps [] = Right (reverse imps, reverse exps)
+    go n imps exps (l : ls)
+      | all isSpace l || "--" `isPrefixOf` dropWhile isSpace l =
+          go (n + 1) imps exps ls
+      | "foreign " `isPrefixOf` dropWhile isSpace l =
+          case parseForeign n (dropWhile isSpace l) of
+            Left err -> Left err
+            Right (Left imp) -> go (n + 1) (imp : imps) exps ls
+            Right (Right exp_) -> go (n + 1) imps (exp_ : exps) ls
+      | otherwise = go (n + 1) imps exps ls
+
+-- | Parse one @foreign ...@ line.
+parseForeign
+  :: Int -> String -> Either String (Either HostImportDecl HostExportDecl)
+parseForeign n l = case words l of
+  ("foreign" : "import" : target : rest) ->
+    parseImport n target (unwords rest)
+  ("foreign" : "export" : target : rest) ->
+    parseExport n target (unwords rest)
+  _ -> Left (diag n ("malformed foreign declaration: " ++ take 60 l))
+
+parseTarget :: Int -> String -> Either String HostTarget
+parseTarget _ "jvm" = Right HostJvm
+parseTarget _ "dotnet" = Right HostClr
+parseTarget n t =
+  Left (diag n ("unknown foreign target '" ++ t
+    ++ "': expected 'jvm' or 'dotnet'"))
+
+parseSafety :: Int -> String -> Either String HostCallSafety
+parseSafety _ "unsafe" = Right HostUnsafe
+parseSafety _ "safe" = Right HostSafe
+parseSafety _ "async" = Right HostAsync
+parseSafety n s =
+  Left (diag n ("unknown calling convention '" ++ s
+    ++ "': expected 'unsafe', 'safe' or 'async'"))
+
+-- | @safety \"descriptor\" hsName :: hsType@
+parseImport
+  :: Int -> String -> String
+  -> Either String (Either HostImportDecl HostExportDecl)
+parseImport n target rest = do
+  tgt <- parseTarget n target
+  let (mSafety, rest1) = splitSafety rest
+  safety <- case mSafety of
+    Nothing -> Left (diag n "missing calling convention: expected 'unsafe', 'safe' or 'async'")
+    Just s -> parseSafety n s
+  (desc, rest2) <- splitQuoted n rest1
+  (hsName, hsType) <- splitHsName n rest2
+  (member, owner, sig) <- parseDescriptor n tgt desc
+  let decl = HostImportDecl tgt safety owner member sig hsName hsType n
+  Right (Left decl)
+
+-- | @\"descriptor\" hsName :: hsType@
+parseExport
+  :: Int -> String -> String
+  -> Either String (Either HostImportDecl HostExportDecl)
+parseExport n target rest = do
+  tgt <- parseTarget n target
+  (desc, rest1) <- splitQuoted n rest
+  (hsName, hsType) <- splitHsName n rest1
+  (owner, method) <- parseExportDescriptor n desc
+  let decl = HostExportDecl tgt owner method hsName hsType n
+  Right (Right decl)
+
+splitSafety :: String -> (Maybe String, String)
+splitSafety s = case words s of
+  (w : _) | w `elem` ["unsafe", "safe", "async"] ->
+    (Just w, dropWhile isSpace (drop (length w) (dropWhile isSpace s)))
+  _ -> (Nothing, s)
+
+splitQuoted :: Int -> String -> Either String (String, String)
+splitQuoted n s = case dropWhile isSpace s of
+  ('"' : rest) -> case break (== '"') rest of
+    (desc, '"' : after) -> Right (desc, after)
+    _ -> Left (diag n "unterminated descriptor string")
+  _ -> Left (diag n "expected quoted descriptor string")
+
+splitHsName :: Int -> String -> Either String (String, String)
+splitHsName n s = case words s of
+  (name : "::" : typ) | validHsName name ->
+    Right (name, unwords typ)
+  (name : _ : _) | not (validHsName name) ->
+    Left (diag n ("invalid Haskell name '" ++ name ++ "'"))
+  _ -> Left (diag n "expected 'hsName :: hsType' after descriptor")
+
+validHsName :: String -> Bool
+validHsName (c : cs) = (c == '_' || c `elem` ['a' .. 'z'] || c `elem` ['A' .. 'Z'])
+  && all (\x -> x == '_' || x == '\'' || x `elem` (['a' .. 'z'] ++ ['A' .. 'Z'] ++ ['0' .. '9'])) cs
+  && not (null cs)
+validHsName _ = False
+
+-- | @kind owner[.member] [sig]@: the signature is required for
+-- method\/constructor calls and optional for field access (the field
+-- type may be given as the sig instead).
+parseDescriptor
+  :: Int -> HostTarget -> String
+  -> Either String (HostMemberKind, String, HostSig)
+parseDescriptor n tgt desc = case words desc of
+  ("new" : owner : rest) -> do
+    sig <- parseSig n tgt (unwords rest) True
+    Right (HMKConstructor, owner, sig)
+  ("static" : target : rest) -> do
+    (owner, member) <- splitMember n target
+    sig <- parseSig n tgt (unwords rest) True
+    Right (HMKStaticMethod member, owner, sig)
+  ("virtual" : target : rest) -> do
+    (owner, member) <- splitMember n target
+    sig <- parseSig n tgt (unwords rest) True
+    Right (HMKVirtualMethod member, owner, sig)
+  ("interface" : target : rest) -> do
+    (owner, member) <- splitMember n target
+    sig <- parseSig n tgt (unwords rest) True
+    Right (HMKInterfaceMethod member, owner, sig)
+  ("getfield" : target : rest) -> do
+    (owner, member) <- splitMember n target
+    sig <- parseFieldSig n tgt (unwords rest)
+    Right (HMKGetField member, owner, sig)
+  ("setfield" : target : rest) -> do
+    (owner, member) <- splitMember n target
+    sig <- parseFieldSig n tgt (unwords rest)
+    Right (HMKSetField member, owner, sig)
+  (kind : _) ->
+    Left (diag n ("unknown import kind '" ++ kind
+      ++ "': expected 'new', 'static', 'virtual', 'interface',"
+      ++ " 'getfield' or 'setfield'"))
+  [] -> Left (diag n "empty descriptor")
+
+splitMember :: Int -> String -> Either String (String, String)
+splitMember n target =
+  case breakOnLast '.' target of
+    Just (owner, member)
+      | not (null owner) && not (null member) -> Right (owner, member)
+    _ -> Left (diag n ("expected 'Owner.member' but got '" ++ target ++ "'"))
+
+parseExportDescriptor :: Int -> String -> Either String (String, String)
+parseExportDescriptor n desc =
+  case breakOnLast '.' (trim desc) of
+    Just (owner, method)
+      | not (null owner) && not (null method) -> Right (owner, method)
+    _ -> Left (diag n ("expected 'Owner.method' but got '" ++ desc ++ "'"))
+
+breakOnLast :: Char -> String -> Maybe (String, String)
+breakOnLast c s =
+  case break (== c) (reverse s) of
+    (_, []) -> Nothing
+    (revB, _ : revA) -> Just (reverse revA, reverse revB)
+
+-- | Method\/constructor signature: JVM descriptor spelling
+-- (@(I)Ljava/lang/String;@) or simplified spelling
+-- (@(Int32,String)String@).
+parseSig :: Int -> HostTarget -> String -> Bool -> Either String HostSig
+parseSig n _ "" _ = Left (diag n "missing signature")
+parseSig n _tgt s _
+  | "(" `isPrefixOf` trim s = parseSimpleSig n (trim s)
+  | otherwise = parseJvmDescriptorSig n (trim s)
+
+-- | Field signature: either empty (unknown, refused) or a single type
+-- in either spelling.
+parseFieldSig :: Int -> HostTarget -> String -> Either String HostSig
+parseFieldSig n _ "" = Left (diag n "missing field type signature")
+parseFieldSig n _tgt s = do
+  t <- parseOneType n (trim s)
+  Right (HostSig [] t)
+
+-- | Simplified spelling: @(T1,T2)R@. Parameter lists split on
+-- top-level commas only, up to the matching close paren: nested
+-- type constructors such as 'Handle(h)', 'Async(..)' or
+-- 'Object(a/b/C)' contain parens (and, in principle, commas) of
+-- their own that a naive @break (== ')')@ would truncate.
+parseSimpleSig :: Int -> String -> Either String HostSig
+parseSimpleSig n s = case s of
+  ('(' : rest) -> case splitTopLevel rest of
+    Just (params, ret) -> do
+      ps <- if all isSpace params
+        then Right []
+        else mapM (parseOneType n . trim) (splitTopLevelCommas params)
+      r <- parseOneType n (trim ret)
+      Right (HostSig ps r)
+    Nothing -> Left (diag n ("malformed simplified signature '" ++ s ++ "'"))
+  _ -> Left (diag n ("malformed simplified signature '" ++ s ++ "'"))
+
+-- | Split the text after an opening paren into the top-level
+-- parameter block and the remainder after its matching close paren.
+splitTopLevel :: String -> Maybe (String, String)
+splitTopLevel = go 1 []
+  where
+    go :: Int -> String -> String -> Maybe (String, String)
+    go _ _ [] = Nothing
+    go depth acc (c : cs)
+      | c == '(' = go (depth + 1) (c : acc) cs
+      | c == ')' =
+          if depth == 1 then Just (reverse acc, cs)
+          else go (depth - 1) (c : acc) cs
+      | otherwise = go depth (c : acc) cs
+
+-- | Split a parameter block on top-level commas, keeping nested
+-- constructor arguments (e.g. in 'Handle(h)' or 'Async(Object(x))')
+-- intact.
+splitTopLevelCommas :: String -> [String]
+splitTopLevelCommas s = go 0 [] [] s
+  where
+    go :: Int -> String -> [String] -> String -> [String]
+    go _ cur acc [] = reverse (reverse cur : acc)
+    go depth cur acc (c : cs)
+      | c == '(' = go (depth + 1) (c : cur) acc cs
+      | c == ')' = go (depth - 1) (c : cur) acc cs
+      | c == ',' && depth == 0 = go depth [] (reverse cur : acc) cs
+      | otherwise = go depth (c : cur) acc cs
+
+parseOneType :: Int -> String -> Either String HostType
+parseOneType _ "Int32" = Right HTInt32
+parseOneType _ "Int64" = Right HTInt64
+parseOneType _ "Double" = Right HTDouble
+parseOneType _ "Bool" = Right HTBool
+parseOneType _ "String" = Right HTString
+parseOneType _ "Void" = Right HTVoid
+parseOneType _ "V" = Right HTVoid
+parseOneType _ "Object" = Right (HTObject "java/lang/Object")
+parseOneType n s
+  | "Object(" `isPrefixOf` s && lastMay s == Just ')' =
+      Right (HTObject (init (drop 7 s)))
+  | "Async(" `isPrefixOf` s && lastMay s == Just ')' =
+      HTAsync <$> parseOneType n (init (drop 6 s))
+  | "Handle(" `isPrefixOf` s && lastMay s == Just ')' =
+      Right (HTHsHandle (init (drop 7 s)))
+  | "RawClosure(" `isPrefixOf` s && lastMay s == Just ')' =
+      Right (HTRawClosureForbidden (init (drop 11 s)))
+  | "L" `isPrefixOf` s && lastMay s == Just ';' =
+      jvmRefToHost (init (drop 1 s))
+  | otherwise = Left (diag n ("unknown type '" ++ s
+      ++ "': expected Int32, Int64, Double, Bool, String, Void,"
+      ++ " Object(..), Async(..), Handle(..) or a JVM reference type"))
+  where
+    jvmRefToHost "java/lang/String" = Right HTString
+    jvmRefToHost c = Right (HTObject c)
+
+-- | JVM method-descriptor spelling: @(params)return@.
+parseJvmDescriptorSig :: Int -> String -> Either String HostSig
+parseJvmDescriptorSig n s = case s of
+  ('(' : rest) -> case break (== ')') rest of
+    (params, ')' : ret) -> do
+      ps <- parseJvmTypes n params
+      r <- parseJvmType n (trim ret)
+      Right (HostSig ps r)
+    _ -> Left (diag n ("malformed JVM descriptor '" ++ s ++ "'"))
+  _ -> case parseJvmType n s of
+    Right t -> Right (HostSig [] t)
+    Left _ -> Left (diag n ("malformed signature '" ++ s
+      ++ "': expected '(..)..' or '(..)'"))
+
+parseJvmTypes :: Int -> String -> Either String [HostType]
+parseJvmTypes _ "" = Right []
+parseJvmTypes n s = do
+  (t, rest) <- splitJvmType n s
+  (t :) <$> parseJvmTypes n rest
+
+parseJvmType :: Int -> String -> Either String HostType
+parseJvmType n s = do
+  (t, rest) <- splitJvmType n s
+  if null rest then Right t
+    else Left (diag n ("trailing characters in type '" ++ s ++ "'"))
+
+splitJvmType :: Int -> String -> Either String (HostType, String)
+splitJvmType n s = case s of
+  ('I' : rest) -> Right (HTInt32, rest)
+  ('J' : rest) -> Right (HTInt64, rest)
+  ('D' : rest) -> Right (HTDouble, rest)
+  ('Z' : rest) -> Right (HTBool, rest)
+  ('V' : rest) -> Right (HTVoid, rest)
+  ('L' : rest) -> case break (== ';') rest of
+    (cls, ';' : after)
+      | cls == "java/lang/String" -> Right (HTString, after)
+      | cls == "java/util/concurrent/CompletableFuture" ->
+          Right (HTAsync (HTObject ""), after)
+      | otherwise -> Right (HTObject cls, after)
+    _ -> Left (diag n "unterminated JVM reference type")
+  ('[' : _) -> Left (diag n "array types are not supported in host FFI")
+  _ -> Left (diag n ("unknown JVM type character in '" ++ s ++ "'"))
+
+trim :: String -> String
+trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+lastMay :: String -> Maybe Char
+lastMay [] = Nothing
+lastMay s = Just (last s)
+
+diag :: Int -> String -> String
+diag n msg = "line " ++ show n ++ ": " ++ msg

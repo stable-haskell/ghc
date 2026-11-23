@@ -1,0 +1,61 @@
+cabal-version:      2.4
+name:               host-vm-ffi
+version:            0.1.0.0
+synopsis:           Unified managed host-VM FFI (ADR 0032)
+description:
+  Pure-Haskell unified managed host-VM FFI package (MSTG 3.0):
+  target-neutral Host-VM FFI AST, surface-syntax parser, security
+  and invariant verifier, JVM ClassFile v69 + runnable .jar lowerer,
+  and ECMA-335 AnyCPU PE32 .dll + .runtimeconfig.json lowerer.
+  Zero Python, zero external compilers (INV-COMP-006).
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+extra-source-files: README.md
+
+library
+  exposed-modules:
+    HostVmFfiAst
+    HostVmFfiSurfaceParser
+    HostVmFfiVerifier
+    MstgToJvmHostFfi
+    MstgToCilHostFfi
+  hs-source-dirs:   .
+  default-language: GHC2021
+  default-extensions: StrictData
+  ghc-options:      -Wall -Werror -O1
+  build-depends:
+    base        >= 4.17 && < 5,
+    bytestring  >= 0.11 && < 0.13,
+    containers  >= 0.6  && < 0.8
+
+executable ghc-host-vm-ffi
+  main-is:          HostVmFfiMain.hs
+  hs-source-dirs:   .
+  default-language: GHC2021
+  default-extensions: StrictData
+  ghc-options:      -Wall -Werror -O1 -threaded -rtsopts
+  build-depends:
+    base        >= 4.17 && < 5,
+    bytestring  >= 0.11 && < 0.13,
+    containers  >= 0.6  && < 0.8,
+    directory   >= 1.3  && < 1.4,
+    filepath    >= 1.4  && < 1.5,
+    host-vm-ffi
+
+executable host-vm-ffi-check
+  main-is:          HostVmFfiCheck.hs
+  hs-source-dirs:   .
+  default-language: GHC2021
+  default-extensions: StrictData
+  ghc-options:      -Wall -Werror -O1 -threaded -rtsopts
+  build-depends:
+    base        >= 4.17 && < 5,
+    bytestring  >= 0.11 && < 0.13,
+    containers  >= 0.6  && < 0.8,
+    directory   >= 1.3  && < 1.4,
+    filepath    >= 1.4  && < 1.5,
+    process     >= 1.6  && < 1.7,
+    host-vm-ffi

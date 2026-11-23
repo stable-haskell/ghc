@@ -32,6 +32,9 @@
 --   checked against method bounds and instruction boundaries.
 module PeCliVerifier
   ( verifyDll
+  , verifyDllWithExts
+  , dllAssemblyRefNames
+  , coreAllowedAssemblies
   , maxStackVerify
   , auditVolatileBarriers
   , listMethods
@@ -2353,6 +2356,52 @@ verifyDll bs = do
     resolveMemberName env (_, _, nameI, _) = do
       nm <- resolveString env nameI
       Right nm
+
+-- | The locked Day-1 core external-assembly allowlist (ADR 0032 §3):
+-- the legacy @mscorlib@ scope plus the .NET 10 framework assemblies
+-- carrying type-forwarded core types.
+coreAllowedAssemblies :: [String]
+coreAllowedAssemblies =
+  ["mscorlib", "System.Runtime", "System.Console", "System.Runtime.Numerics"]
+
+-- | List every @AssemblyRef@ name in the DLL's @#~@ tables. Purely
+-- structural: never throws, reports malformed input as @Left@.
+dllAssemblyRefNames :: ByteString -> Either String [String]
+dllAssemblyRefNames bs = do
+  ph <- parsePeHeaders bs
+  let secs = phSections ph
+  (cli, mdFile) <- parseCliHeader bs secs (phCliRva ph) (phCliSize ph)
+  root <- parseMetadataRoot bs mdFile (cliMetadataSize cli)
+  let streams = mrStreams root
+  sHash <- findStream "#~" streams
+  sStrings <- findStream "#Strings" streams
+  sUs <- findStream "#US" streams
+  sGuid <- findStream "#GUID" streams
+  sBlob <- findStream "#Blob" streams
+  heapT <- streamBytes bs mdFile sHash
+  heapS <- streamBytes bs mdFile sStrings
+  heapU <- streamBytes bs mdFile sUs
+  heapG <- streamBytes bs mdFile sGuid
+  heapB <- streamBytes bs mdFile sBlob
+  env <- parseTables heapT heapS heapU (BS.length heapG) heapB
+  mapM (resolveString env) (teAssemblyRefNames env)
+
+-- | Opt-in structural verification for managed host-VM FFI
+-- (ADR 0032 §3): runs the full 'verifyDll' table/heap/signature/
+-- method-body/max-stack checks, then admits external @AssemblyRef@
+-- names only when they belong to the locked core set or the
+-- explicitly passed allowlist. Anything else is refused fail-closed.
+verifyDllWithExts :: [String] -> ByteString -> Either String DllSummary
+verifyDllWithExts extraAllowed bs = do
+  ds <- verifyDll bs
+  names <- dllAssemblyRefNames bs
+  let allowed = coreAllowedAssemblies ++ extraAllowed
+      bad = filter (`notElem` allowed) names
+  case bad of
+    [] -> Right ds
+    (b : _) -> Left ("PeCliVerifier: external assembly '" ++ b
+      ++ "' is not allowlisted (fail-closed: pass it explicitly"
+      ++ " to verifyDllWithExts)")
 
 -- | Map every MethodDef row to its declaring TypeDef's dotted name,
 -- derived from the TypeDef @methodList@ ranges (ECMA-335 II.22.37:

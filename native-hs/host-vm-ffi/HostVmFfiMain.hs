@@ -1,0 +1,273 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @ghc-host-vm-ffi@: CLI for managed host-VM FFI (ADR 0032 §3).
+--
+-- * @--check-surface FILE@: parse surface declarations, verify them
+--   against the capability\/allowlist policy, print the manifest.
+-- * @--target=jvm-jar --kernel=J1 -o OUT.jar@: emit a runnable
+--   ClassFile v69 jar (requires @-fallow-java-ffi@).
+-- * @--target=cil-dll --kernel=C1 -o OUT.dll@: emit an AnyCPU PE32
+--   dll plus @.runtimeconfig.json@ (requires @-fallow-clr-ffi@).
+--
+-- Everything is pure Haskell: no @javac@, @csc@, @ilasm@, or Python
+-- is ever invoked (INV-COMP-006).
+module Main (main) where
+
+import qualified Data.ByteString as BS
+import Data.List (isPrefixOf, isSuffixOf)
+import System.Environment (getArgs)
+import System.Exit (exitFailure)
+import System.FilePath (replaceExtension)
+import System.IO (hPutStrLn, stderr)
+import HostVmFfiAst
+import HostVmFfiSurfaceParser (parseSurface)
+import HostVmFfiVerifier
+import JarWriter (ZipEntryRaw (..), readZipEntriesRaw)
+import MstgToCilHostFfi
+import MstgToJvmHostFfi
+import PeCliVerifier (DllSummary (..))
+
+data Target = TJvmJar | TCilDll
+  deriving (Eq, Show)
+
+data Options = Options
+  { optCheckSurface :: Maybe FilePath
+  , optTarget :: Maybe Target
+  , optKernel :: Maybe String
+  , optOut :: Maybe FilePath
+  , optAllowJava :: Bool
+  , optJavaAllow :: [String]
+  , optAllowClr :: Bool
+  , optClrAllow :: [String]
+  } deriving (Show)
+
+defaultOptions :: Options
+defaultOptions = Options Nothing Nothing Nothing Nothing
+  False [] False []
+
+parseArgs :: [String] -> Either String Options
+parseArgs = go defaultOptions
+  where
+    go opts [] = Right opts
+    go opts ("--check-surface" : f : rest) =
+      go (opts { optCheckSurface = Just f }) rest
+    go opts ("--target=jvm-jar" : rest) =
+      go (opts { optTarget = Just TJvmJar }) rest
+    go opts ("--target=cil-dll" : rest) =
+      go (opts { optTarget = Just TCilDll }) rest
+    go opts (a : rest)
+      | "--kernel=" `isPrefixOf` a =
+          go (opts { optKernel = Just (drop 9 a) }) rest
+      | "--java-allowlist=" `isPrefixOf` a =
+          go (opts { optJavaAllow = splitComma (drop 17 a) }) rest
+      | "--clr-allowlist=" `isPrefixOf` a =
+          go (opts { optClrAllow = splitComma (drop 16 a) }) rest
+    go opts ("-fallow-java-ffi" : rest) =
+      go (opts { optAllowJava = True }) rest
+    go opts ("-fno-allow-java-ffi" : rest) =
+      go (opts { optAllowJava = False }) rest
+    go opts ("-fallow-clr-ffi" : rest) =
+      go (opts { optAllowClr = True }) rest
+    go opts ("-fno-allow-clr-ffi" : rest) =
+      go (opts { optAllowClr = False }) rest
+    go opts ("-o" : f : rest) = go (opts { optOut = Just f }) rest
+    go _ (flag : _) = Left ("unknown flag '" ++ flag ++ "'")
+
+splitComma :: String -> [String]
+splitComma "" = []
+splitComma s = case break (== ',') s of
+  (a, []) -> [a]
+  (a, _ : b) -> a : splitComma b
+
+toPolicy :: Options -> HostFfiPolicy
+toPolicy opts = HostFfiPolicy
+  { hfpAllowJavaFfi = optAllowJava opts
+  , hfpJavaAllowlist = optJavaAllow opts
+  , hfpAllowClrFfi = optAllowClr opts
+  , hfpClrAllowlist = optClrAllow opts
+  }
+
+die :: String -> IO a
+die msg = hPutStrLn stderr ("ghc-host-vm-ffi: " ++ msg) >> exitFailure
+
+main :: IO ()
+main = do
+  args <- getArgs
+  opts <- either die return (parseArgs args)
+  case optCheckSurface opts of
+    Just f -> runCheckSurface opts f
+    Nothing -> case optTarget opts of
+      Just TJvmJar -> runJvmJar opts
+      Just TCilDll -> runCilDll opts
+      Nothing -> die "nothing to do (pass --check-surface or --target)"
+
+runCheckSurface :: Options -> FilePath -> IO ()
+runCheckSurface opts f = do
+  src <- readFile f
+  (imps, exps) <- either die return (parseSurface src)
+  manifest <- either die return (verifyManifest (toPolicy opts) imps exps)
+  putStrLn ("surface-ok imports=" ++ show (length imps)
+    ++ " exports=" ++ show (length exps)
+    ++ " hash=" ++ hfmHash manifest)
+
+-- ---------------------------------------------------------------
+-- Kernel declaration tables (representative surface decls per kernel)
+-- ---------------------------------------------------------------
+
+jvmKernelDecls :: Kernel -> ([HostImportDecl], [HostExportDecl])
+jvmKernelDecls KJ1 =
+  ( [ imp "sbAppend" "static java/lang/StringBuilder.append (Object)Object" 1
+    , imp "sbToString" "virtual java/lang/StringBuilder.toString ()Object" 2
+    ]
+  , []
+  )
+  where
+    imp name _ line = HostImportDecl HostJvm HostUnsafe
+      "java/lang/StringBuilder" (HMKVirtualMethod "append")
+      (HostSig [HTObject "java/lang/String"]
+        (HTObject "java/lang/StringBuilder")) name
+      "String -> String" line
+jvmKernelDecls KJ2 =
+  ( [ HostImportDecl HostJvm HostUnsafe "java/lang/Math"
+        (HMKStaticMethod "multiplyExact")
+        (HostSig [HTInt32, HTInt32] HTInt32)
+        "mathMultiplyExact" "Int -> Int -> Int" 1
+    , HostImportDecl HostJvm HostSafe "java/lang/Long"
+        (HMKStaticMethod "parseLong")
+        (HostSig [HTString] HTInt64)
+        "parseLongSafe" "String -> IO Int64" 2
+    ]
+  , []
+  )
+jvmKernelDecls KJ3 =
+  ( [ HostImportDecl HostJvm HostUnsafe "java/lang/Long"
+        (HMKStaticMethod "valueOf")
+        (HostSig [HTInt64] (HTObject "java/lang/Long"))
+        "longValueOf" "Int64 -> JObject" 1
+    ]
+  , [ HostExportDecl HostJvm "ghcjvm.hostffi.HsHandle" "invokeLong"
+        "triplePlus7" "Int64 -> Int64" 2
+    ]
+  )
+jvmKernelDecls KJ4 =
+  ( [ HostImportDecl HostJvm HostAsync "java/util/concurrent/CompletableFuture"
+        (HMKStaticMethod "supplyAsync")
+        (HostSig [HTObject "java/util/function/Supplier"]
+          (HTAsync (HTObject "java/lang/Long")))
+        "supplyAsync" "IO (JObject a)" 1
+    ]
+  , []
+  )
+
+-- | Host classes each kernel touches (internal slash spelling).
+jvmKernelOwners :: Kernel -> [String]
+jvmKernelOwners KJ1 =
+  [ "java/lang/StringBuilder", "java/util/ArrayList", "java/lang/Long"
+  , "java/io/PrintStream", "java/lang/System", "java/lang/Object"
+  ]
+jvmKernelOwners KJ2 =
+  [ "java/lang/StringBuilder", "java/lang/Math", "java/lang/Long"
+  , "java/lang/Integer", "java/lang/Object", "java/lang/Class"
+  , "java/io/PrintStream", "java/lang/System"
+  ]
+jvmKernelOwners KJ3 =
+  [ "java/lang/StringBuilder", "java/lang/Long", "java/lang/Object"
+  , "java/lang/Class", "java/lang/reflect/Field"
+  , "java/util/concurrent/ConcurrentHashMap"
+  , "java/util/concurrent/atomic/AtomicLong"
+  , "java/lang/IllegalStateException"
+  , "java/io/PrintStream", "java/lang/System"
+  ]
+jvmKernelOwners KJ4 =
+  [ "java/util/concurrent/CompletableFuture"
+  , "java/util/function/Supplier", "java/lang/Long"
+  , "java/io/PrintStream", "java/lang/System", "java/lang/Object"
+  ]
+
+parseKernel :: String -> Either String Kernel
+parseKernel "J1" = Right KJ1
+parseKernel "J2" = Right KJ2
+parseKernel "J3" = Right KJ3
+parseKernel "J4" = Right KJ4
+parseKernel s = Left ("unknown JVM kernel '" ++ s ++ "' (J1..J4)")
+
+parseClrKernel :: String -> Either String ClrKernel
+parseClrKernel "C1" = Right CK1
+parseClrKernel "C2" = Right CK2
+parseClrKernel "C3" = Right CK3
+parseClrKernel "C3NEG" = Right CK3Neg
+parseClrKernel "C4" = Right CK4
+parseClrKernel s = Left ("unknown CLR kernel '" ++ s
+  ++ "' (C1..C4, C3NEG)")
+
+runJvmJar :: Options -> IO ()
+runJvmJar opts = do
+  kname <- maybe (die "--kernel=J1..J4 required") return (optKernel opts)
+  out <- maybe (die "-o OUT.jar required") return (optOut opts)
+  k <- either die return (parseKernel kname)
+  let pol = toPolicy opts
+  if hfpAllowJavaFfi pol
+    then return ()
+    else die "JVM kernel requires -fallow-java-ffi (default-closed)"
+  mapM_ (checkOwner pol) (jvmKernelOwners k)
+  let (imps, exps) = jvmKernelDecls k
+  manifest <- either die return (verifyManifest pol imps exps)
+  jar <- either die return (buildKernelJar k)
+  -- Verify every class inside the emitted jar before writing.
+  entries <- either die return (readZipEntriesRaw jar)
+  let classes = filter ((".class" `isSuffixOf`) . zerPath) entries
+  if null classes
+    then die "emitted jar has no classes"
+    else return ()
+  mapM_ verifyEntry classes
+  BS.writeFile out jar
+  putStrLn ("jar-ok kernel=" ++ kname
+    ++ " classes=" ++ show (length classes)
+    ++ " hash=" ++ hfmHash manifest)
+  where
+    checkOwner pol owner =
+      case hfpJavaAllowlist pol of
+        [] -> return ()
+        allow
+          | matchJavaAllowlist allow owner -> return ()
+          | otherwise -> die ("owner '" ++ owner
+              ++ "' outside --java-allowlist")
+    verifyEntry entry = do
+      ci <- either die return (verifyJvmClassBytes (zerPayload entry))
+      n <- either die return (countJvmClinit (zerPayload entry))
+      if n /= 0
+        then die (zerPath entry ++ " has <clinit> (INV-RTS-003)")
+        else return ()
+      case jciName ci of
+        "ghcjvm/hostffi/HostRef" ->
+          either die return (checkHostRefShapeJvm ci)
+        _ -> return ()
+
+runCilDll :: Options -> IO ()
+runCilDll opts = do
+  kname <- maybe (die "--kernel=C1..C4,C3NEG required") return (optKernel opts)
+  out <- maybe (die "-o OUT.dll required") return (optOut opts)
+  k <- either die return (parseClrKernel kname)
+  let pol = toPolicy opts
+  if hfpAllowClrFfi pol
+    then return ()
+    else die "CLR kernel requires -fallow-clr-ffi (default-closed)"
+  mapM_ (checkClrOwner pol) (clrKernelExts k)
+  (dll, cfg) <- either die return (buildClrHostFfiDll k)
+  ds <- either die return (verifyClrDllBytes (clrKernelExts k) dll)
+  n <- either die return (countClrCctor (clrKernelExts k) dll)
+  if n /= 0
+    then die "emitted dll has .cctor (INV-RTS-003)"
+    else return ()
+  BS.writeFile out dll
+  writeFile (replaceExtension out ".runtimeconfig.json") cfg
+  putStrLn ("dll-ok kernel=" ++ kname
+    ++ " methods=" ++ show (length (dsMethodDefs ds))
+    ++ " refs=" ++ show (length (dsMemberRefs ds)))
+  where
+    checkClrOwner pol asm =
+      case hfpClrAllowlist pol of
+        [] -> return ()
+        allow
+          | matchClrAllowlist allow ("[" ++ asm ++ "]") -> return ()
+          | otherwise -> die ("assembly '" ++ asm
+              ++ "' outside --clr-allowlist")

@@ -25,6 +25,12 @@ module CilDllWriter
   , PeFlavor (..)
   , pinvokeFlagsCdecl
   , writeRuntimeConfig
+  , ClrHostFfiPolicy (..)
+  , ExtAssemblySpec (..)
+  , defaultClrHostFfiPolicy
+  , dotnet10FrameworkAssembly
+  , writeDllAnyCpuWithExts
+  , writeDllWithPolicy
   ) where
 
 import CilAst
@@ -67,7 +73,7 @@ import CilBlobSig
 import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
-import Data.List (sortBy)
+import Data.List (foldl', sortBy)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
@@ -126,10 +132,62 @@ extSysNumerics = "System.Runtime.Numerics"
 supportedExts :: [String]
 supportedExts = [mscorlibName, extSysRuntime, extSysConsole, extSysNumerics]
 
--- | Supported external reference (the legacy @mscorlib@ scope stays).
-supportedExt :: CilTypeRef -> Bool
-supportedExt r = ctrAssembly r == Just mscorlibName
+-- | Supported external reference under the policy: the legacy
+-- @mscorlib@ scope, the locked Day-1 set, plus every assembly
+-- explicitly authorized by the policy. With the default policy this
+-- is exactly the Day-1 check.
+supportedExt :: ClrHostFfiPolicy -> CilTypeRef -> Bool
+supportedExt policy r = ctrAssembly r == Just mscorlibName
   || ctrAssembly r `elem` map Just supportedExts
+  || maybe False (extAllowed policy) (ctrAssembly r)
+
+-- | One explicitly authorized external assembly: its metadata name,
+-- four-part version, and public-key-token blob.
+data ExtAssemblySpec = ExtAssemblySpec
+  { easName :: String
+  , easVersion :: (Word32, Word32, Word32, Word32)
+  , easToken :: [Word8]
+  } deriving (Eq, Show)
+
+-- | Opt-in managed host-VM FFI policy (ADR 0032 §3). 'chfpExtraAssemblies'
+-- lists external .NET assemblies admitted beyond the locked Day-1 set
+-- ('supportedExts'). The empty policy reproduces Day-1 behavior exactly.
+newtype ClrHostFfiPolicy = ClrHostFfiPolicy
+  { chfpExtraAssemblies :: [ExtAssemblySpec]
+  } deriving (Eq, Show)
+
+-- | The default (locked) policy: no extra assemblies admitted.
+defaultClrHostFfiPolicy :: ClrHostFfiPolicy
+defaultClrHostFfiPolicy = ClrHostFfiPolicy []
+
+-- | A .NET 10 shared-framework assembly reference: version @10.0.0.0@
+-- with the shared framework public-key token @b03f5f7f11d50a3a@.
+dotnet10FrameworkAssembly :: String -> ExtAssemblySpec
+dotnet10FrameworkAssembly name =
+  ExtAssemblySpec name (10, 0, 0, 0)
+    [0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A]
+
+-- | True when the named assembly is explicitly authorized by the policy.
+extAllowed :: ClrHostFfiPolicy -> String -> Bool
+extAllowed policy name =
+  any ((== name) . easName) (chfpExtraAssemblies policy)
+
+-- | Assembly version for an @AssemblyRef@ row under the policy: custom
+-- specs first, then the Day-1 table.
+extAssemblyVersionWith
+  :: ClrHostFfiPolicy -> String -> (Word32, Word32, Word32, Word32)
+extAssemblyVersionWith policy name =
+  case [easVersion s | s <- chfpExtraAssemblies policy, easName s == name] of
+    (v : _) -> v
+    [] -> extAssemblyVersion name
+
+-- | Assembly public-key-token blob for an @AssemblyRef@ row under the
+-- policy: custom specs first, then the Day-1 table.
+extAssemblyPktWith :: ClrHostFfiPolicy -> String -> [Word8]
+extAssemblyPktWith policy name =
+  case [easToken s | s <- chfpExtraAssemblies policy, easName s == name] of
+    (t : _) -> t
+    [] -> extAssemblyPkt name
 
 -- | Assembly version for an @AssemblyRef@ row: @4.0.0.0@ for the legacy
 -- scope, @10.0.0.0@ for the .NET 10 framework assemblies.
@@ -150,11 +208,19 @@ extAssemblyPkt name
 -- code references a .NET 10 framework scope use the type-forwarded
 -- @System.Runtime@ parent (leaving zero @mscorlib@ rows); every other
 -- assembly keeps the legacy @mscorlib@ parent byte-for-byte.
-titleAttrFor :: [CilTypeRef] -> CilTypeRef
-titleAttrFor refs
-  | any (`elem` [Just extSysRuntime, Just extSysConsole, Just extSysNumerics])
-      (map ctrAssembly refs) = rtTitleAttr
+-- | Title-attribute parent under the policy: the type-forwarded
+-- @System.Runtime@ parent whenever the code references any allowed
+-- non-@mscorlib@ framework scope (Day-1 set or policy extra).
+titleAttrFor :: ClrHostFfiPolicy -> [CilTypeRef] -> CilTypeRef
+titleAttrFor policy refs
+  | any isFramework (map ctrAssembly refs) = rtTitleAttr
   | otherwise = sysTitleAttr
+  where
+    isFramework :: Maybe String -> Bool
+    isFramework Nothing = False
+    isFramework (Just a) = a /= mscorlibName
+      && (a `elem` [extSysRuntime, extSysConsole, extSysNumerics]
+        || extAllowed policy a)
 
 -- | @PInvokeMap@ flags for an unsafe cdecl leaf downcall with the
 -- C charset: @NoMangle | CharSetAnsi | CallConvCdecl@.
@@ -385,10 +451,14 @@ dedup = go Set.empty
 
 -- | Validate the assembly shape: names, versions, duplicates,
 -- per-type/per-method checks. Returns the type map for callers.
+-- | Assembly validation under the policy: external call/field targets
+-- must live in the Day-1 set or an explicitly authorized policy
+-- assembly.
 checkAssembly
-  :: CilAssembly
+  :: ClrHostFfiPolicy
+  -> CilAssembly
   -> Either String (Map.Map (String, String) CilTypeDef)
-checkAssembly asm = do
+checkAssembly policy asm = do
   check (not (null (caName asm))) "empty assembly name"
   check (not (null (caTypes asm))) "empty type list"
   checkVersion asm
@@ -397,7 +467,7 @@ checkAssembly asm = do
   check (length names == length (dedup names)) "duplicate type full name"
   let typeMap = Map.fromList [(typeFullName td, td) | td <- tds]
       memberIdx = Map.fromList [(typeFullName td, indexMembers td) | td <- tds]
-  mapM_ (checkType typeMap memberIdx) tds
+  mapM_ (checkType policy typeMap memberIdx) tds
   case caEntryPoint asm of
     Nothing -> Right ()
     Just ep -> checkEntryPoint typeMap ep
@@ -452,12 +522,13 @@ indexMembers td = MemberIndex
   (Map.fromList [(metName m, m) | m <- tdMethods td])
   (Map.fromList [(fldName f, f) | f <- tdFields td])
 
--- | Validate one type definition and its members.
+-- | Type validation under the policy.
 checkType
-  :: Map.Map (String, String) CilTypeDef
+  :: ClrHostFfiPolicy
+  -> Map.Map (String, String) CilTypeDef
   -> Map.Map (String, String) MemberIndex
   -> CilTypeDef -> Either String ()
-checkType typeMap memberIdx td = do
+checkType policy typeMap memberIdx td = do
   check (not (null (tdName td)))
     ("empty type name in namespace " ++ tdNamespace td)
   check (not (null (tdMethods td)))
@@ -470,7 +541,7 @@ checkType typeMap memberIdx td = do
     ("duplicate field name in type " ++ show (typeFullName td))
   mapM_ checkField (tdFields td)
   let localSet = Map.keysSet typeMap
-  mapM_ (checkMethod localSet memberIdx) (tdMethods td)
+  mapM_ (checkMethod policy localSet memberIdx) (tdMethods td)
 
 -- | Field names must be non-empty and types non-void.
 checkField :: CilField -> Either String ()
@@ -481,12 +552,14 @@ checkField f = do
 -- | Validate one method: signature, locals, then every instruction.
 -- A 'metPInvoke' method is an unmanaged-leaf downcall: it must be
 -- static and non-virtual with an empty body and no locals.
+-- | Method validation under the policy.
 checkMethod
-  :: Set.Set (String, String)
+  :: ClrHostFfiPolicy
+  -> Set.Set (String, String)
   -> Map.Map (String, String) MemberIndex
   -> CilMethod
   -> Either String ()
-checkMethod localSet memberIdx m = do
+checkMethod policy localSet memberIdx m = do
   check (not (null (metName m))) "empty method name"
   mapM_ checkSigType (map snd (metParams m))
   mapM_ checkSigType (map locType (metLocals m))
@@ -494,7 +567,7 @@ checkMethod localSet memberIdx m = do
   case metPInvoke m of
     Nothing -> do
       checkLabels (metBody m)
-      mapM_ (checkInstr localSet memberIdx m) (metBody m)
+      mapM_ (checkInstr policy localSet memberIdx m) (metBody m)
     Just pinv -> do
       check (metStatic m) "pinvoke method must be static"
       check (not (metVirtual m)) "pinvoke method must be non-virtual"
@@ -544,14 +617,15 @@ checkLabels body = do
     need defSet (Label n) =
       check (Set.member n defSet) ("unresolved branch label " ++ n)
 
--- | Validate one instruction against its method context.
+-- | Instruction validation under the policy.
 checkInstr
-  :: Set.Set (String, String)
+  :: ClrHostFfiPolicy
+  -> Set.Set (String, String)
   -> Map.Map (String, String) MemberIndex
   -> CilMethod
   -> CilInstr
   -> Either String ()
-checkInstr localSet memberIdx m instr =
+checkInstr policy localSet memberIdx m instr =
   let nargs = fromIntegral (length (metParams m))
         + (if metStatic m then 0 else 1) :: Word32
       nlocs = fromIntegral (length (metLocals m)) :: Word32
@@ -576,16 +650,16 @@ checkInstr localSet memberIdx m instr =
     ILdLocA n -> locOk n
     ILdInd _ -> Right ()
     IStInd _ -> Right ()
-    ILdFld site -> checkFieldSite localSet memberIdx site
-    ILdFldA site -> checkFieldSite localSet memberIdx site
-    IStFld site -> checkFieldSite localSet memberIdx site
-    ILdSFld site -> checkFieldSite localSet memberIdx site
-    IStSFld site -> checkFieldSite localSet memberIdx site
-    INewObj site -> checkCallSite localSet memberIdx True site
-    ICall site -> checkCallSite localSet memberIdx False site
+    ILdFld site -> checkFieldSite policy localSet memberIdx site
+    ILdFldA site -> checkFieldSite policy localSet memberIdx site
+    IStFld site -> checkFieldSite policy localSet memberIdx site
+    ILdSFld site -> checkFieldSite policy localSet memberIdx site
+    IStSFld site -> checkFieldSite policy localSet memberIdx site
+    INewObj site -> checkCallSite policy localSet memberIdx True site
+    ICall site -> checkCallSite policy localSet memberIdx False site
     ICallVirt site -> do
       check (csHasThis site) "callvirt needs an instance site"
-      checkCallSite localSet memberIdx False site
+      checkCallSite policy localSet memberIdx False site
     IRet -> Right ()
     IAdd -> Right ()
     ISub -> Right ()
@@ -634,8 +708,8 @@ checkInstr localSet memberIdx m instr =
     ILdElem _ -> Right ()
     IStElem _ -> Right ()
     IThrow -> Right ()
-    IVolatile inner -> checkPrefix inner >> checkInstr localSet memberIdx m inner
-    ITail inner -> checkPrefix inner >> checkInstr localSet memberIdx m inner
+    IVolatile inner -> checkPrefix inner >> checkInstr policy localSet memberIdx m inner
+    ITail inner -> checkPrefix inner >> checkInstr policy localSet memberIdx m inner
   where
     checkPrefix :: CilInstr -> Either String ()
     checkPrefix inner = case inner of
@@ -647,13 +721,14 @@ checkInstr localSet memberIdx m instr =
     checkTokenType t =
       check (not (isVoidType t)) "void type in token position"
 
--- | Validate a field access site.
+-- | Field-access-site validation under the policy.
 checkFieldSite
-  :: Set.Set (String, String)
+  :: ClrHostFfiPolicy
+  -> Set.Set (String, String)
   -> Map.Map (String, String) MemberIndex
   -> FieldRefSite
   -> Either String ()
-checkFieldSite localSet memberIdx site = do
+checkFieldSite policy localSet memberIdx site = do
   check (not (null (frName site))) "empty field name"
   check (not (isVoidType (frFieldType site))) "void field type"
   case ctrAssembly (frType site) of
@@ -667,16 +742,19 @@ checkFieldSite localSet memberIdx site = do
         Right (Map.lookup (frName site) (miFields idx))
       check (fldType f == frFieldType site) "field type mismatch"
     Just ext ->
-      check (ext `elem` supportedExts) ("unsupported external assembly " ++ ext)
+      check (ext `elem` supportedExts || extAllowed policy ext)
+        ("unsupported external assembly " ++ ext)
 
--- | Validate a call site. @isNewObj@ selects @.ctor@ discipline.
+-- | Call-site validation under the policy. @isNewObj@ selects @.ctor@
+-- discipline.
 checkCallSite
-  :: Set.Set (String, String)
+  :: ClrHostFfiPolicy
+  -> Set.Set (String, String)
   -> Map.Map (String, String) MemberIndex
   -> Bool
   -> CallSite
   -> Either String ()
-checkCallSite localSet memberIdx isNewObj site = do
+checkCallSite policy localSet memberIdx isNewObj site = do
   check (not (null (csMethod site))) "empty method name"
   let genArgs = csGenericArgs site
   checkSiteType True (csReturn site)
@@ -705,7 +783,8 @@ checkCallSite localSet memberIdx isNewObj site = do
       check (csReturn site == metReturn m) "return type mismatch"
       whenNewObj site
     Just ext -> do
-      check (ext `elem` supportedExts) ("unsupported external assembly " ++ ext)
+      check (ext `elem` supportedExts || extAllowed policy ext)
+        ("unsupported external assembly " ++ ext)
       whenNewObj site
   where
     checkSiteType :: Bool -> CilType -> Either String ()
@@ -746,21 +825,23 @@ tokenPosRefs t =
 -- 10 framework scope); P/Invoke methods contribute their interop
 -- attribute refs. Returns the distinct refs plus compound types that
 -- need TypeSpec rows.
+-- | Reference collection under the policy.
 collectRefs
-  :: CilAssembly
+  :: ClrHostFfiPolicy
+  -> CilAssembly
   -> Map.Map (String, String) CilTypeDef
   -> Either String ([CilTypeRef], [CilType])
-collectRefs asm typeMap = do
+collectRefs policy asm typeMap = do
   let localSet = Map.keysSet typeMap
       tds = caTypes asm
   check (all (definedLocal localSet) (filter isLocal (allRefs tds)))
     "unknown local type reference"
-  check (all (supportedExt) (filter (not . isLocal) (allRefs tds)))
+  check (all (supportedExt policy) (filter (not . isLocal) (allRefs tds)))
     "unsupported external assembly"
   let codeRefs = allRefs tds
-      titleAttr = titleAttrFor codeRefs
+      titleAttr = titleAttrFor policy codeRefs
       attrRefs = titleAttr : pinvokeAttrRefs tds
-  check (all supportedExt attrRefs) "unsupported external assembly"
+  check (all (supportedExt policy) attrRefs) "unsupported external assembly"
   Right (dedup (codeRefs ++ attrRefs), dedup (allSpecs tds))
   where
     isLocal :: CilTypeRef -> Bool
@@ -1584,20 +1665,23 @@ fnv1a64 = foldl' step 14695981039346656037
 
 -- | Build the model: rows, blobs, heaps. All traversals are
 -- definition order, so the result is deterministic.
+-- | Model build under the policy (AssemblyRef version/token blobs
+-- follow the policy).
 buildModel
-  :: CilAssembly
+  :: ClrHostFfiPolicy
+  -> CilAssembly
   -> Map.Map (String, String) CilTypeDef
   -> [CilTypeRef]
   -> [CilType]
   -> Either String Model
-buildModel asm typeMap refs specTypes = do
+buildModel policy asm typeMap refs specTypes = do
   let tds = caTypes asm
       typedefRow =
         Map.fromList (zip (map typeFullName tds) [2 ..])
       externals = [r | r <- refs, ctrAssembly r /= Nothing]
       typeRefRow = Map.fromList (zip externals [1 ..])
       asmRefNames = dedup [a | Just a <- map ctrAssembly externals]
-      titleAttr = titleAttrFor externals
+      titleAttr = titleAttrFor policy externals
       allMethods = [(td, m) | td <- tds, m <- tdMethods td]
       methodRow = Map.fromList
         (zip (map (uncurry methodKey) allMethods) [1 ..])
@@ -1622,7 +1706,7 @@ buildModel asm typeMap refs specTypes = do
   customAttrs <- collectCustomAttrs titleAttr resolver typeRefRow memberRow
     methodRow pinvokes (caName asm)
   let customAttrBlob = encodeCustomAttributeString (caName asm)
-      pktBlobs = map extAssemblyPkt asmRefNames
+      pktBlobs = map (extAssemblyPktWith policy) asmRefNames
       strs = ["<Module>", caName asm] ++ asmRefNames
         ++ concat
           [[ctrNamespace r, ctrName r] | r <- externals]
@@ -1926,8 +2010,15 @@ heapBlob hb b = maybe (Left "CilDllWriter: missing blob") Right
 -- | Emit all metadata tables. @rvas@ runs parallel to
 -- 'moAllMethods'. Returns the @#~@ stream bytes, sizing simple and
 -- coded table indices to 2 or 4 bytes per ECMA-335 II.24.2.6.
-emitTables :: CilAssembly -> Model -> [Word32] -> Either String BS.ByteString
-emitTables asm model rvas = do
+-- | Table emission under the policy (AssemblyRef version cells
+-- follow the policy).
+emitTables
+  :: ClrHostFfiPolicy
+  -> CilAssembly
+  -> Model
+  -> [Word32]
+  -> Either String BS.ByteString
+emitTables policy asm model rvas = do
   let hb = moHeap model
       asmName = caName asm
       fldStarts = starts (moAllFields model) (moTypeDefs model)
@@ -2198,7 +2289,7 @@ emitTables asm model rvas = do
     asmRefRowBytes :: (String, Word32) -> Either String [Word8]
     asmRefRowBytes (name, pktIdx) = do
       nameIdx <- heapStr (moHeap model) name
-      let (maj, mn, bld, rev) = extAssemblyVersion name
+      let (maj, mn, bld, rev) = extAssemblyVersionWith policy name
       Right (u16 maj ++ u16 mn ++ u16 bld ++ u16 rev ++ u32 0
         ++ u32 pktIdx ++ u32 nameIdx ++ u32 0 ++ u32 0)
 
@@ -2399,13 +2490,30 @@ writeDll = writeDllWith Pe64
 writeDllAnyCpu :: CilAssembly -> Either String BS.ByteString
 writeDllAnyCpu = writeDllWith PeAnyCpu
 
+-- | Opt-in AnyCPU encoder for managed host-VM FFI (ADR 0032 §3): each
+-- named external assembly is admitted as a .NET 10 shared-framework
+-- reference (version @10.0.0.0@, token @b03f5f7f11d50a3a@) in addition
+-- to the locked Day-1 set. Anything else is still refused fail-closed.
+writeDllAnyCpuWithExts :: [String] -> CilAssembly -> Either String BS.ByteString
+writeDllAnyCpuWithExts exts asm = writeDllWithPolicy PeAnyCpu policy asm
+  where
+    policy = ClrHostFfiPolicy (map dotnet10FrameworkAssembly exts)
+
 -- | Encode a .NET assembly in the requested PE flavor. Unmanaged-leaf
 -- (@P/Invoke@) methods emit no body and take RVA 0.
 writeDllWith :: PeFlavor -> CilAssembly -> Either String BS.ByteString
-writeDllWith flavor asm = do
-  typeMap <- checkAssembly asm
-  (refs, specTypes) <- collectRefs asm typeMap
-  model <- buildModel asm typeMap refs specTypes
+writeDllWith flavor asm = writeDllWithPolicy flavor defaultClrHostFfiPolicy asm
+
+-- | Policy-parameterized assembly encoder: external references outside
+-- the Day-1 set are admitted only when explicitly authorized by the
+-- policy (ADR 0032 §3). The default policy reproduces 'writeDllWith'
+-- byte-for-byte.
+writeDllWithPolicy
+  :: PeFlavor -> ClrHostFfiPolicy -> CilAssembly -> Either String BS.ByteString
+writeDllWithPolicy flavor policy asm = do
+  typeMap <- checkAssembly policy asm
+  (refs, specTypes) <- collectRefs policy asm typeMap
+  model <- buildModel policy asm typeMap refs specTypes
   let lk = moLink model
       hb = moHeap model
       managed = [(td, m) | (td, m) <- moAllMethods model, not (isPInvoke m)]
@@ -2417,7 +2525,7 @@ writeDllWith flavor asm = do
         | ((td, m), (off, _)) <- zip managed placed]
       rvas = [Map.findWithDefault 0 (methodKey td m) rvaMap
              | (td, m) <- moAllMethods model]
-  tildeBytes <- emitTables asm model rvas
+  tildeBytes <- emitTables policy asm model rvas
   let strs = materialize (hbStrNext hb) (stringEntries hb)
       us = materialize (hbUSNext hb) (usEntries hb)
       guid = contentGuid (caName asm)
