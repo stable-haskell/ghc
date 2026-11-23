@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.PriorityQueue;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Timer service (Goal 0010; Goal 0023/0024 Blocker migration). Virtual-time
@@ -163,7 +162,13 @@ public final class TimerService {
    */
   private final List<WaitEdge> edges = new ArrayList<>();
   private long virtualNow;
-  private final AtomicLong nextId = new AtomicLong(1L);
+  /**
+   * Wave 29AM: plain monotonic timer id, guarded by {@link RtsLock#LOCK}.
+   * Every {@link #arm} already serializes on that lock for the park, so the
+   * pre-lock {@code AtomicLong} CAS was pure overhead: the lock-held
+   * increment below is exact (same 1-based monotonic sequence) with no CAS.
+   */
+  private long nextId = 1L;
   private long realEpoch = System.nanoTime();
   /**
    * Wave 29I: earliest deadline in {@link #q}, or {@link Long#MAX_VALUE}
@@ -320,15 +325,6 @@ public final class TimerService {
     // arming ends the speculation before the fiber parks on the deadline.
     RtsSwitchPoints.invalidateSingleFiberUnbounded();
     long deadline = now() + delayMs;
-    long id = nextId.getAndIncrement();
-    WaitEdge edge =
-        new WaitEdge(
-            WaitEdge.Kind.TIMER,
-            WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
-            this,
-            fiber,
-            id);
-    Handle h = new Handle(this, id, deadline, fiber, edge);
     // W20-3 already-due fast path: delayMs <= 0 makes deadline <= now()
     // by construction, so the timer is due before it is even queued. Settle
     // it on the spot instead of waiting for the next ingress fireDue: same
@@ -338,11 +334,13 @@ public final class TimerService {
     // later cancel observes the standard post-fire outcome (false / LOST),
     // exactly as if the ingress had fired it first.
     if (delayMs <= 0) {
+      Handle h;
       boolean settled = false;
       synchronized (RtsLock.LOCK) {
+        h = newArmedHandleLocked(fiber, deadline);
         // Wave 29Z: already under RtsLock.LOCK; lock-held park skips the
         // reentrant monitor round-trip on every timeout arm.
-        Fiber.parkResourceLocked(fiber, h, edge);
+        Fiber.parkResourceLocked(fiber, h, h.edge);
         note("timer-arm");
         if (!h.cancelled && h.edge.tryAwake()) {
           removeHandle(h);
@@ -356,12 +354,35 @@ public final class TimerService {
       return h;
     }
     synchronized (RtsLock.LOCK) {
+      Handle h = newArmedHandleLocked(fiber, deadline);
       // Wave 29Z: already under RtsLock.LOCK; lock-held park skips the
       // reentrant monitor round-trip on every timeout arm.
-      Fiber.parkResourceLocked(fiber, h, edge);
+      Fiber.parkResourceLocked(fiber, h, h.edge);
       note("timer-arm");
+      return h;
     }
-    return h;
+  }
+
+  /**
+   * Wave 29AM: build the armed timer pair with the next id. The id leaves the
+   * old {@code AtomicLong} CAS: every caller already holds {@link
+   * RtsLock#LOCK} for the park that follows, so the lock-held increment is
+   * exact (same 1-based monotonic sequence) with no CAS. A refused park still
+   * enqueues nothing: the pair is only linked by the {@code parkResourceLocked}
+   * call that follows in the same critical section.
+   *
+   * <p>Caller holds {@link RtsLock#LOCK}.
+   */
+  private Handle newArmedHandleLocked(Fiber fiber, long deadline) {
+    long id = nextId++;
+    WaitEdge edge =
+        new WaitEdge(
+            WaitEdge.Kind.TIMER,
+            WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+            this,
+            fiber,
+            id);
+    return new Handle(this, id, deadline, fiber, edge);
   }
 
   /**

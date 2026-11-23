@@ -93,6 +93,20 @@ final class ThrowToWaitIndex {
   private volatile int waiterCount;
 
   /**
+   * Wave 29AM: uncontended single-edge fast slot. The {@code async} join and
+   * the timeout-watchdog kill steady state hold at most one live wait edge at
+   * a time: while this slot is live ({@code fastTarget != null}) the maps
+   * stay empty and link/unlink allocate nothing (no {@link WaitEntry}, no
+   * {@link IdentityHashMap} nodes). A second concurrent edge falls through to
+   * the exact map path below; every read consults both stores, and {@link
+   * #waiterCount} counts the fast edge too. All three fields are guarded by
+   * {@link RtsLock#LOCK}, exactly like the maps.
+   */
+  private Fiber fastTarget;
+  private Fiber fastSender;
+  private Object fastBlocker;
+
+  /**
    * Park {@code sender} on {@code target} via {@code blocker}. Prunes any
    * stale edge for the same sender whose blocker is no longer current (a
    * sender has at most one live wait, so re-parking supersedes), then records
@@ -101,6 +115,23 @@ final class ThrowToWaitIndex {
   void link(Fiber target, Fiber sender, Object blocker) {
     if (target == null || sender == null || blocker == null) {
       throw new NullPointerException("ThrowToWaitIndex.link");
+    }
+    // Wave 29AM: an empty index parks the first edge in the fast slot with
+    // zero allocation; the exact same-triple re-link stays idempotent; any
+    // second live edge (or a re-park under a new blocker) falls through to
+    // the exact map path below.
+    if (waiterCount == 0) {
+      fastTarget = target;
+      fastSender = sender;
+      fastBlocker = blocker;
+      waiterCount = 1;
+      return;
+    }
+    if (target == fastTarget && sender == fastSender && blocker == fastBlocker) {
+      return;
+    }
+    if (fastTarget != null && sender == fastSender && blocker != fastBlocker) {
+      clearFastEdgeLocked();
     }
     pruneSenderExcept(sender, blocker);
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
@@ -144,6 +175,9 @@ final class ThrowToWaitIndex {
     if (target == null || sender == null || blocker == null) {
       return;
     }
+    // Wave 29AM: drop a matching fast edge first (a no-op for any other
+    // wait); the map leg below is then exact and usually a null-map return.
+    clearFastEdgeLocked(target, sender, blocker);
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
     if (owned == null) {
       return;
@@ -170,6 +204,10 @@ final class ThrowToWaitIndex {
   void unlink(Fiber target, Fiber sender) {
     if (target == null || sender == null) {
       return;
+    }
+    // Wave 29AM: the legacy pair-level end drops a matching fast edge too.
+    if (fastTarget != null && sender == fastSender && target == fastTarget) {
+      clearFastEdgeLocked();
     }
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
     if (owned == null) {
@@ -202,6 +240,10 @@ final class ThrowToWaitIndex {
     if (sender == null) {
       return false;
     }
+    // Wave 29AM: consult the fast slot as well as the maps.
+    if (sender == fastSender) {
+      return true;
+    }
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
     return owned != null && !owned.isEmpty();
   }
@@ -210,6 +252,10 @@ final class ThrowToWaitIndex {
   boolean hasWaiters(Fiber target) {
     if (target == null) {
       return false;
+    }
+    // Wave 29AM: consult the fast slot as well as the maps.
+    if (target == fastTarget) {
+      return true;
     }
     IdentityHashMap<WaitEntry, Boolean> targets = byTarget.get(target);
     return targets != null && !targets.isEmpty();
@@ -229,11 +275,24 @@ final class ThrowToWaitIndex {
     if (target == null) {
       return null;
     }
+    // Wave 29AM: fold a live fast edge for this target into the drain. The
+    // pure fast hit keeps the exact singleton shape below; a mixed
+    // fast-plus-maps drain appends the fast sender after the map senders
+    // (multi-waiter order was already unspecified: IdentityHashMap makes no
+    // order promise).
+    Fiber fastSenderHit = null;
+    if (target == fastTarget) {
+      fastSenderHit = fastSender;
+      clearFastEdgeLocked();
+    }
     IdentityHashMap<WaitEntry, Boolean> targets = byTarget.remove(target);
     if (targets == null || targets.isEmpty()) {
-      return null;
+      if (fastSenderHit == null) {
+        return null;
+      }
+      return List.of(fastSenderHit);
     }
-    if (targets.size() == 1) {
+    if (targets.size() == 1 && fastSenderHit == null) {
       WaitEntry only = targets.keySet().iterator().next();
       Fiber sender = only.sender;
       IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
@@ -246,7 +305,7 @@ final class ThrowToWaitIndex {
       waiterCount--;
       return List.of(sender);
     }
-    ArrayList<Fiber> out = new ArrayList<>(targets.size());
+    ArrayList<Fiber> out = new ArrayList<>(targets.size() + (fastSenderHit == null ? 0 : 1));
     for (WaitEntry e : targets.keySet()) {
       IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(e.sender);
       if (owned != null) {
@@ -259,6 +318,9 @@ final class ThrowToWaitIndex {
       if (!out.contains(e.sender)) {
         out.add(e.sender);
       }
+    }
+    if (fastSenderHit != null && !out.contains(fastSenderHit)) {
+      out.add(fastSenderHit);
     }
     return out;
   }
@@ -275,6 +337,10 @@ final class ThrowToWaitIndex {
 
   /** Drop every edge (scheduler shutdown settles all waits at once). */
   void clear() {
+    // Wave 29AM: the fast slot is part of the live set; waiterCount covers it.
+    fastTarget = null;
+    fastSender = null;
+    fastBlocker = null;
     byTarget.clear();
     bySender.clear();
     waiterCount = 0;
@@ -300,6 +366,10 @@ final class ThrowToWaitIndex {
 
   /** Drop every wait edge for {@code sender} except {@code keep}. */
   private void pruneSenderExcept(Fiber sender, Object keep) {
+    // Wave 29AM: a re-park under a new blocker supersedes a live fast edge too.
+    if (fastTarget != null && sender == fastSender && keep != fastBlocker) {
+      clearFastEdgeLocked();
+    }
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.get(sender);
     if (owned == null || owned.isEmpty()) {
       return;
@@ -337,6 +407,10 @@ final class ThrowToWaitIndex {
     if (sender == null) {
       return;
     }
+    // Wave 29AM: a sender leaving the index drops its fast edge too.
+    if (fastTarget != null && sender == fastSender) {
+      clearFastEdgeLocked();
+    }
     IdentityHashMap<WaitEntry, Boolean> owned = bySender.remove(sender);
     if (owned == null || owned.isEmpty()) {
       return;
@@ -350,6 +424,30 @@ final class ThrowToWaitIndex {
         }
       }
       waiterCount--;
+    }
+  }
+
+  /**
+   * Wave 29AM: drop the live fast edge unconditionally. The caller must hold
+   * a live slot (every call site establishes {@code fastTarget != null} or an
+   * exact triple match first); the count covers exactly one fast edge.
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  private void clearFastEdgeLocked() {
+    fastTarget = null;
+    fastSender = null;
+    fastBlocker = null;
+    waiterCount--;
+  }
+
+  /**
+   * Wave 29AM: drop the fast edge only when it names exactly {@code (target,
+   * sender, blocker)}. A null slot never matches (all three components are
+   * non-null while live). Caller holds {@link RtsLock#LOCK}.
+   */
+  private void clearFastEdgeLocked(Fiber target, Fiber sender, Object blocker) {
+    if (fastTarget == target && fastSender == sender && fastBlocker == blocker) {
+      clearFastEdgeLocked();
     }
   }
 
