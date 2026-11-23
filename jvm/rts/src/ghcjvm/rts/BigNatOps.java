@@ -9239,6 +9239,21 @@ public final class BigNatOps {
       f.r[1] = r;
       return true;
     }
+    // W34AL: single-pass limb adjust in BigNatFastArithShow (one increment
+    // plus one subtract over the extracted magnitudes: no re-divide, no
+    // BigInteger, zero input limb clones). Falls back to integerSub/integerAdd
+    // on invalid shapes.
+    UnboxedRet.RetRR adj = BigNatFastArithShow.deriveFloorFromTrunc(
+        ca, cb, q, r, infoIS, infoIP, infoIN);
+    if (adj != null) {
+      Con qAdj = (Con) adj.r0;
+      Con mAdj = (Con) adj.r1;
+      chargeDerivedCon(f, qAdj, infoIS, infoIP, infoIN);
+      chargeDerivedCon(f, mAdj, infoIS, infoIP, infoIN);
+      f.r[0] = qAdj;
+      f.r[1] = mAdj;
+      return true;
+    }
     // Opposite signs with non-zero remainder: (q - 1, r + d). The unit is
     // transient input only, so it is built uncharged; the two outputs charge
     // normally through integerSub/integerAdd, exactly like the slow path.
@@ -9269,8 +9284,9 @@ public final class BigNatOps {
     // non-negative IS vs positive IP too), so call it directly.
     if (fastModReturnA(f, ca, cb)) {
       // W20-1: unrolled O(1) quotRemMag fast path (q = 0, r = a).
+      // W34AL: q = 0 via newIS without BigInteger decode/repack.
       f.r[1] = f.r[0];
-      f.r[0] = packInteger(f, java.math.BigInteger.ZERO, infoIS, infoIP, infoIN);
+      f.r[0] = newIS(f, 0L, infoIS);
       noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
       return true;
     }
@@ -13427,14 +13443,13 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       return null;
     }
-    long[] qm = addOneMag(readMagLimbsNoCopy(q, magEffOfValid(q)));
-    long[] mm = subMag(readMagLimbsNoCopy(cb, magEffOfValid(cb)), magEffOfValid(cb),
-        readMagLimbsNoCopy(r, magEffOfValid(r)), magEffOfValid(r));
-    Con qq = packSignedLimbs(null, -1, qm, is, ip, in);
-    Con mmc = packSignedLimbs(null, sb, mm, is, ip, in);
-    chargeDirect(f, qq, ca, cb);
-    chargeDirect(f, mmc, ca, cb);
-    return new UnboxedRet.RetRR(qq, mmc);
+    UnboxedRet.RetRR adj = BigNatFastArithShow.deriveFloorFromTrunc(ca, cb, q, r, is, ip, in);
+    if (adj == null) {
+      return null;
+    }
+    chargeDirect(f, (Con) adj.r0, ca, cb);
+    chargeDirect(f, (Con) adj.r1, ca, cb);
+    return adj;
   }
 
   /**
