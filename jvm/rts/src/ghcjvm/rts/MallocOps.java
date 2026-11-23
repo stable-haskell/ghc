@@ -2522,6 +2522,275 @@ public final class MallocOps {
     }
   }
 
+  // ---------------------------------------------------------- W29AH cross-space memcmp
+
+  /**
+   * W29AH: zero-copy pure-Java {@code memcmp} across the guest address spaces
+   * behind NoFib {@code shootout/k-nucleotide} {@code entryMatches}: one
+   * {@code Addr} points into a pinned {@link ByteArray} (its canonical
+   * {@link NativeSegment} view) and the other into off-heap {@code
+   * mallocBytes} storage, compared for lengths {@code k = 1, 2, 3, 4, 6, 12,
+   * 18}.
+   *
+   * <p>Each side is an {@link Addr} (any profile), a {@link ByteArray} (base
+   * offset zero), or Java {@code null} (C {@code NULL}). {@code n == 0}
+   * answers {@code 0} without dereferencing, exactly like C. Otherwise both
+   * spans {@code [tok, tok + n)} are bounds-checked and closed-segment
+   * checked identically to the {@code smallReadSpan} safety rules: native
+   * overruns and bases outside the segment fail closed with {@link
+   * IndexOutOfBoundsException}, closed segments with {@link
+   * IllegalStateException}, {@code NULL} with {@code n > 0} with {@link
+   * IndexOutOfBoundsException}, raw absolute ({@code PURE} nonzero) and
+   * {@code MANAGED} addresses and unknown carriers with {@link
+   * IllegalStateException} (never a raw over-read). {@code STATIC} sides
+   * keep the C-string NUL-terminator rule (one past the payload reads as 0).
+   *
+   * <p>The comparison is unsigned ({@code Byte.toUnsignedInt(a) -
+   * Byte.toUnsignedInt(b)}, the first differing byte's difference, exactly
+   * like C), word-at-a-time for {@code n >= 8} ({@code
+   * JAVA_LONG_UNALIGNED} with {@code Long.reverseBytes} on little-endian for
+   * lexicographic order, the same SWAR as {@link #smallMemcmp}) plus a short
+   * tail loop. Zero allocation, zero FFM transition, zero errno traffic:
+   * the hot {@code k <= 18} loop stays in Java registers.
+   *
+   * @return the C {@code int} result sign-extended to {@code long}
+   *     (negative, zero, or positive)
+   */
+  public static long memcmpCrossSpace(Object p0, Object p1, long n) {
+    if (n == 0L) {
+      return 0L;
+    }
+    if (n < 0L) {
+      throw new IllegalStateException("REFUSED: memcmp with negative length " + n);
+    }
+    if (p0 == null || p1 == null) {
+      throw new IndexOutOfBoundsException("REFUSED: memcmp over NULL with n=" + n);
+    }
+    int k0 = -1;
+    java.lang.foreign.MemorySegment sg0 = null;
+    long sb0 = 0L;
+    byte[] by0 = null;
+    long bb0 = 0L;
+    ByteArray ba0 = null;
+    if (p0 instanceof Addr a0) {
+      switch (a0.profile()) {
+        case NATIVE -> {
+          if (!(a0.owner instanceof NativeSegment ns0)) {
+            throw new IllegalStateException("REFUSED: memcmp NATIVE Addr without a segment");
+          }
+          if (ns0.isClosed()) {
+            throw new IllegalStateException("REFUSED: memcmp over a closed segment");
+          }
+          long size0 = ns0.byteSize();
+          long tok0 = a0.token;
+          if (tok0 < 0L || tok0 > size0) {
+            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its segment");
+          }
+          if (n > size0 - tok0) {
+            throw new IndexOutOfBoundsException(
+                "REFUSED: memcmp range [" + tok0 + ", " + (tok0 + n) + ") over span " + size0);
+          }
+          ns0.markNativeTouched();
+          sg0 = ns0.segment();
+          sb0 = tok0;
+          k0 = 0;
+        }
+        case STATIC -> {
+          if (!(a0.owner instanceof byte[] bytes0)) {
+            throw new IllegalStateException("REFUSED: memcmp STATIC Addr without bytes");
+          }
+          long tok0 = a0.token;
+          if (tok0 < 0L || tok0 > bytes0.length) {
+            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its literal");
+          }
+          long avail0 = (long) bytes0.length - tok0 + 1L;
+          if (n > avail0) {
+            throw new IndexOutOfBoundsException(
+                "REFUSED: memcmp range over STATIC span " + bytes0.length);
+          }
+          by0 = bytes0;
+          bb0 = tok0;
+          k0 = 1;
+        }
+        case PURE -> {
+          if (a0.token == 0L) {
+            throw new IndexOutOfBoundsException("REFUSED: memcmp over NULL with n=" + n);
+          }
+          throw new IllegalStateException("REFUSED: memcmp over a raw absolute address");
+        }
+        default -> {
+          throw new IllegalStateException("REFUSED: memcmp over a MANAGED Addr (no machine bytes)");
+        }
+      }
+    } else if (p0 instanceof ByteArray ba) {
+      long len0 = ba.length();
+      if (n > len0) {
+        throw new IndexOutOfBoundsException(
+            "REFUSED: memcmp range [0, " + n + ") over ByteArray span " + len0);
+      }
+      ba0 = ba;
+      k0 = 2;
+    } else {
+      throw new IllegalStateException(
+          "REFUSED: memcmp over unsupported carrier " + p0.getClass().getName());
+    }
+    int k1 = -1;
+    java.lang.foreign.MemorySegment sg1 = null;
+    long sb1 = 0L;
+    byte[] by1 = null;
+    long bb1 = 0L;
+    ByteArray ba1 = null;
+    if (p1 instanceof Addr a1) {
+      switch (a1.profile()) {
+        case NATIVE -> {
+          if (!(a1.owner instanceof NativeSegment ns1)) {
+            throw new IllegalStateException("REFUSED: memcmp NATIVE Addr without a segment");
+          }
+          if (ns1.isClosed()) {
+            throw new IllegalStateException("REFUSED: memcmp over a closed segment");
+          }
+          long size1 = ns1.byteSize();
+          long tok1 = a1.token;
+          if (tok1 < 0L || tok1 > size1) {
+            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its segment");
+          }
+          if (n > size1 - tok1) {
+            throw new IndexOutOfBoundsException(
+                "REFUSED: memcmp range [" + tok1 + ", " + (tok1 + n) + ") over span " + size1);
+          }
+          ns1.markNativeTouched();
+          sg1 = ns1.segment();
+          sb1 = tok1;
+          k1 = 0;
+        }
+        case STATIC -> {
+          if (!(a1.owner instanceof byte[] bytes1)) {
+            throw new IllegalStateException("REFUSED: memcmp STATIC Addr without bytes");
+          }
+          long tok1 = a1.token;
+          if (tok1 < 0L || tok1 > bytes1.length) {
+            throw new IndexOutOfBoundsException("REFUSED: memcmp base outside its literal");
+          }
+          long avail1 = (long) bytes1.length - tok1 + 1L;
+          if (n > avail1) {
+            throw new IndexOutOfBoundsException(
+                "REFUSED: memcmp range over STATIC span " + bytes1.length);
+          }
+          by1 = bytes1;
+          bb1 = tok1;
+          k1 = 1;
+        }
+        case PURE -> {
+          if (a1.token == 0L) {
+            throw new IndexOutOfBoundsException("REFUSED: memcmp over NULL with n=" + n);
+          }
+          throw new IllegalStateException("REFUSED: memcmp over a raw absolute address");
+        }
+        default -> {
+          throw new IllegalStateException("REFUSED: memcmp over a MANAGED Addr (no machine bytes)");
+        }
+      }
+    } else if (p1 instanceof ByteArray ba) {
+      long len1 = ba.length();
+      if (n > len1) {
+        throw new IndexOutOfBoundsException(
+            "REFUSED: memcmp range [0, " + n + ") over ByteArray span " + len1);
+      }
+      ba1 = ba;
+      k1 = 2;
+    } else {
+      throw new IllegalStateException(
+          "REFUSED: memcmp over unsupported carrier " + p1.getClass().getName());
+    }
+    boolean le = java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.LITTLE_ENDIAN;
+    long off = 0L;
+    long end = n & ~7L;
+    while (off < end) {
+      long w0 = mxWord(k0, sg0, sb0, by0, bb0, ba0, off);
+      long w1 = mxWord(k1, sg1, sb1, by1, bb1, ba1, off);
+      if (w0 != w1) {
+        if (le) {
+          w0 = Long.reverseBytes(w0);
+          w1 = Long.reverseBytes(w1);
+        }
+        int idx = Long.numberOfLeadingZeros(w0 ^ w1) >>> 3;
+        int shift = (7 - idx) * 8;
+        long diff = ((w0 >>> shift) & 0xFFL) - ((w1 >>> shift) & 0xFFL);
+        java.lang.ref.Reference.reachabilityFence(p0);
+        java.lang.ref.Reference.reachabilityFence(p1);
+        return diff;
+      }
+      off += 8L;
+    }
+    while (off < n) {
+      int b0 = mxByte(k0, sg0, sb0, by0, bb0, ba0, off) & 0xFF;
+      int b1 = mxByte(k1, sg1, sb1, by1, bb1, ba1, off) & 0xFF;
+      if (b0 != b1) {
+        java.lang.ref.Reference.reachabilityFence(p0);
+        java.lang.ref.Reference.reachabilityFence(p1);
+        return (long) (b0 - b1);
+      }
+      off++;
+    }
+    java.lang.ref.Reference.reachabilityFence(p0);
+    java.lang.ref.Reference.reachabilityFence(p1);
+    return 0L;
+  }
+
+  /**
+   * W29AH: one validated byte for {@link #memcmpCrossSpace} (kind {@code 0} =
+   * native segment, {@code 1} = static bytes with the NUL-terminator rule,
+   * {@code 2} = {@link ByteArray} at base zero).
+   */
+  private static byte mxByte(
+      int kind,
+      java.lang.foreign.MemorySegment sg,
+      long sb,
+      byte[] by,
+      long bb,
+      ByteArray ba,
+      long i) {
+    if (kind == 0) {
+      return sg.get(java.lang.foreign.ValueLayout.JAVA_BYTE, sb + i);
+    }
+    if (kind == 1) {
+      long at = bb + i;
+      if (at == by.length) {
+        return 0;
+      }
+      return by[(int) at];
+    }
+    return ba.readInt8((int) i);
+  }
+
+  /**
+   * W29AH: one validated little-endian word for {@link #memcmpCrossSpace},
+   * over the same carrier kinds ({@code i + 8} is always in span: the caller
+   * only issues word reads below {@code n & ~7}).
+   */
+  private static long mxWord(
+      int kind,
+      java.lang.foreign.MemorySegment sg,
+      long sb,
+      byte[] by,
+      long bb,
+      ByteArray ba,
+      long i) {
+    if (kind == 0) {
+      return sg.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, sb + i);
+    }
+    if (kind == 2) {
+      return ba.readInt64((int) i);
+    }
+    long at = bb + i;
+    long w = 0L;
+    for (int k = 0; k < 8; k++) {
+      long b = (at + k == by.length) ? 0L : (by[(int) (at + k)] & 0xFFL);
+      w |= b << (k * 8);
+    }
+    return w;
+  }
+
   /**
    * W16-1: owner-relative {@code memchr} for {@code ByteString.elemIndex}
    * (TODO line 71). Pure-Java word-SWAR byte scan with zero pinning and

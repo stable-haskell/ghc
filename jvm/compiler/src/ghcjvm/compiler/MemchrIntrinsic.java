@@ -17,7 +17,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * W18-1 owner-relative heap {@code memchr} compiler intrinsic.
+ * W18-1 owner-relative heap {@code memchr} compiler intrinsic (W29AH: plus a
+ * cross-space {@code memcmp} intrinsic for NoFib {@code shootout/k-nucleotide}
+ * {@code entryMatches}).
  *
  * <p>Lowers {@code foreign import ccall unsafe "memchr"} (the shape
  * {@code Data.ByteString} uses for {@code elemIndex} / {@code breakByte} /
@@ -59,6 +61,13 @@ final class MemchrIntrinsic {
       MethodTypeDesc.of(CD_long, CD_Object, CD_long, CD_int, CD_long);
   static final MethodTypeDesc MT_ADDR_PLUS = MethodTypeDesc.of(CD_ADDR, CD_long);
   static final MethodTypeDesc MT_NULL_ADDR = MethodTypeDesc.of(CD_ADDR);
+  /**
+   * W29AH cross-space {@code memcmp}: {@code (Object, Object, long) -> long}
+   * (both bases ride the reference lane, length and the C {@code int} result
+   * ride the word lane; the result is the sign-extended C {@code int}).
+   */
+  static final MethodTypeDesc MT_MEMCMP_CROSS_SPACE =
+      MethodTypeDesc.of(CD_long, CD_Object, CD_Object, CD_long);
 
   /**
    * Covered spellings: the pinned JSTG label {@code "memchr"} (verified
@@ -70,9 +79,43 @@ final class MemchrIntrinsic {
   private static final Set<String> LABELS =
       Set.of("memchr", "c_memchr", "hs_bytestring_memchr");
 
+  /**
+   * W29AH: covered cross-space {@code memcmp} spelling. Only the C-standard
+   * {@code "memcmp"} label lowers here (deliberately not {@code "bcmp"}:
+   * {@code bcmp} is not standard C, so a program may legitimately define its
+   * own {@code bcmp} and the legacy downcall must keep calling it; likewise
+   * a user-defined {@code memcmp} is undefined behavior in C, matching the
+   * {@code memchr} precedent above which likewise trusts the label).
+   */
+  private static final Set<String> MEMCMP_LABELS = Set.of("memcmp");
+
   /** Whether the intrinsic may fire. Enabled by default; opt out explicitly. */
   static boolean enabled() {
     return !"false".equals(System.getProperty("ghcjvm.memchrIntrinsic", "true"));
+  }
+
+  /**
+   * W29AH pure shape gate for the cross-space {@code memcmp} intrinsic: a
+   * {@code foreign} op naming {@code "memcmp"} with {@code ccall} /
+   * {@code unsafe} / {@code static} / function shape, exactly four
+   * value/token arguments (two {@code Addr#} bases, one {@code Word64}
+   * length, one {@code State#} token), and a single {@code INT32} result
+   * (the C {@code int}). Lanes and the token are checked at emission time
+   * from the live method; any other result rep (including {@code WORD32},
+   * whose legacy zero-extension would differ on negative results) refuses
+   * and keeps the legacy foreign path.
+   */
+  static boolean matchesMemcmp(OpE op) {
+    if (!"foreign".equals(op.op().k()) || !MEMCMP_LABELS.contains(op.op().name())) {
+      return false;
+    }
+    if (!"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())) {
+      return false;
+    }
+    return op.args().size() == 4 && List.of(Rep.INT32).equals(op.resultReps());
   }
 
   /**
@@ -121,6 +164,56 @@ final class MemchrIntrinsic {
   }
 
   /**
+   * W29AH: emit the cross-space {@code memcmp} intrinsic when the op is a
+   * covered {@code memcmp} shape with usable lanes: {@code
+   * MallocOps.memcmpCrossSpace(base0, base1, len)} answers the C {@code int}
+   * on the word lane with zero pinning and zero FFI downcall. Fail-closed:
+   * any shape surprise keeps the legacy foreign path (the helper itself
+   * bounds-checks and refuses loudly at run time, exactly like {@code
+   * memchrOffset}).
+   *
+   * @return {@code true} when the result was delivered to {@code k} (the
+   *     caller must return immediately); {@code false} when the shape,
+   *     lanes, token, or kill-switch say no
+   */
+  static boolean emitMemcmpIfApplicable(CodegenCtx ctx, OpE op, Codegen.Cont k, Codegen.Method m)
+      throws Codegen.Failure {
+    if (!enabled() || !matchesMemcmp(op)) {
+      return false;
+    }
+    // Lane reads never emit: a refusal here still falls through cleanly.
+    Codegen.Val base0;
+    Codegen.Val base1;
+    Codegen.Val len;
+    try {
+      base0 = ctx.argVal(op.args().get(0), m);
+      base1 = ctx.argVal(op.args().get(1), m);
+      len = ctx.argVal(op.args().get(2), m);
+    } catch (Codegen.Failure e) {
+      return false;
+    }
+    if (!base0.ref() || !base1.ref() || !isWordVal(len)) {
+      return false;
+    }
+    if (!isVoidToken(op.args().get(3), m)) {
+      return false;
+    }
+    ClassLimits.requireMethodCode(ctx.ownerPretty("memcmp"), 96);
+    CodeBuilder cb = m.cb;
+    // Both bases ride the reference lane straight into the helper (the
+    // helper resolves Addr profiles and ByteArray carriers itself), the
+    // length rides the word lane; the C int result stays on the word lane.
+    ctx.load(base0, cb);
+    ctx.load(base1, cb);
+    ctx.load(len, cb);
+    cb.invokestatic(CD_MALLOCOPS, "memcmpCrossSpace", MT_MEMCMP_CROSS_SPACE);
+    Codegen.Local out = m.alloc(false);
+    cb.lstore(out.slot());
+    ctx.deliver(List.of(new Codegen.Val(out, null)), k, m);
+    return true;
+  }
+
+  /**
    * Emit the intrinsic when the op is a covered {@code memchr} shape with
    * usable lanes.
    *
@@ -131,6 +224,12 @@ final class MemchrIntrinsic {
    */
   static boolean emitIfApplicable(CodegenCtx ctx, OpE op, Codegen.Cont k, Codegen.Method m)
       throws Codegen.Failure {
+    // W29AH: the cross-space memcmp shape is disjoint (INT32 result vs ADDR),
+    // so trying it first can never steal a memchr op; either intrinsic
+    // delivering means the caller returns immediately.
+    if (emitMemcmpIfApplicable(ctx, op, k, m)) {
+      return true;
+    }
     if (!enabled() || !matches(op)) {
       return false;
     }

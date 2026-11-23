@@ -643,7 +643,15 @@ public final class Weak {
         f.r[0] = DUMMY;
         return Abi.RETURN;
       }
-      due = (w.cFinalizers == null) ? List.of() : new ArrayList<>(w.cFinalizers);
+      // W29AH: uncontended single-finalizer fast path for the
+      // mallocForeignPtrBytes + one C finalizer lifecycle (the
+      // foreignptr-finalize shape): a lone finalizer needs no ArrayList
+      // copy, exactly like the empty case. Multi-finalizer LIFO order
+      // keeps the defensive copy (newest-first iteration below).
+      ArrayDeque<CFinalizer> backing = w.cFinalizers;
+      due = (backing == null)
+          ? List.of()
+          : (backing.size() == 1) ? List.of(backing.peekFirst()) : new ArrayList<>(backing);
       // D-099: validate before the winning claim so a refusal leaves the
       // weak LIVE with its action intact instead of dropping it post-claim.
       validateCFinalizers(due);
