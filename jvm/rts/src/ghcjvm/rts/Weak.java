@@ -489,6 +489,15 @@ public final class Weak {
    * ({@code > HARD_CAP} yields; refusal stays in {@link #insert}).
    */
   private static int bounceIfTriggered(Fiber f, int size) {
+    // W34Y: the common far-below-threshold case (every ForeignPtr
+    // allocation) answers before the system-property read below: with
+    // size <= TRIGGER_MIN both old-code conditions hold for either flag
+    // value (fastThreshold >= minTrigger >= TRIGGER_MIN >= size and
+    // size <= HARD_CAP), so this early RETURN is behavior-identical and
+    // skips one getBoolean per insert on the hot path.
+    if (size <= TRIGGER_MIN && size <= HARD_CAP) {
+      return Abi.RETURN;
+    }
     int minTrigger = Boolean.getBoolean("ghcjvm.allowUserFfi") ? 8192 : TRIGGER_MIN;
     // W34V: lock-free fast path for the common far-below-threshold case
     // (every ForeignPtr allocation pays this): one volatile baseline read

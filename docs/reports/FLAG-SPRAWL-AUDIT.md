@@ -423,7 +423,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.test.nativeasset` | sysprop | retire-dead | `unset` | 0 | 2 | 1 | 0 |
 | `ghcjvm.tracejit` | sysprop | keep-diagnostic | `unset` | 0 | 1 | 3 | 0 |
 | `ghcjvm.unapproved` | sysprop | retire-dead | `unset` | 0 | 1 | 0 | 0 |
-| `ghcjvm.user.libs` | sysprop | keep-user | `unset` | 1 | 16 | 2 | 1 |
+| `ghcjvm.user.libs` | sysprop | keep-user | `unset` | 1 | 17 | 2 | 1 |
 | `ghcjvm.validator` | sysprop | retire-commit-default | `unset` | 3 | 0 | 0 | 0 |
 | `ghcjvm.w29v.disable` | sysprop | retire-commit-default | `unset` | 1 | 2 | 1 | 1 |
 | `ghcjvm.w29w.disable` | sysprop | retire-commit-default | `false` | 2 | 3 | 4 | 2 |

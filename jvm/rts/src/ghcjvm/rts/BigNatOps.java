@@ -8643,7 +8643,23 @@ public final class BigNatOps {
             if (aw.length != mw.length) {
               return aw.length < mw.length;
             }
-            return Long.compareUnsigned(aw[aw.length - 1], mw[mw.length - 1]) < 0;
+            int top = Long.compareUnsigned(aw[aw.length - 1], mw[mw.length - 1]);
+            if (top != 0) {
+              return top < 0;
+            }
+            // W34Y: equal top limbs (e.g. `acc` and `modulus` both near
+            // 2^4096 in the bignum-arith kernel) finish the magnitude
+            // compare down the limbs instead of refusing to the copying
+            // slow path. Full equality means a == m, correctly false
+            // (the caller then takes the exact single-subtract leg).
+            // Both arrays are canonical (non-zero top limb), so the walk
+            // agrees with compareMagEff exactly.
+            for (int i = aw.length - 2; i >= 0; i--) {
+              if (aw[i] != mw[i]) {
+                return Long.compareUnsigned(aw[i], mw[i]) < 0;
+              }
+            }
+            return false;
           }
         }
       }
@@ -8894,6 +8910,94 @@ public final class BigNatOps {
     return divModFloor(av, bv)[1];
   }
 
+  // ---------------- W34Y last-pair quotRem -> divMod derivation ----------------
+  //
+  // `checkPair`-style workloads (the `integer-divmod` benchmark computes both
+  // `n `quotRem` d` and `n `divMod` d` on the exact same pair) pay two full
+  // divisions. The second is redundant: floor division derives O(1) from the
+  // truncating pair — when r == 0 or signum(r) == signum(d), divMod == quotRem
+  // as pairs; otherwise (q - 1, r + d). A 1-entry ThreadLocal remembers the
+  // last successful integerQuotRem (identity-keyed on the evaluated Cons;
+  // Integer values are pure, so a cross-fiber hit on shared values is sound,
+  // and a miss simply runs the normal path). The holder keeps at most four
+  // Cons per thread, evicted by the next stored pair; Weak liveness is
+  // registry-driven, so this bounded transient retention changes no
+  // reachability verdict (INV-HEAP-002: administrative, never a semantic root).
+  private static final class QuotRemPair {
+    Con a;
+    Con b;
+    Con q;
+    Con r;
+  }
+
+  private static final ThreadLocal<QuotRemPair> LAST_QUOTREM =
+      ThreadLocal.withInitial(QuotRemPair::new);
+
+  /**
+   * Remember one successful {@code integerQuotRem} result for a later {@code
+   * integerDivMod} on the same pair. All outputs are valid canonical Cons;
+   * callers invoke this on every success leg (registers already published).
+   */
+  static void noteQuotRemPair(Con a, Con b, Con q, Con r) {
+    QuotRemPair p = LAST_QUOTREM.get();
+    p.a = a;
+    p.b = b;
+    p.q = q;
+    p.r = r;
+  }
+
+  /** Mirror the normal-path allocation charge for one derived output con. */
+  private static void chargeDerivedCon(Fiber f, Con c, Info infoIS, Info infoIP, Info infoIN) {
+    if (c instanceof Con.W1) {
+      chargeCon(f, infoIS);
+    } else {
+      chargeCon(f, c.info != null && c.info.tag == 3 ? infoIN : infoIP);
+    }
+  }
+
+  /**
+   * Derive {@code integerDivMod#} from the cached {@code integerQuotRem#} on
+   * the identical {@code (ca, cb)} pair, or return {@code false} (registers
+   * untouched) when no entry matches. On a hit writes {@code f.r[0] = q2},
+   * {@code f.r[1] = m} with exactly the normal path's charges: the aliased
+   * outputs are charged once each (matching the fresh conses the division
+   * would have built, consistent with the {@code boxIS} shared-cache
+   * precedent), and the rare opposite-sign adjustment goes through the
+   * regular {@link #integerSub}/{@link #integerAdd} entries.
+   */
+  static boolean deriveDivModFromQuotRem(
+      Fiber f, Con ca, Con cb, Info infoIS, Info infoIP, Info infoIN) {
+    QuotRemPair p = LAST_QUOTREM.get();
+    Con q = p.q;
+    Con r = p.r;
+    if (q == null || r == null || p.a != ca || p.b != cb) {
+      return false;
+    }
+    int signR = intSignOfValid(r);
+    if (signR == 0 || signR == intSignOfValid(cb)) {
+      chargeDerivedCon(f, q, infoIS, infoIP, infoIN);
+      chargeDerivedCon(f, r, infoIS, infoIP, infoIN);
+      f.r[0] = q;
+      f.r[1] = r;
+      return true;
+    }
+    // Opposite signs with non-zero remainder: (q - 1, r + d). The unit is
+    // transient input only, so it is built uncharged; the two outputs charge
+    // normally through integerSub/integerAdd, exactly like the slow path.
+    Con one = new Con.W1(infoIS, 1L);
+    if (!integerSub(f, q, one, infoIS, infoIP, infoIN)) {
+      return false;
+    }
+    Con q2 = (Con) f.r[0];
+    if (!integerAdd(f, r, cb, infoIS, infoIP, infoIN)) {
+      return false;
+    }
+    Con m = (Con) f.r[0];
+    f.r[0] = q2;
+    f.r[1] = m;
+    return true;
+  }
+
   /**
    * {@code integerQuotRem#} (truncation): quotient in {@code f.r[0]},
    * remainder in {@code f.r[1]}; {@code false} on divisor 0. W9-1 magnitude
@@ -8909,6 +9013,7 @@ public final class BigNatOps {
       // W20-1: unrolled O(1) quotRemMag fast path (q = 0, r = a).
       f.r[1] = f.r[0];
       f.r[0] = packInteger(f, java.math.BigInteger.ZERO, infoIS, infoIP, infoIN);
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
       return true;
     }
     if (isSmallWord(ca) && isSmallWord(cb)) {
@@ -8920,6 +9025,7 @@ public final class BigNatOps {
       if (x != Long.MIN_VALUE || y != -1L) {
         f.r[0] = boxIS(f, x / y, infoIS);
         f.r[1] = boxIS(f, x % y, infoIS);
+        noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
         return true;
       }
     }
@@ -8931,12 +9037,14 @@ public final class BigNatOps {
     if (s != null) {
       f.r[0] = s[0];
       f.r[1] = s[1];
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
       return true;
     }
     Con[] k = truncKnuthCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (k != null) {
       f.r[0] = k[0];
       f.r[1] = k[1];
+      noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
       return true;
     }
     BigInteger av = integerValue(a);
@@ -8947,6 +9055,7 @@ public final class BigNatOps {
     BigInteger[] qr = quotRemTrunc(av, bv);
     f.r[0] = packInteger(f, qr[0], infoIS, infoIP, infoIN);
     f.r[1] = packInteger(f, qr[1], infoIS, infoIP, infoIN);
+    noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
     return true;
   }
 
@@ -8982,6 +9091,11 @@ public final class BigNatOps {
     // W11-2 zero-box legs: no IntView allocation.
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
+    }
+    // W34Y: a just-computed quotRem on this exact pair derives divMod in O(1)
+    // (the integer-divmod checkPair shape); miss falls through untouched.
+    if (deriveDivModFromQuotRem(f, ca, cb, infoIS, infoIP, infoIN)) {
+      return true;
     }
     Con[] s = floorShortCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
@@ -10979,7 +11093,10 @@ public final class BigNatOps {
       return decimalBytesTiny(mag, eff);
     }
     // W28F: divide-and-conquer for >= 128 limbs (at < 128 limbs, 4-pass
-    // register-pipelined Barrett divQuot1e19 beats Knuth-D quotRemMag).
+    // register-pipelined Barrett divQuot1e19 beats Knuth-D quotRemMag;
+    // W34Y measured 8/4-chunk D&C splits losing to serial below 128 limbs
+    // — Knuth-D un>>vn shapes cost ~2-20us vs ~1-34us serial — so the
+    // >= 128 threshold stands and mid sizes stay serial).
     if (eff >= 128) {
       return decimalBytesDC(mag, eff);
     }

@@ -317,6 +317,13 @@ public final class IntegerFastOps {
     if (ca == null || cb == null) {
       return false;
     }
+    // W34Y: derive a DIV_MOD from the just-computed QUOT_REM on this exact
+    // pair (the integer-divmod checkPair shape) before any division work;
+    // the wide path below stores through BigNatOps.integerQuotRem.
+    if (pairOp == DIV_MOD
+        && BigNatOps.deriveDivModFromQuotRem(f, ca, cb, isInfo, ipInfo, inInfo)) {
+      return true;
+    }
     if (cb.info == isInfo) {
       long y = ((Con.W1) cb).w0;
       if (y == 0L) {
@@ -328,6 +335,7 @@ public final class IntegerFastOps {
           if (pairOp == QUOT_REM) {
             f.r[0] = BigNatOps.boxIS(f, x / y, isInfo);
             f.r[1] = BigNatOps.boxIS(f, x % y, isInfo);
+            BigNatOps.noteQuotRemPair(ca, cb, (Con) f.r[0], (Con) f.r[1]);
           } else {
             f.r[0] = BigNatOps.boxIS(f, Math.floorDiv(x, y), isInfo);
             f.r[1] = BigNatOps.boxIS(f, Math.floorMod(x, y), isInfo);

@@ -21543,7 +21543,7 @@
       "default": "unset",
       "production_reads": 1,
       "production_mentions": 0,
-      "test_refs": 16,
+      "test_refs": 17,
       "override_refs": 2,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/MallocOps.java:1280",
@@ -21642,6 +21642,12 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34VBignumAndFfiSub2xCheck.java",
           "line": 166,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave34YFfiAndBignumSub2xCheck.java",
+          "line": 176,
           "role": "mention",
           "detail": "literal"
         },
