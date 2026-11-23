@@ -9755,10 +9755,22 @@ final class JvmDirectWorkerLowering {
       // Pre-call gate: a pending async exception or scheduler exit takes
       // the zero-cooldown yield block, so the C function never executes
       // under a doomed speculation; the eager machine delivers it.
-      refYield();
-      m.cb.aload(1);
-      m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
-      m.cb.ifne(yieldAbortLab);
+      // W34AD-P2: elided for statically known pure leaves (the same
+      // condition as the post-call elision below): an O(1) pure leaf
+      // performs no safepoint transition, never blocks, never upcalls,
+      // and never touches errno, so executing it under a pending raise is
+      // unobservable and delivery defers boundedly to the next poll.
+      // With both gates elided no edge reaches the abort block, so the
+      // yield is not referenced either (binding the block edgeless would
+      // emit a dead block the Loader refuses). Every other label keeps
+      // the eager-identical pre-call gate.
+      boolean pureLeaf = isKnownPureLeafLabel(label);
+      if (!pureLeaf) {
+        refYield();
+        m.cb.aload(1);
+        m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
+        m.cb.ifne(yieldAbortLab);
+      }
       for (int i = 0; i < n; i++) {
         loadArg(op.args().get(i));
       }
@@ -9773,14 +9785,14 @@ final class JvmDirectWorkerLowering {
       // so the eager machine delivers the pending exception or exit at
       // this exact downcall point. W29W: elided for statically known
       // pure leaves (isKnownPureLeafLabel, mirroring MallocOps critical
-      // leaves without touching MallocOps): the pre-call gate above
-      // already established status == 0, and a pure O(1) leaf performs
-      // no safepoint transition, never blocks, never upcalls, and never
+      // leaves without touching MallocOps): the worker entry gates
+      // established status == 0, and a pure O(1) leaf performs no
+      // safepoint transition, never blocks, never upcalls, and never
       // touches errno, so no new status can arise inside it; delivery of
       // a concurrently-raised async defers (boundedly, by the leaf's
-      // straight-line bound) to the next poll. Every other label keeps
-      // the eager-identical post-call gate.
-      if (!isKnownPureLeafLabel(label)) {
+      // straight-line bound plus one loop trip) to the next poll. Every
+      // other label keeps the eager-identical post-call gate.
+      if (!pureLeaf) {
         m.cb.aload(1);
         m.cb.invokestatic(CD_MALLOCOPS, "checkPostCall", MT_FIBER_I);
         m.cb.ifne(yieldAbortLab);
