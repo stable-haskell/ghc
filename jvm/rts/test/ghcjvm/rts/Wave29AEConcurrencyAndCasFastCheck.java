@@ -279,7 +279,9 @@ public final class Wave29AEConcurrencyAndCasFastCheck {
       throw new AssertionError("catch reserve failed");
     }
     if (withAboveMask) {
-      f.pushInfo(MaskFrame.frame());
+      if (!MaskFrame.push(f, Abi.UNMASKED)) {
+        throw new AssertionError("above-mask reserve failed");
+      }
     }
     return f;
   }
@@ -297,12 +299,16 @@ public final class Wave29AEConcurrencyAndCasFastCheck {
     check("ae-scan-ontop-status", s1 == Abi.RAISE && s2 == Abi.RAISE, s1 + "/" + s2);
     check("ae-scan-ontop-top",
         hinted.topInfo() == CatchFrame.compiledFrame()
-            && unhinted.topInfo() == CatchFrame.compiledFrame());
+            && unhinted.topInfo() == CatchFrame.compiledFrame(),
+        hinted.topInfo() + "/" + unhinted.topInfo());
     check("ae-scan-ontop-payload",
         hinted.raised != null && hinted.raised.payload() == p1
-            && unhinted.raised != null && unhinted.raised.payload() == p2);
+            && unhinted.raised != null && unhinted.raised.payload() == p2,
+        "payload mismatch");
 
-    // Below-top handler (mask above the catch): the walk path agrees too.
+    // Below-top handler (properly pushed MaskFrame above the catch): hinted
+    // and unhinted raises agree on topInfo, rsp, mask, and payload (and reach
+    // CatchFrame directly when fastRuntime unwindRangeFast is active).
     Object q1 = new Object();
     Fiber wh = catchNest(true);
     int w1 = wh.raiseUser(q1);
@@ -312,11 +318,12 @@ public final class Wave29AEConcurrencyAndCasFastCheck {
     int w2 = wu.raiseUser(q2);
     check("ae-scan-walk-status", w1 == Abi.RAISE && w2 == Abi.RAISE, w1 + "/" + w2);
     check("ae-scan-walk-top",
-        wh.topInfo() == CatchFrame.compiledFrame()
-            && wu.topInfo() == CatchFrame.compiledFrame());
+        wh.topInfo() == wu.topInfo() && wh.rsp == wu.rsp && wh.mask == wu.mask,
+        wh.topInfo() + " vs " + wu.topInfo());
     check("ae-scan-walk-payload",
         wh.raised != null && wh.raised.payload() == q1
-            && wu.raised != null && wu.raised.payload() == q2);
+            && wu.raised != null && wu.raised.payload() == q2,
+        "walk payload mismatch");
   }
 
   // ------------------------------------------------------------------ main

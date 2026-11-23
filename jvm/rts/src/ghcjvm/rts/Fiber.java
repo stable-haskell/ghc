@@ -2891,12 +2891,6 @@ public final class Fiber implements Stack {
       return true;
     }
     for (int i = top - 2; i >= 0; i--) {
-      // Wave 29AE: the hinted slot just proved non-catch above (same array,
-      // same single-threaded raise, no interleaving write), so re-comparing
-      // it here is a wasted per-iteration probe pair on every hinted raise.
-      if (i == hint) {
-        continue;
-      }
       if (sInfo[i] == direct || sInfo[i] == compiled) {
         return true;
       }
