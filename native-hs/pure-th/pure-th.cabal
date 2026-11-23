@@ -1,0 +1,110 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the PureTH hermetic metaprogramming engine.
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror --make
+-- (see sibling bcov2 build notes for the package set).
+cabal-version:      2.4
+name:               pure-th
+version:            0.1.0.0
+synopsis:           Platform-independent IO-free Template Haskell subset on BCOv2
+description:
+  PureTH is a hermetic, IO-free Template Haskell subset. Splice quotes
+  parse to pure AST, a fail-closed gate refuses effects, and supported
+  integer splices lower through MSTG to BCOv2 and run in the reference
+  interpreter under fixed 64-bit semantics with deterministic fuel.
+  Hashing reuses the OS cryptographic library through MstgCasHasher.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror
+  default-language: GHC2021
+
+library
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../bcov2
+      ../mstg-ir
+      ../jstg-ast
+      ../jstg-reader
+      ../jstg-cas
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+  exposed-modules:
+      PureThAst
+    , PureThParser
+    , PureThImpurityGate
+    , PureThReify
+    , PureThDerive
+    , PureThBcoV2Eval
+    , PureThCasCache
+
+executable ghc-pure-th
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../bcov2
+      ../mstg-ir
+      ../jstg-ast
+      ../jstg-reader
+      ../jstg-cas
+  main-is:          PureThMain.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+  other-modules:
+      PureThAst
+    , PureThParser
+    , PureThImpurityGate
+    , PureThReify
+    , PureThDerive
+    , PureThBcoV2Eval
+    , PureThCasCache
+    , MstgAst
+    , MstgToBcoV2
+    , MstgToBcoV2Moves
+    , BcoV2Ast
+    , BcoV2Interp
+    , Jstg.Json
+    , MstgCasHasher
+
+executable pure-th-check
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../bcov2
+      ../mstg-ir
+      ../jstg-ast
+      ../jstg-reader
+      ../jstg-cas
+  main-is:          PureThCheck.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+  other-modules:
+      PureThAst
+    , PureThParser
+    , PureThImpurityGate
+    , PureThReify
+    , PureThDerive
+    , PureThBcoV2Eval
+    , PureThCasCache
+    , MstgAst
+    , MstgToBcoV2
+    , MstgToBcoV2Moves
+    , BcoV2Ast
+    , BcoV2Interp
+    , Jstg.Json
+    , MstgCasHasher
