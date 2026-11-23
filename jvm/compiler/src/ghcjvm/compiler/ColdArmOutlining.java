@@ -203,7 +203,8 @@ public final class ColdArmOutlining {
         List<Bind> binds = new ArrayList<>(g.binds().size());
         for (Bind b : g.binds()) {
           if (b.rhs() instanceof Closure cl && !substituted.test(b.binder().id())) {
-            ctx.funName = b.binder().id().name();
+            Ident bid = b.binder().id();
+            ctx.funName = bid.ord() > 0 ? bid.name() + "$" + bid.ord() : bid.name();
             ctx.funCcs = cl.ccs();
             ctx.caseSeq = 0;
             Map<String, Binder> env = new LinkedHashMap<>();
@@ -428,8 +429,7 @@ public final class ColdArmOutlining {
       return null;
     }
     String name = liftName(ctx.funName, seq, arm);
-    if (ctx.excluded.contains(name) || ctx.addedKeys.contains(name)
-        || ctx.topKeys.contains(name)) {
+    if (ctx.excluded.contains(name)) {
       return null;
     }
     Map<String, Object> m = new LinkedHashMap<>();
@@ -440,6 +440,9 @@ public final class ColdArmOutlining {
     m.put("unit", ctx.doc.unit());
     Ident id = new Ident(Json.render(m), "binding", ctx.doc.unit(), ctx.doc.module(),
         "v", name, null, 0);
+    if (ctx.addedKeys.contains(id.key()) || ctx.topKeys.contains(id.key())) {
+      return null;
+    }
     ctx.topKeys.add(id.key());
     return new Bind(new Binder(id, List.of(Rep.LIFTED), false),
         new Closure("reentrant", ctx.funCcs, List.of(), List.copyOf(params),
