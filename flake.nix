@@ -113,6 +113,7 @@
               temurin-bin-25
               dotnetCorePackages.sdk_10_0
               wasmtime
+              nodejs_24
               haskell.compiler.ghc984
               cabal-install
               autoconf
