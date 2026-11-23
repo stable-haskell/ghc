@@ -953,7 +953,9 @@ class RunFarmTests(unittest.TestCase):
                 bench, speed="fast", forks=2, ghc="ghc", java="java",
                 jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
                 home=tmpdir / "home", run_timeout=30.0,
-                compile_timeout=60.0)
+                # keep_work=True: the tests below assert on the seeded
+                # per-fork run dirs after the call (not weakened).
+                compile_timeout=60.0, keep_work=True)
         return record, seen
 
     def test_run_benchmark_seeds_per_fork_writable_dirs(self) -> None:
@@ -1041,11 +1043,13 @@ class RunFarmTests(unittest.TestCase):
                 mock.patch.object(nofib, "launch_program",
                                   side_effect=fake_launch),
             ):
+                # keep_work=True: the assertions below inspect the
+                # seeded per-fork run dirs after the call (not weakened).
                 record = nofib.run_benchmark(
                     bench, speed="fast", forks=2, ghc="ghc", java="java",
                     jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
                     home=tmpdir / "home", run_timeout=30.0,
-                    compile_timeout=60.0)
+                    compile_timeout=60.0, keep_work=True)
             self.assertTrue(record["ok"])
             # Both JVM forks ran and neither saw the native output.
             self.assertEqual(jvm_saw_tex, [False, False])
@@ -1068,6 +1072,131 @@ class RunFarmTests(unittest.TestCase):
                 self.assertIsNone(call["run_cwd"])
                 self.assertEqual(call["sandbox_extra"], ())
             self.assertEqual(record["run_cwd"], "sandbox-work")
+
+
+class WorkDirCleanupTests(unittest.TestCase):
+    """Per-benchmark staging cleanup (WO-NOFIB-CLEANUP).
+
+    By default (``keep_work=False``) the heavy ``build/`` and ``runs/``
+    subdirectories are removed as each benchmark completes, while the
+    staged tree and the in-memory JSON report record stay intact. With
+    ``keep_work=True`` (``--keep-work``) they are preserved for
+    post-mortem inspection. The shared AOT cache outside the benchmark
+    work dir is never removed either way.
+    """
+
+    def _mini_bench(self, tmpdir: Path) -> nofib.NofibBenchmark:
+        src = tmpdir / "src"
+        src.mkdir(exist_ok=True)
+        (src / "Main.hs").write_text(
+            "module Main where\nmain = print 1\n", encoding="utf-8")
+        data = src / "runtime_files"
+        data.mkdir(exist_ok=True)
+        (data / "fast").write_text("Name1\n", encoding="utf-8")
+        make = {"fast_opts": ["1"], "norm_opts": None,
+                "slow_opts": None, "prog_args": [],
+                "srcs": None, "excluded_srcs": [],
+                "hc_opts": [], "stdin_file": None, "text": ""}
+        return nofib.NofibBenchmark(
+            category="imaginary", name="mini", directory=src, make=make)
+
+    @staticmethod
+    def _rec(body: bytes = b"ok\n") -> object:
+        class FakeRec:
+            pass
+        rec = FakeRec()
+        rec.status = 0
+        rec.ended = None
+        rec.stdout = body
+        rec.stderr = b""
+        return rec
+
+    def _run(self, tmpdir: Path, **kwargs: object) -> dict:
+        bench = self._mini_bench(tmpdir)
+
+        def fake_native(ghc: str, plan: dict, extra: list[str],
+                        hc_opts: list[str], out_bin: Path, obj_dir: Path,
+                        timeout: float) -> dict:
+            out_bin.write_bytes(b"bin")
+            return {"status": "ok"}
+
+        def fake_jvm(driver: object, bench_id: str, plan: dict,
+                     extra: list[str], build_dir: Path, out_jar: Path,
+                     timeout: float,
+                     hc_opts: list[str] | None = None,
+                     **_kwargs: object) -> dict:
+            out_jar.write_bytes(b"jar")
+            return {"status": "ok"}
+
+        def fake_launch(*args: object, **kwargs: object) -> object:
+            return (self._rec(), 10.0)
+
+        with (
+            mock.patch.object(nofib, "compile_native",
+                              side_effect=fake_native),
+            mock.patch.object(nofib, "compile_jvm",
+                              side_effect=fake_jvm),
+            mock.patch.object(nofib, "native_readable",
+                              return_value=[]),
+            mock.patch.object(nofib, "launch_program",
+                              side_effect=fake_launch),
+        ):
+            return nofib.run_benchmark(
+                bench, speed="fast", forks=2, ghc="ghc", java="java",
+                jdk=None, driver=mock.Mock(), work_root=tmpdir / "work",
+                home=tmpdir / "home", run_timeout=30.0,
+                compile_timeout=60.0, **kwargs)
+
+    def test_default_removes_build_and_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            record = self._run(tmpdir)
+            self.assertTrue(record["ok"])
+            bench_work = tmpdir / "work" / "imaginary" / "mini"
+            self.assertFalse((bench_work / "build").exists())
+            self.assertFalse((bench_work / "runs").exists())
+            # Lightweight staging and the report record stay intact.
+            self.assertTrue((bench_work / "stage").is_dir())
+            self.assertEqual(len(record["native_runs"]), 2)
+            self.assertEqual(len(record["jvm_runs"]), 2)
+            self.assertEqual(record["status"], nofib.OK_STATUS)
+
+    def test_keep_work_preserves_build_and_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            record = self._run(tmpdir, keep_work=True)
+            self.assertTrue(record["ok"])
+            bench_work = tmpdir / "work" / "imaginary" / "mini"
+            self.assertTrue((bench_work / "build" / "program_native").is_file())
+            self.assertTrue((bench_work / "build" / "program.jar").is_file())
+            self.assertTrue(
+                (bench_work / "runs" / "run-native-0" / "runtime_files"
+                 / "fast").is_file())
+            self.assertTrue(
+                (bench_work / "runs" / "run-jvm-1" / "runtime_files"
+                 / "fast").is_file())
+
+    def test_shared_aot_cache_never_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            external = tmpdir / "shared-aot"
+            external.mkdir()
+            shared_jar = external / "shared.jar"
+            cache = external / "cache.aot"
+            shared_jar.write_bytes(b"shared")
+            cache.write_bytes(b"cache")
+            record = self._run(
+                tmpdir, keep_work=False,
+                aot=(None, shared_jar, cache))
+            self.assertTrue(record["ok"])
+            self.assertTrue(shared_jar.is_file())
+            self.assertTrue(cache.is_file())
+            self.assertEqual(record["jvm_aot"]["cache"], str(cache))
+
+    def test_keep_work_cli_flag_defaults_off(self) -> None:
+        self.assertFalse(nofib.build_parser().parse_args([]).keep_work)
+        self.assertTrue(
+            nofib.build_parser().parse_args(["--keep-work"]).keep_work)
 
 
 class ReportIntegrityTests(unittest.TestCase):

@@ -2650,6 +2650,7 @@ def run_benchmark(
     jvm_extra_flags: list[str] | None = None,
     frontend_cotune: bool | None = None,
     aot: tuple | None = None,
+    keep_work: bool = False,
 ) -> dict:
     """Compile and run one benchmark natively and on the JVM; verdict included.
 
@@ -2657,7 +2658,11 @@ def run_benchmark(
     None (JVM side recorded as missing-prerequisite). ``aot`` is the
     ``suite_aot_state`` triple ``(helper, shared_jar, aot_path)`` (or None):
     when the shared cache is usable, JVM forks launch with
-    ``-XX:AOTCache`` on the appended ``-cp`` prefix instead of ``-jar``."""
+    ``-XX:AOTCache`` on the appended ``-cp`` prefix instead of ``-jar``.
+    When ``keep_work`` is False (default), the heavy per-benchmark
+    ``build`` and ``runs`` subdirectories are removed before returning;
+    the staged tree, the JSON report record, and the shared AOT cache
+    (which lives outside the benchmark work dir) are never touched."""
     stem = bench.directory.name
     mode, args = resolve_speed_args(bench.make, speed)
     prog_args, rts_args = split_rts_args(bench.make.get("prog_args", []))
@@ -3074,6 +3079,21 @@ def run_benchmark(
         record["ratio_jvm_native"] = None
     record.pop("_native_stdout", None)
     record.pop("_jvm_stdout", None)
+    if not keep_work:
+        # Per-benchmark staging cleanup: drop the heavy ``build``
+        # (program_native, raw_program.jar, program.jar, ghc-obj,
+        # native-objects, jstg) and ``runs`` (per-fork seeded run dirs)
+        # subdirectories once the record carries everything the JSON
+        # report needs. Only these two paths under this benchmark's own
+        # work dir are removed; the staged tree, top-level --json-out /
+        # summary outputs, and the shared AOT cache under
+        # ~/.cache/ghc-jvm/aot (outside work_root entirely) are untouched.
+        for _heavy in (build_dir, runs_dir):
+            try:
+                if _heavy.is_dir():
+                    shutil.rmtree(_heavy, ignore_errors=True)
+            except OSError:
+                pass
     return record
 
 
@@ -3646,6 +3666,7 @@ def run_campaign(args: argparse.Namespace) -> int:
                     jvm_extra_flags=jvm_extra_flags,
                     frontend_cotune=args.frontend_cotune,
                     aot=aot_triple,
+                    keep_work=getattr(args, "keep_work", False),
                 )
             except Exception as exc:  # noqa: BLE001
                 record = {
@@ -3820,6 +3841,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "Temurin via -cp <shared>:<program> JarMain launches; "
                         "also disabled by GHC_JVM_NO_AOT=1, -Dghcjvm.aot=false, "
                         "explicit -XX:AOT* flags, or --jvm graal)")
+    parser.add_argument("--keep-work", action="store_true", default=False,
+                        help="preserve per-benchmark build/ and runs/ staging "
+                        "dirs inside the campaign work dir for post-mortem "
+                        "inspection (default: removed after each benchmark "
+                        "record completes)")
     parser.add_argument("--out", default=str(ROOT / "docs" / "reports"
                                              / "nofib-baseline.json"),
                         help="JSON results path")
