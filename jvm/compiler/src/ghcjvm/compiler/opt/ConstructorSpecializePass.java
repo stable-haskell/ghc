@@ -168,12 +168,14 @@ public final class ConstructorSpecializePass implements JstgPass {
 
   /** Per-run scope: module top-level binds plus the fresh-name supply. */
   private static final class Ctx {
+    final Doc doc;
     final Map<String, Bind> tops = new LinkedHashMap<>();
     final Map<String, Boolean> topRec = new HashMap<>();
     final Set<String> taken = new HashSet<>();
     int freshSeq;
 
     Ctx(Doc doc) {
+      this.doc = doc;
       for (Item item : doc.bindings()) {
         if (item instanceof BindGroup g) {
           for (Bind b : g.binds()) {
@@ -313,7 +315,10 @@ public final class ConstructorSpecializePass implements JstgPass {
       }
       CaseE cur = changed
           ? new CaseE(scrut, ce.binder(), ce.altType(), List.copyOf(alts)) : ce;
-      Expr out = tryConReduce(ctx, cur);
+      if (!isAlgCase(cur)) {
+        return cur;
+      }
+      Expr out = tryConReduce(ctx, c, cur);
       if (out != null) {
         return out;
       }
@@ -370,12 +375,39 @@ public final class ConstructorSpecializePass implements JstgPass {
 
   // ---------------------------------------------------------- con-reduce
 
+  private static boolean isBoxedRep(Rep r) {
+    return r != null && (r.kind() == Rep.Kind.LIFTED || r.kind() == Rep.Kind.BOXED);
+  }
+
+  private static boolean isAlgCase(CaseE ce) {
+    AltType at = ce.altType();
+    return at != null && "alg".equals(at.t())
+        && ce.binder().reps().size() == 1
+        && isBoxedRep(ce.binder().reps().get(0));
+  }
+
+  private static boolean isBoxedAlgCon(Ctx c, Ident conId) {
+    if (conId == null) {
+      return false;
+    }
+    if (c.doc.constructors() != null && !c.doc.constructors().isEmpty()) {
+      Constructor cd = c.doc.constructors().get(conId.key());
+      return cd != null && cd.unboxed() == null;
+    }
+    return !conId.name().startsWith("(#");
+  }
+
+  private static boolean hasSingleBoxedResult(Closure cl) {
+    return cl.typeReps() == null
+        || (cl.typeReps().size() == 1 && isBoxedRep(cl.typeReps().get(0)));
+  }
+
   /**
    * {@code case (Con C args) of alts}: select the matching arm and
    * substitute the atomic args for the arm binders.
    */
-  private Expr tryConReduce(OptCtx ctx, CaseE ce) {
-    if (!(ce.scrut() instanceof ConE con)) {
+  private Expr tryConReduce(OptCtx ctx, Ctx c, CaseE ce) {
+    if (!(ce.scrut() instanceof ConE con) || !isBoxedAlgCon(c, con.con())) {
       return null;
     }
     Alt def = null;
@@ -452,7 +484,7 @@ public final class ConstructorSpecializePass implements JstgPass {
    * the copy budget holds.
    */
   private Expr tryCaseFloat(OptCtx ctx, CaseE outer) {
-    if (!(outer.scrut() instanceof CaseE inner)) {
+    if (!(outer.scrut() instanceof CaseE inner) || !isAlgCase(inner)) {
       return null;
     }
     if (inner.scrut() instanceof TickE) {
@@ -698,11 +730,18 @@ public final class ConstructorSpecializePass implements JstgPass {
    * small enough to duplicate safely. Anything else is left alone.
    */
   private Expr satelliteExpr(Ctx ctxC, Bind b) {
+    if (b.binder().reps().size() != 1 || !isBoxedRep(b.binder().reps().get(0))) {
+      return null;
+    }
     Rhs rhs = b.rhs();
     if (rhs instanceof ConRhs cr) {
+      if (!isBoxedAlgCon(ctxC, cr.con())) {
+        return null;
+      }
       return new ConE(cr.con(), cr.args(), List.of());
     }
     if (rhs instanceof Closure c && c.args().isEmpty() && !c.deadEnd()
+        && hasSingleBoxedResult(c)
         && !containsTick(c.body())
         && nodeCount(c.body(), MAX_SAT_NODES + 1) <= MAX_SAT_NODES
         && !selfRefers(c.body(), b.binder().id().key())) {
@@ -865,7 +904,7 @@ public final class ConstructorSpecializePass implements JstgPass {
 
   /** Replace a top-level {@code case key of alts} scrutinee with {@code con}. */
   private static Expr replaceScrutinee(Expr e, String key, Expr con) {
-    if (e instanceof CaseE ce) {
+    if (e instanceof CaseE ce && isAlgCase(ce)) {
       if (ce.scrut() instanceof App a && a.args().isEmpty()
           && a.fun().key().equals(key)) {
         return new CaseE(con, ce.binder(), ce.altType(), ce.alts());
@@ -895,7 +934,8 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (callee == null || Boolean.TRUE.equals(c.topRec.get(app.fun().key()))) {
       return null;
     }
-    if (!(callee.rhs() instanceof Closure cl) || cl.deadEnd() || !cl.free().isEmpty()) {
+    if (!(callee.rhs() instanceof Closure cl) || cl.deadEnd() || !cl.free().isEmpty()
+        || !hasSingleBoxedResult(cl)) {
       return null;
     }
     // The call is saturated with at least one atomic argument in strict
