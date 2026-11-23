@@ -3287,6 +3287,17 @@ public final class Linker {
      */
     private volatile Code resolved;
 
+    /**
+     * Wave 34AJ: steady-state cache of the resolved owner {@link Info},
+     * recorded alongside {@link #resolved}. A {@link Pap} built over the
+     * proxy {@link Info} before its owner's wave materialized unwraps to
+     * this entry on its next apply, so every later call dispatches through
+     * the real entry's compiled direct handle exactly like a post-link Pap.
+     * Same publication story as {@link #resolved}: written once the owner
+     * is defined (entries are never replaced), read with a volatile load.
+     */
+    private volatile Info resolvedInfo;
+
     LazyImportCode(Linker link, int ownerIdx, int label) {
       this.link = link;
       this.ownerIdx = ownerIdx;
@@ -3297,8 +3308,13 @@ public final class Linker {
       this.proxy = proxy;
     }
 
-    void noteResolved(Code real) {
+    void noteResolved(Code real, Info realInfo) {
       resolved = real;
+      resolvedInfo = realInfo;
+    }
+
+    Info resolvedInfo() {
+      return resolvedInfo;
     }
 
     @Override
@@ -3370,9 +3386,34 @@ public final class Linker {
           "lazy import owner " + fastTable.get(ownerIdx) + " still not materialized");
     }
     if (memo != null) {
-      memo.noteResolved(real);
+      // Wave 34AJ: record the winning entry for Pap-side unwrapping. A null
+      // entry keeps the old behavior (no cache, direct run below) instead of
+      // introducing a new failure mode on a path that previously ran.
+      Info entry = real.info(label);
+      if (entry != null) {
+        memo.noteResolved(real, entry);
+      }
     }
     return real.run(label, f);
+  }
+
+  /**
+   * Wave 34AJ: unwrap one lazy import proxy {@link Info} to the real owner
+   * entry once its wave has materialized, or return the input unchanged when
+   * it is not a proxy or its owner is still deferred. Small enough to inline
+   * on every hot apply path (one volatile load on proxies, one
+   * {@code instanceof} on real entries). The recorded entry is definitionally
+   * identical to the proxy (same label, same recorded shape), so the swap is
+   * behavior-preserving; only the dispatch cost disappears.
+   */
+  static Info resolvedImportTarget(Info info) {
+    if (info != null && info.code instanceof LazyImportCode lic) {
+      Info real = lic.resolvedInfo();
+      if (real != null && real.kind == Abi.FUNCTION) {
+        return real;
+      }
+    }
+    return info;
   }
 
   /**
@@ -3411,6 +3452,14 @@ public final class Linker {
             arr[j] = entry;
           }
         }
+      }
+      // Wave 34AJ: wake every Pap that captured this proxy before the patch:
+      // the next apply through the stale Pap unwraps to this same entry and
+      // thereafter hits the compiled direct fast path. Recording here (rather
+      // than only on first enter) covers hot loops whose first post-link call
+      // goes through Pap/Apply instead of the proxy Code.
+      if (proxy.code instanceof LazyImportCode lic) {
+        lic.noteResolved(real, entry);
       }
       it.remove();
     }

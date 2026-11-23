@@ -55,8 +55,18 @@ public abstract sealed class Pap
    * {@code public final} on this base (never overridden) and dispatch on
    * {@code tableswitch (this.shapeTag)}, so every typed site stays
    * monomorphic within C2 {@code TypeProfileWidth = 2}.
+   *
+   * <p>Wave 34AJ: non-final by design while keeping {@code <init>} pure (no
+   * static/virtual calls or volatile barriers inside {@code <init>}, preserving
+   * Wave 27 pure-init scalar replacement). A Pap built over a lazy import proxy
+   * {@link Info} upgrades this field once to the real owner entry via
+   * {@link #FUN_VH} release-store (see {@link #resolvedFun}; INV-RTS-004): the
+   * target {@link Info} is immutable and published through {@code
+   * LazyImportCode.resolvedInfo} ({@code volatile}), every racing writer stores
+   * the same entry, and steady-state reads pay a plain load plus one {@code
+   * instanceof}.
    */
-  public final Info fun;
+  public Info fun;
   /** Arguments still required before {@link #fun} can enter. */
   public final int arityLeft;
 
@@ -93,6 +103,24 @@ public abstract sealed class Pap
   }
 
   /**
+   * Wave 34AJ: the effective function entry, upgrading {@link #fun} in place
+   * from a lazy import proxy to the real owner entry once the owner's wave
+   * has materialized. Idempotent and safe to call on every apply: real
+   * entries return themselves through one {@code instanceof}, and a stale
+   * proxy upgrades at most once via {@link #FUN_VH} release-store (racing
+   * threads store the same immutable entry). Small enough to inline on all hot
+   * paths.
+   */
+  public final Info resolvedFun() {
+    Info f = fun;
+    Info r = Linker.resolvedImportTarget(f);
+    if (r != f) {
+      FUN_VH.setRelease(this, r);
+    }
+    return r;
+  }
+
+  /**
    * Construct a PAP over caller-owned env arrays whose <em>elements</em> may
    * still be filled before the PAP escapes (recursive escaping local fun
    * values). The array <em>references</em> are final; only slots are written.
@@ -105,7 +133,7 @@ public abstract sealed class Pap
    */
   public static Pap unsafeSharingEnv(
       Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
-    return new N(info, fun, words, refs, argReps, arityLeft, false);
+    return new N(info, Linker.resolvedImportTarget(fun), words, refs, argReps, arityLeft, false);
   }
 
   /**
@@ -117,7 +145,7 @@ public abstract sealed class Pap
    */
   public static Pap ofN(
       Info info, Info fun, long[] words, Object[] refs, byte[] argReps, int arityLeft) {
-    return new N(info, fun, words, refs, argReps, arityLeft);
+    return new N(info, Linker.resolvedImportTarget(fun), words, refs, argReps, arityLeft);
   }
 
   /**
@@ -146,11 +174,18 @@ public abstract sealed class Pap
 
   private static final MethodHandle FLAT_PAP_READER;
 
+  private static final VarHandle FUN_VH;
+
   static {
     MutableCallSite site =
         new MutableCallSite(MethodHandles.constant(boolean.class, flatPapEnabled));
     FLAT_PAP_SITE = site;
     FLAT_PAP_READER = site.dynamicInvoker();
+    try {
+      FUN_VH = MethodHandles.lookup().findVarHandle(Pap.class, "fun", Info.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
   }
 
   public static boolean isFlatPapEnabled() {
@@ -1135,7 +1170,7 @@ public abstract sealed class Pap
         return ofW2R2(info, fun, words[0], words[1], refs[0], refs[1], argReps, arityLeft);
       }
     }
-    return new N(info, fun, words, refs, argReps, arityLeft, false);
+    return new N(info, Linker.resolvedImportTarget(fun), words, refs, argReps, arityLeft, false);
   }
 
   private static void checkSmallCapture(
@@ -1190,6 +1225,7 @@ public abstract sealed class Pap
    * left). Sealed {@link C0} storage with zero lane allocation.
    */
   public static Pap of0(Info info, Info fun, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, EMPTY_REPS, arityLeft, 0);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, EMPTY_WORDS, EMPTY_REFS, EMPTY_REPS, arityLeft);
@@ -1203,6 +1239,7 @@ public abstract sealed class Pap
    * canonical instance.
    */
   public static Pap ofW1(Info info, Info fun, long w0, byte[] argReps, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 1);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, new long[] {w0}, EMPTY_REFS, argReps, arityLeft);
@@ -1213,6 +1250,7 @@ public abstract sealed class Pap
   /** W11-0 seam: two captured words; see {@link #ofW1}. */
   public static Pap ofW2(
       Info info, Info fun, long w0, long w1, byte[] argReps, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 2);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, new long[] {w0, w1}, EMPTY_REFS, argReps, arityLeft);
@@ -1222,6 +1260,7 @@ public abstract sealed class Pap
 
   /** W11-0 seam: one captured reference; see {@link #ofW1}. */
   public static Pap ofR1(Info info, Info fun, Object r0, byte[] argReps, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 1);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, EMPTY_WORDS, new Object[] {r0}, argReps, arityLeft);
@@ -1232,6 +1271,7 @@ public abstract sealed class Pap
   /** W11-0 seam: two captured references; see {@link #ofW1}. */
   public static Pap ofR2(
       Info info, Info fun, Object r0, Object r1, byte[] argReps, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 2);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, EMPTY_WORDS, new Object[] {r0, r1}, argReps, arityLeft);
@@ -1242,6 +1282,7 @@ public abstract sealed class Pap
   /** W11-0 seam: one captured word plus one reference; see {@link #ofW1}. */
   public static Pap ofW1R1(
       Info info, Info fun, long w0, Object r0, byte[] argReps, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 2);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, new long[] {w0}, new Object[] {r0}, argReps, arityLeft);
@@ -1252,6 +1293,7 @@ public abstract sealed class Pap
   /** W11-0 seam: one captured word plus two references; see {@link #ofW1}. */
   public static Pap ofW1R2(
       Info info, Info fun, long w0, Object r0, Object r1, byte[] argReps, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 3);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, new long[] {w0}, new Object[] {r0, r1}, argReps, arityLeft);
@@ -1262,6 +1304,7 @@ public abstract sealed class Pap
   /** W11-0 seam: two captured words plus one reference; see {@link #ofW1}. */
   public static Pap ofW2R1(
       Info info, Info fun, long w0, long w1, Object r0, byte[] argReps, int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 3);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, new long[] {w0, w1}, new Object[] {r0}, argReps, arityLeft);
@@ -1279,6 +1322,7 @@ public abstract sealed class Pap
       Object r1,
       byte[] argReps,
       int arityLeft) {
+    fun = Linker.resolvedImportTarget(fun);
     checkSmallCapture(info, fun, argReps, arityLeft, 4);
     if (!isFlatPapEnabled()) {
       return ofN(info, fun, new long[] {w0, w1}, new Object[] {r0, r1}, argReps, arityLeft);
@@ -1292,6 +1336,11 @@ public abstract sealed class Pap
    * §1). Faults on formal arity 0 ("entered, never a value", R-7).
    */
   public static Pap ofFunction(Info fun) {
+    // Wave 34AJ: unwrap a materialized lazy import proxy before the cache
+    // lookup, so post-materialization function values share the real entry's
+    // cached Pap (and its compiled direct handle) instead of pinning a
+    // stale proxy entry. Null-safe: unresolved proxies keep proxy identity.
+    fun = Linker.resolvedImportTarget(fun);
     if (fun == null || fun.kind != Abi.FUNCTION) {
       throw new IllegalArgumentException("ofFunction requires a FUNCTION Info");
     }
@@ -1383,13 +1432,16 @@ public abstract sealed class Pap
     // The reference lane is immutable and unchanged by a word apply: share
     // it instead of cloning (post-seal PAP payloads are never mutated).
     Object[] keepRefs = snapshotRefs();
+    // Wave 34AJ: resolve once so the saturated package and the extended Pap
+    // both carry the real entry after its wave materializes.
+    Info eff = resolvedFun();
     if (left == 0) {
-      return new Saturated(fun, grown, keepRefs);
+      return new Saturated(eff, grown, keepRefs);
     }
     // W10-2: lane-only prefixes reuse the canonical layout (zero byte[]
     // allocation for total <= 8); exotic external prefixes copy verbatim.
     byte[] nr = concatReps(argReps(), 0, 1);
-    return adopt(info(), fun, grown, keepRefs, nr, left);
+    return adopt(info(), eff, grown, keepRefs, nr, left);
   }
 
   /**
@@ -1408,12 +1460,14 @@ public abstract sealed class Pap
     // The word lane is immutable and unchanged by a reference apply: share
     // it instead of cloning (post-seal PAP payloads are never mutated).
     long[] keepWords = snapshotWords();
+    // Wave 34AJ: resolve once (see applyWord).
+    Info eff = resolvedFun();
     if (left == 0) {
-      return new Saturated(fun, keepWords, grown);
+      return new Saturated(eff, keepWords, grown);
     }
     // W10-2: see applyWord for the canonical-layout sharing.
     byte[] nreps = concatReps(argReps(), 1, 1);
-    return adopt(info(), fun, keepWords, grown, nreps, left);
+    return adopt(info(), eff, keepWords, grown, nreps, left);
   }
 
   /**
@@ -1431,11 +1485,13 @@ public abstract sealed class Pap
     // materialize (no backing array exists); empty lanes share the singleton.
     long[] keepWords = snapshotWords();
     Object[] keepRefs = snapshotRefs();
+    // Wave 34AJ: resolve once (see applyWord).
+    Info eff = resolvedFun();
     if (left == 0) {
-      return new Saturated(fun, keepWords, keepRefs);
+      return new Saturated(eff, keepWords, keepRefs);
     }
     byte[] sharedReps = argReps().length == 0 ? EMPTY_REPS : argReps();
-    return adopt(info(), fun, keepWords, keepRefs, sharedReps, left);
+    return adopt(info(), eff, keepWords, keepRefs, sharedReps, left);
   }
 
   /** Install saturated arguments onto {@code f} and set {@code f.next}. */
@@ -1459,7 +1515,9 @@ public abstract sealed class Pap
       Arrays.fill(f.w, w.length, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, r.length, Abi.REGISTER_CAPACITY, null);
     }
-    f.next = sat.fun();
+    // Wave 34AJ: a Saturated package built pre-materialization still carries
+    // the proxy; resolve at enter so the fiber runs the real entry directly.
+    f.next = Linker.resolvedImportTarget(sat.fun());
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1483,7 +1541,8 @@ public abstract sealed class Pap
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    f.next = pap.fun;
+    // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1502,7 +1561,8 @@ public abstract sealed class Pap
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    f.next = pap.fun;
+    // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1525,7 +1585,8 @@ public abstract sealed class Pap
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    f.next = pap.fun;
+    // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1573,7 +1634,8 @@ public abstract sealed class Pap
     if (rIdx == 0) {
       f.r[0] = null;
     }
-    f.next = pap.fun;
+    // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1683,7 +1745,8 @@ public abstract sealed class Pap
         Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
         Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
       }
-      f.next = fun;
+      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+      f.next = resolvedFun();
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
     int drained = Apply.drainApply(f, this, Apply.HEAD_WORD, w, null);
@@ -1722,7 +1785,8 @@ public abstract sealed class Pap
         Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
         Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
       }
-      f.next = fun;
+      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+      f.next = resolvedFun();
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
     int drained = Apply.drainApply(f, this, Apply.HEAD_REF, 0L, r);
@@ -1765,7 +1829,8 @@ public abstract sealed class Pap
       } else if (rLen == 0) {
         f.r[0] = null;
       }
-      f.next = fun;
+      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+      f.next = resolvedFun();
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
     if (arityLeft == 1) {
@@ -1808,7 +1873,8 @@ public abstract sealed class Pap
         Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
         Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
       }
-      f.next = fun;
+      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+      f.next = resolvedFun();
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
     if (arityLeft == 1) {
@@ -1852,7 +1918,8 @@ public abstract sealed class Pap
         Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
         Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
       }
-      f.next = fun;
+      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+      f.next = resolvedFun();
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
     if (arityLeft == 1) {
@@ -1896,7 +1963,8 @@ public abstract sealed class Pap
         Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
         Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
       }
-      f.next = fun;
+      // Wave 34AJ: upgrade a stale proxy Pap so the fiber enters the real entry.
+      f.next = resolvedFun();
       return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
     if (arityLeft == 1) {

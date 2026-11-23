@@ -947,7 +947,8 @@ public final class Apply {
     long[] words = grownWords(pap, 0);
     Object[] refs = appendRefsTo(pap, a0, a1);
     if (pap.arityLeft == 2) {
-      return new Pap.Saturated(pap.fun, words, refs);
+      // Wave 34AJ: carry the real entry (see tryDirectVoid).
+      return new Pap.Saturated(pap.resolvedFun(), words, refs);
     }
     return Pap.adopt(infoOf(pap), pap.fun, words, refs,
         Pap.concatReps(argRepsOf(pap), 0b11, 2), pap.arityLeft - 2);
@@ -965,7 +966,8 @@ public final class Apply {
     long[] words = appendWordsTo(pap, a1);
     Object[] refs = appendRefsTo(pap, a0);
     if (pap.arityLeft == 2) {
-      return new Pap.Saturated(pap.fun, words, refs);
+      // Wave 34AJ: carry the real entry (see tryDirectVoid).
+      return new Pap.Saturated(pap.resolvedFun(), words, refs);
     }
     return Pap.adopt(infoOf(pap), pap.fun, words, refs,
         Pap.concatReps(argRepsOf(pap), 0b01, 2), pap.arityLeft - 2);
@@ -983,7 +985,8 @@ public final class Apply {
     long[] words = appendWordsTo(pap, a0);
     Object[] refs = appendRefsTo(pap, a1);
     if (pap.arityLeft == 2) {
-      return new Pap.Saturated(pap.fun, words, refs);
+      // Wave 34AJ: carry the real entry (see tryDirectVoid).
+      return new Pap.Saturated(pap.resolvedFun(), words, refs);
     }
     return Pap.adopt(infoOf(pap), pap.fun, words, refs,
         Pap.concatReps(argRepsOf(pap), 0b10, 2), pap.arityLeft - 2);
@@ -1001,7 +1004,8 @@ public final class Apply {
     long[] words = appendWordsTo(pap, a0, a1);
     Object[] refs = grownRefs(pap, 0);
     if (pap.arityLeft == 2) {
-      return new Pap.Saturated(pap.fun, words, refs);
+      // Wave 34AJ: carry the real entry (see tryDirectVoid).
+      return new Pap.Saturated(pap.resolvedFun(), words, refs);
     }
     return Pap.adopt(infoOf(pap), pap.fun, words, refs,
         Pap.concatReps(argRepsOf(pap), 0b00, 2), pap.arityLeft - 2);
@@ -1036,7 +1040,9 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
-    Info fun = pap.fun;
+    // Wave 34AJ: resolve a stale proxy Pap so the direct-entry gate below
+    // tests the real entry (upgrades pap.fun in place on the first call).
+    Info fun = pap.resolvedFun();
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1101,7 +1107,8 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
-    Info fun = pap.fun;
+    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
+    Info fun = pap.resolvedFun();
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1149,7 +1156,8 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
-    Info fun = pap.fun;
+    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
+    Info fun = pap.resolvedFun();
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1198,7 +1206,8 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
-    Info fun = pap.fun;
+    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
+    Info fun = pap.resolvedFun();
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1240,7 +1249,8 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
-    Info fun = pap.fun;
+    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
+    Info fun = pap.resolvedFun();
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1283,7 +1293,8 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
-    Info fun = pap.fun;
+    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
+    Info fun = pap.resolvedFun();
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1326,7 +1337,8 @@ public final class Apply {
     if (!drainGateOpen(f)) {
       return Integer.MIN_VALUE;
     }
-    Info fun = pap.fun;
+    // Wave 34AJ: resolve a stale proxy Pap (see tryDirectVoid).
+    Info fun = pap.resolvedFun();
     if (fun == null) {
       return Integer.MIN_VALUE;
     }
@@ -1697,7 +1709,8 @@ public final class Apply {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    f.next = pap.fun;
+    // Wave 34AJ: enter the real entry (see tryDirectVoid).
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1727,7 +1740,8 @@ public final class Apply {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    f.next = pap.fun;
+    // Wave 34AJ: enter the real entry (see tryDirectVoid).
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1757,7 +1771,8 @@ public final class Apply {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
     }
-    f.next = pap.fun;
+    // Wave 34AJ: enter the real entry (see tryDirectVoid).
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1788,7 +1803,8 @@ public final class Apply {
     } else if (rLen == 0) {
       f.r[0] = null;
     }
-    f.next = pap.fun;
+    // Wave 34AJ: enter the real entry (see tryDirectVoid).
+    f.next = pap.resolvedFun();
     return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
   }
 
@@ -1888,7 +1904,8 @@ public final class Apply {
           return f.reserveFailed();
         }
         f.pushContinuation(ApplyFrame.voidFrame());
-        f.next = info;
+        // Wave 34AJ: a bare formal-0 proxy Info enters its real entry directly.
+        f.next = Linker.resolvedImportTarget(info);
         return Abi.CONTINUE;
       }
       Pap pap = Pap.ofFunction(info);
