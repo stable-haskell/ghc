@@ -4050,6 +4050,17 @@ _DUMBBELL_EXTRA_BACKENDS: tuple[tuple[str, float], ...] = (
     ("llvm_phaseb", 2.5),
 )
 
+# Per-cell Y-axis coverage columns on Chart 2: (backend id, 1-char header,
+# cell warm-ratio key).
+_DUMBBELL_COVERAGE_COLS: tuple[tuple[str, str, str], ...] = (
+    ("temurin", "T", "warm_ratio"),
+    ("graalvm", "G", "graalvm_warm_ratio"),
+    ("clr_net10", "C", "clr_net10_warm_ratio"),
+    ("clr_nativeaot", "A", "clr_nativeaot_warm_ratio"),
+    ("wasmgc_wasmtime47", "W", "wasmgc_wasmtime47_warm_ratio"),
+    ("llvm_phaseb", "L", "llvm_phaseb_warm_ratio"),
+)
+
 
 def _cell_warm_ratios(entry: object) -> list[float]:
     """Positive finite warm ratios on *entry* across Temurin + extra backends."""
@@ -4488,37 +4499,6 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         return "<svg><text>No paired data</text></svg>"
     hi = _svg_log_hi(old, new)
     lo = _svg_log_lo(old, new)
-    margin = {"l": 250, "r": 90, "t": 34, "b": 38}
-    plot_w = width - margin["l"] - margin["r"]
-    height = margin["t"] + margin["b"] + row_h * len(cell_ids)
-    parts = [
-        f'<svg viewBox="0 0 {width} {height}" role="img" '
-        'aria-label="Per-cell warm ratio dumbbell chart, log axis">'
-    ]
-    for tick in LOG_TICKS_DUMBELL:
-        if not (10 ** lo - 1e-9 <= tick <= 10 ** hi + 1e-9):
-            continue
-        x = _svg_log_x(tick, margin["l"], plot_w, lo=lo, hi=hi)
-        if tick == 1.0:
-            parts.append(
-                f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
-                f'y2="{height - margin["b"] + 10}" stroke="#9ca3af" '
-                f'stroke-dasharray="3,3"/>'
-                f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
-                f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
-            )
-        else:
-            parts.append(
-                f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
-                f'y2="{height - margin["b"] + 10}" stroke="#e5e7eb"/>'
-                f'<text x="{x:.1f}" y="{margin["t"] - 12}" text-anchor="middle" '
-                f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
-            )
-    parts.append(
-        f'<text x="{margin["l"]}" y="{height - 8}" font-size="11" '
-        f'fill="#4b5563">&lt;1x faster than native (left) \u00b7 1x parity '
-        f"(dashed) \u2192 slower on target (right), log scale</text>"
-    )
     has_mb = any(
         isinstance(entry, dict)
         and any(
@@ -4529,6 +4509,84 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
             for backend, _ in _DUMBBELL_EXTRA_BACKENDS
         )
         for entry in new.values()
+    )
+    active_cov_cols: list[tuple[str, str, str]] = []
+    if has_mb:
+        for backend, short_code, rkey in _DUMBBELL_COVERAGE_COLS:
+            if any(
+                isinstance(e, dict)
+                and isinstance(e.get(rkey), (int, float))
+                and not isinstance(e.get(rkey), bool)
+                and math.isfinite(e.get(rkey))
+                and e.get(rkey) > 0
+                for e in new.values()
+            ):
+                active_cov_cols.append((backend, short_code, rkey))
+    cov_col_w = 18
+    cov_extra_w = (len(active_cov_cols) * cov_col_w + 14) if active_cov_cols else 0
+    label_x = 242
+    margin = {"l": 250 + cov_extra_w, "r": 90, "t": 58, "b": 38}
+    eff_width = width + cov_extra_w
+    plot_w = eff_width - margin["l"] - margin["r"]
+    height = margin["t"] + margin["b"] + row_h * len(cell_ids)
+    parts = [
+        f'<svg viewBox="0 0 {eff_width} {height}" role="img" '
+        'aria-label="Per-cell warm ratio dumbbell chart, log axis">'
+    ]
+    if active_cov_cols:
+        for col_idx, (backend, short_code, rkey) in enumerate(active_cov_cols):
+            b_info = BACKENDS[backend]
+            col_cx = label_x + 14 + col_idx * cov_col_w
+            resolved_n = sum(
+                1
+                for cid in cell_ids
+                if isinstance((new.get(cid) or {}).get(rkey), (int, float))
+                and not isinstance((new.get(cid) or {}).get(rkey), bool)
+                and math.isfinite((new.get(cid) or {}).get(rkey))
+                and (new.get(cid) or {}).get(rkey) > 0
+            )
+            parts.append(
+                f'<g data-backend="{backend}" data-family="{b_info["family"]}">'
+                f'<text x="{col_cx:.1f}" y="{margin["t"] - 10:.1f}" '
+                f'text-anchor="middle" font-size="10" font-weight="700" '
+                f'fill="{b_info["color"]}">'
+                f"<title>{xml_escape(b_info['label'])} warm coverage "
+                f"({resolved_n}/{len(cell_ids)} cells)</title>"
+                f"{xml_escape(short_code)}</text></g>"
+            )
+        sep_x = margin["l"] - 6
+        parts.append(
+            f'<line x1="{sep_x:.1f}" y1="{margin["t"] - 20}" x2="{sep_x:.1f}" '
+            f'y2="{height - margin["b"] + 10}" stroke="#d1d5db"/>'
+        )
+    tick_label_y = margin["t"] - 10
+    for tick in LOG_TICKS_DUMBELL:
+        if not (10 ** lo - 1e-9 <= tick <= 10 ** hi + 1e-9):
+            continue
+        x = _svg_log_x(tick, margin["l"], plot_w, lo=lo, hi=hi)
+        if tick == 1.0:
+            parts.append(
+                f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+                f'y2="{height - margin["b"] + 10}" stroke="#9ca3af" '
+                f'stroke-dasharray="3,3"/>'
+                f'<text x="{x:.1f}" y="{tick_label_y:.1f}" '
+                f'transform="rotate(-45 {x:.1f} {tick_label_y:.1f})" '
+                f'text-anchor="start" font-weight="600" '
+                f'font-size="11" fill="#1f2937">{fmt_ratio(tick)}</text>'
+            )
+        else:
+            parts.append(
+                f'<line x1="{x:.1f}" y1="{margin["t"] - 6}" x2="{x:.1f}" '
+                f'y2="{height - margin["b"] + 10}" stroke="#e5e7eb"/>'
+                f'<text x="{x:.1f}" y="{tick_label_y:.1f}" '
+                f'transform="rotate(-45 {x:.1f} {tick_label_y:.1f})" '
+                f'text-anchor="start" '
+                f'font-size="11" fill="#4b5563">{fmt_ratio(tick)}</text>'
+            )
+    parts.append(
+        f'<text x="{margin["l"]}" y="{height - 8}" font-size="11" '
+        f'fill="#4b5563">&lt;1x faster than native (left) \u00b7 1x parity '
+        f"(dashed) \u2192 slower on target (right), log scale</text>"
     )
     for i, cell_id in enumerate(cell_ids):
         y = margin["t"] + i * row_h + 10.0
@@ -4547,9 +4605,41 @@ def svg_dumbbell(old: dict, new: dict, old_label: str, new_label: str,
         )
         label = cell_id if len(cell_id) <= 34 else cell_id[:33] + "…"
         parts.append(
-            f'<text x="{margin["l"] - 8}" y="{y + 4:.1f}" text-anchor="end" '
+            f'<text x="{label_x}" y="{y + 4:.1f}" text-anchor="end" '
             f'font-size="11" fill="#1f2937">{xml_escape(label)}</text>'
         )
+        if active_cov_cols:
+            for col_idx, (backend, _, rkey) in enumerate(active_cov_cols):
+                b_info = BACKENDS[backend]
+                col_cx = label_x + 14 + col_idx * cov_col_w
+                rval = new_entry.get(rkey)
+                present = (
+                    isinstance(rval, (int, float))
+                    and not isinstance(rval, bool)
+                    and math.isfinite(rval)
+                    and rval > 0
+                )
+                if present:
+                    parts.append(
+                        f'<g data-backend="{backend}" '
+                        f'data-family="{b_info["family"]}">'
+                        f'<text x="{col_cx:.1f}" y="{y + 4:.1f}" '
+                        f'text-anchor="middle" font-size="11" '
+                        f'font-weight="700" fill="{b_info["color"]}">'
+                        f"<title>{xml_escape(b_info['label'])}: "
+                        f"{fmt_ratio(float(rval))} on {xml_escape(cell_id)}"
+                        f"</title>\u2713</text></g>"
+                    )
+                else:
+                    parts.append(
+                        f'<g data-backend="{backend}" '
+                        f'data-family="{b_info["family"]}">'
+                        f'<text x="{col_cx:.1f}" y="{y + 4:.1f}" '
+                        f'text-anchor="middle" font-size="11" fill="#d1d5db">'
+                        f"<title>{xml_escape(b_info['label'])}: "
+                        f"not measured on {xml_escape(cell_id)}</title>"
+                        f"\u00b7</text></g>"
+                    )
         if has_mb:
             parts.append('<g data-backend="temurin" data-family="jvm">')
         color = "#6b7280"

@@ -810,6 +810,51 @@ class BackendReingestTests(unittest.TestCase):
         )
         self.assertNotIn("<details open", md)
 
+    def test_svg_dumbbell_slanted_ticks_and_backend_coverage_columns(self) -> None:
+        import re
+
+        old = {
+            "collatz:default": {"warm_ratio": 9.10, "native_ms": 0.45, "jvm_ms": 4.10},
+            "stm-contended-bank:default": {"warm_ratio": 6.10, "native_ms": 2.00, "jvm_ms": 12.20},
+        }
+        new = {
+            "collatz:default": {
+                "warm_ratio": 0.52, "native_ms": 0.45, "jvm_ms": 0.23,
+                "graalvm_warm_ratio": 0.56,
+                "clr_net10_warm_ratio": 2.96,
+                "wasmgc_wasmtime47_warm_ratio": 0.52,
+                "llvm_phaseb_warm_ratio": 0.14,
+            },
+            "stm-contended-bank:default": {
+                "warm_ratio": 3.97, "native_ms": 2.00, "jvm_ms": 7.94,
+                "graalvm_warm_ratio": 4.10,
+            },
+        }
+        svg = dash.svg_dumbbell(old, new, "baseline", "wave-35i")
+        # 1. X-axis tick labels are slanted (-45 deg) so dense log ticks stay readable.
+        rotations = re.findall(r'transform="rotate\(-45 [0-9.]+ [0-9.]+\)"', svg)
+        self.assertGreaterEqual(len(rotations), 8)
+        # 2. Y-axis per-backend coverage headers (T, G, C, W, L) + checkmarks / dots.
+        for short_code, label_snip in (
+            ("T", "Temurin 25 warm coverage (2/2 cells)"),
+            ("G", "GraalVM 25 warm coverage (2/2 cells)"),
+            ("C", "CoreCLR 10 warm coverage (1/2 cells)"),
+            ("W", "Wasmtime 47 warm coverage (1/2 cells)"),
+            ("L", "LLVM Phase B warm coverage (1/2 cells)"),
+        ):
+            self.assertIn(label_snip, svg)
+            self.assertIn(f">{short_code}</text>", svg)
+        self.assertIn("CoreCLR 10: 2.96x on collatz:default</title>\u2713</text>", svg)
+        self.assertIn(
+            "CoreCLR 10: not measured on stm-contended-bank:default</title>\u00b7</text>",
+            svg,
+        )
+        # 3. JVM-only inputs omit extra coverage columns and preserve 250px left margin.
+        jvm_only_svg = dash.svg_dumbbell(old, old, "baseline", "baseline")
+        self.assertIn('viewBox="0 0 880 ', jvm_only_svg)
+        self.assertNotIn("warm coverage (", jvm_only_svg)
+        self.assertIn('transform="rotate(-45 ', jvm_only_svg)
+
 
 if __name__ == "__main__":
     unittest.main()
