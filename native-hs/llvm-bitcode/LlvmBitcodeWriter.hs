@@ -1,4 +1,5 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure-Haskell deterministic LLVM @.bc@ bitcode serializer (zero FFI).
 --
@@ -32,7 +33,14 @@ import LlvmBitcodeAst
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+#if __GLASGOW_HASKELL__ >= 914
+-- GHC >= 9.14 already re-exports 'foldl'' from 'Prelude', so importing
+-- it from 'Data.List' is redundant (a '-Werror=unused-imports' failure).
+-- GHC 9.8 still needs the explicit import.
 import Data.List (partition, sortBy)
+#else
+import Data.List (foldl', partition, sortBy)
+#endif
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -466,21 +474,27 @@ collectTypes m = goFuncs (goAliases (goGlobals ([], Map.empty)))
           acc3 = addDeep (funcType f) acc2
           acc4 = foldl' (\a blk -> foldl' (\b i -> addInstTypes i b) a (blockInsts blk))
                         acc3 (fromMaybe [] (funBody f))
-          (acc5, _) = foldl' (goBody pts) (acc4, Map.empty) insts
           pts = map fst (funParams f)
           insts = concatMap blockInsts (fromMaybe [] (funBody f))
+          -- Pre-populate every 'ValTmp' result type across all blocks
+          -- first: loop back-edges name values defined in later
+          -- blocks, which the single top-down walk below cannot see.
+          tmPre = funcTmpTypes pts insts
+          acc5 = foldl' (goBody pts tmPre) acc4 insts
       in case funPrefixData f of
            Nothing -> acc5
            Just (t, c) -> addDeep t (addConst c acc5)
     -- Add every type referenced by instruction emission: inferred
     -- operand types and instruction result types (mirrors the
     -- 'inferTy' uses and 'instResultType' in instruction emission).
-    goBody pts (s, tm) i =
-      let s1 = foldl' (\a (mt, v) -> addOpType tm pts mt v a) s (typedOperands i)
-          (tm', s2) = case instResultType (resT tm pts) i of
-            Nothing -> (tm, s1)
-            Just t  -> (Map.insert (Map.size tm) t tm, addDeep t s1)
-      in (s2, tm')
+    -- 'ValTmp' references resolve against the pre-populated whole-body
+    -- map, so forward references need no expected-type fallback here.
+    goBody pts tmPre s i =
+      let s1 = foldl' (\a (mt, v) -> addOpType tmPre pts mt v a) s (typedOperands i)
+          s2 = case instResultType (resT tmPre pts) i of
+            Nothing -> s1
+            Just t  -> addDeep t s1
+      in s2
     resT tm pts v = case v of
       ValArg i
         | i >= 0 && i < length pts -> pts !! i
@@ -831,6 +845,70 @@ typedOperandsRaw inst = case inst of
                                    : [(Just ty, ValConst vc) | (vc, _) <- cases]
   IUnreachable             -> []
 
+-- | True when an instruction defines a 'ValTmp' result. This mirrors
+-- 'LlvmCastEliminator.producesResult' and the @Nothing@ cases of
+-- 'instResultType' (kept local so this module needs no proto-layer
+-- import, and so the predicate never consults operand types).
+producesValue :: LlvmInst -> Bool
+producesValue i = case i of
+  IStore _ _ _ _         -> False
+  IStoreAtomic _ _ _ _ _ -> False
+  IFence _ _             -> False
+  IRet _                 -> False
+  IBr _                  -> False
+  ICondBr _ _ _          -> False
+  ISwitch _ _ _ _        -> False
+  IUnreachable           -> False
+  ICall _ _ ft _ _ _     -> case ft of
+    TyFun TyVoid _ _ -> False
+    _                -> True
+  _                      -> True
+
+-- | Defining instruction of every 'ValTmp' in a flattened function
+-- body, indexed by definition order (the kth result-producing
+-- instruction defines @ValTmp k@). This matches the numbering of the
+-- single-pass walks in 'collectTypes', 'buildFuncEnv' and
+-- 'validateFunc'.
+funcTmpDefs :: [LlvmInst] -> Map Int LlvmInst
+funcTmpDefs insts = Map.fromList (zip [0..] [i | i <- insts, producesValue i])
+
+-- | Result type of every 'ValTmp' in a flattened function body (same
+-- indexing as 'funcTmpDefs'). Computed up front so loop back-edges and
+-- out-of-order layouts resolve: an operand may name a 'ValTmp' whose
+-- definition sits in a later basic block (a 'Phi' back-edge, or a use
+-- laid out before its dominator), which no single top-down walk can
+-- see. Result types that depend on operand types resolve by recursion
+-- into the unique static definition ('IPhi' and the other
+-- statically-typed instructions anchor reference cycles); a cycle with
+-- no static anchor, or a reference to an undefined 'ValTmp', is still
+-- a loud internal error rather than an infinite loop.
+funcTmpTypes :: [LlvmType] -> [LlvmInst] -> Map Int LlvmType
+funcTmpTypes pts insts =
+  Map.fromList [(k, defTy [] k) | k <- Map.keys defMap]
+  where
+    defMap :: Map Int LlvmInst
+    defMap = funcTmpDefs insts
+    defTy :: [Int] -> Int -> LlvmType
+    defTy visiting k = case Map.lookup k defMap of
+      Nothing -> werr ("unknown ValTmp: ValTmp " ++ show k)
+      Just d
+        | k `elem` visiting ->
+            werr ("cyclic result type: ValTmp " ++ show k)
+        | otherwise -> case instResultType (opTy (k : visiting)) d of
+            Just t  -> t
+            Nothing -> werr ("instruction produces no value: " ++ show d)
+    opTy :: [Int] -> LlvmValue -> LlvmType
+    opTy visiting (ValTmp k) = defTy visiting k
+    opTy _ (ValArg i)
+      | i >= 0 && i < length pts = pts !! i
+      | otherwise = werr ("argument index out of range: " ++ show i)
+    opTy _ (ValGlobal _) = TyPtr
+    opTy _ (ValConstTy t _) = t
+    opTy _ (ValConst c) = case constTypeOf c of
+      Just t  -> t
+      Nothing -> werr ("null-like constant needs a type context: "
+                       ++ show c)
+
 -- | Build a function's environment: block indices, instruction ids and
 -- types, and function-local constants. Instruction results are numbered
 -- function-wide in emission order; @ValTmp k@ refers to the kth
@@ -843,6 +921,10 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
     argTys = map fst (funParams f)
     blks = Map.fromList (zip (map blockName blocks) [0..])
     blocks = fromMaybe [] (funBody f)
+    -- Result type of every 'ValTmp' up front: loop back-edges name
+    -- values defined in later blocks, which the single top-down walk
+    -- below cannot see ('resType' would report a forward reference).
+    tmFull = funcTmpTypes argTys (concatMap blockInsts blocks)
     -- Walk instructions in order, assigning provisional 0-based ids to
     -- results and collecting function-local constants (module constants
     -- are reused by id). Instruction ids must start after ALL function
@@ -859,7 +941,7 @@ buildFuncEnv env names base f = FuncEnv argTys base ctab clist ids tys blks
     goInst (tmp, next, im, tm, cm, cl) inst =
       let (cm', cl') = foldl' goV (cm, cl) (valConstOperands inst)
           (im', tm', tmp', next') =
-            case instResultType (resType tm) inst of
+            case instResultType (resType tmFull) inst of
               Nothing -> (im, tm, tmp, next)
               Just ty -> (Map.insert tmp next im, Map.insert tmp ty tm,
                           tmp + 1, next + 1)
@@ -1483,19 +1565,18 @@ validateFunc f = pass1 `seq` pass2 `seq` pass3
     -- Pass 3: every operand matches its expected type and every
     -- cast satisfies LLVM's typing rules (mirroring
     -- @CastInst::castIsValid@), so the reader can never fail writer
-    -- output with @Invalid cast@. Types resolve over the complete
-    -- result map (same walk the emitter uses, so identical
-    -- strictness, but forward references stay visible); pointer
-    -- slots accept any address space exactly like the emitter's own
-    -- operand check.
+    -- output with @Invalid cast@. Types resolve over the precomputed
+    -- whole-body result map ('funcTmpTypes', same strictness as the
+    -- emitter's walk, but order-independent so back-edges resolve);
+    -- pointer slots accept any address space exactly like the
+    -- emitter's own operand check.
     pass3 =
       let insts = concatMap blockInsts blocks
-          (tm, prod) = foldl' addTy (Map.empty, Map.empty) insts
-          addTy (m, p) inst = case instResultType (resTy m) inst of
-            Nothing -> (m, p)
-            Just ty ->
-              let k = Map.size m
-              in (Map.insert k ty m, Map.insert k inst p)
+          -- Whole-body maps up front: back-edges name values defined
+          -- in later blocks, which the old single top-down walk could
+          -- not see ('resTy' reported a forward reference).
+          tm = funcTmpTypes params insts
+          prod = funcTmpDefs insts
       in foldl' (\() inst -> checkInst tm prod inst) () insts
       where
         params = map fst (funParams f)

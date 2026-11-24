@@ -4,10 +4,13 @@
 -- (@WO67@: 39 benchmark cells plus 12 NoFib programs): re-lints every
 -- raw and 'BitcodeOpt'-piped module, re-checks Post-@TNTC@ split
 -- tables, re-runs @llvm-dis@ cast audits (via saved @.ll@), re-runs
--- @opt -passes=verify,default\<O2\>@, re-verifies exact stdout parity,
--- and validates both dashboard JSON reports (35 warm plus 39 cold
--- bench entries). Exits @0@ iff at least 1450 assertions hold with
--- zero failures.
+-- @opt -passes=verify,default\<O2\>@, re-verifies exact stdout parity
+-- (oracle-only mode), statically asserts the in-process timed runtime
+-- (@clock_gettime@ linked into every module and called from every
+-- non-cold-only @main@, @sched_yield@ in the thread-ring spin), and
+-- validates both dashboard JSON reports (35 warm plus 39 cold bench
+-- entries). Exits @0@ iff at least 1450 assertions hold with zero
+-- failures.
 --
 -- > LlvmPhaseBExpandedCheck [--workdir DIR] [--blocks N]
 --
@@ -227,6 +230,14 @@ artifactChecks cfg wi = do
   (optPipeCode, _, _) <- readProcessWithExitCode (cfgLlvmBin cfg </> "opt")
     ["-passes=verify,default<O2>", "-disable-output", pipeBc] ""
   eParity <- checkParity nativeApp app
+  let isCold = wiKind wi == "bench"
+        && (wiKey wi, wiVariant wi) `elem` expectedColdOnly
+      hasClockDecl = eRawLl && "declare" `isInfixOf` rawText
+        && "@clock_gettime" `isInfixOf` rawText
+      hasYieldDecl = eRawLl && "@sched_yield" `isInfixOf` rawText
+      callsClock = eRawLl && "call i32 @clock_gettime" `isInfixOf` rawText
+      callsYield = eRawLl && "call i32 @sched_yield" `isInfixOf` rawText
+      isRing = wiKind wi == "bench" && wiKey wi == "thread-ring"
   return
     ( assert (label ++ ": raw.bc present") eRawBc
       ++ assert (label ++ ": pipe.bc present") ePipeBc
@@ -243,6 +254,14 @@ artifactChecks cfg wi = do
       ++ assert (label ++ ": opt raw exit 0") (optRawCode == ExitSuccess)
       ++ assert (label ++ ": opt pipe exit 0") (optPipeCode == ExitSuccess)
       ++ assert (label ++ ": stdout parity") eParity
+      ++ assert (label ++ ": timed runtime declares clock_gettime")
+           hasClockDecl
+      ++ assert (label ++ ": timed runtime declares sched_yield")
+           hasYieldDecl
+      ++ assert (label ++ ": non-cold-only main calls clock_gettime")
+           (isCold || callsClock)
+      ++ assert (label ++ ": thread-ring main calls sched_yield")
+           (not isRing || callsYield)
     )
 
 checkParity :: FilePath -> FilePath -> IO Bool

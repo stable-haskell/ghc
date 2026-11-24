@@ -110,6 +110,12 @@ module LlvmPhaseBExpandedEmitter
   , ffiFinFinalizeDecl
   , pthreadCreateDecl
   , pthreadJoinDecl
+  , clockGettimeDecl
+  , schedYieldDecl
+  , yieldNow
+  , monoNS
+  , timedItersPerRun
+  , timedWarmups
   , extFuncSpec
   , mutableI64Global
   , mutableI64ArrayGlobal
@@ -121,6 +127,8 @@ module LlvmPhaseBExpandedEmitter
   , GotEntry (..)
   , mkGhcModule
   , mkMain
+  , mkTimedMain
+  , seedSlotName
   , putcharCall
   ) where
 
@@ -706,6 +714,45 @@ pthreadCreateDecl = extDecl "pthread_create" CCC i32 [ptr, ptr, ptr, ptr]
 pthreadJoinDecl :: LlvmFunc
 pthreadJoinDecl = extDecl "pthread_join" CCC i32 [ptr, ptr]
 
+-- | @declare i32 @clock_gettime(i32, ptr)@ (libc). The timespec travels
+-- as an opaque @ptr@ to a @[2 x i64]@ scratch slot (tv_sec, tv_nsec
+-- layout); no cast is involved in opaque-pointer mode.
+clockGettimeDecl :: LlvmFunc
+clockGettimeDecl = extDecl "clock_gettime" CCC i32 [i32, ptr]
+
+-- | @declare i32 @sched_yield()@ (libc). Spin-waiting pthreads yield
+-- the core instead of starving siblings (see 'yieldNow').
+schedYieldDecl :: LlvmFunc
+schedYieldDecl = extDecl "sched_yield" CCC i32 []
+
+-- | Yield the CPU once via @sched_yield@ (result discarded). Emitted in
+-- every pthread spin-wait so an 8-way ring cannot starve siblings on
+-- shared performance cores.
+yieldNow :: B ()
+yieldNow = do
+  _ <- callGlobal "sched_yield" CCC (TyFun i32 [] False) []
+  return ()
+
+-- | @CLOCK_MONOTONIC@ clock id: 6 on Darwin (the suite's pinned
+-- @aarch64-apple-darwin@ target; Linux uses 1). Using Linux's 1 on
+-- Darwin makes @clock_gettime@ fail with @EINVAL@ and leaves the
+-- timespec untouched (zero deltas).
+clockMonotonic :: LlvmValue
+clockMonotonic = c32 6
+
+-- | Nanoseconds since boot via @clock_gettime(CLOCK_MONOTONIC)@ into a
+-- @[2 x i64]@ scratch slot (tv_sec, tv_nsec layout).
+monoNS :: LlvmValue -> B LlvmValue
+monoNS tsSlot = do
+  _ <- callGlobal "clock_gettime" CCC
+    (TyFun i32 [i32, ptr] False) [clockMonotonic, tsSlot]
+  secPtr <- gepArray 2 tsSlot (c64 0)
+  sec <- load64 secPtr
+  nsPtr <- gepArray 2 tsSlot (c64 1)
+  ns <- load64 nsPtr
+  secNS <- mul64 sec (c64 1000000000)
+  add64 secNS ns
+
 -- | External-linkage @CCC@ definition spec (for C-visible callbacks:
 -- the C trampoline calls them by symbol name, so no function pointer
 -- ever crosses the IR).
@@ -907,12 +954,12 @@ mkGhcModule source entries extraFuncs extraGlobals decls =
     { modTriple = "aarch64-apple-darwin"
     , modDataLayout = ""
     , modSourceFile = source
-    , modGlobals = [gotGlobal, infoGlobal] ++ extraGlobals
+    , modGlobals = [gotGlobal, infoGlobal, seedSlotGlobal] ++ extraGlobals
     , modAliases = []
     , modFuncs = [geFunc e | e <- entries]
         ++ extraFuncs
         ++ [printU64Func, printI64Func]
-        ++ [putcharDecl]
+        ++ [putcharDecl, clockGettimeDecl, schedYieldDecl]
         ++ decls
     , modThinLtoSummary = False
     }
@@ -932,3 +979,139 @@ mainSpec name = FuncSpec
 -- | Build the external @main@: runs the body then returns @0@.
 mkMain :: B () -> LlvmFunc
 mkMain body = buildFunc (mainSpec "main") (body >> retV i32 (c32 0))
+
+-- | Timed iterations per run (matches the live CLR\/WasmGC @5@).
+timedItersPerRun :: Integer
+timedItersPerRun = 5
+
+-- | Untimed warmup iterations per run (matches the live suites).
+timedWarmups :: Integer
+timedWarmups = 5
+
+-- | Live-kernel seed\/result slot: every timed module carries a mutable
+-- @i64@ global under this name (appended by 'mkGhcModule'). Timed
+-- iterations thread the kernel input and result through it with
+-- @seq_cst@ atomics so @opt -O2@ can neither constant-fold the kernel
+-- (the loaded input is clobbered by the opaque @clock_gettime@ call)
+-- nor reschedule the inlined pure arithmetic outside the clock bracket
+-- (data dependence on the unforwardable atomic load, with the result
+-- stored before the closing timestamp).
+seedSlotName :: String
+seedSlotName = "wo60_seed_slot"
+
+-- | Mutable @i64@ seed\/result slot global (zero-initialized).
+seedSlotGlobal :: LlvmGlobal
+seedSlotGlobal = mutableI64Global seedSlotName 0
+
+-- | Timed entry point over a canonical oracle-print action and a
+-- seed-dependent, print-free kernel action.
+--
+-- With no arguments the binary prints exactly the oracle lines (byte
+-- parity with the native oracle). With any argument it additionally
+-- runs @timedWarmups@ untimed warmup iterations and
+-- @timedItersPerRun@ timed in-process iterations, each timing ONLY the
+-- kernel action via @clock_gettime(CLOCK_MONOTONIC)@, then prints
+-- @---@TIMING---@, the accumulated result, and one nanosecond line per
+-- timed iteration (the live CLR\/WasmGC protocol).
+--
+-- The seed is @argc - 1@ (1 in timed mode): runtime-unknown, so @opt
+-- -O2@ cannot constant-fold the kernel, and identical across sides so
+-- both measure the same work. Every iteration chains through the
+-- atomic 'seedSlotName' slot (@input = seed + previous result@), which
+-- pins the inlined kernel inside the clock bracket: the atomic load
+-- cannot forward across the opaque clock call and the atomic result
+-- store cannot sink below the closing timestamp. One timed iteration
+-- runs the kernel action @inner@ times (accumulated) so sub-0.2ms
+-- kernels still produce measurable samples.
+mkTimedMain :: B () -> (LlvmValue -> B LlvmValue) -> Integer -> LlvmFunc
+mkTimedMain oracle kernelOfSeed inner =
+  buildFunc (mainSpec "main") $ do
+    accSlot <- allocaArray 1
+    tsSlot <- allocaArray 2
+    dtSlot <- allocaArray timedItersPerRun
+    jSlot <- allocaArray 1
+    rSlot <- allocaArray 1
+    oracle
+    argc64 <- zextTo64 (arg 0)
+    seed <- sub64 argc64 (c64 1)
+    wantTimed <- icmp64 ICmpSgt argc64 (c64 1)
+    condBrTo wantTimed "timed" "single"
+    startBlock "single"
+    retV i32 (c32 0)
+    startBlock "timed"
+    printStr "---TIMING---"
+    printNewline
+    mapM_ (warmupIter jSlot rSlot seed) [1 .. timedWarmups]
+    storeAt 1 accSlot 0 (c64 0)
+    mapM_ (timedIter jSlot rSlot seed accSlot tsSlot dtSlot) [0 .. timedItersPerRun - 1]
+    accFinal <- loadAt 1 accSlot 0
+    printI64Ln accFinal
+    mapM_ (\j -> loadAt timedItersPerRun dtSlot j >>= printI64Ln)
+      [0 .. timedItersPerRun - 1]
+    retV i32 (c32 0)
+  where
+    -- | One untimed\/timed work unit: @inner@ kernel calls, accumulated
+    -- via a real IR loop (never unrolled in Haskell, so large @inner@
+    -- counts like @4000@ stay O(1) IR size and match native ghc -O2's loop).
+    runInner :: String -> LlvmValue -> LlvmValue -> LlvmValue -> B LlvmValue
+    runInner pfx jSlot rSlot s
+      | inner <= 1 = do
+          sj <- add64 s (c64 1)
+          kernelOfSeed sj
+      | otherwise = do
+          storeAt 1 jSlot 0 (c64 1)
+          storeAt 1 rSlot 0 (c64 0)
+          brTo (pfx ++ "_hdr")
+          startBlock (pfx ++ "_hdr")
+          j <- loadAt 1 jSlot 0
+          done <- icmp64 ICmpSgt j (c64 inner)
+          condBrTo done (pfx ++ "_done") (pfx ++ "_body")
+          startBlock (pfx ++ "_body")
+          sj <- add64 s j
+          r <- kernelOfSeed sj
+          cur <- loadAt 1 rSlot 0
+          nxt <- add64 cur r
+          storeAt 1 rSlot 0 nxt
+          j1 <- add64 j (c64 1)
+          storeAt 1 jSlot 0 j1
+          brTo (pfx ++ "_hdr")
+          startBlock (pfx ++ "_done")
+          loadAt 1 rSlot 0
+    -- | One chained work unit: fold the previous result into the input
+    -- through the atomic seed slot (see 'seedSlotName').
+    liveUnit :: String -> LlvmValue -> LlvmValue -> LlvmValue -> B LlvmValue
+    liveUnit pfx jSlot rSlot s = do
+      prev <- loadAtomic64 (glb seedSlotName)
+      input <- add64 s prev
+      r <- runInner pfx jSlot rSlot input
+      storeAtomic64 r (glb seedSlotName)
+      return r
+    -- | One untimed warmup iteration.
+    warmupIter :: LlvmValue -> LlvmValue -> LlvmValue -> Integer -> B ()
+    warmupIter jSlot rSlot seed j = do
+      s <- add64 seed (c64 j)
+      _ <- liveUnit ("wu" ++ show j) jSlot rSlot s
+      return ()
+    -- | One timed iteration: clock the chained work unit, stash dt,
+    -- fold acc.
+    timedIter :: LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue -> LlvmValue
+              -> Integer -> B ()
+    timedIter jSlot rSlot seed accSlot tsSlot dtSlot j = do
+      s <- add64 seed (c64 (j + 1))
+      t0 <- monoNS tsSlot
+      r <- liveUnit ("ti" ++ show j) jSlot rSlot s
+      t1 <- monoNS tsSlot
+      dt <- sub64 t1 t0
+      storeAt timedItersPerRun dtSlot j dt
+      acc <- loadAt 1 accSlot 0
+      acc1 <- add64 acc r
+      storeAt 1 accSlot 0 acc1
+    -- | Slot helpers over @[n x i64]@ scratch arrays.
+    storeAt :: Integer -> LlvmValue -> Integer -> LlvmValue -> B ()
+    storeAt n slot j v = do
+      p <- gepArray n slot (c64 j)
+      store64 v p
+    loadAt :: Integer -> LlvmValue -> Integer -> B LlvmValue
+    loadAt n slot j = do
+      p <- gepArray n slot (c64 j)
+      load64 p

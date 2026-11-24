@@ -201,6 +201,18 @@ st64 o = 0x37 : 0x03 : u o
 ld8u o = 0x2D : 0x00 : u o
 st8 o = 0x3A : 0x00 : u o
 
+-- | WasmGC array instructions (0xFB prefix) over an @(array (mut i8))@
+-- heap type carried as a type-section index. Sub-opcodes follow the
+-- repo's 'WasmGcAst' table (@new_default=0x07@, @get_u=0x0D@,
+-- @set=0x0E@, @copy=0x11@), validated live against wasmtime 47.
+arrNewDef, arrSet, arrGetU :: Integer -> W
+arrNewDef t = [0xFB, 0x07] ++ u t
+arrSet t = [0xFB, 0x0E] ++ u t
+arrGetU t = [0xFB, 0x0D] ++ u t
+
+arrCopy :: Integer -> Integer -> W
+arrCopy dt st_ = [0xFB, 0x11] ++ u dt ++ u st_
+
 blk, lop :: W -> [W] -> W
 blk bt bs = [0x02] ++ bt ++ concat bs ++ [0x0B]
 lop bt bs = [0x03] ++ bt ++ concat bs ++ [0x0B]
@@ -237,11 +249,27 @@ tMrg = [0x60, 1, 0x7F, 1, 0x7F]
 tReo = [0x60, 4, 0x7E, 0x7F, 0x7F, 0x7F, 2, 0x7F, 0x7F]
 tRot = [0x60, 1, 0x7F, 1, 0x7F]
 
+-- | @(array (mut i8))@ composite heap type for the chunked byte-builder
+-- output buffers.
+tArrI8 :: W
+tArrI8 = [0x5E, 0x78, 0x01]
+
 sec :: Word8 -> W -> W
 sec i p = i : L.encodeVec p
 
 mkLoc :: [Word8] -> W
-mkLoc ts = u (toInteger (length ts)) ++ concatMap (\t -> [1, t]) ts
+mkLoc ts = u (toInteger (length groups)) ++ concatMap (\(n, t) -> n : t) groups
+ where
+  -- One entry per local, except a 0x63 byte which opens a two-byte
+  -- nullable concrete reference type with the following index byte
+  -- (e.g. @0x63 0x05@ for @(ref null 5)@); no existing kernel uses
+  -- 0x63, so their encodings are byte-identical to before.
+  groups :: [(Word8, [Word8])]
+  groups = map (\t -> (1, t)) (split ts)
+  split :: [Word8] -> [[Word8]]
+  split [] = []
+  split (0x63 : i : rest) = [0x63, i] : split rest
+  split (t : rest) = [t] : split rest
 
 -- | Assemble sections in ascending order. Functions: write=2, print=3,
 -- kernel=4, helpers=5.., _start last. Memory min=max=2, exported as
@@ -414,33 +442,30 @@ fusedLoop addRhs =
 kMapIncr :: W
 kMapIncr = g 0 ++ c64 1 ++ [0x7C]
 
--- | Byte sieve of [2..N), count survivors. Locals: p,i32 j,i32 cnt,i64.
+-- | Trial-division sieve of [2..N): a candidate survives iff no earlier
+-- emitted prime divides it, exactly the lazy-sieve semantics of the
+-- native oracle (full scan, no @p*p@ cutoff). Found primes ride in a
+-- linear-memory i32 buffer from 'aArr'. Locals: n,f,i,comp (i32).
 kSieve :: Integer -> W
 kSieve n =
-  c32 0 ++ st 0 ++ blk btV [lop btV
+  c32 0 ++ st 1 ++ c32 2 ++ st 0 ++ blk btV [lop btV
     [ g 0 ++ c32 n ++ [0x4E] ++ bri 1
-        ++ c32 aArr ++ g 0 ++ [0x6A] ++ c32 1 ++ st8 0
+        ++ c32 0 ++ st 3 ++ c32 0 ++ st 2
+        ++ blk btV [lop btV
+          [ g 2 ++ g 1 ++ [0x4E] ++ bri 1
+              ++ g 3 ++ bri 1
+              ++ g 0 ++ c32 aArr ++ g 2 ++ c32 4 ++ [0x6C] ++ [0x6A] ++ ld32 0
+              ++ [0x6F] ++ [0x45] ++ eif btV [c32 1 ++ st 3] []
+              ++ g 2 ++ c32 1 ++ [0x6A] ++ st 2 ++ br 0
+          ]]
+        ++ g 3 ++ [0x45] ++ eif btV
+          [ c32 aArr ++ g 1 ++ c32 4 ++ [0x6C] ++ [0x6A] ++ g 0 ++ st32 0
+              ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1
+          ]
+          []
         ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
     ]]
-    ++ c32 aArr ++ c32 0 ++ st8 0 ++ c32 (aArr + 1) ++ c32 0 ++ st8 0
-    ++ c32 2 ++ st 0 ++ blk btV [lop btV
-      [ g 0 ++ g 0 ++ [0x6C] ++ c32 n ++ [0x4A] ++ bri 1
-          ++ c32 aArr ++ g 0 ++ [0x6A] ++ ld8u 0 ++ eif btV
-            [ g 0 ++ g 0 ++ [0x6C] ++ st 1 ++ blk btV [lop btV
-                [ g 1 ++ c32 n ++ [0x4E] ++ bri 1
-                    ++ c32 aArr ++ g 1 ++ [0x6A] ++ c32 0 ++ st8 0
-                    ++ g 1 ++ g 0 ++ [0x6A] ++ st 1 ++ br 0
-                ]]
-            ]
-            []
-          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
-      ]]
-    ++ c64 0 ++ st 2 ++ c32 2 ++ st 0 ++ blk btV [lop btV
-      [ g 0 ++ c32 n ++ [0x4E] ++ bri 1
-          ++ g 2 ++ c32 aArr ++ g 0 ++ [0x6A] ++ ld8u 0 ++ [0xAD] ++ [0x7C] ++ st 2
-          ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
-      ]]
-    ++ g 2
+    ++ g 1 ++ [0xAD]
 
 -- | xor/rotl-13 step: x = rotl13(x xor c). Locals depend on caller.
 wordStep :: W
@@ -905,40 +930,67 @@ kShowPow2 n top =
       ]]
     ++ g 0 ++ g 1
 
--- | Bytestring builder adaptation: 8000 8-byte records (u32 LE id plus
--- 4 seeded payload bytes), a decode-verify pass, then a sum/xor fold;
--- leaves (sum, xor). Locals: i(i32), sum,xor,w(i64), p,v(i32).
+-- | Bytestring builder adaptation over WasmGC arrays: 8 chunked
+-- @(array (mut i8))@ buffers of 1000 8-byte records (u32 LE id plus 4
+-- seeded payload bytes) are allocated with 'array.new_default' and
+-- filled, then materialized into one contiguous @(array (mut i8))@
+-- output via 'array.copy'; an O(1) 'array.get_u' pass verifies every
+-- record against the exact sibling math and folds a sum/xor pair;
+-- leaves (sum, xor). Type index 5 is 'tArrI8'. Locals: c,k,base,w
+-- (i32), sum,xor (i64), ch,out (arrayref), grec,v (i32).
 kByteBuilder :: W
 kByteBuilder =
-  c32 0 ++ st 0 ++ blk btV [lop btV
-    [ g 0 ++ c32 8000 ++ [0x4E] ++ bri 1
-        ++ g 0 ++ [0xAD] ++ c64 2654435761 ++ [0x7E] ++ c64 1013904223 ++ [0x7C] ++ st 3
-        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ g 3 ++ [0xA7] ++ st32 0
-        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 4 ++ [0x6A]
-        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 251 ++ [0x70] ++ st8 0
-        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 5 ++ [0x6A]
-        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 101 ++ [0x6A] ++ c32 251 ++ [0x70] ++ st8 0
-        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 6 ++ [0x6A]
-        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 202 ++ [0x6A] ++ c32 251 ++ [0x70] ++ st8 0
-        ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ c32 7 ++ [0x6A]
-        ++ g 0 ++ c32 37 ++ [0x6C] ++ c32 303 ++ [0x6A] ++ c32 251 ++ [0x70] ++ st8 0
-        ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
-    ]]
+  c32 64000 ++ arrNewDef 5 ++ st 7
     ++ c32 0 ++ st 0 ++ blk btV [lop btV
-      [ g 0 ++ c32 8000 ++ [0x4E] ++ bri 1
-          ++ c32 aArr ++ g 0 ++ c32 8 ++ [0x6C] ++ [0x6A] ++ ld32 0
-          ++ g 0 ++ c32 2654435761 ++ [0x6C] ++ c32 1013904223 ++ [0x6A]
-          ++ [0x46] ++ eif btV [] [[0x00]]
+      [ g 0 ++ c32 8 ++ [0x4E] ++ bri 1
+          ++ c32 8000 ++ arrNewDef 5 ++ st 6
+          ++ c32 0 ++ st 1 ++ blk btV [lop btV
+            [ g 1 ++ c32 1000 ++ [0x4E] ++ bri 1
+                ++ g 0 ++ c32 1000 ++ [0x6C] ++ g 1 ++ [0x6A] ++ st 8
+                ++ g 1 ++ c32 8 ++ [0x6C] ++ st 2
+                ++ g 8 ++ c32 2654435761 ++ [0x6C] ++ c32 1013904223 ++ [0x6A] ++ st 3
+                ++ setB 0 (g 3)
+                ++ setB 1 (g 3 ++ c32 8 ++ [0x76])
+                ++ setB 2 (g 3 ++ c32 16 ++ [0x76])
+                ++ setB 3 (g 3 ++ c32 24 ++ [0x76])
+                ++ setB 4 (payE 0)
+                ++ setB 5 (payE 1)
+                ++ setB 6 (payE 2)
+                ++ setB 7 (payE 3)
+                ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
+            ]]
+          ++ g 7 ++ g 0 ++ c32 8000 ++ [0x6C] ++ g 6 ++ c32 0 ++ c32 8000 ++ arrCopy 5 5
           ++ g 0 ++ c32 1 ++ [0x6A] ++ st 0 ++ br 0
       ]]
-    ++ c64 0 ++ st 1 ++ c64 0 ++ st 2 ++ c32 0 ++ st 4 ++ blk btV [lop btV
-      [ g 4 ++ c32 64000 ++ [0x4E] ++ bri 1
-          ++ c32 aArr ++ g 4 ++ [0x6A] ++ ld8u 0 ++ st 5
-          ++ g 1 ++ g 5 ++ [0xAD] ++ [0x7C] ++ st 1
-          ++ g 2 ++ g 5 ++ [0xAD] ++ [0x85] ++ st 2
-          ++ g 4 ++ c32 1 ++ [0x6A] ++ st 4 ++ br 0
+    ++ c64 0 ++ st 4 ++ c64 0 ++ st 5
+    ++ c32 0 ++ st 1 ++ blk btV [lop btV
+      [ g 1 ++ c32 8000 ++ [0x4E] ++ bri 1
+          ++ g 1 ++ c32 8 ++ [0x6C] ++ st 2
+          ++ g 1 ++ c32 2654435761 ++ [0x6C] ++ c32 1013904223 ++ [0x6A] ++ st 3
+          ++ chkB 0 (g 3 ++ c32 255 ++ [0x71])
+          ++ chkB 1 (g 3 ++ c32 8 ++ [0x76] ++ c32 255 ++ [0x71])
+          ++ chkB 2 (g 3 ++ c32 16 ++ [0x76] ++ c32 255 ++ [0x71])
+          ++ chkB 3 (g 3 ++ c32 24 ++ [0x76] ++ c32 255 ++ [0x71])
+          ++ chkB 4 (vpayE 0)
+          ++ chkB 5 (vpayE 1)
+          ++ chkB 6 (vpayE 2)
+          ++ chkB 7 (vpayE 3)
+          ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
       ]]
-    ++ g 1 ++ g 2
+    ++ g 4 ++ g 5
+ where
+  setB :: Integer -> W -> W
+  setB o e = g 6 ++ g 2 ++ c32 o ++ [0x6A] ++ e ++ arrSet 5
+  payE :: Integer -> W
+  payE j = g 8 ++ c32 37 ++ [0x6C] ++ c32 (j * 101) ++ [0x6A] ++ c32 251 ++ [0x70]
+  vpayE :: Integer -> W
+  vpayE j = g 1 ++ c32 37 ++ [0x6C] ++ c32 (j * 101) ++ [0x6A] ++ c32 251 ++ [0x70]
+  chkB :: Integer -> W -> W
+  chkB o e =
+    g 7 ++ g 2 ++ c32 o ++ [0x6A] ++ arrGetU 5 ++ te 9
+      ++ g 9 ++ e ++ [0x46] ++ eif btV [] [[0x00]]
+      ++ g 4 ++ g 9 ++ [0xAD] ++ [0x7C] ++ st 4
+      ++ g 5 ++ g 9 ++ [0xAD] ++ [0x85] ++ st 5
 
 -- | Single-capability CAS emulation: 4 workers x 5000 increments; each
 -- op does a CAS-load/add/store plus a fetch-add, with a deterministic
@@ -971,13 +1023,14 @@ syncFrame self =
         ++ g 1 ++ c64 0 ++ [0x53] ++ eif bt64 [g 1 ++ c64 1 ++ [0x7D]] [c64 0]
     ]
 
--- | 2000 sync rounds over depth 64; result is 128000.
--- Locals: acc(i64), r(i32).
+-- | 2000 sync rounds over seed-dependent depths 48..79; result is
+-- 126872. Locals: acc(i64), r(i32).
 kExcSync :: W
 kExcSync =
   c64 0 ++ st 0 ++ c32 0 ++ st 1 ++ blk btV [lop btV
     [ g 1 ++ c32 2000 ++ [0x4E] ++ bri 1
-        ++ g 0 ++ c64 0 ++ c64 64 ++ cal 5 ++ c64 1 ++ [0x7C] ++ [0x7D] ++ [0x7C] ++ st 0
+        ++ g 0 ++ c64 0 ++ g 1 ++ [0xAD] ++ c64 32 ++ [0x81] ++ c64 48 ++ [0x7C]
+        ++ cal 5 ++ c64 1 ++ [0x7C] ++ [0x7D] ++ [0x7C] ++ st 0
         ++ g 1 ++ c32 1 ++ [0x6A] ++ st 1 ++ br 0
     ]]
     ++ g 0
@@ -1349,7 +1402,7 @@ liveProgram LKIntTailSum = stdMod tH2 [] kIntTailSum [] [] 1 Nothing (c64 0 ++ c
 liveProgram LKFusion = stdMod tK1 [] (fusedLoop (g 0 ++ c64 1 ++ [0x7C])) [0x7E, 0x7E] [] 1 Nothing []
 liveProgram LKOpaquePap =
   stdMod tK1 [tH1] (fusedLoop (g 0 ++ c32 0 ++ ci 5 0)) [0x7E, 0x7E] [(5, [], kMapIncr)] 1 (Just 5) []
-liveProgram LKThunkSieve = stdMod tK1 [] (kSieve 20000) [0x7F, 0x7F, 0x7E] [] 1 Nothing []
+liveProgram LKThunkSieve = stdMod tK1 [] (kSieve 20000) [0x7F, 0x7F, 0x7F, 0x7F] [] 1 Nothing []
 liveProgram LKWordDirect =
   stdMod tK1 [] (iter1e6 (c64 x0Word ++ st 0) wordStep) [0x7E, 0x7E, 0x7F] [] 1 Nothing []
 liveProgram LKWordWrapper =
@@ -1387,7 +1440,9 @@ liveProgram LKBignumArith = stdMod tK1 [] kBignumArith [0x7E, 0x7F] [] 1 Nothing
 liveProgram LKBignumShow = stdMod tK1 [] (kShowPow2 160 128 ++ st 1 ++ [0x1A] ++ g 1) [0x7E, 0x7E, 0x7E, 0x7F, 0x7F, 0x7E] [] 1 Nothing []
 liveProgram LKBignumSentinel =
   stdMod tK1 [] (kShowPow2 576 512 ++ [0x1A]) [0x7E, 0x7E, 0x7E, 0x7F, 0x7F, 0x7E] [] 1 Nothing []
-liveProgram LKByteBuilder = stdMod tK2 [] kByteBuilder [0x7F, 0x7E, 0x7E, 0x7E, 0x7F, 0x7F] [] 2 Nothing []
+liveProgram LKByteBuilder =
+  stdMod tK2 [tArrI8] kByteBuilder
+    [0x7F, 0x7F, 0x7F, 0x7F, 0x7E, 0x7E, 0x63, 5, 0x63, 5, 0x7F, 0x7F] [] 2 Nothing []
 liveProgram LKAtomicCas = stdMod tK1 [] kAtomicCas [0x7E, 0x7F, 0x7F, 0x7E, 0x7E] [] 1 Nothing []
 liveProgram LKExcSync =
   stdMod tK1 [tH1] kExcSync [0x7E, 0x7F] [(5, [0x7E], syncFrame 5)] 1 Nothing []

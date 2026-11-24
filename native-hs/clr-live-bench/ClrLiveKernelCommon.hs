@@ -233,7 +233,10 @@ mkTimedAssembly app program extras = CilAssembly
 -- builds run without @-Werror@.
 nativeImports :: [String]
 nativeImports =
-  [ "import Control.Concurrent (ThreadId, forkIO, killThread, myThreadId, threadDelay, throwTo, yield)"
+  [ "import qualified Data.ByteString as BS"
+  , "import qualified Data.ByteString.Builder as BB"
+  , "import qualified Data.ByteString.Lazy as BL"
+  , "import Control.Concurrent (ThreadId, forkIO, killThread, myThreadId, threadDelay, throwTo, yield)"
   , "import Control.Concurrent.MVar (MVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, readMVar, swapMVar, takeMVar, tryPutMVar, tryTakeMVar)"
   , "import Control.Concurrent.STM (STM, TVar, atomically, newTVar, newTVarIO, orElse, readTVar, readTVarIO, retry, writeTVar)"
   , "import Control.Exception (AsyncException (..), ErrorCall (..), Handler (..), IOException (..), SomeException, bracket, bracket_, catch, catches, evaluate, finally, fromException, mask, mask_, throw, throwIO, toException, try, uninterruptibleMask)"

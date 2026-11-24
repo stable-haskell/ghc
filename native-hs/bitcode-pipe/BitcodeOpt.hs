@@ -886,7 +886,7 @@ substInst s i = case i of
   ILoad ty p al vo -> ILoad ty (s p) al vo
   IStore v p al vo -> IStore (s v) (s p) al vo
   ILoadAtomic ty p al ord sc -> ILoadAtomic ty (s p) al ord sc
-  IStoreAtomic v p al ord sc -> IStoreAtomic v (s p) al ord sc
+  IStoreAtomic v p al ord sc -> IStoreAtomic (s v) (s p) al ord sc
   IFence ord sc -> IFence ord sc
   ICmpXchg wk p c n s1 s2 sc al ->
     ICmpXchg wk (s p) (s c) (s n) s1 s2 sc al

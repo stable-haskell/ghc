@@ -13,6 +13,7 @@ module LlvmPhaseBNofibSuite
   ) where
 
 import Data.Word (Word64)
+import LlvmPhaseBExpandedCorpus (timedOracleFooter)
 import LlvmBitcodeAst
   ( Binop (BFDiv)
   , CallConv (CCFast)
@@ -49,7 +50,7 @@ import LlvmPhaseBExpandedEmitter
   , load64
   , lshr64
   , mkGhcModule
-  , mkMain
+  , mkTimedMain
   , mul64
   , or64
   , printI64Ln
@@ -132,14 +133,25 @@ takBody = do
 takOracle :: String
 takOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "tak :: Int -> Int -> Int -> Int"
   , "tak x y z = if x <= y then z else tak (tak (x - 1) y z) (tak (y - 1) z x) (tak (z - 1) x y)"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let r = tak 24 16 8"
   , "  print r"
   , "  print r"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! tak 24 16 8"
   ]
+  ++ timedOracleFooter
+
+-- | Tree recursion cannot constant-fold; canonical inputs keep
+-- samples stable (chaining in 'mkTimedMain' keeps iterations live).
+takTimed :: LlvmValue -> B LlvmValue
+takTimed _s = callE "tak" takTy [c64 24, c64 16, c64 8]
 
 takProg :: NofibProg
 takProg = NofibProg
@@ -150,7 +162,7 @@ takProg = NofibProg
       [ mkEntry "tak" takFunc 1
       , mkEntry "tak_kernel2" takWrapFunc 2
       ]
-      [mkMain takBody]
+      [mkTimedMain takBody takTimed 1]
       []
       []
   }
@@ -309,6 +321,8 @@ heapBody = do
 heapOracle :: String
 heapOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "insertSorted :: Int -> [Int] -> [Int]"
   , "insertSorted x [] = [x]"
   , "insertSorted x (y : ys)"
@@ -316,15 +330,29 @@ heapOracle = unlines
   , "  | otherwise = y : insertSorted x ys"
   , "heap :: [Int]"
   , "heap = foldl (flip insertSorted) [] [1500,1499 .. 1]"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let s = sum heap"
   , "      c = length heap"
   , "  print s"
   , "  print c"
   , "  print s"
   , "  print c"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! (sum h + length h)"
+  , "  where"
+  , "    h = foldl (flip insertSorted) [] [1500 + salt, 1499 + salt .. 1 + salt]"
   ]
+  ++ timedOracleFooter
+
+-- | Timed unit: sum and count passes over the sorted heap. Stores
+-- defeat folding; the salt is unused (chaining keeps it live).
+heapTimed :: LlvmValue -> B LlvmValue
+heapTimed _s = do
+  s1 <- callE "heap_kernel" heapKTy [c64 0]
+  s2 <- callE "heap_kernel" heapKTy [c64 1]
+  add64 s1 s2
 
 heapProg :: NofibProg
 heapProg = NofibProg
@@ -335,7 +363,7 @@ heapProg = NofibProg
       [ mkEntry "heap_kernel" heapKFunc 3
       , mkEntry "heap_kernel2" heapWrapFunc 4
       ]
-      [ mkMain heapBody
+      [ mkTimedMain heapBody heapTimed 1
       , heapFillFunc
       , heapOuterFunc
       , heapInsFunc
@@ -411,18 +439,27 @@ qBody = do
 qOracle :: String
 qOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "solve :: Int -> Int -> [Int] -> [[Int]]"
   , "solve n r placed"
   , "  | r == n = [reverse placed]"
   , "  | otherwise = [ sol | c <- [0 .. n - 1], safeC c placed, sol <- solve n (r + 1) (c : placed) ]"
   , "  where"
   , "    safeC c ps = and [ c /= p && abs (c - p) /= k | (k, p) <- zip [1 ..] ps ]"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let c = length (solve 9 0 [])"
   , "  print c"
   , "  print c"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! length (solve 9 0 [])"
   ]
+  ++ timedOracleFooter
+
+qTimed :: LlvmValue -> B LlvmValue
+qTimed _s = callE "q_count" qCountTy [c64 0, c64 0, c64 0, c64 0]
 
 qProg :: NofibProg
 qProg = NofibProg
@@ -433,7 +470,7 @@ qProg = NofibProg
       [ mkEntry "q_count" qCountFunc 5
       , mkEntry "q_count2" qWrapFunc 6
       ]
-      [mkMain qBody, qLoopFunc]
+      [mkTimedMain qBody qTimed 1, qLoopFunc]
       []
       []
   }
@@ -510,6 +547,8 @@ primeBody = do
 primeOracle :: String
 primeOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "isPrime :: Int -> Bool"
   , "isPrime x"
   , "  | x < 2 = False"
@@ -521,12 +560,19 @@ primeOracle = unlines
   , "      | d * d > x = True"
   , "      | x `mod` d == 0 = False"
   , "      | otherwise = go (d + 2)"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let c = length (filter isPrime [2 .. 19999])"
   , "  print c"
   , "  print c"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! length (filter isPrime [2 .. 19999])"
   ]
+  ++ timedOracleFooter
+
+primeTimed :: LlvmValue -> B LlvmValue
+primeTimed _s = callE "prime_count" primeCountTy [c64 3, c64 20000, c64 1]
 
 primeProg :: NofibProg
 primeProg = NofibProg
@@ -537,7 +583,7 @@ primeProg = NofibProg
       [ mkEntry "prime_count" primeCountFunc 7
       , mkEntry "prime_count2" primeWrapFunc 8
       ]
-      [mkMain primeBody, isPrimeFunc]
+      [mkTimedMain primeBody primeTimed 1, isPrimeFunc]
       []
       []
   }
@@ -670,15 +716,24 @@ svBody = do
 svOracle :: String
 svOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "sieve :: [Int] -> [Int]"
   , "sieve [] = []"
   , "sieve (p : xs) = p : sieve [ x | x <- xs, x `mod` p /= 0 ]"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let c = 1 + length (sieve [3, 5 .. 100000])"
   , "  print c"
   , "  print c"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! (1 + length (sieve [3, 5 .. 100000]))"
   ]
+  ++ timedOracleFooter
+
+svTimed :: LlvmValue -> B LlvmValue
+svTimed _s = callE "sv_kernel" svKTy []
 
 svProg :: NofibProg
 svProg = NofibProg
@@ -689,7 +744,7 @@ svProg = NofibProg
       [ mkEntry "sv_kernel" svKFunc 9
       , mkEntry "sv_kernel2" svWrapFunc 10
       ]
-      [ mkMain svBody
+      [ mkTimedMain svBody svTimed 1
       , svFillFunc
       , svMarkFunc
       , svStrikeFunc
@@ -922,6 +977,8 @@ bernBody = do
 bernOracle :: String
 bernOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "choose :: Integer -> Integer -> Integer"
   , "choose n k"
   , "  | k < 0 || k > n = 0"
@@ -940,14 +997,33 @@ bernOracle = unlines
   , "          let ks = [0 .. m - 1] :: [Int]"
   , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (bns !! k), snd (bns !! k)) | k <- ks ]"
   , "          in norm (-fst s, snd s * (fromIntegral m + 1))"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let (n, d) = bns !! 10"
   , "  print n"
   , "  print d"
   , "  print n"
   , "  print d"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! (fromIntegral n + fromIntegral d)"
+  , "  where"
+  , "    bnsT = (1, 1) : (-1, 2) : map bmT [2 ..]"
+  , "    bmT m"
+  , "      | odd m = (0, 1)"
+  , "      | otherwise ="
+  , "          let ks = [0 .. m - 1] :: [Int]"
+  , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (bnsT !! k), snd (bnsT !! k)) | k <- ks ]"
+  , "          in norm (-fst s, snd s * (fromIntegral m + 1))"
+  , "    (n, d) = bnsT !! 10"
   ]
+  ++ timedOracleFooter
+
+bernTimed :: LlvmValue -> B LlvmValue
+bernTimed _s = do
+  n <- callE "bern_kernel" bernKTy [c64 0]
+  d <- callE "bern_kernel" bernKTy [c64 1]
+  add64 n d
 
 bernProg :: NofibProg
 bernProg = NofibProg
@@ -958,7 +1034,7 @@ bernProg = NofibProg
       [ mkEntry "bern_kernel" bernKFunc 11
       , mkEntry "bern_kernel2" bernWrapFunc 12
       ]
-      [ mkMain bernBody
+      [ mkTimedMain bernBody bernTimed 1
       , bernGcdFunc
       , bernAbsFunc
       , bernBclFunc
@@ -1027,14 +1103,28 @@ e9Body = do
 e9Oracle :: String
 e9Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "fact :: Integer -> Integer"
   , "fact k = product [1 .. k]"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let s = sum [ 1000000000 `div` fact k | k <- [0 .. 20] ]"
   , "  print s"
   , "  print s"
+  , "factInt :: Int -> Int"
+  , "factInt k = product [1 .. k]"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt ="
+  , "  return $! sum [foldl (\\a k -> a + (1000000000 `quot` factInt k)) (salt + j) [0 .. 20 :: Int] | j <- [1 .. 100 :: Int]]"
   ]
+  ++ timedOracleFooter
+
+-- | Timed unit: seed-mixed accumulator, identical trip count. The
+-- 21-term sum is tiny, so each timed iteration repeats it 100 times.
+e9Timed :: LlvmValue -> B LlvmValue
+e9Timed s = callE "e9_sum" e9SumTy [c64 0, s]
 
 e9Prog :: NofibProg
 e9Prog = NofibProg
@@ -1045,7 +1135,7 @@ e9Prog = NofibProg
       [ mkEntry "e9_sum" e9SumFunc 13
       , mkEntry "e9_sum2" e9WrapFunc 14
       ]
-      [mkMain e9Body, e9FactFunc]
+      [mkTimedMain e9Body e9Timed 100, e9FactFunc]
       []
       []
   }
@@ -1104,17 +1194,36 @@ intBody = do
 intOracle :: String
 intOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "-- Term ((h*h)*x)*x and fold order i = 1..n match the LLVM loop exactly,"
   , "-- so the IEEE-754 double bits agree."
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let n = 10000000 :: Int"
   , "      h = 1e-7 :: Double"
   , "      s = foldl (\\a i -> let x = fromIntegral i / fromIntegral n in a + ((h * h * x) * x)) 0 [1 .. n]"
   , "      r = floor (s * 1e9) :: Int"
   , "  print r"
   , "  print r"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt ="
+  , "  let n = 10000000 :: Int"
+  , "      h = 1e-7 :: Double"
+  , "      s = foldl (\\a i -> let x = fromIntegral i / fromIntegral n in a + ((h * h * x) * x)) (fromIntegral salt) [1 .. n]"
+  , "      r = floor (s * 1e9) :: Int"
+  , "  in return $! r"
   ]
+  ++ timedOracleFooter
+
+-- | Timed unit: the same 10M-iteration double loop with a
+-- seed-converted accumulator (identical trip count).
+intTimed :: LlvmValue -> B LlvmValue
+intTimed s = do
+  accD <- siToFP s
+  r <- callE "int_loop" intLoopTy [c64 1, c64 10000000, accD]
+  fpToSI r
 
 intProg :: NofibProg
 intProg = NofibProg
@@ -1123,7 +1232,7 @@ intProg = NofibProg
   , npOracle = intOracle
   , npModule = mkGhcModule "integrate"
       [mkEntry "int_kernel" intKFunc 15]
-      [mkMain intBody, intLoopFunc]
+      [mkTimedMain intBody intTimed 1, intLoopFunc]
       []
       []
   }
@@ -1166,16 +1275,25 @@ fibBody = do
 fibOracle :: String
 fibOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "fib :: Int -> Int"
   , "fib n"
   , "  | n <= 1 = n"
   , "  | otherwise = fib (n - 1) + fib (n - 2)"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let r = fib 29"
   , "  print r"
   , "  print r"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! fib 29"
   ]
+  ++ timedOracleFooter
+
+fibTimed :: LlvmValue -> B LlvmValue
+fibTimed _s = callE "rfib" fibTy [c64 29]
 
 fibProg :: NofibProg
 fibProg = NofibProg
@@ -1186,7 +1304,7 @@ fibProg = NofibProg
       [ mkEntry "rfib" fibFunc 16
       , mkEntry "rfib2" fibWrapFunc 17
       ]
-      [mkMain fibBody]
+      [mkTimedMain fibBody fibTimed 1]
       []
       []
   }
@@ -1233,15 +1351,27 @@ expBody = do
 expOracle :: String
 expOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "pow3 :: Int -> Int -> Int"
   , "pow3 _ 0 = 1"
   , "pow3 b e = b * pow3 b (e - 1)"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let r = pow3 3 18"
   , "  print r"
   , "  print r"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! sum [pow3 (3 + salt + j) 18 | j <- [1 .. 4000 :: Int]]"
   ]
+  ++ timedOracleFooter
+
+-- | Timed unit: seed-mixed accumulator over the 18-mult power
+-- chain, repeated 4000 times per iteration (the single chain is
+-- nanoseconds).
+expTimed :: LlvmValue -> B LlvmValue
+expTimed s = callE "exp_pow" expPowTy [c64 3, c64 18, s]
 
 expProg :: NofibProg
 expProg = NofibProg
@@ -1250,7 +1380,7 @@ expProg = NofibProg
   , npOracle = expOracle
   , npModule = mkGhcModule "exp3_8"
       [mkEntry "exp_kernel" expKFunc 18]
-      [mkMain expBody, expPowFunc]
+      [mkTimedMain expBody expTimed 4000, expPowFunc]
       []
       []
   }
@@ -1308,18 +1438,27 @@ ackBody = do
 ackOracle :: String
 ackOracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "-- NOTE: this recurrence gives A(3,7) = 2^10 - 3 = 1021."
   , "ack :: Int -> Int -> Int"
   , "ack m n"
   , "  | m == 0 = n + 1"
   , "  | n == 0 = ack (m - 1) 1"
   , "  | otherwise = ack (m - 1) (ack m (n - 1))"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let r = ack 3 7"
   , "  print r"
   , "  print r"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! (ack 3 7 + ack 3 7)"
   ]
+  ++ timedOracleFooter
+
+ackTimed :: LlvmValue -> B LlvmValue
+ackTimed _s = callE "ack" ackTy [c64 3, c64 7]
 
 ackProg :: NofibProg
 ackProg = NofibProg
@@ -1330,7 +1469,7 @@ ackProg = NofibProg
       [ mkEntry "ack" ackFunc 19
       , mkEntry "ack2" ackWrapFunc 20
       ]
-      [mkMain ackBody]
+      [mkTimedMain ackBody ackTimed 2]
       []
       []
   }
@@ -1374,16 +1513,27 @@ pow2Body = do
 pow2Oracle :: String
 pow2Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , "go :: Int -> Int -> Int"
   , "go i acc"
   , "  | i >= 40 = acc"
   , "  | otherwise = go (i + 1) (2 * acc + 1)"
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let r = go 0 0"
   , "  print r"
   , "  print r"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! sum [go 0 (fromIntegral (salt + j)) | j <- [1 .. 4000 :: Int]]"
   ]
+  ++ timedOracleFooter
+
+-- | Timed unit: seed-mixed accumulator over the 40-step doubling
+-- chain, repeated 4000 times per iteration.
+pow2Timed :: LlvmValue -> B LlvmValue
+pow2Timed s = callE "p2_loop" pow2Ty [c64 0, s]
 
 pow2Prog :: NofibProg
 pow2Prog = NofibProg
@@ -1394,7 +1544,7 @@ pow2Prog = NofibProg
       [ mkEntry "p2_loop" pow2Func 21
       , mkEntry "p2_loop2" pow2WrapFunc 22
       ]
-      [mkMain pow2Body]
+      [mkTimedMain pow2Body pow2Timed 4000]
       []
       []
   }

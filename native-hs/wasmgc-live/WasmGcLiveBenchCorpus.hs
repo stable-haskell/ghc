@@ -317,7 +317,7 @@ srcCarry = mkTimedOracle
   , "  let t = s + big"
   , "      s' = t + c"
   , "      c' = if t < s || s' < t then 1 else 0"
-  , "  in go (n - 1) s' c'"
+  , "  in s' `seq` c' `seq` go (n - 1) s' c'"
   ])
   "(Int64, Int64)"
   "(case go (1000000 + salt) (fromIntegral salt) (fromIntegral salt) of (s, c) -> let si = fromIntegral s :: Int64 in let ci = fromIntegral c :: Int64 in si `seq` ci `seq` (si, ci))"
@@ -352,19 +352,13 @@ srcDivMod = mkTimedOracle
 -- | Equal 4096-byte buffers compared; prints 1.
 srcByteEq :: String
 srcByteEq = mkTimedOracle
-  ["import Data.Word (Word8)"]
+  ["import Data.Bits ((.&.))", "import qualified Data.ByteString as BS"]
   (unlines
-  [ "bufS :: Int64 -> Int64 -> Word8"
-  , "bufS s i = fromIntegral ((i * 37 + 11 + s) `mod` 256)"
-  , ""
-  , "xs :: Int64 -> [Word8]"
-  , "xs s = [bufS s i | i <- [0 .. 4095]]"
-  , ""
-  , "ys :: Int64 -> [Word8]"
-  , "ys s = [bufS s i | i <- [0 .. 4095]]"
+  [ "bufBS :: Int64 -> BS.ByteString"
+  , "bufBS s = BS.unfoldr (\\i -> if i >= 4096 then Nothing else Just (fromIntegral ((fromIntegral i * 37 + 11 + s) .&. 255), i + 1)) (0 :: Int)"
   ])
   "Int64"
-  "((if xs salt == ys salt then 1 else 0) :: Int64)"
+  "((let b = bufBS salt in if b == b then 1 else 0) :: Int64)"
   "print (r5 :: Int64)"
 
 -- | Buffers differing at index 0; prints first differing index (0).
@@ -372,99 +366,87 @@ srcByteEq = mkTimedOracle
 -- the sibling kernel's non-breaking scan loop per timed block.
 srcByteFirstDiff :: String
 srcByteFirstDiff = mkTimedOracle
-  ["import Data.Word (Word8)"]
+  ["import Data.Bits ((.&.))", "import qualified Data.ByteString as BS"]
   (unlines
-  [ "bufS :: Int64 -> Int64 -> Word8"
-  , "bufS s i = fromIntegral ((i * 37 + 11 + s) `mod` 256)"
+  [ "bufBS :: Int64 -> BS.ByteString"
+  , "bufBS s = BS.unfoldr (\\i -> if i >= 4096 then Nothing else Just (fromIntegral ((fromIntegral i * 37 + 11 + s) .&. 255), i + 1)) (0 :: Int)"
   , ""
-  , "xs :: Int64 -> [Word8]"
-  , "xs s = [bufS s i | i <- [0 .. 4095]]"
+  , "difBS :: Int64 -> Int64 -> BS.ByteString"
+  , "difBS s off = BS.unfoldr (\\i -> if i >= 4096 then Nothing else let v = (fromIntegral i * 37 + 11 + s) .&. 255 in Just (if fromIntegral i == off + s then fromIntegral v + 1 else fromIntegral v, i + 1)) (0 :: Int)"
   , ""
-  , "ys :: Int64 -> [Word8]"
-  , "ys s = [if i == 0 + s then bufS s i + 1 else bufS s i | i <- [0 .. 4095]]"
-  , ""
-  , "findDiffFull :: [Word8] -> [Word8] -> Int64 -> Int64 -> Int64"
-  , "findDiffFull [] [] _ best = best"
-  , "findDiffFull (a : as) (b : bs) i best"
-  , "  | a /= b && best == -1 = findDiffFull as bs (i + 1) i"
-  , "  | otherwise            = findDiffFull as bs (i + 1) best"
-  , "findDiffFull _ _ _ best = best"
+  , "findFull :: BS.ByteString -> BS.ByteString -> Int -> Int64 -> Int64"
+  , "findFull xs ys i best"
+  , "  | i >= 4096 = best"
+  , "  | a /= b && best == -1 = findFull xs ys (i + 1) (fromIntegral i)"
+  , "  | otherwise = findFull xs ys (i + 1) best"
+  , "  where"
+  , "    a = BS.index xs i"
+  , "    b = BS.index ys i"
   ])
   "Int64"
-  "findDiffFull (xs salt) (ys salt) 0 (-1)"
+  "findFull (bufBS salt) (difBS salt 0) 0 (-1)"
   "print (r5 :: Int64)"
 
 -- | Buffers differing at index 4095; prints first differing index.
+-- Full non-breaking scan like the sibling kernel (the diff sits at the
+-- last index, so the scan visits every pair either way).
 srcByteLastDiff :: String
 srcByteLastDiff = mkTimedOracle
-  ["import Data.Word (Word8)"]
+  ["import Data.Bits ((.&.))", "import qualified Data.ByteString as BS"]
   (unlines
-  [ "bufS :: Int64 -> Int64 -> Word8"
-  , "bufS s i = fromIntegral ((i * 37 + 11 + s) `mod` 256)"
+  [ "bufBS :: Int64 -> BS.ByteString"
+  , "bufBS s = BS.unfoldr (\\i -> if i >= 4096 then Nothing else Just (fromIntegral ((fromIntegral i * 37 + 11 + s) .&. 255), i + 1)) (0 :: Int)"
   , ""
-  , "xs :: Int64 -> [Word8]"
-  , "xs s = [bufS s i | i <- [0 .. 4095]]"
+  , "difBS :: Int64 -> Int64 -> BS.ByteString"
+  , "difBS s off = BS.unfoldr (\\i -> if i >= 4096 then Nothing else let v = (fromIntegral i * 37 + 11 + s) .&. 255 in Just (if fromIntegral i == off + s then fromIntegral v + 1 else fromIntegral v, i + 1)) (0 :: Int)"
   , ""
-  , "ys :: Int64 -> [Word8]"
-  , "ys s = [if i == 4095 + s then bufS s i + 1 else bufS s i | i <- [0 .. 4095]]"
-  , ""
-  , "findDiff :: [Word8] -> [Word8] -> Int64 -> Int64"
-  , "findDiff [] [] _ = -1"
-  , "findDiff (a : as) (b : bs) i"
-  , "  | a /= b    = i"
-  , "  | otherwise = findDiff as bs (i + 1)"
-  , "findDiff _ _ _ = -1"
+  , "findFull :: BS.ByteString -> BS.ByteString -> Int -> Int64 -> Int64"
+  , "findFull xs ys i best"
+  , "  | i >= 4096 = best"
+  , "  | a /= b && best == -1 = findFull xs ys (i + 1) (fromIntegral i)"
+  , "  | otherwise = findFull xs ys (i + 1) best"
+  , "  where"
+  , "    a = BS.index xs i"
+  , "    b = BS.index ys i"
   ])
   "Int64"
-  "findDiff (xs salt) (ys salt) 0"
+  "findFull (bufBS salt) (difBS salt 4095) 0 (-1)"
   "print (r5 :: Int64)"
 
--- | Explicit-loop copy of the 4096-byte buffer; prints byte checksum.
+-- | Explicit copy of the 4096-byte buffer; prints byte checksum.
 srcByteCopy :: String
 srcByteCopy = mkTimedOracle
-  ["import Data.Word (Word8)"]
+  ["import Data.Bits ((.&.))", "import qualified Data.ByteString as BS"]
   (unlines
-  [ "bufS :: Int64 -> Int64 -> Word8"
-  , "bufS s i = fromIntegral ((i * 37 + 11 + s) `mod` 256)"
+  [ "bufBS :: Int64 -> BS.ByteString"
+  , "bufBS s = BS.unfoldr (\\i -> if i >= 4096 then Nothing else Just (fromIntegral ((fromIntegral i * 37 + 11 + s) .&. 255), i + 1)) (0 :: Int)"
   , ""
-  , "xs :: Int64 -> [Word8]"
-  , "xs s = [bufS s i | i <- [0 .. 4095]]"
-  , ""
-  , "copy :: [Word8] -> [Word8]"
-  , "copy [] = []"
-  , "copy (a : as) = a : copy as"
-  , ""
-  , "checksum :: [Word8] -> Int64"
-  , "checksum [] = 0"
-  , "checksum (a : as) = fromIntegral a + checksum as"
+  , "checksum :: BS.ByteString -> Int64"
+  , "checksum = BS.foldl' (\\acc w -> acc + fromIntegral w) 0"
   ])
   "Int64"
-  "checksum (copy (xs salt))"
+  "checksum (BS.copy (bufBS salt))"
   "print (r5 :: Int64)"
 
 -- | Count of value 42 plus copy checksum over the 4096-byte pattern.
 srcAddrScan :: String
 srcAddrScan = mkTimedOracle
-  ["import Data.Word (Word8)"]
+  ["import Data.Bits ((.&.))", "import Data.Word (Word8)", "import qualified Data.ByteString as BS"]
   (unlines
-  [ "bufS :: Int64 -> Int64 -> Word8"
-  , "bufS s i = fromIntegral ((i * 37 + 11 + s) `mod` 256)"
+  [ "bufBS :: Int64 -> BS.ByteString"
+  , "bufBS s = BS.unfoldr (\\i -> if i >= 4096 then Nothing else Just (fromIntegral ((fromIntegral i * 37 + 11 + s) .&. 255), i + 1)) (0 :: Int)"
   , ""
-  , "xs :: Int64 -> [Word8]"
-  , "xs s = [bufS s i | i <- [0 .. 4095]]"
-  , ""
-  , "copy :: [Word8] -> [Word8]"
-  , "copy [] = []"
-  , "copy (a : as) = a : copy as"
-  , ""
-  , "scan :: [Word8] -> Int64 -> Int64 -> (Int64, Int64)"
-  , "scan [] n s = (n, s)"
-  , "scan (a : as) n s"
-  , "  | a == 42   = scan as (n + 1) (s + fromIntegral a)"
-  , "  | otherwise = scan as n (s + fromIntegral a)"
+  , "scanBS :: BS.ByteString -> (Int64, Int64)"
+  , "scanBS = BS.foldl' step (0, 0)"
+  , "  where"
+  , "    step :: (Int64, Int64) -> Word8 -> (Int64, Int64)"
+  , "    step (n, s) w ="
+  , "      let n' = if w == 42 then n + 1 else n"
+  , "          s' = s + fromIntegral w"
+  , "      in n' `seq` s' `seq` (n', s')"
   ])
   "(Int64, Int64)"
-  "(case scan (copy (xs salt)) 0 0 of (n, s) -> n `seq` s `seq` (n, s))"
+  "(case scanBS (BS.copy (bufBS salt)) of (n, s) -> n `seq` s `seq` (n, s))"
   "putStrLn (show (fst r5) ++ \" \" ++ show (snd r5))"
 
 -- | Adapted bignum arith chain over 200000 rounds; result is
@@ -522,11 +504,13 @@ srcBignumSentinel = mkTimedOracle []
   "sentinelN salt"
   "print (r5 :: Int64)"
 
--- | 8000 8-byte records (u32 LE id plus 4 seeded payload bytes) with a
+-- | 8000 8-byte records (u32 LE id plus 4 seeded payload bytes) built
+-- with 'Data.ByteString.Builder' chunked buffers materialized into one
+-- contiguous strict 'Data.ByteString', with an O(1) 'BS.index'
 -- decode-verify pass and a sum/xor fold; prints (sum, xor).
 srcByteBuilder :: String
 srcByteBuilder = mkTimedOracle
-  ["import Data.Bits (shiftR, xor)", "import Data.List (foldl')", "import Data.Word (Word8, Word32, Word64)"]
+  ["import Data.Bits (shiftL, shiftR, xor)", "import Data.List (foldl')", "import Data.Word (Word8, Word32, Word64)", "import qualified Data.ByteString as BS", "import qualified Data.ByteString.Builder as BB", "import qualified Data.ByteString.Lazy as BL"]
   (unlines
   [ "wOf :: Int64 -> Word32"
   , "wOf i = fromIntegral (fromIntegral i * 2654435761 + 1013904223 :: Word64)"
@@ -534,24 +518,36 @@ srcByteBuilder = mkTimedOracle
   , "payB :: Int64 -> Int64 -> Word8"
   , "payB i j = fromIntegral ((i * 37 + j * 101) `mod` 251)"
   , ""
-  , "leBytes :: Word32 -> [Word8]"
-  , "leBytes w = [fromIntegral w, fromIntegral (w `shiftR` 8), fromIntegral (w `shiftR` 16), fromIntegral (w `shiftR` 24)]"
+  , "encRec :: Int64 -> BB.Builder"
+  , "encRec i = BB.word32LE (wOf i) <> BB.word8 (payB i 0) <> BB.word8 (payB i 1) <> BB.word8 (payB i 2) <> BB.word8 (payB i 3)"
   , ""
-  , "recB :: Int64 -> [Word8]"
-  , "recB i = leBytes (wOf i) ++ [payB i 0, payB i 1, payB i 2, payB i 3]"
+  , "buildStream :: Int64 -> BS.ByteString"
+  , "buildStream s = BL.toStrict (BB.toLazyByteString (mconcat [encRec (s + fromIntegral k) | k <- [0 .. 7999]]))"
   , ""
-  , "streamB :: Int64 -> [Word8]"
-  , "streamB s = concatMap (\\k -> recB (s + k)) [0 .. 7999]"
-  , ""
-  , "verifyB :: Int64 -> [Word8] -> Bool"
-  , "verifyB s bs = all (\\k -> take 4 (drop (k * 8) bs) == leBytes (wOf (s + fromIntegral k))) [0 .. 7999]"
+  , "le32at :: BS.ByteString -> Int -> Word32"
+  , "le32at bs o = (fromIntegral (BS.index bs o) :: Word32) + (((fromIntegral (BS.index bs (o + 1)) :: Word32)) `shiftL` 8) + (((fromIntegral (BS.index bs (o + 2)) :: Word32)) `shiftL` 16) + (((fromIntegral (BS.index bs (o + 3)) :: Word32)) `shiftL` 24)"
   , ""
   , "chkPair :: Int64 -> (Int64, Int64)"
-  , "chkPair s ="
-  , "  let bs = streamB s"
-  , "  in if verifyB s bs"
-  , "       then (foldl' (+) 0 (map fromIntegral bs), foldl' xor 0 (map fromIntegral bs))"
-  , "       else error \"bytestring-builder-binary: decode mismatch\""
+  , "chkPair s = go 0 0 0"
+  , "  where"
+  , "    bs = buildStream s"
+  , "    byteAt :: Int -> Word8"
+  , "    byteAt o = BS.index bs o"
+  , "    foldB :: (Int64 -> Int64 -> Int64) -> Int -> Int64"
+  , "    foldB f b = foldl' (\\a j -> f a (fromIntegral (byteAt (b + j)))) 0 [0 .. 7]"
+  , "    go :: Int -> Int64 -> Int64 -> (Int64, Int64)"
+  , "    go k accSum accXor"
+  , "      | k >= 8000 = (accSum, accXor)"
+  , "      | otherwise ="
+  , "          let b = k * 8"
+  , "              r = s + fromIntegral k"
+  , "          in if le32at bs b /= wOf r"
+  , "               then error \"bytestring-builder-binary: decode mismatch\""
+  , "               else if byteAt (b + 4) /= payB r 0 || byteAt (b + 5) /= payB r 1 || byteAt (b + 6) /= payB r 2 || byteAt (b + 7) /= payB r 3"
+  , "                 then error \"bytestring-builder-binary: payload mismatch\""
+  , "                 else let s' = accSum + foldB (+) b"
+  , "                          x' = accXor `xor` foldB xor b"
+  , "                      in s' `seq` x' `seq` go (k + 1) s' x'"
   ])
   "(Int64, Int64)"
   "chkPair salt"
@@ -584,14 +580,18 @@ srcAtomicCas = mkTimedOracle []
 srcExcSync :: String
 srcExcSync = mkTimedOracle []
   (unlines
-  [ "frame :: Int64 -> Int64"
+  [ "{-# NOINLINE frame #-}"
+  , "frame :: Int64 -> Int64"
   , "frame 0 = -1"
   , "frame k = let r = frame (k - 1) in if r < 0 then r - 1 else 0"
+  , ""
+  , "depthOf :: Int64 -> Int64"
+  , "depthOf x = 48 + (x `mod` 32)"
   , ""
   , "goS :: Int64 -> Int64 -> Int64 -> Int64"
   , "goS r acc lim"
   , "  | r >= lim  = acc"
-  , "  | otherwise = goS (r + 1) (acc + negate (frame (64 + (r `mod` 1)) + 1)) lim"
+  , "  | otherwise = goS (r + 1) (acc + negate (frame (depthOf r) + 1)) lim"
   ])
   "Int64"
   "goS salt 0 (2000 + salt)"
@@ -738,6 +738,8 @@ srcMvarPing = mkTimedOracle []
 
 -- | Contended-bank adaptation: 4 accounts of 1000000 + seed, 2000
 -- validated transfers with conservation; prints (total, applied).
+-- The four balances ride as strict scalar arguments (no per-transfer
+-- list allocation), matching the sibling kernel's register/memory loop.
 srcStmBank :: String
 srcStmBank = mkTimedOracle
   ["import Data.Word (Word64)"]
@@ -745,32 +747,39 @@ srcStmBank = mkTimedOracle
   [ "amtOf :: Int64 -> Int64"
   , "amtOf i = fromIntegral ((fromIntegral i * 2654435761 :: Word64) `rem` 100) + 1"
   , ""
-  , "updAt :: Int -> Int64 -> [Int64] -> [Int64]"
-  , "updAt 0 v (_ : xs) = v : xs"
-  , "updAt n v (x : xs) = x : updAt (n - 1) v xs"
-  , "updAt _ _ [] = []"
+  , "getF :: Int -> Int64 -> Int64 -> Int64 -> Int64 -> Int64"
+  , "getF 0 a _ _ _ = a"
+  , "getF 1 _ b _ _ = b"
+  , "getF 2 _ _ c _ = c"
+  , "getF _ _ _ _ d = d"
   , ""
-  , "atIx :: Int -> [Int64] -> Int64"
-  , "atIx 0 (x : _) = x"
-  , "atIx n (_ : xs) = atIx (n - 1) xs"
-  , "atIx _ [] = 0"
+  , "setF :: Int -> Int64 -> Int64 -> Int64 -> Int64 -> Int64 -> (Int64, Int64, Int64, Int64)"
+  , "setF 0 v _ b c d = (v, b, c, d)"
+  , "setF 1 v a _ c d = (a, v, c, d)"
+  , "setF 2 v a b _ d = (a, b, v, d)"
+  , "setF _ v a b c _ = (a, b, c, v)"
   , ""
-  , "xfer :: Int64 -> [Int64] -> [Int64]"
-  , "xfer i accts ="
+  , "xfer :: Int64 -> Int64 -> Int64 -> Int64 -> Int64 -> (Int64, Int64, Int64, Int64)"
+  , "xfer i a b c d ="
   , "  let f = fromIntegral (i `mod` 4) :: Int"
   , "      t = fromIntegral ((i + 1) `mod` 4) :: Int"
   , "      amt = amtOf i"
-  , "  in if atIx f accts < amt"
+  , "      af = getF f a b c d"
+  , "  in if af < amt"
   , "       then error \"stm-contended-bank: negative balance\""
-  , "       else updAt t (atIx t accts + amt) (updAt f (atIx f accts - amt) accts)"
+  , "       else case setF f (af - amt) a b c d of"
+  , "              (a1, b1, c1, d1) ->"
+  , "                let at = getF t a1 b1 c1 d1"
+  , "                in setF t (at + amt) a1 b1 c1 d1"
   , ""
-  , "goT :: Int64 -> [Int64] -> Int64 -> [Int64]"
-  , "goT i accts lim"
-  , "  | i >= lim  = accts"
-  , "  | otherwise = goT (i + 1) (xfer i accts) lim"
+  , "goT :: Int64 -> Int64 -> Int64 -> Int64 -> Int64 -> Int64 -> (Int64, Int64, Int64, Int64)"
+  , "goT i a b c d lim"
+  , "  | i >= lim  = (a, b, c, d)"
+  , "  | otherwise = case xfer i a b c d of"
+  , "      (a1, b1, c1, d1) -> a1 `seq` b1 `seq` c1 `seq` d1 `seq` goT (i + 1) a1 b1 c1 d1 lim"
   ])
   "(Int64, Int64)"
-  "(let accts = goT salt [1000000 + salt, 1000000 + salt, 1000000 + salt, 1000000 + salt] (2000 + salt); tot = sum accts; n = (2000 + salt) - salt in tot `seq` n `seq` (tot, n))"
+  "(case goT salt (1000000 + salt) (1000000 + salt) (1000000 + salt) (1000000 + salt) (2000 + salt) of (a, b, c, d) -> let tot = a + b + c + d; n = (2000 + salt) - salt in tot `seq` n `seq` (tot, n))"
   "putStrLn (show (fst r5) ++ \" \" ++ show (snd r5))"
 
 -- | Thread-enumerate adaptation: 32 states enumerated 2000 times with a
@@ -827,40 +836,42 @@ srcCompileGraph = mkTimedOracle
   "fromIntegral (goM2 salt (1469598103934665603 + fromIntegral salt) (16 + salt))"
   "print (r5 :: Int64)"
 
--- | JSON fixture adaptation: 1500 compact objects emitted procedurally,
--- all integers folded by a byte scanner, then a canonical re-render
--- whose bytes are folded; prints (parsedSum, renderSum).
+-- | JSON fixture adaptation: 1500 compact objects emitted procedurally
+-- into strict 'Data.ByteString' buffers, all integers folded by a byte
+-- scanner, then a canonical re-render whose bytes are folded; prints
+-- (parsedSum, renderSum).
 srcJson :: String
 srcJson = mkTimedOracle
-  ["import Data.Char (ord)", "import Data.List (foldl')"]
+  ["import Data.List (foldl')", "import Data.Word (Word8)", "import qualified Data.ByteString as BS", "import qualified Data.ByteString.Char8 as BC"]
   (unlines
   [ "xOf :: Int64 -> Int64"
   , "xOf i = (i * 37 + 11) `mod` 100000"
   , ""
-  , "genRec :: Int64 -> String"
-  , "genRec i = \"{\\\"id\\\":\" ++ show i ++ \",\\\"x\\\":\" ++ show (xOf i) ++ \"},\""
+  , "genRec :: Int64 -> BS.ByteString"
+  , "genRec i = BC.pack (\"{\\\"id\\\":\" ++ show i ++ \",\\\"x\\\":\" ++ show (xOf i) ++ \"},\")"
   , ""
-  , "fixture :: Int64 -> String"
-  , "fixture s = concatMap genRec [s .. s + 1499]"
+  , "fixture :: Int64 -> BS.ByteString"
+  , "fixture s = BS.concat [genRec i | i <- [s .. s + 1499]]"
   , ""
-  , "parseSum :: String -> Int64"
-  , "parseSum = goP 0 0 False"
+  , "parseSum :: BS.ByteString -> Int64"
+  , "parseSum bs = finish (BS.foldl' step (0, 0, False) bs)"
   , "  where"
-  , "    goP :: Int64 -> Int64 -> Bool -> String -> Int64"
-  , "    goP num acc inNum [] = if inNum then acc + num else acc"
-  , "    goP num acc inNum (c : cs)"
-  , "      | c >= '0' && c <= '9' = goP (num * 10 + fromIntegral (ord c - ord '0')) acc True cs"
-  , "      | inNum = goP 0 (acc + num) False cs"
-  , "      | otherwise = goP num acc False cs"
+  , "    step :: (Int64, Int64, Bool) -> Word8 -> (Int64, Int64, Bool)"
+  , "    step (num, acc, inNum) w"
+  , "      | w >= 48 && w <= 57 = let n = num * 10 + fromIntegral (w - 48) in n `seq` (n, acc, True)"
+  , "      | inNum = (0, acc + num, False)"
+  , "      | otherwise = (num, acc, False)"
+  , "    finish :: (Int64, Int64, Bool) -> Int64"
+  , "    finish (num, acc, inNum) = if inNum then acc + num else acc"
   , ""
-  , "renderRec :: Int64 -> String"
-  , "renderRec i = show i ++ \":\" ++ show (xOf i) ++ \",\""
+  , "renderRec :: Int64 -> BS.ByteString"
+  , "renderRec i = BC.pack (show i ++ \":\" ++ show (xOf i) ++ \",\")"
   , ""
   , "renderSum :: Int64 -> Int64"
-  , "renderSum s = foldl' (\\a c -> a + fromIntegral (ord c)) 0 (concatMap renderRec [s .. s + 1499])"
+  , "renderSum s = BS.foldl' (\\a w -> a + fromIntegral w) 0 (BS.concat [renderRec i | i <- [s .. s + 1499]])"
   , ""
   , "jsonPair :: Int64 -> (Int64, Int64)"
-  , "jsonPair s = (parseSum (fixture s), renderSum s)"
+  , "jsonPair s = let a = parseSum (fixture s); b = renderSum s in a `seq` b `seq` (a, b)"
   ])
   "(Int64, Int64)"
   "(case jsonPair salt of (a, b) -> a `seq` b `seq` (a, b))"
@@ -965,8 +976,8 @@ liveBenchCells =
       "8000 8-byte records with decode-verify and sum/xor fold; pairs with `bytestring-builder-binary:default`."
   , LiveBenchCell "atomic-primops-cas" "default" "atomic-primops-cas:default" srcAtomicCas 5 40000
       "Single-capability CAS emulation, 4 workers x 5000 increments; pairs with `atomic-primops-cas:default`."
-  , LiveBenchCell "exception-catch-unwind" "sync" "exception-catch-unwind:sync" srcExcSync 5 128000
-      "2000 sync unwind rounds over depth 64; pairs with `exception-catch-unwind:sync`."
+  , LiveBenchCell "exception-catch-unwind" "sync" "exception-catch-unwind:sync" srcExcSync 5 126872
+      "2000 seed-dependent-depth sync unwind rounds (depth 48..79); pairs with `exception-catch-unwind:sync`."
   , LiveBenchCell "exception-catch-unwind" "async" "exception-catch-unwind:async" srcExcAsync 5 2000
       "2000 masked-setup/poll-point/cleanup delivery rounds; pairs with `exception-catch-unwind:async`."
   , LiveBenchCell "exception-catch-unwind" "cancel-O0" "exception-catch-unwind:cancel-O0" srcExcCancel 5 6000

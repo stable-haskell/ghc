@@ -342,7 +342,7 @@ modA = LlvmModule
       [ funcDecl "llvm.memcpy.p0.p0.i64" ftMemcpy
       , funcDecl "llvm.ctlz.i64" ftCtlz
       , funcDecl "llvm.sadd.with.overflow.i64" ftSadd
-      , fArith, fLoop, fSwitch, fMemops, fAtomics, fMulti, fVec
+      , fArith, fLoop, fFwdUse, fSwitch, fMemops, fAtomics, fMulti, fVec
       , fFast, fCaller, fGhc, fTail, fMemset, fWeak, fPriv
       ]
   , modThinLtoSummary = False
@@ -391,6 +391,28 @@ fArith = funcDef "arith" CCC i64
     , ISelect i64 (ValTmp 28) (ValTmp 2) (ValTmp 1)
     , IRet (Just (i64, ValTmp 33))
     ]]
+
+-- | Forward reference through a result-type-dependent operand: the
+-- @use@ block is laid out before its dominator @pre@, so the
+-- 'IAtomicRMW' value operand (@ValTmp 1@) is defined in a later
+-- basic block. The writer must resolve it from the pre-populated
+-- whole-body map instead of throwing @forward reference in type
+-- collection@ (the @llvm-phaseb-main@ failure class: a back-edge-style
+-- forward reference through type collection, as also exercised by
+-- 'fLoop' for the ascribed-operand position).
+fFwdUse :: LlvmFunc
+fFwdUse = funcDef "fwduse" CCC i64 [(ptr, []), (i64, [])] [ANounwind]
+  [ LlvmBlock "entry" [IBr "pre"]
+  , LlvmBlock "use"
+    [ IAtomicRMW RMWAdd (ValArg 0) (ValTmp 1) AOSeqCst SyncSystem
+        False (Just 8)
+    , IRet (Just (i64, ValTmp 0))
+    ]
+  , LlvmBlock "pre"
+    [ IBinop BAdd [] i64 (ValArg 1) (c64 1)
+    , IBr "use"
+    ]
+  ]
 
 -- | Loop with forward phi back-edge references.
 fLoop :: LlvmFunc

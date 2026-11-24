@@ -30,6 +30,7 @@ import CilAst
   , ElemKind (..)
   , FieldRefSite (..)
   , Label (..)
+  , net10Ref
   , rtObject
   )
 import ClrLiveKernelCommon
@@ -369,10 +370,13 @@ nqueensKernel =
 -- tail-sum/int64 and tail-sum/integer-tail: strict 1M tail loop adding
 -- @(i xor seed)@ with seed 1, masked to 31 bits.
 --
--- Honest note: the integer-tail CIL cell evaluates the same recurrence in
--- @int64@ (every intermediate value and the masked result fit in 64 bits,
--- so the numeric result is identical), while the native oracle beside it
--- uses the genuine unbounded-@Integer@ recurrence from the suite source.
+-- The integer-tail CIL cell evaluates the same recurrence with genuine
+-- @System.Numerics.BigInteger@ accumulation (@BigInteger.Add@ per step,
+-- masked at the end, converted back to @int64@), distinguishing it from
+-- the @int64@ cell, while the native oracle beside it uses the genuine
+-- unbounded-@Integer@ recurrence from the suite source. Every
+-- intermediate value and the masked result fit in 64 bits, so the numeric
+-- result is identical across all three.
 -- ---------------------------------------------------------------------------
 
 -- | Shared @Run@ body for both tail-sum variants.
@@ -414,6 +418,63 @@ tailSum64Kernel =
   mkKernel "tail-sum" "int64" "live-tail-sum-int64" "1784293664\n"
     [tailSumRunMethod] [] tailSum64Native
 
+-- | @[System.Runtime.Numerics]System.Numerics.BigInteger@.
+tailSumBiRef :: CilTypeRef
+tailSumBiRef = net10Ref "System.Runtime.Numerics" "System.Numerics" "BigInteger"
+
+-- | @BigInteger.get_Zero() -> BigInteger@.
+tailSumBiZeroSite :: CallSite
+tailSumBiZeroSite = CallSite tailSumBiRef "get_Zero" False [] (TValueType tailSumBiRef) []
+
+-- | @BigInteger.op_Implicit(int64) -> BigInteger@.
+tailSumBiFromI8Site :: CallSite
+tailSumBiFromI8Site = CallSite tailSumBiRef "op_Implicit" False [] (TValueType tailSumBiRef) [TInt64]
+
+-- | @BigInteger.Add(BigInteger, BigInteger) -> BigInteger@.
+tailSumBiAddSite :: CallSite
+tailSumBiAddSite =
+  CallSite tailSumBiRef "Add" False [] (TValueType tailSumBiRef)
+    [TValueType tailSumBiRef, TValueType tailSumBiRef]
+
+-- | @BigInteger.op_BitwiseAnd(BigInteger, BigInteger) -> BigInteger@.
+tailSumBiAndSite :: CallSite
+tailSumBiAndSite =
+  CallSite tailSumBiRef "op_BitwiseAnd" False [] (TValueType tailSumBiRef)
+    [TValueType tailSumBiRef, TValueType tailSumBiRef]
+
+-- | @BigInteger.op_Explicit(BigInteger) -> int64@.
+tailSumBiToI8Site :: CallSite
+tailSumBiToI8Site = CallSite tailSumBiRef "op_Explicit" False [] TInt64 [TValueType tailSumBiRef]
+
+-- | @Run@ for the integer-tail variant: the same @(i xor seed)@
+-- recurrence accumulated with genuine @BigInteger.Add@ (seed 1),
+-- masked to 31 bits at the end via @op_BitwiseAnd@ and converted back
+-- with @op_Explicit@. Locals: @acc@ (0, BigInteger), @i@ (1, int64).
+tailSumBigIntRunMethod :: CilMethod
+tailSumBigIntRunMethod =
+  staticMethod "Run" TInt64 []
+    [ CilLocal (TValueType tailSumBiRef) False
+    , CilLocal TInt64 False
+    ]
+    [ ICall tailSumBiZeroSite, IStLoc 0
+    , ILdcI8 1, IStLoc 1
+    , ILabel (Label "tsb-loop")
+    , ILdLoc 1, ILdcI8 1000000, ICgt, IBrTrue (Label "tsb-done")
+    , ILdLoc 0
+    , ILdLoc 1, ILdcI8 1, IXor
+    , ICall tailSumBiFromI8Site
+    , ICall tailSumBiAddSite
+    , IStLoc 0
+    , ILdLoc 1, ILdcI8 1, IAdd, IStLoc 1
+    , IBr (Label "tsb-loop")
+    , ILabel (Label "tsb-done")
+    , ILdLoc 0
+    , ILdcI8 2147483647, ICall tailSumBiFromI8Site
+    , ICall tailSumBiAndSite
+    , ICall tailSumBiToI8Site
+    , IRet
+    ]
+
 tailSumIntegerNative :: String
 tailSumIntegerNative = unlines
   [ "run :: Int64"
@@ -434,7 +495,7 @@ tailSumIntegerNative = unlines
 tailSumIntegerKernel :: RealKernel
 tailSumIntegerKernel =
   mkKernel "tail-sum" "integer-tail" "live-tail-sum-integer-tail" "1784293664\n"
-    [tailSumRunMethod] [] tailSumIntegerNative
+    [tailSumBigIntRunMethod] [] tailSumIntegerNative
 
 -- ---------------------------------------------------------------------------
 -- higher-order-pap/fusion: direct inline application of

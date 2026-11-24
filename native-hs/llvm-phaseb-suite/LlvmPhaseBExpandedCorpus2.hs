@@ -17,7 +17,11 @@ import LlvmBitcodeAst
   , LlvmType (TyFun, TyStruct)
   , LlvmValue
   )
-import LlvmPhaseBExpandedCorpus (BenchCell (..))
+import LlvmPhaseBExpandedCorpus
+  ( BenchCell (..)
+  , mustRes
+  , timedOracleFooter
+  )
 import LlvmPhaseBExpandedEmitter
   ( B
   , GotEntry (..)
@@ -48,7 +52,7 @@ import LlvmPhaseBExpandedEmitter
   , memcmpDecl
   , memcpyDecl
   , mkGhcModule
-  , mkMain
+  , mkTimedMain
   , mul64
   , printI64Ln
   , printNewline
@@ -250,9 +254,10 @@ mul128 a b = do
   m1 <- add64 t2 c2v
   return (m1, m0)
 
--- | Main for two value-returning entries: direct/direct/GOT/GOT prints.
-mainTwo :: String -> String -> LlvmFunc
-mainTwo e1 e2 = mkMain $ do
+-- | Oracle body for two value-returning entries:
+-- direct\/direct\/GOT\/GOT prints (canonical output, both modes).
+mainTwoOracle :: String -> String -> B ()
+mainTwoOracle e1 e2 = do
   m1 <- callGlobal e1 CCFast
     (TyFun i64 [i64, i64, i64] False) [c64 1, c64 0, c64 0]
   case m1 of
@@ -275,12 +280,23 @@ mainTwo e1 e2 = mkMain $ do
     Nothing -> printI64Ln (c64 0)
   return ()
 
--- | Main for printing entries: direct call then GOT-indirect call.
-mainPrint :: String -> Integer -> LlvmFunc
-mainPrint e slot = mkMain $ do
+-- | Timed main for two value-returning entries.
+mainTwoTimed :: String -> String -> (LlvmValue -> B LlvmValue) -> LlvmFunc
+mainTwoTimed e1 e2 timed = mkTimedMain (mainTwoOracle e1 e2) timed 1
+
+-- | Oracle body for printing entries: direct call then GOT-indirect
+-- call (canonical output, both modes).
+mainPrintOracle :: String -> Integer -> B ()
+mainPrintOracle e slot = do
   _ <- callGlobal e CCFast (TyFun i64 [] False) []
   _ <- callGot 2 (c32 slot) CCFast (TyFun i64 [] False) []
   return ()
+
+-- | Timed main for printing entries over a print-free compute action.
+mainPrintTimed :: String -> Integer -> (LlvmValue -> B LlvmValue)
+               -> Integer -> LlvmFunc
+mainPrintTimed e slot timed inner =
+  mkTimedMain (mainPrintOracle e slot) timed inner
 
 -- ---------------------------------------------------------------------------
 -- * Cells 13-14: carry-overflow, integer-divmod
@@ -298,6 +314,12 @@ carryCnt13 =
     (defSpec "carryloop_cnt" i64 [(i64, []), (i64, []), (i64, [])])
     (carryLoopBody "carryloop_cnt" 2)
 
+-- | Timed unit for the carry\/divmod pair loops: identical trip
+-- count, the seed flows through both accumulators.
+pairTimed :: String -> LlvmValue -> B LlvmValue
+pairTimed e s = mustRes <$>
+  callGlobal e CCFast (TyFun i64 [i64, i64, i64] False) [c64 1, s, s]
+
 cell13 :: BenchCell
 cell13 = BenchCell
   { bcBench = "carry-overflow"
@@ -305,6 +327,8 @@ cell13 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "loop13 :: Word64 -> Word64 -> Word64 -> (Word64, Word64)"
       , "loop13 i acc cnt"
       , "  | i > 10000000 = (acc, cnt)"
@@ -314,19 +338,26 @@ cell13 = BenchCell
       , "          s2 = 18446744073709551609 + i"
       , "          o2 = if s2 < 18446744073709551609 then 1 else 0"
       , "      in loop13 (i + 1) (acc + s1 + s2) (cnt + o1 + o2)"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  let (acc, cnt) = loop13 1 0 0"
       , "  print (fromIntegral acc :: Int)"
       , "  print (fromIntegral cnt :: Int)"
       , "  print (fromIntegral acc :: Int)"
       , "  print (fromIntegral cnt :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  let (acc, cnt) = loop13 1 (fromIntegral salt) (fromIntegral salt)"
+      , "  in return $! (fromIntegral acc + fromIntegral cnt)"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "carry-overflow/default"
       [ GotEntry "carryloop_acc" carryAcc13 (13, 0, 130, 1300)
       , GotEntry "carryloop_cnt" carryCnt13 (13, 1, 131, 1301)
       ]
-      [mainTwo "carryloop_acc" "carryloop_cnt"]
+      [mainTwoTimed "carryloop_acc" "carryloop_cnt"
+        (pairTimed "carryloop_acc")]
       []
       [saddOvDecl, uaddOvDecl]
   }
@@ -349,6 +380,8 @@ cell14 = BenchCell
   , bcVariant = "default"
   , bcOracle = unlines
       [ "module Main (main) where"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "loop14 :: Int -> Int -> Int -> (Int, Int)"
       , "loop14 i acc ok"
       , "  | i > 5000000 = (acc, ok)"
@@ -359,19 +392,26 @@ cell14 = BenchCell
       , "          r = a `mod` b"
       , "          ok1 = if q * b + r == a then ok + 1 else ok"
       , "      in loop14 (i + 1) (acc + q + r) ok1"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  let (acc, ok) = loop14 1 0 0"
       , "  print acc"
       , "  print ok"
       , "  print acc"
       , "  print ok"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  let (acc, ok) = loop14 1 salt salt"
+      , "  in return $! (acc + ok)"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "integer-divmod/default"
       [ GotEntry "divloop_acc" divAcc14 (14, 0, 140, 1400)
       , GotEntry "divloop_ok" divOk14 (14, 1, 141, 1401)
       ]
-      [mainTwo "divloop_acc" "divloop_ok"]
+      [mainTwoTimed "divloop_acc" "divloop_ok"
+        (pairTimed "divloop_acc")]
       []
       []
   }
@@ -426,6 +466,39 @@ kernel15 = buildFunc (defSpec "baceq" i64 []) $ do
         Nothing -> retV i64 (c64 0)
     Nothing -> retV i64 (c64 0)
 
+-- | Print-free timed compute for cell 15: fill, two compares with the
+-- mid-loop corruption, checksum. Memory traffic defeats folding.
+timed15 :: LlvmFunc
+timed15 = buildFunc (defSpec "baceq_timed" i64 [(i64, [])]) $ do
+  a <- allocaArray 4096
+  b <- allocaArray 4096
+  _ <- callGlobal "baceq_fillcopy" CCFast
+    (TyFun i64 [i64, ptr, ptr] False) [c64 0, a, b]
+  mm1 <- callGlobal "memcmp" CCC
+    (TyFun i32 [ptr, ptr, i64] False) [a, b, c64 32768]
+  case mm1 of
+    Just m1 -> do
+      nz1 <- icmp32 ICmpNe (val m1) (c32 0)
+      e1 <- select64 nz1 (c64 0) (c64 1)
+      pc <- gepArray 4096 a (c64 7)
+      store64 (c64 12345) pc
+      mm2 <- callGlobal "memcmp" CCC
+        (TyFun i32 [ptr, ptr, i64] False) [a, b, c64 32768]
+      case mm2 of
+        Just m2 -> do
+          nz2 <- icmp32 ICmpNe (val m2) (c32 0)
+          e2 <- select64 nz2 (c64 0) (c64 1)
+          ms <- callGlobal "baceq_sum" CCFast
+            (TyFun i64 [i64, i64, ptr] False) [c64 0, c64 0, a]
+          case ms of
+            Just s -> do
+              t <- add64 e1 e2
+              r <- add64 t (val s)
+              retV i64 r
+            Nothing -> unreachable
+        Nothing -> unreachable
+    Nothing -> unreachable
+
 cell15 :: BenchCell
 cell15 = BenchCell
   { bcBench = "bytearray-compare-copy"
@@ -433,6 +506,8 @@ cell15 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "pat15 :: Word64 -> Word64"
       , "pat15 i = i * 2654435761"
       , "buf15 :: [Word64]"
@@ -441,20 +516,33 @@ cell15 = BenchCell
       , "corrupt15 = take 7 buf15 ++ [12345] ++ drop 8 buf15"
       , "chk15 :: Word64"
       , "chk15 = sum corrupt15"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  print (1 :: Int)"
       , "  print (0 :: Int)"
       , "  print (fromIntegral chk15 :: Int)"
       , "  print (1 :: Int)"
       , "  print (0 :: Int)"
       , "  print (fromIntegral chk15 :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = return $! fromIntegral (chk (fromIntegral salt))"
+      , "  where"
+      , "    buf = map pat15 [0 .. 4095]"
+      , "    chk s = sum (take 7 buf ++ [12345 + s] ++ drop 8 buf)"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bytearray-compare-copy/eq"
       [ GotEntry "baceq_fillcopy" fill15 (15, 0, 150, 1500)
       , GotEntry "baceq" kernel15 (15, 1, 151, 1501)
       ]
-      [mainPrint "baceq" 1, sum15]
+      [ mainPrintTimed "baceq" 1
+          (\s -> mustRes <$>
+            callGlobal "baceq_timed" CCFast (TyFun i64 [i64] False) [s])
+          10
+      , sum15
+      , timed15
+      ]
       []
       [memcmpDecl]
   }
@@ -519,6 +607,29 @@ kernel16 = buildFunc (defSpec "bafirst" i64 []) $ do
         Nothing -> retV i64 (c64 0)
     Nothing -> retV i64 (c64 0)
 
+-- | Print-free timed compute for cell 16: fill, first-diff search,
+-- checksum.
+timed16 :: LlvmFunc
+timed16 = buildFunc (defSpec "bafirst_timed" i64 [(i64, [])]) $ do
+  a <- allocaArray 4096
+  b <- allocaArray 4096
+  _ <- callGlobal "bafirst_fillcopy" CCFast
+    (TyFun i64 [i64, ptr, ptr] False) [c64 0, a, b]
+  pc <- gepArray 4096 a (c64 1234)
+  store64 (c64 999) pc
+  mf <- callGlobal "bafirst_find" CCFast
+    (TyFun i64 [i64, ptr, ptr] False) [c64 0, a, b]
+  case mf of
+    Just f -> do
+      ms <- callGlobal "bafirst_sum" CCFast
+        (TyFun i64 [i64, i64, ptr] False) [c64 0, c64 0, a]
+      case ms of
+        Just s -> do
+          r <- add64 (val f) (val s)
+          retV i64 r
+        Nothing -> unreachable
+    Nothing -> unreachable
+
 cell16 :: BenchCell
 cell16 = BenchCell
   { bcBench = "bytearray-compare-copy"
@@ -526,6 +637,8 @@ cell16 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "pat16 :: Word64 -> Word64"
       , "pat16 i = i * 2654435761"
       , "buf16 :: [Word64]"
@@ -536,18 +649,34 @@ cell16 = BenchCell
       , "first16 = head [i | (i, x, y) <- zip3 [0 ..] buf16 corrupt16, x /= y]"
       , "chk16 :: Word64"
       , "chk16 = sum corrupt16"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  print first16"
       , "  print (fromIntegral chk16 :: Int)"
       , "  print first16"
       , "  print (fromIntegral chk16 :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = return $! (fromIntegral f + fromIntegral c)"
+      , "  where"
+      , "    buf = map pat16 [0 .. 4095]"
+      , "    cor = take 1234 buf ++ [999 + fromIntegral salt] ++ drop 1235 buf"
+      , "    f = head [i | (i, x, y) <- zip3 [0 ..] buf cor, x /= y]"
+      , "    c = sum cor"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bytearray-compare-copy/first-diff"
       [ GotEntry "bafirst_fillcopy" fill16 (16, 0, 160, 1600)
       , GotEntry "bafirst" kernel16 (16, 1, 161, 1601)
       ]
-      [mainPrint "bafirst" 1, find16, sum16]
+      [ mainPrintTimed "bafirst" 1
+          (\s -> mustRes <$>
+            callGlobal "bafirst_timed" CCFast (TyFun i64 [i64] False) [s])
+          10
+      , find16
+      , sum16
+      , timed16
+      ]
       []
       []
   }
@@ -612,6 +741,29 @@ kernel17 = buildFunc (defSpec "blast" i64 []) $ do
         Nothing -> retV i64 (c64 0)
     Nothing -> retV i64 (c64 0)
 
+-- | Print-free timed compute for cell 17: fill, last-diff search,
+-- checksum.
+timed17 :: LlvmFunc
+timed17 = buildFunc (defSpec "blast_timed" i64 [(i64, [])]) $ do
+  a <- allocaArray 4096
+  b <- allocaArray 4096
+  _ <- callGlobal "blast_fillcopy" CCFast
+    (TyFun i64 [i64, ptr, ptr] False) [c64 0, a, b]
+  pc <- gepArray 4096 a (c64 3000)
+  store64 (c64 777) pc
+  mf <- callGlobal "blast_find" CCFast
+    (TyFun i64 [i64, ptr, ptr] False) [c64 4095, a, b]
+  case mf of
+    Just f -> do
+      ms <- callGlobal "blast_sum" CCFast
+        (TyFun i64 [i64, i64, ptr] False) [c64 0, c64 0, a]
+      case ms of
+        Just s -> do
+          r <- add64 (val f) (val s)
+          retV i64 r
+        Nothing -> unreachable
+    Nothing -> unreachable
+
 cell17 :: BenchCell
 cell17 = BenchCell
   { bcBench = "bytearray-compare-copy"
@@ -619,6 +771,8 @@ cell17 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "pat17 :: Word64 -> Word64"
       , "pat17 i = i * 2654435761"
       , "buf17 :: [Word64]"
@@ -629,18 +783,34 @@ cell17 = BenchCell
       , "last17 = last [i | (i, x, y) <- zip3 [0 ..] buf17 corrupt17, x /= y]"
       , "chk17 :: Word64"
       , "chk17 = sum corrupt17"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  print last17"
       , "  print (fromIntegral chk17 :: Int)"
       , "  print last17"
       , "  print (fromIntegral chk17 :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = return $! (fromIntegral f + fromIntegral c)"
+      , "  where"
+      , "    buf = map pat17 [0 .. 4095]"
+      , "    cor = take 3000 buf ++ [777 + fromIntegral salt] ++ drop 3001 buf"
+      , "    f = last [i | (i, x, y) <- zip3 [0 ..] buf cor, x /= y]"
+      , "    c = sum cor"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bytearray-compare-copy/last-diff"
       [ GotEntry "blast_fillcopy" fill17 (17, 0, 170, 1700)
       , GotEntry "blast" kernel17 (17, 1, 171, 1701)
       ]
-      [mainPrint "blast" 1, find17, sum17]
+      [ mainPrintTimed "blast" 1
+          (\s -> mustRes <$>
+            callGlobal "blast_timed" CCFast (TyFun i64 [i64] False) [s])
+          10
+      , find17
+      , sum17
+      , timed17
+      ]
       []
       []
   }
@@ -680,6 +850,23 @@ kernel18 = buildFunc (defSpec "bacopy" i64 []) $ do
       retV i64 (c64 0)
     Nothing -> retV i64 (c64 0)
 
+-- | Print-free timed compute for cell 18: fill, 32 KiB copy,
+-- checksum.
+timed18 :: LlvmFunc
+timed18 = buildFunc (defSpec "bacopy_timed" i64 [(i64, [])]) $ do
+  a <- allocaArray 4096
+  b <- allocaArray 4096
+  _ <- callGlobal "bacopy_fill" CCFast
+    (TyFun i64 [i64, ptr, ptr] False) [c64 0, a, b]
+  _ <- callGlobal "llvm.memcpy.p0.p0.i64" CCC
+    (TyFun voidTy [ptr, ptr, i64, i1] False)
+    [a, b, c64 32768, c1 False]
+  ms <- callGlobal "bacopy_sum" CCFast
+    (TyFun i64 [i64, i64, ptr] False) [c64 0, c64 0, a]
+  case ms of
+    Just s -> retV i64 (val s)
+    Nothing -> unreachable
+
 cell18 :: BenchCell
 cell18 = BenchCell
   { bcBench = "bytearray-compare-copy"
@@ -687,22 +874,35 @@ cell18 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "pat18 :: Word64 -> Word64"
       , "pat18 i = i * 2654435761"
       , "buf18 :: [Word64]"
       , "buf18 = map pat18 [0 .. 4095]"
       , "chk18 :: Word64"
       , "chk18 = sum buf18"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  print (fromIntegral chk18 :: Int)"
       , "  print (fromIntegral chk18 :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  return $! fromIntegral (sum (map (pat18 . (+ fromIntegral salt)) [0 .. 4095]))"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bytearray-compare-copy/copy"
       [ GotEntry "bacopy_fill" fill18 (18, 0, 180, 1800)
       , GotEntry "bacopy" kernel18 (18, 1, 181, 1801)
       ]
-      [mainPrint "bacopy" 1, sum18]
+      [ mainPrintTimed "bacopy" 1
+          (\s -> mustRes <$>
+            callGlobal "bacopy_timed" CCFast (TyFun i64 [i64] False) [s])
+          10
+      , sum18
+      , timed18
+      ]
       []
       [memcpyDecl]
   }
@@ -762,6 +962,30 @@ kernel19 = buildFunc (defSpec "bascan" i64 []) $ do
         Nothing -> retV i64 (c64 0)
     Nothing -> retV i64 (c64 0)
 
+-- | Print-free timed compute for cell 19: fill, strided scan, 32 KiB
+-- copy, checksum.
+timed19 :: LlvmFunc
+timed19 = buildFunc (defSpec "bascan_timed" i64 [(i64, [])]) $ do
+  a <- allocaArray 4096
+  b <- allocaArray 4096
+  _ <- callGlobal "bascan_fillcopy" CCFast
+    (TyFun i64 [i64, ptr, ptr] False) [c64 0, a, b]
+  mg <- callGlobal "bascan_scan" CCFast
+    (TyFun i64 [i64, i64, ptr] False) [c64 0, c64 0, a]
+  case mg of
+    Just g -> do
+      _ <- callGlobal "llvm.memcpy.p0.p0.i64" CCC
+        (TyFun voidTy [ptr, ptr, i64, i1] False)
+        [a, b, c64 32768, c1 False]
+      ms <- callGlobal "bascan_sum" CCFast
+        (TyFun i64 [i64, i64, ptr] False) [c64 0, c64 0, a]
+      case ms of
+        Just s -> do
+          r <- add64 (val g) (val s)
+          retV i64 r
+        Nothing -> unreachable
+    Nothing -> unreachable
+
 cell19 :: BenchCell
 cell19 = BenchCell
   { bcBench = "addr-scan-copy"
@@ -769,6 +993,8 @@ cell19 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "pat19 :: Word64 -> Word64"
       , "pat19 i = i * 2654435761"
       , "buf19 :: [Word64]"
@@ -777,18 +1003,33 @@ cell19 = BenchCell
       , "strided19 = sum [w | (i, w) <- zip [0 ..] buf19, i `mod` (8 :: Integer) == 0]"
       , "chk19 :: Word64"
       , "chk19 = sum buf19"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  print (fromIntegral strided19 :: Int)"
       , "  print (fromIntegral chk19 :: Int)"
       , "  print (fromIntegral strided19 :: Int)"
       , "  print (fromIntegral chk19 :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = return $! (fromIntegral s + fromIntegral c)"
+      , "  where"
+      , "    buf = map (pat19 . (+ fromIntegral salt)) [0 .. 4095]"
+      , "    s = sum [w | (i, w) <- zip [0 ..] buf, i `mod` (8 :: Integer) == 0]"
+      , "    c = sum buf"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "addr-scan-copy/default"
       [ GotEntry "bascan_fillcopy" fill19 (19, 0, 190, 1900)
       , GotEntry "bascan" kernel19 (19, 1, 191, 1901)
       ]
-      [mainPrint "bascan" 1, scan19, sum19]
+      [ mainPrintTimed "bascan" 1
+          (\s -> mustRes <$>
+            callGlobal "bascan_timed" CCFast (TyFun i64 [i64] False) [s])
+          10
+      , scan19
+      , sum19
+      , timed19
+      ]
       []
       [memcpyDecl]
   }
@@ -797,50 +1038,103 @@ cell19 = BenchCell
 -- * Cells 20-21: bignum-arith-show (arith, show)
 -- ---------------------------------------------------------------------------
 
+-- | Genuine 4-limb bignum step: @bigarith_loop i state@ loads the
+-- four limbs from the @[4 x i64]@ state array, advances the wrapping
+-- multiply-add recurrence, and stores the limbs back. Multi-limb array
+-- traffic (not scalar SSA) so the compute cannot constant-fold once
+-- the limbs are seed-derived.
 loop20 :: LlvmFunc
 loop20 = buildFunc
-  (defSpec "bigarith_loop" i64
-    [(i64, []), (i64, []), (i64, []), (i64, []), (i64, [])]) $ do
+  (defSpec "bigarith_loop" i64 [(i64, []), (ptr, [])]) $ do
     done <- icmp64 ICmpEq (arg 0) (c64 5000000)
     condBrTo done "done" "step"
     startBlock "done"
-    printI64Ln (arg 1)
-    printI64Ln (arg 2)
-    printI64Ln (arg 3)
-    printI64Ln (arg 4)
     retV i64 (c64 0)
     startBlock "step"
-    n0 <- add64 (arg 1) (arg 2)
-    n1 <- add64 (arg 2) (arg 3)
-    n2 <- add64 (arg 3) (arg 4)
-    n3 <- add64 (arg 4) n0
+    p0 <- gepArray 4 (arg 1) (c64 0)
+    l0 <- load64 p0
+    p1 <- gepArray 4 (arg 1) (c64 1)
+    l1 <- load64 p1
+    p2 <- gepArray 4 (arg 1) (c64 2)
+    l2 <- load64 p2
+    p3 <- gepArray 4 (arg 1) (c64 3)
+    l3 <- load64 p3
+    n0 <- add64 l0 l1
+    n1 <- add64 l1 l2
+    n2 <- add64 l2 l3
+    n3 <- add64 l3 n0
     m0 <- mul64 n0 (c64 3)
     m1 <- mul64 n1 (c64 5)
     m2 <- mul64 n2 (c64 7)
     m3 <- mul64 n3 (c64 11)
+    store64 m0 p0
+    store64 m1 p1
+    store64 m2 p2
+    store64 m3 p3
     iArith <- add64 (arg 0) (c64 1)
     mr <- callMustTail "bigarith_loop" CCFast
-      (TyFun i64 [i64, i64, i64, i64, i64] False) [iArith, m0, m1, m2, m3]
+      (TyFun i64 [i64, ptr] False) [iArith, arg 1]
     case mr of
       Just r -> retV i64 (val r)
       Nothing -> unreachable
 
+-- | Initialize a fresh 4-limb state array (1, 2, 3, 4) plus @s@.
+initLimbs20 :: LlvmValue -> LlvmValue -> B ()
+initLimbs20 st s = do
+  p0 <- gepArray 4 st (c64 0)
+  l0 <- add64 (c64 1) s
+  store64 l0 p0
+  p1 <- gepArray 4 st (c64 1)
+  l1 <- add64 (c64 2) s
+  store64 l1 p1
+  p2 <- gepArray 4 st (c64 2)
+  l2 <- add64 (c64 3) s
+  store64 l2 p2
+  p3 <- gepArray 4 st (c64 3)
+  l3 <- add64 (c64 4) s
+  store64 l3 p3
+
+-- | Print the four limbs of a state array.
+printLimbs20 :: LlvmValue -> B ()
+printLimbs20 st = do
+  p0 <- gepArray 4 st (c64 0)
+  printI64Ln =<< load64 p0
+  p1 <- gepArray 4 st (c64 1)
+  printI64Ln =<< load64 p1
+  p2 <- gepArray 4 st (c64 2)
+  printI64Ln =<< load64 p2
+  p3 <- gepArray 4 st (c64 3)
+  printI64Ln =<< load64 p3
+
 top20 :: LlvmFunc
 top20 = buildFunc (defSpec "bigarith" i64 []) $ do
-  mr <- callGlobal "bigarith_loop" CCFast
-    (TyFun i64 [i64, i64, i64, i64, i64] False)
-    [c64 0, c64 1, c64 2, c64 3, c64 4]
-  case mr of
-    Just r -> retV i64 (val r)
-    Nothing -> retV i64 (c64 0)
-
-main20 :: LlvmFunc
-main20 = mkMain $ do
+  st <- allocaArray 4
+  initLimbs20 st (c64 0)
   _ <- callGlobal "bigarith_loop" CCFast
-    (TyFun i64 [i64, i64, i64, i64, i64] False)
-    [c64 0, c64 1, c64 2, c64 3, c64 4]
+    (TyFun i64 [i64, ptr] False) [c64 0, st]
+  printLimbs20 st
+  retV i64 (c64 0)
+
+main20Oracle :: B ()
+main20Oracle = do
+  st <- allocaArray 4
+  initLimbs20 st (c64 0)
+  _ <- callGlobal "bigarith_loop" CCFast
+    (TyFun i64 [i64, ptr] False) [c64 0, st]
+  printLimbs20 st
   _ <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
   return ()
+
+-- | Timed unit: fresh seeded 4-limb array, full 5M-iteration run, fold
+-- limb 0 into the result. Identical trip count to the oracle run.
+timed20 :: LlvmValue -> B LlvmValue
+timed20 s = do
+  st <- allocaArray 4
+  initLimbs20 st s
+  _ <- callGlobal "bigarith_loop" CCFast
+    (TyFun i64 [i64, ptr] False) [c64 0, st]
+  p0 <- gepArray 4 st (c64 0)
+  load64 p0
 
 cell20 :: BenchCell
 cell20 = BenchCell
@@ -849,6 +1143,8 @@ cell20 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "loop20 :: Word64 -> Word64 -> Word64 -> Word64 -> Word64"
       , "  -> (Word64, Word64, Word64, Word64)"
       , "loop20 i l0 l1 l2 l3"
@@ -859,18 +1155,25 @@ cell20 = BenchCell
       , "          a2 = l2 + l3"
       , "          a3 = l3 + a0"
       , "      in loop20 (i + 1) (a0 * 3) (a1 * 5) (a2 * 7) (a3 * 11)"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  let (l0, l1, l2, l3) = loop20 0 1 2 3 4"
       , "      outs = map (fromIntegral :: Word64 -> Int) [l0, l1, l2, l3]"
       , "  mapM_ print outs"
       , "  mapM_ print outs"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  let s = fromIntegral salt"
+      , "      (l0, l1, l2, l3) = loop20 0 (1 + s) (2 + s) (3 + s) (4 + s)"
+      , "  in return $! (fromIntegral l0 + fromIntegral l1 + fromIntegral l2 + fromIntegral l3)"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bignum-arith-show/arith"
       [ GotEntry "bigarith_loop" loop20 (20, 0, 200, 2000)
       , GotEntry "bigarith" top20 (20, 1, 201, 2001)
       ]
-      [main20]
+      [mkTimedMain main20Oracle timed20 1]
       []
       []
   }
@@ -899,66 +1202,126 @@ hexLimb21 = buildFunc
       Just r -> retV i64 (val r)
       Nothing -> unreachable
 
+-- | Genuine 256-bit bignum step: @bigshow_loop i state@ advances the
+-- two 128-bit multiply-accumulate chains over a @[6 x i64]@ state
+-- array @[a0, a1, r0, r1, r2, r3]@. Multi-limb array traffic (not
+-- scalar SSA) so the compute cannot constant-fold once the inputs are
+-- seed-derived.
 loop21 :: LlvmFunc
 loop21 = buildFunc
-  (defSpec "bigshow_loop" i64
-    [(i64, []), (i64, []), (i64, []), (i64, []), (i64, []), (i64, []), (i64, [])]) $ do
+  (defSpec "bigshow_loop" i64 [(i64, []), (ptr, [])]) $ do
     done <- icmp64 ICmpEq (arg 0) (c64 2000000)
     condBrTo done "done" "step"
     startBlock "done"
-    _ <- callGlobal "hexlimb" CCFast
-      (TyFun i64 [i64, i64] False) [arg 6, c64 15]
-    putcharCall (c32 45)
-    _ <- callGlobal "hexlimb" CCFast
-      (TyFun i64 [i64, i64] False) [arg 5, c64 15]
-    putcharCall (c32 45)
-    _ <- callGlobal "hexlimb" CCFast
-      (TyFun i64 [i64, i64] False) [arg 4, c64 15]
-    putcharCall (c32 45)
-    _ <- callGlobal "hexlimb" CCFast
-      (TyFun i64 [i64, i64] False) [arg 3, c64 15]
-    printNewline
     retV i64 (c64 0)
     startBlock "step"
-    mres <- mul128 (arg 1) (c64 1442695040888963407)
+    pa0 <- gepArray 6 (arg 1) (c64 0)
+    a0 <- load64 pa0
+    pa1 <- gepArray 6 (arg 1) (c64 1)
+    a1 <- load64 pa1
+    pr0 <- gepArray 6 (arg 1) (c64 2)
+    r0 <- load64 pr0
+    pr1 <- gepArray 6 (arg 1) (c64 3)
+    r1 <- load64 pr1
+    pr2 <- gepArray 6 (arg 1) (c64 4)
+    r2 <- load64 pr2
+    pr3 <- gepArray 6 (arg 1) (c64 5)
+    r3 <- load64 pr3
+    mres <- mul128 a0 (c64 1442695040888963407)
     case mres of
       (m1, m0) -> do
-        nres <- mul128 (arg 2) (c64 3242171522198986857)
+        nres <- mul128 a1 (c64 3242171522198986857)
         case nres of
           (n1, n0) -> do
-            r0n <- add64 (arg 3) m0
-            r1n <- add64 (arg 4) m1
-            r2n <- add64 (arg 5) n0
-            r3n <- add64 (arg 6) n1
-            a0n <- add64 (arg 1) (c64 1)
+            r0n <- add64 r0 m0
+            r1n <- add64 r1 m1
+            r2n <- add64 r2 n0
+            r3n <- add64 r3 n1
+            a0n <- add64 a0 (c64 1)
+            store64 a0n pa0
+            store64 r0n pr0
+            store64 r1n pr1
+            store64 r2n pr2
+            store64 r3n pr3
             iShow <- add64 (arg 0) (c64 1)
             mr <- callMustTail "bigshow_loop" CCFast
-              (TyFun i64 [i64, i64, i64, i64, i64, i64, i64] False)
-              [iShow, a0n, arg 2, r0n, r1n, r2n, r3n]
+              (TyFun i64 [i64, ptr] False) [iShow, arg 1]
             case mr of
               Just r -> retV i64 (val r)
               Nothing -> unreachable
 
+-- | Initialize a fresh 6-limb show state (canonical RNG seeds plus
+-- @s@ on every lane).
+initLimbs21 :: LlvmValue -> LlvmValue -> B ()
+initLimbs21 st s = do
+  p0 <- gepArray 6 st (c64 0)
+  a0 <- add64 (c64 6364136223846793005) s
+  store64 a0 p0
+  p1 <- gepArray 6 st (c64 1)
+  a1 <- add64 (c64 2862933555777941757) s
+  store64 a1 p1
+  p2 <- gepArray 6 st (c64 2)
+  store64 s p2
+  p3 <- gepArray 6 st (c64 3)
+  store64 s p3
+  p4 <- gepArray 6 st (c64 4)
+  store64 s p4
+  p5 <- gepArray 6 st (c64 5)
+  store64 s p5
+
+-- | Print the accumulated 256-bit value big-endian (r3-r2-r1-r0).
+printHex21 :: LlvmValue -> B ()
+printHex21 st = do
+  p5 <- gepArray 6 st (c64 5)
+  l5 <- load64 p5
+  _ <- callGlobal "hexlimb" CCFast
+    (TyFun i64 [i64, i64] False) [l5, c64 15]
+  putcharCall (c32 45)
+  p4 <- gepArray 6 st (c64 4)
+  l4 <- load64 p4
+  _ <- callGlobal "hexlimb" CCFast
+    (TyFun i64 [i64, i64] False) [l4, c64 15]
+  putcharCall (c32 45)
+  p3 <- gepArray 6 st (c64 3)
+  l3 <- load64 p3
+  _ <- callGlobal "hexlimb" CCFast
+    (TyFun i64 [i64, i64] False) [l3, c64 15]
+  putcharCall (c32 45)
+  p2 <- gepArray 6 st (c64 2)
+  l2 <- load64 p2
+  _ <- callGlobal "hexlimb" CCFast
+    (TyFun i64 [i64, i64] False) [l2, c64 15]
+  printNewline
+
 top21 :: LlvmFunc
 top21 = buildFunc (defSpec "bigshow" i64 []) $ do
-  mr <- callGlobal "bigshow_loop" CCFast
-    (TyFun i64 [i64, i64, i64, i64, i64, i64, i64] False)
-    [c64 0, c64 6364136223846793005, c64 2862933555777941757
-    , c64 0, c64 0, c64 0, c64 0
-    ]
-  case mr of
-    Just r -> retV i64 (val r)
-    Nothing -> retV i64 (c64 0)
-
-main21 :: LlvmFunc
-main21 = mkMain $ do
+  st <- allocaArray 6
+  initLimbs21 st (c64 0)
   _ <- callGlobal "bigshow_loop" CCFast
-    (TyFun i64 [i64, i64, i64, i64, i64, i64, i64] False)
-    [c64 0, c64 6364136223846793005, c64 2862933555777941757
-    , c64 0, c64 0, c64 0, c64 0
-    ]
+    (TyFun i64 [i64, ptr] False) [c64 0, st]
+  printHex21 st
+  retV i64 (c64 0)
+
+main21Oracle :: B ()
+main21Oracle = do
+  st <- allocaArray 6
+  initLimbs21 st (c64 0)
+  _ <- callGlobal "bigshow_loop" CCFast
+    (TyFun i64 [i64, ptr] False) [c64 0, st]
+  printHex21 st
   _ <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
   return ()
+
+-- | Timed unit: fresh seeded 6-limb array, full 2M-iteration run, fold
+-- limb 0 into the result. Identical trip count to the oracle run.
+timed21 :: LlvmValue -> B LlvmValue
+timed21 s = do
+  st <- allocaArray 6
+  initLimbs21 st s
+  _ <- callGlobal "bigshow_loop" CCFast
+    (TyFun i64 [i64, ptr] False) [c64 0, st]
+  p2 <- gepArray 6 st (c64 2)
+  load64 p2
 
 cell21 :: BenchCell
 cell21 = BenchCell
@@ -968,7 +1331,9 @@ cell21 = BenchCell
       [ "module Main (main) where"
       , "import Data.Bits (shiftL, shiftR, (.&.))"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
       , "import Numeric (showHex)"
+      , "import System.Environment (getArgs)"
       , "mul21 :: Word64 -> Word64 -> (Word64, Word64)"
       , "mul21 a b ="
       , "  let alo = a .&. 4294967295"
@@ -998,17 +1363,24 @@ cell21 = BenchCell
       , "hex21 :: Word64 -> Word64 -> Word64 -> Word64 -> String"
       , "hex21 w3 w2 w1 w0 = pad21 (showHex w3 \"\") ++ \"-\" ++ pad21 (showHex w2 \"\")"
       , "  ++ \"-\" ++ pad21 (showHex w1 \"\") ++ \"-\" ++ pad21 (showHex w0 \"\")"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  let (w3, w2, w1, w0) = loop21 0 6364136223846793005 2862933555777941757 0 0 0 0"
       , "  putStrLn (hex21 w3 w2 w1 w0)"
       , "  putStrLn (hex21 w3 w2 w1 w0)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  let s = fromIntegral salt"
+      , "      (w3, w2, w1, w0) = loop21 0 (6364136223846793005 + s) (2862933555777941757 + s) s s s s"
+      , "  in return $! (fromIntegral w3 + fromIntegral w2 + fromIntegral w1 + fromIntegral w0)"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bignum-arith-show/show"
       [ GotEntry "bigshow_loop" loop21 (21, 0, 210, 2100)
       , GotEntry "bigshow" top21 (21, 1, 211, 2101)
       ]
-      [main21, hexLimb21]
+      [mkTimedMain main21Oracle timed21 1, hexLimb21]
       []
       []
   }
@@ -1023,8 +1395,7 @@ loop22 = buildFunc
     done <- icmp64 ICmpEq (arg 0) (c64 5000000)
     condBrTo done "done" "step"
     startBlock "done"
-    printI64Ln (arg 1)
-    retV i64 (c64 0)
+    retV i64 (arg 1)
     startBlock "step"
     s1 <- shl64 (arg 1) (c64 13)
     t1 <- xor64 (arg 1) s1
@@ -1047,12 +1418,23 @@ top22 = buildFunc (defSpec "bigxor" i64 []) $ do
     Just r -> retV i64 (val r)
     Nothing -> retV i64 (c64 0)
 
-main22 :: LlvmFunc
-main22 = mkMain $ do
-  _ <- callGlobal "bigxor_loop" CCFast
+main22Oracle :: B ()
+main22Oracle = do
+  m1 <- callGlobal "bigxor_loop" CCFast
     (TyFun i64 [i64, i64] False) [c64 0, c64 1]
-  _ <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
+  printI64Ln (mustRes m1)
+  m2 <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
+  case m2 of
+    Just r2 -> printI64Ln (val r2)
+    Nothing -> printI64Ln (c64 0)
   return ()
+
+-- | Timed unit: seed-mixed xorshift start, identical trip count.
+timed22 :: LlvmValue -> B LlvmValue
+timed22 s = do
+  x0 <- add64 (c64 1) s
+  mustRes <$> callGlobal "bigxor_loop" CCFast
+    (TyFun i64 [i64, i64] False) [c64 0, x0]
 
 cell22 :: BenchCell
 cell22 = BenchCell
@@ -1062,6 +1444,8 @@ cell22 = BenchCell
       [ "module Main (main) where"
       , "import Data.Bits (shiftL, shiftR, xor)"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "loop22 :: Word64 -> Word64 -> Word64"
       , "loop22 i x"
       , "  | i == 5000000 = x"
@@ -1070,17 +1454,22 @@ cell22 = BenchCell
       , "          x2 = x1 `xor` (x1 `shiftR` 7)"
       , "          x3 = x2 `xor` (x2 `shiftL` 17)"
       , "      in loop22 (i + 1) x3"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  let x = loop22 0 1"
       , "  print (fromIntegral x :: Int)"
       , "  print (fromIntegral x :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  return $! fromIntegral (loop22 0 (1 + fromIntegral salt))"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bignum-arith-show/sentinel-t22671"
       [ GotEntry "bigxor_loop" loop22 (22, 0, 220, 2200)
       , GotEntry "bigxor" top22 (22, 1, 221, 2201)
       ]
-      [main22]
+      [mkTimedMain main22Oracle timed22 1]
       []
       []
   }
@@ -1091,8 +1480,7 @@ loop23 = buildFunc
     done <- icmp64 ICmpEq (arg 0) (c64 2000000)
     condBrTo done "done" "step"
     startBlock "done"
-    printI64Ln (arg 1)
-    retV i64 (c64 0)
+    retV i64 (arg 1)
     startBlock "step"
     m2 <- callGlobal "wo60_ffi_muladd" CCC
       (TyFun i64 [i64, i64, i64] False) [arg 1, arg 0, c64 7]
@@ -1119,12 +1507,22 @@ top23 = buildFunc (defSpec "ffiloop" i64 []) $ do
     Just r -> retV i64 (val r)
     Nothing -> retV i64 (c64 0)
 
-main23 :: LlvmFunc
-main23 = mkMain $ do
-  _ <- callGlobal "ffiloop_go" CCFast
+main23Oracle :: B ()
+main23Oracle = do
+  m1 <- callGlobal "ffiloop_go" CCFast
     (TyFun i64 [i64, i64] False) [c64 0, c64 0]
-  _ <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
+  printI64Ln (mustRes m1)
+  m2 <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
+  case m2 of
+    Just r2 -> printI64Ln (val r2)
+    Nothing -> printI64Ln (c64 0)
   return ()
+
+-- | Timed unit: seed-mixed accumulator through the FFI downcall loop.
+-- The opaque dylib calls defeat folding; identical trip count.
+timed23 :: LlvmValue -> B LlvmValue
+timed23 s = mustRes <$>
+  callGlobal "ffiloop_go" CCFast (TyFun i64 [i64, i64] False) [c64 0, s]
 
 cell23 :: BenchCell
 cell23 = BenchCell
@@ -1133,6 +1531,8 @@ cell23 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "loop23 :: Word64 -> Word64 -> Word64"
       , "loop23 i acc"
       , "  | i == 2000000 = acc"
@@ -1140,17 +1540,22 @@ cell23 = BenchCell
       , "      let acc2 = acc * i + 7"
       , "          acc3 = acc2 + 3"
       , "      in loop23 (i + 1) acc3"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  let acc = loop23 0 0"
       , "  print (fromIntegral acc :: Int)"
       , "  print (fromIntegral acc :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  return $! fromIntegral (loop23 0 (fromIntegral salt))"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "ffi-downcall-upcall/unsafe-downcall"
       [ GotEntry "ffiloop_go" loop23 (23, 0, 230, 2300)
       , GotEntry "ffiloop" top23 (23, 1, 231, 2301)
       ]
-      [main23]
+      [mkTimedMain main23Oracle timed23 1]
       []
       [ffiAddDecl, ffiMulAddDecl]
   }
@@ -1170,8 +1575,7 @@ loop24 = buildFunc
     done <- icmp64 ICmpEq (arg 0) (c64 2000000)
     condBrTo done "done" "step"
     startBlock "done"
-    printI64Ln (arg 1)
-    retV i64 (c64 0)
+    retV i64 (arg 1)
     startBlock "step"
     mt <- callGlobal "ffi_tramp" CCFast
       (TyFun i64 [i64, i64] False) [arg 1, arg 0]
@@ -1190,14 +1594,27 @@ loop24 = buildFunc
           Nothing -> retV i64 (c64 0)
       Nothing -> retV i64 (c64 0)
 
-main24 :: LlvmFunc
-main24 = mkMain $ do
+-- | Oracle body for the safe-downcall loop: slot-0 calls print the
+-- accumulator directly; the GOT slot is argc-derived (0 in both modes).
+main24Oracle :: B ()
+main24Oracle = do
   s <- urem32 (arg 0) (c32 1)
-  _ <- callGlobal "safeloop" CCFast
+  m1 <- callGlobal "safeloop" CCFast
     (TyFun i64 [i64, i64, i32] False) [c64 0, c64 0, s]
-  _ <- callGot 1 s CCFast
+  printI64Ln (mustRes m1)
+  m2 <- callGot 1 s CCFast
     (TyFun i64 [i64, i64, i32] False) [c64 0, c64 0, s]
+  case m2 of
+    Just r2 -> printI64Ln (val r2)
+    Nothing -> printI64Ln (c64 0)
   return ()
+
+-- | Timed unit: seed-mixed accumulator through the safe-downcall loop.
+timed24 :: LlvmValue -> B LlvmValue
+timed24 s = do
+  slot <- urem32 (arg 0) (c32 1)
+  mustRes <$> callGlobal "safeloop" CCFast
+    (TyFun i64 [i64, i64, i32] False) [c64 0, s, slot]
 
 cell24 :: BenchCell
 cell24 = BenchCell
@@ -1206,6 +1623,8 @@ cell24 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word64)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "loop24 :: Word64 -> Word64 -> Word64"
       , "loop24 i acc"
       , "  | i == 2000000 = acc"
@@ -1213,15 +1632,20 @@ cell24 = BenchCell
       , "      let acc2 = acc * i + 7"
       , "          acc3 = acc2 + 3"
       , "      in loop24 (i + 1) acc3"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  let acc = loop24 0 0"
       , "  print (fromIntegral acc :: Int)"
       , "  print (fromIntegral acc :: Int)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt ="
+      , "  return $! fromIntegral (loop24 0 (fromIntegral salt))"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "ffi-downcall-upcall/safe-downcall"
       [GotEntry "safeloop" loop24 (24, 0, 240, 2400)]
-      [main24, tramp24]
+      [mkTimedMain main24Oracle timed24 1, tramp24]
       []
       [ffiAddDecl, ffiMulAddDecl]
   }

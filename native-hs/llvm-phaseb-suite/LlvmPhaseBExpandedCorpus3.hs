@@ -39,7 +39,10 @@ import LlvmBitcodeAst
   , LlvmType (TyFun)
   , LlvmValue (ValConst)
   )
-import LlvmPhaseBExpandedCorpus (BenchCell (..))
+import LlvmPhaseBExpandedCorpus
+  ( BenchCell (..)
+  , timedOracleFooter
+  )
 import LlvmPhaseBExpandedEmitter
   ( B
   , GotEntry (..)
@@ -80,6 +83,7 @@ import LlvmPhaseBExpandedEmitter
   , lshr64
   , mkGhcModule
   , mkMain
+  , mkTimedMain
   , mul64
   , mutableI64ArrayGlobal
   , mutableI64Global
@@ -90,6 +94,7 @@ import LlvmPhaseBExpandedEmitter
   , ptr
   , pthreadCreateDecl
   , putcharCall
+  , yieldNow
   , retV
   , select64
   , startBlock
@@ -131,25 +136,47 @@ spawnThread tidSlot routine = do
   return ()
 
 -- | Spin until @loadAtomic64 cell == want@. @tag@ namespaces the
--- emitted blocks so one function may wait on several cells.
+-- emitted blocks so one function may wait on several cells. Each spin
+-- yields via @sched_yield@ so waiting pthreads do not starve siblings
+-- on shared performance cores (Darwin core-starvation fix).
 waitCell :: String -> LlvmValue -> LlvmValue -> B ()
 waitCell tag cell want = do
   brTo (tag ++ "-spin")
   startBlock (tag ++ "-spin")
+  yieldNow
   v <- loadAtomic64 cell
   done <- icmp64 ICmpEq v want
   condBrTo done (tag ++ "-done") (tag ++ "-spin")
   startBlock (tag ++ "-done")
   return ()
 
--- | Standard main: direct kernel call, then the same kernel through
--- GOT slot 1 (entries @[kernel, kernelWrap]@).
-mainDirectGot :: String -> LlvmFunc
-mainDirectGot kernel = mkMain $ do
+-- | Standard oracle body: direct kernel call, then the same kernel
+-- through GOT slot 1 (entries @[kernel, kernelWrap]@). Canonical output
+-- in both modes.
+mainDirectGotOracle :: String -> B ()
+mainDirectGotOracle kernel = do
   mA <- callGlobal kernel CCFast (TyFun i64 [] False) []
   printI64Ln (mustRes mA)
   mB <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
   printI64Ln (mustRes mB)
+
+-- | Standard main: direct kernel call, then the same kernel through
+-- GOT slot 1 (entries @[kernel, kernelWrap]@).
+mainDirectGot :: String -> LlvmFunc
+mainDirectGot kernel = mkMain (mainDirectGotOracle kernel)
+
+-- | Standard timed main over a print-free kernel action.
+mainDirectGotTimed :: String -> (LlvmValue -> B LlvmValue) -> Integer
+                   -> LlvmFunc
+mainDirectGotTimed kernel timed inner =
+  mkTimedMain (mainDirectGotOracle kernel) timed inner
+
+-- | Timed unit for nullary kernels (pthread\/FFI\/pure): repeat the
+-- kernel call itself. Opaque calls, atomics and stores defeat folding;
+-- the seed threads through 'mkTimedMain' chaining.
+nullaryTimed :: String -> LlvmValue -> B LlvmValue
+nullaryTimed kernel _s =
+  mustRes <$> callGlobal kernel CCFast (TyFun i64 [] False) []
 
 -- ---------------------------------------------------------------------------
 -- * Cell 25: atomic-primops-cas/default
@@ -178,6 +205,7 @@ acIncr = buildFunc (defSpec "ac_incr" i64 []) $ do
   startBlock "ac-won"
   retV i64 (c64 0)
   startBlock "ac-retry"
+  yieldNow
   mr <- callMustTail "ac_incr" CCFast (TyFun i64 [] False) []
   case mr of
     Just r -> retV i64 (val r)
@@ -237,6 +265,8 @@ cell25 = BenchCell
       [ "module Main (main) where"
       , "import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)"
       , "import Data.IORef (newIORef, readIORef, atomicModifyIORef')"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "kernel25 :: Int -> IO Int"
       , "kernel25 seed = do"
       , "  cell <- newIORef seed"
@@ -251,18 +281,22 @@ cell25 = BenchCell
       , "  mapM_ (forkIO . worker) dones"
       , "  mapM_ takeMVar dones"
       , "  readIORef cell"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  v1 <- kernel25 7"
       , "  print v1"
       , "  v2 <- kernel25 7"
       , "  print v2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = fmap sum (mapM (\\j -> kernel25 (salt + j)) [1 .. 2])"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "atomic-primops-cas/default"
       [ GotEntry "ac_kernel" acKernel (25, 0, 250, 2500)
       , GotEntry "ac_kernel2" acWrap (25, 1, 251, 2511)
       ]
-      [ mainDirectGot "ac_kernel"
+      [ mainDirectGotTimed "ac_kernel" (nullaryTimed "ac_kernel") 2
       , acIncr
       , acWork
       , acWorker
@@ -382,6 +416,8 @@ cell26 = BenchCell
       , "import Data.Bits (shiftL, (.|.))"
       , "import Data.List (foldl')"
       , "import Data.Word (Word32, Word64, Word8)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "import qualified Data.ByteString as BS"
       , "import qualified Data.ByteString.Builder as BB"
       , "import qualified Data.ByteString.Lazy as BL"
@@ -427,16 +463,20 @@ cell26 = BenchCell
       , "        (mconcat [encodeRecord26 seed i | i <- [0 .. 1999]]))"
       , "  in foldl' (+) 0"
       , "    [verifyRecord26 stream seed i | i <- [0 .. 1999]]"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  print (kernel26 13)"
       , "  print (kernel26 13)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = return $! sum [kernel26 (salt + j) | j <- [1 .. 4]]"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "bytestring-builder-binary/default"
       [ GotEntry "bsb_kernel" bsbKernel (26, 0, 260, 2600)
       , GotEntry "bsb_kernel2" bsbWrap (26, 1, 261, 2611)
       ]
-      [ mainDirectGot "bsb_kernel"
+      [ mainDirectGotTimed "bsb_kernel" (nullaryTimed "bsb_kernel") 4
       , bsbBytes
       , bsbPay
       , bsbSum
@@ -514,6 +554,8 @@ cell27 = BenchCell
       [ "module Main (main) where"
       , "import Control.Concurrent.MVar (newMVar, readMVar, modifyMVar_)"
       , "import Control.Exception (catch, throwIO, bracket_, Exception)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "data BenchExc27 = BenchExc27 deriving (Show)"
       , "instance Exception BenchExc27"
       , "syncRound27 :: Int -> IO Int"
@@ -527,18 +569,26 @@ cell27 = BenchCell
       , "  if n /= depth"
       , "    then error \"exception-catch-unwind: cleanup count mismatch\""
       , "    else pure n"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  t1 <- fmap sum (mapM syncRound27 (replicate 1000 32))"
       , "  print t1"
       , "  t2 <- fmap sum (mapM syncRound27 (replicate 1000 32))"
       , "  print t2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = fmap sum (mapM syncRound27 (replicate 10 (32 + salt)))"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "exception-catch-unwind/sync"
       [ GotEntry "exs_kernel" exsKernel (27, 0, 270, 2700)
       , GotEntry "exs_kernel2" exsWrap (27, 1, 271, 2711)
       ]
-      [ mainDirectGot "exs_kernel"
+      [ mainDirectGotTimed "exs_kernel"
+          ( \s -> mustRes <$>
+            callGlobal "exs_rounds" CCFast (TyFun i64 [i64, i64] False)
+              [c64 exsRounds, s] )
+          10
       , exsFrame
       , exsRoundsF
       ]
@@ -617,6 +667,8 @@ cell28 = BenchCell
       , "  takeMVar, throwTo)"
       , "import Control.Exception (AsyncException (UserInterrupt),"
       , "  SomeException, mask, throwIO, try, fromException)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "asyncRound28 :: IO Int"
       , "asyncRound28 = mask $ \\restore -> do"
       , "  ready <- newEmptyMVar"
@@ -638,18 +690,22 @@ cell28 = BenchCell
       , "  takeMVar done"
       , "kernel28 :: IO Int"
       , "kernel28 = fmap sum (mapM (const asyncRound28) [1 .. 500 :: Int])"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  t1 <- kernel28"
       , "  print t1"
       , "  t2 <- kernel28"
       , "  print t2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed _salt = kernel28"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "exception-catch-unwind/async"
       [ GotEntry "exa_kernel" exaKernel (28, 0, 280, 2800)
       , GotEntry "exa_kernel2" exaWrap (28, 1, 281, 2811)
       ]
-      [ mainDirectGot "exa_kernel"
+      [ mainDirectGotTimed "exa_kernel" (nullaryTimed "exa_kernel") 1
       , exaWorker
       , exaRoundsF
       ]
@@ -697,6 +753,7 @@ excSpin = buildFunc (defSpec "exc_spin" i64 [(i64, [])]) $ do
   storeAtomic64 (c64 1) (glb "exc_done")
   retV i64 (c64 1)
   startBlock "exc-next"
+  yieldNow
   n1 <- add64 (arg 0) (c64 1)
   mr <- callMustTail "exc_spin" CCFast (TyFun i64 [i64] False) [n1]
   case mr of
@@ -840,6 +897,8 @@ cell30 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Data.Word (Word32)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "haskellFn30 :: Word32 -> Word32"
       , "haskellFn30 x = x * 3 + 7"
       , "kernel30 :: Int -> Int"
@@ -849,16 +908,24 @@ cell30 = BenchCell
       , "      | i >= 20000 = acc"
       , "      | otherwise = go (acc + fromIntegral"
       , "          (haskellFn30 (fromIntegral (seed + i)))) (i + 1)"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  print (kernel30 5)"
       , "  print (kernel30 5)"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = return $! kernel30 salt"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "ffi-downcall-upcall/callback"
       [ GotEntry "cb_kernel" cbKernel (30, 0, 300, 3000)
       , GotEntry "cb_kernel2" cbWrap (30, 1, 301, 3011)
       ]
-      [ mainDirectGot "cb_kernel"
+      [ mainDirectGotTimed "cb_kernel"
+          ( \s -> mustRes <$>
+            callGlobal "cb_loop" CCFast (TyFun i64 [i64, i64] False)
+              [c64 0, s] )
+          1
       , cbLoop
       , cbImpl
       ]
@@ -939,6 +1006,8 @@ cell31 = BenchCell
       , "import Foreign.ForeignPtr (finalizeForeignPtr, withForeignPtr,"
       , "  touchForeignPtr)"
       , "import Foreign.Ptr (nullPtr)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "transform31 :: Word32 -> Word32"
       , "transform31 x = x * 2654435761 + 1013904223"
       , "kernel31 :: Int -> IO Int"
@@ -957,18 +1026,22 @@ cell31 = BenchCell
       , "      | i >= 20000 = acc"
       , "      | otherwise = go (acc + fromIntegral"
       , "          (transform31 (fromIntegral (seed + i)))) (i + 1)"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  t1 <- kernel31 5"
       , "  print t1"
       , "  t2 <- kernel31 5"
       , "  print t2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = kernel31 salt"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "ffi-downcall-upcall/foreignptr-finalize"
       [ GotEntry "fin_kernel" finKernel (31, 0, 310, 3100)
       , GotEntry "fin_kernel2" finWrap (31, 1, 311, 3111)
       ]
-      [ mainDirectGot "fin_kernel"
+      [ mainDirectGotTimed "fin_kernel" (nullaryTimed "fin_kernel") 1
       , finLoop
       ]
       []
@@ -1233,50 +1306,84 @@ jsWrap = buildFunc (defSpec "js_kernel2" i64 []) $ do
     Just r -> retV i64 (val r)
     Nothing -> retV i64 (c64 0)
 
+-- | Oracle body: full pass (with render) direct and via GOT.
+jsonOracle :: B ()
+jsonOracle = do
+  _ <- callGlobal "js_pass" CCFast (TyFun i64 [] False) []
+  _ <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
+  return ()
+
+-- | Timed unit: the compute half of a pass (open\/str\/atom\/sum,
+-- accumulators seeded) without the putchar-per-byte render, which must
+-- not run inside the timed region. Identical trip counts to the oracle
+-- pass.
+jsonTimed :: LlvmValue -> B LlvmValue
+jsonTimed s = do
+  mO <- callGlobal "js_open" CCFast
+    (TyFun i64 [i64, i64, i64] False) [c64 0, s, c64 0]
+  mS <- callGlobal "js_str" CCFast
+    (TyFun i64 [i64, i64, i64] False) [c64 0, s, c64 0]
+  mA <- callGlobal "js_atom" CCFast jsAtomTy [c64 0, s, c64 1, c64 0]
+  mU <- callGlobal "js_sum" CCFast
+    (TyFun i64 [i64, i64] False) [c64 0, s]
+  t1 <- add64 (c64 1) (mustRes mO)
+  t2 <- add64 t1 (mustRes mS)
+  t3 <- add64 t2 (mustRes mA)
+  add64 t3 (mustRes mU)
+
 cell32 :: BenchCell
 cell32 = BenchCell
   { bcBench = "json-parse-render"
   , bcVariant = "default"
   , bcOracle = unlines
-      ( [ "module Main (main) where"
+      ( [ "{-# LANGUAGE BangPatterns #-}"
+        , "module Main (main) where"
         , "import Data.Char (ord)"
+        , "import qualified Data.ByteString.Char8 as BS"
+        , "import GHC.Clock (getMonotonicTimeNSec)"
+        , "import System.Environment (getArgs)"
         , "fixture32 :: String"
         , "fixture32 = \"" ++ hsEscape jsFixture ++ "\""
+        , "fixtureBs32 :: BS.ByteString"
+        , "fixtureBs32 = BS.pack fixture32"
         ]
       ++ [ "isAtomChar32 :: Char -> Bool"
       , "isAtomChar32 c = ('0' <= c && c <= '9')"
       , "  || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')"
       , "  || c == '-' || c == '+' || c == '.'"
-      , "scan32 :: String -> (Int, Int, Int, Int)"
-      , "scan32 = go 0 False False True 0 0 0 0"
+      , "scan32Seed :: Int -> BS.ByteString -> (Int, Int, Int, Int)"
+      , "scan32Seed s0 rest = go 0 False False True s0 s0 0 s0"
       , "  where"
-      , "    go i inStr esc expect open str atom sum rest"
-      , "      | i >= length rest = (open, str, atom, sum)"
+      , "    !n = BS.length rest"
+      , "    go !i !inStr !esc !expect !open !str !atom !sumA"
+      , "      | i >= n = (open, str, atom, sumA)"
       , "      | esc = go (i + 1) inStr False expect open str atom"
-      , "          (sum + ord c) rest"
+      , "          (sumA + ord c) "
       , "      | inStr && c == '\\\\' = go (i + 1) True True expect open str atom"
-      , "          (sum + ord c) rest"
+      , "          (sumA + ord c)"
       , "      | inStr && c == '\"' = go (i + 1) False False False open str atom"
-      , "          (sum + ord c) rest"
+      , "          (sumA + ord c)"
       , "      | inStr = go (i + 1) True False expect open str atom"
-      , "          (sum + ord c) rest"
+      , "          (sumA + ord c)"
       , "      | c == '\"' = go (i + 1) True False False open (str + 1)"
-      , "          atom (sum + ord c) rest"
+      , "          atom (sumA + ord c)"
       , "      | c == '{' || c == '[' = go (i + 1) False False True"
-      , "          (open + 1) str atom (sum + ord c) rest"
+      , "          (open + 1) str atom (sumA + ord c)"
       , "      | c == ':' || c == ',' = go (i + 1) False False True"
-      , "          open str atom (sum + ord c) rest"
+      , "          open str atom (sumA + ord c)"
       , "      | c == '}' || c == ']' = go (i + 1) False False False"
-      , "          open str atom (sum + ord c) rest"
+      , "          open str atom (sumA + ord c)"
       , "      | isAtomChar32 c ="
       , "          if expect"
       , "            then go (i + 1) False False False open str (atom + 1)"
-      , "              (sum + ord c) rest"
+      , "              (sumA + ord c)"
       , "            else go (i + 1) False False False open str atom"
-      , "              (sum + ord c) rest"
+      , "              (sumA + ord c)"
       , "      | otherwise = go (i + 1) False False expect open str atom"
-      , "          (sum + ord c) rest"
-      , "      where c = rest !! i"
+      , "          (sumA + ord c)"
+      , "      where c = BS.index rest i"
+      , "scan32 :: String -> (Int, Int, Int, Int)"
+      , "scan32 s = scan32Seed 0 (BS.pack s)"
       , "pass32 :: IO Int"
       , "pass32 = do"
       , "  let (open, str, atom, sum) = scan32 fixture32"
@@ -1289,21 +1396,21 @@ cell32 = BenchCell
       , "  if (open2, str2, atom2, sum2) /= (open, str, atom, sum)"
       , "    then error \"json-parse-render: reparse mismatch\""
       , "    else pure nodes"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  _ <- pass32"
       , "  _ <- pass32"
       , "  pure ()"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = return $! sum [let (o, st, at, su) = scan32Seed (salt + j) fixtureBs32 in 1 + o + st + at + su | j <- [1 .. 100 :: Int]]"
       ]
-      )
+      ) ++ timedOracleFooter
   , bcModule = mkGhcModule "json-parse-render/default"
       [ GotEntry "js_pass" jsPass (32, 0, 320, 3200)
       , GotEntry "js_kernel2" jsWrap (32, 1, 321, 3211)
       ]
-      [ mkMain $ do
-          _ <- callGlobal "js_pass" CCFast (TyFun i64 [] False) []
-          _ <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
-          return ()
+      [ mkTimedMain jsonOracle jsonTimed 100
       , jsOpen
       , jsStr
       , jsAtom
@@ -1344,6 +1451,7 @@ ppW1Go = buildFunc (defSpec "pp_w1go" i64 [(i64, [])]) $ do
   empty <- icmp64 ICmpEq a (c64 ppEmpty)
   condBrTo empty "pp1-spin" "pp1-put"
   startBlock "pp1-spin"
+  yieldNow
   mrS <- callMustTail "pp_w1go" CCFast
     (TyFun i64 [i64] False) [arg 0]
   case mrS of
@@ -1373,6 +1481,7 @@ ppW2Go = buildFunc (defSpec "pp_w2go" i64 [(i64, [])]) $ do
   empty <- icmp64 ICmpEq b (c64 ppEmpty)
   condBrTo empty "pp2-spin" "pp2-put"
   startBlock "pp2-spin"
+  yieldNow
   mrS <- callMustTail "pp_w2go" CCFast
     (TyFun i64 [i64] False) [arg 0]
   case mrS of
@@ -1432,6 +1541,8 @@ cell33 = BenchCell
   , bcOracle = unlines
       [ "module Main (main) where"
       , "import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "kernel33 :: Int -> Int -> IO Int"
       , "kernel33 rounds seed = do"
       , "  a <- newEmptyMVar"
@@ -1463,18 +1574,22 @@ cell33 = BenchCell
       , "          v <- takeMVar mb"
       , "          putMVar ma (v + 1)"
       , "          go (k - 1)"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  t1 <- kernel33 2000 11"
       , "  print t1"
       , "  t2 <- kernel33 2000 11"
       , "  print t2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = fmap sum (mapM (\\j -> kernel33 2000 (salt + j)) [1 .. 2])"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "mvar-pingpong/default"
       [ GotEntry "pp_kernel" ppKernel (33, 0, 330, 3300)
       , GotEntry "pp_kernel2" ppWrap (33, 1, 331, 3311)
       ]
-      [ mainDirectGot "pp_kernel"
+      [ mainDirectGotTimed "pp_kernel" (nullaryTimed "pp_kernel") 2
       , ppW1Go
       , ppW2Go
       , ppW1
@@ -1521,6 +1636,7 @@ sbGo = buildFunc
     broke <- icmp64 ICmpEq old (c64 0)
     condBrTo broke "sb-retry" "sb-cas"
     startBlock "sb-retry"
+    yieldNow
     mrR <- callMustTail "sb_go" CCFast sbGoTy
       [arg 0, arg 1, arg 2, arg 3]
     case mrR of
@@ -1531,6 +1647,7 @@ sbGo = buildFunc
     (_, ok) <- cmpxchg64 pf old new
     condBrTo ok "sb-credit" "sb-retry2"
     startBlock "sb-retry2"
+    yieldNow
     mrR2 <- callMustTail "sb_go" CCFast sbGoTy
       [arg 0, arg 1, arg 2, arg 3]
     case mrR2 of
@@ -1630,6 +1747,8 @@ cell34 = BenchCell
       , "  takeMVar)"
       , "import Control.Concurrent.STM (atomically, newTVarIO,"
       , "  readTVar, readTVarIO, writeTVar, retry, orElse)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "import Control.Monad (forM_, mapM_, when)"
       , "retryRound34 :: Int -> IO Int"
       , "retryRound34 seed = do"
@@ -1685,18 +1804,22 @@ cell34 = BenchCell
       , "            b <- readTVar to"
       , "            writeTVar to (b + 1)"
       , "          go (k - 1)"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  t1 <- kernel34 4 500 3"
       , "  print t1"
       , "  t2 <- kernel34 4 500 3"
       , "  print t2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = kernel34 4 500 salt"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "stm-contended-bank/default"
       [ GotEntry "sb_kernel" sbKernel (34, 0, 340, 3400)
       , GotEntry "sb_kernel2" sbWrap (34, 1, 341, 3411)
       ]
-      [ mainDirectGot "sb_kernel"
+      [ mainDirectGotTimed "sb_kernel" (nullaryTimed "sb_kernel") 1
       , sbGo
       , sbW 0 "sb_w0"
       , sbW 1 "sb_w1"
@@ -1798,7 +1921,9 @@ cell35 = BenchCell
       , "  newMVar, putMVar, readMVar, modifyMVar_, takeMVar, yield)"
       , "import Control.Exception (evaluate)"
       , "import Control.Monad (replicateM_)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
       , "import GHC.Conc (listThreads)"
+      , "import System.Environment (getArgs)"
       , "kernel35 :: Int -> Int -> Int -> IO Int"
       , "kernel35 workers enumerations seed = do"
       , "  go <- newEmptyMVar"
@@ -1833,18 +1958,22 @@ cell35 = BenchCell
       , "      if found /= workers"
       , "        then error \"thread-enumerate: owned worker missing\""
       , "        else enumerate (k - 1) owned (acc + found)"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  t1 <- kernel35 8 200 9"
       , "  print t1"
       , "  t2 <- kernel35 8 200 9"
       , "  print t2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = kernel35 8 200 salt"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "thread-enumerate/default"
       [ GotEntry "te_kernel" teKernel (35, 0, 350, 3500)
       , GotEntry "te_kernel2" teWrap (35, 1, 351, 3511)
       ]
-      [ mainDirectGot "te_kernel"
+      [ mainDirectGotTimed "te_kernel" (nullaryTimed "te_kernel") 1
       , teWorker
       , teEnum
       ]
@@ -1887,7 +2016,8 @@ trTakeTy = TyFun i64 [i64, i64] False
 
 -- | Ring take loop: @tr_take w next@. Takes the mailbox with 'xchg',
 -- forwards the incremented token, records the target hit, and
--- propagates STOP before exiting.
+-- propagates STOP before exiting. The empty-mailbox spin yields via
+-- @sched_yield@ (Darwin core-starvation fix for the 8-way ring).
 trTake :: LlvmFunc
 trTake = buildFunc (defSpec "tr_take" i64 [(i64, []), (i64, [])]) $ do
   pMe <- gepGlobalArray trThreads (glb "tr_ring") (arg 0)
@@ -1895,6 +2025,7 @@ trTake = buildFunc (defSpec "tr_take" i64 [(i64, []), (i64, [])]) $ do
   empty <- icmp64 ICmpEq old (c64 ppEmpty)
   condBrTo empty "trt-spin" "trt-got"
   startBlock "trt-spin"
+  yieldNow
   mrS <- callMustTail "tr_take" CCFast trTakeTy [arg 0, arg 1]
   case mrS of
     Just r -> retV i64 (val r)
@@ -1985,6 +2116,8 @@ cell36 = BenchCell
       [ "module Main (main) where"
       , "import Control.Concurrent (forkIO, newEmptyMVar, putMVar,"
       , "  takeMVar, tryPutMVar)"
+      , "import GHC.Clock (getMonotonicTimeNSec)"
+      , "import System.Environment (getArgs)"
       , "import Control.Monad (forM_, mapM_)"
       , "kernel36 :: Int -> Int -> Int -> IO Int"
       , "kernel36 threads hops seed = do"
@@ -2015,18 +2148,22 @@ cell36 = BenchCell
       , "                  putMVar outbox Nothing"
       , "                  putMVar done ()"
       , "              | otherwise -> putMVar outbox (Just (v + 1)) >> loop"
-      , "main :: IO ()"
-      , "main = do"
+      , "printOracle :: IO ()"
+      , "printOracle = do"
       , "  t1 <- kernel36 8 4000 17"
       , "  print t1"
       , "  t2 <- kernel36 8 4000 17"
       , "  print t2"
+      , "{-# NOINLINE runTimed #-}"
+      , "runTimed :: Int -> IO Int"
+      , "runTimed salt = kernel36 8 4000 salt"
       ]
+      ++ timedOracleFooter
   , bcModule = mkGhcModule "thread-ring/default"
       [ GotEntry "tr_kernel" trKernel (36, 0, 360, 3600)
       , GotEntry "tr_kernel2" trWrap (36, 1, 361, 3611)
       ]
-      [ mainDirectGot "tr_kernel"
+      [ mainDirectGotTimed "tr_kernel" (nullaryTimed "tr_kernel") 1
       , trTake
       , trWorker 0 "tr_w0"
       , trWorker 1 "tr_w1"
@@ -2220,7 +2357,8 @@ cell38 = BenchCell
   { bcBench = "self-compile-hello"
   , bcVariant = "backend"
   , bcOracle = unlines
-      ( [ "module Main (main) where"
+      ( [ "{-# LANGUAGE BangPatterns #-}"
+        , "module Main (main) where"
         , "import Data.Char (ord)"
         , "input38 :: String"
         , "input38 = \"" ++ hsEscape hbText ++ "\""
@@ -2367,7 +2505,8 @@ cell39 = BenchCell
   { bcBench = "self-compile-hello"
   , bcVariant = "source_composite"
   , bcOracle = unlines
-      ( [ "module Main (main) where"
+      ( [ "{-# LANGUAGE BangPatterns #-}"
+        , "module Main (main) where"
         , "import Data.Char (ord)"
         , "source39 :: String"
         , "source39 = \"" ++ hsEscape hcText ++ "\""

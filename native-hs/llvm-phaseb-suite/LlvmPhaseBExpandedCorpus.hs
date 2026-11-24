@@ -6,7 +6,12 @@
 -- Haskell program ('bcOracle', byte-identical stdout to the LLVM binary)
 -- with a GOT-indexed zero-cast LLVM module ('bcModule') built from the
 -- shared 'LlvmPhaseBExpandedEmitter' builder.
-module LlvmPhaseBExpandedCorpus (BenchCell (..), benchCells) where
+module LlvmPhaseBExpandedCorpus
+  ( BenchCell (..)
+  , benchCells
+  , mustRes
+  , timedOracleFooter
+  ) where
 
 import Data.Word (Word64)
 import LlvmBitcodeAst
@@ -54,7 +59,7 @@ import LlvmPhaseBExpandedEmitter
   , load64
   , lshr64
   , mkGhcModule
-  , mkMain
+  , mkTimedMain
   , mul64
   , or64
   , printI64Ln
@@ -91,6 +96,43 @@ mustRes m = case m of
   Just k -> val k
   Nothing -> error "LlvmPhaseBExpandedCorpus.mustRes: void call"
 
+-- | Timed-@main@ footer appended to every in-process-timed oracle.
+--
+-- The oracle must define @printOracle :: IO ()@ (the canonical prints,
+-- formerly @main@) and @runTimed :: Int -> IO Int@ (@NOINLINE@,
+-- salt-dependent kernel evaluation). The footer supplies @main@: with
+-- no arguments it prints exactly the oracle lines; with any argument
+-- it additionally runs 5 untimed warmup iterations and 5 timed
+-- in-process iterations via @GHC.Clock.getMonotonicTimeNSec@, then
+-- prints @---@TIMING---@, the accumulation, and one nanosecond line
+-- per timed iteration (the live CLR\/WasmGC protocol). @salt@ is
+-- @length args@ (runtime-unknown, so @ghc -O2@ cannot fold the kernel
+-- across the timing boundary); @-fno-full-laziness -fno-cse@ (build
+-- flags) plus @NOINLINE@ keep every timed evaluation live.
+timedOracleFooter :: String
+timedOracleFooter = unlines
+  [ "main :: IO ()"
+  , "main = do"
+  , "  args <- getArgs"
+  , "  if null args"
+  , "    then printOracle"
+  , "    else do"
+  , "      printOracle"
+  , "      putStrLn \"---TIMING---\""
+  , "      let woSalt = fromIntegral (length args)"
+  , "      mapM_ (\\(i :: Int) -> runTimed (woSalt * i) >> return ()) [1 .. 5]"
+  , "      (woAcc, woDts) <- woTimedLoop woSalt (5 :: Int) 0 []"
+  , "      print woAcc"
+  , "      mapM_ print woDts"
+  , "woTimedLoop :: Int -> Int -> Int -> [Int] -> IO (Int, [Int])"
+  , "woTimedLoop _ 0 acc dts = return (acc, reverse dts)"
+  , "woTimedLoop s k acc dts = do"
+  , "  t0 <- getMonotonicTimeNSec"
+  , "  v <- runTimed (s * k)"
+  , "  t1 <- getMonotonicTimeNSec"
+  , "  woTimedLoop s (k - 1) (acc + v) (fromIntegral (t1 - t0) : dts)"
+  ]
+
 -- ---------------------------------------------------------------------------
 -- * Cell 1: collatz/default
 -- ---------------------------------------------------------------------------
@@ -98,6 +140,8 @@ mustRes m = case m of
 c1Oracle :: String
 c1Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "coll :: Int -> Int -> Int"
   , "coll acc 1 = acc"
@@ -109,11 +153,15 @@ c1Oracle = unlines
   , "total 0 acc = acc"
   , "total s acc = total (s - 1) (acc + coll 0 s)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (total 20000 0)"
   , "  print (total 20000 0)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! total 20000 (fromIntegral salt)"
   ]
+  ++ timedOracleFooter
 
 c1InfoA :: (Word64, Word64, Word64, Word64)
 c1InfoA = (1, 1, 2, 0)
@@ -169,12 +217,16 @@ c1Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64] False) [c64 20000, c64 0]
   printI64Ln (mustRes mB)
 
+c1Timed :: LlvmValue -> B LlvmValue
+c1Timed s = mustRes <$>
+  callGlobal "c1_coll_sum" CCFast (TyFun i64 [i64, i64] False) [c64 20000, s]
+
 c1Module :: LlvmModule
 c1Module = mkGhcModule "c1-collatz"
   [ GotEntry "c1_coll_sum" c1CollSum c1InfoA
   , GotEntry "c1_coll_step" c1CollStep c1InfoB
   ]
-  [mkMain c1Main]
+  [mkTimedMain c1Main c1Timed 1]
   []
   []
 
@@ -185,17 +237,23 @@ c1Module = mkGhcModule "c1-collatz"
 c2Oracle :: String
 c2Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "fib :: Int -> Int"
   , "fib 0 = 0"
   , "fib 1 = 1"
   , "fib n = fib (n - 1) + fib (n - 2)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (fib 30)"
   , "  print (fib 30)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! fib 30"
   ]
+  ++ timedOracleFooter
 
 c2InfoA :: (Word64, Word64, Word64, Word64)
 c2InfoA = (2, 1, 1, 0)
@@ -231,12 +289,19 @@ c2Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64] False) [c64 30]
   printI64Ln (mustRes mB)
 
+-- | Timed unit: tree recursion cannot constant-fold, so the input
+-- stays canonical (stable samples); chaining in 'mkTimedMain' keeps
+-- iterations live.
+c2Timed :: LlvmValue -> B LlvmValue
+c2Timed _s = mustRes <$>
+  callGlobal "c2_fibrec" CCFast (TyFun i64 [i64] False) [c64 30]
+
 c2Module :: LlvmModule
 c2Module = mkGhcModule "c2-fib"
   [ GotEntry "c2_fibrec" c2FibRec c2InfoA
   , GotEntry "c2_fibwrap" c2FibWrap c2InfoB
   ]
-  [mkMain c2Main]
+  [mkTimedMain c2Main c2Timed 1]
   []
   []
 
@@ -247,17 +312,23 @@ c2Module = mkGhcModule "c2-fib"
 c3Oracle :: String
 c3Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "tak :: Int -> Int -> Int -> Int"
   , "tak x y z"
   , "  | x <= y = z"
   , "  | otherwise = tak (tak (x - 1) y z) (tak (y - 1) z x) (tak (z - 1) x y)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (tak 24 16 8)"
   , "  print (tak 24 16 8)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! tak 24 16 8"
   ]
+  ++ timedOracleFooter
 
 c3InfoA :: (Word64, Word64, Word64, Word64)
 c3InfoA = (3, 1, 3, 0)
@@ -295,12 +366,17 @@ c3Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64, i64] False) [c64 24, c64 16, c64 8]
   printI64Ln (mustRes mB)
 
+c3Timed :: LlvmValue -> B LlvmValue
+c3Timed _s = mustRes <$>
+  callGlobal "c3_takrec" CCFast (TyFun i64 [i64, i64, i64] False)
+    [c64 24, c64 16, c64 8]
+
 c3Module :: LlvmModule
 c3Module = mkGhcModule "c3-tak"
   [ GotEntry "c3_takrec" c3TakRec c3InfoA
   , GotEntry "c3_takwrap" c3TakWrap c3InfoB
   ]
-  [mkMain c3Main]
+  [mkTimedMain c3Main c3Timed 1]
   []
   []
 
@@ -311,6 +387,8 @@ c3Module = mkGhcModule "c3-tak"
 c4Oracle :: String
 c4Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "queens :: Int -> Int"
   , "queens n = length (solve 0)"
@@ -323,11 +401,15 @@ c4Oracle = unlines
   , "    safe :: Int -> [Int] -> Bool"
   , "    safe c rest = and [c /= p && abs (c - p) /= d | (d, p) <- zip [1 ..] rest]"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (queens 11)"
   , "  print (queens 11)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed _salt = return $! queens 11"
   ]
+  ++ timedOracleFooter
 
 c4InfoA :: (Word64, Word64, Word64, Word64)
 c4InfoA = (4, 1, 4, 0)
@@ -376,12 +458,17 @@ c4Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64, i64, i64] False) [c64 0, c64 0, c64 0, c64 2047]
   printI64Ln (mustRes mB)
 
+c4Timed :: LlvmValue -> B LlvmValue
+c4Timed _s = mustRes <$>
+  callGlobal "c4_qsolve" CCFast (TyFun i64 [i64, i64, i64, i64] False)
+    [c64 0, c64 0, c64 0, c64 2047]
+
 c4Module :: LlvmModule
 c4Module = mkGhcModule "c4-nqueens"
   [ GotEntry "c4_qsolve" c4Qsolve c4InfoA
   , GotEntry "c4_qloop" c4Qloop c4InfoB
   ]
-  [mkMain c4Main]
+  [mkTimedMain c4Main c4Timed 1]
   []
   []
 
@@ -393,6 +480,8 @@ c5Oracle :: String
 c5Oracle = unlines
   [ "module Main (main) where"
   , "import Data.Word (Word64)"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "lcgStep :: Word64 -> Word64"
   , "lcgStep x = x * 6364136223846793005 + 14426950489070891547"
@@ -418,13 +507,20 @@ c5Oracle = unlines
   , "total :: Word64"
   , "total = sum (map (`lkp` table) keys)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (length table)"
   , "  print (fromIntegral total :: Int)"
   , "  print (length table)"
   , "  print (fromIntegral total :: Int)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! (length t + fromIntegral (sum (map (`lkp` t) ks)))"
+  , "  where"
+  , "    ks = take 2000 (iterate lcgStep (fromIntegral salt + 1))"
+  , "    t = foldl (flip insertKv) [] ks"
   ]
+  ++ timedOracleFooter
 
 c5InfoA :: (Word64, Word64, Word64, Word64)
 c5InfoA = (5, 1, 5, 0)
@@ -552,12 +648,26 @@ c5Main = do
   mSm2 <- callGot 2 (c32 1) CCFast (TyFun i64 [ptr, ptr, i64, i64, i64] False) [kaC, vaC, c64 0, c64 2000, c64 0]
   printI64Ln (mustRes mSm2)
 
+-- | Timed unit: rebuild and re-sum over fresh stack arrays. The
+-- stores defeat folding; the seed is unused (stored result chaining in
+-- 'mkTimedMain' keeps iterations live).
+c5Timed :: LlvmValue -> B LlvmValue
+c5Timed _s = do
+  kaC <- allocaArray 2000
+  vaC <- allocaArray 2000
+  _ <- callGlobal "c5_mapbuild" CCFast
+    (TyFun i64 [ptr, ptr, i64, i64, i64] False)
+    [kaC, vaC, c64 0, c64 2000, c64 1]
+  mustRes <$> callGlobal "c5_mapsum" CCFast
+    (TyFun i64 [ptr, ptr, i64, i64, i64] False)
+    [kaC, vaC, c64 0, c64 2000, c64 0]
+
 c5Module :: LlvmModule
 c5Module = mkGhcModule "c5-rb-tree-map"
   [ GotEntry "c5_mapbuild" c5MapBuild c5InfoA
   , GotEntry "c5_mapsum" c5MapSum c5InfoB
   ]
-  [c5Shift, c5FindPos, c5FindVal, mkMain c5Main]
+  [c5Shift, c5FindPos, c5FindVal, mkTimedMain c5Main c5Timed 4]
   []
   []
 
@@ -568,16 +678,22 @@ c5Module = mkGhcModule "c5-rb-tree-map"
 c6Oracle :: String
 c6Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "go :: Int -> Int -> Int"
   , "go acc 0 = acc"
   , "go acc n = go (acc + n) (n - 1)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (go 0 200000000)"
   , "  print (go 0 200000000)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! go (fromIntegral salt) 200000000"
   ]
+  ++ timedOracleFooter
 
 c6InfoA :: (Word64, Word64, Word64, Word64)
 c6InfoA = (6, 1, 2, 0)
@@ -613,12 +729,18 @@ c6Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64] False) [c64 200000000, c64 0]
   printI64Ln (mustRes mB)
 
+-- | Timed unit: identical trip count (counter stays canonical), the
+-- seed flows through the accumulator so @opt -O2@ cannot fold.
+c6Timed :: LlvmValue -> B LlvmValue
+c6Timed s = mustRes <$>
+  callGlobal "c6_tsum" CCFast (TyFun i64 [i64, i64] False) [c64 200000000, s]
+
 c6Module :: LlvmModule
 c6Module = mkGhcModule "c6-tail-sum"
   [ GotEntry "c6_tsum" c6Tsum c6InfoA
   , GotEntry "c6_tsumwrap" c6TsumWrap c6InfoB
   ]
-  [mkMain c6Main]
+  [mkTimedMain c6Main c6Timed 1]
   []
   []
 
@@ -630,6 +752,8 @@ c7Oracle :: String
 c7Oracle = unlines
   [ "module Main (main) where"
   , "import Data.Word (Word64)"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "go :: Word64 -> Word64 -> Word64 -> (Word64, Word64)"
   , "go lo hi 0 = (hi, lo)"
@@ -637,15 +761,21 @@ c7Oracle = unlines
   , "  let lo1 = lo + 1"
   , "  in if lo1 == 0 then go lo1 (hi + 1) (n - 1) else go lo1 hi (n - 1)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let (hi1, lo1) = go 0 0 50000000"
   , "  print hi1"
   , "  print lo1"
   , "  let (hi2, lo2) = go 0 0 50000000"
   , "  print hi2"
   , "  print lo2"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt ="
+  , "  let (hi1, lo1) = go (fromIntegral salt) 0 50000000"
+  , "  in return $! (fromIntegral hi1 + fromIntegral lo1)"
   ]
+  ++ timedOracleFooter
 
 c7InfoA :: (Word64, Word64, Word64, Word64)
 c7InfoA = (7, 1, 3, 0)
@@ -692,12 +822,17 @@ c7Main = do
   loB <- and64 (mustRes mP2) (c64 4294967295)
   printI64Ln loB
 
+c7Timed :: LlvmValue -> B LlvmValue
+c7Timed s = mustRes <$>
+  callGlobal "c7_limbloop" CCFast (TyFun i64 [i64, i64, i64] False)
+    [s, c64 0, c64 50000000]
+
 c7Module :: LlvmModule
 c7Module = mkGhcModule "c7-integer-tail"
   [ GotEntry "c7_limbloop" c7LimbLoop c7InfoA
   , GotEntry "c7_limbwrap" c7LimbWrap c7InfoB
   ]
-  [mkMain c7Main]
+  [mkTimedMain c7Main c7Timed 1]
   []
   []
 
@@ -708,12 +843,19 @@ c7Module = mkGhcModule "c7-integer-tail"
 c8Oracle :: String
 c8Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (sum [2 * v + 1 | v <- [1 .. 20000000]] :: Int)"
   , "  print (sum [2 * v + 1 | v <- [1 .. 20000000]] :: Int)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt ="
+  , "  return $! sum [2 * v + 1 | v <- [1 + salt .. 20000000 + salt]]"
   ]
+  ++ timedOracleFooter
 
 c8InfoA :: (Word64, Word64, Word64, Word64)
 c8InfoA = (8, 1, 2, 0)
@@ -751,12 +893,16 @@ c8Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64] False) [c64 20000000, c64 0]
   printI64Ln (mustRes mB)
 
+c8Timed :: LlvmValue -> B LlvmValue
+c8Timed s = mustRes <$>
+  callGlobal "c8_fused" CCFast (TyFun i64 [i64, i64] False) [c64 20000000, s]
+
 c8Module :: LlvmModule
 c8Module = mkGhcModule "c8-fusion"
   [ GotEntry "c8_fused" c8Fused c8InfoA
   , GotEntry "c8_fusedwrap" c8FusedWrap c8InfoB
   ]
-  [mkMain c8Main]
+  [mkTimedMain c8Main c8Timed 1]
   []
   []
 
@@ -767,6 +913,8 @@ c8Module = mkGhcModule "c8-fusion"
 c9Oracle :: String
 c9Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "-- `step` is applied through a higher-order call below so the call"
   , "-- site keeps a PAP shape (mirrors the LLVM GOT-indirect dispatch)."
@@ -777,11 +925,15 @@ c9Oracle = unlines
   , "go 0 acc = acc"
   , "go i acc = go (i - 1) (acc + ($) step i)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (go 5000000 0)"
   , "  print (go 5000000 0)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! go 5000000 (fromIntegral salt)"
   ]
+  ++ timedOracleFooter
 
 c9InfoA :: (Word64, Word64, Word64, Word64)
 c9InfoA = (9, 1, 1, 0)
@@ -816,10 +968,19 @@ c9Main = do
   mB <- callGlobal "c9_pap_kernel" CCFast (TyFun i64 [i64, i64, i64] False) [c64 5000000, c64 0, slot9W]
   printI64Ln (mustRes mB)
 
+-- | Timed unit: the GOT slot is argc-derived exactly as in 'c9Main'
+-- (slot 0 in both modes); the seed flows through the accumulator.
+c9Timed :: LlvmValue -> B LlvmValue
+c9Timed s = do
+  slot9 <- urem32 (arg 0) (c32 1)
+  slot9W <- zextTo64 slot9
+  mustRes <$> callGlobal "c9_pap_kernel" CCFast
+    (TyFun i64 [i64, i64, i64] False) [c64 5000000, s, slot9W]
+
 c9Module :: LlvmModule
 c9Module = mkGhcModule "c9-opaque-pap"
   [GotEntry "c9_step" c9Step c9InfoA]
-  [c9PapKernel, mkMain c9Main]
+  [c9PapKernel, mkTimedMain c9Main c9Timed 1]
   []
   []
 
@@ -830,6 +991,8 @@ c9Module = mkGhcModule "c9-opaque-pap"
 c10Oracle :: String
 c10Oracle = unlines
   [ "module Main (main) where"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "sieve :: [Int] -> [Int]"
   , "sieve [] = []"
@@ -838,14 +1001,18 @@ c10Oracle = unlines
   , "primes :: [Int]"
   , "primes = sieve [2 ..]"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  let s = sum (take 2000 primes)"
   , "  print s"
   , "  print s"
   , "  print s"
   , "  print s"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt = return $! sum (take 2000 (sieve [2 + salt ..]))"
   ]
+  ++ timedOracleFooter
 
 c10InfoA :: (Word64, Word64, Word64, Word64)
 c10InfoA = (10, 1, 0, 0)
@@ -964,12 +1131,20 @@ c10Main = do
   mD <- callGot 2 (c32 0) CCFast (TyFun i64 [] False) []
   printI64Ln (mustRes mD)
 
+-- | Timed unit: bypass the one-shot thunk cache ('c10_force' would
+-- hit after the oracle run) and time the genuine sieve sum directly;
+-- the seed flows through the accumulator with an identical trip count.
+c10Timed :: LlvmValue -> B LlvmValue
+c10Timed s = mustRes <$>
+  callGlobal "c10_primesum" CCFast (TyFun i64 [i64, i64, i64] False)
+    [c64 2000, c64 2, s]
+
 c10Module :: LlvmModule
 c10Module = mkGhcModule "c10-thunk-sieve"
   [ GotEntry "c10_force" c10Force c10InfoA
   , GotEntry "c10_sievesum" c10SieveSum c10InfoB
   ]
-  [c10IsPrime, c10PrimeSum, mkMain c10Main]
+  [c10IsPrime, c10PrimeSum, mkTimedMain c10Main c10Timed 1]
   [c10State, c10Cache]
   []
 
@@ -982,6 +1157,8 @@ c11Oracle = unlines
   [ "module Main (main) where"
   , "import Data.Bits (countLeadingZeros, countTrailingZeros, popCount, shiftL, shiftR, xor)"
   , "import Data.Word (Word64)"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "mulC :: Word64"
   , "mulC = 2685821657736338717"
@@ -999,11 +1176,16 @@ c11Oracle = unlines
   , "      y = x3 * mulC"
   , "  in steps y (n - 1) (acc + pc)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (steps seedV 10000000 0)"
   , "  print (steps seedV 10000000 0)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt ="
+  , "  return $! fromIntegral (steps seedV 10000000 (fromIntegral salt))"
   ]
+  ++ timedOracleFooter
 
 c11InfoA :: (Word64, Word64, Word64, Word64)
 c11InfoA = (11, 1, 3, 0)
@@ -1051,12 +1233,17 @@ c11Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64, i64] False) [c64 88172645463325252, c64 10000000, c64 0]
   printI64Ln (mustRes mB)
 
+c11Timed :: LlvmValue -> B LlvmValue
+c11Timed s = mustRes <$>
+  callGlobal "c11_bitloop" CCFast (TyFun i64 [i64, i64, i64] False)
+    [c64 88172645463325252, c64 10000000, s]
+
 c11Module :: LlvmModule
 c11Module = mkGhcModule "c11-word-bitops"
   [ GotEntry "c11_bitloop" c11BitLoop c11InfoA
   , GotEntry "c11_bitwrap" c11BitWrap c11InfoB
   ]
-  [mkMain c11Main]
+  [mkTimedMain c11Main c11Timed 1]
   []
   [ctpopDecl, ctlzDecl, cttzDecl]
 
@@ -1069,6 +1256,8 @@ c12Oracle = unlines
   [ "module Main (main) where"
   , "import Data.Bits (countLeadingZeros, countTrailingZeros, popCount, shiftL, shiftR, xor)"
   , "import Data.Word (Word64)"
+  , "import GHC.Clock (getMonotonicTimeNSec)"
+  , "import System.Environment (getArgs)"
   , ""
   , "mulC :: Word64"
   , "mulC = 2685821657736338717"
@@ -1088,11 +1277,16 @@ c12Oracle = unlines
   , "      y = x3 * mulC"
   , "  in steps y (n - 1) (acc + bitCounts x)"
   , ""
-  , "main :: IO ()"
-  , "main = do"
+  , "printOracle :: IO ()"
+  , "printOracle = do"
   , "  print (steps seedV 10000000 0)"
   , "  print (steps seedV 10000000 0)"
+  , "{-# NOINLINE runTimed #-}"
+  , "runTimed :: Int -> IO Int"
+  , "runTimed salt ="
+  , "  return $! fromIntegral (steps seedV 10000000 (fromIntegral salt))"
   ]
+  ++ timedOracleFooter
 
 c12InfoA :: (Word64, Word64, Word64, Word64)
 c12InfoA = (12, 1, 3, 0)
@@ -1145,12 +1339,17 @@ c12Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64, i64] False) [c64 88172645463325252, c64 10000000, c64 0]
   printI64Ln (mustRes mB)
 
+c12Timed :: LlvmValue -> B LlvmValue
+c12Timed s = mustRes <$>
+  callGlobal "c12_loop" CCFast (TyFun i64 [i64, i64, i64] False)
+    [c64 88172645463325252, c64 10000000, s]
+
 c12Module :: LlvmModule
 c12Module = mkGhcModule "c12-word-bitops-wrap"
   [ GotEntry "c12_loop" c12Loop c12InfoA
   , GotEntry "c12_loopwrap" c12LoopWrap c12InfoB
   ]
-  [c12BitWrap, mkMain c12Main]
+  [c12BitWrap, mkTimedMain c12Main c12Timed 1]
   []
   [ctpopDecl, ctlzDecl, cttzDecl]
 

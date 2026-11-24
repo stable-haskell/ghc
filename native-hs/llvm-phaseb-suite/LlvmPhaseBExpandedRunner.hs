@@ -11,9 +11,12 @@
 --   -passes=verify,default\<O2\>@ on both, @clang -O2@ native Mach-O
 --   link (with the minimal C RTS @.dylib@ for FFI cells), and exact
 --   stdout parity.
--- * @timing@: paired @warm@ (in-process @clock_gettime_nsec@
---   (@CLOCK_UPTIME_RAW@) loop after one warmup) and @cold@ (fresh
---   process spawns) measurements, @blocks >= 5@ per mode.
+-- * @timing@: paired @warm@ (in-process per-iteration kernel
+--   nanoseconds from @--timed@ runs: oracle lines, @---TIMING---@,
+--   accumulation, then one @CLOCK_MONOTONIC@ (@clock_gettime@ on LLVM,
+--   @GHC.Clock.getMonotonicTimeNSec@ natively) line per timed
+--   iteration after untimed warmups; never fork+exec) and @cold@
+--   (fresh-process whole-process walls), @blocks >= 5@ per mode.
 --
 -- Remote build (GHC 9.14; execute on the remote host, never locally):
 --
@@ -548,9 +551,33 @@ runBuildPhase cfg = do
 -- * Timing phase (lock released: pure measurement)
 -- ---------------------------------------------------------------------------
 
+-- | Stdout delimiter separating oracle lines from in-process timing
+-- lines (the live CLR\/WasmGC protocol).
+timingDelimiter :: String
+timingDelimiter = "---TIMING---"
+
+-- | Split a @--timed@ run stdout into oracle lines, the accumulation,
+-- and the per-iteration nanosecond lines.
+splitTimedOutput :: String -> Either String ([String], Integer, [Word64])
+splitTimedOutput out = case break (== timingDelimiter) (lines out) of
+  (oracle, _ : accLine : dtLines) -> do
+    acc <- parseInt accLine
+    dts <- mapM parseInt dtLines
+    case dts of
+      [] -> Left "no timing lines after ---TIMING---"
+      _ -> Right (oracle, acc, dts)
+  _ -> Left "missing ---TIMING--- section"
+  where
+    parseInt :: Read a => String -> Either String a
+    parseInt s = case reads s of
+      [(n, "")] -> Right n
+      _ -> Left ("non-integer timing line: " ++ show (take 60 s))
+
 -- | Time one binary @n@ times with the @CLOCK_UPTIME_RAW@ clock.
 -- The first call is an untimed warmup when @warmup@ is set; every timed
 -- run must exit @0@ with stdout identical to @expected@.
+-- Used for cold-e2e whole-process walls only; warm-jit uses
+-- 'runTimedWarm' (in-process kernel timings).
 timeBinary :: String -> FilePath -> String -> Int -> Bool -> IO (Either String [Word64])
 timeBinary label app expected n warmup = do
   eWarm <- runOnce app
@@ -587,10 +614,36 @@ data PairedMeans = PairedMeans
   , pmCold :: !Double
   }
 
--- | Measure warm (post-warmup loop) and cold (fresh spawns) means.
-measurePaired :: String -> FilePath -> String -> Int -> IO (Either String PairedMeans)
-measurePaired label app expected blocks = do
-  eWarm <- timeBinary (label ++ ":warm") app expected blocks True
+-- | Run one binary @n@ times in @--timed@ mode, pooling the
+-- in-process per-iteration kernel nanoseconds. Every run must exit @0@
+-- with pre-delimiter oracle lines identical to @expectedLines@; only
+-- the warm kernel (never fork+exec) is timed.
+runTimedWarm :: String -> FilePath -> [String] -> Int
+             -> IO (Either String [Word64])
+runTimedWarm label app expectedLines blocks = go blocks []
+  where
+    go 0 acc = return (Right (concat (reverse acc)))
+    go k acc = do
+      mres <- timeout (300 * 1000000)
+        (readProcessWithExitCode app ["--timed"] "")
+      case mres of
+        Nothing -> return (Left (label ++ ": timed out after 300s"))
+        Just (ExitFailure c, _out, err) ->
+          return (Left (label ++ ": exit " ++ show c ++ ": " ++ take 300 err))
+        Just (ExitSuccess, out, _err) ->
+          case splitTimedOutput out of
+            Left err -> return (Left (label ++ ": " ++ err))
+            Right (oracle, _acc, dts)
+              | oracle /= expectedLines ->
+                  return (Left (label ++ ": oracle drifted in timed mode"))
+              | otherwise -> go (k - 1) (dts : acc)
+
+-- | Measure warm (in-process kernel timings) and cold (fresh-spawn
+-- whole-process walls) means.
+measurePaired :: String -> FilePath -> [String] -> String -> Int
+              -> IO (Either String PairedMeans)
+measurePaired label app expectedLines expected blocks = do
+  eWarm <- runTimedWarm (label ++ ":warm") app expectedLines blocks
   case eWarm of
     Left err -> return (Left err)
     Right warmSamples -> do
@@ -627,18 +680,24 @@ timeItem cfg wi = do
       nativeApp = dir </> "native-app"
       app = dir </> "app"
       cold = isColdOnly wi
-      measure = if cold then measureCold else measurePaired
   eExpected <- runOnce nativeApp
   case eExpected of
     Left err -> return (Left (label ++ ": " ++ err))
     Right expected -> do
-      eNative <- measure (label ++ ":native") nativeApp expected
-        (cfgBlocks cfg)
+      let expectedLines = lines expected
+      eNative <- if cold
+        then measureCold (label ++ ":native") nativeApp expected
+          (cfgBlocks cfg)
+        else measurePaired (label ++ ":native") nativeApp expectedLines
+          expected (cfgBlocks cfg)
       case eNative of
         Left err -> return (Left err)
         Right nativeMeans -> do
-          eLlvm <- measure (label ++ ":llvm") app expected
-            (cfgBlocks cfg)
+          eLlvm <- if cold
+            then measureCold (label ++ ":llvm") app expected
+              (cfgBlocks cfg)
+            else measurePaired (label ++ ":llvm") app expectedLines
+              expected (cfgBlocks cfg)
           case eLlvm of
             Left err -> return (Left err)
             Right llvmMeans -> do

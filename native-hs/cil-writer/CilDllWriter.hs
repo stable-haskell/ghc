@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Deterministic pure-Haskell ECMA-335 PE32/PE32+ CIL binary emitter.
 --
@@ -76,7 +77,14 @@ import CilBlobSig
 import qualified Data.ByteString as BS
 import Data.Bits ((.&.), (.|.), bit, shiftL, shiftR, xor)
 import Data.Int (Int32, Int64)
+#if __GLASGOW_HASKELL__ >= 914
+-- GHC >= 9.14 already re-exports 'foldl'' from 'Prelude', so importing
+-- it from 'Data.List' is redundant (a '-Werror=unused-imports' failure).
+-- GHC 9.8 still needs the explicit import.
 import Data.List (sortBy)
+#else
+import Data.List (foldl', sortBy)
+#endif
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
 import qualified Data.Set as Set
