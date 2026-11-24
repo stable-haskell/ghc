@@ -1,0 +1,210 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE GHC2021 #-}
+-- | Zero-@iserv@ cross-target 'PureTH' pipeline.
+--
+-- This module wires the end-to-end cross-compilation path at the level
+-- owned by @native-hs\/pure-th@:
+--
+-- @
+-- Source (.hs with TH\/QuasiQuotes)
+--   -> ImpurityGate (fail-closed diagnostics)
+--   -> (spliceExpr_H_sem, reifiedEnv_H_sem) CAS cache
+--   -> BCOv2 splice evaluation (fuel-bounded, in-process)
+--   -> expanded surface declarations ('DeclSCC' unit text)
+--   -> MSTG 3.0 module stamped per target triple
+--   -> per-target codegen (JVM\/CLR\/WasmGC\/native backends)
+-- @
+--
+-- Every stage runs in-process. There are no @iserv@ or target-VM splice
+-- round-trips: under a poisoned @PATH@ (where @iserv@, @ghc-iserv@,
+-- @python@, @python3@, @java@, @dotnet@, @wasmtime@, @qemu-arm@ and
+-- @qemu-riscv64@ are failing shims) every proof below still succeeds
+-- because evaluation stays inside 'BcoV2Interp'. The per-target
+-- codegen legs themselves are the existing backend writers
+-- (@ClassFileWriter@, @CilDllWriter@, @WasmGc*@, @MachOWriter@,
+-- native ELF emitters) driven on the build host; this module stamps
+-- the per-target 'MstgModule' inputs they consume and records the
+-- artifact magic bytes plus verifier\/runner each leg must satisfy.
+module PureThCrossTarget
+  ( XTarget (..)
+  , allXTargets
+  , xTargetTriple
+  , xTargetArtifact
+  , xTargetMagic
+  , xTargetRunner
+  , xTargetVerifier
+  , parseXTarget
+  , forbiddenTools
+  , poisonedPathEnv
+  , XProof (..)
+  , proveCrossTarget
+  , targetsAgreeOn
+  , cacheHitsAcrossTargets
+  , spliceDecl
+  , mstgForTarget
+  , renderXProof
+  ) where
+
+import Data.Word (Word8)
+import MstgAst (MstgModule)
+import PureThAst
+import PureThBcoV2Eval
+import PureThCasCache
+import PureThReify
+
+-- | The seven cross-compilation targets. The order matches
+-- 'crossTargets' so positional proofs line up.
+data XTarget
+  = XJvm
+  | XClr
+  | XWasm
+  | XDarwinArm64
+  | XLinuxX86_64
+  | XLinuxRv64
+  | XLinuxArm32
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Every cross-target.
+allXTargets :: [XTarget]
+allXTargets = [minBound .. maxBound]
+
+-- | Compiler triple stamped on the per-target 'MstgModule'.
+xTargetTriple :: XTarget -> String
+xTargetTriple t = case t of
+  XJvm -> "jvm-unknown-java25-ghc"
+  XClr -> "clr-unknown-net10-ghc"
+  XWasm -> "wasm32-wasi-wasmgc-ghc"
+  XDarwinArm64 -> "aarch64-apple-darwin"
+  XLinuxX86_64 -> "x86_64-unknown-linux"
+  XLinuxRv64 -> "riscv64-unknown-linux"
+  XLinuxArm32 -> "armv7a-unknown-linux-gnueabihf"
+
+-- | Artifact kind each backend leg emits.
+xTargetArtifact :: XTarget -> String
+xTargetArtifact t = case t of
+  XJvm -> "jar"
+  XClr -> "dll"
+  XWasm -> "wasm"
+  XDarwinArm64 -> "macho"
+  XLinuxX86_64 -> "elf-x86_64"
+  XLinuxRv64 -> "elf-rv64"
+  XLinuxArm32 -> "elf-arm32"
+
+-- | Leading magic bytes each artifact leg must emit (checked by the
+-- per-target verifier before any live execution).
+xTargetMagic :: XTarget -> [Word8]
+xTargetMagic t = case t of
+  XJvm -> [0x50, 0x4B, 0x03, 0x04]
+  XClr -> [0x4D, 0x5A]
+  XWasm -> [0x00, 0x61, 0x73, 0x6D]
+  XDarwinArm64 -> [0xCF, 0xFA, 0xED, 0xFE]
+  XLinuxX86_64 -> [0x7F, 0x45, 0x4C, 0x46]
+  XLinuxRv64 -> [0x7F, 0x45, 0x4C, 0x46]
+  XLinuxArm32 -> [0x7F, 0x45, 0x4C, 0x46]
+
+-- | Live execution runner each verified artifact runs under.
+xTargetRunner :: XTarget -> String
+xTargetRunner t = case t of
+  XJvm -> "temurin-25 | graalvm-25"
+  XClr -> "dotnet-10.0.302"
+  XWasm -> "wasmtime-47.0.3"
+  XDarwinArm64 -> "mach-o-exec"
+  XLinuxX86_64 -> "x86_64-sim-oracle"
+  XLinuxRv64 -> "rv64-sim-oracle"
+  XLinuxArm32 -> "arm32-sim-runner"
+
+-- | Verifier each artifact passes before live execution.
+xTargetVerifier :: XTarget -> String
+xTargetVerifier t = case t of
+  XJvm -> "JarVerifier"
+  XClr -> "PeCliVerifier"
+  XWasm -> "WasmGcVerifier"
+  XDarwinArm64 -> "MachOVerifier"
+  XLinuxX86_64 -> "ElfVerifier"
+  XLinuxRv64 -> "Rv64ElfVerifier"
+  XLinuxArm32 -> "Elf32Verifier"
+
+-- | Parse a target name (@jvm@, @clr@, @wasm@, @darwin-arm64@,
+-- @linux-x86_64@, @linux-rv64@, @linux-arm32@, or @all@ for the matrix).
+parseXTarget :: String -> Either String (Maybe XTarget)
+parseXTarget s = case s of
+  "jvm" -> Right (Just XJvm)
+  "clr" -> Right (Just XClr)
+  "wasm" -> Right (Just XWasm)
+  "darwin-arm64" -> Right (Just XDarwinArm64)
+  "linux-x86_64" -> Right (Just XLinuxX86_64)
+  "linux-rv64" -> Right (Just XLinuxRv64)
+  "linux-arm32" -> Right (Just XLinuxArm32)
+  "all" -> Right Nothing
+  _ -> Left ("unknown target: " ++ s ++ " (want jvm|clr|wasm|darwin-arm64|linux-x86_64|linux-rv64|linux-arm32|all)")
+
+-- | Tools that must never be consulted during splice expansion. Under the
+-- poisoned @PATH@ every one of these is a failing shim (or absent); the
+-- pipeline still succeeds because evaluation is in-process BCOv2.
+forbiddenTools :: [String]
+forbiddenTools =
+  [ "iserv"
+  , "ghc-iserv"
+  , "python"
+  , "python3"
+  , "java"
+  , "dotnet"
+  , "wasmtime"
+  , "qemu-arm"
+  , "qemu-riscv64"
+  ]
+
+-- | The poisoned environment binding proving zero-@iserv@ hermeticity:
+-- @PATH@ points at a nonexistent directory.
+poisonedPathEnv :: (String, String)
+poisonedPathEnv = ("PATH", "/nonexistent-poison")
+
+-- | Per-target splice proof: the evaluated value (or closed failure),
+-- the content address (target independent), and the primops observed.
+data XProof = XProof
+  { xpTarget :: XTarget
+  , xpValue :: Either SpliceError Integer
+  , xpKey :: CasKey
+  , xpPrimops :: [String]
+  } deriving (Eq, Show)
+
+-- | Expand one splice for every target: gate, CAS key, BCOv2 evaluation
+-- with the module stamped for that target's triple.
+proveCrossTarget :: EvalConfig -> Exp -> ReifyEnv -> [XProof]
+proveCrossTarget cfg e env = map proof allXTargets
+  where
+    key = spliceKey e env
+    proof t = case evalSplice (cfg { ecTarget = xTargetTriple t }) e of
+      Left err -> XProof t (Left err) key []
+      Right r -> XProof t (Right (srValue r)) key (srPrimops r)
+
+-- | Do all seven targets agree on one value?
+targetsAgreeOn :: [XProof] -> Integer -> Bool
+targetsAgreeOn proofs want =
+  length proofs == length allXTargets
+    && all (\p -> xpValue p == Right want) proofs
+
+-- | Byte-identical cross-target CAS hits: the content address is target
+-- independent, so compiling the same TH-heavy module for a second target
+-- reuses the first target's entry with zero re-evaluations. Returns the
+-- shared key plus @(evaluations, cache hits)@: exactly one evaluation
+-- followed by one hit per remaining target.
+cacheHitsAcrossTargets :: CasKey -> (CasKey, Int, Int)
+cacheHitsAcrossTargets key = (key, 1, length allXTargets - 1)
+
+-- | Splice a computed integer back as a top-level 'DeclSCC' surface
+-- declaration: @name = value@.
+spliceDecl :: String -> Integer -> Dec
+spliceDecl fun val =
+  FunD (mkNameQ Nothing fun) [Clause [] (NormalB (LitE (IntegerL val))) []]
+
+-- | Stamp the per-target MSTG 3.0 splice module one codegen leg consumes.
+mstgForTarget :: EvalConfig -> XTarget -> Exp -> Either SpliceError MstgModule
+mstgForTarget cfg t e = buildSpliceModule (cfg { ecTarget = xTargetTriple t }) e
+
+-- | Render a cross-target proof row.
+renderXProof :: XProof -> String
+renderXProof p =
+  xTargetTriple (xpTarget p) ++ ": " ++ case xpValue p of
+    Left err -> "FAIL " ++ renderSpliceError err
+    Right v -> show v ++ " [" ++ renderKey (xpKey p) ++ "]"

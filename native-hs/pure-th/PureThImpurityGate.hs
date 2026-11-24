@@ -440,6 +440,7 @@ bannedNames =
   , (CatSystemInfo, "System.Info.os", "host OS probes are target-specific; write platform-independent splices")
   , (CatSystemInfo, "System.Info.arch", "host arch probes are target-specific; write platform-independent splices")
   , (CatSystemInfo, "System.Info.compilerVersion", "toolchain probes are target-specific; pin versions outside the splice")
+  , (CatSystemInfo, "compilerVersion", "toolchain probes are target-specific; pin versions outside the splice")
   , (CatIservRpc, "iserv", "external interpreter round-trips are forbidden; evaluation stays inside BCOv2")
   , (CatIservRpc, "dlopen", "dynamic loading is a host effect; link libraries outside the splice")
   , (CatIservRpc, "dlsym", "dynamic loading is a host effect; link libraries outside the splice")
@@ -497,8 +498,10 @@ scanServiceName ctx svc
     classifyService s
       | "iserv" `isInfixOf` s = CatIservRpc
       | "dlopen" `isInfixOf` s || "dlsym" `isInfixOf` s = CatIservRpc
-      | "foreign" `isInfixOf` s = CatForeignImport
-      | "Storable" `isInfixOf` s || "peek" `isInfixOf` s || "poke" `isInfixOf` s = CatStorable
+      | "qAddForeignFilePath" `isInfixOf` s = CatFileIO
+      | "foreign" `isInfixOf` s || "Foreign" `isInfixOf` s = CatForeignImport
+      | "Storable" `isInfixOf` s || "sizeOf" `isInfixOf` s || "alignment" `isInfixOf` s
+        || "peek" `isInfixOf` s || "poke" `isInfixOf` s = CatStorable
       | "Ptr" `isInfixOf` s || "Addr" `isInfixOf` s = CatForeignPtr
       | "bitSize" `isInfixOf` s || "wordSize" `isInfixOf` s = CatWordSizeProbe
       | "Endian" `isInfixOf` s || "ByteOrder" `isInfixOf` s = CatEndiannessProbe

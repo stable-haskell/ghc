@@ -15,7 +15,15 @@
 -- * @+@, @-@, @*@, @quot@, @rem@, comparisons, bitwise @and@\/@or@\/@xor@
 --   written as 'InfixE' over the matching operator name;
 -- * @negate e@;
--- * @if c then t else f@ over a comparison condition.
+-- * @if c then t else f@ over a comparison condition;
+-- * @case@ over integer literals with a wildcard default;
+-- * @let@ value bindings (@ValD (VarP n)@) in A-normal case-of-value
+--   form (the same shape strict primop operands use), including shadowing
+--   and nesting; a non-terminating splice such as
+--   @let loop = loop in loop@ lowers to a call of a top-level recursive
+--   spinner whose interpretation deterministically exhausts 'cfgFuel'
+--   and fails closed with 'FuelExhausted' (never hangs, never touches
+--   @iserv@).
 --
 -- There are no @iserv@ round-trips and no target-VM invocations: the
 -- reference interpreter runs entirely in-process. The same module is
@@ -59,14 +67,17 @@ defaultEvalConfig = EvalConfig
   , ecOccurrence = (1, 1)
   }
 
--- | Every target 'PureTH' splices must agree on.
+-- | Every target 'PureTH' splices must agree on: the full seven-target
+-- cross-compilation matrix (JVM, CLR, WasmGC, and four native backends).
 crossTargets :: [String]
 crossTargets =
   [ "jvm-unknown-java25-ghc"
   , "clr-unknown-net10-ghc"
   , "wasm32-wasi-wasmgc-ghc"
-  , "armv7a-linux"
-  , "riscv64-linux"
+  , "aarch64-apple-darwin"
+  , "x86_64-unknown-linux"
+  , "riscv64-unknown-linux"
+  , "armv7a-unknown-linux-gnueabihf"
   ]
 
 -- | Splice failures (closed, deterministic).
@@ -110,11 +121,14 @@ evalSplice cfg e = do
   v <- runModule cfg m
   Right (SpliceResult v (LitE (IntegerL v)) prims)
 
--- | Build the closed splice module (gate already passed).
+-- | Build the closed splice module (gate already passed). A direct
+-- self-loop splice (@let v = v in v@) additionally gets a top-level
+-- recursive spinner group, so interpretation genuinely diverges and
+-- deterministically exhausts fuel ('FuelExhausted').
 buildSpliceModule :: EvalConfig -> Exp -> Either SpliceError MstgModule
 buildSpliceModule cfg e = case lowerSpliceExp e of
   Left msg -> Left (UnsupportedExp msg)
-  Right body ->
+  Right (body, spin) ->
     Right MstgModule
       { mstgUnit = "pureth"
       , mstgName = "Splice"
@@ -125,13 +139,21 @@ buildSpliceModule cfg e = case lowerSpliceExp e of
       , mstgDataCons = []
       , mstgTyCons = []
       , mstgExternals = []
-      , mstgItems = [MBindGroup False [topFn body]]
+      , mstgItems = items body spin
       }
   where
+    topIdent = MstgIdent (Just "pureth") (Just "Splice") "v" "spliceMain" Nothing Nothing
     topFn body =
       MstgBind
-        (MstgBinder (MstgIdent (Just "pureth") (Just "Splice") "v" "spliceMain" Nothing Nothing) [intRep] (Just True))
+        (MstgBinder topIdent [intRep] (Just True))
         (MClosure "single-entry" "current" [] [] body Nothing Nothing)
+    items body spin = case spin of
+      Nothing -> [MBindGroup False [topFn body]]
+      Just (fnB, argB) ->
+        let loopB = MstgBind fnB
+              (MClosure "single-entry" "current" [] [argB]
+                (MApp (binderIdent fnB) [MVarArg (binderIdent argB)]) Nothing Nothing)
+        in [MBindGroup True [loopB, topFn body]]
 
 -- | Run a splice module through BCOv2 lowering and interpretation.
 runModule :: EvalConfig -> MstgModule -> Either SpliceError Integer
@@ -173,15 +195,21 @@ arithOps =
   ]
 
 -- | Lower a splice expression to a managed expression body.
-lowerSpliceExp :: Exp -> Either String MstgExpr
-lowerSpliceExp e = case runLower (lowerExpr e) (LSt 1 []) of
+lowerSpliceExp :: Exp -> Either String (MstgExpr, Maybe (MstgBinder, MstgBinder))
+lowerSpliceExp e = case runLower (lowerExpr e) (LSt 1 [] [] Nothing) of
   Left msg -> Left msg
-  Right (x, _) -> Right x
+  Right (x, st) -> Right (x, lsSpin st)
 
--- | Lowering state: fresh ordinal supply plus enclosing binders.
+
+-- | Lowering state: fresh ordinal supply, enclosing binders, the
+-- resolved @let@-bound variables in scope ('PureThAst' name to
+-- 'MstgIdent'), and an optional top-level self-loop spinner required by
+-- a direct @let v = v in v@ splice (see 'lowerLet').
 data LSt = LSt
   { lsNext :: Integer
   , lsScope :: [MstgIdent]
+  , lsVars :: [(Name, MstgIdent)]
+  , lsSpin :: Maybe (MstgBinder, MstgBinder)
   } deriving (Eq, Show)
 
 -- | Lowering is total over the supported subset ('Either' failure).
@@ -211,15 +239,34 @@ lowerFail msg = Lower (\_ -> Left msg)
 
 -- | Fresh local binder in scope.
 freshBinder :: String -> Lower MstgBinder
-freshBinder base = Lower (\(LSt n scope) ->
+freshBinder base = Lower (\(LSt n scope vars spin) ->
   let ident = localIdent base n
-  in Right (MstgBinder ident [intRep] Nothing, LSt (n + 1) (ident : scope)))
+  in Right (MstgBinder ident [intRep] Nothing, LSt (n + 1) (ident : scope) vars spin))
 
 -- | Run with an extra binder in scope.
 pushScope :: MstgBinder -> Lower a -> Lower a
-pushScope b (Lower g) = Lower (\(LSt n scope) -> case g (LSt n (binderIdent b : scope)) of
+pushScope b (Lower g) = Lower (\(LSt n scope vars spin) -> case g (LSt n (binderIdent b : scope) vars spin) of
   Left msg -> Left msg
-  Right (a, LSt n' _) -> Right (a, LSt n' (binderIdent b : scope)))
+  Right (a, LSt n' _ _ spin') -> Right (a, LSt n' (binderIdent b : scope) vars spin'))
+
+-- | Run with resolved @let@ variables in scope. The pre-bound association
+-- list shadows outer bindings; the outer list is restored afterwards.
+extendVars :: [(Name, MstgIdent)] -> Lower a -> Lower a
+extendVars env (Lower g) = Lower (\(LSt n scope vars spin) -> case g (LSt n scope (env ++ vars) spin) of
+  Left msg -> Left msg
+  Right (a, LSt n' scope' _ spin') -> Right (a, LSt n' scope' vars spin'))
+
+-- | Allocate (once per splice) the top-level self-loop spinner and return
+-- its function identity. The spinner (@loop arg = loop arg@) lives in the
+-- closed module's recursive group; calling it diverges and deterministically
+-- exhausts fuel.
+needSpinner :: Lower MstgIdent
+needSpinner = Lower (\(LSt n scope vars spin) -> case spin of
+  Just (fnB, _) -> Right (binderIdent fnB, LSt n scope vars spin)
+  Nothing ->
+    let fnB = MstgBinder (localIdent "loop" n) [intRep] Nothing
+        argB = MstgBinder (localIdent "arg" (n + 1)) [intRep] Nothing
+    in Right (binderIdent fnB, LSt (n + 2) (binderIdent fnB : binderIdent argB : scope) vars (Just (fnB, argB))))
 
 -- | Lower an expression.
 lowerExpr :: Exp -> Lower MstgExpr
@@ -227,6 +274,10 @@ lowerExpr e = case e of
   LitE (IntegerL n) -> return (MLit (NumberLit "int" (show n)))
   LitE (IntPrimL n) -> return (MLit (NumberLit "int" (show n)))
   ParensE x -> lowerExpr x
+  VarE n -> Lower (\(LSt next scope vars spin) -> case lookup n vars of
+    Just ident -> Right (MVar ident, LSt next scope vars spin)
+    Nothing -> Left ("unsupported splice expression: " ++ renderExp (VarE n)))
+  LetE ds b -> lowerLet ds b
   InfixE (Just a) (VarE op) (Just b) -> case lookup (nameBase op) arithOps of
     Just prim -> lowerArgs [a, b] (\args -> case args of
       [x, y] -> return (MOp (MPrimOp prim) [x, y] [intRep] Nothing)
@@ -264,6 +315,85 @@ lowerMatch (Match p body _) = case body of
       WildP -> return (MstgAlt MDefaultAlt [] xx)
       _ -> lowerFail ("unsupported match pattern: " ++ renderPat p)
   GuardedB _ -> lowerFail "guarded matches are unsupported in splices"
+
+-- | Lower a @let@ group of plain value bindings.
+--
+-- Non-recursive bindings lower to nested case-of-value bindings in
+-- A-normal form (the same shape 'lowerArgs' uses): each right-hand side
+-- is evaluated once, then the body runs with the value in scope. This
+-- keeps every local on the backend's supported case-scalar path; no
+-- 'MLet' thunks are emitted.
+--
+-- A direct self-loop (@let v = v in v@, the only recursive shape with
+-- a well-defined meaning here) lowers to a call of the top-level
+-- spinner ('needSpinner'), so interpretation genuinely diverges and
+-- deterministically exhausts fuel ('FuelExhausted'). Any other
+-- recursive shape, and anything but @ValD (VarP n) rhs []@ bindings
+-- (signatures, function clauses, where-groups), fails closed.
+lowerLet :: [Dec] -> Exp -> Lower MstgExpr
+lowerLet ds b = case mapM asVal ds of
+  Nothing -> lowerFail ("unsupported let bindings in splice: " ++ show (length ds) ++ " declaration(s)")
+  Just [(n, VarE m)] | n == m, VarE m' <- b, m' == n -> do
+    loopFn <- needSpinner
+    return (MApp loopFn [MLitArg (NumberLit "int" "0")])
+  Just pairs
+    | any (\(n, rhs) -> n `elem` varOccs rhs) pairs ->
+        lowerFail "recursive let bindings are unsupported in splices, except a direct self-loop (which deterministically exhausts fuel)"
+    | otherwise -> lowerNonRec pairs b
+  where
+    asVal d = case d of
+      ValD (VarP n) (NormalB rhs) [] -> Just (n, rhs)
+      _ -> Nothing
+
+-- | Lower non-recursive bindings to nested case-of-value bindings.
+lowerNonRec :: [(Name, Exp)] -> Exp -> Lower MstgExpr
+lowerNonRec [] b = lowerExpr b
+lowerNonRec ((n, rhs) : rest) b = do
+  rr <- lowerExpr rhs
+  w <- freshBinder (nameBase n)
+  body <- extendVars [(n, binderIdent w)] (lowerNonRec rest b)
+  return (MCase rr w (MPrimAlt intRep) [MstgAlt MDefaultAlt [] body])
+
+-- | Variable occurrences in an expression (for recursion detection).
+varOccs :: Exp -> [Name]
+varOccs x = case x of
+  VarE n -> [n]
+  AppE f y -> varOccs f ++ varOccs y
+  AppTypeE f _ -> varOccs f
+  InfixE ml o mr -> maybe [] varOccs ml ++ varOccs o ++ maybe [] varOccs mr
+  UInfixE a o q -> varOccs a ++ varOccs o ++ varOccs q
+  ParensE y -> varOccs y
+  LamE _ y -> varOccs y
+  LamCaseE cs -> concat [varOccs y | Clause _ (NormalB y) _ <- cs]
+  TupE ys -> concatMap (maybe [] varOccs) ys
+  UnboxedTupE ys -> concatMap (maybe [] varOccs) ys
+  UnboxedSumE y _ _ -> varOccs y
+  ListE ys -> concatMap varOccs ys
+  SigE y _ -> varOccs y
+  LetE ds y -> concat [varOccs r | ValD _ (NormalB r) _ <- ds] ++ varOccs y
+  CaseE s ms -> varOccs s ++ concat [varOccs y | Match _ (NormalB y) _ <- ms]
+  CondE c t f -> varOccs c ++ varOccs t ++ varOccs f
+  MultiIfE gs -> concat [varOccs y | (_, y) <- gs]
+  DoE ss -> concatMap stmtOccs ss
+  CompE ss -> concatMap stmtOccs ss
+  ArithSeqE r -> rangeOccs r
+  TExpE y -> varOccs y
+  SpliceE _ _ y -> varOccs y
+  QuoteE _ _ -> []
+  QuasiE _ _ -> []
+  ConE _ -> []
+  LitE _ -> []
+  where
+    stmtOccs s = case s of
+      BindS _ y -> varOccs y
+      LetS _ -> []
+      NoBindS y -> varOccs y
+      ParS xss -> concatMap (concatMap stmtOccs) xss
+    rangeOccs r = case r of
+      FromR y -> varOccs y
+      FromThenR y z -> varOccs y ++ varOccs z
+      FromToR y z -> varOccs y ++ varOccs z
+      FromThenToR y z w -> varOccs y ++ varOccs z ++ varOccs w
 
 -- | Lower argument expressions: literals inline, computed values bind
 -- through case-of-value in A-normal form. The backend passes thunk

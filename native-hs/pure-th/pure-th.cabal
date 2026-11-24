@@ -44,6 +44,7 @@ library
     , PureThDerive
     , PureThBcoV2Eval
     , PureThCasCache
+    , PureThCrossTarget
 
 executable ghc-pure-th
   import:           warnings
@@ -69,6 +70,7 @@ executable ghc-pure-th
     , PureThDerive
     , PureThBcoV2Eval
     , PureThCasCache
+    , PureThCrossTarget
     , MstgAst
     , MstgToBcoV2
     , MstgToBcoV2Moves
@@ -101,6 +103,7 @@ executable pure-th-check
     , PureThDerive
     , PureThBcoV2Eval
     , PureThCasCache
+    , PureThCrossTarget
     , MstgAst
     , MstgToBcoV2
     , MstgToBcoV2Moves

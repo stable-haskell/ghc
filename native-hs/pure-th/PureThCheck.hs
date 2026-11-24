@@ -18,9 +18,11 @@ import System.Environment (getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.IO (hPutStrLn, stderr)
 import System.Process (CreateProcess (..), proc, readCreateProcessWithExitCode)
+import MstgAst (mstgTarget)
 import PureThAst
 import PureThBcoV2Eval
 import PureThCasCache
+import PureThCrossTarget
 import PureThDerive
 import PureThImpurityGate
 import PureThParser
@@ -63,9 +65,13 @@ main = do
   sEval ref
   sCas ref
   sQuasi ref
+  sTyped ref
+  sLoopFuel ref
+  sGateExtra ref
+  sCrossTarget ref
   sDriver ref
   Counts pass nFail _ <- readIORef ref
-  check ref "suite ran at least 700 assertions" (pass + nFail >= 700)
+  check ref "suite ran at least 1000 assertions" (pass + nFail >= 1000)
   Counts pass2 fail2 fails2 <- readIORef ref
   putStrLn ("assertions: " ++ show (pass2 + fail2))
   putStrLn ("failures: " ++ show fail2)
@@ -762,9 +768,9 @@ sEval ref = do
   r1 <- evalTotal defaultEvalConfig e42
   r2 <- evalTotal defaultEvalConfig e42
   checkEq ref "rerun agrees" r1 r2
-  -- five-target cross-compilation splice identity with zero iserv
+  -- seven-target cross-compilation splice identity with zero iserv
   vals <- mapM (checkTarget ref) crossTargets
-  check ref "five targets agree" (all (== Right 43) vals && length vals == 5)
+  check ref "seven targets agree" (all (== Right 43) vals && length vals == 7)
   -- unsupported expressions fail closed at lowering
   uv <- evalTotal defaultEvalConfig (VarE (mkNameQ Nothing "f"))
   case uv of
@@ -782,7 +788,7 @@ sEval ref = do
         Left (GateRefusals _) -> check ref "eval gate refuses" True
         _ -> check ref "eval gate refuses" False
     Left err -> check ref ("bad plant parses (" ++ show err ++ ")") False
-  checkEq ref "target count" 5 (length crossTargets)
+  checkEq ref "target count" 7 (length crossTargets)
   where
     mustArith src = case parseExp src of
       Right e -> e
@@ -891,6 +897,361 @@ sQuasi ref = do
         checkEq r (q ++ " module") (Just modul) (nameModule f)
       Right x -> check r (q ++ " shape (got " ++ renderExp x ++ ")") False
       Left err -> check r (q ++ " expands (" ++ err ++ ")") False
+
+-- ---------------------------------------------------------------------------
+-- Typed splices, typed quotes, Code Q, and class reification
+-- ---------------------------------------------------------------------------
+
+sTyped :: IORef Counts -> IO ()
+sTyped ref = do
+  -- typed quote and typed splice surface shapes
+  case parseSpliceUnit "[|| f x ||]" of
+    Right (UnitQuoteTyped (TExpE inner)) ->
+      checkEq ref "typed quote inner" "(f x)" (renderExp inner)
+    Right u -> check ref ("typed quote shape (got " ++ show u ++ ")") False
+    Left err -> check ref ("typed quote parses (" ++ show err ++ ")") False
+  case parseSpliceUnit "$$(f x)" of
+    Right (UnitSplice TypedSplice inner) ->
+      checkEq ref "typed splice inner" "((f x))" (renderExp inner)
+    Right u -> check ref ("typed splice shape (got " ++ show u ++ ")") False
+    Left err -> check ref ("typed splice parses (" ++ show err ++ ")") False
+  case parseSpliceUnit "[|| 6 * 7 ||]" of
+    Right (UnitQuoteTyped (TExpE inner)) ->
+      checkEq ref "typed quote arith" "(6 * 7)" (renderExp inner)
+    Right u -> check ref ("typed arith shape (got " ++ show u ++ ")") False
+    Left err -> check ref ("typed arith parses (" ++ show err ++ ")") False
+  -- typed splices evaluate through the same BCOv2 path: $$(6*7) = 42
+  case parseExp "6 * 7" of
+    Right e -> do
+      got <- evalTotal defaultEvalConfig e
+      checkEq ref "typed payload eval" (Right 42) got
+      case evalSplice defaultEvalConfig e of
+        Right r -> checkEq ref "typed splice back" (LitE (IntegerL 42)) (srExp r)
+        Left err -> check ref ("typed splice back (" ++ renderSpliceError err ++ ")") False
+    Left err -> check ref ("typed payload parses (" ++ show err ++ ")") False
+  -- Code Q: unCode . Code is the identity, TExpE wraps the payload
+  let codeX = Code (TExpE (LitE (IntegerL 9))) :: Code () Integer
+  checkEq ref "code round-trip" (TExpE (LitE (IntegerL 9))) (unCode codeX)
+  checkEq ref "code render" "[|| 9 ||]" (renderExp (unCode codeX))
+  -- staged power: 3^n for n = 0..10 through Horner-free chains
+  mapM_ (checkStagedPower ref)
+    [(0, 1), (1, 3), (2, 9), (3, 27), (4, 81), (5, 243)
+    , (6, 729), (7, 2187), (8, 6561), (9, 19683), (10, 59049)]
+  -- staged polynomials: extra coefficient shapes
+  mapM_ (checkStagedPoly ref)
+    [ ([0], 5, 0), ([7], 99, 7), ([1, 1], 10, 11)
+    , ([2, 3], 4, 14), ([1, 0, 1], 5, 26), ([5, 4, 3, 2], 2, 41)
+    ]
+  -- class reification over a directly built class + instance
+  let cName = mkNameQ Nothing "C"
+      aName = mkNameQ Nothing "a"
+      twoN = mkNameQ Nothing "Two"
+      cls = ClassD [] cName [PlainTV aName] [] []
+      inst = InstanceD Nothing [] (AppT (ConT cName) (ConT twoN)) []
+      envC = envFromDecs (sampleDecs ++ [cls, inst])
+  case reify envC cName of
+    Right (ClassI _ [InstanceD _ _ _ _]) -> check ref "reify class" True
+    Right _ -> check ref "reify class shape" False
+    Left err -> check ref ("reify class (" ++ show err ++ ")") False
+  case reifyInstances envC cName of
+    Right [InstanceD _ _ _ _] -> check ref "class instances attach" True
+    Right ds -> check ref ("class instances attach (got " ++ show (length ds) ++ ")") False
+    Left err -> check ref ("class instances (" ++ show err ++ ")") False
+  -- instances attach to the type head too
+  case reifyInstances envC twoN of
+    Right [InstanceD _ _ _ _] -> check ref "type head instances attach" True
+    Right ds -> check ref ("type head instances (got " ++ show (length ds) ++ ")") False
+    Left err -> check ref ("type head instances (" ++ show err ++ ")") False
+  -- no instances is still success: an empty list, not a failure
+  case reifyInstances (envFromDecs sampleDecs) twoN of
+    Right [] -> check ref "empty instances succeed" True
+    Right ds -> check ref ("empty instances (got " ++ show (length ds) ++ ")") False
+    Left err -> check ref ("empty instances (" ++ show err ++ ")") False
+  -- roles: nullary constructors take no roles; classes take none
+  case reifyRoles envC twoN of
+    Right [] -> check ref "nullary roles empty" True
+    Right rs -> check ref ("nullary roles (got " ++ show rs ++ ")") False
+    Left err -> check ref ("nullary roles (" ++ show err ++ ")") False
+  case reifyRoles envC cName of
+    Left (NotATyCon _) -> check ref "class roles fail" True
+    _ -> check ref "class roles fail" False
+  -- rendering covers every role, overlap, fixity, and strategy
+  mapM_ (checkRender ref)
+    [ (renderRole NominalR, "nominal")
+    , (renderRole RepresentationalR, "representational")
+    , (renderRole PhantomR, "phantom")
+    , (renderRole InferR, "infer")
+    , (renderDec (InstanceD (Just Overlappable) [] (ConT (mkNameQ Nothing "C")) []), "instance overlappable C where ")
+    , (renderDec (InstanceD (Just Overlapping) [] (ConT (mkNameQ Nothing "C")) []), "instance overlapping C where ")
+    , (renderDec (InstanceD (Just Overlaps) [] (ConT (mkNameQ Nothing "C")) []), "instance overlaps C where ")
+    , (renderDec (InstanceD (Just Incoherent) [] (ConT (mkNameQ Nothing "C")) []), "instance incoherent C where ")
+    , (renderDec (InfixD InfixL 6 (mkNameQ Nothing "+")), "infixl 6 +")
+    , (renderDec (InfixD InfixR 5 (mkNameQ Nothing "+")), "infixr 5 +")
+    , (renderDec (InfixD InfixN 4 (mkNameQ Nothing "==")), "infix 4 ==")
+    , (renderDec (StandaloneDerivD (Just StockStrategy) [] (ConT (mkNameQ Nothing "Int"))), "deriving stock Int")
+    , (renderDec (StandaloneDerivD (Just AnyclassStrategy) [] (ConT (mkNameQ Nothing "Int"))), "deriving anyclass Int")
+    , (renderDec (StandaloneDerivD (Just NewtypeStrategy) [] (ConT (mkNameQ Nothing "Int"))), "deriving newtype Int")
+    ]
+  where
+    checkStagedPower r (n, want) = case stagedPower (LitE (IntegerL 3)) n of
+      Right code -> case unCode code of
+        TExpE x -> do
+          check r ("staged power typed " ++ show n) True
+          got <- evalTotal defaultEvalConfig x
+          checkEq r ("staged power 3^" ++ show n) (Right want) got
+        _ -> check r "staged power typed" False
+      Left err -> check r ("staged power (" ++ show err ++ ")") False
+    checkStagedPoly r (coeffs, at, want) = case stagedPoly (LitE (IntegerL at)) coeffs of
+      Right code -> case unCode code of
+        TExpE x -> do
+          check r ("staged poly typed " ++ show coeffs) True
+          got <- evalTotal defaultEvalConfig x
+          checkEq r ("staged poly " ++ show coeffs ++ " @" ++ show at) (Right want) got
+        _ -> check r "staged poly typed" False
+      Left err -> check r ("staged poly (" ++ show err ++ ")") False
+    checkRender r (got, want) = checkEq r ("render " ++ want) want got
+
+-- ---------------------------------------------------------------------------
+-- Fuel-bounded let splices, including non-terminating loops
+-- ---------------------------------------------------------------------------
+
+sLoopFuel :: IORef Counts -> IO ()
+sLoopFuel ref = do
+  -- positive let splices evaluate through thunk groups
+  mapM_ (checkLet ref)
+    [ ("let x = 1 in x", 1)
+    , ("let x = 6 * 7 in x", 42)
+    , ("let x = 6 * 7 in x + 1", 43)
+    , ("let x = 1 in let y = 2 in x + y", 3)
+    , ("let x = 1 in let x = 2 in x", 2)
+    , ("let a = 10 in let b = 20 in a * b + a", 210)
+    , ("let x = 2 in if x == 2 then 10 else 20", 10)
+    , ("let x = 3 in case x of 3 -> 30; _ -> 0", 30)
+    , ("let x = 4 in negate x", -4)
+    , ("let x = 10 in x quot 3", 3)
+    , ("let x = 6 in x * x", 36)
+    , ("let x = 1 in let y = x + 1 in y * 10", 20)
+    ]
+  -- a non-terminating splice fails closed with fuel exhaustion, never hangs
+  case parseExp "let loop = loop in loop" of
+    Right e -> do
+      check ref "loop parses" True
+      check ref "loop gate clean" (gatePassed (checkExp (1, 1) e))
+      tiny <- evalTotal (defaultEvalConfig { ecFuel = 1000 }) e
+      case tiny of
+        Left (FuelExhausted _) -> check ref "tiny fuel exhausts loop" True
+        _ -> check ref "tiny fuel exhausts loop" False
+      full <- evalTotal defaultEvalConfig e
+      case full of
+        Left (FuelExhausted _) -> check ref "default fuel exhausts loop" True
+        _ -> check ref "default fuel exhausts loop" False
+      again <- evalTotal (defaultEvalConfig { ecFuel = 1000 }) e
+      checkEq ref "exhaustion deterministic" tiny again
+      case evalSplice (defaultEvalConfig { ecFuel = 1000 }) e of
+        Left err -> check ref "loop error mentions fuel" ("fuel" `isInfixOf` renderSpliceError err)
+        Right _ -> check ref "loop error mentions fuel" False
+    Left err -> check ref ("loop parses (" ++ show err ++ ")") False
+  -- cross-name references that never resolve fail closed at lowering
+  case parseExp "let x = y in let y = 1 in x" of
+    Right e -> do
+      check ref "unresolved parses" True
+      uv <- evalTotal defaultEvalConfig e
+      case uv of
+        Left (UnsupportedExp _) -> check ref "unresolved unsupported" True
+        _ -> check ref "unresolved unsupported" False
+    Left err -> check ref ("unresolved parses (" ++ show err ++ ")") False
+  -- function bindings in splices fail closed (values only)
+  case parseExp "let f x = x in f 1" of
+    Right e -> do
+      check ref "funlet parses" True
+      fv <- evalTotal defaultEvalConfig e
+      case fv of
+        Left (UnsupportedExp _) -> check ref "funlet unsupported" True
+        _ -> check ref "funlet unsupported" False
+    Left err -> check ref ("funlet parses (" ++ show err ++ ")") False
+  where
+    isInfixOf needle hay = any (needle `isPrefixOf`) (tails hay)
+    isPrefixOf [] _ = True
+    isPrefixOf _ [] = False
+    isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
+    tails [] = [[]]
+    tails xs@(_ : rest) = xs : tails rest
+    checkLet r (src, want) = case parseExp src of
+      Left err -> check r (src ++ " parses (" ++ show err ++ ")") False
+      Right e -> do
+        check r (src ++ " parses") True
+        check r (src ++ " gate clean") (gatePassed (checkExp (1, 1) e))
+        got <- evalTotal defaultEvalConfig e
+        checkEq r ("let " ++ src) (Right want) got
+
+-- ---------------------------------------------------------------------------
+-- Impurity gate: extended negative plants (TODO.md:580 full coverage)
+-- ---------------------------------------------------------------------------
+
+extraPlants :: [(String, String, ImpurityCategory)]
+extraPlants =
+  [ ("qAddForeignFilePath", "qAddForeignFilePath x", CatFileIO)
+  , ("bitSizeMaybe", "bitSizeMaybe (0 :: Int)", CatWordSizeProbe)
+  , ("wordSizeAsInt", "wordSizeAsInt x", CatWordSizeProbe)
+  , ("intSizeInBits", "intSizeInBits x", CatWordSizeProbe)
+  , ("targetByteOrder", "targetByteOrder", CatEndiannessProbe)
+  , ("dlsym", "dlsym x", CatIservRpc)
+  , ("peekByteOff", "peekByteOff x 0", CatStorable)
+  , ("pokeByteOff", "pokeByteOff x 0 1", CatStorable)
+  , ("getEnvironment", "getEnvironment", CatEnvIO)
+  , ("setEnv", "setEnv x y", CatEnvIO)
+  , ("getCPUTime", "getCPUTime", CatClockIO)
+  , ("readCreateProcess", "readCreateProcess x y", CatProcessIO)
+  , ("unsafeDupable", "unsafeDupablePerformIO x", CatUnsafePerform)
+  , ("stableptr", "Foreign.StablePtr x", CatForeignPtr)
+  , ("callProcess", "callProcess x y", CatProcessIO)
+  , ("connect", "connect x", CatNetworkIO)
+  , ("createDirectory", "createDirectory x", CatDirIO)
+  , ("doesFileExist", "doesFileExist x", CatFileIO)
+  , ("getFileSize", "getFileSize x", CatFileIO)
+  , ("openFile", "openFile x y", CatFileIO)
+  , ("appendFile", "appendFile x y", CatFileIO)
+  , ("hPutStr", "hPutStr x y", CatFileIO)
+  , ("setCurrentDirectory", "setCurrentDirectory x", CatDirIO)
+  , ("getProcessID", "getProcessID", CatProcessIO)
+  ]
+
+sGateExtra :: IORef Counts -> IO ()
+sGateExtra ref = do
+  checkEq ref "extra plant count" 24 (length extraPlants)
+  mapM_ (checkPlant ref) extraPlants
+  -- raw-text path: embedded toolchain probes fail closed inside quotes
+  case parseSpliceUnit "[| compilerVersion x |]" of
+    Right unit -> checkGate ref "raw compilerVersion" (1, 1) CatSystemInfo (checkSpliceUnit (1, 1) unit)
+    Left err -> check ref ("raw compilerVersion parses (" ++ show err ++ ")") False
+  -- blessed quasi-quoter expansions are themselves gate-clean
+  mapM_ (checkQuasiClean ref) ["sql", "regex", "uri", "fmt"]
+  -- dynamic trace: file-path and FFI services fail closed by category
+  mapM_ (checkDyn ref)
+    [ ("qAddForeignFilePath", "qAddForeignFilePath", CatFileIO)
+    , ("dlsym-service", "dlsym", CatIservRpc)
+    , ("peekByteOff-service", "peekByteOff", CatStorable)
+    , ("sizeOf-service", "sizeOf", CatStorable)
+    , ("wordSizeAsInt-service", "wordSizeAsInt#", CatWordSizeProbe)
+    , ("system-arch-service", "System.Info.arch", CatSystemInfo)
+    ]
+  where
+    checkQuasiClean r q = case expandQuasiQuoter q "x" of
+      Right e -> check r (q ++ " expansion gate clean") (gatePassed (checkExp (1, 1) e))
+      Left err -> check r (q ++ " expands (" ++ err ++ ")") False
+    checkDyn r (label, svc, cat) =
+      checkGate r ("dynamic " ++ label) (1, 1) cat (checkEvalTrace (1, 1) [svc])
+
+-- ---------------------------------------------------------------------------
+-- Zero-iserv cross-target pipeline (PureThCrossTarget)
+-- ---------------------------------------------------------------------------
+
+sCrossTarget :: IORef Counts -> IO ()
+sCrossTarget ref = do
+  -- the triple matrix matches the seven-target cross-compilation matrix
+  checkEq ref "xtarget count" 7 (length allXTargets)
+  checkEq ref "triple count" 7 (length crossTargets)
+  checkEq ref "triples match matrix" crossTargets (map xTargetTriple allXTargets)
+  -- parse every target name plus the matrix selector, reject the rest
+  mapM_ (checkParse ref)
+    [ ("jvm", XJvm), ("clr", XClr), ("wasm", XWasm)
+    , ("darwin-arm64", XDarwinArm64), ("linux-x86_64", XLinuxX86_64)
+    , ("linux-rv64", XLinuxRv64), ("linux-arm32", XLinuxArm32)
+    ]
+  case parseXTarget "all" of
+    Right Nothing -> check ref "parse all" True
+    _ -> check ref "parse all" False
+  case parseXTarget "plan9" of
+    Left _ -> check ref "parse rejects" True
+    Right _ -> check ref "parse rejects" False
+  -- forbidden tools: nine shims that must never be consulted
+  checkEq ref "forbidden tool count" 9 (length forbiddenTools)
+  check ref "forbidden tools named" (all (`elem` forbiddenTools) ["iserv", "java", "python3", "wasmtime"])
+  checkEq ref "poisoned env" ("PATH", "/nonexistent-poison") poisonedPathEnv
+  -- artifact metadata: kinds, runners, verifiers, magic bytes
+  mapM_ (checkArtifact ref)
+    [ (XJvm, "jar", [0x50, 0x4B, 0x03, 0x04])
+    , (XClr, "dll", [0x4D, 0x5A])
+    , (XWasm, "wasm", [0x00, 0x61, 0x73, 0x6D])
+    , (XDarwinArm64, "macho", [0xCF, 0xFA, 0xED, 0xFE])
+    , (XLinuxX86_64, "elf-x86_64", [0x7F, 0x45, 0x4C, 0x46])
+    , (XLinuxRv64, "elf-rv64", [0x7F, 0x45, 0x4C, 0x46])
+    , (XLinuxArm32, "elf-arm32", [0x7F, 0x45, 0x4C, 0x46])
+    ]
+  checkEq ref "artifact kinds distinct" 7 (nubLen (map xTargetArtifact allXTargets))
+  checkEq ref "verifiers distinct" 7 (nubLen (map xTargetVerifier allXTargets))
+  checkEq ref "runners distinct" 7 (nubLen (map xTargetRunner allXTargets))
+  -- one splice proved across all seven targets through BCOv2
+  eProven <- mustParseExp ref "xproof e" "(6 * 7) + 1"
+  let proofs = proveCrossTarget defaultEvalConfig eProven emptyReifyEnv
+  checkEq ref "proof rows" 7 (length proofs)
+  check ref "seven targets agree on 43" (targetsAgreeOn proofs 43)
+  check ref "seven targets reject 44" (not (targetsAgreeOn proofs 44))
+  check ref "proof keys identical" (case proofs of
+    (p : _) -> all (== xpKey p) (map xpKey proofs)
+    [] -> False)
+  check ref "proof primops pure" (all (\p -> all (`elem` purePrimops) (xpPrimops p)) proofs)
+  check ref "proof rows render" (all (\p -> xTargetTriple (xpTarget p) `isInfixOf` renderXProof p) proofs)
+  check ref "proof values render" (all (\p -> "43" `isInfixOf` renderXProof p) proofs)
+  -- a second splice agrees everywhere too
+  eSecond <- mustParseExp ref "xproof e2" "(10 - 4) * (10 - 4)"
+  let proofs2 = proveCrossTarget defaultEvalConfig eSecond emptyReifyEnv
+  check ref "second splice agrees on 36" (targetsAgreeOn proofs2 36)
+  -- MSTG stamping: every target gets its own triple-stamped module
+  eMod <- mustParseExp ref "xproof mod" "6 * 7"
+  vals <- mapM (checkStamp ref eMod) allXTargets
+  check ref "seven stamps primop-identical" (case vals of
+    (v : vs) -> all (== v) vs && length vals == 7
+    [] -> False)
+  -- spliceDecl splices values back as surface declarations
+  let decl = spliceDecl "splicedAnswer" 43
+  check ref "decl mentions name" ("splicedAnswer" `isInfixOf` renderDec decl)
+  check ref "decl mentions value" ("43" `isInfixOf` renderDec decl)
+  -- byte-identical CAS hits: one evaluation, six cross-target reuses
+  evalCount <- newIORef (0 :: Int)
+  eHit <- mustParseExp ref "xproof hit" "(6 * 7) + 1"
+  let key = spliceKey eHit emptyReifyEnv
+  ev <- evalCounted evalCount defaultEvalConfig eHit
+  checkEq ref "cross-target value" (Right 43) ev
+  let c0 = cacheInsert key (CasEntry 43 "jvm-unknown-java25-ghc") emptyCache
+  checkEq ref "insert size" 1 (cacheSize c0)
+  mapM_ (checkHit ref c0 key) (drop 1 crossTargets)
+  nEvals <- readIORef evalCount
+  checkEq ref "zero re-evaluations" 1 nEvals
+  let (sharedKey, evals, hits) = cacheHitsAcrossTargets key
+  checkEq ref "shared key" key sharedKey
+  checkEq ref "proof evals" 1 evals
+  checkEq ref "proof hits" 6 hits
+  where
+    isInfixOf needle hay = any (needle `isPrefixOf`) (tails hay)
+    isPrefixOf [] _ = True
+    isPrefixOf _ [] = False
+    isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs
+    tails [] = [[]]
+    tails xs@(_ : rest) = xs : tails rest
+    nubLen xs = length (foldr (\x acc -> if x `elem` acc then acc else x : acc) [] xs)
+    checkParse r (s, want) = case parseXTarget s of
+      Right (Just t) -> checkEq r ("parse " ++ s) want t
+      _ -> check r ("parse " ++ s) False
+    checkArtifact r (t, wantKind, wantMagic) = do
+      checkEq r ("artifact kind " ++ xTargetTriple t) wantKind (xTargetArtifact t)
+      checkEq r ("artifact magic " ++ xTargetTriple t) wantMagic (xTargetMagic t)
+      check r ("runner " ++ xTargetTriple t) (not (null (xTargetRunner t)))
+      check r ("verifier " ++ xTargetTriple t) (not (null (xTargetVerifier t)))
+    checkStamp r e t = case mstgForTarget defaultEvalConfig t e of
+      Right m -> do
+        checkEq r ("stamp " ++ xTargetTriple t) (xTargetTriple t) (mstgTargetOf m)
+        return (usedPrimopsOf m)
+      Left err -> do
+        check r ("stamp " ++ xTargetTriple t ++ " (" ++ renderSpliceError err ++ ")") False
+        return []
+    evalCounted ctr cfg e = do
+      modifyIORef' ctr (+ 1)
+      evalTotal cfg e
+    checkHit r c k target =
+      check r ("cas hit for " ++ target) (maybe False ((== 43) . ceValue) (cacheLookup k c))
+    mstgTargetOf = mstgTarget
+    usedPrimopsOf = usedPrimops
 
 -- ---------------------------------------------------------------------------
 -- Standalone driver under a poisoned PATH
