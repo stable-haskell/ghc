@@ -224,6 +224,39 @@ ghc-testsuite-adapter-check: ## Pure controls for the official upstream harness 
 tool-runtime-roots-check: ## Doc-mirror format controls for tool-runtime records; stdlib only, no GHC/JVM; NOT parser qualification (see native-tool-runtime-roots-check)
 	@$(PYTHON) -B tests/e2e/test_tool_runtime_roots_format.py -v
 
+.PHONY: demo-highlights-build
+.NOTPARALLEL: demo-highlights-build
+demo-highlights-build: ## Strict single-job build of the WO72 demo-highlights builder CLI + acceptance check (PINNED_GHC -Wall -Werror; base/bytestring/containers/directory/filepath/process/time; exact -i closure demo-highlights + jstg-cas; separate owned obj/bin)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/demo-highlights-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 900 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package time \
+	  -inative-hs/demo-highlights -inative-hs/jstg-cas \
+	  native-hs/demo-highlights/DemoHighlightsMain.hs \
+	  $(CAS_CRYPTO_LD) \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-demo-highlights"; \
+	timeout -k 60 900 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package time \
+	  -inative-hs/demo-highlights -inative-hs/jstg-cas \
+	  native-hs/demo-highlights/DemoHighlightsCheck.hs \
+	  $(CAS_CRYPTO_LD) \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/demo-highlights-check"; \
+	FEOUTDIR="$(BUILD_ROOT)/frontend-obj"; mkdir -p "$$FEOUTDIR" "$(BUILD_ROOT)/frontend/bin"; \
+	timeout -k 60 900 "$(PINNED_GHC)" --make -O1 -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package transformers \
+	  -package ghc -package ghc-boot -package ghc-boot-th \
+	  -ifrontend/src -ifrontend/app \
+	  frontend/app/Main.hs \
+	  -outputdir "$$FEOUTDIR" -o "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"
+
+.PHONY: demo-highlights-check
+demo-highlights-check: demo-highlights-build ## Run the WO72 demo-highlights differential acceptance campaign (writes docs/reports/demo-highlights-results.json + DEMO-HIGHLIGHTS-SUITE.md)
+	@set -eu; \
+	if [ -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then export DH_FRONTEND="$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"; fi; \
+	if [ -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ]; then export DH_COMPILER_JAR="$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"; fi; \
+	if [ -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then export DH_RTS_JAR="$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar"; fi; \
+	timeout -k 60 7200 "$(BUILD_ROOT)/native-cli/bin/demo-highlights-check" native-hs/demo-highlights nix/demo-highlights-lock.json nix/demo-highlights-sources.nix docs/reports/demo-highlights-results.json docs/reports/DEMO-HIGHLIGHTS-SUITE.md
+
 .PHONY: native-tool-runtime-roots-check-build
 .NOTPARALLEL: native-tool-runtime-roots-check-build
 native-tool-runtime-roots-check-build: ## Strict single-job build of the tool-runtime-roots parser check (same qualified argv/packages as native-stage-policy-io-check-build with the base/directory/filepath/unix package set; exact -i closure installed-resources + jstg-reader; separate owned obj/dumps; pure legs, no tools needed)
