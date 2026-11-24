@@ -115,7 +115,7 @@ encVecOf xs enc = L.encodeU32 (fromIntegral (length xs)) ++ concatMap enc xs
 assignImportTypes :: [SubType] -> [WasmImport] -> ([SubType], [Word32])
 assignImportTypes flat imps = go [] imps
   where
-    go _ [] = ([], [])
+    go acc [] = (acc, [])
     go acc (w : ws) =
       case findFuncType (wiType w) (flat ++ acc) (0 :: Int) of
         Just i ->

@@ -24,7 +24,7 @@ module WasmGcMjsEmitter
   ) where
 
 import Data.Char (isDigit)
-import Data.List (intercalate)
+import Data.List (intercalate, nub)
 import qualified Data.ByteString as B
 
 import MstgCasHasher (hashRaw, hashToHex)
@@ -116,16 +116,21 @@ emitMjs wasmBase opts lr = unlines
     importObjectLines =
       [ "function hostImports(info) {"
       , "  const hasSuspending = (typeof WebAssembly.Suspending === 'function');"
-      , "  const jsffi = {"
       ]
-      ++ concatMap importEntry (lrImports lr)
-      ++ [ "  };"
-         , "  const imports = { jsffi };"
+      ++ concatMap modBlock modGroups
+      ++ [ "  const imports = { " ++ intercalate ", " modNames ++ " };"
          , "  if (!info.builtins) imports[" ++ show jsStringModuleName ++ "] = jsStringPolyfill;"
          , "  return imports;"
          , "}"
          , ""
          ]
+    -- Host imports grouped by module in first-occurrence order. The
+    -- @"jsffi"@ group is always present (possibly empty) so companions
+    -- without @jsffi@ imports render exactly the historical shape.
+    modGroups = [(m, [b | b <- lrImports lr, jibModule b == m]) | m <- modNames]
+    modNames = nub ("jsffi" : map jibModule (lrImports lr))
+    modBlock (m, binds) =
+      ["  const " ++ m ++ " = {"] ++ concatMap importEntry binds ++ ["  };"]
     importEntry b =
       ["    " ++ jibHsName b ++ ": " ++ wrap (renderSnippetFn (jibSnippet b) arity) ++ ","]
       where
@@ -140,12 +145,15 @@ emitMjs wasmBase opts lr = unlines
       [ "export async function instantiate(customImports = {}) {"
       , "  const info = await compileModule();"
       , "  const base = hostImports(info);"
-      , "  const merged = { ...base, ...customImports, jsffi: { ...base.jsffi, ...(customImports.jsffi ?? {}) } };"
+      , "  const merged = { ...base, ...customImports" ++ concatMap mergeMod modNames ++ " };"
       , "  const instance = await WebAssembly.instantiate(info.module, merged);"
       , "  return { instance, builtins: info.builtins };"
       , "}"
       , ""
       ]
+    -- Per-module deep merge (a single @"jsffi"@ module renders exactly
+    -- the historical line).
+    mergeMod m = ", " ++ m ++ ": { ...base." ++ m ++ ", ...(customImports." ++ m ++ " ?? {}) }"
     driverLines = case moAsync opts of
       AsyncJspi ->
         [ "function jspiMain(instance) {"

@@ -1648,7 +1648,7 @@ summaryExport cx gs e = case e of
 importTypeIdxs :: [SubType] -> [WasmImport] -> [Word32]
 importTypeIdxs flat imps = snd (go [] imps)
   where
-    go _ [] = ([], [])
+    go acc [] = (acc, [])
     go acc (w : ws) = case findIdx (wiType w) (flat ++ acc) (0 :: Int) of
       Just i ->
         let (a, is) = go acc ws in (a, fromIntegral i : is)

@@ -29,13 +29,14 @@ import Control.Monad (forM_, unless, when)
 import Data.Char (toLower)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Int (Int32, Int64)
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.ByteString as BS
 import Data.Word (Word8, Word32, Word64)
 import System.Directory
   ( createDirectoryIfMissing
   , doesFileExist
   , executable
+  , findExecutable
   , getPermissions
   , getTemporaryDirectory
   , setPermissions
@@ -52,7 +53,7 @@ import MstgAst
   , MstgBinder (..)
   , MstgBind (..)
   , MstgExpr (..)
-  , MstgIdent
+  , MstgIdent (..)
   , MstgItem (..)
   , MstgLit (..)
   , MstgModule (..)
@@ -60,12 +61,14 @@ import MstgAst
   , MstgRep (..)
   , MstgRhs (..)
   , localIdent
+  , mstgVersion
   , wasmGcProfile
   )
 import MstgCodec (freezeBinary, freezeText, thawBinary, thawText)
 import MstgEval (EvalValue (..), evalModule)
 import MstgOpt (defaultOptEnv, defaultPipeline, runMstgPipeline)
-import MstgToWasmGc (compileModule)
+import MstgJsFfiSites (JsImportEntry (..), jsImportModule, planJsImports)
+import MstgToWasmGc (compileModule, compileModuleWithJsExports)
 import WasmGcAst
   ( CompositeType (..)
   , FieldType (..)
@@ -80,6 +83,7 @@ import WasmGcAst
   , WasmElem (..)
   , WasmExport (..)
   , WasmFunc (..)
+  , WasmImport (..)
   , WasmModule (..)
   , WasmModuleSummary (..)
   , flattenTypes
@@ -87,6 +91,10 @@ import WasmGcAst
   , wasmVersion
   )
 import WasmGcBinaryWriter (writeWasm)
+import WasmGcJsFfiAst (JsImportDecl (..))
+import WasmGcJsFfiLower (AsyncMode (..), JsImportBinding (..), LowerConfig (..), LowerResult (..))
+import WasmGcMjsEmitter (defaultMjsOptions, emitManifest, emitMjs, mjsManifestPlaceholder)
+import WasmGcMstgJsFfi (lowerMstgJsFfi, mstgExportSig, mstgImportDecls)
 import qualified WasmGcLeb128 as L
 import WasmGcPrograms (WasmProgram (..), canonicalPrograms)
 import WasmGcSimOracle
@@ -552,6 +560,358 @@ checkRefuse ref = do
     diaEntry
 
 -- ---------------------------------------------------------------------------
+-- MSTG-sourced JavaScriptFFI (externref imports + callback exports)
+-- ---------------------------------------------------------------------------
+
+extSort :: ValType
+extSort = VT_Ref (RefType True HT_Extern)
+
+jsIdent :: String -> MstgIdent
+jsIdent name = MstgIdent (Just "wo38") (Just "JsM") "v" name Nothing Nothing
+
+jsTop :: String -> [MstgRep] -> MstgExpr -> MstgBind
+jsTop name argReps body = jsTopRes name [MstgRep "int"] argReps body
+
+-- | Top-level binding with declared result representations: the
+-- compiler infers result lanes from the body, while the companion
+-- path ('mstgExportSig' over 'lookupTopClosure') resolves
+-- @foreign export javascript@ callbacks from the declared lanes.
+jsTopRes :: String -> [MstgRep] -> [MstgRep] -> MstgExpr -> MstgBind
+jsTopRes name resReps argReps body =
+  MstgBind (MstgBinder (jsIdent name) [MstgRep "int"] Nothing)
+    (MClosure "updatable" "dont-care" [] args body (Just resReps) Nothing)
+  where
+    args =
+      [ MstgBinder (localIdent ("a" ++ show i) (fromIntegral i)) [rep] Nothing
+      | (i, rep) <- zip [1 :: Int ..] argReps
+      ]
+
+jsModule :: [MstgBind] -> MstgModule
+jsModule binds =
+  MstgModule "wo38" "JsM" "wasmgc" mstgVersion [] [] [] [] [] [MBindGroup False binds]
+
+jsStatic :: String -> String -> [MstgArg] -> [MstgRep] -> MstgExpr
+jsStatic snippet safety args res =
+  MOp (MForeignStatic "javascript" safety snippet True) args res Nothing
+
+checkJsMstg :: IORef Tally -> IO ()
+checkJsMstg ref = do
+  let addrR = MstgRep "addr"
+      intR = MstgRep "int"
+      mainId = jsIdent "main"
+      modA = jsModule
+        [ jsTop "main" [] (jsStatic "40 + 2" "unsafe" [] [intR])
+        , jsTopRes "deadExt" [addrR] [addrR]
+            (jsStatic "$1" "unsafe" [MVarArg (localIdent "a1" 1)] [addrR])
+        ]
+  -- Planner: first-occurrence order over the whole module, including
+  -- unreachable tops (walk-all).
+  case planJsImports modA of
+    Left err -> check ref ("js plan collects: " ++ err) False
+    Right plan -> do
+      checkEq ref "js plan length" 2 (length plan)
+      checkEq ref "js plan sigs"
+        [FuncType [] [VT_I64], FuncType [extSort] [extSort]]
+        [jieSig e | e <- plan]
+  -- Static imports compile to ghc_jsffi imports; dead tops still plan.
+  case compileModule wasmGcProfile modA mainId of
+    Left err -> check ref ("static js module compiles: " ++ err) False
+    Right m -> do
+      checkEq ref "static js imports"
+        [ WasmImport "ghc_jsffi" "imp_0" (FuncType [] [VT_I64])
+        , WasmImport "ghc_jsffi" "imp_1" (FuncType [extSort] [extSort])
+        ]
+        (wmImports m)
+      case verifyWasmModule m of
+        Left err -> check ref ("static js verifies: " ++ err) False
+        Right s -> do
+          checkEq ref "static js main export" [("main", ([], [VT_I64]))] (sumExports s)
+          -- Imports count as functions (2 imports + main; the dead
+          -- top is unreachable and excluded).
+          checkEq ref "static js func count" 3 (sumFuncCount s)
+      case verifyWasmGcBytes (writeWasm m) of
+        Left err -> check ref ("static js bytes verify: " ++ err) False
+        Right _ -> check ref "static js bytes verify" True
+      checkEq ref "static js re-emission identical" (writeWasm m) (writeWasm m)
+  -- Dynamic sites synthesize an application import over the target.
+  let modD = jsModule
+        [ jsTop "main" [addrR, intR]
+            (MOp (MForeignDynamic "javascript" "unsafe")
+              [MVarArg (localIdent "a1" 1), MVarArg (localIdent "a2" 2)] [intR] Nothing)
+        ]
+  case compileModule wasmGcProfile modD mainId of
+    Left err -> check ref ("dynamic js module compiles: " ++ err) False
+    Right m -> do
+      checkEq ref "dynamic js imports"
+        [WasmImport "ghc_jsffi" "imp_0" (FuncType [extSort, VT_I64] [VT_I64])]
+        (wmImports m)
+      case verifyWasmModule m of
+        Left err -> check ref ("dynamic js verifies: " ++ err) False
+        Right s -> checkEq ref "dynamic js main export"
+          [("main", ([extSort, VT_I64], [VT_I64]))] (sumExports s)
+      case verifyWasmGcBytes (writeWasm m) of
+        Left err -> check ref ("dynamic js bytes verify: " ++ err) False
+        Right _ -> check ref "dynamic js bytes verify" True
+  -- Fail-closed matrix: non-javascript conventions keep the historical
+  -- refusal, and every unmappable javascript lane fails closed.
+  let badBody body = jsModule [jsTop "main" [] body]
+      refuseJs tag body = expectLeftInfix ref ("jsffi-mstg refuse " ++ tag) "refuse-wasmgc:"
+        (compileModule wasmGcProfile (badBody body) mainId)
+      refuseJsArg tag argReps body =
+        expectLeftInfix ref ("jsffi-mstg refuse " ++ tag) "refuse-wasmgc:"
+          (compileModule wasmGcProfile (jsModule [jsTop "main" argReps body]) mainId)
+  refuseJs "ccall conv" (MOp (MForeignStatic "ccall" "safe" "f" True) [] [intR] Nothing)
+  refuseJs "double result" (jsStatic "f($1)" "unsafe" [MLitArg (NumberLit "int" "0")] [MstgRep "double"])
+  refuseJsArg "lifted arg" [MstgRep "lifted"]
+    (jsStatic "f($1)" "unsafe" [MVarArg (localIdent "a1" 1)] [intR])
+  refuseJs "wrapper snippet" (jsStatic "wrapper" "unsafe" [] [addrR])
+  refuseJs "bad safety" (jsStatic "f()" "turbo" [] [intR])
+  refuseJs "dynamic without target"
+    (MOp (MForeignDynamic "javascript" "unsafe") [] [intR] Nothing)
+  refuseJs "dynamic int target"
+    (MOp (MForeignDynamic "javascript" "unsafe") [MLitArg (NumberLit "int" "3")] [intR] Nothing)
+  refuseJs "multi-value result"
+    (jsStatic "f()" "unsafe" [] [intR, intR])
+  refuseJs "placeholder out of range"
+    (jsStatic "f($2)" "unsafe" [MLitArg (NumberLit "int" "0")] [intR])
+  -- Callback exports: backing closures become typed WasmExports.
+  let addTop = jsTopRes "addOne" [intR] [intR]
+        (MOp (MPrimOp "+#") [MVarArg (localIdent "a1" 1), MLitArg (NumberLit "int" "1")] [intR] Nothing)
+      modE = jsModule [jsTop "main" [] (jsStatic "40 + 2" "unsafe" [] [intR]), addTop]
+  case compileModuleWithJsExports wasmGcProfile modE mainId [("hsAddOne", jsIdent "addOne")] of
+    Left err -> check ref ("js exports compile: " ++ err) False
+    Right m -> do
+      case verifyWasmModule m of
+        Left err -> check ref ("js exports verify: " ++ err) False
+        Right s -> checkEq ref "js export sigs"
+          [("main", ([], [VT_I64])), ("hsAddOne", ([VT_I64], [VT_I64]))]
+          (sumExports s)
+      case verifyWasmGcBytes (writeWasm m) of
+        Left err -> check ref ("js exports bytes verify: " ++ err) False
+        Right _ -> check ref "js exports bytes verify" True
+  -- Extern-valued callbacks export with externref lanes.
+  let mkTop = jsTopRes "mkSelf" [addrR] [addrR]
+        (jsStatic "g($1)" "unsafe" [MVarArg (localIdent "a1" 1)] [addrR])
+      modX = jsModule [jsTop "main" [] (jsStatic "40 + 2" "unsafe" [] [intR]), mkTop]
+  case compileModuleWithJsExports wasmGcProfile modX mainId [("mkSelf", jsIdent "mkSelf")] of
+    Left err -> check ref ("extern export compiles: " ++ err) False
+    Right m -> case verifyWasmModule m of
+      Left err -> check ref ("extern export verifies: " ++ err) False
+      Right s -> checkEq ref "extern export sigs"
+        [("main", ([], [VT_I64])), ("mkSelf", ([extSort], [extSort]))]
+        (sumExports s)
+  -- Export refusals: unknown closures, duplicate names, main clash.
+  expectLeftInfix ref "jsffi-mstg refuse unknown export" "refuse-wasmgc:"
+    (compileModuleWithJsExports wasmGcProfile modE mainId [("ghost", jsIdent "ghost")])
+  expectLeftInfix ref "jsffi-mstg refuse duplicate export names" "refuse-wasmgc:"
+    (compileModuleWithJsExports wasmGcProfile modE mainId
+      [("hsAddOne", jsIdent "addOne"), ("hsAddOne", jsIdent "addOne")])
+  expectLeftInfix ref "jsffi-mstg refuse main export name" "refuse-wasmgc:"
+    (compileModuleWithJsExports wasmGcProfile modE mainId [("main", jsIdent "addOne")])
+  return ()
+
+-- ---------------------------------------------------------------------------
+-- MSTG-sourced JavaScriptFFI live Node.js 24 round-trip
+-- ---------------------------------------------------------------------------
+--
+-- Executes MSTG-lowered @foreign import javascript@ \/ @foreign export
+-- javascript@ WasmGC modules under the pinned Node.js 24: the executed
+-- bytes come from 'compileModule' \/ 'compileModuleWithJsExports'
+-- while the @.mjs@ companion (host @ghc_jsffi@ bindings) comes from
+-- 'lowerMstgJsFfi' over the same module, so every leg also proves the
+-- two pipelines agree on module, field and signature. Integer lanes
+-- cross as BigInt (@i64@), references as @(ref null extern)@ objects.
+jsNodePin :: FilePath
+jsNodePin = "/nix/store/7cvylnf8wf3r89hb983binvjb142sgkd-nodejs-24.19.0/bin/node"
+
+getJsNode :: IO FilePath
+getJsNode = maybe jsNodePin id <$> lookupEnv "JSFFI_NODE"
+
+runJsNode :: IORef Tally -> String -> FilePath -> [String] -> [String] -> IO ()
+runJsNode ref name node args wantLines = do
+  (ec, out, err) <- readProcessWithExitCode node args ""
+  checkEq ref (name ++ " exit 0") ExitSuccess ec
+  unless (null err) (putStrLn ("(stderr " ++ name ++ "): " ++ take 300 err))
+  forM_ wantLines $ \want ->
+    checkEq ref (name ++ " prints " ++ show want) True (want `elem` lines out)
+
+substJsManifest :: BS.ByteString -> String -> String
+substJsManifest bytes = go
+  where
+    needle = mjsManifestPlaceholder
+    rep = emitManifest bytes
+    go [] = []
+    go hay@(c : _)
+      | null needle = hay
+      | needle `isPrefixOf` hay = rep ++ go (drop (length needle) hay)
+      | otherwise = c : go (drop 1 hay)
+
+-- | Lower, compile, verify and materialize one live fixture:
+-- @<dir>/<stem>.wasm@ (writer bytes) plus @<dir>/<stem>.mjs@
+-- (companion from the same module's 'lowerMstgJsFfi' lowering).
+lowerJsLive :: IORef Tally -> FilePath -> String -> MstgModule
+            -> [(String, MstgIdent)] -> [FuncType] -> IO (Maybe (FilePath, FilePath))
+lowerJsLive ref dir stem mod_ specs wantExportSigs = do
+  decls <- case mstgImportDecls mod_ of
+    Left err -> check ref ("jsffi-mstg-live " ++ stem ++ " decls: " ++ err) False >> return []
+    Right ds -> check ref ("jsffi-mstg-live " ++ stem ++ " decls collected") True >> return ds
+  case lowerMstgJsFfi (LowerConfig AsyncJspi False) mod_ specs of
+    Left err -> check ref ("jsffi-mstg-live " ++ stem ++ " lowers: " ++ err) False >> return Nothing
+    Right (lr, sigs) -> do
+      checkEq ref ("jsffi-mstg-live " ++ stem ++ " companion modules")
+        (map (const jsImportModule) (lrImports lr)) (map jibModule (lrImports lr))
+      checkEq ref ("jsffi-mstg-live " ++ stem ++ " decl fields agree")
+        (map jiHsName decls) (map jibField (lrImports lr))
+      checkEq ref ("jsffi-mstg-live " ++ stem ++ " export sigs")
+        wantExportSigs [sig | (_, _, sig) <- sigs]
+      forM_ specs $ \spec -> case mstgExportSig mod_ spec of
+        Left err -> check ref ("jsffi-mstg-live " ++ stem ++ " export sig: " ++ err) False
+        Right _ -> check ref ("jsffi-mstg-live " ++ stem ++ " export sig resolves") True
+      let compiled = if null specs
+            then compileModule wasmGcProfile mod_ (jsIdent "main")
+            else compileModuleWithJsExports wasmGcProfile mod_ (jsIdent "main") specs
+      case compiled of
+        Left err -> check ref ("jsffi-mstg-live " ++ stem ++ " compiles: " ++ err) False >> return Nothing
+        Right wmod -> do
+          checkEq ref ("jsffi-mstg-live " ++ stem ++ " host binding agrees with wasm imports")
+            [(jibModule b, jibField b, jibSig b) | b <- lrImports lr]
+            [(wiModule i, wiName i, wiType i) | i <- wmImports wmod]
+          _ <- case verifyWasmModule wmod of
+            Left err -> check ref ("jsffi-mstg-live " ++ stem ++ " verifies: " ++ err) False >> return False
+            Right _ -> check ref ("jsffi-mstg-live " ++ stem ++ " verifies") True >> return True
+          let bytes = writeWasm wmod
+          _ <- case verifyWasmGcBytes bytes of
+            Left err -> check ref ("jsffi-mstg-live " ++ stem ++ " bytes verify: " ++ err) False >> return False
+            Right _ -> check ref ("jsffi-mstg-live " ++ stem ++ " bytes verify") True >> return True
+          BS.writeFile (dir </> (stem ++ ".wasm")) bytes
+          writeFile (dir </> (stem ++ ".mjs")) (substJsManifest bytes (emitMjs stem defaultMjsOptions lr))
+          diskBytes <- BS.readFile (dir </> (stem ++ ".wasm"))
+          _ <- case verifyWasmGcBytes diskBytes of
+            Left err -> check ref ("jsffi-mstg-live " ++ stem ++ " disk re-verifies: " ++ err) False >> return False
+            Right _ -> check ref ("jsffi-mstg-live " ++ stem ++ " disk re-verifies") True >> return True
+          diskMjs <- readFile (dir </> (stem ++ ".mjs"))
+          checkEq ref ("jsffi-mstg-live " ++ stem ++ " disk mjs carries manifest")
+            True (emitManifest diskBytes `isInfixOf` diskMjs)
+          checkWasmTools ref (dir </> (stem ++ ".wasm"))
+          return (Just (dir </> (stem ++ ".wasm"), dir </> (stem ++ ".mjs")))
+
+-- | @wasm-tools validate --features all@ over executed bytes when the
+-- tool is available (@WASM_TOOLS@ or @PATH@); a NOTE when absent.
+checkWasmTools :: IORef Tally -> FilePath -> IO ()
+checkWasmTools ref wasm = do
+  mEnv <- lookupEnv "WASM_TOOLS"
+  mTool <- case mEnv of
+    Just p -> do
+      e <- doesFileExist p
+      return (if e then Just p else Nothing)
+    Nothing -> findExecutable "wasm-tools"
+  case mTool of
+    Nothing -> putStrLn "NOTE: wasm-tools not found (WASM_TOOLS unset); validate leg skipped"
+    Just wt -> do
+      (ec, _out, err) <- readProcessWithExitCode wt ["validate", "--features", "all", wasm] ""
+      checkEq ref ("wasm-tools validate " ++ wasm ++ " exit 0") ExitSuccess ec
+      unless (null err) (putStrLn ("(stderr wasm-tools): " ++ take 300 err))
+
+checkJsMstgLive :: IORef Tally -> IO ()
+checkJsMstgLive ref = do
+  node <- getJsNode
+  nodeExists <- doesFileExist node
+  checkEq ref "jsffi-mstg-live pinned node present" True nodeExists
+  (ecV, outV, _) <- readProcessWithExitCode node ["--version"] ""
+  checkEq ref "jsffi-mstg-live node version exit 0" ExitSuccess ecV
+  check ref "jsffi-mstg-live node is v24" ("v24." `isPrefixOf` dropWhile (== '\n') outV)
+  tmp <- getTemporaryDirectory
+  let dir = tmp </> "wasmgc-jsffi-mstg-live"
+  createDirectoryIfMissing True dir
+  let addrR = MstgRep "addr"
+      intR = MstgRep "int"
+  -- Static import over the int lane: i64 crosses as BigInt.
+  let modA = jsModule [jsTop "main" [] (jsStatic "40n + 2n" "unsafe" [] [intR])]
+  mA <- lowerJsLive ref dir "liveA" modA [] []
+  case mA of
+    Nothing -> return ()
+    Just _ -> do
+      writeFile (dir </> "liveAcheck.mjs") $ unlines
+        [ "import { runMain } from './liveA.mjs';"
+        , "const m = await runMain(); console.log('main=' + m);"
+        , "if (m !== 42n) { console.log('MISMATCH main: ' + m); process.exitCode = 1; }"
+        , "console.log('LIVEA-OK');"
+        ]
+      runJsNode ref "liveA static int" node [dir </> "liveAcheck.mjs"] ["main=42", "LIVEA-OK"]
+  -- Static externref identity through a parameterized main.
+  let modB = jsModule
+        [ jsTopRes "main" [addrR] [addrR]
+            (jsStatic "$1" "unsafe" [MVarArg (localIdent "a1" 1)] [addrR])
+        ]
+  mB <- lowerJsLive ref dir "liveB" modB [] []
+  case mB of
+    Nothing -> return ()
+    Just _ -> do
+      writeFile (dir </> "liveBcheck.mjs") $ unlines
+        [ "import { instantiate } from './liveB.mjs';"
+        , "const { instance } = await instantiate();"
+        , "const obj = { tag: 'liveB' };"
+        , "const back = instance.exports.main(obj);"
+        , "console.log('ident=' + (back === obj));"
+        , "if (back !== obj) { console.log('MISMATCH ident'); process.exitCode = 1; }"
+        , "console.log('tag=' + back.tag);"
+        , "const n = instance.exports.main(null);"
+        , "console.log('null=' + (n === null));"
+        , "if (n !== null) { console.log('MISMATCH null'); process.exitCode = 1; }"
+        , "console.log('LIVEB-OK');"
+        ]
+      runJsNode ref "liveB externref identity" node [dir </> "liveBcheck.mjs"]
+        ["ident=true", "tag=liveB", "null=true", "LIVEB-OK"]
+  -- Dynamic application import plus an int-valued export callback.
+  let addTop = jsTopRes "addOne" [intR] [intR]
+        (MOp (MPrimOp "+#") [MVarArg (localIdent "a1" 1), MLitArg (NumberLit "int" "1")] [intR] Nothing)
+      modC = jsModule
+        [ jsTop "main" [addrR, intR]
+            (MOp (MForeignDynamic "javascript" "unsafe")
+              [MVarArg (localIdent "a1" 1), MVarArg (localIdent "a2" 2)] [intR] Nothing)
+        , addTop
+        ]
+  mC <- lowerJsLive ref dir "liveC" modC [("hsAddOne", jsIdent "addOne")] [FuncType [VT_I64] [VT_I64]]
+  case mC of
+    Nothing -> return ()
+    Just _ -> do
+      writeFile (dir </> "liveCcheck.mjs") $ unlines
+        [ "import { instantiate } from './liveC.mjs';"
+        , "const { instance } = await instantiate();"
+        , "const r = instance.exports.main((x) => x + 1n, 41n);"
+        , "console.log('dyn=' + r);"
+        , "if (r !== 42n) { console.log('MISMATCH dyn: ' + r); process.exitCode = 1; }"
+        , "const a = instance.exports.hsAddOne(41n);"
+        , "console.log('addOne=' + a);"
+        , "if (a !== 42n) { console.log('MISMATCH addOne: ' + a); process.exitCode = 1; }"
+        , "console.log('LIVEC-OK');"
+        ]
+      runJsNode ref "liveC dynamic+export" node [dir </> "liveCcheck.mjs"]
+        ["dyn=42", "addOne=42", "LIVEC-OK"]
+  -- Extern-valued export callback round-trips the identical reference.
+  let mkTop = jsTopRes "mkSelf" [addrR] [addrR]
+        (jsStatic "$1" "unsafe" [MVarArg (localIdent "a1" 1)] [addrR])
+      modD = jsModule
+        [ jsTop "main" [] (jsStatic "40n + 2n" "unsafe" [] [intR])
+        , mkTop
+        ]
+  mD <- lowerJsLive ref dir "liveD" modD [("mkSelf", jsIdent "mkSelf")]
+    [FuncType [extSort] [extSort]]
+  case mD of
+    Nothing -> return ()
+    Just _ -> do
+      writeFile (dir </> "liveDcheck.mjs") $ unlines
+        [ "import { instantiate } from './liveD.mjs';"
+        , "const { instance } = await instantiate();"
+        , "const o = { v: 7 };"
+        , "const back = instance.exports.mkSelf(o);"
+        , "console.log('mkSelf=' + (back === o));"
+        , "if (back !== o) { console.log('MISMATCH mkSelf'); process.exitCode = 1; }"
+        , "console.log('LIVED-OK');"
+        ]
+      runJsNode ref "liveD extern export" node [dir </> "liveDcheck.mjs"] ["mkSelf=true", "LIVED-OK"]
+
+-- ---------------------------------------------------------------------------
 -- Poisoned-PATH standalone CLI test (INV-COMP-006: zero external tool calls)
 -- ---------------------------------------------------------------------------
 
@@ -681,6 +1041,10 @@ main = do
   checkTamper tally (byName "fib20")
   putStrLn "== refuse =="
   checkRefuse tally
+  putStrLn "== jsffi-mstg =="
+  checkJsMstg tally
+  putStrLn "== jsffi-mstg-live =="
+  checkJsMstgLive tally
   putStrLn "== poison =="
   checkPoison tally
   putStrLn "== objdump =="

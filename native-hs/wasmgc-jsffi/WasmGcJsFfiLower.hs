@@ -42,6 +42,7 @@ module WasmGcJsFfiLower
   , lowerLayout
   , tlSigIdxOf
   , lowerModule
+  , lowerModuleWith
   , marshalValType
   , signatureOf
   , collectRefFuncs
@@ -234,13 +235,21 @@ collectRefFuncs = nub . concatMap go
     go (I_If _ t e) = collectRefFuncs t ++ collectRefFuncs e
     go _ = []
 
+-- | Lower a full job into the default @"jsffi"@ host module (see
+-- 'lowerModuleWith').
+lowerModule :: LowerConfig -> [JsImportDecl] -> [(JsExportDecl, HsFunc)]
+            -> [(JsExportDecl, String)] -> Either String LowerResult
+lowerModule = lowerModuleWith "jsffi"
+
 -- | Lower a full job: validate declarations, lay out types, build the
 -- 'WasmModule' from defined export bodies (@(JsExportDecl, HsFunc)@
 -- pairs) plus @(JsExportDecl, import-Haskell-name)@ re-exports of
--- imports, and return host bindings for the @.mjs@ emitter.
-lowerModule :: LowerConfig -> [JsImportDecl] -> [(JsExportDecl, HsFunc)]
+-- imports, and return host bindings for the @.mjs@ emitter. The host
+-- imports live in @hostModule@ (@\"jsffi\"@ for surface specs,
+-- @"ghc_jsffi"@ for 'MstgModule'-sourced plans).
+lowerModuleWith :: String -> LowerConfig -> [JsImportDecl] -> [(JsExportDecl, HsFunc)]
             -> [(JsExportDecl, String)] -> Either String LowerResult
-lowerModule cfg imports defExports reExports = do
+lowerModuleWith hostModule cfg imports defExports reExports = do
   checkDupes "import" (map jiHsName imports)
   checkDupes "export"
     (map (jeJsName . fst) defExports ++ map (jeJsName . fst) reExports)
@@ -248,14 +257,14 @@ lowerModule cfg imports defExports reExports = do
   layout <- lowerLayout cfg imports defExports
   importSigs <- mapM (\d -> signatureOf (jiArgTypes d) (jiResultType d)) imports
   let bindings =
-        [ JsImportBinding (jiHsName d) "jsffi" (jiHsName d) sig
+        [ JsImportBinding (jiHsName d) hostModule (jiHsName d) sig
             (jiSafety d) (jiSnippet d)
             (jiSafety d /= JsUnsafe)
             (jiSafety d /= JsUnsafe && lcAsync cfg == AsyncContStack)
         | (d, sig) <- zip imports importSigs
         ]
       wasmImports =
-        [ WasmImport "jsffi" (jiHsName d) sig
+        [ WasmImport hostModule (jiHsName d) sig
         | (d, sig) <- zip imports importSigs
         ]
       builtinWasmImports =

@@ -77,13 +77,24 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports) where
 
 import Prelude hiding (tail)
+import Control.Monad ((<=<))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Char (isDigit)
+import Data.List (nub)
 import Data.Word (Word32)
+import MstgJsFfiSites
+  ( JsImportEntry (..)
+  , jsImportModule
+  , isJavascriptOp
+  , jsLaneOfRep
+  , lookupSiteIndex
+  , planJsImports
+  , siteKeyOf
+  )
 import MstgAst
   ( MstgAlt (..)
   , MstgAltCon (..)
@@ -123,6 +134,7 @@ import WasmGcAst
   , WasmExport (..)
   , WasmFunc (..)
   , WasmGlobal (..)
+  , WasmImport (..)
   , WasmModule (..)
   )
 
@@ -182,6 +194,7 @@ data RawSort
   | RRefTy MstgIdent
   | RByteArr
   | RMutVar
+  | RExtern
   | RRawFun
   deriving (Eq, Show)
 
@@ -192,6 +205,7 @@ parseRep rep@(MstgRep spelling)
   | spelling == "fun" = Right RRawFun
   | spelling == "ref:ByteArr" = Right RByteArr
   | spelling == "ref:MutVar" = Right RMutVar
+  | spelling == "addr" || spelling == "unlifted" = Right RExtern
   | take 4 spelling == "ref:" = Right (RRefTy (tyIdent (drop 4 spelling)))
   | otherwise = refuse ("unsupported representation spelling: " ++ spelling)
   where
@@ -330,6 +344,7 @@ buildTypeEnv mod_ = do
         | otherwise -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RByteArr -> refuse ("only self-recursive ref fields supported: " ++ show con)
       RMutVar -> refuse ("only self-recursive ref fields supported: " ++ show con)
+      RExtern -> refuse ("externref fields unsupported in constructor layouts: " ++ show con)
       RRawFun -> refuse ("higher-order fields unsupported: " ++ show con)
       _ -> Right ()
 
@@ -572,7 +587,7 @@ rawValueSorts te callee env expr = case expr of
   MApp fun _ -> callee fun
   MDirectCall fun _ _ -> callee fun
   MPureRecCall fun _ _ _ -> callee fun
-  MOp op _ _ _ -> rawOpSorts op
+  MOp op _ resReps _ -> rawOpSorts op resReps
   MCase scrut binder altType alts -> case altType of
     MMultiAlt arity -> case alts of
       [alt@(MstgAlt _ _ rhs)] -> do
@@ -633,7 +648,7 @@ rawValueSorts te callee env expr = case expr of
       case sorts0 of
         [single] -> Right single
         _ -> refuse "let-bound right-hand side must produce exactly one value"
-    rawOpSorts op = case op of
+    rawOpSorts op resReps = case op of
       MPrimOp name
         | name `elem` map fst arithPrimops -> Right [RInt]
         | name == "wasmByteArrayNew#" -> Right [RByteArr]
@@ -644,7 +659,13 @@ rawValueSorts te callee env expr = case expr of
         | name == "mutVarRead#" -> Right [RInt]
         | name == "mutVarWrite#" -> Right [RInt]
         | otherwise -> refuse ("unsupported primop: " ++ name)
-      _ -> refuse "foreign calls and primcalls are unsupported"
+      _ | isJavascriptOp op -> jsResSorts resReps
+        | otherwise -> refuse "foreign calls and primcalls are unsupported"
+    jsResSorts resReps = do
+      sorts <- mapM (rawOfVal te Map.empty <=< jsLaneOfRep) resReps
+      case length sorts <= 1 of
+        True -> Right sorts
+        False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
 
 -- | Case-binder plus alternative-binder extensions for an
 -- environment: the case binder takes the scrutinee sort (except under
@@ -798,11 +819,17 @@ tailLanes te callee env expr = case expr of
   MTick _ sub -> tailLanes te callee env sub
   MChargeBytes _ sub -> tailLanes te callee env sub
   MSpeculativeEval _ fast _ -> tailLanes te callee env fast
+  MOp op _ resReps _ | isJavascriptOp op -> Just <$> jsTailSorts resReps
   _ -> return Nothing
   where
     laneOf binder_ altType_ scrutSorts alt@(MstgAlt _ _ rhs) = do
       ext <- inferArmEnv te scrutSorts binder_ altType_ alt
       tailLanes te callee (foldr (uncurry Map.insert) env ext) rhs
+    jsTailSorts resReps = do
+      sorts <- mapM (rawOfVal te Map.empty <=< jsLaneOfRep) resReps
+      case length sorts <= 1 of
+        True -> Right sorts
+        False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
     laneRaw env0 arg = case arg of
       MLitArg lit -> litSort lit >> Right RInt
       MVarArg ident -> case Map.lookup ident env0 of
@@ -1686,6 +1713,7 @@ data Ctx = Ctx
   , cxGlobOf :: Map.Map MstgIdent FunKey
   , cxTopIdents :: Set.Set MstgIdent
   , cxLiftBind :: Map.Map (FunKey, MstgIdent) String
+  , cxJsPlan :: [JsImportEntry]
   , cxLiftKey :: Map.Map String FunKey
   , cxLayouts :: Map.Map FunKey Layout
   , cxIdxToRaw :: Map.Map Word32 RawSort
@@ -1872,8 +1900,9 @@ cmpCall ctx env fun args tail = do
       | otherwise = (argCode ++ plain ++ [I_Return], results)
 
 -- | Compile an arithmetic primop or an effect intrinsic.
-cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
-cmpOp ctx env op args tail = case op of
+cmpOp :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
+cmpOp ctx env op args resReps tail = case op of
+  _ | isJavascriptOp op -> cmpJsCall ctx env op args resReps tail
   MPrimOp name -> case lookup name arithPrimops of
     Just arity -> do
       _ <- checkCount arity
@@ -1904,6 +1933,38 @@ cmpOp ctx env op args tail = case op of
     checkCount arity = case length args == arity of
       True -> Right ()
       False -> refuse "primop arity disagrees with operand count"
+
+-- | Compile a @javascript@ foreign call to a host import call. The
+-- import index is resolved by content ('siteKeyOf' + 'lookupSiteIndex'
+-- over the module plan), so collection and code generation agree by
+-- construction; any disagreement fails closed. Arguments cross on
+-- their boundary lanes (@i64@ integers, @(ref null extern)@
+-- references); results are checked against the enclosing tail.
+cmpJsCall :: Ctx -> Env -> MstgOp -> [MstgArg] -> [MstgRep] -> Bool -> Either String ([Instr], [ValType])
+cmpJsCall ctx env op args resReps tail = do
+  argLanes <- mapM (laneOfArg ctx env) args
+  resLanes <- mapM jsLaneOfRep resReps
+  (snippet, safety, dyn, sig) <- siteKeyOf op argLanes resReps
+  _ <- case length resLanes <= 1 of
+    True -> Right ()
+    False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
+  _ <- case sig == FuncType argLanes resLanes of
+    True -> Right ()
+    False -> refuse "mstg-jsffi: internal: signature disagrees with call site"
+  fidx <- lookupSiteIndex (cxJsPlan ctx) (snippet, safety, dyn, sig)
+  _ <- checkTail env resLanes tail
+  argCode <- concat <$> mapM (uncurry (cmpCallArg ctx env)) (zip argLanes args)
+  return (argCode ++ [I_Call fidx], resLanes)
+
+-- | Boundary lane of one call argument: variables contribute their
+-- compiled sort, literals their lane. Must agree with the site
+-- collector in 'MstgJsFfiSites' ('MVarArg' of an @addr@\/@unlifted@
+-- binder is @(ref null extern)@ there and here via @concreteSort@).
+laneOfArg :: Ctx -> Env -> MstgArg -> Either String ValType
+laneOfArg ctx env arg = case arg of
+  MVarArg ident -> snd <$> cmpVar ctx env ident
+  MLitArg NullAddrLit -> Right (VT_Ref (RefType True HT_Extern))
+  MLitArg lit -> litSort lit
 
 -- | Compile one of the seven effect intrinsics.
 cmpIntrinsic :: Ctx -> Env -> String -> [MstgArg] -> Bool -> Either String ([Instr], [ValType])
@@ -2258,7 +2319,7 @@ cmpExpr ctx env expr tail = case expr of
   MApp fun args -> cmpCall ctx env fun args tail
   MDirectCall fun args _ -> cmpCall ctx env fun args tail
   MPureRecCall fun args _ _ -> cmpCall ctx env fun args tail
-  MOp op args _ _ -> cmpOp ctx env op args tail
+  MOp op args resReps _ -> cmpOp ctx env op args resReps tail
   MCase scrut binder altType alts -> case altType of
     MPrimAlt _ -> cmpPrimCase ctx env scrut binder alts tail
     MAlgAlt tycon -> cmpAlgCase ctx env scrut tycon binder alts tail
@@ -2344,6 +2405,7 @@ cmpFunc ctx key = do
 rawOfVal :: TypeEnv -> Map.Map Word32 RawSort -> ValType -> Either String RawSort
 rawOfVal _te idxToRaw val = case val of
   VT_I64 -> Right RInt
+  VT_Ref (RefType _ HT_Extern) -> Right RExtern
   VT_Ref (RefType True (HT_Var idx)) -> case Map.lookup idx idxToRaw of
     Just raw -> Right raw
     Nothing -> refuse "cannot name heap type in this position"
@@ -2433,13 +2495,56 @@ collectRefFuncs ctx order = dedup <$> concat <$> mapM (walkDef ctx) order
 -- closure as @main@. Anything outside the supported subset fails
 -- closed with @refuse-wasmgc: ...@.
 compileModule :: TargetProfile -> MstgModule -> MstgIdent -> Either String WasmModule
-compileModule profile mod_ entry = do
+compileModule profile mod_ entry = compileWith profile mod_ entry []
+
+-- | Lower an 'MstgModule' like 'compileModule', additionally exporting
+-- the named top-level closures as @foreign export javascript@
+-- callbacks: each pair names the JS-visible export and the backing
+-- Haskell closure. Exported closures must already speak the boundary
+-- ABI (only @i64@ and @(ref null extern)@ lanes); higher-order lanes
+-- are refused so raw closures never escape.
+compileModuleWithJsExports :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
+compileModuleWithJsExports profile mod_ entry specs = compileWith profile mod_ entry specs
+
+-- | Materialize one @foreign export javascript@ callback: resolve the
+-- backing closure to its compiled function index and refuse
+-- higher-order lanes so raw closures never escape to JavaScript.
+specExport :: Ctx -> (String, MstgIdent) -> Either String WasmExport
+specExport ctx (jsName, ident) = do
+  key <- orRefuse (Map.lookup ident (cxGlobOf ctx)) ("unknown exported closure: " ++ show ident)
+  fidx <- orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function"
+  params <- orRefuse (Map.lookup key (cxFunParams ctx)) "unknown function parameters"
+  results <- orRefuse (Map.lookup key (cxFunResults ctx)) "unknown function results"
+  mapM_ boundaryLane (params ++ results)
+  return (ExpFunc jsName fidx)
+  where
+    boundaryLane sort = case sort of
+      VT_Ref (RefType False _) ->
+        refuse ("export " ++ jsName ++ " exposes higher-order values to JavaScript")
+      _ -> Right ()
+
+compileWith :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
+compileWith profile mod_ entry exportSpecs = do
+  -- Site-collection failures surface as compiler refusals so every
+  -- 'compileModule' failure carries the uniform @refuse-wasmgc:@
+  -- marker (the companion path keeps the @mstg-jsffi:@ detail).
+  plan <- case planJsImports mod_ of
+    Left err -> refuse err
+    Right sites -> Right sites
   te <- buildTypeEnv mod_
   let tops = collectTops mod_
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
+  specIdents <- mapM (\(_, ident) -> case Map.member ident tops of
+      True -> Right ident
+      False -> refuse ("unknown exported closure: " ++ show ident)) exportSpecs
+  _ <- case length (nub (map fst exportSpecs)) == length exportSpecs
+         && all (/= "main") (map fst exportSpecs) of
+    True -> Right ()
+    False -> refuse "exported JavaScript names must be unique and differ from main"
   let reach = reachableTops tops entry
-      reachSet = Set.fromList reach
+      reachSet = Set.fromList (reach ++ specIdents)
       topOrderReach = [ident | ident <- topClosureOrder mod_, Set.member ident reachSet]
+      nImp = fromIntegral (length plan) :: Word32
   disc <- discover tops reach
   mapM_ (checkStraightLine . fdBody) (Map.elems (discLifted disc))
   let liftDefs = discLifted disc
@@ -2485,7 +2590,7 @@ compileModule profile mod_ entry = do
           { cxTe = te
           , cxProfile = profile
           , cxDefs = allDefs2
-          , cxFunIdx = Map.fromList (zip funOrder ([0 ..] :: [Word32]))
+          , cxFunIdx = Map.fromList (zip funOrder [nImp ..])
           , cxFunResults = valRes2
           , cxFunTypeIdx = funTypeIdx
           , cxFunParams = funParamsMap
@@ -2493,6 +2598,7 @@ compileModule profile mod_ entry = do
           , cxGlobOf = globOf
           , cxTopIdents = topIdentsOf mod_
           , cxLiftBind = discLiftBind disc
+          , cxJsPlan = plan
           , cxLiftKey = liftKey
           , cxLayouts = Map.empty
           , cxIdxToRaw = idxToRaw
@@ -2508,13 +2614,14 @@ compileModule profile mod_ entry = do
     keys -> do
       idxs <- mapM (\key -> orRefuse (Map.lookup key (cxFunIdx ctx)) "unknown function") keys
       return [WasmElem idxs]
+  specExports <- mapM (specExport ctx) exportSpecs
   return
     WasmModule
       { wmTypes = teRecGroup te : sigGroups
-      , wmImports = []
+      , wmImports = [WasmImport jsImportModule (jieField e) (jieSig e) | e <- plan]
       , wmFuncs = funcs
       , wmGlobals = globals
-      , wmExports = [ExpFunc "main" entryIdx]
+      , wmExports = [ExpFunc "main" entryIdx] ++ specExports
       , wmStart = Nothing
       , wmElems = elemSeg
       }
@@ -2585,7 +2692,7 @@ valSortsResolved te idxToRaw callee env expr = case expr of
   MApp fun _ -> callee fun
   MDirectCall fun _ _ -> callee fun
   MPureRecCall fun _ _ _ -> callee fun
-  MOp op _ _ _ -> case op of
+  MOp op _ resReps _ -> case op of
     MPrimOp name
       | name `elem` map fst arithPrimops -> Right [VT_I64]
       | name == "wasmByteArrayNew#" -> Right [byteArrSort]
@@ -2596,10 +2703,16 @@ valSortsResolved te idxToRaw callee env expr = case expr of
       | name == "mutVarRead#" -> Right [VT_I64]
       | name == "mutVarWrite#" -> Right [VT_I64]
       | otherwise -> refuse ("unsupported primop: " ++ name)
-    _ -> refuse "foreign calls and primcalls are unsupported"
+    _ | isJavascriptOp op -> jsResLanes resReps
+      | otherwise -> refuse "foreign calls and primcalls are unsupported"
     where
       byteArrSort = VT_Ref (RefType True (HT_Var (teByteArrIdx te)))
       mutVarSort = VT_Ref (RefType True (HT_Var (teMutVarIdx te)))
+      jsResLanes reps = do
+        lanes <- mapM jsLaneOfRep reps
+        case length lanes <= 1 of
+          True -> Right lanes
+          False -> refuse "mstg-jsffi: multi-value JavaScript results are unsupported"
   MCase scrut binder altType alts -> case altType of
     MMultiAlt arity -> case alts of
       [alt@(MstgAlt _ _ rhs)] -> do
@@ -2690,5 +2803,6 @@ concreteSort te raw = case raw of
     return (VT_Ref (RefType True (HT_Var idx)))
   RByteArr -> Right (VT_Ref (RefType True (HT_Var (teByteArrIdx te))))
   RMutVar -> Right (VT_Ref (RefType True (HT_Var (teMutVarIdx te))))
+  RExtern -> Right (VT_Ref (RefType True HT_Extern))
   RRawFun -> refuse "higher-order sorts only allowed in parameter positions"
 
