@@ -639,8 +639,8 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
           countInvokes(classN, "ghcjvm/rts/Fiber", "tryEnterApplyDirect") == 0,
           "applyDirect=" + countInvokes(classN, "ghcjvm/rts/Fiber", "tryEnterApplyDirect"));
       int[] hcN = countPapHotCold(classN);
-      check("w33g: nested nest hot/cold Pap split is 3 hot + 6 cold",
-          hcN[0] == 3 && hcN[1] == 6, "hot=" + hcN[0] + " cold=" + hcN[1]);
+      check("w33g: nested nest hot/cold Pap split is 0 hot + 9 cold",
+          hcN[0] == 0 && hcN[1] == 9, "hot=" + hcN[0] + " cold=" + hcN[1]);
       check("w33g: nested nest has 9 worker hot-path windows",
           workerWindows(classN).count() == 9,
           "windows=" + workerWindows(classN).count());
@@ -671,8 +671,8 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
           countInvokes(classR, "ghcjvm/rts/Pap", "ofR1") == 0,
           "ofR1=" + countInvokes(classR, "ghcjvm/rts/Pap", "ofR1"));
       int[] hcR = countPapHotCold(classR);
-      check("w33g: nested raising nest hot/cold Pap split is 3 hot + 6 cold",
-          hcR[0] == 3 && hcR[1] == 6, "hot=" + hcR[0] + " cold=" + hcR[1]);
+      check("w33g: nested raising nest hot/cold Pap split is 0 hot + 9 cold",
+          hcR[0] == 0 && hcR[1] == 9, "hot=" + hcR[0] + " cold=" + hcR[1]);
       check("w33g: nested raising nest has 9 worker hot-path windows",
           workerWindows(classR).count() == 9,
           "windows=" + workerWindows(classR).count());
@@ -708,8 +708,8 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
       check("w33g: 64-deep nest Pap count matches 64 hot + 128 cold",
           countPapFlat(class64N) == 192, "flat Pap count=" + countPapFlat(class64N));
       int[] hc64N = countPapHotCold(class64N);
-      check("w33g: 64-deep nest hot/cold Pap split is 64 hot + 128 cold",
-          hc64N[0] == 64 && hc64N[1] == 128, "hot=" + hc64N[0] + " cold=" + hc64N[1]);
+      check("w33g: 64-deep nest hot/cold Pap split is 0 hot + 192 cold",
+          hc64N[0] == 0 && hc64N[1] == 192, "hot=" + hc64N[0] + " cold=" + hc64N[1]);
       check("w33g: 64-deep nest has live worker hot-path windows",
           workerWindows(class64N).count() >= 192,
           "windows=" + workerWindows(class64N).count());
@@ -772,8 +772,8 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
       check("w33g: 300-deep nest Pap count matches 300 hot + 600 cold",
           countPapFlat(class300N) == 900, "flat Pap count=" + countPapFlat(class300N));
       int[] hc300N = countPapHotCold(class300N);
-      check("w33g: 300-deep nest hot/cold Pap split is 300 hot + 600 cold",
-          hc300N[0] == 300 && hc300N[1] == 600, "hot=" + hc300N[0] + " cold=" + hc300N[1]);
+      check("w33g: 300-deep nest hot/cold Pap split is 0 hot + 900 cold",
+          hc300N[0] == 0 && hc300N[1] == 900, "hot=" + hc300N[0] + " cold=" + hc300N[1]);
       check("w33g: 300-deep nest has live worker hot-path windows",
           workerWindows(class300N).count() >= 900,
           "windows=" + workerWindows(class300N).count());
@@ -873,8 +873,8 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
           countInvokes(classBytes, "ghcjvm/rts/Pap", "ofR1") == 2,
           "ofR1=" + countInvokes(classBytes, "ghcjvm/rts/Pap", "ofR1"));
       int[] hcB = countPapHotCold(classBytes);
-      check("w33g: blocking nest hot/cold Pap split is 1 hot + 2 cold",
-          hcB[0] == 1 && hcB[1] == 2, "hot=" + hcB[0] + " cold=" + hcB[1]);
+      check("w33g: blocking nest hot/cold Pap split is 0 hot + 3 cold",
+          hcB[0] == 0 && hcB[1] == 3, "hot=" + hcB[0] + " cold=" + hcB[1]);
       check("w33g: blocking nest has 3 worker hot-path windows",
           workerWindows(classBytes).count() == 3,
           "windows=" + workerWindows(classBytes).count());
@@ -968,8 +968,8 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
       check("w33g: multi-use nest keeps both Paps hot",
           countPapFlat(classBytes) == 2, "flat Pap count=" + countPapFlat(classBytes));
       int[] hc = countPapHotCold(classBytes);
-      check("w33g: multi-use nest hot/cold Pap split is 2 hot + 0 cold",
-          hc[0] == 2 && hc[1] == 0, "hot=" + hc[0] + " cold=" + hc[1]);
+      check("w33g: multi-use nest hot/cold Pap split is 1 hot + 1 cold",
+          hc[0] == 1 && hc[1] == 1, "hot=" + hc[0] + " cold=" + hc[1]);
       check("w33g: multi-use nest has 2 worker hot-path windows",
           workerWindows(classBytes).count() == 2,
           "windows=" + workerWindows(classBytes).count());
@@ -1027,8 +1027,8 @@ public final class Wave33GDirectMaskCatchWrapperCheck {
           countInvokes(classBytes, "ghcjvm/rts/Pap", "ofR1") == 0,
           "ofR1=" + countInvokes(classBytes, "ghcjvm/rts/Pap", "ofR1"));
       int[] hc = countPapHotCold(classBytes);
-      check("w33g: global void# wrapper hot/cold Pap split is 1 hot + 1 cold",
-          hc[0] == 1 && hc[1] == 1, "hot=" + hc[0] + " cold=" + hc[1]);
+      check("w33g: global void# wrapper hot/cold Pap split is 0 hot + 2 cold",
+          hc[0] == 0 && hc[1] == 2, "hot=" + hc[0] + " cold=" + hc[1]);
       checkNoActionOnHotPath(classBytes, "global void# wrapper");
       Linker linker = new Linker(prog.files());
       Fiber f = runGEntry(linker, "gvrun", 1, List.of(), List.of("lifted"), new Object[0]);

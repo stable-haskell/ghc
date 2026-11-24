@@ -837,8 +837,12 @@ public final class Wave29AYCatchMaskFoldAndFastRuntimeCheck {
   /**
    * Folded cold unwind: the dispatcher leg over a folded lazy frame
    * restores the pre-catch mask too. Without the FFI grant it takes the
-   * legacy install (proving the security boundary still switches); with
-   * the grant it transfers directly to the materialized handler.
+   * legacy install (proving the security boundary still switches: the
+   * handler is installed, never entered); with the grant it transfers
+   * directly to the materialized handler. Wave 29BC: the legacy install is
+   * Pap-free (captures plus the exception straight into the reference bank,
+   * {@code next} = the handler entry — no heap {@code Pap}, no trampoline
+   * hop); driving it runs the probe to DONE exactly like the direct leg.
    */
   private static void foldedColdUnwind() {
     // Legacy install without the grant.
@@ -846,9 +850,10 @@ public final class Wave29AYCatchMaskFoldAndFastRuntimeCheck {
       Fiber f = freshFiber(false);
       f.pushInfo(Stop.frame(0, 1));
       ProbeHandler probe = new ProbeHandler("w29ay-cold-n", 1);
+      Object c0 = new Object();
       Info popCatch = popCatchInfo("w29ay-cold-n");
       int folded = CatchFrame.withNestedMask(Abi.UNMASKED, Abi.MASKED_INTERRUPTIBLE);
-      if (!CatchFrame.pushCompiledLazy2WithPop(f, probe.entry, new Object(), null, folded,
+      if (!CatchFrame.pushCompiledLazy2WithPop(f, probe.entry, c0, null, folded,
           popCatch)) {
         throw new IllegalStateException("push: " + f.faultMessage());
       }
@@ -857,9 +862,21 @@ public final class Wave29AYCatchMaskFoldAndFastRuntimeCheck {
       f.popR(); // popCatch: the dispatcher loop pops the default frame first.
       int st = f.topInfo().code.unwind(f);
       check("w29ay: folded cold legacy installs",
-          st == Abi.CONTINUE && f.next == CatchFrame.standardTrampoline()
+          st == Abi.CONTINUE && f.next == probe.entry && f.r[0] == c0
+              && f.r[1] instanceof Con.W1 && f.r[2] == null
               && f.mask == Abi.MASKED_INTERRUPTIBLE && !probe.ran,
           "st=" + st + " next=" + f.next);
+      for (int i = 0; i < 4 && st == Abi.CONTINUE; i++) {
+        Info nx = f.next;
+        if (nx == null) {
+          break;
+        }
+        st = nx.code.run(nx.label, f);
+      }
+      check("w29ay: folded cold legacy transfers",
+          st == Abi.DONE && probe.ran && probe.seen[0] == c0
+              && f.r[0] instanceof Con.W1 w && w.w0 == 4242,
+          "st=" + st + " ran=" + probe.ran);
     } catch (Throwable t) {
       check("w29ay: folded cold legacy installs", false, String.valueOf(t));
     }

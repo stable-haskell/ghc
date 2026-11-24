@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.util.Arrays;
+
 /**
  * CATCH frames (RTS-SEMANTICS §3), direct and compiled geometries.
  *
@@ -1761,6 +1763,80 @@ public final class CatchFrame extends Code {
   }
 
   /**
+   * Wave 29BC: Pap-free install for a narrow lazy {@code catch#} on the
+   * dispatcher (async/bounced/cross-segment/fuel-drained) path. Installs the
+   * exact post-{@code Pap.enterWithRef} fiber state — the captures then the
+   * exception in the reference bank, {@code next} = the handler entry —
+   * without materializing the intermediate heap {@code Pap} and without the
+   * {@code STANDARD_TRAMPOLINE} hop: the dispatcher's next step runs the
+   * entry block directly, exactly as after a saturated {@code Pap}
+   * application (the direct leg already installs the same state through
+   * {@code tryDirectRef}/{@code enterWithRef}). The mask transition,
+   * poll-skip arming, fault clearing, and delivery clearing match {@link
+   * #installHandler} bit for bit (including its {@code allowUserFfi}
+   * restore-push rule); reference lanes above the image are nulled
+   * deterministically, and under a missing grant or checking the tail is
+   * cleared exactly like {@code enterWithRef}'s lane-clearing parity.
+   * Zero allocation on the install leg.
+   *
+   * <p>Fail-closed: an exotic handler entry (not {@code FUNCTION}) or a free
+   * count outside the narrow {@code 0..2} envelope keeps the exact replaced
+   * {@code Pap} + {@code STANDARD_TRAMPOLINE} install.
+   */
+  private static int installLazyNarrow(
+      Fiber f, Info handlerEntry, Object c0, Object c1, int freeCount, Object argument,
+      boolean allowUserFfi) {
+    if (handlerEntry == null
+        || handlerEntry.kind != Abi.FUNCTION
+        || freeCount < 0
+        || freeCount > 2) {
+      Object closure = materializeLazyPap(handlerEntry, c0, c1, freeCount);
+      if (closure == null) {
+        return f.fault("lazy catch frame carries freeCount " + freeCount);
+      }
+      f.r[1] = closure;
+      installHandler(f, STANDARD_TRAMPOLINE, argument, allowUserFfi);
+      return Abi.CONTINUE;
+    }
+    // Exact mask transition of installHandler above.
+    int raiseMask = f.mask;
+    if ((raiseMask != Abi.UNMASKED || f.topIsMaskFrame(raiseMask)) && allowUserFfi) {
+      // Native Exception.cmm:601 only pushes a mask restore frame when
+      // entering the handler from UNMASKED (changing mask to MASKED_INTERRUPTIBLE).
+    } else {
+      f.pushW(raiseMask);
+      f.pushInfo(MaskFrame.frame());
+    }
+    f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+    // Exact enterWithRef image: captures in order, then the exception.
+    // Lanes above the image are nulled deterministically (no new retention).
+    if (freeCount == 0) {
+      f.r[0] = argument;
+      f.r[1] = null;
+      f.r[2] = null;
+    } else if (freeCount == 1) {
+      f.r[0] = c0;
+      f.r[1] = argument;
+      f.r[2] = null;
+    } else {
+      f.r[0] = c0;
+      f.r[1] = c1;
+      f.r[2] = argument;
+    }
+    f.r[3] = null;
+    if (!allowUserFfi || f.checking) {
+      Arrays.fill(f.r, 4, Abi.REGISTER_CAPACITY, null);
+    }
+    f.clearStackOverflowFault();
+    f.raised = null;
+    f.deliveringAsync = false;
+    f.skipAsyncPoll = true;
+    f.refreshPollFlags();
+    f.next = handlerEntry;
+    return Abi.CONTINUE;
+  }
+
+  /**
    * Value placed in {@code r[0]} when a {@code catch#} handler is installed.
    *
    * <p>USER delivers {@link HsException#payload()}, the thrown Haskell value.
@@ -2099,15 +2175,14 @@ public final class CatchFrame extends Code {
     /**
      * Cold-dispatcher install of a lazy {@code catch#} handler (Wave 29AU):
      * the async/bounced/cross-segment path that the inline {@code
-     * tryUnwindSyncRaiseLazy2Inline} declines. Materializes the handler {@code
-     * Pap} from the frame's captures (the single cold-path allocation) and
-     * runs the exact standard-path sequence: {@code STACK_OVERFLOW} clears
-     * the fault first, then the direct {@link Apply#applyRefVoid} transfer
-     * under the usual gates, else the shared {@link #installHandler} tail
-     * with the canonical {@link #STANDARD_TRAMPOLINE} marker and the
-     * materialized closure in {@code r[1]}. Register, mask, poll-skip, and
-     * fuel effects in each leg are exactly the standard {@link #unwind} legs
-     * over the same materialized closure.
+     * tryUnwindSyncRaiseLazy2Inline} declines. Runs the exact standard-path
+     * sequence: {@code STACK_OVERFLOW} clears the fault first, then the
+     * direct {@link Apply#applyRefVoid} transfer (over a materialized handler
+     * {@code Pap}) under the usual gates, else the Pap-free {@link
+     * CatchFrame#installLazyNarrow} install (captures plus the exception
+     * straight into the reference bank, {@code next} = the handler entry —
+     * zero heap allocation). Register, mask, poll-skip, and fuel effects in
+     * each leg are exactly the standard {@link #unwind} legs.
      */
     private static int unwindLazy(Fiber f) {
       HsException raised = f.raised;
@@ -2120,13 +2195,8 @@ public final class CatchFrame extends Code {
       LazyCatchPop pop = new LazyCatchPop();
       unwindLazyPopNarrow(f, pop);
       boolean allowUserFfi = isFastOrAllowUserFfi();
-      // Wave 29BA: shared argument + Pap-build + direct-transfer tails (see
-      // unwindLazyArgument, materializeLazyPap, directHandlerTransfer).
+      // Wave 29BA: shared argument tail (see unwindLazyArgument).
       Object argument = unwindLazyArgument(f, raised, tag, allowUserFfi);
-      Object closure = materializeLazyPap(pop.handlerEntry, pop.c0, pop.c1, pop.freeCount);
-      if (closure == null) {
-        return f.fault("lazy catch frame carries freeCount " + pop.freeCount);
-      }
       if (allowUserFfi
           && !f.deliveringAsync
           && !f.checking
@@ -2134,11 +2204,19 @@ public final class CatchFrame extends Code {
           && f.fuel > 1
           && (raised == null
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
+        // The direct transfer applies a heap Pap. Synthetic entries need
+        // the Pap.apply protocol (they run entry.run, not runDirect*), so
+        // the direct leg keeps materializing (see materializeLazyPap).
+        Object closure = materializeLazyPap(pop.handlerEntry, pop.c0, pop.c1, pop.freeCount);
+        if (closure == null) {
+          return f.fault("lazy catch frame carries freeCount " + pop.freeCount);
+        }
         return directHandlerTransfer(f, closure, argument);
       }
-      f.r[1] = closure;
-      installHandler(f, STANDARD_TRAMPOLINE, argument, allowUserFfi);
-      return Abi.CONTINUE;
+      // Wave 29BC: Pap-free install (see installLazyNarrow): zero heap
+      // allocation on async/bounced/cross-segment/fuel-drained delivery.
+      return installLazyNarrow(
+          f, pop.handlerEntry, pop.c0, pop.c1, pop.freeCount, argument, allowUserFfi);
     }
 
     /**

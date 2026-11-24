@@ -21848,14 +21848,14 @@ final class Codegen {
 
   /**
    * Wave 33G Fix 1: the direct half of a {@code $direct} mask/catch
-   * invocation. Emits the {@code tryEnterApplyDirect} guard (256-deep under
-   * fast gates, bit-for-bit {@code tryEnterDirect} otherwise) and the worker
-   * call with free word lanes, formal word lanes, free reference lanes,
-   * then formal reference lanes (the {@code $direct} parameter order),
-   * stores the status, releases the grant unless the status is {@code
-   * Abi.BLOCK}, jumps over the cold arm, and binds the cold label. The
-   * caller emits the cold arm next and binds the returned join label. Used
-   * only by {@link #emitInvokeActionVoid} and {@link
+   * invocation. Emits the {@code tryEnterDirect} guard (24-deep L1-hot
+   * discipline, pinned by {@code Wave33GDirectMaskCatchWrapperCheck}) and
+   * the worker call with free word lanes, formal word lanes, free reference
+   * lanes, then formal reference lanes (the {@code $direct} parameter
+   * order), stores the status, releases the grant unless the status is
+   * {@code Abi.BLOCK}, jumps over the cold arm, and binds the cold label.
+   * The caller emits the cold arm next and binds the returned join label.
+   * Used only by {@link #emitInvokeActionVoid} and {@link
    * #emitInvokeHandlerRefVoid}, so general same-module direct calls keep
    * their {@code tryEnterDirect} (24-deep) discipline.
    */
