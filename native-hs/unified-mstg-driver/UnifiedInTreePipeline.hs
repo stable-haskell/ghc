@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 -- | Direct in-memory @GHC.Driver.Pipeline@ MSTG 3.0 backend hook
 -- (@native-hs/unified-mstg-driver@).
@@ -49,7 +50,7 @@ import qualified Data.ByteString as BS
 import Control.Exception (SomeException, try)
 import Control.Monad (forM_, unless)
 import Control.Monad.IO.Class (liftIO)
-import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isPrefixOf, isSuffixOf)
 import qualified Data.Set as Set
 import System.Directory (createDirectoryIfMissing)
@@ -93,10 +94,6 @@ import MstgBridge (toJstgDoc)
 import MstgCodec (freezeText)
 import MstgDriverPipeline (resolvePasses)
 import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
-
--- | One-line rendering of a lint error.
-lintText :: LintError -> String
-lintText err = "[" ++ lintScope err ++ "] " ++ lintMessage err
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
 import StgToMstg (StgInput (..), exportMstgModule)
 import UnifiedMstgPhasePipe
@@ -112,6 +109,10 @@ import UnifiedMultiTargetLink
   , linkTargetProfile
   , prepareForLink
   )
+
+-- | One-line rendering of a lint error.
+lintText :: LintError -> String
+lintText err = "[" ++ lintScope err ++ "] " ++ lintMessage err
 
 -- ---------------------------------------------------------------------------
 -- Toolchain and options
@@ -190,8 +191,8 @@ parseInTreeFlags = go defaultInTreeOptions []
     need1 _ [] _ = Left "missing argument to flag"
     need1 _ (val : more) k = k val more
     splitOpt [] = []
-    splitOpt text =
-      let (field, rest) = break (== ',') text
+    splitOpt txt =
+      let (field, rest) = break (== ',') txt
       in field : case rest of
         [] -> []
         (_ : more) -> splitOpt more

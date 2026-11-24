@@ -337,9 +337,9 @@ byteFields :: [FieldSpec]
 byteFields = [("bytes", "[B", 0x0001)]
 
 byteCtor :: AsmMethod
-byteCtor = mkMethod "<init>" "(I)V" 0x0001 2 [VRef, VInt]
+byteCtor = mkMethod "<init>" "([B)V" 0x0001 2 [VRef, VRef]
   [ OLoadRef 0, OInvokeSpecial objCls "<init>" "()V"
-  , OLoadRef 0, OLoadInt 1, ONewArrayRaw 8, OPutField "bridge/rt/ByteArr" "bytes" "[B"
+  , OLoadRef 0, OLoadRef 1, OPutField "bridge/rt/ByteArr" "bytes" "[B"
   , OReturn
   ]
 

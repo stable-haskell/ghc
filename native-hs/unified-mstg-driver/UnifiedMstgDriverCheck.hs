@@ -1554,7 +1554,7 @@ inTreeLeg ctx mLibdir = do
   check ref "intree:flagtable"
     (length inTreeFlagTable == 11 && all (not . null . snd) inTreeFlagTable)
   check ref "intree:decode-hs-refused"
-    (case resolveInTreeInputs LinkJvmJar Nothing [InTreeInputs "A.hs" "x"] of
+    (case resolveInTreeInputs LinkJvmJar Nothing [InTreeInputs "A.hs" (BSC.pack "x")] of
       Left _ -> True
       Right _ -> False)
   check ref "intree:decode-bmstg-garbage"
@@ -1612,7 +1612,7 @@ inTreeLeg ctx mLibdir = do
                         check ref "intree:outputs:mstg" hasMstg
                         check ref "intree:outputs:pre" hasPre
                         check ref "intree:outputs:post" hasPost
-                        let lopts = defaultLinkOptions { loEntry = "Main.entry", loOutStem = tmp </> "intree-fib" }
+                        let lopts = defaultLinkOptions { loEntry = "entry", loOutStem = tmp </> "intree-fib" }
                         case linkInTreeTargets base lopts [LinkJvmJar] [post] of
                           Left err -> check ref ("intree:link:" ++ take 200 err) False
                           Right [art] -> do

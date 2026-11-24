@@ -195,6 +195,10 @@ isIntCmpOp name = name `elem`
   , "eqInt16#", "neInt16#", "gtInt16#", "geInt16#", "ltInt16#", "leInt16#"
   , "eqInt32#", "neInt32#", "gtInt32#", "geInt32#", "ltInt32#", "leInt32#"
   , "eqChar#", "neChar#", "gtChar#", "geChar#", "ltChar#", "leChar#"
+  , "eqWord8#", "neWord8#", "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
+  , "eqWord16#", "neWord16#", "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
+  , "eqWord32#", "neWord32#", "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
+  , "eqInt64#", "neInt64#", "gtInt64#", "geInt64#", "ltInt64#", "leInt64#"
   ]
 
 -- | Integer shifts with an @Int#@ amount.
@@ -212,6 +216,7 @@ isIntConvOp name = name `elem`
   , "int8ToInt#", "int16ToInt#", "int32ToInt#"
   , "int16ToWord16#", "int32ToWord32#", "word16ToInt16#", "word32ToInt32#"
   , "word2Int#", "word8ToInt8#", "narrow8Int#", "narrow16Int#", "narrow32Int#"
+  , "int64ToInt#", "word64ToInt#"
   ]
 
 -- | Integer bit operations (lane stays @VInt@).

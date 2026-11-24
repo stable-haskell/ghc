@@ -2481,8 +2481,12 @@ cLit (CharLiteral text) = case (reads text :: [(Integer, String)]) of
   _ -> case text of
     [c] -> Right (VInt, [OConstInt (ord c)])
     _ -> refuse ("bad char literal " ++ text)
+-- @Addr#@ literals are NUL-terminated C strings: the carrier keeps one
+-- trailing @\0@ so @indexCharOffAddr#@ scans and @unpackCharList#@
+-- terminate exactly like the native backend (constant-pool NUL rides
+-- Modified UTF-8 @0xC0 0x80@, so the class stays well-formed).
 cLit (StringLiteral bytes) = case hexString bytes of
-  Just chars -> Right (VRef, [OLdcString chars])
+  Just chars -> Right (VRef, [OLdcString (chars ++ "\0")])
   Nothing -> refuse ("bad string literal hex " ++ take 32 bytes)
 cLit NullAddrLiteral = Right (VRef, [ONull])
 cLit (FloatBits bits) = case hexFloatToDoubleBits bits of
@@ -2592,12 +2596,26 @@ cIntPrimOp name args st = do
         [_, _] -> cCompare (cmpKind name) ops st1
         _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
       cmpKind n
-        | n `elem` ["==#", "eqChar#", "eqInt8#", "eqInt16#", "eqInt32#"] = KEq
-        | n `elem` ["/=#", "neChar#", "neInt8#", "neInt16#", "neInt32#"] = KNe
-        | n `elem` ["<#", "ltChar#", "ltInt8#", "ltInt16#", "ltInt32#"] = KLt
-        | n `elem` ["<=#", "leChar#", "leInt8#", "leInt16#", "leInt32#"] = KLe
-        | n `elem` [">=#", "geChar#", "geInt8#", "geInt16#", "geInt32#"] = KGe
+        | n `elem` ["==#", "eqChar#", "eqInt8#", "eqInt16#", "eqInt32#", "eqWord8#", "eqWord16#", "eqWord32#", "eqInt64#"] = KEq
+        | n `elem` ["/=#", "neChar#", "neInt8#", "neInt16#", "neInt32#", "neWord8#", "neWord16#", "neWord32#", "neInt64#"] = KNe
+        | n `elem` ["<#", "ltChar#", "ltInt8#", "ltInt16#", "ltInt32#", "ltWord8#", "ltWord16#", "ltWord32#", "ltInt64#"] = KLt
+        | n `elem` ["<=#", "leChar#", "leInt8#", "leInt16#", "leInt32#", "leWord8#", "leWord16#", "leWord32#", "leInt64#"] = KLe
+        | n `elem` [">=#", "geChar#", "geInt8#", "geInt16#", "geInt32#", "geWord8#", "geWord16#", "geWord32#", "geInt64#"] = KGe
         | otherwise = KGl
+      -- 64-bit and narrow-word comparisons: operands ride @Long@ through
+      -- signed @lcmp@ (narrow values are non-negative, so signedness is
+      -- immaterial; full-width words already use signed @lcmp@ in
+      -- 'wordCmpFamily').
+      longCmp kind = case split of
+        [_, _] -> cLongCompare kind longOps st1
+        _ -> Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      longOps = concatMap (\(have, o) -> o ++ coerceOps have VLong) split
+      isLongCmpOp n = n `elem`
+        [ "eqWord8#", "neWord8#", "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
+        , "eqWord16#", "neWord16#", "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
+        , "eqWord32#", "neWord32#", "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
+        , "eqInt64#", "neInt64#", "gtInt64#", "geInt64#", "ltInt64#", "leInt64#"
+        ]
       -- Integer shifts with an integer amount.
       intShift = case split of
         [_, _] -> Right (VInt, ops ++ [shiftOp name], st1)
@@ -2742,7 +2760,8 @@ cIntPrimOp name args st = do
     "geChar#" -> cmp KGe
     "ltChar#" -> cmp KLt
     "leChar#" -> cmp KLe
-    _ | Primop.isIntArithOp name -> arithFamily
+    _ | isLongCmpOp name -> longCmp (cmpKind name)
+      | Primop.isIntArithOp name -> arithFamily
       | Primop.isIntCmpOp name -> cmpFamily
       | Primop.isIntShiftOp name -> intShift
       | Primop.isIntConvOp name -> convFamily
@@ -2809,6 +2828,21 @@ cWordPrimOp name args st = do
             ++ [OIntToLong], st1)
         [_] | name `elem` ["ctz64#"] ->
           Right (VLong, ops ++ [OInvokeStatic "java/lang/Long" "numberOfTrailingZeros" "(J)I"]
+            ++ [OIntToLong], st1)
+        -- 32-bit lanes count only the low 32 bits (matching GHC's
+        -- @popCnt32#@\/@clz32#@\/@ctz32#@ word semantics): mask first,
+        -- and re-bias the 64-bit leading-zero count by 32.
+        [_] | name `elem` ["popCnt32#"] ->
+          Right (VLong, ops ++ [OLdcLong 4294967295, OLongAnd
+            , OInvokeStatic "java/lang/Long" "bitCount" "(J)I"]
+            ++ [OIntToLong], st1)
+        [_] | name `elem` ["clz32#"] ->
+          Right (VLong, ops ++ [OLdcLong 4294967295, OLongAnd
+            , OInvokeStatic "java/lang/Long" "numberOfLeadingZeros" "(J)I"
+            , OConstInt 32, OISub, OIntToLong], st1)
+        [_] | name `elem` ["ctz32#"] ->
+          Right (VLong, ops ++ [OLdcLong 4294967295, OLongAnd
+            , OInvokeStatic "java/lang/Long" "numberOfTrailingZeros" "(J)I"]
             ++ [OIntToLong], st1)
         [_] | name `elem` ["byteSwap64#"] ->
           Right (VLong, ops ++ [OInvokeStatic "java/lang/Long" "reverseBytes" "(J)J"], st1)
@@ -2937,6 +2971,27 @@ cWordPrimOp name args st = do
              , OSwap, OBALoad, OIntToLong
              , OLdcLong 255, OLongAnd] ++ discardVals rest, st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- @indexWord8OffAddr#@: low byte of @String.charAt@, zero-extended
+      -- to a word (string-literal code addresses only).
+      byteAtOffLong = case split of
+        (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VLong,
+          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "java/lang/String", OSwap
+             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"
+             , OConstInt 0xFF, OIAnd, OIntToLong] ++ discardVals rest, st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
+      -- @indexCharOffAddr#@: @String.charAt@ zero-extended to a word
+      -- (@Char#@ rides the word lane in GHC 9.14: its prim rep is
+      -- 32-bit, so the result rep is @word32@, not @char@).
+      charAtOffLong = case split of
+        (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VLong,
+          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "java/lang/String", OSwap
+             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"
+             , OIntToLong] ++ discardVals rest, st1)
+        _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       -- Foreign-memory word loads degrade to zero.
       offStubLong = Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       -- One-field cell reads with word unboxing.
@@ -2951,6 +3006,7 @@ cWordPrimOp name args st = do
       | Primop.isWordConvOp name -> wordConvFamily
       | Primop.isSignedWord64Op name -> signed64Family
       | name == "int2Word#" -> convToLong
+      | name == "int8ToWord8#" -> convToLong
       | name == "wordToInt64#" -> convToLong
       | name == "word2Int64#" -> convToLong
       | name == "intToInt64#" -> convToLong
@@ -2962,6 +3018,12 @@ cWordPrimOp name args st = do
           cellReadUnbox (cellClassW name) VLong split st1
       | name == "takeMVar#" -> mvarTakeUnbox VLong split st1
       | name `elem` ["readWord8ArrayAsWord#", "indexWord8ArrayAsWord#"] -> byteReadLong
+      -- GHC 9.14 types the plain byte loads as @Word8#@: zero-extend
+      -- exactly like the @AsWord@ loads (the old @Int#@-typed spelling
+      -- keeps routing to the integer-lane @byteRead@ by result rep).
+      | name `elem` ["readWord8Array#", "indexWord8Array#"] -> byteReadLong
+      | name `elem` ["indexWord8OffAddr#", "readWord8OffAddr#"] -> byteAtOffLong
+      | name `elem` ["indexCharOffAddr#", "readCharOffAddr#", "indexWideCharOffAddr#", "readWideCharOffAddr#"] -> charAtOffLong
       | name `elem` ["readWordOffAddr#", "indexWordOffAddr#", "readWord64OffAddr#"
                     , "indexWord64OffAddr#", "readInt64OffAddr#", "indexInt64OffAddr#"
                     , "readWord8ArrayAsAddr#", "indexWord8ArrayAsAddr#"] -> offStubLong
@@ -3011,12 +3073,20 @@ cRefPrimOp name args reps st = do
       cellRead cls = case split of
         (have, o) : rest -> Right (want, o ++ coerceOps have VRef
           ++ [ OCheckCast cls
-             , OGetField cls "val" "Ljava/lang/Object;" ]
+             , OGetField cls (cellField cls) "Ljava/lang/Object;" ]
           ++ coerceOps VRef want ++ discardVals rest, st1)
         _ -> Right (want, discardVals split ++ zeroOps want, st1)
   case name of
     _ | Primop.isArrayOp name -> cArrayRef name split want st1
       | Primop.isByteArrayOp name -> cByteArrayRef name split want st1
+      -- Cell reads (and the MVar take) bypass the family generics
+      -- (which return the cell itself) and load the payload field
+      -- instead.
+      | name == "readMutVar#" -> cellRead "bridge/rt/MutVar"
+      | name == "readMVar#" -> cellRead "bridge/rt/HsMVar"
+      | name == "readTVar#" -> cellRead "bridge/rt/HsTVar"
+      | name == "readTVarIO#" -> cellRead "bridge/rt/HsTVar"
+      | name == "takeMVar#" -> mvarTake
       | Primop.isMutVarOp name -> cMutVarRef name split want st1
       | Primop.isMVarOp name -> cMVarRef name split want st1
       | Primop.isTVarOp name -> cTVarRef name split want st1
@@ -3034,14 +3104,12 @@ cRefPrimOp name args reps st = do
       | name `elem` ["makeStablePtr#", "makeStableName#"] -> stableNew
       | name == "deRefStablePtr#" -> stub
       | name `elem` ["mkWeak#", "mkWeakNoFinalizer#"] -> weakNew
-      | name `elem` ["atomically#", "retry#", "catchRetry#", "catchSTM#", "check#"] -> stub
+      -- @atomically#@ runs its action inline (single-threaded STM:
+      -- no contention is observable, so commit is the action itself).
+      | name == "atomically#" -> cMaskApply args want st1
+      | name `elem` ["retry#", "catchRetry#", "catchSTM#", "check#"] -> stub
       | name `elem` ["fork#", "forkOn#", "myThreadId#", "getCurrentCCS#", "getCCSOf#"
                     , "closureSize#", "whereFrom#", "threadLabel#"] -> stub
-      | name == "takeMVar#" -> mvarTake
-      | name == "readMVar#" -> cellRead "bridge/rt/HsMVar"
-      | name == "readMutVar#" -> cellRead "bridge/rt/MutVar"
-      | name == "readTVar#" -> cellRead "bridge/rt/HsTVar"
-      | name == "readTVarIO#" -> cellRead "bridge/rt/HsTVar"
       | otherwise -> stub
 
 -- | Masking-state primops: apply the action to a null token.
@@ -3127,18 +3195,24 @@ cMutVarRef name split want st = case name of
     (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
     _ -> Right (want, discardVals split ++ zeroOps want, st)
 
--- | @MVar#@ primops over the cell.
+-- | @MVar#@ primops over the cell. Real GHC 9.14 takes only the
+-- state token (an empty cell); the two-argument @value + state@ shape
+-- is kept for the hand-built bridge kernels that pre-date the
+-- hierarchy. Both allocate the same @HsMVar@ carrier.
 cMVarRef :: String -> [(VType, [Op])] -> VType -> CState -> Either String (VType, [Op], CState)
 cMVarRef name split want st = case name of
   "newMVar#" -> case split of
-    (have, o) : rest -> Right (want
+    (haveV, oV) : _ : _ -> Right (want
       , [ONew "bridge/rt/HsMVar", ODup
         , OInvokeSpecial "bridge/rt/HsMVar" "<init>" "()V"
         , ODup]
-        ++ o ++ coerceOps have VRef
-        ++ [OPutField "bridge/rt/HsMVar" "val" "Ljava/lang/Object;"]
-        ++ discardVals rest ++ coerceOps VRef want, st)
-    _ -> Right (want, discardVals split ++ zeroOps want, st)
+        ++ oV ++ coerceOps haveV VRef
+        ++ [OPutField "bridge/rt/HsMVar" (cellField "bridge/rt/HsMVar") "Ljava/lang/Object;"]
+        ++ discardVals (drop 1 split) ++ coerceOps VRef want, st)
+    _ -> Right (want
+      , [ONew "bridge/rt/HsMVar", ODup
+        , OInvokeSpecial "bridge/rt/HsMVar" "<init>" "()V"]
+        ++ discardVals split ++ coerceOps VRef want, st)
   _ -> case split of
     (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
     _ -> Right (want, discardVals split ++ zeroOps want, st)
@@ -3159,12 +3233,18 @@ cTVarRef name split want st = case name of
     (have, o) : rest -> Right (want, o ++ coerceOps have want ++ discardVals rest, st)
     _ -> Right (want, discardVals split ++ zeroOps want, st)
 
+-- | Payload field per carrier: @bridge\/rt\/MutVar@ is the volatile
+-- @value@ field, the @Hs*@ cells ride @val@ (matches 'JvmPureRtsGen').
+cellField :: String -> String
+cellField "bridge/rt/MutVar" = "value"
+cellField _ = "val"
+
 -- | Read a one-field cell with unboxing to the wanted lane type.
 cellReadUnbox :: String -> VType -> [(VType, [Op])] -> CState -> Either String (VType, [Op], CState)
 cellReadUnbox cls want split st = case split of
   (have, o) : rest -> Right (want, o ++ coerceOps have VRef
     ++ [ OCheckCast cls
-       , OGetField cls "val" "Ljava/lang/Object;" ]
+       , OGetField cls (cellField cls) "Ljava/lang/Object;" ]
     ++ unboxOps want ++ discardVals rest, st)
   _ -> Right (want, discardVals split ++ zeroOps want, st)
 
@@ -3194,6 +3274,7 @@ cMultiPrimOp name args reps st = do
     "quotRemWord#" -> intDivMod True split types st1
     "addIntC#" -> intAddCarry split types st1
     "subIntC#" -> intSubBorrow split types st1
+    "casMutVar#" -> mutCas split types st1
     _ -> multiStub split types st1
   where
     multiStub splitM typesM stM = do
@@ -3276,6 +3357,40 @@ cMultiPrimOp name args reps st = do
       _ -> multiStub splitM typesM stM
       where
         widen o have = o ++ coerceOps have VInt ++ [OIntToLong, OLdcLong 4294967295, OLongAnd]
+    -- Exact single-threaded compare-and-swap over the volatile cell:
+    -- reference equality between the current payload and the expected
+    -- argument decides; success stores the new argument. The carrier
+    -- is @(flag, expected)@, matching GHC's @(# State# s, Int#, a #)@
+    -- lane order with the void state lane erased (the trailing state
+    -- token argument evaluates and discards).
+    mutCas splitM typesM stM = case splitM of
+      (haveMv, oMv) : (haveNew, oNew) : (haveExp, oExp) : rest
+        | typesM == [VInt, VRef] -> do
+            let (mvTmp, stA) = freshTemp VRef stM
+                (newTmp, stB) = freshTemp VRef stA
+                (expTmp, stC) = freshTemp VRef stB
+                (curTmp, stD) = freshTemp VRef stC
+                (flagTmp, stE) = freshTemp VInt stD
+                (lfail, stF) = freshLabel "casFail" stE
+                (ljoin, stG) = freshLabel "casJoin" stF
+                evalArgs = oMv ++ coerceOps haveMv VRef ++ [OStoreRef mvTmp]
+                  ++ oNew ++ coerceOps haveNew VRef ++ [OStoreRef newTmp]
+                  ++ oExp ++ coerceOps haveExp VRef ++ [OStoreRef expTmp]
+                evalCur = [ OLoadRef mvTmp, OCheckCast "bridge/rt/MutVar"
+                          , OGetField "bridge/rt/MutVar" (cellField "bridge/rt/MutVar") "Ljava/lang/Object;"
+                          , OStoreRef curTmp ]
+                evalCas = [ OLoadRef curTmp, OLoadRef expTmp, OIfAcmpNe lfail
+                          , OLoadRef mvTmp, OCheckCast "bridge/rt/MutVar"
+                          , OLoadRef newTmp
+                          , OPutField "bridge/rt/MutVar" (cellField "bridge/rt/MutVar") "Ljava/lang/Object;"
+                          , OConstInt 1, OGoto ljoin
+                          , OLabel lfail, OConstInt 0
+                          , OLabel ljoin, OStoreInt flagTmp ]
+                boxed = [(VInt, [OLoadInt flagTmp]), (VRef, [OLoadRef expTmp])]
+                (arrayOps, arraySlot, stH) = boxArgsToArray boxed stG
+            (carrierOps, stI) <- wrapCarrier 2 arraySlot stH
+            Right (VRef, evalArgs ++ evalCur ++ evalCas ++ discardVals rest ++ arrayOps ++ carrierOps, stI)
+      _ -> multiStub splitM typesM stM
     wrapCarrier arityM arraySlot stM
       | arityM >= 2 && arityM <= 4 = case tupleCarrier arityM of
           Just carrier ->
@@ -3307,7 +3422,7 @@ cVoidPrimOp name args st = do
         (haveCell, oCell) : (haveVal, oVal) : rest -> Right (VRef,
           oCell ++ coerceOps haveCell VRef
           ++ oVal ++ coerceOps haveVal VRef
-          ++ [OPutField cls "val" "Ljava/lang/Object;"]
+          ++ [OPutField cls (cellField cls) "Ljava/lang/Object;"]
           ++ discardVals rest ++ [ONull], st1)
         _ -> Right (VRef, discardVals split ++ [ONull], st1)
       writeByteElem = case split of
@@ -3501,22 +3616,30 @@ cCharPrimOp name args st = do
   (split, st1) <- cArgsSplit args st
   let ops = concatMap (\(have, o) -> o ++ coerceOps have VInt) split
       stub = Right (VInt, ops ++ replicate (length split) OPop ++ [OConstInt 0], st1)
+      charCmpKind n
+        | n == "eqChar#" = KEq
+        | n == "neChar#" = KNe
+        | n == "gtChar#" = KGl
+        | n == "geChar#" = KGe
+        | n == "ltChar#" = KLt
+        | n == "leChar#" = KLe
+        | otherwise = KEq
+      -- @Addr#@ string base with @Int#@ index through @String.charAt@.
+      charAtOff = case split of
+        (haveAddr, oAddr) : (haveIdx, oIdx) : rest -> Right (VInt,
+          oAddr ++ coerceOps haveAddr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "java/lang/String", OSwap
+             , OInvokeVirtual "java/lang/String" "charAt" "(I)C"] ++ discardVals rest, st1)
+        _ -> stub
   case name of
     _ | name == "chr#" || name == "ord#" -> case split of
           [_] -> Right (VInt, ops, st1)
           _ -> stub
+      | name `elem` ["indexCharOffAddr#", "readCharOffAddr#", "indexWideCharOffAddr#", "readWideCharOffAddr#"] -> charAtOff
       | otherwise -> case split of
           [_, _] -> cCompare (charCmpKind name) ops st1
           _ -> stub
-  where
-    charCmpKind n
-      | n == "eqChar#" = KEq
-      | n == "neChar#" = KNe
-      | n == "gtChar#" = KGl
-      | n == "geChar#" = KGe
-      | n == "ltChar#" = KLt
-      | n == "leChar#" = KLe
-      | otherwise = KEq
 
 -- | Strict sequencing: evaluate, discard one word, and continue.
 cSeq :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
@@ -3586,9 +3709,14 @@ cCatch args reps st = case args of
         (tryStart, st5) = freshLabel "tryS" st4
         (tryHandler, st6) = freshLabel "tryH" st5
         (join, st7) = freshLabel "tryJ" st6
+        -- Both applications pass the contentless state token: the
+        -- action @Fun@ takes @[state]@ and the handler @Fun@ takes
+        -- @[exception, state]@ (an empty array under-applies and the
+        -- @Fun@ faults on the missing element).
         runAction = actionOps ++ coerceOps actionType VRef
           ++ [ OCheckCast "bridge/rt/Fun"
-             , OConstInt 0, OANewArray "java/lang/Object"
+             , OConstInt 1, OANewArray "java/lang/Object"
+             , ODup, OConstInt 0, ONull, OAAStore
              , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
              ]
           ++ unboxOps want ++ [storeTyped resSlot want]
@@ -3599,8 +3727,9 @@ cCatch args reps st = case args of
           ]
           ++ handlerOps ++ coerceOps handlerType VRef
           ++ [ OCheckCast "bridge/rt/Fun"
-             , OConstInt 1, OANewArray "java/lang/Object"
+             , OConstInt 2, OANewArray "java/lang/Object"
              , ODup, OConstInt 0, OLoadRef exnSlot, OAAStore
+             , ODup, OConstInt 1, ONull, OAAStore
              , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
              ]
           ++ unboxOps want ++ [storeTyped resSlot want]
@@ -3662,8 +3791,9 @@ cCatchThunk slot handler reps st = do
         ]
         ++ handlerOps ++ coerceOps handlerType VRef
         ++ [ OCheckCast "bridge/rt/Fun"
-           , OConstInt 1, OANewArray "java/lang/Object"
+           , OConstInt 2, OANewArray "java/lang/Object"
            , ODup, OConstInt 0, OLoadRef exnSlot, OAAStore
+           , ODup, OConstInt 1, ONull, OAAStore
            , OInvokeVirtual "bridge/rt/Fun" "apply" Closure.funApplyDesc
            ]
         ++ unboxOps want ++ [storeTyped resSlot want]

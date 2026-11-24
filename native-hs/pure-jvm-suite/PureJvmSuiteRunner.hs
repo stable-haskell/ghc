@@ -201,10 +201,14 @@ data Env = Env
   , envRoot :: FilePath
   } deriving (Show)
 
+-- | Filesystem-safe workload directory: @java -cp@ splits on @:@.
+sanitizeWorkloadDir :: String -> FilePath
+sanitizeWorkloadDir = map (\c -> if c == ':' || c == '/' then '-' else c)
+
 -- | Run one workload at 0-pass and 6-pass; return telemetry.
 runWorkload :: Env -> Workload -> IO WorkloadTelemetry
 runWorkload env w = do
-  let dir = envRoot env </> wName w
+  let dir = envRoot env </> sanitizeWorkloadDir (wName w)
   createDirectoryIfMissing True dir
   let tc = envToolchain env
   compiled <- compileHsToMstg tc (dir </> "hs") (workloadSources w)

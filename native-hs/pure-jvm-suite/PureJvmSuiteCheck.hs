@@ -42,7 +42,7 @@ import Control.Exception (SomeException, try)
 import Control.Monad (forM, forM_, unless, when)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, sort, sortOn)
-import System.Directory (createDirectory, createDirectoryIfMissing, getTemporaryDirectory)
+import System.Directory (createDirectory, createDirectoryIfMissing, findExecutable, getTemporaryDirectory)
 import System.Environment (getArgs, getEnvironment)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), takeBaseName)
@@ -137,6 +137,15 @@ parseCheckOpts = go (CheckOpts "ghc" "java" Nothing "" Nothing Nothing)
     go o ("--workdir" : d : rest) = go o {coWorkdir = Just d} rest
     go _ (flag : _) = Left ("unknown flag: " ++ flag)
 
+-- | Resolve the suite runner: an explicit @--runner@ path wins,
+-- otherwise @ghc-pure-jvm-suite@ is looked up on @PATH@ (so the gate
+-- passes with @.build\/native-cli\/bin@ on @PATH@ and no flag).
+-- Truly absent runners stay @Nothing@ and fail closed downstream.
+resolveRunner :: CheckOpts -> IO (Maybe FilePath)
+resolveRunner opts = case coRunner opts of
+  Just path -> pure (Just path)
+  Nothing -> findExecutable "ghc-pure-jvm-suite"
+
 -- | Claim a fresh per-run directory.
 claimWorkdir :: FilePath -> String -> IO FilePath
 claimWorkdir base prefix = go (0 :: Int)
@@ -176,11 +185,17 @@ data Env = Env
 expectedModules :: Workload -> [String]
 expectedModules w = sort [takeBaseName f | (f, _) <- workloadSources w]
 
+-- | Filesystem-safe workload directory: @java -cp@ splits on @:@, so a
+-- colon in @wName@ would break live execution. Assertion tags keep the
+-- raw @wName@; only the directory is sanitized.
+sanitizeWorkloadDir :: String -> FilePath
+sanitizeWorkloadDir = map (\c -> if c == ':' || c == '/' then '-' else c)
+
 -- | Verify one workload at 0-pass and 6-pass.
 verifyWorkload :: Env -> Workload -> IO ()
 verifyWorkload env w = do
   let ctx = envCtx env
-      dir = envRoot env </> wName w
+      dir = envRoot env </> sanitizeWorkloadDir (wName w)
   createDirectoryIfMissing True dir
   compiled <- compileHsToMstg (envToolchain env) (dir </> "hs") (workloadSources w)
   oracle <- buildNativeOracle (envGhc env) (dir </> "oracle") (workloadSources w) (wMainModule w)
@@ -472,11 +487,13 @@ main = do
             Just dir -> createDirectoryIfMissing True dir >> pure dir
             Nothing -> getTemporaryDirectory
           root <- claimWorkdir base "pure-jvm-suite-check"
+          runner <- resolveRunner opts
           let env = Env ctx (coGhc opts) (coJava opts) (GhcToolchain libdir "-O1") (coBootDocs opts) root
+              opts' = opts { coRunner = runner }
           forM_ allWorkloads (verifyWorkload env)
           verifyBootProbeExtras env
-          verifyPoisonedPath env opts
-          verifyNegatives env opts
+          verifyPoisonedPath env opts'
+          verifyNegatives env opts'
           requireFloor ctx 2200
           putStrLn ""
           p <- readIORef (ctxPass ctx)
