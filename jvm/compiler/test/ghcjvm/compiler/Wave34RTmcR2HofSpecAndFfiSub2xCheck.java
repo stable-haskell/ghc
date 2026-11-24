@@ -273,9 +273,123 @@ public final class Wave34RTmcR2HofSpecAndFfiSub2xCheck {
     throw new AssertionError("missing " + String.join(" / ", candidates));
   }
 
+  private static Jstg.Ident topId(String name) {
+    java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("module", "Demo");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("unit", "main");
+    return new Jstg.Ident(ghcjvm.rts.Json.render(m), "binding", "main", "Demo", "v", name, null, -1);
+  }
+
+  private static Jstg.Ident locId(String name, int ord) {
+    java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+    m.put("entity", "binding");
+    m.put("name", name);
+    m.put("ns", "v");
+    m.put("ord", ord);
+    return new Jstg.Ident(ghcjvm.rts.Json.render(m), "binding", null, null, "v", name, null, ord);
+  }
+
+  private static void hofSpecPreservesEmptyAltsDeadEnd() {
+    try {
+      Jstg.Ident deadId = topId("deadHelper");
+      Jstg.Ident stepId = topId("stepId");
+      Jstg.Ident hofId = topId("unconsChar");
+      Jstg.Ident callerId = topId("caller");
+      Jstg.Ident xId = locId("x", 1);
+      Jstg.Ident vId = locId("v", 2);
+      Jstg.Ident kId = locId("k", 3);
+      Jstg.Ident wId = locId("w", 4);
+      Jstg.Ident zId = locId("z", 5);
+      Jstg.Ident scId = locId("sc", 6);
+      Jstg.Ident empId = locId("$jvm_empty_case", 7);
+      Jstg.Ident cwId = locId("cw", 8);
+      Jstg.Ident czId = locId("cz", 9);
+
+      Jstg.Closure deadFn = new Jstg.Closure("reentrant", "none", List.of(),
+          List.of(new Jstg.Binder(xId, List.of(Jstg.Rep.LIFTED), false)),
+          new Jstg.OpE(new Jstg.Op("primop", "raise#", null, null, null, null, Boolean.FALSE),
+              List.of(new Jstg.VarArg(xId)), List.of(Jstg.Rep.LIFTED), null),
+          List.of(Jstg.Rep.LIFTED), true);
+
+      Jstg.Closure stepFn = new Jstg.Closure("reentrant", "none", List.of(),
+          List.of(new Jstg.Binder(vId, List.of(Jstg.Rep.LIFTED), false)),
+          new Jstg.App(vId, List.of()),
+          List.of(Jstg.Rep.LIFTED), false);
+
+      Jstg.CaseE emptyAlts = new Jstg.CaseE(
+          new Jstg.App(deadId, List.of(new Jstg.VarArg(zId))),
+          new Jstg.Binder(empId, List.of(Jstg.Rep.LIFTED), false),
+          new Jstg.AltType("poly", 0, null, null),
+          List.of());
+
+      Jstg.CaseE outerCase = new Jstg.CaseE(
+          new Jstg.App(wId, List.of()),
+          new Jstg.Binder(scId, List.of(Jstg.Rep.INT), false),
+          new Jstg.AltType("prim", 0, null, Jstg.Rep.INT),
+          List.of(
+              new Jstg.Alt("default", null, null, List.of(), emptyAlts),
+              new Jstg.Alt("lit", null, new Jstg.Lit("number", "int", "1", null, null, null, null, null), List.of(),
+                  new Jstg.App(kId, List.of(new Jstg.VarArg(zId))))));
+
+      Jstg.Closure hofFn = new Jstg.Closure("reentrant", "none", List.of(),
+          List.of(
+              new Jstg.Binder(kId, List.of(Jstg.Rep.LIFTED), false),
+              new Jstg.Binder(wId, List.of(Jstg.Rep.INT), false),
+              new Jstg.Binder(zId, List.of(Jstg.Rep.LIFTED), false)),
+          outerCase, List.of(Jstg.Rep.LIFTED), false);
+
+      Jstg.Closure callerFn = new Jstg.Closure("reentrant", "none", List.of(),
+          List.of(
+              new Jstg.Binder(cwId, List.of(Jstg.Rep.INT), false),
+              new Jstg.Binder(czId, List.of(Jstg.Rep.LIFTED), false)),
+          new Jstg.App(hofId, List.of(
+              new Jstg.VarArg(stepId), new Jstg.VarArg(cwId), new Jstg.VarArg(czId))),
+          List.of(Jstg.Rep.LIFTED), false);
+
+      Doc doc = new Doc("main", "Demo", List.of(),
+          List.of(
+              new Jstg.BindGroup(false, List.of(new Jstg.Bind(new Jstg.Binder(deadId, List.of(Jstg.Rep.LIFTED), false), deadFn))),
+              new Jstg.BindGroup(false, List.of(new Jstg.Bind(new Jstg.Binder(stepId, List.of(Jstg.Rep.LIFTED), false), stepFn))),
+              new Jstg.BindGroup(false, List.of(new Jstg.Bind(new Jstg.Binder(hofId, List.of(Jstg.Rep.LIFTED), true), hofFn))),
+              new Jstg.BindGroup(false, List.of(new Jstg.Bind(new Jstg.Binder(callerId, List.of(Jstg.Rep.LIFTED), true), callerFn)))),
+          java.util.Map.of(), java.util.Map.of(), java.util.Map.of(),
+          new Jstg.Interface("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", java.util.Map.of()));
+
+      OptCtx ctx = new OptCtx(true, 4);
+      Doc out = JstgOpt.runPasses(doc, List.of(new KnownHofSpecializePass()), ctx);
+      JstgVerify.verify(out);
+      check(ctx.statsFor(KnownHofSpecializePass.NAME).rewrittenSites() > 0,
+          "w34r-hofspec-empty-alts-cloned", "expected specialized clone");
+      boolean foundClone = false;
+      for (Jstg.Item item : out.bindings()) {
+        if (!(item instanceof Jstg.BindGroup bg)) {
+          continue;
+        }
+        for (Jstg.Bind b : bg.binds()) {
+          if (b.binder().id().name().startsWith("unconsChar$hofspec")) {
+            foundClone = true;
+            Jstg.Closure cl = (Jstg.Closure) b.rhs();
+            Jstg.CaseE outer = (Jstg.CaseE) cl.body();
+            Jstg.CaseE emptyCase = (Jstg.CaseE) outer.alts().get(0).rhs();
+            check(emptyCase.alts().isEmpty() && emptyCase.scrut() instanceof Jstg.App,
+                "w34r-hofspec-empty-alts-keeps-app",
+                "empty-alts scrutinee became " + emptyCase.scrut().getClass().getSimpleName());
+          }
+        }
+      }
+      check(foundClone, "w34r-hofspec-empty-alts-found", "missing unconsChar$hofspec clone");
+    } catch (Exception e) {
+      check(false, "w34r-hofspec-empty-alts", e.toString());
+    }
+  }
+
   public static void main(String[] args) {
     tmcR2();
     hofSpecWiring();
+    hofSpecPreservesEmptyAltsDeadEnd();
     leafGate();
     System.out.println("wave34r-checks " + passed + "/" + total + " passed");
     if (!failures.isEmpty()) {

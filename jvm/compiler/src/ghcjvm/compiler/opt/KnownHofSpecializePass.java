@@ -456,9 +456,15 @@ public final class KnownHofSpecializePass implements JstgPass {
       return null;
     }
     if (e instanceof CaseE c) {
-      Expr scrut = betaOnce(c.scrut(), avoid);
-      if (scrut != null) {
-        return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(c.alts()));
+      // SDA-5 (Admission.emptyAltsDeadEnd): an empty-alternatives CaseE must
+      // scrutinize a saturated top-level dead_end FUNCTION App directly.
+      // Never inline a wrapper into an empty-alts scrutinee (replacing App
+      // with LetE/CaseE/OpE would make Admission refuse the clone).
+      if (!c.alts().isEmpty()) {
+        Expr scrut = betaOnce(c.scrut(), avoid);
+        if (scrut != null) {
+          return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(c.alts()));
+        }
       }
       for (int i = 0; i < c.alts().size(); i++) {
         Alt alt = c.alts().get(i);
@@ -511,6 +517,9 @@ public final class KnownHofSpecializePass implements JstgPass {
       return null;
     }
     Closure gc = g.closure();
+    if (gc.deadEnd()) {
+      return null;
+    }
     if (countNodes(gc.body()) > MAX_WRAPPER_NODES) {
       return null;
     }
