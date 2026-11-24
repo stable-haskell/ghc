@@ -832,9 +832,17 @@ final class Codegen {
         MT_CAF_SITE, unit, module, symbol));
   }
 
-  /** Load one {@code cons[]} constructor descriptor, or its condy. */
+  /**
+   * Load one {@code cons[]} constructor descriptor, or its condy. Track C:
+   * under {@link #closedWorldEnabled} the defining module's mere presence
+   * in this compilation's link closure also selects the condy: the linker
+   * publishes every linked constructor descriptor under its key, so a
+   * closure-owned target resolves to a link-time constant, while a target
+   * outside the closure keeps the array load (with its link-time refusal).
+   */
   private void loadConsInfo(String unit, String module, String conKey, int ci, CodeBuilder cb) {
-    if (LinkerCondyBootstrap.isEnabled()) {
+    if (LinkerCondyBootstrap.isEnabled()
+        || (closedWorldEnabled() && admissionCovers(unit, module))) {
       cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
           BSM_LINKER_CONDY, "info", CD_INFO, unit, module, conKey));
     } else {
@@ -843,6 +851,30 @@ final class Codegen {
       cb.ldc(ci);
       cb.aaload();
     }
+  }
+
+  /**
+   * Track C: whether the defining module of a cross-module reference is
+   * in this compilation's link closure. Null admission (hand-built unit
+   * contexts) covers nothing, so those callers keep the legacy loads
+   * byte-identically.
+   */
+  private boolean admissionCovers(String unit, String module) {
+    return admission != null && admission.covers(unit, module);
+  }
+
+  /**
+   * Track C: resolve one cross-module callee against the compilation's
+   * own closed-world worker index (attached to the admission by drivers
+   * that know the full link closure), or null when unarmed, unattached,
+   * or outside the closure. The caller falls back to the process-wide
+   * {@code --cp} index and then to {@code ImportBootstrap}.
+   */
+  private CrossJarWorkers.Entry closedWorldWorker(String unit, String module, String name) {
+    if (!closedWorldEnabled() || admission == null) {
+      return null;
+    }
+    return admission.closedWorker(unit, module, name);
   }
 
   /**
@@ -949,6 +981,34 @@ final class Codegen {
         }
       }
       return merged;
+    }
+
+    /**
+     * Track C: build the same worker index from in-memory {@code .link.json}
+     * bytes the current link closure already owns (for example the batch
+     * driver's freshly emitted boot manifests: zero version skew by
+     * construction, since these are the exact bytes about to be linked).
+     * Entries whose manifests lack the {@code $sdirect} section resolve to
+     * nothing here (the caller keeps the {@code ImportBootstrap} fallback),
+     * exactly as with the {@code --cp} file index above.
+     */
+    static Map<String, Entry> indexOfManifests(Map<String, byte[]> linkJsonByName) {
+      Map<String, Entry> merged = new LinkedHashMap<>();
+      if (linkJsonByName == null) {
+        return merged;
+      }
+      List<String> names = new ArrayList<>(linkJsonByName.keySet());
+      names.sort(null);
+      for (String name : names) {
+        if (!name.endsWith(".link.json")) {
+          continue;
+        }
+        byte[] bytes = linkJsonByName.get(name);
+        if (bytes != null) {
+          parseManifest(bytes, merged);
+        }
+      }
+      return Map.copyOf(merged);
     }
 
     /**
@@ -1091,6 +1151,24 @@ final class Codegen {
    */
   static boolean staticDirectEnabled() {
     return !"false".equals(System.getProperty("ghcjvm.codegen.staticDirect", "true"));
+  }
+
+  /**
+   * Track C: whether the closed-world link-time cross-module resolution
+   * below is armed. Reads {@code -Dghcjvm.codegen.closedWorld} (default
+   * {@code false}); {@code false} keeps every established fallback path
+   * byte-identically. When {@code true}, a cross-module call whose target
+   * the current compilation closure owns (admission-scoped worker index,
+   * then the {@code --cp} index) emits a direct {@code invokestatic} to
+   * the callee's in-class {@code $sdirect} forwarder, and a settled
+   * constructor/static descriptor whose defining module the closure owns
+   * loads via {@code LinkerCondyBootstrap} instead of the {@code cons[]}
+   * array. Targets outside the closure keep today's paths (per-callsite
+   * {@code invokedynamic ImportBootstrap} or array loads with link-time
+   * refusal), so separate compilation stays compatible.
+   */
+  static boolean closedWorldEnabled() {
+    return Boolean.getBoolean("ghcjvm.codegen.closedWorld");
   }
 
   static final ClassDesc CD_QUEUE2_VOID_APPLY = ClassDesc.of("ghcjvm.rts.Queue2VoidApply");
@@ -18268,7 +18346,15 @@ final class Codegen {
     ClassDesc directWorkerClass = null;
     if (directWorker == null && !f.isLocal() && f.unit() != null && f.module() != null
         && f.name() != null) {
-      CrossJarWorkers.Entry xe = CrossJarWorkers.resolve(f.unit(), f.module(), f.name());
+      // Track C: the admission-scoped closed-world index first (same entry
+      // contract as the --cp index, but attached per compilation instead of
+      // per process, so concurrent batch compiles cannot observe each
+      // other's closures), then the process-wide --cp index. Either hit
+      // must still pass the exact lane-descriptor check below.
+      CrossJarWorkers.Entry xe = closedWorldWorker(f.unit(), f.module(), f.name());
+      if (xe == null) {
+        xe = CrossJarWorkers.resolve(f.unit(), f.module(), f.name());
+      }
       if (xe != null && xe.direct() != null && xe.directDesc() != null
           && xe.directDesc().equals(invokeMt.descriptorString())
           && xe.cls() != null && xe.cls().startsWith("hs/")) {
@@ -24519,10 +24605,12 @@ final class Codegen {
       // exception). Even with linkerCondy on, CAF loads stay on the array
       // path unless cafBootstrap is on.
       arrayStaticLoad(index, m.cb);
-    } else if (kind.equals("constructor") && LinkerCondyBootstrap.isEnabled()) {
+    } else if (kind.equals("constructor") && (LinkerCondyBootstrap.isEnabled()
+        || (closedWorldEnabled() && admissionCovers(id.unit(), id.module())))) {
       m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
           BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
-    } else if (kind.equals("binding") && LinkerCondyBootstrap.isEnabled()
+    } else if (kind.equals("binding") && (LinkerCondyBootstrap.isEnabled()
+        || (closedWorldEnabled() && admissionCovers(id.unit(), id.module())))
         && doc.constructors().containsKey(key)) {
       // Manifest non-CAF statics with a constructor descriptor share the
       // settled-immutable condy path (same object the array path delivers).
@@ -29432,7 +29520,8 @@ final class Codegen {
       int index = statics.computeIfAbsent(conId.key(), x -> statics.size());
       staticKinds.put(conId.key(), "constructor");
       CodeBuilder cb = m.cb;
-      if (LinkerCondyBootstrap.isEnabled()) {
+      if (LinkerCondyBootstrap.isEnabled()
+          || (closedWorldEnabled() && admissionCovers(conId.unit(), conId.module()))) {
         cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
             BSM_LINKER_CONDY, "con", CD_CON, conId.unit(), conId.module(), conId.key()));
       } else {

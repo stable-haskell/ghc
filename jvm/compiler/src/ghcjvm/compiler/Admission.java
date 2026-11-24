@@ -865,6 +865,14 @@ public final class Admission {
   private final Map<String, Doc> overlayProgram;
   /** OPT-12: overlay top index shadowing {@link #topIndex}; null when base is null. */
   private final Map<String, Map<String, Object>> overlayTopIndex;
+  /**
+   * Track C closed-world static worker index: {@code unit + "\0" + module
+   * + "\0" + symbol} to the callee module's own in-class {@code $sdirect}
+   * forwarder (the same entry contract as the {@code --cp} index). Empty
+   * when this compilation carries no closed-world index; lookups then
+   * miss and callers keep the established fallback paths.
+   */
+  private final Map<String, Codegen.CrossJarWorkers.Entry> closedWorkers;
 
   public Admission(Map<String, Doc> program) {
     this(program, false);
@@ -907,7 +915,51 @@ public final class Admission {
         this.program,
         this.topIndex,
         java.util.Collections.unmodifiableMap(extraDocs),
-        extraIndex == null ? null : java.util.Collections.unmodifiableMap(extraIndex));
+        extraIndex == null ? null : java.util.Collections.unmodifiableMap(extraIndex),
+        this.closedWorkers);
+  }
+
+  /**
+   * Track C: attach a closed-world static worker index to this admission,
+   * returning a new view that shares the program and overlay. The base
+   * admission is never mutated, so one frozen program can serve indexed
+   * and non-indexed compilations in the same JVM.
+   */
+  Admission withClosedWorld(Map<String, Codegen.CrossJarWorkers.Entry> index) {
+    Map<String, Codegen.CrossJarWorkers.Entry> attached =
+        index == null || index.isEmpty() ? Map.of() : Map.copyOf(index);
+    return new Admission(
+        this.program, this.topIndex, this.overlayProgram, this.overlayTopIndex, attached);
+  }
+
+  /**
+   * Track C: resolve one cross-module callee against the closed-world
+   * index, or null when this compilation carries no index or the target
+   * is outside the link closure (the caller keeps the established
+   * fallback path).
+   */
+  Codegen.CrossJarWorkers.Entry closedWorker(String unit, String module, String name) {
+    if (closedWorkers.isEmpty() || unit == null || module == null || name == null) {
+      return null;
+    }
+    return closedWorkers.get(unit + "\0" + module + "\0" + name);
+  }
+
+  /**
+   * Track C: whether the defining module of a cross-module reference is
+   * in this compilation's link closure (overlay-aware, same module-keyed
+   * granularity as the program itself). A null unit matches any unit,
+   * mirroring manifests that predate unit-qualified keys.
+   */
+  boolean covers(String unit, String module) {
+    if (module == null) {
+      return false;
+    }
+    Doc d = programDoc(module);
+    if (d == null) {
+      return false;
+    }
+    return unit == null || unit.equals(d.unit());
   }
 
   private Admission(Map<String, Doc> program, Map<String, Map<String, Object>> topIndex) {
@@ -915,6 +967,7 @@ public final class Admission {
     this.topIndex = topIndex;
     this.overlayProgram = Map.of();
     this.overlayTopIndex = topIndex == null ? null : Map.of();
+    this.closedWorkers = Map.of();
   }
 
   private Admission(
@@ -922,10 +975,20 @@ public final class Admission {
       Map<String, Map<String, Object>> topIndex,
       Map<String, Doc> overlayProgram,
       Map<String, Map<String, Object>> overlayTopIndex) {
+    this(program, topIndex, overlayProgram, overlayTopIndex, Map.of());
+  }
+
+  private Admission(
+      Map<String, Doc> program,
+      Map<String, Map<String, Object>> topIndex,
+      Map<String, Doc> overlayProgram,
+      Map<String, Map<String, Object>> overlayTopIndex,
+      Map<String, Codegen.CrossJarWorkers.Entry> closedWorkers) {
     this.program = program;
     this.topIndex = topIndex;
     this.overlayProgram = overlayProgram;
     this.overlayTopIndex = overlayTopIndex;
+    this.closedWorkers = closedWorkers;
   }
 
   /** OPT-12: overlay-first program lookup (overlay shadows base on same key). */
@@ -944,6 +1007,7 @@ public final class Admission {
 
   private Admission(Map<String, Doc> program, boolean frozen) {
     this.program = Map.copyOf(program);
+    this.closedWorkers = Map.of();
     if (!frozen) {
       topIndex = null;
       overlayProgram = Map.of();

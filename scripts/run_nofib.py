@@ -1676,8 +1676,30 @@ def export_support_jstg(
 _FRONTEND_OPT_OVERRIDES: dict[str, str] = {}
 
 
+#: Campaign-uniform CLI override for the JVM frontend ``-O`` level
+#: (``--frontend-opt``). Applies to every selected benchmark alike: it is a
+#: measurement control, never a per-benchmark recognition. ``None`` keeps
+#: the per-benchmark ``frontend_opt_for`` default (``-O1``); the native
+#: side always stays at ``-O1`` (same program, same oracle).
+_FRONTEND_OPT_CLI: str | None = None
+
+
+def set_frontend_opt_override(level: str | None) -> None:
+    """Arm the campaign-uniform frontend ``-O`` override (``None`` clears)."""
+    global _FRONTEND_OPT_CLI
+    if level is None:
+        _FRONTEND_OPT_CLI = None
+        return
+    normalized = level.strip().lstrip("-").upper()
+    if normalized not in ("O0", "O1", "O2"):
+        raise ValueError(f"bad frontend opt level {level!r} (expected O0/O1/O2)")
+    _FRONTEND_OPT_CLI = f"-{normalized}"
+
+
 def frontend_opt_for(bench_id: str) -> str:
     """Frontend ``-O`` level for ``bench_id`` (default ``-O1``)."""
+    if _FRONTEND_OPT_CLI is not None:
+        return _FRONTEND_OPT_CLI
     if bench_id in _FRONTEND_OPT_OVERRIDES:
         return _FRONTEND_OPT_OVERRIDES[bench_id]
     return _FRONTEND_OPT_OVERRIDES.get(bench_id.split("/")[-1], "-O1")
@@ -3900,6 +3922,11 @@ def run_campaign(args: argparse.Namespace) -> int:
         print(f"run_nofib: --warmup-forks must be >= 0, got {args.warmup_forks}",
               file=sys.stderr)
         return 2
+    try:
+        set_frontend_opt_override(getattr(args, "frontend_opt", None))
+    except ValueError as exc:
+        print(f"run_nofib: {exc}", file=sys.stderr)
+        return 2
     install_signal_handlers()
     try:
         nofib_root = discover_nofib_root(args.nofib_root)
@@ -4093,6 +4120,7 @@ def run_campaign(args: argparse.Namespace) -> int:
         "jvm_variant": args.jvm,
         "jvm_extra_flags": list(jvm_extra_flags),
         "frontend_cotune": frontend_cotune_enabled(args.frontend_cotune),
+        "frontend_opt_override": getattr(args, "frontend_opt", None),
         "jvm_aot": {
             "enabled": aot_cache is not None,
             "shared_jar": str(aot_shared) if aot_shared is not None else None,
@@ -4153,6 +4181,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "-funbox-small-strict-fields) after the opt level "
                         "(or GHC_JVM_FRONTEND_COTUNE=1); default is co-tuned "
                         "at -O1/-O2, plain at -O0")
+    parser.add_argument("--frontend-opt", default=None,
+                        help="campaign-uniform JVM frontend -O level "
+                        "(O0/O1/O2, dash optional; default: per-benchmark "
+                        "frontend default -O1; the native side always stays "
+                        "at -O1, same program, same oracle)")
     parser.add_argument("--no-frontend-cotune", dest="frontend_cotune",
                         action="store_const", const=False, default=None,
                         help="withhold the selective frontend passes "

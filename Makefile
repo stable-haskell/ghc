@@ -5773,6 +5773,11 @@ compiler-wave22b-crossmodule-condy-check: rts-build-fast compiler-build-fast com
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave22BCrossModuleAndCondyCheck </dev/null
 
+.PHONY: compiler-closedworld-crossmodule-check
+compiler-closedworld-crossmodule-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Track C closed-world link-closure cross-module resolution check (static $sdirect + condy constructors, absent-target fallback, link/run parity)
+	@mkdir -p "$(BUILD_ROOT)/tmp"
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ClosedWorldCrossModuleCheck </dev/null
+
 .PHONY: compiler-wave11-codegen-perf-check
 compiler-wave11-codegen-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 11-1 compiler lowering slice (Wave11CodegenPerfCheck)
 	@mkdir -p "$(BUILD_ROOT)/tmp"

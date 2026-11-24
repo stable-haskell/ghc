@@ -608,6 +608,17 @@ public final class UpstreamTestsuiteBatchDriver {
     }
     System.err.println("upstream-batch-driver: prune index boot_bindings=" + prune.byKey.size()
         + " boot_manifests=" + prune.manifests.size() + " flush_roots=" + prune.flushKeys.size());
+    if (Codegen.closedWorldEnabled()) {
+      Map<String, byte[]> linkJson = new LinkedHashMap<>();
+      for (Map.Entry<String, byte[]> e : shared.entrySet()) {
+        if (e.getKey().endsWith(".link.json")) {
+          linkJson.put(e.getKey(), e.getValue());
+        }
+      }
+      CLOSED_WORLD_WORKERS = Codegen.CrossJarWorkers.indexOfManifests(linkJson);
+      System.err.println("upstream-batch-driver: closed-world workers="
+          + CLOSED_WORLD_WORKERS.size());
+    }
 
     ServerSocket server = null;
     int boundPort = -1;
@@ -758,6 +769,20 @@ public final class UpstreamTestsuiteBatchDriver {
 
   private static final java.util.concurrent.ConcurrentHashMap<String, Map<String, byte[]>>
       CLOSURE_CLASS_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * Track C closed-world static worker index over the link closure this
+   * driver links against (the freshly emitted boot manifests in {@code
+   * shared}: the exact bytes about to be linked, so zero version skew by
+   * construction). Assigned once at startup before serving; attached per
+   * request to that request's overlay admission (never to the shared
+   * frozen admission), so concurrent batch compiles cannot observe each
+   * other's closures. Empty unless the driver JVM runs with
+   * {@code -Dghcjvm.codegen.closedWorld=true} (then settable for the
+   * experiment through {@code GHC_JVM_COMPILER_JAVA_OPTS}).
+   */
+  private static volatile Map<String, Codegen.CrossJarWorkers.Entry> CLOSED_WORLD_WORKERS =
+      Map.of();
 
   static void compileIntoCacheParallel(
       Admission frozenAdmission,
@@ -1609,7 +1634,12 @@ public final class UpstreamTestsuiteBatchDriver {
       // Same contract as the committed compiler path: agreement first,
       // then admission on the agreed program.
       agreeOverlay(frozen, testDocs);
-      Admission admission = frozenAdmission.withOverlay(testDocs);
+      // Track C: attach this driver's closed-world worker index to the
+      // request's own overlay admission (empty unless the driver runs
+      // with -Dghcjvm.codegen.closedWorld=true). The shared frozen
+      // admission is never mutated.
+      Admission admission =
+          frozenAdmission.withOverlay(testDocs).withClosedWorld(CLOSED_WORLD_WORKERS);
       for (Map.Entry<String, Doc> e : testDocs.entrySet()) {
         Path docPath = testPaths.get(e.getKey());
         if (docPath == null) {
