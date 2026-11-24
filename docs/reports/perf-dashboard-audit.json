@@ -1,185 +1,41 @@
 {
   "anomaly_counts": {
     "by_detector": {
-      "A1": 19,
-      "A2": 106,
-      "A3": 15,
+      "A1": 3,
+      "A2": 101,
+      "A3": 12,
       "A4": 1,
-      "A5": 61,
-      "A6": 14
+      "A5": 19,
+      "A6": 16
     },
     "by_severity": {
-      "CRITICAL": 88,
-      "INFO": 32,
-      "WARNING": 96
+      "CRITICAL": 68,
+      "INFO": 8,
+      "WARNING": 76
     },
-    "total": 216
+    "total": 152
   },
-  "audited_at_utc": "2026-11-24T06:23:50Z",
-  "audited_head_commit": "dc2e210fb147c2e5b37950a74eb989caec456f84",
+  "audited_at_utc": "2026-11-24T14:36:53Z",
+  "audited_head_commit": "db98142179080879deb40c1644751b28603899bf",
   "cadence": {
     "audit_status": "FRESH",
-    "audited_head_commit": "b5b20d3802ee3ec1ededd9ed675cff181c135989",
+    "audited_head_commit": "dc2e210fb147c2e5b37950a74eb989caec456f84",
     "cadence_commits": 100,
-    "commits_since_audit": 1,
-    "commits_since_snapshot": 11,
-    "head_commit": "dc2e210fb147c2e5b37950a74eb989caec456f84",
-    "latest_snapshot_commit": "6f008b5b8",
-    "latest_snapshot_id": "2026-11-24-post-wave38-darwin4",
+    "commits_since_audit": 33,
+    "commits_since_snapshot": 2,
+    "head_commit": "db98142179080879deb40c1644751b28603899bf",
+    "latest_snapshot_commit": "1f13cecec",
+    "latest_snapshot_id": "2026-11-24-post-wave39-darwin4",
     "snapshot_status": "FRESH"
   },
   "findings": [
     {
       "backend": "llvm_phaseb",
-      "cell": "bignum-arith-show:arith",
-      "detector": "A1",
-      "message": "bignum-arith-show:arith llvm_phaseb cold ratio 0.018412x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "cold",
-      "ratio": 0.018412112803199994,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bignum-arith-show:arith",
-      "detector": "A1",
-      "message": "bignum-arith-show:arith llvm_phaseb warm ratio 0.004899x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 0.0048987159667979825,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bignum-arith-show:show",
-      "detector": "A1",
-      "message": "bignum-arith-show:show llvm_phaseb cold ratio 0.018006x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "cold",
-      "ratio": 0.018006021149573843,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bignum-arith-show:show",
-      "detector": "A1",
-      "message": "bignum-arith-show:show llvm_phaseb warm ratio 0.001283x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 0.0012827810684360708,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "carry-overflow:default",
-      "detector": "A1",
-      "message": "carry-overflow:default llvm_phaseb cold ratio 0.018892x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "cold",
-      "ratio": 0.01889164238827008,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "carry-overflow:default",
-      "detector": "A1",
-      "message": "carry-overflow:default llvm_phaseb warm ratio 0.000000x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 7.007019889449312e-08,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "exception-catch-unwind:sync",
-      "detector": "A1",
-      "message": "exception-catch-unwind:sync llvm_phaseb warm ratio 0.001387x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 0.0013869625520110957,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "fib:default",
-      "detector": "A1",
-      "message": "fib:default llvm_phaseb warm ratio 0.000016x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 1.5955325089748702e-05,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "higher-order-pap:fusion",
-      "detector": "A1",
-      "message": "higher-order-pap:fusion llvm_phaseb warm ratio 0.000006x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 6.182189113164972e-06,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "higher-order-pap:opaque-pap",
-      "detector": "A1",
-      "message": "higher-order-pap:opaque-pap llvm_phaseb warm ratio 0.000025x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 2.4718517877668056e-05,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "integer-divmod:default",
-      "detector": "A1",
-      "message": "integer-divmod:default llvm_phaseb cold ratio 0.016277x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "cold",
-      "ratio": 0.01627694339143902,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "integer-divmod:default",
-      "detector": "A1",
-      "message": "integer-divmod:default llvm_phaseb warm ratio 0.002265x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 0.002264900134881904,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
       "cell": "nqueens:default",
       "detector": "A1",
-      "message": "nqueens:default llvm_phaseb warm ratio 0.000001x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "message": "nqueens:default llvm_phaseb warm ratio 0.032150x < 0.05x: possible handicapped-oracle or DCE artifact",
       "mode": "warm",
-      "ratio": 1.2096184016828212e-06,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tail-sum:int64",
-      "detector": "A1",
-      "message": "tail-sum:int64 llvm_phaseb cold ratio 0.019027x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "cold",
-      "ratio": 0.019027444329990012,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tail-sum:int64",
-      "detector": "A1",
-      "message": "tail-sum:int64 llvm_phaseb warm ratio 0.000001x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 6.187628702677016e-07,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tail-sum:integer-tail",
-      "detector": "A1",
-      "message": "tail-sum:integer-tail llvm_phaseb cold ratio 0.043244x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "cold",
-      "ratio": 0.04324428895616374,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tak:default",
-      "detector": "A1",
-      "message": "tak:default llvm_phaseb warm ratio 0.000022x < 0.05x: possible handicapped-oracle or DCE artifact",
-      "mode": "warm",
-      "ratio": 2.1745039412883936e-05,
+      "ratio": 0.032149896423840106,
       "severity": "CRITICAL"
     },
     {
@@ -195,9 +51,9 @@
       "backend": "llvm_phaseb",
       "cell": "thunk-sieve:default",
       "detector": "A1",
-      "message": "thunk-sieve:default llvm_phaseb warm ratio 0.019952x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "message": "thunk-sieve:default llvm_phaseb warm ratio 0.022915x < 0.05x: possible handicapped-oracle or DCE artifact",
       "mode": "warm",
-      "ratio": 0.019952041371707193,
+      "ratio": 0.022915210757549088,
       "severity": "CRITICAL"
     },
     {
@@ -205,10 +61,10 @@
       "canon_native_ms": 441.05911879596255,
       "cell": "addr-scan-copy:default",
       "detector": "A2",
-      "drift": 0.0646679367561034,
-      "message": "addr-scan-copy:default llvm_phaseb cold paired native 28.5224 ms vs canonical 441.0591 ms (drift 0.065x)",
+      "drift": 0.06592192556719487,
+      "message": "addr-scan-copy:default llvm_phaseb cold paired native 29.0755 ms vs canonical 441.0591 ms (drift 0.066x)",
       "mode": "cold",
-      "paired_native_ms": 28.5223832,
+      "paired_native_ms": 29.0754664,
       "severity": "CRITICAL"
     },
     {
@@ -216,10 +72,10 @@
       "canon_native_ms": 14.823491552871921,
       "cell": "addr-scan-copy:default",
       "detector": "A2",
-      "drift": 0.011376536991875406,
-      "message": "addr-scan-copy:default llvm_phaseb warm paired native 0.1686 ms vs canonical 14.8235 ms (drift 0.011x)",
+      "drift": 0.011368441733105096,
+      "message": "addr-scan-copy:default llvm_phaseb warm paired native 0.1685 ms vs canonical 14.8235 ms (drift 0.011x)",
       "mode": "warm",
-      "paired_native_ms": 0.16864,
+      "paired_native_ms": 0.16852,
       "severity": "CRITICAL"
     },
     {
@@ -257,24 +113,13 @@
     },
     {
       "backend": "llvm_phaseb",
-      "canon_native_ms": 64.40905070354928,
-      "cell": "bignum-arith-show:arith",
-      "detector": "A2",
-      "drift": 26.44404910793294,
-      "message": "bignum-arith-show:arith llvm_phaseb cold paired native 1703.2361 ms vs canonical 64.4091 ms (drift 26.444x)",
-      "mode": "cold",
-      "paired_native_ms": 1703.2360998,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
       "canon_native_ms": 0.009349013435027692,
       "cell": "bignum-arith-show:arith",
       "detector": "A2",
-      "drift": 171420.85538090288,
-      "message": "bignum-arith-show:arith llvm_phaseb warm paired native 1602.6159 ms vs canonical 0.0093 ms (drift 171420.855x)",
+      "drift": 849.937809504973,
+      "message": "bignum-arith-show:arith llvm_phaseb warm paired native 7.9461 ms vs canonical 0.0093 ms (drift 849.938x)",
       "mode": "warm",
-      "paired_native_ms": 1602.61588,
+      "paired_native_ms": 7.94608,
       "severity": "CRITICAL"
     },
     {
@@ -290,24 +135,13 @@
     },
     {
       "backend": "llvm_phaseb",
-      "canon_native_ms": 55.84857965705595,
-      "cell": "bignum-arith-show:show",
-      "detector": "A2",
-      "drift": 24.814979036354185,
-      "message": "bignum-arith-show:show llvm_phaseb cold paired native 1385.8813 ms vs canonical 55.8486 ms (drift 24.815x)",
-      "mode": "cold",
-      "paired_native_ms": 1385.8813334000001,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
       "canon_native_ms": 0.021949421137450385,
       "cell": "bignum-arith-show:show",
       "detector": "A2",
-      "drift": 63366.27609859418,
-      "message": "bignum-arith-show:show llvm_phaseb warm paired native 1390.8531 ms vs canonical 0.0219 ms (drift 63366.276x)",
+      "drift": 346.76449790347937,
+      "message": "bignum-arith-show:show llvm_phaseb warm paired native 7.6113 ms vs canonical 0.0219 ms (drift 346.764x)",
       "mode": "warm",
-      "paired_native_ms": 1390.85308,
+      "paired_native_ms": 7.61128,
       "severity": "CRITICAL"
     },
     {
@@ -315,10 +149,10 @@
       "canon_native_ms": 550.8594062660378,
       "cell": "bytearray-compare-copy:copy",
       "detector": "A2",
-      "drift": 0.05779945815180137,
-      "message": "bytearray-compare-copy:copy llvm_phaseb cold paired native 31.8394 ms vs canonical 550.8594 ms (drift 0.058x)",
+      "drift": 0.060338823340247344,
+      "message": "bytearray-compare-copy:copy llvm_phaseb cold paired native 33.2382 ms vs canonical 550.8594 ms (drift 0.060x)",
       "mode": "cold",
-      "paired_native_ms": 31.8393752,
+      "paired_native_ms": 33.2382084,
       "severity": "CRITICAL"
     },
     {
@@ -326,10 +160,10 @@
       "canon_native_ms": 21.8705882064335,
       "cell": "bytearray-compare-copy:copy",
       "detector": "A2",
-      "drift": 0.00012436793991667217,
-      "message": "bytearray-compare-copy:copy llvm_phaseb warm paired native 0.0027 ms vs canonical 21.8706 ms (drift 0.000x)",
+      "drift": 0.003895642823860466,
+      "message": "bytearray-compare-copy:copy llvm_phaseb warm paired native 0.0852 ms vs canonical 21.8706 ms (drift 0.004x)",
       "mode": "warm",
-      "paired_native_ms": 0.00272,
+      "paired_native_ms": 0.0852,
       "severity": "CRITICAL"
     },
     {
@@ -359,10 +193,10 @@
       "canon_native_ms": 590.0578496157965,
       "cell": "bytearray-compare-copy:eq",
       "detector": "A2",
-      "drift": 0.05166369131407941,
-      "message": "bytearray-compare-copy:eq llvm_phaseb cold paired native 30.4846 ms vs canonical 590.0578 ms (drift 0.052x)",
+      "drift": 0.051949581926516546,
+      "message": "bytearray-compare-copy:eq llvm_phaseb cold paired native 30.6533 ms vs canonical 590.0578 ms (drift 0.052x)",
       "mode": "cold",
-      "paired_native_ms": 30.4845666,
+      "paired_native_ms": 30.6532586,
       "severity": "CRITICAL"
     },
     {
@@ -370,10 +204,10 @@
       "canon_native_ms": 21.904445596879526,
       "cell": "bytearray-compare-copy:eq",
       "detector": "A2",
-      "drift": 0.0008692299431085537,
-      "message": "bytearray-compare-copy:eq llvm_phaseb warm paired native 0.0190 ms vs canonical 21.9044 ms (drift 0.001x)",
+      "drift": 0.00971127066691447,
+      "message": "bytearray-compare-copy:eq llvm_phaseb warm paired native 0.2127 ms vs canonical 21.9044 ms (drift 0.010x)",
       "mode": "warm",
-      "paired_native_ms": 0.01904,
+      "paired_native_ms": 0.21272,
       "severity": "CRITICAL"
     },
     {
@@ -403,10 +237,10 @@
       "canon_native_ms": 551.0275259013453,
       "cell": "bytearray-compare-copy:first-diff",
       "detector": "A2",
-      "drift": 0.054322059412616586,
-      "message": "bytearray-compare-copy:first-diff llvm_phaseb cold paired native 29.9330 ms vs canonical 551.0275 ms (drift 0.054x)",
+      "drift": 0.055707713239530304,
+      "message": "bytearray-compare-copy:first-diff llvm_phaseb cold paired native 30.6965 ms vs canonical 551.0275 ms (drift 0.056x)",
       "mode": "cold",
-      "paired_native_ms": 29.93295,
+      "paired_native_ms": 30.696483399999998,
       "severity": "CRITICAL"
     },
     {
@@ -414,10 +248,10 @@
       "canon_native_ms": 21.78678162532958,
       "cell": "bytearray-compare-copy:first-diff",
       "detector": "A2",
-      "drift": 0.0021609433100143716,
-      "message": "bytearray-compare-copy:first-diff llvm_phaseb warm paired native 0.0471 ms vs canonical 21.7868 ms (drift 0.002x)",
+      "drift": 0.022094130665006755,
+      "message": "bytearray-compare-copy:first-diff llvm_phaseb warm paired native 0.4814 ms vs canonical 21.7868 ms (drift 0.022x)",
       "mode": "warm",
-      "paired_native_ms": 0.04708,
+      "paired_native_ms": 0.48136,
       "severity": "CRITICAL"
     },
     {
@@ -447,10 +281,10 @@
       "canon_native_ms": 558.3867039084217,
       "cell": "bytearray-compare-copy:last-diff",
       "detector": "A2",
-      "drift": 0.05024298860203728,
-      "message": "bytearray-compare-copy:last-diff llvm_phaseb cold paired native 28.0550 ms vs canonical 558.3867 ms (drift 0.050x)",
+      "drift": 0.0547282164602041,
+      "message": "bytearray-compare-copy:last-diff llvm_phaseb cold paired native 30.5595 ms vs canonical 558.3867 ms (drift 0.055x)",
       "mode": "cold",
-      "paired_native_ms": 28.0550168,
+      "paired_native_ms": 30.5595084,
       "severity": "CRITICAL"
     },
     {
@@ -458,10 +292,10 @@
       "canon_native_ms": 21.911313522439354,
       "cell": "bytearray-compare-copy:last-diff",
       "detector": "A2",
-      "drift": 0.005487576081500652,
-      "message": "bytearray-compare-copy:last-diff llvm_phaseb warm paired native 0.1202 ms vs canonical 21.9113 ms (drift 0.005x)",
+      "drift": 0.005462018508266784,
+      "message": "bytearray-compare-copy:last-diff llvm_phaseb warm paired native 0.1197 ms vs canonical 21.9113 ms (drift 0.005x)",
       "mode": "warm",
-      "paired_native_ms": 0.12024,
+      "paired_native_ms": 0.11968,
       "severity": "CRITICAL"
     },
     {
@@ -506,17 +340,6 @@
       "message": "carry-overflow:default clr_net10 cold paired native 34.1600 ms vs canonical 343.6612 ms (drift 0.099x)",
       "mode": "cold",
       "paired_native_ms": 34.16,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "canon_native_ms": 10.280533893694354,
-      "cell": "carry-overflow:default",
-      "detector": "A2",
-      "drift": 166.58359358655653,
-      "message": "carry-overflow:default llvm_phaseb warm paired native 1712.5683 ms vs canonical 10.2805 ms (drift 166.584x)",
-      "mode": "warm",
-      "paired_native_ms": 1712.56828,
       "severity": "CRITICAL"
     },
     {
@@ -634,10 +457,10 @@
       "canon_native_ms": 0.061673545315464984,
       "cell": "ffi-downcall-upcall:foreignptr-finalize",
       "detector": "A2",
-      "drift": 0.0019457289083380997,
-      "message": "ffi-downcall-upcall:foreignptr-finalize llvm_phaseb warm paired native 0.0001 ms vs canonical 0.0617 ms (drift 0.002x)",
+      "drift": 0.0012971526055587331,
+      "message": "ffi-downcall-upcall:foreignptr-finalize llvm_phaseb warm paired native 0.0001 ms vs canonical 0.0617 ms (drift 0.001x)",
       "mode": "warm",
-      "paired_native_ms": 0.00012,
+      "paired_native_ms": 8e-05,
       "severity": "CRITICAL"
     },
     {
@@ -656,10 +479,10 @@
       "canon_native_ms": 0.06140327041209695,
       "cell": "ffi-downcall-upcall:unsafe-downcall",
       "detector": "A2",
-      "drift": 42.12739781838049,
-      "message": "ffi-downcall-upcall:unsafe-downcall llvm_phaseb warm paired native 2.5868 ms vs canonical 0.0614 ms (drift 42.127x)",
+      "drift": 42.661571320538734,
+      "message": "ffi-downcall-upcall:unsafe-downcall llvm_phaseb warm paired native 2.6196 ms vs canonical 0.0614 ms (drift 42.662x)",
       "mode": "warm",
-      "paired_native_ms": 2.58676,
+      "paired_native_ms": 2.61956,
       "severity": "CRITICAL"
     },
     {
@@ -678,10 +501,10 @@
       "canon_native_ms": 0.4472209393606764,
       "cell": "higher-order-pap:fusion",
       "detector": "A2",
-      "drift": 28.935138901364763,
-      "message": "higher-order-pap:fusion llvm_phaseb warm paired native 12.9404 ms vs canonical 0.4472 ms (drift 28.935x)",
+      "drift": 28.945692968906293,
+      "message": "higher-order-pap:fusion llvm_phaseb warm paired native 12.9451 ms vs canonical 0.4472 ms (drift 28.946x)",
       "mode": "warm",
-      "paired_native_ms": 12.9404,
+      "paired_native_ms": 12.94512,
       "severity": "CRITICAL"
     },
     {
@@ -697,24 +520,13 @@
     },
     {
       "backend": "llvm_phaseb",
-      "canon_native_ms": 115.61215941445268,
-      "cell": "integer-divmod:default",
-      "detector": "A2",
-      "drift": 14.219074719527265,
-      "message": "integer-divmod:default llvm_phaseb cold paired native 1643.8979 ms vs canonical 115.6122 ms (drift 14.219x)",
-      "mode": "cold",
-      "paired_native_ms": 1643.8979332000001,
-      "severity": "CRITICAL"
-    },
-    {
-      "backend": "llvm_phaseb",
       "canon_native_ms": 1.5751711580224161,
       "cell": "integer-divmod:default",
       "detector": "A2",
-      "drift": 920.314794120532,
-      "message": "integer-divmod:default llvm_phaseb warm paired native 1449.6533 ms vs canonical 1.5752 ms (drift 920.315x)",
+      "drift": 10.062830264045775,
+      "message": "integer-divmod:default llvm_phaseb warm paired native 15.8507 ms vs canonical 1.5752 ms (drift 10.063x)",
       "mode": "warm",
-      "paired_native_ms": 1449.65332,
+      "paired_native_ms": 15.85068,
       "severity": "CRITICAL"
     },
     {
@@ -744,10 +556,10 @@
       "canon_native_ms": 6762.598195753533,
       "cell": "json-parse-render:default",
       "detector": "A2",
-      "drift": 0.004662489281087128,
-      "message": "json-parse-render:default llvm_phaseb cold paired native 31.5305 ms vs canonical 6762.5982 ms (drift 0.005x)",
+      "drift": 0.004762153874559977,
+      "message": "json-parse-render:default llvm_phaseb cold paired native 32.2045 ms vs canonical 6762.5982 ms (drift 0.005x)",
       "mode": "cold",
-      "paired_native_ms": 31.530541600000003,
+      "paired_native_ms": 32.2045332,
       "severity": "CRITICAL"
     },
     {
@@ -755,10 +567,10 @@
       "canon_native_ms": 322.8305411221774,
       "cell": "json-parse-render:default",
       "detector": "A2",
-      "drift": 5.005722179762459e-05,
-      "message": "json-parse-render:default llvm_phaseb warm paired native 0.0162 ms vs canonical 322.8305 ms (drift 0.000x)",
+      "drift": 4.918989369717069e-05,
+      "message": "json-parse-render:default llvm_phaseb warm paired native 0.0159 ms vs canonical 322.8305 ms (drift 0.000x)",
       "mode": "warm",
-      "paired_native_ms": 0.01616,
+      "paired_native_ms": 0.01588,
       "severity": "CRITICAL"
     },
     {
@@ -799,10 +611,10 @@
       "canon_native_ms": 3.6073172960286786,
       "cell": "tail-sum:int64",
       "detector": "A2",
-      "drift": 35.84110556128139,
-      "message": "tail-sum:int64 llvm_phaseb warm paired native 129.2902 ms vs canonical 3.6073 ms (drift 35.841x)",
+      "drift": 35.88759994650906,
+      "message": "tail-sum:int64 llvm_phaseb warm paired native 129.4580 ms vs canonical 3.6073 ms (drift 35.888x)",
       "mode": "warm",
-      "paired_native_ms": 129.29024,
+      "paired_native_ms": 129.45796,
       "severity": "CRITICAL"
     },
     {
@@ -821,10 +633,10 @@
       "canon_native_ms": 0.14020648949047584,
       "cell": "tak:default",
       "detector": "A2",
-      "drift": 26.239869590700454,
-      "message": "tak:default llvm_phaseb warm paired native 3.6790 ms vs canonical 0.1402 ms (drift 26.240x)",
+      "drift": 14.446692213469854,
+      "message": "tak:default llvm_phaseb warm paired native 2.0255 ms vs canonical 0.1402 ms (drift 14.447x)",
       "mode": "warm",
-      "paired_native_ms": 3.679,
+      "paired_native_ms": 2.02552,
       "severity": "CRITICAL"
     },
     {
@@ -832,10 +644,10 @@
       "canon_native_ms": 468.31883092217333,
       "cell": "thread-enumerate:default",
       "detector": "A2",
-      "drift": 0.06325647837321971,
-      "message": "thread-enumerate:default llvm_phaseb cold paired native 29.6242 ms vs canonical 468.3188 ms (drift 0.063x)",
+      "drift": 0.06718832667488668,
+      "message": "thread-enumerate:default llvm_phaseb cold paired native 31.4656 ms vs canonical 468.3188 ms (drift 0.067x)",
       "mode": "cold",
-      "paired_native_ms": 29.6242,
+      "paired_native_ms": 31.4655586,
       "severity": "CRITICAL"
     },
     {
@@ -843,10 +655,10 @@
       "canon_native_ms": 17.388687882299557,
       "cell": "thread-enumerate:default",
       "detector": "A2",
-      "drift": 0.013599646022787019,
-      "message": "thread-enumerate:default llvm_phaseb warm paired native 0.2365 ms vs canonical 17.3887 ms (drift 0.014x)",
+      "drift": 0.014055114546554243,
+      "message": "thread-enumerate:default llvm_phaseb warm paired native 0.2444 ms vs canonical 17.3887 ms (drift 0.014x)",
       "mode": "warm",
-      "paired_native_ms": 0.23648,
+      "paired_native_ms": 0.2444,
       "severity": "CRITICAL"
     },
     {
@@ -876,10 +688,10 @@
       "canon_native_ms": 2.9360762444821265,
       "cell": "thread-ring:default",
       "detector": "A2",
-      "drift": 0.08107418887617687,
-      "message": "thread-ring:default llvm_phaseb warm paired native 0.2380 ms vs canonical 2.9361 ms (drift 0.081x)",
+      "drift": 0.08097882350529245,
+      "message": "thread-ring:default llvm_phaseb warm paired native 0.2378 ms vs canonical 2.9361 ms (drift 0.081x)",
       "mode": "warm",
-      "paired_native_ms": 0.23804,
+      "paired_native_ms": 0.23776,
       "severity": "CRITICAL"
     },
     {
@@ -898,10 +710,10 @@
       "canon_native_ms": 1.5528148320013315,
       "cell": "thunk-sieve:default",
       "detector": "A2",
-      "drift": 14.813846136665621,
-      "message": "thunk-sieve:default llvm_phaseb warm paired native 23.0032 ms vs canonical 1.5528 ms (drift 14.814x)",
+      "drift": 14.781182873181313,
+      "message": "thunk-sieve:default llvm_phaseb warm paired native 22.9524 ms vs canonical 1.5528 ms (drift 14.781x)",
       "mode": "warm",
-      "paired_native_ms": 23.00316,
+      "paired_native_ms": 22.95244,
       "severity": "CRITICAL"
     },
     {
@@ -1019,10 +831,10 @@
       "canon_native_ms": 279.72263013753485,
       "cell": "bytestring-builder-binary:default",
       "detector": "A2",
-      "drift": 0.10710800618909137,
-      "message": "bytestring-builder-binary:default llvm_phaseb cold paired native 29.9605 ms vs canonical 279.7226 ms (drift 0.107x)",
+      "drift": 0.12191413252203641,
+      "message": "bytestring-builder-binary:default llvm_phaseb cold paired native 34.1021 ms vs canonical 279.7226 ms (drift 0.122x)",
       "mode": "cold",
-      "paired_native_ms": 29.9605332,
+      "paired_native_ms": 34.1021418,
       "severity": "WARNING"
     },
     {
@@ -1045,6 +857,17 @@
       "message": "carry-overflow:default clr_net10 warm paired native 1.1356 ms vs canonical 10.2805 ms (drift 0.110x)",
       "mode": "warm",
       "paired_native_ms": 1.1356,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 343.66117193590316,
+      "cell": "carry-overflow:default",
+      "detector": "A2",
+      "drift": 0.11582476709770403,
+      "message": "carry-overflow:default llvm_phaseb cold paired native 39.8045 ms vs canonical 343.6612 ms (drift 0.116x)",
+      "mode": "cold",
+      "paired_native_ms": 39.804475200000006,
       "severity": "WARNING"
     },
     {
@@ -1074,10 +897,10 @@
       "canon_native_ms": 221.50756704739132,
       "cell": "collatz:default",
       "detector": "A2",
-      "drift": 0.15217693033840302,
-      "message": "collatz:default llvm_phaseb cold paired native 33.7083 ms vs canonical 221.5076 ms (drift 0.152x)",
+      "drift": 0.1463358206316489,
+      "message": "collatz:default llvm_phaseb cold paired native 32.4145 ms vs canonical 221.5076 ms (drift 0.146x)",
       "mode": "cold",
-      "paired_native_ms": 33.708341600000004,
+      "paired_native_ms": 32.4144916,
       "severity": "WARNING"
     },
     {
@@ -1107,10 +930,10 @@
       "canon_native_ms": 216.7504172793691,
       "cell": "exception-catch-unwind:sync",
       "detector": "A2",
-      "drift": 0.14686926834825542,
-      "message": "exception-catch-unwind:sync llvm_phaseb cold paired native 31.8340 ms vs canonical 216.7504 ms (drift 0.147x)",
+      "drift": 0.16194597842345695,
+      "message": "exception-catch-unwind:sync llvm_phaseb cold paired native 35.1019 ms vs canonical 216.7504 ms (drift 0.162x)",
       "mode": "cold",
-      "paired_native_ms": 31.833975199999998,
+      "paired_native_ms": 35.1018584,
       "severity": "WARNING"
     },
     {
@@ -1136,17 +959,6 @@
       "severity": "WARNING"
     },
     {
-      "backend": "llvm_phaseb",
-      "canon_native_ms": 1.2493657228561272,
-      "cell": "fib:default",
-      "detector": "A2",
-      "drift": 4.013236403298857,
-      "message": "fib:default llvm_phaseb warm paired native 5.0140 ms vs canonical 1.2494 ms (drift 4.013x)",
-      "mode": "warm",
-      "paired_native_ms": 5.014,
-      "severity": "WARNING"
-    },
-    {
       "backend": "wasmgc_wasmtime47",
       "canon_native_ms": 101.9626857150098,
       "cell": "fib:default",
@@ -1162,10 +974,10 @@
       "canon_native_ms": 0.41092808415855986,
       "cell": "higher-order-pap:opaque-pap",
       "detector": "A2",
-      "drift": 7.875927990239757,
-      "message": "higher-order-pap:opaque-pap llvm_phaseb warm paired native 3.2364 ms vs canonical 0.4109 ms (drift 7.876x)",
+      "drift": 7.869016805267293,
+      "message": "higher-order-pap:opaque-pap llvm_phaseb warm paired native 3.2336 ms vs canonical 0.4109 ms (drift 7.869x)",
       "mode": "warm",
-      "paired_native_ms": 3.23644,
+      "paired_native_ms": 3.2336,
       "severity": "WARNING"
     },
     {
@@ -1202,17 +1014,6 @@
       "severity": "WARNING"
     },
     {
-      "backend": "llvm_phaseb",
-      "canon_native_ms": 7.509791261524235,
-      "cell": "nqueens:default",
-      "detector": "A2",
-      "drift": 4.403355412742624,
-      "message": "nqueens:default llvm_phaseb warm paired native 33.0683 ms vs canonical 7.5098 ms (drift 4.403x)",
-      "mode": "warm",
-      "paired_native_ms": 33.06828,
-      "severity": "WARNING"
-    },
-    {
       "backend": "wasmgc_wasmtime47",
       "canon_native_ms": 279.84536728689415,
       "cell": "nqueens:default",
@@ -1228,10 +1029,10 @@
       "canon_native_ms": 3.327094755770344,
       "cell": "rb-tree-map:default",
       "detector": "A2",
-      "drift": 4.544204812255009,
-      "message": "rb-tree-map:default llvm_phaseb warm paired native 15.1190 ms vs canonical 3.3271 ms (drift 4.544x)",
+      "drift": 4.558283160916033,
+      "message": "rb-tree-map:default llvm_phaseb warm paired native 15.1658 ms vs canonical 3.3271 ms (drift 4.558x)",
       "mode": "warm",
-      "paired_native_ms": 15.119,
+      "paired_native_ms": 15.16584,
       "severity": "WARNING"
     },
     {
@@ -1250,10 +1051,10 @@
       "canon_native_ms": 0.5665114025056882,
       "cell": "stm-contended-bank:default",
       "detector": "A2",
-      "drift": 0.15568971711759041,
-      "message": "stm-contended-bank:default llvm_phaseb warm paired native 0.0882 ms vs canonical 0.5665 ms (drift 0.156x)",
+      "drift": 0.1550542488844574,
+      "message": "stm-contended-bank:default llvm_phaseb warm paired native 0.0878 ms vs canonical 0.5665 ms (drift 0.155x)",
       "mode": "warm",
-      "paired_native_ms": 0.0882,
+      "paired_native_ms": 0.08784,
       "severity": "WARNING"
     },
     {
@@ -1316,10 +1117,10 @@
       "canon_native_ms": 8.729165133770303,
       "cell": "tail-sum:integer-tail",
       "detector": "A2",
-      "drift": 5.5549871330084475,
-      "message": "tail-sum:integer-tail llvm_phaseb warm paired native 48.4904 ms vs canonical 8.7292 ms (drift 5.555x)",
+      "drift": 5.55479467474076,
+      "message": "tail-sum:integer-tail llvm_phaseb warm paired native 48.4887 ms vs canonical 8.7292 ms (drift 5.555x)",
       "mode": "warm",
-      "paired_native_ms": 48.4904,
+      "paired_native_ms": 48.48872,
       "severity": "WARNING"
     },
     {
@@ -1338,10 +1139,10 @@
       "canon_native_ms": 139.3469319384497,
       "cell": "thread-ring:default",
       "detector": "A2",
-      "drift": 0.2070124530100288,
-      "message": "thread-ring:default llvm_phaseb cold paired native 28.8466 ms vs canonical 139.3469 ms (drift 0.207x)",
+      "drift": 0.2265469082157046,
+      "message": "thread-ring:default llvm_phaseb cold paired native 31.5686 ms vs canonical 139.3469 ms (drift 0.227x)",
       "mode": "cold",
-      "paired_native_ms": 28.8465502,
+      "paired_native_ms": 31.568616600000002,
       "severity": "WARNING"
     },
     {
@@ -1360,10 +1161,10 @@
       "canon_native_ms": 721.3002028447622,
       "cell": "word-bitops:wrapper",
       "detector": "A2",
-      "drift": 0.21330140986125917,
-      "message": "word-bitops:wrapper llvm_phaseb cold paired native 153.8544 ms vs canonical 721.3002 ms (drift 0.213x)",
+      "drift": 0.2288517656711743,
+      "message": "word-bitops:wrapper llvm_phaseb cold paired native 165.0708 ms vs canonical 721.3002 ms (drift 0.229x)",
       "mode": "cold",
-      "paired_native_ms": 153.8543502,
+      "paired_native_ms": 165.070825,
       "severity": "WARNING"
     },
     {
@@ -1384,31 +1185,16 @@
     {
       "backend": "graalvm",
       "backend_warm_cells": 35,
-      "backend_warm_geomean": 1.3357382719704325,
+      "backend_warm_geomean": 1.2252855353742051,
       "cell": "bignum-arith-show:show",
       "detector": "A3",
       "leverage": {
-        "geomean_at_1.0x": 1.234762842648627,
-        "geomean_at_2.0x": 1.2594600867550942
+        "geomean_at_1.0x": 1.142142431896367,
+        "geomean_at_2.0x": 1.1649871187225367
       },
-      "message": "bignum-arith-show:show graalvm warm laggard 15.66x (backend warm geomean 1.34x over 35 cells; -> 1.26x at 2.0x, 1.23x at 1.0x)",
+      "message": "bignum-arith-show:show graalvm warm laggard 11.70x (backend warm geomean 1.23x over 35 cells; -> 1.16x at 2.0x, 1.14x at 1.0x)",
       "mode": "warm",
-      "ratio": 15.661149022617991,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "backend_warm_cells": 35,
-      "backend_warm_geomean": 0.05535203442775297,
-      "cell": "bytearray-compare-copy:copy",
-      "detector": "A3",
-      "leverage": {
-        "geomean_at_1.0x": 0.05111243285287405,
-        "geomean_at_2.0x": 0.0521347637713645
-      },
-      "message": "bytearray-compare-copy:copy llvm_phaseb warm laggard 16.26x (backend warm geomean 0.06x over 35 cells; -> 0.05x at 2.0x, 0.05x at 1.0x)",
-      "mode": "warm",
-      "ratio": 16.264705882352942,
+      "ratio": 11.697590390201885,
       "severity": "WARNING"
     },
     {
@@ -1429,31 +1215,31 @@
     {
       "backend": "graalvm",
       "backend_warm_cells": 35,
-      "backend_warm_geomean": 1.3357382719704325,
+      "backend_warm_geomean": 1.2252855353742051,
       "cell": "exception-catch-unwind:async",
       "detector": "A3",
       "leverage": {
-        "geomean_at_1.0x": 1.239201018080459,
-        "geomean_at_2.0x": 1.2639870328384566
+        "geomean_at_1.0x": 1.1406620402983196,
+        "geomean_at_2.0x": 1.163477116909955
       },
-      "message": "exception-catch-unwind:async graalvm warm laggard 13.81x (backend warm geomean 1.34x over 35 cells; -> 1.26x at 2.0x, 1.24x at 1.0x)",
+      "message": "exception-catch-unwind:async graalvm warm laggard 12.24x (backend warm geomean 1.23x over 35 cells; -> 1.16x at 2.0x, 1.14x at 1.0x)",
       "mode": "warm",
-      "ratio": 13.81294506851877,
+      "ratio": 12.240837030858842,
       "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "backend_warm_cells": 35,
-      "backend_warm_geomean": 0.05535203442775297,
+      "backend_warm_geomean": 0.7874597065635852,
       "cell": "exception-catch-unwind:async",
       "detector": "A3",
       "leverage": {
-        "geomean_at_1.0x": 0.050993060430469,
-        "geomean_at_2.0x": 0.05201300370839084
+        "geomean_at_1.0x": 0.7250052691963315,
+        "geomean_at_2.0x": 0.7395065414191079
       },
-      "message": "exception-catch-unwind:async llvm_phaseb warm laggard 17.65x (backend warm geomean 0.06x over 35 cells; -> 0.05x at 2.0x, 0.05x at 1.0x)",
+      "message": "exception-catch-unwind:async llvm_phaseb warm laggard 18.03x (backend warm geomean 0.79x over 35 cells; -> 0.74x at 2.0x, 0.73x at 1.0x)",
       "mode": "warm",
-      "ratio": 17.65175345765062,
+      "ratio": 18.032303985983354,
       "severity": "WARNING"
     },
     {
@@ -1474,76 +1260,46 @@
     {
       "backend": "graalvm",
       "backend_warm_cells": 35,
-      "backend_warm_geomean": 1.3357382719704325,
-      "cell": "exception-catch-unwind:cancel-O0",
+      "backend_warm_geomean": 1.2252855353742051,
+      "cell": "exception-catch-unwind:sync",
       "detector": "A3",
       "leverage": {
-        "geomean_at_1.0x": 1.2438195756102577,
-        "geomean_at_2.0x": 1.2686979689520557
+        "geomean_at_1.0x": 1.1382103652212325,
+        "geomean_at_2.0x": 1.160976404385548
       },
-      "message": "exception-catch-unwind:cancel-O0 graalvm warm laggard 12.13x (backend warm geomean 1.34x over 35 cells; -> 1.27x at 2.0x, 1.24x at 1.0x)",
+      "message": "exception-catch-unwind:sync graalvm warm laggard 13.20x (backend warm geomean 1.23x over 35 cells; -> 1.16x at 2.0x, 1.14x at 1.0x)",
       "mode": "warm",
-      "ratio": 12.126608960353495,
+      "ratio": 13.198268661182635,
       "severity": "WARNING"
     },
     {
       "backend": "temurin",
       "backend_warm_cells": 35,
-      "backend_warm_geomean": 1.2738958719384041,
-      "cell": "exception-catch-unwind:cancel-O0",
-      "detector": "A3",
-      "leverage": {
-        "geomean_at_1.0x": 1.188110170517136,
-        "geomean_at_2.0x": 1.2118742860971738
-      },
-      "message": "exception-catch-unwind:cancel-O0 temurin warm laggard 11.47x (backend warm geomean 1.27x over 35 cells; -> 1.21x at 2.0x, 1.19x at 1.0x)",
-      "mode": "warm",
-      "ratio": 11.473676085584188,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "graalvm",
-      "backend_warm_cells": 35,
-      "backend_warm_geomean": 1.3357382719704325,
+      "backend_warm_geomean": 1.1772547913780258,
       "cell": "exception-catch-unwind:sync",
       "detector": "A3",
       "leverage": {
-        "geomean_at_1.0x": 1.239193922164029,
-        "geomean_at_2.0x": 1.2639797949922775
+        "geomean_at_1.0x": 1.0932570811671392,
+        "geomean_at_2.0x": 1.1151239823016044
       },
-      "message": "exception-catch-unwind:sync graalvm warm laggard 13.82x (backend warm geomean 1.34x over 35 cells; -> 1.26x at 2.0x, 1.24x at 1.0x)",
+      "message": "exception-catch-unwind:sync temurin warm laggard 13.34x (backend warm geomean 1.18x over 35 cells; -> 1.12x at 2.0x, 1.09x at 1.0x)",
       "mode": "warm",
-      "ratio": 13.815713704278194,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "temurin",
-      "backend_warm_cells": 35,
-      "backend_warm_geomean": 1.2738958719384041,
-      "cell": "exception-catch-unwind:sync",
-      "detector": "A3",
-      "leverage": {
-        "geomean_at_1.0x": 1.1818672703682405,
-        "geomean_at_2.0x": 1.2055065178978448
-      },
-      "message": "exception-catch-unwind:sync temurin warm laggard 13.80x (backend warm geomean 1.27x over 35 cells; -> 1.21x at 2.0x, 1.18x at 1.0x)",
-      "mode": "warm",
-      "ratio": 13.79694254622378,
+      "ratio": 13.340922721952525,
       "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "backend_warm_cells": 35,
-      "backend_warm_geomean": 0.05535203442775297,
+      "backend_warm_geomean": 0.7874597065635852,
       "cell": "ffi-downcall-upcall:foreignptr-finalize",
       "detector": "A3",
       "leverage": {
-        "geomean_at_1.0x": 0.04572102808545255,
-        "geomean_at_2.0x": 0.04663552223155345
+        "geomean_at_1.0x": 0.6457393496042423,
+        "geomean_at_2.0x": 0.6586551758629254
       },
-      "message": "ffi-downcall-upcall:foreignptr-finalize llvm_phaseb warm laggard 804.67x (backend warm geomean 0.06x over 35 cells; -> 0.05x at 2.0x, 0.05x at 1.0x)",
+      "message": "ffi-downcall-upcall:foreignptr-finalize llvm_phaseb warm laggard 1037.50x (backend warm geomean 0.79x over 35 cells; -> 0.66x at 2.0x, 0.65x at 1.0x)",
       "mode": "warm",
-      "ratio": 804.6666666666666,
+      "ratio": 1037.5,
       "severity": "WARNING"
     },
     {
@@ -1579,798 +1335,352 @@
     {
       "backend": "llvm_phaseb",
       "backend_warm_cells": 35,
-      "backend_warm_geomean": 0.05535203442775297,
+      "backend_warm_geomean": 0.7874597065635852,
       "cell": "thread-ring:default",
       "detector": "A3",
       "leverage": {
-        "geomean_at_1.0x": 0.04954811419902681,
-        "geomean_at_2.0x": 0.05053915622679272
+        "geomean_at_1.0x": 0.7034352151731205,
+        "geomean_at_2.0x": 0.7175050516001303
       },
-      "message": "thread-ring:default llvm_phaseb warm laggard 48.28x (backend warm geomean 0.06x over 35 cells; -> 0.05x at 2.0x, 0.05x at 1.0x)",
+      "message": "thread-ring:default llvm_phaseb warm laggard 51.90x (backend warm geomean 0.79x over 35 cells; -> 0.72x at 2.0x, 0.70x at 1.0x)",
       "mode": "warm",
-      "ratio": 48.275415896487985,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "addr-scan-copy:default",
-      "detector": "A5",
-      "message": "addr-scan-copy:default llvm_phaseb warm regressed 0.23x -> 0.69x (+196.0%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.6925996204933587,
-      "old_ratio": 0.23396746802180382,
-      "pct_change": 196.02389868527115,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "atomic-primops-cas:default",
-      "detector": "A5",
-      "message": "atomic-primops-cas:default llvm_phaseb warm regressed 0.33x -> 0.51x (+58.0%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.5145409525659077,
-      "old_ratio": 0.3257181152025331,
-      "pct_change": 57.97124217238077,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:copy",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:copy clr_net10 warm regressed 0.34x -> 0.83x (+143.5%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.8306945401728524,
-      "old_ratio": 0.34120488409143546,
-      "pct_change": 143.45915867671002,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:copy",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:copy llvm_phaseb warm regressed 0.25x -> 16.26x (+6534.8%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 16.264705882352942,
-      "old_ratio": 0.24514059720181752,
-      "pct_change": 6534.847947670886,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytearray-compare-copy:copy",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:copy wasmgc_wasmtime47 warm regressed 0.06x -> 0.20x (+233.4%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.20086324786324786,
-      "old_ratio": 0.06025179856115108,
-      "pct_change": 233.37303227452483,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:eq",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:eq clr_net10 warm regressed 0.14x -> 0.72x (+416.7%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.715220120587126,
-      "old_ratio": 0.13843335828781975,
-      "pct_change": 416.65301588660196,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:eq",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:eq llvm_phaseb warm regressed 0.20x -> 7.43x (+3542.3%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 7.432773109243698,
-      "old_ratio": 0.20406790050680684,
-      "pct_change": 3542.3039051140586,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytearray-compare-copy:eq",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:eq wasmgc_wasmtime47 warm regressed 0.08x -> 0.45x (+481.8%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.45422535211267606,
-      "old_ratio": 0.07807826086956522,
-      "pct_change": 481.7564928495127,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:first-diff",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:first-diff clr_net10 warm regressed 0.13x -> 0.58x (+342.2%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.5758206414127502,
-      "old_ratio": 0.1302053459415381,
-      "pct_change": 342.24039900119953,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:first-diff",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:first-diff llvm_phaseb warm regressed 0.22x -> 2.64x (+1099.9%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 2.6440101954120645,
-      "old_ratio": 0.22035536028617353,
-      "pct_change": 1099.8846735465443,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:last-diff",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:last-diff clr_net10 warm regressed 0.14x -> 0.72x (+401.2%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.7190784772591078,
-      "old_ratio": 0.1434713697422761,
-      "pct_change": 401.199980561153,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:last-diff",
-      "detector": "A5",
-      "message": "bytearray-compare-copy:last-diff llvm_phaseb warm regressed 0.25x -> 1.03x (+303.1%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 1.0272787757817698,
-      "old_ratio": 0.2548307790932949,
-      "pct_change": 303.1219381885097,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytestring-builder-binary:default",
-      "detector": "A5",
-      "message": "bytestring-builder-binary:default wasmgc_wasmtime47 warm regressed 0.00x -> 0.25x (+331751.4%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.24514126016260165,
-      "old_ratio": 7.387079462181058e-05,
-      "pct_change": 331751.3919034288,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "carry-overflow:default",
-      "detector": "A5",
-      "message": "carry-overflow:default clr_net10 warm regressed 0.01x -> 0.29x (+1895.0%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.29221688974991195,
-      "old_ratio": 0.01464724732914861,
-      "pct_change": 1895.0293948296248,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "carry-overflow:default",
-      "detector": "A5",
-      "message": "carry-overflow:default wasmgc_wasmtime47 warm regressed 0.01x -> 1.34x (+23139.7%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 1.337369686985173,
-      "old_ratio": 0.005754681701662686,
-      "pct_change": 23139.681294601753,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "collatz:default",
-      "detector": "A5",
-      "message": "collatz:default llvm_phaseb warm regressed 0.37x -> 0.60x (+61.1%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.598638171474601,
-      "old_ratio": 0.3715465784895609,
-      "pct_change": 61.12062555069942,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "exception-catch-unwind:async",
-      "detector": "A5",
-      "message": "exception-catch-unwind:async llvm_phaseb warm regressed 0.82x -> 17.65x (+2043.9%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 17.65175345765062,
-      "old_ratio": 0.8233625540828134,
-      "pct_change": 2043.8615795825,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "exception-catch-unwind:cancel-O0",
-      "detector": "A5",
-      "message": "exception-catch-unwind:cancel-O0 clr_net10 warm regressed 73.16x -> 107.08x (+46.4%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 107.08244887961536,
-      "old_ratio": 73.16256830601093,
-      "pct_change": 46.36234260083735,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:callback",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:callback llvm_phaseb warm regressed 0.23x -> 4.46x (+1857.1%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 4.456410256410257,
-      "old_ratio": 0.2276994504212023,
-      "pct_change": 1857.1458113608592,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:foreignptr-finalize",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:foreignptr-finalize llvm_phaseb warm regressed 0.24x -> 804.67x (+336747.2%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 804.6666666666666,
-      "old_ratio": 0.2388817683451888,
-      "pct_change": 336747.24968374637,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "graalvm",
-      "cell": "ffi-downcall-upcall:safe-downcall",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:safe-downcall graalvm warm regressed 0.24x -> 0.31x (+31.6%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.31222795376106244,
-      "old_ratio": 0.23732495185452648,
-      "pct_change": 31.561368208956548,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:safe-downcall",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:safe-downcall llvm_phaseb warm regressed 0.57x -> 1.95x (+243.3%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 1.9489324201054439,
-      "old_ratio": 0.5677551687557804,
-      "pct_change": 243.26986830898872,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:unsafe-downcall",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:unsafe-downcall llvm_phaseb warm regressed 0.56x -> 1.95x (+245.0%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 1.9492647172524702,
-      "old_ratio": 0.5649637509266123,
-      "pct_change": 245.02474080070243,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "json-parse-render:default",
-      "detector": "A5",
-      "message": "json-parse-render:default clr_net10 warm regressed 0.05x -> 0.36x (+576.6%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.3563441269027582,
-      "old_ratio": 0.05267070536249521,
-      "pct_change": 576.55089190527,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "json-parse-render:default",
-      "detector": "A5",
-      "message": "json-parse-render:default llvm_phaseb warm regressed 0.20x -> 4.04x (+1891.3%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 4.044554455445544,
-      "old_ratio": 0.2031105858445413,
-      "pct_change": 1891.3065774627833,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "json-parse-render:default",
-      "detector": "A5",
-      "message": "json-parse-render:default wasmgc_wasmtime47 warm regressed 0.06x -> 0.15x (+159.9%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.15068159688412852,
-      "old_ratio": 0.05798572474377745,
-      "pct_change": 159.85981472155083,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "mvar-pingpong:default",
-      "detector": "A5",
-      "message": "mvar-pingpong:default llvm_phaseb warm regressed 0.24x -> 6.85x (+2750.5%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 6.850194746829122,
-      "old_ratio": 0.2403137138144927,
-      "pct_change": 2750.521777594868,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "stm-contended-bank:default",
-      "detector": "A5",
-      "message": "stm-contended-bank:default llvm_phaseb warm regressed 0.25x -> 1.09x (+339.9%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 1.0875283446712019,
-      "old_ratio": 0.2471999927929443,
-      "pct_change": 339.9386635832631,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "tail-sum:int64",
-      "detector": "A5",
-      "message": "tail-sum:int64 clr_net10 warm regressed 0.54x -> 0.71x (+32.3%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.7148075146288883,
-      "old_ratio": 0.5404895167286246,
-      "pct_change": 32.251873996621356,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "tail-sum:integer-tail",
-      "detector": "A5",
-      "message": "tail-sum:integer-tail clr_net10 warm regressed 0.06x -> 1.46x (+2476.3%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 1.4564347973087195,
-      "old_ratio": 0.05653219172879296,
-      "pct_change": 2476.2928214349217,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tail-sum:integer-tail",
-      "detector": "A5",
-      "message": "tail-sum:integer-tail llvm_phaseb warm regressed 0.05x -> 0.13x (+164.3%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.13015607212974115,
-      "old_ratio": 0.0492409760749328,
-      "pct_change": 164.32471998864366,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "thunk-sieve:default",
-      "detector": "A5",
-      "message": "thunk-sieve:default wasmgc_wasmtime47 warm regressed 0.00x -> 0.06x (+2701.0%) vs 2026-11-24-post-wave37-darwin4",
-      "mode": "warm",
-      "new_ratio": 0.06043408104148409,
-      "old_ratio": 0.0021575947563408377,
-      "pct_change": 2700.9931366340998,
-      "severity": "WARNING"
-    },
-    {
-      "backend": "graalvm",
-      "cell": "bignum-arith-show:sentinel-t22671",
-      "detector": "A6",
-      "message": "bignum-arith-show:sentinel-t22671 has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "temurin",
-      "cell": "bignum-arith-show:sentinel-t22671",
-      "detector": "A6",
-      "message": "bignum-arith-show:sentinel-t22671 has no temurin warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "graalvm",
-      "cell": "compile-module-graph:default",
-      "detector": "A6",
-      "message": "compile-module-graph:default has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "compile-module-graph:default",
-      "detector": "A6",
-      "message": "compile-module-graph:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "temurin",
-      "cell": "compile-module-graph:default",
-      "detector": "A6",
-      "message": "compile-module-graph:default has no temurin warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "exception-catch-unwind:cancel-O0",
-      "detector": "A6",
-      "message": "exception-catch-unwind:cancel-O0 has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "graalvm",
-      "cell": "self-compile-hello:backend",
-      "detector": "A6",
-      "message": "self-compile-hello:backend has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "self-compile-hello:backend",
-      "detector": "A6",
-      "message": "self-compile-hello:backend has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "temurin",
-      "cell": "self-compile-hello:backend",
-      "detector": "A6",
-      "message": "self-compile-hello:backend has no temurin warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "graalvm",
-      "cell": "self-compile-hello:source_composite",
-      "detector": "A6",
-      "message": "self-compile-hello:source_composite has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "self-compile-hello:source_composite",
-      "detector": "A6",
-      "message": "self-compile-hello:source_composite has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "temurin",
-      "cell": "self-compile-hello:source_composite",
-      "detector": "A6",
-      "message": "self-compile-hello:source_composite has no temurin warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
+      "ratio": 51.89771197846568,
       "severity": "WARNING"
     },
     {
       "cell": "bignum-arith-show:show",
       "detector": "A4",
-      "divergence": 1.784270963565746,
-      "graalvm_warm_ratio": 15.661149022617991,
-      "message": "bignum-arith-show:show GraalVM 15.66x vs Temurin 8.78x (divergence 1.78x)",
-      "severity": "INFO",
-      "temurin_warm_ratio": 8.777337827277217
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "atomic-primops-cas:default",
-      "detector": "A5",
-      "message": "atomic-primops-cas:default wasmgc_wasmtime47 warm dropped 1.18x -> 0.33x (-71.7%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.3348385542168675,
-      "old_ratio": 1.1823983402489626,
-      "pct_change": -71.68140864047857,
-      "severity": "INFO"
+      "divergence": 2.8418583583080155,
+      "graalvm_warm_ratio": 11.697590390201885,
+      "message": "bignum-arith-show:show GraalVM 11.70x vs Temurin 4.12x (divergence 2.84x)",
+      "severity": "WARNING",
+      "temurin_warm_ratio": 4.116176429414446
     },
     {
       "backend": "llvm_phaseb",
       "cell": "bignum-arith-show:arith",
       "detector": "A5",
-      "message": "bignum-arith-show:arith llvm_phaseb warm dropped 0.01x -> 0.00x (-55.2%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "bignum-arith-show:arith llvm_phaseb warm regressed 0.00x -> 0.99x (+20030.4%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 0.0048987159667979825,
-      "old_ratio": 0.010928773677404193,
-      "pct_change": -55.17597754882295,
-      "severity": "INFO"
+      "new_ratio": 0.9861315264885328,
+      "old_ratio": 0.0048987159667979825,
+      "pct_change": 20030.408318674414,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "bignum-arith-show:show",
       "detector": "A5",
-      "message": "bignum-arith-show:show llvm_phaseb warm dropped 0.01x -> 0.00x (-81.8%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "bignum-arith-show:show llvm_phaseb warm regressed 0.00x -> 0.54x (+41625.2%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 0.0012827810684360708,
-      "old_ratio": 0.007067457786676499,
-      "pct_change": -81.84946967982806,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bignum-arith-show:show",
-      "detector": "A5",
-      "message": "bignum-arith-show:show wasmgc_wasmtime47 warm dropped 12.94x -> 3.98x (-69.2%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 3.9821234140715105,
-      "old_ratio": 12.93563122923588,
-      "pct_change": -69.21585546539472,
-      "severity": "INFO"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytestring-builder-binary:default",
-      "detector": "A5",
-      "message": "bytestring-builder-binary:default llvm_phaseb warm dropped 0.26x -> 0.05x (-79.4%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.05314968264022648,
-      "old_ratio": 0.25783068094378775,
-      "pct_change": -79.38581923389708,
-      "severity": "INFO"
+      "new_ratio": 0.5352424296570354,
+      "old_ratio": 0.0012827810684360708,
+      "pct_change": 41625.15816043242,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "carry-overflow:default",
       "detector": "A5",
-      "message": "carry-overflow:default llvm_phaseb warm dropped 0.01x -> 0.00x (-100.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "carry-overflow:default llvm_phaseb warm regressed 0.00x -> 0.84x (+1204639955.2%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 7.007019889449312e-08,
-      "old_ratio": 0.005731080970647064,
-      "pct_change": -99.99877736505114,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "compile-module-graph:default",
-      "detector": "A5",
-      "message": "compile-module-graph:default wasmgc_wasmtime47 warm dropped 1.74x -> 0.64x (-63.3%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.637,
-      "old_ratio": 1.7359999999999998,
-      "pct_change": -63.306451612903224,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "exception-catch-unwind:async",
-      "detector": "A5",
-      "message": "exception-catch-unwind:async wasmgc_wasmtime47 warm dropped 1.81x -> 0.27x (-85.3%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.2662777777777778,
-      "old_ratio": 1.8097142857142856,
-      "pct_change": -85.28619794407606,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "exception-catch-unwind:cancel-O0",
-      "detector": "A5",
-      "message": "exception-catch-unwind:cancel-O0 wasmgc_wasmtime47 warm dropped 7.38x -> 2.44x (-67.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 2.4352530120481926,
-      "old_ratio": 7.379133333333334,
-      "pct_change": -66.99811614668127,
-      "severity": "INFO"
+      "new_ratio": 0.8440936826336366,
+      "old_ratio": 7.007019889449312e-08,
+      "pct_change": 1204639955.188961,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "exception-catch-unwind:sync",
       "detector": "A5",
-      "message": "exception-catch-unwind:sync llvm_phaseb warm dropped 0.23x -> 0.00x (-99.4%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "exception-catch-unwind:sync llvm_phaseb warm regressed 0.00x -> 0.09x (+6200.0%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 0.0013869625520110957,
-      "old_ratio": 0.23106954471604305,
-      "pct_change": -99.39976401748855,
-      "severity": "INFO"
+      "new_ratio": 0.08737864077669903,
+      "old_ratio": 0.0013869625520110957,
+      "pct_change": 6200.0,
+      "severity": "WARNING"
     },
     {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "exception-catch-unwind:sync",
-      "detector": "A5",
-      "message": "exception-catch-unwind:sync wasmgc_wasmtime47 warm dropped 525.39x -> 1.96x (-99.6%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 1.9597449481157836,
-      "old_ratio": 525.3868571428571,
-      "pct_change": -99.62699010805613,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "ffi-downcall-upcall:callback",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:callback wasmgc_wasmtime47 warm dropped 1.91x -> 0.71x (-62.7%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.7100729166666666,
-      "old_ratio": 1.9050555555555555,
-      "pct_change": -62.726918141786484,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
+      "backend": "llvm_phaseb",
       "cell": "ffi-downcall-upcall:foreignptr-finalize",
       "detector": "A5",
-      "message": "ffi-downcall-upcall:foreignptr-finalize wasmgc_wasmtime47 warm dropped 0.95x -> 0.29x (-69.3%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "ffi-downcall-upcall:foreignptr-finalize llvm_phaseb warm regressed 804.67x -> 1037.50x (+28.9%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 0.2923613445378151,
-      "old_ratio": 0.9538108108108108,
-      "pct_change": -69.34807812785368,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "ffi-downcall-upcall:safe-downcall",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:safe-downcall wasmgc_wasmtime47 warm dropped 7.31x -> 0.92x (-87.4%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.9230769230769231,
-      "old_ratio": 7.305878048780487,
-      "pct_change": -87.36528426954779,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "ffi-downcall-upcall:unsafe-downcall",
-      "detector": "A5",
-      "message": "ffi-downcall-upcall:unsafe-downcall wasmgc_wasmtime47 warm dropped 1.49x -> 0.38x (-74.5%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.37993421052631576,
-      "old_ratio": 1.4871794871794872,
-      "pct_change": -74.4526996370236,
-      "severity": "INFO"
+      "new_ratio": 1037.5,
+      "old_ratio": 804.6666666666666,
+      "pct_change": 28.93537696768849,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "fib:default",
       "detector": "A5",
-      "message": "fib:default llvm_phaseb warm dropped 0.34x -> 0.00x (-100.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "fib:default llvm_phaseb warm regressed 0.00x -> 0.46x (+2865297.6%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 1.5955325089748702e-05,
-      "old_ratio": 0.3364178503384501,
-      "pct_change": -99.99525728938767,
-      "severity": "INFO"
+      "new_ratio": 0.45718350772149274,
+      "old_ratio": 1.5955325089748702e-05,
+      "pct_change": 2865297.634644456,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "higher-order-pap:fusion",
       "detector": "A5",
-      "message": "higher-order-pap:fusion llvm_phaseb warm dropped 0.17x -> 0.00x (-100.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "higher-order-pap:fusion llvm_phaseb warm regressed 0.00x -> 0.26x (+4131393.0%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 6.182189113164972e-06,
-      "old_ratio": 0.16678294480680123,
-      "pct_change": -99.99629327260031,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "higher-order-pap:fusion",
-      "detector": "A5",
-      "message": "higher-order-pap:fusion wasmgc_wasmtime47 warm dropped 0.72x -> 0.26x (-64.5%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.2551571782178218,
-      "old_ratio": 0.7191455696202531,
-      "pct_change": -64.51939788038209,
-      "severity": "INFO"
+      "new_ratio": 0.2554167130161791,
+      "old_ratio": 6.182189113164972e-06,
+      "pct_change": 4131393.0413932037,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "higher-order-pap:opaque-pap",
       "detector": "A5",
-      "message": "higher-order-pap:opaque-pap llvm_phaseb warm dropped 0.21x -> 0.00x (-100.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "higher-order-pap:opaque-pap llvm_phaseb warm regressed 0.00x -> 0.36x (+1443967.2%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 2.4718517877668056e-05,
-      "old_ratio": 0.20658876721465141,
-      "pct_change": -99.9880349168007,
-      "severity": "INFO"
+      "new_ratio": 0.3569520039584364,
+      "old_ratio": 2.4718517877668056e-05,
+      "pct_change": 1443967.1796140522,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "integer-divmod:default",
       "detector": "A5",
-      "message": "integer-divmod:default llvm_phaseb warm dropped 0.01x -> 0.00x (-54.8%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "integer-divmod:default llvm_phaseb warm regressed 0.00x -> 0.21x (+9095.2%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 0.002264900134881904,
-      "old_ratio": 0.005005443551320042,
-      "pct_change": -54.7512600699572,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "mvar-pingpong:default",
-      "detector": "A5",
-      "message": "mvar-pingpong:default wasmgc_wasmtime47 warm dropped 2.44x -> 0.34x (-86.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.3422247191011236,
-      "old_ratio": 2.439861111111111,
-      "pct_change": -85.97359835186379,
-      "severity": "INFO"
+      "new_ratio": 0.208261096684811,
+      "old_ratio": 0.002264900134881904,
+      "pct_change": 9095.1558250788,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "nqueens:default",
       "detector": "A5",
-      "message": "nqueens:default llvm_phaseb warm dropped 0.09x -> 0.00x (-100.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "nqueens:default llvm_phaseb warm regressed 0.00x -> 0.03x (+2657754.4%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 1.2096184016828212e-06,
-      "old_ratio": 0.08937823593080926,
-      "pct_change": -99.99864662980973,
-      "severity": "INFO"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "rb-tree-map:default",
-      "detector": "A5",
-      "message": "rb-tree-map:default wasmgc_wasmtime47 warm dropped 9.88x -> 4.16x (-57.8%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 4.163850232361639,
-      "old_ratio": 9.877431026684757,
-      "pct_change": -57.844805788948285,
-      "severity": "INFO"
+      "new_ratio": 0.032149896423840106,
+      "old_ratio": 1.2096184016828212e-06,
+      "pct_change": 2657754.4422863577,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "tail-sum:int64",
       "detector": "A5",
-      "message": "tail-sum:int64 llvm_phaseb warm dropped 0.02x -> 0.00x (-100.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "tail-sum:int64 llvm_phaseb warm regressed 0.00x -> 0.19x (+31351779.2%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 6.187628702677016e-07,
-      "old_ratio": 0.016925042031901472,
-      "pct_change": -99.99634409847195,
-      "severity": "INFO"
+      "new_ratio": 0.19399378763576994,
+      "old_ratio": 6.187628702677016e-07,
+      "pct_change": 31351779.202422157,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "tak:default",
+      "detector": "A5",
+      "message": "tak:default graalvm warm regressed 1.25x -> 1.62x (+30.3%) vs 2026-11-24-post-wave38-darwin4",
+      "mode": "warm",
+      "new_ratio": 1.6222234429759157,
+      "old_ratio": 1.2452808278846563,
+      "pct_change": 30.26968749945081,
+      "severity": "WARNING"
     },
     {
       "backend": "llvm_phaseb",
       "cell": "tak:default",
       "detector": "A5",
-      "message": "tak:default llvm_phaseb warm dropped 0.29x -> 0.00x (-100.0%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "tak:default llvm_phaseb warm regressed 0.00x -> 0.60x (+2751721.2%) vs 2026-11-24-post-wave38-darwin4",
       "mode": "warm",
-      "new_ratio": 2.1745039412883936e-05,
-      "old_ratio": 0.2851711191614683,
-      "pct_change": -99.99237473995375,
-      "severity": "INFO"
+      "new_ratio": 0.5983846123464592,
+      "old_ratio": 2.1745039412883936e-05,
+      "pct_change": 2751721.236028279,
+      "severity": "WARNING"
     },
     {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "tak:default",
-      "detector": "A5",
-      "message": "tak:default wasmgc_wasmtime47 warm dropped 1.83x -> 0.62x (-65.8%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
-      "mode": "warm",
-      "new_ratio": 0.6240644460535844,
-      "old_ratio": 1.8257556818181817,
-      "pct_change": -65.81884135602915,
-      "severity": "INFO"
+      "backend": "graalvm",
+      "cell": "bignum-arith-show:sentinel-t22671",
+      "detector": "A6",
+      "message": "bignum-arith-show:sentinel-t22671 has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
     },
     {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "thread-enumerate:default",
+      "backend": "temurin",
+      "cell": "bignum-arith-show:sentinel-t22671",
+      "detector": "A6",
+      "message": "bignum-arith-show:sentinel-t22671 has no temurin warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "compile-module-graph:default",
+      "detector": "A6",
+      "message": "compile-module-graph:default has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "compile-module-graph:default",
+      "detector": "A6",
+      "message": "compile-module-graph:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "compile-module-graph:default",
+      "detector": "A6",
+      "message": "compile-module-graph:default has no temurin warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A6",
+      "message": "exception-catch-unwind:cancel-O0 has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "detector": "A6",
+      "last_geomean_ratio": 7.22757213651765,
+      "last_snapshot_id": "2026-11-24-post-wave38-darwin4",
+      "message": "nofib_norm_summary is null on latest snapshot 2026-11-24-post-wave39-darwin4; last: 7.228x @ 2026-11-24-post-wave38-darwin4",
+      "severity": "WARNING",
+      "slot": "nofib_norm_summary"
+    },
+    {
+      "detector": "A6",
+      "last_geomean_ratio": 7.217606610653253,
+      "last_snapshot_id": "2026-11-24-post-wave38-darwin4",
+      "message": "nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave39-darwin4; last: 7.218x @ 2026-11-24-post-wave38-darwin4",
+      "severity": "WARNING",
+      "slot": "nofib_slow_summary"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "self-compile-hello:backend",
+      "detector": "A6",
+      "message": "self-compile-hello:backend has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "self-compile-hello:backend",
+      "detector": "A6",
+      "message": "self-compile-hello:backend has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "self-compile-hello:backend",
+      "detector": "A6",
+      "message": "self-compile-hello:backend has no temurin warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "self-compile-hello:source_composite",
+      "detector": "A6",
+      "message": "self-compile-hello:source_composite has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "self-compile-hello:source_composite",
+      "detector": "A6",
+      "message": "self-compile-hello:source_composite has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "self-compile-hello:source_composite",
+      "detector": "A6",
+      "message": "self-compile-hello:source_composite has no temurin warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "bignum-arith-show:show",
       "detector": "A5",
-      "message": "thread-enumerate:default wasmgc_wasmtime47 warm dropped 0.11x -> 0.05x (-58.7%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "bignum-arith-show:show temurin warm dropped 8.78x -> 4.12x (-53.1%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification",
       "mode": "warm",
-      "new_ratio": 0.046856308790139474,
-      "old_ratio": 0.11347024841132294,
-      "pct_change": -58.706084241317505,
+      "new_ratio": 4.116176429414446,
+      "old_ratio": 8.777337827277217,
+      "pct_change": -53.10450035746991,
       "severity": "INFO"
     },
     {
       "backend": "llvm_phaseb",
-      "cell": "thread-ring:default",
+      "cell": "bytearray-compare-copy:copy",
       "detector": "A5",
-      "message": "thread-ring:default llvm_phaseb warm dropped 203.84x -> 48.28x (-76.3%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "bytearray-compare-copy:copy llvm_phaseb warm dropped 16.26x -> 1.30x (-92.0%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification",
       "mode": "warm",
-      "new_ratio": 48.275415896487985,
-      "old_ratio": 203.83879663482224,
-      "pct_change": -76.31686573239858,
+      "new_ratio": 1.295774647887324,
+      "old_ratio": 16.264705882352942,
+      "pct_change": -92.0332119298067,
       "severity": "INFO"
     },
     {
       "backend": "llvm_phaseb",
-      "cell": "thunk-sieve:default",
+      "cell": "bytearray-compare-copy:eq",
       "detector": "A5",
-      "message": "thunk-sieve:default llvm_phaseb warm dropped 0.17x -> 0.02x (-88.2%) vs 2026-11-24-post-wave37-darwin4: confirm a real improvement, not an accidental simplification",
+      "message": "bytearray-compare-copy:eq llvm_phaseb warm dropped 7.43x -> 0.69x (-90.7%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification",
       "mode": "warm",
-      "new_ratio": 0.019952041371707193,
-      "old_ratio": 0.1694134211294511,
-      "pct_change": -88.22286850788429,
+      "new_ratio": 0.694810078977059,
+      "old_ratio": 7.432773109243698,
+      "pct_change": -90.65207468645902,
+      "severity": "INFO"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bytearray-compare-copy:first-diff",
+      "detector": "A5",
+      "message": "bytearray-compare-copy:first-diff llvm_phaseb warm dropped 2.64x -> 0.29x (-89.2%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification",
+      "mode": "warm",
+      "new_ratio": 0.2864384244640186,
+      "old_ratio": 2.6440101954120645,
+      "pct_change": -89.16651588707745,
+      "severity": "INFO"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A5",
+      "message": "exception-catch-unwind:cancel-O0 graalvm warm dropped 12.13x -> 3.23x (-73.4%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification",
+      "mode": "warm",
+      "new_ratio": 3.225729217208817,
+      "old_ratio": 12.126608960353495,
+      "pct_change": -73.39957750963228,
+      "severity": "INFO"
+    },
+    {
+      "backend": "temurin",
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A5",
+      "message": "exception-catch-unwind:cancel-O0 temurin warm dropped 11.47x -> 3.24x (-71.7%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification",
+      "mode": "warm",
+      "new_ratio": 3.242013518769374,
+      "old_ratio": 11.473676085584188,
+      "pct_change": -71.74389886391582,
       "severity": "INFO"
     },
     {
       "detector": "A6",
-      "message": "graal_nofib_norm_summary is null on latest snapshot 2026-11-24-post-wave38-darwin4 and was never populated",
+      "message": "graal_nofib_norm_summary is null on latest snapshot 2026-11-24-post-wave39-darwin4 and was never populated",
       "severity": "INFO",
       "slot": "graal_nofib_norm_summary"
     },
     {
       "detector": "A6",
-      "message": "graal_nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave38-darwin4 and was never populated",
+      "message": "graal_nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave39-darwin4 and was never populated",
       "severity": "INFO",
       "slot": "graal_nofib_slow_summary"
     }
   ],
-  "latest_snapshot_id": "2026-11-24-post-wave38-darwin4",
-  "previous_snapshot_id": "2026-11-24-post-wave37-darwin4",
-  "snapshot_count": 50,
+  "latest_snapshot_id": "2026-11-24-post-wave39-darwin4",
+  "previous_snapshot_id": "2026-11-24-post-wave38-darwin4",
+  "snapshot_count": 51,
   "thresholds": {
     "a1_tiny_ratio": 0.05,
     "a2_drift_hi": 4.0,
