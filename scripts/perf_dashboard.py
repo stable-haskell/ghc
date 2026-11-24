@@ -33,6 +33,21 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
+try:
+    from scripts.perf_nofib_scaling import (
+        DEFAULT_SCALING_JSON,
+        load_nofib_scaling_data,
+        render_nofib_scaling_html,
+        render_nofib_scaling_md,
+    )
+except ImportError:
+    from perf_nofib_scaling import (  # type: ignore[no-redef]
+        DEFAULT_SCALING_JSON,
+        load_nofib_scaling_data,
+        render_nofib_scaling_html,
+        render_nofib_scaling_md,
+    )
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HISTORY = ROOT / "docs" / "reports" / "perf-history.json"
 DEFAULT_MD_OUT = ROOT / "docs" / "reports" / "PERF-DASHBOARD.md"
@@ -4064,6 +4079,19 @@ def render_markdown(history: dict) -> str:
     strat_md = render_nofib_stratified_markdown(snapshots)
     if strat_md:
         out += [strat_md, ""]
+    if (
+        DEFAULT_SCALING_JSON.exists()
+        and snapshots
+        and any(
+            s.get("clr_nofib_summary") or s.get("wasmgc_nofib_summary")
+            for s in snapshots
+        )
+    ):
+        scaling_md = render_nofib_scaling_md(
+            snapshots[-1], load_nofib_scaling_data(DEFAULT_SCALING_JSON)
+        )
+        if scaling_md:
+            out += [scaling_md, ""]
     multibackend_md = render_multibackend_markdown(history)
     if multibackend_md:
         out += [multibackend_md, ""]
@@ -7551,6 +7579,19 @@ def render_html(history: dict) -> str:
     strat_html = render_nofib_stratified_html(snapshots)
     if strat_html:
         parts.append(strat_html)
+    if (
+        DEFAULT_SCALING_JSON.exists()
+        and snapshots
+        and any(
+            s.get("clr_nofib_summary") or s.get("wasmgc_nofib_summary")
+            for s in snapshots
+        )
+    ):
+        scaling_html = render_nofib_scaling_html(
+            snapshots[-1], load_nofib_scaling_data(DEFAULT_SCALING_JSON)
+        )
+        if scaling_html:
+            parts.append(scaling_html)
     ab_html = render_ab_html(history.get("ab_experiments") or [])
     if ab_html:
         parts.append(ab_html)
