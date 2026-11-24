@@ -667,8 +667,10 @@ public final class Weak {
     if (!(weak instanceof Weak w)) {
       return f.fault("REFUSED: finalizeWeak# on a non-Weak value");
     }
-    List<CFinalizer> due;
+    List<CFinalizer> due = null;
     Object frozenAction;
+    CFinalizer fastSingle = null;
+    boolean fastNone = false;
     synchronized (w) {
       if (w.stateAcquire() != LIVE) {
         f.w[0] = 0;
@@ -683,12 +685,28 @@ public final class Weak {
       // W29AN: the lone finalizer is usually the scalar (no deque at all).
       ArrayDeque<CFinalizer> backing = w.cFinalizers;
       CFinalizer single = w.singleC;
-      due = (backing == null)
-          ? (single == null ? List.of() : List.of(single))
-          : (backing.size() == 1) ? List.of(backing.peekFirst()) : new ArrayList<>(backing);
-      // D-099: validate before the winning claim so a refusal leaves the
-      // weak LIVE with its action intact instead of dropping it post-claim.
-      validateCFinalizers(due);
+      // Wave 29AV: lone/empty known-good shape (the foreignptr-finalize round:
+      // mkNoFinalizer plus one admitted one-pointer C finalizer, or none).
+      // A lone scalar finalizer with flag 0 and an admitted no-libdw symbol
+      // passes validateCFinalizers by construction (PURE profile, flag 0,
+      // admitted symbol: every refusal arm excluded), so the winning claim
+      // skips the List copy and the validation scan; the narrow dispatch
+      // below runs it without the newest-first loop. Multi-finalizer LIFO
+      // order keeps the defensive copy. Empty skips both.
+      if (backing == null && single == null) {
+        fastNone = true;
+      } else if (backing == null
+          && single.flag == 0
+          && (isPoolRelease(single.fp) || isBacktraceFree(single.fp))) {
+        fastSingle = single;
+      } else {
+        due = (backing == null)
+            ? List.of(single)
+            : (backing.size() == 1) ? List.of(backing.peekFirst()) : new ArrayList<>(backing);
+        // D-099: validate before the winning claim so a refusal leaves the
+        // weak LIVE with its action intact instead of dropping it post-claim.
+        validateCFinalizers(due);
+      }
       int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);
       if (witness != LIVE) {
         f.w[0] = 0;
@@ -714,16 +732,45 @@ public final class Weak {
       f.w[0] = 1;
       f.r[0] = frozenAction;
     }
-    try {
-      runCFinalizers(due);
-    } catch (RuntimeException ignored) {
-      // D-164: defense in depth — per-finalizer containment inside
-      // runCFinalizers already kept every remaining finalizer running
-      // (pre-claim refusals still throw above via validateCFinalizers with
-      // the weak left LIVE).
+    // Wave 29AV: the lone known-good finalizer claimed above runs through
+    // the narrow dispatcher with no List, no validation scan, and no
+    // newest-first loop; every other shape keeps the exact general path.
+    if (fastSingle != null) {
+      runOneKnownCFinalizer(fastSingle);
+    } else if (!fastNone) {
+      try {
+        runCFinalizers(due);
+      } catch (RuntimeException ignored) {
+        // D-164: defense in depth — per-finalizer containment inside
+        // runCFinalizers already kept every remaining finalizer running
+        // (pre-claim refusals still throw above via validateCFinalizers with
+        // the weak left LIVE).
+      }
     }
     sweepOne(w);
     return Abi.RETURN;
+  }
+
+  /**
+   * Wave 29AV narrow dispatch for the lone known-good C finalizer claimed by
+   * {@link #finalizeExplicit}: flag 0 with an admitted no-libdw symbol (PURE
+   * profile, established under the instance monitor before the winning
+   * claim; the frozen holder cannot change afterwards). Runs exactly the
+   * callee {@link #runCFinalizers} would select for this shape, with the same
+   * per-finalizer containment: a throwing downcall drops neither the already
+   * published Haskell action nor the registry sweep, which both happen
+   * outside this call exactly as on the general path.
+   */
+  private static void runOneKnownCFinalizer(CFinalizer c) {
+    try {
+      if (isPoolRelease(c.fp)) {
+        LibdwDisabled.callPoolRelease(c.fp, c.ptr);
+      } else {
+        LibdwDisabled.callBacktraceFree(c.fp, c.ptr);
+      }
+    } catch (RuntimeException swallowed) {
+      // D-164: contained, like each per-finalizer arm of runCFinalizers.
+    }
   }
 
   /**

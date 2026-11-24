@@ -3802,9 +3802,19 @@ public final class Scheduler implements Waker {
     // ingress cadence would pay that pair twice per slow-path step. A
     // mid-step toggle takes effect on the next step at the latest, which
     // matches the honored toggle granularity (toggles apply between steps,
-    // never mid-dispatch). Uses only the live probe, never fastRuntimeAtInit,
-    // so unit tests without the fast-runtime flags keep exact behavior.
-    boolean fastRt = isFastRuntime();
+    // never mid-dispatch).
+    //
+    // Wave 29AV (local baton handoff): short-circuit through
+    // fastRuntimeAtInit (sampled once at construction) exactly like the
+    // MVar wake gates (postHandoffWakeLocked/tryDirectWakeLocked), so the
+    // hot BLOCK/wake/dequeue turn — the woken peer already sits on this
+    // capability's local runq head via the fused direct-wake enqueue, with
+    // no cross-capability steal probe and no carrier park/unpark churn on
+    // this path — pays zero property-table locks per step in production.
+    // When the JVM started without fast runtime the init flag is false and
+    // the live probe below runs, so unit tests without the fast-runtime
+    // flags keep exact behavior.
+    boolean fastRt = fastRuntimeAtInit || isFastRuntime();
     if (fastRt
         && !recordTrace
         && ((c.ingressTick + 1) & 63) != 1

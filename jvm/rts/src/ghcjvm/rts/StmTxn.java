@@ -1605,6 +1605,13 @@ public final class StmTxn {
       note("stm-abort");
       return Outcome.ABORTED;
     }
+    // Wave 29AV: the whole stm-contended-bank shape (from/to) commits here:
+    // deterministic two-lock order, zero array allocation, zero sort, direct
+    // slot validation and write application (see finishInline2). Larger logs
+    // keep the exact general path below.
+    if (n == 2) {
+      return finishInline2();
+    }
     TVar a = null;
     TVar b = null;
     TVar c = null;
@@ -1700,6 +1707,81 @@ public final class StmTxn {
       }
     } finally {
       unlockInline(a, b, c, d, n);
+    }
+    // D-028: owner wake posts only after the commit locks are released.
+    if (pending != null && !pending.isEmpty()) {
+      TVar.postRetryWakes(pending, trace);
+    }
+    return Outcome.COMMITTED;
+  }
+
+  /**
+   * Wave 29AV dedicated 2-TVar inline commit (the stm-contended-bank from/to
+   * shape). Same contract as {@link #finishInline} restricted to {@code
+   * inlineSize == 2} with an overflow-free log: deterministic {@code
+   * lockOrderId} order over two ordered locals (zero {@code TVar[]} array,
+   * zero sort), direct acquire reads for validation, insertion-order (t0,
+   * t1) write application through {@link TVar#applyWriteLocked} (the same
+   * payload-before-version release publication, the same lazily allocated
+   * deferred wake list, the same version-failure abort), and the same D-028
+   * post-commit-lock wake posting (INV-RTS-004). Traced transactions delegate
+   * write application to {@link #applyWritesTracedLocked} exactly as the
+   * general path does. Called only after the single-capability and
+   * optimistic-staleness gates in {@link #finishInline}, which are preserved.
+   */
+  private Outcome finishInline2() {
+    TVar first = t0;
+    TVar second = t1;
+    if (t1.lockOrderId < t0.lockOrderId) {
+      first = t1;
+      second = t0;
+    }
+    List<TVar.Watch> deferred = null;
+    List<MessageWakeup> pending = null;
+    first.commitLock.lock();
+    int locked = 1;
+    try {
+      second.commitLock.lock();
+      locked = 2;
+      if (t0.version() != sv0 || t1.version() != sv1) {
+        note("stm-abort");
+        return Outcome.ABORTED;
+      }
+      if (trace == NO_TRACE) {
+        int wm = writeMask;
+        if ((wm & 1) != 0) {
+          if (deferred == null && t0.hasWatchers()) {
+            deferred = new ArrayList<>(Integer.bitCount(wm));
+          }
+          if (!t0.applyWriteLocked(sv0, w0, deferred)) {
+            return Outcome.ABORTED;
+          }
+        }
+        if ((wm & 2) != 0) {
+          if (deferred == null && t1.hasWatchers()) {
+            deferred = new ArrayList<>(Integer.bitCount(wm));
+          }
+          if (!t1.applyWriteLocked(sv1, w1, deferred)) {
+            return Outcome.ABORTED;
+          }
+        }
+      } else {
+        deferred = applyWritesTracedLocked(first, second, null, null, 2);
+        if (deferred == TRACED_ABORTED) {
+          note("stm-abort");
+          return Outcome.ABORTED;
+        }
+      }
+      note("stm-commit");
+      if (deferred != null && !deferred.isEmpty()) {
+        pending = new ArrayList<>();
+        TVar.collectRetryWakes(deferred, pending);
+      }
+    } finally {
+      if (locked > 1) {
+        second.commitLock.unlock();
+      }
+      first.commitLock.unlock();
     }
     // D-028: owner wake posts only after the commit locks are released.
     if (pending != null && !pending.isEmpty()) {
@@ -1919,6 +2001,11 @@ public final class StmTxn {
    * transient edge list.
    */
   private Outcome parkInline(Fiber fiber) {
+    // Wave 29AV: 2-TVar retry parks skip the 3/4-slot sort branches (see
+    // parkInline2); larger inline logs keep the exact general path below.
+    if (inlineSize == 2) {
+      return parkInline2(fiber);
+    }
     TVar a = null;
     TVar b = null;
     TVar c = null;
@@ -2021,6 +2108,70 @@ public final class StmTxn {
       return Outcome.RETRY;
     } finally {
       unlockInline(a, b, c, d, n);
+    }
+  }
+
+  /**
+   * Wave 29AV dedicated 2-TVar inline retry park (the stm-contended-bank
+   * retry shape). Same contract as {@link #parkInline} restricted to {@code
+   * inlineSize == 2}: deterministic {@code lockOrderId} lock order over two
+   * ordered locals (zero lock map/list), the same H3 revalidation
+   * (ST4-3 &rarr; CONFLICT, not M9), the same D-028 grouped park (distinct
+   * per-TVar RESOURCE_TO_WAITER edges, ONE canonical protocol token — the
+   * insertion-order head edge — shared by both registrations), the same
+   * insertion-order watch registration, and the same canonical-head {@code
+   * blockedOn} pin. Watch registration runs under the ordered TVar commit
+   * locks plus {@link RtsLock#LOCK} exactly like the general path
+   * (commitLocks -&gt; RtsLock -&gt; edge).
+   */
+  private Outcome parkInline2(Fiber fiber) {
+    TVar first = t0;
+    TVar second = t1;
+    if (t1.lockOrderId < t0.lockOrderId) {
+      first = t1;
+      second = t0;
+    }
+    first.commitLock.lock();
+    int locked = 1;
+    try {
+      second.commitLock.lock();
+      locked = 2;
+      // H3: revalidate before watch registration (ST4-3 &rarr; CONFLICT, not M9).
+      if (t0.version() != sv0 || t1.version() != sv1) {
+        note("stm-abort");
+        return Outcome.CONFLICT;
+      }
+      long token = NEXT_TOKEN.getAndIncrement();
+      if (fiber.stmWatchTokens == null) {
+        fiber.stmWatchTokens = new ArrayList<>();
+      }
+      // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
+      // edge.resource each), but ONE canonical protocol token — the
+      // insertion-order head edge — shared by both registrations of this retry.
+      WaitEdge e0 = edgeFor(fiber, t0, token);
+      WaitEdge e1 = edgeFor(fiber, t1, token);
+      StmRetryGroup group = new StmRetryGroup(fiber, e0);
+      // D-028 cancel boundary: group link and watchlist appends happen
+      // together under RtsLock while the ordered TVar commit locks are
+      // held (commitLocks -&gt; RtsLock -&gt; edge; no reverse acquisition —
+      // watchGrouped takes RtsLock reentrantly and no commit locks), so
+      // both sides of the state machine observe the same record set.
+      synchronized (RtsLock.LOCK) {
+        t0.watchGrouped(fiber, e0, e0, group);
+        fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
+        t1.watchGrouped(fiber, e1, e0, group);
+        fiber.stmWatchTokens.add(new StmWatch(t1, token, e1, group));
+        // Grouped-park identity: the canonical (read head) TVar is pinned
+        // so blockedOn agrees with waitToken and the accepted orElse park
+        // oracle; both TVars stay watched.
+        fiber.blockedOn = t0;
+      }
+      return Outcome.RETRY;
+    } finally {
+      if (locked > 1) {
+        second.commitLock.unlock();
+      }
+      first.commitLock.unlock();
     }
   }
 
