@@ -4,17 +4,17 @@
 "backend":"llvm_phaseb",
 "blocks":5,
 "results":[
-    {"benchmark":"tak","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":15.0058418,"llvm_ms":4.5261334,"ratio_jvm_native":0.30162475789928694},
-    {"benchmark":"fibheaps","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":24.8866332,"llvm_ms":5.4067916,"ratio_jvm_native":0.2172568525661398},
-    {"benchmark":"queens","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":21.4761668,"llvm_ms":3.8764833999999997,"ratio_jvm_native":0.18050164333795357},
-    {"benchmark":"primes","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":23.0512666,"llvm_ms":3.7621834,"ratio_jvm_native":0.1632094003893044},
-    {"benchmark":"wheel-sieve1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":560.6558754,"llvm_ms":5.93075,"ratio_jvm_native":1.0578235706115996e-2},
-    {"benchmark":"bernoulli","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":23.1564502,"llvm_ms":4.7935582000000005,"ratio_jvm_native":0.20700747129195132},
-    {"benchmark":"digits-of-e1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":24.203241600000002,"llvm_ms":4.5432084,"ratio_jvm_native":0.18771074036628219},
-    {"benchmark":"integrate","category":"spectral","ok":true,"status":"ok (byte-identical)","native_ms":20.0371998,"llvm_ms":22.917975,"ratio_jvm_native":1.1437713467327904},
-    {"benchmark":"rfib","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":22.6704084,"llvm_ms":7.7235334,"ratio_jvm_native":0.3406878810352619},
-    {"benchmark":"exp3_8","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":24.8737252,"llvm_ms":4.6819998,"ratio_jvm_native":0.18823074398200718},
-    {"benchmark":"ackermann","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":23.648083399999997,"llvm_ms":8.850725,"ratio_jvm_native":0.3742681743079441},
-    {"benchmark":"x2n1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":23.325616399999998,"llvm_ms":4.5280996,"ratio_jvm_native":0.19412561376084364}
+    {"benchmark":"tak","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":3.67704,"llvm_ms":4.0e-5,"ratio_jvm_native":1.0878315166547004e-5},
+    {"benchmark":"fibheaps","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.288e-2,"llvm_ms":1.5016,"ratio_jvm_native":116.58385093167702},
+    {"benchmark":"queens","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.10856,"llvm_ms":1.2e-4,"ratio_jvm_native":1.0824853864472829e-4},
+    {"benchmark":"primes","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.29652,"llvm_ms":0.29624,"ratio_jvm_native":0.9990557129367328},
+    {"benchmark":"wheel-sieve1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":504.64604,"llvm_ms":0.28388,"ratio_jvm_native":5.625328992970994e-4},
+    {"benchmark":"bernoulli","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":8.08e-3,"llvm_ms":4.0e-5,"ratio_jvm_native":4.9504950495049506e-3},
+    {"benchmark":"digits-of-e1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.756e-2,"llvm_ms":2.344e-2,"ratio_jvm_native":1.3348519362186788},
+    {"benchmark":"integrate","category":"spectral","ok":true,"status":"ok (byte-identical)","native_ms":10.00452,"llvm_ms":9.91412,"ratio_jvm_native":0.9909640842339262},
+    {"benchmark":"rfib","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":2.73804,"llvm_ms":4.0e-5,"ratio_jvm_native":1.4608990372675345e-5},
+    {"benchmark":"exp3_8","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":8.012e-2,"llvm_ms":8.0e-5,"ratio_jvm_native":9.98502246630055e-4},
+    {"benchmark":"ackermann","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.20588,"llvm_ms":4.0e-5,"ratio_jvm_native":3.31707964308223e-5},
+    {"benchmark":"x2n1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.11264,"llvm_ms":1.6e-4,"ratio_jvm_native":1.4204545454545455e-3}
 ]
 }
