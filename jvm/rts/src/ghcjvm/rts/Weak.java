@@ -386,6 +386,46 @@ public final class Weak {
   }
 
   /**
+   * Cold fault arms for {@link #mk} / {@link #mkNoFinalizer} (W34AW): the
+   * string-concat refusal diagnostics live here so the hot creation path
+   * stays small enough for C2 to inline. Behavior-identical: same fault
+   * strings, same fail-closed order (nulls, then key, then value, then
+   * action).
+   */
+  private static int faultMkNull(Fiber f) {
+    return f.fault("REFUSED: mkWeak# needs a non-null key, value, and finalizer action");
+  }
+
+  private static int faultMkKey(Fiber f, Object key) {
+    return f.fault("REFUSED: mkWeak# key must be a heap object, got "
+        + key.getClass().getName());
+  }
+
+  private static int faultMkValue(Fiber f, Object value) {
+    return f.fault("REFUSED: mkWeak# value must be a heap object, got "
+        + value.getClass().getName());
+  }
+
+  private static int faultMkAction(Fiber f, Object action) {
+    return f.fault("REFUSED: mkWeak# finalizer action must be callable"
+        + " (Thunk/Pap/ApStack), got " + action.getClass().getName());
+  }
+
+  private static int faultMkNoFinalizerNull(Fiber f) {
+    return f.fault("REFUSED: mkWeakNoFinalizer# needs a non-null key and value");
+  }
+
+  private static int faultMkNoFinalizerKey(Fiber f, Object key) {
+    return f.fault("REFUSED: mkWeakNoFinalizer# key must be a heap object, got "
+        + key.getClass().getName());
+  }
+
+  private static int faultMkNoFinalizerValue(Fiber f, Object value) {
+    return f.fault("REFUSED: mkWeakNoFinalizer# value must be a heap object, got "
+        + value.getClass().getName());
+  }
+
+  /**
    * {@code mkWeak#}: store the triple verbatim (never entered) and publish the
    * wrapper in {@code r[0]}. Fails closed on a malformed object lane.
    */
@@ -394,19 +434,16 @@ public final class Weak {
       throw new NullPointerException("mkWeak# fiber");
     }
     if (key == null || value == null || action == null) {
-      return f.fault("REFUSED: mkWeak# needs a non-null key, value, and finalizer action");
+      return faultMkNull(f);
     }
     if (!isHeapValue(key)) {
-      return f.fault("REFUSED: mkWeak# key must be a heap object, got "
-          + key.getClass().getName());
+      return faultMkKey(f, key);
     }
     if (!isHeapValue(value)) {
-      return f.fault("REFUSED: mkWeak# value must be a heap object, got "
-          + value.getClass().getName());
+      return faultMkValue(f, value);
     }
     if (!isCallableAction(action)) {
-      return f.fault("REFUSED: mkWeak# finalizer action must be callable"
-          + " (Thunk/Pap/ApStack), got " + action.getClass().getName());
+      return faultMkAction(f, action);
     }
     Weak w = new Weak(key, value, action, stripeForCurrentThread(), registryEpoch);
     int trigger = insert(w, f);
@@ -429,15 +466,13 @@ public final class Weak {
       throw new NullPointerException("mkWeakNoFinalizer# fiber");
     }
     if (key == null || value == null) {
-      return f.fault("REFUSED: mkWeakNoFinalizer# needs a non-null key and value");
+      return faultMkNoFinalizerNull(f);
     }
     if (!isHeapValue(key)) {
-      return f.fault("REFUSED: mkWeakNoFinalizer# key must be a heap object, got "
-          + key.getClass().getName());
+      return faultMkNoFinalizerKey(f, key);
     }
     if (!isHeapValue(value)) {
-      return f.fault("REFUSED: mkWeakNoFinalizer# value must be a heap object, got "
-          + value.getClass().getName());
+      return faultMkNoFinalizerValue(f, value);
     }
     Weak w = new Weak(key, value, null, stripeForCurrentThread(), registryEpoch);
     int trigger = insert(w, f);
@@ -458,7 +493,12 @@ public final class Weak {
    */
   private static int insert(Weak w, Fiber f) {
     synchronized (STRIPE_LOCKS[w.stripe]) {
-      if (totalLiveCount.get() >= HARD_CAP && lastPassFailed) {
+      // W34AW: test the failed-pass flag first. It is false on every hot
+      // path, so the short-circuit skips the AtomicInteger volatile read per
+      // insert. Equivalent refusal: the conjunction is still observed under
+      // the stripe monitor, refusing exactly when the cap is reached after a
+      // failed pass.
+      if (lastPassFailed && totalLiveCount.get() >= HARD_CAP) {
         f.fault("REFUSED: weak registry hard cap " + HARD_CAP + " reached after a failed pass");
         return -1;
       }
@@ -649,6 +689,77 @@ public final class Weak {
   }
 
   /**
+   * Cold general-path staging for {@link #finalizeExplicit} (W34AW): build
+   * the due C-finalizer list and validate it, so the hot claim method stays
+   * small enough for C2 to inline. Call only with the instance monitor held:
+   * {@link #addC} mutates the same fields under that monitor, and D-099
+   * requires validation before the winning claim with no interleaving attach.
+   * Behavior-identical: newest-first order (lone deque element via {@code
+   * List.of}, multi-element defensive {@code ArrayList} copy), then the exact
+   * {@link #validateCFinalizers} refusal scan.
+   */
+  private static List<CFinalizer> stageGeneralDueLocked(Weak w) {
+    ArrayDeque<CFinalizer> backing = w.cFinalizers;
+    CFinalizer single = w.singleC;
+    List<CFinalizer> due = (backing == null)
+        ? List.of(single)
+        : (backing.size() == 1) ? List.of(backing.peekFirst()) : new ArrayList<>(backing);
+    // D-099: validate before the winning claim so a refusal leaves the
+    // weak LIVE with its action intact instead of dropping it post-claim.
+    validateCFinalizers(due);
+    return due;
+  }
+
+  /**
+   * Cold general-path runner for {@link #finalizeExplicit} (W34AW): the
+   * contained newest-first C-finalizer loop, called after the Haskell action
+   * is published. Behavior-identical: D-164 per-finalizer containment inside
+   * {@link #runCFinalizers}, plus defense-in-depth containment here, so a
+   * throwing finalizer drops neither the published action nor the sweep.
+   */
+  private static void runGeneralDueContained(List<CFinalizer> due) {
+    try {
+      runCFinalizers(due);
+    } catch (RuntimeException ignored) {
+      // D-164: defense in depth — per-finalizer containment inside
+      // runCFinalizers already kept every remaining finalizer running
+      // (pre-claim refusals still throw above via validateCFinalizers with
+      // the weak left LIVE).
+    }
+  }
+
+  private static int faultFinalizeNonWeak(Fiber f) {
+    return f.fault("REFUSED: finalizeWeak# on a non-Weak value");
+  }
+
+  /**
+   * Cold loser/dead publish for {@link #finalizeExplicit} (W34AW): the exact
+   * {@code w[0]=0} plus {@link #DUMMY} miss report shared by the dead-entry
+   * and lost-claim arms, kept out of the hot claim body for the C2 budget.
+   */
+  private static int deadWeakResult(Fiber f) {
+    f.w[0] = 0;
+    f.r[0] = DUMMY;
+    return Abi.RETURN;
+  }
+
+  /**
+   * Winner publish for {@link #finalizeExplicit} (W34AW): the exact {@code
+   * w[0]=1} plus frozen Haskell action report, or {@code w[0]=0} plus {@link
+   * #DUMMY} for an action-free weak. Small enough to inline back into the
+   * hot path; kept separate only for the caller-side bytecode budget.
+   */
+  private static void publishFrozenAction(Fiber f, Object frozenAction) {
+    if (frozenAction == null) {
+      f.w[0] = 0;
+      f.r[0] = DUMMY;
+    } else {
+      f.w[0] = 1;
+      f.r[0] = frozenAction;
+    }
+  }
+
+  /**
    * {@code finalizeWeak#}: the single claim winner marks {@code DEAD} before
    * the synchronous C calls, freezes the triple into locals, clears the holder
    * fields at this safe point (a retained wrapper must not pin the dead graph),
@@ -665,7 +776,7 @@ public final class Weak {
       throw new NullPointerException("finalizeWeak# fiber");
     }
     if (!(weak instanceof Weak w)) {
-      return f.fault("REFUSED: finalizeWeak# on a non-Weak value");
+      return faultFinalizeNonWeak(f);
     }
     List<CFinalizer> due = null;
     Object frozenAction;
@@ -673,26 +784,16 @@ public final class Weak {
     boolean fastNone = false;
     synchronized (w) {
       if (w.stateAcquire() != LIVE) {
-        f.w[0] = 0;
-        f.r[0] = DUMMY;
-        return Abi.RETURN;
+        return deadWeakResult(f);
       }
-      // W29AH: uncontended single-finalizer fast path for the
-      // mallocForeignPtrBytes + one C finalizer lifecycle (the
-      // foreignptr-finalize shape): a lone finalizer needs no ArrayList
-      // copy, exactly like the empty case. Multi-finalizer LIFO order
-      // keeps the defensive copy (newest-first iteration below).
-      // W29AN: the lone finalizer is usually the scalar (no deque at all).
+      // W29AH/W29AN/W29AV: lone/empty known-good shape skips the List copy
+      // and the validation scan (a lone scalar finalizer with flag 0 and an
+      // admitted no-libdw symbol passes validateCFinalizers by construction);
+      // the narrow dispatch below runs it with no newest-first loop.
+      // Multi-finalizer LIFO order keeps the defensive copy (staged cold).
+      // Empty skips both.
       ArrayDeque<CFinalizer> backing = w.cFinalizers;
       CFinalizer single = w.singleC;
-      // Wave 29AV: lone/empty known-good shape (the foreignptr-finalize round:
-      // mkNoFinalizer plus one admitted one-pointer C finalizer, or none).
-      // A lone scalar finalizer with flag 0 and an admitted no-libdw symbol
-      // passes validateCFinalizers by construction (PURE profile, flag 0,
-      // admitted symbol: every refusal arm excluded), so the winning claim
-      // skips the List copy and the validation scan; the narrow dispatch
-      // below runs it without the newest-first loop. Multi-finalizer LIFO
-      // order keeps the defensive copy. Empty skips both.
       if (backing == null && single == null) {
         fastNone = true;
       } else if (backing == null
@@ -700,18 +801,11 @@ public final class Weak {
           && (isPoolRelease(single.fp) || isBacktraceFree(single.fp))) {
         fastSingle = single;
       } else {
-        due = (backing == null)
-            ? List.of(single)
-            : (backing.size() == 1) ? List.of(backing.peekFirst()) : new ArrayList<>(backing);
-        // D-099: validate before the winning claim so a refusal leaves the
-        // weak LIVE with its action intact instead of dropping it post-claim.
-        validateCFinalizers(due);
+        due = stageGeneralDueLocked(w);
       }
       int witness = (int) STATE.compareAndExchange(w, LIVE, DEAD);
       if (witness != LIVE) {
-        f.w[0] = 0;
-        f.r[0] = DUMMY;
-        return Abi.RETURN;
+        return deadWeakResult(f);
       }
       frozenAction = w.action;
       w.cFinalizers = null;
@@ -725,27 +819,14 @@ public final class Weak {
     // inside runCFinalizers and the sweep still runs afterwards.
     // Cf. Scheduler's finalizer-swallow: a dead weak's action never kills
     // its neighbors.
-    if (frozenAction == null) {
-      f.w[0] = 0;
-      f.r[0] = DUMMY;
-    } else {
-      f.w[0] = 1;
-      f.r[0] = frozenAction;
-    }
+    publishFrozenAction(f, frozenAction);
     // Wave 29AV: the lone known-good finalizer claimed above runs through
     // the narrow dispatcher with no List, no validation scan, and no
     // newest-first loop; every other shape keeps the exact general path.
     if (fastSingle != null) {
       runOneKnownCFinalizer(fastSingle);
     } else if (!fastNone) {
-      try {
-        runCFinalizers(due);
-      } catch (RuntimeException ignored) {
-        // D-164: defense in depth — per-finalizer containment inside
-        // runCFinalizers already kept every remaining finalizer running
-        // (pre-claim refusals still throw above via validateCFinalizers with
-        // the weak left LIVE).
-      }
+      runGeneralDueContained(due);
     }
     sweepOne(w);
     return Abi.RETURN;
