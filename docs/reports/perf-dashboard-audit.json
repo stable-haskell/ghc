@@ -6,24 +6,24 @@
       "A3": 12,
       "A4": 1,
       "A5": 19,
-      "A6": 14
+      "A6": 13
     },
     "by_severity": {
       "CRITICAL": 68,
-      "INFO": 8,
+      "INFO": 7,
       "WARNING": 74
     },
-    "total": 150
+    "total": 149
   },
-  "audited_at_utc": "2026-11-24T17:34:01Z",
-  "audited_head_commit": "622191ce5d88aea02f8b3f302784ee0f8a01170a",
+  "audited_at_utc": "2026-11-24T19:41:59Z",
+  "audited_head_commit": "47e5782db4671584dc97c0cbe871720c6af22f36",
   "cadence": {
     "audit_status": "FRESH",
-    "audited_head_commit": "55483942fc18e4e0136f9072a232e5efe8839701",
+    "audited_head_commit": "622191ce5d88aea02f8b3f302784ee0f8a01170a",
     "cadence_commits": 100,
-    "commits_since_audit": 4,
-    "commits_since_snapshot": 7,
-    "head_commit": "622191ce5d88aea02f8b3f302784ee0f8a01170a",
+    "commits_since_audit": 3,
+    "commits_since_snapshot": 10,
+    "head_commit": "47e5782db4671584dc97c0cbe871720c6af22f36",
     "latest_snapshot_commit": "1f13cecec",
     "latest_snapshot_id": "2026-11-24-post-wave39-darwin4",
     "snapshot_status": "FRESH"
@@ -1648,12 +1648,6 @@
       "old_ratio": 11.473676085584188,
       "pct_change": -71.74389886391582,
       "severity": "INFO"
-    },
-    {
-      "detector": "A6",
-      "message": "graal_nofib_norm_summary is null on latest snapshot 2026-11-24-post-wave39-darwin4 and was never populated",
-      "severity": "INFO",
-      "slot": "graal_nofib_norm_summary"
     },
     {
       "detector": "A6",

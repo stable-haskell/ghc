@@ -135,7 +135,7 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 | Temurin | `norm` | 7.10x | `2026-11-24-post-wave39-darwin4` (current) |
 | Temurin | `slow` | 6.97x | `2026-11-24-post-wave39-darwin4` (current) |
 | GraalVM | `fast` | 8.02x | `2026-11-24-post-wave39-darwin4` (current) |
-| GraalVM | `norm` | n/a | — (never run) |
+| GraalVM | `norm` | 8.87x | `2026-11-24-post-wave39-darwin4` (current) |
 | GraalVM | `slow` | n/a | — (never run) |
 
 
@@ -381,7 +381,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `fast` | Temurin | 114/118 | 5.91x | 0.772 | 3.74x / 6.25x / 8.48x | 4.53x | 5.80x | 5.20x | 6.49x |
 | `fast` | GraalVM | 114/118 | 8.02x | 0.904 | 4.41x / 8.66x / 12.9x | 5.61x | 7.63x | 6.50x | 9.27x |
 | `norm` | Temurin | 111/118 | 7.10x | 0.851 | 2.77x / 8.20x / 12.7x | 4.18x | 7.04x | 5.65x | 8.33x |
-| `norm` | GraalVM | — | — (never run) | — | — | — | — | — | — |
+| `norm` | GraalVM | 111/118 | 8.87x | 0.948 | 2.97x / 10.3x / 17.4x | 4.48x | 8.77x | 5.83x | 11.0x |
 | `slow` | Temurin | 106/118 | 6.97x | 0.843 | 2.23x / 7.92x / 13.3x | 3.23x | 7.00x | 6.19x | 8.55x |
 | `slow` | GraalVM | — | — (never run) | — | — | — | — | — | — |
 
@@ -439,7 +439,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `2026-11-23-post-wave36-w29ag-darwin3` | `376457441` | 5.86x | 7.40x | 7.20x | 7.87x | n/a | n/a |
 | `2026-11-24-post-wave37-darwin4` | `23258282e` | 5.47x | 7.14x | n/a | 7.47x | n/a | n/a |
 | `2026-11-24-post-wave38-darwin4` | `6f008b5b8` | 5.71x | 7.23x | 7.22x | 7.78x | n/a | n/a |
-| `2026-11-24-post-wave39-darwin4` | `1f13cecec` | 5.91x | 7.10x | 6.97x | 8.02x | n/a | n/a |
+| `2026-11-24-post-wave39-darwin4` | `1f13cecec` | 5.91x | 7.10x | 6.97x | 8.02x | 8.87x | n/a |
 
 ### Asymptotic input-size scaling & superlinearity stratification (`fast` → `norm` → `slow`)
 
