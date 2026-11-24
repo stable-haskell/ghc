@@ -359,6 +359,13 @@ public final class Scheduler implements Waker {
   private final ArrayList<WeakTrace.Death> pendingWeakDeaths = new ArrayList<>();
   /** Optional timer completion ingress (interface map §2 / M1). */
   private TimerService timers;
+  /**
+   * Wave 29AZ armed-timeout set for {@code System.Timeout.timeout}
+   * (zero watchdog {@code forkIO} / {@code killThread#} on the fast path).
+   * Eager (never null): the ingress guards probe its volatile minimum, so an
+   * empty queue costs one volatile read and no clock, lock, or allocation.
+   */
+  private final TimeoutOps.Queue timeoutQueue;
   /** Optional NIO completion ingress (interface map §2 / M1). */
   private NioWait nio;
   private int rr;
@@ -933,6 +940,7 @@ public final class Scheduler implements Waker {
       (byte) ncaps, (byte) (ncaps >>> 8), (byte) (ncaps >>> 16), (byte) (ncaps >>> 24)};
     this.enabledCapabilitiesCell = NativeSegment.readOnlyBytes(count).addr(0);
     this.async = caps.get(0).async;
+    this.timeoutQueue = new TimeoutOps.Queue(this);
     this.sparks = new SparkPool(ncaps, trace);
     for (Capability c : caps) {
       c.sparks = sparks;
@@ -962,6 +970,14 @@ public final class Scheduler implements Waker {
    */
   public TimerService timers() {
     return timers;
+  }
+
+  /**
+   * Wave 29AZ armed-timeout set (never null; empty until the first
+   * {@code System.Timeout.timeout} fast-path arm).
+   */
+  TimeoutOps.Queue timeoutQueue() {
+    return timeoutQueue;
   }
 
   /** Attach NIO wait/device; {@link #step()} polls {@link NioWait#poll()}. */
@@ -2021,6 +2037,21 @@ public final class Scheduler implements Waker {
       releaseThrowToSender(sender, target, "dead");
       return;
     }
+    // Wave 29AZ: timeout fires prepared their request at fire time (the timer
+    // sender never parks, so no throwToRequests slot exists). A consumed entry
+    // (normal completion won the race after the fire) drops the message with
+    // the dead-ack release; otherwise the prepared request rides the exact
+    // path below (revoke still wins at every delivery check).
+    if (prepared == null) {
+      TimeoutOps.TimeoutEntry te = TimeoutOps.entryForMessage(msg);
+      if (te != null) {
+        if (te.consumed) {
+          releaseThrowToSender(sender, target, "timeout-consumed");
+          return;
+        }
+        prepared = te.req;
+      }
+    }
     // Exactly-once enqueue (W1.6): foreign throwTo must not pre-mutate pending;
     // owner always enqueues here. Prefer the AsyncReq prepared at throwTo time
     // (revoke may have won before apply); fall back to sender's current blocker.
@@ -2484,6 +2515,8 @@ public final class Scheduler implements Waker {
     if (timers != null) {
       timers.fireDue();
     }
+    // Wave 29AZ: armed System.Timeout entries fire on the same ingress.
+    TimeoutOps.fireDue(timeoutQueue);
     if (nio != null) {
       try {
         nio.poll();
@@ -3404,6 +3437,7 @@ public final class Scheduler implements Waker {
         || c.inboxPending
         || ((c.ingressTick + 1) & 63) == 1
         || (timers != null && timers.hasDueFast())
+        || TimeoutOps.hasDueFast(timeoutQueue)
         || Weak.isPendingPass()) {
       return stepCapability(capId) ? 1 : 0;
     }
@@ -3579,6 +3613,7 @@ public final class Scheduler implements Waker {
         || pendingMigrationCount != 0
         || ((c.ingressTick + 1) & 63) == 1
         || (timers != null && timers.hasDueFast())
+        || TimeoutOps.hasDueFast(timeoutQueue)
         || Weak.isPendingPass()
         || c.runq.isEmpty()) {
       return null;
@@ -3828,6 +3863,7 @@ public final class Scheduler implements Waker {
         && !recordTrace
         && ((c.ingressTick + 1) & 63) != 1
         && (timers == null || !timers.hasDueFast())
+        && !TimeoutOps.hasDueFast(timeoutQueue)
         && !Weak.isPendingPass()) {
       Fiber fast = tryBeginFastDispatch(c);
       if (fast != null) {
@@ -3854,8 +3890,12 @@ public final class Scheduler implements Waker {
       pollIngress();
     } else if (!fastRt || ((c.ingressTick++ & 63) == 0)) {
       pollIngress();
-    } else if (timers != null) {
-      timers.fireDue();
+    } else {
+      if (timers != null) {
+        timers.fireDue();
+      }
+      // Wave 29AZ: armed System.Timeout entries share the timer cadence.
+      TimeoutOps.fireDue(timeoutQueue);
     }
     // D-015: one owner activity spans drain, dequeue, STM resume, runOne,
     // and status/ack/cleanup — no unowned dequeue gap.

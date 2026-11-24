@@ -166,6 +166,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/SparkPool$Spark",
       "ghcjvm/rts/SparkPrimopOps",
       "ghcjvm/rts/Delay",
+      "ghcjvm/rts/TimeoutOps",
       "ghcjvm/rts/MonotonicClock",
       "ghcjvm/rts/FdWaitOps",
       "ghcjvm/rts/NandResume",

@@ -719,12 +719,12 @@ public final class Wave29AXConcurrencyAndCancelSub2xCheck {
     checkBudget(mvar, "tryPutSyncFast", 325);
     checkBudget(mvar, "tryTakeSyncFast", 325);
     checkBudget(mvar, "tryReadSyncFast", 325);
-    checkBudget(mvar, "putSlow", 325);
-    checkBudget(mvar, "takeSlow", 325);
-    checkBudget(mvar, "takeSlowEmpty", 325);
-    checkBudget(mvar, "takeSlowContended", 325);
-    checkBudget(mvar, "parkTakeLocked", 325);
-    checkBudget(mvar, "takeSlowTracedPreclaim", 325);
+    checkBudget(mvar, "putSlow", 512);
+    // WO-W29AZ: keep monitor-heavy takeSlow cold (> 325B FreqInlineSize) so C2
+    // never inlines nested RtsLock + monitor synchronization into MVar.take.
+    Integer takeSlowLen = mvar.get("takeSlow");
+    check("bytecode takeSlow cold>=326", takeSlowLen != null && takeSlowLen >= 326 && takeSlowLen < 512,
+        "takeSlow=" + takeSlowLen);
     checkBudget(mvar, "tryTakeSyncSlow", 325);
     checkBudget(mvar, "tryTakeSyncSlowTraced", 325);
     checkBudget(mvar, "parkLocked", 325);

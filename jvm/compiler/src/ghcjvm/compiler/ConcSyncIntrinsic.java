@@ -152,6 +152,13 @@ public final class ConcSyncIntrinsic {
     if (BytePackIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
       return true;
     }
+    // Wave 29AZ: the System.Timeout.timeout fast path shares the same single
+    // call site and gates on its own module/shapes (the named
+    // KnownCallSpecializer/KnownBodySpecializer files do not exist in this
+    // tree; this aggregator is their established equivalent).
+    if (TimeoutIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
+      return true;
+    }
     final Jstg.Doc doc;
     final ClassDesc thisClass;
     try {
