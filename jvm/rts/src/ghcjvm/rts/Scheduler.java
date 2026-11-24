@@ -4265,9 +4265,9 @@ public final class Scheduler implements Waker {
    * no {@link AsyncReq}, no {@link java.util.ArrayDeque}, no {@link
    * OwnerActivity} open/close, one {@code refreshPollFlags}), or {@code
    * null} to run the exact slow path (any other {@code blockedOn} kind,
-   * LOST/NOT_INTERRUPTIBLE, masked, tracing, multi-cap, migration, custom
-   * harness, foreign/unparked sender, or an already-committed raise all
-   * fall through untouched).
+   * LOST/NOT_INTERRUPTIBLE, masked, tracing, cross-capability, migration,
+   * custom harness, foreign/unparked sender, or an already-committed raise
+   * all fall through untouched).
    *
    * <p>Entry filters mirror the slow path's delivery preconditions: the
    * target is live (checked by the caller), unmasked for its current wait
@@ -4284,11 +4284,19 @@ public final class Scheduler implements Waker {
    */
   private String tryThrowToDirectLocked(
       Capability c, AsyncHarness h, boolean onOwner, Fiber sender, Fiber target, HsException ex) {
+    // WO-W40-CATCH-P4: same-capability cooperative short-circuit. The gate
+    // admits any sender/target pair on ONE capability (structural
+    // {@code singleCap} or a shared {@code capId} on a multi-cap scheduler:
+    // {@code c} is already the target's capability and {@code onOwner} is its
+    // owner), with the cheapest structural probes first and the
+    // property/mask probes last. Cross-capability and complex cases decline
+    // to the exact slow path bit-for-bit. The single {@link RtsLock#LOCK}
+    // section is retained deliberately: run-queue appends and {@code capId}
+    // commits are only thread-confined under the lock (migration, foreign
+    // wakes), so a lock-free commit would race them.
     if (!onOwner
-        || !isFastRuntime()
-        || !AsyncHarness.isFastRuntime()
         || recordTrace
-        || !singleCap
+        || sender.capId != target.capId
         || pendingMigrationCount != 0
         || h != c.async
         || sender.scheduler != this
@@ -4297,6 +4305,8 @@ public final class Scheduler implements Waker {
         || target.raised != null
         || target.deferredAsync != null
         || target.hasPendingAsync()
+        || !isFastRuntime()
+        || !AsyncHarness.isFastRuntime()
         || !AsyncHarness.maskAllows(target)) {
       return null;
     }
@@ -4329,8 +4339,8 @@ public final class Scheduler implements Waker {
     // enqueues (OU-2). Mirrors the slow path's (wasBlocked ||
     // blockedOn == null) && !linkedPendingWake shape (wasBlocked is false
     // here, blockedOn is still null after the Stm.cancel above).
-    // Zero-alloc dispatch check: caps.size() == 1 here, so read the
-    // single capability's marker directly — isDispatchingFiber's
+    // Zero-alloc dispatch check: the gate proved sender and target share
+    // this capability, so read its marker directly — isDispatchingFiber's
     // enhanced-for allocates an ArrayList iterator per call.
     boolean linkedPendingWake =
         target.state == FiberState.BLOCKED || target.waitToken != null;
@@ -4357,7 +4367,7 @@ public final class Scheduler implements Waker {
       target.deferredLostToken = null;
       boolean linkedPendingWake =
           target.state == FiberState.BLOCKED || target.waitToken != null;
-      // Zero-alloc dispatch check: see Case A (caps.size() == 1 here).
+      // Zero-alloc dispatch check: see Case A (same capability per the gate).
       if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
         throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
       }
@@ -4411,12 +4421,18 @@ public final class Scheduler implements Waker {
    * Wakes every sender parked on a {@link ThrowToBlocker} for {@code target}.
    */
   public void ackThrowers(Fiber target, String ack) {
-    boolean allowUserFfi = isFastRuntime();
-    if (allowUserFfi
+    boolean fastRuntime = isFastRuntime();
+    if (fastRuntime
         && !throwToEverUsed
         && target.deferredAsync == null
         && !target.hasPendingAsync()
-        && throwToRequests.isEmpty()) {
+        && throwToRequests.isEmpty()
+        // WO-W40-CATCH-P4: generic Fiber.park with a ThrowToBlocker links a
+        // wait edge without passing through throwTo(), so throwToEverUsed
+        // stays false while the index is live. waiterCount is volatile, so
+        // this emptiness probe is lock-free; a live edge takes the locked
+        // drain below instead of stranding the sender.
+        && throwToWaitIndex.isEmpty()) {
       target.deferredLostToken = null;
       return;
     }
@@ -4487,7 +4503,7 @@ public final class Scheduler implements Waker {
       if (target.asyncHarness != null) {
         target.asyncHarness.noteDeath(target);
       }
-      if (!allowUserFfi && recordTrace) {
+      if (!fastRuntime && recordTrace) {
         trace.add("throwto-release " + target.id + " " + ack);
       }
     }

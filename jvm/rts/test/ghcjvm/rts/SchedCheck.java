@@ -142,9 +142,16 @@ public final class SchedCheck {
       bad.inAccelerator = false;
       s.shutdown();
       int after = nonDaemon();
+      // WO-W40-CATCH-P4: per-scheduler trace oracle. Under
+      // -Dghcjvm.fastRuntime=true the trace discards by design, so the
+      // shutdown line is never recorded; the handshake, incident, and
+      // thread-parity semantics still hold and the log stays empty.
+      boolean fast = !s.recordsTrace();
+      boolean traceOk =
+          fast ? s.trace.isEmpty() : s.trace.get(s.trace.size() - 1).equals("shutdown");
       check(
           "safepoint/shutdown caps=" + caps,
-          ok && incident && before == after && s.trace.get(s.trace.size() - 1).equals("shutdown"),
+          ok && incident && before == after && traceOk,
           "ok=" + ok + " incident=" + incident + " threads " + before + "->" + after);
     }
     for (int i = 0; i < 6; i++) {

@@ -63,6 +63,7 @@ public final class Wave8ThrowToCheck {
     genericFiberParkIndexesAndWakes();
     directPinClearBlockForAsync();
     doneWaiterDeathAndShutdownClearsPointer();
+    sameCapDirectOnMultiCap();
     scalingRegression();
     System.out.println("wave8-throwto " + checks + " checks failures " + FAILURES.size());
     if (!FAILURES.isEmpty()) {
@@ -271,6 +272,89 @@ public final class Wave8ThrowToCheck {
     }
   }
 
+  /**
+   * WO-W40-CATCH-P4: same-capability cooperative short-circuit on a multi-cap
+   * scheduler. A sender/target pair sharing cap 1 with the owner bound
+   * delivers synchronously with zero {@link AsyncReq} allocation: the owning
+   * harness records no {@code lastRaised}, the sender never parks, and the
+   * wait index stays empty. Cross-capability still declines to the exact slow
+   * path ({@code "blocked"} with the sender parked). Pre-P4 the multi-cap
+   * pair below declined (harness recorded); single-cap behavior is unchanged.
+   */
+  private static void sameCapDirectOnMultiCap() {
+    // The direct short-circuit is a fast-mode optimization by design: slow
+    // mode keeps the harness record for test observability. Branch the
+    // record assertions on the same live gates the delivery path uses.
+    boolean fast = Scheduler.isFastRuntime() && AsyncHarness.isFastRuntime();
+    Scheduler s = new Scheduler(2);
+    s.bindCarrier(1);
+    try {
+      // Unblocked leg: running/ready unmasked target on the shared capability.
+      Fiber target = s.newFiber(1);
+      Fiber sender = s.newFiber(1);
+      clearRunq(s, 0);
+      clearRunq(s, 1);
+      target.mask = Abi.UNMASKED;
+      HsException payload = ex("wo-w40-samecap");
+      String ack = s.throwTo(sender, target, payload);
+      check("samecap: delivered synchronously", "delivered".equals(ack), "ack=" + ack);
+      check("samecap: raise committed", target.deliveringAsync && target.raised == payload,
+          "raised=" + target.raised);
+      check("samecap: sender never parked",
+          sender.blockedOn == null && sender.state != FiberState.BLOCKED,
+          "blockedOn=" + sender.blockedOn + " state=" + sender.state);
+      if (fast) {
+        check("samecap: zero-alloc direct (no harness record)",
+            s.caps.get(1).async.lastRaised() == null,
+            "last=" + s.caps.get(1).async.lastRaised());
+      } else {
+        check("samecap: slow mode keeps harness record",
+            s.caps.get(1).async.lastRaised() != null,
+            "no slow-path record");
+      }
+      check("samecap: index untouched", s.throwToWaitIndex.isEmpty(),
+          "size=" + s.throwToWaitIndex.size());
+      // MVar-blocked leg: interruptible park on the shared capability.
+      MVar m = new MVar();
+      Fiber parked = s.newFiber(1);
+      parked.next = ContinueResume.frame();
+      clearRunq(s, 0);
+      clearRunq(s, 1);
+      check("samecap: take parks", m.take(parked) == Abi.BLOCK, "no park");
+      Fiber sender2 = s.newFiber(1);
+      clearRunq(s, 0);
+      clearRunq(s, 1);
+      HsException payload2 = ex("wo-w40-samecap-mvar");
+      String ack2 = s.throwTo(sender2, parked, payload2);
+      check("samecap: mvar delivered", "delivered".equals(ack2), "ack=" + ack2);
+      check("samecap: mvar raise committed", parked.deliveringAsync && parked.raised == payload2,
+          "raised=" + parked.raised);
+      check("samecap: mvar waiter unlinked", m.waiters() == 0, "waiters=" + m.waiters());
+      if (fast) {
+        check("samecap: mvar still zero-alloc direct",
+            s.caps.get(1).async.lastRaised() == null,
+            "last=" + s.caps.get(1).async.lastRaised());
+      }
+      // Cross-capability declines to the exact slow path bit-for-bit.
+      Fiber far = s.newFiber(0);
+      Fiber sender3 = s.newFiber(1);
+      clearRunq(s, 0);
+      clearRunq(s, 1);
+      far.mask = Abi.UNMASKED;
+      String ack3 = s.throwTo(sender3, far, ex("wo-w40-far"));
+      check("samecap: cross-cap declines to slow path", "blocked".equals(ack3), "ack=" + ack3);
+      check("samecap: cross-cap sender parked",
+          sender3.blockedOn instanceof ThrowToBlocker,
+          "blockedOn=" + sender3.blockedOn);
+      s.releaseThrowToSender(sender3, far, "samecap-test");
+      check("samecap: cross-cap sender released",
+          sender3.blockedOn == null && sender3.state == FiberState.READY,
+          "blockedOn=" + sender3.blockedOn + " state=" + sender3.state);
+    } finally {
+      s.unbindCarrier(1);
+    }
+  }
+
   /** (+) Synchronous raise releases the sender with a RAISED claim. */
   private static void raiseReleasesSender() {
     Scheduler s = new Scheduler(1);
@@ -363,8 +447,12 @@ public final class Wave8ThrowToCheck {
   private static void noFfiTraceParity() {
     String saved = System.getProperty("ghcjvm.allowUserFfi");
     System.setProperty("ghcjvm.allowUserFfi", new String("false"));
+    // WO-W40-CATCH-P4: per-scheduler trace oracle (immune to harness
+    // class-load order, unlike the static fast flags): under
+    // -Dghcjvm.fastRuntime=true this scheduler discards tracing by design.
     try {
       Scheduler s = new Scheduler(1);
+      boolean fast = !s.recordsTrace();
       s.bindCarrier(0);
       try {
         Fiber target = s.newFiber(0);
@@ -376,12 +464,23 @@ public final class Wave8ThrowToCheck {
           target.state = FiberState.DONE;
         }
         s.ackThrowers(target, "dead");
-        String want = "throwto-release " + target.id + " dead";
-        boolean found;
-        synchronized (RtsLock.LOCK) {
-          found = s.trace.contains(want);
+        if (fast) {
+          // Fast runtime discards tracing by design (recordTrace false with
+          // a discarding trace list), so the release line is never recorded;
+          // the death must still release the waiter, exactly like the
+          // allowUserFfi leg below.
+          check("trace: fast mode trace stays empty", s.trace.size() == 0,
+              "size=" + s.trace.size());
+          check("trace: fast mode still releases the waiter", sender.blockedOn == null,
+              "blockedOn=" + sender.blockedOn);
+        } else {
+          String want = "throwto-release " + target.id + " dead";
+          boolean found;
+          synchronized (RtsLock.LOCK) {
+            found = s.trace.contains(want);
+          }
+          check("trace: release line present", found, "trace=" + s.trace);
         }
-        check("trace: release line present", found, "trace=" + s.trace);
       } finally {
         s.unbindCarrier(0);
       }

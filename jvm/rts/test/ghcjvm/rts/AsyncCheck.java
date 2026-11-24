@@ -115,10 +115,20 @@ public final class AsyncCheck {
         h.throwTo(f, new HsException(HsException.USER, null), "d");
       }
       h.noteDeath(f);
-      check(
-          "death n=" + n + " pending recorded",
-          h.events().get(h.events().size() - 1).contains("pending=" + n),
-          h.events().toString());
+      if (AsyncHarness.isFastRuntime()) {
+        // Fast runtime skips the event string by design (no allocation, see
+        // noteDeath); the death still observes the same pending count, so
+        // assert the semantic content plus the designed empty event log.
+        check(
+            "death n=" + n + " pending recorded",
+            h.events().isEmpty() && f.pendingAsyncCount() == n,
+            "events=" + h.events() + " pending=" + f.pendingAsyncCount());
+      } else {
+        check(
+            "death n=" + n + " pending recorded",
+            h.events().get(h.events().size() - 1).contains("pending=" + n),
+            h.events().toString());
+      }
     }
     // Mask restore frame preserves prior mask across async unwind.
     for (int prior = 0; prior <= 2; prior++) {
