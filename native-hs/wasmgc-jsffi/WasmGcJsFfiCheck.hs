@@ -1209,6 +1209,72 @@ fixtureF7 =
     , wmElems = []
     }
 
+-- | Fixture F8: cyclic JS object graphs, arrays and closures through
+-- the zero-table boundary.  Self-referential objects (@{ v, self }@),
+-- JS arrays (including a nested array element) and JS closures are
+-- created by snippets, cross as @(ref null extern)@, survive a stint
+-- inside the @$JSValBox@ ADT struct, and read back intact — JS
+-- identity (@===@) included — with no handle table and no finalizers.
+fixtureF8 :: Either String LowerResult
+fixtureF8 = do
+  let cfg = LowerConfig AsyncJspi True
+      mkSelf = JsImportDecl "hsMkSelf"
+        "(() => { const o = { v: $1 }; o.self = o; return o; })()" JsUnsafe
+        [JT_Int] (JT_IO JT_JSVal)
+      getSelf = JsImportDecl "hsGetSelf" "$1.self" JsUnsafe
+        [JT_JSVal] (JT_IO JT_JSVal)
+      getV = JsImportDecl "hsGetV" "$1.v | 0" JsUnsafe
+        [JT_JSVal] (JT_IO JT_Int)
+      mkArr = JsImportDecl "hsMkArr" "[$1, $1 + 1, [$1]]" JsUnsafe
+        [JT_Int] (JT_IO JT_JSVal)
+      arrLen = JsImportDecl "hsArrLen" "$1.length | 0" JsUnsafe
+        [JT_JSVal] (JT_IO JT_Int)
+      arrGet = JsImportDecl "hsArrGet" "$1[$2]" JsUnsafe
+        [JT_JSVal, JT_Int] (JT_IO JT_JSVal)
+      arrGetI = JsImportDecl "hsArrGetI" "$1[$2] | 0" JsUnsafe
+        [JT_JSVal, JT_Int] (JT_IO JT_Int)
+      mkAdder = JsImportDecl "hsMkAdder" "((k) => (x) => x + k)($1)" JsUnsafe
+        [JT_Int] (JT_IO JT_JSVal)
+      callFn = JsImportDecl "hsCallFn" "$1($2)" JsUnsafe
+        [JT_JSVal, JT_Int] (JT_IO JT_Int)
+      imps = [mkSelf, getSelf, getV, mkArr, arrLen, arrGet, arrGetI, mkAdder, callFn]
+  lay <- previewLayout cfg imps
+  box <- maybe (Left "no box index") Right (tlBoxIdx lay)
+  let ext = extT True
+      mkSelfW = HsFunc "mkSelfW" (FuncType [VT_I32] [ext])
+        [I_LocalGet 0, I_Call 0]
+      selfOfSelfW = HsFunc "selfOfSelfW" (FuncType [ext] [ext])
+        [I_LocalGet 0, I_Call 1, I_Call 1]
+      valOfW = HsFunc "valOfW" (FuncType [ext] [VT_I32])
+        [I_LocalGet 0, I_Call 2]
+      boxSelfW = HsFunc "boxSelfW" (FuncType [ext] [ext])
+        [I_LocalGet 0, I_StructNew box, I_StructGet box 0]
+      mkArrW = HsFunc "mkArrW" (FuncType [VT_I32] [ext])
+        [I_LocalGet 0, I_Call 3]
+      arrLenW = HsFunc "arrLenW" (FuncType [ext] [VT_I32])
+        [I_LocalGet 0, I_Call 4]
+      arrGetW = HsFunc "arrGetW" (FuncType [ext, VT_I32] [ext])
+        [I_LocalGet 0, I_LocalGet 1, I_Call 5]
+      arrGetIW = HsFunc "arrGetIW" (FuncType [ext, VT_I32] [VT_I32])
+        [I_LocalGet 0, I_LocalGet 1, I_Call 6]
+      mkAdderW = HsFunc "mkAdderW" (FuncType [VT_I32] [ext])
+        [I_LocalGet 0, I_Call 7]
+      callFnW = HsFunc "callFnW" (FuncType [ext, VT_I32] [VT_I32])
+        [I_LocalGet 0, I_LocalGet 1, I_Call 8]
+      defs =
+        [ (JsExportDecl "mkSelfW" "mkSelfW" [JT_Int] (JT_IO JT_JSVal), mkSelfW)
+        , (JsExportDecl "selfOfSelfW" "selfOfSelfW" [JT_JSVal] (JT_IO JT_JSVal), selfOfSelfW)
+        , (JsExportDecl "valOfW" "valOfW" [JT_JSVal] (JT_IO JT_Int), valOfW)
+        , (JsExportDecl "boxSelfW" "boxSelfW" [JT_JSVal] (JT_IO JT_JSVal), boxSelfW)
+        , (JsExportDecl "mkArrW" "mkArrW" [JT_Int] (JT_IO JT_JSVal), mkArrW)
+        , (JsExportDecl "arrLenW" "arrLenW" [JT_JSVal] (JT_IO JT_Int), arrLenW)
+        , (JsExportDecl "arrGetW" "arrGetW" [JT_JSVal, JT_Int] (JT_IO JT_JSVal), arrGetW)
+        , (JsExportDecl "arrGetIW" "arrGetIW" [JT_JSVal, JT_Int] (JT_IO JT_Int), arrGetIW)
+        , (JsExportDecl "mkAdderW" "mkAdderW" [JT_Int] (JT_IO JT_JSVal), mkAdderW)
+        , (JsExportDecl "callFnW" "callFnW" [JT_JSVal, JT_Int] (JT_IO JT_Int), callFnW)
+        ]
+  lowerModule cfg imps defs []
+
 -- | Write @<dir>/<stem>.wasm@ + @<dir>/<stem>.mjs@ for a lowered job
 -- with the manifest digest filled in.
 writeFixture :: FilePath -> String -> MjsOptions -> LowerResult -> IO B.ByteString
@@ -1352,6 +1418,25 @@ sectionFixtureStructure ref = do
       checkEq ref "F6 mjs promise snippet"
         True ("Promise.resolve((a1) + 1)" `isInfixOf` f6mjs)
       checkEq ref "F6 mjs cont driver" True ("driveCont" `isInfixOf` f6mjs)
+  -- F8: nine jsffi imports plus ten builtins; ten defined wrappers.
+  case fixtureF8 of
+    Left err -> check ref ("F8 lowers: " ++ err) False
+    Right lr -> do
+      let m = lrModule lr
+      checkEq ref "F8 import names"
+        (["hsMkSelf", "hsGetSelf", "hsGetV", "hsMkArr", "hsArrLen",
+          "hsArrGet", "hsArrGetI", "hsMkAdder", "hsCallFn"]
+          ++ map builtinFieldName jsStringBuiltins)
+        (map wiName (wmImports m))
+      checkEq ref "F8 import count" 19 (length (wmImports m))
+      checkEq ref "F8 export count" 10 (length (lrExports lr))
+      checkEq ref "F8 export indices" [19 .. 28]
+        (map jebFuncIdx (lrExports lr))
+      checkEq ref "F8 box idx" (Just 1) (tlBoxIdx (lrLayout lr))
+      _ <- expectRight ref "F8 verifies" (verifyWasmModule m)
+      _ <- expectRight ref "F8 bytes verify" (verifyWasmGcBytes (writeWasm m))
+      checkEq ref "F8 re-emission byte-identical"
+        (writeWasm m) (writeWasm m)
   return ()
 
 -- ---------------------------------------------------------------------------
@@ -1640,6 +1725,51 @@ sectionLiveNode ref tmp = do
         diskMjs <- readFile (dir </> stem <.> "mjs")
         checkEq ref ("disk mjs digest " ++ stem)
           True (emitManifest diskBytes `isInfixOf` diskMjs)
+  -- F8: cyclic graphs, arrays and closures live through the boundary.
+  case fixtureF8 of
+    Left err -> check ref ("F8 lowers: " ++ err) False
+    Right lr -> do
+      _ <- expectRight ref "F8 verifies" (verifyWasmModule (lrModule lr))
+      _ <- expectRight ref "F8 bytes verify" (verifyWasmGcBytes (writeWasm (lrModule lr)))
+      _ <- writeFixture dir "f8" defaultMjsOptions lr
+      writeFile (dir </> "f8check.mjs") $ unlines
+        [ "import { instantiate } from './f8.mjs';"
+        , "const { instance } = await instantiate();"
+        , "const eq = (a, b, tag) => { if (!Object.is(a, b)) { console.log('MISMATCH ' + tag + ': ' + a + ' vs ' + b); process.exitCode = 1; } };"
+        , "const p = instance.exports.mkSelfW(41);"
+        , "console.log('cyclic-type=' + (typeof p));"
+        , "eq(instance.exports.valOfW(p), 41, 'cyclic-val');"
+        , "const s = instance.exports.selfOfSelfW(p);"
+        , "console.log('cyclic-ident=' + (s === p)); eq(s === p, true, 'cyclic-ident');"
+        , "eq(instance.exports.valOfW(s), 41, 'cyclic-val-indirect');"
+        , "const b = instance.exports.boxSelfW(p);"
+        , "console.log('box-ident=' + (b === p)); eq(b === p, true, 'box-ident');"
+        , "eq(instance.exports.selfOfSelfW(b) === b, true, 'cyclic-after-box');"
+        , "const arr = instance.exports.mkArrW(7);"
+        , "eq(instance.exports.arrLenW(arr), 3, 'arr-len');"
+        , "eq(instance.exports.arrGetIW(arr, 0), 7, 'arr-0');"
+        , "eq(instance.exports.arrGetIW(arr, 1), 8, 'arr-1');"
+        , "const nested = instance.exports.arrGetW(arr, 2);"
+        , "eq(instance.exports.arrLenW(nested), 1, 'nested-len');"
+        , "eq(instance.exports.arrGetIW(nested, 0), 7, 'nested-0');"
+        , "const add5 = instance.exports.mkAdderW(5);"
+        , "console.log('closure-type=' + (typeof add5));"
+        , "eq(instance.exports.callFnW(add5, 37), 42, 'closure-call');"
+        , "for (let i = 0; i < 2; i++) { global.gc(); await new Promise(r => setTimeout(r, 0)); }"
+        , "eq(instance.exports.selfOfSelfW(p) === p, true, 'cyclic-after-gc');"
+        , "eq(instance.exports.callFnW(add5, 1), 6, 'closure-after-gc');"
+        , "console.log('F8-OK');"
+        ]
+      runNode ref "F8 cyclic+arrays+closures" node
+        ["--expose-gc", dir </> "f8check.mjs"]
+        [ "cyclic-type=object", "cyclic-ident=true", "box-ident=true"
+        , "closure-type=function", "F8-OK"
+        ]
+      diskBytes <- B.readFile (dir </> "f8" <.> "wasm")
+      _ <- expectRight ref "disk re-verify f8" (verifyWasmGcBytes diskBytes)
+      diskMjs <- readFile (dir </> "f8" <.> "mjs")
+      checkEq ref "disk mjs digest f8"
+        True (emitManifest diskBytes `isInfixOf` diskMjs)
   return ()
 
 -- ---------------------------------------------------------------------------
