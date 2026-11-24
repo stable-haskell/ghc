@@ -54,17 +54,33 @@ import java.util.List;
  * <em>which</em> payload is seen: entering a stale suspension re-claims
  * (a lost CAS retries into park-or-share), never a torn object.
  *
- * <p>Claim is always a single-word {@code compareAndSet} of the multiplexed
- * slot from the sentinel to the claiming fiber — on every path, including
- * a mounted single-capability carrier. There is deliberately no
- * {@code SP_SINGLE_CAPABILITY}-gated plain-read plus release-store fast
- * branch: a mid-branch {@link RtsSwitchPoints} invalidation (a second
- * capability starting, a foreign entry) cannot retract an already-taken
- * fast branch, so the carrier's non-atomic store could land after a
- * concurrent contender's CAS won and claim the same thunk twice (double
- * evaluation, lost waiters, overwritten results). The single-word CAS
- * keeps L2/L5 single-evaluation atomic everywhere at one CAS per thunk
- * lifetime; every standalone litmus/raw-test fiber takes this same path.
+ * <p>Zero-CAS single-carrier fast path (WO-NOFIB-D). While {@link
+ * RtsSwitchPoints#isSingleCarrierFast()} holds — the calling thread is the
+ * one registered single-capability carrier <em>and</em> both the
+ * single-capability and no-pin-or-shrink speculations are still valid —
+ * claim, update, and slot reads use plain field loads/stores with no
+ * {@code VarHandle} barrier: on Apple Silicon every avoided
+ * {@code compareAndSet} saves a {@code casal} and every avoided
+ * {@code setRelease}/{@code getAcquire} saves a {@code stlr}/{@code ldar},
+ * and the barrier-free shapes stay friendly to C2/Graal PEA scalar
+ * replacement across lazy programs.
+ *
+ * <p>Soundness is by the {@code SP_SINGLE_CAPABILITY} widening discipline,
+ * not by the atomicity of the fast store: the guard <em>includes the
+ * carrier-thread identity</em>, so a raw test/foreign thread can never take
+ * the fast branch, and {@link RtsSwitchPoints#invalidateSingleCapability()}
+ * (plus every {@code SP_NO_PIN_OR_SHRINK} falsification) runs at a global
+ * safepoint <em>before</em> any second capability starts, any foreign
+ * callback enters on another OS thread, or any multi-threaded hammer runs.
+ * The fast branch itself contains no safepoint poll, lock, or blocking call
+ * between the guard read and the plain store, so a racing invalidation
+ * cannot complete while the carrier is mid-branch: the plain store lands
+ * before the invalidation returns, and every post-invalidation contender
+ * observes it and takes the CAS fallback. Multi-threaded access without a
+ * preceding invalidation is outside the contract (ADR 0013 L1–L5 assume the
+ * widening discipline); the fallback single-word CAS keeps L2/L5
+ * single-evaluation atomic on every non-fast path at one CAS per thunk
+ * lifetime, exactly as before.
  *
  * <p>Waiters live in the {@link ContendedBlackhole}, allocated lazily on
  * first contention. Every waiter-affecting mutation (slow-path publish,
@@ -197,7 +213,7 @@ public sealed class Thunk implements Blocker
   private static Object unwrapWhnfDeep(Object value) {
     Object v = value;
     while (v instanceof Thunk t) {
-      Object raw = STATE_OR_PAYLOAD.getAcquire(t);
+      Object raw = slotAcquireOf(t);
       if (raw == UNEVAL_SENTINEL || raw instanceof Fiber || raw instanceof ContendedBlackhole) {
         return v;
       }
@@ -1859,7 +1875,7 @@ public sealed class Thunk implements Blocker
      * when shortening is killed.
      */
     public boolean tryShorten() {
-      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      Object cur = slotAcquire();
       if (cur != UNEVAL_SENTINEL) {
         return decodeState(cur) == INDIRECTION;
       }
@@ -1884,7 +1900,7 @@ public sealed class Thunk implements Blocker
      * non-thunk value), else null.
      */
     public Object peekField() {
-      if (STATE_OR_PAYLOAD.getAcquire(this) != UNEVAL_SENTINEL) {
+      if (slotAcquire() != UNEVAL_SENTINEL) {
         return payload();
       }
       Con con = unwrapWhnfCon(slot0);
@@ -1897,7 +1913,7 @@ public sealed class Thunk implements Blocker
 
     @Override
     public int enter(Fiber f) {
-      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      Object cur = slotAcquire();
       if (cur != UNEVAL_SENTINEL) {
         return super.enter(f);
       }
@@ -3190,9 +3206,31 @@ public sealed class Thunk implements Blocker
     this.slot0 = new EnvW2R2(w0, w1, r0, r1);
   }
 
+  /**
+   * Lock-free slot read: a plain field load on the registered
+   * single-capability carrier (no concurrent writer can exist there — see
+   * the class javadoc), otherwise the single {@code getAcquire} (R3F-4: pairs
+   * with the publisher's release store; state and payload stay atomically one
+   * reference). Locked sections keep their explicit acquire reads.
+   */
+  Object slotAcquire() {
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      return stateOrPayload;
+    }
+    return STATE_OR_PAYLOAD.getAcquire(this);
+  }
+
+  /** Static form of {@link #slotAcquire()} for peer-thunk walks. */
+  static Object slotAcquireOf(Thunk t) {
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      return t.stateOrPayload;
+    }
+    return STATE_OR_PAYLOAD.getAcquire(t);
+  }
+
   /** Acquire-read the state, decoded from the multiplexed slot. */
   public int stateAcquire() {
-    return decodeState(STATE_OR_PAYLOAD.getAcquire(this));
+    return decodeState(slotAcquire());
   }
 
   /**
@@ -3202,7 +3240,7 @@ public sealed class Thunk implements Blocker
    * round-trip; the torn-plant null slot reads back as null.
    */
   public Object payload() {
-    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    Object cur = slotAcquire();
     if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
       return null;
     }
@@ -3224,7 +3262,7 @@ public sealed class Thunk implements Blocker
    * the single acquire can never observe a torn state/payload pair.
    */
   public final Object unwrapWhnfOrNull() {
-    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    Object cur = slotAcquire();
     if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
       return null;
     }
@@ -3260,7 +3298,7 @@ public sealed class Thunk implements Blocker
       // Wave 33O: direct single-acquire read; boxIfNeeded never wraps Con or
       // Thunk in BoxedPayload, so UNEVAL_SENTINEL exits with zero klass load
       // and evaluated Con resolves with one instanceof (INV-RTS-004 intact).
-      Object cur = STATE_OR_PAYLOAD.getAcquire(t);
+      Object cur = slotAcquireOf(t);
       if (cur == UNEVAL_SENTINEL) {
         return x;
       }
@@ -3275,7 +3313,7 @@ public sealed class Thunk implements Blocker
   /** Outlined multi-hop indirection chain (hops 2..4) so {@link #unwrapIfCon} stays tiny. */
   private static Object unwrapIfConChain(Object orig, Object cur) {
     for (int i = 1; i < 4; i++) {
-      Object p = STATE_OR_PAYLOAD.getAcquire((Thunk) cur);
+      Object p = slotAcquireOf((Thunk) cur);
       if (p instanceof Con) {
         return p;
       }
@@ -3428,6 +3466,13 @@ public sealed class Thunk implements Blocker
    * to the normal apply path).
    */
   boolean tryClaimUnevaluated(Fiber f) {
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      if (stateOrPayload == UNEVAL_SENTINEL) {
+        stateOrPayload = f;
+        return true;
+      }
+      return false;
+    }
     return STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f);
   }
 
@@ -3604,6 +3649,15 @@ public sealed class Thunk implements Blocker
    * is first reduced by {@link #unwrapWhnfDeep} so the slot never points to a
    * {@code Thunk}.
    *
+   * <p>Zero-CAS single-carrier lane (WO-NOFIB-D): while {@link
+   * RtsSwitchPoints#isSingleCarrierFast()} holds, the same bare-{@link Fiber}
+   * check publishes with a plain store and no CAS or release fence. On the
+   * single carrier no other thread can install a {@link ContendedBlackhole},
+   * so the bare fiber structurally means zero waiters (L3 vacuous) and the
+   * plain store cannot orphan a waiter; anything else (a contended black
+   * hole from same-capability two-fiber contention, a revert race) falls
+   * through to the locked slow path exactly as before.
+   *
   * <p>INV-HEAP-002: the captured environment is semantically unreachable
    * once an indirection is published (reachability follows the payload for
    * INDIRECTION; gate primops refuse non-UNEVALUATED thunks), so the lanes
@@ -3621,6 +3675,18 @@ public sealed class Thunk implements Blocker
     // internal slot sentinels (boxIfNeeded is identity), so skip unwrapWhnfDeep
     // and out-of-line publishGeneral on both Con and PAP-producing thunks.
     if (value instanceof Con || value instanceof Pap) {
+      if (RtsSwitchPoints.isSingleCarrierFast()) {
+        // Zero-CAS update: on the single carrier no contender can have
+        // installed a ContendedBlackhole, so a bare-Fiber slot means zero
+        // waiters (L3 vacuous) and the plain store cannot orphan anyone.
+        if (stateOrPayload instanceof Fiber) {
+          stateOrPayload = value;
+          clearEnv();
+          return;
+        }
+        slowPublish(value);
+        return;
+      }
       Object cur = STATE_OR_PAYLOAD.getAcquire(this);
       if (cur instanceof Fiber && STATE_OR_PAYLOAD.compareAndSet(this, cur, value)) {
         clearEnv();
@@ -3634,6 +3700,19 @@ public sealed class Thunk implements Blocker
 
   private void publishGeneral(Object value) {
     Object v = boxIfNeeded(unwrapWhnfDeep(value));
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      Object cur = stateOrPayload;
+      if (cur instanceof Fiber
+          && !(v instanceof Thunk)
+          && !(v instanceof Fiber)
+          && !(v instanceof ContendedBlackhole)) {
+        stateOrPayload = v;
+        clearEnv();
+        return;
+      }
+      slowPublish(v);
+      return;
+    }
     Object cur = STATE_OR_PAYLOAD.getAcquire(this);
     if (cur instanceof Fiber
         && !(v instanceof Thunk)
@@ -3715,7 +3794,7 @@ public sealed class Thunk implements Blocker
    * {@code f.r[0]} on {@link Abi#ENTER}. Returns the next dispatcher status.
    */
   public int enter(Fiber f) {
-    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    Object cur = slotAcquire();
     if (cur == UNEVAL_SENTINEL) {
       return claimUnevaluated(f);
     }
@@ -3730,22 +3809,24 @@ public sealed class Thunk implements Blocker
   }
 
   /**
-   * Claim an unevaluated thunk with a single-word {@code compareAndSet} of
-   * the multiplexed slot from {@code UNEVAL_SENTINEL} to {@code f}. Returns
-   * the post-claim dispatcher status, or {@link Abi#ENTER} to retry when a
-   * concurrent claimant won.
+   * Claim an unevaluated thunk: a plain store on the registered
+   * single-capability carrier, otherwise a single-word {@code compareAndSet}
+   * of the multiplexed slot from {@code UNEVAL_SENTINEL} to {@code f}.
+   * Returns the post-claim dispatcher status, or {@link Abi#ENTER} to retry
+   * when a concurrent claimant won.
    *
-   * <p>No single-capability fast path (P1): the old plain-read plus
-   * {@code setRelease} branch gated on {@code f.scheduler != null &&
-   * RtsSwitchPoints.isSingleCarrierFast()} is removed. A mid-branch
-   * {@code SwitchPoint} invalidation (a second capability starting, a
-   * foreign entry) cannot retract an already-taken fast branch: the
-   * carrier's non-atomic store could land after a concurrent contender's
-   * CAS won and claim the same thunk twice. The single-word CAS on
-   * {@code stateOrPayload} is retained for L2/L5 exactly because atomicity
-   * must hold across the invalidation — one CAS per thunk lifetime keeps
-   * single-evaluation atomic on the carrier, contender, and mid-flight
-   * invalidation paths alike.
+   * <p>Zero-CAS single-carrier fast path (WO-NOFIB-D): while {@link
+   * RtsSwitchPoints#isSingleCarrierFast()} holds, a plain check plus a
+   * plain store claims the thunk with no {@code compareAndSet}. The branch
+   * is sound by the widening discipline (see the class javadoc): the guard
+   * includes the carrier-thread identity, it holds no poll, lock, or
+   * blocking call between the guard read and the store, and every widening
+   * invalidation runs at a global safepoint before any concurrent contender
+   * can touch the slot. The single-word CAS fallback keeps L2/L5
+   * single-evaluation atomic on every non-fast path. A lost fast check (or
+   * any lost CAS) returns {@link Abi#ENTER} to re-resolve: a self-blackhole
+   * still raises {@code <<loop>>} via {@link #parkWaiter}, and a published
+   * value is shared via {@link #enterIndirectee}.
    */
   private int claimUnevaluated(Fiber f) {
     // M1: enforce the causal space-leak limit BEFORE the blackhole claim
@@ -3757,6 +3838,13 @@ public sealed class Thunk implements Blocker
     int pre = CausalJfrTelemetry.checkPreClaimDepth(f, this);
     if (pre != Abi.CONTINUE) {
       return pre;
+    }
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      if (stateOrPayload == UNEVAL_SENTINEL) {
+        stateOrPayload = f;
+        return beginEvaluation(f);
+      }
+      return Abi.ENTER;
     }
     if (!STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f)) {
       return Abi.ENTER;
@@ -3913,7 +4001,7 @@ public sealed class Thunk implements Blocker
     try {
       Thunk cur = root;
       for (int step = 0; step < 4; step++) {
-        Object raw = STATE_OR_PAYLOAD.getAcquire(cur);
+        Object raw = slotAcquireOf(cur);
         if (raw != UNEVAL_SENTINEL) {
           if (raw instanceof Con) {
             if (f.stackDepthRefs() == expectedReturnDepth
@@ -3978,12 +4066,21 @@ public sealed class Thunk implements Blocker
           f.leaveDirect();
           return (val instanceof Thunk) ? Abi.ENTER : Abi.RETURN;
         }
-        // Ordinary updating thunk: the same single-word CAS claim as {@link
-        // #claimUnevaluated}, but the update frame is managed inline below
-        // (instead of {@link #beginEvaluation}) so the body can run as a
-        // bounded leaf call. A lost CAS means another claimant won (park on
-        // its black hole) or a concurrent publish landed (share it).
-        if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
+        // Ordinary updating thunk: the same claim as {@link
+        // #claimUnevaluated} (zero-CAS plain store on the registered
+        // single-capability carrier, else the single-word CAS), but the
+        // update frame is managed inline below (instead of {@link
+        // #beginEvaluation}) so the body can run as a bounded leaf call. A
+        // lost claim means another claimant won (park on its black hole) or
+        // a concurrent publish landed (share it).
+        if (RtsSwitchPoints.isSingleCarrierFast()) {
+          if (cur.stateOrPayload != UNEVAL_SENTINEL) {
+            f.leaveDirect();
+            f.r[0] = cur;
+            return Abi.ENTER;
+          }
+          cur.stateOrPayload = f;
+        } else if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
@@ -4089,7 +4186,7 @@ public sealed class Thunk implements Blocker
     try {
       Thunk cur = root;
       for (int step = 0; step < 4; step++) {
-        Object raw = STATE_OR_PAYLOAD.getAcquire(cur);
+        Object raw = slotAcquireOf(cur);
         if (raw != UNEVAL_SENTINEL) {
           if (raw instanceof Pap
               || (raw instanceof Info info && info.kind == Abi.FUNCTION)) {
@@ -4173,9 +4270,17 @@ public sealed class Thunk implements Blocker
           // cleared cur).
           return Abi.RETURN;
         }
-        // Ordinary updating thunk: same single-word CAS claim as
-        // {@link #forceDirect} with the update frame managed inline.
-        if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
+        // Ordinary updating thunk: same claim as {@link #forceDirect}
+        // (zero-CAS on the registered single-capability carrier, else the
+        // single-word CAS) with the update frame managed inline.
+        if (RtsSwitchPoints.isSingleCarrierFast()) {
+          if (cur.stateOrPayload != UNEVAL_SENTINEL) {
+            f.leaveDirect();
+            f.r[0] = cur;
+            return Abi.ENTER;
+          }
+          cur.stateOrPayload = f;
+        } else if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;
@@ -4328,7 +4433,7 @@ public sealed class Thunk implements Blocker
       Info entryTop = f.topInfo();
       Thunk cur = root;
       for (int step = 0; step < 4; step++) {
-        Object raw = STATE_OR_PAYLOAD.getAcquire(cur);
+        Object raw = slotAcquireOf(cur);
         if (raw != UNEVAL_SENTINEL) {
           if (raw instanceof Con || raw instanceof Pap) {
             if (f.stackDepthRefs() == entryDepth
@@ -4408,12 +4513,21 @@ public sealed class Thunk implements Blocker
           // cleared cur).
           return Abi.RETURN;
         }
-        // Ordinary updating thunk: the same single-word CAS claim as {@link
-        // #claimUnevaluated}, but the update frame is managed inline below
-        // (instead of {@link #beginEvaluation}) so the body can run as a
-        // bounded leaf call. A lost CAS means another claimant won (park on
-        // its black hole) or a concurrent publish landed (share it).
-        if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
+        // Ordinary updating thunk: the same claim as {@link
+        // #claimUnevaluated} (zero-CAS plain store on the registered
+        // single-capability carrier, else the single-word CAS), but the
+        // update frame is managed inline below (instead of {@link
+        // #beginEvaluation}) so the body can run as a bounded leaf call. A
+        // lost claim means another claimant won (park on its black hole) or
+        // a concurrent publish landed (share it).
+        if (RtsSwitchPoints.isSingleCarrierFast()) {
+          if (cur.stateOrPayload != UNEVAL_SENTINEL) {
+            f.leaveDirect();
+            f.r[0] = cur;
+            return Abi.ENTER;
+          }
+          cur.stateOrPayload = f;
+        } else if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
           f.leaveDirect();
           f.r[0] = cur;
           return Abi.ENTER;

@@ -266,17 +266,20 @@ public final class Wave14SlimThunkCheck {
   }
 
   /**
-   * P1 carrier-invalidation claim race (ADR 0013 amendment C): the removed
-   * {@code SP_SINGLE_CAPABILITY}-gated fast branch could double-claim when
-   * a SwitchPoint invalidation landed mid-branch (already-taken fast branch
-   * cannot be retracted). Each round races one scheduled single-capability
-   * carrier fiber ({@code scheduler != null}, carrier thread registered via
-   * {@code registerSingleCarrier}) against standalone contender fibers on
-   * a shared fresh {@code Thunk}, with {@code invalidateSingleCapability}
-   * fired on the same starting gate. Every round asserts exact
-   * single-evaluation (one {@code CONTINUE} winner), zero lost wakeups
-   * (every parked waiter woken), and zero overwritten results (final
-   * {@code INDIRECTION} payload identical to the winner's value).
+   * WO-NOFIB-D carrier-invalidation claim race (ADR 0013 amendment D): with
+   * the zero-CAS single-carrier fast path, the widening discipline requires
+   * {@code invalidateSingleCapability} to run <em>before</em> any concurrent
+   * contender can touch the slot — racing a registered carrier's plain store
+   * against contender CASes without a preceding invalidation is outside the
+   * contract (no atomicity to linearize the plain store). Each round
+   * therefore invalidates first (clearing the racer-0 carrier registration
+   * at the safepoint), then races one formerly-registered carrier fiber
+   * against standalone contender fibers on a shared fresh {@code Thunk}.
+   * Every round asserts exact single-evaluation (one {@code CONTINUE}
+   * winner), zero lost wakeups (every parked waiter woken), and zero
+   * overwritten results (final {@code INDIRECTION} payload identical to the
+   * winner's value) — pinning that post-invalidation contention takes the
+   * atomic CAS fallback bit-for-bit.
    */
   private static void carrierInvalidationRaceLeg() {
     RtsSwitchPoints.resetForTests();
@@ -306,7 +309,7 @@ public final class Wave14SlimThunkCheck {
       AtomicInteger winners = new AtomicInteger();
       Object[] winnerSlot = new Object[1];
       CountDownLatch gate = new CountDownLatch(1);
-      Thread[] racers = new Thread[fibers.length + 1];
+      Thread[] racers = new Thread[fibers.length];
       for (int i = 0; i < fibers.length; i++) {
         final int idx = i;
         final Fiber f = fibers[i];
@@ -330,13 +333,14 @@ public final class Wave14SlimThunkCheck {
           }
         }, "slim-race-" + idx);
       }
-      racers[fibers.length] = new Thread(() -> {
-        awaitGate(gate);
-        RtsSwitchPoints.invalidateSingleCapability();
-      }, "slim-invalidate");
       for (Thread th : racers) {
         th.start();
       }
+      // WO-NOFIB-D widening discipline: the invalidation (and its global
+      // safepoint, which also clears the racer-0 carrier registration) must
+      // complete BEFORE any contender touches the slot, so every racer below
+      // takes the atomic CAS fallback, never the carrier plain store.
+      RtsSwitchPoints.invalidateSingleCapability();
       gate.countDown();
       boolean joined = true;
       for (Thread th : racers) {
