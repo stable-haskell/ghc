@@ -273,7 +273,7 @@ public final class Primops {
   private static final Map<String, Spec> SPECS = new HashMap<>();
 
   /** Compiler-internal optimizer fusion specs (never part of the external primop table). */
-  private static final Map<String, Spec> INTERNAL_SPECS = new LinkedHashMap<>();
+  private static final Map<String, Spec> INTERNAL_SPECS = new HashMap<>();
 
   public static boolean supported(String name) {
     // The S2 lowering registry populates on first primop query, so
