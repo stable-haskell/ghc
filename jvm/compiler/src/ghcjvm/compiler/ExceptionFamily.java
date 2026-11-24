@@ -5,6 +5,7 @@ import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_String;
 import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_int;
+import static java.lang.constant.ConstantDescs.CD_long;
 import static java.lang.constant.ConstantDescs.CD_void;
 
 import ghcjvm.compiler.Jstg.OpE;
@@ -14,7 +15,9 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -169,7 +172,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    * mask+freeCount word; capture lanes plus the handler entry, no handler
    * {@code Pap}, no trampoline): the pop and sync-raise paths discard it
    * without ever materializing the handler, and only the cold dispatcher
-   * path materializes it once.
+   * path materializes it once. Wave 29AW: handlers capturing more than 2
+   * references (up to 4) or any word lanes (up to 2) ride the wide sibling
+   * frame (packed mask+counts+laneMask word; word and reference lanes plus
+   * the handler entry) with the same no-{@code Pap} inline behavior.
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -188,8 +194,11 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // Wave 29AU: an elided single-use handler names no slot either; it is
     // invoked directly (its $direct worker with the live capture locals) at
     // the handler site below, and the pushed frame carries the captures
-    // plus the handler entry instead of a heap Pap.
+    // plus the handler entry instead of a heap Pap. Wave 29AW: shapes wider
+    // than 2 all-reference captures (up to 4 refs plus 2 words) ride the
+    // wide sibling frame instead of the narrow one.
     boolean elidedHandler = cg.hasElidedLocalCatchHandler(op.args().get(1), m);
+    boolean wideHandler = elidedHandler && cg.hasElidedLazyWideHandler(op.args().get(1), m);
     Codegen.Val handler = null;
     if (!elidedHandler) {
       handler = ctx.argVal(op.args().get(1), m);
@@ -212,7 +221,56 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // functional standard trampoline), so the dispatcher unwind recognizes
     // the standard shape by reference instead of scanning the per-site
     // block name on every raise; no per-site trampoline block is emitted.
-    if (elidedHandler) {
+    if (wideHandler) {
+      // Wave 29AW wide lazy push: the 3W5R wide frame (packed
+      // mask+refCount+wordCount+laneMask word; two word lanes plus four
+      // reference lanes in free order plus the handler entry, no heap Pap)
+      // plus popCatch under ONE atomic reserve(3, 7). Reference captures
+      // ride in free order in c0..c3 (missing lanes push null), word
+      // captures in free order in w0..w1 (missing lanes push 0).
+      Codegen.LocalDirectClosure ldc =
+          m.localDirectClosures.get(((VarArg) op.args().get(1)).id().key());
+      if (ldc == null || !cg.hasElidedLazyWideHandler(op.args().get(1), m)) {
+        throw new Codegen.Failure("catch# wide elided handler vanished before push");
+      }
+      List<Codegen.Local> refLocals = new ArrayList<>();
+      List<Codegen.Local> wordLocals = new ArrayList<>();
+      for (Codegen.Local fl : ldc.freeLocals()) {
+        (fl.ref() ? refLocals : wordLocals).add(fl);
+      }
+      int laneMask = 0;
+      List<Codegen.Local> frees = ldc.freeLocals();
+      for (int i = 0; i < frees.size(); i++) {
+        if (frees.get(i).ref()) {
+          laneMask |= 1 << i;
+        }
+      }
+      int packedCounts = (refLocals.size() << 8) | (wordLocals.size() << 16) | (laneMask << 24);
+      cb.aload(1);
+      ctx.infoLoad(ldc.label()).accept(cb);
+      for (int i = 0; i < 4; i++) {
+        if (i < refLocals.size()) {
+          cb.aload(refLocals.get(i).slot());
+        } else {
+          cb.aconst_null();
+        }
+      }
+      for (int i = 0; i < 2; i++) {
+        if (i < wordLocals.size()) {
+          cb.lload(wordLocals.get(i).slot());
+        } else {
+          cb.lconst_0();
+        }
+      }
+      cb.aload(1);
+      cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      cb.ldc(packedCounts);
+      cb.iadd();
+      ctx.infoLoad(popCatch).accept(cb);
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazyWideWithPop",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
+              CD_Object, CD_Object, CD_Object, CD_long, CD_long, CD_int, Codegen.CD_INFO));
+    } else if (elidedHandler) {
       // Wave 29AU lazy push: the 1W3R lazy frame (packed mask+freeCount
       // word; captures plus the handler entry, no heap Pap) plus popCatch
       // under ONE atomic reserve(1, 5). The captures ride in the enclosing
@@ -279,7 +337,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     ctx.infoLoad(popCatch).accept(cb);
     cb.iload(depthSlot.slot());
-    if (elidedHandler) {
+    if (wideHandler) {
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazyWideInline",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    } else if (elidedHandler) {
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazy2Inline",
           MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
     } else {
@@ -314,7 +375,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     ctx.infoLoad(popCatch).accept(cb);
     cb.iload(depthSlot.slot());
-    if (elidedHandler) {
+    if (wideHandler) {
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseLazyWideInline",
+          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    } else if (elidedHandler) {
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseLazy2Inline",
           MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
     } else {

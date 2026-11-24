@@ -12260,11 +12260,18 @@ final class Codegen {
     // handlers (heap Pap omitted; the $direct worker is still emitted).
     // Admitted only when ALL hold: non-recursive LetE, reentrant fun-value
     // shape with [REF, VOID] formals, exactly one syntactic use as the
-    // handler argument of a catch# in the same method, at most 2 captures,
-    // every capture a LIFTED/UNLIFTED reference lane (zero word captures),
-    // and no self-capture. Pap allocations carry no allocation-counter
-    // charge (constructor-only charging), so omitting the Pap needs no
-    // charge adjustment — the same rule the elided [VOID] actions follow.
+    // handler argument of a catch# in the same method, at most 4 reference
+    // plus 2 word captures (Wave 29AW: the Base.bracket 3-ref and
+    // exception-catch-unwind mixed (Int#, ref, ref) shapes; 0..2-ref
+    // all-reference handlers keep the narrow frame, wider shapes ride the
+    // wide sibling), every reference capture a LIFTED/UNLIFTED lane,
+    // every word capture an INT/WORD lane (opaque 64-bit transport, fail
+    // closed on exotic lanes), and no self-capture. The pure-4-ref shape
+    // stays on the materialized push: Wave 29AU pins it to the legacy path
+    // (h4 census), so only 3-ref shapes and word-carrying shapes ride wide.
+    // Pap allocations carry no allocation-counter charge
+    // (constructor-only charging), so omitting the Pap needs no charge
+    // adjustment — the same rule the elided [VOID] actions follow.
     java.util.Set<String> elidedCatchHandlers = new java.util.HashSet<>();
     if (!let.rec()) {
       for (FunPlan p : plans) {
@@ -12274,11 +12281,13 @@ final class Codegen {
         if (!isRefVoidHandlerShape(cl)) {
           continue;
         }
-        if (p.free().size() > 2) {
+        if (p.free().size() > 6) {
           continue;
         }
         String ownKey = p.bind().binder().id().key();
         boolean lanesOk = true;
+        int refLanes = 0;
+        int wordLanes = 0;
         for (Ident v : p.free()) {
           if (v.key().equals(ownKey)) {
             lanesOk = false;
@@ -12286,13 +12295,28 @@ final class Codegen {
           }
           Local loc = m.locals.get(v.key());
           Rep rr = m.repEnv.get(v.key());
-          if (loc == null || !loc.ref() || rr == null
-              || !(rr.kind() == Rep.Kind.LIFTED || rr.kind() == Rep.Kind.UNLIFTED)) {
+          if (loc == null || rr == null) {
             lanesOk = false;
             break;
           }
+          if (loc.ref()) {
+            if (!(rr.kind() == Rep.Kind.LIFTED || rr.kind() == Rep.Kind.UNLIFTED)) {
+              lanesOk = false;
+              break;
+            }
+            refLanes++;
+          } else {
+            if (!(rr.kind() == Rep.Kind.INT || rr.kind() == Rep.Kind.WORD)) {
+              lanesOk = false;
+              break;
+            }
+            wordLanes++;
+          }
         }
-        if (!lanesOk) {
+        if (!lanesOk || refLanes > 4 || wordLanes > 2) {
+          continue;
+        }
+        if (refLanes == 4 && wordLanes == 0) {
           continue;
         }
         if (!isSingleUseCatchHandler(p.bind().binder().id(), let.binds(), let.body())) {
@@ -12534,7 +12558,13 @@ final class Codegen {
       // sibling Con holder (still a Thunk) correctly does not. Never read
       // m.knownWhnf lazily inside the deferred body.
       Set<Local> papWhnf = Set.copyOf(m.knownWhnf);
-      if (lanes[0] <= 4 && lanes[1] <= 4) {
+      // Wave 29AW: an elided catch handler carries its [REF, VOID] formals
+      // (one reference lane) atop at most 4 reference plus 2 word captures,
+      // so its $direct worker needs up to (2 words, 5 refs). The worker body
+      // and every call site are lane-general; only this gate was narrow.
+      boolean wideCatchWorker = elidedCatchHandlers.contains(p.bind().binder().id().key())
+          && lanes[0] <= 2 && lanes[1] <= 5;
+      if ((lanes[0] <= 4 && lanes[1] <= 4) || wideCatchWorker) {
         spec.directCapable = true;
         spec.directWords = lanes[0];
         spec.directRefs = lanes[1];
@@ -21575,10 +21605,12 @@ final class Codegen {
    * {@code [REF, VOID]} catch handler (heap {@code Pap} omitted, direct
    * worker only). Fail-closed: the registration (null {@code Pap} slot plus
    * {@code [REF, VOID]} shape) is re-verified here together with the lazy
-   * frame budget (at most 2 captures, every capture a reference lane), so a
-   * stale or inconsistent registration keeps the materialized-{@code Pap}
-   * path. A null {@code Pap} slot on a {@code [VOID]} action never passes
-   * the handler-shape check, and vice versa.
+   * frame budget (Wave 29AW: 3-ref shapes and word-carrying shapes up to
+   * the 4-ref/2-word envelope ride wide; the pure-4-ref shape stays
+   * materialized per the pinned Wave 29AU h4 behavior), so a stale or
+   * inconsistent registration keeps the materialized-{@code Pap} path. A
+   * null {@code Pap} slot on a {@code [VOID]} action never passes the
+   * handler-shape check, and vice versa.
    */
   boolean hasElidedLocalCatchHandler(Arg handlerArg, Method m) {
     if (!(handlerArg instanceof VarArg va)) {
@@ -21588,15 +21620,63 @@ final class Codegen {
     if (ldc == null || !ldc.isRefVoidHandler() || ldc.papLocal() != null) {
       return false;
     }
-    if (ldc.freeLocals().size() > 2) {
-      return false;
-    }
+    int refs = 0;
+    int words = 0;
     for (Local fl : ldc.freeLocals()) {
-      if (fl == null || !fl.ref()) {
+      if (fl == null) {
         return false;
       }
+      if (fl.ref()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    if (refs > 4 || words > 2) {
+      return false;
+    }
+    if (refs == 4 && words == 0) {
+      return false;
     }
     return true;
+  }
+
+  /**
+   * Wave 29AW: true when {@link #hasElidedLocalCatchHandler} admits {@code
+   * handlerArg} AND the capture shape needs the wide sibling frame (any word
+   * capture, or 3 reference captures). The narrow all-reference 0..2 shape
+   * keeps {@code pushCompiledLazy2WithPop}; the wide shape rides {@code
+   * pushCompiledLazyWideWithPop}. The pure-4-ref shape stays materialized
+   * per the pinned Wave 29AU h4 behavior. Fail-closed exactly like the
+   * admission check.
+   */
+  boolean hasElidedLazyWideHandler(Arg handlerArg, Method m) {
+    if (!(handlerArg instanceof VarArg va)) {
+      return false;
+    }
+    LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
+    if (ldc == null || !ldc.isRefVoidHandler() || ldc.papLocal() != null) {
+      return false;
+    }
+    int refs = 0;
+    int words = 0;
+    for (Local fl : ldc.freeLocals()) {
+      if (fl == null) {
+        return false;
+      }
+      if (fl.ref()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    if (refs > 4 || words > 2) {
+      return false;
+    }
+    if (refs == 4 && words == 0) {
+      return false;
+    }
+    return words > 0 || refs > 2;
   }
 
   /**
