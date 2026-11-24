@@ -111,6 +111,16 @@ public final class ByteArrayAddrCopyOps {
     }
     int n = checkedLen(len);
     if (s.profile() == Addr.Profile.PURE) {
+      if (s.token == 0L && n == 0) {
+        // Data.ByteString.empty is BS nullAddr# Dummy 0: BS.concat / BS.append
+        // issues copyAddrToByteArray# nullAddr# dst dstOff 0# for empty chunks.
+        // Still validate destination bounds and frozen mutability (D-141/D-157).
+        if ((long) off > (long) d.length()) {
+          throw new IndexOutOfBoundsException("fromAddr dst range overruns span");
+        }
+        d.copyFromSegment(off, MemorySegment.ofArray(new byte[0]), 0, 0);
+        return;
+      }
       throw new IllegalStateException("REFUSED: fromAddr on a pure Addr# token");
     }
     if (s.profile() == Addr.Profile.STATIC) {
