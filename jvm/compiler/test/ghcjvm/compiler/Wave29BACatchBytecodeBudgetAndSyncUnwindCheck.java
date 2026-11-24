@@ -94,7 +94,7 @@ import java.util.TreeMap;
  *
  * <p>Leg D (decoupling audit): under an explicit pure profile ({@code
  * -Dghcjvm.allowUserFfi=false}, {@code ghcjvm.fastRuntime} unset) the inline
- * paths stay active while {@code maxDepth()} stays frozen at the fast bound;
+ * paths stay active while {@code maxDepth()} stays frozen at 64;
  * an explicit {@code -Dghcjvm.fastRuntime=false} still declines the live
  * gates; a both-unset JVM keeps the legacy slow default. Run with NO {@code
  * -Dghcjvm.*} flags: the harness normalizes the profile properties itself
@@ -954,20 +954,20 @@ public final class Wave29BACatchBytecodeBudgetAndSyncUnwindCheck {
   /**
    * Executable pins for the {@code WO-W29AY} decoupling audit: under the
    * pure profile the inline verdicts stay active while the FFI permission
-   * reads closed, the speculation bound stays frozen at the fast depth (the
-   * single pure-profile behavior delta in {@code JvmDirectSupport} besides
-   * activation — the supervisor's falsifier for the {@code
-   * atomic-primops-cas} delta is a rerun with {@code
-   * -Dghcjvm.codegen.jvmDirectMaxDepth=64}), an explicit {@code
-   * fastRuntime=false} still declines the live gates, and a both-unset JVM
-   * keeps the legacy slow default.
+   * reads closed, the speculation bound stays frozen at the 64-step default
+   * (the pure-profile {@code JvmDirectSupport} behavior besides activation —
+   * an explicit {@code -Dghcjvm.codegen.jvmDirectMaxDepth=...} still
+   * overrides via the dynamic path), an explicit {@code fastRuntime=false}
+   * still declines the live gates, and a both-unset JVM keeps the legacy
+   * slow default.
    */
   private static void decouplingAudit() {
     try {
       check("w29ba: pure closes user FFI", !Boolean.getBoolean("ghcjvm.allowUserFfi"),
           "allowUserFfi=" + System.getProperty("ghcjvm.allowUserFfi"));
-      check("w29ba: maxDepth frozen at fast bound",
-          JvmDirectSupport.maxDepth() == JvmDirectSupport.MAX_JVM_DIRECT_DEPTH,
+      check("w29ba: maxDepth frozen at 64 under pure",
+          JvmDirectSupport.maxDepth() == JvmDirectSupport.FAST_DEFAULT_MAX_DEPTH
+              && JvmDirectSupport.maxDepth() == 64,
           "was " + JvmDirectSupport.maxDepth());
       check("w29ba: jvmDirect speculation enabled under pure", JvmDirectSupport.enabled(),
           "disabled?!");

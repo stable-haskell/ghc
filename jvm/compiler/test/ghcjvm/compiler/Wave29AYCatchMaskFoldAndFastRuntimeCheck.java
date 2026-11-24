@@ -26,8 +26,8 @@ import java.util.List;
  * sync-raise commit, unmask finish) while the FFI permission stays closed
  * (no direct handler transfer on the cold path); an explicit {@code
  * -Dghcjvm.fastRuntime=false} still declines the inline paths; {@link
- * JvmDirectSupport#maxDepth()} stays frozen at {@link
- * JvmDirectSupport#MAX_JVM_DIRECT_DEPTH}.
+ * JvmDirectSupport#maxDepth()} stays frozen at the 64-step default ({@link
+ * JvmDirectSupport#FAST_DEFAULT_MAX_DEPTH}).
  *
  * <p>Leg B (lazy ScanSlow): bounded {@code <= 64}-ref inline unwind for
  * {@code COMPILED_LAZY_HANDLER} and {@code COMPILED_LAZY_WIDE} over {@link
@@ -224,11 +224,12 @@ public final class Wave29AYCatchMaskFoldAndFastRuntimeCheck {
 
   // ------------------------------------------------- Leg A: pure-profile decoupling
 
-  /** {@code maxDepth()} stays frozen at the fast bound under pure (no per-call lookup). */
+  /** {@code maxDepth()} stays frozen at the 64-step default under pure (no per-call lookup). */
   private static void maxDepthFrozen() {
     try {
-      check("w29ay: maxDepth frozen at fast bound",
-          JvmDirectSupport.maxDepth() == JvmDirectSupport.MAX_JVM_DIRECT_DEPTH,
+      check("w29ay: maxDepth frozen at 64 under pure",
+          JvmDirectSupport.maxDepth() == JvmDirectSupport.FAST_DEFAULT_MAX_DEPTH
+              && JvmDirectSupport.maxDepth() == 64,
           "was " + JvmDirectSupport.maxDepth());
       check("w29ay: jvmDirect speculation enabled under pure", JvmDirectSupport.enabled(),
           "disabled?!");

@@ -141,8 +141,8 @@ public final class JvmDirectSupport {
    * default keep working exactly as before there. Under {@code --profile
    * pure} ({@code -Dghcjvm.allowUserFfi=false} passed explicitly, no
    * fastRuntime flag) speculation stays enabled and {@link #maxDepth()}
-   * stays frozen at {@link #MAX_JVM_DIRECT_DEPTH} instead of dropping to
-   * the slow per-call lookup.
+   * stays frozen at {@link #FAST_DEFAULT_MAX_DEPTH} instead of dropping to
+   * the slow per-call lookup (same 64-step default either way).
    */
   private static final boolean FAST_RUNTIME = isFastRuntimeDefault();
 
@@ -154,11 +154,24 @@ public final class JvmDirectSupport {
     }
     return System.getProperty("ghcjvm.allowUserFfi") != null;
   }
+
+  /**
+   * Wave 29BB: default per-speculation bound applied while {@link #FAST_RUNTIME}
+   * holds and no explicit {@code -Dghcjvm.codegen.jvmDirectMaxDepth=...} is set.
+   * Kept at the cooperative 64-step quantum (the same default the slow per-call
+   * lookup in {@link #maxDepth()} applies), so tight single-fiber loops keep
+   * their 64-step scheduler responsiveness (INV-STACK-004) while the inline
+   * RTS fast paths stay enabled under {@code --profile pure}. An explicit
+   * property (including a larger bound for deep-recursion workloads) still
+   * disables the freeze and takes the dynamic path bit-for-bit as before.
+   */
+  public static final int FAST_DEFAULT_MAX_DEPTH = 64;
+
   private static final boolean FAST_JVM_DIRECT_ON = FAST_RUNTIME
       && Boolean.parseBoolean(System.getProperty(JVM_DIRECT_PROPERTY, "true"));
   private static final int FAST_MAX_DEPTH = (FAST_RUNTIME
       && System.getProperty(JVM_DIRECT_MAX_DEPTH_PROPERTY) == null)
-      ? MAX_JVM_DIRECT_DEPTH : -1;
+      ? FAST_DEFAULT_MAX_DEPTH : -1;
 
   /** Whether {@code $jvmDirect} speculation is enabled (default true). */
   public static boolean enabled() {
@@ -170,7 +183,9 @@ public final class JvmDirectSupport {
    * Current per-speculation depth bound. Parses {@code
    * -Dghcjvm.codegen.jvmDirectMaxDepth} on every call (clamped to at
    * least 1) so tests can shrink the bound without recompiling; falls
-   * back to {@link #MAX_JVM_DIRECT_DEPTH} when unset or malformed.
+   * back to 64 when unset and to {@link #MAX_JVM_DIRECT_DEPTH} when malformed.
+   * While {@link #FAST_RUNTIME} holds with no explicit property, the bound is
+   * frozen at {@link #FAST_DEFAULT_MAX_DEPTH} (the same 64) with zero lookup.
    */
   public static int maxDepth() {
     if (FAST_MAX_DEPTH > 0) {
