@@ -297,10 +297,45 @@ public final class Loader extends ClassLoader {
   private final Map<String, byte[]> classes;
   private final Set<String> verified = new java.util.HashSet<>();
 
+  /**
+   * Test-only observable: executions of {@link #check} in this process.
+   * Never gates a decision; reset with {@link #resetCheckCallsForTests}.
+   */
+  private static int checkCalls = 0;
+
+  /** Executions of {@link #check} since the last {@link #resetCheckCallsForTests}. */
+  static int checkCallsForTests() {
+    return checkCalls;
+  }
+
+  /** Reset {@link #checkCallsForTests} (tests only; never gates a decision). */
+  static void resetCheckCallsForTests() {
+    checkCalls = 0;
+  }
+
   /** {@code classes} maps internal names ({@code hs/main/M}) to bytes. */
   public Loader(Map<String, byte[]> classes) {
     super(Loader.class.getClassLoader());
     this.classes = Map.copyOf(classes);
+  }
+
+  /**
+   * Record that {@code internalName} already passed {@link #check} on bytes
+   * reference-identical to this loader's copy, so {@link #load} may define
+   * without re-parsing (cold-start: the Linker plan phase already ran the
+   * identical check on the identical array moments earlier in this process,
+   * and re-running it under an unwarmed JVM costs a full parse+verify per
+   * class per fork).
+   *
+   * <p>Sound only when the recorded bytes are the same array the check ran
+   * on: callers must establish that (the Linker records only digest-verified
+   * fetch-cache hits, never parent bytes or unchecked companions). {@link
+   * #load} still enforces {@code underPrefix}, and HotSpot still verifies at
+   * {@code defineClass}; bytes that were never checked are still refused by
+   * the plan-time check before any define.
+   */
+  void noteChecked(String internalName, String modulePrefix) {
+    verified.add(internalName + "\0" + modulePrefix);
   }
 
   /** Check one module class without defining it. */
@@ -390,6 +425,7 @@ public final class Loader extends ClassLoader {
    * allowlists exactly those shapes with integer/String-only static args.
    */
   public static void check(String internalName, String modulePrefix, byte[] bytes) throws Rejected {
+    checkCalls++;
     // D-107: only the strict bytecode verifier is gated on allowUserFfi
     // (below). The structure parse, Code superclass rule, <clinit> ban,
     // and namespace allowlist run on every profile.

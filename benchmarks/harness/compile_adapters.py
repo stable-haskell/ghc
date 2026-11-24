@@ -1178,7 +1178,7 @@ class FullBackendDriver:
 # -Dghcjvm.app.jar=<program> ghcjvm.rts.JarMain``). Mechanics live in
 # ``scripts/leyden_aot_cache.py`` (loaded lazily by path so this harness
 # module never hard-depends on the scripts directory); these wrappers add
-# the campaign defaults (opt-outs, GraalVM guard, provenance).
+# the campaign defaults (opt-outs, Leyden-support probe, provenance).
 
 _LEYDEN_HELPER = None
 
@@ -1218,23 +1218,24 @@ def suite_aot_state(
 
     Returns ``(helper, shared_jar, aot_path)`` with ``aot_path`` None when
     the suite must run uncached: explicit ``disabled`` (``--no-aot-cache``),
-    the ``GHC_JVM_NO_AOT`` / ``-Dghcjvm.aot=false`` opt-outs, a GraalVM
-    launcher (HotSpot AOTCache does not apply, preserving INV-COMP-003),
-    explicit user ``-XX:AOT*`` flags (user owns the dimension), or missing
-    RTS/boot/bcprov inputs. Assembles the shared JAR and records/creates
-    the cache on first use (lockfile-serialized, atomic); reuses the
-    content-hashed artifacts on later campaigns. Never raises for missing
-    prerequisites: callers treat ``(helper, None, None)`` as "run uncached".
+    the ``GHC_JVM_NO_AOT`` / ``-Dghcjvm.aot=false`` opt-outs, a runtime
+    without Leyden support (pre-25 GraalVM per the helper probe,
+    preserving INV-COMP-003), an unknown variant, explicit user
+    ``-XX:AOT*`` flags (user owns the dimension), or missing RTS/boot/bcprov
+    inputs. Assembles the shared JAR and records/creates the cache on first
+    use (lockfile-serialized, atomic); reuses the content-hashed artifacts
+    on later campaigns. Never raises for missing prerequisites: callers
+    treat ``(helper, None, None)`` as "run uncached".
     """
     helper = _load_leyden()
     if helper is None or disabled:
         return helper, None, None
-    if variant != "temurin":
+    if variant not in ("temurin", "graalvm"):
         return helper, None, None
     try:
         if helper.aot_dimension_disabled(extra_jvm_flags):
             return helper, None, None
-        if helper.is_graal_java(java):
+        if not helper.leyden_aot_supported(java):
             return helper, None, None
         rts_jar = BUILD_ROOT / "jvm" / "ghc-jvm-rts.jar"
         rts_source = rts_jar if rts_jar.is_file() else BUILD_ROOT / "jvm" / "rts"

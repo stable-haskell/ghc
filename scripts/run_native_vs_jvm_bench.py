@@ -1951,9 +1951,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-aot-cache", action="store_true", default=False,
                         help="disable the default shared Leyden -XX:AOTCache "
                         "(RTS+boot-archive content-hashed cache mapped on "
-                        "Temurin cold-e2e forks; also disabled by "
+                        "Leyden-capable cold-e2e forks: Temurin and GraalVM "
+                        "25+; also disabled by "
                         "GHC_JVM_NO_AOT=1, -Dghcjvm.aot=false, explicit "
-                        "-XX:AOT* flags, or a GraalVM runtime)")
+                        "-XX:AOT* flags, or a runtime without Leyden support)")
     parser.add_argument("--compiler", default="all",
                         choices=["native", "stage1", "ghcd", "stage2", "java-batch", "all"])
     parser.add_argument("--compile", action="store_true",

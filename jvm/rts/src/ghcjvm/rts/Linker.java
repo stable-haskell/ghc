@@ -279,6 +279,15 @@ public final class Linker {
   /** Wave 35C: exact manifest bytes by module (wired digest + emit). */
   private final Map<String, byte[]> linkJsonByModule = new HashMap<>(256);
   /**
+   * Wave 39 cold-start: class bytes that already passed {@link Loader#check}
+   * in {@link #verifyClassBytes}, keyed by internal name. Only the fetched
+   * program-byte path records here (never parent bytes, never unchecked
+   * companions), so {@link #requireLoader} may pre-seed the shared {@link
+   * Loader} and skip the redundant define-time re-parse on identical
+   * array references.
+   */
+  private final Map<String, byte[]> checkedBytes = new HashMap<>(256);
+  /**
    * Wave 35D v2: manifest entry path by module (e.g. {@code
    * hs/main/Main.link.json}), recorded at ingest for the wired-image
    * manifest-path table and the fast-path digest verification.
@@ -4036,6 +4045,7 @@ public final class Linker {
       verifyWiredRow(module, bytes, linkJson);
     }
     Loader.check(internalName, modulePrefix, bytes);
+    checkedBytes.put(internalName, bytes);
     verifiedShards.add(module);
   }
 
@@ -4168,6 +4178,19 @@ public final class Linker {
       classBytesByInternal.put(internal, bytes);
     }
     this.loader = new Loader(classes);
+    // Wave 39 cold-start: the plan phase already ran the identical static
+    // check on these identical arrays (see verifyClassBytes). Pre-seed the
+    // check record so define does not re-parse what was just verified.
+    // Reference equality pins the soundness: only the exact checked array
+    // skips (companions fetch fresh here and are always checked at load;
+    // parent-byte and shared-boot rows never record into checkedBytes).
+    for (Map.Entry<String, Plan> e : plans.entrySet()) {
+      Plan p = e.getValue();
+      byte[] checked = checkedBytes.get(p.className());
+      if (checked != null && checked == classes.get(p.className())) {
+        loader.noteChecked(p.className(), p.modulePrefix());
+      }
+    }
   }
 
   /**

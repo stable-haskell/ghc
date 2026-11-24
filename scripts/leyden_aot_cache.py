@@ -5,12 +5,16 @@
 Two workflows share this module (Wave 15-4 per-program, Wave 19-5 shared):
 
 Per-program (W15-4 CLI below): two-step JEP 483/514/515 workflow on a
-dynamically linked executable JAR:
+dynamically linked executable JAR. Every leg shares one in-process
+launch prefix (``-Xrs -Dghcjvm.reexec.xrs=true``,
+``--enable-native-access=ALL-UNNAMED``, the compact-headers polarity),
+so record/create/use observe the identical VM configuration and the
+baseline-vs-cached A/B isolates the AOT dimension:
 
-  1. record:  ``java -XX:AOTMode=record -XX:AOTConfiguration=<out>/app.aotconf -jar <jar>``
-  2. create:  ``java -XX:AOTMode=create -XX:AOTConfiguration=<out>/app.aotconf -XX:AOTCache=<out>/app.aot -jar <jar>``
-  3. run:     ``java -XX:AOTCache=<out>/app.aot -jar <jar>`` (timed, N forks)
-  4. compare: N timed baseline forks (``java -jar <jar>``) vs N cached forks.
+  1. record:  ``java <prefix> -XX:AOTMode=record -XX:AOTConfiguration=<out>/app.aotconf -jar <jar>``
+  2. create:  ``java <prefix> -XX:AOTMode=create -XX:AOTConfiguration=<out>/app.aotconf -XX:AOTCache=<out>/app.aot -jar <jar>``
+  3. run:     ``java <prefix> -XX:AOTCache=<out>/app.aot -jar <jar>`` (timed, N forks)
+  4. compare: N timed baseline forks (``java <prefix> -jar <jar>``) vs N cached forks.
 
 Shared RTS+``boot-archive`` cache (W19-5 library API below, Wave 35D
 training shape): the cache is recorded ONCE per suite over a
@@ -127,6 +131,27 @@ def median(values: list[int]) -> int:
     return (ordered[mid - 1] + ordered[mid]) // 2
 
 
+def leyden_cli_prefix(jvm_flags: list[str] | None = None) -> list[str]:
+    """In-process launch prefix for the per-program CLI legs.
+
+    Every leg (record, create, baseline, cached, probe) carries the same
+    prefix so the A/B isolates the AOT dimension: ``-Xrs`` plus the
+    in-process Reexec marker (no genuine re-exec mid-training), the
+    pinned native-access grant archived into the cache (mirroring
+    :data:`AOT_NATIVE_ACCESS`), and the compact-object-headers polarity
+    matching :func:`_compact_headers_enabled` (an explicit user polarity
+    in ``jvm_flags`` is honored, never duplicated).
+    """
+    extra = list(jvm_flags or [])
+    prefix = ["-Xrs", "-Dghcjvm.reexec.xrs=true", AOT_NATIVE_ACCESS]
+    if _compact_headers_enabled(extra):
+        if not any("UseCompactObjectHeaders" in flag for flag in extra):
+            prefix.append("-XX:+UseCompactObjectHeaders")
+    elif not any("UseCompactObjectHeaders" in flag for flag in extra):
+        prefix.append("-XX:-UseCompactObjectHeaders")
+    return prefix
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="JDK 25 Leyden record → create → cached-run on a JVM-GHC JAR."
@@ -156,13 +181,20 @@ def main() -> int:
     check_safe_path_token(str(aotconf), ".aotconf")
     check_safe_path_token(str(aotcache), ".aot")
 
-    record_flags = ["-XX:AOTMode=record", f"-XX:AOTConfiguration={aotconf}"]
+    # In-process launch prefix shared by every leg (record, create,
+    # baseline, cached, probe): without it the launcher re-execs with
+    # Reexec.withJitDefaults (compact headers enabled) while the parent
+    # JVM loads the configuration with the opposite polarity, so create
+    # (and use) can never map what record trained.
+    prefix = leyden_cli_prefix(args.jvm_flag)
+    record_flags = [*prefix, "-XX:AOTMode=record", f"-XX:AOTConfiguration={aotconf}"]
     create_flags = [
+        *prefix,
         "-XX:AOTMode=create",
         f"-XX:AOTConfiguration={aotconf}",
         f"-XX:AOTCache={aotcache}",
     ]
-    use_flags = [f"-XX:AOTCache={aotcache}"]
+    use_flags = [*prefix, f"-XX:AOTCache={aotcache}"]
 
     print(f"[leyden] record: {' '.join(record_flags)} -jar {jar}")
     record = run_jvm(args.java, record_flags, jar, args.jar_arg, args.jvm_flag, args.timeout)
@@ -186,12 +218,12 @@ def main() -> int:
         return 1
     print(f"[leyden] cache bytes={aotcache.stat().st_size}")
 
-    print(f"[leyden] baseline: {args.forks} cold forks (no AOT flags)")
+    print(f"[leyden] baseline: {args.forks} cold forks (same prefix, no AOT flags)")
     baseline = [
-        run_jvm(args.java, [], jar, args.jar_arg, args.jvm_flag, args.timeout)
+        run_jvm(args.java, prefix, jar, args.jar_arg, args.jvm_flag, args.timeout)
         for _ in range(args.forks)
     ]
-    print(f"[leyden] cached: {args.forks} cold forks ({use_flags[0]})")
+    print(f"[leyden] cached: {args.forks} cold forks ({use_flags[-1]})")
     cached = [
         run_jvm(args.java, use_flags, jar, args.jar_arg, args.jvm_flag, args.timeout)
         for _ in range(args.forks)
@@ -365,7 +397,13 @@ def aot_dimension_disabled(extra_jvm_flags: list[str] | None = None) -> bool:
 
 
 def is_graal_java(java: str) -> bool:
-    """Whether ``java`` identifies as a GraalVM runtime (no HotSpot AOTCache)."""
+    """Whether ``java`` identifies as a GraalVM runtime.
+
+    Identity only — it no longer implies "no AOTCache": GraalVM 25+
+    ships the HotSpot Leyden JEP 483/514/515 CLI (verified on GraalVM CE
+    25.0.2: record/create/map with byte-identical program output), so
+    callers gate on :func:`leyden_aot_supported`, never on this alone.
+    """
     try:
         proc = subprocess.run(
             [java, "-version"],
@@ -379,6 +417,53 @@ def is_graal_java(java: str) -> bool:
         return False
     combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
     return proc.returncode == 0 and "graal" in combined
+
+
+#: Per-``java`` cache for :func:`leyden_aot_supported` (one probe fork per
+#: binary per process; campaigns resolve the suite cache once).
+_AOT_SUPPORT_CACHE: dict[str, bool] = {}
+
+
+def leyden_aot_supported(java: str) -> bool:
+    """Whether ``java`` can train and map a Leyden ``-XX:AOTCache``.
+
+    Non-GraalVM runtimes keep the historical behavior (assumed capable;
+    training still fails closed on a genuinely incapable JDK). GraalVM
+    runtimes are probed once for the Leyden record CLI: GraalVM 25+
+    accepts ``-XX:AOTMode=record`` (JEP 483/514/515); older GraalVM
+    builds print ``Unrecognized VM option`` and stay on the uncached
+    fallback. Unknown/probe failures fail safe to ``False``.
+    """
+    if java in _AOT_SUPPORT_CACHE:
+        return _AOT_SUPPORT_CACHE[java]
+    supported = _probe_leyden_aot(java)
+    _AOT_SUPPORT_CACHE[java] = supported
+    return supported
+
+
+def _probe_leyden_aot(java: str) -> bool:
+    """One-fork Leyden CLI probe (``False`` on any doubt)."""
+    if not is_graal_java(java):
+        return True
+    try:
+        proc = subprocess.run(
+            [java, "-XX:AOTMode=record", "-version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+    if "unrecognized" in combined:
+        return False
+    return (
+        "aotmode" in combined
+        or "aotconfiguration" in combined
+        or "aotcacheoutput" in combined
+    )
 
 
 def java_fullversion(java: str, timeout_s: float = 60.0) -> str:
@@ -824,11 +909,11 @@ def resolve_shared_cache(
     """Return the usable shared ``.aot`` path, or None (graceful fallback).
 
     None (zero warnings) when AOT is disabled (``GHC_JVM_NO_AOT`` /
-    ``-Dghcjvm.aot=false``), when ``java`` is GraalVM (HotSpot AOTCache
-    does not apply — preserves ``INV-COMP-003``), when explicit user
-    ``-XX:AOT*`` flags own the dimension, or when no cache was built for
-    this exact JDK + shared-JAR + header configuration (fingerprint
-    mismatch included).
+    ``-Dghcjvm.aot=false``), when ``java`` lacks Leyden support (pre-25
+    GraalVM per :func:`leyden_aot_supported` — preserves
+    ``INV-COMP-003``), when explicit user ``-XX:AOT*`` flags own the
+    dimension, or when no cache was built for this exact JDK +
+    shared-JAR + header configuration (fingerprint mismatch included).
     """
     extra = list(extra_jvm_flags or [])
     if aot_dimension_disabled(extra):
@@ -840,7 +925,7 @@ def resolve_shared_cache(
         for flag in extra
     ):
         return None
-    if is_graal_java(java):
+    if not leyden_aot_supported(java):
         return None
     try:
         compact = _compact_headers_enabled(extra)

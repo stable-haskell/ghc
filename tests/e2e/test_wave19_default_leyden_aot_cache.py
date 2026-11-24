@@ -8,8 +8,10 @@ compiled Haskell program maps it on the appended ``-cp`` prefix
 (``-cp <shared>:<program> -Dghcjvm.app.jar=<program>
 ghcjvm.rts.JarMain``) with byte-identical stdout/exit codes and measured
 cold-start savings. Opt-outs (``GHC_JVM_NO_AOT=1``,
-``-Dghcjvm.aot=false``), JDK fingerprint mismatches, and GraalVM fall
-back to plain ``-jar`` launches with zero warnings (``INV-COMP-003``).
+``-Dghcjvm.aot=false``), JDK fingerprint mismatches, and runtimes without
+Leyden support (pre-25 GraalVM per the support probe) fall
+back to plain ``-jar`` launches with zero warnings (``INV-COMP-003``);
+GraalVM 25+ trains and maps the same shared cache.
 
 Legs that only exercise the Python policy run anywhere. Legs that train
 a real cache or run a compiled Haskell binary need a JDK 25 with Leyden
@@ -278,6 +280,105 @@ class SharedCacheKeyTests(unittest.TestCase):
         env = leyden.launcher_env_for_aot(Path("/c/x.aot"), Path("/c/s.jar"))
         self.assertEqual(env, {"GHC_JVM_AOT_CACHE": "/c/x.aot",
                                "GHC_JVM_SHARED_JAR": "/c/s.jar"})
+
+
+class LeydenSupportProbeTests(unittest.TestCase):
+    """Leyden CLI support probe: pure policy, runs anywhere (fake javas)."""
+
+    def setUp(self) -> None:
+        self.work = tempfile.TemporaryDirectory(prefix="w19-probe-")
+        self.addCleanup(self.work.cleanup)
+        self.base = Path(self.work.name)
+
+    _fake_count = 0
+
+    def _fake_probe_java(self, version_blob: str, record_blob: str) -> str:
+        LeydenSupportProbeTests._fake_count += 1
+        script = self.base / f"fake-probe-{LeydenSupportProbeTests._fake_count}"
+        script.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "-XX:AOTMode=record" ]; then\n'
+            f"  echo '{record_blob}' >&2\n"
+            "  exit 1\n"
+            "fi\n"
+            f"echo '{version_blob}' >&2\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        return str(script)
+
+    def test_probe_accepts_graal_25(self) -> None:
+        java = self._fake_probe_java(
+            "openjdk version \"25.0.2\" 2026-01-20\n"
+            "OpenJDK Runtime Environment GraalVM CE 25.0.2+10.1",
+            "At least one of AOTCacheOutput and AOTConfiguration must be "
+            "specified when using -XX:AOTMode=record",
+        )
+        self.assertTrue(leyden.is_graal_java(java))
+        self.assertTrue(leyden.leyden_aot_supported(java))
+
+    def test_probe_rejects_graal_without_leyden(self) -> None:
+        java = self._fake_probe_java(
+            "openjdk version \"21.0.2\" 2024-01-16\n"
+            "OpenJDK Runtime Environment GraalVM CE 21.0.2+13.1",
+            "Unrecognized VM option 'AOTMode=record'",
+        )
+        self.assertTrue(leyden.is_graal_java(java))
+        self.assertFalse(leyden.leyden_aot_supported(java))
+
+    def test_probe_keeps_non_graal_capable(self) -> None:
+        java = self._fake_probe_java(
+            'openjdk full version "25.0.3+9-LTS"',
+            "Unrecognized VM option 'AOTMode=record'",
+        )
+        self.assertFalse(leyden.is_graal_java(java))
+        # Historical behavior: non-Graal runtimes are assumed capable
+        # (training still fails closed on a genuinely incapable JDK).
+        self.assertTrue(leyden.leyden_aot_supported(java))
+
+    def test_probe_keeps_missing_java_historical(self) -> None:
+        # An unresolvable binary is not provably Graal, so the probe keeps
+        # the historical non-Graal answer (fail-closed happens later: the
+        # fingerprint cannot resolve and training refuses to run).
+        missing = str(self.base / "no-such-java")
+        self.assertFalse(leyden.is_graal_java(missing))
+        self.assertTrue(leyden.leyden_aot_supported(missing))
+
+
+class LeydenCliPrefixTests(unittest.TestCase):
+    """Per-program CLI in-process prefix: pure policy, runs anywhere."""
+
+    def test_prefix_pins_in_process_compact_shape(self) -> None:
+        prefix = leyden.leyden_cli_prefix([])
+        self.assertEqual(
+            prefix,
+            ["-Xrs", "-Dghcjvm.reexec.xrs=true",
+             "--enable-native-access=ALL-UNNAMED",
+             "-XX:+UseCompactObjectHeaders"],
+        )
+
+    def test_prefix_honors_explicit_polarity(self) -> None:
+        # An explicit user polarity is honored, never duplicated: it rides
+        # in run_jvm's jvm_flags, not in the prefix.
+        minus = leyden.leyden_cli_prefix(["-XX:-UseCompactObjectHeaders"])
+        self.assertNotIn("-XX:+UseCompactObjectHeaders", minus)
+        self.assertNotIn("-XX:-UseCompactObjectHeaders", minus)
+        plus = leyden.leyden_cli_prefix(
+            ["-Xmx1g", "-XX:+UseCompactObjectHeaders"])
+        self.assertNotIn("-XX:+UseCompactObjectHeaders", plus)
+        self.assertNotIn("-XX:-UseCompactObjectHeaders", plus)
+
+    def test_prefix_honors_compact_opt_out_env(self) -> None:
+        os_env = dict(os.environ)
+        try:
+            os.environ["GHCJVM_NO_COMPACT_HEADERS"] = "1"
+            prefix = leyden.leyden_cli_prefix([])
+            self.assertIn("-XX:-UseCompactObjectHeaders", prefix)
+            self.assertNotIn("-XX:+UseCompactObjectHeaders", prefix)
+        finally:
+            os.environ.clear()
+            os.environ.update(os_env)
 
 
 class SharedJarAssemblyTests(unittest.TestCase):

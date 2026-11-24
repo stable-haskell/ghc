@@ -58,6 +58,7 @@ public final class SelfCheck {
     liveExtent();
     stackLimit();
     loaderConfinement();
+    loaderCheckedDefineSkipsRecheck();
     canonicalJson();
     shapes();
     linkOrder();
@@ -315,6 +316,62 @@ public final class SelfCheck {
         "loader: RaiseOps is on the runtime allowlist",
         raiseOps == null,
         String.valueOf(raiseOps));
+  }
+
+  /**
+   * Wave 39 cold-start: the Linker plan phase already runs the static check
+   * on the exact bytes it later defines, so the define path skips the
+   * redundant re-parse via {@link Loader#noteChecked}. Every defined class
+   * still passed the check in this process (verified once, or noted after a
+   * check), and never-checked bytes are still refused.
+   */
+  private static void loaderCheckedDefineSkipsRecheck() {
+    String name = "hs/main/PlantedOnce";
+    byte[] bytes = planted(name, false, ClassDesc.of("java.lang.Long"));
+    Map<String, byte[]> files = new HashMap<>();
+    files.put(name, bytes);
+    // Baseline contract: verify-then-load runs the static check exactly once.
+    Loader.resetCheckCallsForTests();
+    Class<?> first = null;
+    String firstRefusal = null;
+    try {
+      Loader once = new Loader(files);
+      once.verify(name, name);
+      first = once.load(name, name);
+    } catch (Loader.Rejected e) {
+      firstRefusal = e.getMessage();
+    }
+    check("loader: verify-then-load checks exactly once",
+        firstRefusal == null && first != null && Loader.checkCallsForTests() == 1,
+        "refusal=" + firstRefusal + " calls=" + Loader.checkCallsForTests());
+    // The new path: a recorded prior check skips the re-parse; the class
+    // still defines (HotSpot verification at defineClass is unchanged).
+    Loader.resetCheckCallsForTests();
+    Class<?> second = null;
+    String secondRefusal = null;
+    try {
+      Loader noted = new Loader(files);
+      noted.noteChecked(name, name);
+      second = noted.load(name, name);
+    } catch (Loader.Rejected e) {
+      secondRefusal = e.getMessage();
+    }
+    check("loader: noteChecked-then-load defines without re-checking",
+        secondRefusal == null && second != null && Loader.checkCallsForTests() == 0
+            && second.getName().equals("hs.main.PlantedOnce"),
+        "refusal=" + secondRefusal + " calls=" + Loader.checkCallsForTests());
+    // The trust is explicit: bytes that were never checked and never noted
+    // are still refused at load.
+    String evilName = "hs/main/PlantedEvil";
+    byte[] evil = planted(evilName, false, ClassDesc.of("java.io.File"));
+    String evilRefusal = null;
+    try {
+      new Loader(Map.of(evilName, evil)).load(evilName, evilName);
+    } catch (Loader.Rejected e) {
+      evilRefusal = e.getMessage();
+    }
+    check("loader: unchecked untrusted bytes are still refused at load",
+        evilRefusal != null && evilRefusal.contains("java/io/File"), String.valueOf(evilRefusal));
   }
 
   private static boolean refused(String text) {
