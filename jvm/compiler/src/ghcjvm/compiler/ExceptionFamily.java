@@ -8,6 +8,7 @@ import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_void;
 
 import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
@@ -162,6 +163,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    * by reference and applies the handler directly with the exception in
    * {@code r[0]}, while any legacy install runs the marker itself with the
    * exception in {@code r[0]} and the handler closure in {@code r[1]}.
+   *
+   * <p>Wave 29AU: when the handler is an elided single-use local {@code
+   * [REF, VOID]} closure, the lazy sibling frame rides instead (packed
+   * mask+freeCount word; capture lanes plus the handler entry, no handler
+   * {@code Pap}, no trampoline): the pop and sync-raise paths discard it
+   * without ever materializing the handler, and only the cold dispatcher
+   * path materializes it once.
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -177,9 +185,17 @@ public final class ExceptionFamily implements PrimopFamilySpi {
         throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
       }
     }
-    Codegen.Val handler = ctx.argVal(op.args().get(1), m);
-    if (!handler.ref() || handler.local() == null) {
-      throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
+    // Wave 29AU: an elided single-use handler names no slot either; it is
+    // invoked directly (its $direct worker with the live capture locals) at
+    // the handler site below, and the pushed frame carries the captures
+    // plus the handler entry instead of a heap Pap.
+    boolean elidedHandler = cg.hasElidedLocalCatchHandler(op.args().get(1), m);
+    Codegen.Val handler = null;
+    if (!elidedHandler) {
+      handler = ctx.argVal(op.args().get(1), m);
+      if (!handler.ref() || handler.local() == null) {
+        throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
+      }
     }
     ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 512);
 
@@ -196,16 +212,49 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // functional standard trampoline), so the dispatcher unwind recognizes
     // the standard shape by reference instead of scanning the per-site
     // block name on every raise; no per-site trampoline block is emitted.
-    cb.aload(1);
-    cb.invokestatic(Codegen.CD_CATCH_FRAME, "standardTrampoline",
-        MethodTypeDesc.of(Codegen.CD_INFO));
-    cb.aload(handler.local().slot());
-    cb.aload(1);
-    cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
-    ctx.infoLoad(popCatch).accept(cb);
-    cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledWithPop",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object, CD_int,
-            Codegen.CD_INFO));
+    if (elidedHandler) {
+      // Wave 29AU lazy push: the 1W3R lazy frame (packed mask+freeCount
+      // word; captures plus the handler entry, no heap Pap) plus popCatch
+      // under ONE atomic reserve(1, 5). The captures ride in the enclosing
+      // method's live locals; missing lanes push null.
+      Codegen.LocalDirectClosure ldc =
+          m.localDirectClosures.get(((VarArg) op.args().get(1)).id().key());
+      if (ldc == null || !cg.hasElidedLocalCatchHandler(op.args().get(1), m)) {
+        throw new Codegen.Failure("catch# elided handler vanished before push");
+      }
+      int freeCount = ldc.freeLocals().size();
+      cb.aload(1);
+      ctx.infoLoad(ldc.label()).accept(cb);
+      if (freeCount > 0) {
+        cb.aload(ldc.freeLocals().get(0).slot());
+      } else {
+        cb.aconst_null();
+      }
+      if (freeCount > 1) {
+        cb.aload(ldc.freeLocals().get(1).slot());
+      } else {
+        cb.aconst_null();
+      }
+      cb.aload(1);
+      cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      cb.ldc(freeCount << 8);
+      cb.iadd();
+      ctx.infoLoad(popCatch).accept(cb);
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazy2WithPop",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object,
+              CD_Object, CD_int, Codegen.CD_INFO));
+    } else {
+      cb.aload(1);
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "standardTrampoline",
+          MethodTypeDesc.of(Codegen.CD_INFO));
+      cb.aload(handler.local().slot());
+      cb.aload(1);
+      cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      ctx.infoLoad(popCatch).accept(cb);
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledWithPop",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_Object, CD_int,
+              Codegen.CD_INFO));
+    }
     Label ok1 = cb.newLabel();
     cb.ifne(ok1);
     cb.aload(1);
@@ -230,8 +279,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     ctx.infoLoad(popCatch).accept(cb);
     cb.iload(depthSlot.slot());
-    cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledInline",
-        MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    if (elidedHandler) {
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazy2Inline",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    } else {
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledInline",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    }
     if (retFrame == null) {
       cb.pop();
       cb.ldc(Abi.RETURN);
@@ -260,8 +314,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     ctx.infoLoad(popCatch).accept(cb);
     cb.iload(depthSlot.slot());
-    cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseInline",
-        MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    if (elidedHandler) {
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseLazy2Inline",
+          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    } else {
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseInline",
+          MethodTypeDesc.of(CD_int, Codegen.CD_FIBER, Codegen.CD_INFO, CD_int));
+    }
     cb.istore(depthSlot.slot());
     cb.iload(depthSlot.slot());
     cb.ldc(Integer.MIN_VALUE);

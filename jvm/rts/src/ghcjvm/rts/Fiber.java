@@ -3209,7 +3209,10 @@ public final class Fiber implements Stack {
         top = idx;
         continue;
       }
-      if (target == catchDirect || target == catchCompiled) {
+      // Wave 29AU: the lazy-handler catch stops the walk exactly like the
+      // compiled catch (the dispatcher loop installs it via its unwind leg).
+      if (target == catchDirect || target == catchCompiled
+          || target == CatchFrame.compiledLazyFrame()) {
         if (targetRsp < curRsp) {
           // Default-unwind frames above the handler: bulk-skip them, then
           // stop with the handler on top for the dispatcher loop (the

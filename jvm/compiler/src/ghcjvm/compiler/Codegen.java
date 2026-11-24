@@ -11929,6 +11929,121 @@ final class Codegen {
   }
 
   /**
+   * Wave 29AU: true for a non-void single-formal handler shape ({@code
+   * [REF, VOID]}): exactly one non-void formal on a reference lane plus at
+   * least one void formal (the state token). Any other formal (word lanes,
+   * several refs, missing void) fails closed to the materialized-{@code Pap}
+   * path.
+   */
+  private static boolean isRefVoidHandlerShape(Closure cl) {
+    int refFormals = 0;
+    int voidFormals = 0;
+    for (Binder a : cl.args()) {
+      if (isVoidFormal(a)) {
+        voidFormals++;
+        continue;
+      }
+      if (a.reps().size() == 1 && a.reps().get(0).isRef()) {
+        refFormals++;
+        continue;
+      }
+      return false;
+    }
+    return refFormals == 1 && voidFormals >= 1;
+  }
+
+  /**
+   * Wave 29AU: true iff {@code id} is a single-use {@code [REF, VOID]} catch
+   * handler in a non-recursive {@code LetE}: zero occurrences in the sibling
+   * binds, and exactly one occurrence in the body, sitting as {@code
+   * op.args().get(1)} (a {@code VarArg}) of a {@code catch#} operation on
+   * the spine (through {@code TickE}, non-recursive {@code LetE} bodies, or
+   * {@code CaseE} scrutinees — real code scrutinizes these primops),
+   * never inside a {@code Closure} right-hand side, a case alternative, or
+   * any other argument. The catch use site and the binding live in the same
+   * generated Java method, so the lazy frame can invoke the handler's
+   * {@code b<label>$direct} worker with the enclosing method's live capture
+   * locals.
+   */
+  private static boolean isSingleUseCatchHandler(Ident id, java.util.List<Bind> binds,
+      Expr body) {
+    String key = id.key();
+    int self = -1;
+    for (int i = 0; i < binds.size(); i++) {
+      if (binds.get(i).binder().id().key().equals(key)) {
+        self = i;
+        break;
+      }
+    }
+    if (self < 0) {
+      return false;
+    }
+    for (int i = 0; i < binds.size(); i++) {
+      if (i != self && (rhsCapturesKey(binds.get(i).rhs(), key)
+          || bindBodyUsesKey(binds.get(i), id) > 0)) {
+        return false;
+      }
+    }
+    int[] counts = new int[2];
+    spineUsesCatchHandler(id, body, counts);
+    return counts[0] == 1 && counts[1] == 0;
+  }
+
+  /** Wave 29AU: spine walk for {@link #isSingleUseCatchHandler}. */
+  private static void spineUsesCatchHandler(Ident id, Expr body, int[] counts) {
+    String key = id.key();
+    Expr cur = body;
+    while (true) {
+      if (cur instanceof TickE t) {
+        cur = t.body();
+        continue;
+      }
+      if (cur instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (rhsCapturesKey(b.rhs(), key) || bindBodyUsesKey(b, id) > 0) {
+            counts[1]++;
+            return;
+          }
+        }
+        if (l.rec()) {
+          counts[1] += countAll(id, l.body());
+          return;
+        }
+        cur = l.body();
+        continue;
+      }
+      if (cur instanceof OpE op) {
+        if (op.op().name().equals("catch#") && op.args().size() == 3
+            && op.args().get(1) instanceof VarArg va && va.id().key().equals(key)) {
+          counts[0]++;
+          counts[1] += countArg(id, op.args().get(0));
+          counts[1] += countArg(id, op.args().get(2));
+          return;
+        }
+        for (Arg a : op.args()) {
+          counts[1] += countArg(id, a);
+        }
+        return;
+      }
+      if (cur instanceof CaseE c) {
+        // The scrutinee is evaluated exactly once in order, so a catch use
+        // there stays on the spine; anything in an alternative runs after
+        // the primop and needs the materialized Pap, so it disqualifies.
+        for (Alt a : c.alts()) {
+          counts[1] += countAll(id, a.rhs());
+        }
+        if (counts[1] > 0) {
+          return;
+        }
+        cur = c.scrut();
+        continue;
+      }
+      counts[1] += countAll(id, cur);
+      return;
+    }
+  }
+
+  /**
    * Wave 33G Fix 2: mask primops whose 1-node wrapper ({@code action = \s
    * -> maskPrim inner s}) is inlined at the {@code catch#}/{@code mask*#}
    * use site instead of going through a {@code b_action$direct} worker.
@@ -12141,6 +12256,51 @@ final class Codegen {
         elidedDirects.add(p.bind().binder().id().key());
       }
     }
+    // Wave 29AU: elision set for single-use local [REF, VOID] catch#
+    // handlers (heap Pap omitted; the $direct worker is still emitted).
+    // Admitted only when ALL hold: non-recursive LetE, reentrant fun-value
+    // shape with [REF, VOID] formals, exactly one syntactic use as the
+    // handler argument of a catch# in the same method, at most 2 captures,
+    // every capture a LIFTED/UNLIFTED reference lane (zero word captures),
+    // and no self-capture. Pap allocations carry no allocation-counter
+    // charge (constructor-only charging), so omitting the Pap needs no
+    // charge adjustment — the same rule the elided [VOID] actions follow.
+    java.util.Set<String> elidedCatchHandlers = new java.util.HashSet<>();
+    if (!let.rec()) {
+      for (FunPlan p : plans) {
+        if (!(p.bind().rhs() instanceof Closure cl)) {
+          continue;
+        }
+        if (!isRefVoidHandlerShape(cl)) {
+          continue;
+        }
+        if (p.free().size() > 2) {
+          continue;
+        }
+        String ownKey = p.bind().binder().id().key();
+        boolean lanesOk = true;
+        for (Ident v : p.free()) {
+          if (v.key().equals(ownKey)) {
+            lanesOk = false;
+            break;
+          }
+          Local loc = m.locals.get(v.key());
+          Rep rr = m.repEnv.get(v.key());
+          if (loc == null || !loc.ref() || rr == null
+              || !(rr.kind() == Rep.Kind.LIFTED || rr.kind() == Rep.Kind.UNLIFTED)) {
+            lanesOk = false;
+            break;
+          }
+        }
+        if (!lanesOk) {
+          continue;
+        }
+        if (!isSingleUseCatchHandler(p.bind().binder().id(), let.binds(), let.body())) {
+          continue;
+        }
+        elidedCatchHandlers.add(ownKey);
+      }
+    }
     // Wave 33G Fix 2: 1-level mask-wrapper inlining. For every elided
     // single-use [VOID] action whose body is exactly one mask primop over
     // an inner action, record the inlined toggle so the catch#/mask* use
@@ -12238,8 +12398,10 @@ final class Codegen {
     // Pap.of* overloads (no arrays, no seal); recursive groups and wide
     // captures keep unsafeSharingEnv + fill + seal below.
     // Wave 33F: elided single-use actions skip Pap allocation entirely.
+    // Wave 29AU: elided single-use catch handlers skip it too.
     for (FunPlan p : plans) {
-      if (elidedDirects.contains(p.bind().binder().id().key())) {
+      if (elidedDirects.contains(p.bind().binder().id().key())
+          || elidedCatchHandlers.contains(p.bind().binder().id().key())) {
         continue;
       }
       int nw = 0;
@@ -12391,7 +12553,10 @@ final class Codegen {
             }
           }
         }
-        Local directPap = elidedDirects.contains(p.bind().binder().id().key()) ? null : p.slot();
+        // Wave 29AU: elided catch handlers keep a null Pap slot (the Pap is
+        // materialized lazily in the cold fallback arms only).
+        Local directPap = (elidedDirects.contains(p.bind().binder().id().key())
+            || elidedCatchHandlers.contains(p.bind().binder().id().key())) ? null : p.slot();
         m.localDirectClosures.put(p.bind().binder().id().key(),
             new LocalDirectClosure(spec.label, List.copyOf(directFrees),
                 List.copyOf(directFormalRef), directPap, formals.size(),
@@ -12537,11 +12702,13 @@ final class Codegen {
     }
     // Wave 33F Pillar 2: elided single-use actions allocated no Pap, so the
     // env-fill pass must not touch their (uninitialized) slots. Their
-    // $direct bodies were still emitted above.
-    if (!elidedDirects.isEmpty()) {
+    // $direct bodies were still emitted above. Wave 29AU: same for elided
+    // catch handlers.
+    if (!elidedDirects.isEmpty() || !elidedCatchHandlers.isEmpty()) {
       List<FunPlan> kept = new ArrayList<>(plans.size());
       for (FunPlan p : plans) {
-        if (!elidedDirects.contains(p.bind().binder().id().key())) {
+        if (!elidedDirects.contains(p.bind().binder().id().key())
+            && !elidedCatchHandlers.contains(p.bind().binder().id().key())) {
           kept.add(p);
         }
       }
@@ -21404,6 +21571,35 @@ final class Codegen {
   }
 
   /**
+   * Wave 29AU: true when {@code handlerArg} names an elided single-use local
+   * {@code [REF, VOID]} catch handler (heap {@code Pap} omitted, direct
+   * worker only). Fail-closed: the registration (null {@code Pap} slot plus
+   * {@code [REF, VOID]} shape) is re-verified here together with the lazy
+   * frame budget (at most 2 captures, every capture a reference lane), so a
+   * stale or inconsistent registration keeps the materialized-{@code Pap}
+   * path. A null {@code Pap} slot on a {@code [VOID]} action never passes
+   * the handler-shape check, and vice versa.
+   */
+  boolean hasElidedLocalCatchHandler(Arg handlerArg, Method m) {
+    if (!(handlerArg instanceof VarArg va)) {
+      return false;
+    }
+    LocalDirectClosure ldc = m.localDirectClosures.get(va.id().key());
+    if (ldc == null || !ldc.isRefVoidHandler() || ldc.papLocal() != null) {
+      return false;
+    }
+    if (ldc.freeLocals().size() > 2) {
+      return false;
+    }
+    for (Local fl : ldc.freeLocals()) {
+      if (fl == null || !fl.ref()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * Wave 33G: invoke a {@code [VOID]} mask/catch action. A masked-direct
    * action (see {@link MaskedDirectAction}) inlines its mask toggle around
    * the inner invocation; otherwise a registered direct closure runs its
@@ -21537,10 +21733,20 @@ final class Codegen {
       if (ldc != null && ldc.isRefVoidHandler()) {
         DirectCallSite site = emitDirectCallHead(ldc, List.of(), List.of(exSlot), m);
         cb.aload(1);
-        if (handlerVal.local() == null) {
-          throw new Failure("catch# handler expects a reference-lane handler local");
+        // Wave 29AU: an elided handler has no heap Pap slot; the cold
+        // !tryEnterDirect arm materializes it from the live capture locals
+        // (exactly like the elided [VOID] action arm in
+        // emitInvokeActionVoid), so the sync fast path stays allocation-free.
+        Local pap;
+        if (ldc.papLocal() != null) {
+          if (handlerVal == null || handlerVal.local() == null) {
+            throw new Failure("catch# handler expects a reference-lane handler local");
+          }
+          pap = handlerVal.local();
+        } else {
+          pap = emitMaterializeDirectPap(ldc, m);
         }
-        cb.aload(handlerVal.local().slot());
+        cb.aload(pap.slot());
         cb.aload(exSlot.slot());
         indyApply(cb, "applyRefVoid", MT_APPLY_RV, BSM_RV);
         cb.istore(site.st().slot());
@@ -21548,7 +21754,7 @@ final class Codegen {
         return site.st().slot();
       }
     }
-    if (handlerVal.local() == null) {
+    if (handlerVal == null || handlerVal.local() == null) {
       throw new Failure("catch# handler expects a reference-lane handler local");
     }
     Local st = m.alloc(false);
@@ -22284,20 +22490,7 @@ final class Codegen {
     spec.refSlots = 0;
     spec.body = cb -> {
       cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // pop-catch Info
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // compiledCatchInfo
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // trampoline
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popR", MethodTypeDesc.of(CD_Object));
-      cb.pop(); // handlerClosure
-      cb.aload(1);
-      cb.invokevirtual(CD_FIBER, "popW", MethodTypeDesc.of(CD_long));
-      cb.pop2(); // savedMask
+      cb.invokestatic(CD_CATCH_FRAME, "popFromReturnPoint", MethodTypeDesc.of(CD_void, CD_FIBER));
       cb.ldc(Abi.RETURN);
       cb.ireturn();
     };
