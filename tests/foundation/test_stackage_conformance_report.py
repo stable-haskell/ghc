@@ -6,8 +6,8 @@ The differential campaign (``native-hs/stackage-conformance/``,
 ``ghc-stackage-conformance run-all`` over the real Stackage Nightly snapshot
 and live Hackage sdists) writes ``docs/reports/stackage-914-conformance.json``,
 ``docs/reports/STACKAGE-914-CONFORMANCE.md`` and the 2D pixel-matrix facet
-(``docs/reports/stackage-914-pixel-matrix.json`` /
-``docs/reports/stackage-914-pixel-matrix.png``). This suite pins the
+(``docs/reports/pixel-matrix.json`` /
+``docs/reports/pixel-matrix.png``). This suite pins the
 load-bearing properties independently, mirroring the campaign checker's
 (``stackage-conformance-check``) thresholds exactly -- never weakening them:
 
@@ -43,8 +43,8 @@ ROOT = Path(__file__).resolve().parents[2]
 REPORTS = ROOT / "docs" / "reports"
 REPORT_JSON = REPORTS / "stackage-914-conformance.json"
 REPORT_MD = REPORTS / "STACKAGE-914-CONFORMANCE.md"
-PIXEL_JSON = REPORTS / "stackage-914-pixel-matrix.json"
-PIXEL_PNG = REPORTS / "stackage-914-pixel-matrix.png"
+PIXEL_JSON = REPORTS / "pixel-matrix.json"
+PIXEL_PNG = REPORTS / "pixel-matrix.png"
 SNAP_JSON = ROOT / "nix" / "stackage-914-snapshot.json"
 SNAP_NIX = ROOT / "nix" / "stackage-914-snapshot.nix"
 
