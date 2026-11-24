@@ -13787,50 +13787,63 @@ public final class BigNatOps {
   /**
    * W28F: {@code GHC.Internal.Real.$w$spowImpl1} worker
    * ({@code (Integer, Int#) -> Integer}): {@code base ^ exp} in one
-   * native/intrinsic call with zero STG recursive frames. Fast path: base
-   * {@code IS(2L)} with {@code exp >= 0} answers {@link #pow2} in O(1)
-   * (single allocation, zero squaring multiplications). General path:
-   * {@code base ^ exp} via {@link BigInteger#pow} (exact sign/magnitude,
-   * {@code 0 ^ 0 == 1} like GHC's {@code (^)}). Returns {@code false} on
-   * {@code exp < 0} (negative-exponent error path runs unchanged in STG)
-   * or unevaluated/invalid base (falls through to the forcing STG body).
+   * native/intrinsic call with zero STG recursive frames. W34AZ: generalized
+   * to every base and exponent through {@link #powResult} (exact
+   * {@code (^)} semantics: {@code x ^ 0 == 1} without forcing {@code x},
+   * {@code 0 ^ 0 == 1}, {@code 0/1/-1} and power-of-two bases in O(limbs),
+   * pure-limb binary exponentiation below 64 output limbs, {@link
+   * BigInteger#pow} at or above). Returns {@code false} on {@code exp < 0}
+   * (the inlined {@code Negative exponent} guard or the STG error path runs
+   * unchanged) or unevaluated/invalid base (falls through to the forcing STG
+   * body).
    */
   public static boolean integerPowInt(
       Fiber f, Object base, long exp, Info infoIS, Info infoIP, Info infoIN) {
-    if (exp < 0L) {
+    if (exp == 0L) {
+      f.r[0] = boxIS(f, 1L, infoIS);
+      return true;
+    }
+    if (exp < 0L || exp > Integer.MAX_VALUE) {
       return false;
     }
     Con cb = unwrapEvaluatedCon(base);
     if (cb == null || !isValidIntCon(cb)) {
       return false;
     }
-    if (exp > Integer.MAX_VALUE) {
+    Con r = powResult(cb, exp, infoIS, infoIP, infoIN);
+    if (r == null) {
       return false;
     }
-    BigInteger b = integerValueCon(cb);
-    if (b == null) {
-      return false;
+    if (r != cb) {
+      chargeCon(f, r.info);
     }
-    if (b.equals(BigInteger.TWO)) {
-      Con p = pow2(f, exp, infoIS, infoIP);
-      if (p == null) {
-        return false;
-      }
-      f.r[0] = p;
-      return true;
-    }
-    f.r[0] = packInteger(f, b.pow((int) exp), infoIS, infoIP, infoIN);
+    f.r[0] = r;
     return true;
   }
 
   /**
-   * W28F: {@code $jvmDirect}-callable {@code integerPowInt} register helper.
-   * Same contract over link-current {@link #DIRECT_IS}/{@code IP}/{@code IN}
-   * with the {@code f.jvmDirectCharge} accumulator seam (aborts re-charge
-   * identically on the eager path). Returns {@code null} on {@code exp < 0},
-   * unevaluated/invalid base, or unresolvable {@link Info}s (bounce).
+   * W34AZ: general {@code Integer ^ Int#} register helper
+   * ({@code (Fiber, Object, long) -> Con}): {@code base ^ exp} in one call
+   * with zero STG recursive frames, over link-current {@link #DIRECT_IS}/
+   * {@code IP}/{@code IN} with the {@code f.jvmDirectCharge} accumulator
+   * seam. Exact {@code (^)} semantics: {@code exp == 0} answers
+   * {@code IS(1)} without forcing {@code base} ({@code error "boom" ^ 0
+   * == 1}); {@code exp == 1} answers the forced base itself; {@code
+   * 0/1/-1} and power-of-two magnitudes answer in O(limbs); anything else
+   * rides the pure-limb binary loop below 64 output limbs and {@link
+   * BigInteger#pow} at or above. Returns {@code null} on {@code exp < 0}
+   * (the {@code Negative exponent} error path runs unchanged in STG),
+   * unevaluated/invalid base, unresolvable {@link Info}s, or absurd sizes
+   * (bounce).
    */
-  public static Con integerPowIntDirect(Fiber f, Object base, long exp) {
+  public static Con integerPow(Fiber f, Object base, long exp) {
+    if (exp == 0L) {
+      Info is = directInfo(null, null, 1);
+      if (is == null) {
+        return null;
+      }
+      return boxISDirect(f, 1L, is);
+    }
     if (exp < 0L || exp > Integer.MAX_VALUE) {
       return null;
     }
@@ -13840,38 +13853,235 @@ public final class BigNatOps {
     }
     Info is = directInfo(cb, null, 1);
     Info ip = directInfo(cb, null, 2);
-    if (isSmallWord(cb) && smallWord(cb) == 2L) {
-      if (exp < 63L) {
-        return is == null ? null : boxISDirect(f, 1L << (int) exp, is);
-      }
-      if (ip == null) {
-        return null;
-      }
-      Con r2 = pow2Integer(null, 2L, exp, is, ip);
-      if (r2 != null) {
-        chargeDirect(f, r2, cb, null);
-      }
-      return r2;
-    }
     Info in = directInfo(cb, null, 3);
     if (is == null || ip == null || in == null) {
       return null;
     }
-    BigInteger b = integerValueCon(cb);
-    if (b == null) {
-      return null;
-    }
-    Con r;
-    if (b.equals(BigInteger.TWO)) {
-      r = pow2Integer(null, 2L, exp, is, ip);
-    } else {
-      r = packIntegerDirect(b.pow((int) exp), is, ip, in);
-    }
+    Con r = powResult(cb, exp, is, ip, in);
     if (r == null) {
       return null;
     }
     chargeDirect(f, r, cb, null);
     return r;
+  }
+
+  /**
+   * W28F: {@code $jvmDirect}-callable {@code integerPowInt} register helper.
+   * Same contract over link-current {@link #DIRECT_IS}/{@code IP}/{@code IN}
+   * with the {@code f.jvmDirectCharge} accumulator seam (aborts re-charge
+   * identically on the eager path). W34AZ: delegates to {@link #integerPow}.
+   * Returns {@code null} on {@code exp < 0}, unevaluated/invalid base, or
+   * unresolvable {@link Info}s (bounce).
+   */
+  public static Con integerPowIntDirect(Fiber f, Object base, long exp) {
+    return integerPow(f, base, exp);
+  }
+
+  /**
+   * W34AZ: general {@code Integer ^ Integer} register helper
+   * ({@code (Fiber, Object, Object) -> Con}) for
+   * {@code GHC.Internal.Real.powImpl_$spowImpl2}: the lifted-exponent shape
+   * ({@code 2 ^ (2 ^ (20 :: Int))} sentinel included) in one call with zero
+   * STG recursive frames. The exponent must be an evaluated non-negative
+   * {@code IS} (astronomical or negative exponents decline so the original
+   * STG body runs exactly as before); the base contract is {@link
+   * #integerPow}'s. Returns {@code null} on any refusal (bounce).
+   */
+  public static Con integerPowInteger(Fiber f, Object base, Object exp) {
+    Con ce = unwrapEvaluatedCon(exp);
+    if (ce == null || !isValidIntCon(ce) || !isSmallWord(ce)) {
+      return null;
+    }
+    long e = smallWord(ce);
+    if (e < 0L) {
+      return null;
+    }
+    return integerPow(f, base, e);
+  }
+
+  /**
+   * W34AZ: shared general {@code base ^ exp} core (call only with
+   * {@code exp >= 1} and an evaluated valid {@code Integer} {@code cb}).
+   * Answers the canonical result, or {@code null} when the shape is out of
+   * scope (absurd allocation size), so callers fall through to the original
+   * STG body. Never charges and never touches fiber registers (callers
+   * charge exactly once per fresh result through their own seam);
+   * {@code exp == 1} answers {@code cb} itself (identity: callers skip the
+   * charge, exactly like the other input-identity legs). Bit-exact vs
+   * {@link BigInteger#pow} on every answered shape.
+   */
+  private static Con powResult(Con cb, long exp, Info infoIS, Info infoIP, Info infoIN) {
+    if (exp == 1L) {
+      return cb;
+    }
+    if (exp > Integer.MAX_VALUE) {
+      return null;
+    }
+    int sign = intSignOfValid(cb);
+    if (sign == 0) {
+      return boxIS(null, 0L, infoIS);
+    }
+    if (isSmallWord(cb)) {
+      long x = smallWord(cb);
+      if (x == 1L) {
+        return boxIS(null, 1L, infoIS);
+      }
+      if (x == -1L) {
+        return boxIS(null, (exp & 1L) != 0L ? -1L : 1L, infoIS);
+      }
+      if (x == 2L) {
+        if (exp < 63L) {
+          return boxIS(null, 1L << exp, infoIS);
+        }
+        return pow2Integer(null, 2L, exp, infoIS, infoIP);
+      }
+    }
+    int eff = magEffOfValid(cb);
+    long twoK = singleBitShift(cb, eff);
+    if (twoK >= 0L) {
+      return powShiftBuild(sign, twoK, exp, infoIS, infoIP, infoIN);
+    }
+    return powGeneral(cb, eff, sign, exp, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W34AZ: sparse single-bit power ({@code sign * 2^(twoK * exp)} with
+   * {@code twoK >= 1}): {@code IS} below 64 bits, else one zeroed backing
+   * with a single bit store. Answers {@code null} on absurd sizes, so the
+   * caller falls through to the original STG body.
+   */
+  private static Con powShiftBuild(int sign, long twoK, long exp,
+      Info infoIS, Info infoIP, Info infoIN) {
+    if (exp > Long.MAX_VALUE / twoK) {
+      return null;
+    }
+    long totalBits = twoK * exp;
+    int resultSign = sign < 0 && (exp & 1L) != 0L ? -1 : 1;
+    if (resultSign > 0 && totalBits < 63L) {
+      return boxIS(null, 1L << totalBits, infoIS);
+    }
+    if (resultSign < 0 && totalBits <= 63L) {
+      return boxIS(null, -(1L << totalBits), infoIS);
+    }
+    long limbs = (totalBits >>> 6) + 1L;
+    if (limbs > Integer.MAX_VALUE) {
+      return null;
+    }
+    long[] mag = new long[(int) limbs];
+    mag[(int) (totalBits >>> 6)] = 1L << totalBits;
+    return packTrimmed(null, resultSign, mag, (int) limbs, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W34AZ: general non-power-of-two base: {@link BigInteger#pow} at or
+   * above 64 output limbs, otherwise the pure-limb binary loop below
+   * (exact schoolbook/Karatsuba/Toom-3 multiplies via {@link #mulLimbs},
+   * zero {@code BigInteger}). Answers {@code null} on absurd sizes.
+   */
+  private static Con powGeneral(Con cb, int eff, int sign, long exp,
+      Info infoIS, Info infoIP, Info infoIN) {
+    int bitlen = magBitLength(cb, eff);
+    if (bitlen > 0 && exp > (Long.MAX_VALUE - 63L) / bitlen) {
+      return null;
+    }
+    long outLimbs = ((exp * bitlen) + 63L) >>> 6;
+    if (outLimbs >= 64L) {
+      BigInteger b = integerValueCon(cb);
+      if (b == null) {
+        return null;
+      }
+      return packInteger(null, b.pow((int) exp), infoIS, infoIP, infoIN);
+    }
+    int resultSign = sign < 0 && (exp & 1L) != 0L ? -1 : 1;
+    long[] bmag = magLimbsCons(cb);
+    long[] limbs = powBinaryExp(bmag, effOf(bmag, bmag.length), exp);
+    return packTrimmed(null, resultSign, limbs, limbs.length, infoIS, infoIP, infoIN);
+  }
+
+  /**
+   * W34AZ: pure-limb binary exponentiation over canonical trimmed
+   * magnitudes (caller guarantees a non-zero base and {@code exp >= 2}):
+   * at most 31 squaring rounds, every intermediate bounded by the result
+   * (below 64 limbs here), so the loop always terminates quickly. Answers
+   * the trimmed non-empty magnitude.
+   */
+  private static long[] powBinaryExp(long[] bmag, int blen, long exp) {
+    long[] res = new long[]{1L};
+    int rlen = 1;
+    long e = exp;
+    while (e != 0L) {
+      if ((e & 1L) != 0L) {
+        res = trimLimbs(mulLimbs(res, rlen, bmag, blen));
+        rlen = res.length;
+      }
+      e >>>= 1;
+      if (e != 0L) {
+        bmag = trimLimbs(mulLimbs(bmag, blen, bmag, blen));
+        blen = bmag.length;
+      }
+    }
+    return res;
+  }
+
+  /**
+   * W34AZ: shift of a single-bit magnitude ({@code |base| == 2^k}, {@code
+   * k >= 1}): answers {@code k}, or {@code -1} when the magnitude is not a
+   * single bit (or is zero). Call only with a valid {@code Integer} snapshot
+   * and its {@link #magEffOfValid} count.
+   */
+  private static long singleBitShift(Con cb, int eff) {
+    if (cb instanceof Con.W1 w) {
+      long x = w.w0;
+      long mag = x >= 0L ? x : -x;
+      if (Long.bitCount(mag) != 1) {
+        return -1L;
+      }
+      return Long.numberOfTrailingZeros(mag);
+    }
+    long k = -1L;
+    for (int i = 0; i < eff; i++) {
+      long limb = magLimbOfValid(cb, i);
+      if (limb == 0L) {
+        continue;
+      }
+      if (k >= 0L || Long.bitCount(limb) != 1) {
+        return -1L;
+      }
+      k = (i * 64L) + Long.numberOfTrailingZeros(limb);
+    }
+    return k;
+  }
+
+  /**
+   * W34AZ: bit length of a non-zero magnitude. Call only with a valid
+   * {@code Integer} snapshot and its {@link #magEffOfValid} count
+   * ({@code eff >= 1}).
+   */
+  private static int magBitLength(Con cb, int eff) {
+    if (cb instanceof Con.W1 w) {
+      long x = w.w0;
+      long mag = x >= 0L ? x : -x;
+      return 64 - Long.numberOfLeadingZeros(mag);
+    }
+    long top = magLimbOfValid(cb, eff - 1);
+    return (eff - 1) * 64 + (64 - Long.numberOfLeadingZeros(top));
+  }
+
+  /**
+   * W34AZ: canonical trim of a {@code long[]} magnitude (the schoolbook leg
+   * of {@link #mulLimbs} may leave a high zero limb): answers the input
+   * itself when already trimmed, else an exact-size copy. Never answers an
+   * empty array for a non-zero magnitude.
+   */
+  private static long[] trimLimbs(long[] a) {
+    int n = effOf(a, a.length);
+    if (n == a.length) {
+      return a;
+    }
+    if (n == 0) {
+      return new long[]{0L};
+    }
+    return Arrays.copyOf(a, n);
   }
 
   /**

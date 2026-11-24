@@ -462,17 +462,24 @@ final class JvmDirectWorkerLowering {
    * W28F: {@code GHC.Internal.Real} power workers admitted as total edges
    * inside {@code $jvmDirect} speculation: {@code $w$spowImpl1} and
    * {@code $w$spowImpl} (both {@code (Integer, Int#) -> Integer}). The
-   * emitter routes these to {@link ghcjvm.rts.BigNatOps#integerPowIntDirect}
-   * (O(1) {@code pow2} for {@code IS(2)} bases, {@code BigInteger.pow}
-   * otherwise; {@code null} on {@code exp < 0} aborts to the eager path, so
-   * the GHC negative-exponent error runs exactly).
+   * emitter routes these to {@link ghcjvm.rts.BigNatOps#integerPow}
+   * (O(1) {@code pow2} for {@code IS(2)} bases, general single-bit-shift,
+   * pure-limb, and {@code BigInteger.pow} legs otherwise; {@code null} on
+   * {@code exp < 0} aborts to the eager path, so the GHC negative-exponent
+   * error runs exactly).
+   *
+   * <p>W34AZ: {@code powImpl_$spowImpl2} ({@code (Integer, Integer) ->
+   * Integer}, the lifted-exponent worker behind the {@code 2 ^ (2 ^ (20 ::
+   * Int))} sentinel) is admitted too. The emitter routes it to {@link
+   * ghcjvm.rts.BigNatOps#integerPowInteger}, which declines astronomical
+   * or negative exponents so the original STG body runs exactly as before.
    */
   static boolean isPowImplCall(Ident fun) {
     if (fun == null || !BIGNUM_REAL_MOD.equals(fun.module())) {
       return false;
     }
     return switch (fun.name()) {
-      case "$w$spowImpl1", "$w$spowImpl" -> true;
+      case "$w$spowImpl1", "$w$spowImpl", "powImpl_$spowImpl2" -> true;
       default -> false;
     };
   }
@@ -4613,6 +4620,11 @@ final class JvmDirectWorkerLowering {
      * {@code $w$spowImpl} worker: a lifted {@code Integer} base plus a
      * word-lane {@code Int#} exponent (already-bound formal or literal).
      * Anything else refuses fail-closed.
+     *
+     * <p>W34AZ: the lifted-exponent {@code powImpl_$spowImpl2}
+     * ({@code (Integer, Integer) -> Integer}) takes two lifted
+     * {@code Integer} references instead; that shape is accepted only for
+     * exactly that worker (fail-closed otherwise).
      */
     boolean powImplArgs(App app, Map<String, Rep> scope) {
       if (app.args() == null || app.args().size() != 2) {
@@ -4627,6 +4639,13 @@ final class JvmDirectWorkerLowering {
         return false;
       }
       Arg exp = app.args().get(1);
+      if (app.fun() != null && "powImpl_$spowImpl2".equals(app.fun().name())) {
+        if (!(exp instanceof VarArg)) {
+          return false;
+        }
+        Rep re = argRep(exp, scope);
+        return re != null && re.kind() == Rep.Kind.LIFTED;
+      }
       if (exp instanceof LitArg lit && lit.lit() != null
           && "number".equals(lit.lit().kind())) {
         return true;
@@ -7165,9 +7184,17 @@ final class JvmDirectWorkerLowering {
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_Object);
   private static final MethodTypeDesc MT_BIGNUM_TOINT =
       MethodTypeDesc.of(CD_long, CD_FIBER, CD_Object);
-  /** W28F: {@code integerPowIntDirect} register helper (see section contract). */
+  /**
+   * W28F: {@code integerPowIntDirect} register helper (see section contract).
+   * W34AZ: the {@code $w$spowImpl1}/{@code $w$spowImpl} emitter now calls
+   * {@code integerPow} (same descriptor); {@code integerPowIntDirect}
+   * delegates to it, so boot-archive linkage is unchanged.
+   */
   private static final MethodTypeDesc MT_BIGNUM_POW =
       MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_long);
+  /** W34AZ: {@code integerPowInteger} register helper (see section contract). */
+  private static final MethodTypeDesc MT_BIGNUM_POW_INT =
+      MethodTypeDesc.of(Codegen.CD_CON, CD_FIBER, CD_Object, CD_Object);
   /** Wave 34A: {@code ThreadObserveOps} handle for the {@code $w!!} fast path. */
   private static final ClassDesc CD_THREAD_OBS =
       ClassDesc.of("ghcjvm.rts.ThreadObserveOps");
@@ -8759,19 +8786,27 @@ final class JvmDirectWorkerLowering {
 
     /**
      * W28F: call {@code $w$spowImpl1}/{@code $w$spowImpl} through the
-     * {@code integerPowIntDirect} register helper. A {@code null} answer
+     * {@code integerPow} register helper. A {@code null} answer
      * (negative exponent, unevaluated/invalid base) aborts to the shared
      * block so the eager path (exact GHC error/force semantics) runs.
      * In tail position the answered value is the worker result.
+     *
+     * <p>W34AZ: the lifted-exponent {@code powImpl_$spowImpl2} routes to
+     * {@link #bignumPowInteger} instead (same abort discipline, two lifted
+     * references).
      */
     void bignumPow(App app, boolean tail) throws Codegen.Failure {
+      if (app.fun() != null && "powImpl_$spowImpl2".equals(app.fun().name())) {
+        bignumPowInteger(app, tail);
+        return;
+      }
       if (app.args() == null || app.args().size() != 2) {
         throw new Codegen.Failure("jvmDirect: powImpl arity mismatch calling " + app.fun());
       }
       m.cb.aload(1);
       loadArg(app.args().get(0));
       loadArg(app.args().get(1));
-      m.cb.invokestatic(CD_BIGNATOPS, "integerPowIntDirect", MT_BIGNUM_POW);
+      m.cb.invokestatic(CD_BIGNATOPS, "integerPow", MT_BIGNUM_POW);
       boolean branchLive = live;
       m.cb.dup();
       Label ok = m.cb.newLabel();
@@ -8781,6 +8816,37 @@ final class JvmDirectWorkerLowering {
       m.cb.goto_(thunkAbortLab);
       terminal();
       bind("bignum-pow", ok, branchLive);
+      if (tail) {
+        returnResult();
+      }
+    }
+
+    /**
+     * W34AZ: call the lifted-exponent {@code powImpl_$spowImpl2}
+     * ({@code (Integer, Integer) -> Integer}) through the
+     * {@code integerPowInteger} register helper. A {@code null} answer
+     * (astronomical or negative exponent, unevaluated/invalid operands)
+     * aborts to the shared block so the eager path (exact GHC error/force
+     * semantics) runs. In tail position the answered value is the worker
+     * result.
+     */
+    void bignumPowInteger(App app, boolean tail) throws Codegen.Failure {
+      if (app.args() == null || app.args().size() != 2) {
+        throw new Codegen.Failure("jvmDirect: powImpl arity mismatch calling " + app.fun());
+      }
+      m.cb.aload(1);
+      loadArg(app.args().get(0));
+      loadArg(app.args().get(1));
+      m.cb.invokestatic(CD_BIGNATOPS, "integerPowInteger", MT_BIGNUM_POW_INT);
+      boolean branchLive = live;
+      m.cb.dup();
+      Label ok = m.cb.newLabel();
+      m.cb.ifnonnull(ok);
+      m.cb.pop();
+      refThunk();
+      m.cb.goto_(thunkAbortLab);
+      terminal();
+      bind("bignum-pow-int", ok, branchLive);
       if (tail) {
         returnResult();
       }

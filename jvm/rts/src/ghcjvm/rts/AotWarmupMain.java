@@ -535,16 +535,46 @@ public final class AotWarmupMain {
       if (powD == null) {
         throw new IllegalStateException("warmup integerPowIntDirect refused at round " + i);
       }
+      // W34AZ: general integerPow/integerPowInteger training on the same
+      // alternating exponents (pow2, general-shift, pure-limb, and BigInteger
+      // legs ride the same C2 profile as bignum-arith-show's 2^bits).
+      Con powG = BigNatOps.integerPow(f, twoIS, powExp);
+      if (powG == null || !conEquals(powG, powD)) {
+        throw new IllegalStateException("warmup integerPow mismatch at round " + i);
+      }
+      checksum += powG.info.tag;
       if ((i & 15) == 0) {
         if (!BigNatOps.integerPowInt(f, twoIS, powExp, infoIS, infoIP, infoIN)
             || !conEquals((Con) f.r[0], powD)) {
           throw new IllegalStateException("warmup integerPowIntDirect mismatch at round " + i);
         }
         checksum += BigNatOps.integerShowLength(powD);
+        // W34AZ: general bases plus the lifted-exponent sentinel shape
+        // against BigInteger (0/1/-1 edges, negative base parity).
+        Con pow3 = BigNatOps.integerPow(f, new Con.W1(infoIS, 3L), 20L);
+        Con powN2 = BigNatOps.integerPow(f, new Con.W1(infoIS, -2L), 21L);
+        Con powZ = BigNatOps.integerPow(f, isZero, 20L);
+        Con powO = BigNatOps.integerPow(f, new Con.W1(infoIS, -1L), 20L);
+        Con want3 = BigNatOps.packInteger(f, BigInteger.valueOf(3L).pow(20), infoIS, infoIP, infoIN);
+        Con wantN2 = BigNatOps.packInteger(f, BigInteger.valueOf(-2L).pow(21), infoIS, infoIP, infoIN);
+        if (pow3 == null || powN2 == null || powZ == null || powO == null
+            || !conEquals(pow3, want3)
+            || !conEquals(powN2, wantN2)
+            || !(powZ instanceof Con.W1 wz && wz.w0 == 0L)
+            || !(powO instanceof Con.W1 wo && wo.w0 == 1L)) {
+          throw new IllegalStateException("warmup integerPow general-base mismatch at round " + i);
+        }
+        Con powL = BigNatOps.integerPowInteger(f, twoIS, new Con.W1(infoIS, powExp));
+        if (powL == null || !conEquals(powL, powD)) {
+          throw new IllegalStateException("warmup integerPowInteger mismatch at round " + i);
+        }
+        checksum += pow3.info.tag + powN2.info.tag * 3 + powZ.info.tag * 5
+            + powO.info.tag * 7 + powL.info.tag * 11;
       }
-      checksum += powD.info.tag;
       if (BigNatOps.integerPowIntDirect(f, twoIS, -1L) != null
-          || BigNatOps.integerPowInt(f, twoIS, -1L, infoIS, infoIP, infoIN)) {
+          || BigNatOps.integerPowInt(f, twoIS, -1L, infoIS, infoIP, infoIN)
+          || BigNatOps.integerPow(f, twoIS, -1L) != null
+          || BigNatOps.integerPowInteger(f, twoIS, new Con.W1(infoIS, -1L)) != null) {
         throw new IllegalStateException("warmup integerPowInt negative exponent answered at " + i);
       }
       Con n = ints[(i + 2) & 7];
