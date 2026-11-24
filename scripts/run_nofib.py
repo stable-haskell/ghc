@@ -2559,6 +2559,261 @@ def _successful_ms(runs: list[dict]) -> list[float]:
     ]
 
 
+#: GHC ``+RTS -s`` elapsed-time line, e.g. ``(  0.013s elapsed)``.
+#: Parenthesised so unrelated ``elapsed`` words in program stderr never
+#: match; the LAST match wins (a program echoing an RTS-looking line
+#: cannot shadow the genuine trailer the RTS prints at exit).
+_RTS_ELAPSED_RE = re.compile(rb"\(\s*([0-9]+(?:\.[0-9]+)?)s elapsed\)")
+
+#: Inner-timer javaagent marker (see ``benchmarks/harness/NofibInnerTimer.java``).
+_AGENT_INNER_RE = re.compile(rb"NOFIB_INNER_NS=(\d+)")
+
+
+def parse_rts_inner_ms(stderr: bytes | None) -> float | None:
+    """Inner native milliseconds from GHC ``+RTS -s`` stderr (None when absent).
+
+    The RTS prints ``Total time ... ( Xs elapsed)`` to stderr at exit,
+    measured from RTS startup: sandbox-exec + bash + AMFI/dyld time is
+    excluded while every millisecond of Haskell execution is included.
+    """
+    if not stderr:
+        return None
+    matches = _RTS_ELAPSED_RE.findall(stderr)
+    if not matches:
+        return None
+    try:
+        return float(matches[-1]) * 1000.0
+    except (ValueError, OverflowError):
+        return None
+
+
+def parse_agent_inner_ms(stderr: bytes | None) -> float | None:
+    """Inner JVM milliseconds from the agent ``NOFIB_INNER_NS`` marker."""
+    if not stderr:
+        return None
+    matches = _AGENT_INNER_RE.findall(stderr)
+    if not matches:
+        return None
+    try:
+        return int(matches[-1]) / 1e6
+    except (ValueError, OverflowError):
+        return None
+
+
+def extract_inner_ms(stderr: bytes | None, kind: str) -> float | None:
+    """Parse one sandboxed run's stderr for its inner runtime (pure).
+
+    ``kind`` is ``"rts"`` (native GHC stats) or ``"agent"`` (JVM timer
+    agent); unknown kinds refuse loudly so a miswired side cannot
+    silently report the other side's clock.
+    """
+    if kind == "rts":
+        return parse_rts_inner_ms(stderr)
+    if kind == "agent":
+        return parse_agent_inner_ms(stderr)
+    raise ValueError(f"unknown inner-timing kind: {kind!r}")
+
+
+def native_argv_with_inner(argv: list[str]) -> list[str]:
+    """Copy of a native launch argv with RTS elapsed-time reporting on.
+
+    Merges ``-s`` into the trailing ``+RTS ... -RTS`` block when the argv
+    already carries one, else appends a fresh block. The flag only adds
+    an stderr trailer at exit; program stdout (the byte-exact oracle) is
+    untouched, and the RTS consumes the block invisibly to ``getArgs``.
+    """
+    out = list(argv)
+    if "-RTS" in out:
+        idx = len(out) - 1 - out[::-1].index("-RTS")
+        out[idx:idx] = ["-s"]
+    else:
+        out += ["+RTS", "-s", "-RTS"]
+    return out
+
+
+def with_inner_timer_argv(
+    argv: list[str], timer_jar: Path | str | None,
+) -> list[str]:
+    """Splice ``-javaagent:<timer>`` behind the java launcher (pure).
+
+    Returns the argv unchanged when ``timer_jar`` is None (agent build
+    unavailable): the run then degrades to external wall-clock only.
+    The agent writes exactly one stderr line at exit; stdout is untouched.
+    """
+    if timer_jar is None:
+        return list(argv)
+    out = list(argv)
+    return [out[0], f"-javaagent:{timer_jar}", *out[1:]]
+
+
+def _successful_inner_ms(runs: list[dict]) -> list[float]:
+    """Inner times of runs that succeeded AND reported an inner marker.
+
+    Mirrors :py:func:`_successful_ms` (INV-TEST-002): failed forks are
+    never averaged in, and a fork whose stderr marker is missing (killed
+    run, truncated stderr, agent build unavailable) contributes nothing
+    instead of a fabricated zero.
+    """
+    out: list[float] = []
+    for run in runs:
+        if run.get("status") != 0 or run.get("ended") is not None:
+            continue
+        val = run.get("inner_ms")
+        if (
+            isinstance(val, (int, float))
+            and not isinstance(val, bool)
+            and math.isfinite(val)
+        ):
+            out.append(float(val))
+    return out
+
+
+def _percentileordered(values: list[float], frac: float) -> float | None:
+    """Nearest-rank percentile over a non-empty sorted sample (pure)."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = max(1, min(len(ordered), math.ceil(frac * len(ordered))))
+    return ordered[rank - 1]
+
+
+def summarize_inner(records: list[dict]) -> dict:
+    """Campaign inner-ratio summary over ``ok`` records (pure).
+
+    ``inner_geomean_ratio`` is the geometric mean of per-benchmark
+    ``inner_ratio`` (JIT warmup curve without the sandbox/AMFI floor);
+    ``inner_p50``/``inner_p90`` are nearest-rank percentiles. Empty when
+    no passing record carries an inner ratio (e.g. agent unavailable):
+    callers record the shape regardless so JSON/consumer schemas are
+    stable across campaigns.
+    """
+    ratios = [
+        float(record["inner_ratio"])
+        for record in records
+        if record.get("ok") is True
+        and isinstance(record.get("inner_ratio"), (int, float))
+        and not isinstance(record.get("inner_ratio"), bool)
+        and math.isfinite(float(record["inner_ratio"]))
+        and float(record["inner_ratio"]) > 0
+    ]
+    if not ratios:
+        return {
+            "benchmarks": 0,
+            "inner_geomean_ratio": None,
+            "inner_p50": None,
+            "inner_p90": None,
+        }
+    geomean = math.exp(
+        sum(math.log(ratio) for ratio in ratios) / len(ratios)
+    )
+    return {
+        "benchmarks": len(ratios),
+        "inner_geomean_ratio": geomean,
+        "inner_p50": _percentileordered(ratios, 0.50),
+        "inner_p90": _percentileordered(ratios, 0.90),
+    }
+
+
+def aot_variant_for_jvm(variant: str) -> str:
+    """Map a ``--jvm`` choice to the ``suite_aot_state`` variant.
+
+    ``suite_aot_state`` gates on ``leyden_aot_supported`` (which probes the
+    Leyden record CLI, so GraalVM 25+ maps the shared cache exactly like
+    Temurin); only the spelling differs. Unknown variants refuse loudly
+    instead of silently running uncached.
+    """
+    if variant == "temurin":
+        return "temurin"
+    if variant == "graal":
+        return "graalvm"
+    raise ValueError(f"unknown JVM variant: {variant!r}")
+
+
+def resolve_suite_aot(
+    *,
+    java: str,
+    variant: str,
+    extra_jvm_flags: list[str] | None = None,
+    disabled: bool = False,
+) -> tuple:
+    """Shared Leyden cache triple for a nofib campaign (never raises).
+
+    ``suite_aot_state`` decides via ``leyden_aot_supported`` on both
+    Temurin 25 and GraalVM 25+; ``--no-aot-cache``/``GHC_JVM_NO_AOT``/
+    ``-Dghcjvm.aot=false``/explicit ``-XX:AOT*`` still force the plain
+    ``-jar`` fallback (INV-COMP-003: provenance records the outcome).
+    """
+    return suite_aot_state(
+        java=java, variant=aot_variant_for_jvm(variant),
+        extra_jvm_flags=extra_jvm_flags, disabled=disabled,
+    )
+
+
+def build_inner_timer_jar(
+    *,
+    java: str,
+    jdk: Path | None,
+    dest_dir: Path,
+) -> Path | None:
+    """Compile the inner-timing javaagent (None on any failure).
+
+    Builds ``benchmarks/harness/NofibInnerTimer.java`` with the campaign
+    JDK into ``dest_dir/nofib-inner-timer.jar``. Any missing source,
+    missing ``javac``/``jar``, or failed invocation degrades to None:
+    JVM runs then report ``inner_ms`` None and the external wall clock
+    stays authoritative (zero-overhead fallback, INV-TEST-002).
+    """
+    try:
+        src = HARNESS_DIR / "NofibInnerTimer.java"
+        text = src.read_text(encoding="utf-8")
+        if "NOFIB_INNER_NS" not in text or "premain" not in text:
+            return None
+        tool_dir = Path(jdk) / "bin" if jdk is not None else None
+        javac = None
+        jar = None
+        if tool_dir is not None:
+            cand_javac = tool_dir / "javac"
+            cand_jar = tool_dir / "jar"
+            if cand_javac.is_file():
+                javac = str(cand_javac)
+            if cand_jar.is_file():
+                jar = str(cand_jar)
+        if javac is None:
+            javac = shutil.which("javac")
+        if jar is None:
+            jar = shutil.which("jar")
+        if javac is None or jar is None:
+            return None
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        classes = dest_dir / "classes"
+        if classes.is_dir():
+            shutil.rmtree(classes, ignore_errors=True)
+        classes.mkdir(parents=True, exist_ok=True)
+        out_jar = dest_dir / "nofib-inner-timer.jar"
+        if out_jar.is_file():
+            out_jar.unlink()
+        manifest = dest_dir / "inner-timer-manifest.mf"
+        manifest.write_text(
+            "Manifest-Version: 1.0\nPremain-Class: NofibInnerTimer\n\n",
+            encoding="utf-8",
+        )
+        compile_proc = subprocess.run(
+            [javac, "-d", str(classes), str(src)],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=120.0,
+        )
+        if compile_proc.returncode != 0 or not any(classes.rglob("*.class")):
+            return None
+        agent_proc = subprocess.run(
+            [jar, "cfm", str(out_jar), str(manifest), "-C", str(classes), "."],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=120.0,
+        )
+        if agent_proc.returncode != 0 or not out_jar.is_file():
+            return None
+        return out_jar
+    except Exception:  # noqa: BLE001 - timing agent is diagnostic-only
+        return None
+
+
 def evaluate_verdict(
     *,
     native_runs: list[dict],
@@ -2651,6 +2906,7 @@ def run_benchmark(
     frontend_cotune: bool | None = None,
     aot: tuple | None = None,
     keep_work: bool = False,
+    inner_timer_jar: Path | str | None = None,
 ) -> dict:
     """Compile and run one benchmark natively and on the JVM; verdict included.
 
@@ -2659,10 +2915,15 @@ def run_benchmark(
     ``suite_aot_state`` triple ``(helper, shared_jar, aot_path)`` (or None):
     when the shared cache is usable, JVM forks launch with
     ``-XX:AOTCache`` on the appended ``-cp`` prefix instead of ``-jar``.
-    When ``keep_work`` is False (default), the heavy per-benchmark
-    ``build`` and ``runs`` subdirectories are removed before returning;
-    the staged tree, the JSON report record, and the shared AOT cache
-    (which lives outside the benchmark work dir) are never touched."""
+    ``inner_timer_jar`` is the compiled ``NofibInnerTimer`` javaagent
+    (or None): when present, JVM forks splice ``-javaagent`` for the
+    stderr ``NOFIB_INNER_NS`` marker and native forks add ``+RTS -s``
+    for the RTS elapsed trailer, so every timed row carries ``inner_ms``
+    measured inside the sandbox (stdout untouched). When ``keep_work``
+    is False (default), the heavy per-benchmark ``build`` and ``runs``
+    subdirectories are removed before returning; the staged tree, the
+    JSON report record, and the shared AOT cache (which lives outside
+    the benchmark work dir) are never touched."""
     stem = bench.directory.name
     mode, args = resolve_speed_args(bench.make, speed)
     prog_args, rts_args = split_rts_args(bench.make.get("prog_args", []))
@@ -2835,7 +3096,9 @@ def run_benchmark(
     # exactly ``forks`` timed forks per side), never touch the fork-0
     # stdout capture, and never fail the benchmark: errors are recorded
     # diagnostically in ``record["warmup_errors"]``. The argv, sandbox,
-    # and cwd construction mirrors the timed loop below verbatim.
+    # and cwd construction mirrors the timed loop below verbatim, except
+    # the inner-timing markers (``+RTS -s``, ``-javaagent``) which apply
+    # to timed forks only — warmup output is discarded either way.
     # Default 0 keeps every existing gate byte-identical (INV-TEST-001).
     record["warmup_forks"] = warmup_forks
     warmup_errors: list[str] = []
@@ -2906,7 +3169,8 @@ def run_benchmark(
             if side == "native":
                 if native_readable_list is None or native_failed:
                     continue
-                argv = [str(out_bin), *rts_args_for_native(run_argv, rts_args)]
+                argv = native_argv_with_inner(
+                    [str(out_bin), *rts_args_for_native(run_argv, rts_args)])
                 try:
                     fork_cwd = native_run_dirs[fork] if native_run_dirs else None
                     fork_extra = (
@@ -2922,7 +3186,9 @@ def run_benchmark(
                     )
                     native_runs.append({
                         "fork": fork, "status": rec.status, "ended": rec.ended,
-                        "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
+                        "wall_ms": wall_ms,
+                        "inner_ms": extract_inner_ms(rec.stderr, "rts"),
+                        "stdout_bytes": len(rec.stdout),
                         "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
                         "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
                     })
@@ -2935,10 +3201,11 @@ def run_benchmark(
             else:
                 if jvm_readable_list is None or jvm_failed:
                     continue
-                # Default shared Leyden cache (Temurin): map the
-                # content-hashed RTS+boot-archive .aot on the appended -cp
-                # prefix; fall back to the plain -jar launch when the suite
-                # resolved no cache (opt-outs, GraalVM, missing inputs).
+                # Default shared Leyden cache (Temurin 25 and GraalVM 25+
+                # via leyden_aot_supported): map the content-hashed
+                # RTS+boot-archive .aot on the appended -cp prefix; fall
+                # back to the plain -jar launch when the suite resolved no
+                # cache (opt-outs, pre-25 GraalVM, missing inputs).
                 cached_argv = aot_program_argv(
                     aot_helper, java=java,
                     shared_jar=aot_shared, program_jar=out_jar,
@@ -2957,14 +3224,20 @@ def run_benchmark(
                         ),
                         *run_argv,
                     ]
+                argv = with_inner_timer_argv(argv, inner_timer_jar)
                 try:
                     fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
                     fork_extra = (
                         (f'(allow file-write* (subpath "{fork_cwd}"))',)
                         if fork_cwd is not None else ()
                     )
+                    fork_readable = (
+                        [*jvm_readable_list, Path(inner_timer_jar)]
+                        if inner_timer_jar is not None
+                        else jvm_readable_list
+                    )
                     rec, wall_ms = launch_program(
-                        argv, readable=jvm_readable_list,
+                        argv, readable=fork_readable,
                         stdin_path=staged_stdin,
                         run_cwd=fork_cwd, timeout=run_timeout,
                         cpu_seconds=int(run_timeout), jdk=jdk, home=home,
@@ -2972,7 +3245,9 @@ def run_benchmark(
                     )
                     jvm_runs.append({
                         "fork": fork, "status": rec.status, "ended": rec.ended,
-                        "wall_ms": wall_ms, "stdout_bytes": len(rec.stdout),
+                        "wall_ms": wall_ms,
+                        "inner_ms": extract_inner_ms(rec.stderr, "agent"),
+                        "stdout_bytes": len(rec.stdout),
                         "stdout_sha256": hashlib.sha256(rec.stdout).hexdigest(),
                         "stderr_tail": rec.stderr.decode("utf-8", "replace")[-500:],
                     })
@@ -3077,6 +3352,31 @@ def run_benchmark(
         )
     else:
         record["ratio_jvm_native"] = None
+    # Inner ruler: medians over the in-sandbox markers (RTS elapsed for
+    # native, agent NOFIB_INNER_NS for JVM). Fork-complete like the wall
+    # medians above: a missing marker degrades to None, never to zero,
+    # and the external wall fields above are untouched (backwards
+    # compatible with perf_dashboard.py and analyze_nofib_scaling.py).
+    native_inner_ok = _successful_inner_ms(native_runs)
+    jvm_inner_ok = _successful_inner_ms(jvm_runs)
+    record["native_inner_ms"] = (
+        _median(native_inner_ok)
+        if len(native_inner_ok) == forks
+        else None
+    )
+    record["jvm_inner_ms"] = (
+        _median(jvm_inner_ok) if len(jvm_inner_ok) == forks else None
+    )
+    if (
+        record.get("ok") is True
+        and record["native_inner_ms"]
+        and record["jvm_inner_ms"]
+    ):
+        record["inner_ratio"] = (
+            record["jvm_inner_ms"] / record["native_inner_ms"]
+        )
+    else:
+        record["inner_ratio"] = None
     record.pop("_native_stdout", None)
     record.pop("_jvm_stdout", None)
     if not keep_work:
@@ -3499,7 +3799,16 @@ def write_report(
                  "requires `status == 0 and ended is None` on both sides, "
                  "`jvm_stdout == native_stdout`, and golden agreement when a "
                  "speed-appropriate golden ships. Failures are recorded with "
-                 "exact blockers and never averaged in (INV-TEST-002).")
+                 "exact blockers and never averaged in (INV-TEST-002). "
+                 "Each timed row also carries `inner_ms`, measured inside "
+                 "the sandbox after `sandbox-exec` + `bash` + AMFI startup: "
+                 "native forks add `+RTS -s` (RTS elapsed trailer on "
+                 "stderr) and JVM forks splice the `NofibInnerTimer` "
+                 "javaagent (`NOFIB_INNER_NS` on stderr). Both markers ride "
+                 "stderr only, so program stdout stays byte-identical; the "
+                 "external wall medians above remain the longitudinal "
+                 "history, while the inner columns isolate the true "
+                 "JIT-warmup curve (`fast` to `norm` to `slow`).")
     lines.append("")
     lines.append("## Summary by category")
     lines.append("")
@@ -3523,12 +3832,21 @@ def write_report(
     total_pass = sum(cell["passed"] for cell in summary.values())
     lines.append("")
     lines.append(f"Total: {total_pass}/{total_disc} benchmarks `ok (byte-identical)`.")
+    inner = campaign.get("inner_summary") or {}
+    if inner.get("benchmarks"):
+        lines.append(
+            f"Inner (in-sandbox, {inner['benchmarks']} benchmarks): geomean "
+            f"{_fmt_ratio(inner.get('inner_geomean_ratio'))}, "
+            f"p50 {_fmt_ratio(inner.get('inner_p50'))}, "
+            f"p90 {_fmt_ratio(inner.get('inner_p90'))}."
+        )
     lines.append("")
     lines.append("## Per-benchmark results")
     lines.append("")
     lines.append("| Benchmark | Category | Args/mode | Native compile (s) | JVM compile (s) "
-                 "| Native runtime (ms) | JVM runtime (ms) | JVM/Native | Stdout bytes | Status |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+                 "| Native runtime (ms) | JVM runtime (ms) | JVM/Native | Native inner (ms) "
+                 "| JVM inner (ms) | Inner J/N | Stdout bytes | Status |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for record in records:
         native_ns = record["native_compile"].get("wall_ns")
         jvm_ns = record["jvm_compile"].get("wall_ns")
@@ -3539,6 +3857,9 @@ def write_report(
             f"| {_fmt_ms(record.get('native_ms_median'))} "
             f"| {_fmt_ms(record.get('jvm_ms_median'))} "
             f"| {_fmt_ratio(record.get('ratio_jvm_native'))} "
+            f"| {_fmt_ms(record.get('native_inner_ms'))} "
+            f"| {_fmt_ms(record.get('jvm_inner_ms'))} "
+            f"| {_fmt_ratio(record.get('inner_ratio'))} "
             f"| {record.get('stdout_bytes', '—')} "
             f"| {record.get('status')} |"
         )
@@ -3615,12 +3936,13 @@ def run_campaign(args: argparse.Namespace) -> int:
         print(f"run_nofib: {exc}", file=sys.stderr)
         return 2
 
-    # Wave 19-5 default shared Leyden cache: build/reuse the content-hashed
-    # RTS+boot-archive -XX:AOTCache ONCE at suite start (Temurin only,
-    # unless --no-aot-cache / GHC_JVM_NO_AOT=1 / explicit -XX:AOT* flags).
-    # GraalVM and missing inputs fall back to plain -jar launches with zero
-    # warnings (INV-COMP-003).
-    aot_helper, aot_shared, aot_cache = suite_aot_state(
+    # Default shared Leyden cache: build/reuse the content-hashed
+    # RTS+boot-archive -XX:AOTCache ONCE at suite start. Both Temurin 25
+    # and GraalVM 25+ map it (the ``leyden_aot_supported`` probe, not a
+    # vendor gate); --no-aot-cache / GHC_JVM_NO_AOT=1 / -Dghcjvm.aot=false /
+    # explicit -XX:AOT* flags / pre-25 GraalVM / missing inputs fall back
+    # to plain -jar launches with zero warnings (INV-COMP-003).
+    aot_helper, aot_shared, aot_cache = resolve_suite_aot(
         java=java, variant=args.jvm,
         extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
     )
@@ -3635,6 +3957,18 @@ def run_campaign(args: argparse.Namespace) -> int:
     work_root = Path(tempfile.mkdtemp(prefix="nofib-campaign-"))
     home = work_root / "home"
     home.mkdir(parents=True, exist_ok=True)
+
+    # Inner timing ruler: compile the stderr-marker javaagent ONCE per
+    # campaign (None when javac/jar is unavailable: JVM runs then report
+    # inner_ms None while native +RTS -s markers still apply).
+    inner_timer_jar = build_inner_timer_jar(
+        java=java, jdk=jdk, dest_dir=work_root / "inner-timer",
+    )
+    if inner_timer_jar is not None:
+        print(f"run_nofib: inner timing agent {inner_timer_jar}", flush=True)
+    else:
+        print("run_nofib: inner timing agent unavailable "
+              "(JVM inner_ms falls back to None)", flush=True)
     holder: dict = {"java": java, "driver": None, "restarts": 0,
                     "max_restarts": 3}
     driver_error: str | None = None
@@ -3667,6 +4001,7 @@ def run_campaign(args: argparse.Namespace) -> int:
                     frontend_cotune=args.frontend_cotune,
                     aot=aot_triple,
                     keep_work=getattr(args, "keep_work", False),
+                    inner_timer_jar=inner_timer_jar,
                 )
             except Exception as exc:  # noqa: BLE001
                 record = {
@@ -3689,13 +4024,21 @@ def run_campaign(args: argparse.Namespace) -> int:
                         and math.isfinite(load)):
                     campaign_loads.append(float(load))
             records.append(record)
-            print(
+            console_line = (
                 f"[{record['category']}/{record['benchmark']}] "
                 f"{record.get('status')} "
                 f"(native {record.get('native_ms_median')}ms / "
-                f"jvm {record.get('jvm_ms_median')}ms)",
-                flush=True,
+                f"jvm {record.get('jvm_ms_median')}ms)"
             )
+            if record.get("native_inner_ms") and record.get("jvm_inner_ms"):
+                inner_bit = (
+                    f"inner native {record['native_inner_ms']:.1f}ms / "
+                    f"jvm {record['jvm_inner_ms']:.1f}ms"
+                )
+                if record.get("inner_ratio"):
+                    inner_bit += f" = {record['inner_ratio']:.2f}x"
+                console_line += f" [{inner_bit}]"
+            print(console_line, flush=True)
     finally:
         if holder.get("driver") is not None:
             try:
@@ -3756,6 +4099,7 @@ def run_campaign(args: argparse.Namespace) -> int:
             "cache": str(aot_cache) if aot_cache is not None else None,
         },
         "summary": summary,
+        "inner_summary": summarize_inner(records),
         "results": records,
     }
     out_json = Path(args.out)
@@ -3837,10 +4181,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "--jvm-extra-flags already names a collector)")
     parser.add_argument("--no-aot-cache", action="store_true", default=False,
                         help="disable the default shared Leyden -XX:AOTCache "
-                        "(RTS+boot-archive content-hashed cache, mapped on "
-                        "Temurin via -cp <shared>:<program> JarMain launches; "
-                        "also disabled by GHC_JVM_NO_AOT=1, -Dghcjvm.aot=false, "
-                        "explicit -XX:AOT* flags, or --jvm graal)")
+                        "(RTS+boot-archive content-hashed cache, mapped via "
+                        "-cp <shared>:<program> JarMain launches on Temurin 25 "
+                        "and GraalVM 25+; also disabled by GHC_JVM_NO_AOT=1, "
+                        "-Dghcjvm.aot=false, explicit -XX:AOT* flags, or a JDK "
+                        "without Leyden support)")
     parser.add_argument("--keep-work", action="store_true", default=False,
                         help="preserve per-benchmark build/ and runs/ staging "
                         "dirs inside the campaign work dir for post-mortem "
