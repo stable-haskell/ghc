@@ -1324,9 +1324,6 @@ public final class Main {
       targetRows.put(d.module(), rows);
     }
     entries.put(cg.className + ".class", cls);
-    // Iso-05 part 2: module-private wide-Con companions (empty unless the
-    // wideConSubclasses gate met a wide shape).
-    entries.putAll(cg.extraClasses());
     Phase manifest = trace == null ? null : trace.begin("manifest", identity(d), attempt);
     try {
       entries.put(cg.className + ".link.json", cg.manifest(order).getBytes(StandardCharsets.UTF_8));

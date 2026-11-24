@@ -30,9 +30,6 @@ final class WordBitCallSiteIntrinsic {
   static final String UNIT = "ghc-internal";
   static final String MODULE = "GHC.Internal.Word";
 
-  /** Kill switch: {@code -Dghcjvm.codegen.wordBitIntrinsics=false}. */
-  static final String WORD_BIT_INTRINSICS_PROPERTY = "ghcjvm.codegen.wordBitIntrinsics";
-
   /** Same-box {@code Con.W1 -> Con.W1} unary operators. */
   static final int BSWAP64 = 0;
   static final int BREV64 = 1;
@@ -48,12 +45,6 @@ final class WordBitCallSiteIntrinsic {
   static final int POPCOUNT = 13;
   static final int CLZ = 14;
   static final int CTZ = 15;
-
-  /** Whether the word-bit call-site fast paths may emit (default true). */
-  static boolean enabled() {
-    return Boolean.parseBoolean(
-        System.getProperty(WORD_BIT_INTRINSICS_PROPERTY, "true"));
-  }
 
   /** True for a call into the known Word bit-manipulation module. */
   static boolean isKnownWordFun(Jstg.Ident f) {
@@ -131,16 +122,15 @@ final class WordBitCallSiteIntrinsic {
 
   /**
    * Wave 34AE: true for a saturated single-lifted-argument call site to a
-   * known word-bit function while the intrinsics are enabled. Shared by
-   * {@link PureWorkerLowering} admission and emission so both sides agree
-   * on the shape (which mirrors {@link Codegen}'s wrapper index: one
-   * formal, one saturated lifted actual).
+   * known word-bit function. Shared by {@link PureWorkerLowering}
+   * admission and emission so both sides agree on the shape (which mirrors
+   * {@link Codegen}'s wrapper index: one formal, one saturated lifted
+   * actual).
    */
   static boolean isWordBitSite(Jstg.Ident fun, java.util.List<Jstg.Arg> args) {
     return isKnownWordFun(fun)
         && fun.name() != null
         && isWordBitOp(fun.name())
-        && enabled()
         && ghcjvm.rts.Info.isNoPrompts()
         && args != null
         && args.size() == 1;

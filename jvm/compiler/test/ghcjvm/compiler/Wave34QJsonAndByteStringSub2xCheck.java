@@ -472,8 +472,10 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
         "emitted bytes name ByteStringOps");
     check(!dis.listOpsRef() && !dis.byteStringOpsRef(),
         "w34q-" + tag + "-dis-no-helper-refs", "disabled jar names helpers");
-    // The kill switch must remove every W34Q call site from emitted code.
-    check(dis.joinSepRefs().isEmpty() && dis.bsIndexRefs().isEmpty(),
+    // The kill switch must remove every remaining gated W34Q call site from
+    // emitted code. The BytePack index lane committed to default-on (its own
+    // gate deleted), so the disabled jar keeps bsIndex refs by design.
+    check(dis.joinSepRefs().isEmpty(),
         "w34q-" + tag + "-dis-no-w34q-refs",
         "joinSep=" + dis.joinSepRefs().size() + " bsIndex=" + dis.bsIndexRefs().size());
     if (tag.equals("json")) {

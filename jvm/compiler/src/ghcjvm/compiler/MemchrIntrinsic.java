@@ -48,9 +48,8 @@ import java.util.Set;
  * <p>Fail-closed: {@link #emitIfApplicable} returns {@code false} on any
  * shape surprise (wrong label/conv/safety/target/arity/reps, non-reference
  * base, word-lane needle/length missing, non-void token) and the caller keeps
- * the legacy foreign path. The intrinsic never fires when {@code
- * -Dghcjvm.memchrIntrinsic=false}; the default is enabled. POSIX {@code
- * memchr} never sets {@code errno}, so no errno discipline is emitted.
+ * the legacy foreign path. POSIX {@code memchr} never sets {@code errno},
+ * so no errno discipline is emitted.
  */
 final class MemchrIntrinsic {
   private MemchrIntrinsic() {}
@@ -88,11 +87,6 @@ final class MemchrIntrinsic {
    * {@code memchr} precedent above which likewise trusts the label).
    */
   private static final Set<String> MEMCMP_LABELS = Set.of("memcmp");
-
-  /** Whether the intrinsic may fire. Enabled by default; opt out explicitly. */
-  static boolean enabled() {
-    return !"false".equals(System.getProperty("ghcjvm.memchrIntrinsic", "true"));
-  }
 
   /**
    * W29AH pure shape gate for the cross-space {@code memcmp} intrinsic: a
@@ -174,11 +168,11 @@ final class MemchrIntrinsic {
    *
    * @return {@code true} when the result was delivered to {@code k} (the
    *     caller must return immediately); {@code false} when the shape,
-   *     lanes, token, or kill-switch say no
+   *     lanes, or token say no
    */
   static boolean emitMemcmpIfApplicable(CodegenCtx ctx, OpE op, Codegen.Cont k, Codegen.Method m)
       throws Codegen.Failure {
-    if (!enabled() || !matchesMemcmp(op)) {
+    if (!matchesMemcmp(op)) {
       return false;
     }
     // Lane reads never emit: a refusal here still falls through cleanly.
@@ -219,7 +213,7 @@ final class MemchrIntrinsic {
    *
    * @return {@code true} when the result was delivered to {@code k} (the
    *     caller must return immediately); {@code false} when the shape,
-   *     lanes, token, or kill-switch say no (the caller keeps the legacy
+   *     lanes, or token say no (the caller keeps the legacy
    *     foreign path, untouched)
    */
   static boolean emitIfApplicable(CodegenCtx ctx, OpE op, Codegen.Cont k, Codegen.Method m)
@@ -230,7 +224,7 @@ final class MemchrIntrinsic {
     if (emitMemcmpIfApplicable(ctx, op, k, m)) {
       return true;
     }
-    if (!enabled() || !matches(op)) {
+    if (!matches(op)) {
       return false;
     }
     String label = op.op().name();

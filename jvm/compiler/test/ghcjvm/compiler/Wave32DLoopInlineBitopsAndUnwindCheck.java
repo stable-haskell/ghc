@@ -375,16 +375,9 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
               && !WordBitCallSiteIntrinsic
                   .isKnownWordFun(gid("ghc-internal", "GHC.Internal.Bits", "byteSwap64")),
           "module gate mismatch");
-      check("w32d: wordBitIntrinsics defaults on", WordBitCallSiteIntrinsic.enabled(),
-          "must default true");
-      String savedWb = savedProp(WordBitCallSiteIntrinsic.WORD_BIT_INTRINSICS_PROPERTY);
-      System.setProperty(WordBitCallSiteIntrinsic.WORD_BIT_INTRINSICS_PROPERTY, "false");
-      try {
-        check("w32d: wordBitIntrinsics kill switch", !WordBitCallSiteIntrinsic.enabled(),
-            "must honor false");
-      } finally {
-        restoreProp(WordBitCallSiteIntrinsic.WORD_BIT_INTRINSICS_PROPERTY, savedWb);
-      }
+      // The word-bit call-site intrinsics are always on (the
+      // ghcjvm.codegen.wordBitIntrinsics kill switch committed to default
+      // and was removed); the operator tables above pin the contract.
     } catch (Throwable t) {
       check("w32d: loop inline predicates", false, String.valueOf(t));
     }

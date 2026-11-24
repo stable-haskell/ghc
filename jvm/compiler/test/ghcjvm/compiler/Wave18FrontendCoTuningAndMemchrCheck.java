@@ -53,8 +53,8 @@ import java.util.Map;
  * shared boot archive: the pure {@code matches} shape gates (covered labels
  * admit; wrong label/conv/safety/target/function flag/arity/result refuse),
  * the emitted bytecode (the intrinsic fires exactly one {@code
- * MallocOps.memchrOffset} call on the covered shape and stays off when
- * {@code -Dghcjvm.memchrIntrinsic=false}, keeping the legacy foreign path),
+ * MallocOps.memchrOffset} call on the covered shape; uncovered shapes keep
+ * the legacy foreign path),
  * linked execution of the lowered code over a {@link NativeSegment} buffer
  * (found returns the owner-preserving {@code base.plus(rel)}, missing and
  * zero-length return {@code nullAddr#}), and the {@code MallocOps}
@@ -197,7 +197,8 @@ public final class Wave18FrontendCoTuningAndMemchrCheck {
             foreignOp("primop", "memchr", "ccall", "unsafe", "static", true, 4,
                 List.of(Rep.ADDR))),
         "primop kind matched");
-    check("w18: intrinsic enabled by default", MemchrIntrinsic.enabled(), "kill-switch on");
+    // The ghcjvm.memchrIntrinsic kill switch committed to default (on) and
+    // was removed: the shape gates above are the only admission control.
   }
 
   // ------------------------------------------------- A2: bytecode + run
@@ -384,33 +385,10 @@ public final class Wave18FrontendCoTuningAndMemchrCheck {
         Addr empty = runFind(local, base, 0x5A, 0, 4);
         check("w18: empty is nullAddr#", empty.eq(Addr.nullAddr()), "empty=" + empty);
       }
-      String prevMem = System.getProperty("ghcjvm.memchrIntrinsic");
-      System.setProperty("ghcjvm.memchrIntrinsic", "false");
-      try {
-        Compiled legacy = compileFind(true);
-        check("w18: kill-switch keeps legacy path",
-            countMemchrOffsets(legacy.bytes()) == 0,
-            "offsets=" + countMemchrOffsets(legacy.bytes()));
-        try (NativeSegment seg = new NativeSegment(64)) {
-          for (int i = 0; i < 64; i++) {
-            seg.setByte(i, (byte) ((i * 2 + 1) & 0xFF));
-          }
-          seg.setByte(10, (byte) 0x5A);
-          Addr base = seg.addr(0);
-          Addr found = runFind(legacy, base, 0x5A, 64, 4);
-          check("w18: legacy fallback agrees (FFM memchr)",
-              found.eq(base.plus(10)), "found=" + found);
-          Addr missing = runFind(legacy, base, 0x5C, 64, 4);
-          check("w18: legacy missing is nullAddr#", missing.eq(Addr.nullAddr()),
-              "missing=" + missing);
-        }
-      } finally {
-        if (prevMem == null) {
-          System.clearProperty("ghcjvm.memchrIntrinsic");
-        } else {
-          System.setProperty("ghcjvm.memchrIntrinsic", prevMem);
-        }
-      }
+      // The ghcjvm.memchrIntrinsic kill switch committed to default (on)
+      // and was removed, so there is no legacy-path leg to exercise here:
+      // the intrinsic-on assertions above plus the shape-gate refusals in
+      // part A pin the contract.
     } catch (Exception e) {
       check("w18: bytecode intrinsic runs", false, String.valueOf(e));
     } finally {

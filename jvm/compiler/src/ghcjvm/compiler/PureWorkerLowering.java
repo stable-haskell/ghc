@@ -6190,7 +6190,7 @@ final class PureWorkerLowering {
       if (multiOut != null) {
         throw new Codegen.Failure("pure worker: word-bit site in carrier worker");
       }
-      if (!WordBitCallSiteIntrinsic.enabled() || !ghcjvm.rts.Info.isNoPrompts()) {
+      if (!ghcjvm.rts.Info.isNoPrompts()) {
         throw new Codegen.Failure("pure worker: word-bit intrinsic unavailable");
       }
       if (app.args() == null || app.args().size() != 1) {

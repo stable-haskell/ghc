@@ -18,9 +18,10 @@ import java.util.List;
  *
  * <p>Wide constructors otherwise fall back to {@code Con.ConN} (a shell plus a
  * {@code long[]} plus an {@code Object[]} = 3 heap allocations per wide AST
- * record/GHC node). When {@code -Dghcjvm.codegen.wideConSubclasses=true} (unset
- * means {@code false}), codegen emits one module-private companion per wide
- * shape instead: {@code <Module>$Con_w<W>r<R>}, a {@code public final class}
+ * record/GHC node). This class emits one module-private companion per wide
+ * shape instead (codegen keeps the {@code Con.ConN} fallback; the emitter
+ * and its strict loader rule stay pinned by
+ * {@code WaveIso05FlatPapAndWideConCheck}): {@code <Module>$Con_w<W>r<R>}, a {@code public final class}
  * extending {@code ghcjvm.rts.Con} with ONLY {@code public final long
  * w0..w<W-1>} and {@code public final Object r0..r<R-1>} fields, a single
  * {@code <init>(Info, long..., Object...)} calling {@code super(info)} and
@@ -37,11 +38,6 @@ import java.util.List;
  */
 final class WideConSubclass {
   private WideConSubclass() {}
-
-  /** Codegen gate (system property; unset defaults to {@code false}). */
-  static boolean enabled() {
-    return Boolean.getBoolean("ghcjvm.codegen.wideConSubclasses");
-  }
 
   /** Companion internal name for a wide shape in the emitting module. */
   static String companionInternalName(String moduleInternalName, int words, int refs) {

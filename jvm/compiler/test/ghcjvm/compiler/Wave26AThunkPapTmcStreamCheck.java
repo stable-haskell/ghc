@@ -340,9 +340,9 @@ public final class Wave26AThunkPapTmcStreamCheck {
       Pap.setFlatPapEnabled(savedEnabled);
     }
     check("w26a: flat pap restored", Pap.isFlatPapEnabled());
-    // Wide Con subclasses stay off by default: the guest-class surface is
-    // minimal (Pap shapes only, no generated Con companions).
-    check("w26a: wide con off by default", !WideConSubclass.enabled());
+    // The wide-Con companion gate committed off and was removed: the
+    // guest-class surface stays minimal (Pap shapes only, ConN fallback,
+    // no generated Con companions).
   }
 
   // ------------------------------------------------------------ TMC legs

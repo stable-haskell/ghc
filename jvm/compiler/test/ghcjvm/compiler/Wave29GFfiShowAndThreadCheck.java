@@ -73,11 +73,11 @@ import java.util.Map;
  * ({@code outline-join-foreign-tile} on the real downcall fixture,
  * {@code sff_jtile} emission, no tiling of non-foreign
  * {@code $jvmDirect} loops, and synthetic stepped execution proving
- * exact call counts); (4) the Slice 4 {@code ThreadId#} rule
- * ({@code elem-threadid} on the real enumerate fixture, all three
- * workers {@code $jvmDirect}, runtime on real RTS fibers, and
+ * exact call counts); (4) the Slice 4 {@code ThreadId#} legs (generic
+ * {@code elem} over {@code $fEqThreadId} on the real enumerate fixture —
+ * the overfit {@code elem-threadid} rule committed off and deleted — plus
  * {@code $jvmDirect} {@code cmp_thread} / {@code rts_getThreadId}
- * parity with lazy-thunk recovery).
+ * parity with lazy-thunk recovery on real RTS fibers).
  */
 public final class Wave29GFfiShowAndThreadCheck {
   static int passed;
@@ -1195,51 +1195,43 @@ public final class Wave29GFfiShowAndThreadCheck {
 
   static void slice4Enumerate(Path teMain, Path teHarness) throws Exception {
     Jstg.Doc raw = Reader.read(Files.readAllBytes(teMain));
-    // Default (elemThreadId opt-in off) AND pure profile (allowUserFfi=false)
-    // must both leave thread-enumerate untouched so multi-fiber loops do not
-    // replay under scheduler fuel preemption.
+    // The elem-threadid rule was deleted (overfit): the default pipeline AND
+    // the pure profile (allowUserFfi=false) must both leave thread-enumerate
+    // without cbs_elemThreadId workers, so multi-fiber loops do not replay
+    // under scheduler fuel preemption.
     OptCtx defCtx = new OptCtx(true, 4);
     final Jstg.Doc[] defOpt = new Jstg.Doc[1];
     withProperty("ghcjvm.allowUserFfi", "true",
         () -> defOpt[0] = JstgOpt.run(raw, "default", defCtx));
     check(!Writer.write(defOpt[0]).contains("cbs_elemThreadId"),
-        "s4-default-optin-off", "elem-threadid must be opt-in");
+        "s4-default-optin-off", "deleted rule must not fire");
 
     OptCtx pureCtx = new OptCtx(true, 4);
     final Jstg.Doc[] pureOpt = new Jstg.Doc[1];
     withProperty("ghcjvm.allowUserFfi", "false",
-        () -> withProperty("ghcjvm.opt.elemThreadId", "true",
-            () -> pureOpt[0] = JstgOpt.run(raw, "default", pureCtx)));
+        () -> pureOpt[0] = JstgOpt.run(raw, "default", pureCtx));
     check(!Writer.write(pureOpt[0]).contains("cbs_elemThreadId"),
-        "s4-pure-profile-untouched", "elem-threadid must not fire without allowUserFfi");
+        "s4-pure-profile-untouched", "deleted rule must not fire without allowUserFfi");
 
     OptCtx ctx = new OptCtx(true, 4);
     final Jstg.Doc[] optHolder = new Jstg.Doc[1];
     withProperty("ghcjvm.allowUserFfi", "true",
-        () -> withProperty("ghcjvm.opt.elemThreadId", "true",
-            () -> optHolder[0] = JstgOpt.run(raw, "default", ctx)));
+        () -> optHolder[0] = JstgOpt.run(raw, "default", ctx));
     Jstg.Doc opt = optHolder[0];
     JstgVerify.verify(opt);
-    long rewrote = ctx.statsFor("char-builder").counters()
-        .getOrDefault("rewrote/elem-threadid", 0L)
-        + (ctx.statsFor("char-builder-sink") != null
-            ? ctx.statsFor("char-builder-sink").counters().getOrDefault("rewrote/elem-threadid", 0L)
-            : 0L);
     String optText = Writer.write(opt);
-    check(rewrote >= 1L && optText.contains("cbs_elemThreadId")
-        && optText.contains("cbs_elemThreadIdLoop"),
-        "s4-elem-threadid-rewrote", "rewrote=" + rewrote);
+    check(!optText.contains("cbs_elemThreadId") && !optText.contains("cbs_elemThreadIdLoop"),
+        "s4-elem-threadid-removed", "deleted rule still fires");
     Path work = workDir("w29g-s4-");
-    withProperty("ghcjvm.allowUserFfi", "true",
-        () -> withProperty("ghcjvm.opt.elemThreadId", "true", () -> {
-          List<String> argv = new ArrayList<>(List.of(
-              "--opt-jstg=default",
-              "--jar", work.resolve("te.jar").toString(),
-              "--boot-docs", BOOT_DOCS,
-              "--boot-docs", CLOSURE_DOCS,
-              teMain.toString(), teHarness.toString()));
-          check(Main.run(argv.toArray(new String[0])) == 0, "s4-te-compile", "compile failed");
-        }));
+    withProperty("ghcjvm.allowUserFfi", "true", () -> {
+      List<String> argv = new ArrayList<>(List.of(
+          "--opt-jstg=default",
+          "--jar", work.resolve("te.jar").toString(),
+          "--boot-docs", BOOT_DOCS,
+          "--boot-docs", CLOSURE_DOCS,
+          teMain.toString(), teHarness.toString()));
+      check(Main.run(argv.toArray(new String[0])) == 0, "s4-te-compile", "compile failed");
+    });
     Map<String, byte[]> entries = withBoot(jarEntries(work.resolve("te.jar")), BOOT_JAR);
     String mainEntry = entries.keySet().stream()
         .filter(k -> k.endsWith("/Main.class")).findFirst().orElseThrow();
@@ -1248,8 +1240,8 @@ public final class Wave29GFfiShowAndThreadCheck {
     var teErrs = verifyClassBytes(entries, entries.get(mainEntry));
     check(teErrs.isEmpty(), "s4-te-cf-verify", "errors=" + teErrs);
     Map<String, String> directs = manifestDirects(linkManifest(entries, mainEntry));
-    assertWorkerDirect(entries, mainEntry, directs, "cbs_elemThreadId", "s4te");
-    assertWorkerDirect(entries, mainEntry, directs, "cbs_elemThreadIdLoop", "s4te");
+    // The cbs_elemThreadId workers were deleted with the rule; sff_jloop
+    // (stream-fold fusion on the same fixture) still applies.
     assertWorkerDirect(entries, mainEntry, directs, "sff_jloop", "s4te");
     System.gc();
     ok("s4-thread-enumerate-real");
@@ -1429,11 +1421,13 @@ public final class Wave29GFfiShowAndThreadCheck {
     final Doc[] optH = new Doc[1];
     final Path[] jarH = new Path[1];
     Path work = workDir("w29g-s4s-");
-    withProperty("ghcjvm.allowUserFfi", "true",
-        () -> withProperty("ghcjvm.opt.elemThreadId", "true", () -> {
-          optH[0] = JstgOpt.run(doc, "default", ctx);
-          jarH[0] = compileDoc(doc, "default", work, "tpost");
-        }));
+    // The elem-threadid rule was deleted (overfit): runElem now lowers
+    // through the generic elem path; the cmp_thread / rts_getThreadId
+    // $jvmDirect legs below are unaffected.
+    withProperty("ghcjvm.allowUserFfi", "true", () -> {
+      optH[0] = JstgOpt.run(doc, "default", ctx);
+      jarH[0] = compileDoc(doc, "default", work, "tpost");
+    });
     Doc opt = optH[0];
     JstgVerify.verify(opt);
     Path jar = jarH[0];
@@ -1445,7 +1439,6 @@ public final class Wave29GFfiShowAndThreadCheck {
     var synErrs = verifyClassBytes(merged, merged.get(entry));
     check(synErrs.isEmpty(), "s4syn-cf-verify", "errors=" + synErrs);
     Map<String, String> directs = manifestDirects(linkManifest(merged, entry));
-    assertWorkerDirect(merged, entry, directs, "cbs_elemThreadIdLoop", "s4syn");
     assertWorkerDirect(merged, entry, directs, "loopCmp", "s4syn");
     assertWorkerDirect(merged, entry, directs, "loopGetId", "s4syn");
 

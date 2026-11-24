@@ -247,9 +247,6 @@ public final class BytePackIntrinsic {
   private static boolean emitIndexFastPath(
       Codegen cg, Codegen.Method m, Jstg.Doc doc, Closure cl, ClassDesc thisClass,
       List<Binder> live) throws Codegen.Failure {
-    if (w34qDisabled()) {
-      return false;
-    }
     // The pinned bytestring boxes `Word8#` with the `word8` rep (not
     // `word`); accept the legacy `word` spelling as a fallback.
     Jstg.Constructor w8 = findCtor(doc, "W8#", List.of(Rep.WORD8));
@@ -314,15 +311,6 @@ public final class BytePackIntrinsic {
     cb.labelBinding(fallback);
     cb.pop();
     return true;
-  }
-
-  /**
-   * Wave 34Q fast-path kill switch: {@code -Dghcjvm.w34q.disable=true}
-   * skips the {@code Data.ByteString.index} fast path so the disabled
-   * pipeline is exactly the pre-W34Q behavior for A/B comparison.
-   */
-  private static boolean w34qDisabled() {
-    return "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
   }
 
   private static boolean isIndexName(String name) {

@@ -290,17 +290,6 @@ public final class CharBuilderSinkPass implements JstgPass {
   private Ident lastDynamicEqTakeFun;
   /** Monomorphic dropWhile-elem workers, keyed by predicate binding key. */
   private Map<String, Ident> dropWhileWorkers;
-  /** W29G: ThreadId constructor for the elem-threadid rule (see below). */
-  private Ident conThreadId;
-  /** W29G: MkSolo# constructor for the elem-threadid rule (see below). */
-  private Ident conSolo;
-  /** W29G: ThreadId tycon for the elem-threadid rule (see below). */
-  private Ident tyThreadId;
-  /** W29G: the void# state token for elem-threadid foreign calls. */
-  private Ident voidToken;
-  /** W29G: elem-threadid workers, minted once per module (see below). */
-  private Ident threadElemWorker;
-  private Ident threadElemLoopWorker;
   /** Slice A: strict-suffix span worker, minted once per module (see below). */
   private Ident spanStrictWorker;
   /** Slice A: finite-accumulator reverse worker, minted once per module. */
@@ -399,8 +388,6 @@ public final class CharBuilderSinkPass implements JstgPass {
     prefixReplaceAppendFun = null;
     lastDynamicEqTakeFun = null;
     dropWhileWorkers = new LinkedHashMap<>();
-    threadElemWorker = null;
-    threadElemLoopWorker = null;
     spanStrictWorker = null;
     revWorker = null;
     strictEitherSpanClones = new LinkedHashMap<>();
@@ -433,10 +420,6 @@ public final class CharBuilderSinkPass implements JstgPass {
     conChar = findCon("C#", 1);
     conTrue = findCon("True", 0);
     conFalse = findCon("False", 0);
-    conThreadId = findCon("ThreadId", 1);
-    conSolo = findSoloCon();
-    tyThreadId = findTycon("ThreadId");
-    voidToken = findVoidToken();
     conCharU = findCon("C#", 1);
     conIntBox = findCon("I#", 1);
     tyChar = findTycon("Char");
@@ -6017,212 +6000,6 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   /**
-   * W29G {@code elem-threadid}: {@code elem $fEqThreadId x xs} (the
-   * dictionary-passing {@code elem} over {@code [ThreadId]} as emitted for
-   * {@code elem ownThread listThreads}, see the {@code thread-enumerate}
-   * workload) becomes a direct call to the synthesized module worker
-   * {@code cbs_elemThreadId x xs}. The worker forces {@code xs} before
-   * {@code x} (so {@code elem bottom [] == False}), compares heads with
-   * the pure RTS {@code foreign "eq_thread"} helper through the shared
-   * loop worker, and never forces the tail on a hit. Guards: the
-   * dictionary is the imported {@code $fEqThreadId} dictionary, the
-   * element and list are variables, and the module declares the
-   * {@code ThreadId} / {@code MkSolo#} / {@code True,false} / list
-   * constructors and tycons the workers case over.
-   */
-  private Expr tryElemThreadId(OptCtx ctx, App a) {
-    // Opt-in (-Dghcjvm.opt.elemThreadId=true): multi-fiber workloads like
-    // thread-enumerate invalidate SP_SINGLE_FIBER_UNBOUNDED, where $jvmDirect
-    // mustBail decrements the 1000-step scheduler fuel quantum and replays
-    // aborted enumerations. Keep off by default until non-replaying loop
-    // specialization lands.
-    if (!Boolean.getBoolean("ghcjvm.allowUserFfi")
-        || !Boolean.getBoolean("ghcjvm.opt.elemThreadId")) {
-      return null;
-    }
-    if (!isElemFun(a)) {
-      return null;
-    }
-    if (!(a.args().get(0) instanceof VarArg dict) || !isThreadEqDict(dict.id())) {
-      return null;
-    }
-    if (!(a.args().get(1) instanceof VarArg x)
-        || !(a.args().get(2) instanceof VarArg xs)) {
-      return null;
-    }
-    if (conThreadId == null || conSolo == null || consColon == null
-        || consNilCon == null || conTrue == null || conFalse == null
-        || tyList == null || tyThreadId == null || voidToken == null) {
-      return null;
-    }
-    ctx.recordMatch(NAME, "elem-threadid");
-    ensureThreadElemWorkers();
-    ctx.recordRewrite(NAME, "elem-threadid");
-    return new App(threadElemWorker,
-        List.of(new VarArg(x.id()), new VarArg(xs.id())));
-  }
-
-  /** The compiler-known ThreadId-equality dictionary (imported, never local). */
-  private boolean isThreadEqDict(Ident id) {
-    return "$fEqThreadId".equals(id.name())
-        && "GHC.Internal.Conc.Sync".equals(id.module())
-        && "ghc-internal".equals(id.unit());
-  }
-
-  /** MkSolo# carries no field_reps entry, so it needs its own lookup. */
-  private Ident findSoloCon() {
-    for (Constructor c : ctors.values()) {
-      if ("MkSolo#".equals(c.id().name())
-          && "GHC.Internal.Types".equals(c.id().module())) {
-        return c.id();
-      }
-    }
-    return null;
-  }
-
-  /** The canonical void# state token ident behind the trailing foreign arg. */
-  private Ident findVoidToken() {
-    for (External e : exts.values()) {
-      if ("void#".equals(e.id().name())
-          && "GHC.Internal.Prim".equals(e.id().module())) {
-        return e.id();
-      }
-    }
-    return null;
-  }
-
-  /** The pure RTS ThreadId# equality foreign op (eager + $jvmDirect lower it). */
-  private static Op threadEqOp() {
-    return new Op("foreign", "eq_thread", null, "ccall", "unsafe", "static", true);
-  }
-
-  private static Lit word8Lit(int value) {
-    return new Lit("number", "word8", Integer.toString(value),
-        null, null, null, null, null);
-  }
-
-  /**
-   * Mint the laziness-exact {@code cbs_elemThreadId} /
-   * {@code cbs_elemThreadIdLoop} workers once per module (see
-   * {@link #tryElemThreadId}): the entry worker forces {@code xs} before
-   * {@code x}, the loop worker threads the extracted {@code ThreadId#}
-   * with the remaining spine, and both answer {@code True}/{@code False}
-   * constructor values with no dictionary dispatch.
-   */
-  private void ensureThreadElemWorkers() {
-    if (threadElemWorker != null && threadElemLoopWorker != null) {
-      return;
-    }
-    Ident loop = freshTop("cbs_elemThreadIdLoop");
-    Ident elem = freshTop("cbs_elemThreadId");
-    Ident t1 = freshLocal("cbs_tet_t1");
-    Ident ys = freshLocal("cbs_tet_ys");
-    Ident wYs = freshLocal("cbs_tet_w");
-    Ident y = freshLocal("cbs_tet_y");
-    Ident ysTail = freshLocal("cbs_tet_ys2");
-    Ident wY = freshLocal("cbs_tet_wy");
-    Ident t2 = freshLocal("cbs_tet_t2");
-    Ident wFor = freshLocal("cbs_tet_wf");
-    Ident r = freshLocal("cbs_tet_r");
-    Ident wR = freshLocal("cbs_tet_wr");
-    Expr loopStep = new CaseE(new App(r, List.of()),
-        new Binder(wR, List.of(Rep.WORD8), false),
-        new AltType("prim", 0, null, Rep.WORD8),
-        List.of(
-            new Alt("lit", null, word8Lit(0), List.of(),
-                new App(loop,
-                    List.of(new VarArg(t1), new VarArg(ysTail)))),
-            new Alt("default", null, null, List.of(),
-                new ConE(conTrue, List.of(), List.of()))));
-    Expr loopFor = new CaseE(
-        new OpE(threadEqOp(),
-            List.of(new VarArg(t1), new VarArg(t2), new VarArg(voidToken)),
-            List.of(Rep.WORD8), null),
-        new Binder(wFor, List.of(Rep.WORD8), false),
-        new AltType("multi", 1, null, null),
-        List.of(new Alt("data", conSolo, null,
-            List.of(new Binder(r, List.of(Rep.WORD8), false)), loopStep)));
-    Expr loopY = new CaseE(new App(y, List.of()),
-        new Binder(wY, List.of(Rep.LIFTED), false),
-        new AltType("alg", 0, tyThreadId, null),
-        List.of(new Alt("data", conThreadId, null,
-            List.of(new Binder(t2, List.of(Rep.UNLIFTED), false)), loopFor)));
-    Expr loopBody = new CaseE(new App(ys, List.of()),
-        new Binder(wYs, List.of(Rep.LIFTED), false),
-        algAlt(tyList),
-        List.of(
-            new Alt("data", consNilCon, null, List.of(),
-                new ConE(conFalse, List.of(), List.of())),
-            new Alt("data", consColon, null,
-                List.of(new Binder(y, List.of(Rep.LIFTED), false),
-                    new Binder(ysTail, List.of(Rep.LIFTED), false)),
-                loopY)));
-    Closure loopCl = new Closure("reentrant", "current", List.of(),
-        List.of(new Binder(t1, List.of(Rep.UNLIFTED), false),
-            new Binder(ys, List.of(Rep.LIFTED), false)),
-        loopBody, List.of(Rep.LIFTED), false);
-    pendingTopWorkers.add(
-        new Bind(new Binder(loop, List.of(Rep.LIFTED), false), loopCl));
-    threadElemLoopWorker = loop;
-    Ident x = freshLocal("cbs_tet_x");
-    Ident xs = freshLocal("cbs_tet_xs");
-    Ident wXs = freshLocal("cbs_tet_wxs");
-    Ident y2 = freshLocal("cbs_tet_y2");
-    Ident ys2 = freshLocal("cbs_tet_ys3");
-    Ident wX = freshLocal("cbs_tet_wx");
-    Ident t1e = freshLocal("cbs_tet_t1e");
-    Ident wY2 = freshLocal("cbs_tet_wy2");
-    Ident t2e = freshLocal("cbs_tet_t2e");
-    Ident wFor2 = freshLocal("cbs_tet_wf2");
-    Ident r2 = freshLocal("cbs_tet_r2");
-    Ident wR2 = freshLocal("cbs_tet_wr2");
-    Expr elemStep = new CaseE(new App(r2, List.of()),
-        new Binder(wR2, List.of(Rep.WORD8), false),
-        new AltType("prim", 0, null, Rep.WORD8),
-        List.of(
-            new Alt("lit", null, word8Lit(0), List.of(),
-                new App(loop,
-                    List.of(new VarArg(t1e), new VarArg(ys2)))),
-            new Alt("default", null, null, List.of(),
-                new ConE(conTrue, List.of(), List.of()))));
-    Expr elemFor = new CaseE(
-        new OpE(threadEqOp(),
-            List.of(new VarArg(t1e), new VarArg(t2e), new VarArg(voidToken)),
-            List.of(Rep.WORD8), null),
-        new Binder(wFor2, List.of(Rep.WORD8), false),
-        new AltType("multi", 1, null, null),
-        List.of(new Alt("data", conSolo, null,
-            List.of(new Binder(r2, List.of(Rep.WORD8), false)), elemStep)));
-    Expr elemY = new CaseE(new App(y2, List.of()),
-        new Binder(wY2, List.of(Rep.LIFTED), false),
-        new AltType("alg", 0, tyThreadId, null),
-        List.of(new Alt("data", conThreadId, null,
-            List.of(new Binder(t2e, List.of(Rep.UNLIFTED), false)), elemFor)));
-    Expr elemX = new CaseE(new App(x, List.of()),
-        new Binder(wX, List.of(Rep.LIFTED), false),
-        new AltType("alg", 0, tyThreadId, null),
-        List.of(new Alt("data", conThreadId, null,
-            List.of(new Binder(t1e, List.of(Rep.UNLIFTED), false)), elemY)));
-    Expr elemBody = new CaseE(new App(xs, List.of()),
-        new Binder(wXs, List.of(Rep.LIFTED), false),
-        algAlt(tyList),
-        List.of(
-            new Alt("data", consNilCon, null, List.of(),
-                new ConE(conFalse, List.of(), List.of())),
-            new Alt("data", consColon, null,
-                List.of(new Binder(y2, List.of(Rep.LIFTED), false),
-                    new Binder(ys2, List.of(Rep.LIFTED), false)),
-                elemX)));
-    Closure elemCl = new Closure("reentrant", "current", List.of(),
-        List.of(new Binder(x, List.of(Rep.LIFTED), false),
-            new Binder(xs, List.of(Rep.LIFTED), false)),
-        elemBody, List.of(Rep.LIFTED), false);
-    pendingTopWorkers.add(
-        new Bind(new Binder(elem, List.of(Rep.LIFTED), false), elemCl));
-    threadElemWorker = elem;
-  }
-
-  /**
    * {@code elem dict x xs} with the character-equality dictionary and a
    * fully static ASCII list: an inline {@code C#} + {@code ord#} literal
    * cascade over {@code x} returning constructor {@code True}/{@code False}
@@ -8342,10 +8119,6 @@ public final class CharBuilderSinkPass implements JstgPass {
   }
 
   private Expr tryAppRules(OptCtx ctx, App a, Set<String> nilVars) {
-    Expr threadElem = tryElemThreadId(ctx, a);
-    if (threadElem != null) {
-      return threadElem;
-    }
     Expr elem = tryElemStatic(ctx, a);
     if (elem != null) {
       return elem;

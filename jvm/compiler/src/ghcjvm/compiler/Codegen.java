@@ -1419,16 +1419,6 @@ final class Codegen {
   /** Expression-level string literals: identity key to the document bytes. */
   final LinkedHashMap<String, byte[]> exprLiterals = new LinkedHashMap<>();
   final LinkedHashMap<String, Integer> cons = new LinkedHashMap<>();
-  /**
-   * Iso-05 part 2: wide shapes needing a module-private companion, keyed by
-   * companion internal name to {@code [words, refs]}. Populated during
-   * emission when {@code -Dghcjvm.codegen.wideConSubclasses=true}; companion
-   * bytes are built at the end of {@link #compile} and exposed via {@link
-   * #extraClasses}.
-   */
-  final LinkedHashMap<String, int[]> wideConCompanions = new LinkedHashMap<>();
-  /** Companion class bytes built by the last {@link #compile}, if any. */
-  final LinkedHashMap<String, byte[]> wideConBytes = new LinkedHashMap<>();
 
   /**
    * Wave 22B: true once {@link #compile} emitted the in-class static
@@ -1439,18 +1429,6 @@ final class Codegen {
    */
   boolean sdirectEmitted = false;
 
-  /**
-   * Companion class bytes ({@code <internalName>.class} entries) emitted by
-   * the last {@link #compile} for wide shapes. Empty unless {@code
-   * -Dghcjvm.codegen.wideConSubclasses=true} met a wide constructor.
-   */
-  Map<String, byte[]> extraClasses() {
-    LinkedHashMap<String, byte[]> out = new LinkedHashMap<>();
-    for (Map.Entry<String, byte[]> e : wideConBytes.entrySet()) {
-      out.put(e.getKey() + ".class", e.getValue());
-    }
-    return out;
-  }
   private final List<Failure> failures = new ArrayList<>();
 
   /**
@@ -3581,11 +3559,8 @@ final class Codegen {
           blocks.size() + 3 + directCount + sdirectCount + runDirectCount + addr2Count
               + runDirectAddrCount + pureCount + unboxedCount + jvmDirectCount + sccPlans.size()); // b* + <init> + run + info
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
-      // Iso-05 part 2: build one companion class per wide shape met above.
-      for (Map.Entry<String, int[]> need : wideConCompanions.entrySet()) {
-        int[] wr = need.getValue();
-        wideConBytes.put(need.getKey(), WideConSubclass.emit(need.getKey(), wr[0], wr[1]));
-      }
+      // Iso-05 part 2 (gate committed off): no companion classes are built;
+      // wide constructors take the Con.ConN fallback.
       requireCompleteCollection(true);
       ClassLimits.requirePool(ownerPretty, estimatePoolEntries(bytes));
       assertBuiltSizes(bytes);
@@ -16198,9 +16173,6 @@ final class Codegen {
       return false;
     }
     if (!WordBitCallSiteIntrinsic.isKnownWordFun(f)) {
-      return false;
-    }
-    if (!WordBitCallSiteIntrinsic.enabled()) {
       return false;
     }
     if (!ghcjvm.rts.Info.isNoPrompts()) {
@@ -29595,10 +29567,8 @@ final class Codegen {
       return;
     }
     Con.Shape shape = Con.shape(words.size(), refs.size());
-    if (shape == Con.Shape.N && WideConSubclass.enabled()) {
-      emitWideCon(words, refs, ci, fields, m);
-      return;
-    }
+    // Iso-05 part 2 (gate committed off): wide constructors always take the
+    // Con.ConN fallback below.
     ClassDesc cls = shapeClass(shape);
     if (shape == Con.Shape.N) {
       // W21-1: the N leg calls the static ownership-taking factory (no
@@ -29701,9 +29671,9 @@ final class Codegen {
     }
     Con.Shape shape = Con.shape(words, refs);
     ClassDesc cls = shapeClass(shape);
-    // Iso-05 part 2: wide scrutinees may be companions or ConN; cast to the
-    // Con base and read through its virtuals when the gate is on.
-    ClassDesc readCls = (shape == Con.Shape.N && WideConSubclass.enabled()) ? CD_CON : cls;
+    // Iso-05 part 2 (gate committed off): wide scrutinees are ConN; cast to
+    // the constructor shape class.
+    ClassDesc readCls = cls;
     // W11-1: with two or more bound fields, cast once into a typed scrutinee
     // local instead of repeating checkcast per field. Binding order is
     // unchanged (m.bind runs in exact binder order); zero or one bound field
@@ -29740,17 +29710,10 @@ final class Codegen {
         cb.checkcast(readCls);
       }
       if (shape == Con.Shape.N) {
-        if (WideConSubclass.enabled()) {
-          // Iso-05 part 2: wide scrutinees may be companions or ConN; read
-          // through the Con virtuals (both implement them) instead of the
-          // ConN-only short names.
-          cb.ldc(index);
-          cb.invokevirtual(
-              CD_CON, ref ? "ref" : "word", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
-        } else {
-          cb.ldc(index);
-          cb.invokevirtual(cls, ref ? "r" : "w", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
-        }
+        // Iso-05 part 2 (gate committed off): wide scrutinees are ConN;
+        // read through the ConN-only short names.
+        cb.ldc(index);
+        cb.invokevirtual(cls, ref ? "r" : "w", MethodTypeDesc.of(ref ? CD_Object : CD_long, CD_int));
       } else {
         cb.getfield(cls, (ref ? "r" : "w") + index, ref ? CD_Object : CD_long);
       }
@@ -29771,40 +29734,6 @@ final class Codegen {
       }
     }
     return fields;
-  }
-
-  /**
-   * Iso-05 part 2: construct a wide constructor through its module-private
-   * companion ({@code new <Module>$Con_w<W>r<R>(info, longs..., refs...)})
-   * instead of the 3-object {@code Con.ConN} fallback. Records the companion
-   * for {@link #extraClasses}; the caller returns immediately after this
-   * call.
-   */
-  private void emitWideCon(List<Val> words, List<Val> refs, int ci, List<Rep> fields, Method m)
-      throws Failure {
-    CodeBuilder cb = m.cb;
-    String companion =
-        WideConSubclass.companionInternalName(className, words.size(), refs.size());
-    wideConCompanions.putIfAbsent(companion, new int[] {words.size(), refs.size()});
-    ClassDesc cls = ClassDesc.ofInternalName(companion);
-    cb.new_(cls);
-    cb.dup();
-    cb.aload(0);
-    cb.getfield(thisClass, "cons", CD_INFO_ARR);
-    cb.ldc(ci);
-    cb.aaload();
-    List<ClassDesc> params = new ArrayList<>();
-    params.add(CD_INFO);
-    for (Val w : words) {
-      load(w, cb);
-      params.add(CD_long);
-    }
-    for (Val r : refs) {
-      load(r, cb);
-      params.add(CD_Object);
-    }
-    cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params.toArray(new ClassDesc[0])));
-    chargeOrAccumulate(fields, m);
   }
 
   static ClassDesc shapeClass(Con.Shape shape) {

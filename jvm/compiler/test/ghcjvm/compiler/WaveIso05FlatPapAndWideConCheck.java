@@ -48,7 +48,9 @@ import java.util.Map;
  * for wide constructors (a {@code W4R4} node is 1 object instead of 3),
  * strict {@link Loader} verification (rejects {@code <clinit>}, non-final or
  * static fields, and disallowed method calls fail-closed), reachability, and
- * the {@code -Dghcjvm.codegen.wideConSubclasses} emission gate (default off).
+ * the end-to-end {@code Con.ConN} fallback (the
+ * {@code -Dghcjvm.codegen.wideConSubclasses} emission gate committed off
+ * and removed).
  *
  * <p>Finally the check reports standalone wall-clock + allocation A/B numbers
  * for pap-exact-over-under / higher-order-pap and wide-AST traversal.
@@ -755,25 +757,17 @@ public final class WaveIso05FlatPapAndWideConCheck {
   // ------------------------------------------------------------ end to end
 
   private static void codegenWideEndToEnd() throws Exception {
-    String prev = System.getProperty("ghcjvm.codegen.wideConSubclasses");
-    try {
-      System.setProperty("ghcjvm.codegen.wideConSubclasses", "true");
-      wideModuleLeg(true);
-    } finally {
-      if (prev == null) {
-        System.clearProperty("ghcjvm.codegen.wideConSubclasses");
-      } else {
-        System.setProperty("ghcjvm.codegen.wideConSubclasses", prev);
-      }
-    }
-    wideModuleLeg(false);
+    // The wideConSubclasses gate committed off and was removed: only the
+    // ConN-fallback leg remains (the companion emitter itself stays pinned
+    // by wideConSingleAlloc/loaderCompanionGate above).
+    wideModuleLeg();
   }
 
   private static final List<String> WIDE_FIELDS =
       List.of("int", "int", "int", "int", "lifted", "lifted", "lifted", "lifted");
 
-  private static void wideModuleLeg(boolean gateOn) throws Exception {
-    String tag = gateOn ? "on" : "off";
+  private static void wideModuleLeg() throws Exception {
+    String tag = "off";
     Map<String, Object> doc = wideDocument();
     String sysTmp = System.getProperty("java.io.tmpdir");
     if (sysTmp != null) {
@@ -793,7 +787,7 @@ public final class WaveIso05FlatPapAndWideConCheck {
     String moduleInternal = "hs/main/W05Wide";
     String companionInternal = moduleInternal + "$Con_w4r4";
     boolean hasCompanion = files.containsKey(companionInternal + ".class");
-    check("iso05.codegen-" + tag + "-companion", hasCompanion == gateOn,
+    check("iso05.codegen-" + tag + "-companion", !hasCompanion,
         "keys=" + files.keySet());
     byte[] moduleBytes = files.get(moduleInternal + ".class");
     check("iso05.codegen-" + tag + "-module", moduleBytes != null, String.valueOf(files.keySet()));
@@ -814,25 +808,10 @@ public final class WaveIso05FlatPapAndWideConCheck {
     } catch (Throwable t) {
       check("iso05.codegen-" + tag + "-verify-module", false, String.valueOf(t));
     }
-    if (gateOn && files.get(companionInternal + ".class") != null) {
-      try {
-        Loader.check(companionInternal, moduleInternal,
-            files.get(companionInternal + ".class"));
-        check("iso05.codegen-on-verify-companion", true, "");
-      } catch (Throwable t) {
-        check("iso05.codegen-on-verify-companion", false, String.valueOf(t));
-      }
-    }
-    // Read path: the case over the wide con reads through Con virtuals when
-    // gated on, Con$ConN short names when off.
+    // Read path: the case over the wide con reads through Con$ConN short
+    // names with the gate committed off.
     ReadCalls reads = readCalls(moduleBytes);
-    if (gateOn) {
-      check("iso05.codegen-on-read-virtual",
-          reads.conRef >= 1 && reads.conNShort == 0, reads.toString());
-      check("iso05.codegen-on-read-checkcast", reads.checkcastCon >= 1, reads.toString());
-    } else {
-      check("iso05.codegen-off-read-shorts", reads.conNShort >= 1, reads.toString());
-    }
+    check("iso05.codegen-off-read-shorts", reads.conNShort >= 1, reads.toString());
     // Link + run both entries.
     Info entry;
     Info getR0;
@@ -856,16 +835,9 @@ public final class WaveIso05FlatPapAndWideConCheck {
     check("iso05.codegen-" + tag + "-build-done", built.status == Abi.DONE,
         "status=" + built.status);
     Object node = built.value;
-    if (gateOn) {
-      boolean shape = node != null && node.getClass().getName().contains("$Con_w4r4")
-          && node instanceof Con c && c.wordCount() == 4 && c.refCount() == 4 && c.word(3) == 44L
-          && c.ref(0) == o0 && c.ref(3) == o3;
-      check("iso05.codegen-on-build-companion", shape, String.valueOf(node));
-    } else {
-      boolean shape = node instanceof Con.ConN c && c.wordCount() == 4 && c.refCount() == 4
-          && c.word(3) == 44L && c.ref(0) == o0 && c.ref(3) == o3;
-      check("iso05.codegen-off-build-conn", shape, String.valueOf(node));
-    }
+    boolean shape = node instanceof Con.ConN c && c.wordCount() == 4 && c.refCount() == 4
+        && c.word(3) == 44L && c.ref(0) == o0 && c.ref(3) == o3;
+    check("iso05.codegen-off-build-conn", shape, String.valueOf(node));
     if (node == null) {
       return;
     }
