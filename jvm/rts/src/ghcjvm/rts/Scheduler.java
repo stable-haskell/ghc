@@ -109,6 +109,17 @@ public final class Scheduler implements Waker {
    */
   private final boolean fastRuntimeAtInit;
 
+  /**
+   * Wave 29BD: structural single-capability flag, exactly {@code caps.size()
+   * == 1} for the life of this scheduler (capabilities are built once in
+   * the constructor and never added or removed afterwards). Hot gates read
+   * this final field instead of the {@code List.size()} virtual call. It is
+   * structural only: the speculative {@link
+   * RtsSwitchPoints#isSingleCapability} guard is still checked separately
+   * wherever speculation matters.
+   */
+  private final boolean singleCap;
+
   // Wave 29H: the D-014 per-capability ADMINISTRATIVE in-dispatch marker now
   // lives directly on Capability.dispatchingFiber (same record, same
   // RtsLock.LOCK guard, zero Integer boxing and zero hashing per dispatch).
@@ -193,7 +204,7 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       // Wave 29P: indexed loop (zero Iterator allocation); single-cap
       // schedulers avoid loop overhead entirely.
-      if (caps.size() == 1) {
+      if (singleCap) {
         Capability only = caps.get(0);
         return only.carrier == self && only.dispatchingFiber != null;
       }
@@ -771,7 +782,7 @@ public final class Scheduler implements Waker {
    * holds {@link RtsLock#LOCK}.
    */
   private void maybeRequestDoneCensusLocked() {
-    if (caps.size() == 1
+    if (singleCap
         && listThreadsObserved
         && unclassifiedDoneSinceCensus >= DONE_CENSUS_THRESHOLD) {
       Weak.requestPass();
@@ -936,6 +947,9 @@ public final class Scheduler implements Waker {
       c.scheduler = this;
       caps.add(c);
     }
+    // Wave 29BD: capabilities are never added or removed after this point,
+    // so the structural size check is a construction-time constant.
+    this.singleCap = (caps.size() == 1);
     byte[] count = new byte[] {
       (byte) ncaps, (byte) (ncaps >>> 8), (byte) (ncaps >>> 16), (byte) (ncaps >>> 24)};
     this.enabledCapabilitiesCell = NativeSegment.readOnlyBytes(count).addr(0);
@@ -1565,7 +1579,16 @@ public final class Scheduler implements Waker {
       }
       f.runQueueCap = -1;
     }
-    Capability c = caps.get(f.capId);
+    return enqueueLocked(caps.get(f.capId), f);
+  }
+
+  /**
+   * Wave 29BD: capability-known enqueue. Identical to {@link
+   * #enqueueLocked(Fiber)} when {@code c} is the fiber's capability; hot
+   * hand-off callers that already hold it skip the second {@code caps.get}
+   * lookup. Caller holds {@link RtsLock#LOCK}.
+   */
+  private boolean enqueueLocked(Capability c, Fiber f) {
     c.runq.addLast(f);
     f.runQueueCap = c.id;
     return true;
@@ -1788,7 +1811,7 @@ public final class Scheduler implements Waker {
    * ever applied twice or lost, the empty-inbox gate keeps strict FIFO,
    * and the token ABA check plus {@link #unlinkThrowToWaiter} keep
    * async-scrub semantics. Gate order is cheapest-first: {@code recordTrace}
-   * (final field) and {@code caps.size()} short-circuit multi-capability
+   * (final field) and {@code singleCap} short-circuit multi-capability
    * wakes before any property read; {@link #fastRuntimeAtInit} (sampled at
    * construction) short-circuits the live {@link #isFastRuntime()} property
    * re-check, which only runs when the JVM started without fast runtime
@@ -1811,7 +1834,7 @@ public final class Scheduler implements Waker {
    * the global lock), so no second acquisition is owed: the
    * put/take hand-off and its wake apply inside ONE lock section instead of
    * two nested reentrant trips. Multi-capability behavior is unchanged: the
-   * gate fails on {@code caps.size() != 1} and every effect below runs under
+   * gate fails on {@code !singleCap} and every effect below runs under
    * the same lock the wrapper would have taken.
    */
   void postHandoffWakeLocked(Fiber fiber, Object token) {
@@ -1821,7 +1844,7 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(id);
     if (!recordTrace
-        && caps.size() == 1
+        && singleCap
         && RtsSwitchPoints.isSingleCapability()
         && (fastRuntimeAtInit || isFastRuntime())
         && c.carrier == Thread.currentThread()
@@ -1839,8 +1862,14 @@ public final class Scheduler implements Waker {
       fiber.blockedOn = null;
       fiber.waitToken = null;
       fiber.state = FiberState.READY;
-      unlinkThrowToWaiter(blocker, fiber);
-      enqueueLocked(fiber);
+      // Wave 29BD: the gate above proved blocker is an MVar, for which
+      // unlinkThrowToWaiter is a proven no-op (it unlinks only
+      // ThrowToBlocker/Fiber registrations). Skip the call on the hot
+      // hand-off; any other blocker shape still unlinks exactly as before.
+      if (blocker instanceof ThrowToBlocker || blocker instanceof Fiber) {
+        unlinkThrowToWaiter(blocker, fiber);
+      }
+      enqueueLocked(c, fiber);
       return;
     }
     c.inbox.addLast(new MessageHandOffComplete(fiber, token, MVar.HANDOFF_SLOT_ZERO));
@@ -1874,7 +1903,7 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(id);
     if (!recordTrace
-        && caps.size() == 1
+        && singleCap
         && RtsSwitchPoints.isSingleCapability()
         && (fastRuntimeAtInit || isFastRuntime())
         && c.carrier == Thread.currentThread()
@@ -1890,7 +1919,7 @@ public final class Scheduler implements Waker {
       fiber.waitToken = null;
       fiber.state = FiberState.READY;
       unlinkThrowToWaiter(b, fiber);
-      enqueueLocked(fiber);
+      enqueueLocked(c, fiber);
       return true;
     }
     return false;
@@ -2447,7 +2476,7 @@ public final class Scheduler implements Waker {
     // slow path below would only add the trace line.
     if (sender.scheduler == this
         && sender.blockedOn == null
-        && caps.size() == 1
+        && singleCap
         && caps.get(0).carrier == Thread.currentThread()) {
       if (recordTrace) {
         synchronized (RtsLock.LOCK) {
@@ -2602,7 +2631,7 @@ public final class Scheduler implements Waker {
     if (blocked == null) {
       throw new NullPointerException("serviceBlockBoundaryPass fiber");
     }
-    if (caps.size() != 1) {
+    if (!singleCap) {
       return null;
     }
     if (blocked.state != FiberState.BLOCKED || !Dispatcher.hasResumeNext(blocked.next)) {
@@ -2640,7 +2669,7 @@ public final class Scheduler implements Waker {
     if (c == null || f == null) {
       throw new NullPointerException("serviceYieldBoundaryPass");
     }
-    if (caps.size() != 1) {
+    if (!singleCap) {
       return null;
     }
     if (!Weak.isPendingPass() || !Dispatcher.hasResumeNext(f.next)) {
@@ -2727,7 +2756,7 @@ public final class Scheduler implements Waker {
 
   boolean serviceIdleAllowUserFfi(Fiber root) {
     if (!isFastRuntime()
-        || caps.size() != 1
+        || !singleCap
         || root == null
         || root.state != FiberState.BLOCKED
         || !Dispatcher.hasResumeNext(root.next)) {
@@ -3422,7 +3451,7 @@ public final class Scheduler implements Waker {
     if (maxSteps <= 0 || stopped) {
       return 0;
     }
-    if (maxSteps == 1 || !isFastRuntime() || recordTrace || caps.size() != 1) {
+    if (maxSteps == 1 || !isFastRuntime() || recordTrace || !singleCap) {
       return stepCapability(capId) ? 1 : 0;
     }
     if (capId != 0) {
@@ -3606,7 +3635,7 @@ public final class Scheduler implements Waker {
         || stopped
         || exitRequest != null
         || (stopOnRootDone && root != null && root.state == FiberState.DONE)
-        || caps.size() != 1
+        || !singleCap
         || c.carrier != self
         || c.dispatchingFiber != null
         || c.inboxPending
@@ -3810,7 +3839,7 @@ public final class Scheduler implements Waker {
     // tryBeginFastDispatch and the slow path still re-check c.carrier == self
     // and dispatchingFiber under RtsLock.LOCK before dispatching.
     boolean singleCapOwned =
-        caps.size() == 1 && c.carrier == self && c.dispatchingFiber == null;
+        singleCap && c.carrier == self && c.dispatchingFiber == null;
     // D-014: refuse an unsupported recursive carrier run before it can
     // unbind the outer capability. Queues and bindings stay untouched.
     if (!singleCapOwned && carrierDispatchesOnAnyCap(self)) {
@@ -4259,7 +4288,7 @@ public final class Scheduler implements Waker {
         || !isFastRuntime()
         || !AsyncHarness.isFastRuntime()
         || recordTrace
-        || caps.size() != 1
+        || !singleCap
         || pendingMigrationCount != 0
         || h != c.async
         || sender.scheduler != this

@@ -190,6 +190,19 @@ public final class StmTxn {
    * always keep {@code false} and stay on the full locked path.
    */
   private boolean singleCapMounted;
+  /**
+   * Wave 29BD: cached flat-log predicate, exactly {@code parent == null
+   * && overflowReads == null && overflowWrites == null}. The hot
+   * {@link #read}/{@link #write} fast paths test this single field instead
+   * of re-evaluating the triple. Maintenance: set to {@code parent == null}
+   * at construction, {@link #reset}, and {@link #scrubForPool} (all three
+   * null the overflow maps); cleared to {@code false} wherever an overflow
+   * map is allocated ({@link #recordRead}, {@link #putWrite}). Every other
+   * mutation of the log goes through those two methods, so a stale
+   * {@code true} is impossible and {@code false} always takes the (correct)
+   * general path.
+   */
+  private boolean flatFast;
   private static final AtomicLong NEXT_TOKEN = new AtomicLong(1L);
 
   public StmTxn(List<String> trace) {
@@ -199,6 +212,7 @@ public final class StmTxn {
   private StmTxn(StmTxn parent, List<String> trace) {
     this.parent = parent;
     this.trace = trace;
+    this.flatFast = (parent == null);
   }
 
   public StmTxn beginOrElse() {
@@ -334,6 +348,8 @@ public final class StmTxn {
     overflowReads = null;
     overflowWrites = null;
     overflowOrder = null;
+    // Wave 29BD: overflows nulled and pooled roots are parentless.
+    flatFast = (parent == null);
     if (flatScratch != null) {
       for (int i = 0; i < flatScratch.length; i++) {
         flatScratch[i] = null;
@@ -391,6 +407,8 @@ public final class StmTxn {
     overflowReads = null;
     overflowWrites = null;
     overflowOrder = null;
+    // Wave 29BD: overflows nulled; stashed roots are parentless (see finish).
+    flatFast = (parent == null);
     if (flatScratch != null) {
       for (int i = 0; i < flatScratch.length; i++) {
         flatScratch[i] = null;
@@ -444,8 +462,9 @@ public final class StmTxn {
     // Wave 29AS: the parent-walk/merge slow path lives in {@link #readSlow}
     // so this hot entry stays small enough to inline into the
     // atomically-loop caller (under HotSpot's FreqInlineSize); behavior is
-    // identical, only the outline moved.
-    if (parent == null && overflowReads == null && overflowWrites == null) {
+    // identical, only the outline moved. Wave 29BD: the flat-log
+    // predicate is cached in {@link #flatFast} (same condition).
+    if (flatFast) {
       int i = indexOf(tv);
       if (i >= 0) {
         note("stm-read");
@@ -766,6 +785,8 @@ public final class StmTxn {
       default:
         if (overflowWrites == null) {
           overflowWrites = new IdentityHashMap<>();
+          // Wave 29BD: overflow allocated, flat predicate no longer holds.
+          flatFast = false;
         }
         overflowWrites.put(tv, value);
         return;
@@ -794,6 +815,8 @@ public final class StmTxn {
     if (overflowReads == null) {
       overflowReads = new IdentityHashMap<>();
       overflowOrder = new ArrayList<>();
+      // Wave 29BD: overflow allocated, flat predicate no longer holds.
+      flatFast = false;
     }
     overflowReads.put(tv, snap);
     overflowOrder.add(tv);
@@ -803,8 +826,9 @@ public final class StmTxn {
     // W17-4 small-transaction fast path: one scan, no parent walk, no
     // re-scan. A miss with a free inline slot appends and sets the write
     // bit directly; the 5th distinct TVar falls through to the general
-    // overflow path.
-    if (parent == null && overflowReads == null && overflowWrites == null) {
+    // overflow path. Wave 29BD: the flat-log predicate is cached in
+    // {@link #flatFast} (same condition).
+    if (flatFast) {
       int i = indexOf(tv);
       if (i >= 0) {
         setWriteAt(i, value);

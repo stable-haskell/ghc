@@ -120,8 +120,14 @@ public final class Dispatcher {
     AllocationCounterOps.enterNurseryBuffering(f);
     // Wave 19 Track 4: sync the poll summary word at dispatch entry (covers
     // standalone fibers that never mount, plus any owner-local mutation
-    // since the last refresh).
-    f.refreshPollFlags();
+    // since the last refresh). Wave 29BD: the scheduled mount in
+    // mountForRun already refreshed on this thread with no interleaving
+    // mutation since (foreign posts update the word directly via
+    // markInboxPending, which the loop below observes); refresh here only
+    // for standalone fibers that never mount. Same resulting word.
+    if (cap == null) {
+      f.refreshPollFlags();
+    }
     // W1.6 DO-2: raise gate at Dispatcher.run entry — committed raise before
     // any CONTINUE body / new delivery decision.
     int status = f.deliveringAsync ? Abi.RAISE : Abi.CONTINUE;
