@@ -10,8 +10,9 @@ package ghcjvm.rts;
  * diagnosis; never a raw {@link Closure}.
  */
 public final class HaskellRuntimeException extends RuntimeException {
+  private static final long serialVersionUID = 1L;
   private final String hsTag;
-  private final Object hsPayload;
+  private final transient Object hsPayload;
 
   /** Structured failure converted from an {@link HsException}. */
   public HaskellRuntimeException(String hsTag, Object hsPayload) {
