@@ -783,10 +783,21 @@ public final class Addr {
 
   /** Native 32-bit store at raw byte offset {@code offset}; stores the low 32 bits. */
   public void writeInt32OffAt(long offset, long value) {
-    NativeSegment seg = openNative("writeInt32OffAddr#");
+    // W34AV single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as the
+    // writeInt64Off fast path). Legacy sequence below is unchanged.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setIntOpen(byteAddress(offset), (int) value);
+      return;
+    }
+    NativeSegment legacySeg = openNative("writeInt32OffAddr#");
     long at = byteAddress(offset);
-    refuseLiftedOn(seg, "writeInt32OffAddr#", at, 4);
-    seg.setIntOpen(at, (int) value);
+    refuseLiftedOn(legacySeg, "writeInt32OffAddr#", at, 4);
+    legacySeg.setIntOpen(at, (int) value);
   }
 
   /** Native 64-bit load at raw byte offset {@code offset}. */
@@ -797,10 +808,21 @@ public final class Addr {
 
   /** Native 64-bit store at raw byte offset {@code offset}. */
   public void writeInt64OffAt(long offset, long value) {
-    NativeSegment seg = openNative("writeInt64OffAddr#");
+    // W34AV single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as the
+    // writeInt64Off fast path). Legacy sequence below is unchanged.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setLongOpen(byteAddress(offset), value);
+      return;
+    }
+    NativeSegment legacySeg = openNative("writeInt64OffAddr#");
     long at = byteAddress(offset);
-    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
-    seg.setLongOpen(at, value);
+    refuseLiftedOn(legacySeg, "writeInt64OffAddr#", at, 8);
+    legacySeg.setLongOpen(at, value);
   }
 
   /**
@@ -1511,56 +1533,123 @@ public final class Addr {
 
   /** Fused {@code plusAddr#} then byte-offset signed 32-bit load. */
   public long readInt32OffAtPlus(long plusDelta, long offset) {
+    // W34AV single-capability fast path: one open-owner guard instead of the
+    // plusValidate + openNative pair; checkedAdd keeps the exact overflow
+    // diagnostic and the FFM span check refuses out-of-span identically.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getIntOpen(checkedAdd(token + plusDelta, offset));
+    }
     plusValidate();
     long base = effToken(plusDelta);
-    NativeSegment seg = openNative("readInt32OffAddr#");
-    return seg.getIntOpen(checkedAdd(base, offset));
+    NativeSegment legacySeg = openNative("readInt32OffAddr#");
+    return legacySeg.getIntOpen(checkedAdd(base, offset));
   }
 
   /** Fused {@code plusAddr#} then byte-offset 32-bit store. */
   public void writeInt32OffAtPlus(long plusDelta, long offset, long value) {
+    // W34AV single-capability fast path: one open-owner guard instead of the
+    // plusValidate + openNative pair, and no lifted-cell scan (monotonic
+    // never-installed flag; same contract as the writeInt64Off fast path).
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setIntOpen(checkedAdd(token + plusDelta, offset), (int) value);
+      return;
+    }
     plusValidate();
     long base = effToken(plusDelta);
-    NativeSegment seg = openNative("writeInt32OffAddr#");
+    NativeSegment legacySeg = openNative("writeInt32OffAddr#");
     long at = checkedAdd(base, offset);
-    refuseLiftedOn(seg, "writeInt32OffAddr#", at, 4);
-    seg.setIntOpen(at, (int) value);
+    refuseLiftedOn(legacySeg, "writeInt32OffAddr#", at, 4);
+    legacySeg.setIntOpen(at, (int) value);
   }
 
   /** Fused {@code plusAddr#} then element-indexed {@code readInt64OffAddr#}. */
   public long readInt64OffPlus(long plusDelta, long index) {
+    // W34AV single-capability fast path: one open-owner guard instead of the
+    // plusValidate + openNative pair. Refusal parity: non-segment or closed
+    // owners miss the guard and run the exact legacy sequence below; the
+    // range guard admits exactly the arithmetic checkedElement would accept,
+    // and the FFM span check still refuses out-of-span identically.
+    Object o = owner;
+    long base = token + plusDelta;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      return seg.getLongOpen(base + (index << 3));
+    }
     plusValidate();
-    long base = effToken(plusDelta);
-    NativeSegment seg = openNative("readInt64OffAddr#");
-    return seg.getLongOpen(checkedElement(base, index, 8));
+    long legacyBase = effToken(plusDelta);
+    NativeSegment legacySeg = openNative("readInt64OffAddr#");
+    return legacySeg.getLongOpen(checkedElement(legacyBase, index, 8));
   }
 
   /** Fused {@code plusAddr#} then element-indexed {@code writeInt64OffAddr#}. */
   public void writeInt64OffPlus(long plusDelta, long index, long value) {
+    // W34AV single-capability fast path: one open-owner guard instead of the
+    // plusValidate + openNative pair, and no lifted-cell scan (the monotonic
+    // never-installed flag makes refuseLiftedOn a proven no-op; same contract
+    // as the writeInt64Off fast path). Legacy sequence below is unchanged.
+    Object o = owner;
+    long base = token + plusDelta;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      seg.setLongOpen(base + (index << 3), value);
+      return;
+    }
     plusValidate();
-    long base = effToken(plusDelta);
-    NativeSegment seg = openNative("writeInt64OffAddr#");
-    long at = checkedElement(base, index, 8);
-    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
-    seg.setLongOpen(at, value);
+    long legacyBase = effToken(plusDelta);
+    NativeSegment legacySeg = openNative("writeInt64OffAddr#");
+    long at = checkedElement(legacyBase, index, 8);
+    refuseLiftedOn(legacySeg, "writeInt64OffAddr#", at, 8);
+    legacySeg.setLongOpen(at, value);
   }
 
   /** Fused {@code plusAddr#} then byte-offset 64-bit load. */
   public long readInt64OffAtPlus(long plusDelta, long offset) {
+    // W34AV single-capability fast path: one open-owner guard instead of the
+    // plusValidate + openNative pair; checkedAdd keeps the exact overflow
+    // diagnostic and the FFM span check refuses out-of-span identically.
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()) {
+      return seg.getLongOpen(checkedAdd(token + plusDelta, offset));
+    }
     plusValidate();
     long base = effToken(plusDelta);
-    NativeSegment seg = openNative("readInt64OffAddr#");
-    return seg.getLongOpen(checkedAdd(base, offset));
+    NativeSegment legacySeg = openNative("readInt64OffAddr#");
+    return legacySeg.getLongOpen(checkedAdd(base, offset));
   }
 
   /** Fused {@code plusAddr#} then byte-offset 64-bit store. */
   public void writeInt64OffAtPlus(long plusDelta, long offset, long value) {
+    // W34AV single-capability fast path: one open-owner guard instead of the
+    // plusValidate + openNative pair, and no lifted-cell scan (monotonic
+    // never-installed flag; same contract as the writeInt64Off fast path).
+    Object o = owner;
+    if (o instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setLongOpen(checkedAdd(token + plusDelta, offset), value);
+      return;
+    }
     plusValidate();
     long base = effToken(plusDelta);
-    NativeSegment seg = openNative("writeInt64OffAddr#");
+    NativeSegment legacySeg = openNative("writeInt64OffAddr#");
     long at = checkedAdd(base, offset);
-    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
-    seg.setLongOpen(at, value);
+    refuseLiftedOn(legacySeg, "writeInt64OffAddr#", at, 8);
+    legacySeg.setLongOpen(at, value);
   }
 
   /** Fused {@code plusAddr#} then element-indexed {@code readWideCharOffAddr#} (x4). */
@@ -2387,10 +2476,20 @@ public final class Addr {
 
   /** 2-lane 32-bit store at a raw byte offset. */
   public static void writeInt32Off(Object owner, long base, long offset, long value) {
-    NativeSegment seg = openNativeStatic(owner, "writeInt32OffAddr#");
+    // W34AV single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as the
+    // writeInt64Off fast path). Legacy sequence below is unchanged.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setIntOpen(byteAddressStatic(base, offset), (int) value);
+      return;
+    }
+    NativeSegment legacySeg = openNativeStatic(owner, "writeInt32OffAddr#");
     long at = byteAddressStatic(base, offset);
-    refuseLiftedOn(seg, "writeInt32OffAddr#", at, 4);
-    seg.setIntOpen(at, (int) value);
+    refuseLiftedOn(legacySeg, "writeInt32OffAddr#", at, 4);
+    legacySeg.setIntOpen(at, (int) value);
   }
 
   /** 2-lane 32-bit store alias for {@code writeInt32OffAddr#} byte-offset form. */
@@ -2400,18 +2499,40 @@ public final class Addr {
 
   /** 2-lane 64-bit element store. */
   public static void writeInt64Off(Object owner, long base, long index, long value) {
-    NativeSegment seg = openNativeStatic(owner, "writeInt64OffAddr#");
+    // W34AV single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as the
+    // writeInt64Off fast path). The range guard admits exactly the arithmetic
+    // elementAddressStatic would accept; legacy sequence below is unchanged.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()
+        && (base | index) >= 0L && index <= (1L << 59) && base <= (1L << 61)) {
+      seg.setLongOpen(base + (index << 3), value);
+      return;
+    }
+    NativeSegment legacySeg = openNativeStatic(owner, "writeInt64OffAddr#");
     long at = elementAddressStatic(base, index, 8);
-    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
-    seg.setLongOpen(at, value);
+    refuseLiftedOn(legacySeg, "writeInt64OffAddr#", at, 8);
+    legacySeg.setLongOpen(at, value);
   }
 
   /** 2-lane 64-bit store at a raw byte offset. */
   public static void writeInt64OffAt(Object owner, long base, long offset, long value) {
-    NativeSegment seg = openNativeStatic(owner, "writeInt64OffAddr#");
+    // W34AV single-capability fast path: one open-owner guard and no
+    // lifted-cell scan (monotonic never-installed flag; same contract as the
+    // writeInt64Off fast path). Legacy sequence below is unchanged.
+    if (owner instanceof NativeSegment seg
+        && RtsSwitchPoints.isSingleCapability()
+        && !seg.closedPlain()
+        && !seg.liftedEverPlain()) {
+      seg.setLongOpen(byteAddressStatic(base, offset), value);
+      return;
+    }
+    NativeSegment legacySeg = openNativeStatic(owner, "writeInt64OffAddr#");
     long at = byteAddressStatic(base, offset);
-    refuseLiftedOn(seg, "writeInt64OffAddr#", at, 8);
-    seg.setLongOpen(at, value);
+    refuseLiftedOn(legacySeg, "writeInt64OffAddr#", at, 8);
+    legacySeg.setLongOpen(at, value);
   }
 
   /** 2-lane {@code writeWideCharOffAddr#} (index in 4-byte words). */

@@ -3634,7 +3634,39 @@ public final class MallocOps {
     }
   }
 
+  /**
+   * W34AV: single-address conversion without per-call bookkeeping garbage.
+   * The shared 3-arg converter allocates a fresh {@code ArrayList} plus an
+   * {@code IdentityHashMap} on every call; for a lone address (the
+   * C-finalizer invocation path and the single-pointer downcall legs below)
+   * both are provably dead — the map can only ever hold the one entry and
+   * the list is discarded on return. PURE and NATIVE carriers convert inline
+   * with byte-identical results (same NULL rule, same touched mark, same
+   * open-owner check via {@code segment()}, same interior
+   * {@code ofAddress} view); every other carrier keeps the exact legacy
+   * converter with its pin/copy/refusal behavior bit for bit.
+   */
   private static java.lang.foreign.MemorySegment toNativeAddress(Object arg) {
+    if (arg == null) {
+      return java.lang.foreign.MemorySegment.NULL;
+    }
+    if (arg instanceof Addr a) {
+      if (a.profile() == Addr.Profile.PURE) {
+        return a.token == 0L
+            ? java.lang.foreign.MemorySegment.NULL
+            : java.lang.foreign.MemorySegment.ofAddress(a.token);
+      }
+      if (a.owner instanceof NativeSegment ns) {
+        try {
+          ns.markNativeTouched();
+        } catch (RuntimeException ignored) {
+        }
+        java.lang.foreign.MemorySegment base = ns.segment();
+        return a.token == 0L
+            ? base
+            : java.lang.foreign.MemorySegment.ofAddress(base.address() + a.token);
+      }
+    }
     return toNativeAddress(
         arg, new java.util.ArrayList<>(), new java.util.IdentityHashMap<>());
   }
@@ -3892,6 +3924,82 @@ public final class MallocOps {
       CFINALIZER_MH_2 = new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
+   * W34AV: one-address C-finalizer downcall handle for {@link
+   * #invokeCFinalizer}, extracted so the hot invoker stays under the
+   * C2-inlineable bytecode budget. Linkage and caching are exactly the WT-W6
+   * behavior: one map get per distinct function pointer, link-once on miss
+   * with {@code putIfAbsent} publication.
+   */
+  private static java.lang.invoke.MethodHandle cfinalizerHandle1(
+      java.lang.foreign.MemorySegment fnSeg, long fnAddr) {
+    java.lang.invoke.MethodHandle mh = CFINALIZER_MH_1.get(fnAddr);
+    if (mh == null) {
+      java.lang.invoke.MethodHandle fresh =
+          NATIVE_LINKER.downcallHandle(
+              fnSeg,
+              java.lang.foreign.FunctionDescriptor.ofVoid(
+                  java.lang.foreign.ValueLayout.ADDRESS),
+              CAPTURE_ERRNO);
+      java.lang.invoke.MethodHandle raced = CFINALIZER_MH_1.putIfAbsent(fnAddr, fresh);
+      mh = raced != null ? raced : fresh;
+    }
+    return mh;
+  }
+
+  /**
+   * W34AV: two-address C-finalizer downcall handle for {@link
+   * #invokeCFinalizer}; same extraction contract as {@link
+   * #cfinalizerHandle1}.
+   */
+  private static java.lang.invoke.MethodHandle cfinalizerHandle2(
+      java.lang.foreign.MemorySegment fnSeg, long fnAddr) {
+    java.lang.invoke.MethodHandle mh = CFINALIZER_MH_2.get(fnAddr);
+    if (mh == null) {
+      java.lang.invoke.MethodHandle fresh =
+          NATIVE_LINKER.downcallHandle(
+              fnSeg,
+              java.lang.foreign.FunctionDescriptor.ofVoid(
+                  java.lang.foreign.ValueLayout.ADDRESS,
+                  java.lang.foreign.ValueLayout.ADDRESS),
+              CAPTURE_ERRNO);
+      java.lang.invoke.MethodHandle raced = CFINALIZER_MH_2.putIfAbsent(fnAddr, fresh);
+      mh = raced != null ? raced : fresh;
+    }
+    return mh;
+  }
+
+  /**
+   * W34AV: libc-{@code free} C-finalizer leg for {@link #invokeCFinalizer},
+   * extracted so the hot invoker stays under the C2-inlineable bytecode
+   * budget. Answers whether the function address was libc {@code free} (in
+   * which case the caller returns without any further downcall): null and
+   * zero pointers are silent no-ops, a null-address target never reaches
+   * libc, and a refusal from {@code free()} (leased, borrowed, or already
+   * claimed storage) never falls through to a raw libc free downcall (D-179).
+   */
+  private static boolean cfinalizerLibcFree(
+      java.lang.foreign.MemorySegment fnSeg, Addr ptr) {
+    if (LIBC_FREE_ADDR == 0L || fnSeg.address() != LIBC_FREE_ADDR) {
+      return false;
+    }
+    if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
+      return true;
+    }
+    if (ptr.owner instanceof NativeSegment seg && seg.segment().address() + ptr.token == 0L) {
+      return true;
+    }
+    try {
+      free(ptr);
+    } catch (RuntimeException ignored) {
+      // D-179: free() already handles libc-heap borrows (claim + native
+      // free) and refuses leased/borrowed/already-claimed segments loudly.
+      // A refusal must NOT fall through to a raw libc free downcall on the
+      // same pointer: return without freeing.
+    }
+    return true;
+  }
+
+  /**
    * Invoke a C finalizer registered via {@code addCFinalizerToWeak#} when user
    * FFI is enabled (`-Dghcjvm.allowUserFfi=true`).
    *
@@ -3910,23 +4018,8 @@ public final class MallocOps {
     if (fnSeg.equals(java.lang.foreign.MemorySegment.NULL)) {
       return;
     }
-    if (LIBC_FREE_ADDR != 0L && fnSeg.address() == LIBC_FREE_ADDR) {
-      if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
-        return;
-      }
-      if (ptr.owner instanceof NativeSegment seg && seg.segment().address() + ptr.token == 0L) {
-        return;
-      }
-      try {
-        free(ptr);
-        return;
-      } catch (RuntimeException ignored) {
-        // D-179: free() already handles libc-heap borrows (claim + native
-        // free) and refuses leased/borrowed/already-claimed segments loudly.
-        // A refusal must NOT fall through to a raw libc free downcall on the
-        // same pointer: return without freeing.
-        return;
-      }
+    if (cfinalizerLibcFree(fnSeg, ptr)) {
+      return;
     }
     // Wave 29AS: NATIVE_LINKER (cached at class init) instead of a per-call
     // Linker.nativeLinker() provider lookup; linkage semantics identical.
@@ -3944,32 +4037,10 @@ public final class MallocOps {
       setNativeErrno(savedErrno);
       long fnAddr = fnSeg.address();
       if (flag == 0L) {
-        java.lang.invoke.MethodHandle mh = CFINALIZER_MH_1.get(fnAddr);
-        if (mh == null) {
-          java.lang.invoke.MethodHandle fresh =
-              NATIVE_LINKER.downcallHandle(
-                  fnSeg,
-                  java.lang.foreign.FunctionDescriptor.ofVoid(
-                      java.lang.foreign.ValueLayout.ADDRESS),
-                  CAPTURE_ERRNO);
-          java.lang.invoke.MethodHandle raced = CFINALIZER_MH_1.putIfAbsent(fnAddr, fresh);
-          mh = raced != null ? raced : fresh;
-        }
-        mh.invokeExact(errnoState, toNativeAddress(ptr));
+        cfinalizerHandle1(fnSeg, fnAddr).invokeExact(errnoState, toNativeAddress(ptr));
       } else {
-        java.lang.invoke.MethodHandle mh = CFINALIZER_MH_2.get(fnAddr);
-        if (mh == null) {
-          java.lang.invoke.MethodHandle fresh =
-              NATIVE_LINKER.downcallHandle(
-                  fnSeg,
-                  java.lang.foreign.FunctionDescriptor.ofVoid(
-                      java.lang.foreign.ValueLayout.ADDRESS,
-                      java.lang.foreign.ValueLayout.ADDRESS),
-                  CAPTURE_ERRNO);
-          java.lang.invoke.MethodHandle raced = CFINALIZER_MH_2.putIfAbsent(fnAddr, fresh);
-          mh = raced != null ? raced : fresh;
-        }
-        mh.invokeExact(errnoState, toNativeAddress(env), toNativeAddress(ptr));
+        cfinalizerHandle2(fnSeg, fnAddr)
+            .invokeExact(errnoState, toNativeAddress(env), toNativeAddress(ptr));
       }
       CAPTURED_ERRNO_HANDLE.get(errnoState, 0L);
       markCStdioDirty();
