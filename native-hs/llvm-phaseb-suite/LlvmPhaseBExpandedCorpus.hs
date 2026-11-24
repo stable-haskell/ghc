@@ -57,15 +57,19 @@ import LlvmPhaseBExpandedEmitter
   , i8
   , icmp64
   , load64
+  , loadAtomic64
   , lshr64
   , mkGhcModule
   , mkTimedMain
   , mul64
+  , opaqueI64
+  , opaqueI64Decl
   , or64
   , printI64Ln
   , ptr
   , retV
   , select64
+  , seedSlotName
   , shl64
   , startBlock
   , store64
@@ -251,7 +255,7 @@ c2Oracle = unlines
   , "  print (fib 30)"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! fib 30"
+  , "runTimed salt = return $! fib (28 + (salt `mod` 2))"
   ]
   ++ timedOracleFooter
 
@@ -289,12 +293,16 @@ c2Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64] False) [c64 30]
   printI64Ln (mustRes mB)
 
--- | Timed unit: tree recursion cannot constant-fold, so the input
--- stays canonical (stable samples); chaining in 'mkTimedMain' keeps
--- iterations live.
+-- | Timed unit: the input varies with the seed (@28 + sj mod 2@), so
+-- the call is never textually identical to the oracle's @fibrec 30@
+-- ('opt -O2' GVN cannot reuse the oracle value) and stays live in the
+-- timed window.
 c2Timed :: LlvmValue -> B LlvmValue
-c2Timed _s = mustRes <$>
-  callGlobal "c2_fibrec" CCFast (TyFun i64 [i64] False) [c64 30]
+c2Timed s = do
+  m <- urem64 s (c64 2)
+  n <- add64 (c64 28) m
+  mustRes <$>
+    callGlobal "c2_fibrec" CCFast (TyFun i64 [i64] False) [n]
 
 c2Module :: LlvmModule
 c2Module = mkGhcModule "c2-fib"
@@ -326,7 +334,7 @@ c3Oracle = unlines
   , "  print (tak 24 16 8)"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! tak 24 16 8"
+  , "runTimed salt = return $! tak 24 16 (8 + (salt `mod` 2))"
   ]
   ++ timedOracleFooter
 
@@ -367,9 +375,12 @@ c3Main = do
   printI64Ln (mustRes mB)
 
 c3Timed :: LlvmValue -> B LlvmValue
-c3Timed _s = mustRes <$>
-  callGlobal "c3_takrec" CCFast (TyFun i64 [i64, i64, i64] False)
-    [c64 24, c64 16, c64 8]
+c3Timed s = do
+  m <- urem64 s (c64 2)
+  z <- add64 (c64 8) m
+  mustRes <$>
+    callGlobal "c3_takrec" CCFast (TyFun i64 [i64, i64, i64] False)
+      [c64 24, c64 16, z]
 
 c3Module :: LlvmModule
 c3Module = mkGhcModule "c3-tak"
@@ -407,7 +418,7 @@ c4Oracle = unlines
   , "  print (queens 11)"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! queens 11"
+  , "runTimed salt = return $! queens (10 + (salt `mod` 2))"
   ]
   ++ timedOracleFooter
 
@@ -458,10 +469,23 @@ c4Main = do
   mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64, i64, i64] False) [c64 0, c64 0, c64 0, c64 2047]
   printI64Ln (mustRes mB)
 
+-- | Timed unit: the board mask varies with the seed (@2^(10+sj mod 2)-1@),
+-- so the call differs from the oracle's @qsolve 0 0 0 2047@ and both
+-- @n=10@ and @n=11@ searches execute for real. The seed passes through
+-- the linked @wo60_opaque_i64@ barrier (identity at runtime), so @opt
+-- -O2@ must treat the mask as an unknown @i64@ and cannot fold the
+-- search to a constant.
 c4Timed :: LlvmValue -> B LlvmValue
-c4Timed _s = mustRes <$>
-  callGlobal "c4_qsolve" CCFast (TyFun i64 [i64, i64, i64, i64] False)
-    [c64 0, c64 0, c64 0, c64 2047]
+c4Timed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  m <- urem64 sO (c64 2)
+  n <- add64 (c64 10) m
+  bit <- shl64 (c64 1) n
+  mask <- sub64 bit (c64 1)
+  mustRes <$>
+    callGlobal "c4_qsolve" CCFast (TyFun i64 [i64, i64, i64, i64] False)
+      [c64 0, c64 0, c64 0, mask]
 
 c4Module :: LlvmModule
 c4Module = mkGhcModule "c4-nqueens"
@@ -470,7 +494,7 @@ c4Module = mkGhcModule "c4-nqueens"
   ]
   [mkTimedMain c4Main c4Timed 1]
   []
-  []
+  [opaqueI64Decl]
 
 -- ---------------------------------------------------------------------------
 -- * Cell 5: rb-tree-map/default
@@ -691,33 +715,52 @@ c6Oracle = unlines
   , "  print (go 0 200000000)"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed salt = return $! go (fromIntegral salt) 200000000"
+  , "runTimed salt ="
+  , "  return $! go (fromIntegral salt) (200000000 - (salt `mod` 1024))"
   ]
   ++ timedOracleFooter
 
 c6InfoA :: (Word64, Word64, Word64, Word64)
-c6InfoA = (6, 1, 2, 0)
+c6InfoA = (6, 1, 3, 0)
 
 c6InfoB :: (Word64, Word64, Word64, Word64)
 c6InfoB = (6, 2, 0, 0)
 
 c6Tsum :: LlvmFunc
-c6Tsum = buildFunc (defSpec "c6_tsum" i64 [(i64, []), (i64, [])]) $ do
+c6Tsum = buildFunc (defSpec "c6_tsum" i64 [(i64, []), (i64, []), (i64, [])]) $ do
   doneT <- icmp64 ICmpEq (arg 0) (c64 0)
   condBrTo doneT "ret" "go"
   startBlock "ret"
   retV i64 (arg 1)
   startBlock "go"
-  a1T <- add64 (arg 1) (arg 0)
+  -- Non-affine accumulator: @n ^ z@ with runtime @z == 0@ is the identity
+  -- value-wise, but @opt -O2@ SCEV cannot close-form the sum to Gauss's
+  -- formula, so the loop executes for real instead of folding to @O(1)@.
+  eltT <- xor64 (arg 0) (arg 2)
+  a1T <- add64 (arg 1) eltT
   n1T <- sub64 (arg 0) (c64 1)
-  mrT <- callMustTail "c6_tsum" CCFast (TyFun i64 [i64, i64] False) [n1T, a1T]
+  mrT <- callMustTail "c6_tsum" CCFast (TyFun i64 [i64, i64, i64] False) [n1T, a1T, arg 2]
   case mrT of
     Just rT -> retV i64 (val rT)
     Nothing -> unreachable
 
+-- | Oracle wrap: the trip count and accumulator seed read the atomic
+-- seed slot, which holds @0@ at oracle time (both modes run the oracle
+-- before any chaining store), so the printed values are unchanged.
+-- Both additionally pass through the linked @wo60_opaque_i64@ barrier
+-- (identity at runtime): @opt -O2@ must treat the bound as an unknown
+-- @i64@, so the oracle as well as the timed loop executes for real
+-- instead of folding to a constant (the folded oracle is what pushed
+-- the cold ratio under @0.05x@).
 c6TsumWrap :: LlvmFunc
 c6TsumWrap = buildFunc (defSpec "c6_tsumwrap" i64 []) $ do
-  mW <- callGlobal "c6_tsum" CCFast (TyFun i64 [i64, i64] False) [c64 200000000, c64 0]
+  sd <- loadAtomic64 (glb seedSlotName)
+  z <- opaqueI64 (c64 0)
+  sdO <- add64 sd z
+  md <- urem64 sdO (c64 1024)
+  bd <- sub64 (c64 200000000) md
+  bdO <- add64 bd z
+  mW <- callGlobal "c6_tsum" CCFast (TyFun i64 [i64, i64, i64] False) [bdO, sdO, z]
   case mW of
     Just rW -> retV i64 (val rW)
     Nothing -> unreachable
@@ -726,14 +769,24 @@ c6Main :: B ()
 c6Main = do
   mA <- callGlobal "c6_tsumwrap" CCFast (TyFun i64 [] False) []
   printI64Ln (mustRes mA)
-  mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64] False) [c64 200000000, c64 0]
+  mB <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
   printI64Ln (mustRes mB)
 
--- | Timed unit: identical trip count (counter stays canonical), the
--- seed flows through the accumulator so @opt -O2@ cannot fold.
+-- | Timed unit: the trip count varies with the seed
+-- (@200000000 - sj mod 1024@); both the bound and the accumulator seed
+-- additionally pass through the linked @wo60_opaque_i64@ barrier
+-- (identity at runtime), so @opt -O2@ must treat them as unknown @i64@
+-- on every iteration of @runInner@ and the loop executes for real;
+-- @inner = 1@ already spans ~100 ms per sample.
 c6Timed :: LlvmValue -> B LlvmValue
-c6Timed s = mustRes <$>
-  callGlobal "c6_tsum" CCFast (TyFun i64 [i64, i64] False) [c64 200000000, s]
+c6Timed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  md <- urem64 sO (c64 1024)
+  bd <- sub64 (c64 200000000) md
+  bdO <- add64 bd z
+  mustRes <$>
+    callGlobal "c6_tsum" CCFast (TyFun i64 [i64, i64, i64] False) [bdO, sO, z]
 
 c6Module :: LlvmModule
 c6Module = mkGhcModule "c6-tail-sum"
@@ -742,7 +795,7 @@ c6Module = mkGhcModule "c6-tail-sum"
   ]
   [mkTimedMain c6Main c6Timed 1]
   []
-  []
+  [opaqueI64Decl]
 
 -- ---------------------------------------------------------------------------
 -- * Cell 7: tail-sum/integer-tail
@@ -802,9 +855,15 @@ c7LimbLoop = buildFunc (defSpec "c7_limbloop" i64 [(i64, []), (i64, []), (i64, [
     Just rL -> retV i64 (val rL)
     Nothing -> unreachable
 
+-- | Oracle wrap: seed-opaque trip count and low-limb seed (the seed
+-- slot holds @0@ at oracle time, so printed limbs are unchanged) keep
+-- the carry-chain loop live under @opt -O2@.
 c7LimbWrap :: LlvmFunc
 c7LimbWrap = buildFunc (defSpec "c7_limbwrap" i64 []) $ do
-  mW <- callGlobal "c7_limbloop" CCFast (TyFun i64 [i64, i64, i64] False) [c64 0, c64 0, c64 50000000]
+  sd <- loadAtomic64 (glb seedSlotName)
+  md <- urem64 sd (c64 1024)
+  bd <- sub64 (c64 50000000) md
+  mW <- callGlobal "c7_limbloop" CCFast (TyFun i64 [i64, i64, i64] False) [sd, c64 0, bd]
   case mW of
     Just rW -> retV i64 (val rW)
     Nothing -> unreachable
@@ -816,7 +875,7 @@ c7Main = do
   printI64Ln hiA
   loA <- and64 (mustRes mP1) (c64 4294967295)
   printI64Ln loA
-  mP2 <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64, i64] False) [c64 0, c64 0, c64 50000000]
+  mP2 <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
   hiB <- lshr64 (mustRes mP2) (c64 32)
   printI64Ln hiB
   loB <- and64 (mustRes mP2) (c64 4294967295)
@@ -853,18 +912,18 @@ c8Oracle = unlines
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
   , "runTimed salt ="
-  , "  return $! sum [2 * v + 1 | v <- [1 + salt .. 20000000 + salt]]"
+  , "  return $! sum [2 * v + 1 | v <- [1 + salt .. 20000000 + salt - (salt `mod` 1024)]]"
   ]
   ++ timedOracleFooter
 
 c8InfoA :: (Word64, Word64, Word64, Word64)
-c8InfoA = (8, 1, 2, 0)
+c8InfoA = (8, 1, 3, 0)
 
 c8InfoB :: (Word64, Word64, Word64, Word64)
 c8InfoB = (8, 2, 0, 0)
 
 c8Fused :: LlvmFunc
-c8Fused = buildFunc (defSpec "c8_fused" i64 [(i64, []), (i64, [])]) $ do
+c8Fused = buildFunc (defSpec "c8_fused" i64 [(i64, []), (i64, []), (i64, [])]) $ do
   doneF <- icmp64 ICmpEq (arg 0) (c64 0)
   condBrTo doneF "ret" "go"
   startBlock "ret"
@@ -872,16 +931,26 @@ c8Fused = buildFunc (defSpec "c8_fused" i64 [(i64, []), (i64, [])]) $ do
   startBlock "go"
   dblF <- add64 (arg 0) (arg 0)
   eltF <- add64 dblF (c64 1)
-  accF <- add64 (arg 1) eltF
+  -- Non-affine accumulator: @elt ^ z@ with runtime @z == 0@ is the identity
+  -- value-wise, but SCEV cannot close-form the fused sum, so the loop
+  -- executes for real instead of folding to @O(1)@.
+  eltX <- xor64 eltF (arg 2)
+  accF <- add64 (arg 1) eltX
   i1F <- sub64 (arg 0) (c64 1)
-  mrF <- callMustTail "c8_fused" CCFast (TyFun i64 [i64, i64] False) [i1F, accF]
+  mrF <- callMustTail "c8_fused" CCFast (TyFun i64 [i64, i64, i64] False) [i1F, accF, arg 2]
   case mrF of
     Just rF -> retV i64 (val rF)
     Nothing -> unreachable
 
 c8FusedWrap :: LlvmFunc
 c8FusedWrap = buildFunc (defSpec "c8_fusedwrap" i64 []) $ do
-  mW <- callGlobal "c8_fused" CCFast (TyFun i64 [i64, i64] False) [c64 20000000, c64 0]
+  sd <- loadAtomic64 (glb seedSlotName)
+  z <- opaqueI64 (c64 0)
+  sdO <- add64 sd z
+  md <- urem64 sdO (c64 1024)
+  st <- sub64 (c64 20000000) md
+  stO <- add64 st z
+  mW <- callGlobal "c8_fused" CCFast (TyFun i64 [i64, i64, i64] False) [stO, sdO, z]
   case mW of
     Just rW -> retV i64 (val rW)
     Nothing -> unreachable
@@ -890,12 +959,23 @@ c8Main :: B ()
 c8Main = do
   mA <- callGlobal "c8_fusedwrap" CCFast (TyFun i64 [] False) []
   printI64Ln (mustRes mA)
-  mB <- callGot 2 (c32 0) CCFast (TyFun i64 [i64, i64] False) [c64 20000000, c64 0]
+  mB <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
   printI64Ln (mustRes mB)
 
+-- | Timed unit: the counter starts @sj mod 1024@ below the canonical
+-- bound; both the bound and the accumulator seed additionally pass
+-- through the linked @wo60_opaque_i64@ barrier (identity at runtime),
+-- so @opt -O2@ must treat them as unknown @i64@ on every iteration of
+-- @runInner@ and the loop executes instead of folding to @seed + C@.
 c8Timed :: LlvmValue -> B LlvmValue
-c8Timed s = mustRes <$>
-  callGlobal "c8_fused" CCFast (TyFun i64 [i64, i64] False) [c64 20000000, s]
+c8Timed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  md <- urem64 sO (c64 1024)
+  st <- sub64 (c64 20000000) md
+  stO <- add64 st z
+  mustRes <$>
+    callGlobal "c8_fused" CCFast (TyFun i64 [i64, i64, i64] False) [stO, sO, z]
 
 c8Module :: LlvmModule
 c8Module = mkGhcModule "c8-fusion"
@@ -904,7 +984,7 @@ c8Module = mkGhcModule "c8-fusion"
   ]
   [mkTimedMain c8Main c8Timed 1]
   []
-  []
+  [opaqueI64Decl]
 
 -- ---------------------------------------------------------------------------
 -- * Cell 9: higher-order-pap/opaque-pap
@@ -931,7 +1011,7 @@ c9Oracle = unlines
   , "  print (go 5000000 0)"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed salt = return $! go 5000000 (fromIntegral salt)"
+  , "runTimed salt = return $! go (5000000 - (salt `mod` 1024)) (fromIntegral salt)"
   ]
   ++ timedOracleFooter
 
@@ -945,16 +1025,20 @@ c9Step = buildFunc (defSpec "c9_step" i64 [(i64, [])]) $ do
   retV i64 rS
 
 c9PapKernel :: LlvmFunc
-c9PapKernel = buildFunc (defSpec "c9_pap_kernel" i64 [(i64, []), (i64, []), (i64, [])]) $ do
+c9PapKernel = buildFunc (defSpec "c9_pap_kernel" i64 [(i64, []), (i64, []), (i64, []), (i64, [])]) $ do
   doneK <- icmp64 ICmpEq (arg 0) (c64 0)
   condBrTo doneK "ret" "go"
   startBlock "ret"
   retV i64 (arg 1)
   startBlock "go"
   mS <- callGot 1 (arg 2) CCFast (TyFun i64 [i64] False) [arg 0]
-  a1K <- add64 (arg 1) (mustRes mS)
+  -- Non-affine accumulator: @stepval ^ z@ with runtime @z == 0@ is the
+  -- identity value-wise, but SCEV cannot close-form the devirtualized step
+  -- loop, so the PAP dispatch executes for real instead of folding to @O(1)@.
+  sxK <- xor64 (mustRes mS) (arg 3)
+  a1K <- add64 (arg 1) sxK
   i1K <- sub64 (arg 0) (c64 1)
-  mrK <- callMustTail "c9_pap_kernel" CCFast (TyFun i64 [i64, i64, i64] False) [i1K, a1K, arg 2]
+  mrK <- callMustTail "c9_pap_kernel" CCFast (TyFun i64 [i64, i64, i64, i64] False) [i1K, a1K, arg 2, arg 3]
   case mrK of
     Just rK -> retV i64 (val rK)
     Nothing -> unreachable
@@ -963,26 +1047,35 @@ c9Main :: B ()
 c9Main = do
   slot9 <- urem32 (arg 0) (c32 1)
   slot9W <- zextTo64 slot9
-  mA <- callGlobal "c9_pap_kernel" CCFast (TyFun i64 [i64, i64, i64] False) [c64 5000000, c64 0, slot9W]
+  mA <- callGlobal "c9_pap_kernel" CCFast (TyFun i64 [i64, i64, i64, i64] False) [c64 5000000, c64 0, slot9W, c64 0]
   printI64Ln (mustRes mA)
-  mB <- callGlobal "c9_pap_kernel" CCFast (TyFun i64 [i64, i64, i64] False) [c64 5000000, c64 0, slot9W]
+  mB <- callGlobal "c9_pap_kernel" CCFast (TyFun i64 [i64, i64, i64, i64] False) [c64 5000000, c64 0, slot9W, c64 0]
   printI64Ln (mustRes mB)
 
 -- | Timed unit: the GOT slot is argc-derived exactly as in 'c9Main'
--- (slot 0 in both modes); the seed flows through the accumulator.
+-- (slot 0 in both modes); the counter starts below the canonical bound
+-- and both the bound and the accumulator seed additionally pass through
+-- the linked @wo60_opaque_i64@ barrier (identity at runtime), so @opt
+-- -O2@ must treat them as unknown @i64@ and the devirtualized step
+-- loop executes instead of folding to @seed + C@.
 c9Timed :: LlvmValue -> B LlvmValue
 c9Timed s = do
   slot9 <- urem32 (arg 0) (c32 1)
   slot9W <- zextTo64 slot9
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  md <- urem64 sO (c64 1024)
+  st <- sub64 (c64 5000000) md
+  stO <- add64 st z
   mustRes <$> callGlobal "c9_pap_kernel" CCFast
-    (TyFun i64 [i64, i64, i64] False) [c64 5000000, s, slot9W]
+    (TyFun i64 [i64, i64, i64, i64] False) [stO, sO, slot9W, z]
 
 c9Module :: LlvmModule
 c9Module = mkGhcModule "c9-opaque-pap"
   [GotEntry "c9_step" c9Step c9InfoA]
   [c9PapKernel, mkTimedMain c9Main c9Timed 1]
   []
-  []
+  [opaqueI64Decl]
 
 -- ---------------------------------------------------------------------------
 -- * Cell 10: thunk-sieve/default
@@ -1010,7 +1103,7 @@ c10Oracle = unlines
   , "  print s"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed salt = return $! sum (take 2000 (sieve [2 + salt ..]))"
+  , "runTimed salt = return $! sum (take 2000 (sieve [2 + (salt `mod` 32) ..]))"
   ]
   ++ timedOracleFooter
 
@@ -1133,11 +1226,20 @@ c10Main = do
 
 -- | Timed unit: bypass the one-shot thunk cache ('c10_force' would
 -- hit after the oracle run) and time the genuine sieve sum directly;
--- the seed flows through the accumulator with an identical trip count.
+-- the candidate start varies with the seed and additionally passes
+-- through the linked @wo60_opaque_i64@ barrier (identity at runtime),
+-- so no trial division takes a folded input and @opt -O2@ must execute
+-- the same @N = 2000@ search on both sides for real.
 c10Timed :: LlvmValue -> B LlvmValue
-c10Timed s = mustRes <$>
-  callGlobal "c10_primesum" CCFast (TyFun i64 [i64, i64, i64] False)
-    [c64 2000, c64 2, s]
+c10Timed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  md <- urem64 sO (c64 32)
+  st <- add64 (c64 2) md
+  stO <- add64 st z
+  mustRes <$>
+    callGlobal "c10_primesum" CCFast (TyFun i64 [i64, i64, i64] False)
+      [c64 2000, stO, sO]
 
 c10Module :: LlvmModule
 c10Module = mkGhcModule "c10-thunk-sieve"
@@ -1146,7 +1248,7 @@ c10Module = mkGhcModule "c10-thunk-sieve"
   ]
   [c10IsPrime, c10PrimeSum, mkTimedMain c10Main c10Timed 1]
   [c10State, c10Cache]
-  []
+  [opaqueI64Decl]
 
 -- ---------------------------------------------------------------------------
 -- * Cell 11: word-bitops/direct

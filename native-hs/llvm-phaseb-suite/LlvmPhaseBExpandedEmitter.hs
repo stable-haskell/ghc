@@ -112,6 +112,8 @@ module LlvmPhaseBExpandedEmitter
   , pthreadJoinDecl
   , clockGettimeDecl
   , schedYieldDecl
+  , opaqueI64Decl
+  , opaqueI64
   , yieldNow
   , monoNS
   , timedItersPerRun
@@ -724,6 +726,25 @@ clockGettimeDecl = extDecl "clock_gettime" CCC i32 [i32, ptr]
 -- the core instead of starving siblings (see 'yieldNow').
 schedYieldDecl :: LlvmFunc
 schedYieldDecl = extDecl "sched_yield" CCC i32 []
+
+-- | @declare i64 @wo60_opaque_i64(i64)@ (linked C barrier, see
+-- @cbits\/wo60_clock.c@). The identity function with a body that is
+-- invisible at @opt -O2@ time, so the declaration alone keeps the
+-- optimizer from reasoning about the result: unknown @i64@, @x@ at
+-- runtime, stdout unchanged.
+opaqueI64Decl :: LlvmFunc
+opaqueI64Decl = extDecl "wo60_opaque_i64" CCC i64 [i64]
+
+-- | Identity through the opaque barrier: @x@ at runtime, an unknown
+-- @i64@ to the optimizer. Thread kernel trip counts and seeds through
+-- this (e.g. @n + opaque(0)@) so timed kernels and constant oracle
+-- wraps execute for real instead of folding.
+opaqueI64 :: LlvmValue -> B LlvmValue
+opaqueI64 v = do
+  m <- callGlobal "wo60_opaque_i64" CCC (TyFun i64 [i64] False) [v]
+  case m of
+    Just k -> return (val k)
+    Nothing -> error "LlvmPhaseBExpandedEmitter.opaqueI64: no result"
 
 -- | Yield the CPU once via @sched_yield@ (result discarded). Emitted in
 -- every pthread spin-wait so an 8-way ring cannot starve siblings on

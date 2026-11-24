@@ -52,6 +52,8 @@ import LlvmPhaseBExpandedEmitter
   , mkGhcModule
   , mkTimedMain
   , mul64
+  , opaqueI64
+  , opaqueI64Decl
   , or64
   , printI64Ln
   , ptr
@@ -144,14 +146,20 @@ takOracle = unlines
   , "  print r"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! tak 24 16 8"
+  , "runTimed salt = return $! tak 24 16 (8 + (salt `mod` 2))"
   ]
   ++ timedOracleFooter
 
--- | Tree recursion cannot constant-fold; canonical inputs keep
--- samples stable (chaining in 'mkTimedMain' keeps iterations live).
+-- | Timed unit: the third argument varies with the seed (@8 + sj mod 2@)
+-- through the linked @wo60_opaque_i64@ barrier, so @opt -O2@ cannot
+-- compile-time-evaluate the tree recursion to a constant.
 takTimed :: LlvmValue -> B LlvmValue
-takTimed _s = callE "tak" takTy [c64 24, c64 16, c64 8]
+takTimed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  m <- urem64 sO (c64 2)
+  z3 <- add64 (c64 8) m
+  callE "tak" takTy [c64 24, c64 16, z3]
 
 takProg :: NofibProg
 takProg = NofibProg
@@ -164,7 +172,7 @@ takProg = NofibProg
       ]
       [mkTimedMain takBody takTimed 1]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------
@@ -340,9 +348,10 @@ heapOracle = unlines
   , "  print c"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed salt = return $! (sum h + length h)"
-  , "  where"
-  , "    h = foldl (flip insertSorted) [] [1500 + salt, 1499 + salt .. 1 + salt]"
+  , "runTimed salt = return $! sum"
+  , "  [ sum hJ + length hJ"
+  , "  | j <- [1 .. 10 :: Int]"
+  , "  , let hJ = foldl (flip insertSorted) [] [1500 + salt + j, 1499 + salt + j .. 1 + salt + j] ]"
   ]
   ++ timedOracleFooter
 
@@ -454,12 +463,19 @@ qOracle = unlines
   , "  print c"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! length (solve 9 0 [])"
+  , "runTimed salt = return $! length (solve (9 + (salt `mod` 2)) 0 [])"
   ]
   ++ timedOracleFooter
 
+-- | Timed unit: the start depth varies with the seed (@sj mod 2@) through
+-- the linked @wo60_opaque_i64@ barrier, so @opt -O2@ cannot
+-- compile-time-evaluate the bitmask search to a constant.
 qTimed :: LlvmValue -> B LlvmValue
-qTimed _s = callE "q_count" qCountTy [c64 0, c64 0, c64 0, c64 0]
+qTimed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  m <- urem64 sO (c64 2)
+  callE "q_count" qCountTy [c64 0, c64 0, c64 0, m]
 
 qProg :: NofibProg
 qProg = NofibProg
@@ -470,9 +486,9 @@ qProg = NofibProg
       [ mkEntry "q_count" qCountFunc 5
       , mkEntry "q_count2" qWrapFunc 6
       ]
-      [mkTimedMain qBody qTimed 1, qLoopFunc]
+      [mkTimedMain qBody qTimed 2, qLoopFunc]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------
@@ -778,10 +794,10 @@ bernBSumTy :: LlvmType
 bernBSumTy = TyFun i64 [i64, i64, ptr, ptr] False
 
 bernOuterTy :: LlvmType
-bernOuterTy = TyFun i64 [i64, ptr, ptr] False
+bernOuterTy = TyFun i64 [i64, i64, ptr, ptr] False
 
 bernKTy :: LlvmType
-bernKTy = TyFun i64 [i64] False
+bernKTy = TyFun i64 [i64, i64] False
 
 bernGcdFunc :: LlvmFunc
 bernGcdFunc = buildFunc (defSpec "bern_gcd" i64 [(i64, []), (i64, [])]) $ do
@@ -879,10 +895,13 @@ bernBSumFunc = buildFunc
       Just rU -> retV i64 (val rU)
       Nothing -> unreachable
 
+-- | Outer recurrence @bern_outer i lim arrN arrD@: the depth limit @lim@
+-- is an opaque kernel argument (runtime @10 + m@), so @opt -O2@ cannot
+-- compile-time-evaluate the Bernoulli table to constants.
 bernOuterFunc :: LlvmFunc
 bernOuterFunc = buildFunc
-  (defSpec "bern_outer" i64 [(i64, []), (ptr, []), (ptr, [])]) $ do
-    overO <- icmp64 ICmpSgt (arg 0) (c64 10)
+  (defSpec "bern_outer" i64 [(i64, []), (i64, []), (ptr, []), (ptr, [])]) $ do
+    overO <- icmp64 ICmpSgt (arg 0) (arg 1)
     condBrTo overO "boDone" "boChk0"
     startBlock "boDone"
     retV i64 (c64 0)
@@ -890,12 +909,12 @@ bernOuterFunc = buildFunc
     zO <- icmp64 ICmpEq (arg 0) (c64 0)
     condBrTo zO "boB0" "boChk1"
     startBlock "boB0"
-    pN0 <- gepArray 22 (arg 1) (arg 0)
+    pN0 <- gepArray 22 (arg 2) (arg 0)
     store64 (c64 1) pN0
-    pD0 <- gepArray 22 (arg 2) (arg 0)
+    pD0 <- gepArray 22 (arg 3) (arg 0)
     store64 (c64 1) pD0
     m0O <- add64 (arg 0) (c64 1)
-    m00 <- callMustTail "bern_outer" CCFast bernOuterTy [m0O, arg 1, arg 2]
+    m00 <- callMustTail "bern_outer" CCFast bernOuterTy [m0O, arg 1, arg 2, arg 3]
     case m00 of
       Just r00 -> retV i64 (val r00)
       Nothing -> unreachable
@@ -903,12 +922,12 @@ bernOuterFunc = buildFunc
     oneO <- icmp64 ICmpEq (arg 0) (c64 1)
     condBrTo oneO "boB1" "boChk2"
     startBlock "boB1"
-    pN1 <- gepArray 22 (arg 1) (arg 0)
+    pN1 <- gepArray 22 (arg 2) (arg 0)
     store64 (c64 (-1)) pN1
-    pD1 <- gepArray 22 (arg 2) (arg 0)
+    pD1 <- gepArray 22 (arg 3) (arg 0)
     store64 (c64 2) pD1
     m1O <- add64 (arg 0) (c64 1)
-    m01 <- callMustTail "bern_outer" CCFast bernOuterTy [m1O, arg 1, arg 2]
+    m01 <- callMustTail "bern_outer" CCFast bernOuterTy [m1O, arg 1, arg 2, arg 3]
     case m01 of
       Just r01 -> retV i64 (val r01)
       Nothing -> unreachable
@@ -917,59 +936,59 @@ bernOuterFunc = buildFunc
     oO <- icmp64 ICmpEq odO (c64 1)
     condBrTo oO "boOdd" "boEven"
     startBlock "boOdd"
-    pNO <- gepArray 22 (arg 1) (arg 0)
+    pNO <- gepArray 22 (arg 2) (arg 0)
     store64 (c64 0) pNO
-    pDO <- gepArray 22 (arg 2) (arg 0)
+    pDO <- gepArray 22 (arg 3) (arg 0)
     store64 (c64 1) pDO
     mOO <- add64 (arg 0) (c64 1)
-    m02 <- callMustTail "bern_outer" CCFast bernOuterTy [mOO, arg 1, arg 2]
+    m02 <- callMustTail "bern_outer" CCFast bernOuterTy [mOO, arg 1, arg 2, arg 3]
     case m02 of
       Just r02 -> retV i64 (val r02)
       Nothing -> unreachable
     startBlock "boEven"
-    pNE <- gepArray 22 (arg 1) (arg 0)
+    pNE <- gepArray 22 (arg 2) (arg 0)
     store64 (c64 0) pNE
-    pDE <- gepArray 22 (arg 2) (arg 0)
+    pDE <- gepArray 22 (arg 3) (arg 0)
     store64 (c64 1) pDE
-    _ <- callE "bern_bsum" bernBSumTy [arg 0, c64 0, arg 1, arg 2]
+    _ <- callE "bern_bsum" bernBSumTy [arg 0, c64 0, arg 2, arg 3]
     mOE <- add64 (arg 0) (c64 1)
-    m03 <- callMustTail "bern_outer" CCFast bernOuterTy [mOE, arg 1, arg 2]
+    m03 <- callMustTail "bern_outer" CCFast bernOuterTy [mOE, arg 1, arg 2, arg 3]
     case m03 of
       Just r03 -> retV i64 (val r03)
       Nothing -> unreachable
 
 bernKFunc :: LlvmFunc
-bernKFunc = buildFunc (defSpec "bern_kernel" i64 [(i64, [])]) $ do
+bernKFunc = buildFunc (defSpec "bern_kernel" i64 [(i64, []), (i64, [])]) $ do
   arrBN <- allocaArray 22
   arrBD <- allocaArray 22
-  _ <- callE "bern_outer" bernOuterTy [c64 0, arrBN, arrBD]
+  _ <- callE "bern_outer" bernOuterTy [c64 0, arg 1, arrBN, arrBD]
   selB <- icmp64 ICmpEq (arg 0) (c64 0)
   condBrTo selB "bernNum" "bernDen"
   startBlock "bernNum"
-  pNB <- gepArray 22 arrBN (c64 10)
+  pNB <- gepArray 22 arrBN (arg 1)
   vNB <- load64 pNB
   retV i64 vNB
   startBlock "bernDen"
-  pDB <- gepArray 22 arrBD (c64 10)
+  pDB <- gepArray 22 arrBD (arg 1)
   vDB <- load64 pDB
   retV i64 vDB
 
 bernWrapFunc :: LlvmFunc
 bernWrapFunc = buildFunc (defSpec "bern_kernel2" i64 []) $ do
-  rBW <- callE "bern_kernel" bernKTy [c64 0]
+  rBW <- callE "bern_kernel" bernKTy [c64 0, c64 10]
   retV i64 rBW
 
 bernBody :: B ()
 bernBody = do
-  n1B <- callE "bern_kernel" bernKTy [c64 0]
+  n1B <- callE "bern_kernel" bernKTy [c64 0, c64 10]
   printI64Ln n1B
-  d1B <- callE "bern_kernel" bernKTy [c64 1]
+  d1B <- callE "bern_kernel" bernKTy [c64 1, c64 10]
   printI64Ln d1B
-  g0B <- callGot 2 (c32 0) CCFast bernKTy [c64 0]
+  g0B <- callGot 2 (c32 0) CCFast bernKTy [c64 0, c64 10]
   case g0B of
     Just v0B -> printI64Ln (val v0B)
     Nothing -> unreachable
-  g1B <- callGot 2 (c32 0) CCFast bernKTy [c64 1]
+  g1B <- callGot 2 (c32 0) CCFast bernKTy [c64 1, c64 10]
   case g1B of
     Just v1B -> printI64Ln (val v1B)
     Nothing -> unreachable
@@ -1006,23 +1025,33 @@ bernOracle = unlines
   , "  print d"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! (fromIntegral n + fromIntegral d)"
+  , "runTimed salt = return $! sum"
+  , "  [ fromIntegral n + fromIntegral d"
+  , "  | j <- [1 .. 200 :: Int]"
+  , "  , let (n, d) = bnsU (salt + j) !! (10 + ((salt + j) `mod` 2)) ]"
   , "  where"
-  , "    bnsT = (1, 1) : (-1, 2) : map bmT [2 ..]"
+  , "    bnsU _ = (1, 1) : (-1, 2) : map bmT [2 ..]"
   , "    bmT m"
   , "      | odd m = (0, 1)"
   , "      | otherwise ="
   , "          let ks = [0 .. m - 1] :: [Int]"
-  , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (bnsT !! k), snd (bnsT !! k)) | k <- ks ]"
+  , "              s = foldl addR (0, 1) [ (choose (fromIntegral m + 1) (fromIntegral k) * fst (bnsU 0 !! k), snd (bnsU 0 !! k)) | k <- ks ]"
   , "          in norm (-fst s, snd s * (fromIntegral m + 1))"
-  , "    (n, d) = bnsT !! 10"
   ]
   ++ timedOracleFooter
 
+-- | Timed unit: the table index varies with the seed (@10 + sj mod 2@)
+-- through the linked @wo60_opaque_i64@ barrier, so @opt -O2@ cannot
+-- compile-time-evaluate the Bernoulli table; each timed iteration runs
+-- 200 evaluations so the cell measures well above 0.1 ms on both sides.
 bernTimed :: LlvmValue -> B LlvmValue
-bernTimed _s = do
-  n <- callE "bern_kernel" bernKTy [c64 0]
-  d <- callE "bern_kernel" bernKTy [c64 1]
+bernTimed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  m <- urem64 sO (c64 2)
+  idx <- add64 (c64 10) m
+  n <- callE "bern_kernel" bernKTy [c64 0, idx]
+  d <- callE "bern_kernel" bernKTy [c64 1, idx]
   add64 n d
 
 bernProg :: NofibProg
@@ -1034,7 +1063,7 @@ bernProg = NofibProg
       [ mkEntry "bern_kernel" bernKFunc 11
       , mkEntry "bern_kernel2" bernWrapFunc 12
       ]
-      [ mkTimedMain bernBody bernTimed 1
+      [ mkTimedMain bernBody bernTimed 200
       , bernGcdFunc
       , bernAbsFunc
       , bernBclFunc
@@ -1043,7 +1072,7 @@ bernProg = NofibProg
       , bernOuterFunc
       ]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------
@@ -1117,12 +1146,13 @@ e9Oracle = unlines
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
   , "runTimed salt ="
-  , "  return $! sum [foldl (\\a k -> a + (1000000000 `quot` factInt k)) (salt + j) [0 .. 20 :: Int] | j <- [1 .. 100 :: Int]]"
+  , "  return $! sum [foldl (\\a k -> a + (1000000000 `quot` factInt k)) (salt + j) [0 .. 20 :: Int] | j <- [1 .. 1000 :: Int]]"
   ]
   ++ timedOracleFooter
 
 -- | Timed unit: seed-mixed accumulator, identical trip count. The
--- 21-term sum is tiny, so each timed iteration repeats it 100 times.
+-- 21-term sum is tiny, so each timed iteration repeats it 1000 times
+-- (well above 0.1 ms on both sides).
 e9Timed :: LlvmValue -> B LlvmValue
 e9Timed s = callE "e9_sum" e9SumTy [c64 0, s]
 
@@ -1135,7 +1165,7 @@ e9Prog = NofibProg
       [ mkEntry "e9_sum" e9SumFunc 13
       , mkEntry "e9_sum2" e9WrapFunc 14
       ]
-      [mkTimedMain e9Body e9Timed 100, e9FactFunc]
+      [mkTimedMain e9Body e9Timed 1000, e9FactFunc]
       []
       []
   }
@@ -1288,12 +1318,20 @@ fibOracle = unlines
   , "  print r"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! fib 29"
+  , "runTimed salt = return $! fib (29 + (salt `mod` 2))"
   ]
   ++ timedOracleFooter
 
+-- | Timed unit: the argument varies with the seed (@29 + sj mod 2@)
+-- through the linked @wo60_opaque_i64@ barrier, so @opt -O2@ cannot
+-- compile-time-evaluate the tree recursion to a constant.
 fibTimed :: LlvmValue -> B LlvmValue
-fibTimed _s = callE "rfib" fibTy [c64 29]
+fibTimed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  m <- urem64 sO (c64 2)
+  n <- add64 (c64 29) m
+  callE "rfib" fibTy [n]
 
 fibProg :: NofibProg
 fibProg = NofibProg
@@ -1306,7 +1344,7 @@ fibProg = NofibProg
       ]
       [mkTimedMain fibBody fibTimed 1]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------
@@ -1363,15 +1401,21 @@ expOracle = unlines
   , "  print r"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed salt = return $! sum [pow3 (3 + salt + j) 18 | j <- [1 .. 4000 :: Int]]"
+  , "runTimed salt = return $! sum [pow3 (3 + salt + j) 18 | j <- [1 .. 8000 :: Int]]"
   ]
   ++ timedOracleFooter
 
--- | Timed unit: seed-mixed accumulator over the 18-mult power
--- chain, repeated 4000 times per iteration (the single chain is
--- nanoseconds).
+-- | Timed unit: the base varies with the seed (@3 + sj mod 2@) through
+-- the linked @wo60_opaque_i64@ barrier, so @opt -O2@ cannot
+-- compile-time-evaluate the 18-mult chain; repeated 8000 times per
+-- iteration (well above 0.1 ms on both sides).
 expTimed :: LlvmValue -> B LlvmValue
-expTimed s = callE "exp_pow" expPowTy [c64 3, c64 18, s]
+expTimed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  m <- urem64 sO (c64 2)
+  base <- add64 (c64 3) m
+  callE "exp_pow" expPowTy [base, c64 18, s]
 
 expProg :: NofibProg
 expProg = NofibProg
@@ -1380,9 +1424,9 @@ expProg = NofibProg
   , npOracle = expOracle
   , npModule = mkGhcModule "exp3_8"
       [mkEntry "exp_kernel" expKFunc 18]
-      [mkTimedMain expBody expTimed 4000, expPowFunc]
+      [mkTimedMain expBody expTimed 8000, expPowFunc]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------
@@ -1453,12 +1497,20 @@ ackOracle = unlines
   , "  print r"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed _salt = return $! (ack 3 7 + ack 3 7)"
+  , "runTimed salt = return $! (ack 3 (7 + (salt `mod` 2)) + ack 3 7)"
   ]
   ++ timedOracleFooter
 
+-- | Timed unit: the second argument varies with the seed (@7 + sj mod 2@)
+-- through the linked @wo60_opaque_i64@ barrier, so @opt -O2@ cannot
+-- compile-time-evaluate the nested recursion to a constant.
 ackTimed :: LlvmValue -> B LlvmValue
-ackTimed _s = callE "ack" ackTy [c64 3, c64 7]
+ackTimed s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  m <- urem64 sO (c64 2)
+  n2 <- add64 (c64 7) m
+  callE "ack" ackTy [c64 3, n2]
 
 ackProg :: NofibProg
 ackProg = NofibProg
@@ -1471,7 +1523,7 @@ ackProg = NofibProg
       ]
       [mkTimedMain ackBody ackTimed 2]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------
@@ -1479,10 +1531,10 @@ ackProg = NofibProg
 -- ---------------------------------------------------------------------------
 
 pow2Ty :: LlvmType
-pow2Ty = TyFun i64 [i64, i64] False
+pow2Ty = TyFun i64 [i64, i64, i64] False
 
 pow2Func :: LlvmFunc
-pow2Func = buildFunc (defSpec "p2_loop" i64 [(i64, []), (i64, [])]) $ do
+pow2Func = buildFunc (defSpec "p2_loop" i64 [(i64, []), (i64, []), (i64, [])]) $ do
   done2 <- icmp64 ICmpSge (arg 0) (c64 40)
   condBrTo done2 "p2Done" "p2Step"
   startBlock "p2Done"
@@ -1490,22 +1542,26 @@ pow2Func = buildFunc (defSpec "p2_loop" i64 [(i64, []), (i64, [])]) $ do
   startBlock "p2Step"
   d2 <- add64 (arg 1) (arg 1)
   a2 <- add64 d2 (c64 1)
+  -- Non-affine accumulator: the geometric doubling recurrence would
+  -- otherwise close-form to @s * 2^k + (2^k - 1)@; @a2 ^ z@ with
+  -- runtime @z == 0@ is the identity value-wise but keeps the loop live.
+  a2x <- xor64 a2 (arg 2)
   i2 <- add64 (arg 0) (c64 1)
-  m2 <- callMustTail "p2_loop" CCFast pow2Ty [i2, a2]
+  m2 <- callMustTail "p2_loop" CCFast pow2Ty [i2, a2x, arg 2]
   case m2 of
     Just r2 -> retV i64 (val r2)
     Nothing -> unreachable
 
 pow2WrapFunc :: LlvmFunc
 pow2WrapFunc = buildFunc (defSpec "p2_loop2" i64 []) $ do
-  r2W <- callE "p2_loop" pow2Ty [c64 0, c64 0]
+  r2W <- callE "p2_loop" pow2Ty [c64 0, c64 0, c64 0]
   retV i64 r2W
 
 pow2Body :: B ()
 pow2Body = do
-  r12 <- callE "p2_loop" pow2Ty [c64 0, c64 0]
+  r12 <- callE "p2_loop" pow2Ty [c64 0, c64 0, c64 0]
   printI64Ln r12
-  mG2 <- callGot 2 (c32 0) CCFast pow2Ty [c64 0, c64 0]
+  mG2 <- callGot 2 (c32 0) CCFast pow2Ty [c64 0, c64 0, c64 0]
   case mG2 of
     Just g2 -> printI64Ln (val g2)
     Nothing -> unreachable
@@ -1526,14 +1582,17 @@ pow2Oracle = unlines
   , "  print r"
   , "{-# NOINLINE runTimed #-}"
   , "runTimed :: Int -> IO Int"
-  , "runTimed salt = return $! sum [go 0 (fromIntegral (salt + j)) | j <- [1 .. 4000 :: Int]]"
+  , "runTimed salt = return $! sum [go 0 (fromIntegral (salt + j)) | j <- [1 .. 8000 :: Int]]"
   ]
   ++ timedOracleFooter
 
--- | Timed unit: seed-mixed accumulator over the 40-step doubling
--- chain, repeated 4000 times per iteration.
+-- | Timed unit: seed-mixed accumulator over the 40-step doubling chain
+-- with the linked-opaque zero mask, repeated 8000 times per iteration
+-- (well above 0.1 ms on both sides).
 pow2Timed :: LlvmValue -> B LlvmValue
-pow2Timed s = callE "p2_loop" pow2Ty [c64 0, s]
+pow2Timed s = do
+  z <- opaqueI64 (c64 0)
+  callE "p2_loop" pow2Ty [c64 0, s, z]
 
 pow2Prog :: NofibProg
 pow2Prog = NofibProg
@@ -1544,9 +1603,9 @@ pow2Prog = NofibProg
       [ mkEntry "p2_loop" pow2Func 21
       , mkEntry "p2_loop2" pow2WrapFunc 22
       ]
-      [mkTimedMain pow2Body pow2Timed 4000]
+      [mkTimedMain pow2Body pow2Timed 8000]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------

@@ -4,17 +4,17 @@
 "backend":"llvm_phaseb",
 "blocks":5,
 "results":[
-    {"benchmark":"tak","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":3.67704,"llvm_ms":4.0e-5,"ratio_jvm_native":1.0878315166547004e-5},
-    {"benchmark":"fibheaps","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.288e-2,"llvm_ms":1.5016,"ratio_jvm_native":116.58385093167702},
-    {"benchmark":"queens","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.10856,"llvm_ms":1.2e-4,"ratio_jvm_native":1.0824853864472829e-4},
-    {"benchmark":"primes","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.29652,"llvm_ms":0.29624,"ratio_jvm_native":0.9990557129367328},
-    {"benchmark":"wheel-sieve1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":504.64604,"llvm_ms":0.28388,"ratio_jvm_native":5.625328992970994e-4},
-    {"benchmark":"bernoulli","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":8.08e-3,"llvm_ms":4.0e-5,"ratio_jvm_native":4.9504950495049506e-3},
-    {"benchmark":"digits-of-e1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.756e-2,"llvm_ms":2.344e-2,"ratio_jvm_native":1.3348519362186788},
-    {"benchmark":"integrate","category":"spectral","ok":true,"status":"ok (byte-identical)","native_ms":10.00452,"llvm_ms":9.91412,"ratio_jvm_native":0.9909640842339262},
-    {"benchmark":"rfib","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":2.73804,"llvm_ms":4.0e-5,"ratio_jvm_native":1.4608990372675345e-5},
-    {"benchmark":"exp3_8","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":8.012e-2,"llvm_ms":8.0e-5,"ratio_jvm_native":9.98502246630055e-4},
-    {"benchmark":"ackermann","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":1.20588,"llvm_ms":4.0e-5,"ratio_jvm_native":3.31707964308223e-5},
-    {"benchmark":"x2n1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.11264,"llvm_ms":1.6e-4,"ratio_jvm_native":1.4204545454545455e-3}
+    {"benchmark":"tak","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":2.02304,"llvm_ms":1.2106,"ratio_jvm_native":0.5984063587472319},
+    {"benchmark":"fibheaps","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.14108,"llvm_ms":1.50216,"ratio_jvm_native":10.647575843493053},
+    {"benchmark":"queens","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":3.79264,"llvm_ms":0.17756,"ratio_jvm_native":4.681699291258859e-2},
+    {"benchmark":"primes","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.29676,"llvm_ms":0.29376,"ratio_jvm_native":0.9898908208653457},
+    {"benchmark":"wheel-sieve1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":673.8288,"llvm_ms":0.22836,"ratio_jvm_native":3.38899138772341e-4},
+    {"benchmark":"bernoulli","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":5.47016,"llvm_ms":0.23052,"ratio_jvm_native":4.2141363323924715e-2},
+    {"benchmark":"digits-of-e1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.1822,"llvm_ms":0.15024,"ratio_jvm_native":0.8245883644346872},
+    {"benchmark":"integrate","category":"spectral","ok":true,"status":"ok (byte-identical)","native_ms":10.88572,"llvm_ms":10.26476,"ratio_jvm_native":0.9429564603903096},
+    {"benchmark":"rfib","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":3.87216,"llvm_ms":2.29668,"ratio_jvm_native":0.5931263170943349},
+    {"benchmark":"exp3_8","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.16636,"llvm_ms":0.12116,"ratio_jvm_native":0.7283000721327242},
+    {"benchmark":"ackermann","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":2.46072,"llvm_ms":11.57096,"ratio_jvm_native":4.702266003446145},
+    {"benchmark":"x2n1","category":"imaginary","ok":true,"status":"ok (byte-identical)","native_ms":0.23388,"llvm_ms":0.34264,"ratio_jvm_native":1.4650247990422438}
 ]
 }

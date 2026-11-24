@@ -320,9 +320,13 @@ checkBuildCache wi oracleHs moduleShow nativeApp app = do
           txt <- readFile path
           length txt `seq` return (Just txt)
 
--- | Build one item end to end. Returns evidence on success.
-buildItem :: Config -> FilePath -> WorkItem -> IO (Either String BuildEvidence)
-buildItem cfg dylib wi = do
+-- | Build one item end to end. Returns evidence on success. The
+-- linked clock object supplies @wo60_opaque_i64@ (and the uptime clock)
+-- to every LLVM binary; @opt -O2@ only ever sees the declaration, so
+-- timed kernels keep an unmodelable input.
+buildItem :: Config -> FilePath -> FilePath -> WorkItem
+        -> IO (Either String BuildEvidence)
+buildItem cfg dylib clockObj wi = do
   let dir = itemDir (cfgWorkDir cfg) wi
       label = wiKind wi ++ ":" ++ wiKey wi
         ++ (if wiKind wi == "bench" then ":" ++ wiVariant wi else "")
@@ -394,8 +398,9 @@ buildItem cfg dylib wi = do
                 then return (Left (label ++ ": opt verify failed: "
                   ++ take 300 (optRawErr ++ optPipeErr)))
                 else do
-                  -- Link the piped module.
-                  let linkArgs = ["-O2", pipeBc, "-o", app]
+                  -- Link the piped module plus the clock/barrier
+                  -- object (every binary may call @wo60_opaque_i64@).
+                  let linkArgs = ["-O2", pipeBc, clockObj, "-o", app]
                         ++ [dylib | needsFfiLib wi]
                   (clangCode, _o3, clangErr) <- readProcessWithExitCode
                     (cfgClang cfg) linkArgs ""
@@ -443,6 +448,55 @@ buildItem cfg dylib wi = do
   where
     codeInt ExitSuccess = 0
     codeInt (ExitFailure n) = n
+
+-- | The linked C clock\/barrier source, kept in sync with
+-- @native-hs\/llvm-phaseb-suite\/cbits\/wo60_clock.c@. Embedded (like
+-- 'ffiHelperSrc') so the campaign is self-contained on the measurement
+-- host: the runner writes this to the workdir and compiles it once per
+-- campaign, then links the object into every LLVM binary (the timed
+-- kernels call @wo60_opaque_i64@, which must resolve at link time even
+-- though @opt -O2@ only ever sees its declaration).
+clockSrc :: String
+clockSrc = unlines
+  [ "// SPDX-License-Identifier: Apache-2.0"
+  , "// Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd."
+  , "// Monotonic raw clock for WO60 warm-loop timing:"
+  , "// clock_gettime(CLOCK_UPTIME_RAW) in nanoseconds."
+  , "#include <stdint.h>"
+  , "#include <time.h>"
+  , ""
+  , "uint64_t wo60_uptime_ns(void) {"
+  , "  struct timespec ts;"
+  , "  clock_gettime(CLOCK_UPTIME_RAW, &ts);"
+  , "  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;"
+  , "}"
+  , ""
+  , "/* Opaque identity barrier for benchmark kernels: returns @x@, but the"
+  , " * compiler barrier (which clobbers the register holding @x@) keeps any"
+  , " * compilation unit that only sees the declaration from reasoning about"
+  , " * the result. Threading a kernel trip count or seed through this keeps"
+  , " * @opt -O2@ (and @clang -O2@ at link time) from constant-folding or"
+  , " * hoisting the kernel out of the timed bracket, while stdout is"
+  , " * bit-identical since the runtime value is exactly @x@. */"
+  , "int64_t wo60_opaque_i64(int64_t x) {"
+  , "  __asm__ volatile(\"\" : \"+r\" (x));"
+  , "  return x;"
+  , "}"
+  ]
+
+-- | Compile the clock\/barrier source to an object once per campaign.
+buildClockObj :: Config -> IO (Either String FilePath)
+buildClockObj cfg = do
+  let dir = cfgWorkDir cfg </> "cclock"
+      src = dir </> "wo60_clock.c"
+      obj = dir </> "wo60_clock.o"
+  createDirectoryIfMissing True dir
+  writeFile src clockSrc
+  (code, _out, err) <- readProcessWithExitCode (cfgClang cfg)
+    ["-O2", "-c", src, "-o", obj] ""
+  if isOk code
+    then return (Right obj)
+    else return (Left ("clock object build failed: " ++ take 500 err))
 
 -- | Build the test @.dylib@ once per campaign.
 buildFfiLib :: Config -> IO (Either String FilePath)
@@ -517,35 +571,44 @@ runBuildPhase cfg = do
       return False
     Right dylib -> do
       _ <- report "cstub dylib" True
-      results <- mapM (buildAndRecord dylib) allWorkItems
-      case sequence results of
+      eClock <- buildClockObj cfg
+      case eClock of
         Left err -> do
-          _ <- report ("build failed: " ++ err) False
+          _ <- report "clock object" False
+          hPutStrLn stderr err
           return False
-        Right evs -> do
-          writeFile (evidencePath (cfgWorkDir cfg))
-            (unlines [ evidenceLine wi ev
-                     | (wi, ev) <- zip allWorkItems evs ])
-          let parityOk = and [beParity ev | ev <- evs]
-              lintOk = and [beLintRaw ev == 0 && beLintPipe ev == 0
-                           | ev <- evs]
-              castOk = and [ beRawCasts ev == (0, 0, 0)
-                             && bePipeCasts ev == (0, 0, 0)
-                           | ev <- evs]
-              optOk = and [ beOptRaw ev == 0 && beOptPipe ev == 0
-                          | ev <- evs]
-              protoOk = and [ beProtoAgree ev == beProtoTotal ev
-                              && beProtoTotal ev > 0
-                            | ev <- evs]
-          _ <- report "all stdout parity" parityOk
-          _ <- report "all lint clean" lintOk
-          _ <- report "all zero casts" castOk
-          _ <- report "all opt verify" optOk
-          _ <- report "all prototype agreement" protoOk
-          _ <- report "OVERALL build" (and [parityOk, lintOk, castOk, optOk, protoOk])
-          return (and [parityOk, lintOk, castOk, optOk, protoOk])
+        Right clockObj -> do
+          _ <- report "clock object" True
+          results <- mapM (buildAndRecord dylib clockObj) allWorkItems
+          case sequence results of
+            Left err -> do
+              _ <- report ("build failed: " ++ err) False
+              return False
+            Right evs -> do
+              writeFile (evidencePath (cfgWorkDir cfg))
+                (unlines [ evidenceLine wi ev
+                         | (wi, ev) <- zip allWorkItems evs ])
+              let parityOk = and [beParity ev | ev <- evs]
+                  lintOk = and [beLintRaw ev == 0 && beLintPipe ev == 0
+                               | ev <- evs]
+                  castOk = and [ beRawCasts ev == (0, 0, 0)
+                                 && bePipeCasts ev == (0, 0, 0)
+                               | ev <- evs]
+                  optOk = and [ beOptRaw ev == 0 && beOptPipe ev == 0
+                              | ev <- evs]
+                  protoOk = and [ beProtoAgree ev == beProtoTotal ev
+                                  && beProtoTotal ev > 0
+                                | ev <- evs]
+              _ <- report "all stdout parity" parityOk
+              _ <- report "all lint clean" lintOk
+              _ <- report "all zero casts" castOk
+              _ <- report "all opt verify" optOk
+              _ <- report "all prototype agreement" protoOk
+              _ <- report "OVERALL build"
+                (and [parityOk, lintOk, castOk, optOk, protoOk])
+              return (and [parityOk, lintOk, castOk, optOk, protoOk])
   where
-    buildAndRecord dylib wi = buildItem cfg dylib wi
+    buildAndRecord dylib clockObj wi = buildItem cfg dylib clockObj wi
 
 -- ---------------------------------------------------------------------------
 -- * Timing phase (lock released: pure measurement)

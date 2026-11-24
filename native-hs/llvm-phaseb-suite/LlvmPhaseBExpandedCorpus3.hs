@@ -87,6 +87,8 @@ import LlvmPhaseBExpandedEmitter
   , mul64
   , mutableI64ArrayGlobal
   , mutableI64Global
+  , opaqueI64
+  , opaqueI64Decl
   , or1
   , or64
   , printI64Ln
@@ -105,6 +107,7 @@ import LlvmPhaseBExpandedEmitter
   , unreachable
   , urem64
   , val
+  , xor64
   , zextTo64
   )
 
@@ -530,6 +533,36 @@ exsRoundsF = buildFunc
       Just r -> retV i64 (val r)
       Nothing -> unreachable
 
+-- | Timed-only round loop with an opaque frame depth: @exs_rounds_d d k
+-- acc@ unwinds @d@ frames per round. The depth passes through the
+-- linked @wo60_opaque_i64@ barrier (identity at runtime, so @d == 32@
+-- and every round still dispatches the exact 32-frame unwind the oracle
+-- path verifies), but @opt -O2@ must treat it as an unknown @i64@: the
+-- frames cannot fold to @32@, the rounds cannot close over a constant
+-- addend, and the loop executes for real instead of returning the
+-- constant @32000@ without dispatching.
+exsRoundsD :: LlvmFunc
+exsRoundsD = buildFunc
+  (defSpec "exs_rounds_d" i64 [(i64, []), (i64, []), (i64, []), (i64, [])]) $ do
+    done <- icmp64 ICmpEq (arg 1) (c64 0)
+    condBrTo done "exd-done" "exd-step"
+    startBlock "exd-done"
+    retV i64 (arg 2)
+    startBlock "exd-step"
+    mV <- callGlobal "exs_frame" CCFast
+      (TyFun i64 [i64] False) [arg 0]
+    -- Non-affine accumulator: @(acc + frameval) ^ z@ with runtime @z == 0@
+    -- is the identity value-wise, but SCEV cannot close-form the round
+    -- count (@k * d@), so the unwind loop executes for real.
+    acc1 <- add64 (arg 2) (mustRes mV)
+    accX <- xor64 acc1 (arg 3)
+    k1 <- sub64 (arg 1) (c64 1)
+    mr <- callMustTail "exs_rounds_d" CCFast
+      (TyFun i64 [i64, i64, i64, i64] False) [arg 0, k1, accX, arg 3]
+    case mr of
+      Just r -> retV i64 (val r)
+      Nothing -> unreachable
+
 exsKernel :: LlvmFunc
 exsKernel = buildFunc (defSpec "exs_kernel" i64 []) $ do
   m <- callGlobal "exs_rounds" CCFast
@@ -585,15 +618,24 @@ cell27 = BenchCell
       , GotEntry "exs_kernel2" exsWrap (27, 1, 271, 2711)
       ]
       [ mainDirectGotTimed "exs_kernel"
-          ( \s -> mustRes <$>
-            callGlobal "exs_rounds" CCFast (TyFun i64 [i64, i64] False)
-              [c64 exsRounds, s] )
-          10
+          ( \s -> do
+              md <- urem64 s (c64 64)
+              k <- sub64 (c64 exsRounds) md
+              z <- opaqueI64 (c64 0)
+              kO <- add64 k z
+              sO <- add64 s z
+              d <- add64 (c64 exsDepth) z
+              mustRes <$>
+                callGlobal "exs_rounds_d" CCFast
+                  (TyFun i64 [i64, i64, i64, i64] False)
+                  [d, kO, sO, z] )
+          2
       , exsFrame
       , exsRoundsF
+      , exsRoundsD
       ]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------

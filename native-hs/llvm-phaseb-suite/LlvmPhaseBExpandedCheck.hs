@@ -103,6 +103,47 @@ expectedWarm :: [(String, String)]
 expectedWarm =
   [ cell | cell <- expectedBench, cell `notElem` expectedColdOnly ]
 
+-- | Cells whose kernels must execute for real under @opt -O2@: their
+-- timed inputs (and constant oracle wraps) pass through the linked
+-- @wo60_opaque_i64@ barrier, so the optimizer cannot constant-fold the
+-- kernel or hoist it out of the timed bracket. A module that loses the
+-- barrier reintroduces the @< 0.05x@ folded-kernel regression
+-- (@WO-LLVM-INNER100-v2@: @tail-sum:int64@, @higher-order-pap@,
+-- @carry-overflow@, @exception-catch-unwind:sync@, @thunk-sieve@,
+-- @nqueens@).
+needsOpaqueBarrier :: WorkItem -> Bool
+needsOpaqueBarrier wi = wiKind wi == "bench"
+  && (wiKey wi, wiVariant wi) `elem`
+  [ ("tail-sum", "int64")
+  , ("higher-order-pap", "fusion")
+  , ("higher-order-pap", "opaque-pap")
+  , ("carry-overflow", "default")
+  , ("exception-catch-unwind", "sync")
+  , ("thunk-sieve", "default")
+  , ("nqueens", "default")
+  ]
+
+-- | Cells whose timed kernels carry an affine-summable accumulator:
+-- a linked-opaque trip-count bound alone does NOT stop @opt -O2@
+-- 'IndVarSimplify' from closed-forming the sum to @O(1)@ (Gauss's
+-- formula, geometric closed forms, @k * d@ round products). Their
+-- accumulator update is xor-mixed with the linked-opaque zero
+-- (@x ^ z@, runtime @z == 0@), which keeps values bit-identical while
+-- the recurrence stays non-affine, so the loop executes for real. A
+-- module that loses the mask reintroduces the folded-kernel regression
+-- (warm means of @0@--@120 ns@ on kernels whose native time is
+-- milliseconds to minutes).
+needsNonAffineAcc :: WorkItem -> Bool
+needsNonAffineAcc wi =
+  (wiKind wi == "bench" && (wiKey wi, wiVariant wi) `elem`
+    [ ("tail-sum", "int64")
+    , ("higher-order-pap", "fusion")
+    , ("higher-order-pap", "opaque-pap")
+    , ("carry-overflow", "default")
+    , ("exception-catch-unwind", "sync")
+    ])
+  || (wiKind wi == "nofib" && wiKey wi == "x2n1")
+
 expectedNofib :: [String]
 expectedNofib =
   [ "tak", "fibheaps", "queens", "primes", "wheel-sieve1", "bernoulli"
@@ -184,6 +225,14 @@ astChecks wi =
     ++ assert (label ++ ": pipe __ghc_info_table present")
          (maybe False (hasGlobal "__ghc_info_table") piped)
     ++ assert (label ++ ": no TNTC prefix data") (not (hasPrefixData m))
+    ++ (if needsOpaqueBarrier wi
+          then assert (label ++ ": opaque barrier present")
+                 ("wo60_opaque_i64" `isInfixOf` show m)
+          else [])
+    ++ (if needsNonAffineAcc wi
+          then assert (label ++ ": non-affine accumulator present")
+                 ("BXor" `isInfixOf` show m)
+          else [])
     ++ assert (label ++ ": GOT non-empty") (not (null entries))
     ++ assert (label ++ ": GOT entries resolve")
          (not (null entries) && all (`elem` fnames) entries)
@@ -237,6 +286,7 @@ artifactChecks cfg wi = do
       hasYieldDecl = eRawLl && "@sched_yield" `isInfixOf` rawText
       callsClock = eRawLl && "call i32 @clock_gettime" `isInfixOf` rawText
       callsYield = eRawLl && "call i32 @sched_yield" `isInfixOf` rawText
+      hasOpaque = eRawLl && "wo60_opaque_i64" `isInfixOf` rawText
       isRing = wiKind wi == "bench" && wiKey wi == "thread-ring"
   return
     ( assert (label ++ ": raw.bc present") eRawBc
@@ -260,6 +310,8 @@ artifactChecks cfg wi = do
            hasYieldDecl
       ++ assert (label ++ ": non-cold-only main calls clock_gettime")
            (isCold || callsClock)
+      ++ assert (label ++ ": opaque barrier linked")
+           (not (needsOpaqueBarrier wi) || hasOpaque)
       ++ assert (label ++ ": thread-ring main calls sched_yield")
            (not isRing || callsYield)
     )

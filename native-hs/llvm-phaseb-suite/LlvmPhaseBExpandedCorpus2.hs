@@ -43,17 +43,21 @@ import LlvmPhaseBExpandedEmitter
   , ffiAddDecl
   , ffiMulAddDecl
   , gepArray
+  , glb
   , i1
   , i32
   , i64
   , icmp32
   , icmp64
   , load64
+  , loadAtomic64
   , memcmpDecl
   , memcpyDecl
   , mkGhcModule
   , mkTimedMain
   , mul64
+  , opaqueI64
+  , opaqueI64Decl
   , printI64Ln
   , printNewline
   , ptr
@@ -61,6 +65,7 @@ import LlvmPhaseBExpandedEmitter
   , retV
   , saddOvDecl
   , sdiv64
+  , seedSlotName
   , select64
   , shl64
   , srem64
@@ -71,6 +76,7 @@ import LlvmPhaseBExpandedEmitter
   , uaddOvDecl
   , unreachable
   , urem32
+  , urem64
   , val
   , voidTy
   , xor64
@@ -87,6 +93,10 @@ import LlvmPhaseBExpandedEmitter
 -- the flag; pair 2 uses @uadd@ for both.
 carryLoopBody :: String -> Int -> B ()
 carryLoopBody self retIdx = do
+  -- Four args @(@i@, @acc@, @cnt@, @z@)@: @z@ is the linked-opaque zero
+  -- mask. Both accumulators are xor-mixed with @z@ every iteration, so the
+  -- carry recurrence is non-affine and @opt -O2@ SCEV cannot close-form the
+  -- 10M-iteration loop (runtime @z == 0@ keeps values bit-identical).
   done <- icmp64 ICmpUgt (arg 0) (c64 10000000)
   condBrTo done "done" "step"
   startBlock "done"
@@ -115,11 +125,13 @@ carryLoopBody self retIdx = do
               f2 <- zextTo64 (val f2e)
               acc1 <- add64 (arg 1) (val s1)
               acc2 <- add64 acc1 (val s2)
+              acc2x <- xor64 acc2 (arg 3)
               cnt1 <- add64 (arg 2) f1
               cnt2 <- add64 cnt1 f2
+              cnt2x <- xor64 cnt2 (arg 3)
               iCarry <- add64 (arg 0) (c64 1)
               mr <- callMustTail self CCFast
-                (TyFun i64 [i64, i64, i64] False) [iCarry, acc2, cnt2]
+                (TyFun i64 [i64, i64, i64, i64] False) [iCarry, acc2x, cnt2x, arg 3]
               case mr of
                 Just r -> retV i64 (val r)
                 Nothing -> unreachable
@@ -255,26 +267,33 @@ mul128 a b = do
   return (m1, m0)
 
 -- | Oracle body for two value-returning entries:
--- direct\/direct\/GOT\/GOT prints (canonical output, both modes).
+-- direct\/direct\/GOT\/GOT prints (canonical output, both modes). The
+-- counter start and accumulator seeds read the atomic seed slot, which
+-- holds @0@ at oracle time (both modes run the oracle before any
+-- chaining store), so printed values are unchanged while the loop
+-- bounds are opaque to @opt -O2@ and execute for real.
 mainTwoOracle :: String -> String -> B ()
 mainTwoOracle e1 e2 = do
+  sd <- loadAtomic64 (glb seedSlotName)
+  md <- urem64 sd (c64 1024)
+  i0 <- add64 (c64 1) md
   m1 <- callGlobal e1 CCFast
-    (TyFun i64 [i64, i64, i64] False) [c64 1, c64 0, c64 0]
+    (TyFun i64 [i64, i64, i64] False) [i0, sd, sd]
   case m1 of
     Just r1 -> printI64Ln (val r1)
     Nothing -> printI64Ln (c64 0)
   m2 <- callGlobal e2 CCFast
-    (TyFun i64 [i64, i64, i64] False) [c64 1, c64 0, c64 0]
+    (TyFun i64 [i64, i64, i64] False) [i0, sd, sd]
   case m2 of
     Just r2 -> printI64Ln (val r2)
     Nothing -> printI64Ln (c64 0)
   g1 <- callGot 2 (c32 0) CCFast
-    (TyFun i64 [i64, i64, i64] False) [c64 1, c64 0, c64 0]
+    (TyFun i64 [i64, i64, i64] False) [i0, sd, sd]
   case g1 of
     Just s1 -> printI64Ln (val s1)
     Nothing -> printI64Ln (c64 0)
   g2 <- callGot 2 (c32 1) CCFast
-    (TyFun i64 [i64, i64, i64] False) [c64 1, c64 0, c64 0]
+    (TyFun i64 [i64, i64, i64] False) [i0, sd, sd]
   case g2 of
     Just s2 -> printI64Ln (val s2)
     Nothing -> printI64Ln (c64 0)
@@ -305,42 +324,101 @@ mainPrintTimed e slot timed inner =
 carryAcc13 :: LlvmFunc
 carryAcc13 =
   buildFunc
-    (defSpec "carryloop_acc" i64 [(i64, []), (i64, []), (i64, [])])
+    (defSpec "carryloop_acc" i64 [(i64, []), (i64, []), (i64, []), (i64, [])])
     (carryLoopBody "carryloop_acc" 1)
 
 carryCnt13 :: LlvmFunc
 carryCnt13 =
   buildFunc
-    (defSpec "carryloop_cnt" i64 [(i64, []), (i64, []), (i64, [])])
+    (defSpec "carryloop_cnt" i64 [(i64, []), (i64, []), (i64, []), (i64, [])])
     (carryLoopBody "carryloop_cnt" 2)
 
--- | Timed unit for the carry\/divmod pair loops: identical trip
--- count, the seed flows through both accumulators.
+-- | Timed unit for the carry\/divmod pair loops: the counter starts
+-- below the canonical bound by @sj mod 1024@, so the trip count is
+-- opaque and the loop executes instead of folding to @seed + C@.
 pairTimed :: String -> LlvmValue -> B LlvmValue
-pairTimed e s = mustRes <$>
-  callGlobal e CCFast (TyFun i64 [i64, i64, i64] False) [c64 1, s, s]
+pairTimed e s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  md <- urem64 sO (c64 1024)
+  i0 <- add64 (c64 1) md
+  i0O <- add64 i0 z
+  mustRes <$>
+    callGlobal e CCFast (TyFun i64 [i64, i64, i64] False) [i0O, sO, sO]
+
+-- | Oracle body for the carry pair: like 'mainTwoOracle' but threads the
+-- linked-opaque zero mask @z@ as the fourth kernel argument (runtime
+-- @z == 0@, so the printed values are unchanged while the loop
+-- accumulators stay non-affine under @opt -O2@).
+mainTwoOracleZ :: String -> String -> B ()
+mainTwoOracleZ e1 e2 = do
+  sd <- loadAtomic64 (glb seedSlotName)
+  md <- urem64 sd (c64 1024)
+  i0 <- add64 (c64 1) md
+  z <- opaqueI64 (c64 0)
+  m1 <- callGlobal e1 CCFast
+    (TyFun i64 [i64, i64, i64, i64] False) [i0, sd, sd, z]
+  case m1 of
+    Just r1 -> printI64Ln (val r1)
+    Nothing -> printI64Ln (c64 0)
+  m2 <- callGlobal e2 CCFast
+    (TyFun i64 [i64, i64, i64, i64] False) [i0, sd, sd, z]
+  case m2 of
+    Just r2 -> printI64Ln (val r2)
+    Nothing -> printI64Ln (c64 0)
+  g1 <- callGot 2 (c32 0) CCFast
+    (TyFun i64 [i64, i64, i64, i64] False) [i0, sd, sd, z]
+  case g1 of
+    Just s1 -> printI64Ln (val s1)
+    Nothing -> printI64Ln (c64 0)
+  g2 <- callGot 2 (c32 1) CCFast
+    (TyFun i64 [i64, i64, i64, i64] False) [i0, sd, sd, z]
+  case g2 of
+    Just s2 -> printI64Ln (val s2)
+    Nothing -> printI64Ln (c64 0)
+  return ()
+
+-- | Timed main for the carry pair over the xor-masked kernels.
+mainTwoTimedZ :: String -> String -> (LlvmValue -> B LlvmValue) -> LlvmFunc
+mainTwoTimedZ e1 e2 timed = mkTimedMain (mainTwoOracleZ e1 e2) timed 1
+
+-- | Timed unit for the carry pair: like 'pairTimed' but threads the
+-- linked-opaque zero mask @z@ as the fourth kernel argument.
+pairTimedZ :: String -> LlvmValue -> B LlvmValue
+pairTimedZ e s = do
+  z <- opaqueI64 (c64 0)
+  sO <- add64 s z
+  md <- urem64 sO (c64 1024)
+  i0 <- add64 (c64 1) md
+  i0O <- add64 i0 z
+  mustRes <$>
+    callGlobal e CCFast (TyFun i64 [i64, i64, i64, i64] False) [i0O, sO, sO, z]
 
 cell13 :: BenchCell
 cell13 = BenchCell
   { bcBench = "carry-overflow"
   , bcVariant = "default"
   , bcOracle = unlines
-      [ "module Main (main) where"
+      [ "{-# LANGUAGE BangPatterns #-}"
+      , "module Main (main) where"
       , "import Data.Word (Word64)"
       , "import GHC.Clock (getMonotonicTimeNSec)"
       , "import System.Environment (getArgs)"
-      , "loop13 :: Word64 -> Word64 -> Word64 -> (Word64, Word64)"
-      , "loop13 i acc cnt"
-      , "  | i > 10000000 = (acc, cnt)"
+      , "-- Strict accumulators: plain lazy lets build one thunk per"
+      , "-- iteration (~110 ns/iter); bangs keep the loop register-resident"
+      , "-- (~1 ns/iter) with identical values."
+      , "loop13 :: Word64 -> Word64 -> Word64 -> Word64 -> (Word64, Word64)"
+      , "loop13 !i !acc !cnt !n"
+      , "  | i > n = (acc, cnt)"
       , "  | otherwise ="
-      , "      let s1 = 18446744073709551613 + i"
-      , "          o1 = if s1 < 18446744073709551613 then 1 else 0"
-      , "          s2 = 18446744073709551609 + i"
-      , "          o2 = if s2 < 18446744073709551609 then 1 else 0"
-      , "      in loop13 (i + 1) (acc + s1 + s2) (cnt + o1 + o2)"
+      , "      let !s1 = 18446744073709551613 + i"
+      , "          !o1 = if s1 < 18446744073709551613 then 1 else 0"
+      , "          !s2 = 18446744073709551609 + i"
+      , "          !o2 = if s2 < 18446744073709551609 then 1 else 0"
+      , "      in loop13 (i + 1) (acc + s1 + s2) (cnt + o1 + o2) n"
       , "printOracle :: IO ()"
       , "printOracle = do"
-      , "  let (acc, cnt) = loop13 1 0 0"
+      , "  let (acc, cnt) = loop13 1 0 0 10000000"
       , "  print (fromIntegral acc :: Int)"
       , "  print (fromIntegral cnt :: Int)"
       , "  print (fromIntegral acc :: Int)"
@@ -348,7 +426,8 @@ cell13 = BenchCell
       , "{-# NOINLINE runTimed #-}"
       , "runTimed :: Int -> IO Int"
       , "runTimed salt ="
-      , "  let (acc, cnt) = loop13 1 (fromIntegral salt) (fromIntegral salt)"
+      , "  let s = fromIntegral salt"
+      , "      (acc, cnt) = loop13 (1 + s) s s (10000000 - (s `mod` 1024))"
       , "  in return $! (fromIntegral acc + fromIntegral cnt)"
       ]
       ++ timedOracleFooter
@@ -356,10 +435,10 @@ cell13 = BenchCell
       [ GotEntry "carryloop_acc" carryAcc13 (13, 0, 130, 1300)
       , GotEntry "carryloop_cnt" carryCnt13 (13, 1, 131, 1301)
       ]
-      [mainTwoTimed "carryloop_acc" "carryloop_cnt"
-        (pairTimed "carryloop_acc")]
+      [mainTwoTimedZ "carryloop_acc" "carryloop_cnt"
+        (pairTimedZ "carryloop_acc")]
       []
-      [saddOvDecl, uaddOvDecl]
+      [saddOvDecl, uaddOvDecl, opaqueI64Decl]
   }
 
 divAcc14 :: LlvmFunc
@@ -379,22 +458,25 @@ cell14 = BenchCell
   { bcBench = "integer-divmod"
   , bcVariant = "default"
   , bcOracle = unlines
-      [ "module Main (main) where"
+      [ "{-# LANGUAGE BangPatterns #-}"
+      , "module Main (main) where"
       , "import GHC.Clock (getMonotonicTimeNSec)"
       , "import System.Environment (getArgs)"
-      , "loop14 :: Int -> Int -> Int -> (Int, Int)"
-      , "loop14 i acc ok"
-      , "  | i > 5000000 = (acc, ok)"
+      , "-- Strict accumulators (see loop13): identical values at ~1 ns/iter"
+      , "-- instead of thunk-building ~290 ns/iter."
+      , "loop14 :: Int -> Int -> Int -> Int -> (Int, Int)"
+      , "loop14 !i !acc !ok !n"
+      , "  | i > n = (acc, ok)"
       , "  | otherwise ="
-      , "      let a = i * 7 + 3"
-      , "          b = i + 1"
-      , "          q = a `div` b"
-      , "          r = a `mod` b"
-      , "          ok1 = if q * b + r == a then ok + 1 else ok"
-      , "      in loop14 (i + 1) (acc + q + r) ok1"
+      , "      let !a = i * 7 + 3"
+      , "          !b = i + 1"
+      , "          !q = a `div` b"
+      , "          !r = a `mod` b"
+      , "          !ok1 = if q * b + r == a then ok + 1 else ok"
+      , "      in loop14 (i + 1) (acc + q + r) ok1 n"
       , "printOracle :: IO ()"
       , "printOracle = do"
-      , "  let (acc, ok) = loop14 1 0 0"
+      , "  let (acc, ok) = loop14 1 0 0 5000000"
       , "  print acc"
       , "  print ok"
       , "  print acc"
@@ -402,7 +484,7 @@ cell14 = BenchCell
       , "{-# NOINLINE runTimed #-}"
       , "runTimed :: Int -> IO Int"
       , "runTimed salt ="
-      , "  let (acc, ok) = loop14 1 salt salt"
+      , "  let (acc, ok) = loop14 (1 + salt) salt salt (5000000 - (salt `mod` 1024))"
       , "  in return $! (acc + ok)"
       ]
       ++ timedOracleFooter
@@ -413,7 +495,7 @@ cell14 = BenchCell
       [mainTwoTimed "divloop_acc" "divloop_ok"
         (pairTimed "divloop_acc")]
       []
-      []
+      [opaqueI64Decl]
   }
 
 -- ---------------------------------------------------------------------------
@@ -526,10 +608,12 @@ cell15 = BenchCell
       , "  print (fromIntegral chk15 :: Int)"
       , "{-# NOINLINE runTimed #-}"
       , "runTimed :: Int -> IO Int"
-      , "runTimed salt = return $! fromIntegral (chk (fromIntegral salt))"
+      , "runTimed salt ="
+      , "  return $! sum [shot (salt + j) | j <- [1 .. 12 :: Int]]"
       , "  where"
       , "    buf = map pat15 [0 .. 4095]"
       , "    chk s = sum (take 7 buf ++ [12345 + s] ++ drop 8 buf)"
+      , "    shot s = fromIntegral (chk (fromIntegral s))"
       ]
       ++ timedOracleFooter
   , bcModule = mkGhcModule "bytearray-compare-copy/eq"
@@ -539,7 +623,7 @@ cell15 = BenchCell
       [ mainPrintTimed "baceq" 1
           (\s -> mustRes <$>
             callGlobal "baceq_timed" CCFast (TyFun i64 [i64] False) [s])
-          10
+          12
       , sum15
       , timed15
       ]
@@ -657,12 +741,14 @@ cell16 = BenchCell
       , "  print (fromIntegral chk16 :: Int)"
       , "{-# NOINLINE runTimed #-}"
       , "runTimed :: Int -> IO Int"
-      , "runTimed salt = return $! (fromIntegral f + fromIntegral c)"
+      , "runTimed salt ="
+      , "  return $! sum [shot (salt + j) | j <- [1 .. 12 :: Int]]"
       , "  where"
       , "    buf = map pat16 [0 .. 4095]"
-      , "    cor = take 1234 buf ++ [999 + fromIntegral salt] ++ drop 1235 buf"
-      , "    f = head [i | (i, x, y) <- zip3 [0 ..] buf cor, x /= y]"
-      , "    c = sum cor"
+      , "    cor s = take 1234 buf ++ [999 + fromIntegral s] ++ drop 1235 buf"
+      , "    f s = head [i | (i, x, y) <- zip3 [0 ..] buf (cor s), x /= y]"
+      , "    c s = sum (cor s)"
+      , "    shot s = fromIntegral (f s) + fromIntegral (c s)"
       ]
       ++ timedOracleFooter
   , bcModule = mkGhcModule "bytearray-compare-copy/first-diff"
@@ -672,7 +758,7 @@ cell16 = BenchCell
       [ mainPrintTimed "bafirst" 1
           (\s -> mustRes <$>
             callGlobal "bafirst_timed" CCFast (TyFun i64 [i64] False) [s])
-          10
+          12
       , find16
       , sum16
       , timed16
@@ -889,7 +975,9 @@ cell18 = BenchCell
       , "{-# NOINLINE runTimed #-}"
       , "runTimed :: Int -> IO Int"
       , "runTimed salt ="
-      , "  return $! fromIntegral (sum (map (pat18 . (+ fromIntegral salt)) [0 .. 4095]))"
+      , "  return $! sum [shot (salt + j) | j <- [1 .. 32 :: Int]]"
+      , "  where"
+      , "    shot s = fromIntegral (sum (map (pat18 . (+ fromIntegral s)) [0 .. 4095]))"
       ]
       ++ timedOracleFooter
   , bcModule = mkGhcModule "bytearray-compare-copy/copy"
@@ -899,7 +987,7 @@ cell18 = BenchCell
       [ mainPrintTimed "bacopy" 1
           (\s -> mustRes <$>
             callGlobal "bacopy_timed" CCFast (TyFun i64 [i64] False) [s])
-          10
+          32
       , sum18
       , timed18
       ]
@@ -1141,19 +1229,21 @@ cell20 = BenchCell
   { bcBench = "bignum-arith-show"
   , bcVariant = "arith"
   , bcOracle = unlines
-      [ "module Main (main) where"
+      [ "{-# LANGUAGE BangPatterns #-}"
+      , "module Main (main) where"
       , "import Data.Word (Word64)"
       , "import GHC.Clock (getMonotonicTimeNSec)"
       , "import System.Environment (getArgs)"
+      , "-- Strict lanes (see loop13): identical values, register-resident."
       , "loop20 :: Word64 -> Word64 -> Word64 -> Word64 -> Word64"
       , "  -> (Word64, Word64, Word64, Word64)"
-      , "loop20 i l0 l1 l2 l3"
+      , "loop20 !i !l0 !l1 !l2 !l3"
       , "  | i == 5000000 = (l0, l1, l2, l3)"
       , "  | otherwise ="
-      , "      let a0 = l0 + l1"
-      , "          a1 = l1 + l2"
-      , "          a2 = l2 + l3"
-      , "          a3 = l3 + a0"
+      , "      let !a0 = l0 + l1"
+      , "          !a1 = l1 + l2"
+      , "          !a2 = l2 + l3"
+      , "          !a3 = l3 + a0"
       , "      in loop20 (i + 1) (a0 * 3) (a1 * 5) (a2 * 7) (a3 * 11)"
       , "printOracle :: IO ()"
       , "printOracle = do"
@@ -1312,51 +1402,70 @@ main21Oracle = do
   _ <- callGot 2 (c32 1) CCFast (TyFun i64 [] False) []
   return ()
 
--- | Timed unit: fresh seeded 6-limb array, full 2M-iteration run, fold
--- limb 0 into the result. Identical trip count to the oracle run.
+-- | Timed unit: fresh seeded 6-limb array, full 2M-iteration run; all
+-- six lanes fold into the result via xor, so every multiply-accumulate
+-- chain stays live (reading back a single limb lets @opt -O2@ delete
+-- the other three chains). Identical trip count to the oracle run.
 timed21 :: LlvmValue -> B LlvmValue
 timed21 s = do
   st <- allocaArray 6
   initLimbs21 st s
   _ <- callGlobal "bigshow_loop" CCFast
     (TyFun i64 [i64, ptr] False) [c64 0, st]
+  p0 <- gepArray 6 st (c64 0)
+  l0 <- load64 p0
+  p1 <- gepArray 6 st (c64 1)
+  l1 <- load64 p1
   p2 <- gepArray 6 st (c64 2)
-  load64 p2
+  l2 <- load64 p2
+  p3 <- gepArray 6 st (c64 3)
+  l3 <- load64 p3
+  p4 <- gepArray 6 st (c64 4)
+  l4 <- load64 p4
+  p5 <- gepArray 6 st (c64 5)
+  l5 <- load64 p5
+  x01 <- xor64 l0 l1
+  x23 <- xor64 l2 l3
+  x45 <- xor64 l4 l5
+  x0123 <- xor64 x01 x23
+  xor64 x0123 x45
 
 cell21 :: BenchCell
 cell21 = BenchCell
   { bcBench = "bignum-arith-show"
   , bcVariant = "show"
   , bcOracle = unlines
-      [ "module Main (main) where"
+      [ "{-# LANGUAGE BangPatterns #-}"
+      , "module Main (main) where"
       , "import Data.Bits (shiftL, shiftR, (.&.))"
       , "import Data.Word (Word64)"
       , "import GHC.Clock (getMonotonicTimeNSec)"
       , "import Numeric (showHex)"
       , "import System.Environment (getArgs)"
+      , "-- Strict lanes (see loop13): identical values, register-resident."
       , "mul21 :: Word64 -> Word64 -> (Word64, Word64)"
-      , "mul21 a b ="
-      , "  let alo = a .&. 4294967295"
-      , "      ahi = a `shiftR` 32"
-      , "      blo = b .&. 4294967295"
-      , "      bhi = b `shiftR` 32"
-      , "      p0 = alo * blo"
-      , "      p1 = ahi * blo"
-      , "      p2 = alo * bhi"
-      , "      p3 = ahi * bhi"
-      , "      mid = p1 + p2"
-      , "      c1 = if mid < p1 then 1 else 0"
-      , "      m0 = p0 + (mid `shiftL` 32)"
-      , "      c2 = if m0 < p0 then 1 else 0"
-      , "      m1 = p3 + (mid `shiftR` 32) + (c1 `shiftL` 32) + c2"
+      , "mul21 !a !b ="
+      , "  let !alo = a .&. 4294967295"
+      , "      !ahi = a `shiftR` 32"
+      , "      !blo = b .&. 4294967295"
+      , "      !bhi = b `shiftR` 32"
+      , "      !p0 = alo * blo"
+      , "      !p1 = ahi * blo"
+      , "      !p2 = alo * bhi"
+      , "      !p3 = ahi * bhi"
+      , "      !mid = p1 + p2"
+      , "      !c1 = if mid < p1 then 1 else 0"
+      , "      !m0 = p0 + (mid `shiftL` 32)"
+      , "      !c2 = if m0 < p0 then 1 else 0"
+      , "      !m1 = p3 + (mid `shiftR` 32) + (c1 `shiftL` 32) + c2"
       , "  in (m1, m0)"
       , "loop21 :: Word64 -> Word64 -> Word64 -> Word64 -> Word64 -> Word64 -> Word64"
       , "  -> (Word64, Word64, Word64, Word64)"
-      , "loop21 i a0 a1 r0 r1 r2 r3"
+      , "loop21 !i !a0 !a1 !r0 !r1 !r2 !r3"
       , "  | i == 2000000 = (r3, r2, r1, r0)"
       , "  | otherwise ="
-      , "      let (m1, m0) = mul21 a0 1442695040888963407"
-      , "          (n1, n0) = mul21 a1 3242171522198986857"
+      , "      let !(m1, m0) = mul21 a0 1442695040888963407"
+      , "          !(n1, n0) = mul21 a1 3242171522198986857"
       , "      in loop21 (i + 1) (a0 + 1) a1 (r0 + m0) (r1 + m1) (r2 + n0) (r3 + n1)"
       , "pad21 :: String -> String"
       , "pad21 s = replicate (16 - length s) '0' ++ s"
