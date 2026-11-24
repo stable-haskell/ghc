@@ -3352,12 +3352,16 @@ public final class BigNatOps {
   static long[] mulLimbsSchoolbook(long[] a, int alen, long[] b, int blen) {
     long[] acc = new long[alen + blen];
     for (int i = 0; i < alen; i++) {
+      // Hoist the row operand out of the inner loop: one load of a[i]
+      // per row instead of two per cell (the column operand likewise).
+      final long ai = a[i];
       long carry = 0;
       long carryTop = 0;
       int k = i;
       for (int j = 0; j < blen; j++, k++) {
-        long pLo = a[i] * b[j];
-        long pHi = Math.unsignedMultiplyHigh(a[i], b[j]);
+        final long bj = b[j];
+        long pLo = ai * bj;
+        long pHi = Math.unsignedMultiplyHigh(ai, bj);
         long s = acc[k] + pLo;
         long c = Long.compareUnsigned(s, acc[k]) < 0 ? 1L : 0L;
         s += carry;
@@ -5419,9 +5423,11 @@ public final class BigNatOps {
    * side exceeds {@link #GCD_LIMB_CAP} (caller falls back to BigInteger).
    * Zero inputs yield the other side trimmed (gcd(0,0) is empty). The
    * working buffers are reused across steps ({@link #subLimbsInPlace},
-   * {@link #shrLimbsInPlace}: zero allocation per step); at most two
-   * limbs per side short-circuit through the register-only Lehmer
-   * basecase ({@link #gcdLehmer2}).
+   * {@link #stripInPlace}: zero allocation per step); unequal trimmed
+   * lengths decide the larger side with no comparison scan, and equal
+   * lengths compare top-down (usually one limb) before a single in-place
+   * subtract-and-strip. At most two limbs per side short-circuit through
+   * the register-only Lehmer basecase ({@link #gcdLehmer2}).
    */
   static long[] gcdLimbsPure(long[] a, int an, long[] b, int bn) {
     while (an > 0 && a[an - 1] == 0L) {
@@ -5446,8 +5452,8 @@ public final class BigNatOps {
     int tzU = ctzLimbs(u, ulen);
     int tzV = ctzLimbs(v, vlen);
     int shift = Math.min(tzU, tzV);
-    ulen = shrLimbsInPlace(u, ulen, tzU);
-    vlen = shrLimbsInPlace(v, vlen, tzV);
+    ulen = stripInPlace(u, ulen);
+    vlen = stripInPlace(v, vlen);
     // Both odd now (or empty only if input was zero, handled above).
     // Lehmer basecase: at most two limbs per side reduce by the
     // register-only 64-bit-quotient Euclid below (no per-step arrays).
@@ -5472,18 +5478,34 @@ public final class BigNatOps {
         long[] g = gcdLehmer2(ulen > 1 ? u[1] : 0L, u[0], vlen > 1 ? v[1] : 0L, v[0]);
         return shlTrimmed(g, g.length, shift);
       }
-      int cmp = compareLimbs(u, ulen, v, vlen);
-      if (cmp == 0) {
-        return shlTrimmed(u, ulen, shift);
-      }
-      if (cmp > 0) {
-        // u = (u - v) stripped, in place (working buffers reused: zero
-        // allocation per step; only the final shifted copy allocates).
+      if (ulen > vlen) {
+        // Trimmed lengths decide the larger side directly
+        // (u >= 2^(64*vlen) > v): one subtract, no comparison scan.
+        // Working buffers reused in place: zero allocation per step;
+        // only the final shifted copy allocates.
         ulen = subLimbsInPlace(u, ulen, v, vlen);
-        ulen = shrLimbsInPlace(u, ulen, ctzLimbs(u, ulen));
-      } else {
+        ulen = stripInPlace(u, ulen);
+      } else if (vlen > ulen) {
         vlen = subLimbsInPlace(v, vlen, u, ulen);
-        vlen = shrLimbsInPlace(v, vlen, ctzLimbs(v, vlen));
+        vlen = stripInPlace(v, vlen);
+      } else {
+        // Equal lengths: compare first (the top limb almost always
+        // decides after a single unsigned compare), then subtract and
+        // strip the larger side in place. Fusing the subtract into the
+        // compare was measured slower here: the losing side would need
+        // a second full pass (negate) half the time, while the compare
+        // usually exits after one limb.
+        int cmp = compareLimbs(u, ulen, v, vlen);
+        if (cmp == 0) {
+          return shlTrimmed(u, ulen, shift);
+        }
+        if (cmp > 0) {
+          ulen = subLimbsInPlace(u, ulen, v, vlen);
+          ulen = stripInPlace(u, ulen);
+        } else {
+          vlen = subLimbsInPlace(v, vlen, u, ulen);
+          vlen = stripInPlace(v, vlen);
+        }
       }
     }
   }
@@ -5560,22 +5582,32 @@ public final class BigNatOps {
   }
 
   /**
-   * Logical right shift of {@code a[0..n)} by {@code shift} bits in
-   * place (compacts toward index 0); answers the trimmed length (shifts
-   * at or past the bit length answer zero). Same layout as
+   * Strip factors of two from {@code a[0..n)} in place: the trailing-zero
+   * limb scan and the compensating right shift fuse into one method, so a
+   * strip costs one zero-limb scan plus one compacting pass instead of a
+   * {@code ctz} scan followed by a separate shift scan. Answers the
+   * trimmed length (zero stays zero). Same shift layout as
    * {@link #shrLimbsCopy} without the fresh array.
    */
-  private static int shrLimbsInPlace(long[] a, int n, int shift) {
-    int wordShift = shift >>> 6;
-    int bitShift = shift & 63;
-    if (wordShift >= n) {
+  private static int stripInPlace(long[] a, int n) {
+    int wordShift = 0;
+    while (wordShift < n && a[wordShift] == 0L) {
+      wordShift++;
+    }
+    if (wordShift == n) {
       return 0;
+    }
+    int bitShift = Long.numberOfTrailingZeros(a[wordShift]);
+    if (bitShift == 0 && wordShift == 0) {
+      int eff = n;
+      while (eff > 0 && a[eff - 1] == 0L) {
+        eff--;
+      }
+      return eff;
     }
     int rn = n - wordShift;
     if (bitShift == 0) {
-      if (wordShift != 0) {
-        System.arraycopy(a, wordShift, a, 0, rn);
-      }
+      System.arraycopy(a, wordShift, a, 0, rn);
     } else {
       for (int i = 0; i < rn; i++) {
         long lo = a[i + wordShift] >>> bitShift;
