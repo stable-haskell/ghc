@@ -3984,6 +3984,9 @@ def render_markdown(history: dict) -> str:
             "",
         ]
     out += ["", "## Longitudinal trend (log10 geomean)", "", mermaid_trend_chart(snapshots), ""]
+    kpi_md = render_nofib_speed_kpi_markdown(snapshots)
+    if kpi_md:
+        out += [kpi_md, ""]
     per_wave_md = render_per_wave_markdown(snapshots)
     if per_wave_md:
         out += [per_wave_md, ""]
@@ -4428,6 +4431,9 @@ def svg_trend(snapshots: list[dict], width: int = 880,
     nums = [v for v in warm + cold if isinstance(v, (int, float)) and v > 0]
     for _, _, _, _, vals in mb_series:
         nums.extend(v for v in vals if isinstance(v, float) and v > 0)
+    nofib_series = _nofib_trend_series(snapshots)
+    for _, _, _, _, _, vals in nofib_series:
+        nums.extend(v for v in vals if isinstance(v, float) and v > 0)
     if not nums:
         return "<svg><text>No paired data</text></svg>"
     # Visible display strings: ultra-short wave labels, truncated to a
@@ -4621,6 +4627,36 @@ def svg_trend(snapshots: list[dict], width: int = 880,
                 f'fill="{color}">'
                 f"<title>{xml_escape(label)}: {fmt_ratio(v)} "
                 f"({xml_escape(cells_txt)} benchmarks)</title></circle>"
+            )
+        parts.append("</g>")
+    for slot, family, label, speed, dashed, values in nofib_series:
+        color = _STRAT_SPEED_COLORS[speed]
+        dash_attr = ' stroke-dasharray="6,4"' if dashed else ""
+        indexed = [(i, v) for i, v in enumerate(values) if isinstance(v, float)]
+        runs: list[list[tuple[int, float]]] = []
+        for i, v in indexed:
+            if runs and i == runs[-1][-1][0] + 1:
+                runs[-1].append((i, v))
+            else:
+                runs.append([(i, v)])
+        parts.append(
+            f'<g data-backend="{xml_escape(slot)}" '
+            f'data-family="{xml_escape(family)}">'
+        )
+        for run in runs:
+            if len(run) >= 2:
+                path = "M" + " L".join(
+                    f"{x_of(i, n):.1f},{y_of(v):.1f}" for i, v in run
+                )
+                parts.append(
+                    f'<path d="{path}" fill="none" stroke="{color}" '
+                    f'stroke-width="1.6"{dash_attr}/>'
+                )
+        for i, v in indexed:
+            parts.append(
+                f'<circle cx="{x_of(i, n):.1f}" cy="{y_of(v):.1f}" r="3" '
+                f'fill="{color}">'
+                f"<title>{xml_escape(label)}: {fmt_ratio(v)}</title></circle>"
             )
         parts.append("</g>")
     y_lab = base_y + 10
@@ -5232,9 +5268,13 @@ def per_wave_rows(snapshots: list[dict]) -> list[dict]:
     """
     shorts = snapshot_short_labels(snapshots)
     rows: list[dict] = []
-    for snap, short in zip(snapshots, shorts):
+    for idx, (snap, short) in enumerate(zip(snapshots, shorts)):
         summary = snap.get("suite_summary") or {}
         nofib = snap.get("nofib_summary") or {}
+        norm_value, norm_source, norm_current = nofib_speed_slot_value(
+            snapshots, idx, "nofib_norm_summary")
+        slow_value, slow_source, slow_current = nofib_speed_slot_value(
+            snapshots, idx, "nofib_slow_summary")
         rows.append({
             "wave": short,
             "id": str(snap.get("id", "")),
@@ -5242,10 +5282,55 @@ def per_wave_rows(snapshots: list[dict]) -> list[dict]:
             "warm_geomean": summary.get("geomean_warm_ratio"),
             "cold_geomean": summary.get("geomean_cold_ratio"),
             "nofib_geomean": nofib.get("geomean_ratio"),
+            "nofib_norm_geomean": norm_value,
+            "nofib_norm_source": norm_source,
+            "nofib_norm_current": norm_current,
+            "nofib_slow_geomean": slow_value,
+            "nofib_slow_source": slow_source,
+            "nofib_slow_current": slow_current,
             "summary": wave_summary_for_label(
                 short, fallback_label=str(snap.get("label", ""))),
         })
     return rows
+
+
+def _nofib_wave_cell_md(
+    value: object, source_id: str | None, is_current: bool,
+) -> str:
+    """Per-wave NoFib speed cell: current geomean or ``last:`` fallback."""
+    ratio = (
+        float(value)
+        if (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+        else None
+    )
+    if ratio is None:
+        return "n/a"
+    if is_current:
+        return fmt_ratio(ratio)
+    short = short_wave_label(str(source_id)) if source_id else "?"
+    return f"{fmt_ratio(ratio)} (last: `{short}`)"
+
+
+def _nofib_wave_cell_html(
+    value: object, source_id: str | None, is_current: bool,
+) -> str:
+    """Per-wave NoFib speed cell HTML (current geomean or ``last:`` fallback)."""
+    ratio = (
+        float(value)
+        if (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+        else None
+    )
+    if ratio is None:
+        return "<td class='num'>n/a</td>"
+    if is_current:
+        return f"<td class='num'>{fmt_ratio(ratio)}</td>"
+    short = short_wave_label(str(source_id)) if source_id else "?"
+    return (
+        f"<td class='num'>{fmt_ratio(ratio)} "
+        f"(last: <code>{xml_escape(short)}</code>)</td>"
+    )
 
 
 def render_per_wave_markdown(snapshots: list[dict]) -> str:
@@ -5264,8 +5349,8 @@ def render_per_wave_markdown(snapshots: list[dict]) -> str:
         "wave's ingested warm/cold/NoFib geomeans._",
         "",
         "| Wave | Commit | Warm geomean | Cold geomean | NoFib geomean | "
-        "Optimizations |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "NoFib norm | NoFib slow | Optimizations |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
         lines.append(
@@ -5273,6 +5358,8 @@ def render_per_wave_markdown(snapshots: list[dict]) -> str:
             f"{fmt_ratio(row['warm_geomean'])} | "
             f"{fmt_ratio(row['cold_geomean'])} | "
             f"{fmt_ratio(row['nofib_geomean'])} | "
+            f"{_nofib_wave_cell_md(row.get('nofib_norm_geomean'), row.get('nofib_norm_source'), bool(row.get('nofib_norm_current')))} | "
+            f"{_nofib_wave_cell_md(row.get('nofib_slow_geomean'), row.get('nofib_slow_source'), bool(row.get('nofib_slow_current')))} | "
             f"{format_inline_markdown(row['summary'])} |"
         )
     lines += [
@@ -5297,6 +5384,8 @@ def render_per_wave_html(snapshots: list[dict]) -> str:
         f"<td class='num'>{fmt_ratio(r['warm_geomean'])}</td>"
         f"<td class='num'>{fmt_ratio(r['cold_geomean'])}</td>"
         f"<td class='num'>{fmt_ratio(r['nofib_geomean'])}</td>"
+        f"{_nofib_wave_cell_html(r.get('nofib_norm_geomean'), r.get('nofib_norm_source'), bool(r.get('nofib_norm_current')))}"
+        f"{_nofib_wave_cell_html(r.get('nofib_slow_geomean'), r.get('nofib_slow_source'), bool(r.get('nofib_slow_current')))}"
         f"<td style='text-align:left'>{format_inline_html(r['summary'])}</td>"
         "</tr>"
         for r in rows
@@ -5306,10 +5395,13 @@ def render_per_wave_html(snapshots: list[dict]) -> str:
         f"<summary>Per-wave optimizations ({len(rows)} waves)</summary>"
         "<h2>Per-wave optimizations</h2>"
         '<p class="legend">High-level compiler &amp; RTS optimizations per '
-        "wave, with that wave's ingested warm/cold/NoFib geomeans. "
+        "wave, with that wave's ingested warm/cold/NoFib geomeans "
+        "(norm/slow fall back to the latest earlier value when the wave "
+        "did not ingest that speed). "
         "Full snapshot ids and commits stay in the Snapshots table above.</p>"
         "<table><tr><th>Wave</th><th>Commit</th><th>Warm geomean</th>"
         "<th>Cold geomean</th><th>NoFib geomean</th>"
+        "<th>NoFib norm</th><th>NoFib slow</th>"
         "<th style='text-align:left'>Optimizations</th></tr>"
         f"{cells}</table>"
         "</details>"
@@ -5576,6 +5668,219 @@ _STRAT_SPEED_COLORS: dict[str, str] = {
     "slow": "#b45309",
 }
 
+# Chart 1 (longitudinal trend) NoFib speed series. Temurin speeds render
+# solid, GraalVM speeds dashed; colors match the stratified chart so the
+# same speed reads identically in both places. Series with no populated
+# slot anywhere are skipped, so fast-only histories render byte-identically.
+_NOFIB_TREND_SPEEDS: tuple[tuple[str, str, str, str, bool], ...] = (
+    ("nofib_summary", "nofib", "NoFib fast (Temurin)", "fast", False),
+    ("nofib_norm_summary", "nofib", "NoFib norm (Temurin)", "norm", False),
+    ("nofib_slow_summary", "nofib", "NoFib slow (Temurin)", "slow", False),
+    ("graal_nofib_summary", "nofib", "NoFib fast (GraalVM)", "fast", True),
+    ("graal_nofib_norm_summary", "nofib",
+     "NoFib norm (GraalVM)", "norm", True),
+    ("graal_nofib_slow_summary", "nofib",
+     "NoFib slow (GraalVM)", "slow", True),
+)
+
+
+def nofib_speed_slot_value(
+    snapshots: list[dict], idx: int, slot: str,
+) -> tuple[float | None, str | None, bool]:
+    """``(geomean, source snapshot id, is_current)`` for a NoFib speed slot.
+
+    Scans backwards from ``snapshots[idx]`` so a snapshot that has not
+    ingested ``slot`` yet falls back to the latest non-null historical
+    value instead of rendering blank. ``(None, None, False)`` when no
+    snapshot at or before ``idx`` ever populated the slot.
+    """
+    if not snapshots or idx < 0:
+        return None, None, False
+    idx = min(idx, len(snapshots) - 1)
+    current = snapshots[idx].get(slot) if isinstance(
+        snapshots[idx], dict) else None
+    current_geo = (
+        current.get("geomean_ratio")
+        if isinstance(current, dict) else None
+    )
+    if (isinstance(current_geo, (int, float))
+            and not isinstance(current_geo, bool)
+            and math.isfinite(current_geo) and current_geo > 0):
+        snap_id = snapshots[idx].get("id")
+        return float(current_geo), str(snap_id) if snap_id is not None else None, True
+    for snap in reversed(snapshots[:idx]):
+        if not isinstance(snap, dict):
+            continue
+        summary = snap.get(slot)
+        geo = summary.get("geomean_ratio") if isinstance(
+            summary, dict) else None
+        if (isinstance(geo, (int, float)) and not isinstance(geo, bool)
+                and math.isfinite(geo) and geo > 0):
+            snap_id = snap.get("id")
+            return float(geo), str(snap_id) if snap_id is not None else None, False
+    return None, None, False
+
+
+def nofib_speed_kpi_rows(snapshots: list[dict]) -> list[dict]:
+    """Six ``(runtime x speed)`` rows anchored on the latest snapshot.
+
+    Every row carries the latest snapshot's geomean when present, else the
+    latest non-null historical value (``is_current=False``) or ``None``
+    when the speed was never ingested. Callers render ``[]`` as nothing so
+    NoFib-free histories stay byte-identical.
+    """
+    if not snapshots:
+        return []
+    idx = len(snapshots) - 1
+    rows: list[dict] = []
+    for speed, slot in _STRAT_TEMURIN_SPEEDS:
+        value, source_id, is_current = nofib_speed_slot_value(
+            snapshots, idx, slot)
+        rows.append({
+            "runtime": "Temurin", "speed": speed, "slot": slot,
+            "value": value, "source_id": source_id,
+            "is_current": is_current,
+        })
+    for speed, slot in _STRAT_GRAAL_SPEEDS:
+        value, source_id, is_current = nofib_speed_slot_value(
+            snapshots, idx, slot)
+        rows.append({
+            "runtime": "GraalVM", "speed": speed, "slot": slot,
+            "value": value, "source_id": source_id,
+            "is_current": is_current,
+        })
+    if not any(r["value"] is not None for r in rows):
+        return []
+    return rows
+
+
+def _nofib_speed_source_md(row: dict, latest_id: object) -> str:
+    value = row.get("value")
+    if value is None:
+        return "— (never run)"
+    source_id = row.get("source_id")
+    if row.get("is_current"):
+        return f"`{source_id}` (current)"
+    short = short_wave_label(
+        str(source_id)) if source_id is not None else "?"
+    return f"last: {fmt_ratio(value)} @ `{short}`"
+
+
+def render_nofib_speed_kpi_markdown(snapshots: list[dict]) -> str:
+    """``1b · NoFib speed geomeans`` Markdown KPI strip (``""`` when empty)."""
+    rows = nofib_speed_kpi_rows(snapshots)
+    if not rows:
+        return ""
+    latest_id = snapshots[-1].get("id") if snapshots else None
+    lines = [
+        "## 1b · NoFib speed geomeans (`fast` / `norm` / `slow`)",
+        "",
+        "_NoFib geomean per input-size speed on the latest snapshot. "
+        "`last: <val> (<wave>)` falls back to the latest non-null "
+        "historical value when the newest snapshot has not ingested that "
+        "speed yet (e.g. `slow` still awaiting its campaign). "
+        "`fast` is the canonical longitudinal slot._",
+        "",
+        "| Runtime | Speed | Geomean | Source |",
+        "| --- | --- | --- | --- |",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['runtime']} | `{row['speed']}` | "
+            f"{fmt_ratio(row['value'])} | "
+            f"{_nofib_speed_source_md(row, latest_id)} |"
+        )
+    lines += [""]
+    return "\n".join(lines)
+
+
+def render_nofib_speed_kpi_html(snapshots: list[dict]) -> str:
+    """``1b · NoFib speed geomeans`` HTML KPI strip (``""`` when empty)."""
+    rows = nofib_speed_kpi_rows(snapshots)
+    if not rows:
+        return ""
+    pills = []
+    for row in rows:
+        if row["value"] is None:
+            pill_text = (f"{row['runtime']} {row['speed']}: "
+                         "— (never run)")
+        elif row["is_current"]:
+            pill_text = (f"{row['runtime']} {row['speed']}: "
+                         f"{fmt_ratio(row['value'])}")
+        else:
+            source_id = row.get("source_id")
+            short = short_wave_label(
+                str(source_id)) if source_id is not None else "?"
+            pill_text = (f"{row['runtime']} {row['speed']}: last "
+                         f"{fmt_ratio(row['value'])} @ {short}")
+        pills.append(
+            '<span style="display:inline-block;padding:2px 10px;'
+            "border-radius:9999px;background:#f3f4f6;"
+            "border:1px solid #e5e7eb;font-weight:600;font-size:0.82rem;"
+            f'margin:2px 4px 2px 0">{xml_escape(pill_text)}</span>'
+        )
+    body = "".join(
+        "<tr>"
+        f"<td>{xml_escape(str(row['runtime']))}</td>"
+        f"<td><code>{xml_escape(str(row['speed']))}</code></td>"
+        f"<td class='num'>{fmt_ratio(row['value'])}</td>"
+        f"<td style='text-align:left'>{xml_escape(_nofib_speed_source_md(row, snapshots[-1].get('id') if snapshots else None))}</td>"
+        "</tr>"
+        for row in rows
+    )
+    return (
+        "<h2>1b · NoFib speed geomeans (fast / norm / slow)</h2>"
+        "<p>NoFib geomean per input-size speed on the latest snapshot; "
+        "<code>last:</code> falls back to the latest non-null historical "
+        "value when the newest snapshot has not ingested that speed yet.</p>"
+        f"<p>{''.join(pills)}</p>"
+        "<table><tr><th>Runtime</th><th>Speed</th><th>Geomean</th>"
+        "<th style='text-align:left'>Source</th></tr>"
+        f"{body}</table>"
+    )
+
+
+def _nofib_trend_series(
+    snapshots: list[dict],
+) -> list[tuple[str, str, str, str, bool, list[float | None]]]:
+    """NoFib speed series with at least one populated point (Chart 1)."""
+    out: list[tuple[str, str, str, str, bool, list[float | None]]] = []
+    for slot, family, label, speed, dashed in _NOFIB_TREND_SPEEDS:
+        values: list[float | None] = []
+        for snap in snapshots:
+            summary = snap.get(slot) if isinstance(snap, dict) else None
+            geo = summary.get("geomean_ratio") if isinstance(
+                summary, dict) else None
+            values.append(
+                float(geo)
+                if (isinstance(geo, (int, float))
+                    and not isinstance(geo, bool)
+                    and math.isfinite(geo) and geo > 0)
+                else None
+            )
+        if any(v is not None for v in values):
+            out.append((slot, family, label, speed, dashed, values))
+    return out
+
+
+def _nofib_trend_legend_swatches_html(snapshots: list[dict]) -> str:
+    """Legend swatches for Chart 1 NoFib speed series (``""`` when none)."""
+    series = _nofib_trend_series(snapshots)
+    if not series:
+        return ""
+    bits = []
+    for _, _, label, speed, dashed, _ in series:
+        color = _STRAT_SPEED_COLORS[speed]
+        style = (
+            f"background:{color}" if not dashed
+            else f"border:2px dashed {color};background:#fff"
+        )
+        bits.append(
+            f'<span class="swatch" style="{style}"></span>'
+            f"{xml_escape(label)}"
+        )
+    return " · " + "".join(bits)
+
 
 def _strat_summary_present(summary: object) -> bool:
     """True when a NoFib speed slot carries renderable data."""
@@ -5720,12 +6025,32 @@ def _strat_summary_row_md(
     )
 
 
+def _strat_fallback_summary_row_md(
+    snapshots: list[dict], speed: str, runtime: str, slot: str,
+) -> str:
+    """One fallback ``Speed | Runtime | ...`` Markdown row (slot not ingested).
+
+    Shows the latest earlier value (``last: <val> @ <wave>``) instead of a
+    bare ``—`` so a missing `slow` ingest stays visibly surfaced.
+    """
+    value, source_id, _ = nofib_speed_slot_value(
+        snapshots, len(snapshots) - 1, slot)
+    if value is None:
+        geo_cell = "— (never run)"
+    else:
+        short = short_wave_label(str(source_id))
+        geo_cell = f"last: {fmt_ratio(value)} @ `{short}`"
+    return (
+        f"| `{speed}` | {runtime} | — | {geo_cell} | — | — | — | — | — | — |"
+    )
+
+
 def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
     """``NoFib Stratified by Speed`` Markdown section (``""`` when fast-only)."""
     strat_snaps = _stratified_snapshots(snapshots)
     if not strat_snaps:
         return ""
-    latest = strat_snaps[-1]
+    latest = snapshots[-1]
     temurin, graal = _snapshot_stratified_summaries(latest)
     lines = [
         "## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)",
@@ -5733,10 +6058,12 @@ def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
         "_Temurin and GraalVM NoFib geomeans stratified by input-size "
         "speed. `fast` is the canonical longitudinal slot; `norm` / "
         "`slow` grow input sizes to cancel cold-start effects (marginal "
-        "`ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling._",
+        "`ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling. Speeds missing "
+        "on the latest snapshot show the latest earlier value (`last:`) or "
+        "an explicit never-run note._",
         "",
         "### Speed-stratified summary "
-        f"(latest stratified snapshot: `{latest.get('id')}`)",
+        f"(latest snapshot: `{latest.get('id')}`)",
         "",
         "| Speed | Runtime | Passed / Total | Geomean | log10 | "
         "p10 / p50 / p90 | imaginary | real | shootout | spectral |",
@@ -5746,9 +6073,17 @@ def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
         if speed in temurin:
             lines.append(_strat_summary_row_md(
                 speed, "Temurin", temurin[speed]))
+        else:
+            lines.append(_strat_fallback_summary_row_md(
+                snapshots, speed, "Temurin",
+                _NOFIB_SPEED_SLOTS[("temurin", speed)]))
         if speed in graal:
             lines.append(_strat_summary_row_md(
                 speed, "GraalVM", graal[speed]))
+        else:
+            lines.append(_strat_fallback_summary_row_md(
+                snapshots, speed, "GraalVM",
+                _NOFIB_SPEED_SLOTS[("graal", speed)]))
     lines += [
         "",
         "### Longitudinal speed-stratified history",
@@ -5757,7 +6092,7 @@ def render_nofib_stratified_markdown(snapshots: list[dict]) -> str:
         "Graal fast | Graal norm | Graal slow |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    for snap in strat_snaps:
+    for snap in snapshots:
         snap_temurin, snap_graal = _snapshot_stratified_summaries(snap)
         lines.append(
             f"| `{snap.get('id')}` | `{snap.get('commit')}` | "
@@ -6009,23 +6344,58 @@ def svg_nofib_stratified(
     return "".join(parts) + legend
 
 
+def _strat_slot_fallback(
+    snapshots: list[dict], latest_idx: int, slot: str,
+) -> tuple[float | None, str | None]:
+    """``(geomean, source snapshot id)`` for a missing stratified slot."""
+    value, source_id, is_current = nofib_speed_slot_value(
+        snapshots, latest_idx, slot)
+    if value is None or is_current:
+        return None, None
+    return value, source_id
+
+
+# Display runtime name -> NoFib slot family key.
+_STRAT_RUNTIME_FAMILY: dict[str, str] = {
+    "Temurin": "temurin",
+    "GraalVM": "graal",
+}
+
+
 def _strat_pills_html(
+    snapshots: list[dict],
     temurin: dict[str, dict], graal: dict[str, dict],
 ) -> str:
-    """KPI pills with per-speed geomeans (Temurin + GraalVM when present)."""
+    """KPI pills with per-speed geomeans (fallback when not yet ingested).
+
+    Every ``(runtime, speed)`` pair renders a pill: the latest snapshot's
+    geomean when present, else ``last: <val> @ <wave>`` from the newest
+    earlier snapshot, else an explicit never-run pill.
+    """
+    latest_idx = len(snapshots) - 1 if snapshots else 0
     pills = []
     for speed in ("fast", "norm", "slow"):
         for runtime, summaries in (("Temurin", temurin), ("GraalVM", graal)):
             summary = summaries.get(speed)
-            if summary is None:
-                continue
-            geo = summary.get("geomean_ratio")
+            if summary is not None:
+                text = (f"{runtime} {speed}: "
+                        f"{fmt_ratio(summary.get('geomean_ratio'))}")
+            else:
+                slot = _NOFIB_SPEED_SLOTS.get(
+                    (_STRAT_RUNTIME_FAMILY[runtime], speed), "")
+                value, source_id = _strat_slot_fallback(
+                    snapshots, latest_idx, slot)
+                if value is None:
+                    text = f"{runtime} {speed}: — (never run)"
+                else:
+                    short = short_wave_label(str(source_id))
+                    text = (f"{runtime} {speed}: last "
+                            f"{fmt_ratio(value)} @ {short}")
             pills.append(
                 '<span style="display:inline-block;padding:2px 10px;'
                 "border-radius:9999px;background:#f3f4f6;"
                 "border:1px solid #e5e7eb;font-weight:600;font-size:0.82rem;"
-                f'margin:2px 4px 2px 0">{xml_escape(runtime)} '
-                f"{xml_escape(speed)}: {fmt_ratio(geo)}</span>"
+                f'margin:2px 4px 2px 0">{xml_escape(text)}</span>'
             )
     if not pills:
         return ""
@@ -6033,34 +6403,65 @@ def _strat_pills_html(
 
 
 def _strat_summary_rows_html(
+    snapshots: list[dict],
     temurin: dict[str, dict], graal: dict[str, dict],
 ) -> str:
-    """HTML rows for the speed-stratified summary table."""
+    """HTML rows for the speed-stratified summary table.
+
+    All six ``(runtime, speed)`` rows always render: the latest snapshot's
+    summary when present, else a ``last:`` fallback row pointing at the
+    newest earlier snapshot (or an explicit never-run row).
+    """
+    latest_idx = len(snapshots) - 1 if snapshots else 0
     rows = []
     for speed in ("fast", "norm", "slow"):
         for runtime, summaries in (("Temurin", temurin), ("GraalVM", graal)):
             summary = summaries.get(speed)
-            if summary is None:
+            if summary is not None:
+                cats = summary.get("category_geomeans") or {}
+                p10 = summary.get("p10_ratio")
+                p50 = summary.get("p50_ratio")
+                p90 = summary.get("p90_ratio")
+                rows.append(
+                    "<tr>"
+                    f"<td><code>{xml_escape(speed)}</code></td>"
+                    f"<td>{xml_escape(runtime)}</td>"
+                    f"<td class='num'>{summary.get('passed')}/"
+                    f"{summary.get('total')}</td>"
+                    f"<td class='num'>{fmt_ratio(summary.get('geomean_ratio'))}</td>"
+                    f"<td class='num'>{fmt_log10(summary.get('log10_geomean_ratio'))}</td>"
+                    f"<td class='num'>{fmt_ratio(p10)} / {fmt_ratio(p50)} / "
+                    f"{fmt_ratio(p90)}</td>"
+                    + "".join(
+                        f"<td class='num'>{fmt_ratio(cats.get(cat))}</td>"
+                        for cat in ("imaginary", "real", "shootout", "spectral")
+                    )
+                    + "</tr>"
+                )
                 continue
-            cats = summary.get("category_geomeans") or {}
-            p10 = summary.get("p10_ratio")
-            p50 = summary.get("p50_ratio")
-            p90 = summary.get("p90_ratio")
+            slot = _NOFIB_SPEED_SLOTS.get(
+                (_STRAT_RUNTIME_FAMILY[runtime], speed), "")
+            value, source_id = _strat_slot_fallback(
+                snapshots, latest_idx, slot)
+            if value is None:
+                geo_cell = "— (never run)"
+            else:
+                short = short_wave_label(str(source_id))
+                geo_cell = (f"last: {fmt_ratio(value)} @ "
+                            f"<code>{xml_escape(short)}</code>")
             rows.append(
                 "<tr>"
                 f"<td><code>{xml_escape(speed)}</code></td>"
                 f"<td>{xml_escape(runtime)}</td>"
-                f"<td class='num'>{summary.get('passed')}/"
-                f"{summary.get('total')}</td>"
-                f"<td class='num'>{fmt_ratio(summary.get('geomean_ratio'))}</td>"
-                f"<td class='num'>{fmt_log10(summary.get('log10_geomean_ratio'))}</td>"
-                f"<td class='num'>{fmt_ratio(p10)} / {fmt_ratio(p50)} / "
-                f"{fmt_ratio(p90)}</td>"
-                + "".join(
-                    f"<td class='num'>{fmt_ratio(cats.get(cat))}</td>"
-                    for cat in ("imaginary", "real", "shootout", "spectral")
-                )
-                + "</tr>"
+                "<td class='num'>—</td>"
+                f"<td class='num'>{geo_cell}</td>"
+                "<td class='num'>—</td>"
+                "<td class='num'>—</td>"
+                "<td class='num'>—</td>"
+                "<td class='num'>—</td>"
+                "<td class='num'>—</td>"
+                "<td class='num'>—</td>"
+                "</tr>"
             )
     return "".join(rows)
 
@@ -6135,7 +6536,7 @@ def render_nofib_stratified_html(snapshots: list[dict]) -> str:
     strat_snaps = _stratified_snapshots(snapshots)
     if not strat_snaps:
         return ""
-    latest = strat_snaps[-1]
+    latest = snapshots[-1]
     temurin, graal = _snapshot_stratified_summaries(latest)
     parts = [
         "<h2>4b · NoFib speed stratification (fast / norm / slow)</h2>",
@@ -6143,13 +6544,16 @@ def render_nofib_stratified_html(snapshots: list[dict]) -> str:
         "speed. <code>fast</code> is the canonical longitudinal slot; "
         "<code>norm</code> / <code>slow</code> grow input sizes to cancel "
         "cold-start effects (marginal <code>ΔJVM/ΔNat</code>) and expose "
-        "superlinear RTS/GC scaling.</p>",
-        _strat_pills_html(temurin, graal),
+        "superlinear RTS/GC scaling. Rows missing on the latest snapshot "
+        "show the latest earlier value (<code>last:</code>) or an explicit "
+        "never-run note.</p>",
+        _strat_pills_html(snapshots, temurin, graal),
         svg_nofib_stratified(temurin, graal),
         "<table><tr><th>Speed</th><th>Runtime</th><th>Passed/Total</th>"
         "<th>Geomean</th><th>log10</th><th>p10 / p50 / p90</th>"
         "<th>imaginary</th><th>real</th><th>shootout</th>"
-        f"<th>spectral</th></tr>{_strat_summary_rows_html(temurin, graal)}"
+        f"<th>spectral</th></tr>"
+        f"{_strat_summary_rows_html(snapshots, temurin, graal)}"
         "</table>",
     ]
     speeds_present = [s for s in ("fast", "norm", "slow") if s in temurin]
@@ -7040,6 +7444,7 @@ def render_html(history: dict) -> str:
     snapshots = history.get("snapshots", [])
     pills_html = render_multibackend_filter_pills_html(history)
     extra_swatches = _multibackend_legend_swatches_html(history)
+    nofib_kpi_html = render_nofib_speed_kpi_html(snapshots)
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
@@ -7055,8 +7460,11 @@ def render_html(history: dict) -> str:
         '<p class="legend"><span class="swatch" style="background:#0f766e"></span>'
         "Temurin 25 warm"
         '<span class="swatch" style="background:#6b7280"></span>'
-        f"Temurin 25 cold{extra_swatches} · y-axis: 0x floor, 1x parity (dashed), "
+        f"Temurin 25 cold{extra_swatches}"
+        f"{_nofib_trend_legend_swatches_html(snapshots)} · y-axis: 0x floor, "
+        "1x parity (dashed), "
         "log10 scale above 1x · dashed = cold / log-linear trendline</p>",
+        *([nofib_kpi_html] if nofib_kpi_html else []),
     ]
     prov_items = host_provenance_html_items(snapshots)
     if prov_items:

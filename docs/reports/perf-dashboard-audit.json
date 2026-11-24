@@ -1,0 +1,1808 @@
+{
+  "anomaly_counts": {
+    "by_detector": {
+      "A1": 19,
+      "A2": 102,
+      "A3": 14,
+      "A4": 1,
+      "A5": 13,
+      "A6": 15
+    },
+    "by_severity": {
+      "CRITICAL": 89,
+      "INFO": 3,
+      "WARNING": 72
+    },
+    "total": 164
+  },
+  "audited_at_utc": "2026-11-24T01:27:19Z",
+  "audited_head_commit": "07d4ebf8a89bc75a6102fc2eebaf88ac6a35c7f8",
+  "cadence": {
+    "audit_status": "DUE",
+    "audited_head_commit": null,
+    "cadence_commits": 100,
+    "commits_since_audit": null,
+    "commits_since_snapshot": 21,
+    "head_commit": "07d4ebf8a89bc75a6102fc2eebaf88ac6a35c7f8",
+    "latest_snapshot_commit": "23258282e",
+    "latest_snapshot_id": "2026-11-24-post-wave37-darwin4",
+    "snapshot_status": "FRESH"
+  },
+  "findings": [
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bignum-arith-show:arith",
+      "detector": "A1",
+      "message": "bignum-arith-show:arith llvm_phaseb cold ratio 0.015547x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.015546515403611377,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bignum-arith-show:arith",
+      "detector": "A1",
+      "message": "bignum-arith-show:arith llvm_phaseb warm ratio 0.010929x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.010928773677404193,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bignum-arith-show:show",
+      "detector": "A1",
+      "message": "bignum-arith-show:show llvm_phaseb cold ratio 0.014285x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.014285437231293243,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bignum-arith-show:show",
+      "detector": "A1",
+      "message": "bignum-arith-show:show llvm_phaseb warm ratio 0.007067x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.007067457786676499,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "bytestring-builder-binary:default",
+      "detector": "A1",
+      "message": "bytestring-builder-binary:default wasmgc_wasmtime47 cold ratio 0.001175x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.001174712797945852,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "bytestring-builder-binary:default",
+      "detector": "A1",
+      "message": "bytestring-builder-binary:default wasmgc_wasmtime47 warm ratio 0.000074x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 7.387079462181058e-05,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "clr_net10",
+      "cell": "carry-overflow:default",
+      "detector": "A1",
+      "message": "carry-overflow:default clr_net10 warm ratio 0.014647x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.01464724732914861,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "carry-overflow:default",
+      "detector": "A1",
+      "message": "carry-overflow:default llvm_phaseb cold ratio 0.013680x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.013679727474707047,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "carry-overflow:default",
+      "detector": "A1",
+      "message": "carry-overflow:default llvm_phaseb warm ratio 0.005731x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.005731080970647064,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "carry-overflow:default",
+      "detector": "A1",
+      "message": "carry-overflow:default wasmgc_wasmtime47 cold ratio 0.016312x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.016311781013890622,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "carry-overflow:default",
+      "detector": "A1",
+      "message": "carry-overflow:default wasmgc_wasmtime47 warm ratio 0.005755x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.005754681701662686,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "integer-divmod:default",
+      "detector": "A1",
+      "message": "integer-divmod:default llvm_phaseb cold ratio 0.013031x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.013030579021153895,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "integer-divmod:default",
+      "detector": "A1",
+      "message": "integer-divmod:default llvm_phaseb warm ratio 0.005005x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.005005443551320042,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "tail-sum:int64",
+      "detector": "A1",
+      "message": "tail-sum:int64 llvm_phaseb cold ratio 0.018144x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.01814446741704931,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "tail-sum:int64",
+      "detector": "A1",
+      "message": "tail-sum:int64 llvm_phaseb warm ratio 0.016925x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.016925042031901472,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "tail-sum:integer-tail",
+      "detector": "A1",
+      "message": "tail-sum:integer-tail llvm_phaseb cold ratio 0.035763x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.03576257363878545,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "tail-sum:integer-tail",
+      "detector": "A1",
+      "message": "tail-sum:integer-tail llvm_phaseb warm ratio 0.049241x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.0492409760749328,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "thunk-sieve:default",
+      "detector": "A1",
+      "message": "thunk-sieve:default wasmgc_wasmtime47 cold ratio 0.027501x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "cold",
+      "ratio": 0.027500903197534687,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "thunk-sieve:default",
+      "detector": "A1",
+      "message": "thunk-sieve:default wasmgc_wasmtime47 warm ratio 0.002158x < 0.05x: possible handicapped-oracle or DCE artifact",
+      "mode": "warm",
+      "ratio": 0.0021575947563408377,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 441.05911879596255,
+      "cell": "addr-scan-copy:default",
+      "detector": "A2",
+      "drift": 0.06614027407399573,
+      "message": "addr-scan-copy:default llvm_phaseb cold paired native 29.1718 ms vs canonical 441.0591 ms (drift 0.066x)",
+      "mode": "cold",
+      "paired_native_ms": 29.171771,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 441.05911879596255,
+      "cell": "addr-scan-copy:default",
+      "detector": "A2",
+      "drift": 0.059012043716617196,
+      "message": "addr-scan-copy:default wasmgc_wasmtime47 cold paired native 26.0278 ms vs canonical 441.0591 ms (drift 0.059x)",
+      "mode": "cold",
+      "paired_native_ms": 26.0278,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 14.823491552871921,
+      "cell": "addr-scan-copy:default",
+      "detector": "A2",
+      "drift": 0.004209534560561108,
+      "message": "addr-scan-copy:default wasmgc_wasmtime47 warm paired native 0.0624 ms vs canonical 14.8235 ms (drift 0.004x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0624,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.855150900995294,
+      "cell": "atomic-primops-cas:default",
+      "detector": "A2",
+      "drift": 23.92214225137392,
+      "message": "atomic-primops-cas:default llvm_phaseb warm paired native 20.4570 ms vs canonical 0.8552 ms (drift 23.922x)",
+      "mode": "warm",
+      "paired_native_ms": 20.4570415,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.855150900995294,
+      "cell": "atomic-primops-cas:default",
+      "detector": "A2",
+      "drift": 0.05636432113197908,
+      "message": "atomic-primops-cas:default wasmgc_wasmtime47 warm paired native 0.0482 ms vs canonical 0.8552 ms (drift 0.056x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0482,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 64.40905070354928,
+      "cell": "bignum-arith-show:arith",
+      "detector": "A2",
+      "drift": 27.649239851346934,
+      "message": "bignum-arith-show:arith llvm_phaseb cold paired native 1780.8613 ms vs canonical 64.4091 ms (drift 27.649x)",
+      "mode": "cold",
+      "paired_native_ms": 1780.8612915,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.009349013435027692,
+      "cell": "bignum-arith-show:arith",
+      "detector": "A2",
+      "drift": 188960.69796853032,
+      "message": "bignum-arith-show:arith llvm_phaseb warm paired native 1766.5961 ms vs canonical 0.0093 ms (drift 188960.698x)",
+      "mode": "warm",
+      "paired_native_ms": 1766.596104,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.009349013435027692,
+      "cell": "bignum-arith-show:arith",
+      "detector": "A2",
+      "drift": 38.998767360196865,
+      "message": "bignum-arith-show:arith wasmgc_wasmtime47 warm paired native 0.3646 ms vs canonical 0.0093 ms (drift 38.999x)",
+      "mode": "warm",
+      "paired_native_ms": 0.3646,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 55.84857965705595,
+      "cell": "bignum-arith-show:show",
+      "detector": "A2",
+      "drift": 26.00550767662193,
+      "message": "bignum-arith-show:show llvm_phaseb cold paired native 1452.3707 ms vs canonical 55.8486 ms (drift 26.006x)",
+      "mode": "cold",
+      "paired_native_ms": 1452.370667,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.021949421137450385,
+      "cell": "bignum-arith-show:show",
+      "detector": "A2",
+      "drift": 65279.742619510296,
+      "message": "bignum-arith-show:show llvm_phaseb warm paired native 1432.8526 ms vs canonical 0.0219 ms (drift 65279.743x)",
+      "mode": "warm",
+      "paired_native_ms": 1432.8525625,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 550.8594062660378,
+      "cell": "bytearray-compare-copy:copy",
+      "detector": "A2",
+      "drift": 0.05001975764881984,
+      "message": "bytearray-compare-copy:copy llvm_phaseb cold paired native 27.5539 ms vs canonical 550.8594 ms (drift 0.050x)",
+      "mode": "cold",
+      "paired_native_ms": 27.553854,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 550.8594062660378,
+      "cell": "bytearray-compare-copy:copy",
+      "detector": "A2",
+      "drift": 0.044604121706026775,
+      "message": "bytearray-compare-copy:copy wasmgc_wasmtime47 cold paired native 24.5706 ms vs canonical 550.8594 ms (drift 0.045x)",
+      "mode": "cold",
+      "paired_native_ms": 24.5706,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 21.8705882064335,
+      "cell": "bytearray-compare-copy:copy",
+      "detector": "A2",
+      "drift": 0.0038133405106803154,
+      "message": "bytearray-compare-copy:copy wasmgc_wasmtime47 warm paired native 0.0834 ms vs canonical 21.8706 ms (drift 0.004x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0834,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 590.0578496157965,
+      "cell": "bytearray-compare-copy:eq",
+      "detector": "A2",
+      "drift": 0.050495508227541674,
+      "message": "bytearray-compare-copy:eq llvm_phaseb cold paired native 29.7953 ms vs canonical 590.0578 ms (drift 0.050x)",
+      "mode": "cold",
+      "paired_native_ms": 29.795271,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 590.0578496157965,
+      "cell": "bytearray-compare-copy:eq",
+      "detector": "A2",
+      "drift": 0.04235516910125508,
+      "message": "bytearray-compare-copy:eq wasmgc_wasmtime47 cold paired native 24.9920 ms vs canonical 590.0578 ms (drift 0.042x)",
+      "mode": "cold",
+      "paired_native_ms": 24.992,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 21.904445596879526,
+      "cell": "bytearray-compare-copy:eq",
+      "detector": "A2",
+      "drift": 0.004200060649474104,
+      "message": "bytearray-compare-copy:eq wasmgc_wasmtime47 warm paired native 0.0920 ms vs canonical 21.9044 ms (drift 0.004x)",
+      "mode": "warm",
+      "paired_native_ms": 0.092,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 551.0275259013453,
+      "cell": "bytearray-compare-copy:first-diff",
+      "detector": "A2",
+      "drift": 0.048225396646986496,
+      "message": "bytearray-compare-copy:first-diff llvm_phaseb cold paired native 26.5735 ms vs canonical 551.0275 ms (drift 0.048x)",
+      "mode": "cold",
+      "paired_native_ms": 26.573521,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 551.0275259013453,
+      "cell": "bytearray-compare-copy:first-diff",
+      "detector": "A2",
+      "drift": 0.047807775041562015,
+      "message": "bytearray-compare-copy:first-diff wasmgc_wasmtime47 cold paired native 26.3434 ms vs canonical 551.0275 ms (drift 0.048x)",
+      "mode": "cold",
+      "paired_native_ms": 26.3434,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 21.78678162532958,
+      "cell": "bytearray-compare-copy:first-diff",
+      "detector": "A2",
+      "drift": 0.003910628080144955,
+      "message": "bytearray-compare-copy:first-diff wasmgc_wasmtime47 warm paired native 0.0852 ms vs canonical 21.7868 ms (drift 0.004x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0852,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 558.3867039084217,
+      "cell": "bytearray-compare-copy:last-diff",
+      "detector": "A2",
+      "drift": 0.04375510793682333,
+      "message": "bytearray-compare-copy:last-diff llvm_phaseb cold paired native 24.4323 ms vs canonical 558.3867 ms (drift 0.044x)",
+      "mode": "cold",
+      "paired_native_ms": 24.4322705,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 558.3867039084217,
+      "cell": "bytearray-compare-copy:last-diff",
+      "detector": "A2",
+      "drift": 0.047950998497255176,
+      "message": "bytearray-compare-copy:last-diff wasmgc_wasmtime47 cold paired native 26.7752 ms vs canonical 558.3867 ms (drift 0.048x)",
+      "mode": "cold",
+      "paired_native_ms": 26.7752,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 21.911313522439354,
+      "cell": "bytearray-compare-copy:last-diff",
+      "detector": "A2",
+      "drift": 0.004061828603239837,
+      "message": "bytearray-compare-copy:last-diff wasmgc_wasmtime47 warm paired native 0.0890 ms vs canonical 21.9113 ms (drift 0.004x)",
+      "mode": "warm",
+      "paired_native_ms": 0.089,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 279.72263013753485,
+      "cell": "bytestring-builder-binary:default",
+      "detector": "A2",
+      "drift": 0.0981275611719511,
+      "message": "bytestring-builder-binary:default llvm_phaseb cold paired native 27.4485 ms vs canonical 279.7226 ms (drift 0.098x)",
+      "mode": "cold",
+      "paired_native_ms": 27.4484995,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 279.72263013753485,
+      "cell": "bytestring-builder-binary:default",
+      "detector": "A2",
+      "drift": 30.642700577302453,
+      "message": "bytestring-builder-binary:default wasmgc_wasmtime47 cold paired native 8571.4568 ms vs canonical 279.7226 ms (drift 30.643x)",
+      "mode": "cold",
+      "paired_native_ms": 8571.4568,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 7.6984384221952675,
+      "cell": "bytestring-builder-binary:default",
+      "detector": "A2",
+      "drift": 134.13886600985882,
+      "message": "bytestring-builder-binary:default wasmgc_wasmtime47 warm paired native 1032.6598 ms vs canonical 7.6984 ms (drift 134.139x)",
+      "mode": "warm",
+      "paired_native_ms": 1032.6598,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 10.280533893694354,
+      "cell": "carry-overflow:default",
+      "detector": "A2",
+      "drift": 110.32244606436775,
+      "message": "carry-overflow:default llvm_phaseb warm paired native 1134.1736 ms vs canonical 10.2805 ms (drift 110.322x)",
+      "mode": "warm",
+      "paired_native_ms": 1134.173646,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 10.280533893694354,
+      "cell": "carry-overflow:default",
+      "detector": "A2",
+      "drift": 30.51606105714252,
+      "message": "carry-overflow:default wasmgc_wasmtime47 warm paired native 313.7214 ms vs canonical 10.2805 ms (drift 30.516x)",
+      "mode": "warm",
+      "paired_native_ms": 313.7214,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.7504798470642831,
+      "cell": "exception-catch-unwind:async",
+      "detector": "A2",
+      "drift": 27.274799689919845,
+      "message": "exception-catch-unwind:async llvm_phaseb warm paired native 20.4692 ms vs canonical 0.7505 ms (drift 27.275x)",
+      "mode": "warm",
+      "paired_native_ms": 20.4691875,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.7504798470642831,
+      "cell": "exception-catch-unwind:async",
+      "detector": "A2",
+      "drift": 0.0018654731442509763,
+      "message": "exception-catch-unwind:async wasmgc_wasmtime47 warm paired native 0.0014 ms vs canonical 0.7505 ms (drift 0.002x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0014,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 1.4151677503374287,
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A2",
+      "drift": 0.004239780053332459,
+      "message": "exception-catch-unwind:cancel-O0 wasmgc_wasmtime47 warm paired native 0.0060 ms vs canonical 1.4152 ms (drift 0.004x)",
+      "mode": "warm",
+      "paired_native_ms": 0.006,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 216.7504172793691,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A2",
+      "drift": 0.0858983352082901,
+      "message": "exception-catch-unwind:sync clr_net10 cold paired native 18.6185 ms vs canonical 216.7504 ms (drift 0.086x)",
+      "mode": "cold",
+      "paired_native_ms": 18.6185,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 5.636794244656679,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A2",
+      "drift": 0.07600064529694264,
+      "message": "exception-catch-unwind:sync clr_net10 warm paired native 0.4284 ms vs canonical 5.6368 ms (drift 0.076x)",
+      "mode": "warm",
+      "paired_native_ms": 0.4284,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 5.636794244656679,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A2",
+      "drift": 0.0002483681218854335,
+      "message": "exception-catch-unwind:sync wasmgc_wasmtime47 warm paired native 0.0014 ms vs canonical 5.6368 ms (drift 0.000x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0014,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 1.7178436911930859,
+      "cell": "ffi-downcall-upcall:callback",
+      "detector": "A2",
+      "drift": 13.716905746898634,
+      "message": "ffi-downcall-upcall:callback llvm_phaseb warm paired native 23.5635 ms vs canonical 1.7178 ms (drift 13.717x)",
+      "mode": "warm",
+      "paired_native_ms": 23.5635,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 1.7178436911930859,
+      "cell": "ffi-downcall-upcall:callback",
+      "detector": "A2",
+      "drift": 0.004191301011210989,
+      "message": "ffi-downcall-upcall:callback wasmgc_wasmtime47 warm paired native 0.0072 ms vs canonical 1.7178 ms (drift 0.004x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0072,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.061673545315464984,
+      "cell": "ffi-downcall-upcall:foreignptr-finalize",
+      "detector": "A2",
+      "drift": 356.5923182704612,
+      "message": "ffi-downcall-upcall:foreignptr-finalize llvm_phaseb warm paired native 21.9923 ms vs canonical 0.0617 ms (drift 356.592x)",
+      "mode": "warm",
+      "paired_native_ms": 21.9923125,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.7821207672043163,
+      "cell": "ffi-downcall-upcall:safe-downcall",
+      "detector": "A2",
+      "drift": 25.974089107255566,
+      "message": "ffi-downcall-upcall:safe-downcall llvm_phaseb warm paired native 20.3149 ms vs canonical 0.7821 ms (drift 25.974x)",
+      "mode": "warm",
+      "paired_native_ms": 20.3148745,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.7821207672043163,
+      "cell": "ffi-downcall-upcall:safe-downcall",
+      "detector": "A2",
+      "drift": 0.010484314371693296,
+      "message": "ffi-downcall-upcall:safe-downcall wasmgc_wasmtime47 warm paired native 0.0082 ms vs canonical 0.7821 ms (drift 0.010x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0082,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.06140327041209695,
+      "cell": "ffi-downcall-upcall:unsafe-downcall",
+      "detector": "A2",
+      "drift": 329.54270781012895,
+      "message": "ffi-downcall-upcall:unsafe-downcall llvm_phaseb warm paired native 20.2350 ms vs canonical 0.0614 ms (drift 329.543x)",
+      "mode": "warm",
+      "paired_native_ms": 20.235,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 1.2493657228561272,
+      "cell": "fib:default",
+      "detector": "A2",
+      "drift": 16.14794381734711,
+      "message": "fib:default llvm_phaseb warm paired native 20.1747 ms vs canonical 1.2494 ms (drift 16.148x)",
+      "mode": "warm",
+      "paired_native_ms": 20.1746875,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 0.4472209393606764,
+      "cell": "higher-order-pap:fusion",
+      "detector": "A2",
+      "drift": 0.07513065029565207,
+      "message": "higher-order-pap:fusion clr_net10 warm paired native 0.0336 ms vs canonical 0.4472 ms (drift 0.075x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0336,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.4472209393606764,
+      "cell": "higher-order-pap:fusion",
+      "detector": "A2",
+      "drift": 79.19724543898295,
+      "message": "higher-order-pap:fusion llvm_phaseb warm paired native 35.4187 ms vs canonical 0.4472 ms (drift 79.197x)",
+      "mode": "warm",
+      "paired_native_ms": 35.4186665,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 0.41092808415855986,
+      "cell": "higher-order-pap:opaque-pap",
+      "detector": "A2",
+      "drift": 0.08127942890151149,
+      "message": "higher-order-pap:opaque-pap clr_net10 warm paired native 0.0334 ms vs canonical 0.4109 ms (drift 0.081x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0334,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.41092808415855986,
+      "cell": "higher-order-pap:opaque-pap",
+      "detector": "A2",
+      "drift": 49.04573762893099,
+      "message": "higher-order-pap:opaque-pap llvm_phaseb warm paired native 20.1543 ms vs canonical 0.4109 ms (drift 49.046x)",
+      "mode": "warm",
+      "paired_native_ms": 20.154271,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 115.61215941445268,
+      "cell": "integer-divmod:default",
+      "detector": "A2",
+      "drift": 14.793971755761422,
+      "message": "integer-divmod:default llvm_phaseb cold paired native 1710.3630 ms vs canonical 115.6122 ms (drift 14.794x)",
+      "mode": "cold",
+      "paired_native_ms": 1710.363021,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 1.5751711580224161,
+      "cell": "integer-divmod:default",
+      "detector": "A2",
+      "drift": 1082.8223674698133,
+      "message": "integer-divmod:default llvm_phaseb warm paired native 1705.6306 ms vs canonical 1.5752 ms (drift 1082.822x)",
+      "mode": "warm",
+      "paired_native_ms": 1705.6305625,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 6762.598195753533,
+      "cell": "json-parse-render:default",
+      "detector": "A2",
+      "drift": 0.004044303566220155,
+      "message": "json-parse-render:default llvm_phaseb cold paired native 27.3500 ms vs canonical 6762.5982 ms (drift 0.004x)",
+      "mode": "cold",
+      "paired_native_ms": 27.35,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 322.8305411221774,
+      "cell": "json-parse-render:default",
+      "detector": "A2",
+      "drift": 0.07240447238588188,
+      "message": "json-parse-render:default llvm_phaseb warm paired native 23.3744 ms vs canonical 322.8305 ms (drift 0.072x)",
+      "mode": "warm",
+      "paired_native_ms": 23.374375,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 6762.598195753533,
+      "cell": "json-parse-render:default",
+      "detector": "A2",
+      "drift": 0.0036320951340009485,
+      "message": "json-parse-render:default wasmgc_wasmtime47 cold paired native 24.5624 ms vs canonical 6762.5982 ms (drift 0.004x)",
+      "mode": "cold",
+      "paired_native_ms": 24.5624,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 322.8305411221774,
+      "cell": "json-parse-render:default",
+      "detector": "A2",
+      "drift": 0.005077586508085781,
+      "message": "json-parse-render:default wasmgc_wasmtime47 warm paired native 1.6392 ms vs canonical 322.8305 ms (drift 0.005x)",
+      "mode": "warm",
+      "paired_native_ms": 1.6392,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.9224874307495955,
+      "cell": "mvar-pingpong:default",
+      "detector": "A2",
+      "drift": 25.261003806918502,
+      "message": "mvar-pingpong:default llvm_phaseb warm paired native 23.3030 ms vs canonical 0.9225 ms (drift 25.261x)",
+      "mode": "warm",
+      "paired_native_ms": 23.3029585,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.9224874307495955,
+      "cell": "mvar-pingpong:default",
+      "detector": "A2",
+      "drift": 0.007804984393282648,
+      "message": "mvar-pingpong:default wasmgc_wasmtime47 warm paired native 0.0072 ms vs canonical 0.9225 ms (drift 0.008x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0072,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 7.509791261524235,
+      "cell": "nqueens:default",
+      "detector": "A2",
+      "drift": 11.624712786262078,
+      "message": "nqueens:default llvm_phaseb warm paired native 87.2992 ms vs canonical 7.5098 ms (drift 11.625x)",
+      "mode": "warm",
+      "paired_native_ms": 87.2991665,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 3.327094755770344,
+      "cell": "rb-tree-map:default",
+      "detector": "A2",
+      "drift": 10.601178231797443,
+      "message": "rb-tree-map:default llvm_phaseb warm paired native 35.2711 ms vs canonical 3.3271 ms (drift 10.601x)",
+      "mode": "warm",
+      "paired_native_ms": 35.2711245,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.5665114025056882,
+      "cell": "stm-contended-bank:default",
+      "detector": "A2",
+      "drift": 36.73877949842505,
+      "message": "stm-contended-bank:default llvm_phaseb warm paired native 20.8129 ms vs canonical 0.5665 ms (drift 36.739x)",
+      "mode": "warm",
+      "paired_native_ms": 20.8129375,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 3.6073172960286786,
+      "cell": "tail-sum:int64",
+      "detector": "A2",
+      "drift": 77.83035091176741,
+      "message": "tail-sum:int64 llvm_phaseb warm paired native 280.7588 ms vs canonical 3.6073 ms (drift 77.830x)",
+      "mode": "warm",
+      "paired_native_ms": 280.758771,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 8.729165133770303,
+      "cell": "tail-sum:integer-tail",
+      "detector": "A2",
+      "drift": 12.634909159103348,
+      "message": "tail-sum:integer-tail llvm_phaseb warm paired native 110.2922 ms vs canonical 8.7292 ms (drift 12.635x)",
+      "mode": "warm",
+      "paired_native_ms": 110.2922085,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 284.9296813597624,
+      "cell": "tail-sum:integer-tail",
+      "detector": "A2",
+      "drift": 0.08543090310505479,
+      "message": "tail-sum:integer-tail wasmgc_wasmtime47 cold paired native 24.3418 ms vs canonical 284.9297 ms (drift 0.085x)",
+      "mode": "cold",
+      "paired_native_ms": 24.3418,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 8.729165133770303,
+      "cell": "tail-sum:integer-tail",
+      "detector": "A2",
+      "drift": 0.08266540831131308,
+      "message": "tail-sum:integer-tail wasmgc_wasmtime47 warm paired native 0.7216 ms vs canonical 8.7292 ms (drift 0.083x)",
+      "mode": "warm",
+      "paired_native_ms": 0.7216,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 0.14020648949047584,
+      "cell": "tak:default",
+      "detector": "A2",
+      "drift": 143.8148160850266,
+      "message": "tak:default llvm_phaseb warm paired native 20.1638 ms vs canonical 0.1402 ms (drift 143.815x)",
+      "mode": "warm",
+      "paired_native_ms": 20.1637705,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 468.31883092217333,
+      "cell": "thread-enumerate:default",
+      "detector": "A2",
+      "drift": 0.05711017523539363,
+      "message": "thread-enumerate:default llvm_phaseb cold paired native 26.7458 ms vs canonical 468.3188 ms (drift 0.057x)",
+      "mode": "cold",
+      "paired_native_ms": 26.7457705,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 468.31883092217333,
+      "cell": "thread-enumerate:default",
+      "detector": "A2",
+      "drift": 0.05351738675689741,
+      "message": "thread-enumerate:default wasmgc_wasmtime47 cold paired native 25.0632 ms vs canonical 468.3188 ms (drift 0.054x)",
+      "mode": "cold",
+      "paired_native_ms": 25.0632,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 17.388687882299557,
+      "cell": "thread-enumerate:default",
+      "detector": "A2",
+      "drift": 0.039818990638437635,
+      "message": "thread-enumerate:default wasmgc_wasmtime47 warm paired native 0.6924 ms vs canonical 17.3887 ms (drift 0.040x)",
+      "mode": "warm",
+      "paired_native_ms": 0.6924,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 2.9360762444821265,
+      "cell": "thread-ring:default",
+      "detector": "A2",
+      "drift": 0.044957960559802335,
+      "message": "thread-ring:default wasmgc_wasmtime47 warm paired native 0.1320 ms vs canonical 2.9361 ms (drift 0.045x)",
+      "mode": "warm",
+      "paired_native_ms": 0.132,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 1.5528148320013315,
+      "cell": "thunk-sieve:default",
+      "detector": "A2",
+      "drift": 22.765847396265524,
+      "message": "thunk-sieve:default llvm_phaseb warm paired native 35.3511 ms vs canonical 1.5528 ms (drift 22.766x)",
+      "mode": "warm",
+      "paired_native_ms": 35.3511455,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 1.5528148320013315,
+      "cell": "thunk-sieve:default",
+      "detector": "A2",
+      "drift": 24.405485585912732,
+      "message": "thunk-sieve:default wasmgc_wasmtime47 warm paired native 37.8972 ms vs canonical 1.5528 ms (drift 24.405x)",
+      "mode": "warm",
+      "paired_native_ms": 37.8972,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 500.4962256745536,
+      "cell": "word-bitops:direct",
+      "detector": "A2",
+      "drift": 0.05626456016136093,
+      "message": "word-bitops:direct wasmgc_wasmtime47 cold paired native 28.1602 ms vs canonical 500.4962 ms (drift 0.056x)",
+      "mode": "cold",
+      "paired_native_ms": 28.1602,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 17.869203252577677,
+      "cell": "word-bitops:direct",
+      "detector": "A2",
+      "drift": 0.06131219084107496,
+      "message": "word-bitops:direct wasmgc_wasmtime47 warm paired native 1.0956 ms vs canonical 17.8692 ms (drift 0.061x)",
+      "mode": "warm",
+      "paired_native_ms": 1.0956,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 721.3002028447622,
+      "cell": "word-bitops:wrapper",
+      "detector": "A2",
+      "drift": 0.042466368204519114,
+      "message": "word-bitops:wrapper wasmgc_wasmtime47 cold paired native 30.6310 ms vs canonical 721.3002 ms (drift 0.042x)",
+      "mode": "cold",
+      "paired_native_ms": 30.631,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 29.923167675366926,
+      "cell": "word-bitops:wrapper",
+      "detector": "A2",
+      "drift": 0.03660040313517945,
+      "message": "word-bitops:wrapper wasmgc_wasmtime47 warm paired native 1.0952 ms vs canonical 29.9232 ms (drift 0.037x)",
+      "mode": "warm",
+      "paired_native_ms": 1.0952,
+      "severity": "CRITICAL"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 81.21129388190826,
+      "cell": "bignum-arith-show:sentinel-t22671",
+      "detector": "A2",
+      "drift": 0.24561854695980487,
+      "message": "bignum-arith-show:sentinel-t22671 clr_net10 cold paired native 19.9470 ms vs canonical 81.2113 ms (drift 0.246x)",
+      "mode": "cold",
+      "paired_native_ms": 19.947,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 21.904445596879526,
+      "cell": "bytearray-compare-copy:eq",
+      "detector": "A2",
+      "drift": 4.829731915929935,
+      "message": "bytearray-compare-copy:eq clr_net10 warm paired native 105.7926 ms vs canonical 21.9044 ms (drift 4.830x)",
+      "mode": "warm",
+      "paired_native_ms": 105.7926,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 21.78678162532958,
+      "cell": "bytearray-compare-copy:first-diff",
+      "detector": "A2",
+      "drift": 4.097677276767099,
+      "message": "bytearray-compare-copy:first-diff clr_net10 warm paired native 89.2752 ms vs canonical 21.7868 ms (drift 4.098x)",
+      "mode": "warm",
+      "paired_native_ms": 89.2752,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 21.911313522439354,
+      "cell": "bytearray-compare-copy:last-diff",
+      "detector": "A2",
+      "drift": 4.64471013550948,
+      "message": "bytearray-compare-copy:last-diff clr_net10 warm paired native 101.7717 ms vs canonical 21.9113 ms (drift 4.645x)",
+      "mode": "warm",
+      "paired_native_ms": 101.7717,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 279.72263013753485,
+      "cell": "bytestring-builder-binary:default",
+      "detector": "A2",
+      "drift": 0.2182519160855264,
+      "message": "bytestring-builder-binary:default clr_net10 cold paired native 61.0500 ms vs canonical 279.7226 ms (drift 0.218x)",
+      "mode": "cold",
+      "paired_native_ms": 61.05,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 343.66117193590316,
+      "cell": "carry-overflow:default",
+      "detector": "A2",
+      "drift": 7.513175216901056,
+      "message": "carry-overflow:default wasmgc_wasmtime47 cold paired native 2581.9866 ms vs canonical 343.6612 ms (drift 7.513x)",
+      "mode": "cold",
+      "paired_native_ms": 2581.9866,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 221.50756704739132,
+      "cell": "collatz:default",
+      "detector": "A2",
+      "drift": 0.16178679797576717,
+      "message": "collatz:default clr_net10 cold paired native 35.8370 ms vs canonical 221.5076 ms (drift 0.162x)",
+      "mode": "cold",
+      "paired_native_ms": 35.837,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 221.50756704739132,
+      "cell": "collatz:default",
+      "detector": "A2",
+      "drift": 0.15628783007938196,
+      "message": "collatz:default llvm_phaseb cold paired native 34.6189 ms vs canonical 221.5076 ms (drift 0.156x)",
+      "mode": "cold",
+      "paired_native_ms": 34.618937,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 221.50756704739132,
+      "cell": "collatz:default",
+      "detector": "A2",
+      "drift": 0.17938529382835347,
+      "message": "collatz:default wasmgc_wasmtime47 cold paired native 39.7352 ms vs canonical 221.5076 ms (drift 0.179x)",
+      "mode": "cold",
+      "paired_native_ms": 39.7352,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 216.7504172793691,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A2",
+      "drift": 0.12336337265517734,
+      "message": "exception-catch-unwind:sync llvm_phaseb cold paired native 26.7391 ms vs canonical 216.7504 ms (drift 0.123x)",
+      "mode": "cold",
+      "paired_native_ms": 26.7390625,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 216.7504172793691,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A2",
+      "drift": 0.12041130221383059,
+      "message": "exception-catch-unwind:sync wasmgc_wasmtime47 cold paired native 26.0992 ms vs canonical 216.7504 ms (drift 0.120x)",
+      "mode": "cold",
+      "paired_native_ms": 26.0992,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 104.62991839047007,
+      "cell": "ffi-downcall-upcall:callback",
+      "detector": "A2",
+      "drift": 0.2460386130086548,
+      "message": "ffi-downcall-upcall:callback wasmgc_wasmtime47 cold paired native 25.7430 ms vs canonical 104.6299 ms (drift 0.246x)",
+      "mode": "cold",
+      "paired_native_ms": 25.743,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 0.061673545315464984,
+      "cell": "ffi-downcall-upcall:foreignptr-finalize",
+      "detector": "A2",
+      "drift": 4.0665734184266285,
+      "message": "ffi-downcall-upcall:foreignptr-finalize clr_net10 warm paired native 0.2508 ms vs canonical 0.0617 ms (drift 4.067x)",
+      "mode": "warm",
+      "paired_native_ms": 0.2508,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.061673545315464984,
+      "cell": "ffi-downcall-upcall:foreignptr-finalize",
+      "detector": "A2",
+      "drift": 0.11998661601418281,
+      "message": "ffi-downcall-upcall:foreignptr-finalize wasmgc_wasmtime47 warm paired native 0.0074 ms vs canonical 0.0617 ms (drift 0.120x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0074,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 82.16169809873901,
+      "cell": "ffi-downcall-upcall:safe-downcall",
+      "detector": "A2",
+      "drift": 0.23473224685330593,
+      "message": "ffi-downcall-upcall:safe-downcall clr_net10 cold paired native 19.2860 ms vs canonical 82.1617 ms (drift 0.235x)",
+      "mode": "cold",
+      "paired_native_ms": 19.286,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.06140327041209695,
+      "cell": "ffi-downcall-upcall:unsafe-downcall",
+      "detector": "A2",
+      "drift": 0.12702906453763307,
+      "message": "ffi-downcall-upcall:unsafe-downcall wasmgc_wasmtime47 warm paired native 0.0078 ms vs canonical 0.0614 ms (drift 0.127x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0078,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.4472209393606764,
+      "cell": "higher-order-pap:fusion",
+      "detector": "A2",
+      "drift": 0.14131717555610748,
+      "message": "higher-order-pap:fusion wasmgc_wasmtime47 warm paired native 0.0632 ms vs canonical 0.4472 ms (drift 0.141x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0632,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.41092808415855986,
+      "cell": "higher-order-pap:opaque-pap",
+      "detector": "A2",
+      "drift": 0.15379820079567447,
+      "message": "higher-order-pap:opaque-pap wasmgc_wasmtime47 warm paired native 0.0632 ms vs canonical 0.4109 ms (drift 0.154x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0632,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 115.61215941445268,
+      "cell": "integer-divmod:default",
+      "detector": "A2",
+      "drift": 0.22638795203342676,
+      "message": "integer-divmod:default wasmgc_wasmtime47 cold paired native 26.1732 ms vs canonical 115.6122 ms (drift 0.226x)",
+      "mode": "cold",
+      "paired_native_ms": 26.1732,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 160.57126196225533,
+      "cell": "rb-tree-map:default",
+      "detector": "A2",
+      "drift": 0.160736109840545,
+      "message": "rb-tree-map:default wasmgc_wasmtime47 cold paired native 25.8096 ms vs canonical 160.5713 ms (drift 0.161x)",
+      "mode": "cold",
+      "paired_native_ms": 25.8096,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 3.327094755770344,
+      "cell": "rb-tree-map:default",
+      "detector": "A2",
+      "drift": 0.1329087484608218,
+      "message": "rb-tree-map:default wasmgc_wasmtime47 warm paired native 0.4422 ms vs canonical 3.3271 ms (drift 0.133x)",
+      "mode": "warm",
+      "paired_native_ms": 0.4422,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 0.5665114025056882,
+      "cell": "stm-contended-bank:default",
+      "detector": "A2",
+      "drift": 0.17440072620428496,
+      "message": "stm-contended-bank:default wasmgc_wasmtime47 warm paired native 0.0988 ms vs canonical 0.5665 ms (drift 0.174x)",
+      "mode": "warm",
+      "paired_native_ms": 0.0988,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 179.0827175368568,
+      "cell": "tail-sum:int64",
+      "detector": "A2",
+      "drift": 0.11542431499983147,
+      "message": "tail-sum:int64 clr_net10 cold paired native 20.6705 ms vs canonical 179.0827 ms (drift 0.115x)",
+      "mode": "cold",
+      "paired_native_ms": 20.6705,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "canon_native_ms": 3.6073172960286786,
+      "cell": "tail-sum:int64",
+      "detector": "A2",
+      "drift": 0.18642662810403732,
+      "message": "tail-sum:int64 clr_net10 warm paired native 0.6725 ms vs canonical 3.6073 ms (drift 0.186x)",
+      "mode": "warm",
+      "paired_native_ms": 0.6725,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 179.0827175368568,
+      "cell": "tail-sum:int64",
+      "detector": "A2",
+      "drift": 0.13920941307398457,
+      "message": "tail-sum:int64 wasmgc_wasmtime47 cold paired native 24.9300 ms vs canonical 179.0827 ms (drift 0.139x)",
+      "mode": "cold",
+      "paired_native_ms": 24.93,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 3.6073172960286786,
+      "cell": "tail-sum:int64",
+      "detector": "A2",
+      "drift": 0.2000378510630087,
+      "message": "tail-sum:int64 wasmgc_wasmtime47 warm paired native 0.7216 ms vs canonical 3.6073 ms (drift 0.200x)",
+      "mode": "warm",
+      "paired_native_ms": 0.7216,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 139.3469319384497,
+      "cell": "thread-ring:default",
+      "detector": "A2",
+      "drift": 0.20155643622211833,
+      "message": "thread-ring:default llvm_phaseb cold paired native 28.0863 ms vs canonical 139.3469 ms (drift 0.202x)",
+      "mode": "cold",
+      "paired_native_ms": 28.086271,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 2.9360762444821265,
+      "cell": "thread-ring:default",
+      "detector": "A2",
+      "drift": 8.024477921606449,
+      "message": "thread-ring:default llvm_phaseb warm paired native 23.5605 ms vs canonical 2.9361 ms (drift 8.024x)",
+      "mode": "warm",
+      "paired_native_ms": 23.560479,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "canon_native_ms": 139.3469319384497,
+      "cell": "thread-ring:default",
+      "detector": "A2",
+      "drift": 0.18731521129958792,
+      "message": "thread-ring:default wasmgc_wasmtime47 cold paired native 26.1018 ms vs canonical 139.3469 ms (drift 0.187x)",
+      "mode": "cold",
+      "paired_native_ms": 26.1018,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 17.869203252577677,
+      "cell": "word-bitops:direct",
+      "detector": "A2",
+      "drift": 7.869576528529037,
+      "message": "word-bitops:direct llvm_phaseb warm paired native 140.6231 ms vs canonical 17.8692 ms (drift 7.870x)",
+      "mode": "warm",
+      "paired_native_ms": 140.6230625,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 721.3002028447622,
+      "cell": "word-bitops:wrapper",
+      "detector": "A2",
+      "drift": 0.21086582521415753,
+      "message": "word-bitops:wrapper llvm_phaseb cold paired native 152.0976 ms vs canonical 721.3002 ms (drift 0.211x)",
+      "mode": "cold",
+      "paired_native_ms": 152.0975625,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "canon_native_ms": 29.923167675366926,
+      "cell": "word-bitops:wrapper",
+      "detector": "A2",
+      "drift": 4.692722609565035,
+      "message": "word-bitops:wrapper llvm_phaseb warm paired native 140.4211 ms vs canonical 29.9232 ms (drift 4.693x)",
+      "mode": "warm",
+      "paired_native_ms": 140.4211255,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "backend_warm_cells": 39,
+      "backend_warm_geomean": 0.5264358849070501,
+      "cell": "bignum-arith-show:sentinel-t22671",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.49143076480181797,
+        "geomean_at_2.0x": 0.5002430444360796
+      },
+      "message": "bignum-arith-show:sentinel-t22671 wasmgc_wasmtime47 warm laggard 14.64x (backend warm geomean 0.53x over 39 cells; -> 0.50x at 2.0x, 0.49x at 1.0x)",
+      "mode": "warm",
+      "ratio": 14.636682214249104,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "backend_warm_cells": 35,
+      "backend_warm_geomean": 1.358241739642975,
+      "cell": "bignum-arith-show:show",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 1.2479852896078718,
+        "geomean_at_2.0x": 1.2729470039340107
+      },
+      "message": "bignum-arith-show:show graalvm warm laggard 19.36x (backend warm geomean 1.36x over 35 cells; -> 1.27x at 2.0x, 1.25x at 1.0x)",
+      "mode": "warm",
+      "ratio": 19.358255586981517,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "backend_warm_cells": 39,
+      "backend_warm_geomean": 0.5264358849070501,
+      "cell": "bignum-arith-show:show",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.4929900007194107,
+        "geomean_at_2.0x": 0.5018302403918014
+      },
+      "message": "bignum-arith-show:show wasmgc_wasmtime47 warm laggard 12.94x (backend warm geomean 0.53x over 39 cells; -> 0.50x at 2.0x, 0.49x at 1.0x)",
+      "mode": "warm",
+      "ratio": 12.93563122923588,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "backend_warm_cells": 39,
+      "backend_warm_geomean": 0.7910002155832611,
+      "cell": "exception-catch-unwind:async",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.69266198306782,
+        "geomean_at_2.0x": 0.7050827176330997
+      },
+      "message": "exception-catch-unwind:async clr_net10 warm laggard 177.24x (backend warm geomean 0.79x over 39 cells; -> 0.71x at 2.0x, 0.69x at 1.0x)",
+      "mode": "warm",
+      "ratio": 177.23714576909902,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "backend_warm_cells": 35,
+      "backend_warm_geomean": 1.358241739642975,
+      "cell": "exception-catch-unwind:async",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 1.263068438761631,
+        "geomean_at_2.0x": 1.288331840345985
+      },
+      "message": "exception-catch-unwind:async graalvm warm laggard 12.71x (backend warm geomean 1.36x over 35 cells; -> 1.29x at 2.0x, 1.26x at 1.0x)",
+      "mode": "warm",
+      "ratio": 12.713251070289262,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "backend_warm_cells": 39,
+      "backend_warm_geomean": 0.7910002155832611,
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.7085562305691354,
+        "geomean_at_2.0x": 0.7212619789422386
+      },
+      "message": "exception-catch-unwind:cancel-O0 clr_net10 warm laggard 73.16x (backend warm geomean 0.79x over 39 cells; -> 0.72x at 2.0x, 0.71x at 1.0x)",
+      "mode": "warm",
+      "ratio": 73.16256830601093,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "backend_warm_cells": 35,
+      "backend_warm_geomean": 1.358241739642975,
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 1.270052838509818,
+        "geomean_at_2.0x": 1.2954559393299765
+      },
+      "message": "exception-catch-unwind:cancel-O0 graalvm warm laggard 10.48x (backend warm geomean 1.36x over 35 cells; -> 1.30x at 2.0x, 1.27x at 1.0x)",
+      "mode": "warm",
+      "ratio": 10.481776762093984,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "backend_warm_cells": 35,
+      "backend_warm_geomean": 1.279917471874804,
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 1.1928743726311082,
+        "geomean_at_2.0x": 1.2167337799210336
+      },
+      "message": "exception-catch-unwind:cancel-O0 temurin warm laggard 11.76x (backend warm geomean 1.28x over 35 cells; -> 1.22x at 2.0x, 1.19x at 1.0x)",
+      "mode": "warm",
+      "ratio": 11.763974376403532,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "backend_warm_cells": 35,
+      "backend_warm_geomean": 1.358241739642975,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 1.2620864876808955,
+        "geomean_at_2.0x": 1.2873302486632618
+      },
+      "message": "exception-catch-unwind:sync graalvm warm laggard 13.06x (backend warm geomean 1.36x over 35 cells; -> 1.29x at 2.0x, 1.26x at 1.0x)",
+      "mode": "warm",
+      "ratio": 13.064068228108598,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "backend_warm_cells": 35,
+      "backend_warm_geomean": 1.279917471874804,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 1.1887682339119803,
+        "geomean_at_2.0x": 1.2125455118190165
+      },
+      "message": "exception-catch-unwind:sync temurin warm laggard 13.27x (backend warm geomean 1.28x over 35 cells; -> 1.21x at 2.0x, 1.19x at 1.0x)",
+      "mode": "warm",
+      "ratio": 13.272941037989805,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "backend_warm_cells": 39,
+      "backend_warm_geomean": 0.5264358849070501,
+      "cell": "exception-catch-unwind:sync",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.44832154327258017,
+        "geomean_at_2.0x": 0.45636079333250457
+      },
+      "message": "exception-catch-unwind:sync wasmgc_wasmtime47 warm laggard 525.39x (backend warm geomean 0.53x over 39 cells; -> 0.46x at 2.0x, 0.45x at 1.0x)",
+      "mode": "warm",
+      "ratio": 525.3868571428571,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "backend_warm_cells": 39,
+      "backend_warm_geomean": 0.7910002155832611,
+      "cell": "mvar-pingpong:default",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.7160915499653857,
+        "geomean_at_2.0x": 0.7289324208143478
+      },
+      "message": "mvar-pingpong:default clr_net10 warm laggard 48.43x (backend warm geomean 0.79x over 39 cells; -> 0.73x at 2.0x, 0.72x at 1.0x)",
+      "mode": "warm",
+      "ratio": 48.429954619748095,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "clr_net10",
+      "backend_warm_cells": 39,
+      "backend_warm_geomean": 0.7910002155832611,
+      "cell": "thread-ring:default",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.7313735775233653,
+        "geomean_at_2.0x": 0.7444884839229378
+      },
+      "message": "thread-ring:default clr_net10 warm laggard 21.25x (backend warm geomean 0.79x over 39 cells; -> 0.74x at 2.0x, 0.73x at 1.0x)",
+      "mode": "warm",
+      "ratio": 21.254753925698967,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "backend_warm_cells": 35,
+      "backend_warm_geomean": 0.20976776807438505,
+      "cell": "thread-ring:default",
+      "detector": "A3",
+      "leverage": {
+        "geomean_at_1.0x": 0.18020180348637402,
+        "geomean_at_2.0x": 0.1838061295767041
+      },
+      "message": "thread-ring:default llvm_phaseb warm laggard 203.84x (backend warm geomean 0.21x over 35 cells; -> 0.18x at 2.0x, 0.18x at 1.0x)",
+      "mode": "warm",
+      "ratio": 203.83879663482224,
+      "severity": "WARNING"
+    },
+    {
+      "cell": "bignum-arith-show:show",
+      "detector": "A4",
+      "divergence": 2.2819217818714983,
+      "graalvm_warm_ratio": 19.358255586981517,
+      "message": "bignum-arith-show:show GraalVM 19.36x vs Temurin 8.48x (divergence 2.28x)",
+      "severity": "WARNING",
+      "temurin_warm_ratio": 8.483312504736693
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "addr-scan-copy:default",
+      "detector": "A5",
+      "message": "addr-scan-copy:default wasmgc_wasmtime47 warm regressed 0.02x -> 0.19x (+767.5%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.19097115384615385,
+      "old_ratio": 0.022014401440144014,
+      "pct_change": 767.4828355674091,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bignum-arith-show:sentinel-t22671",
+      "detector": "A5",
+      "message": "bignum-arith-show:sentinel-t22671 llvm_phaseb warm regressed 0.75x -> 1.09x (+46.4%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 1.0929960388908895,
+      "old_ratio": 0.7463741967804124,
+      "pct_change": 46.440759019494244,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "bignum-arith-show:show",
+      "detector": "A5",
+      "message": "bignum-arith-show:show temurin warm regressed 5.66x -> 8.48x (+50.0%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 8.483312504736693,
+      "old_ratio": 5.655466961000071,
+      "pct_change": 50.00198150280709,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bytearray-compare-copy:copy",
+      "detector": "A5",
+      "message": "bytearray-compare-copy:copy llvm_phaseb warm regressed 0.18x -> 0.25x (+35.2%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.24514059720181752,
+      "old_ratio": 0.18134708860304155,
+      "pct_change": 35.17757527302593,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "bytearray-compare-copy:copy",
+      "detector": "A5",
+      "message": "bytearray-compare-copy:copy wasmgc_wasmtime47 warm regressed 0.02x -> 0.06x (+181.2%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.06025179856115108,
+      "old_ratio": 0.021427099841521392,
+      "pct_change": 181.1943707117809,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bytearray-compare-copy:eq",
+      "detector": "A5",
+      "message": "bytearray-compare-copy:eq llvm_phaseb warm regressed 0.16x -> 0.20x (+26.9%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.20406790050680684,
+      "old_ratio": 0.1607812924760941,
+      "pct_change": 26.922664548892616,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "bytearray-compare-copy:first-diff",
+      "detector": "A5",
+      "message": "bytearray-compare-copy:first-diff wasmgc_wasmtime47 warm regressed 0.02x -> 0.08x (+287.8%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.08303990610328639,
+      "old_ratio": 0.02141329113924051,
+      "pct_change": 287.7960915177267,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "bytearray-compare-copy:last-diff",
+      "detector": "A5",
+      "message": "bytearray-compare-copy:last-diff llvm_phaseb warm regressed 0.18x -> 0.25x (+40.0%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.2548307790932949,
+      "old_ratio": 0.18198074849109794,
+      "pct_change": 40.03172379838881,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "bytearray-compare-copy:last-diff",
+      "detector": "A5",
+      "message": "bytearray-compare-copy:last-diff wasmgc_wasmtime47 warm regressed 0.02x -> 0.08x (+296.4%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.08024494382022472,
+      "old_ratio": 0.020242909987669543,
+      "pct_change": 296.4101202302628,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "integer-divmod:default",
+      "detector": "A5",
+      "message": "integer-divmod:default temurin warm regressed 1.77x -> 2.39x (+34.6%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 2.386663757752506,
+      "old_ratio": 1.7730569843459654,
+      "pct_change": 34.6072787746799,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "rb-tree-map:default",
+      "detector": "A5",
+      "message": "rb-tree-map:default llvm_phaseb warm regressed 0.24x -> 0.30x (+25.2%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.30037022210618775,
+      "old_ratio": 0.23996446578565525,
+      "pct_change": 25.172792197695244,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "wasmgc_wasmtime47",
+      "cell": "thunk-sieve:default",
+      "detector": "A5",
+      "message": "thunk-sieve:default wasmgc_wasmtime47 warm regressed 0.00x -> 0.00x (+89.3%) vs 2026-11-23-post-wave36-w29ag-darwin3",
+      "mode": "warm",
+      "new_ratio": 0.0021575947563408377,
+      "old_ratio": 0.0011398596057574136,
+      "pct_change": 89.28600903504775,
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "bignum-arith-show:sentinel-t22671",
+      "detector": "A6",
+      "message": "bignum-arith-show:sentinel-t22671 has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "bignum-arith-show:sentinel-t22671",
+      "detector": "A6",
+      "message": "bignum-arith-show:sentinel-t22671 has no temurin warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "compile-module-graph:default",
+      "detector": "A6",
+      "message": "compile-module-graph:default has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "compile-module-graph:default",
+      "detector": "A6",
+      "message": "compile-module-graph:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "compile-module-graph:default",
+      "detector": "A6",
+      "message": "compile-module-graph:default has no temurin warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "exception-catch-unwind:cancel-O0",
+      "detector": "A6",
+      "message": "exception-catch-unwind:cancel-O0 has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "detector": "A6",
+      "last_geomean_ratio": 7.203779192893598,
+      "last_snapshot_id": "2026-11-23-post-wave36-w29ag-darwin3",
+      "message": "nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave37-darwin4; last: 7.204x @ 2026-11-23-post-wave36-w29ag-darwin3",
+      "severity": "WARNING",
+      "slot": "nofib_slow_summary"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "self-compile-hello:backend",
+      "detector": "A6",
+      "message": "self-compile-hello:backend has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "self-compile-hello:backend",
+      "detector": "A6",
+      "message": "self-compile-hello:backend has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "self-compile-hello:backend",
+      "detector": "A6",
+      "message": "self-compile-hello:backend has no temurin warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "graalvm",
+      "cell": "self-compile-hello:source_composite",
+      "detector": "A6",
+      "message": "self-compile-hello:source_composite has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "self-compile-hello:source_composite",
+      "detector": "A6",
+      "message": "self-compile-hello:source_composite has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "temurin",
+      "cell": "self-compile-hello:source_composite",
+      "detector": "A6",
+      "message": "self-compile-hello:source_composite has no temurin warm ratio on latest snapshot 2026-11-24-post-wave37-darwin4",
+      "severity": "WARNING"
+    },
+    {
+      "backend": "llvm_phaseb",
+      "cell": "tail-sum:int64",
+      "detector": "A5",
+      "message": "tail-sum:int64 llvm_phaseb warm dropped 0.04x -> 0.02x (-58.5%) vs 2026-11-23-post-wave36-w29ag-darwin3: confirm a real improvement, not an accidental simplification",
+      "mode": "warm",
+      "new_ratio": 0.016925042031901472,
+      "old_ratio": 0.04078131363719821,
+      "pct_change": -58.498045986278655,
+      "severity": "INFO"
+    },
+    {
+      "detector": "A6",
+      "message": "graal_nofib_norm_summary is null on latest snapshot 2026-11-24-post-wave37-darwin4 and was never populated",
+      "severity": "INFO",
+      "slot": "graal_nofib_norm_summary"
+    },
+    {
+      "detector": "A6",
+      "message": "graal_nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave37-darwin4 and was never populated",
+      "severity": "INFO",
+      "slot": "graal_nofib_slow_summary"
+    }
+  ],
+  "latest_snapshot_id": "2026-11-24-post-wave37-darwin4",
+  "previous_snapshot_id": "2026-11-23-post-wave36-w29ag-darwin3",
+  "snapshot_count": 49,
+  "thresholds": {
+    "a1_tiny_ratio": 0.05,
+    "a2_drift_hi": 4.0,
+    "a2_drift_lo": 0.25,
+    "a3_cold_laggard": 25.0,
+    "a3_warm_laggard": 10.0,
+    "a4_diverge_hi": 1.75,
+    "a4_diverge_lo": 0.55,
+    "a5_drop_pct": -50.0,
+    "a5_regress_pct": 25.0,
+    "cadence_commits": 100
+  },
+  "tool": "scripts/audit_perf_dashboard.py"
+}

@@ -182,6 +182,17 @@ stock-ghc-testsuite-check: ## Verify Phase 28 stock runtests.py reports and unit
 	@$(PYTHON) -m unittest tests.foundation.test_stock_ghc_testsuite -v
 	@$(PYTHON) -B scripts/run_stock_ghc_testsuite.py --check
 
+# Focused standalone perf dashboard audit gate: tests/bench/test_audit_perf_dashboard.py
+# is discovered by `bench-check` (via `unittest discover -s tests/bench`,
+# part of `make check`); `make check-perf-dashboard-audit` runs that suite
+# directly alongside `scripts/audit_perf_dashboard.py --check` (advisory:
+# exits 0 even when anomalies are found; add `--fail-on-critical` or
+# `--enforce-cadence` for hard gates) without the rest of `make check`.
+.PHONY: check-perf-dashboard-audit
+check-perf-dashboard-audit: ## Verify periodic (100-commit) perf dashboard anomaly auditor and unit tests
+	@$(PYTHON) scripts/audit_perf_dashboard.py --check
+	@$(PYTHON) -m unittest tests.bench.test_audit_perf_dashboard -v
+
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py

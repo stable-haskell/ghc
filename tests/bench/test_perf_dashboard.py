@@ -5216,5 +5216,177 @@ class NofibSpeedStratificationTests(unittest.TestCase):
         self.assertNotIn("4b ·", html)
 
 
+def _speed_snap(
+    snap_id: str,
+    speeds: dict[str, float],
+    commit: str = "c",
+) -> dict:
+    """Snapshot carrying NoFib speed slots with bare geomean summaries."""
+    snap: dict = {
+        "id": snap_id,
+        "timestamp": "2026-11-10T00:00:00Z",
+        "commit": commit,
+        "label": snap_id,
+        "suite_summary": {},
+        "cells": {},
+    }
+    for slot, geo in speeds.items():
+        snap[slot] = {
+            "benchmarks": {},
+            "passed": 2,
+            "total": 2,
+            "geomean_ratio": geo,
+            "log10_geomean_ratio": math.log10(geo),
+            "category_geomeans": {},
+            "p10_ratio": 1.5,
+            "p50_ratio": geo,
+            "p90_ratio": 9.0,
+        }
+    return snap
+
+
+class NofibSpeedFallbackTests(unittest.TestCase):
+    """NoFib (fast/norm/slow) first-class surfacing with fallbacks."""
+
+    def _history(self) -> dict:
+        return {
+            "schema_version": 1,
+            "scale": "log10",
+            "snapshots": [
+                _speed_snap(
+                    "2026-11-09-pre-wave1",
+                    {"nofib_summary": 6.0,
+                     "nofib_slow_summary": 7.2},
+                    commit="aaa"),
+                _speed_snap(
+                    "2026-11-10-post-wave2",
+                    {"nofib_summary": 5.5,
+                     "nofib_norm_summary": 7.1},
+                    commit="bbb"),
+            ],
+        }
+
+    def test_slot_value_current_fallback_and_never(self) -> None:
+        snaps = self._history()["snapshots"]
+        value, source, current = dash.nofib_speed_slot_value(
+            snaps, 1, "nofib_norm_summary")
+        self.assertAlmostEqual(value, 7.1)
+        self.assertEqual(source, "2026-11-10-post-wave2")
+        self.assertTrue(current)
+        # Latest snapshot never ingested slow: falls back to wave-1.
+        value, source, current = dash.nofib_speed_slot_value(
+            snaps, 1, "nofib_slow_summary")
+        self.assertAlmostEqual(value, 7.2)
+        self.assertEqual(source, "2026-11-09-pre-wave1")
+        self.assertFalse(current)
+        # GraalVM slow was never ingested anywhere.
+        self.assertEqual(
+            dash.nofib_speed_slot_value(
+                snaps, 1, "graal_nofib_slow_summary"),
+            (None, None, False))
+        # Out-of-range index clamps to the latest snapshot.
+        value, _, current = dash.nofib_speed_slot_value(
+            snaps, 99, "nofib_summary")
+        self.assertAlmostEqual(value, 5.5)
+        self.assertTrue(current)
+        self.assertEqual(
+            dash.nofib_speed_slot_value([], 0, "nofib_summary"),
+            (None, None, False))
+
+    def test_kpi_rows_surface_all_speeds_side_by_side(self) -> None:
+        rows = dash.nofib_speed_kpi_rows(self._history()["snapshots"])
+        self.assertEqual(len(rows), 6)
+        by_key = {(r["runtime"], r["speed"]): r for r in rows}
+        self.assertAlmostEqual(
+            by_key[("Temurin", "fast")]["value"], 5.5)
+        self.assertTrue(by_key[("Temurin", "fast")]["is_current"])
+        slow = by_key[("Temurin", "slow")]
+        self.assertAlmostEqual(slow["value"], 7.2)
+        self.assertFalse(slow["is_current"])
+        self.assertEqual(slow["source_id"], "2026-11-09-pre-wave1")
+        never = by_key[("GraalVM", "slow")]
+        self.assertIsNone(never["value"])
+        self.assertIsNone(never["source_id"])
+
+    def test_kpi_rows_empty_without_nofib(self) -> None:
+        snaps = [_speed_snap("2026-11-09-pre-wave1", {})]
+        self.assertEqual(dash.nofib_speed_kpi_rows(snaps), [])
+        self.assertEqual(dash.render_nofib_speed_kpi_markdown(snaps), "")
+        self.assertEqual(dash.render_nofib_speed_kpi_html(snaps), "")
+
+    def test_kpi_markdown_and_html_fallback(self) -> None:
+        snaps = self._history()["snapshots"]
+        md = dash.render_nofib_speed_kpi_markdown(snaps)
+        self.assertIn("## 1b · NoFib speed geomeans", md)
+        self.assertIn("| Temurin | `slow` | 7.20x |", md)
+        self.assertIn("last:", md)
+        self.assertIn("never run", md)
+        html = dash.render_nofib_speed_kpi_html(snaps)
+        self.assertIn("<h2>1b · NoFib speed geomeans", html)
+        self.assertIn("Temurin slow: last 7.20x", html)
+        self.assertIn("GraalVM slow:", html)
+        self.assertIn("never run", html)
+        # Full renderers surface the KPI strip near the top.
+        full_md = dash.render_markdown(self._history())
+        self.assertIn("## 1b · NoFib speed geomeans", full_md)
+        full_html = dash.render_html(self._history())
+        self.assertIn("1b · NoFib speed geomeans", full_html)
+
+    def test_per_wave_rows_carry_norm_slow_with_fallback(self) -> None:
+        rows = dash.per_wave_rows(self._history()["snapshots"])
+        self.assertAlmostEqual(rows[0]["nofib_slow_geomean"], 7.2)
+        self.assertTrue(rows[0]["nofib_slow_current"])
+        self.assertAlmostEqual(rows[1]["nofib_slow_geomean"], 7.2)
+        self.assertFalse(rows[1]["nofib_slow_current"])
+        self.assertEqual(
+            rows[1]["nofib_slow_source"], "2026-11-09-pre-wave1")
+        self.assertAlmostEqual(rows[1]["nofib_norm_geomean"], 7.1)
+        self.assertTrue(rows[1]["nofib_norm_current"])
+        self.assertIsNone(rows[0]["nofib_norm_geomean"])
+        md = dash.render_per_wave_markdown(self._history()["snapshots"])
+        self.assertIn("NoFib norm", md)
+        self.assertIn("NoFib slow", md)
+        self.assertIn("7.20x (last:", md)
+        html = dash.render_per_wave_html(self._history()["snapshots"])
+        self.assertIn("NoFib norm", html)
+        self.assertIn("NoFib slow", html)
+        self.assertIn("(last:", html)
+
+    def test_chart1_plots_nofib_speeds_with_legend(self) -> None:
+        snaps = self._history()["snapshots"]
+        svg = dash.svg_trend(snaps)
+        self.assertIn("NoFib slow (Temurin)", svg)
+        self.assertIn("NoFib norm (Temurin)", svg)
+        self.assertIn("NoFib fast (Temurin)", svg)
+        self.assertIn('data-family="nofib"', svg)
+        # Fast-only histories render no NoFib series at all.
+        bare = [_speed_snap("2026-11-09-pre-wave1",
+                            {"nofib_summary": 6.0})]
+        bare_svg = dash.svg_trend(bare)
+        # Only the fast series exists; norm/slow stay out of the chart.
+        self.assertIn("NoFib fast (Temurin)", bare_svg)
+        self.assertNotIn("NoFib slow", bare_svg)
+        self.assertNotIn("NoFib norm", bare_svg)
+        no_nofib = [_speed_snap("2026-11-09-pre-wave1", {})]
+        self.assertNotIn("NoFib", dash.svg_trend(no_nofib))
+        self.assertEqual(
+            dash._nofib_trend_legend_swatches_html(no_nofib), "")
+
+    def test_stratified_summary_falls_back_to_last_seen(self) -> None:
+        snaps = self._history()["snapshots"]
+        md = dash.render_nofib_stratified_markdown(snaps)
+        # Latest snapshot lacks slow: summary shows the earlier value.
+        self.assertIn("| `slow` | Temurin | — | last: 7.20x @", md)
+        self.assertIn("never run", md)
+        self.assertIn("latest snapshot: `2026-11-10-post-wave2`", md)
+        # Longitudinal history covers every snapshot, not just stratified.
+        self.assertIn("`2026-11-09-pre-wave1`", md)
+        self.assertIn("`2026-11-10-post-wave2`", md)
+        html = dash.render_nofib_stratified_html(snaps)
+        self.assertIn("Temurin slow: last 7.20x", html)
+        self.assertIn("never run", html)
+        self.assertIn("R_fast", html)
+
+
 if __name__ == "__main__":
     unittest.main()
