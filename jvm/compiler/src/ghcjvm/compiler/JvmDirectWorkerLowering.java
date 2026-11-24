@@ -5962,6 +5962,18 @@ final class JvmDirectWorkerLowering {
     String accAliasKey;
     Ident rIdent;
     String rKey;
+    /**
+     * W34AP: boxed-{@code Int} limit support. When the header compares the
+     * counter against a variable unboxed from a loop-invariant box by one
+     * strict single-arm {@code I#} case (the shape GHC leaves for a boxed
+     * trip count, e.g. arithKernel's {@code rounds}), {@code limitWordKey}
+     * is the unboxed word and {@code limitBoxedKey} its boxed source;
+     * {@code limitIsBoxed} commits the header to that unboxed word. All
+     * three stay null/false for literal and word-local limits.
+     */
+    String limitBoxedKey;
+    String limitWordKey;
+    boolean limitIsBoxed;
     final List<Ident> invRefIdents = new ArrayList<>();
     final List<WordInit> wordInits = new ArrayList<>();
     String preProg = "";
@@ -6055,6 +6067,7 @@ final class JvmDirectWorkerLowering {
         }
         body = skipTicks(cu.alts().get(0).rhs());
       }
+      body = peelBoxedLimit(p, body, env);
       if (!(body instanceof CaseE hc)) {
         throw new PlanFail();
       }
@@ -6090,11 +6103,19 @@ final class JvmDirectWorkerLowering {
             || (p.accAliasKey != null && k.equals(p.accAliasKey))) {
           throw new PlanFail();
         }
-        Codegen.Local l = env.get(k);
-        if (l == null || l.ref()) {
-          throw new PlanFail();
+        if (p.limitWordKey != null && k.equals(p.limitWordKey)) {
+          p.limitIsBoxed = true;
+          limitIdent = va.id();
+        } else {
+          if (p.limitWordKey != null) {
+            throw new PlanFail();
+          }
+          Codegen.Local l = env.get(k);
+          if (l == null || l.ref()) {
+            throw new PlanFail();
+          }
+          limitIdent = va.id();
         }
-        limitIdent = va.id();
       }
       if (hc.alts() == null || hc.alts().size() != 2) {
         throw new PlanFail();
@@ -6147,7 +6168,13 @@ final class JvmDirectWorkerLowering {
       boolean needTrue = exitIsLit ? litVal == 1L : litVal != 1L;
       int dir = rOnLeft ? base : flipCmp(base);
       p.cmpOp = needTrue ? dir : negCmp(dir);
+      if (p.limitWordKey != null && !p.limitIsBoxed) {
+        throw new PlanFail();
+      }
       p.exitUsesR = containsVarRef(p.exitRhs, p.rKey);
+      if (p.limitIsBoxed && containsVarRef(p.exitRhs, p.limitWordKey)) {
+        throw new PlanFail();
+      }
       p.wordEnv.put(p.rKey, 0);
       p.intEnv.put(p.accKey, 0);
       if (p.accAliasKey != null) {
@@ -6165,6 +6192,61 @@ final class JvmDirectWorkerLowering {
       p.preProg = encodeQuads(p.pre);
       p.bodyProg = encodeQuads(p.body);
       return p;
+    }
+
+    /**
+     * W34AP: peel one strict single-arm {@code I#} unbox of a loop-
+     * invariant boxed limit. GHC leaves {@code case rounds of _ { I# y
+     * -> ... }} around the header when the trip count is a boxed {@code
+     * Int} (e.g. arithKernel's {@code rounds}); the unbox runs once per
+     * worker entry, so the unboxed word is loop-invariant and the emit
+     * prologue materializes it (forcing the box or bailing to the eager
+     * path, exactly as the original case would). Records the boxed source
+     * in {@code limitBoxedKey} and the unboxed word in {@code
+     * limitWordKey}; returns the input unchanged when the body is not
+     * exactly one conforming unbox (the header check below then fails
+     * closed as before).
+     */
+    static Expr peelBoxedLimit(CountedIntegerLoopPlan p, Expr body,
+        Map<String, Codegen.Local> env) {
+      if (!(body instanceof CaseE ub) || ub.alts() == null || ub.alts().size() != 1) {
+        return body;
+      }
+      Alt ua = ub.alts().get(0);
+      if (!"data".equals(ua.c()) || ua.con() == null
+          || !"I#".equals(ua.con().name())
+          || !"GHC.Internal.Types".equals(ua.con().module())
+          || ua.binders() == null || ua.binders().size() != 1) {
+        return body;
+      }
+      if (!(ub.scrut() instanceof App su) || su.args() == null || !su.args().isEmpty()
+          || su.fun() == null) {
+        return body;
+      }
+      String boxKey = su.fun().key();
+      if (boxKey.equals(p.rKey) || boxKey.equals(p.accKey)
+          || (p.accAliasKey != null && boxKey.equals(p.accAliasKey))) {
+        return body;
+      }
+      Codegen.Local boxLocal = env.get(boxKey);
+      if (boxLocal == null || !boxLocal.ref()) {
+        return body;
+      }
+      Rep wordRep = singleRep(ua.binders().get(0));
+      if (wordRep == null || !isWordKind(wordRep.kind())) {
+        return body;
+      }
+      String wordKey = ua.binders().get(0).id().key();
+      if (wordKey.equals(p.rKey) || wordKey.equals(p.accKey)
+          || (p.accAliasKey != null && wordKey.equals(p.accAliasKey))) {
+        return body;
+      }
+      if (ub.binder() != null && containsVarRef(ua.rhs(), ub.binder().id().key())) {
+        return body;
+      }
+      p.limitBoxedKey = boxKey;
+      p.limitWordKey = wordKey;
+      return skipTicks(ua.rhs());
     }
 
     // W28F-3F: step compilers (ticks, IS lets, single-default cases,
@@ -6690,12 +6772,39 @@ final class JvmDirectWorkerLowering {
     // W28F-3F: bytecode emission (invRefs/invWords arrays, runner call,
     // null check, carrier stores, exit tail).
 
+    /**
+     * W34AP: materialize a boxed-{@code Int} loop limit peeled by {@link
+     * #peelBoxedLimit}. Forces the box to WHNF (an unevaluated box bails
+     * to the thunk-peek path exactly as the original {@code case} would)
+     * and unboxes the {@code I#} payload, leaving the limit {@code long}
+     * on the stack. Runs once per worker entry, like the case it
+     * replaces, so the limit stays loop-invariant.
+     */
+    void emitBoxedLimitUnbox(Emitter e) throws Codegen.Failure {
+      Codegen.Local boxLocal = e.env.get(limitBoxedKey);
+      if (boxLocal == null || !boxLocal.ref()) {
+        throw new Codegen.Failure("counted-loop: boxed limit not in scope");
+      }
+      Codegen.Method m = e.m;
+      e.loadLocal(boxLocal);
+      m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
+      e.peekOrAbort();
+      m.cb.checkcast(BigNatIntrinsic.CD_CON_W1);
+      m.cb.getfield(BigNatIntrinsic.CD_CON_W1, "w0", CD_long);
+    }
+
     void emit(Emitter e) throws Codegen.Failure {
       Codegen.Method m = e.m;
       Codegen.Local accLocal = e.env.get(accKey);
       Codegen.Local rLocal = e.env.get(rKey);
       if (accLocal == null || rLocal == null || !accLocal.ref() || rLocal.ref()) {
         throw new Codegen.Failure("counted-loop: loop carriers not in scope");
+      }
+      Codegen.Local unboxedLimitTmp = null;
+      if (limitIsBoxed) {
+        unboxedLimitTmp = e.tmp(Rep.INT);
+        emitBoxedLimitUnbox(e);
+        e.storeLocal(unboxedLimitTmp);
       }
       m.cb.aload(1);
       m.cb.ldc(cmpOp);
@@ -6716,6 +6825,8 @@ final class JvmDirectWorkerLowering {
         m.cb.ldc(i);
         if (wi.isLit()) {
           m.cb.ldc(wi.lit());
+        } else if (limitIsBoxed && i == 1) {
+          e.loadLocal(unboxedLimitTmp);
         } else {
           e.loadArg(new VarArg(wi.var()));
         }

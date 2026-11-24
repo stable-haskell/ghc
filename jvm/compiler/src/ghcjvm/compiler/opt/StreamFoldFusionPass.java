@@ -3524,6 +3524,10 @@ public final class StreamFoldFusionPass implements JstgPass {
         return null;
       }
     }
+    Expr affine = buildShowAffineFused(ctx, cd, call, accArg, prod, s);
+    if (affine != null) {
+      return affine;
+    }
     return buildShowFused(ctx, cd, call, accArg, prod, s);
   }
 
@@ -4175,6 +4179,316 @@ public final class StreamFoldFusionPass implements JstgPass {
         new AltType("poly", 0, null, null),
         List.of(new Alt("default", null, null, List.of(), bytesCase)));
     ctx.recordRewrite(NAME, "show-length");
+    if (caseProd != null) {
+      s.sunkCaseBinders.add(listKey);
+    }
+    return fused;
+  }
+
+  /**
+   * W34AP: affine accumulator coefficients over {@code (acc, show-byte)}.
+   * The step computes {@code nextAcc = accMul * acc + byteMul * byte +
+   * addConst} with wrapping 64-bit arithmetic, where {@code byte} is the
+   * unsigned show-byte value. {@link #ACC} is the loop accumulator, {@link
+   * #BYTE} the current show byte.
+   */
+  private record AffineFold(long accMul, long byteMul, long addConst) {
+    static final AffineFold ACC = new AffineFold(1L, 0L, 0L);
+    static final AffineFold BYTE = new AffineFold(0L, 1L, 0L);
+  }
+
+  /**
+   * W34AP: match the consumer step as an exact affine fold over the show
+   * bytes. Null on any non-affine shape (nonlinear scaling, data-case
+   * dispatch, unknown primops, unresolvable variables): the per-byte loop
+   * leg still applies, so refusal is a missed optimization, never a
+   * miscompile.
+   */
+  private AffineFold matchShowAffine(ShowConsumer cd, String goKey) {
+    Map<String, AffineFold> env = new HashMap<>();
+    env.put(cd.accKey(), AffineFold.ACC);
+    env.put(cd.chKey(), AffineFold.BYTE);
+    Set<String> tailKeys = validShowTailKeys(cd.stepRhs(), cd.tailKey());
+    return affineSpine(cd.stepRhs(), cd, goKey, tailKeys, env);
+  }
+
+  /**
+   * W34AP: symbolic execution down the step spine to the unique self tail
+   * call, tracking each case-bound value as an {@link AffineFold}. Single-
+   * default cases over pure {@code +#}/{@code -#}/{@code *#}, literal
+   * negation, the standard byte widenings, strict no-op seqs on the
+   * already-evaluated accumulator/head/tail/byte, and unused lazy lets
+   * are transparent. Anything else refuses.
+   */
+  private AffineFold affineSpine(Expr e, ShowConsumer cd, String goKey,
+      Set<String> tailKeys, Map<String, AffineFold> env) {
+    e = stripShowTicks(e);
+    if (e instanceof App app) {
+      if (app.fun() == null || !goKey.equals(app.fun().key())) {
+        return null;
+      }
+      if (app.args() == null || app.args().size() != 2) {
+        return null;
+      }
+      if (!(app.args().get(1) instanceof VarArg tv)
+          || !tailKeys.contains(tv.id().key())) {
+        return null;
+      }
+      return affineArg(app.args().get(0), env);
+    }
+    if (e instanceof CaseE c) {
+      if (c.alts() == null || c.alts().size() != 1) {
+        return null;
+      }
+      Alt a = c.alts().get(0);
+      if (!"default".equals(a.c()) || !a.binders().isEmpty()) {
+        return null;
+      }
+      Expr scrut = stripShowTicks(c.scrut());
+      AffineFold bound;
+      if (scrut instanceof OpE op) {
+        bound = affineWordBind(op, env);
+        if (bound == null) {
+          bound = affineOp(op, env);
+        }
+        if (bound == null) {
+          return null;
+        }
+      } else if (scrut instanceof LitE le) {
+        bound = affineLit(le.lit());
+        if (bound == null) {
+          return null;
+        }
+      } else if (scrut instanceof App sv && sv.args() != null && sv.args().isEmpty()
+          && sv.fun() != null) {
+        String k = sv.fun().key();
+        if (k.equals(cd.accKey())) {
+          bound = AffineFold.ACC;
+        } else if (k.equals(cd.chKey())) {
+          bound = AffineFold.BYTE;
+        } else if (k.equals(cd.headKey()) || k.equals(cd.tailKey())) {
+          bound = null;
+        } else {
+          return null;
+        }
+      } else {
+        return null;
+      }
+      Map<String, AffineFold> inner = new HashMap<>(env);
+      if (c.binder() != null) {
+        inner.put(c.binder().id().key(), bound);
+      }
+      return affineSpine(a.rhs(), cd, goKey, tailKeys, inner);
+    }
+    if (e instanceof LetE l) {
+      if (l.rec() || l.binds() == null) {
+        return null;
+      }
+      Map<String, AffineFold> inner = new HashMap<>(env);
+      for (Bind b : l.binds()) {
+        inner.put(b.binder().id().key(), null);
+      }
+      return affineSpine(l.body(), cd, goKey, tailKeys, inner);
+    }
+    return null;
+  }
+
+  /**
+   * W34AP: the word-lane value a case scrutinee binds. Byte-carrying
+   * scrutinees ({@code word8ToWord#}, {@code chr#}, {@code intToWord#}
+   * over a byte-valued argument) bind the show byte; anything else is
+   * not a word bind (null).
+   */
+  private AffineFold affineWordBind(OpE op, Map<String, AffineFold> env) {
+    if (op.op() == null || !"primop".equals(op.op().k()) || op.args() == null) {
+      return null;
+    }
+    String n = op.op().name();
+    if (!"word8ToWord#".equals(n) && !"chr#".equals(n) && !"intToWord#".equals(n)) {
+      return null;
+    }
+    if (op.args().size() != 1 || !isByteArg(op.args().get(0), env)) {
+      return null;
+    }
+    return AffineFold.BYTE;
+  }
+
+  /**
+   * W34AP: true when the atomic argument denotes the current show byte:
+   * the {@code C#} payload itself, or a variable already proven to carry
+   * exactly the byte value.
+   */
+  private boolean isByteArg(Arg a, Map<String, AffineFold> env) {
+    if (!(a instanceof VarArg v)) {
+      return false;
+    }
+    return AffineFold.BYTE.equals(env.get(v.id().key()));
+  }
+
+  /**
+   * W34AP: the integer value of one atomic argument as an {@link
+   * AffineFold}. Variables resolve through the spine environment, int
+   * literals are constants; anything else refuses.
+   */
+  private AffineFold affineArg(Arg a, Map<String, AffineFold> env) {
+    if (a instanceof VarArg v) {
+      return env.get(v.id().key());
+    }
+    if (a instanceof LitArg la) {
+      return affineLit(la.lit());
+    }
+    return null;
+  }
+
+  /**
+   * W34AP: read one int number literal as a constant fold. Null on any
+   * other literal shape or unparseable value.
+   */
+  private AffineFold affineLit(Lit lit) {
+    if (lit == null || !"number".equals(lit.kind()) || !"int".equals(lit.type())
+        || lit.value() == null) {
+      return null;
+    }
+    try {
+      return new AffineFold(0L, 0L, Long.parseLong(lit.value()));
+    } catch (NumberFormatException exn) {
+      return null;
+    }
+  }
+
+  /**
+   * W34AP: fold one pure integer primop over affine operands. {@code +#}
+   * and {@code -#} combine component-wise, {@code *#} scales by a literal
+   * side (literal-by-literal folds to a constant), {@code negateInt#}
+   * negates, and the byte widenings ({@code ord#}, {@code word2Int#})
+   * project the byte argument. Wrapping {@code long} arithmetic matches
+   * {@code Int#} bit-for-bit. Anything else refuses.
+   */
+  private AffineFold affineOp(OpE op, Map<String, AffineFold> env) {
+    if (op.op() == null || !"primop".equals(op.op().k()) || op.args() == null) {
+      return null;
+    }
+    String n = op.op().name();
+    List<Arg> args = op.args();
+    if (("+#".equals(n) || "-#".equals(n)) && args.size() == 2) {
+      AffineFold x = affineArg(args.get(0), env);
+      AffineFold y = affineArg(args.get(1), env);
+      if (x == null || y == null) {
+        return null;
+      }
+      if ("+#".equals(n)) {
+        return new AffineFold(x.accMul() + y.accMul(), x.byteMul() + y.byteMul(),
+            x.addConst() + y.addConst());
+      }
+      return new AffineFold(x.accMul() - y.accMul(), x.byteMul() - y.byteMul(),
+          x.addConst() - y.addConst());
+    }
+    if ("*#".equals(n) && args.size() == 2) {
+      AffineFold x = affineArg(args.get(0), env);
+      AffineFold y = affineArg(args.get(1), env);
+      if (x == null || y == null) {
+        return null;
+      }
+      if (x.accMul() == 0L && x.byteMul() == 0L) {
+        return scaleAffine(y, x.addConst());
+      }
+      if (y.accMul() == 0L && y.byteMul() == 0L) {
+        return scaleAffine(x, y.addConst());
+      }
+      return null;
+    }
+    if ("negateInt#".equals(n) && args.size() == 1) {
+      AffineFold x = affineArg(args.get(0), env);
+      if (x == null) {
+        return null;
+      }
+      return scaleAffine(x, -1L);
+    }
+    if (("ord#".equals(n) || "word2Int#".equals(n)) && args.size() == 1) {
+      if (!isByteArg(args.get(0), env)) {
+        return null;
+      }
+      return AffineFold.BYTE;
+    }
+    return null;
+  }
+
+  /** W34AP: scale one affine form by a literal (wrapping, {@code Int#} parity). */
+  private AffineFold scaleAffine(AffineFold x, long k) {
+    if (x == null) {
+      return null;
+    }
+    return new AffineFold(x.accMul() * k, x.byteMul() * k, x.addConst() * k);
+  }
+
+  /**
+   * W34AP: build the fused affine byte-fold for a matched show call.
+   * Renders once via {@code integerToStringBytes#}, answers the original
+   * call on the empty (invalid/thunk) leg, and otherwise folds the bytes
+   * with one {@code foldByteArrayLinear#} call before replaying the
+   * consumer's {@code []} arm. Null on refusal.
+   */
+  private Expr buildShowAffineFused(OptCtx ctx, ShowConsumer cd, App call, Arg accArg,
+      ShowProducer prod, ShowScope s) {
+    String goKey = call.fun().key();
+    AffineFold fold = matchShowAffine(cd, goKey);
+    if (fold == null) {
+      return null;
+    }
+    Ident nUse = s.idents.get(prod.n().key());
+    Binder bytesB = new Binder(showFresh("sfa_b", s), List.of(Rep.UNLIFTED), false);
+    Binder lenB = new Binder(showFresh("sfa_n", s), List.of(Rep.INT), false);
+    Binder nB = new Binder(showFresh("sfa_v", s), List.of(Rep.LIFTED), false);
+    Binder qB = new Binder(showFresh("sfa_q", s), List.of(Rep.INT), false);
+    Binder resB = new Binder(showFresh("sfa_r", s), List.of(Rep.INT), false);
+    Expr exitExpr = substShowVars(cd.baseRhs(),
+        Map.of(cd.accKey(), new VarArg(resB.id())), Set.of(cd.accKey()));
+    if (countSelfCalls(exitExpr, goKey) != 0) {
+      return null;
+    }
+    Set<String> exitFree = freeShowKeys(exitExpr);
+    if (exitFree.contains(cd.listKey()) || exitFree.contains(cd.headKey())
+        || exitFree.contains(cd.tailKey()) || exitFree.contains(cd.accKey())) {
+      return null;
+    }
+    Expr fastBody = new CaseE(
+        new OpE(showPrimop("foldByteArrayLinear#"),
+            List.of(new VarArg(bytesB.id()), accArg,
+                new LitArg(showIntLit(fold.accMul())), new LitArg(showIntLit(fold.byteMul())),
+                new LitArg(showIntLit(fold.addConst()))),
+            List.of(Rep.INT), null),
+        resB, primIntAlt(),
+        List.of(new Alt("default", null, null, List.of(), exitExpr)));
+    String listKey = ((VarArg) call.args().get(1)).id().key();
+    Expr caseProd = s.caseScrut.get(listKey);
+    Expr slowRhs = call;
+    if (caseProd != null) {
+      Binder slowListB = new Binder(showFresh("sfa_slist", s), List.of(Rep.LIFTED), false);
+      App slowCall = new App(call.fun(), List.of(accArg, new VarArg(slowListB.id())));
+      slowRhs = new CaseE(caseProd, slowListB, new AltType("poly", 0, null, null),
+          List.of(new Alt("default", null, null, List.of(), slowCall)));
+    }
+    Alt slowArm = new Alt("lit", null, showIntLit(1), List.of(), slowRhs);
+    Alt fastArm = new Alt("default", null, null, List.of(), fastBody);
+    Expr emptyTest = new CaseE(
+        new OpE(showPrimop("==#"),
+            List.of(new VarArg(lenB.id()), new LitArg(showIntLit(0))),
+            List.of(Rep.INT), null),
+        qB, primIntAlt(), List.of(slowArm, fastArm));
+    Alt lenArm = new Alt("default", null, null, List.of(), emptyTest);
+    Expr lenCase = new CaseE(
+        new OpE(showPrimop("sizeofByteArray#"), List.of(new VarArg(bytesB.id())),
+            List.of(Rep.INT), null),
+        lenB, primIntAlt(), List.of(lenArm));
+    Expr bytesCase = new CaseE(
+        new OpE(showPrimop("integerToStringBytes#"), List.of(new VarArg(nUse)),
+            List.of(Rep.UNLIFTED), null),
+        bytesB, new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), lenCase)));
+    Expr fused = new CaseE(new App(nUse, List.of()), nB,
+        new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), bytesCase)));
+    ctx.recordRewrite(NAME, "show-affine");
     if (caseProd != null) {
       s.sunkCaseBinders.add(listKey);
     }

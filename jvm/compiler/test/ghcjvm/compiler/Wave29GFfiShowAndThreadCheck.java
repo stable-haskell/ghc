@@ -847,11 +847,11 @@ public final class Wave29GFfiShowAndThreadCheck {
     Jstg.Doc opt = JstgOpt.run(raw, "default", ctx);
     JstgVerify.verify(opt);
     check(ctx.statsFor("stream-fold").counters()
-        .getOrDefault("rewrote/show-fold", 0L) >= 1L,
-        "s2-showfold", "no show-fold rewrite");
+        .getOrDefault("rewrote/show-affine", 0L) >= 1L,
+        "s2-showfold", "no show-affine rewrite");
     String text = Writer.write(opt);
-    check(text.contains("sff_show_loop") && text.contains("sff_show_tile"),
-        "s2-showtile-emitted", "missing fused show loop/tile");
+    check(text.contains("foldByteArrayLinear#"),
+        "s2-showtile-emitted", "missing fused foldByteArrayLinear#");
     Path work = workDir("w29g-s2-");
     withProperty("ghcjvm.allowUserFfi", "true", () -> {
       List<String> argv = new ArrayList<>(List.of(
@@ -869,16 +869,14 @@ public final class Wave29GFfiShowAndThreadCheck {
     new Loader(Map.of(cls, entries.get(mainEntry))).verify(cls, cls);
     ClassFile.of().parse(entries.get(mainEntry));
     Map<String, String> directs = manifestDirects(linkManifest(entries, mainEntry));
-    assertWorkerDirect(entries, mainEntry, directs, "sff_show_loop", "s2");
-    assertWorkerDirect(entries, mainEntry, directs, "sff_show_tile", "s2");
     assertWorkerDirect(entries, mainEntry, directs, "$wlimb", "s2");
     Doc showDoc = buildShow29Doc();
     JstgVerify.verify(showDoc);
     OptCtx sctx = new OptCtx(true, 4);
     Doc showOpt = JstgOpt.run(showDoc, "default", sctx);
     String stext = Writer.write(showOpt);
-    check(stext.contains("sff_show_loop") && stext.contains("sff_show_tile"),
-        "s2-synthshow-emitted", "missing fused show loop/tile in synth doc");
+    check(stext.contains("foldByteArrayLinear#"),
+        "s2-synthshow-emitted", "missing fused foldByteArrayLinear# in synth doc");
     Path showJar = compileDoc(showDoc, "default", work, "show");
     Map<String, byte[]> showEntries = withBoot(jarEntries(showJar), BOOT_JAR);
     String showEntry = showEntries.keySet().stream()
@@ -886,10 +884,6 @@ public final class Wave29GFfiShowAndThreadCheck {
     String showCls = showEntry.substring(0, showEntry.length() - ".class".length());
     new Loader(Map.of(showCls, showEntries.get(showEntry))).verify(showCls, showCls);
     ClassFile.of().parse(showEntries.get(showEntry));
-    Map<String, String> showDirects =
-        manifestDirects(linkManifest(showEntries, showEntry));
-    assertWorkerDirect(showEntries, showEntry, showDirects, "sff_show_loop", "s2syn");
-    assertWorkerDirect(showEntries, showEntry, showDirects, "sff_show_tile", "s2syn");
     Linker linker = new Linker(showEntries);
     Info runShow = linker.link("W29GS", "runShowSum29", 1,
         List.of("lifted"), List.of("int"));

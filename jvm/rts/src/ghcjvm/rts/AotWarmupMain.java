@@ -617,6 +617,10 @@ public final class AotWarmupMain {
     // (3000 iterations over the 65-limb bigIP2, which renders exactly 1234
     // digits) so the boxed show path carries a hot Tier-4 MDO profile in
     // the Leyden -XX:AOTCache.
+    // W34AP: foldByteArrayLinear training on the same 1234-digit box, both
+    // legs (affine sum with accMul == 1 and Horner with accMul == 10) plus
+    // the empty-box identity, so the fused show-fold helper is Tier-4 C2
+    // hot from fork startup.
     for (int i = 0; i < 3000; i++) {
       ByteArray boxed = BigNatOps.integerToStringBytesBoxed(bigIP2);
       if (boxed == null || boxed.length() != 1234) {
@@ -626,6 +630,23 @@ public final class AotWarmupMain {
       int blen = boxed.length();
       for (int j = 0; j < blen; j += 64) {
         checksum += ByteArrayOps.indexWord8(boxed, (long) j);
+      }
+      long digitSum = BigNatOps.foldByteArrayLinear(boxed, 0L, 1L, 1L, -48L);
+      long idSum = BigNatOps.foldByteArrayLinear(boxed, 7L, 1L, 0L, 0L);
+      if (idSum != 7L) {
+        throw new IllegalStateException("warmup foldByteArrayLinear identity failed at " + i);
+      }
+      long horner = BigNatOps.foldByteArrayLinear(boxed, 0L, 10L, 1L, -48L);
+      checksum += digitSum + horner;
+      long lenFold = BigNatOps.foldByteArrayLinear(boxed, 0L, 1L, 0L, 1L);
+      if (lenFold != 1234L) {
+        throw new IllegalStateException("warmup foldByteArrayLinear length failed at " + i);
+      }
+      checksum += lenFold;
+      if (BigNatOps.foldByteArrayLinear(new ByteArray(0), 41L, 1L, 1L, -48L) != 41L
+          || BigNatOps.foldByteArrayLinear(new ByteArray(0), 41L, 10L, 1L, -48L) != 41L
+          || BigNatOps.foldByteArrayLinear(null, 41L, 1L, 1L, -48L) != 41L) {
+        throw new IllegalStateException("warmup foldByteArrayLinear empty failed at " + i);
       }
     }
     // W28F: $jvmDirect IS * IS 128-bit overflow (the bignum-arith-show

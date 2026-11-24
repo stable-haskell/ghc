@@ -253,7 +253,7 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     long rewrote = ctx.statsFor("stream-fold").rewrittenSites();
     check(rewrote >= 1, "w28f.stream-fold-fires-on-real");
     System.out.println("info w28f.stream-fold-rewrote=" + rewrote);
-    Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-fold");
+    Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-affine");
     check(showFold != null && showFold >= 1, "w28f.show-fold-rewrite-recorded");
     Long outlineJoin =
         ctx.statsFor("stream-fold").counters().get("rewrote/outline-join-loop");
@@ -272,7 +272,7 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
       fail("w28f.writer-roundtrip-equal", String.valueOf(e));
     }
     String post = Writer.write(opt);
-    check(post.contains("sff_show_loop"), "w28f.fused-show-loop-present");
+    check(post.contains("foldByteArrayLinear#"), "w28f.fused-show-loop-present");
     check(post.contains("integerToStringBytes"), "w28f.fused-show-scans-bytes");
     Long boxThunkFold = ctx.statsFor("peephole-licm").counters().get("rewrote/box-thunk-fold");
     System.out.println("info w28f.box-thunk-fold=" + boxThunkFold);
@@ -345,11 +345,11 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     check(verified >= 1, "w28f.real-loader-verify");
     System.out.println("info w28f.real-pureRec=" + pureRec);
     System.out.println("info w28f.real-jvmDirect=" + jvmDirect);
-    // Wave 28F Stage-3F: zero-peel licm-nonzero-int + join-loop-lift hoists
-    // the entire inlined arith loop into a single top-level static $jvmDirect
-    // worker (sff_jloop -> runCountedIntegerLoop, checked right above), leaving
-    // 4 clean top-level $jvmDirect workers in Main (2 show + sff_jloop + $wlimb).
-    check(jvmDirect >= 4, "w28f.real-jvmDirect-present");
+    // Wave 28F Stage-3F + Wave 34AP: zero-peel licm-nonzero-int + join-loop-lift
+    // hoists the inlined arith loop into sff_jloop -> runCountedIntegerLoop, while
+    // affine show folds lower directly to foldByteArrayLinear# (zero floated show
+    // loops), leaving 2 clean top-level $jvmDirect workers in Main (sff_jloop + $wlimb).
+    check(jvmDirect >= 2, "w28f.real-jvmDirect-present");
   }
 
   /**
@@ -1654,10 +1654,10 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     long rewrote = ctx.statsFor("stream-fold").rewrittenSites();
     check(rewrote >= 1, "w28f.showexec-fires");
     System.out.println("info w28f.showexec-rewrote=" + rewrote);
-    Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-fold");
+    Long showFold = ctx.statsFor("stream-fold").counters().get("rewrote/show-affine");
     check(showFold != null && showFold >= 1, "w28f.showexec-show-fold-recorded");
     String post = Writer.write(opt);
-    check(post.contains("sff_show_loop"), "w28f.showexec-fused-loop-present");
+    check(post.contains("foldByteArrayLinear#"), "w28f.showexec-fused-loop-present");
     check(post.contains("integerToStringBytes#"), "w28f.showexec-scans-bytes");
     try {
       JstgVerify.verify(opt);
@@ -2160,7 +2160,9 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
     Path postJar = work.resolve("post.jar");
     int noneStatus;
     String prevJvmDirect = System.getProperty("ghcjvm.codegen.jvmDirect");
+    String prevPureRec = System.getProperty("ghcjvm.codegen.pureRec");
     System.setProperty("ghcjvm.codegen.jvmDirect", "false");
+    System.setProperty("ghcjvm.codegen.pureRec", "false");
     try {
       noneStatus = Main.run(new String[] {"--opt-jstg=none", "--jar",
           preJar.toString(), "--boot-docs", bootDocsDir.toString(), json.toString()});
@@ -2169,6 +2171,11 @@ public final class Wave28FBignumJvmDirectAndShowFusionCheck {
         System.clearProperty("ghcjvm.codegen.jvmDirect");
       } else {
         System.setProperty("ghcjvm.codegen.jvmDirect", prevJvmDirect);
+      }
+      if (prevPureRec == null) {
+        System.clearProperty("ghcjvm.codegen.pureRec");
+      } else {
+        System.setProperty("ghcjvm.codegen.pureRec", prevPureRec);
       }
     }
     check(noneStatus == 0, "w28f.cli-none-compile");

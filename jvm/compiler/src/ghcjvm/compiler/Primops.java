@@ -272,17 +272,23 @@ public final class Primops {
 
   private static final Map<String, Spec> SPECS = new HashMap<>();
 
+  /** Compiler-internal optimizer fusion specs (never part of the external primop table). */
+  private static final Map<String, Spec> INTERNAL_SPECS = new LinkedHashMap<>();
+
   public static boolean supported(String name) {
     // The S2 lowering registry populates on first primop query, so
     // admission-only paths (including the reflective wiring checks) see
     // it without dispatching anything (see Codegen.ensureHandlers).
     Codegen.ensureHandlers();
-    return SPECS.containsKey(name);
+    return SPECS.containsKey(name) || INTERNAL_SPECS.containsKey(name);
   }
 
   public static Spec spec(String name) {
     Codegen.ensureHandlers();
     Spec s = SPECS.get(name);
+    if (s == null) {
+      s = INTERNAL_SPECS.get(name);
+    }
     if (s == null) {
       throw new IllegalArgumentException("unsupported primop " + name);
     }
@@ -292,7 +298,8 @@ public final class Primops {
   /** The Spec for {@code name}, or {@code null} when no family registered it. */
   public static Spec specOrNull(String name) {
     Codegen.ensureHandlers();
-    return SPECS.get(name);
+    Spec s = SPECS.get(name);
+    return s != null ? s : INTERNAL_SPECS.get(name);
   }
 
   /** Snapshot of registered primop names (deterministic order for freeze checks). */
@@ -2054,12 +2061,21 @@ public final class Primops {
    * representative here is LIFTED. Pure straight-line lowering with no
    * park and no control effect: the RTS helper never forces its argument,
    * so the ordinary emitter path applies (no Codegen-owned dispatch).
+   *
+   * <p>W34AP adds {@code foldByteArrayLinear#} ({@code ByteArray#, Int#,
+   * Int#, Int#, Int# -> Int#}): the general affine byte-fold {@code
+   * acc_{k+1} = acc*accMul + byteMul*byte_k + addConst} over caller-
+   * supplied ASCII bytes. Same purity contract (no park, no control
+   * effect; a non-box answers {@code acc0}).
    */
   private static void registerShowBytesFamily() {
     Map<String, Emitter> e = new ShowBytesFamily().emitters();
     SPECS.put("integerToStringBytes#", new Spec(1, 1,
         List.of(Rep.LIFTED), List.of(Rep.UNLIFTED),
         need(e, "integerToStringBytes#")));
+    INTERNAL_SPECS.put("foldByteArrayLinear#", new Spec(5, 1,
+        List.of(Rep.UNLIFTED, Rep.INT, Rep.INT, Rep.INT, Rep.INT), List.of(Rep.INT),
+        need(e, "foldByteArrayLinear#")));
   }
 
   /**
