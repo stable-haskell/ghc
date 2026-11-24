@@ -95,6 +95,7 @@ executable pure-th-check
     , containers
     , directory
     , filepath
+    , process
   other-modules:
       PureThAst
     , PureThParser
@@ -107,6 +108,67 @@ executable pure-th-check
     , MstgAst
     , MstgToBcoV2
     , MstgToBcoV2Moves
+    , BcoV2Ast
+    , BcoV2Interp
+    , Jstg.Json
+    , MstgCasHasher
+
+executable pure-th-live-probe
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../bcov2
+      ../mstg-ir
+      ../mstg-omni
+      ../mstg-backend-bridge
+      ../classfile-writer
+      ../cil-writer
+      ../image-writer
+      ../x86_64-codegen
+      ../riscv64-codegen
+      ../arm32-mstg-direct
+      ../arm32-ncg
+      ../got-info-table
+      ../wasmgc-writer
+      ../llvm-bitcode
+      ../llvm-proto
+      ../jstg-ast
+      ../jstg-reader
+      ../jstg-cas
+  main-is:          PureThLiveProbe.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , process
+  other-modules:
+      PureThAst
+    , PureThParser
+    , PureThImpurityGate
+    , PureThReify
+    , PureThDerive
+    , PureThBcoV2Eval
+    , PureThCasCache
+    , PureThCrossTarget
+    , MstgAst
+    , MstgLint
+    , MstgToBcoV2
+    , MstgToBcoV2Moves
+    , MstgOmniTarget
+    , MstgToArm32Atoms
+    , Elf32Writer
+    , Elf32Verifier
+    , GotInfoLayout
+    , Arm32SimOracle
+    , Arm32ElfInterwork
+    , CilDllWriter
+    , CilSimOracle
+    , X86_64SimOracle
+    , Rv64SimOracle
+    , PeCliVerifier
+    , WasmGcVerifier
+    , MachOVerifier
     , BcoV2Ast
     , BcoV2Interp
     , Jstg.Json

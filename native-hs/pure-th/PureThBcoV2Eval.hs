@@ -143,10 +143,14 @@ buildSpliceModule cfg e = case lowerSpliceExp e of
       }
   where
     topIdent = MstgIdent (Just "pureth") (Just "Splice") "v" "spliceMain" Nothing Nothing
+    -- NOTE: the entry is a nullary @reentrant@ closure (the corpus @gFn@
+    -- convention), never @single-entry@: the MSTG opt pipeline promotes
+    -- nullary @single-entry@ closures to 'MSingleEntry', which the native
+    -- backend legs reject as non-functions.
     topFn body =
       MstgBind
         (MstgBinder topIdent [intRep] (Just True))
-        (MClosure "single-entry" "current" [] [] body Nothing Nothing)
+        (MClosure "reentrant" "current" [] [] body Nothing Nothing)
     items body spin = case spin of
       Nothing -> [MBindGroup False [topFn body]]
       Just (fnB, argB) ->
