@@ -1244,10 +1244,14 @@ public final class Wave28FS3EBignumArithSub8xCheck {
             BigNatOps.integerModDirect(f, ca, cb));
         cases++;
       }
-      // isSmallVsWide contract: true iff modulus is positive IP (m >= 2^63),
-      // dividend is non-negative (IS >= 0 or IP), and either fewer limbs than
-      // m or equal limbs with strictly smaller top 64-bit limb (always
-      // sufficient for 0 <= a < m).
+      // isSmallVsWide contract: true requires a positive IP modulus
+      // (m >= 2^63) and a non-negative dividend (IS >= 0 or IP); fewer
+      // limbs than m or equal limbs with a strictly smaller top 64-bit
+      // limb is always sufficient for 0 <= a < m. W34Y additionally
+      // answers true for equal-top a < m (e.g. a = m - 1) via the full
+      // down-limb walk, so the oracle pins soundness (true implies
+      // 0 <= a < m) plus completeness on the sufficient condition --
+      // not equality with the sufficient condition.
       Object cm = b.signum() > 0 ? conInteger(b) : conInteger(b.abs().add(BigInteger.ONE));
       BigInteger m = decodeInteger(cm);
       boolean gotSmall = smallVsWide((Con) ca, (Con) cm);
@@ -1262,7 +1266,7 @@ public final class Wave28FS3EBignumArithSub8xCheck {
                           a.shiftRight((aLimbs - 1) * 64).longValue(),
                           m.shiftRight((mLimbs - 1) * 64).longValue())
                       < 0));
-      check(gotSmall == wantSmall && (!gotSmall || (a.signum() >= 0 && a.compareTo(m) < 0)),
+      check((gotSmall || !wantSmall) && (!gotSmall || (a.signum() >= 0 && a.compareTo(m) < 0)),
           "w28f-s3e.fuzz-issmallwide");
       cases++;
       if (!failures.isEmpty()) {

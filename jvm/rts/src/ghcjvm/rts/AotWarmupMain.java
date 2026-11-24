@@ -677,6 +677,53 @@ public final class AotWarmupMain {
       }
       checksum += lenFold;
     }
+    // W34AU: pure-limb base-2^64 Knuth-D (33- and 64-limb denominators
+    // ride quotRemKnuth64 past the raised 256-limb crossover), mid-size
+    // divide-and-conquer show (a 40-limb value splits via POW_1E19_32 at
+    // the re-pinned 36-limb DC threshold), and the sparse IS(1) shift leg
+    // feeding 2^bits - k moduli. The 5500-iteration 65-limb show loop
+    // above already trains decimalBytesDC at the new threshold; this block
+    // trains the Knuth-D engine and the shift leg to Tier-4 C2 alongside.
+    ByteArray den33 = BigNatOps.fromBigInteger(
+        BigInteger.ONE.shiftLeft(2112).subtract(BigInteger.valueOf(159)));
+    BigInteger den33BI = BigNatOps.toBigInteger(den33);
+    ByteArray val40pre = BigNatOps.fromBigInteger(
+        BigInteger.ONE.shiftLeft(2560).add(BigInteger.valueOf(987654321L)));
+    Con val40 = new Con.R1(infoIP, val40pre);
+    String val40Ref = BigNatOps.toBigInteger(val40pre).toString();
+    Con oneW = new Con.W1(infoIS, 1L);
+    BigInteger twoPow4096 = BigInteger.ONE.shiftLeft(4096);
+    for (int i = 0; i < 128; i++) {
+      if (!BigNatOps.bigNatQuotRem(f, plus64, den33)
+          || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
+        throw new IllegalStateException("warmup Knuth64 65/33 quotRem refused at " + i);
+      }
+      BigInteger[] want33 = plus64BI.divideAndRemainder(den33BI);
+      if (!BigNatOps.toBigInteger((ByteArray) f.r[0]).equals(want33[0])
+          || !BigNatOps.toBigInteger((ByteArray) f.r[1]).equals(want33[1])) {
+        throw new IllegalStateException("warmup Knuth64 65/33 mismatch at " + i);
+      }
+      if (!BigNatOps.bigNatQuotRem(f, plus64, mod64)
+          || !(f.r[0] instanceof ByteArray) || !(f.r[1] instanceof ByteArray)) {
+        throw new IllegalStateException("warmup Knuth64 65/64 quotRem refused at " + i);
+      }
+      BigInteger[] want64 = plus64BI.divideAndRemainder(mod64BI);
+      if (!BigNatOps.toBigInteger((ByteArray) f.r[0]).equals(want64[0])
+          || !BigNatOps.toBigInteger((ByteArray) f.r[1]).equals(want64[1])) {
+        throw new IllegalStateException("warmup Knuth64 65/64 mismatch at " + i);
+      }
+      byte[] dcBytes = BigNatOps.integerToStringBytes(val40);
+      if (dcBytes == null
+          || !val40Ref.equals(new String(dcBytes, java.nio.charset.StandardCharsets.US_ASCII))) {
+        throw new IllegalStateException("warmup DC show 40-limb mismatch at " + i);
+      }
+      if (!BigNatOps.integerShiftL(f, oneW, 4096L, infoIS, infoIP, infoIN)
+          || !conEquals((Con) f.r[0], new Con.R1(infoIP,
+              BigNatOps.fromBigInteger(twoPow4096)))) {
+        throw new IllegalStateException("warmup shiftL-1 4096 mismatch at " + i);
+      }
+      checksum += dcBytes.length + BigNatOps.integerShowLength((Con) f.r[0]);
+    }
     // W28F: $jvmDirect IS * IS 128-bit overflow (the bignum-arith-show
     // arith limb shape: no ArithmeticException, exact packSignedLimbs
     // parity with the eager leg), 2-limb mod/quot/rem over the 64-limb

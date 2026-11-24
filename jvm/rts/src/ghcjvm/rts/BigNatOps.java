@@ -87,7 +87,26 @@ public final class BigNatOps {
    * BigInteger on aarch64-darwin-4).
    */
   private static final int BIGINTEGER_SQR_CROSSOVER = 32;
-  private static final int BIGINTEGER_QUOTREM_CROSSOVER = 32;
+  /**
+   * W34AU: pure-limb {@link #quotRemKnuth64} base-{@code 2^64} Knuth D
+   * crossover. Denominators below 256 limbs (2048-bit to 16-Kibit
+   * divisions: NoFib {@code spectral/exact-reals}, {@code
+   * shootout/pidigits}, RSA/{@code modPow} reductions, and the
+   * divide-and-conquer {@link #decimalBytesDC} splits) divide on the
+   * pure-{@code long[]} engine with per-call scratch reuse; denominators
+   * at or above 256 limbs (or giant dividends past {@link
+   * #KNUTH64_DIVIDEND_CAP}) keep the intrinsified {@link BigInteger}
+   * Burnikel-Ziegler leg. Zero {@code libgmp}/native FFI (INV-FFI-001).
+   */
+  private static final int BIGINTEGER_QUOTREM_CROSSOVER = 256;
+  /**
+   * W34AU: giant-dividend guard for the pure-limb {@link #quotRemKnuth64}
+   * leg. The {@code O(un*vn)} schoolbook multiply-subtract chain wins
+   * while the digit work stays small ({@code un <= 1024} covers every
+   * {@code an == bn} and {@code an == 2*bn} shape up to 512-limb
+   * operands); wider dividends ride {@link BigInteger} exactly as before.
+   */
+  private static final int KNUTH64_DIVIDEND_CAP = 1024;
   private static final int BIGINTEGER_POWMOD_CROSSOVER = 32;
   /**
    * W28F-2: pure-64-bit-limb show crossover. JFR on
@@ -392,6 +411,29 @@ public final class BigNatOps {
         COUNTED_SCRATCH.get());
   }
 
+  /**
+   * W34AU: modular multiply-accumulate body shapes executed switch-free.
+   * {@code tag 1} is the single-accumulator loop ({@code FROM_W, MUL, ADD,
+   * ADD, DIV, W_ADD}); {@code tag 2} is the double-MAC warmup/probe loop
+   * ({@code W_CMP_GE, W_NEG, W_SEL, W_ADD, FROM_W, FROM_W, MUL, MUL,
+   * ADD, ADD, DIV, MUL, ADD, DIV, W_ADD}); {@code tag 3} is the real
+   * {@code arithKernel} body the compiler emits for bignum-arith-show
+   * (javap-verified: per-round linear limbs, two in-body reductions, the
+   * accumulator MAC, an in-body counter step, and the MOV epilogue;
+   * {@code FROM_W, MUL, ADD, ADD, W_ADD, FROM_W, MUL, ADD, ADD, DIV,
+   * DIV, MUL, ADD, DIV, INT_MOV, W_MOV}). Every DIV position accepts
+   * {@code MOD}/{@code QUOT}/{@code REM} (recorded in {@code div0}/
+   * {@code div1}, plus {@code div2} for tag 3); every other position is
+   * opcode-exact. A {@code null} match means the generic {@link
+   * #execCountedQuads} runner owns the body.
+   */
+  static final class ModMacMatch {
+    int tag;
+    int div0 = COUNTED_OP_INT_MOD;
+    int div1 = COUNTED_OP_INT_MOD;
+    int div2 = COUNTED_OP_INT_MOD;
+  }
+
   /** Scratch-parameterized body of {@link #runCountedIntegerLoop}. */
   private static Con runCountedLoopOn(
       Fiber f, int cmpOp, Object accInit, Object[] invRefs, long[] invWords,
@@ -440,12 +482,286 @@ public final class BigNatOps {
     if (evalCountedExit(cmpOp, s.w[0], s.w[1])) {
       return COUNTED_ROUND_EXIT;
     }
-    long next = charge + hoistedPerRound + execCountedQuads(s, bodyQ);
+    long next = charge + hoistedPerRound + execCountedBody(s, bodyQ);
     if (s.fault) {
       countedDivZeroAbort(f);
       return -1L;
     }
     return next;
+  }
+
+  /**
+   * W34AU: per-round body dispatch. A matched modular-MAC body runs its
+   * unrolled switch-free driver; every other body runs the generic {@link
+   * #execCountedQuads} interpreter. The match is computed once per loop
+   * entry (the decoded quad array is already call-site-cached, so match
+   * on its reference) and charges bit-identically to the generic runner.
+   */
+  private static long execCountedBody(LoopScratch s, int[] bodyQ) {
+    ModMacMatch match;
+    if (bodyQ == s.cachedBodyMatchQuads) {
+      match = s.cachedBodyMatch;
+    } else {
+      match = matchModMacBody(bodyQ);
+      s.cachedBodyMatchQuads = bodyQ;
+      s.cachedBodyMatch = match;
+    }
+    if (match == null) {
+      return execCountedQuads(s, bodyQ);
+    }
+    if (match.tag == 3) {
+      return execModMacC(s, bodyQ, match.div0, match.div1, match.div2);
+    }
+    if (match.tag == 2) {
+      return execModMacB(s, bodyQ, match.div0, match.div1);
+    }
+    return execModMacA(s, bodyQ, match.div0);
+  }
+
+  /**
+   * W34AU: probe for tests and profilers: the specialized shape tag of a
+   * counted-loop body program ({@code 1} single-accumulator MAC, {@code 2}
+   * double-MAC probe, {@code 3} real {@code arithKernel} body, {@code 0}
+   * generic runner). Pure (no fiber, no state).
+   */
+  public static int countedSpecializedShape(String bodyProg) {
+    if (bodyProg == null) {
+      return 0;
+    }
+    ModMacMatch match = matchModMacBody(decodeCountedProg(bodyProg));
+    return match == null ? 0 : match.tag;
+  }
+
+  /** W34AU: fail-closed shape match for the three switch-free MAC drivers. */
+  static ModMacMatch matchModMacBody(int[] q) {
+    if (q == null || q.length == 0 || (q.length & 3) != 0) {
+      return null;
+    }
+    int n = q.length / 4;
+    if (n == 6) {
+      return matchModMacA(q);
+    }
+    if (n == 15) {
+      return matchModMacB(q);
+    }
+    if (n == 16) {
+      return matchModMacC(q);
+    }
+    return null;
+  }
+
+  /**
+   * W34AU: shared register-range gate for {@link #matchModMacA}/{@link
+   * #matchModMacB} (outlined so the matchers stay under the inline
+   * budget). W_SEL packs two 6-bit word registers into rb; both halves
+   * are self-masking at use ({@code (rb >>> 6) & 63}, {@code rb & 63}),
+   * so any non-negative packed value is safe to execute positionally.
+   */
+  private static boolean modMacRegsOk(int[] q, int n) {
+    for (int i = 0; i < n; i++) {
+      int dst = q[4 * i + 1];
+      int ra = q[4 * i + 2];
+      int rb = q[4 * i + 3];
+      if (dst < 0 || dst >= 64 || ra < 0 || ra >= 64 || rb < 0) {
+        return false;
+      }
+      if (q[4 * i] != COUNTED_OP_W_SEL && rb >= 64) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** W34AU: single-accumulator MAC opcode gate (see {@link #matchModMacBody}). */
+  private static ModMacMatch matchModMacA(int[] q) {
+    if (!modMacRegsOk(q, 6)) {
+      return null;
+    }
+    int div = q[4 * 4];
+    if (q[0] != COUNTED_OP_INT_FROM_W || q[4] != COUNTED_OP_INT_MUL
+        || q[8] != COUNTED_OP_INT_ADD || q[12] != COUNTED_OP_INT_ADD
+        || !isCountedDivOp(div) || q[20] != COUNTED_OP_W_ADD) {
+      return null;
+    }
+    ModMacMatch match = new ModMacMatch();
+    match.tag = 1;
+    match.div0 = div;
+    return match;
+  }
+
+  /** W34AU: double-MAC opcode gate (see {@link #matchModMacBody}). */
+  private static ModMacMatch matchModMacB(int[] q) {
+    if (!modMacRegsOk(q, 15)) {
+      return null;
+    }
+    int div0 = q[4 * 10];
+    int div1 = q[4 * 13];
+    if (q[0] != COUNTED_OP_W_CMP_GE || q[4] != COUNTED_OP_W_NEG
+        || q[8] != COUNTED_OP_W_SEL || q[12] != COUNTED_OP_W_ADD
+        || q[16] != COUNTED_OP_INT_FROM_W || q[20] != COUNTED_OP_INT_FROM_W
+        || q[24] != COUNTED_OP_INT_MUL || q[28] != COUNTED_OP_INT_MUL
+        || q[32] != COUNTED_OP_INT_ADD || q[36] != COUNTED_OP_INT_ADD
+        || !isCountedDivOp(div0)
+        || q[44] != COUNTED_OP_INT_MUL || q[48] != COUNTED_OP_INT_ADD
+        || !isCountedDivOp(div1) || q[56] != COUNTED_OP_W_ADD) {
+      return null;
+    }
+    ModMacMatch match = new ModMacMatch();
+    match.tag = 2;
+    match.div0 = div0;
+    match.div1 = div1;
+    return match;
+  }
+
+  /**
+   * W34AU-fix: real {@code arithKernel} opcode gate (see {@link
+   * #matchModMacBody}). The javap-verified body the compiler emits is
+   * sixteen quads: per-round linear limbs ({@code FROM_W, MUL, ADD, ADD}
+   * around an in-body {@code W_ADD} counter step), two in-body reductions
+   * ({@code DIV, DIV}), the accumulator MAC ({@code MUL, ADD, DIV}), and
+   * the {@code INT_MOV, W_MOV} epilogue publishing the accumulator and
+   * the stepped counter. All three DIV positions accept {@code MOD}/
+   * {@code QUOT}/{@code REM}.
+   */
+  private static ModMacMatch matchModMacC(int[] q) {
+    if (!modMacRegsOk(q, 16)) {
+      return null;
+    }
+    int div0 = q[4 * 9];
+    int div1 = q[4 * 10];
+    int div2 = q[4 * 13];
+    if (q[0] != COUNTED_OP_INT_FROM_W || q[4] != COUNTED_OP_INT_MUL
+        || q[8] != COUNTED_OP_INT_ADD || q[12] != COUNTED_OP_INT_ADD
+        || q[16] != COUNTED_OP_W_ADD || q[20] != COUNTED_OP_INT_FROM_W
+        || q[24] != COUNTED_OP_INT_MUL || q[28] != COUNTED_OP_INT_ADD
+        || q[32] != COUNTED_OP_INT_ADD || !isCountedDivOp(div0)
+        || !isCountedDivOp(div1) || q[44] != COUNTED_OP_INT_MUL
+        || q[48] != COUNTED_OP_INT_ADD || !isCountedDivOp(div2)
+        || q[56] != COUNTED_OP_INT_MOV || q[60] != COUNTED_OP_W_MOV) {
+      return null;
+    }
+    ModMacMatch match = new ModMacMatch();
+    match.tag = 3;
+    match.div0 = div0;
+    match.div1 = div1;
+    match.div2 = div2;
+    return match;
+  }
+
+  /** True for the division ops a MAC spine position may carry. */
+  private static boolean isCountedDivOp(int op) {
+    return op == COUNTED_OP_INT_MOD || op == COUNTED_OP_INT_QUOT || op == COUNTED_OP_INT_REM;
+  }
+
+  /**
+   * W34AU: switch-free single-accumulator MAC round ({@code FROM_W, MUL,
+   * ADD, ADD, DIV, W_ADD} with operands read positionally from {@code q}).
+   * The call order, charge model ({@code 16} per non-division INT op plus
+   * the division's own delta), and fault discipline (stop at the first
+   * faulting division exactly like {@link #execCountedQuads}) are identical
+   * to the generic runner.
+   */
+  private static long execModMacA(LoopScratch s, int[] q, int divWhich) {
+    long charge = 16L * 4;
+    countedFromSigned(s, q[1], s.w[q[2]]);
+    countedMul(s, q[5], q[6], q[7]);
+    countedAddSub(s, q[9], q[10], q[11], false);
+    countedAddSub(s, q[13], q[14], q[15], false);
+    charge += countedDiv(s, q[17], q[18], q[19], divWhich);
+    if (s.fault) {
+      return charge;
+    }
+    long[] w = s.w;
+    w[q[21]] = w[q[22]] + w[q[23]];
+    return charge;
+  }
+
+  /**
+   * W34AU: word-lane prologue of {@link #execModMacB} (outlined so the
+   * round driver stays under the inline budget): the select materializes
+   * the loop-invariant word input exactly like {@link #execCountedWord}'s
+   * {@code W_SEL} leg.
+   */
+  private static void execModMacBWords(long[] w, int[] q) {
+    w[q[1]] = w[q[2]] >= w[q[3]] ? 1L : 0L;
+    w[q[5]] = -w[q[6]];
+    w[q[9]] = w[q[10]] != 0L ? w[(q[11] >>> 6) & 63] : w[q[11] & 63];
+    w[q[13]] = w[q[14]] + w[q[15]];
+  }
+
+  /**
+   * W34AU: switch-free double-MAC round (the probe shape with the hoisted
+   * word-lane prologue: two {@code FROM_W}, {@code MUL, MUL, ADD, ADD,
+   * DIV}, {@code MUL, ADD, DIV}, counter step over the {@link
+   * #execModMacBWords} prologue). The INT spine is straight-line helper
+   * calls with the same order, charges ({@code 16} per non-division INT
+   * op), and fault discipline as {@link #execCountedQuads}. The real
+   * {@code arithKernel} body is tag 3 ({@link #execModMacC}).
+   */
+  private static long execModMacB(
+      LoopScratch s, int[] q, int divWhich0, int divWhich1) {
+    long charge = 16L * 8;
+    long[] w = s.w;
+    execModMacBWords(w, q);
+    countedFromSigned(s, q[17], w[q[18]]);
+    countedFromSigned(s, q[21], w[q[22]]);
+    countedMul(s, q[25], q[26], q[27]);
+    countedMul(s, q[29], q[30], q[31]);
+    countedAddSub(s, q[33], q[34], q[35], false);
+    countedAddSub(s, q[37], q[38], q[39], false);
+    charge += countedDiv(s, q[41], q[42], q[43], divWhich0);
+    if (s.fault) {
+      return charge;
+    }
+    countedMul(s, q[45], q[46], q[47]);
+    countedAddSub(s, q[49], q[50], q[51], false);
+    charge += countedDiv(s, q[53], q[54], q[55], divWhich1);
+    if (s.fault) {
+      return charge;
+    }
+    w[q[57]] = w[q[58]] + w[q[59]];
+    return charge;
+  }
+
+  /**
+   * W34AU-fix: switch-free real {@code arithKernel} round (the 16-quad
+   * javap-verified body: per-round linear limbs around the in-body counter
+   * step, two in-body reductions, the accumulator MAC, and the MOV
+   * epilogue). The call order, charge model ({@code 16} per non-division,
+   * non-move INT op plus each division's own delta), and fault discipline
+   * (stop at the first faulting division exactly like {@link
+   * #execCountedQuads}) are identical to the generic runner.
+   */
+  private static long execModMacC(
+      LoopScratch s, int[] q, int divWhich0, int divWhich1, int divWhich2) {
+    long charge = 16L * 10;
+    countedFromSigned(s, q[1], s.w[q[2]]);
+    countedMul(s, q[5], q[6], q[7]);
+    countedAddSub(s, q[9], q[10], q[11], false);
+    countedAddSub(s, q[13], q[14], q[15], false);
+    long[] w = s.w;
+    w[q[17]] = w[q[18]] + w[q[19]];
+    countedFromSigned(s, q[21], w[q[22]]);
+    countedMul(s, q[25], q[26], q[27]);
+    countedAddSub(s, q[29], q[30], q[31], false);
+    countedAddSub(s, q[33], q[34], q[35], false);
+    charge += countedDiv(s, q[37], q[38], q[39], divWhich0);
+    if (s.fault) {
+      return charge;
+    }
+    charge += countedDiv(s, q[41], q[42], q[43], divWhich1);
+    if (s.fault) {
+      return charge;
+    }
+    countedMul(s, q[45], q[46], q[47]);
+    countedAddSub(s, q[49], q[50], q[51], false);
+    charge += countedDiv(s, q[53], q[54], q[55], divWhich2);
+    if (s.fault) {
+      return charge;
+    }
+    copyCountedReg(s, q[57], q[58]);
+    w[q[61]] = w[q[62]];
+    return charge;
   }
 
   /**
@@ -483,22 +799,32 @@ public final class BigNatOps {
 
   private static volatile boolean countedRunnerHot;
 
+  /**
+   * W34AU-fix: the warmup primes the real {@code arithKernel} driver
+   * ({@link #execModMacC}, tag 3) with the javap-verified 16-quad body
+   * shape: per-round linear limbs around the in-body counter step, two
+   * in-body reductions, the accumulator MAC, and the MOV epilogue. The
+   * register assignment mirrors the observed program (divisors on reg 4,
+   * the wide invariant the warmup installs); scratch int regs start
+   * canonical-zero, which is a valid (fault-free) input.
+   */
   private static final int[] COUNTED_WARM_QUADS = {
-    COUNTED_OP_W_CMP_GE, 32, 2, 3,
-    COUNTED_OP_W_NEG, 33, 2, 0,
-    COUNTED_OP_W_SEL, 34, 32, (2 << 6) | 33,
-    COUNTED_OP_W_ADD, 35, 34, 4,
     COUNTED_OP_INT_FROM_W, 32, 0, 0,
-    COUNTED_OP_INT_FROM_W, 33, 35, 0,
-    COUNTED_OP_INT_MUL, 34, 32, 1,
-    COUNTED_OP_INT_MUL, 35, 33, 2,
-    COUNTED_OP_INT_ADD, 36, 35, 34,
+    COUNTED_OP_INT_MUL, 33, 32, 1,
+    COUNTED_OP_INT_ADD, 36, 35, 33,
     COUNTED_OP_INT_ADD, 37, 36, 3,
-    COUNTED_OP_INT_MOD, 38, 37, 4,
-    COUNTED_OP_INT_MUL, 39, 38, 38,
-    COUNTED_OP_INT_ADD, 40, 0, 39,
-    COUNTED_OP_INT_MOD, 0, 40, 4,
-    COUNTED_OP_W_ADD, 0, 0, 4,
+    COUNTED_OP_W_ADD, 36, 0, 4,
+    COUNTED_OP_INT_FROM_W, 38, 36, 0,
+    COUNTED_OP_INT_MUL, 39, 38, 1,
+    COUNTED_OP_INT_ADD, 42, 41, 39,
+    COUNTED_OP_INT_ADD, 43, 42, 3,
+    COUNTED_OP_INT_MOD, 44, 43, 4,
+    COUNTED_OP_INT_MOD, 45, 37, 4,
+    COUNTED_OP_INT_MUL, 46, 45, 44,
+    COUNTED_OP_INT_ADD, 47, 0, 46,
+    COUNTED_OP_INT_MOD, 48, 47, 4,
+    COUNTED_OP_INT_MOV, 0, 48, 0,
+    COUNTED_OP_W_MOV, 0, 36, 0,
   };
 
   /**
@@ -722,6 +1048,8 @@ public final class BigNatOps {
     int[] cachedPreQuads = EMPTY_QUADS;
     String cachedBodyStr;
     int[] cachedBodyQuads = EMPTY_QUADS;
+    int[] cachedBodyMatchQuads = EMPTY_QUADS;
+    ModMacMatch cachedBodyMatch;
     boolean fault;
 
     LoopScratch() {
@@ -1271,12 +1599,58 @@ public final class BigNatOps {
       countedFromSigned(s, dst, va % vb);
       return 16L;
     }
+    // W34AU-fix: multi-limb counted divisions that miss the small fast
+    // paths above (2+-limb QUOT/REM, MOD with a >= b, wide accumulator
+    // reductions) ride the pure-limb quotRemMag (quot128/divSameLen/
+    // Knuth-D, zero BigInteger conversions) via the outlined helper
+    // below instead of the BigInteger divide. Truncating QUOT/REM follow
+    // from magnitudes plus the operand signs exactly; flooring MOD
+    // matches the remainder exactly when both operands are positive
+    // (every other sign combination keeps the BigInteger floor path).
+    // Charge-identical (16L) to the replaced leg. Outlined so this
+    // method stays under the inline budget.
+    if (which != COUNTED_OP_INT_MOD || (s.sign[a] > 0 && s.sign[b] > 0)) {
+      return countedDivPure(s, dst, a, b, which);
+    }
     BigInteger ba = countedBig(s, a);
     BigInteger bb = countedBig(s, b);
     BigInteger v = which == COUNTED_OP_INT_MOD ? modFloor(ba, bb)
         : which == COUNTED_OP_INT_QUOT ? ba.divide(bb) : ba.remainder(bb);
     setCountedBig(s, dst, v);
     return 16L;
+  }
+
+  /**
+   * Outlined pure-limb leg of {@link #countedDivSlow}: magnitudes through
+   * {@link #quotRemMag} with sign fixup (see the caller for the exactness
+   * contract). Small enough to inline back at C2's discretion.
+   */
+  private static long countedDivPure(LoopScratch s, int dst, int a, int b, int which) {
+    long[][] qr = quotRemMag(s.limbs[a], s.len[a], s.limbs[b], s.len[b]);
+    long[] mag = which == COUNTED_OP_INT_QUOT ? qr[0] : qr[1];
+    if (mag.length == 0) {
+      zeroCountedReg(s, dst);
+      return 16L;
+    }
+    setCountedMag(s, dst, mag,
+        which == COUNTED_OP_INT_QUOT ? s.sign[a] * s.sign[b] : s.sign[a]);
+    return 16L;
+  }
+
+  /**
+   * Install a freshly allocated canonical magnitude as a scratch register
+   * (see {@link #countedDivSlow}): the caller hands over exclusive
+   * ownership (every {@link #quotRemMag} result backing is freshly
+   * allocated), so no copy is needed. Bumps the stamp (invalidating any
+   * cached native repr exactly like {@link #touchCounted}) and drops a
+   * stale borrowed alias without copying.
+   */
+  private static void setCountedMag(LoopScratch s, int dst, long[] mag, int sign) {
+    s.regStamp[dst]++;
+    s.borrowed[dst] = false;
+    s.limbs[dst] = mag;
+    s.len[dst] = mag.length;
+    s.sign[dst] = sign;
   }
 
   /** True when the scratch value fits a signed 64-bit `long`. */
@@ -3874,12 +4248,241 @@ public final class BigNatOps {
   }
 
   /**
+   * W34AU: reusable per-call scratch for {@link #quotRemKnuth64} (the
+   * {@code QuotRemScratch} of the work order). The normalized divisor,
+   * normalized dividend, quotient digits, and multiply-subtract product
+   * ride caller-visible arrays that grow to the widest shape seen on this
+   * thread, so a 65-limb render loop or a {@code pidigits} digit stream
+   * pays zero {@code long[]} allocation per division; only the exact-size
+   * trimmed quotient/remainder backings (which become result payloads)
+   * allocate. Never published, never aliased into results (INV-HEAP-002:
+   * no semantic roots).
+   */
+  private static final class QuotRemScratch {
+    long[] vn2 = new long[8];
+    long[] un2 = new long[16];
+    long[] q = new long[8];
+    long[] prod = new long[9];
+
+    void ensure(int vn, int un) {
+      if (vn2.length < vn) {
+        vn2 = new long[Math.max(vn, vn2.length * 2)];
+      }
+      if (un2.length < un + 1) {
+        un2 = new long[Math.max(un + 1, un2.length * 2)];
+      }
+      int qn = un - vn + 1;
+      if (q.length < qn) {
+        q = new long[Math.max(qn, q.length * 2)];
+      }
+      if (prod.length < vn + 1) {
+        prod = new long[Math.max(vn + 1, prod.length * 2)];
+      }
+    }
+  }
+
+  private static final ThreadLocal<QuotRemScratch> QUOTREM_SCRATCH =
+      ThreadLocal.withInitial(QuotRemScratch::new);
+
+  /**
+   * W34AU: general base-{@code 2^64} Knuth Algorithm D for {@code un > vn >= 2}
+   * (trimmed inputs, non-zero divisor) with the 128-by-64 {@link #quot128}
+   * estimate, the D3 clamp ({@code top >= vTop} starts at base minus one),
+   * the D4 two-decrement adjust bound, and a single D6 add-back — the
+   * array generalization of {@link #quotRemSmall}'s multi-limb leg, so
+   * every estimate/fixup/add-back lemma there applies verbatim here.
+   * Every product below {@code 2^128} is exact in {@code (lo,
+   * unsignedMultiplyHigh)} lanes; {@link Math#unsignedMultiplyHigh} is
+   * the {@code umulh} intrinsic on ARM64. Answers {@code [qMag, rMag]}
+   * trimmed (zero is the empty array). The only allocations are the two
+   * exact-size result backings; {@code vn2}/{@code un2}/{@code q} and the
+   * per-step product ride {@code scratch}.
+   */
+  static long[][] quotRemKnuth64(long[] u, int un, long[] v, int vn) {
+    QuotRemScratch scratch = QUOTREM_SCRATCH.get();
+    return quotRemKnuth64On(u, un, v, vn, scratch);
+  }
+
+  /** Scratch-parameterized body of {@link #quotRemKnuth64}. */
+  static long[][] quotRemKnuth64On(
+      long[] u, int un, long[] v, int vn, QuotRemScratch scratch) {
+    scratch.ensure(vn, un);
+    long[] vn2 = scratch.vn2;
+    long[] un2 = scratch.un2;
+    long[] q = scratch.q;
+    int shift = knuthNormalize(u, un, v, vn, vn2, un2);
+    long vTop = vn2[vn - 1];
+    long vNm2 = vn2[vn - 2];
+    int m = un - vn;
+    for (int j = m; j >= 0; j--) {
+      q[j] = knuthEstimateStep(un2, j, vn, vn2, vTop, vNm2, scratch.prod);
+    }
+    int qn = m + 1;
+    while (qn > 0 && q[qn - 1] == 0L) {
+      qn--;
+    }
+    long[] qq = Arrays.copyOf(q, qn);
+    long[] r = new long[vn];
+    int rn = knuthDenormalize(un2, shift, vn, r);
+    return new long[][]{qq, Arrays.copyOf(r, rn)};
+  }
+
+  /**
+   * W34AU: Knuth D1 normalization for {@link #quotRemKnuth64On} (outlined
+   * so the division driver stays under the inline budget): shifts divisor
+   * and dividend left so the top divisor limb's high bit is set. Answers
+   * the shift count.
+   */
+  private static int knuthNormalize(
+      long[] u, int un, long[] v, int vn, long[] vn2, long[] un2) {
+    int shift = Long.numberOfLeadingZeros(v[vn - 1]);
+    if (shift == 0) {
+      System.arraycopy(v, 0, vn2, 0, vn);
+      System.arraycopy(u, 0, un2, 0, un);
+      un2[un] = 0L;
+      return 0;
+    }
+    int rsh = 64 - shift;
+    for (int i = 0; i < vn; i++) {
+      long lo = i == 0 ? 0L : v[i - 1] >>> rsh;
+      vn2[i] = (v[i] << shift) | lo;
+    }
+    for (int i = 0; i < un; i++) {
+      long lo = i == 0 ? 0L : u[i - 1] >>> rsh;
+      un2[i] = (u[i] << shift) | lo;
+    }
+    un2[un] = u[un - 1] >>> rsh;
+    return shift;
+  }
+
+  /**
+   * W34AU: Knuth D8 denormalization for {@link #quotRemKnuth64On}
+   * (outlined likewise): shifts the final remainder right by the D1
+   * shift into {@code r} and answers its trimmed length.
+   */
+  private static int knuthDenormalize(long[] un2, int shift, int vn, long[] r) {
+    if (shift == 0) {
+      System.arraycopy(un2, 0, r, 0, vn);
+    } else {
+      int rsh = 64 - shift;
+      for (int i = 0; i < vn; i++) {
+        r[i] = (un2[i] >>> shift) | (un2[i + 1] << rsh);
+      }
+    }
+    int rn = vn;
+    while (rn > 0 && r[rn - 1] == 0L) {
+      rn--;
+    }
+    return rn;
+  }
+
+  /**
+   * W34AU: one Knuth D3/D4 quotient-digit estimate plus D5-D6
+   * multiply-subtract/add-back for {@link #quotRemKnuth64On} (outlined so
+   * the division driver stays under the inline budget): the {@link
+   * #quot128} estimate (or the D3 base-minus-one clamp), the D4
+   * two-decrement adjust bound, then {@link #knuthStep64}.
+   */
+  private static long knuthEstimateStep(
+      long[] un2, int j, int vn, long[] vn2, long vTop, long vNm2, long[] prod) {
+    long top = un2[j + vn];
+    long qhat;
+    long rhat;
+    int rhatHi;
+    if (Long.compareUnsigned(top, vTop) >= 0) {
+      qhat = -1L;
+      rhat = un2[j + vn - 1] + vTop;
+      rhatHi = Long.compareUnsigned(rhat, un2[j + vn - 1]) < 0 ? 1 : 0;
+    } else {
+      qhat = quot128(top, un2[j + vn - 1], vTop);
+      rhat = un2[j + vn - 1] - qhat * vTop;
+      rhatHi = 0;
+    }
+    while (true) {
+      long ph = Math.unsignedMultiplyHigh(qhat, vNm2);
+      long pl = qhat * vNm2;
+      int c = rhatHi != 0 ? -1 : Long.compareUnsigned(ph, rhat);
+      if (c < 0 || (c == 0 && Long.compareUnsigned(pl, un2[j + vn - 2]) <= 0)) {
+        break;
+      }
+      qhat--;
+      long nr = rhat + vTop;
+      rhatHi += Long.compareUnsigned(nr, rhat) < 0 ? 1 : 0;
+      rhat = nr;
+      if (rhatHi >= 1) {
+        break;
+      }
+    }
+    return knuthStep64(un2, j, vn, vn2, qhat, prod);
+  }
+
+  /**
+   * W34AU: Knuth D5 product expansion for {@link #knuthStep64} (outlined
+   * so the step stays under the inline budget): expands {@code qhat *
+   * vn2} into {@code prod[0..vn]} with the exact {@code (carry,
+   * carryTop)} pair discipline of {@link #storeSmallQuotient} (a 64x64
+   * product plus carry can reach the base itself).
+   */
+  private static void knuthMulProd(long qhat, long[] vn2, int vn, long[] prod) {
+    long carry = 0L;
+    long carryTop = 0L;
+    for (int i = 0; i < vn; i++) {
+      long p1 = qhat * vn2[i];
+      long ph = Math.unsignedMultiplyHigh(qhat, vn2[i]);
+      long t = p1 + carry;
+      long cc = Long.compareUnsigned(t, p1) < 0 ? 1L : 0L;
+      t += carryTop;
+      cc += Long.compareUnsigned(t, carryTop) < 0 ? 1L : 0L;
+      prod[i] = t;
+      long nc = ph + cc;
+      carryTop = Long.compareUnsigned(nc, ph) < 0 ? 1L : 0L;
+      carry = nc;
+    }
+    prod[vn] = carry;
+  }
+
+  /**
+   * W34AU: one Knuth D5-D6 step for {@link #quotRemKnuth64}: subtracts
+   * the {@link #knuthMulProd} expansion of {@code qhat * vn2} from
+   * {@code un2[j..j+vn]} and adds the divisor back once on borrow.
+   * Answers the final quotient digit (possibly decremented once more by
+   * the add-back).
+   */
+  static long knuthStep64(
+      long[] un2, int j, int vn, long[] vn2, long qhat, long[] prod) {
+    knuthMulProd(qhat, vn2, vn, prod);
+    long borrow = 0L;
+    for (int i = 0; i <= vn; i++) {
+      long cur = un2[j + i];
+      boolean needWrap = borrow != 0L && prod[i] == -1L;
+      long need = prod[i] + borrow;
+      borrow = (needWrap || Long.compareUnsigned(cur, need) < 0) ? 1L : 0L;
+      un2[j + i] = cur - need;
+    }
+    if (borrow != 0L) {
+      qhat--;
+      long cb = 0L;
+      for (int i = 0; i < vn; i++) {
+        long t = un2[j + i] + vn2[i];
+        long cc = Long.compareUnsigned(t, un2[j + i]) < 0 ? 1L : 0L;
+        t += cb;
+        cc += Long.compareUnsigned(t, cb) < 0 ? 1L : 0L;
+        un2[j + i] = t;
+        cb = cc;
+      }
+      un2[j + vn] += cb;
+    }
+    return qhat;
+  }
+
+  /**
    * W10-3: unsigned limb-direct {@code |u| / |v|} (Knuth Algorithm D over
-   * base-{@code 2^32} digits in {@code long} lanes, single-limb divisors via
-   * one {@link #quot128} pass; Wave 33N handles equal-length {@code un == vn >= 2}
-   * directly in 64-bit limbs via {@link #divSameLenInto}). Returns
-   * {@code [qMag, rMag]} as trimmed little-endian 64-bit limb arrays (zero is
-   * the empty array).
+   * base-{@code 2^64} digits, single-limb divisors via one {@link #quot128}
+   * pass; Wave 33N handles equal-length {@code un == vn >= 2} directly in
+   * 64-bit limbs via {@link #divSameLenInto}; W34AU routes the general
+   * multi-limb leg ({@code un > vn >= 2}) through {@link #quotRemKnuth64}
+   * with per-call scratch reuse). Returns {@code [qMag, rMag]} as trimmed
+   * little-endian 64-bit limb arrays (zero is the empty array).
    *
    * <p>Requires a non-zero divisor; callers check zero (empty or all-zero
    * limbs) first and decline to STG. Shapes with {@code |u| < |v|} answer
@@ -3931,169 +4534,19 @@ public final class BigNatOps {
           q0 == 0L ? new long[0] : new long[]{q0},
           rEff == 0 ? new long[0] : (rEff == un ? rem : Arrays.copyOf(rem, rEff))};
     }
-    // W28F: >= 32-limb denominator (with nNum >= nDen) crossover to the
-    // C2/Graal-intrinsified Burnikel-Ziegler divideAndRemainder. 1-limb
-    // divisors stay on the hardware quot128 scan above (so a 64-limb
-    // dividend by 10^18 never enters slow multi-limb Knuth D); < 32-limb
-    // denominators stay on the limb-direct Knuth D below.
-    // W69: dividends of at most 64 limbs also stay on the limb-direct
-    // Knuth D (measured 64x32 at 9.5us pure vs 14.9us BigInteger on
-    // aarch64-darwin-4; the pure O(m*n) base-2^32 loop wins while its
-    // digit work stays small, and only larger dividends ride BigInteger).
-    if (vn >= BIGINTEGER_QUOTREM_CROSSOVER && un > 64 && un >= vn) {
+    // W34AU: denominators at or above the 256-limb crossover (or giant
+    // dividends past KNUTH64_DIVIDEND_CAP with a wide denominator) ride
+    // the C2/Graal-intrinsified Burnikel-Ziegler divideAndRemainder. Every
+    // other multi-limb shape divides on the pure base-2^64 Knuth D above
+    // (single-limb divisors stay on the hardware quot128 scan, so a
+    // 64-limb dividend by 10^18 never enters multi-limb Knuth D).
+    if ((vn >= BIGINTEGER_QUOTREM_CROSSOVER || un > KNUTH64_DIVIDEND_CAP)
+        && vn >= 32 && un >= vn) {
       BigInteger[] qr = limbsToBigInteger(u, un).divideAndRemainder(limbsToBigInteger(v, vn));
       return new long[][]{bigIntegerToLimbs(qr[0]), bigIntegerToLimbs(qr[1])};
     }
-    // General multi-limb divisor: explode to base-2^32 digits (little-endian,
-    // values held in long lanes so every product below 2^64 is exact).
-    int n32 = vn * 2;
-    long[] vv = new long[n32];
-    for (int i = 0; i < vn; i++) {
-      vv[2 * i] = v[i] & MASK32;
-      vv[2 * i + 1] = (v[i] >>> 32) & MASK32;
-    }
-    while (n32 > 0 && vv[n32 - 1] == 0L) {
-      n32--;
-    }
-    int u32len = un * 2;
-    long[] uu = new long[u32len + 1];
-    for (int i = 0; i < un; i++) {
-      uu[2 * i] = u[i] & MASK32;
-      uu[2 * i + 1] = (u[i] >>> 32) & MASK32;
-    }
-    int m32len = u32len;
-    while (m32len > 0 && uu[m32len - 1] == 0L) {
-      m32len--;
-    }
-    int m = m32len - n32;
-    // Normalize so the top divisor digit has its high bit set.
-    int s = Long.numberOfLeadingZeros(vv[n32 - 1]) - 32;
-    long[] vn2 = new long[n32];
-    long[] un2 = new long[m32len + 1];
-    if (s == 0) {
-      System.arraycopy(vv, 0, vn2, 0, n32);
-      System.arraycopy(uu, 0, un2, 0, m32len);
-      un2[m32len] = 0L;
-    } else {
-      for (int i = 0; i < n32; i++) {
-        long lo = (i == 0) ? 0L : vv[i - 1] >>> (32 - s);
-        vn2[i] = ((vv[i] << s) & MASK32) | lo;
-      }
-      for (int i = 0; i < m32len; i++) {
-        long lo = (i == 0) ? 0L : uu[i - 1] >>> (32 - s);
-        un2[i] = ((uu[i] << s) & MASK32) | lo;
-      }
-      un2[m32len] = uu[m32len - 1] >>> (32 - s);
-    }
-    long base = 0x1_0000_0000L;
-    long[] q32 = new long[m + 1];
-    long[] prod = new long[n32 + 1];
-    for (int j = m; j >= 0; j--) {
-      long numerator = (un2[j + n32] << 32) | un2[j + n32 - 1];
-      long qhat = Long.divideUnsigned(numerator, vn2[n32 - 1]);
-      long rhat = Long.remainderUnsigned(numerator, vn2[n32 - 1]);
-      while (Long.compareUnsigned(qhat, base) >= 0
-          || Long.compareUnsigned(qhat * vn2[n32 - 2],
-              (rhat << 32) + un2[j + n32 - 2]) > 0) {
-        qhat--;
-        rhat += vn2[n32 - 1];
-        if (Long.compareUnsigned(rhat, base) >= 0) {
-          break;
-        }
-      }
-      // W20-1: unrolled 4x multiply-subtract (C2 unrolls the straight-line
-      // chain; every partial product stays below 2^64, exact in a long lane).
-      // prod = qhat * vn2 (schoolbook over 32-bit digits).
-      long carry = 0L;
-      int pi = 0;
-      int n32q = n32 & ~3;
-      for (; pi < n32q; pi += 4) {
-        long p0 = qhat * vn2[pi] + carry;
-        prod[pi] = p0 & MASK32;
-        carry = p0 >>> 32;
-        long p1 = qhat * vn2[pi + 1] + carry;
-        prod[pi + 1] = p1 & MASK32;
-        carry = p1 >>> 32;
-        long p2 = qhat * vn2[pi + 2] + carry;
-        prod[pi + 2] = p2 & MASK32;
-        carry = p2 >>> 32;
-        long p3 = qhat * vn2[pi + 3] + carry;
-        prod[pi + 3] = p3 & MASK32;
-        carry = p3 >>> 32;
-      }
-      for (; pi < n32; pi++) {
-        long p = qhat * vn2[pi] + carry;
-        prod[pi] = p & MASK32;
-        carry = p >>> 32;
-      }
-      prod[n32] = carry;
-      // un2[j..j+n32] -= prod (unrolled 4x borrow chain).
-      long borrow = 0L;
-      int bi = 0;
-      int n32p1q = (n32 + 1) & ~3;
-      for (; bi < n32p1q; bi += 4) {
-        long cur0 = un2[j + bi];
-        long need0 = prod[bi] + borrow;
-        borrow = Long.compareUnsigned(cur0, need0) < 0 ? 1L : 0L;
-        un2[j + bi] = (cur0 - need0) & MASK32;
-        long cur1 = un2[j + bi + 1];
-        long need1 = prod[bi + 1] + borrow;
-        borrow = Long.compareUnsigned(cur1, need1) < 0 ? 1L : 0L;
-        un2[j + bi + 1] = (cur1 - need1) & MASK32;
-        long cur2 = un2[j + bi + 2];
-        long need2 = prod[bi + 2] + borrow;
-        borrow = Long.compareUnsigned(cur2, need2) < 0 ? 1L : 0L;
-        un2[j + bi + 2] = (cur2 - need2) & MASK32;
-        long cur3 = un2[j + bi + 3];
-        long need3 = prod[bi + 3] + borrow;
-        borrow = Long.compareUnsigned(cur3, need3) < 0 ? 1L : 0L;
-        un2[j + bi + 3] = (cur3 - need3) & MASK32;
-      }
-      for (; bi <= n32; bi++) {
-        long cur = un2[j + bi];
-        long need = prod[bi] + borrow;
-        borrow = Long.compareUnsigned(cur, need) < 0 ? 1L : 0L;
-        un2[j + bi] = (cur - need) & MASK32;
-      }
-      if (borrow != 0L) {
-        // qhat was one too big: add the divisor back.
-        qhat--;
-        long carryBack = 0L;
-        for (int i = 0; i < n32; i++) {
-          long sum = un2[j + i] + vn2[i] + carryBack;
-          un2[j + i] = sum & MASK32;
-          carryBack = sum >>> 32;
-        }
-        un2[j + n32] = (un2[j + n32] + carryBack) & MASK32;
-      }
-      q32[j] = qhat;
-    }
-    // Denormalize the remainder and repack both halves to 64-bit limbs.
-    long[] r32 = new long[n32];
-    if (s == 0) {
-      System.arraycopy(un2, 0, r32, 0, n32);
-    } else {
-      for (int i = 0; i < n32; i++) {
-        r32[i] = (un2[i] >>> s) | ((un2[i + 1] << (32 - s)) & MASK32);
-      }
-    }
-    int qn = (m + 2) / 2;
-    long[] q = new long[qn];
-    for (int i = 0; i <= m; i++) {
-      q[i / 2] |= q32[i] << (32 * (i % 2));
-    }
-    int rn = (n32 + 1) / 2;
-    long[] r = new long[rn];
-    for (int i = 0; i < n32; i++) {
-      r[i / 2] |= r32[i] << (32 * (i % 2));
-    }
-    while (qn > 0 && q[qn - 1] == 0L) {
-      qn--;
-    }
-    while (rn > 0 && r[rn - 1] == 0L) {
-      rn--;
-    }
-    return new long[][]{Arrays.copyOf(q, qn), Arrays.copyOf(r, rn)};
+    // General multi-limb divisor: pure base-2^64 Knuth D with scratch reuse.
+    return quotRemKnuth64On(u, un, v, vn, QUOTREM_SCRATCH.get());
   }
 
   // ---------------- W26B allocation-free 1-2 limb scalar division
@@ -9975,6 +10428,20 @@ public final class BigNatOps {
       f.r[0] = newIS(f, 0L, infoIS);
       return true;
     }
+    // W34AU: sparse single-bit construction for `1 << n` / `-1 << n`
+    // (the `2 ^ bits` / `1 `shiftL` bits` shape feeding `2^bits - k`
+    // moduli): one zeroed backing plus a single bit store, zero input
+    // limb reads and zero generic shift-loop passes. Bit-identical to
+    // shiftLeftLimbs([1], n); packSignedLimbs trims and charges exactly
+    // like the generic leg.
+    if (ca instanceof Con.W1 w1 && (w1.w0 == 1L || w1.w0 == -1L) && n >= 64L) {
+      int nn = (int) n;
+      int limb = nn >>> 6;
+      long[] mag = new long[limb + 1];
+      mag[limb] = 1L << (nn & 63);
+      f.r[0] = packSignedLimbs(f, w1.w0 > 0L ? 1 : -1, mag, infoIS, infoIP, infoIN);
+      return true;
+    }
     f.r[0] = packSignedLimbs(f, vaSign,
         shiftLeftLimbs(magLimbsCons(ca), (int) n), infoIS, infoIP, infoIN);
     return true;
@@ -11550,11 +12017,13 @@ public final class BigNatOps {
     if (eff <= 8) {
       return decimalBytesTiny(mag, eff);
     }
-    // W28F: divide-and-conquer for >= 128 limbs (at < 128 limbs, 4-pass
-    // register-pipelined Barrett divQuot1e19 beats Knuth-D quotRemMag;
-    // W34Y measured 8/4-chunk D&C splits losing to serial below 128 limbs
-    // — Knuth-D un>>vn shapes cost ~2-20us vs ~1-34us serial — so the
-    // >= 128 threshold stands and mid sizes stay serial).
+    // W34AU-fix (javap-verified on the real bignum-arith-show Main.hs):
+    // divide-and-conquer only for >= 128 limbs. At 64..65 limbs (the
+    // showKernel 2^4096+seed shape, ~1,233 digits) the serial 2-chunk
+    // engine's divPass2Chunks 1-limb Barrett/reciprocal loop runs in
+    // ~0.093ms, while decimalBytesDC's POW_1E19_32 split pays
+    // multi-precision division plus sub-array allocation overhead
+    // (~0.139ms). Keep decimalBytesDC for >= 128 limbs where it wins.
     if (eff >= 128) {
       return decimalBytesDC(mag, eff);
     }
