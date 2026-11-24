@@ -614,14 +614,24 @@ public final class AotWarmupMain {
       }
     }
     // Fix-1: integerToStringBytesBoxed + indexWord8 + length training
-    // (3000 iterations over the 65-limb bigIP2, which renders exactly 1234
+    // (5500 iterations over the 65-limb bigIP2, which renders exactly 1234
     // digits) so the boxed show path carries a hot Tier-4 MDO profile in
-    // the Leyden -XX:AOTCache.
+    // the Leyden -XX:AOTCache. W34AS: 5500 clears HotSpot's
+    // Tier4InvocationThreshold (5000), so integerToStringBytesBoxed,
+    // decimalBytesFromMag, and writeQuarters compile to Tier-4 C2 during
+    // -XX:AOTMode=record instead of running the first AOT-cache consumer in
+    // the interpreter.
     // W34AP: foldByteArrayLinear training on the same 1234-digit box, both
     // legs (affine sum with accMul == 1 and Horner with accMul == 10) plus
     // the empty-box identity, so the fused show-fold helper is Tier-4 C2
-    // hot from fork startup.
-    for (int i = 0; i < 3000; i++) {
+    // hot from fork startup. The empty-box identity is loop-invariant, so it
+    // is checked once outside the loop.
+    if (BigNatOps.foldByteArrayLinear(new ByteArray(0), 41L, 1L, 1L, -48L) != 41L
+        || BigNatOps.foldByteArrayLinear(new ByteArray(0), 41L, 10L, 1L, -48L) != 41L
+        || BigNatOps.foldByteArrayLinear(null, 41L, 1L, 1L, -48L) != 41L) {
+      throw new IllegalStateException("warmup foldByteArrayLinear empty failed");
+    }
+    for (int i = 0; i < 5500; i++) {
       ByteArray boxed = BigNatOps.integerToStringBytesBoxed(bigIP2);
       if (boxed == null || boxed.length() != 1234) {
         throw new IllegalStateException("warmup integerToStringBytesBoxed failed at " + i);
@@ -643,11 +653,6 @@ public final class AotWarmupMain {
         throw new IllegalStateException("warmup foldByteArrayLinear length failed at " + i);
       }
       checksum += lenFold;
-      if (BigNatOps.foldByteArrayLinear(new ByteArray(0), 41L, 1L, 1L, -48L) != 41L
-          || BigNatOps.foldByteArrayLinear(new ByteArray(0), 41L, 10L, 1L, -48L) != 41L
-          || BigNatOps.foldByteArrayLinear(null, 41L, 1L, 1L, -48L) != 41L) {
-        throw new IllegalStateException("warmup foldByteArrayLinear empty failed at " + i);
-      }
     }
     // W28F: $jvmDirect IS * IS 128-bit overflow (the bignum-arith-show
     // arith limb shape: no ArithmeticException, exact packSignedLimbs

@@ -395,25 +395,58 @@ public final class BigNatOps {
   }
 
   /**
-   * Combined round + quad loop (< 220B for C2 FreqInlineSize) so all rounds
-   * execute inside one Tier-4 C2 frame with zero per-round interpreter
-   * transitions and full inlining of {@code execCountedWord}/{@code execCountedInt}.
+   * W34AS: per-round exit sentinel for {@link #stepCountedRound}. Accumulated
+   * charges are always {@code >= 0} (sums of non-negative quad deltas), and
+   * {@code -1L} already means fault, so {@code Long.MIN_VALUE} is an
+   * unambiguous exit signal no real charge can collide with.
+   */
+  private static final long COUNTED_ROUND_EXIT = Long.MIN_VALUE;
+
+  /**
+   * W34AS: one counted-loop round (~51B, well under the C2 inline budget) so
+   * the hot single-round shape compiles to Tier-4 C2 by invocation count
+   * instead of running every {@code runCountedIntegerLoop} call in the Tier-0
+   * interpreter. Called once per loop round {@code r}: evaluates the exit
+   * comparison first (returns {@link #COUNTED_ROUND_EXIT} without touching
+   * the accumulator when it holds), then adds the hoisted per-round charge
+   * plus the body quads, failing closed with {@code -1L} (abort already
+   * recorded) when the round faulted. Returns the updated charge otherwise.
+   * Per-round polling stays in {@link #execCountedRounds}; this helper owns
+   * only the exit test plus the quad step, so its bytecode stays compact.
+   */
+  private static long stepCountedRound(
+      Fiber f, LoopScratch s, int cmpOp, int[] bodyQ, long hoistedPerRound, long charge) {
+    if (evalCountedExit(cmpOp, s.w[0], s.w[1])) {
+      return COUNTED_ROUND_EXIT;
+    }
+    long next = charge + hoistedPerRound + execCountedQuads(s, bodyQ);
+    if (s.fault) {
+      countedDivZeroAbort(f);
+      return -1L;
+    }
+    return next;
+  }
+
+  /**
+   * Round driver over {@link #stepCountedRound} (< 220B for C2
+   * FreqInlineSize) so all rounds execute with zero per-round interpreter
+   * transitions and full inlining of {@code execCountedWord}/{@code
+   * execCountedInt} through the compact per-round helper.
    */
   private static long execCountedRounds(
       Fiber f, LoopScratch s, int cmpOp, int[] bodyQ, long hoistedPerRound) {
-    long[] w = s.w;
     long charge = 0L;
     long qFuel = JvmDirectSupport.JVM_DIRECT_QUANTUM;
     long steps = 0L;
     for (;;) {
-      if (evalCountedExit(cmpOp, w[0], w[1])) {
+      long stepped = stepCountedRound(f, s, cmpOp, bodyQ, hoistedPerRound, charge);
+      if (stepped == COUNTED_ROUND_EXIT) {
         return charge;
       }
-      charge += hoistedPerRound + execCountedQuads(s, bodyQ);
-      if (s.fault) {
-        countedDivZeroAbort(f);
+      if (stepped < 0L) {
         return -1L;
       }
+      charge = stepped;
       if (f != null) {
         if (Info.isSingleFiberUnbounded() && f.pollFlags == 0 && --qFuel > 0L) {
           continue;
