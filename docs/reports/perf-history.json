@@ -88669,6 +88669,673 @@
           "ratio": 1.0855190268863433
         },
         "host": "aarch64-darwin-4"
+      },
+      "nofib_slow_summary": {
+        "benchmarks": {
+          "bernouilli": {
+            "category": "imaginary",
+            "ratio": 15.433721498025962,
+            "native_ms": 2664.3329999999996,
+            "jvm_ms": 41120.5735
+          },
+          "digits-of-e1": {
+            "category": "imaginary",
+            "ratio": 3.3988360665610022,
+            "native_ms": 1951.1425,
+            "jvm_ms": 6631.6135
+          },
+          "digits-of-e2": {
+            "category": "imaginary",
+            "ratio": 7.664987088131,
+            "native_ms": 2293.4325,
+            "jvm_ms": 17579.1305
+          },
+          "exp3_8": {
+            "category": "imaginary",
+            "ratio": 4.14336378276411,
+            "native_ms": 1086.9935,
+            "jvm_ms": 4503.8095
+          },
+          "gen_regexps": {
+            "category": "imaginary",
+            "ratio": 1.1362804465970862,
+            "native_ms": 7553.923,
+            "jvm_ms": 8583.375
+          },
+          "kahan": {
+            "category": "imaginary",
+            "ratio": 2.285607824988658,
+            "native_ms": 4388.607,
+            "jvm_ms": 10030.6345
+          },
+          "paraffins": {
+            "category": "imaginary",
+            "ratio": 3.737745693812634,
+            "native_ms": 2766.6295,
+            "jvm_ms": 10340.9575
+          },
+          "primes": {
+            "category": "imaginary",
+            "ratio": 9.67546168837879,
+            "native_ms": 2487.013,
+            "jvm_ms": 24062.999
+          },
+          "queens": {
+            "category": "imaginary",
+            "ratio": 4.415755404477549,
+            "native_ms": 8790.234499999999,
+            "jvm_ms": 38815.5255
+          },
+          "rfib": {
+            "category": "imaginary",
+            "ratio": 1.1743345797370368,
+            "native_ms": 2667.675,
+            "jvm_ms": 3132.743
+          },
+          "tak": {
+            "category": "imaginary",
+            "ratio": 0.699867208583143,
+            "native_ms": 4402.7695,
+            "jvm_ms": 3081.3540000000003
+          },
+          "wheel-sieve1": {
+            "category": "imaginary",
+            "ratio": 1.7423395216257405,
+            "native_ms": 2944.431,
+            "jvm_ms": 5130.1985
+          },
+          "wheel-sieve2": {
+            "category": "imaginary",
+            "ratio": 6.313199793142463,
+            "native_ms": 2471.2659999999996,
+            "jvm_ms": 15601.596
+          },
+          "x2n1": {
+            "category": "imaginary",
+            "ratio": 2.1659192485961305,
+            "native_ms": 2578.3205,
+            "jvm_ms": 5584.433999999999
+          },
+          "anna": {
+            "category": "real",
+            "ratio": 12.360216217926794,
+            "native_ms": 4613.585999999999,
+            "jvm_ms": 57024.9205
+          },
+          "bspt": {
+            "category": "real",
+            "ratio": 4.7488104317952065,
+            "native_ms": 6010.164,
+            "jvm_ms": 28541.129500000003
+          },
+          "cacheprof": {
+            "category": "real",
+            "ratio": 12.010665024221446,
+            "native_ms": 3281.2865,
+            "jvm_ms": 39410.433000000005
+          },
+          "compress": {
+            "category": "real",
+            "ratio": 7.647095709012501,
+            "native_ms": 2068.4049999999997,
+            "jvm_ms": 15817.291000000001
+          },
+          "compress2": {
+            "category": "real",
+            "ratio": 5.470549476439937,
+            "native_ms": 2661.2515000000003,
+            "jvm_ms": 14558.508
+          },
+          "eff/CS": {
+            "category": "real",
+            "ratio": 1.598077989431796,
+            "native_ms": 613.16,
+            "jvm_ms": 979.8775
+          },
+          "eff/CSD": {
+            "category": "real",
+            "ratio": 6.345874762619521,
+            "native_ms": 602.935,
+            "jvm_ms": 3826.15
+          },
+          "eff/FS": {
+            "category": "real",
+            "ratio": 7.887589726607774,
+            "native_ms": 513.365,
+            "jvm_ms": 4049.2125
+          },
+          "eff/S": {
+            "category": "real",
+            "ratio": 2.1728735254294476,
+            "native_ms": 693.5070000000001,
+            "jvm_ms": 1506.903
+          },
+          "eff/VS": {
+            "category": "real",
+            "ratio": 1.2623696944043292,
+            "native_ms": 963.8879999999999,
+            "jvm_ms": 1216.783
+          },
+          "eff/VSD": {
+            "category": "real",
+            "ratio": 2.7143890761865177,
+            "native_ms": 324.795,
+            "jvm_ms": 881.62
+          },
+          "eff/VSM": {
+            "category": "real",
+            "ratio": 0.9999644427954145,
+            "native_ms": 970.2675,
+            "jvm_ms": 970.233
+          },
+          "fem": {
+            "category": "real",
+            "ratio": 11.504411444577844,
+            "native_ms": 2933.1095,
+            "jvm_ms": 33743.6985
+          },
+          "fluid": {
+            "category": "real",
+            "ratio": 16.615523146387602,
+            "native_ms": 2492.916,
+            "jvm_ms": 41421.1035
+          },
+          "fulsom": {
+            "category": "real",
+            "ratio": 7.137258086800437,
+            "native_ms": 1751.558,
+            "jvm_ms": 12501.3215
+          },
+          "gamteb": {
+            "category": "real",
+            "ratio": 10.002610587053212,
+            "native_ms": 4188.5215,
+            "jvm_ms": 41896.1495
+          },
+          "gg": {
+            "category": "real",
+            "ratio": 10.749417420749408,
+            "native_ms": 1955.7424999999998,
+            "jvm_ms": 21023.0925
+          },
+          "grep": {
+            "category": "real",
+            "ratio": 10.146830444632231,
+            "native_ms": 3114.6639999999998,
+            "jvm_ms": 31603.9675
+          },
+          "hidden": {
+            "category": "real",
+            "ratio": 12.531305473773832,
+            "native_ms": 3158.3055,
+            "jvm_ms": 39577.691
+          },
+          "hpg": {
+            "category": "real",
+            "ratio": 7.640763206896607,
+            "native_ms": 3096.015,
+            "jvm_ms": 23655.9175
+          },
+          "infer": {
+            "category": "real",
+            "ratio": 6.9693555974430295,
+            "native_ms": 2898.5065,
+            "jvm_ms": 20200.722500000003
+          },
+          "lift": {
+            "category": "real",
+            "ratio": 8.107994311386838,
+            "native_ms": 3027.803,
+            "jvm_ms": 24549.4095
+          },
+          "linear": {
+            "category": "real",
+            "ratio": 7.661402561581161,
+            "native_ms": 4059.0944999999997,
+            "jvm_ms": 31098.357
+          },
+          "mkhprog": {
+            "category": "real",
+            "ratio": 15.946229414759374,
+            "native_ms": 4049.3515,
+            "jvm_ms": 64571.888
+          },
+          "parser": {
+            "category": "real",
+            "ratio": 10.569664329997245,
+            "native_ms": 3542.7205,
+            "jvm_ms": 37445.366500000004
+          },
+          "pic": {
+            "category": "real",
+            "ratio": 6.653373610398901,
+            "native_ms": 2421.0635,
+            "jvm_ms": 16108.240000000002
+          },
+          "prolog": {
+            "category": "real",
+            "ratio": 10.993741867622122,
+            "native_ms": 2574.9695,
+            "jvm_ms": 28308.550000000003
+          },
+          "reptile": {
+            "category": "real",
+            "ratio": 11.90012993397053,
+            "native_ms": 2155.3255,
+            "jvm_ms": 25648.6535
+          },
+          "rsa": {
+            "category": "real",
+            "ratio": 7.102608035700971,
+            "native_ms": 6370.695,
+            "jvm_ms": 45248.549499999994
+          },
+          "scs": {
+            "category": "real",
+            "ratio": 13.791872040193798,
+            "native_ms": 2178.2465,
+            "jvm_ms": 30042.097
+          },
+          "symalg": {
+            "category": "real",
+            "ratio": 5.581609505568574,
+            "native_ms": 3012.8445,
+            "jvm_ms": 16816.5215
+          },
+          "veritas": {
+            "category": "real",
+            "ratio": 12.925961586966677,
+            "native_ms": 2507.6645,
+            "jvm_ms": 32413.975
+          },
+          "binary-trees": {
+            "category": "shootout",
+            "ratio": 1.968717401014841,
+            "native_ms": 2937.208,
+            "jvm_ms": 5782.532499999999
+          },
+          "k-nucleotide": {
+            "category": "shootout",
+            "ratio": 6.811202641167433,
+            "native_ms": 4076.9849999999997,
+            "jvm_ms": 27769.171000000002
+          },
+          "n-body": {
+            "category": "shootout",
+            "ratio": 12.397891366922487,
+            "native_ms": 2493.8905,
+            "jvm_ms": 30918.983500000002
+          },
+          "pidigits": {
+            "category": "shootout",
+            "ratio": 12.749803006173783,
+            "native_ms": 2291.95,
+            "jvm_ms": 29221.911
+          },
+          "spectral-norm": {
+            "category": "shootout",
+            "ratio": 4.274502389829108,
+            "native_ms": 5891.007,
+            "jvm_ms": 25181.1235
+          },
+          "atom": {
+            "category": "spectral",
+            "ratio": 5.215620388460566,
+            "native_ms": 1949.5929999999998,
+            "jvm_ms": 10168.337
+          },
+          "awards": {
+            "category": "spectral",
+            "ratio": 11.111465926997088,
+            "native_ms": 3894.3514999999998,
+            "jvm_ms": 43271.954
+          },
+          "boyer": {
+            "category": "spectral",
+            "ratio": 12.229851051736532,
+            "native_ms": 3508.1980000000003,
+            "jvm_ms": 42904.739
+          },
+          "boyer2": {
+            "category": "spectral",
+            "ratio": 10.118393436391411,
+            "native_ms": 3925.036,
+            "jvm_ms": 39715.0585
+          },
+          "calendar": {
+            "category": "spectral",
+            "ratio": 12.978483458616097,
+            "native_ms": 3005.7340000000004,
+            "jvm_ms": 39009.869
+          },
+          "cichelli": {
+            "category": "spectral",
+            "ratio": 7.8598650293753565,
+            "native_ms": 4390.585,
+            "jvm_ms": 34509.4055
+          },
+          "circsim": {
+            "category": "spectral",
+            "ratio": 7.5691716200273,
+            "native_ms": 4818.193499999999,
+            "jvm_ms": 36469.7335
+          },
+          "clausify": {
+            "category": "spectral",
+            "ratio": 9.446828001438227,
+            "native_ms": 3056.5429999999997,
+            "jvm_ms": 28874.636
+          },
+          "constraints": {
+            "category": "spectral",
+            "ratio": 9.256611643810087,
+            "native_ms": 4078.184,
+            "jvm_ms": 37750.1655
+          },
+          "cryptarithm1": {
+            "category": "spectral",
+            "ratio": 16.84847973643798,
+            "native_ms": 3046.873,
+            "jvm_ms": 51335.178
+          },
+          "cryptarithm2": {
+            "category": "spectral",
+            "ratio": 10.045609406740887,
+            "native_ms": 3967.9204999999997,
+            "jvm_ms": 39860.1795
+          },
+          "cse": {
+            "category": "spectral",
+            "ratio": 9.772620187920191,
+            "native_ms": 3314.705,
+            "jvm_ms": 32393.353
+          },
+          "dom-lt": {
+            "category": "spectral",
+            "ratio": 11.017797147301748,
+            "native_ms": 4562.838,
+            "jvm_ms": 50272.423500000004
+          },
+          "eliza": {
+            "category": "spectral",
+            "ratio": 11.814095723760857,
+            "native_ms": 3368.965,
+            "jvm_ms": 39801.275
+          },
+          "exact-reals": {
+            "category": "spectral",
+            "ratio": 36.240947233963325,
+            "native_ms": 2680.1615,
+            "jvm_ms": 97131.59150000001
+          },
+          "expert": {
+            "category": "spectral",
+            "ratio": 9.987707301635485,
+            "native_ms": 3096.635,
+            "jvm_ms": 30928.284
+          },
+          "fft2": {
+            "category": "spectral",
+            "ratio": 3.791209641939885,
+            "native_ms": 5192.6895,
+            "jvm_ms": 19686.574500000002
+          },
+          "fibheaps": {
+            "category": "spectral",
+            "ratio": 7.131780886238451,
+            "native_ms": 5613.996999999999,
+            "jvm_ms": 40037.7965
+          },
+          "fish": {
+            "category": "spectral",
+            "ratio": 11.55897548308715,
+            "native_ms": 2981.2685,
+            "jvm_ms": 34460.4095
+          },
+          "gcd": {
+            "category": "spectral",
+            "ratio": 10.685467380611627,
+            "native_ms": 3128.906,
+            "jvm_ms": 33433.823000000004
+          },
+          "hartel/comp_lab_zift": {
+            "category": "spectral",
+            "ratio": 7.465629758790814,
+            "native_ms": 4951.0345,
+            "jvm_ms": 36962.5905
+          },
+          "hartel/event": {
+            "category": "spectral",
+            "ratio": 5.35808008047305,
+            "native_ms": 5761.929,
+            "jvm_ms": 30872.877
+          },
+          "hartel/fft": {
+            "category": "spectral",
+            "ratio": 3.870138400645543,
+            "native_ms": 2715.233,
+            "jvm_ms": 10508.3275
+          },
+          "hartel/genfft": {
+            "category": "spectral",
+            "ratio": 9.25627496369815,
+            "native_ms": 5060.348,
+            "jvm_ms": 46839.9725
+          },
+          "hartel/ida": {
+            "category": "spectral",
+            "ratio": 9.947920531751636,
+            "native_ms": 4441.472,
+            "jvm_ms": 44183.4105
+          },
+          "hartel/listcompr": {
+            "category": "spectral",
+            "ratio": 13.868666356282457,
+            "native_ms": 2796.5339999999997,
+            "jvm_ms": 38784.197
+          },
+          "hartel/listcopy": {
+            "category": "spectral",
+            "ratio": 13.614273053400543,
+            "native_ms": 3069.0699999999997,
+            "jvm_ms": 41783.157
+          },
+          "hartel/nucleic2": {
+            "category": "spectral",
+            "ratio": 12.590033794390926,
+            "native_ms": 2532.077,
+            "jvm_ms": 31878.934999999998
+          },
+          "hartel/parstof": {
+            "category": "spectral",
+            "ratio": 12.082360029427862,
+            "native_ms": 2961.819,
+            "jvm_ms": 35785.7635
+          },
+          "hartel/sched": {
+            "category": "spectral",
+            "ratio": 12.143497340067068,
+            "native_ms": 3171.7905,
+            "jvm_ms": 38516.629499999995
+          },
+          "hartel/solid": {
+            "category": "spectral",
+            "ratio": 6.484389148036507,
+            "native_ms": 3773.1605,
+            "jvm_ms": 24466.641
+          },
+          "hartel/transform": {
+            "category": "spectral",
+            "ratio": 9.432559488552386,
+            "native_ms": 3308.1785,
+            "jvm_ms": 31204.5905
+          },
+          "hartel/typecheck": {
+            "category": "spectral",
+            "ratio": 7.9486029591383005,
+            "native_ms": 3518.4905,
+            "jvm_ms": 27967.084
+          },
+          "hartel/wang": {
+            "category": "spectral",
+            "ratio": 7.0212469465735845,
+            "native_ms": 3356.2705,
+            "jvm_ms": 23565.203999999998
+          },
+          "hartel/wave4main": {
+            "category": "spectral",
+            "ratio": 8.197288946333284,
+            "native_ms": 2989.9445,
+            "jvm_ms": 24509.439
+          },
+          "integer": {
+            "category": "spectral",
+            "ratio": 7.419065041085065,
+            "native_ms": 2852.4355,
+            "jvm_ms": 21162.404499999997
+          },
+          "knights": {
+            "category": "spectral",
+            "ratio": 15.439483341988952,
+            "native_ms": 4971.722,
+            "jvm_ms": 76760.81899999999
+          },
+          "lambda": {
+            "category": "spectral",
+            "ratio": 9.418379018456926,
+            "native_ms": 3545.173,
+            "jvm_ms": 33389.782999999996
+          },
+          "last-piece": {
+            "category": "spectral",
+            "ratio": 6.877828506712065,
+            "native_ms": 550.0915,
+            "jvm_ms": 3783.435
+          },
+          "lcss": {
+            "category": "spectral",
+            "ratio": 8.996309428108695,
+            "native_ms": 2120.945,
+            "jvm_ms": 19080.677499999998
+          },
+          "life": {
+            "category": "spectral",
+            "ratio": 10.021038277036189,
+            "native_ms": 3464.5185,
+            "jvm_ms": 34718.0725
+          },
+          "mandel": {
+            "category": "spectral",
+            "ratio": 5.543138716461685,
+            "native_ms": 2510.077,
+            "jvm_ms": 13913.705
+          },
+          "mandel2": {
+            "category": "spectral",
+            "ratio": 2.6626125110125365,
+            "native_ms": 518.727,
+            "jvm_ms": 1381.1689999999999
+          },
+          "mate": {
+            "category": "spectral",
+            "ratio": 10.918463552382454,
+            "native_ms": 2413.2030000000004,
+            "jvm_ms": 26348.468999999997
+          },
+          "minimax": {
+            "category": "spectral",
+            "ratio": 6.646006587497508,
+            "native_ms": 5089.945,
+            "jvm_ms": 33827.808000000005
+          },
+          "multiplier": {
+            "category": "spectral",
+            "ratio": 4.422310835332181,
+            "native_ms": 2160.8289999999997,
+            "jvm_ms": 9555.8575
+          },
+          "para": {
+            "category": "spectral",
+            "ratio": 14.832448084418159,
+            "native_ms": 3436.2275,
+            "jvm_ms": 50967.666
+          },
+          "power": {
+            "category": "spectral",
+            "ratio": 7.396276023227725,
+            "native_ms": 2280.895,
+            "jvm_ms": 16870.129
+          },
+          "pretty": {
+            "category": "spectral",
+            "ratio": 3.018552603744168,
+            "native_ms": 300.1735,
+            "jvm_ms": 906.0895
+          },
+          "primetest": {
+            "category": "spectral",
+            "ratio": 7.1151012579719675,
+            "native_ms": 2895.772,
+            "jvm_ms": 20603.711
+          },
+          "rewrite": {
+            "category": "spectral",
+            "ratio": 13.076442676165861,
+            "native_ms": 2860.032,
+            "jvm_ms": 37399.0445
+          },
+          "scc": {
+            "category": "spectral",
+            "ratio": 3.510133248361378,
+            "native_ms": 291.861,
+            "jvm_ms": 1024.471
+          },
+          "sorting": {
+            "category": "spectral",
+            "ratio": 8.74485108670638,
+            "native_ms": 4267.114,
+            "jvm_ms": 37315.2765
+          },
+          "sphere": {
+            "category": "spectral",
+            "ratio": 18.01879226505743,
+            "native_ms": 4425.8634999999995,
+            "jvm_ms": 79748.715
+          },
+          "treejoin": {
+            "category": "spectral",
+            "ratio": 1.894025942018088,
+            "native_ms": 7400.773499999999,
+            "jvm_ms": 14017.257000000001
+          }
+        },
+        "speed": "slow",
+        "passed": 106,
+        "total": 118,
+        "geomean_ratio": 6.971498944710932,
+        "log10_geomean_ratio": 0.8433261659642247,
+        "category_geomeans": {
+          "imaginary": 3.2312942727399356,
+          "real": 7.003772270571014,
+          "shootout": 6.186269123384847,
+          "spectral": 8.548352726666613
+        },
+        "p10_ratio": 2.229240675209053,
+        "p50_ratio": 7.918096342873037,
+        "p90_ratio": 13.345357864783203,
+        "min_ratio": 0.699867208583143,
+        "max_ratio": 36.240947233963325,
+        "slowest": {
+          "benchmark": "exact-reals",
+          "category": "spectral",
+          "ratio": 36.240947233963325
+        },
+        "fastest": {
+          "benchmark": "tak",
+          "category": "imaginary",
+          "ratio": 0.699867208583143
+        },
+        "host": "aarch64-darwin-4"
       }
     }
   ],

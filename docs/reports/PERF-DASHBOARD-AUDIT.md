@@ -2,14 +2,14 @@
 
 _Periodic anomaly & parity pass over `docs/reports/perf-history.json`: flags anything that sticks out or is off. Advisory: counts never fail ingestion; `--enforce-cadence` and `--fail-on-critical` opt into hard gates._
 
-Audited at 2026-11-24T15:22:29Z (HEAD `55483942fc18e4e0136f9072a232e5efe8839701`). Snapshots: `51` (latest `2026-11-24-post-wave39-darwin4`).
+Audited at 2026-11-24T17:34:01Z (HEAD `622191ce5d88aea02f8b3f302784ee0f8a01170a`). Snapshots: `51` (latest `2026-11-24-post-wave39-darwin4`).
 
 ## Cadence
 
 | Probe | Commits | Status |
 | --- | --- | --- |
-| Since snapshot `2026-11-24-post-wave39-darwin4` (`1f13cecec`) | 3 | `FRESH` |
-| Since last audit (`db98142179080879deb40c1644751b28603899bf`) | 1 | `FRESH` |
+| Since snapshot `2026-11-24-post-wave39-darwin4` (`1f13cecec`) | 7 | `FRESH` |
+| Since last audit (`55483942fc18e4e0136f9072a232e5efe8839701`) | 4 | `FRESH` |
 
 Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot, `DUE` = `>= 100`). `--enforce-cadence` exits non-zero when the audit is `DUE`.
 
@@ -22,13 +22,13 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 | `A3` | 12 |
 | `A4` | 1 |
 | `A5` | 19 |
-| `A6` | 15 |
-| Total | 151 |
+| `A6` | 14 |
+| Total | 150 |
 
 | Severity | Findings |
 | --- | --- |
 | `CRITICAL` | 68 |
-| `WARNING` | 75 |
+| `WARNING` | 74 |
 | `INFO` | 8 |
 
 ## Findings
@@ -187,7 +187,6 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 - [`WARNING`] compile-module-graph:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4
 - [`WARNING`] compile-module-graph:default has no temurin warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4
 - [`WARNING`] exception-catch-unwind:cancel-O0 has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4
-- [`WARNING`] nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave39-darwin4; last: 7.218x @ 2026-11-24-post-wave38-darwin4
 - [`WARNING`] self-compile-hello:backend has no graalvm warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4
 - [`WARNING`] self-compile-hello:backend has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4
 - [`WARNING`] self-compile-hello:backend has no temurin warm ratio on latest snapshot 2026-11-24-post-wave39-darwin4
