@@ -3027,7 +3027,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	OUTDIR="$(BUILD_ROOT)/native-cli/classfilewritercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/classfilewriter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/classfile-writer -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/classfile-writer -inative-hs/cli-help -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix classfile-writer-check \
 	  -main-is Main \
 	  native-hs/classfile-writer/ghcd_posix_ipc.c \
@@ -3035,7 +3035,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/classfile-writer -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
+	  -inative-hs/classfile-writer -inative-hs/cli-help -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix jvm-unknown-java25-ghc \
 	  -main-is Main \
 	  native-hs/classfile-writer/ghcd_posix_ipc.c \
@@ -3050,6 +3050,20 @@ native-classfile-writer-check: native-classfile-writer-check-build rts-build ## 
 	$(LOCAL_CHECK_TIMEOUT) "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" --emit-arithmetic-dir "$$OUT/emit" </dev/null; \
 	timeout -k 60 600 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" -d "$$OUT/classes" jvm/compiler/test/ghcjvm/compiler/finished/NativeClassFileWriterJvmCheck.java; \
 	timeout -k 10 300 java -Xmx1g -Xverify:all -XX:ActiveProcessorCount=4 -cp "$$OUT/classes:$(BUILD_ROOT)/jvm/rts:$$OUT/emit" ghcjvm.compiler.finished.NativeClassFileWriterJvmCheck "$$OUT/emit" </dev/null
+
+.PHONY: check-cli-help
+.NOTPARALLEL: check-cli-help
+check-cli-help: ## Build and run the structured CLI help/completions check (pure Haskell, no runtime needed)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/clihelpcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cli-help-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package process -package directory \
+	  -inative-hs/cli-help \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix cli-help-and-completions-check \
+	  -main-is Main \
+	  native-hs/cli-help/CliHelpAndCompletionsCheck.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/cli-help-and-completions-check"; \
+	timeout -k 10 120 "$(BUILD_ROOT)/native-cli/bin/cli-help-and-completions-check" </dev/null
 
 .PHONY: native-ref-tail-lower-check-build
 .NOTPARALLEL: native-ref-tail-lower-check-build

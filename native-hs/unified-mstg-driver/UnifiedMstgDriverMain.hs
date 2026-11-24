@@ -49,6 +49,17 @@ module Main (main) where
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
+import CliHelpAndCompletions
+  ( CompletionRequest
+  , DriverKind (..)
+  , classifyCompletion
+  , completionError
+  , renderCompletion
+  , renderDefaultHelp
+  , renderTopicHelp
+  , resolveUseColor
+  , separateHelpTopic
+  )
 import Control.Exception (SomeException, try)
 import Control.Monad (unless)
 import Data.List (isPrefixOf, isSuffixOf)
@@ -117,6 +128,8 @@ data PrePass = PrePass
   , ppDumpMstg :: Bool
   , ppEntry :: String
   , ppHelp :: Bool
+  , ppHelpTopic :: Maybe String
+  , ppCompletion :: Maybe CompletionRequest
   , ppVersion :: Bool
   } deriving (Eq, Show)
 
@@ -127,22 +140,38 @@ defaultPrePass args = PrePass
   , ppDumpMstg = False
   , ppEntry = "main"
   , ppHelp = False
+  , ppHelpTopic = Nothing
+  , ppCompletion = Nothing
   , ppVersion = False
   }
 
 -- | Strip or rewrite compatibility spellings. Any @Left@ is a usage
 -- error (missing option operand).
+--
+-- A separate help topic word (@--help warnings@) is consumed here so
+-- it never reaches flag parsing as an unknown flag; anything else
+-- after @--help@ keeps the legacy ignore-the-rest behaviour.
 prePass :: [String] -> Either String PrePass
 prePass = go (defaultPrePass [])
   where
+    helpArg :: PrePass -> [String] -> Either String PrePass
+    helpArg acc rest = case separateHelpTopic rest of
+      Just topic ->
+        go acc {ppHelp = True, ppHelpTopic = Just topic} (drop 1 rest)
+      Nothing -> go acc {ppHelp = True} rest
     go acc [] = Right acc {ppArgs = reverse (ppArgs acc)}
     go acc ("-ddump-mstg" : rest) = go acc {ppDumpMstg = True} rest
     go acc ("-ddump-jstg" : rest) = go acc {ppDumpMstg = True} rest
     go acc ("--jstg-out" : dir : rest) =
       go acc {ppArgs = dir : "--mstg-out" : ppArgs acc} rest
     go acc ("--entry" : name : rest) = go acc {ppEntry = name} rest
-    go acc ("--help" : rest) = go acc {ppHelp = True} rest
-    go acc ("-h" : rest) = go acc {ppHelp = True} rest
+    go acc ("--help" : rest) = helpArg acc rest
+    go acc ("-h" : rest) = helpArg acc rest
+    go acc ("-help" : rest) = helpArg acc rest
+    go acc ("-?" : rest) = helpArg acc rest
+    go acc args
+      | Just (req, _) <- classifyCompletion args =
+          Right acc {ppCompletion = Just req, ppArgs = reverse (ppArgs acc)}
     go acc ("--version" : rest) = go acc {ppVersion = True} rest
     go acc ("-j" : next : rest)
       | all isDigit next = go acc rest
@@ -152,6 +181,8 @@ prePass = go (defaultPrePass [])
       | otherwise = go acc {ppArgs = next : ppArgs acc} rest
     go acc ("-jsem" : _ : rest) = go acc rest
     go acc (arg : rest)
+      | "--help=" `isPrefixOf` arg =
+          go acc {ppHelp = True, ppHelpTopic = Just (drop (length "--help=") arg)} rest
       | "--jstg-out=" `isPrefixOf` arg =
           go acc {ppArgs = ("--mstg-out=" ++ drop (length "--jstg-out=") arg) : ppArgs acc} rest
       | "--entry=" `isPrefixOf` arg =
@@ -497,30 +528,59 @@ runCompile target cwd argv stdinBs = do
         Left _ -> targetProgramName target
   case prePass argv of
     Left err -> return (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
-    Right pp -> case parseCliFlags (ppArgs pp) of
-      Left err -> return (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
-      Right flags
-        | ppHelp pp -> return (OneShot 0 (strBytes usageText) BS.empty)
-        | ppVersion pp -> return (OneShot 0 (strBytes (versionText target ++ "\n")) BS.empty)
-        | flagInfo flags -> return (OneShot 0 (strBytes (infoText target)) BS.empty)
-        | flagPrintLibdir flags -> do
-            topResult <- resolveTopDir exePath cwd (flagGhcSettings flags)
-            case topResult of
-              Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-              Right top -> return (OneShot 0 (strBytes (printLibdir top target ++ "\n")) BS.empty)
-        | flagProf flags -> case profRefusal target of
-            Left (code, msg) -> return (OneShot (exitInt code) BS.empty (strBytes (msg ++ "\n")))
-            Right () -> return (failShot 1 "error: internal: -prof accepted on a vanilla compiler\n")
-        | flagStop flags == Just StopC -> return (refuseStop target "-C")
-        | flagStop flags == Just StopAsm -> return (refuseStop target "-S")
-        | otherwise -> do
-            settingsCheck <- resolveTopDir exePath cwd (flagGhcSettings flags)
-            case settingsCheck of
-              Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-              Right _ -> compileAndLink target cwd pp flags stdinBs
+    Right pp -> case ppCompletion pp of
+      Just req -> return (completionShot target req)
+      Nothing -> case parseCliFlags (ppArgs pp) of
+        Left err -> return (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
+        Right flags
+          | ppHelp pp -> do
+              out <- helpShot target (ppHelpTopic pp)
+              return (OneShot 0 out BS.empty)
+          | ppVersion pp ->
+              return (OneShot 0 (strBytes (versionText target ++ "\n")) BS.empty)
+          | flagInfo flags ->
+              return (OneShot 0 (strBytes (infoText target)) BS.empty)
+          | flagPrintLibdir flags -> do
+              topResult <- resolveTopDir exePath cwd (flagGhcSettings flags)
+              case topResult of
+                Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+                Right top ->
+                  return (OneShot 0 (strBytes (printLibdir top target ++ "\n")) BS.empty)
+          | flagProf flags -> case profRefusal target of
+              Left (code, msg) ->
+                return (OneShot (exitInt code) BS.empty (strBytes (msg ++ "\n")))
+              Right () ->
+                return (failShot 1 "error: internal: -prof accepted on a vanilla compiler\n")
+          | flagStop flags == Just StopC -> return (refuseStop target "-C")
+          | flagStop flags == Just StopAsm -> return (refuseStop target "-S")
+          | otherwise -> do
+              settingsCheck <- resolveTopDir exePath cwd (flagGhcSettings flags)
+              case settingsCheck of
+                Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+                Right _ -> compileAndLink target cwd pp flags stdinBs
   where
     exitInt ExitSuccess = 0
     exitInt (ExitFailure n) = n
+
+-- | Structured @--help@ bytes for one target: the default text for a
+-- bare request, drill-down for @--help TOPIC@.
+helpShot :: TargetTriple -> Maybe String -> IO BS.ByteString
+helpShot target topic = do
+  useColor <- resolveUseColor
+  return (strBytes (helpBody topic useColor))
+  where
+    helpBody Nothing color = renderDefaultHelp DriverUnified prog color
+    helpBody (Just query) color = renderTopicHelp DriverUnified prog color query
+    prog = targetProgramName target
+
+-- | Completion bytes for one target: the rendered script or
+-- candidates, or a usage error for an unknown shell.
+completionShot :: TargetTriple -> CompletionRequest -> OneShot
+completionShot target req = case completionError req of
+  Just msg -> failShot 1 ("error: " ++ msg ++ "\n")
+  Nothing -> OneShot 0 (strBytes (renderCompletion DriverUnified prog req)) BS.empty
+  where
+    prog = targetProgramName target
 
 -- | Lower inputs and either preprocess, emit objects, or link.
 compileAndLink :: TargetTriple -> FilePath -> PrePass -> CliFlags -> BS.ByteString -> IO OneShot

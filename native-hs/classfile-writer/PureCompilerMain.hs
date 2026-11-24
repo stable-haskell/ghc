@@ -16,6 +16,21 @@ import CabalJvmSources
   , resolveCabalJvmSources
   , resolveCabalTarget
   )
+import CliHelpAndCompletions
+  ( DriverKind (..)
+  , classifyCompletion
+  , completionError
+  , completionEscape
+  , helpEscape
+  , parseCompletionEscape
+  , parseHelpEscape
+  , renderCompletion
+  , renderDefaultHelp
+  , renderTopicHelp
+  , resolveUseColor
+  , separateHelpTopic
+  , suggestUnknownFlag
+  )
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (filterM, forM)
 import Data.Char (isAlphaNum, isDigit, isSpace, toLower)
@@ -98,6 +113,18 @@ import StockTestsuiteHc
 
 versionString :: String
 versionString = "jvm-unknown-java25-ghc 0.1.0"
+
+-- | Structured @--help@ text for direct CLI (color when TTY) and
+-- daemon (always pipe-clean) paths.
+directHelpText :: Maybe String -> Bool -> String
+directHelpText Nothing useColor =
+  renderDefaultHelp DriverJvm "jvm-unknown-java25-ghc" useColor
+directHelpText (Just topic) useColor =
+  renderTopicHelp DriverJvm "jvm-unknown-java25-ghc" useColor topic
+
+-- | The daemon job has no TTY, so its help stays pipe-clean.
+daemonHelpText :: Maybe String -> String
+daemonHelpText topic = directHelpText topic False
 
 usageString :: String
 usageString =
@@ -400,7 +427,7 @@ parseArgs = go emptyOptions
     go opts ("--frontend-cotune" : rest) = go (opts { optFrontendCotune = Just True }) rest
     go opts ("--no-frontend-cotune" : rest) =
       go (opts { optFrontendCotune = Just False }) rest
-    go _ ("--help" : _) = Left "__help__"
+    go _ ("--help" : rest) = Left (helpEscape (separateHelpTopic rest))
     go _ ("--version" : _) = Left "__version__"
     go opts ("--repo-root" : dir : rest) = go (opts { optRepoRoot = Just dir }) rest
     go _ ("--repo-root" : []) = Left "--repo-root needs a directory"
@@ -519,6 +546,15 @@ parseArgs = go emptyOptions
       Left why -> Left why
       Right pairs -> go (opts { optCabalFlags = reverse pairs ++ optCabalFlags opts }) rest
     go _ ("--flags" : []) = Left "--flags needs a flag list (for example --flags=\"foo -bar\")"
+    -- Structured help aliases and completion callbacks: these heads
+    -- collide with no value-taking flag above, so an operand in value
+    -- position (for example @-o --completions@) still parses as a
+    -- value exactly as before.
+    go _ ("-help" : rest) = Left (helpEscape (separateHelpTopic rest))
+    go _ ("-h" : rest) = Left (helpEscape (separateHelpTopic rest))
+    go _ ("-?" : rest) = Left (helpEscape (separateHelpTopic rest))
+    go _ args
+      | Just (req, _) <- classifyCompletion args = Left (completionEscape req)
     go opts (arg : rest)
       | arg == "-o" = Left "-o needs an output file"
       | arg == "-i" = Left "-i needs a directory"
@@ -624,8 +660,11 @@ parseArgs = go emptyOptions
       | arg == pureJvmBackendFlag = go (opts { optPureJvmBackend = True }) rest
       | "--pure-jvm-backend=" `isPrefixOf` arg =
           Left "--pure-jvm-backend takes no value"
-      | "--" `isPrefixOf` arg = Left ("unknown flag: " ++ arg)
-      | "-" `isPrefixOf` arg && length arg > 1 = Left ("unknown flag: " ++ arg)
+      | "--help=" `isPrefixOf` arg = Left (helpEscape (Just (drop 7 arg)))
+      | "--" `isPrefixOf` arg =
+          Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverJvm arg)
+      | "-" `isPrefixOf` arg && length arg > 1 =
+          Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverJvm arg)
       | otherwise = go
           (opts
             { optSources = optSources opts ++ [arg]
@@ -3116,12 +3155,30 @@ executeDaemonCompileJob
   -> IO (Int, BS.ByteString, BS.ByteString, Bool)
 executeDaemonCompileJob daemonRepo mBootCache clientCwd normArgs stdinBytes =
   case parseArgs normArgs of
-    Left "__help__" ->
-      return (0, encodeUtf8Bs (usageString ++ "\n"), BS.empty, False)
-    Left "__version__" ->
-      return (0, encodeUtf8Bs (versionString ++ "\n"), BS.empty, False)
-    Left why ->
-      return (2, BS.empty, encodeUtf8Bs ("jvm-unknown-java25-ghc: " ++ why ++ "\n" ++ usageString ++ "\n"), False)
+    Left err -> case parseHelpEscape err of
+      Just topic ->
+        return (0, encodeUtf8Bs (daemonHelpText topic), BS.empty, False)
+      Nothing -> case parseCompletionEscape err of
+        Just req -> case completionError req of
+          Just msg ->
+            return (2, BS.empty, encodeUtf8Bs ("jvm-unknown-java25-ghc: " ++ msg ++ "\n"), False)
+          Nothing ->
+            return
+              ( 0
+              , encodeUtf8Bs (renderCompletion DriverJvm "jvm-unknown-java25-ghc" req)
+              , BS.empty
+              , False
+              )
+        Nothing
+          | err == "__version__" ->
+              return (0, encodeUtf8Bs (versionString ++ "\n"), BS.empty, False)
+          | otherwise ->
+              return
+                ( 2
+                , BS.empty
+                , encodeUtf8Bs ("jvm-unknown-java25-ghc: " ++ err ++ "\n" ++ usageString ++ "\n")
+                , False
+                )
     Right rawOpts -> do
       let rawInputs = optSources rawOpts
           -- Non-link stops produce no JAR: without @-o@ there is no
@@ -3292,16 +3349,27 @@ runDirectCli :: [String] -> IO ()
 runDirectCli args = do
   normArgs <- applyFrontendCotuneEnv args
   if isEvalCas normArgs then runEvalCas normArgs else case parseArgs normArgs of
-    Left "__help__" -> do
-      putStrLn usageString
-      exitSuccess
-    Left "__version__" -> do
-      putStrLn versionString
-      exitSuccess
-    Left why -> do
-      hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
-      hPutStrLn stderr usageString
-      exitWith (ExitFailure 2)
+    Left err -> case parseHelpEscape err of
+      Just topic -> do
+        useColor <- resolveUseColor
+        putStr (directHelpText topic useColor)
+        exitSuccess
+      Nothing -> case parseCompletionEscape err of
+        Just req -> case completionError req of
+          Just msg -> do
+            hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ msg)
+            exitWith (ExitFailure 2)
+          Nothing -> do
+            putStr (renderCompletion DriverJvm "jvm-unknown-java25-ghc" req)
+            exitSuccess
+        Nothing
+          | err == "__version__" -> do
+              putStrLn versionString
+              exitSuccess
+          | otherwise -> do
+              hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ err)
+              hPutStrLn stderr usageString
+              exitWith (ExitFailure 2)
     Right opts
       -- The Cabal query flag and --pure-jvm-backend need no repository chain or host tools.
       | isJust (optPrintCabal opts) -> runJobCli (runPrintCabalJob opts)

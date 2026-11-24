@@ -19,6 +19,8 @@ module UnifiedCliFlags
   , parseCliFlags
   ) where
 
+import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
+
 -- | Where a one-shot pipeline stops ('-E'/'-c'/'-C'/'-S').
 data StopPhase
   = StopPreprocess
@@ -165,9 +167,9 @@ parseCliFlags = go defaultCliFlags
       | "--socket=" `isPrefixOf` arg =
           go acc {flagDaemonSocket = Just (drop (length "--socket=") arg)} rest
       | "--info" `isPrefixOf` arg && arg /= "--info" =
-          Left ("unknown flag: " ++ arg)
+          Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | "-" `isPrefixOf` arg && arg /= "-" =
-          Left ("unknown flag: " ++ arg)
+          Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | otherwise = go acc {flagInputs = flagInputs acc ++ [arg]} rest
 
 -- | Parse an @-x@ language name.
