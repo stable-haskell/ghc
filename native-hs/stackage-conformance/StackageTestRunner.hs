@@ -145,7 +145,9 @@ matchTasty out =
 
 matchHspec :: String -> Maybe (Int, Int)
 matchHspec out =
-  let ls = filter (\l -> "examples," `isInfixOf` l && "failures" `isInfixOf` l) (lines out)
+  -- Real hspec prints a singular @"1 failure"@ for one failure; @"failure"@
+  -- covers both plural and singular summaries.
+  let ls = filter (\l -> "examples," `isInfixOf` l && "failure" `isInfixOf` l) (lines out)
    in case ls of
         (l:_) ->
           let nums = allInts l

@@ -31,8 +31,9 @@ cellsOf r =
     (\p ->
        concatMap
          (\s ->
-            [ PixelCell (prName p) (srSuite s) "native" (nativeVerdict s)
-            , PixelCell (prName p) (srSuite s) "jvm" (srVerdict s)
+            [ PixelCell (prName p) (srSuite s) "native-ghc914" (nativeVerdict s)
+            , PixelCell (prName p) (srSuite s) "jvm-temurin25" (temurinVerdict s)
+            , PixelCell (prName p) (srSuite s) "jvm-graalvm25" (graalVerdictOf s)
             ])
          (prSuites p))
     (crPackages r)
@@ -41,6 +42,12 @@ cellsOf r =
       Just 0 -> "native-pass"
       Just n -> "native-fail:" ++ show n
       Nothing -> "native-not-built"
+    temurinVerdict s
+      | null (srVerdict s) = "temurin-not-run"
+      | otherwise = srVerdict s
+    graalVerdictOf s
+      | null (srGraalVerdict s) = "graal-not-run"
+      | otherwise = srGraalVerdict s
 
 emitPixelJson :: CampaignReport -> String
 emitPixelJson r =

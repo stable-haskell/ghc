@@ -6,6 +6,8 @@ module StackageReportEmitter
   , PackageRecord (..)
   , CampaignReport (..)
   , emptyReport
+  , campaignSummary
+  , campaignTargetSummary
   , emitReportJson
   , emitReportMarkdown
   ) where
@@ -24,6 +26,10 @@ data SuiteRecord = SuiteRecord
   , srTargetExit :: Maybe Int
   , srVerdict :: String
   , srDetail :: String
+  , srGraalExit :: Maybe Int
+  , srGraalVerdict :: String
+  , srGraalDetail :: String
+  , srRepro :: String
   , srBuildKey :: String
   , srTestKey :: String
   } deriving (Eq, Show)
@@ -47,6 +53,9 @@ data CampaignReport = CampaignReport
   , crArtifactAbi :: String
   , crSeedConfig :: String
   , crTargetStatus :: String
+  , crGraalStatus :: String
+  , crCacheHits :: Int
+  , crCacheMisses :: Int
   , crPackages :: [PackageRecord]
   } deriving (Eq, Show)
 
@@ -64,16 +73,30 @@ campaignSummary r = (nativePass, nativeTotal, targetBlocked)
     tailsOf [] = []
     tailsOf x@(_:xs) = x : tailsOf xs
 
+-- | Per-target differential leg counts: @(temurinPass, graalPass, total)@.
+-- A leg counts as passed on @pass-exact@ or @pass-normalized@.
+campaignTargetSummary :: CampaignReport -> (Int, Int, Int)
+campaignTargetSummary r = (temurinPass, graalPass, temurinPass + graalPass)
+  where
+    allSuites = concatMap prSuites (crPackages r)
+    temurinPass =
+      length [s | s <- allSuites, srVerdict s `elem` ["pass-exact", "pass-normalized"]]
+    graalPass =
+      length [s | s <- allSuites, srGraalVerdict s `elem` ["pass-exact", "pass-normalized"]]
+
 emptyReport :: CampaignReport
 emptyReport =
   CampaignReport
     { crSnapshot = "stackage-914"
     , crUpstream = ""
     , crCompiler = "ghc-9.14"
-    , crTargetId = "native-oracle-9.14+jvm-temurin-25"
+    , crTargetId = "native-oracle-9.14+jvm-temurin-25+jvm-graalvm-25"
     , crArtifactAbi = "artifact-abi-v1"
     , crSeedConfig = "seed-42"
     , crTargetStatus = "unknown: probe not run"
+    , crGraalStatus = "unknown: probe not run"
+    , crCacheHits = 0
+    , crCacheMisses = 0
     , crPackages = []
     }
 
@@ -92,6 +115,10 @@ emitSuite s =
     ++ ",\"targetExit\":" ++ maybe "null" show (srTargetExit s)
     ++ ",\"verdict\":" ++ q (srVerdict s)
     ++ ",\"detail\":" ++ q (srDetail s)
+    ++ ",\"graalExit\":" ++ maybe "null" show (srGraalExit s)
+    ++ ",\"graalVerdict\":" ++ q (srGraalVerdict s)
+    ++ ",\"graalDetail\":" ++ q (srGraalDetail s)
+    ++ ",\"repro\":" ++ q (srRepro s)
     ++ ",\"buildKey\":" ++ q (srBuildKey s)
     ++ ",\"testKey\":" ++ q (srTestKey s)
     ++ "}"
@@ -118,6 +145,9 @@ emitReportJson r =
     ++ ",\"targetId\":" ++ q (crTargetId r)
     ++ ",\"artifactAbi\":" ++ q (crArtifactAbi r)
     ++ ",\"seedConfig\":" ++ q (crSeedConfig r)
+    ++ ",\"graalStatus\":" ++ q (crGraalStatus r)
+    ++ ",\"cacheHits\":" ++ show (crCacheHits r)
+    ++ ",\"cacheMisses\":" ++ show (crCacheMisses r)
     ++ ",\"packageCount\":" ++ show (length (crPackages r))
     ++ ",\"packages\":["
     ++ intercalate "," (map emitPackage sorted)
@@ -135,6 +165,12 @@ emitReportMarkdown r =
       , "Artifact ABI: " ++ crArtifactAbi r ++ "; seeds " ++ crSeedConfig r
       , "Native legs passed: " ++ show nativePass ++ "/" ++ show nativeTotal
         ++ " (target JVM legs: " ++ crTargetStatus r ++ ")"
+      , "Temurin 25 legs passed: " ++ show temurinPass
+        ++ " (GraalVM 25 legs: " ++ crGraalStatus r ++ ")"
+      , "GraalVM 25 legs passed: " ++ show graalPass ++ "/" ++ show suiteTotal
+      , "CAS cache: " ++ show (crCacheHits r) ++ " hits / "
+        ++ show (crCacheMisses r) ++ " misses (ArtifactABI "
+        ++ crArtifactAbi r ++ " + MstgCasHasher build/test keys)"
       , ""
       , "## Verdict taxonomy"
       , ""
@@ -148,6 +184,14 @@ emitReportMarkdown r =
       , "| --- | --- | --- | --- | --- | --- | --- | --- |"
       ]
        ++ concatMap pkgRows (crPackages r)
+       ++ [ ""
+          , "## Per-target differential legs"
+          , ""
+          , "| package | suite | native | jvm-temurin25 | jvm-graalvm25 |"
+          , "| --- | --- | --- | --- | --- |"
+          ]
+       ++ concatMap targetRows (crPackages r)
+       ++ reproSection
        ++ [ "", "## Reproduction", ""
           , "Re-run the campaign with the same seeds and CAS receipts:"
           , ""
@@ -158,6 +202,8 @@ emitReportMarkdown r =
     )
   where
     (nativePass, nativeTotal, _) = campaignSummary r
+    (temurinPass, graalPass, _) = campaignTargetSummary r
+    suiteTotal = sum (map (length . prSuites) (crPackages r))
     pkgRows p =
       let suites = prSuites p
           row s =
@@ -171,3 +217,30 @@ emitReportMarkdown r =
                   ++ " | - | - | - |"
               ]
             else map row suites
+    targetRows p =
+      let suites = prSuites p
+          row s =
+            "| " ++ prName p ++ " | " ++ srSuite s ++ " | " ++ exitLabel (srNativeExit s)
+              ++ " | " ++ srVerdict s ++ " | " ++ srGraalVerdict s ++ " |"
+       in if null suites
+            then
+              [ "| " ++ prName p ++ " | - | " ++ prBuildStatus p ++ " | - | - |" ]
+            else map row suites
+    exitLabel Nothing = "not-built"
+    exitLabel (Just 0) = "pass"
+    exitLabel (Just n) = "exit-" ++ show n
+    -- Minimal reproducers for genuine divergences: one command-like line
+    -- per diverged suite (Temurin or GraalVM), never for passing legs.
+    reproSection =
+      let bad =
+            [ s
+            | p <- crPackages r
+            , s <- prSuites p
+            , "semantic-mismatch:" `isPfx` srVerdict s
+              || "semantic-mismatch:" `isPfx` srGraalVerdict s
+            ]
+          isPfx p s2 = take (length p) s2 == p
+          row s =
+            "- " ++ srPackage s ++ " " ++ srSuite s ++ ": " ++ srRepro s
+       in ["", "## Divergence reproducers", ""]
+            ++ (if null bad then ["None."] else map row bad)

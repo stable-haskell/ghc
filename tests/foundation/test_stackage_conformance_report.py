@@ -15,17 +15,19 @@ load-bearing properties independently, mirroring the campaign checker's
   signature and trailer.
 - The JSON names the ``stackage-914`` snapshot, carries the upstream Nightly
   and compiler, and holds at least 20 package records.
-- At least 20 suite verdicts are present, every verdict is in the allowed
-  taxonomy (no ``pending``, no ``timeout``, no native-side semantic
-  mismatch), at least 20 native legs passed, and at least 12 JVM
-  differential-parity legs passed (``pass-exact``/``pass-normalized``).
-- All 20 tier packages (filepath, os-string, pretty, xhtml, stm, exceptions,
-  parsec, transformers, mtl, array, deepseq, containers, bytestring, binary,
-  time, tar, base16-bytestring, base64-bytestring, edit-distance, zlib) are
-  present with profiles.
-- The Markdown carries the campaign title, native-leg summary, results
-  table header, and the ``run-all`` reproduction command.
-- The pixel facet holds at least 40 cells (two targets per suite).
+- At least 20 suite verdicts are present, every Temurin and GraalVM verdict
+  is in the allowed taxonomy (no ``pending``, no ``timeout``, no native-side
+  semantic mismatch), at least 20 native legs passed, Temurin holds the
+  Wave-1 bar (>= 12 differential-parity legs), GraalVM clears a live-leg
+  majority (>= 6), and both targets together clear >= 24
+  (``pass-exact``/``pass-normalized``).
+- All 25 tier packages (the Wave-1 twenty plus Diff, directory,
+  regex-base, regex-tdfa, text) are present with profiles.
+- The Markdown carries the campaign title, native-leg summary, per-target
+  Temurin/GraalVM summaries, CAS cache accounting, per-target results
+  table, divergence reproducer section, and the ``run-all`` command.
+- The pixel facet holds at least 60 cells (three targets per suite:
+  native-ghc914, jvm-temurin25, jvm-graalvm25).
 - The pinned snapshots (``nix/stackage-914-snapshot.json`` /
   ``nix/stackage-914-snapshot.nix``) cover 2000+ Nightly packages with
   sdist hashes for the tier set.
@@ -67,6 +69,11 @@ TIER_PACKAGES = [
     "base64-bytestring",
     "edit-distance",
     "zlib",
+    "Diff",
+    "directory",
+    "regex-base",
+    "regex-tdfa",
+    "text",
 ]
 
 ALLOWED_VERDICTS = {
@@ -75,6 +82,7 @@ ALLOWED_VERDICTS = {
     "test-failure-parity",
     "timeout",
     "compile-failure:target-backend-unavailable",
+    "compile-failure:graal-backend-unavailable",
     # Native compile failures carry no detail suffix; admitted exactly as
     # the campaign checker does (StackageConformanceCheck.hs testCampaign).
     "compile-failure:ghc-compile-failure",
@@ -96,8 +104,11 @@ ALLOWED_SUBSTRINGS = (
 # frontend docs, JVM compile failures) behind the compile-failure bucket,
 # plus honestly-reported target divergences (native-exit/target-exit pairs
 # are real differential signal per INV-TEST-001..003, never skipped).
+# Both JVM backends share the jvm- bucket namespace; graalvm- buckets are
+# admitted for future backend-specific failures.
 ALLOWED_PREFIXES = (
     "compile-failure:jvm-",
+    "compile-failure:graalvm-",
     "semantic-mismatch:native-exit=",
 )
 
@@ -149,17 +160,19 @@ class StackageConformanceReportContent(unittest.TestCase):
     def test_suite_count_and_verdict_taxonomy(self) -> None:
         self.assertGreaterEqual(len(self.suites), 20)
         for suite in self.suites:
-            verdict = suite["verdict"]
-            self.assertTrue(
-                _verdict_allowed(verdict), f"verdict allowed: {verdict}"
-            )
-            self.assertFalse(
-                verdict.startswith("semantic-mismatch:native")
-                and not verdict.startswith("semantic-mismatch:native-exit="),
-                f"no native semantic mismatch: {verdict}",
-            )
-            self.assertNotEqual(suite["verdict"], "pending", "no pending")
-            self.assertNotEqual(suite["verdict"], "timeout", "no timeouts")
+            for key in ("verdict", "graalVerdict"):
+                self.assertIn(key, suite, f"dual-target key {key}")
+                verdict = suite[key]
+                self.assertTrue(
+                    _verdict_allowed(verdict), f"verdict allowed: {verdict}"
+                )
+                self.assertFalse(
+                    verdict.startswith("semantic-mismatch:native")
+                    and not verdict.startswith("semantic-mismatch:native-exit="),
+                    f"no native semantic mismatch: {verdict}",
+                )
+                self.assertNotEqual(verdict, "pending", "no pending")
+                self.assertNotEqual(verdict, "timeout", "no timeouts")
 
     def test_native_legs_passed(self) -> None:
         native_passes = sum(
@@ -174,12 +187,37 @@ class StackageConformanceReportContent(unittest.TestCase):
         # Covers the from-source JVM emission of pretty/parsec (no
         # pre-emitted docs) and the stored-links classpath for
         # bytestring-family foreign workers: 9 before, >=13 after.
-        jvm_passes = sum(
+        temurin_passes = sum(
             1
             for suite in self.suites
             if suite.get("verdict") in ("pass-exact", "pass-normalized")
         )
-        self.assertGreaterEqual(jvm_passes, 12)
+        self.assertGreaterEqual(temurin_passes, 12)
+        graal_passes = sum(
+            1
+            for suite in self.suites
+            if suite.get("graalVerdict") in ("pass-exact", "pass-normalized")
+        )
+        self.assertGreaterEqual(graal_passes, 6)
+        self.assertGreaterEqual(temurin_passes + graal_passes, 24)
+
+    def test_cache_accounting_present(self) -> None:
+        self.assertIn("cacheHits", self.report, "cache hits key")
+        self.assertIn("cacheMisses", self.report, "cache misses key")
+        self.assertGreaterEqual(self.report["cacheHits"], 0)
+        self.assertGreaterEqual(self.report["cacheMisses"], 0)
+        self.assertGreater(
+            self.report["cacheHits"] + self.report["cacheMisses"], 0
+        )
+
+    def test_reproducers_honest(self) -> None:
+        for suite in self.suites:
+            self.assertIn("repro", suite, "repro key")
+            diverged = suite.get("verdict", "").startswith(
+                "semantic-mismatch:"
+            ) or suite.get("graalVerdict", "").startswith("semantic-mismatch:")
+            if diverged:
+                self.assertTrue(suite["repro"], "diverged suite has repro")
 
     def test_tier_packages_present(self) -> None:
         names = {package["name"] for package in self.report["packages"]}
@@ -206,12 +244,23 @@ class StackageConformanceReportMarkdown(unittest.TestCase):
             "md title",
         )
         self.assertIn("Native legs passed:", self.text, "md native summary")
+        self.assertIn("Temurin 25 legs passed:", self.text, "md temurin summary")
+        self.assertIn("GraalVM 25 legs passed:", self.text, "md graal summary")
+        self.assertIn("CAS cache:", self.text, "md cache summary")
 
     def test_table_and_repro(self) -> None:
         self.assertIn(
             "| package | version | profile | wave | build | suite | origin | verdict |",
             self.text,
             "md table header",
+        )
+        self.assertIn(
+            "| package | suite | native | jvm-temurin25 | jvm-graalvm25 |",
+            self.text,
+            "md per-target table",
+        )
+        self.assertIn(
+            "## Divergence reproducers", self.text, "md reproducer section"
         )
         self.assertIn(
             "ghc-stackage-conformance run-all", self.text, "md repro command"
@@ -222,7 +271,15 @@ class StackageConformancePixelFacet(unittest.TestCase):
     def test_cells(self) -> None:
         doc = _load_json(PIXEL_JSON)
         self.assertIn("cells", doc, "pixel cells key")
-        self.assertGreaterEqual(len(doc["cells"]), 40, "pixel cells >= 40")
+        self.assertGreaterEqual(len(doc["cells"]), 60, "pixel cells >= 60")
+
+    def test_stratified_targets(self) -> None:
+        doc = _load_json(PIXEL_JSON)
+        targets = [cell["target"] for cell in doc["cells"]]
+        for target in ("native-ghc914", "jvm-temurin25", "jvm-graalvm25"):
+            self.assertGreaterEqual(
+                targets.count(target), 20, f"pixel facet {target}"
+            )
 
 
 class StackageSnapshotPins(unittest.TestCase):
@@ -248,6 +305,11 @@ class StackageSnapshotPins(unittest.TestCase):
             "stm-2.5.3.1",
             "tar-0.7.2.0",
             "zlib-0.7.1.1",
+            "Diff-1.0.2",
+            "directory-1.3.10.0",
+            "regex-base-0.94.0.3",
+            "regex-tdfa-1.3.2.7",
+            "text-2.1.3",
         ):
             self.assertIn(key, text, f"nix pins {key}")
 

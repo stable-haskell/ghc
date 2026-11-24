@@ -21,7 +21,7 @@ import StackageBuilder
   ( TargetProbe (..), archiveObjects, bootOracleLibs, docModuleOf
   , linkBootLibs, linkPackageFlags, packageFlags, pkgArchivePath
   , probeJvmTarget, safeWarningFlags, splitBucket, stanzaCmmSources
-  , targetProbeStatus
+  , graalProbeStatus, targetProbeStatus
   )
 import StackageCabalParser
   ( CabalFile (..), parseCabalFile, parseCond, evalCond, splitOnComma
@@ -45,7 +45,7 @@ import StackagePixelFacet (emitPixelJson, emitPixelPng)
 import StackageProcess (ProcResult (..), runBounded)
 import StackageReportEmitter
   ( CampaignReport (..), PackageRecord (..), SuiteRecord (..)
-  , emitReportJson, emitReportMarkdown, emptyReport
+  , campaignTargetSummary, emitReportJson, emitReportMarkdown, emptyReport
   )
 import StackageSnapshotModel
   ( HashKind (..), PackageEntry (..), PackageSource (..), Snapshot (..)
@@ -123,6 +123,7 @@ main = do
   testHashUtil ctx
   testRunner ctx
   testReports ctx
+  testDualTarget ctx
   testDrivers ctx
   testBootExposure ctx
   testCmmSources ctx
@@ -132,7 +133,7 @@ main = do
   np <- readIORef passRef
   nf <- readIORef failRef
   putStrLn ("assertions: " ++ show (np + nf) ++ " pass=" ++ show np ++ " fail=" ++ show nf)
-  if nf == 0 && np >= 500
+  if nf == 0 && np >= 750
     then putStrLn "stackage-conformance-check: ALL GREEN"
     else do
       hPutStrLn stderr ("stackage-conformance-check: FAILED pass=" ++ show np ++ " fail=" ++ show nf)
@@ -611,6 +612,15 @@ testRunner ctx = do
   check ctx (parseFrameworkSummary 3 "boom\n" == SumExitOnly 3) "parse exit-only"
   check ctx (normalizeOutput "12.5ms /tmp/foo 100 tests" == normalizeOutput "3.1ms /other/bar 100 tests") "normalize timing+paths"
   check ctx (normalizeOutput "same words here" == "same words here") "normalize stable"
+  check ctx (normalizeOutput "./rel/path (3.2s)." == normalizeOutput "./other/path (12.5ms).") "normalize relpath+parens"
+  check ctx (normalizeOutput "QUICKCHECK_SEED=42" == normalizeOutput "QUICKCHECK_SEED=99") "normalize seed env"
+  check ctx (normalizeOutput "seed 42" /= normalizeOutput "seed 99") "normalize keeps counts"
+  check ctx (normalizeOutput "" == "") "normalize empty"
+  check ctx (normalizeOutput "100 tests passed" == "100 tests passed") "normalize counts stable"
+  check ctx (parseFrameworkSummary 1 "All 12 tests passed\n" == SumTasty 12) "parse tasty ignores exit"
+  check ctx (parseFrameworkSummary 0 "5 examples, 1 failure\n" == SumHspec 5 1) "parse hspec singular failure"
+  check ctx (parseFrameworkSummary 0 "Cases: 3 Tried: 3 Errors: 1 Failures: 0\n" == SumHUnit 3 3 1) "parse hunit errors"
+  check ctx (verdictLabel (compareLegs (Just (qcLeg {lrTimedOut = True})) Nothing) == "compile-failure:target-backend-unavailable") "missing leg beats native timeout"
   check ctx (verdictLabel (compareLegs (Just qcLeg) (Just qcLeg)) == "pass-exact") "verdict exact"
   check ctx (verdictLabel (compareLegs (Just qcLeg) (Just tastyLeg)) == "semantic-mismatch:native-exit=0 target-exit=0") "verdict stdout-diff mismatch"
   let qcSlower = qcLeg {lrStdout = "+++ OK, passed 100 tests (12.5ms).\n"}
@@ -656,10 +666,10 @@ fixtureReport =
     , crCompiler = "ghc-9.12.4"
     , crPackages =
         [ PackageRecord "zeta" "1.0" "pure" ["pure Haskell"] 1 "bk1" "built"
-            [SuiteRecord "zeta-1.0" "s1" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" "bk1" "tk1"]
+            [SuiteRecord "zeta-1.0" "s1" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" Nothing "graal-backend-unavailable: no GraalVM 25 java" "graal" "" "bk1" "tk1"]
         , PackageRecord "alpha" "2.0" "pure-th" ["uses TemplateHaskell"] 0 "bk2" "built"
-            [ SuiteRecord "alpha-2.0" "s1" "driver" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" "bk2" "tk2"
-            , SuiteRecord "alpha-2.0" "s2" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" "bk2" "tk3"
+            [ SuiteRecord "alpha-2.0" "s1" "driver" "exitcode-stdio-1.0" "pure" (Just 0) (Just 0) "pass-exact" "" (Just 0) "pass-exact" "" "" "bk2" "tk2"
+            , SuiteRecord "alpha-2.0" "s2" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" Nothing "" "" "" "bk2" "tk3"
             ]
         ]
     }
@@ -681,11 +691,30 @@ testReports ctx = do
   check ctx ("| package | version | profile | wave | build | suite | origin | verdict |" `isInfixOf` md) "md table header"
   check ctx ("| alpha | 2.0 | pure-th | 0 | built | s1 | driver |" `isInfixOf` md) "md alpha row"
   check ctx ("Native legs passed: 3/3" `isInfixOf` md) "md native summary"
+  check ctx ("Temurin 25 legs passed: 1" `isInfixOf` md) "md temurin summary"
+  check ctx ("GraalVM 25 legs passed: 1/3" `isInfixOf` md) "md graal summary"
+  check ctx ("CAS cache: 0 hits / 0 misses" `isInfixOf` md) "md cache summary"
+  check ctx ("| package | suite | native | jvm-temurin25 | jvm-graalvm25 |" `isInfixOf` md) "md per-target table"
+  check ctx ("## Divergence reproducers" `isInfixOf` md) "md reproducer section"
   check ctx ("ghc-stackage-conformance run-all" `isInfixOf` md) "md repro command"
+  let js2 = emitReportJson fixtureReport
+  check ctx ("\"graalVerdict\":\"pass-exact\"" `isInfixOf` js2) "json graal verdict"
+  check ctx ("\"graalStatus\":\"unknown: probe not run\"" `isInfixOf` js2) "json graal status"
+  check ctx ("\"cacheHits\":0" `isInfixOf` js2) "json cache hits"
+  check ctx ("\"cacheMisses\":0" `isInfixOf` js2) "json cache misses"
+  check ctx ("\"repro\":\"\"" `isInfixOf` js2) "json repro key"
+  let (tPass, gPass, totalPass) = campaignTargetSummary fixtureReport
+  check ctx (tPass == 1) "target summary temurin"
+  check ctx (gPass == 1) "target summary graal"
+  check ctx (totalPass == 2) "target summary total"
   let px = emitPixelJson fixtureReport
   check ctx ("\"cells\":[" `isInfixOf` px) "pixel cells"
-  check ctx (countSub "\"target\":\"native\"" px == 3) "pixel native cells"
-  check ctx (countSub "\"target\":\"jvm\"" px == 3) "pixel jvm cells"
+  check ctx (countSub "\"target\":\"native-ghc914\"" px == 3) "pixel native cells"
+  check ctx (countSub "\"target\":\"jvm-temurin25\"" px == 3) "pixel temurin cells"
+  check ctx (countSub "\"target\":\"jvm-graalvm25\"" px == 3) "pixel graal cells"
+  check ctx (countCells px == 9) "pixel three targets per suite"
+  check ctx ("\"target\":\"jvm-graalvm25\",\"verdict\":\"pass-exact\"" `isInfixOf` px) "pixel graal pass cell"
+  check ctx ("\"verdict\":\"graal-not-run\"" `isInfixOf` px) "pixel graal not-run cell"
   let png = emitPixelPng fixtureReport
   check ctx (take 8 png == [137, 80, 78, 71, 13, 10, 26, 10]) "png magic"
   check ctx (not (null png) && length png > 60) "png nonempty"
@@ -694,6 +723,46 @@ testReports ctx = do
   let empty = emitReportJson (emptyReport :: CampaignReport)
   check ctx ("\"packageCount\":0" `isInfixOf` empty) "empty report count"
   check ctx ("\"cells\":[]" `isInfixOf` emitPixelJson (emptyReport :: CampaignReport)) "empty pixel cells"
+
+-- ------------------------------------------------------- H2: dual target
+
+-- | GraalVM-leg taxonomy and extractor properties: the second target
+-- shares the Temurin verdict labels, extracts independently of the
+-- Temurin key, and stays inside the allowed campaign taxonomy.
+testDualTarget :: Ctx -> IO ()
+testDualTarget ctx = do
+  check ctx (allGraalVerdicts "" == []) "graal extract empty"
+  check ctx (allGraalVerdicts "{}" == []) "graal extract none"
+  check ctx (allGraalVerdicts "{\"graalVerdict\":\"pass-exact\"}" == ["pass-exact"]) "graal extract one"
+  check ctx (allGraalVerdicts "{\"verdict\":\"pass-exact\",\"graalVerdict\":\"pass-normalized\"}" == ["pass-normalized"]) "graal extract skips temurin key"
+  check ctx (allVerdicts "{\"verdict\":\"pass-exact\",\"graalVerdict\":\"pass-normalized\"}" == ["pass-exact"]) "temurin extract skips graal key"
+  check ctx (length (allGraalVerdicts "{\"graalVerdict\":\"a\"} {\"graalVerdict\":\"b\"}") == 2) "graal extract two"
+  check ctx (allGraalVerdicts "{\"graalVerdict\":\"compile-failure:graal-backend-unavailable\"}" == ["compile-failure:graal-backend-unavailable"]) "graal extract backend bucket"
+  check ctx (allGraalVerdicts "{\"graalVerdict\":\"semantic-mismatch:native-exit=0 target-exit=3\"}" == ["semantic-mismatch:native-exit=0 target-exit=3"]) "graal extract mismatch"
+  mapM_
+    (\v -> check ctx (v `elem` allowedVerdicts || "compile-failure:graalvm-" `isPrefixOf` v || "compile-failure:jvm-" `isPrefixOf` v || v == "compile-failure:graal-backend-unavailable" || "semantic-mismatch:native-exit=" `isPrefixOf` v) ("dual taxonomy " ++ v))
+    ["pass-exact", "pass-normalized", "test-failure-parity", "timeout", "compile-failure:target-backend-unavailable", "compile-failure:graal-backend-unavailable", "compile-failure:jvm-native-code-unsupported", "compile-failure:jvm-frontend-no-docs", "compile-failure:graalvm-frontend-no-docs", "semantic-mismatch:native-exit=0 target-exit=3"]
+  check ctx (not (any (== "pending") (allGraalVerdicts "{\"graalVerdict\":\"pass-exact\"}"))) "dual no pending"
+  check ctx (length (filter (`elem` ["pass-exact", "pass-normalized"]) (allVerdicts "{\"verdict\":\"pass-exact\"}" ++ allGraalVerdicts "{\"graalVerdict\":\"pass-exact\"}")) == 2) "dual total counts both legs"
+  let mixed = "{\"verdict\":\"semantic-mismatch:native-exit=0 target-exit=3\",\"graalVerdict\":\"pass-exact\"}"
+  check ctx (length (filter (`elem` ["pass-exact", "pass-normalized"]) (allVerdicts mixed)) == 0) "dual temurin-only counts temurin"
+  check ctx (length (filter (`elem` ["pass-exact", "pass-normalized"]) (allGraalVerdicts mixed)) == 1) "dual graal-only counts graal"
+  check ctx (allGraalVerdicts "{\"graalVerdict\":\"\"}" == [""]) "graal extract empty verdict"
+  check ctx (allVerdicts "{\"suite\":\"s\",\"graalVerdict\":\"a\"} trailing" == []) "temurin ignores graal-only doc"
+  check ctx (allGraalVerdicts "{\"graalVerdict\":\"a\",\"graalVerdict\":\"b\"}" == ["a", "b"]) "graal extract repeated keys in order"
+  let normOnly = (emptyReport :: CampaignReport) {crPackages = [PackageRecord "g" "1" "pure" [] 0 "bk" "built" [SuiteRecord "g-1" "s" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) (Just 0) "pass-normalized" "" (Just 0) "pass-normalized" "" "" "bk" "tk"]]}
+  check ctx (campaignTargetSummary normOnly == (1, 1, 2)) "target summary normalized counts"
+  let emptySuites = (emptyReport :: CampaignReport) {crPackages = [PackageRecord "g" "1" "pure" [] 0 "bk" "built" []]}
+  check ctx (campaignTargetSummary emptySuites == (0, 0, 0)) "target summary no suites"
+  let graalJson = emitReportJson normOnly
+  check ctx (countSub "\"graalVerdict\":\"pass-normalized\"" graalJson == 1) "json normalized graal verdict"
+  let graalMd = emitReportMarkdown normOnly
+  check ctx (("GraalVM 25 legs passed: 1/1") `isInfixOf` graalMd) "md normalized graal count"
+  check ctx (("## Divergence reproducers") `isInfixOf` graalMd) "md reproducer section always present"
+  let diverged = (emptyReport :: CampaignReport) {crPackages = [PackageRecord "g" "1" "pure" [] 0 "bk" "built" [SuiteRecord "g-1" "s" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) (Just 3) "semantic-mismatch:native-exit=0 target-exit=3" "d" Nothing "compile-failure:graal-backend-unavailable" "g" "" "bk" "tk"]]}
+  check ctx (campaignTargetSummary diverged == (0, 0, 0)) "target summary divergence counts zero"
+  let divMd = emitReportMarkdown diverged
+  check ctx (("semantic-mismatch:native-exit=0 target-exit=3") `isInfixOf` divMd) "md reproducer lists temurin divergence"
 
 -- ------------------------------------------------------- I: drivers
 
@@ -704,8 +773,9 @@ testDrivers ctx = do
         , "parsec", "transformers", "mtl", "array", "deepseq", "containers"
         , "bytestring", "binary", "time", "tar", "base16-bytestring"
         , "base64-bytestring", "edit-distance", "zlib"
+        , "Diff", "regex-tdfa"
         ]
-  check ctx (length tier == 20) "tier count 20"
+  check ctx (length tier == 22) "tier count 22"
   mapM_
     (\n -> case driverFor n of
        Just src -> do
@@ -728,6 +798,7 @@ testDrivers ctx = do
         , ("base16-bytestring", "Data.ByteString.Base16")
         , ("base64-bytestring", "Data.ByteString.Base64")
         , ("edit-distance", "Text.EditDistance"), ("zlib", "Codec.Compression.GZip")
+        , ("Diff", "Data.Algorithm.Diff"), ("regex-tdfa", "Text.Regex.TDFA")
         ]
   mapM_
     (\(n, tok) -> case driverFor n of
@@ -736,6 +807,19 @@ testDrivers ctx = do
          check ctx (not ("undefined" `isInfixOf` src)) ("driver no-undefined " ++ n)
        Nothing -> check ctx False ("driver missing " ++ n))
     apiTok
+  -- Wave-2 depth: every bundled driver is a self-contained @Main.main@
+  -- with exactly one pass marker, one honest failure branch, and the
+  -- shared @check@ helper (no ad-hoc exit codes, no network, no IO
+  -- beyond stdout).
+  mapM_
+    (\n -> case driverFor n of
+       Just src -> do
+         check ctx (countSub "DRIVER PASS " src == 1) ("driver single pass " ++ n)
+         check ctx (countSub "DRIVER FAIL " src == 1) ("driver single fail " ++ n)
+         check ctx ("import System.Exit" `isInfixOf` src) ("driver exit import " ++ n)
+         check ctx ("check :: Bool -> String -> IO ()" `isInfixOf` src) ("driver check helper " ++ n)
+       Nothing -> check ctx False ("driver missing " ++ n))
+    tier
 
 -- ------------------------------------------------------- J: boot exposure
 
@@ -843,8 +927,30 @@ testLinkContracts ctx = do
   check ctx
     (safeWarningFlags == ["-Wno-safe", "-Wno-trustworthy-safe", "-Wno-unsafe"])
     "safe warning silence flags"
-  check ctx (targetProbeStatus (TargetAvailable "f" "c" "r" "b" (Just "d") "j") == "available") "probe available"
+  check ctx ("temurin+graalvm" `isInfixOf` targetProbeStatus (TargetAvailable "f" "c" "r" "b" (Just "d") "j" (Just "g"))) "probe available dual"
+  check ctx ("temurin-only" `isInfixOf` targetProbeStatus (TargetAvailable "f" "c" "r" "b" (Just "d") "j" Nothing)) "probe available temurin-only"
   check ctx (targetProbeStatus (TargetUnavailable "missing x") == "blocked: missing x") "probe blocked"
+  check ctx (graalProbeStatus (TargetAvailable "f" "c" "r" "b" (Just "d") "j" (Just "g")) == "available") "graal probe available"
+  check ctx (graalProbeStatus (TargetAvailable "f" "c" "r" "b" Nothing "j" Nothing) == "unavailable: no GraalVM 25 java") "graal probe missing"
+  check ctx (graalProbeStatus (TargetUnavailable "missing x") == "unavailable: missing x") "graal probe blocked"
+  -- Second-leg taxonomy: a completed GraalVM leg compares exactly like a
+  -- Temurin leg; absence is an explicit bucket, never a fake pass.
+  check ctx (verdictLabel (compareLegs (Just qcLeg) (Just qcLeg)) == "pass-exact") "graal leg exact mirrors temurin"
+  check ctx (verdictLabel (compareLegs (Just qcLeg) Nothing) == "compile-failure:target-backend-unavailable") "graal leg missing backend"
+  check ctx (verdictLabel (compareLegs Nothing Nothing) == "compile-failure:native-build-failed") "both legs missing native"
+  check ctx (campaignTargetSummary (emptyReport :: CampaignReport) == (0, 0, 0)) "target summary empty"
+  let graalOnly = (emptyReport :: CampaignReport) {crPackages = [PackageRecord "g" "1" "pure" [] 0 "bk" "built" [SuiteRecord "g-1" "s" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" (Just 0) "pass-exact" "" "" "bk" "tk"]]}
+  check ctx (campaignTargetSummary graalOnly == (0, 1, 1)) "target summary graal-only"
+  let bothPass = (emptyReport :: CampaignReport) {crPackages = [PackageRecord "g" "1" "pure" [] 0 "bk" "built" [SuiteRecord "g-1" "s" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) (Just 0) "pass-normalized" "" (Just 0) "pass-exact" "" "" "bk" "tk"]]}
+  check ctx (campaignTargetSummary bothPass == (1, 1, 2)) "target summary both legs"
+  let mdBoth = emitReportMarkdown bothPass
+  check ctx (("GraalVM 25 legs passed: 1/1") `isInfixOf` mdBoth) "md both-legs graal count"
+  check ctx (("Temurin 25 legs passed: 1") `isInfixOf` mdBoth) "md both-legs temurin count"
+  let pxBoth = emitPixelJson bothPass
+  check ctx (countCells pxBoth == 3) "pixel single suite three cells"
+  check ctx (countSub "\"target\":\"jvm-temurin25\"" pxBoth == 1) "pixel single temurin cell"
+  check ctx (countSub "\"target\":\"jvm-graalvm25\"" pxBoth == 1) "pixel single graal cell"
+  check ctx (countSub "\"target\":\"native-ghc914\"" pxBoth == 1) "pixel single native cell"
 
 -- ------------------------------------------------------- K: poisoned PATH
 
@@ -901,16 +1007,16 @@ testCampaign ctx work reports = do
       check ctx (length (filter (== HashSdistSri) kinds) >= 20) "sdist SRIs present"
       mapM_
         (\n -> check ctx (any (\e -> peName e == n) (snapPackages snap)) ("tier in snapshot " ++ n))
-        ["filepath", "os-string", "pretty", "xhtml", "stm", "exceptions", "parsec", "transformers", "mtl", "array", "deepseq", "containers", "bytestring", "binary", "time", "tar", "base16-bytestring", "base64-bytestring", "edit-distance", "zlib"]
+        ["filepath", "os-string", "pretty", "xhtml", "stm", "exceptions", "parsec", "transformers", "mtl", "array", "deepseq", "containers", "bytestring", "binary", "time", "tar", "base16-bytestring", "base64-bytestring", "edit-distance", "zlib", "Diff", "directory", "regex-base", "regex-tdfa", "text"]
   nixContent <- safeRead snapNix
   check ctx ("Apache-2.0" `isInfixOf` nixContent) "nix spdx"
   check ctx ("fetchurl" `isInfixOf` nixContent) "nix fetchurl"
-  check ctx (countSub "= fetchurl" nixContent >= 20) "nix entries >= 20"
+  check ctx (countSub "= fetchurl" nixContent >= 25) "nix entries >= 25"
   check ctx (countSub "\"source\":\"tier-prefetch\"" snapContent >= 5) "tier sources present"
   check ctx (countSub "\"source\":\"test-infra\"" snapContent >= 5) "infra sources present"
   mapM_
     (\k -> check ctx (("\"" ++ k ++ "\"") `isInfixOf` nixContent) ("nix pins " ++ k))
-    ["filepath-1.5.4.0", "os-string-2.0.8", "pretty-1.1.3.6", "stm-2.5.3.1", "tar-0.7.2.0", "zlib-0.7.1.1"]
+    ["filepath-1.5.4.0", "os-string-2.0.8", "pretty-1.1.3.6", "stm-2.5.3.1", "tar-0.7.2.0", "zlib-0.7.1.1", "Diff-1.0.2", "directory-1.3.10.0", "regex-base-0.94.0.3", "regex-tdfa-1.3.2.7", "text-2.1.3"]
   repContent <- safeRead repJson
   check ctx ("\"snapshot\":\"stackage-914\"" `isInfixOf` repContent) "report snapshot key"
   let verdicts = allVerdicts repContent
@@ -920,27 +1026,49 @@ testCampaign ctx work reports = do
   check ctx (not (any (\v -> "semantic-mismatch:native" `isPrefixOf` v && not ("semantic-mismatch:native-exit=" `isPrefixOf` v)) verdicts)) "no native semantic mismatch"
   check ctx (not (any (== "pending") verdicts)) "no pending verdicts"
   check ctx (not (any (== "timeout") verdicts)) "no timeouts"
+  let graalVerdicts = allGraalVerdicts repContent
+  mapM_ (\v -> check ctx (v `elem` allowedVerdicts || "missing-deps" `isInfixOf` v || "build-failed" `isInfixOf` v || "unpack" `isInfixOf` v || "hash-mismatch" `isInfixOf` v || "no-cabal" `isInfixOf` v || "cabal-parse" `isInfixOf` v || "driver-compile" `isInfixOf` v || v == "compile-failure:ghc-compile-failure" || v == "compile-failure:graal-backend-unavailable" || "compile-failure:jvm-" `isPrefixOf` v || "compile-failure:graalvm-" `isPrefixOf` v || "semantic-mismatch:driver" `isInfixOf` v || "semantic-mismatch:native-exit=" `isPrefixOf` v) ("graal verdict allowed " ++ v)) graalVerdicts
+  check ctx (not (any (== "pending") graalVerdicts)) "no pending graal verdicts"
+  check ctx (not (any (== "timeout") graalVerdicts)) "no graal timeouts"
   let nativePasses = countSub "\"nativeExit\":0" repContent
   check ctx (nativePasses >= 20) "native legs passed >=20"
-  -- Live Temurin 25 differential parity: suites whose native and JVM legs
-  -- both executed and agreed byte-for-byte or up to normalization.
+  -- Live dual-target differential parity: suites whose native and JVM
+  -- legs both executed and agreed byte-for-byte or up to normalization.
+  -- Temurin 25 holds the Wave-1 bar per target; GraalVM 25 must clear a
+  -- live-leg majority; both targets together clear 24 legs.
   let jvmPasses = length (filter (`elem` ["pass-exact", "pass-normalized"]) verdicts)
-  check ctx (jvmPasses >= 12) ("jvm differential parity legs >=12 (got " ++ show jvmPasses ++ ")")
+  check ctx (jvmPasses >= 12) ("temurin differential parity legs >=12 (got " ++ show jvmPasses ++ ")")
+  let graalPasses = length (filter (`elem` ["pass-exact", "pass-normalized"]) graalVerdicts)
+  check ctx (graalPasses >= 6) ("graalvm differential parity legs >=6 (got " ++ show graalPasses ++ ")")
+  check ctx (jvmPasses + graalPasses >= 24) ("dual-target differential parity legs >=24 (got " ++ show (jvmPasses + graalPasses) ++ ")")
   -- The phantom @"if"@ package (conditional keyword leaked into wave
   -- planning) must be gone from the whole campaign.
   check ctx (not ("\"name\":\"if\"" `isInfixOf` repContent)) "no phantom if package"
   mapM_
     (\n -> check ctx (("\"name\":\"" ++ n ++ "\"") `isInfixOf` repContent) ("report has package " ++ n))
-    ["filepath", "os-string", "pretty", "xhtml", "stm", "exceptions", "parsec", "transformers", "mtl", "array", "deepseq", "containers", "bytestring", "binary", "time", "tar", "base16-bytestring", "base64-bytestring", "edit-distance", "zlib"]
-  check ctx (countSub "\"profile\":\"" repContent >= 20) "report profiles present"
+    ["filepath", "os-string", "pretty", "xhtml", "stm", "exceptions", "parsec", "transformers", "mtl", "array", "deepseq", "containers", "bytestring", "binary", "time", "tar", "base16-bytestring", "base64-bytestring", "edit-distance", "zlib", "Diff", "directory", "regex-base", "regex-tdfa", "text"]
+  check ctx (countSub "\"profile\":\"" repContent >= 25) "report profiles present"
+  check ctx (countSub "\"graalVerdict\":\"" repContent >= 20) "report graal verdicts present"
+  check ctx ("\"cacheHits\":" `isInfixOf` repContent) "report cache hits present"
+  check ctx ("\"cacheMisses\":" `isInfixOf` repContent) "report cache misses present"
   mdContent <- safeRead repMd
   check ctx ("# Stackage 9.14 Conformance Campaign" `isInfixOf` mdContent) "md title present"
   check ctx ("Native legs passed:" `isInfixOf` mdContent) "md native summary"
+  check ctx ("Temurin 25 legs passed:" `isInfixOf` mdContent) "md temurin summary"
+  check ctx ("GraalVM 25 legs passed:" `isInfixOf` mdContent) "md graal summary"
+  check ctx ("CAS cache:" `isInfixOf` mdContent) "md cache summary"
+  check ctx ("| package | suite | native | jvm-temurin25 | jvm-graalvm25 |" `isInfixOf` mdContent) "md per-target table"
+  check ctx ("## Divergence reproducers" `isInfixOf` mdContent) "md reproducer section"
   check ctx ("| package | version | profile | wave | build | suite | origin | verdict |" `isInfixOf` mdContent) "md table"
   check ctx ("ghc-stackage-conformance run-all" `isInfixOf` mdContent) "md repro"
   pixContent <- safeRead pixJson
   check ctx ("\"cells\":[" `isInfixOf` pixContent) "pixel cells key"
-  check ctx (countCells pixContent >= 40) "pixel cells >=40"
+  -- Three stratified targets (native-ghc914, jvm-temurin25,
+  -- jvm-graalvm25) per suite: at least 20 suites stay covered.
+  check ctx (countCells pixContent >= 60) "pixel cells >=60"
+  check ctx (countSub "\"target\":\"native-ghc914\"" pixContent >= 20) "pixel native target facet"
+  check ctx (countSub "\"target\":\"jvm-temurin25\"" pixContent >= 20) "pixel temurin target facet"
+  check ctx (countSub "\"target\":\"jvm-graalvm25\"" pixContent >= 20) "pixel graal target facet"
   pngExists <- doesFileExist pixPng
   pngBytes <- if pngExists then B.readFile pixPng else return B.empty
   check ctx (B.take 4 pngBytes == B.pack [137, 80, 78, 71]) "pixel png magic"
@@ -968,6 +1096,15 @@ allVerdicts x@(_:cs)
       let v = takeWhile (/= '"') (drop 11 x)
        in v : allVerdicts (drop (11 + length v) x)
   | otherwise = allVerdicts cs
+
+-- | Every @"graalVerdict":"..."@ value in emitted JSON (single-line safe).
+allGraalVerdicts :: String -> [String]
+allGraalVerdicts [] = []
+allGraalVerdicts x@(_:cs)
+  | "\"graalVerdict\":\"" `isPrefixOf` x =
+      let v = takeWhile (/= '"') (drop 16 x)
+       in v : allGraalVerdicts (drop (16 + length v) x)
+  | otherwise = allGraalVerdicts cs
 
 countSub :: String -> String -> Int
 countSub sub = go 0

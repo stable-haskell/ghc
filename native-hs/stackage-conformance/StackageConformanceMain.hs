@@ -17,6 +17,7 @@ import System.Directory
   , getDirectoryContents, removeDirectoryRecursive
   )
 import Control.Concurrent (threadDelay)
+import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
 import System.Environment (getArgs)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath ((</>), makeRelative, takeDirectory)
@@ -29,8 +30,9 @@ import StackageBuilder
   , findCabalFile, firstExistingFile, jvmFromSourceBootLibs
   , jvmPreemittedBootLibs, libModuleSources, libSrcDirsOf
   , linkTestMain, nativeCodeSkip, packageFlags, pkgArchivePath
-  , probeJvmTarget, runJvmLeg, safeWarningFlags, splitBucket
+  , probeJvmTarget, runJvmGraalLeg, runJvmLeg, safeWarningFlags, splitBucket
   , stanzaIncludeDirs, stanzaLinkOpts, suiteMainEntry, targetProbeStatus
+  , graalProbeStatus
   , unlitArgs, unpackSdist, writeCabalMacros, generatePathsModule
   )
 import StackageCabalParser
@@ -630,6 +632,10 @@ writeReceipt work p srcDirs objs = do
         , "suite." ++ show i ++ ".targetExit=" ++ maybe "none" show (srTargetExit s)
         , "suite." ++ show i ++ ".verdict=" ++ srVerdict s
         , "suite." ++ show i ++ ".detail=" ++ map flatNL (srDetail s)
+        , "suite." ++ show i ++ ".graalExit=" ++ maybe "none" show (srGraalExit s)
+        , "suite." ++ show i ++ ".graalVerdict=" ++ srGraalVerdict s
+        , "suite." ++ show i ++ ".graalDetail=" ++ map flatNL (srGraalDetail s)
+        , "suite." ++ show i ++ ".repro=" ++ map flatNL (srRepro s)
         , "suite." ++ show i ++ ".testKey=" ++ srTestKey s
         ]
   writeFile (receiptPath work (prName p ++ "-" ++ prVersion p)) (unlines ls)
@@ -663,6 +669,10 @@ readReceipt work pkg = do
                 , srTargetExit = parseExit (get ("suite." ++ show i ++ ".targetExit"))
                 , srVerdict = get ("suite." ++ show i ++ ".verdict")
                 , srDetail = get ("suite." ++ show i ++ ".detail")
+                , srGraalExit = parseExit (get ("suite." ++ show i ++ ".graalExit"))
+                , srGraalVerdict = get ("suite." ++ show i ++ ".graalVerdict")
+                , srGraalDetail = get ("suite." ++ show i ++ ".graalDetail")
+                , srRepro = get ("suite." ++ show i ++ ".repro")
                 , srBuildKey = get "buildKey"
                 , srTestKey = get ("suite." ++ show i ++ ".testKey")
                 }
@@ -745,8 +755,12 @@ cmdRunAll m = do
       -- also stop @ld@ pulling unreferenced objects with unused FFI
       -- symbols). v3: boot libraries resolve to the oracle global-DB
       -- units and suite\/driver compiles run under cwd isolation.
-      artifactAbi = "artifact-abi-v4"
-      targetId = "native-oracle-9.14+jvm-temurin-25"
+      -- v5: suite records now carry BOTH JVM legs (Temurin 25 verdict
+      -- plus GraalVM 25 graalVerdict) and receipts persist them, so the
+      -- receipt\/build-key domain changed and every Wave-1 receipt
+      -- misses by key (forced honest rebuild, never a stale reuse).
+      artifactAbi = "artifact-abi-v5"
+      targetId = "native-oracle-9.14+jvm-temurin-25+jvm-graalvm-25"
   createDirectoryIfMissing True work
   tc <- detectToolchain
   putStrLn ("toolchain ghc: " ++ tcGhc tc)
@@ -774,7 +788,9 @@ cmdRunAll m = do
       cfMap = Map.fromList [((n ++ "-" ++ v), (raw, cf)) | (n, v, raw, cf) <- closure]
       verMap = Map.fromList [(n, v) | (n, v, _, _) <- closure]
   putStrLn ("waves: " ++ show (length (wpWaves plan)))
-  built <- buildWaves tc snap entryMap cfMap plan work sdists seeds seedCfg artifactAbi targetId resume verMap
+  (built, (cacheHits, cacheMisses)) <-
+    buildWaves tc snap entryMap cfMap plan work sdists seeds seedCfg artifactAbi targetId resume verMap
+  writeFile (work </> "cache-counts") ("hits=" ++ show cacheHits ++ " misses=" ++ show cacheMisses ++ "\n")
   let pkgs =
         sortBy
           (comparing prName)
@@ -787,6 +803,9 @@ cmdRunAll m = do
           -- The header names the LIVE probe outcome, never a hardcoded
           -- blocked message.
           , crTargetStatus = targetProbeStatus jvmProbe
+          , crGraalStatus = graalProbeStatus jvmProbe
+          , crCacheHits = cacheHits
+          , crCacheMisses = cacheMisses
           , crPackages = pkgs
           }
   createDirectoryIfMissing True reportDir
@@ -813,7 +832,7 @@ buildWaves
   -> String
   -> Bool
   -> Map.Map String String
-  -> IO (Map.Map String PackageRecord)
+  -> IO (Map.Map String PackageRecord, (Int, Int))
 -- | Rooted library source dirs of every unpacked closure package (built
 -- or not): the from-source fallback for drivers whose dependencies did
 -- not build.
@@ -936,8 +955,12 @@ driverLinkEnv bootVers bl fbMap cf =
 buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi targetId resume verMap = do
   fallbackMap <- unpackedSrcMap cfMap work
   bootVers <- bootPackageVersions tc
+  -- Incremental CAS cache accounting: a receipt HIT means the stored
+  -- receipt buildKey (an ArtifactABI+MstgCasHasher content key) matched
+  -- the recomputed key, so the library was reused without rebuilding.
+  hitsRef <- newIORef (0 :: Int)
   (builtLibs, libRecs, ctxs, allCtxs) <-
-    buildLibWaves bootVers Map.empty Map.empty Map.empty Map.empty (zip [0 :: Int ..] (wpWaves plan))
+    buildLibWaves hitsRef bootVers Map.empty Map.empty Map.empty Map.empty (zip [0 :: Int ..] (wpWaves plan))
   -- Phase B: run every built package's suites in test-ready order with
   -- the complete library map, so a suite always links already-built
   -- upstream libraries (test edges delay suites, never libraries).
@@ -947,24 +970,29 @@ buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi ta
   -- Phase C: bundled drivers for packages whose library did not build
   -- (their upstream suites never ran). Records already carrying a
   -- driver-origin suite are left untouched.
-  runDriverPhase builtLibs recsB allCtxs fallbackMap bootVers readyOrder
+  finalRecs <- runDriverPhase builtLibs recsB allCtxs fallbackMap bootVers readyOrder
+  -- Every wave package yields exactly one record, so misses (fresh
+  -- unpack+compile) are total records minus receipt-key hits.
+  hits <- readIORef hitsRef
+  let misses = Map.size finalRecs - hits
+  return (finalRecs, (hits, misses))
   where
-    buildLibWaves _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
-    buildLibWaves bv bl rec ctx actx ((wi, wave):rest) = do
+    buildLibWaves _ _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
+    buildLibWaves hits bv bl rec ctx actx ((wi, wave):rest) = do
       putStrLn ("Wave " ++ show wi ++ " (libs): " ++ intercalate ", " wave)
-      (bl2, rec2, ctx2, all2) <- foldLib bv bl rec ctx actx wave
-      buildLibWaves bv bl2 rec2 ctx2 all2 rest
-    foldLib _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
-    foldLib bv bl rec ctx actx (pkg:pkgs) = do
+      (bl2, rec2, ctx2, all2) <- foldLib hits bv bl rec ctx actx wave
+      buildLibWaves hits bv bl2 rec2 ctx2 all2 rest
+    foldLib _ _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
+    foldLib hits bv bl rec ctx actx (pkg:pkgs) = do
       let ver = Map.findWithDefault "0" pkg verMap
-      (bl2, r, mc, mp) <- buildLibOne tc snap entryMap cfMap work sdists bl bv seedCfg artifactAbi targetId resume pkg ver (waveNum pkg)
+      (bl2, r, mc, mp) <- buildLibOne tc snap entryMap cfMap work sdists bl bv seedCfg artifactAbi targetId resume pkg ver (waveNum pkg) hits
       let ctx2 = case mc of
             Nothing -> ctx
             Just c -> Map.insert pkg c ctx
           all2 = case mp of
             Nothing -> actx
             Just c -> Map.insert pkg c actx
-      foldLib bv bl2 (Map.insert pkg r rec) ctx2 all2 pkgs
+      foldLib hits bv bl2 (Map.insert pkg r rec) ctx2 all2 pkgs
     runSuitePhase _bl recs _ctx _fb _bv [] = return recs
     runSuitePhase bl recs ctx fb bv ((pkg, tw):rest) = do
       recs2 <- case (Map.lookup pkg recs, Map.lookup pkg ctx) of
@@ -1058,8 +1086,9 @@ buildLibOne
   -> String
   -> String
   -> Int
+  -> IORef Int
   -> IO (Map.Map String BuiltLib, PackageRecord, Maybe (CabalFile, FilePath, FilePath, String, String, String), Maybe (CabalFile, FilePath, FilePath, String, String, String))
-buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artifactAbi targetId resume pkg verWant wave = do
+buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artifactAbi targetId resume pkg verWant wave hitsRef = do
   -- Snapshot, cabal-file and receipt maps are keyed by @name-ver@ while
   -- waves carry bare package names; qualify here so every lookup hits.
   -- A closure package missing from the snapshot (never happens for
@@ -1208,6 +1237,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
             Just (r, _, _)
               | prBuildKey r == bKey -> do
                   putStrLn ("resume hit: " ++ key)
+                  modifyIORef hitsRef (+ 1)
                   return (builtLibs, r, Nothing, Just ctx)
             _ -> do
               createDirectoryIfMissing True buildDir
@@ -1223,6 +1253,7 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
             Just (r, _, _)
               | prBuildKey r == bKey -> do
                   putStrLn ("resume hit: " ++ key)
+                  modifyIORef hitsRef (+ 1)
                   bl <- resumeBl
                   return (Map.insert name bl builtLibs, r, Nothing, Just ctx)
             _ -> do
@@ -1257,6 +1288,25 @@ verifyTarball entry tar = case expectedHex entry of
         return
           (Left
              ("expected " ++ take 16 want ++ ".. got " ++ take 16 got))
+
+-- | Incremental CAS cache counts recorded by @run-all@
+-- (@work\/cache-counts@, @hits=N misses=M@); absent on old work dirs.
+readCacheCounts :: FilePath -> IO (Int, Int)
+readCacheCounts work = do
+  let p = work </> "cache-counts"
+  e <- doesFileExist p
+  if not e
+    then return (0, 0)
+    else do
+      content <- readFile p
+      let ws = words (map commaToSpace content)
+          val k = case [drop (length k + 1) w | w <- ws, (k ++ "=") `isPrefixOf` w] of
+            (v:_) -> case reads v of [(n, _)] -> n :: Int; _ -> 0
+            [] -> 0
+      return (val "hits", val "misses")
+  where
+    commaToSpace ',' = ' '
+    commaToSpace c = c
 
 -- | @hs-source-dirs@ of a stanza, defaulting to @["."]@.
 suiteSrcDirsOf :: RawStanza -> [String]
@@ -1403,6 +1453,10 @@ buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work nam
           , srTargetExit = Nothing
           , srVerdict = "pending"
           , srDetail = ""
+          , srGraalExit = Nothing
+          , srGraalVerdict = "pending"
+          , srGraalDetail = ""
+          , srRepro = ""
           , srBuildKey = bKey
           , srTestKey = tKey
           }
@@ -1415,27 +1469,78 @@ buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work nam
         runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ver
           (sName ++ "-driver") sType tKey bKey src libFiles
       Nothing ->
+        -- Neither JVM leg could run (same missing test-only inputs), so
+        -- both verdict columns carry the identical missing-deps bucket.
         return
           base
             { srOrigin = "unresolved"
             , srVerdict = "compile-failure:missing-deps:" ++ intercalate "," (take 5 missing)
+            , srGraalVerdict = "compile-failure:missing-deps:" ++ intercalate "," (take 5 missing)
             }
     else runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work base
 
 -- | Record a compile failure with a clean taxonomy-slug verdict; the
 -- raw compiler output rides in @srDetail@, never appended to the
 -- verdict, so @verdict allowed@ gates see only clean
--- @compile-failure@ slug tokens.
+-- @compile-failure@ slug tokens. Only the Temurin column is set: callers
+-- whose native leg never ran mirror the bucket into the GraalVM column
+-- explicitly (see the native-failure site below), while callers with a
+-- completed GraalVM leg must never clobber it here.
 withCompileFailure :: SuiteRecord -> String -> SuiteRecord
 withCompileFailure base err =
   let (b, d) = splitBucket err
    in base {srVerdict = "compile-failure:" ++ b, srDetail = d}
 
--- | Driver-compile failures carry their own bucket.
+-- | Driver-compile failures carry their own bucket. The native leg never
+-- ran, so neither JVM leg has a comparison basis: both verdict columns
+-- carry the identical bucket (never a fake pass, never an empty slot).
 withDriverFailure :: SuiteRecord -> String -> SuiteRecord
 withDriverFailure base err =
   let (b, d) = splitBucket err
-   in base {srVerdict = "compile-failure:driver-compile:" ++ b, srDetail = d}
+   in base
+        { srVerdict = "compile-failure:driver-compile:" ++ b
+        , srDetail = d
+        , srGraalVerdict = "compile-failure:driver-compile:" ++ b
+        , srGraalDetail = d
+        }
+
+-- | GraalVM-leg verdict triple @(exit, verdict, detail)@ from the native
+-- leg and the GraalVM attempt, mirroring the Temurin-leg rules: a
+-- completed leg compares byte-for-byte, a backend-side failure is an
+-- explicit compile-failure bucket, and a down probe is
+-- @target-backend-unavailable@ (upstream) or the native-exit-preserving
+-- driver variant. Never faked, never skipped.
+graalLegFields
+  :: Bool -> LegResult -> (Maybe LegResult, String) -> TargetProbe
+  -> (Maybe Int, String, String)
+graalLegFields _ nat (Just g, _) _ =
+  (Just (lrExit g), verdictLabel (compareLegs (Just nat) (Just g)), "")
+graalLegFields isDriver nat (Nothing, note) probe =
+  case probe of
+    TargetAvailable {} ->
+      let (b, d) = splitBucket note
+       in (Nothing, "compile-failure:" ++ b, d)
+    TargetUnavailable {}
+      | isDriver && lrExit nat /= 0 ->
+          ( Nothing
+          , "semantic-mismatch:driver-native-exit-" ++ show (lrExit nat)
+          , "graal"
+          )
+      | otherwise ->
+          (Nothing, verdictLabel (compareLegs (Just nat) Nothing), "")
+
+-- | Minimal reproducer line for a diverged suite: native executable plus
+-- both JVM guest jars with the fixed seed. Empty for non-diverged suites.
+mkRepro :: String -> String -> String -> String -> SuiteRecord -> String
+mkRepro nativeExe jvmWork graalWork entry s
+  | "semantic-mismatch:" `isPfx` srVerdict s
+    || "semantic-mismatch:" `isPfx` srGraalVerdict s =
+      "native " ++ nativeExe ++ " --quickcheck-seed=42 --seed=42"
+        ++ "; jvm-temurin25 " ++ jvmWork ++ "/guest.jar " ++ entry
+        ++ "; jvm-graalvm25 " ++ graalWork ++ "/guest.jar " ++ entry
+  | otherwise = ""
+  where
+    isPfx p s2 = take (length p) s2 == p
 
 -- | Compile and run an upstream test-suite main; compare with the JVM leg.
 runUpstreamSuite
@@ -1455,36 +1560,50 @@ runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work
       lenv = allBuiltLinkEnv bootVers builtLibs boots
   ec <- compileTestMain tc cf suite srcDir buildDir lenv
   case ec of
-    Left err -> return (withCompileFailure base err)
+    -- The native leg never compiled, so neither JVM leg has a comparison
+    -- basis: the bucket mirrors into both verdict columns (never a fake
+    -- pass, never a leftover @"pending"@).
+    Left err ->
+      let r = withCompileFailure base err
+       in return r {srGraalVerdict = srVerdict r, srGraalDetail = srDetail r}
     Right exe -> do
       let env = defaultTestEnv (work </> "run" </> (srPackage base) </> (srSuite base))
       nat <- runLeg env exe []
-      -- The JVM leg runs only when the full JVM backend (frontend,
-      -- compiler/RTS jars, boot docs, Temurin 25) is present; otherwise the
-      -- target leg is an explicit compile-failure, never an implicit skip.
+      -- The JVM legs run only when the full JVM backend (frontend,
+      -- compiler/RTS jars, boot docs, Temurin 25) is present; otherwise
+      -- each target leg is an explicit compile-failure, never an implicit
+      -- skip. Temurin 25 and GraalVM 25 run the same sources with the
+      -- same seed into separate work dirs.
       probe <- probeJvmTarget
-      (tgt, jvmNote) <- attemptSuiteJvm probe
-      let withExits =
+      (tgt, jvmNote, graal, graalNote, jvmWork, graalWork, entry) <-
+        attemptSuiteJvms probe
+      let (gExit, gVerdict, gDetail) = graalLegFields False nat (graal, graalNote) probe
+          withExits =
             base
               { srNativeExit = Just (lrExit nat)
               , srTargetExit = fmap lrExit tgt
+              , srGraalExit = gExit
+              , srGraalVerdict = gVerdict
+              , srGraalDetail = gDetail
               }
+          withRepro s = s {srRepro = mkRepro exe jvmWork graalWork entry s}
       return
-        ( case (tgt, probe) of
-            (Just _, _) ->
-              withExits {srVerdict = verdictLabel (compareLegs (Just nat) tgt)}
-            (Nothing, TargetAvailable {}) ->
-              withCompileFailure withExits jvmNote
-            (Nothing, TargetUnavailable {}) ->
-              withExits {srVerdict = verdictLabel (compareLegs (Just nat) Nothing)}
+        ( withRepro
+            (case (tgt, probe) of
+               (Just _, _) ->
+                 withExits {srVerdict = verdictLabel (compareLegs (Just nat) tgt)}
+               (Nothing, TargetAvailable {}) ->
+                 withCompileFailure withExits jvmNote
+               (Nothing, TargetUnavailable {}) ->
+                 withExits {srVerdict = verdictLabel (compareLegs (Just nat) Nothing)})
         )
   where
-    attemptSuiteJvm probe = case probe of
-      TargetUnavailable _ -> return (Nothing, "")
+    attemptSuiteJvms probe = case probe of
+      TargetUnavailable _ -> return (Nothing, "", Nothing, "", "", "", "")
       TargetAvailable {} -> do
         skip <- nativeCodeSkip cf srcDir
         case skip of
-          Just why -> return (Nothing, why)
+          Just why -> return (Nothing, why, Nothing, why, "", "", "")
           Nothing -> do
             libFiles <- libSourceFiles cf srcDir (suiteSrcDirsOf suite)
             (mainAbs, otherAbs) <- suiteMainFiles suite srcDir
@@ -1538,8 +1657,13 @@ runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work
                     then [mainAbs] ++ otherAbs
                     else libFiles ++ [mainAbs] ++ otherAbs
                 jvmWork = work </> "jvm" </> srPackage base </> srSuite base
+                graalWork = work </> "jvm-graal" </> srPackage base </> srSuite base
             -- RNG seed matches the native leg's 'defaultTestEnv' seed.
-            runJvmLeg probe "42" jvmWork entry targets idirs jvmBoots jvmFeExtra
+            (tgt, jvmNote) <-
+              runJvmLeg probe "42" jvmWork entry targets idirs jvmBoots jvmFeExtra
+            (graal, graalNote) <-
+              runJvmGraalLeg probe "42" graalWork entry targets idirs jvmBoots jvmFeExtra
+            return (tgt, jvmNote, graal, graalNote, jvmWork, graalWork, entry)
 
 -- | Compile and run a bundled driver suite (origin=driver).
 runDriverSuite
@@ -1599,6 +1723,10 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
               , srTargetExit = Nothing
               , srVerdict = ""
               , srDetail = ""
+              , srGraalExit = Nothing
+              , srGraalVerdict = ""
+              , srGraalDetail = ""
+              , srRepro = ""
               , srBuildKey = bKey
               , srTestKey = tKey
               })
@@ -1606,15 +1734,17 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
     Right exe -> do
       let env = defaultTestEnv (work </> "run" </> (name ++ "-" ++ ver) </> fullSuite)
       nat <- runLeg env exe []
-      -- Differential JVM leg for the bundled driver (same sources the
-      -- native leg ran); absent backend stays an explicit compile-failure.
+      -- Differential JVM legs for the bundled driver (same sources the
+      -- native leg ran); an absent backend stays an explicit
+      -- compile-failure. Temurin 25 and GraalVM 25 share seed and
+      -- sources, each with its own work dir.
       probe <- probeJvmTarget
-      (tgt, jvmNote) <- case probe of
-        TargetUnavailable _ -> return (Nothing, "")
+      (tgt, jvmNote, graal, graalNote, jvmWork, graalWork, entry) <- case probe of
+        TargetUnavailable _ -> return (Nothing, "", Nothing, "", "", "", "")
         TargetAvailable {} -> do
           skip <- nativeCodeSkip cf srcDir
           case skip of
-            Just why -> return (Nothing, why)
+            Just why -> return (Nothing, why, Nothing, why, "", "", "")
             Nothing -> do
               entry <- suiteMainEntry drvMain
               -- As for upstream suites: boot libraries resolve to the
@@ -1650,8 +1780,14 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
                       then [drvMain]
                       else libFiles ++ [drvMain]
                   jvmWork = work </> "jvm" </> (name ++ "-" ++ ver) </> fullSuite
-              runJvmLeg probe "42" jvmWork entry targets idirs jvmBoots jvmFeExtra
-      let withExits =
+                  graalWork = work </> "jvm-graal" </> (name ++ "-" ++ ver) </> fullSuite
+              (tgt, jvmNote) <-
+                runJvmLeg probe "42" jvmWork entry targets idirs jvmBoots jvmFeExtra
+              (graal, graalNote) <-
+                runJvmGraalLeg probe "42" graalWork entry targets idirs jvmBoots jvmFeExtra
+              return (tgt, jvmNote, graal, graalNote, jvmWork, graalWork, entry)
+      let (gExit, gVerdict, gDetail) = graalLegFields True nat (graal, graalNote) probe
+          withExits =
             SuiteRecord
               { srPackage = name ++ "-" ++ ver
               , srSuite = fullSuite
@@ -1662,22 +1798,28 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
               , srTargetExit = fmap lrExit tgt
               , srVerdict = ""
               , srDetail = ""
+              , srGraalExit = gExit
+              , srGraalVerdict = gVerdict
+              , srGraalDetail = gDetail
+              , srRepro = ""
               , srBuildKey = bKey
               , srTestKey = tKey
               }
+          withRepro s = s {srRepro = mkRepro exe jvmWork graalWork entry s}
       return
-        ( case (tgt, probe) of
-            (Just _, _) ->
-              withExits {srVerdict = verdictLabel (compareLegs (Just nat) tgt)}
-            (Nothing, TargetAvailable {}) ->
-              withCompileFailure withExits jvmNote
-            (Nothing, TargetUnavailable {}) ->
-              withExits
-                { srVerdict =
-                    if lrExit nat == 0
-                      then "compile-failure:target-backend-unavailable"
-                      else "semantic-mismatch:driver-native-exit-" ++ show (lrExit nat)
-                }
+        ( withRepro
+            (case (tgt, probe) of
+               (Just _, _) ->
+                 withExits {srVerdict = verdictLabel (compareLegs (Just nat) tgt)}
+               (Nothing, TargetAvailable {}) ->
+                 withCompileFailure withExits jvmNote
+               (Nothing, TargetUnavailable {}) ->
+                 withExits
+                   { srVerdict =
+                       if lrExit nat == 0
+                         then "compile-failure:target-backend-unavailable"
+                         else "semantic-mismatch:driver-native-exit-" ++ show (lrExit nat)
+                   })
         )
 
 -- | Compile a driver main against installed boot units (@-package@) or
@@ -1753,13 +1895,18 @@ cmdReport m = do
       entryMap = Map.fromList [(entryKey e, e) | e <- snapPackages snap]
   recTriples <- mapM (readReceipt work) (Map.keys entryMap)
   probe <- probeJvmTarget
+  (cacheHits, cacheMisses) <- readCacheCounts work
   let recs = [r | Just (r, _, _) <- recTriples]
   let pkgs = sortBy (comparing prName) recs
       report =
         (emptyReport :: CampaignReport)
           { crUpstream = snapUpstream snap
           , crCompiler = snapCompiler snap
+          , crArtifactAbi = "artifact-abi-v5"
           , crTargetStatus = targetProbeStatus probe
+          , crGraalStatus = graalProbeStatus probe
+          , crCacheHits = cacheHits
+          , crCacheMisses = cacheMisses
           , crPackages = pkgs
           }
   createDirectoryIfMissing True reportDir

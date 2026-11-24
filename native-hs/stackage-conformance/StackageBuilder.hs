@@ -43,6 +43,7 @@ module StackageBuilder
   , safeWarningFlags
   , firstExistingFile
   , targetProbeStatus
+  , graalProbeStatus
   , compileLibrary
   , compileTestMain
   , linkTestMain
@@ -54,6 +55,8 @@ module StackageBuilder
   , packageFlags
   , suiteMainEntry
   , runJvmLeg
+  , runJvmLegOn
+  , runJvmGraalLeg
   , pkgModuleName
   , docModuleOf
   ) where
@@ -92,6 +95,7 @@ data TargetProbe
       , tpBootDocs :: FilePath
       , tpClosureDocs :: Maybe FilePath
       , tpJava :: FilePath
+      , tpJavaGraal :: Maybe FilePath
       }
   | TargetUnavailable String
   deriving (Eq, Show)
@@ -273,9 +277,10 @@ probeJvmTarget = do
   bd <- firstExistingDir bootDocCands
   cd <- firstExistingDir closureDocCands
   jv <- resolveJava env
+  jg <- resolveJavaGraal env
   case (fe, cj, rj, bd, jv) of
     (Just f, Just c, Just r, Just b, Just j) ->
-      return (TargetAvailable f c r b cd j)
+      return (TargetAvailable f c r b cd j jg)
     _ ->
       return
         (TargetUnavailable
@@ -321,6 +326,35 @@ probeJvmTarget = do
                 ExitSuccess -> return (Just p)
                 _ -> return Nothing
         _ -> return Nothing
+    -- GraalVM 25 looks first at explicit env, then the pinned nix store
+    -- path, then PATH (accepted only when @-version@ names GraalVM, so a
+    -- Temurin-\/stock-JDK @java@ can never masquerade as the GraalVM leg).
+    resolveJavaGraal env =
+      case [e | Just e <- [lookup "GRAALVM_JAVA_BIN" env]]
+            ++ [h </> "bin/java" | Just h <- [lookup "JAVA_GRAALVM_HOME" env]]
+            ++ ["/nix/store/416qkgy5pfvs520nmgnzsqa3b7v20r94-graalvm-ce-25.0.2/bin/java"] of
+        (p:_) -> do
+          e <- doesFileExist p
+          if e then checkGraal p else pathProbe
+        [] -> pathProbe
+    pathProbe = do
+      r <- runBounded 10 "sh" ["-c", "command -v java"] Nothing []
+      case prExit r of
+        ExitSuccess -> do
+          let p = takeWhile (/= '\n') (prStdout r)
+          if null p || p == "/usr/bin/java" then return Nothing else checkGraal p
+        _ -> return Nothing
+    checkGraal p = do
+      v <- runBounded 30 p ["-version"] Nothing []
+      case prExit v of
+        ExitSuccess
+          | "GraalVM" `isInfixOf'` (prStdout v ++ "\n" ++ prStderr v) ->
+              return (Just p)
+        _ -> return Nothing
+      where
+        isInfixOf' q s = any (q `isPrefixOf`) (tailsOf s)
+        tailsOf [] = []
+        tailsOf x@(_:xs) = x : tailsOf xs
 
 -- | Parse the @module@ header of a test main for the RTS entry point
 -- (@Module.main@, defaulting to @Main.main@).
@@ -732,15 +766,28 @@ firstExistingFile (p:ps) = do
   e <- doesFileExist p
   if e then return (Just p) else firstExistingFile ps
 
--- | Report-header status for the JVM target leg, from the live probe:
--- @available@ when the frontend, compiler\/RTS jars, boot docs and a
--- Temurin 25 @java@ all resolved, otherwise the probe's short reason.
--- Headers render this status instead of hardcoding a blocked message.
+-- | Report-header status for the JVM target legs, from the live probe:
+-- @available (temurin+graalvm)@ when the frontend, compiler\/RTS jars,
+-- boot docs, Temurin 25 and GraalVM 25 @java@s all resolved;
+-- @available (temurin-only; graalvm: <reason>)@ when only Temurin
+-- resolved; otherwise the probe's short reason. Headers render this
+-- status instead of hardcoding a blocked message.
 targetProbeStatus :: TargetProbe -> String
-targetProbeStatus (TargetAvailable {}) = "available"
+targetProbeStatus (TargetAvailable _ _ _ _ _ _ jg) =
+  case jg of
+    Just _ -> "available (temurin+graalvm)"
+    Nothing ->
+      "available (temurin-only; graalvm: no GraalVM 25 java: "
+        ++ "set GRAALVM_JAVA_BIN or install the pinned nix store path)"
 targetProbeStatus (TargetUnavailable why) = "blocked: " ++ take 100 (oneLine why)
   where
     oneLine = map (\c -> if c == '\n' then ' ' else c)
+
+-- | Short GraalVM-leg status for the report header.
+graalProbeStatus :: TargetProbe -> String
+graalProbeStatus (TargetAvailable _ _ _ _ _ _ (Just _)) = "available"
+graalProbeStatus (TargetAvailable {}) = "unavailable: no GraalVM 25 java"
+graalProbeStatus (TargetUnavailable why) = "unavailable: " ++ take 100 why
 
 -- | Static archive holding one built library's objects
 -- (@\<pkgBuildDir\>/libpkg.a@). Linking archives instead of hundreds of
@@ -807,7 +854,50 @@ runJvmLeg probe seed work entry targets idirs boots feExtra =
   case probe of
     TargetUnavailable why ->
       return (Nothing, "target-backend-unavailable: " ++ take 120 why)
-    TargetAvailable fe cj rj bd mcd jv -> do
+    TargetAvailable fe cj rj bd mcd jv _ -> runJvmLegOn fe cj rj bd mcd jv "jvm" seed work entry targets idirs boots feExtra
+
+-- | GraalVM 25 differential leg: same jars and docs as the Temurin leg,
+-- only the @java@ launcher differs. A missing GraalVM @java@ is an
+-- explicit @graal-backend-unavailable@ bucket, never a skip or a fake.
+runJvmGraalLeg
+  :: TargetProbe
+  -> String
+  -> FilePath
+  -> String
+  -> [FilePath]
+  -> [FilePath]
+  -> [String]
+  -> [String]
+  -> IO (Maybe LegResult, String)
+runJvmGraalLeg probe seed work entry targets idirs boots feExtra =
+  case probe of
+    TargetUnavailable why ->
+      return (Nothing, "target-backend-unavailable: " ++ take 120 why)
+    TargetAvailable fe cj rj bd mcd _ jg ->
+      case jg of
+        Nothing ->
+          return (Nothing, "graal-backend-unavailable: no GraalVM 25 java")
+        Just j -> runJvmLegOn fe cj rj bd mcd j "graal" seed work entry targets idirs boots feExtra
+
+-- | Shared JVM-leg engine over an explicit @java@ launcher. The @label@
+-- tags failure buckets with the launching backend.
+runJvmLegOn
+  :: FilePath
+  -> FilePath
+  -> FilePath
+  -> FilePath
+  -> Maybe FilePath
+  -> FilePath
+  -> String
+  -> String
+  -> FilePath
+  -> String
+  -> [FilePath]
+  -> [FilePath]
+  -> [String]
+  -> [String]
+  -> IO (Maybe LegResult, String)
+runJvmLegOn fe cj rj bd mcd jv label seed work entry targets idirs boots feExtra = do
       let jstgDir = work </> "jstg"
           objDir = work </> "obj"
           runDir = work </> "run"
@@ -833,7 +923,7 @@ runJvmLeg probe seed work entry targets idirs boots feExtra =
       if null docs
         then
           return
-            (Nothing, "jvm-frontend-no-docs: " ++ take 200 (oneLine (prStderr fr)))
+            (Nothing, "jvm-frontend-no-docs: " ++ label ++ " " ++ take 200 (oneLine (prStderr fr)))
         else do
           boot <- listJstgDocs bd
           closure <- case mcd of
@@ -870,7 +960,7 @@ runJvmLeg probe seed work entry targets idirs boots feExtra =
             _ ->
               return
                 ( Nothing
-                , "jvm-compile-failure: "
+                , "jvm-compile-failure: " ++ label ++ " "
                     ++ take 200 (oneLine (prStdout cr ++ "\n" ++ prStderr cr))
                 )
   where
