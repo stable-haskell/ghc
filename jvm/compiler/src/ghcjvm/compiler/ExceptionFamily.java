@@ -176,6 +176,17 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    * references (up to 4) or any word lanes (up to 2) ride the wide sibling
    * frame (packed mask+counts+laneMask word; word and reference lanes plus
    * the handler entry) with the same no-{@code Pap} inline behavior.
+   *
+   * <p>Wave 29BA (P1): when the guarded action is a registered single-use
+   * 1-level mask wrapper requesting an interruptible or uninterruptible
+   * mask, and the catch rides a lazy geometry, the nested mask folds into
+   * the catch frame's packed word (tag bits 30-31) instead of pushing a
+   * separate {@code MaskFrame}: the push carries the folded word, the folded
+   * mask is entered directly, the wrapper's inner action runs, and the normal
+   * path exits via {@code finishNestedInline}. The raise path restores
+   * through the existing folded-mask legs. Anything else (standard
+   * geometry, unmask wrapper, unregistered action) keeps the separate
+   * {@code MaskFrame} shape.
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
@@ -206,6 +217,28 @@ public final class ExceptionFamily implements PrimopFamilySpi {
         throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
       }
     }
+    // Wave 29BA (P1): fold a statically-nested 1-level mask wrapper into the
+    // lazy catch frame's packed word instead of pushing a separate MaskFrame
+    // around the guarded action. Applies only when the catch already rides a
+    // lazy geometry (narrow or wide — the COMPILED unwind legs do not learn
+    // the folded restore, so the standard shape keeps its MaskFrame) and the
+    // wrapper requests an interruptible or uninterruptible mask (an unmask
+    // wrapper cannot fold: the tag bits encode only the two masked values,
+    // and withNestedMask already fails those closed). The wrapper is a
+    // registered single-use inlined toggle (see MaskedDirectAction), so
+    // folding preserves its exactly-once semantics; anything else keeps
+    // today's MaskFrame shape.
+    boolean foldNestedMask = false;
+    Codegen.MaskedDirectAction foldedMask = null;
+    if ((elidedHandler || wideHandler) && op.args().get(0) instanceof VarArg actionVar) {
+      Codegen.MaskedDirectAction masked = m.maskedDirectActions.get(actionVar.id().key());
+      if (masked != null
+          && (masked.newMask() == Abi.MASKED_INTERRUPTIBLE
+              || masked.newMask() == Abi.MASKED_UNINTERRUPTIBLE)) {
+        foldNestedMask = true;
+        foldedMask = masked;
+      }
+    }
     ClassLimits.requireMethodCode(ctx.ownerPretty("catch#"), 512);
 
     int popCatch = ctx.catchPopFrame(op.resultReps());
@@ -221,6 +254,20 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // functional standard trampoline), so the dispatcher unwind recognizes
     // the standard shape by reference instead of scanning the per-site
     // block name on every raise; no per-site trampoline block is emitted.
+    // Wave 29BA (P1): when folding a nested mask, the packed word carries
+    // the fold bits (see withNestedMask): precompute it once into a local
+    // here (f.mask still holds the pre-mask) and reuse it for the push and
+    // the folded normal-path exit below.
+    Codegen.Local foldedPacked = null;
+    if (foldNestedMask) {
+      foldedPacked = m.alloc(false);
+      cb.aload(1);
+      cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      cb.ldc(foldedMask.newMask());
+      cb.invokestatic(Codegen.CD_CATCH_FRAME, "withNestedMask",
+          MethodTypeDesc.of(CD_int, CD_int, CD_int));
+      cb.istore(foldedPacked.slot());
+    }
     if (wideHandler) {
       // Wave 29AW wide lazy push: the 3W5R wide frame (packed
       // mask+refCount+wordCount+laneMask word; two word lanes plus four
@@ -262,8 +309,12 @@ public final class ExceptionFamily implements PrimopFamilySpi {
           cb.lconst_0();
         }
       }
-      cb.aload(1);
-      cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      if (foldedPacked != null) {
+        cb.iload(foldedPacked.slot());
+      } else {
+        cb.aload(1);
+        cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      }
       cb.ldc(packedCounts);
       cb.iadd();
       ctx.infoLoad(popCatch).accept(cb);
@@ -293,8 +344,12 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       } else {
         cb.aconst_null();
       }
-      cb.aload(1);
-      cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      if (foldedPacked != null) {
+        cb.iload(foldedPacked.slot());
+      } else {
+        cb.aload(1);
+        cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
+      }
       cb.ldc(freeCount << 8);
       cb.iadd();
       ctx.infoLoad(popCatch).accept(cb);
@@ -320,6 +375,15 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.ireturn();
     cb.labelBinding(ok1);
 
+    // Wave 29BA (P1): with the fold, no MaskFrame is pushed for the nested
+    // mask: enter the folded mask directly (the packed word already carries
+    // the pre-mask plus the fold bits, pushed above).
+    if (foldNestedMask) {
+      cb.aload(1);
+      cb.ldc(foldedMask.newMask());
+      cb.putfield(Codegen.CD_FIBER, "mask", CD_int);
+    }
+
     // Wave 30G: record post-push ref depth, then branch on applyVoid status.
     // A direct RETURN into popCatch pops the catch frames inline and either
     // tails (tail continuation) or resumes the pushed continuation frame;
@@ -329,11 +393,33 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     cb.aload(1);
     cb.invokevirtual(Codegen.CD_FIBER, "stackDepthRefs", MethodTypeDesc.of(CD_int));
     cb.istore(depthSlot.slot());
-    int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
+    // Wave 29BA (P1): the folded mask's toggle is already entered above, so
+    // the guarded action runs the wrapper's inner action directly (zero
+    // MaskFrame traffic); otherwise the action runs exactly as before
+    // (a MaskedDirectAction wrapper still inlines its own toggle).
+    int stSlot = cg.emitInvokeActionVoid(
+        foldNestedMask ? new VarArg(foldedMask.inner()) : op.args().get(0), m);
     cb.iload(stSlot);
     cb.ldc(Abi.RETURN);
     Label nonReturn = cb.newLabel();
     cb.if_icmpne(nonReturn);
+    // Wave 29BA (P1): exit the folded mask before popping the catch frame.
+    // No MaskFrame was pushed, so finishNestedInline restores the pre-mask
+    // from the packed word and runs the async/fuel verdict with zero frame
+    // traffic. On decline (mask clobbered, async pending, checking, or fuel)
+    // the folded region and catch frames stay intact and control bounces
+    // exactly like a pop-decline: the dispatcher unwinds the lazy frame and
+    // restores the folded mask frame-by-frame.
+    Label nestedDecline = cb.newLabel();
+    if (foldNestedMask) {
+      cb.aload(1);
+      cb.iload(foldedPacked.slot());
+      cb.i2l();
+      cb.invokestatic(Codegen.CD_MASK_FRAME, "finishNestedInline",
+          MethodTypeDesc.of(CD_boolean, Codegen.CD_FIBER, CD_long));
+      // ifeq consumes the verdict; both paths continue with an empty stack.
+      cb.ifeq(nestedDecline);
+    }
     cb.aload(1);
     ctx.infoLoad(popCatch).accept(cb);
     cb.iload(depthSlot.slot());
@@ -351,6 +437,11 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.pop();
       cb.ldc(Abi.RETURN);
       cb.ireturn();
+      if (foldNestedMask) {
+        cb.labelBinding(nestedDecline);
+        cb.ldc(Abi.RETURN);
+        cb.ireturn();
+      }
     } else {
       Label bounceRet = cb.newLabel();
       cb.ifeq(bounceRet);
@@ -358,6 +449,10 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.labelBinding(bounceRet);
       cb.ldc(Abi.RETURN);
       cb.ireturn();
+      if (foldNestedMask) {
+        cb.labelBinding(nestedDecline);
+        cb.goto_(bounceRet);
+      }
     }
     cb.labelBinding(nonReturn);
     // Wave32B: inline raise handling. Only RAISE attempts the synchronous

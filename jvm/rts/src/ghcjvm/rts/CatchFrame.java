@@ -167,11 +167,16 @@ public final class CatchFrame extends Code {
    * {@link Code} is the shared {@link #COMPILED_CODE} singleton, so the
    * precomputed {@link Info#unwindKind} is {@link Info#UNWIND_CATCH} and
    * {@link StackClone} decodes the fixed {@code (3, 5)} payload generically
-   * with zero special-casing. {@link Fiber#unwindRangeFast} does not name
-   * this sibling, exactly as it does not name the narrow lazy frame in its
-   * scan: both decline the range pre-pass and unwind frame-by-frame through
-   * {@link Compiled#unwind}'s lazy legs, which recognize this Info by exact
-   * identity. The inline {@code popCompiledLazyWideInline} / {@code
+   * with zero special-casing. {@link Fiber#unwindRangeFast} names the narrow
+   * lazy frame at its catch-stop (so a narrow frame stops the pre-pass) but
+   * does not name this wide sibling: a wide frame declines the pre-pass
+   * through the slow step and unwinds frame-by-frame through {@link
+   * Compiled#unwind}'s wide leg, which recognizes this Info by exact
+   * identity (Wave 29BA: the asymmetry is called out here for the
+   * integration owner — naming the wide frame at the catch-stop would let it
+   * stop the pre-pass exactly like the narrow frame; that edit lives in
+   * {@code Fiber.java}, outside this work order's owned paths). The inline
+   * {@code popCompiledLazyWideInline} / {@code
    * tryUnwindSyncRaiseLazyWideInline} paths pop it without ever
    * materializing a handler {@code Pap} (only the cold dispatcher path
    * materializes one, then applies it exactly like the standard path).
@@ -433,27 +438,18 @@ public final class CatchFrame extends Code {
     if (handlerEntry == null || handlerEntry.kind != Abi.FUNCTION) {
       return false;
     }
-    int refCount = (packedMask >>> 8) & 0xFF;
-    int wordCount = (packedMask >>> 16) & 0xFF;
-    int laneMask = (packedMask >>> 24) & 0xFF;
-    if (refCount == 0 && wordCount == 0) {
-      refCount = c3 != null ? 4 : c2 != null ? 3 : c1 != null ? 2 : c0 != null ? 1 : 0;
-      laneMask = refCount == 0 ? 0 : (1 << refCount) - 1;
-    } else if (wordCount == 0 && laneMask == 0 && refCount > 0) {
-      laneMask = (1 << refCount) - 1;
-    }
-    if (refCount > 4 || wordCount > 2 || refCount + wordCount > 6) {
+    // Wave 29BA: the packed-word decode/infer/validate/normalize preamble is
+    // outlined (see normalizedLazyWideWord) so this hot push stays under
+    // HotSpot's inline budget. -1 is fail-closed (unreachable post-validation:
+    // a normalized word carries refCount <= 4 in bits 8..15, so it can never
+    // be 0xFFFFFFFF).
+    int normalized = normalizedLazyWideWord(packedMask, c0, c1, c2, c3);
+    if (normalized == -1) {
       return false;
     }
     if (!f.reserve(3, 7)) {
       return false;
     }
-    // Wave 29AY (P1): an explicitly folded nested mask (see {@link
-    // #withNestedMask}) rides through in bits 30-31; ordinary callers pass
-    // counts plus a small Abi mask so this preserves their word bit for bit.
-    int normalized =
-        (packedMask & 0xFF) | (refCount << 8) | (wordCount << 16) | ((laneMask & 0x3F) << 24)
-            | (packedMask & (NESTED_MASK_ACTIVE_BIT | NESTED_MASK_UNINTERRUPTIBLE_BIT));
     f.pushW(normalized);
     f.pushW(w0);
     f.pushW(w1);
@@ -468,6 +464,41 @@ public final class CatchFrame extends Code {
     f.pushInfo(COMPILED_LAZY_WIDE);
     f.pushContinuation(popCatch);
     return true;
+  }
+
+  /**
+   * Wave 29BA: packed-word decode/infer/validate/normalize for {@link
+   * #pushCompiledLazyWideWithPop}, outlined so the hot push stays under
+   * HotSpot's inline budget. Decodes the reference count (bits {@code
+   * 8..15}), word count (bits {@code 16..23}), and free-order lane mask
+   * (bits {@code 24..29}) with the same legacy inference (references from
+   * the non-null {@code c0..c3} prefix, zero words; zero lane mask over a
+   * positive reference-only count reads as all-references). Counts outside
+   * {@code 0..4} references / {@code 0..2} words (or above 6 total) fail
+   * closed. Returns the normalized stored word (low byte capture-time mask,
+   * counts, lane mask, plus any explicitly folded nested-mask bits 30-31,
+   * see {@link #withNestedMask}), or {@code -1} on failure (unreachable for
+   * a validated word: bits {@code 8..15} carry a count {@code <= 4}).
+   */
+  private static int normalizedLazyWideWord(
+      int packedMask, Object c0, Object c1, Object c2, Object c3) {
+    int refCount = (packedMask >>> 8) & 0xFF;
+    int wordCount = (packedMask >>> 16) & 0xFF;
+    int laneMask = (packedMask >>> 24) & 0xFF;
+    if (refCount == 0 && wordCount == 0) {
+      refCount = c3 != null ? 4 : c2 != null ? 3 : c1 != null ? 2 : c0 != null ? 1 : 0;
+      laneMask = refCount == 0 ? 0 : (1 << refCount) - 1;
+    } else if (wordCount == 0 && laneMask == 0 && refCount > 0) {
+      laneMask = (1 << refCount) - 1;
+    }
+    if (refCount > 4 || wordCount > 2 || refCount + wordCount > 6) {
+      return -1;
+    }
+    // Wave 29AY (P1): an explicitly folded nested mask rides through in bits
+    // 30-31; ordinary callers pass counts plus a small Abi mask so this
+    // preserves their word bit for bit.
+    return (packedMask & 0xFF) | (refCount << 8) | (wordCount << 16) | ((laneMask & 0x3F) << 24)
+        | (packedMask & (NESTED_MASK_ACTIVE_BIT | NESTED_MASK_UNINTERRUPTIBLE_BIT));
   }
 
   /**
@@ -726,45 +757,59 @@ public final class CatchFrame extends Code {
     int depth = f.committedR + f.rsp;
     int above = depth - expectedDepthRefs;
     if (above == -1) {
-      // Wave 33D: post-unwindRangeFast() entry. raiseUser -> raise ->
-      // unwindRangeFast() already unwound every frame above COMPILED
-      // (including popCatch) and stopped with COMPILED on top at depth ==
-      // expectedDepthRefs - 1. Accept only that exact fused geometry under a
-      // prompt-free switch, then pop the fused catch like Compiled.unwind.
-      if (!RtsSwitchPoints.isNoPrompts()) {
-        return Integer.MIN_VALUE;
-      }
-      int catchBase = expectedDepthRefs - f.committedR;
-      if (catchBase < 4 || f.rsp != catchBase - 1) {
-        return Integer.MIN_VALUE;
-      }
-      Object[] rsFast = f.rs;
-      if (rsFast == null || rsFast.length < f.rsp) {
-        return Integer.MIN_VALUE;
-      }
-      if (rsFast[catchBase - 2] != COMPILED) {
-        return Integer.MIN_VALUE;
-      }
-      if (!(rsFast[catchBase - 3] instanceof Info)) {
-        return Integer.MIN_VALUE;
-      }
-      if (f.stackDepthWords() < 1) {
-        return Integer.MIN_VALUE;
-      }
-      int base = f.rsp - 3;
-      rsFast[base] = null;
-      rsFast[base + 1] = null;
-      rsFast[base + 2] = null;
-      f.rsp = base;
-      f.popW(); // saved install word: storage only, never the handler mask.
-      f.dropTopSpecialIf(COMPILED);
-    } else {
-      // Wave 35A2: above == 0 (nothing above the fused catch — the
-      // recursive bracket_ unwind shape) short-circuits to the streamlined
-      // helper at the head of the scan-slow path, keeping this method at
-      // its original inline budget.
-      return tryUnwindSyncRaiseScanSlow(f, expectedPopCatch, expectedDepthRefs, raised, above);
+      // Wave 33D: post-unwindRangeFast() entry (outlined cold to protect
+      // this entry's HotSpot inline budget; see tryUnwindSyncRaisePostFast
+      // for the identical sequence).
+      return tryUnwindSyncRaisePostFast(f, expectedDepthRefs, raised);
     }
+    // Anything else (including above == 0, the recursive bracket_ unwind
+    // shape) runs the streamlined helper at the head of the scan-slow
+    // path, keeping this method at its HotSpot inline budget.
+    return tryUnwindSyncRaiseScanSlow(f, expectedPopCatch, expectedDepthRefs, raised, above);
+  }
+
+  /**
+   * Wave 29BA: post-{@code unwindRangeFast} commit for {@link
+   * #tryUnwindSyncRaiseInline}, outlined so the entry stays under HotSpot's
+   * inline budget. raiseUser -&gt; raise -&gt; unwindRangeFast() already
+   * unwound every frame above COMPILED (including popCatch) and stopped with
+   * COMPILED on top at depth == expectedDepthRefs - 1. Accepts only that
+   * exact fused geometry under a prompt-free switch, then pops the fused
+   * catch like Compiled.unwind. Byte-identical geometry and commit to the
+   * previously inline {@code above == -1} leg.
+   */
+  private static int tryUnwindSyncRaisePostFast(
+      Fiber f, int expectedDepthRefs, HsException raised) {
+    // Wave 33D: post-unwindRangeFast() entry. Accept only the exact fused
+    // geometry under a prompt-free switch, then pop the fused catch like
+    // Compiled.unwind.
+    if (!RtsSwitchPoints.isNoPrompts()) {
+      return Integer.MIN_VALUE;
+    }
+    int catchBase = expectedDepthRefs - f.committedR;
+    if (catchBase < 4 || f.rsp != catchBase - 1) {
+      return Integer.MIN_VALUE;
+    }
+    Object[] rsFast = f.rs;
+    if (rsFast == null || rsFast.length < f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    if (rsFast[catchBase - 2] != COMPILED) {
+      return Integer.MIN_VALUE;
+    }
+    if (!(rsFast[catchBase - 3] instanceof Info)) {
+      return Integer.MIN_VALUE;
+    }
+    if (f.stackDepthWords() < 1) {
+      return Integer.MIN_VALUE;
+    }
+    int base = f.rsp - 3;
+    rsFast[base] = null;
+    rsFast[base + 1] = null;
+    rsFast[base + 2] = null;
+    f.rsp = base;
+    f.popW(); // saved install word: storage only, never the handler mask.
+    f.dropTopSpecialIf(COMPILED);
     return finishRaiseInline(f, raised);
   }
 
@@ -1531,6 +1576,92 @@ public final class CatchFrame extends Code {
   }
 
   /**
+   * Wave 29BA: handler-argument tail for the two lazy cold-dispatcher legs,
+   * outlined so each leg stays under HotSpot's inline budget: the {@link
+   * #handlerArgument} projection, the unconditional {@link
+   * Fiber#clearStackOverflowFault} (D-103), and the shared {@link
+   * #resolveRaiseArgument} tail. Register and fault effects are exactly the
+   * replaced per-leg sequences.
+   */
+  private static Object unwindLazyArgument(
+      Fiber f, HsException raised, String tag, boolean allowUserFfi) {
+    Object argument = handlerArgument(raised);
+    f.clearStackOverflowFault();
+    return resolveRaiseArgument(f, argument, tag, allowUserFfi);
+  }
+
+  /**
+   * Wave 29BA: shared {@code STACK_OVERFLOW} fault clear plus RTS-exception
+   * CAF resolution for the three cold-dispatcher handler-install legs
+   * ({@link Compiled#unwind}, {@code unwindLazy}, {@code unwindLazyWide}),
+   * outlined so each leg stays under HotSpot's inline budget. Runs only
+   * under the caller's {@code allowUserFfi} snapshot (the install cannot
+   * observe FFI-gated placeholders otherwise); the unconditional {@link
+   * Fiber#clearStackOverflowFault} stays at the call sites (D-103). Register
+   * and fault effects are exactly the replaced per-leg sequences.
+   */
+  private static Object resolveRaiseArgument(
+      Fiber f, Object argument, String tag, boolean allowUserFfi) {
+    if (allowUserFfi) {
+      if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
+        f.clearFault();
+      }
+      Object resolved = Compiled.resolveRtsExceptionCaf(argument);
+      if (resolved != null) {
+        argument = resolved;
+      }
+    }
+    return argument;
+  }
+
+  /**
+   * Wave 29BA: shared direct handler transfer for the three
+   * cold-dispatcher install legs, outlined so each leg stays under HotSpot's
+   * inline budget. Runs the exact standard-path sequence: the {@link
+   * #pushMaskRestoreIfUnmasked} raise-context mask transition, register
+   * clearing, the direct {@link Apply#applyRefVoid} transfer, and the
+   * bounced-handler poll skip. Register, mask, poll-skip, and fuel effects
+   * are exactly the replaced per-leg sequences.
+   */
+  private static int directHandlerTransfer(Fiber f, Object closure, Object argument) {
+    // Exact mask transition of installHandler above.
+    int raiseMask = f.mask;
+    pushMaskRestoreIfUnmasked(f, raiseMask);
+    f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
+    f.r[0] = null;
+    f.r[1] = null;
+    f.raised = null;
+    f.deliveringAsync = false;
+    f.fuel--;
+    int st = Apply.applyRefVoid(f, closure, argument);
+    if (st == Abi.CONTINUE || st == Abi.ENTER) {
+      armBouncedHandlerPollSkip(f);
+    }
+    return st;
+  }
+
+  /**
+   * Wave 29BA: builds the handler {@code Pap} for {@code unwindLazy} from
+   * the popped narrow-frame captures, outlined so the leg stays under
+   * HotSpot's inline budget. Returns {@code null} (fail-closed, the caller
+   * faults) when the free count falls outside the admitted {@code 0..2}
+   * all-reference envelope. Allocation behavior is exactly the replaced
+   * inline switch (one flat {@code Pap} on the cold path only).
+   */
+  private static Object materializeLazyPap(
+      Info handlerEntry, Object c0, Object c1, int freeCount) {
+    if (freeCount == 0) {
+      return new Pap.C0(handlerEntry, 2);
+    } else if (freeCount == 1) {
+      return new Pap.R1(handlerEntry, c0, 2);
+    } else if (freeCount == 2) {
+      return new Pap.R2(handlerEntry, c0, c1, 2);
+    } else {
+      return null;
+    }
+  }
+
+  /**
    * Wave 32B: arm the one-shot async-poll skip after a bounced (non-{@code
    * pollAsync}) handler install. The refresh (never a raw word clear) keeps
    * a concurrent foreign inbox post visible. No-op while an async delivery
@@ -1736,6 +1867,24 @@ public final class CatchFrame extends Code {
       if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
         return unwindRetryCold(f);
       }
+      // Wave 29BA: the standard-geometry commit is outlined (see
+      // unwindCompiledStandard) so this dispatch entry stays under HotSpot's
+      // inline budget.
+      return unwindCompiledStandard(f, raised, tag);
+    }
+
+    /**
+     * Wave 29BA: standard-geometry commit of {@link #unwind}, outlined so
+     * the dispatch entry stays under HotSpot's inline budget. Pops the
+     * compiled frame (bulk pop with per-slot clearing, INV-HEAP-002), runs
+     * the shared {@link CatchFrame#resolveRaiseArgument} tail, then either
+     * the direct {@link CatchFrame#directHandlerTransfer} for the standard
+     * compiled {@code <catch-handler>} trampoline (zero ApplyFrame hops) or
+     * the exact legacy install path for custom trampolines (see {@link
+     * CatchFrame#installLegacyCold}). Register, mask, poll-skip, fault, and
+     * fuel effects are exactly the previously inline sequence.
+     */
+    private static int unwindCompiledStandard(Fiber f, HsException raised, String tag) {
       // Wave 35A2: same bulk pop for the handler-install leg (compiled
       // Info, trampoline, handler closure, bottom-to-top). Values the site
       // needs (trampoline, closure) are read before nulling.
@@ -1763,22 +1912,12 @@ public final class CatchFrame extends Code {
       // The trampoline reads the handler closure from r1 (0W2R/arity2, no
       // stack pop), so the restore goes atop the freed slots (popped 1W+3R,
       // push 1W+1R). The install cannot fail.
-      Object argument = handlerArgument(raised);
-      // D-103: clear the stack-overflow fault on every compiled unwind, not
-      // only under allowUserFfi (installHandler below repeats the clear).
-      f.clearStackOverflowFault();
       // W20-3: one snapshot per unwind, shared with installHandler below
-      // (was two Hashtable lookups per level).
+      // (was two Hashtable lookups per level). D-103: the fault clear runs
+      // on every compiled unwind (inside unwindLazyArgument), not only
+      // under allowUserFfi.
       boolean allowUserFfi = isFastOrAllowUserFfi();
-      if (allowUserFfi) {
-        if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
-          f.clearFault();
-        }
-        Object resolved = resolveRtsExceptionCaf(argument);
-        if (resolved != null) {
-          argument = resolved;
-        }
-      }
+      Object argument = unwindLazyArgument(f, raised, tag, allowUserFfi);
       // Wave 32D: synchronous raises through the standard compiled
       // <catch-handler> trampoline apply the handler closure directly in
       // the dispatcher RAISE loop — zero ApplyFrame.voidFrame, zero
@@ -1796,24 +1935,135 @@ public final class CatchFrame extends Code {
           && f.fuel > 1
           && (raised == null
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
-        // Exact mask transition of installHandler above.
-        int raiseMask = f.mask;
-        pushMaskRestoreIfUnmasked(f, raiseMask);
-        f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
-        f.r[0] = null;
-        f.r[1] = null;
-        f.raised = null;
-        f.deliveringAsync = false;
-        f.fuel--;
-        int st = Apply.applyRefVoid(f, closure, argument);
-        if (st == Abi.CONTINUE || st == Abi.ENTER) {
-          armBouncedHandlerPollSkip(f);
-        }
-        return st;
+        return directHandlerTransfer(f, closure, argument);
       }
       // Custom trampolines keep the exact legacy install path, outlined
       // cold (WO-W29AR); see installLegacyCold for the identical sequence.
       return installLegacyCold(f, trampoline, closure, argument, allowUserFfi);
+    }
+
+    /**
+     * Wave 29BA: popped lazy-catch payload (cold path only). Lets {@link
+     * #unwindLazy} / {@link #unwindLazyWide} stay under HotSpot's inline
+     * budget: the pop prologue fills one of these and the leg consumes it.
+     * Allocated only on the cold dispatcher path, which already materializes
+     * the handler {@code Pap}. Never a {@link Fiber} field (INV-STACK-004).
+     */
+    private static final class LazyCatchPop {
+      Info handlerEntry;
+      Object c0;
+      Object c1;
+      Object c2;
+      Object c3;
+      long w0;
+      long w1;
+      int refCount;
+      int wordCount;
+      int laneMask;
+      int freeCount;
+    }
+
+    /**
+     * Wave 29BA: narrow-frame pop prologue of {@link #unwindLazy}, outlined
+     * so the leg stays under HotSpot's inline budget. Bulk-pops the lazy
+     * frame plus its payload and packed word (per-slot clearing,
+     * INV-HEAP-002), restores a folded nested mask if present (P1), drops
+     * the lazy special entry, and decodes the free count. Register, mask,
+     * and causal effects are exactly the previously inline sequence.
+     */
+    private static void unwindLazyPopNarrow(Fiber f, LazyCatchPop out) {
+      Info handlerEntry;
+      Object c0;
+      Object c1;
+      long packed;
+      {
+        int p = f.rsp;
+        if (p >= 4) {
+          Object[] rs = f.rs;
+          handlerEntry = (Info) rs[p - 2];
+          c1 = rs[p - 3];
+          c0 = rs[p - 4];
+          rs[p - 1] = null;
+          rs[p - 2] = null;
+          rs[p - 3] = null;
+          rs[p - 4] = null;
+          f.rsp = p - 4;
+          f.truncateCausalToRsp(f.committedR + f.rsp);
+        } else {
+          f.popR(); // lazy Info
+          handlerEntry = (Info) f.popR();
+          c1 = f.popR();
+          c0 = f.popR();
+        }
+      }
+      packed = f.popW(); // capture-time storage only, never the handler mask.
+      // Wave 29AY (P1): a folded nested mask has no MaskFrame to restore
+      // the pre-catch mask on this cold path either.
+      restoreNestedMaskIfFolded(f, packed);
+      f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
+      out.handlerEntry = handlerEntry;
+      out.c0 = c0;
+      out.c1 = c1;
+      out.freeCount = (int) ((packed >>> 8) & 0xFF);
+    }
+
+    /**
+     * Wave 29BA: wide-frame pop prologue of {@link #unwindLazyWide}, outlined
+     * so the leg stays under HotSpot's inline budget. Bulk-pops the wide
+     * frame plus its payload and packed/word lanes (per-slot clearing,
+     * INV-HEAP-002), restores a folded nested mask if present (P1), drops
+     * the wide special entry, and decodes the counts. Register, mask, and
+     * causal effects are exactly the previously inline sequence.
+     */
+    private static void unwindLazyPopWide(Fiber f, LazyCatchPop out) {
+      unwindLazyPopWideRefs(f, out);
+      long w1 = f.popW(); // capture-time storage only, never the handler mask.
+      long w0 = f.popW(); // capture-time storage only, never the handler mask.
+      long packed = f.popW(); // capture-time storage only, never the handler mask.
+      // Wave 29AY (P1): a folded nested mask has no MaskFrame to restore
+      // the pre-catch mask on this cold path either.
+      restoreNestedMaskIfFolded(f, packed);
+      f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
+      out.w0 = w0;
+      out.w1 = w1;
+      out.refCount = (int) ((packed >>> 8) & 0xFF);
+      out.wordCount = (int) ((packed >>> 16) & 0xFF);
+      out.laneMask = (int) ((packed >>> 24) & 0xFF);
+    }
+
+    /**
+     * Wave 29BA: wide-frame reference-lane pop of {@link #unwindLazyPopWide},
+     * outlined so both halves stay under HotSpot's inline budget. Pops the
+     * wide Info, the handler entry, and the four capture lanes (bulk pop
+     * with per-slot clearing, INV-HEAP-002, else the cross-segment {@code
+     * popR} chain). Register and causal effects are exactly the previously
+     * inline sequence.
+     */
+    private static void unwindLazyPopWideRefs(Fiber f, LazyCatchPop out) {
+      int p = f.rsp;
+      if (p >= 6) {
+        Object[] rs = f.rs;
+        out.handlerEntry = (Info) rs[p - 2];
+        out.c3 = rs[p - 3];
+        out.c2 = rs[p - 4];
+        out.c1 = rs[p - 5];
+        out.c0 = rs[p - 6];
+        rs[p - 1] = null;
+        rs[p - 2] = null;
+        rs[p - 3] = null;
+        rs[p - 4] = null;
+        rs[p - 5] = null;
+        rs[p - 6] = null;
+        f.rsp = p - 6;
+        f.truncateCausalToRsp(f.committedR + f.rsp);
+      } else {
+        f.popR(); // wide Info
+        out.handlerEntry = (Info) f.popR();
+        out.c3 = f.popR();
+        out.c2 = f.popR();
+        out.c1 = f.popR();
+        out.c0 = f.popR();
+      }
     }
 
     /**
@@ -1865,57 +2115,17 @@ public final class CatchFrame extends Code {
       if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
         return unwindLazyRetryCold(f);
       }
-      Info handlerEntry;
-      Object c0;
-      Object c1;
-      long packed;
-      {
-        int p = f.rsp;
-        if (p >= 4) {
-          Object[] rs = f.rs;
-          handlerEntry = (Info) rs[p - 2];
-          c1 = rs[p - 3];
-          c0 = rs[p - 4];
-          rs[p - 1] = null;
-          rs[p - 2] = null;
-          rs[p - 3] = null;
-          rs[p - 4] = null;
-          f.rsp = p - 4;
-          f.truncateCausalToRsp(f.committedR + f.rsp);
-        } else {
-          f.popR(); // lazy Info
-          handlerEntry = (Info) f.popR();
-          c1 = f.popR();
-          c0 = f.popR();
-        }
-      }
-      packed = f.popW(); // capture-time storage only, never the handler mask.
-      // Wave 29AY (P1): a folded nested mask has no MaskFrame to restore
-      // the pre-catch mask on this cold path either.
-      restoreNestedMaskIfFolded(f, packed);
-      f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
-      int freeCount = (int) ((packed >>> 8) & 0xFF);
-      Object argument = handlerArgument(raised);
-      f.clearStackOverflowFault();
+      // Wave 29BA: the pop prologue is outlined (see unwindLazyPopNarrow)
+      // so this leg stays under HotSpot's inline budget.
+      LazyCatchPop pop = new LazyCatchPop();
+      unwindLazyPopNarrow(f, pop);
       boolean allowUserFfi = isFastOrAllowUserFfi();
-      if (allowUserFfi) {
-        if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
-          f.clearFault();
-        }
-        Object resolved = resolveRtsExceptionCaf(argument);
-        if (resolved != null) {
-          argument = resolved;
-        }
-      }
-      Object closure;
-      if (freeCount == 0) {
-        closure = new Pap.C0(handlerEntry, 2);
-      } else if (freeCount == 1) {
-        closure = new Pap.R1(handlerEntry, c0, 2);
-      } else if (freeCount == 2) {
-        closure = new Pap.R2(handlerEntry, c0, c1, 2);
-      } else {
-        return f.fault("lazy catch frame carries freeCount " + freeCount);
+      // Wave 29BA: shared argument + Pap-build + direct-transfer tails (see
+      // unwindLazyArgument, materializeLazyPap, directHandlerTransfer).
+      Object argument = unwindLazyArgument(f, raised, tag, allowUserFfi);
+      Object closure = materializeLazyPap(pop.handlerEntry, pop.c0, pop.c1, pop.freeCount);
+      if (closure == null) {
+        return f.fault("lazy catch frame carries freeCount " + pop.freeCount);
       }
       if (allowUserFfi
           && !f.deliveringAsync
@@ -1924,19 +2134,7 @@ public final class CatchFrame extends Code {
           && f.fuel > 1
           && (raised == null
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
-        int raiseMask = f.mask;
-        pushMaskRestoreIfUnmasked(f, raiseMask);
-        f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
-        f.r[0] = null;
-        f.r[1] = null;
-        f.raised = null;
-        f.deliveringAsync = false;
-        f.fuel--;
-        int st = Apply.applyRefVoid(f, closure, argument);
-        if (st == Abi.CONTINUE || st == Abi.ENTER) {
-          armBouncedHandlerPollSkip(f);
-        }
-        return st;
+        return directHandlerTransfer(f, closure, argument);
       }
       f.r[1] = closure;
       installHandler(f, STANDARD_TRAMPOLINE, argument, allowUserFfi);
@@ -1999,67 +2197,19 @@ public final class CatchFrame extends Code {
       if (tag == HsException.STM_RETRY || HsException.STM_RETRY.equals(tag)) {
         return unwindLazyWideRetryCold(f);
       }
-      Info handlerEntry;
-      Object c0;
-      Object c1;
-      Object c2;
-      Object c3;
-      long w0;
-      long w1;
-      long packed;
-      {
-        int p = f.rsp;
-        if (p >= 6) {
-          Object[] rs = f.rs;
-          handlerEntry = (Info) rs[p - 2];
-          c3 = rs[p - 3];
-          c2 = rs[p - 4];
-          c1 = rs[p - 5];
-          c0 = rs[p - 6];
-          rs[p - 1] = null;
-          rs[p - 2] = null;
-          rs[p - 3] = null;
-          rs[p - 4] = null;
-          rs[p - 5] = null;
-          rs[p - 6] = null;
-          f.rsp = p - 6;
-          f.truncateCausalToRsp(f.committedR + f.rsp);
-        } else {
-          f.popR(); // wide Info
-          handlerEntry = (Info) f.popR();
-          c3 = f.popR();
-          c2 = f.popR();
-          c1 = f.popR();
-          c0 = f.popR();
-        }
-      }
-      w1 = f.popW(); // capture-time storage only, never the handler mask.
-      w0 = f.popW(); // capture-time storage only, never the handler mask.
-      packed = f.popW(); // capture-time storage only, never the handler mask.
-      // Wave 29AY (P1): a folded nested mask has no MaskFrame to restore
-      // the pre-catch mask on this cold path either.
-      restoreNestedMaskIfFolded(f, packed);
-      f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
-      int refCount = (int) ((packed >>> 8) & 0xFF);
-      int wordCount = (int) ((packed >>> 16) & 0xFF);
-      int laneMask = (int) ((packed >>> 24) & 0xFF);
-      Object argument = handlerArgument(raised);
-      f.clearStackOverflowFault();
+      // Wave 29BA: the pop prologue is outlined (see unwindLazyPopWide)
+      // so this leg stays under HotSpot's inline budget.
+      LazyCatchPop pop = new LazyCatchPop();
+      unwindLazyPopWide(f, pop);
       boolean allowUserFfi = isFastOrAllowUserFfi();
-      if (allowUserFfi) {
-        if (tag == HsException.STACK_OVERFLOW || HsException.STACK_OVERFLOW.equals(tag)) {
-          f.clearFault();
-        }
-        Object resolved = resolveRtsExceptionCaf(argument);
-        if (resolved != null) {
-          argument = resolved;
-        }
-      }
-      Object closure = materializeLazyWidePap(handlerEntry, c0, c1, c2, c3, w0, w1,
-          refCount, wordCount, laneMask);
+      // Wave 29BA: shared argument + direct-transfer tails (see
+      // unwindLazyArgument, directHandlerTransfer).
+      Object argument = unwindLazyArgument(f, raised, tag, allowUserFfi);
+      Object closure = materializeLazyWidePap(pop.handlerEntry, pop.c0, pop.c1, pop.c2, pop.c3,
+          pop.w0, pop.w1, pop.refCount, pop.wordCount, pop.laneMask);
       if (closure == null) {
-        return f.fault("wide lazy catch frame carries refCount " + refCount + " wordCount "
-            + wordCount);
+        return f.fault("wide lazy catch frame carries refCount " + pop.refCount + " wordCount "
+            + pop.wordCount);
       }
       if (allowUserFfi
           && !f.deliveringAsync
@@ -2068,19 +2218,7 @@ public final class CatchFrame extends Code {
           && f.fuel > 1
           && (raised == null
               || (tag != HsException.STACK_OVERFLOW && !HsException.STACK_OVERFLOW.equals(tag)))) {
-        int raiseMask = f.mask;
-        pushMaskRestoreIfUnmasked(f, raiseMask);
-        f.mask = raiseMask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : raiseMask;
-        f.r[0] = null;
-        f.r[1] = null;
-        f.raised = null;
-        f.deliveringAsync = false;
-        f.fuel--;
-        int st = Apply.applyRefVoid(f, closure, argument);
-        if (st == Abi.CONTINUE || st == Abi.ENTER) {
-          armBouncedHandlerPollSkip(f);
-        }
-        return st;
+        return directHandlerTransfer(f, closure, argument);
       }
       f.r[1] = closure;
       installHandler(f, STANDARD_TRAMPOLINE, argument, allowUserFfi);
