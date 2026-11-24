@@ -8896,7 +8896,7 @@ public final class BigNatOps {
         && ra.r0 instanceof ByteArray ba && rb.r0 instanceof ByteArray bm) {
       int caLen = ba.length();
       int cbLen = bm.length();
-      if (caLen > 0 && cbLen > 0 && (caLen & 7) == 0 && (cbLen & 7) == 0 && caLen < cbLen
+      if ((caLen > 8 || (caLen == 8 && ba.readInt64(0) < 0L)) && cbLen > 8 && (caLen & 7) == 0 && (cbLen & 7) == 0 && caLen < cbLen
           && ba.readInt64(caLen - 8) != 0L && bm.readInt64(cbLen - 8) != 0L) {
         return true;
       }
