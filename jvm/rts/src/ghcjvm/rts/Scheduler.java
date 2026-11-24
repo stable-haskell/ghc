@@ -1946,17 +1946,7 @@ public final class Scheduler implements Waker {
   private void applyWake(Fiber fiber, Object token, String kind) {
     synchronized (RtsLock.LOCK) {
       if (fiber.state == FiberState.DONE) {
-        if (recordTrace) {
-          trace.add(kind + "-refuse-done " + fiber.id);
-        }
-        // D-126: a completion for an already-dead fiber still unlinks its
-        // lane waiter (exact token), so the lane keeps no waiter for a
-        // DONE fiber. Lane afterWake implementations only drop the exact
-        // (fiber, token) waiter and never touch fiber state.
-        Object doneBlocker = fiber.blockedOn;
-        if (doneBlocker instanceof Blocker b && token != null) {
-          b.afterWake(fiber, token);
-        }
+        applyWakeDoneLocked(fiber, token, kind);
         return;
       }
       if (fiber.state != FiberState.BLOCKED) {
@@ -1992,6 +1982,25 @@ public final class Scheduler implements Waker {
       if (recordTrace) {
         trace.add(kind + " " + fiber.id);
       }
+    }
+  }
+
+  /**
+   * Wave 29AX outlined DONE arm of {@link #applyWake} (a completion for an
+   * already-dead fiber). Caller holds {@link RtsLock#LOCK}; the D-126 lane
+   * unlink runs under the same section, never touching fiber state.
+   */
+  private void applyWakeDoneLocked(Fiber fiber, Object token, String kind) {
+    if (recordTrace) {
+      trace.add(kind + "-refuse-done " + fiber.id);
+    }
+    // D-126: a completion for an already-dead fiber still unlinks its
+    // lane waiter (exact token), so the lane keeps no waiter for a
+    // DONE fiber. Lane afterWake implementations only drop the exact
+    // (fiber, token) waiter and never touch fiber state.
+    Object doneBlocker = fiber.blockedOn;
+    if (doneBlocker instanceof Blocker b && token != null) {
+      b.afterWake(fiber, token);
     }
   }
 
@@ -4224,51 +4233,67 @@ public final class Scheduler implements Waker {
     }
     Object block = target.blockedOn;
     if (block == null) {
-      // Case A: unmasked running/ready target — commit the raise directly.
-      // The slow path funnels through clearBlockForAsync's Stm.cancel leg
-      // here: with blockedOn == null that only clears watches and an armed
-      // STM resume (never parks), so replicate it for exact parity — an
-      // STM-retry fiber woken but not yet resumed carries stmResumeBody
-      // with blockedOn == null, and the slow path drops that resume.
-      Stm.cancel(target);
+      return throwToDirectUnblockedLocked(c, sender, target, ex);
+    }
+    if (block instanceof MVar || block instanceof TimerService.Handle) {
+      return throwToDirectBlockedLocked(c, target, ex);
+    }
+    return null;
+  }
+
+  /**
+   * Wave 29AX Case A of {@link #tryThrowToDirectLocked}: unmasked
+   * running/ready target — commit the raise directly. Caller holds {@link
+   * RtsLock#LOCK} and all entry filters above hold.
+   */
+  private String throwToDirectUnblockedLocked(Capability c, Fiber sender, Fiber target, HsException ex) {
+    // The slow path funnels through clearBlockForAsync's Stm.cancel leg
+    // here: with blockedOn == null that only clears watches and an armed
+    // STM resume (never parks), so replicate it for exact parity — an
+    // STM-retry fiber woken but not yet resumed carries stmResumeBody
+    // with blockedOn == null, and the slow path drops that resume.
+    Stm.cancel(target);
+    target.deliveringAsync = true;
+    target.raised = ex;
+    // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
+    // hand-off/wake is in flight — do not call ready(); the owner drain
+    // enqueues (OU-2). Mirrors the slow path's (wasBlocked ||
+    // blockedOn == null) && !linkedPendingWake shape (wasBlocked is false
+    // here, blockedOn is still null after the Stm.cancel above).
+    // Zero-alloc dispatch check: caps.size() == 1 here, so read the
+    // single capability's marker directly — isDispatchingFiber's
+    // enhanced-for allocates an ArrayList iterator per call.
+    boolean linkedPendingWake =
+        target.state == FiberState.BLOCKED || target.waitToken != null;
+    if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
+      throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
+    }
+    target.refreshPollFlags();
+    return "delivered";
+  }
+
+  /**
+   * Wave 29AX Case B of {@link #tryThrowToDirectLocked}: interruptibly
+   * parked target — the exact slow-path cancel under the same lock order.
+   * Caller holds {@link RtsLock#LOCK} and all entry filters above hold.
+   * REMOVED commits the raise directly; LOST/NOT_INTERRUPTIBLE returns
+   * {@code null} to run the slow path untouched (its cancel is
+   * side-effect free, so re-running it there is exact).
+   */
+  private String throwToDirectBlockedLocked(Capability c, Fiber target, HsException ex) {
+    CancelResult cr = target.clearBlockForAsync();
+    if (cr == CancelResult.REMOVED) {
       target.deliveringAsync = true;
       target.raised = ex;
-      // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
-      // hand-off/wake is in flight — do not call ready(); the owner drain
-      // enqueues (OU-2). Mirrors the slow path's (wasBlocked ||
-      // blockedOn == null) && !linkedPendingWake shape (wasBlocked is false
-      // here, blockedOn is still null after the Stm.cancel above).
-      // Zero-alloc dispatch check: caps.size() == 1 here, so read the
-      // single capability's marker directly — isDispatchingFiber's
-      // enhanced-for allocates an ArrayList iterator per call.
+      target.deferredLostToken = null;
       boolean linkedPendingWake =
           target.state == FiberState.BLOCKED || target.waitToken != null;
+      // Zero-alloc dispatch check: see Case A (caps.size() == 1 here).
       if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
         throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
       }
       target.refreshPollFlags();
       return "delivered";
-    }
-    if (block instanceof MVar || block instanceof TimerService.Handle) {
-      // Case B: interruptibly parked target — the exact slow-path cancel
-      // under the same lock order. REMOVED commits the raise directly;
-      // LOST/NOT_INTERRUPTIBLE falls through to the slow path untouched
-      // (its cancel is side-effect free, so re-running it there is exact).
-      CancelResult cr = target.clearBlockForAsync();
-      if (cr == CancelResult.REMOVED) {
-        target.deliveringAsync = true;
-        target.raised = ex;
-        target.deferredLostToken = null;
-        boolean linkedPendingWake =
-            target.state == FiberState.BLOCKED || target.waitToken != null;
-        // Zero-alloc dispatch check: see Case A (caps.size() == 1 here).
-        if (!linkedPendingWake && c.dispatchingFiber != target && !ready(target)) {
-          throw new IllegalStateException("ready refused after throwTo deliver fiber=" + target.id);
-        }
-        target.refreshPollFlags();
-        return "delivered";
-      }
-      return null;
     }
     return null;
   }

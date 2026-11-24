@@ -1424,8 +1424,7 @@ public final class StmTxn {
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
-        pending = new ArrayList<>();
-        TVar.collectRetryWakes(deferred, pending);
+        pending = collectWakes(deferred);
       }
     } finally {
       unlockAll(order, n);
@@ -1608,10 +1607,26 @@ public final class StmTxn {
     // Wave 29AV: the whole stm-contended-bank shape (from/to) commits here:
     // deterministic two-lock order, zero array allocation, zero sort, direct
     // slot validation and write application (see finishInline2). Larger logs
-    // keep the exact general path below.
-    if (n == 2) {
+    // keep the exact general path below. Traced 2-TVar commits ride the
+    // general path (test/observed only): same validation, same write
+    // application, same wake discipline, so the dedicated path stays
+    // production-only and small.
+    if (n == 2 && trace == NO_TRACE) {
       return finishInline2();
     }
+    return finishInlineGeneral(n);
+  }
+
+  /**
+   * Wave 29AX outlined 1/3/4-TVar (and traced 2-TVar) inline commit. The
+   * exact pre-outline {@link #finishInline} general body: deterministic
+   * {@code lockOrderId} sort over locals, ordered locks, authoritative
+   * validation, direct slot writes, and D-028 deferred wakes. Kept out of
+   * the hot dispatcher so {@link #finishInline} stays small enough to
+   * inline into {@link #finishInner}. The {@code fiber} parameter of the
+   * old body was unused and is dropped.
+   */
+  private Outcome finishInlineGeneral(int n) {
     TVar a = null;
     TVar b = null;
     TVar c = null;
@@ -1702,8 +1717,7 @@ public final class StmTxn {
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
-        pending = new ArrayList<>();
-        TVar.collectRetryWakes(deferred, pending);
+        pending = collectWakes(deferred);
       }
     } finally {
       unlockInline(a, b, c, d, n);
@@ -1724,10 +1738,11 @@ public final class StmTxn {
    * t1) write application through {@link TVar#applyWriteLocked} (the same
    * payload-before-version release publication, the same lazily allocated
    * deferred wake list, the same version-failure abort), and the same D-028
-   * post-commit-lock wake posting (INV-RTS-004). Traced transactions delegate
-   * write application to {@link #applyWritesTracedLocked} exactly as the
-   * general path does. Called only after the single-capability and
-   * optimistic-staleness gates in {@link #finishInline}, which are preserved.
+   * post-commit-lock wake posting (INV-RTS-004). Production-only
+   * ({@code NO_TRACE}): traced 2-TVar commits ride {@link #finishInlineGeneral}
+   * exactly as the general path does. Called only after the
+   * single-capability and optimistic-staleness gates in {@link
+   * #finishInline}, which are preserved.
    */
   private Outcome finishInline2() {
     TVar first = t0;
@@ -1736,58 +1751,85 @@ public final class StmTxn {
       first = t1;
       second = t0;
     }
-    List<TVar.Watch> deferred = null;
-    List<MessageWakeup> pending = null;
-    first.commitLock.lock();
-    int locked = 1;
+    // Wave 29AX: shared ordered two-lock shell (same partial-acquire unwind
+    // as the hand-rolled sequence it replaces); the validated body lives in
+    // finishInline2Locked so this entry stays small enough to inline.
+    lockInline(first, second, null, null, 2);
+    List<MessageWakeup> pending;
     try {
-      second.commitLock.lock();
-      locked = 2;
-      if (t0.version() != sv0 || t1.version() != sv1) {
-        note("stm-abort");
-        return Outcome.ABORTED;
-      }
-      if (trace == NO_TRACE) {
-        int wm = writeMask;
-        if ((wm & 1) != 0) {
-          if (deferred == null && t0.hasWatchers()) {
-            deferred = new ArrayList<>(Integer.bitCount(wm));
-          }
-          if (!t0.applyWriteLocked(sv0, w0, deferred)) {
-            return Outcome.ABORTED;
-          }
-        }
-        if ((wm & 2) != 0) {
-          if (deferred == null && t1.hasWatchers()) {
-            deferred = new ArrayList<>(Integer.bitCount(wm));
-          }
-          if (!t1.applyWriteLocked(sv1, w1, deferred)) {
-            return Outcome.ABORTED;
-          }
-        }
-      } else {
-        deferred = applyWritesTracedLocked(first, second, null, null, 2);
-        if (deferred == TRACED_ABORTED) {
-          note("stm-abort");
-          return Outcome.ABORTED;
-        }
-      }
-      note("stm-commit");
-      if (deferred != null && !deferred.isEmpty()) {
-        pending = new ArrayList<>();
-        TVar.collectRetryWakes(deferred, pending);
-      }
+      pending = finishInline2Locked();
     } finally {
-      if (locked > 1) {
-        second.commitLock.unlock();
-      }
-      first.commitLock.unlock();
+      unlockInline(first, second, null, null, 2);
+    }
+    if (pending == LOCKED_ABORTED) {
+      return Outcome.ABORTED;
     }
     // D-028: owner wake posts only after the commit locks are released.
     if (pending != null && !pending.isEmpty()) {
       TVar.postRetryWakes(pending, trace);
     }
     return Outcome.COMMITTED;
+  }
+
+  /**
+   * Wave 29AX abort sentinel for {@link #finishInline2Locked}: a dedicated
+   * empty list by identity (never a live pending list, which is either
+   * {@code null} or a heap-allocated {@code ArrayList}), so the lock shell
+   * above distinguishes abort from commit-without-wakes.
+   */
+  private static final List<MessageWakeup> LOCKED_ABORTED = List.of();
+
+  /**
+   * Wave 29AX locked body of {@link #finishInline2}. Caller holds both
+   * commit locks in {@code lockOrderId} order. Production-only ({@code
+   * NO_TRACE}, enforced by {@link #finishInline}): direct slot validation
+   * and write application, same version-failure abort, same lazily
+   * allocated deferred wake list, same D-028 collect-under-locks via
+   * {@link #collectWakes}. Returns the pending wakes (possibly {@code
+   * null} when nothing drained), or {@link #LOCKED_ABORTED} by identity on
+   * validation/write failure; never posts.
+   */
+  private List<MessageWakeup> finishInline2Locked() {
+    if (t0.version() != sv0 || t1.version() != sv1) {
+      note("stm-abort");
+      return LOCKED_ABORTED;
+    }
+    List<TVar.Watch> deferred = null;
+    int wm = writeMask;
+    if ((wm & 1) != 0) {
+      if (deferred == null && t0.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      if (!t0.applyWriteLocked(sv0, w0, deferred)) {
+        return LOCKED_ABORTED;
+      }
+    }
+    if ((wm & 2) != 0) {
+      if (deferred == null && t1.hasWatchers()) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      if (!t1.applyWriteLocked(sv1, w1, deferred)) {
+        return LOCKED_ABORTED;
+      }
+    }
+    note("stm-commit");
+    if (deferred != null && !deferred.isEmpty()) {
+      return collectWakes(deferred);
+    }
+    return null;
+  }
+
+  /**
+   * Wave 29AX cold outline shared by the inline commit paths: allocate the
+   * pending wake list and claim the drained retry wakes. Called only when
+   * a committed TVar actually drained watchers, and always under the
+   * caller's commit locks (D-028), exactly as the pre-outline inline
+   * sequences did. Never posts; the caller posts after unlock.
+   */
+  private static List<MessageWakeup> collectWakes(List<TVar.Watch> deferred) {
+    List<MessageWakeup> pending = new ArrayList<>();
+    TVar.collectRetryWakes(deferred, pending);
+    return pending;
   }
 
   /**
@@ -1832,6 +1874,13 @@ public final class StmTxn {
    * and D-028 post-commit watcher wakeups.
    */
   private Outcome finishInlineSingleCap(int n) {
+    // Wave 29AX: the W29W kill-switch body lives in
+    // finishInlineSingleCapLegacy (exact pre-outline protocol); the hot
+    // entry keeps only the post-release census shape so it stays small
+    // enough to inline into finishInline.
+    if (W29W_DISABLE) {
+      return finishInlineSingleCapLegacy(n);
+    }
     if ((n > 0 && t0.versionPlain() != sv0)
         || (n > 1 && t1.versionPlain() != sv1)
         || (n > 2 && t2.versionPlain() != sv2)
@@ -1847,16 +1896,107 @@ public final class StmTxn {
     // VERSION.setRelease (never pre-read here): a pre-release read could
     // miss a watcher registered by an off-carrier callback that invalidates
     // single-capability mid-commit, losing the wakeup. The hot no-watcher
-    // path allocates nothing. Disabled builds keep the exact Wave 33I
-    // pre-read protocol.
+    // path allocates nothing.
+    //
+    // Wave 29AX: the whole stm-contended-bank shape (2 TVars, both written)
+    // applies inline; every other mask rides applySingleCapSlots (same
+    // publication, same census, same abort) so this entry stays small
+    // enough to inline into finishInline.
+    if (n == 2 && wm == 3) {
+      List<TVar.Watch> deferred = t0.applyWriteSingleCap(sv0, w0, null, 2);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
+      }
+      deferred = t1.applyWriteSingleCap(sv1, w1, deferred, 2);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
+      }
+      if (deferred != null && !deferred.isEmpty()) {
+        postSingleCapWakes(deferred);
+      }
+      return Outcome.COMMITTED;
+    }
+    List<TVar.Watch> deferred = applySingleCapSlots(wm, Integer.bitCount(wm));
+    if (deferred == TVar.COMMIT_ABORTED) {
+      return Outcome.ABORTED;
+    }
+    if (deferred != null && !deferred.isEmpty()) {
+      postSingleCapWakes(deferred);
+    }
+    return Outcome.COMMITTED;
+  }
+
+  /**
+   * Wave 29AX cold wake-posting tail of {@link #finishInlineSingleCap}:
+   * claim the drained watches and post the wakes. Runs only when a
+   * committed TVar actually drained watchers.
+   */
+  private void postSingleCapWakes(List<TVar.Watch> deferred) {
+    List<MessageWakeup> pending = collectWakes(deferred);
+    if (!pending.isEmpty()) {
+      TVar.postRetryWakes(pending, trace);
+    }
+  }
+
+  /**
+   * Wave 29AX outlined 1/3/4-TVar (and partially-written 2-TVar)
+   * single-capability write application for {@link #finishInlineSingleCap}.
+   * Same per-slot contract as the inline bank shape (release publication,
+   * post-release census, {@link TVar#COMMIT_ABORTED} by identity on version
+   * failure, lazily allocated deferred list), in slot order.
+   */
+  private List<TVar.Watch> applySingleCapSlots(int wm, int census) {
+    List<TVar.Watch> deferred = null;
+    if ((wm & 1) != 0) {
+      deferred = t0.applyWriteSingleCap(sv0, w0, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 2) != 0) {
+      deferred = t1.applyWriteSingleCap(sv1, w1, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 4) != 0) {
+      deferred = t2.applyWriteSingleCap(sv2, w2, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 8) != 0) {
+      deferred = t3.applyWriteSingleCap(sv3, w3, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    return deferred;
+  }
+
+  /**
+   * Wave 29AX outlined W29W kill-switch body of {@link
+   * #finishInlineSingleCap}: the exact pre-outline protocol (pre-release
+   * {@code hasWatchers} probe sizing the drain list) for {@code
+   * -Dghcjvm.w29w.disable=true} A/B comparison. Production never calls it.
+   */
+  private Outcome finishInlineSingleCapLegacy(int n) {
+    if ((n > 0 && t0.versionPlain() != sv0)
+        || (n > 1 && t1.versionPlain() != sv1)
+        || (n > 2 && t2.versionPlain() != sv2)
+        || (n > 3 && t3.versionPlain() != sv3)) {
+      return Outcome.ABORTED;
+    }
+    int wm = writeMask;
+    if (wm == 0) {
+      return Outcome.COMMITTED;
+    }
     int census = Integer.bitCount(wm);
     List<TVar.Watch> deferred = null;
     if ((wm & 1) != 0) {
-      if (W29W_DISABLE) {
-        boolean watched = t0.hasWatchers();
-        if (watched && deferred == null) {
-          deferred = new ArrayList<>(Integer.bitCount(wm));
-        }
+      boolean watched = t0.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
       }
       deferred = t0.applyWriteSingleCap(sv0, w0, deferred, census);
       if (deferred == TVar.COMMIT_ABORTED) {
@@ -1864,11 +2004,9 @@ public final class StmTxn {
       }
     }
     if ((wm & 2) != 0) {
-      if (W29W_DISABLE) {
-        boolean watched = t1.hasWatchers();
-        if (watched && deferred == null) {
-          deferred = new ArrayList<>(Integer.bitCount(wm));
-        }
+      boolean watched = t1.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
       }
       deferred = t1.applyWriteSingleCap(sv1, w1, deferred, census);
       if (deferred == TVar.COMMIT_ABORTED) {
@@ -1876,11 +2014,9 @@ public final class StmTxn {
       }
     }
     if ((wm & 4) != 0) {
-      if (W29W_DISABLE) {
-        boolean watched = t2.hasWatchers();
-        if (watched && deferred == null) {
-          deferred = new ArrayList<>(Integer.bitCount(wm));
-        }
+      boolean watched = t2.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
       }
       deferred = t2.applyWriteSingleCap(sv2, w2, deferred, census);
       if (deferred == TVar.COMMIT_ABORTED) {
@@ -1888,11 +2024,9 @@ public final class StmTxn {
       }
     }
     if ((wm & 8) != 0) {
-      if (W29W_DISABLE) {
-        boolean watched = t3.hasWatchers();
-        if (watched && deferred == null) {
-          deferred = new ArrayList<>(Integer.bitCount(wm));
-        }
+      boolean watched = t3.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
       }
       deferred = t3.applyWriteSingleCap(sv3, w3, deferred, census);
       if (deferred == TVar.COMMIT_ABORTED) {
@@ -1946,8 +2080,7 @@ public final class StmTxn {
       }
       note("stm-commit");
       if (deferred != null && !deferred.isEmpty()) {
-        pending = new ArrayList<>();
-        TVar.collectRetryWakes(deferred, pending);
+        pending = collectWakes(deferred);
       }
     } finally {
       unlockAll(locked);
@@ -2266,15 +2399,20 @@ public final class StmTxn {
       if (fiber.stmWatchTokens == null || fiber.stmWatchTokens.isEmpty()) {
         return;
       }
-      List<StmWatch> copy = new ArrayList<>(fiber.stmWatchTokens);
-      fiber.stmWatchTokens.clear();
-      for (StmWatch w : copy) {
-        StmRetryGroup group = w.group;
+      // Wave 29AX: zero-alloc drain. The list is fiber-private and every
+      // callee below touches only TVar queues / group / edge state, never
+      // this list, so two indexed passes plus one clear observe exactly the
+      // snapshot-then-clear order with no ArrayList copy and no Iterator.
+      List<StmWatch> watches = fiber.stmWatchTokens;
+      int n = watches.size();
+      for (int i = 0; i < n; i++) {
+        StmRetryGroup group = watches.get(i).group;
         if (group != null) {
           group.tryCancel();
         }
       }
-      for (StmWatch w : copy) {
+      for (int i = 0; i < n; i++) {
+        StmWatch w = watches.get(i);
         w.tvar.cancelWatch(fiber, w.token);
         StmRetryGroup group = w.group;
         if (group == null) {
@@ -2284,6 +2422,7 @@ public final class StmTxn {
           w.edge.tryCancel();
         }
       }
+      watches.clear();
     }
   }
 

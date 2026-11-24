@@ -779,64 +779,21 @@ public final class MVar implements Blocker {
   private int takeSlow(Fiber f) {
     // W35B v2 (Gate-2): lean production path, mirroring putSlow — restored
     // trace-gated shape so contended -N4 takes go straight to the RtsLock
-    // loop with no extra monitor trip.
-    if (trace != StmTxn.NO_TRACE) {
-      synchronized (this) {
-        Object s = state;
-        if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
-          f.r[0] = decode(s);
-          f.r[1] = null;
-          note("mvar-take");
-          return Abi.CONTINUE;
-        }
-      }
+    // loop with no extra monitor trip. Wave 29AX: the EMPTY and Contended
+    // arms live in takeSlowEmpty/takeSlowContended (same lock nesting, same
+    // order, same traces) so this hot loop stays small enough to inline.
+    if (trace != StmTxn.NO_TRACE && takeSlowTracedPreclaim(f)) {
+      return Abi.CONTINUE;
     }
     synchronized (RtsLock.LOCK) {
       synchronized (this) {
         for (;;) {
           Object s = state;
           if (s == EMPTY) {
-            ensureContendedLocked();
-            Object cur = state;
-            if (cur instanceof Contended cc && cc.full) {
-              // A lock-free put won the race after our read: take it.
-              Object raw = decode(cc.val);
-              cc.val = null;
-              cc.full = false;
-              f.r[0] = raw;
-              f.r[1] = null;
-              note("mvar-take");
-              maybeUninstallLocked(cc);
-              return Abi.CONTINUE;
-            }
-            if (cur == EMPTY || cur instanceof Contended) {
-              if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-                f.next = MVarPutResume.takeFrame();
-                f.r[0] = null;
-                f.r[1] = this;
-              }
-              return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
-            }
-            continue;
+            return takeSlowEmpty(f);
           }
           if (s instanceof Contended c) {
-            if (!c.full) {
-              if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
-                f.next = MVarPutResume.takeFrame();
-                f.r[0] = null;
-                f.r[1] = this;
-              }
-              return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
-            }
-            Object raw = decode(c.val);
-            c.val = null;
-            c.full = false;
-            f.r[0] = raw;
-            f.r[1] = null;
-            note("mvar-take");
-            wakePutterLocked(c);
-            maybeUninstallLocked(c);
-            return Abi.CONTINUE;
+            return takeSlowContended(f, c);
           }
           // Flat FULL: claim it (a concurrent lock-free take may win first).
           if (STATE.compareAndSet(this, s, EMPTY)) {
@@ -848,6 +805,86 @@ public final class MVar implements Blocker {
         }
       }
     }
+  }
+
+  /**
+   * Wave 29AX outlined traced take pre-claim for {@link #takeSlow}
+   * (test/observed cells only). Same monitor-only claim as the pre-outline
+   * block; true when it completed the take.
+   */
+  private boolean takeSlowTracedPreclaim(Fiber f) {
+    synchronized (this) {
+      Object s = state;
+      if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
+        f.r[0] = decode(s);
+        f.r[1] = null;
+        note("mvar-take");
+        return true;
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Wave 29AX outlined EMPTY arm of {@link #takeSlow}. Caller holds {@link
+   * RtsLock#LOCK} and the per-{@code MVar} monitor; the exact
+   * re-check/take/park sequence runs under the same nesting. The internal
+   * retry preserves the pre-outline {@code continue} on a flat FULL
+   * observation (re-ensure wraps it into a full episode and takes).
+   */
+  private int takeSlowEmpty(Fiber f) {
+    for (;;) {
+      ensureContendedLocked();
+      Object cur = state;
+      if (cur instanceof Contended cc && cc.full) {
+        // A lock-free put won the race after our read: take it.
+        Object raw = decode(cc.val);
+        cc.val = null;
+        cc.full = false;
+        f.r[0] = raw;
+        f.r[1] = null;
+        note("mvar-take");
+        maybeUninstallLocked(cc);
+        return Abi.CONTINUE;
+      }
+      if (cur == EMPTY || cur instanceof Contended) {
+        return parkTakeLocked(f);
+      }
+    }
+  }
+
+  /**
+   * Wave 29AX outlined Contended arm of {@link #takeSlow}. Caller holds
+   * {@link RtsLock#LOCK} and the per-{@code MVar} monitor with {@code state
+   * == c}; the exact take-hit/park sequence runs under the same nesting.
+   */
+  private int takeSlowContended(Fiber f, Contended c) {
+    if (!c.full) {
+      return parkTakeLocked(f);
+    }
+    Object raw = decode(c.val);
+    c.val = null;
+    c.full = false;
+    f.r[0] = raw;
+    f.r[1] = null;
+    note("mvar-take");
+    wakePutterLocked(c);
+    maybeUninstallLocked(c);
+    return Abi.CONTINUE;
+  }
+
+  /**
+   * Wave 29AX shared take-park with the generated return-frame install
+   * (both {@link #takeSlow} park sites). Caller holds {@link RtsLock#LOCK}
+   * and the per-{@code MVar} monitor.
+   */
+  private int parkTakeLocked(Fiber f) {
+    if (f.next == ContinueResume.frame() && hasGeneratedReturnFrame(f)) {
+      f.next = MVarPutResume.takeFrame();
+      f.r[0] = null;
+      f.r[1] = this;
+    }
+    return parkLocked(f, KIND_TAKE, false, "mvar-block-take");
   }
 
   // -------------------------------------------- W10-6 synchronous fast paths
@@ -1136,12 +1173,9 @@ public final class MVar implements Blocker {
 
   private Object tryTakeSyncSlow() {
     if (trace != StmTxn.NO_TRACE) {
-      synchronized (this) {
-        Object s = state;
-        if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
-          note("mvar-take");
-          return decode(s);
-        }
+      Object claimed = tryTakeSyncSlowTraced();
+      if (claimed != FAST_MISS) {
+        return claimed;
       }
     }
     if (takeParkHinted()) {
@@ -1175,6 +1209,24 @@ public final class MVar implements Blocker {
           }
         }
       }
+    }
+  }
+
+  /**
+   * Wave 29AX outlined traced take pre-claim for {@link #tryTakeSyncSlow}
+   * (test/observed cells only). Same monitor-only claim as the pre-outline
+   * block; a completed take returns the payload, anything else returns
+   * {@link #FAST_MISS} so the caller falls through to the locked path. The
+   * sentinel is safe: it is never stored in the cell word.
+   */
+  private Object tryTakeSyncSlowTraced() {
+    synchronized (this) {
+      Object s = state;
+      if (s != EMPTY && !(s instanceof Contended) && STATE.compareAndSet(this, s, EMPTY)) {
+        note("mvar-take");
+        return decode(s);
+      }
+      return FAST_MISS;
     }
   }
 
