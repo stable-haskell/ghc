@@ -193,6 +193,19 @@ check-perf-dashboard-audit: ## Verify periodic (100-commit) perf dashboard anoma
 	@$(PYTHON) scripts/audit_perf_dashboard.py --check
 	@$(PYTHON) -m unittest tests.bench.test_audit_perf_dashboard -v
 
+.PHONY: check-canonical-multibackend
+check-canonical-multibackend: ## Verify Track F canonical multi-backend coverage (shared-oracle cells per backend, Haskell check + canonicalizer tests)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/canonical-mb-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	  -package base -package containers -package directory -package filepath \
+	  -inative-hs/canonical-multibackend \
+	  -main-is Main native-hs/canonical-multibackend/CanonicalMultibackendCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-mb-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-check"; \
+	"$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-check" --root .
+	@$(PYTHON) -m unittest tests.bench.test_canonical_multibackend -v
+
 primops-check: ## Primop table regen/mapping gates (W0.5)
 	@$(PYTHON) -m unittest discover -s tests/primops -v && \
 	  $(PYTHON) scripts/check_primops.py
