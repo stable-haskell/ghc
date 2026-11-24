@@ -23,11 +23,68 @@ public final class CatchFrame extends Code {
   private CatchFrame() {}
 
   /**
+   * Wave 29AY: startup freeze for the decoupled fast-runtime gate. An
+   * explicit {@code -Dghcjvm.fastRuntime=true} freezes the inline grant
+   * with zero property lookup (the old Wave 30C shape); a startup {@code
+   * -Dghcjvm.allowUserFfi=true} freezes it too, preserving the
+   * long-standing class-load-under-harness behavior the Wave 35A suite
+   * relies on (its first leg arms the FFI flag live before this class
+   * loads, which used to freeze {@code ALLOW_FFI_GRANTED} for the rest of
+   * the JVM). Any other startup state falls through to the live read in
+   * {@link #isFastRuntime}. The freeze is a startup snapshot for harness
+   * compatibility; live verdicts below never consult the FFI flag's value.
+   */
+  private static final boolean FAST_RUNTIME_STARTUP_ON =
+      "true".equalsIgnoreCase(System.getProperty("ghcjvm.fastRuntime"))
+          || "true".equalsIgnoreCase(System.getProperty("ghcjvm.allowUserFfi"));
+
+  /**
+   * Wave 29AY: fast-runtime gate for the inline {@code catch#} paths,
+   * decoupled from the {@code ghcjvm.allowUserFfi} FFI capability gate.
+   * {@code allowUserFfi} gates user-FFI permission ONLY (Loader/FFI
+   * admission and the cold dispatcher legs below keep reading it alone via
+   * {@link #isFastOrAllowUserFfi}); it is never a slow/debug-runtime
+   * toggle and is never consulted here, so flipping it can neither enable
+   * nor disable a fast path. The inline paths (the {@code pop*Inline}
+   * returns and the {@code tryUnwindSyncRaise*Inline} sync-raise commits)
+   * go fast whenever {@code -Dghcjvm.fastRuntime} is unset-but-profiled or
+   * {@code "true"}: an explicit {@code -Dghcjvm.fastRuntime=false} disables
+   * them, and a both-unset JVM (plain dev/test launch with no profile
+   * flags) keeps the legacy slow default so suites pinning the old default
+   * stay green. Concretely: {@code --profile pure} ({@code
+   * -Dghcjvm.allowUserFfi=false} passed explicitly, no fastRuntime flag)
+   * runs the inline paths; {@code --profile native} and explicit {@code
+   * -Dghcjvm.fastRuntime=true} do too. A startup grant freezes above
+   * with zero property lookup; otherwise live reads per guard honor
+   * mid-JVM toggles at the same cost as the old {@link
+   * Scheduler#isAllowUserFfi} fallback it replaces on these paths. Note
+   * the live rule tests only the FFI flag's <em>presence</em> (an explicit
+   * profile was passed), never its value.
+   * {@code f.checking} stays a call-site conjunct, never folded in here.
+   */
+  static boolean isFastRuntime() {
+    if (FAST_RUNTIME_STARTUP_ON) {
+      return true;
+    }
+    String fastRuntime = System.getProperty("ghcjvm.fastRuntime");
+    if (fastRuntime != null) {
+      return !"false".equalsIgnoreCase(fastRuntime);
+    }
+    // fastRuntime unset: any explicit profile flag (pure or native) opts
+    // into the fast runtime; both-unset keeps the legacy slow default.
+    return System.getProperty("ghcjvm.allowUserFfi") != null;
+  }
+
+  /**
    * Wave 30C: folded once at class load from the startup-time flag. When the
    * packaged/fast runtime is on, every {@code catch#} unwind level skips
    * the per-level {@code System.getProperty} map lookup; otherwise this is
    * false and {@link #isFastOrAllowUserFfi} delegates purely to {@link
    * Scheduler#isAllowUserFfi}, preserving mid-JVM property toggles.
+   *
+   * <p>Wave 29AY: this stays the FFI-permission snapshot ONLY (cold
+   * dispatcher legs and handler installs below). The inline fast paths
+   * above gate on {@link #isFastRuntime} instead.
    */
   private static final boolean FAST_GRANTED = Boolean.getBoolean("ghcjvm.fastRuntime");
 
@@ -165,6 +222,73 @@ public final class CatchFrame extends Code {
     return COMPILED_LAZY_WIDE;
   }
 
+  /*
+   * Wave 29AY (P1): nested-mask tag bits for the lazy packed words.
+   *
+   * <p>When codegen can prove a {@code mask#} region is strictly nested
+   * inside a lazy {@code catch#} (no intervening guard observes the mask),
+   * it may skip the {@link MaskFrame} push and fold the nested mask into the
+   * catch frame's already-reserved packed word instead: bit 30 records that a
+   * mask was folded, bit 31 records an uninterruptible (vs interruptible)
+   * nested value. Bits 30–31 are free in BOTH lazy geometries (narrow uses
+   * bits 8–15 for the free count; wide uses bits 8–29 for
+   * refCount/wordCount/laneMask — the deep-dive's suggested bits 16–17 would
+   * collide with the wide word count, so 30–31 carry the fold). The low byte
+   * stays the pre-catch saved mask, restored on the folded paths below.
+   *
+   * <p>Staged scope: no emitter sets these bits yet (emission is unchanged,
+   * so every existing census still observes unfused {@code MaskFrame}
+   * pushes); the helpers below plus {@link MaskFrame#finishNestedInline}
+   * are the fail-closed mechanism, proven by {@code
+   * Wave29AYCatchMaskFoldAndFastRuntimeCheck}. Emitters staged later must
+   * set these bits ONLY on the lazy geometries until the {@code COMPILED}
+   * unwind legs learn the restore (their current unconditional discard is
+   * correct exactly because a {@code MaskFrame} always exists there today).
+   */
+  /** Wave 29AY (P1): tag bit marking a folded nested mask in a lazy packed word. */
+  public static final int NESTED_MASK_ACTIVE_BIT = 1 << 30;
+  /** Wave 29AY (P1): tag bit marking the folded mask uninterruptible (vs interruptible). */
+  public static final int NESTED_MASK_UNINTERRUPTIBLE_BIT = 1 << 31;
+
+  /** Packs a statically-nested mask into a lazy catch packed word (P1). */
+  public static int withNestedMask(int packedWord, int nestedMask) {
+    if (nestedMask != Abi.MASKED_INTERRUPTIBLE && nestedMask != Abi.MASKED_UNINTERRUPTIBLE) {
+      return packedWord;
+    }
+    int out = packedWord | NESTED_MASK_ACTIVE_BIT;
+    if (nestedMask == Abi.MASKED_UNINTERRUPTIBLE) {
+      out |= NESTED_MASK_UNINTERRUPTIBLE_BIT;
+    }
+    return out;
+  }
+
+  /** True when the lazy packed word carries a folded nested mask (P1). */
+  public static boolean hasNestedMask(long packedWord) {
+    return (packedWord & NESTED_MASK_ACTIVE_BIT) != 0;
+  }
+
+  /** The folded nested mask value (P1); only meaningful when {@link #hasNestedMask}. */
+  public static int nestedMaskValue(long packedWord) {
+    return (packedWord & NESTED_MASK_UNINTERRUPTIBLE_BIT) != 0
+        ? Abi.MASKED_UNINTERRUPTIBLE
+        : Abi.MASKED_INTERRUPTIBLE;
+  }
+
+  /**
+   * P1 folded-mask restore for lazy catch pops (raise paths). When the
+   * popped packed word carries a folded nested mask, no {@link MaskFrame}
+   * was pushed for it, so nothing on the unwind restored the pre-catch
+   * mask: restore it from the word's low byte (the capture-time saved
+   * mask) before the caller's raise-context transition. When no mask was
+   * folded this is a single predictable-not-taken branch (today's
+   * unconditional-discard behavior, bit for bit).
+   */
+  static void restoreNestedMaskIfFolded(Fiber f, long packedWord) {
+    if (hasNestedMask(packedWord)) {
+      f.mask = ((int) packedWord) & 0xFF;
+    }
+  }
+
   /**
    * Exact catch identity: the direct frame, the compiled frame, or either
    * lazy-handler compiled frame, nothing else. Async unwind delegates any of
@@ -262,7 +386,11 @@ public final class CatchFrame extends Code {
     if (!f.reserve(1, 5)) {
       return false;
     }
-    f.pushW((savedMask & 0xFF) | (freeCount << 8));
+    // Wave 29AY (P1): an explicitly folded nested mask (see {@link
+    // #withNestedMask}) rides through in bits 30-31; ordinary callers pass
+    // a small Abi mask so this preserves their word bit for bit.
+    f.pushW((savedMask & 0xFF) | (freeCount << 8)
+        | (savedMask & (NESTED_MASK_ACTIVE_BIT | NESTED_MASK_UNINTERRUPTIBLE_BIT)));
     int p = f.rsp;
     Object[] rs = f.rs;
     rs[p] = c0;
@@ -320,8 +448,12 @@ public final class CatchFrame extends Code {
     if (!f.reserve(3, 7)) {
       return false;
     }
+    // Wave 29AY (P1): an explicitly folded nested mask (see {@link
+    // #withNestedMask}) rides through in bits 30-31; ordinary callers pass
+    // counts plus a small Abi mask so this preserves their word bit for bit.
     int normalized =
-        (packedMask & 0xFF) | (refCount << 8) | (wordCount << 16) | ((laneMask & 0x3F) << 24);
+        (packedMask & 0xFF) | (refCount << 8) | (wordCount << 16) | ((laneMask & 0x3F) << 24)
+            | (packedMask & (NESTED_MASK_ACTIVE_BIT | NESTED_MASK_UNINTERRUPTIBLE_BIT));
     f.pushW(normalized);
     f.pushW(w0);
     f.pushW(w1);
@@ -405,7 +537,9 @@ public final class CatchFrame extends Code {
       f.fuel = 0L;
       return false;
     }
-    return isFastOrAllowUserFfi()
+    // Wave 29AY: decoupled fast-runtime gate (NOT the FFI snapshot): the
+    // pop stays inline under --profile pure.
+    return isFastRuntime()
         && !f.checking
         && --f.fuel > 0;
   }
@@ -449,7 +583,9 @@ public final class CatchFrame extends Code {
       f.fuel = 0L;
       return false;
     }
-    return isFastOrAllowUserFfi()
+    // Wave 29AY: decoupled fast-runtime gate (NOT the FFI snapshot): the
+    // pop stays inline under --profile pure.
+    return isFastRuntime()
         && !f.checking
         && --f.fuel > 0;
   }
@@ -498,7 +634,9 @@ public final class CatchFrame extends Code {
       f.fuel = 0L;
       return false;
     }
-    return isFastOrAllowUserFfi()
+    // Wave 29AY: decoupled fast-runtime gate (NOT the FFI snapshot): the
+    // pop stays inline under --profile pure.
+    return isFastRuntime()
         && !f.checking
         && --f.fuel > 0;
   }
@@ -512,8 +650,9 @@ public final class CatchFrame extends Code {
    * <p>Returns the signed mask depth for {@code MaskFrame.finishInline} on
    * success, {@link Integer#MIN_VALUE} with zero mutation on decline. Success
    * requires ALL of:
-   * {@link #isFastOrAllowUserFfi()}, no checking, no in-flight async
-   * delivery, a clean poll word, no queued async work, {@code fuel > 1}, a
+   * {@link #isFastRuntime()} (Wave 29AY: decoupled from the FFI snapshot),
+   * no checking, no in-flight async delivery, a clean poll word, no queued
+   * async work, {@code fuel > 1}, a
    * raised exception that is neither {@code STM_RETRY} ({@code retry#}
    * propagates past {@code catch#}, W1.4) nor {@code STACK_OVERFLOW} (which
    * keeps the full {@code Compiled.unwind} fault-clearing path), the
@@ -557,10 +696,11 @@ public final class CatchFrame extends Code {
    * non-negative).
    */
   public static int tryUnwindSyncRaiseInline(Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
-    // Wave 35A: cheapest pure-field guards first; the FFI gate (a live
-    // property read when neither startup flag granted it) runs only after
-    // the free rejections. No mutation happens in any guard, so the order
-    // is verdict-identical to the old gate-first shape.
+    // Wave 35A: cheapest pure-field guards first; the fast-runtime gate (a
+    // live property read unless startup froze it on) runs only after the
+    // free rejections. No mutation happens in any guard, so the order is
+    // verdict-identical to the old gate-first shape. Wave 29AY: the
+    // decoupled fast-runtime gate (NOT the FFI snapshot).
     if (f.checking || f.deliveringAsync) {
       return Integer.MIN_VALUE;
     }
@@ -572,7 +712,7 @@ public final class CatchFrame extends Code {
         || f.fuel <= 1) {
       return Integer.MIN_VALUE;
     }
-    if (!isFastOrAllowUserFfi()) {
+    if (!isFastRuntime()) {
       return Integer.MIN_VALUE;
     }
     HsException raised = f.raised;
@@ -815,11 +955,23 @@ public final class CatchFrame extends Code {
    * site invokes its {@code b<handler>$direct} worker with the live capture
    * locals — zero {@code Pap} allocated.
    *
-   * <p>Anything else — frames above the catch, a cross-segment catch, a word
-   * underflow, a non-lazy geometry, a disallowed raise tag — declines, and
-   * the dispatcher unwinds frame by frame through the lazy {@link
+   * <p>Anything else — a non-lazy geometry above the catch, a cross-segment
+   * catch, a word underflow, a disallowed raise tag, or an above-run that is
+   * not ONLY {@link MaskFrame} restores, {@link ThunkUpdate} frames, or
+   * default-{@link Code#unwind} frames (or is longer than 64 refs) — declines,
+   * and the dispatcher unwinds frame by frame through the lazy {@link
    * Compiled#unwind} leg instead (which materializes the handler {@code Pap}
    * exactly once on that cold path).
+   *
+   * <p>Wave 29AY: the {@code above ∉ {-1, 0}} fallthrough runs the bounded
+   * {@code <= 64}-ref {@code ScanSlow} leg ({@link
+   * #tryUnwindSyncRaiseLazy2ScanSlow}), mirroring {@link
+   * #tryUnwindSyncRaiseScanSlow} for the 5-slot lazy geometry: the verify
+   * pass mutates nothing, and the commit unwinds every above frame with its
+   * exact dispatcher effect, pops the lazy catch without materializing a
+   * handler {@code Pap}, and returns inline to the generated {@code
+   * b<handler>$direct} worker. The entry itself stays small so C2 keeps
+   * inlining the {@code above == 0} / {@code above == -1} fast shapes.
    */
   public static int tryUnwindSyncRaiseLazy2Inline(
       Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
@@ -831,7 +983,8 @@ public final class CatchFrame extends Code {
         || f.fuel <= 1) {
       return Integer.MIN_VALUE;
     }
-    if (!isFastOrAllowUserFfi()) {
+    // Wave 29AY: decoupled fast-runtime gate (NOT the FFI snapshot).
+    if (!isFastRuntime()) {
       return Integer.MIN_VALUE;
     }
     HsException raised = f.raised;
@@ -848,7 +1001,9 @@ public final class CatchFrame extends Code {
     if (above == 0) {
       return tryUnwindSyncRaiseLazyAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
     }
-    return Integer.MIN_VALUE;
+    // Wave 29AY: bounded ScanSlow leg for any other non-empty above-run
+    // (outlined to protect this entry's inline budget).
+    return tryUnwindSyncRaiseLazy2ScanSlow(f, expectedPopCatch, expectedDepthRefs, raised, above);
   }
 
   /**
@@ -888,7 +1043,8 @@ public final class CatchFrame extends Code {
     rsFast[base + 2] = null;
     rsFast[base + 3] = null;
     f.rsp = base;
-    f.popW(); // packed word: storage only, never the handler mask.
+    long packedPost = f.popW(); // packed word: storage only, never the handler mask.
+    restoreNestedMaskIfFolded(f, packedPost);
     f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
     return finishRaiseInline(f, raised);
   }
@@ -928,7 +1084,149 @@ public final class CatchFrame extends Code {
     rsAbove0[base0 + 4] = null;
     f.rsp = base0;
     f.truncateCausalToRsp(f.committedR + base0);
-    f.popW(); // packed word: storage only, never the handler mask.
+    long packed0 = f.popW(); // packed word: storage only, never the handler mask.
+    restoreNestedMaskIfFolded(f, packed0);
+    f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
+    return finishRaiseInline(f, raised);
+  }
+
+  /**
+   * Wave 29AY: shared commit-drive for the lazy {@code ScanSlow} legs ({@link
+   * #tryUnwindSyncRaiseLazy2ScanSlow} and {@link
+   * #tryUnwindSyncRaiseLazyWideScanSlow}). Unwinds every frame strictly above
+   * {@code expectedDepthRefs} with its exact {@code Dispatcher.unwindRaise}
+   * effect — inline {@code popR}/{@code popW} mask restore for {@link
+   * MaskFrame}, the exact {@link ThunkUpdate#unwind} blackhole settlement for
+   * {@link ThunkUpdate} (INV-RTS-004, INV-HEAP-002), {@link Fiber#popFrame}
+   * otherwise — exactly like {@link #tryUnwindSyncRaiseScanSlow}. The caller
+   * has already verified the run (zero mutation before this point); a frame
+   * that no longer matches trips loud instead of silently double-settling the
+   * blackhole or leaking a restore (the existing compiled-leg pattern).
+   */
+  private static void unwindAboveCatchFramesSlow(Fiber f, int expectedDepthRefs) {
+    Info maskFrame = MaskFrame.frame();
+    Info updateFrame = ThunkUpdate.frame();
+    while (f.stackDepthRefs() > expectedDepthRefs) {
+      Info top = f.topInfo();
+      if (top == maskFrame) {
+        f.popR();
+        f.mask = (int) f.popW();
+      } else if (top == updateFrame) {
+        // Exact ThunkUpdate.unwind effect (blackhole publishRaise, or revert
+        // on STACK_OVERFLOW/SPACE_LEAK/null raise). deliveringAsync was clear
+        // at entry and nothing on this path arms it; re-check so a
+        // concurrent arm trips loud instead of silently double-settling.
+        if (f.deliveringAsync) {
+          throw new IllegalStateException("tryCatchSyncRaiseInline: async armed mid-commit");
+        }
+        int st = top.code.unwind(f);
+        if (st != Abi.RAISE) {
+          throw new IllegalStateException("tryCatchSyncRaiseInline: update unwind returned " + st);
+        }
+      } else if (top.code != null && top.code.defaultUnwind) {
+        f.popFrame(top);
+      } else {
+        throw new IllegalStateException("tryCatchSyncRaiseInline: stack changed after scan");
+      }
+    }
+  }
+
+  /**
+   * Wave 29AY: bounded above-catch scan + commit for {@link
+   * #tryUnwindSyncRaiseLazy2Inline}, mirroring {@link
+   * #tryUnwindSyncRaiseScanSlow} for the 5-slot {@link
+   * #COMPILED_LAZY_HANDLER} geometry (pop-catch + lazy Info + handler entry
+   * + 2 captures + packed word). Outlined so the entry keeps its HotSpot
+   * {@code FreqInlineSize} inline budget.
+   *
+   * <p>Zero mutation before the verdict: every frame in the {@code 0 < above
+   * <= 64} ref span above {@code expectedPopCatch} must be a {@link
+   * MaskFrame} restore, a {@link ThunkUpdate} frame, or a default-{@link
+   * Code#unwind} frame. On success the above frames unwind exactly like
+   * {@code Dispatcher.unwindRaise}, then the fused lazy catch pops exactly
+   * like {@link #tryUnwindSyncRaiseLazyAboveZero} (the exception lands in
+   * {@code r[0]} via the shared {@link #finishRaiseInline} tail, and the
+   * {@code catch#} site invokes its {@code b<handler>$direct} worker with
+   * the live capture locals — zero {@code Pap} allocated).
+   */
+  private static int tryUnwindSyncRaiseLazy2ScanSlow(
+      Fiber f, Info expectedPopCatch, int expectedDepthRefs, HsException raised, int above) {
+    // Same streamlined above == 0 shape as the compiled ScanSlow path (its
+    // loop would run zero times); lives here so the entry keeps its budget.
+    if (above == 0) {
+      return tryUnwindSyncRaiseLazyAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
+    }
+    Info maskFrame = MaskFrame.frame();
+    if (above < 0 || above > 64) {
+      return Integer.MIN_VALUE;
+    }
+    int localCatch = expectedDepthRefs - f.committedR;
+    if (localCatch < 5 || localCatch > f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    Object[] rsView = f.rs;
+    if (rsView == null || rsView.length < f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    if (rsView[localCatch - 1] != expectedPopCatch
+        || rsView[localCatch - 2] != COMPILED_LAZY_HANDLER) {
+      return Integer.MIN_VALUE;
+    }
+    if (!(rsView[localCatch - 3] instanceof Info)) {
+      return Integer.MIN_VALUE;
+    }
+    int maskRefs = maskFrame.refSlots;
+    int maskWords = maskFrame.wordSlots;
+    Info updateFrame = ThunkUpdate.frame();
+    int updateRefs = updateFrame.refSlots;
+    int updateWords = updateFrame.wordSlots;
+    int idx = f.rsp - 1;
+    int remaining = above;
+    int wordsAbove = 0;
+    while (remaining > 0) {
+      if (idx < localCatch || idx < 0) {
+        return Integer.MIN_VALUE;
+      }
+      if (!(rsView[idx] instanceof Info cur)) {
+        return Integer.MIN_VALUE;
+      }
+      if (cur == maskFrame) {
+        idx -= 1 + maskRefs;
+        remaining -= 1 + maskRefs;
+        wordsAbove += maskWords;
+      } else if (cur == updateFrame) {
+        idx -= 1 + updateRefs;
+        remaining -= 1 + updateRefs;
+        wordsAbove += updateWords;
+      } else if (cur.code != null && cur.code.defaultUnwind) {
+        int refs = cur.refSlots;
+        int words = cur.wordSlots;
+        if (refs < 0 || words < 0) {
+          return Integer.MIN_VALUE;
+        }
+        idx -= 1 + refs;
+        remaining -= 1 + refs;
+        wordsAbove += words;
+      } else {
+        return Integer.MIN_VALUE;
+      }
+    }
+    // Word floor uses the total word depth (banks spill independently);
+    // the commit pops via Fiber.popW, which crosses segments.
+    if (idx != localCatch - 1 || wordsAbove < 0
+        || f.stackDepthWords() < wordsAbove + 1) {
+      return Integer.MIN_VALUE;
+    }
+    // Geometry verified with zero mutation; commit exactly like
+    // Dispatcher.unwindRaise, then the fused lazy catch.
+    unwindAboveCatchFramesSlow(f, expectedDepthRefs);
+    f.popR(); // expectedPopCatch
+    f.popR(); // COMPILED_LAZY_HANDLER
+    f.popR(); // handler entry (bypassed: the catch# site applies the $direct worker)
+    f.popR(); // c1 capture (reloaded from the catch# site's own local)
+    f.popR(); // c0 capture (reloaded from the catch# site's own local)
+    long packed = f.popW(); // packed word: storage only, never the handler mask.
+    restoreNestedMaskIfFolded(f, packed);
     f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
     return finishRaiseInline(f, raised);
   }
@@ -940,15 +1238,20 @@ public final class CatchFrame extends Code {
    * Integer#MIN_VALUE} with zero mutation on decline.
    *
    * <p>Success requires the exact {@link #tryUnwindSyncRaiseInline} guards
-   * plus the wide geometry: either the post-{@code unwindRangeFast} shape
-   * (wide frame on top, {@code above == -1}) or the empty-above shape ({@code
-   * above == 0}, the direct-worker raise with nothing pushed over the fused
-   * catch). The packed word's low byte restores nothing (the saved mask is
-   * capture-time storage, discarded like the compiled word); the counts ride
-   * out in the discarded captures. The exception lands in {@code r[0]} via
-   * the shared {@link #finishRaiseInline} tail, and the {@code catch#} site
-   * invokes its {@code b<handler>$direct} worker with the live capture
-   * locals — zero {@code Pap} allocated.
+   * plus the wide geometry: the post-{@code unwindRangeFast} shape (wide
+   * frame on top, {@code above == -1}), the empty-above shape ({@code above
+   * == 0}, the direct-worker raise with nothing pushed over the fused
+   * catch), or — Wave 29AY — a bounded {@code 0 < above <= 64} ref run of
+   * ONLY {@link MaskFrame} restores, {@link ThunkUpdate} frames, or
+   * default-{@link Code#unwind} frames ({@link
+   * #tryUnwindSyncRaiseLazyWideScanSlow}). The packed word's low byte
+   * restores nothing on the unfused shape (the saved mask is capture-time
+   * storage, discarded like the compiled word); the counts ride out in the
+   * discarded captures. The exception lands in {@code r[0]} via the shared
+   * {@link #finishRaiseInline} tail, and the {@code catch#} site invokes
+   * its {@code b<handler>$direct} worker with the live capture locals —
+   * zero {@code Pap} allocated. The entry itself stays small so C2 keeps
+   * inlining the {@code above == 0} / {@code above == -1} fast shapes.
    */
   public static int tryUnwindSyncRaiseLazyWideInline(
       Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
@@ -960,7 +1263,8 @@ public final class CatchFrame extends Code {
         || f.fuel <= 1) {
       return Integer.MIN_VALUE;
     }
-    if (!isFastOrAllowUserFfi()) {
+    // Wave 29AY: decoupled fast-runtime gate (NOT the FFI snapshot).
+    if (!isFastRuntime()) {
       return Integer.MIN_VALUE;
     }
     HsException raised = f.raised;
@@ -977,7 +1281,10 @@ public final class CatchFrame extends Code {
     if (above == 0) {
       return tryUnwindSyncRaiseLazyWideAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
     }
-    return Integer.MIN_VALUE;
+    // Wave 29AY: bounded ScanSlow leg for any other non-empty above-run
+    // (outlined to protect this entry's inline budget).
+    return tryUnwindSyncRaiseLazyWideScanSlow(
+        f, expectedPopCatch, expectedDepthRefs, raised, above);
   }
 
   /**
@@ -1021,7 +1328,8 @@ public final class CatchFrame extends Code {
     f.rsp = base;
     f.popW(); // w1 lane: storage only, never the handler mask.
     f.popW(); // w0 lane: storage only, never the handler mask.
-    f.popW(); // packed word: storage only, never the handler mask.
+    long packedFast = f.popW(); // packed word: storage only, never the handler mask.
+    restoreNestedMaskIfFolded(f, packedFast);
     f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
     return finishRaiseInline(f, raised);
   }
@@ -1066,7 +1374,113 @@ public final class CatchFrame extends Code {
     f.truncateCausalToRsp(f.committedR + base0);
     f.popW(); // w1 lane: storage only, never the handler mask.
     f.popW(); // w0 lane: storage only, never the handler mask.
-    f.popW(); // packed word: storage only, never the handler mask.
+    long packedWide = f.popW(); // packed word: storage only, never the handler mask.
+    restoreNestedMaskIfFolded(f, packedWide);
+    f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
+    return finishRaiseInline(f, raised);
+  }
+
+  /**
+   * Wave 29AY: bounded above-catch scan + commit for {@link
+   * #tryUnwindSyncRaiseLazyWideInline}, mirroring {@link
+   * #tryUnwindSyncRaiseScanSlow} for the 7-ref/3-word {@link
+   * #COMPILED_LAZY_WIDE} geometry (pop-catch + wide Info + handler entry +
+   * 4 captures + packed/word lanes). Outlined so the entry keeps its
+   * HotSpot {@code FreqInlineSize} inline budget.
+   *
+   * <p>Zero mutation before the verdict: every frame in the {@code 0 < above
+   * <= 64} ref span above {@code expectedPopCatch} must be a {@link
+   * MaskFrame} restore, a {@link ThunkUpdate} frame, or a default-{@link
+   * Code#unwind} frame. On success the above frames unwind exactly like
+   * {@code Dispatcher.unwindRaise}, then the fused wide catch pops exactly
+   * like {@link #tryUnwindSyncRaiseLazyWideAboveZero} (the exception lands
+   * in {@code r[0]} via the shared {@link #finishRaiseInline} tail, and the
+   * {@code catch#} site invokes its {@code b<handler>$direct} worker with
+   * the live capture locals — zero {@code Pap} allocated).
+   */
+  private static int tryUnwindSyncRaiseLazyWideScanSlow(
+      Fiber f, Info expectedPopCatch, int expectedDepthRefs, HsException raised, int above) {
+    // Same streamlined above == 0 shape as the compiled ScanSlow path (its
+    // loop would run zero times); lives here so the entry keeps its budget.
+    if (above == 0) {
+      return tryUnwindSyncRaiseLazyWideAboveZero(f, expectedPopCatch, expectedDepthRefs, raised);
+    }
+    Info maskFrame = MaskFrame.frame();
+    if (above < 0 || above > 64) {
+      return Integer.MIN_VALUE;
+    }
+    int localCatch = expectedDepthRefs - f.committedR;
+    if (localCatch < 7 || localCatch > f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    Object[] rsView = f.rs;
+    if (rsView == null || rsView.length < f.rsp) {
+      return Integer.MIN_VALUE;
+    }
+    if (rsView[localCatch - 1] != expectedPopCatch
+        || rsView[localCatch - 2] != COMPILED_LAZY_WIDE) {
+      return Integer.MIN_VALUE;
+    }
+    if (!(rsView[localCatch - 3] instanceof Info)) {
+      return Integer.MIN_VALUE;
+    }
+    int maskRefs = maskFrame.refSlots;
+    int maskWords = maskFrame.wordSlots;
+    Info updateFrame = ThunkUpdate.frame();
+    int updateRefs = updateFrame.refSlots;
+    int updateWords = updateFrame.wordSlots;
+    int idx = f.rsp - 1;
+    int remaining = above;
+    int wordsAbove = 0;
+    while (remaining > 0) {
+      if (idx < localCatch || idx < 0) {
+        return Integer.MIN_VALUE;
+      }
+      if (!(rsView[idx] instanceof Info cur)) {
+        return Integer.MIN_VALUE;
+      }
+      if (cur == maskFrame) {
+        idx -= 1 + maskRefs;
+        remaining -= 1 + maskRefs;
+        wordsAbove += maskWords;
+      } else if (cur == updateFrame) {
+        idx -= 1 + updateRefs;
+        remaining -= 1 + updateRefs;
+        wordsAbove += updateWords;
+      } else if (cur.code != null && cur.code.defaultUnwind) {
+        int refs = cur.refSlots;
+        int words = cur.wordSlots;
+        if (refs < 0 || words < 0) {
+          return Integer.MIN_VALUE;
+        }
+        idx -= 1 + refs;
+        remaining -= 1 + refs;
+        wordsAbove += words;
+      } else {
+        return Integer.MIN_VALUE;
+      }
+    }
+    // Word floor uses the total word depth (banks spill independently);
+    // the commit pops via Fiber.popW, which crosses segments. The fused
+    // wide frame carries 3 word lanes (packed + w0 + w1).
+    if (idx != localCatch - 1 || wordsAbove < 0
+        || f.stackDepthWords() < wordsAbove + 3) {
+      return Integer.MIN_VALUE;
+    }
+    // Geometry verified with zero mutation; commit exactly like
+    // Dispatcher.unwindRaise, then the fused wide catch.
+    unwindAboveCatchFramesSlow(f, expectedDepthRefs);
+    f.popR(); // expectedPopCatch
+    f.popR(); // COMPILED_LAZY_WIDE
+    f.popR(); // handler entry (bypassed: the catch# site applies the $direct worker)
+    f.popR(); // c3 capture (reloaded from the catch# site's own local)
+    f.popR(); // c2 capture (reloaded from the catch# site's own local)
+    f.popR(); // c1 capture (reloaded from the catch# site's own local)
+    f.popR(); // c0 capture (reloaded from the catch# site's own local)
+    f.popW(); // w1 lane: storage only, never the handler mask.
+    f.popW(); // w0 lane: storage only, never the handler mask.
+    long packed = f.popW(); // packed word: storage only, never the handler mask.
+    restoreNestedMaskIfFolded(f, packed);
     f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
     return finishRaiseInline(f, raised);
   }
@@ -1476,6 +1890,9 @@ public final class CatchFrame extends Code {
         }
       }
       packed = f.popW(); // capture-time storage only, never the handler mask.
+      // Wave 29AY (P1): a folded nested mask has no MaskFrame to restore
+      // the pre-catch mask on this cold path either.
+      restoreNestedMaskIfFolded(f, packed);
       f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
       int freeCount = (int) ((packed >>> 8) & 0xFF);
       Object argument = handlerArgument(raised);
@@ -1619,6 +2036,9 @@ public final class CatchFrame extends Code {
       w1 = f.popW(); // capture-time storage only, never the handler mask.
       w0 = f.popW(); // capture-time storage only, never the handler mask.
       packed = f.popW(); // capture-time storage only, never the handler mask.
+      // Wave 29AY (P1): a folded nested mask has no MaskFrame to restore
+      // the pre-catch mask on this cold path either.
+      restoreNestedMaskIfFolded(f, packed);
       f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
       int refCount = (int) ((packed >>> 8) & 0xFF);
       int wordCount = (int) ((packed >>> 16) & 0xFF);

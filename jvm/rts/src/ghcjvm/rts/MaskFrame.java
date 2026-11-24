@@ -22,8 +22,38 @@ package ghcjvm.rts;
 public final class MaskFrame extends Code {
   private MaskFrame() {}
 
-  private static final boolean FAST_RUNTIME =
-      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
+  /**
+   * Wave 29AY: fast-runtime gate, decoupled from the {@code
+   * ghcjvm.allowUserFfi} FFI capability gate (same rule as {@link
+   * CatchFrame#isFastRuntime}: {@code allowUserFfi} is an FFI permission,
+   * never a speed toggle and never consulted here). The inline unmask path
+   * goes fast whenever {@code -Dghcjvm.fastRuntime} is unset-but-profiled
+   * or {@code "true"}: an explicit {@code -Dghcjvm.fastRuntime=false}
+   * disables it, and a both-unset JVM keeps the legacy slow default. A
+   * startup grant ({@code fastRuntime=true} or {@code allowUserFfi=true},
+   * including class-load under a live harness grant as the Wave 35A suite
+   * relies on) freezes the grant with zero property lookup, otherwise
+   * live reads per guard honor mid-JVM toggles. The live rule tests only
+   * the FFI flag's presence, never its value. {@code f.checking} stays a
+   * call-site conjunct.
+   */
+  private static final boolean FAST_RUNTIME_STARTUP_ON =
+      "true".equalsIgnoreCase(System.getProperty("ghcjvm.fastRuntime"))
+          || "true".equalsIgnoreCase(System.getProperty("ghcjvm.allowUserFfi"));
+
+  /** Wave 29AY: decoupled fast-runtime gate for the inline unmask path. */
+  private static boolean isFastRuntime() {
+    if (FAST_RUNTIME_STARTUP_ON) {
+      return true;
+    }
+    String fastRuntime = System.getProperty("ghcjvm.fastRuntime");
+    if (fastRuntime != null) {
+      return !"false".equalsIgnoreCase(fastRuntime);
+    }
+    // fastRuntime unset: any explicit profile flag (pure or native) opts
+    // into the fast runtime; both-unset keeps the legacy slow default.
+    return System.getProperty("ghcjvm.allowUserFfi") != null;
+  }
 
   private static final MaskFrame CODE = new MaskFrame();
   private static final Info FRAME = Info.block(CODE, 0, Abi.RETURN_POINT, "<mask>", 0, 0, 1, 0);
@@ -47,12 +77,20 @@ public final class MaskFrame extends Code {
    * boundary must bounce the dispatcher (zero {@code f.fuel}, return false)
    * whenever a delivery could be due, so a pending {@code throwTo} is
    * delivered at exactly this boundary (INV-RTS-002). Outlined so the hot
-   * clean-fiber path stays straight-line for C2. The short-circuit order
-   * (volatile {@code pollFlags} first, then the queued probe behind the
-   * no-async-throw switchpoint) is exactly the replaced condition.
+   * clean-fiber path stays straight-line for C2.
+   *
+   * <p>Wave 29AY (P1/P3 unmask half): the static {@code isNoAsyncThrow}
+   * speculation is tested first with a single volatile {@code pollFlags}
+   * bank load on the clean path (the switchpoint folds in the JIT, so the
+   * steady state is one static read plus one volatile read, and the virtual
+   * {@code hasPendingAsync} probe still runs only after the switchpoint
+   * falls). Verdict-identical to the replaced condition.
    */
   private static boolean hasPendingDelivery(Fiber f) {
-    return f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync());
+    if (RtsSwitchPoints.isNoAsyncThrow()) {
+      return f.pollFlags != 0;
+    }
+    return f.pollFlags != 0 || f.hasPendingAsync();
   }
 
   /**
@@ -109,7 +147,43 @@ public final class MaskFrame extends Code {
       f.fuel = 0L;
       return false;
     }
-    return FAST_RUNTIME
+    // Wave 29AY: decoupled fast-runtime gate (NOT the FFI snapshot): the
+    // unmask stays inline under --profile pure.
+    return isFastRuntime()
+        && !f.checking
+        && --f.fuel > 0;
+  }
+
+  /**
+   * Wave 29AY (P1): inline normal-path completion for a statically-folded
+   * nested mask (no {@code MaskFrame} was pushed; the nested mask rides in
+   * the enclosing lazy catch frame's packed word, see {@link
+   * CatchFrame#withNestedMask}).
+   *
+   * <p>Fail-closed with zero mutation before the verdict: {@code packedWord}
+   * must carry the fold and {@code f.mask} must still hold the folded value
+   * (any clobber — an inner restore, an intervening catch, a word spill —
+   * declines and the caller takes the dispatcher path). On success restores
+   * the pre-mask {@code f.mask} from the word's low byte and runs the exact
+   * {@link #finishInline} async/fuel verdict, so a pending {@code throwTo}
+   * is still delivered at exactly this unmask boundary (INV-RTS-002) and
+   * every semantic safe point keeps its mask on the explicit {@link Fiber}
+   * stack (INV-STACK-002/003).
+   *
+   * @param f the running fiber
+   * @param packedWord the enclosing lazy catch frame's packed word
+   * @return true when the folded mask exited inline (mask restored)
+   */
+  public static boolean finishNestedInline(Fiber f, long packedWord) {
+    if (!CatchFrame.hasNestedMask(packedWord) || f.mask != CatchFrame.nestedMaskValue(packedWord)) {
+      return false;
+    }
+    f.mask = ((int) packedWord) & 0xFF;
+    if (hasPendingDelivery(f)) {
+      f.fuel = 0L;
+      return false;
+    }
+    return isFastRuntime()
         && !f.checking
         && --f.fuel > 0;
   }

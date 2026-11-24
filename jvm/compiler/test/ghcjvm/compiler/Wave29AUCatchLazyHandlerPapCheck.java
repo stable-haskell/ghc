@@ -878,10 +878,12 @@ public final class Wave29AUCatchLazyHandlerPapCheck {
         check("w29au: " + tag + " decline", false, String.valueOf(t));
       }
     }
-    // Frames above the fused catch decline (the dispatcher unwinds them).
+    // W29AY (P2): <=64 MaskFrame/ThunkUpdate/default-unwind refs above the
+    // fused catch now unwind inline via ScanSlow; >64 refs still decline
+    // fail-closed so the dispatcher unwinds them.
     try {
       Fiber f = freshFiber(false);
-      Info popCatch = popCatchInfo("w29au-decline-above");
+      Info popCatch = popCatchInfo("w29au-scanslow-above1");
       ProbeHandler probe = new ProbeHandler(0);
       if (!CatchFrame.pushCompiledLazy2WithPop(f, probe.entry, null, null, Abi.UNMASKED,
           popCatch)) {
@@ -893,10 +895,31 @@ public final class Wave29AUCatchLazyHandlerPapCheck {
       }
       f.raised = new HsException(HsException.USER, boxVal(2));
       int sd = CatchFrame.tryUnwindSyncRaiseLazy2Inline(f, popCatch, depth);
-      check("w29au: above-frames decline", sd == Integer.MIN_VALUE && f.raised != null,
+      check("w29au: 1-mask above unwinds inline (P2 ScanSlow)",
+          sd != Integer.MIN_VALUE && f.raised == null, "sd=" + sd);
+    } catch (Throwable t) {
+      check("w29au: 1-mask above unwinds inline (P2 ScanSlow)", false, String.valueOf(t));
+    }
+    try {
+      Fiber f = freshFiber(false);
+      Info popCatch = popCatchInfo("w29au-decline-above65");
+      ProbeHandler probe = new ProbeHandler(0);
+      if (!CatchFrame.pushCompiledLazy2WithPop(f, probe.entry, null, null, Abi.UNMASKED,
+          popCatch)) {
+        throw new IllegalStateException("push: " + f.faultMessage());
+      }
+      int depth = f.stackDepthRefs();
+      for (int i = 0; i < 65; i++) {
+        if (!MaskFrame.push(f, Abi.UNMASKED)) {
+          throw new IllegalStateException("mask push " + i + ": " + f.faultMessage());
+        }
+      }
+      f.raised = new HsException(HsException.USER, boxVal(2));
+      int sd = CatchFrame.tryUnwindSyncRaiseLazy2Inline(f, popCatch, depth);
+      check("w29au: >64 above-frames decline", sd == Integer.MIN_VALUE && f.raised != null,
           "sd=" + sd);
     } catch (Throwable t) {
-      check("w29au: above-frames decline", false, String.valueOf(t));
+      check("w29au: >64 above-frames decline", false, String.valueOf(t));
     }
   }
 

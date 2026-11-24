@@ -130,9 +130,30 @@ public final class JvmDirectSupport {
    * path and falls through to the dynamic read, so unit-test harnesses
    * ({@code FAST_RUNTIME == false}) and kill switches behave exactly as
    * before.
+   *
+   * <p>Wave 29AY: {@code ghcjvm.allowUserFfi} is an FFI capability gate
+   * ONLY, never a slow/debug-runtime toggle and never consulted here.
+   * The fast runtime engages whenever {@code -Dghcjvm.fastRuntime} is
+   * unset-but-profiled or {@code "true"} and disengages on an explicit
+   * {@code -Dghcjvm.fastRuntime=false}; a both-unset JVM (plain dev/test
+   * launch with no profile flags) keeps the legacy slow default, so the
+   * dynamic per-call {@link #maxDepth()} lookup and its {@code "64"}
+   * default keep working exactly as before there. Under {@code --profile
+   * pure} ({@code -Dghcjvm.allowUserFfi=false} passed explicitly, no
+   * fastRuntime flag) speculation stays enabled and {@link #maxDepth()}
+   * stays frozen at {@link #MAX_JVM_DIRECT_DEPTH} instead of dropping to
+   * the slow per-call lookup.
    */
-  private static final boolean FAST_RUNTIME = Boolean.getBoolean("ghcjvm.allowUserFfi")
-      || Boolean.getBoolean("ghcjvm.fastRuntime");
+  private static final boolean FAST_RUNTIME = isFastRuntimeDefault();
+
+  /** Wave 29AY: frozen decoupled default (same rule as the live gates). */
+  private static boolean isFastRuntimeDefault() {
+    String fastRuntime = System.getProperty("ghcjvm.fastRuntime");
+    if (fastRuntime != null) {
+      return !"false".equalsIgnoreCase(fastRuntime);
+    }
+    return System.getProperty("ghcjvm.allowUserFfi") != null;
+  }
   private static final boolean FAST_JVM_DIRECT_ON = FAST_RUNTIME
       && Boolean.parseBoolean(System.getProperty(JVM_DIRECT_PROPERTY, "true"));
   private static final int FAST_MAX_DEPTH = (FAST_RUNTIME

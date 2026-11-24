@@ -1253,19 +1253,36 @@ public final class Wave29AWCatchLazy4AndBracketCheck {
         check("w29aw: " + tag + " decline", false, String.valueOf(t));
       }
     }
-    // Frames above the fused catch decline (the dispatcher unwinds them).
+    // W29AY (P2): <=64 MaskFrame/ThunkUpdate/default-unwind refs above the
+    // wide catch now unwind inline via ScanSlow; >64 refs still decline
+    // fail-closed so the dispatcher unwinds them.
     try {
       Fiber f = freshFiber(false);
-      Pushed p = pushWide(f, 2, 2, 0b1100, Abi.UNMASKED, "decline-above");
+      Pushed p = pushWide(f, 2, 2, 0b1100, Abi.UNMASKED, "scanslow-above1");
       if (!MaskFrame.push(f, Abi.UNMASKED)) {
         throw new IllegalStateException("mask push: " + f.faultMessage());
       }
       f.raised = new HsException(HsException.USER, boxVal(2));
       int sd = CatchFrame.tryUnwindSyncRaiseLazyWideInline(f, p.popCatch, p.depth);
-      check("w29aw: above-frames decline", sd == Integer.MIN_VALUE && f.raised != null,
+      check("w29aw: 1-mask above unwinds inline (P2 ScanSlow)",
+          sd != Integer.MIN_VALUE && f.raised == null, "sd=" + sd);
+    } catch (Throwable t) {
+      check("w29aw: 1-mask above unwinds inline (P2 ScanSlow)", false, String.valueOf(t));
+    }
+    try {
+      Fiber f = freshFiber(false);
+      Pushed p = pushWide(f, 2, 2, 0b1100, Abi.UNMASKED, "decline-above65");
+      for (int i = 0; i < 65; i++) {
+        if (!MaskFrame.push(f, Abi.UNMASKED)) {
+          throw new IllegalStateException("mask push " + i + ": " + f.faultMessage());
+        }
+      }
+      f.raised = new HsException(HsException.USER, boxVal(2));
+      int sd = CatchFrame.tryUnwindSyncRaiseLazyWideInline(f, p.popCatch, p.depth);
+      check("w29aw: >64 above-frames decline", sd == Integer.MIN_VALUE && f.raised != null,
           "sd=" + sd);
     } catch (Throwable t) {
-      check("w29aw: above-frames decline", false, String.valueOf(t));
+      check("w29aw: >64 above-frames decline", false, String.valueOf(t));
     }
   }
 
