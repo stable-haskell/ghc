@@ -2,14 +2,14 @@
 
 _Periodic anomaly & parity pass over `docs/reports/perf-history.json`: flags anything that sticks out or is off. Advisory: counts never fail ingestion; `--enforce-cadence` and `--fail-on-critical` opt into hard gates._
 
-Audited at 2026-11-24T19:41:59Z (HEAD `47e5782db4671584dc97c0cbe871720c6af22f36`). Snapshots: `51` (latest `2026-11-24-post-wave39-darwin4`).
+Audited at 2026-11-24T22:17:10Z (HEAD `f8fa6eabb832b2de4ea70b8633af81e2d2de3e40`). Snapshots: `51` (latest `2026-11-24-post-wave39-darwin4`).
 
 ## Cadence
 
 | Probe | Commits | Status |
 | --- | --- | --- |
-| Since snapshot `2026-11-24-post-wave39-darwin4` (`1f13cecec`) | 10 | `FRESH` |
-| Since last audit (`622191ce5d88aea02f8b3f302784ee0f8a01170a`) | 3 | `FRESH` |
+| Since snapshot `2026-11-24-post-wave39-darwin4` (`1f13cecec`) | 15 | `FRESH` |
+| Since last audit (`47e5782db4671584dc97c0cbe871720c6af22f36`) | 5 | `FRESH` |
 
 Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot, `DUE` = `>= 100`). `--enforce-cadence` exits non-zero when the audit is `DUE`.
 
@@ -22,14 +22,14 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 | `A3` | 12 |
 | `A4` | 1 |
 | `A5` | 19 |
-| `A6` | 13 |
-| Total | 149 |
+| `A6` | 12 |
+| Total | 148 |
 
 | Severity | Findings |
 | --- | --- |
 | `CRITICAL` | 68 |
 | `WARNING` | 74 |
-| `INFO` | 7 |
+| `INFO` | 6 |
 
 ## Findings
 
@@ -202,10 +202,6 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 - [`INFO`] bytearray-compare-copy:first-diff llvm_phaseb warm dropped 2.64x -> 0.29x (-89.2%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification
 - [`INFO`] exception-catch-unwind:cancel-O0 graalvm warm dropped 12.13x -> 3.23x (-73.4%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification
 - [`INFO`] exception-catch-unwind:cancel-O0 temurin warm dropped 11.47x -> 3.24x (-71.7%) vs 2026-11-24-post-wave38-darwin4: confirm a real improvement, not an accidental simplification
-
-### A6
-
-- [`INFO`] graal_nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave39-darwin4 and was never populated
 
 ## Method
 
