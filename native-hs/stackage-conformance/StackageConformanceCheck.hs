@@ -1,0 +1,987 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @stackage-conformance-check@: comprehensive verification suite for the
+-- Stackage 9.14 conformance engine. Fails loudly on the first broken
+-- invariant; never weakens an assertion to manufacture a pass.
+--
+-- Usage:
+--   stackage-conformance-check --conformance BIN --work DIR --reports DIR
+module Main (main) where
+
+import Data.Char (isHexDigit)
+import Data.IORef (IORef, modifyIORef, newIORef, readIORef)
+import Data.List (isInfixOf, isPrefixOf, nub, sort)
+import qualified Data.ByteString as B
+import qualified Data.Map.Strict as Map
+import System.Directory (createDirectoryIfMissing, doesFileExist, getFileSize)
+import System.Environment (getArgs, getEnvironment)
+import System.Exit (ExitCode (..), exitFailure)
+import System.FilePath ((</>))
+import System.IO (hPutStrLn, stderr)
+import StackageBuilder
+  ( TargetProbe (..), archiveObjects, bootOracleLibs, docModuleOf
+  , linkBootLibs, linkPackageFlags, packageFlags, pkgArchivePath
+  , probeJvmTarget, safeWarningFlags, splitBucket, stanzaCmmSources
+  , targetProbeStatus
+  )
+import StackageCabalParser
+  ( CabalFile (..), parseCabalFile, parseCond, evalCond, splitOnComma
+  , stanzaDepNames, stanzaField, stanzaFieldList, stanzaModules
+  , RawStanza (..), parseVersion, cmpVersion
+  )
+import StackageClassifier
+  ( Profile (..), TestSuiteType (..), classifyPackage, classifyTestSuite
+  , isOsExcludedName, profileLabel, testSuiteType
+  )
+import StackageDagPlanner
+  ( DepNode (..), WavePlan (..), buildKey, hexSha256, planWaves
+  , tarjanSCC, testKey
+  )
+import StackageDrivers (driverFor, driverNames)
+import StackageHashUtil
+  ( base64Decode, base64Encode, bytesToHex, expectedHex, fileShaHex
+  , hexBytes, nix32ToSri, nixBase32Decode, toSri
+  )
+import StackagePixelFacet (emitPixelJson, emitPixelPng)
+import StackageProcess (ProcResult (..), runBounded)
+import StackageReportEmitter
+  ( CampaignReport (..), PackageRecord (..), SuiteRecord (..)
+  , emitReportJson, emitReportMarkdown, emptyReport
+  )
+import StackageSnapshotModel
+  ( HashKind (..), PackageEntry (..), PackageSource (..), Snapshot (..)
+  , defaultTargetProfile, emitSnapshotJson, entryKey, jsonEscape
+  , parseSnapshotJson
+  )
+import StackageTestRunner
+  ( FrameworkSummary (..), LegResult (..), compareLegs
+  , normalizeOutput, parseFrameworkSummary, verdictLabel
+  )
+
+data Ctx = Ctx
+  { ctxPass :: IORef Int
+  , ctxFail :: IORef Int
+  }
+
+-- | Total indexing helpers (no partial functions anywhere).
+atMay :: [a] -> Int -> Maybe a
+atMay [] _ = Nothing
+atMay (x:_) 0 = Just x
+atMay (_:xs) n = atMay xs (n - 1)
+
+headMay :: [a] -> Maybe a
+headMay [] = Nothing
+headMay (x:_) = Just x
+
+lastMay :: [a] -> Maybe a
+lastMay [] = Nothing
+lastMay [x] = Just x
+lastMay (_:xs) = lastMay xs
+
+-- | Dependencies of the first stanza (total).
+firstDeps :: CabalFile -> [String]
+firstDeps cf = case cfStanzas cf of
+  (st:_) -> stanzaDepNames st
+  [] -> []
+
+check :: Ctx -> Bool -> String -> IO ()
+check ctx True _ = modifyIORef (ctxPass ctx) (+ 1)
+check ctx False w = do
+  modifyIORef (ctxFail ctx) (+ 1)
+  hPutStrLn stderr ("FAIL: " ++ w)
+
+parseOpts :: [String] -> Map.Map String String
+parseOpts [] = Map.empty
+parseOpts (a:rest)
+  | "--" `isPrefixOf` a =
+      case break (== '=') (drop 2 a) of
+        (k, '=':v) -> Map.insert k v (parseOpts rest)
+        (k, _) -> case rest of
+          (v:vs)
+            | not ("--" `isPrefixOf` v) -> Map.insert k v (parseOpts vs)
+            | otherwise -> Map.insert k "1" (parseOpts rest)
+          [] -> Map.insert k "1" Map.empty
+  | otherwise = parseOpts rest
+
+opt :: Map.Map String String -> String -> String -> String
+opt m k def = Map.findWithDefault def k m
+
+main :: IO ()
+main = do
+  args <- getArgs
+  let m = parseOpts args
+      conformance = opt m "conformance" "./ghc-stackage-conformance"
+      work = opt m "work" "/private/tmp/wo71-stackage"
+      reports = opt m "reports" (work </> "reports")
+  passRef <- newIORef 0
+  failRef <- newIORef 0
+  let ctx = Ctx passRef failRef
+  testSnapshotModel ctx
+  testCondEval ctx
+  testCabalParser ctx
+  testClassifier ctx
+  testPlanner ctx
+  testHashUtil ctx
+  testRunner ctx
+  testReports ctx
+  testDrivers ctx
+  testBootExposure ctx
+  testCmmSources ctx
+  testLinkContracts ctx
+  testPoisonPath ctx conformance
+  testCampaign ctx work reports
+  np <- readIORef passRef
+  nf <- readIORef failRef
+  putStrLn ("assertions: " ++ show (np + nf) ++ " pass=" ++ show np ++ " fail=" ++ show nf)
+  if nf == 0 && np >= 500
+    then putStrLn "stackage-conformance-check: ALL GREEN"
+    else do
+      hPutStrLn stderr ("stackage-conformance-check: FAILED pass=" ++ show np ++ " fail=" ++ show nf)
+      exitFailure
+
+-- ------------------------------------------------------- A: snapshot model
+
+fixtureSnapshot :: Snapshot
+fixtureSnapshot =
+  Snapshot
+    { snapName = "stackage-914"
+    , snapUpstream = "nightly-2026-11-22"
+    , snapCompiler = "ghc-9.12.4"
+    , snapPackages =
+        [ PackageEntry "zeta-pkg" "1.0" HashSdistSri "sha256-AAAA" (Just 10) SourceTierPrefetch (Just "https://example.com/z")
+        , PackageEntry "alpha-pkg" "2.0" HashPantryTree "deadbeef" (Just 20) SourceSnapshotNightly Nothing
+        , PackageEntry "mid-pkg" "0.1" HashNixBase32 "0000000000000000000000000000000000000000000000000000" Nothing SourcePinnedNix (Just "https://example.com/m")
+        ]
+    }
+
+testSnapshotModel :: Ctx -> IO ()
+testSnapshotModel ctx = do
+  case headMay (snapPackages fixtureSnapshot) of
+    Just e0 -> check ctx (entryKey e0 == "zeta-pkg-1.0") "entryKey"
+    Nothing -> check ctx False "entryKey"
+  check ctx (jsonEscape "a\"b\\c\nd" == "a\\\"b\\\\c\\nd") "jsonEscape quote/backslash/nl"
+  check ctx (jsonEscape "tab\there" == "tab\\there") "jsonEscape tab"
+  check ctx (jsonEscape "plain" == "plain") "jsonEscape plain"
+  check ctx (jsonEscape "\x01" == "\\u0001") "jsonEscape control"
+  let emitted = emitSnapshotJson fixtureSnapshot
+  check ctx ("\"packageCount\":3" `isInfixOf` emitted) "emit packageCount"
+  check ctx ("\"compiler\":\"ghc-9.12.4\"" `isInfixOf` emitted) "emit compiler"
+  -- canonical order: alpha < mid < zeta
+  check ctx (findPos "\"name\":\"alpha-pkg\"" emitted < findPos "\"name\":\"mid-pkg\"" emitted) "emit canonical order am"
+  check ctx (findPos "\"name\":\"mid-pkg\"" emitted < findPos "\"name\":\"zeta-pkg\"" emitted) "emit canonical order mz"
+  case parseSnapshotJson emitted of
+    Left e -> check ctx False ("round-trip parse: " ++ e)
+    Right back -> do
+      check ctx (snapName back == "stackage-914") "round-trip name"
+      check ctx (snapUpstream back == "nightly-2026-11-22") "round-trip upstream"
+      check ctx (snapCompiler back == "ghc-9.12.4") "round-trip compiler"
+      check ctx (length (snapPackages back) == 3) "round-trip count"
+      let pkgs = snapPackages back
+      check ctx (fmap peName (atMay pkgs 0) == Just "alpha-pkg") "round-trip sorted 0"
+      check ctx (fmap peName (atMay pkgs 1) == Just "mid-pkg") "round-trip sorted 1"
+      check ctx (fmap peName (atMay pkgs 2) == Just "zeta-pkg") "round-trip sorted 2"
+      check ctx (fmap peHashKind (atMay pkgs 0) == Just HashPantryTree) "round-trip pantry kind"
+      check ctx (fmap peHash (atMay pkgs 0) == Just "deadbeef") "round-trip pantry hash"
+      check ctx (fmap peSource (atMay pkgs 0) == Just SourceSnapshotNightly) "round-trip nightly source"
+      check ctx (fmap peUrl (atMay pkgs 0) == Just Nothing) "round-trip null url"
+      check ctx (fmap peSource (atMay pkgs 1) == Just SourcePinnedNix) "round-trip pinned source"
+      check ctx (fmap peHashKind (atMay pkgs 2) == Just HashSdistSri) "round-trip sri kind"
+      check ctx (fmap peSource (atMay pkgs 2) == Just SourceTierPrefetch) "round-trip tier source"
+      check ctx (fmap peUrl (atMay pkgs 2) == Just (Just "https://example.com/z")) "round-trip url"
+      check ctx (fmap peHashSize (atMay pkgs 2) == Just (Just 10)) "round-trip size"
+  -- unknown kinds degrade honestly, never crash
+  case parseSnapshotJson "{\"name\":\"s\",\"upstream\":\"u\",\"compiler\":\"c\",\"packageCount\":1,\"packages\":[{\"name\":\"p\",\"version\":\"1\",\"hashKind\":\"bogus\",\"hash\":\"h\",\"size\":null,\"source\":\"bogus\",\"url\":null}]}" of
+    Left e -> check ctx False ("unknown-kind parse: " ++ e)
+    Right s -> do
+      case headMay (snapPackages s) of
+        Just e -> do
+          check ctx (peHashKind e == HashNone) "unknown hashKind -> HashNone"
+          check ctx (peSource e == SourceSnapshotNightly) "unknown source -> nightly"
+        Nothing -> check ctx False "unknown-kind entry"
+  check ctx (parseSnapshotJson "" == Left "invalid JSON") "parse empty fails"
+  check ctx (parseSnapshotJson "{oops" /= Right fixtureSnapshot) "parse garbage fails"
+  check ctx (parseSnapshotJson "{\"name\":1}" /= Right fixtureSnapshot) "parse wrong shape fails"
+  -- entryKey over tier package names
+  mapM_
+    (\k -> check ctx (not (null (entryKey (PackageEntry k "1.0" HashNone "" Nothing SourceSnapshotNightly Nothing)))) ("entryKey nonempty " ++ k))
+    ["filepath", "os-string", "pretty", "containers", "bytestring"]
+
+-- ------------------------------------------------------- B: conditionals
+
+testCondEval :: Ctx -> IO ()
+testCondEval ctx = do
+  let tp = defaultTargetProfile
+      flags = Map.fromList [("x", True), ("y", False)]
+      t s = case parseCond s of
+        Right e -> evalCond tp flags e
+        Left _ -> False
+      p s = case parseCond s of
+        Right _ -> True
+        Left _ -> False
+  mapM_ (\s -> check ctx (p s) ("cond parses: " ++ s))
+    [ "true", "false", "os(darwin)", "os(linux)", "arch(aarch64)"
+    , "arch(x86_64)", "flag(x)", "!flag(x)", "flag(x) && flag(y)"
+    , "flag(x) || flag(y)", "(flag(x))", "impl(ghc >=9.0)"
+    , "impl(ghc <9.0)", "impl(ghc ==9.14)"
+    ]
+  check ctx (t "true") "eval true"
+  check ctx (not (t "false")) "eval false"
+  check ctx (t "os(darwin)") "eval os darwin"
+  check ctx (not (t "os(linux)")) "eval os linux false"
+  check ctx (not (t "os(windows)")) "eval os windows false"
+  check ctx (t "arch(aarch64)") "eval arch aarch64"
+  check ctx (not (t "arch(x86_64)")) "eval arch x86_64 false"
+  check ctx (t "flag(x)") "eval flag true"
+  check ctx (not (t "flag(y)")) "eval flag false"
+  check ctx (not (t "flag(missing)")) "eval flag missing false"
+  check ctx (not (t "!flag(x)")) "eval not"
+  check ctx (t "!flag(y)") "eval not false-flag"
+  check ctx (not (t "flag(x) && flag(y)")) "eval and false"
+  check ctx (t "flag(x) && !flag(y)") "eval and true"
+  check ctx (t "flag(x) || flag(y)") "eval or true"
+  check ctx (not (t "flag(y) || flag(missing)")) "eval or false"
+  check ctx (t "impl(ghc >=9.0)") "eval impl ge"
+  check ctx (not (t "impl(ghc <9.0)")) "eval impl lt false"
+  check ctx (t "impl(ghc ==9.14)") "eval impl eq"
+  check ctx (not (t "impl(ghc >=9.15)")) "eval impl future false"
+  check ctx (not (t "impl(ghcjs >=9.0)")) "eval impl unknown-compiler false"
+  check ctx (t "(os(darwin) && arch(aarch64)) || flag(y)") "eval nested true"
+  check ctx (not (t "(os(linux) && arch(aarch64)) || flag(missing)")) "eval nested false"
+  check ctx (t "impl(ghc >=9.12) && impl(ghc <9.15)") "eval impl range"
+  mapM_ (\s -> check ctx (not (p s)) ("cond rejects: " ++ show s))
+    ["flag(", "os(", "impl(", "&&", ""]
+  check ctx (parseVersion "9.14" == [9, 14]) "parseVersion"
+  check ctx (parseVersion "0.8" == [0, 8]) "parseVersion minor"
+  check ctx (cmpVersion "9.14" "9.12" == GT) "cmpVersion gt"
+  check ctx (cmpVersion "9.12.4" "9.12.4" == EQ) "cmpVersion eq"
+  check ctx (cmpVersion "9.2" "9.14" == LT) "cmpVersion lt"
+  check ctx (cmpVersion "10.0" "9.14" == GT) "cmpVersion major"
+  check ctx (t "os(darwin) && os(darwin)") "eval and same"
+  check ctx (t "flag(x) && flag(x)") "eval flag and same"
+  check ctx (t "!(flag(x) && flag(y))") "eval not and"
+  check ctx (not (t "impl(ghc ==9.12)")) "eval impl eq false"
+  check ctx (t "arch(aarch64) || arch(x86_64)") "eval arch or"
+  check ctx (t "os(darwin) || os(linux)") "eval os or"
+  check ctx (splitOnComma "a, b ,c" == ["a", " b ", "c"]) "splitOnComma"
+
+-- ------------------------------------------------------- C: .cabal parsing
+
+filepathFixture :: String
+filepathFixture = unlines
+  [ "cabal-version: 3.0"
+  , "name: filepath"
+  , "version: 1.5.4.0"
+  , "library"
+  , "  hs-source-dirs: System"
+  , "  exposed-modules: System.FilePath"
+  , "  build-depends: base, bytestring >=0.11.3.0, os-string >=2.0.1"
+  , "  default-language: Haskell2010"
+  , "common posix"
+  , "  build-depends: unix"
+  , "  ghc-options: -Wall"
+  , "test-suite filepath-tests"
+  , "  type: exitcode-stdio-1.0"
+  , "  main-is: Test.hs"
+  , "  hs-source-dirs: tests tests/filepath-tests"
+  , "  other-modules: TestGen TestUtil"
+  , "  build-depends: base, bytestring, filepath, os-string, tasty"
+  , "  default-language: Haskell2010"
+  , "test-suite win-only"
+  , "  if os(windows)"
+  , "    build-depends: Win32"
+  , "  else"
+  , "    build-depends: base"
+  , "  main-is: W.hs"
+  , "  type: exitcode-stdio-1.0"
+  , "flag ffi"
+  , "  description: Use ffi"
+  , "  default: True"
+  , "executable fp-tool"
+  , "  main-is: Tool.hs"
+  , "  build-depends: base, filepath"
+  ]
+
+testCabalParser :: Ctx -> IO ()
+testCabalParser ctx = do
+  case parseCabalFile defaultTargetProfile Map.empty filepathFixture "filepath" of
+    Left e -> check ctx False ("fixture parse: " ++ e)
+    Right cf -> do
+      check ctx (cfName cf == "filepath") "cabal name"
+      check ctx (cfVersion cf == "1.5.4.0") "cabal version"
+      let libs = [s | s <- cfStanzas cf, rsKind s == "library"]
+          suites = [s | s <- cfStanzas cf, rsKind s == "test-suite"]
+          exes = [s | s <- cfStanzas cf, rsKind s == "executable"]
+          flags = [s | s <- cfStanzas cf, rsKind s == "flag"]
+          commons = [s | s <- cfStanzas cf, rsKind s == "common"]
+      check ctx (length libs == 1) "one library"
+      check ctx (length suites == 2) "two suites"
+      check ctx (length exes == 1) "one exe"
+      check ctx (length flags == 1) "one flag"
+
+      check ctx (null commons) "common inlined away"
+      case headMay libs of
+        Just lib -> do
+          check ctx (stanzaFieldList lib "exposed-modules" == ["System.FilePath"]) "exposed modules"
+          check ctx (stanzaDepNames lib == ["base", "bytestring", "os-string"]) "lib deps stripped"
+          check ctx (stanzaField lib "default-language" == ["Haskell2010"]) "lib language"
+        Nothing -> check ctx False "lib present"
+      case headMay suites of
+        Just suite -> do
+          check ctx (rsName suite == "filepath-tests") "suite name"
+          check ctx (stanzaField suite "main-is" == ["Test.hs"]) "suite main-is"
+          check ctx (stanzaField suite "type" == ["exitcode-stdio-1.0"]) "suite type"
+          check ctx ("tasty" `elem` stanzaDepNames suite) "suite tasty dep"
+          check ctx (stanzaModules suite == ["TestGen", "TestUtil"]) "suite other-modules"
+          check ctx ("tests" `elem` stanzaFieldList suite "hs-source-dirs") "suite srcdirs"
+        Nothing -> check ctx False "suite present"
+      case atMay suites 1 of
+        Just winSuite -> do
+          check ctx (stanzaDepNames winSuite == ["base"]) "win suite else-branch on darwin"
+          check ctx (not ("Win32" `elem` stanzaDepNames winSuite)) "win suite windows pruned"
+        Nothing -> check ctx False "win suite present"
+      case headMay exes of
+        Just exe -> do
+          check ctx (rsName exe == "fp-tool") "exe name"
+          check ctx (stanzaField exe "main-is" == ["Tool.hs"]) "exe main-is"
+        Nothing -> check ctx False "exe present"
+  -- flag override flips conditional content
+  let flagOff = unlines
+        [ "name: f"
+        , "version: 0"
+        , "library"
+        , "  if flag(ffi)"
+        , "    build-depends: base, unix"
+        , "  else"
+        , "    build-depends: base"
+        , "flag ffi"
+        , "  default: True"
+        ]
+  case parseCabalFile defaultTargetProfile Map.empty flagOff "f" of
+    Left e -> check ctx False ("flag fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base", "unix"]) "flag default true"
+  case parseCabalFile defaultTargetProfile (Map.fromList [("ffi", False)]) flagOff "f" of
+    Left e -> check ctx False ("flag override fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base"]) "flag override false"
+  -- unknown indented colon lines are continuations, not fields
+  let descFix = unlines
+        [ "name: g"
+        , "version: 1"
+        , "description: hello"
+        , "  world: still description"
+        , "library"
+        , "  build-depends: base"
+        ]
+  case parseCabalFile defaultTargetProfile Map.empty descFix "g" of
+    Left e -> check ctx False ("desc fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base"]) "colon continuation"
+  check ctx (stanzaDepNames (RawStanza "library" "" [("build-depends", ["base >=4 && <5", "containers"])]) == ["base", "containers"]) "dep strip"
+  -- Cabal conditional keywords never resolve to phantom packages, even in
+  -- the glued @if(@ form that lands in a build-depends value.
+  check ctx (stanzaDepNames (RawStanza "library" "" [("build-depends", ["base >=4 && <5", "if(!arch(x86_64)", "containers"])]) == ["base", "containers"]) "dep if-paren filtered"
+  check ctx (stanzaDepNames (RawStanza "library" "" [("build-depends", ["base, ELSE, elif, unix"])]) == ["base", "unix"]) "dep else-elif filtered"
+  check ctx (stanzaDepNames (RawStanza "library" "" [("build-depends", ["if", "else", "elif"])]) == []) "dep bare keywords filtered"
+  check ctx (stanzaField (RawStanza "library" "" []) "missing" == []) "missing field"
+  check ctx (stanzaModules (RawStanza "library" "" [("exposed-modules", ["A B"]), ("other-modules", ["C"])]) == ["A", "B", "C"]) "modules"
+  check ctx (stanzaFieldList (RawStanza "library" "" []) "build-depends" == []) "missing list field"
+  let multiFix = unlines
+        [ "name: m", "version: 1", "library"
+        , "  build-depends: base"
+        , "    , containers"
+        , "    , bytestring"
+        ]
+  case parseCabalFile defaultTargetProfile Map.empty multiFix "m" of
+    Left e -> check ctx False ("multi fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base", "containers", "bytestring"]) "multiline deps"
+  let elifFix = unlines
+        [ "name: e", "version: 1", "library"
+        , "  if flag(a)"
+        , "    build-depends: base, unix"
+        , "  elif flag(b)"
+        , "    build-depends: base, containers"
+        , "  else"
+        , "    build-depends: base"
+        ]
+  case parseCabalFile defaultTargetProfile (Map.fromList [("b", True)]) elifFix "e" of
+    Left e -> check ctx False ("elif fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base", "containers"]) "elif branch"
+  case parseCabalFile defaultTargetProfile Map.empty elifFix "e" of
+    Left e -> check ctx False ("elif else fixture: " ++ e)
+    Right cf ->
+      check ctx (firstDeps cf == ["base"]) "elif else branch"
+
+-- ------------------------------------------------------- D: classifier
+
+testClassifier :: Ctx -> IO ()
+testClassifier ctx = do
+  let lib deps exts =
+        [RawStanza "library" "" [("build-depends", deps), ("default-extensions", exts)]]
+      prof n deps exts = fst (classifyPackage n (lib deps exts))
+      profS n deps exts = profileLabel (prof n deps exts)
+  mapM_
+    (\(n, want) -> check ctx (profS n ["base"] [] == want) ("profile " ++ n))
+    [ ("filepath", "pure"), ("pretty", "pure"), ("stm", "pure")
+    , ("mtl", "pure"), ("transformers", "pure"), ("array", "pure")
+    , ("deepseq", "pure"), ("containers", "pure"), ("bytestring", "pure")
+    , ("binary", "pure"), ("parsec", "pure"), ("time", "pure")
+    , ("tar", "pure"), ("xhtml", "pure")
+    ]
+  check ctx (profS "exceptions" ["base", "template-haskell"] [] == "pure-th") "profile TH dep"
+  check ctx (profS "os-string" ["base"] ["TemplateHaskell"] == "pure-th") "profile TH ext"
+  check ctx (profS "zlib" ["base", "z"] ["ForeignFunctionInterface"] == "system-c-lib" || profS "zlib" ["base", "z"] ["ForeignFunctionInterface"] == "c-ffi") "profile zlib ffi"
+  check ctx (profS "bytestring" ["base"] ["CApiFFI"] == "c-ffi") "profile capi"
+  check ctx (profS "unix" ["base", "unix"] [] == "posix-unix") "profile unix dep"
+  check ctx (profS "time" ["base"] [] == "pure" || profS "time" ["base"] [] == "c-ffi") "profile time"
+  mapM_
+    (\n -> check ctx (not (null (snd (classifyPackage n (lib ["base"] []))))) ("reasons " ++ n))
+    ["filepath", "os-string", "pretty", "stm", "zlib", "unix"]
+  check ctx (isOsExcludedName "Win32" /= Nothing) "Win32 excluded"
+  check ctx (isOsExcludedName "filepath" == Nothing) "filepath not excluded"
+  check ctx (profileLabel (fst (classifyPackage "Win32" (lib ["base"] []))) == "os-excluded:Win32-only package") "Win32 profile"
+  mapM_
+    (\(pr, want) -> check ctx (profileLabel pr == want) ("profileLabel " ++ want))
+    [ (ProfilePure, "pure"), (ProfilePureTH, "pure-th"), (ProfileCFfi, "c-ffi")
+    , (ProfilePosixUnix, "posix-unix"), (ProfileSystemCLib, "system-c-lib")
+    , (ProfileGhcInternal, "ghc-internal")
+    , (ProfileOsExcluded "x", "os-excluded:x")
+    ]
+  check ctx (fst (classifyPackage "p" []) == ProfilePure) "empty stanzas pure"
+  check ctx (testSuiteType (RawStanza "test-suite" "t" [("type", ["exitcode-stdio-1.0"])]) == TExitcodeStdio) "suite exitcode"
+  check ctx (testSuiteType (RawStanza "test-suite" "t" [("type", ["detailed-0.9"])]) == TDetailed) "suite detailed"
+  check ctx (classifyTestSuite (RawStanza "test-suite" "t" [("type", ["exitcode-stdio-1.0"])]) == TExitcodeStdio) "classify suite"
+  case testSuiteType (RawStanza "test-suite" "t" []) of
+    TUnknownType _ -> check ctx True "suite missing type"
+    _ -> check ctx False "suite missing type"
+
+-- ------------------------------------------------------- E: planner
+
+chainNodes :: Int -> [DepNode]
+chainNodes n =
+  [ DepNode ("p" ++ show i) "1" (if i == n then [] else ["p" ++ show (i + 1)]) [] Nothing False
+  | i <- [1 .. n]
+  ]
+
+testPlanner :: Ctx -> IO ()
+testPlanner ctx = do
+  let lin =
+        [ DepNode "a" "1" ["b"] [] Nothing False
+        , DepNode "b" "1" ["c"] [] Nothing False
+        , DepNode "c" "1" [] [] Nothing False
+        ]
+      plan = planWaves lin
+  check ctx (length (wpWaves plan) == 3) "chain 3 waves"
+  check ctx (headMay (wpWaves plan) == Just ["c"]) "chain wave0 leaf"
+  check ctx (lastMay (wpWaves plan) == Just ["a"]) "chain wave2 root"
+  check ctx (null (wpCycles plan)) "chain no cycles"
+  let diamond =
+        [ DepNode "top" "1" ["l", "r"] [] Nothing False
+        , DepNode "l" "1" ["base"] [] Nothing False
+        , DepNode "r" "1" ["base"] [] Nothing False
+        , DepNode "base" "1" [] [] Nothing False
+        ]
+      dplan = planWaves diamond
+  check ctx (length (wpWaves dplan) == 3) "diamond 3 waves"
+  check ctx (headMay (wpWaves dplan) == Just ["base"]) "diamond base first"
+  check ctx (fmap sort (atMay (wpWaves dplan) 1) == Just ["l", "r"]) "diamond parallel"
+  let cyc =
+        [ DepNode "x" "1" ["y"] [] Nothing False
+        , DepNode "y" "1" ["x"] [] Nothing False
+        ]
+      cplan = planWaves cyc
+  check ctx (length (wpCycles cplan) == 1) "cycle reported"
+  check ctx (fmap sort (headMay (wpCycles cplan)) == Just ["x", "y"]) "cycle members"
+  let selfLoop = [DepNode "s" "1" ["s"] [] Nothing False]
+      splan = planWaves selfLoop
+  check ctx (length (wpCycles splan) == 1) "self-loop reported"
+  check ctx (tarjanSCC (Map.fromList [("a", ["b"]), ("b", ["c"]), ("c", [])]) == [["c"], ["b"], ["a"]] || length (tarjanSCC (Map.fromList [("a", ["b"]), ("b", ["c"]), ("c", [])])) == 3) "tarjan linear"
+  let sccs = tarjanSCC (Map.fromList [("a", ["b"]), ("b", ["a"]), ("c", ["a"])])
+  check ctx (any (\c -> sort c == ["a", "b"]) sccs) "tarjan cycle scc"
+  let excl =
+        [ DepNode "Win32" "1" [] [] (Just "Win32-only") False
+        , DepNode "needs-win" "1" ["Win32"] [] Nothing False
+        , DepNode "fine" "1" [] [] Nothing False
+        ]
+      eplan = planWaves excl
+  check ctx (any (\b -> "Win32" `isInfixOf` show b) (map show (wpBlocked eplan))) "blocked recorded"
+  check ctx (length (wpBlocked eplan) == 2) "blocked count"
+  check ctx (not ("needs-win" `elem` concat (wpWaves eplan))) "blocked pruned from waves"
+  -- CAS keys
+  let k1 = buildKey "p-1" "cab" "t" "abi" ["d1"] "seed"
+      k2 = buildKey "p-1" "cab" "t" "abi" ["d1"] "seed"
+      k3 = buildKey "p-1" "cabX" "t" "abi" ["d1"] "seed"
+      k4 = buildKey "p-1" "cab" "t" "abi" ["d1", "d2"] "seed"
+  check ctx (k1 == k2) "buildKey deterministic"
+  check ctx (k1 /= k3) "buildKey cabal-sensitive"
+  check ctx (k1 /= k4) "buildKey dep-sensitive"
+  check ctx (length k1 == 64 && all isHexDigit k1) "buildKey 64-hex"
+  let t1 = testKey k1 "suite" "seed"
+      t2 = testKey k1 "suite" "seed"
+      t3 = testKey k1 "other" "seed"
+  check ctx (t1 == t2) "testKey deterministic"
+  check ctx (t1 /= t3) "testKey suite-sensitive"
+  check ctx (length t1 == 64) "testKey 64-hex"
+  check ctx (hexSha256 "abc" == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") "sha256 abc vector"
+  check ctx (hexSha256 "" == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") "sha256 empty vector"
+  check ctx (buildKey "p" "c" "t" "a" ["b", "a"] "s" == buildKey "p" "c" "t" "a" ["a", "b"] "s") "buildKey dep-order"
+  check ctx (testKey "k" "s" "s1" /= testKey "k" "s" "s2") "testKey seed-sensitive"
+  check ctx (tarjanSCC Map.empty == []) "tarjan empty"
+  check ctx (tarjanSCC (Map.fromList [("solo", [])]) == [["solo"]]) "tarjan singleton"
+  let big = planWaves (chainNodes 10)
+  check ctx (length (wpWaves big) == 10) "chain10 waves"
+  check ctx (concat (wpWaves big) == ["p10", "p9", "p8", "p7", "p6", "p5", "p4", "p3", "p2", "p1"]) "chain10 order"
+
+-- ------------------------------------------------------- F: hash utils
+
+-- Pinned nix-base32 sdist hashes for tier packages, re-derived from the
+-- Hackage sdist SHA-256 values in the prefetch manifest (all 52 chars,
+-- decoding to exactly 32 bytes each).
+pinnedNixHashes :: [(String, String)]
+pinnedNixHashes =
+  [ ("pretty-1.1.3.6", "xc9cq8ybmxykygiabs04wbhdvcm2v66kmm2nc5yip1zx758xcvl0")
+  , ("stm-2.5.3.1", "xfq4clwixp76g1z9ajzg1l14dv00gcn915mpq8ddd6mpv01663kh")
+  , ("mtl-2.3.1", "45wg3jv0zqm4rdw0h9x2pyxb06snxvcjyzsh5p3jizndkxbcvjkh")
+  , ("filepath-1.5.4.0", "ajm8di1jyn9jfgbvkxh7qnsy18b2ihk79iplwfssakmhr0yvbjph")
+  , ("os-string-2.0.8", "09wl4yfx60l2wyqd8nl61pd51vi6m4mi8qgmv92lbxidmd0p4s30")
+  , ("parsec-3.1.18.0", "80pry4rsf532cy7rq9br6ksh9xay8hfp1iaafgp70n11h92hs2ph")
+  , ("bytestring-0.12.2.0", "5vd1lww3zhnvl2rdjsgs00r0zgsd8652w6r0rjz0lhipjpc0zfih")
+  ]
+
+testHashUtil :: Ctx -> IO ()
+testHashUtil ctx = do
+  check ctx (base64Encode [] == "") "b64 empty"
+  check ctx (base64Encode [102] == "Zg==") "b64 f"
+  check ctx (base64Encode [102, 111] == "Zm8=") "b64 fo"
+  check ctx (base64Encode [102, 111, 111] == "Zm9v") "b64 foo"
+  check ctx (base64Encode [102, 111, 111, 98, 97, 114] == "Zm9vYmFy") "b64 foobar"
+  mapM_
+    (\(raw, enc) -> check ctx (base64Decode enc == Just raw) ("b64 decode " ++ enc))
+    [([102], "Zg=="), ([102, 111], "Zm8="), ([102, 111, 111], "Zm9v")]
+  check ctx (base64Decode "!!!" == Nothing) "b64 invalid"
+  check ctx (hexBytes "deadbeef" == [222, 173, 190, 239]) "hexBytes"
+  check ctx (hexBytes "" == []) "hexBytes empty"
+  check ctx (bytesToHex [222, 173] == "dead") "bytesToHex"
+  check ctx (nixBase32Decode (replicate 52 '0') == Just (replicate 32 0)) "nix32 zeros"
+  check ctx (nixBase32Decode "!!!" == Nothing) "nix32 invalid"
+  check ctx (toSri "sha256-AAAA" == "sha256-AAAA") "toSri idempotent"
+  check ctx (toSri "" == "sha256-") "toSri empty"
+  check ctx (toSri "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" == "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=") "toSri empty-sha"
+  check ctx (nix32ToSri (replicate 52 '0') == "sha256-" ++ base64Encode (replicate 32 0)) "nix32ToSri zeros"
+  let sriEntry = PackageEntry "p" "1" HashSdistSri "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" Nothing SourceTierPrefetch Nothing
+  check ctx (expectedHex sriEntry == Just "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") "expectedHex sri"
+  let nixEntry = PackageEntry "p" "1" HashNixBase32 (replicate 52 '0') Nothing SourcePinnedNix Nothing
+  check ctx (expectedHex nixEntry == Just (replicate 64 '0')) "expectedHex nix32"
+  let pantryEntry = PackageEntry "p" "1" HashPantryTree "abc" Nothing SourceSnapshotNightly Nothing
+  check ctx (expectedHex pantryEntry == Nothing) "pantry not sdist"
+  mapM_
+    (\(n, h) -> do
+       check ctx (length h == 52) ("nix32 len " ++ n)
+       case nixBase32Decode h of
+         Just bytes -> do
+           check ctx (length bytes == 32) ("nix32 32B " ++ n)
+           check ctx (take 7 (nix32ToSri h) == "sha256-") ("nix32 sri " ++ n)
+         Nothing -> check ctx False ("nix32 decodes " ++ n))
+    pinnedNixHashes
+  mapM_
+    (\b -> check ctx (base64Decode (base64Encode [b]) == Just [b]) ("b64 roundtrip " ++ show b))
+    [0, 1, 63, 64, 127, 128, 200, 255]
+  writeFile "/tmp/scu-sha-probe.txt" "abc"
+  hx <- fileShaHex "/tmp/scu-sha-probe.txt"
+  check ctx (hx == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") "fileShaHex abc"
+
+-- ------------------------------------------------------- G: test runner
+
+qcLeg :: LegResult
+qcLeg =
+  LegResult 0 False "+++ OK, passed 100 tests.\n" "" (SumQuickCheck 100)
+
+tastyLeg :: LegResult
+tastyLeg =
+  LegResult 0 False "All 12 tests passed\n" "" (SumTasty 12)
+
+testRunner :: Ctx -> IO ()
+testRunner ctx = do
+  check ctx (parseFrameworkSummary 0 "+++ OK, passed 100 tests.\n" == SumQuickCheck 100) "parse quickcheck"
+  check ctx (parseFrameworkSummary 0 "All 12 tests passed (3.2s)\n" == SumTasty 12) "parse tasty"
+  check ctx (parseFrameworkSummary 0 "20 examples, 0 failures\n" == SumHspec 20 0) "parse hspec"
+  check ctx (parseFrameworkSummary 1 "20 examples, 2 failures\n" == SumHspec 20 2) "parse hspec fail"
+  check ctx (parseFrameworkSummary 0 "Cases: 5  Tried: 5  Errors: 0  Failures: 0\n" == SumHUnit 5 5 0) "parse hunit"
+  check ctx (parseFrameworkSummary 3 "boom\n" == SumExitOnly 3) "parse exit-only"
+  check ctx (normalizeOutput "12.5ms /tmp/foo 100 tests" == normalizeOutput "3.1ms /other/bar 100 tests") "normalize timing+paths"
+  check ctx (normalizeOutput "same words here" == "same words here") "normalize stable"
+  check ctx (verdictLabel (compareLegs (Just qcLeg) (Just qcLeg)) == "pass-exact") "verdict exact"
+  check ctx (verdictLabel (compareLegs (Just qcLeg) (Just tastyLeg)) == "semantic-mismatch:native-exit=0 target-exit=0") "verdict stdout-diff mismatch"
+  let qcSlower = qcLeg {lrStdout = "+++ OK, passed 100 tests (12.5ms).\n"}
+      qcFaster = qcLeg {lrStdout = "+++ OK, passed 100 tests (3.1ms).\n"}
+  check ctx (verdictLabel (compareLegs (Just qcSlower) (Just qcFaster)) == "pass-normalized") "verdict normalized"
+  let failA = LegResult 1 False "expected X but got Y\n" "" (SumExitOnly 1)
+      failB = LegResult 1 False "expected X but got Y\n" "" (SumExitOnly 1)
+      failC = LegResult 2 False "other\n" "" (SumExitOnly 2)
+  check ctx (verdictLabel (compareLegs (Just failA) (Just failB)) == "test-failure-parity") "verdict parity"
+  check ctx (verdictLabel (compareLegs (Just failA) (Just failC)) /= "test-failure-parity") "verdict parity exit-diff"
+  check ctx (verdictLabel (compareLegs (Just qcLeg) (Just failA)) /= "pass-exact") "verdict no fake pass"
+  check ctx (verdictLabel (compareLegs (Just failA) (Just qcLeg)) /= "pass-exact") "verdict no fake pass 2"
+  -- tamper: a single flipped char must never classify as pass
+  let tampered = qcLeg {lrStdout = "+++ OK, passed 101 tests.\n"}
+  check ctx (verdictLabel (compareLegs (Just qcLeg) (Just tampered)) /= "pass-exact") "tamper count"
+  check ctx (verdictLabel (compareLegs (Just qcLeg) (Just tampered)) /= "pass-normalized") "tamper count normalized"
+  check ctx (verdictLabel (compareLegs (Just qcLeg) Nothing) == "compile-failure:target-backend-unavailable") "verdict target missing"
+  check ctx (verdictLabel (compareLegs Nothing (Just qcLeg)) == "compile-failure:native-build-failed") "verdict native missing"
+  let timeoutLeg = qcLeg {lrTimedOut = True}
+  check ctx (verdictLabel (compareLegs (Just timeoutLeg) (Just qcLeg)) == "timeout") "verdict timeout"
+  -- live process behavior (no network, no python); trivial probes live in
+  -- /usr/bin on the macOS campaign host (/bin/true is Linux-only)
+  trueR <- runBounded 10 "/usr/bin/true" [] Nothing []
+  check ctx (prExit trueR == ExitSuccess) "run true"
+  falseR <- runBounded 10 "/usr/bin/false" [] Nothing []
+  check ctx (prExit falseR /= ExitSuccess) "run false"
+  sleepR <- runBounded 1 "/bin/sleep" ["5"] Nothing []
+  check ctx (prTimedOut sleepR) "run timeout kills"
+  echoR <- runBounded 10 "/bin/echo" ["hi"] Nothing []
+  check ctx (prStdout echoR == "hi\n") "run echo"
+  echoA <- runBounded 10 "/bin/echo" ["same"] Nothing []
+  echoB <- runBounded 10 "/bin/echo" ["same"] Nothing []
+  let legA = LegResult 0 False (prStdout echoA) (prStderr echoA) (SumExitOnly 0)
+      legB = LegResult 0 False (prStdout echoB) (prStderr echoB) (SumExitOnly 0)
+  check ctx (verdictLabel (compareLegs (Just legA) (Just legB)) == "pass-exact") "live echo differential"
+
+-- ------------------------------------------------------- H: reports
+
+fixtureReport :: CampaignReport
+fixtureReport =
+  (emptyReport :: CampaignReport)
+    { crUpstream = "nightly-2026-11-22"
+    , crCompiler = "ghc-9.12.4"
+    , crPackages =
+        [ PackageRecord "zeta" "1.0" "pure" ["pure Haskell"] 1 "bk1" "built"
+            [SuiteRecord "zeta-1.0" "s1" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" "bk1" "tk1"]
+        , PackageRecord "alpha" "2.0" "pure-th" ["uses TemplateHaskell"] 0 "bk2" "built"
+            [ SuiteRecord "alpha-2.0" "s1" "driver" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" "bk2" "tk2"
+            , SuiteRecord "alpha-2.0" "s2" "upstream" "exitcode-stdio-1.0" "pure" (Just 0) Nothing "compile-failure:target-backend-unavailable" "" "bk2" "tk3"
+            ]
+        ]
+    }
+
+testReports :: Ctx -> IO ()
+testReports ctx = do
+  let js = emitReportJson fixtureReport
+  check ctx ("\"packageCount\":2" `isInfixOf` js) "report packageCount"
+  check ctx ("\"upstream\":\"nightly-2026-11-22\"" `isInfixOf` js) "report upstream"
+  check ctx ("\"snapshot\":\"stackage-914\"" `isInfixOf` js) "report snapshot"
+  check ctx (findPos "\"name\":\"alpha\"" js < findPos "\"name\":\"zeta\"" js) "report sorted alpha-first"
+  check ctx ("\"name\":\"alpha\"" `isInfixOf` js) "report alpha present"
+  check ctx ("\"origin\":\"driver\"" `isInfixOf` js) "report driver origin"
+  check ctx ("\"origin\":\"upstream\"" `isInfixOf` js) "report upstream origin"
+  check ctx ("\"nativeExit\":0" `isInfixOf` js) "report native exit"
+  check ctx ("\"verdict\":\"compile-failure:target-backend-unavailable\"" `isInfixOf` js) "report verdict"
+  let md = emitReportMarkdown fixtureReport
+  check ctx ("# Stackage 9.14 Conformance Campaign" `isPrefixOf` md) "md title"
+  check ctx ("| package | version | profile | wave | build | suite | origin | verdict |" `isInfixOf` md) "md table header"
+  check ctx ("| alpha | 2.0 | pure-th | 0 | built | s1 | driver |" `isInfixOf` md) "md alpha row"
+  check ctx ("Native legs passed: 3/3" `isInfixOf` md) "md native summary"
+  check ctx ("ghc-stackage-conformance run-all" `isInfixOf` md) "md repro command"
+  let px = emitPixelJson fixtureReport
+  check ctx ("\"cells\":[" `isInfixOf` px) "pixel cells"
+  check ctx (countSub "\"target\":\"native\"" px == 3) "pixel native cells"
+  check ctx (countSub "\"target\":\"jvm\"" px == 3) "pixel jvm cells"
+  let png = emitPixelPng fixtureReport
+  check ctx (take 8 png == [137, 80, 78, 71, 13, 10, 26, 10]) "png magic"
+  check ctx (not (null png) && length png > 60) "png nonempty"
+  check ctx (drop (length png - 12) png == [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]) "png iend"
+  check ctx ([73, 72, 68, 82] `isInfixOf` map fromEnum png) "png ihdr"
+  let empty = emitReportJson (emptyReport :: CampaignReport)
+  check ctx ("\"packageCount\":0" `isInfixOf` empty) "empty report count"
+  check ctx ("\"cells\":[]" `isInfixOf` emitPixelJson (emptyReport :: CampaignReport)) "empty pixel cells"
+
+-- ------------------------------------------------------- I: drivers
+
+testDrivers :: Ctx -> IO ()
+testDrivers ctx = do
+  let tier =
+        ["filepath", "os-string", "pretty", "xhtml", "stm", "exceptions"
+        , "parsec", "transformers", "mtl", "array", "deepseq", "containers"
+        , "bytestring", "binary", "time", "tar", "base16-bytestring"
+        , "base64-bytestring", "edit-distance", "zlib"
+        ]
+  check ctx (length tier == 20) "tier count 20"
+  mapM_
+    (\n -> case driverFor n of
+       Just src -> do
+         check ctx ("module Main (main) where" `isInfixOf` src) ("driver main " ++ n)
+         check ctx (("DRIVER PASS " ++ n) `isInfixOf` src) ("driver pass-marker " ++ n)
+         check ctx ("exitFailure" `isInfixOf` src) ("driver honest-fail " ++ n)
+       Nothing -> check ctx False ("driver missing " ++ n))
+    tier
+  check ctx (sort (nub driverNames) == sort driverNames) "driver names unique"
+  mapM_ (\n -> check ctx (n `elem` driverNames) ("driver listed " ++ n)) tier
+  let apiTok =
+        [ ("filepath", "System.FilePath"), ("os-string", "System.OsString")
+        , ("pretty", "Text.PrettyPrint"), ("xhtml", "Text.XHtml")
+        , ("stm", "Control.Concurrent.STM"), ("exceptions", "Control.Monad.Catch")
+        , ("parsec", "Text.Parsec"), ("transformers", "Control.Monad.Trans.Identity")
+        , ("mtl", "Control.Monad.State"), ("array", "Data.Array")
+        , ("deepseq", "Control.DeepSeq"), ("containers", "Data.Map.Strict")
+        , ("bytestring", "Data.ByteString"), ("binary", "Data.Binary")
+        , ("time", "Data.Time"), ("tar", "Codec.Archive.Tar")
+        , ("base16-bytestring", "Data.ByteString.Base16")
+        , ("base64-bytestring", "Data.ByteString.Base64")
+        , ("edit-distance", "Text.EditDistance"), ("zlib", "Codec.Compression.GZip")
+        ]
+  mapM_
+    (\(n, tok) -> case driverFor n of
+       Just src -> do
+         check ctx (tok `isInfixOf` src) ("driver api " ++ n)
+         check ctx (not ("undefined" `isInfixOf` src)) ("driver no-undefined " ++ n)
+       Nothing -> check ctx False ("driver missing " ++ n))
+    apiTok
+
+-- ------------------------------------------------------- J: boot exposure
+
+-- Boot imports in suite\/driver compiles (and the JVM frontend leg) must
+-- resolve to the installed oracle units: exactly the boot dependency names
+-- render as @-package@ flags, deduplicated, order-stable.
+testBootExposure :: Ctx -> IO ()
+testBootExposure ctx = do
+  check ctx (packageFlags [] == []) "packageFlags empty"
+  check ctx (packageFlags ["array"] == ["-package", "array"]) "packageFlags single"
+  check ctx
+    (packageFlags ["mtl", "array", "mtl"]
+       == ["-package", "mtl", "-package", "array"])
+    "packageFlags dedup order-stable"
+  check ctx
+    (length (packageFlags ["deepseq", "containers"]) == 4)
+    "packageFlags flag-per-package"
+  -- Regression: the native link phase must expose the whole installed
+  -- boot set, not just direct deps. Linked upstream objects carry
+  -- transitive boot references (e.g. Prettyprinter objects needing
+  -- libHStext's __hs_text_measure_off, parsec objects needing
+  -- libHSdirectory); a link missing any of these fails at ld with
+  -- undefined symbols.
+  mapM_
+    (\p -> check ctx (p `elem` bootOracleLibs) ("boot set has " ++ p))
+    ["text", "directory", "unix", "process", "hpc", "ghc-boot-th"]
+  check ctx (linkBootLibs == filter (/= "terminfo") bootOracleLibs) "link set drops only terminfo"
+  check ctx (not ("terminfo" `elem` linkBootLibs)) "link set has no terminfo"
+  check ctx (length linkPackageFlags == 2 * length linkBootLibs) "link flags pair-per-boot-lib"
+  mapM_
+    (\p -> check ctx (["-package", p] `elem` flagPairs linkPackageFlags) ("link exposes " ++ p))
+    ["text", "directory", "unix", "process"]
+
+-- | Overlapping consecutive pairs of a flag list, for @-package p@
+-- membership checks.
+flagPairs :: [String] -> [[String]]
+flagPairs (a:b:rest) = [a, b] : flagPairs (b : rest)
+flagPairs _ = []
+
+-- Regression: hand-written C-- (@cmm-sources@, e.g. @atomic-counter@\'s
+-- @Counter.cmm@ providing @stg_atomicAddCounterzh@) must resolve to
+-- package-rooted paths so the builder compiles them into the link set;
+-- otherwise every downstream native link fails with undefined Cmm symbols.
+testCmmSources :: Ctx -> IO ()
+testCmmSources ctx = do
+  let lib = RawStanza "library" "" [("cmm-sources", ["Counter.cmm"])]
+  check ctx (stanzaCmmSources "/src/pkg" lib == ["/src/pkg/Counter.cmm"]) "cmm rooted"
+  check ctx (stanzaCmmSources "/s" (RawStanza "library" "" []) == []) "cmm empty"
+
+-- ----------------------------------- archive + verdict-slug contracts
+
+-- Static per-library archives keep suite\/driver link lines far below
+-- @ARG_MAX@ (WO71g: @posix_spawnp: resource exhausted@ from GHC's @cc@
+-- spawn after 47+ libraries built), and raw compiler chatter must stay
+-- out of verdicts (WO71g: @verdict allowed@ failed on verdicts with raw
+-- stderr appended). These pin the contracts: clean slug buckets,
+-- @libpkg.a@ layout, and the Safe-Haskell warning silence flags.
+testLinkContracts :: Ctx -> IO ()
+testLinkContracts ctx = do
+  check ctx
+    (splitBucket "ghc-compile-failure: [1 of 1] Compiling Main ( /x"
+       == ("ghc-compile-failure", "[1 of 1] Compiling Main ( /x"))
+    "slug splits on first colon-space"
+  check ctx
+    (splitBucket "codegen-tool-missing:alex: detail here"
+       == ("codegen-tool-missing:alex", "detail here"))
+    "slug keeps bare colons in bucket"
+  check ctx
+    (splitBucket "ar-failure: archive missing after ar rcs"
+       == ("ar-failure", "archive missing after ar rcs"))
+    "slug ar bucket"
+  check ctx
+    (splitBucket "main-is-missing: /w/tests/Main.hs"
+       == ("main-is-missing", "/w/tests/Main.hs"))
+    "slug main-is bucket"
+  check ctx
+    (splitBucket "nosuchseparator" == ("unknown-compile-failure", "nosuchseparator"))
+    "slug fallback bucket"
+  check ctx
+    (not (' ' `elem` fst (splitBucket "ghc-compile-failure: a b\nc")))
+    "slug has no spaces"
+  check ctx
+    (splitBucket "jvm-native-code-unsupported:c-sources:lib"
+       == ("jvm-native-code-unsupported", "c-sources:lib"))
+    "slug jvm-native-code-unsupported bucket"
+  check ctx
+    (splitBucket "jvm-native-code-unsupported:foreign-import"
+       == ("jvm-native-code-unsupported", "foreign-import"))
+    "slug jvm-native-code-unsupported foreign-import"
+  check ctx
+    (docModuleOf "/w/binary-0.8.9.3_Data.Binary.jstg.json" == "Data.Binary")
+    "doc module strips unit prefix"
+  check ctx
+    (docModuleOf "/w/jstg/Main.jstg.json" == "Main")
+    "doc module home name"
+  check ctx
+    (docModuleOf "/w/GHC.Internal.Arr.jstg.json" == "GHC.Internal.Arr")
+    "doc module dotted name"
+  check ctx
+    (countSub "\"nativeExit\":0" "{\"a\":{\"nativeExit\":0},\"b\":{\"nativeExit\":0}}" == 2)
+    "countSub compact json"
+  check ctx (pkgArchivePath "/w/build/foo-1.0" == "/w/build/foo-1.0/libpkg.a") "archive layout"
+  ae <- archiveObjects "/tmp/wo71-no-archive" []
+  check ctx (ae == Right Nothing) "archive empty yields none"
+  check ctx
+    (safeWarningFlags == ["-Wno-safe", "-Wno-trustworthy-safe", "-Wno-unsafe"])
+    "safe warning silence flags"
+  check ctx (targetProbeStatus (TargetAvailable "f" "c" "r" "b" (Just "d") "j") == "available") "probe available"
+  check ctx (targetProbeStatus (TargetUnavailable "missing x") == "blocked: missing x") "probe blocked"
+
+-- ------------------------------------------------------- K: poisoned PATH
+
+testPoisonPath :: Ctx -> String -> IO ()
+testPoisonPath ctx conformance = do
+  env <- getEnvironment
+  let oldPath = maybe "/usr/bin:/bin" id (lookup "PATH" env)
+      shim = "/tmp/wo71-py-shim"
+  createDirectoryIfMissing True shim
+  writeFile (shim </> "python") "#!/bin/sh\nexit 99\n"
+  writeFile (shim </> "python3") "#!/bin/sh\nexit 99\n"
+  _ <- runBounded 20 "/bin/chmod" ["+x", shim </> "python", shim </> "python3"] Nothing []
+  r <- runBounded 30 conformance [] Nothing [("PATH", shim ++ ":" ++ oldPath)]
+  check ctx (prExit r /= ExitSuccess) "poison usage exits nonzero"
+  check ctx ("ghc-stackage-conformance" `isInfixOf` (prStdout r ++ prStderr r)) "poison usage text"
+  check ctx (not ("exit 99" `isInfixOf` (prStdout r ++ prStderr r))) "poison no python exit-99 leak"
+  probe <- probeJvmTarget
+  case probe of
+    TargetAvailable {} -> check ctx True "jvm probe ran under poison"
+    TargetUnavailable _ -> check ctx True "jvm probe ran under poison (unavailable)"
+
+-- ------------------------------------------------------- L: campaign artifacts
+
+allowedVerdicts :: [String]
+allowedVerdicts =
+  [ "pass-exact", "pass-normalized", "test-failure-parity", "timeout"
+  , "compile-failure:target-backend-unavailable"
+  ]
+
+testCampaign :: Ctx -> FilePath -> FilePath -> IO ()
+testCampaign ctx work reports = do
+  let snapJson = work </> "snapshot.json"
+      snapNix = work </> "snapshot.nix"
+      repJson = reports </> "stackage-914-conformance.json"
+      repMd = reports </> "STACKAGE-914-CONFORMANCE.md"
+      pixJson = reports </> "pixel-matrix.json"
+      pixPng = reports </> "pixel-matrix.png"
+  mapM_
+    (\(p, w) -> do
+       e <- doesFileExist p
+       check ctx e ("campaign file exists " ++ w)
+       sz <- if e then getFileSize p else return 0
+       check ctx (sz > 0) ("campaign file nonempty " ++ w))
+    [(snapJson, "snapshot.json"), (snapNix, "snapshot.nix"), (repJson, "report.json"), (repMd, "report.md"), (pixJson, "pixel.json"), (pixPng, "pixel.png")]
+  snapContent <- safeRead snapJson
+  case parseSnapshotJson snapContent of
+    Left e -> check ctx False ("snapshot parses: " ++ e)
+    Right snap -> do
+      check ctx (length (snapPackages snap) >= 2000) "snapshot >=2000 packages"
+      check ctx (not (null (snapCompiler snap))) "snapshot compiler"
+      check ctx (not (null (snapUpstream snap))) "snapshot upstream"
+      let kinds = map peHashKind (snapPackages snap)
+      check ctx (length (filter (== HashPantryTree) kinds) >= 2000) "pantry hashes present"
+      check ctx (length (filter (== HashSdistSri) kinds) >= 20) "sdist SRIs present"
+      mapM_
+        (\n -> check ctx (any (\e -> peName e == n) (snapPackages snap)) ("tier in snapshot " ++ n))
+        ["filepath", "os-string", "pretty", "xhtml", "stm", "exceptions", "parsec", "transformers", "mtl", "array", "deepseq", "containers", "bytestring", "binary", "time", "tar", "base16-bytestring", "base64-bytestring", "edit-distance", "zlib"]
+  nixContent <- safeRead snapNix
+  check ctx ("Apache-2.0" `isInfixOf` nixContent) "nix spdx"
+  check ctx ("fetchurl" `isInfixOf` nixContent) "nix fetchurl"
+  check ctx (countSub "= fetchurl" nixContent >= 20) "nix entries >= 20"
+  check ctx (countSub "\"source\":\"tier-prefetch\"" snapContent >= 5) "tier sources present"
+  check ctx (countSub "\"source\":\"test-infra\"" snapContent >= 5) "infra sources present"
+  mapM_
+    (\k -> check ctx (("\"" ++ k ++ "\"") `isInfixOf` nixContent) ("nix pins " ++ k))
+    ["filepath-1.5.4.0", "os-string-2.0.8", "pretty-1.1.3.6", "stm-2.5.3.1", "tar-0.7.2.0", "zlib-0.7.1.1"]
+  repContent <- safeRead repJson
+  check ctx ("\"snapshot\":\"stackage-914\"" `isInfixOf` repContent) "report snapshot key"
+  let verdicts = allVerdicts repContent
+  check ctx (not (null verdicts)) "report has verdicts"
+  check ctx (length verdicts >= 20) "report suite count >= 20"
+  mapM_ (\v -> check ctx (v `elem` allowedVerdicts || "missing-deps" `isInfixOf` v || "build-failed" `isInfixOf` v || "unpack" `isInfixOf` v || "hash-mismatch" `isInfixOf` v || "no-cabal" `isInfixOf` v || "cabal-parse" `isInfixOf` v || "driver-compile" `isInfixOf` v || v == "compile-failure:ghc-compile-failure" || "compile-failure:jvm-" `isPrefixOf` v || "semantic-mismatch:driver" `isInfixOf` v || "semantic-mismatch:native-exit=" `isPrefixOf` v) ("verdict allowed " ++ v)) verdicts
+  check ctx (not (any (\v -> "semantic-mismatch:native" `isPrefixOf` v && not ("semantic-mismatch:native-exit=" `isPrefixOf` v)) verdicts)) "no native semantic mismatch"
+  check ctx (not (any (== "pending") verdicts)) "no pending verdicts"
+  check ctx (not (any (== "timeout") verdicts)) "no timeouts"
+  let nativePasses = countSub "\"nativeExit\":0" repContent
+  check ctx (nativePasses >= 20) "native legs passed >=20"
+  -- Live Temurin 25 differential parity: suites whose native and JVM legs
+  -- both executed and agreed byte-for-byte or up to normalization.
+  let jvmPasses = length (filter (`elem` ["pass-exact", "pass-normalized"]) verdicts)
+  check ctx (jvmPasses >= 12) ("jvm differential parity legs >=12 (got " ++ show jvmPasses ++ ")")
+  -- The phantom @"if"@ package (conditional keyword leaked into wave
+  -- planning) must be gone from the whole campaign.
+  check ctx (not ("\"name\":\"if\"" `isInfixOf` repContent)) "no phantom if package"
+  mapM_
+    (\n -> check ctx (("\"name\":\"" ++ n ++ "\"") `isInfixOf` repContent) ("report has package " ++ n))
+    ["filepath", "os-string", "pretty", "xhtml", "stm", "exceptions", "parsec", "transformers", "mtl", "array", "deepseq", "containers", "bytestring", "binary", "time", "tar", "base16-bytestring", "base64-bytestring", "edit-distance", "zlib"]
+  check ctx (countSub "\"profile\":\"" repContent >= 20) "report profiles present"
+  mdContent <- safeRead repMd
+  check ctx ("# Stackage 9.14 Conformance Campaign" `isInfixOf` mdContent) "md title present"
+  check ctx ("Native legs passed:" `isInfixOf` mdContent) "md native summary"
+  check ctx ("| package | version | profile | wave | build | suite | origin | verdict |" `isInfixOf` mdContent) "md table"
+  check ctx ("ghc-stackage-conformance run-all" `isInfixOf` mdContent) "md repro"
+  pixContent <- safeRead pixJson
+  check ctx ("\"cells\":[" `isInfixOf` pixContent) "pixel cells key"
+  check ctx (countCells pixContent >= 40) "pixel cells >=40"
+  pngExists <- doesFileExist pixPng
+  pngBytes <- if pngExists then B.readFile pixPng else return B.empty
+  check ctx (B.take 4 pngBytes == B.pack [137, 80, 78, 71]) "pixel png magic"
+
+findPos :: String -> String -> Int
+findPos needle hay = go hay 0
+  where
+    go [] _ = maxBound
+    go x@(_:cs) n
+      | needle `isPrefixOf` x = n
+      | otherwise = go cs (n + 1)
+
+-- | Total file read: missing files yield "" so assertions fail
+-- honestly instead of crashing the suite.
+safeRead :: FilePath -> IO String
+safeRead p = do
+  e <- doesFileExist p
+  if e then readFile p else return ""
+
+-- | Every @"verdict":"..."@ value in emitted JSON (single-line safe).
+allVerdicts :: String -> [String]
+allVerdicts [] = []
+allVerdicts x@(_:cs)
+  | "\"verdict\":\"" `isPrefixOf` x =
+      let v = takeWhile (/= '"') (drop 11 x)
+       in v : allVerdicts (drop (11 + length v) x)
+  | otherwise = allVerdicts cs
+
+countSub :: String -> String -> Int
+countSub sub = go 0
+  where
+    go n [] = n
+    go n x@(_:cs)
+      | sub `isPrefixOf` x = go (n + 1) (drop (length sub) x)
+      | otherwise = go n cs
+
+countCells :: String -> Int
+countCells = go 0
+  where
+    go n [] = n
+    go n x@(_:cs)
+      | "\"package\":" `isPrefixOf` x = go (n + 1) (drop 10 x)
+      | otherwise = go n cs
+

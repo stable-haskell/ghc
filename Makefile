@@ -77,6 +77,26 @@ manifest-inputs-check: ## Fail if the manifest's drv-derived inputs describe a d
 goal-status-consistency-check: ## Fail if goal status disagrees between state, goal files, and INDEX
 	@$(PYTHON) -m unittest tests.foundation.test_goal_status_consistency -v
 
+.PHONY: stackage-conformance-build check-stackage-conformance
+stackage-conformance-build: ## Build ghc-stackage-conformance and stackage-conformance-check pure-Haskell CLIs
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/native-cli/stackage-conformance-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 30 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/stackage-conformance -inative-hs/jstg-cas \
+	  native-hs/stackage-conformance/StackageConformanceMain.hs \
+	  $(CAS_CRYPTO_LD) \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-stackage-conformance"; \
+	timeout -k 30 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process \
+	  -inative-hs/stackage-conformance -inative-hs/jstg-cas \
+	  native-hs/stackage-conformance/StackageConformanceCheck.hs \
+	  $(CAS_CRYPTO_LD) \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stackage-conformance-check"
+
+check-stackage-conformance: ## Validate the committed Stackage 9.14 campaign reports (JSON/Markdown/pixel facet) and pinned snapshots
+	@$(PYTHON) -m unittest tests.foundation.test_stackage_conformance_report -v
+
 no-live-authorized-check: ## Fail if any live AUTHORIZED launch gate remains in the evidence tree
 	@$(PYTHON) -m unittest tests.provenance.test_no_live_authorized_markers -v
 

@@ -1,0 +1,74 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the Stackage 9.14 conformance engine.
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror -threaded --make
+-- (-threaded is required: bounded subprocess capture drains both pipes
+-- concurrently and relies on the threaded runtime for its watchdog.)
+cabal-version:      2.4
+name:               stackage-conformance
+version:            0.1.0.0
+synopsis:           Stackage 9.14 snapshot gatherer, wave planner and differential test-suite conformance engine
+description:
+  Pure-Haskell snapshot parser, .cabal extractor, classifier, topological
+  wave planner, CAS receipt cache, builder and differential test-suite
+  runner for the Stackage 9.14 conformance campaign.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Testing
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror -threaded
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:   ., ../jstg-cas
+  exposed-modules:
+      StackageSnapshotModel
+    , StackageCabalParser
+    , StackageClassifier
+    , StackageDagPlanner
+    , StackageDrivers
+    , StackageHashUtil
+    , StackageProcess
+    , StackageBuilder
+    , StackageTestRunner
+    , StackageReportEmitter
+    , StackagePixelFacet
+  other-modules:
+      MstgCasHasher
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , process
+
+executable ghc-stackage-conformance
+  import:           warnings
+  main-is:          StackageConformanceMain.hs
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , process
+    , stackage-conformance
+
+executable stackage-conformance-check
+  import:           warnings
+  main-is:          StackageConformanceCheck.hs
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , process
+    , stackage-conformance

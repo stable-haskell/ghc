@@ -1,0 +1,1770 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @ghc-stackage-conformance@: gather, plan, build, test and report the
+-- Stackage 9.14 snapshot conformance campaign. Pure Haskell over boot
+-- libraries only; SHA-256 via 'MstgCasHasher' (OS crypto, never
+-- hand-rolled); integrity encodings (nix base32, SRI base64) decoded by
+-- small pure functions below (encodings, not cryptography).
+module Main (main) where
+
+import Data.Char (isDigit, isSpace, toLower)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, sort, sortBy, stripPrefix)
+import Data.Ord (comparing)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as BC8
+import qualified Data.Map.Strict as Map
+import System.Directory
+  ( createDirectoryIfMissing, doesDirectoryExist, doesFileExist
+  , getDirectoryContents, removeDirectoryRecursive
+  )
+import Control.Concurrent (threadDelay)
+import System.Environment (getArgs)
+import System.Exit (ExitCode (..), exitFailure)
+import System.FilePath ((</>), makeRelative, takeDirectory)
+import System.IO (hPutStrLn, stderr)
+import MstgCasHasher (hashRaw, hashToHex)
+import StackageBuilder
+  ( BuildArtifacts (..), BuildOutcome (..), LinkEnv (..), TargetProbe (..)
+  , Toolchain (..), archiveObjects, bootOracleLibs, bootPackageVersions
+  , collectObjects, compileLibrary, compileTestMain, detectToolchain
+  , findCabalFile, firstExistingFile, jvmFromSourceBootLibs
+  , jvmPreemittedBootLibs, libModuleSources, libSrcDirsOf
+  , linkTestMain, nativeCodeSkip, packageFlags, pkgArchivePath
+  , probeJvmTarget, runJvmLeg, safeWarningFlags, splitBucket
+  , stanzaIncludeDirs, stanzaLinkOpts, suiteMainEntry, targetProbeStatus
+  , unlitArgs, unpackSdist, writeCabalMacros, generatePathsModule
+  )
+import StackageCabalParser
+  ( CabalFile (..), RawStanza (..), parseCabalFile, stanzaDepNames
+  , stanzaField, stanzaFieldList
+  )
+import StackageClassifier
+  ( Profile (..)
+  , TestSuiteType (..)
+  , classifyPackage
+  , profileLabel
+  , testSuiteType
+  )
+import StackageDagPlanner
+  ( DepNode (..), WavePlan (..), buildKey, planWaves, testKey
+  )
+import StackageDrivers (driverFor)
+import StackageHashUtil
+  ( expectedHex, fileShaHex, nix32ToSri, toSri
+  )
+import StackagePixelFacet (emitPixelJson, emitPixelPng)
+import StackageProcess (ProcResult (..), runBounded)
+import StackageReportEmitter
+  ( CampaignReport (..), PackageRecord (..), SuiteRecord (..)
+  , emitReportJson, emitReportMarkdown, emptyReport
+  )
+import StackageSnapshotModel
+  ( HashKind (..), PackageEntry (..), PackageSource (..), Snapshot (..)
+  , defaultTargetProfile, emitSnapshotJson, entryKey, parseSnapshotJson
+  )
+import StackageTestRunner
+  ( LegResult (..), compareLegs, defaultTestEnv, runLeg, verdictLabel
+  )
+
+-- ------------------------------------------------------------- CLI options
+
+-- | Parse @--key value@ \/ @--flag@ arguments.
+parseOpts :: [String] -> Map.Map String String
+parseOpts [] = Map.empty
+parseOpts (a:rest)
+  | "--" `isPrefixOf` a =
+      case break (== '=') (drop 2 a) of
+        (k, '=':v) -> Map.insert k v (parseOpts rest)
+        (k, _) -> case rest of
+          (v:vs)
+            | not ("--" `isPrefixOf` v) -> Map.insert k v (parseOpts vs)
+            | otherwise -> Map.insert k "1" (parseOpts rest)
+          [] -> Map.insert k "1" Map.empty
+  | otherwise = parseOpts rest
+
+opt :: Map.Map String String -> String -> String -> String
+opt m k def = Map.findWithDefault def k m
+
+usage :: String
+usage =
+  unlines
+    [ "ghc-stackage-conformance: Stackage 9.14 snapshot conformance campaign"
+    , "  gather --yaml SNAP.yaml --pins A.nix [--pins B.nix] [--manifest PREFETCH] --out-json S.json --out-nix S.nix --upstream NAME"
+    , "  prefetch-list --snapshot S.json --tiers a,b,c --out LIST [--cabal-dir DIR]"
+    , "  plan --snapshot S.json [--index-dir IDX] [--tiers a,b] [--out PLAN] [--cabal-dir DIR]"
+    , "  run-all --snapshot S.json --sdists DIR --work DIR --report-dir DIR [--index-dir IDX] [--tiers a,b] [--resume]"
+    , "  report --snapshot S.json --work DIR --report-dir DIR"
+    ]
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    ("gather":rest) -> cmdGather (parseOpts rest)
+    ("prefetch-list":rest) -> cmdPrefetchList (parseOpts rest)
+    ("plan":rest) -> cmdPlan (parseOpts rest)
+    ("run-all":rest) -> cmdRunAll (parseOpts rest)
+    ("report":rest) -> cmdReport (parseOpts rest)
+    ("probe-pkg":rest) -> cmdProbePkg (parseOpts rest)
+    _ -> do
+      hPutStrLn stderr usage
+      exitFailure
+
+-- ------------------------------------------------------- snapshot.yaml
+
+-- | Split @name-ver@: version is the trailing @-DIGIT...@ segment run.
+splitPkgId :: String -> (String, String)
+splitPkgId s =
+  let parts = splitDash s
+   in case breakRev parts of
+        Just (n, v) -> (n, v)
+        Nothing -> (s, "0")
+  where
+    splitDash x = case break (== '-') x of
+      (a, '-':b) -> a : splitDash b
+      (a, _) -> [a]
+    breakRev ps =
+      let (vsegs, rest) = span isVerSeg (reverse ps)
+       in if null vsegs
+            then Nothing
+            else
+              Just
+                ( intercalate "-" (reverse rest)
+                , intercalate "-" (reverse vsegs)
+                )
+    isVerSeg seg = case seg of
+      (c:_) -> isDigit c
+      [] -> False
+
+parseSnapshotYaml :: String -> (String, [(String, String, String, Integer)])
+parseSnapshotYaml content = (compiler, pkgs)
+  where
+    ls = lines content
+    compiler =
+      case [trim (drop (length ("compiler:" :: String)) (trim l)) | l <- ls, "compiler:" `isInfixOf'` l] of
+        (c:_) -> c
+        [] -> "ghc-9.12"
+    pkgs = go ls
+    go [] = []
+    go (l:rest)
+      | "- hackage: " `isPrefixOf` trim l =
+          let spec = drop (length ("- hackage: " :: String)) (trim l)
+              (nv, hashSize) = break (== '@') spec
+              (name, ver) = splitPkgId nv
+              (h, sz) = case hashSize of
+                ('@':hs) ->
+                  let (hh, ss) = break (== ',') hs
+                   in (drop (length ("sha256:" :: String)) hh, readInt (drop 1 ss))
+                _ -> ("", 0)
+              (ph, psz, rest2) = pantry rest
+           in (name, ver, if null h then ph else "pantry:" ++ ph, fromIntegral (if sz == 0 then psz else sz))
+                : go rest2
+      | otherwise = go rest
+    -- Real Stackage yaml nests the content-tree hash on following lines:
+    -- @  pantry-tree:@, @    sha256: <hex>@, @    size: <n>@.
+    pantry (a:b:c:rest)
+      | "pantry-tree:" `isInfixOf'` a
+      , "sha256:" `isInfixOf'` b =
+          let h = trim (dropAfter ':' b)
+              s =
+                if "size" `isInfixOf'` c
+                  then readInt (trim (dropAfter ':' c))
+                  else 0
+           in (h, s, rest)
+    pantry rest = ("", 0, rest)
+    readInt s = case reads (takeWhile (\c -> isDigit c || c == '-') s) of
+      [(n, _)] -> n :: Integer
+      _ -> 0
+    dropAfter c s = case dropWhile (/= c) s of
+      (_:r) -> r
+      [] -> []
+    isInfixOf' p s = any (p `isPrefixOf`) (tailsOf s)
+    tailsOf [] = []
+    tailsOf x@(_:xs) = x : tailsOf xs
+    trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+-- ------------------------------------------------------- nix pins
+
+-- | Parse @"<pkg-ver>" = fetchurl { url = "U"; sha256 = "H"; };@ and
+-- @hash = "sha256-..."@ (SRI) forms.
+parseNixPins :: String -> [(String, String, String, String)]
+parseNixPins content = go (lines content) Nothing
+  where
+    go [] _ = []
+    go (l:ls) cur =
+      let t = trim l
+       in case cur of
+            Nothing ->
+              case quotedPkg t of
+                Just pv -> go ls (Just (pv, "", "", ""))
+                Nothing -> go ls Nothing
+            Just (pv, url, hash, kind) ->
+              let url2 = if "url = " `isPrefixOf` t then extractQ t else url
+                  (hash2, kind2) =
+                    if "sha256 = " `isPrefixOf` t
+                      then (extractQ t, "nix32")
+                      else
+                        if "hash = " `isPrefixOf` t
+                          then (extractQ t, "sri")
+                          else (hash, kind)
+               in if "}" `isPrefixOf` t
+                    then
+                      if null url2 || null hash2
+                        then go ls Nothing
+                        else (pv, url2, hash2, kind2) : go ls Nothing
+                    else go ls (Just (pv, url2, hash2, kind2))
+    quotedPkg t = case t of
+      ('"':r) -> case break (== '"') r of
+        (pv, '"':_) -> Just pv
+        _ -> Nothing
+      _ -> Nothing
+    extractQ t = case dropWhile (/= '"') t of
+      ('"':r) -> takeWhile (/= '"') r
+      _ -> ""
+    trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+-- ------------------------------------------------------- prefetch manifest
+
+-- | Manifest lines: @name ver url sri-hex-or-sri [tier|test]@.
+parseManifest :: String -> [(String, String, String, String, String)]
+parseManifest = foldr add []
+  . filter (not . null)
+  . map (takeWhile (/= '#'))
+  . lines
+  where
+    add l acc = case words l of
+      (n:v:u:h:rest) -> (n, v, u, h, srcOf rest) : acc
+      _ -> acc
+    srcOf ("test":_) = "test"
+    srcOf ("infra":_) = "test"
+    srcOf _ = "tier"
+
+-- ------------------------------------------------------- gather
+
+cmdGather :: Map.Map String String -> IO ()
+cmdGather m = do
+  let yamlPath = opt m "yaml" ""
+      pinsPaths = words (opt m "pins" "")
+      manifestPath = opt m "manifest" ""
+      outJson = opt m "out-json" "stackage-914-snapshot.json"
+      outNix = opt m "out-nix" "stackage-914-snapshot.nix"
+      upstream = opt m "upstream" "nightly-2026-11-22"
+  yaml <- readFile yamlPath
+  let (compiler, pkgs) = parseSnapshotYaml yaml
+  pinsContent <- mapM readFile pinsPaths
+  let pins = concatMap parseNixPins pinsContent
+      pinMap = Map.fromList [(pv, (u, h, k)) | (pv, u, h, k) <- pins]
+  manif <- if null manifestPath
+    then return []
+    else fmap parseManifest (readFile manifestPath)
+  let manifMap = Map.fromList [((n ++ "-" ++ v), (u, h, s)) | (n, v, u, h, s) <- manif]
+      mkEntry (name, ver, pantryInfo, size) =
+        let key = name ++ "-" ++ ver
+         in case Map.lookup key manifMap of
+              Just (u, h, s) ->
+                let src = if s == "test" then SourceTestInfra else SourceTierPrefetch
+                 in PackageEntry name ver HashSdistSri (toSri h) (Just size) src (Just u)
+              Nothing -> case Map.lookup key pinMap of
+                Just (u, h, k) ->
+                  let (hk, sri) =
+                        if k == "sri"
+                          then (HashSdistSri, h)
+                          else (HashNixBase32, h)
+                   in PackageEntry name ver hk sri (Just size) SourcePinnedNix (Just u)
+                Nothing ->
+                  let (ph, psz) = case stripPrefix "pantry:" pantryInfo of
+                        Just x -> (x, size)
+                        Nothing -> (pantryInfo, size)
+                   in PackageEntry name ver (if null ph then HashNone else HashPantryTree) ph (Just psz) SourceSnapshotNightly Nothing
+      entries = map mkEntry pkgs
+      yamlKeys = map (\(n, v, _, _) -> n ++ "-" ++ v) pkgs
+      -- Manifest/pin entries absent from the upstream yaml (e.g. tier
+      -- packages at oracle-9.14 versions newer than the nightly's) are
+      -- added explicitly so every build-seed package has a catalog entry.
+      extra =
+        [ PackageEntry n v HashSdistSri (toSri h) Nothing src (Just u)
+        | (n, v, u, h, s) <- manif
+        , (n ++ "-" ++ v) `notElem` yamlKeys
+        , let src = if s == "test" then SourceTestInfra else SourceTierPrefetch
+        ]
+      snap =
+        Snapshot
+          { snapName = "stackage-914"
+          , snapUpstream = upstream
+          , snapCompiler = compiler
+          , snapPackages = entries ++ extra
+          }
+  writeFile outJson (emitSnapshotJson snap)
+  writeFile outNix (emitSnapshotNix snap)
+  putStrLn
+    ("gather: " ++ show (length entries + length extra) ++ " packages ("
+      ++ show (length extra) ++ " tier/infra extras), compiler " ++ compiler)
+
+-- | @fetchurl@ map over entries with real sdist hashes.
+emitSnapshotNix :: Snapshot -> String
+emitSnapshotNix snap =
+  unlines
+    ( [ "# SPDX-License-Identifier: Apache-2.0"
+      , "# Stackage 9.14 snapshot sdist pins (upstream " ++ snapUpstream snap ++ ")."
+      , "# Generated by ghc-stackage-conformance gather; do not edit by hand."
+      , "# Pantry-tree hashes are content-tree hashes, NOT sdist hashes, and are"
+      , "# therefore absent here; only entries with verified sdist SHA-256 appear."
+      , "{ fetchurl }:"
+      , "{"
+      ]
+       ++ [ "  \"" ++ entryKey e ++ "\" = fetchurl {"
+              ++ " url = \"" ++ maybe "" id (peUrl e) ++ "\";"
+              ++ " hash = \"" ++ sriOf e ++ "\";"
+              ++ " };"
+          | e <- sortBy (comparing entryKey) (snapPackages snap)
+          , hasSdist e
+          ]
+       ++ ["}"]
+    )
+  where
+    hasSdist e = peHashKind e == HashSdistSri || peHashKind e == HashNixBase32
+    sriOf e = case peHashKind e of
+      HashSdistSri -> peHash e
+      HashNixBase32 -> nix32ToSri (peHash e)
+      _ -> ""
+
+-- ------------------------------------------------------- shared campaign helpers
+
+loadSnapshot :: FilePath -> IO Snapshot
+loadSnapshot p = do
+  content <- readFile p
+  case parseSnapshotJson content of
+    Right s -> return s
+    Left e -> do
+      hPutStrLn stderr ("snapshot parse failed: " ++ e)
+      exitFailure
+
+tierKeys :: Map.Map String String -> [String]
+tierKeys m = words (map commaToSpace (opt m "tiers" ""))
+  where
+    commaToSpace ',' = ' '
+    commaToSpace c = c
+
+-- | Optional on-disk .cabal cache (--cabal-dir).
+cacheOpt :: Map.Map String String -> Maybe FilePath
+cacheOpt m = case opt m "cabal-dir" "" of
+  "" -> Nothing
+  d -> Just d
+
+snapshotVersionMap :: Snapshot -> Map.Map String String
+snapshotVersionMap snap =
+  Map.fromListWith (\_ old -> old) [(peName e, peVersion e) | e <- snapPackages snap]
+
+-- | Fetch a @.cabal@ file from Hackage (curl; hermetic campaign host
+-- only), with bounded retries against transient network failures.
+fetchCabal :: String -> String -> IO (Either String String)
+fetchCabal name ver = attempt (3 :: Int)
+  where
+    url =
+      "https://hackage.haskell.org/package/" ++ name ++ "-" ++ ver
+        ++ "/" ++ name ++ ".cabal"
+    attempt :: Int -> IO (Either String String)
+    attempt n = do
+      r <- runBounded 60 "curl" ["-fsS", "--max-time", "30", url] Nothing []
+      case prExit r of
+        ExitSuccess ->
+          if null (prStdout r) || "Page not found" `isPrefixOf` prStdout r
+            then return (Left ("cabal fetch empty/404: " ++ url))
+            else return (Right (prStdout r))
+        _
+          | n > 1 -> attempt (n - 1)
+          | otherwise -> return (Left ("curl failed: " ++ take 200 (prStderr r)))
+
+-- | Resolve the full build closure: tier seeds (lib+test deps) plus
+-- recursive lib deps, versions from the snapshot (tier keys pinned).
+-- Returns @(name, version, raw .cabal content, parsed file)@.
+resolveClosure
+  :: Snapshot -> [String] -> Maybe FilePath -> IO [(String, String, String, CabalFile)]
+resolveClosure snap seeds mCacheDir = go [] normSeeds
+  where
+    vmap = snapshotVersionMap snap
+    seedVers = Map.fromList (map splitKey seeds)
+    splitKey k =
+      let (n, v) = splitPkgId k
+       in (n, v)
+    pickVer n = case Map.lookup n seedVers of
+      Just v | v /= "0" -> v
+      _ -> Map.findWithDefault "0" n vmap
+    normSeeds = nub [(n, pickVer n) | (n, _) <- map splitKey seeds]
+    isNameLine l =
+      let t = map toLower (dropWhile isSpace l)
+       in "name:" `isPrefixOf` t
+    go done [] = return (reverse done)
+    go done ((n, v) : todo)
+      | any (\(a, b, _, _) -> a == n && b == v) done = go done todo
+      | otherwise = do
+          r <- fetchCached n v mCacheDir
+          threadDelay 1000000
+          case r of
+            Left e -> do
+              hPutStrLn stderr ("resolve: " ++ n ++ "-" ++ v ++ ": " ++ e)
+              go done todo
+            Right content
+              | not (any isNameLine (lines content)) -> do
+                  hPutStrLn stderr ("resolve: " ++ n ++ "-" ++ v ++ ": truncated cabal content")
+                  go done todo
+              | otherwise ->
+                  case parseCabalFile defaultTargetProfile Map.empty content n of
+                Left e -> do
+                  hPutStrLn stderr ("resolve parse: " ++ n ++ ": " ++ e)
+                  go done todo
+                Right cf
+                  | not (any (\s -> rsKind s `elem` ["library", "executable", "test-suite", "benchmark"]) (cfStanzas cf)) -> do
+                      hPutStrLn stderr ("resolve: " ++ n ++ "-" ++ v ++ ": no stanzas parsed")
+                      go done todo
+                  | otherwise -> do
+                  let isSeed = seedMatches seeds n v
+                      libDeps =
+                        nub
+                          [ d
+                          | s <- cfStanzas cf
+                          , sKind s `elem` ["library"]
+                          , d <- stanzaDepNames s
+                          ]
+                      testDeps =
+                        nub
+                          [ d
+                          | s <- cfStanzas cf
+                          , sKind s `elem` ["test-suite"]
+                          , d <- stanzaDepNames s
+                          ]
+                      wantDs =
+                        (if isSeed then testDeps else []) ++ libDeps
+                      newDeps =
+                        [ (d, pickVer d)
+                        | d <- wantDs
+                        , d `notElem` bootOracleLibs
+                        , not (any (\(a, _, _, _) -> a == d) done)
+                        , Map.member d vmap
+                        ]
+                  go ((n, v, content, cf) : done) (todo ++ newDeps)
+    sKind s = rsKind s
+
+-- | A resolved package matches the seed set by exact @name-ver@ or by
+-- bare package name (versions then come from the snapshot map).
+seedMatches :: [String] -> String -> String -> Bool
+seedMatches seeds n v =
+  (n ++ "-" ++ v) `elem` seeds || n `elem` map (fst . splitPkgId) seeds
+
+-- | Fetch with on-disk cache; paces requests to stay under rate limits.
+fetchCached :: String -> String -> Maybe FilePath -> IO (Either String String)
+fetchCached n v mDir = case (mDir >>= (\d -> Just (d </> (n ++ "-" ++ v ++ ".cabal")))) of
+  Just p -> do
+    e <- doesFileExist p
+    if e
+      then fmap Right (readFile p)
+      else do
+        r <- fetchCabal n v
+        case r of
+          Right c -> do
+            createDirectoryIfMissing True (takeDirectory p)
+            writeFile p c
+            return (Right c)
+          Left err -> return (Left err)
+  Nothing -> fetchCabal n v
+
+-- | @probe-pkg@: print parsed name, stanza kinds, library/test dep names
+-- and computed wave edges for one cached .cabal file (build diagnostics).
+cmdProbePkg :: Map.Map String String -> IO ()
+cmdProbePkg m = do
+  let n = opt m "pkg" ""
+      v = opt m "ver" ""
+      dir = opt m "cabal-dir" "cabals"
+  content <- readFile (dir </> (n ++ "-" ++ v ++ ".cabal"))
+  case parseCabalFile defaultTargetProfile Map.empty content n of
+    Left e -> putStrLn ("parse-error: " ++ e)
+    Right cf -> do
+      let libDs = nub [d | s <- cfStanzas cf, rsKind s == "library", d <- stanzaDepNames s]
+          tstDs = nub [d | s <- cfStanzas cf, rsKind s == "test-suite", d <- stanzaDepNames s]
+      putStrLn ("cfName=" ++ show (cfName cf))
+      putStrLn ("stanzas=" ++ show [(rsKind s, rsName s) | s <- cfStanzas cf])
+      putStrLn ("libDeps=" ++ show libDs)
+      putStrLn ("testDeps=" ++ show tstDs)
+
+-- | Abort unless every build seed resolved (a missing seed would silently
+-- shrink the campaign).
+requireSeeds :: [String] -> [(String, String, String, CabalFile)] -> IO ()
+requireSeeds seeds closure = do
+  let have = map (\(a, b, _, _) -> (a, b)) closure
+      missing =
+        [ k
+        | k <- seeds
+        , let (n, v) = splitPkgId k
+        , not (any (\(a, b) -> (a == n && (v == "0" || b == v)) || (a ++ "-" ++ b) == k) have)
+        ]
+  if null missing
+    then return ()
+    else do
+      hPutStrLn stderr ("missing seeds: " ++ unwords missing)
+      exitFailure
+
+-- | @prefetch-list@: print @name ver url@ lines for the build closure.
+cmdPrefetchList :: Map.Map String String -> IO ()
+cmdPrefetchList m = do
+  snap <- loadSnapshot (opt m "snapshot" "stackage-914-snapshot.json")
+  let seeds = tierKeys m
+  closure <- resolveClosure snap seeds (cacheOpt m)
+  let out = opt m "out" ""
+      ls =
+        [ n ++ " " ++ v ++ " https://hackage.haskell.org/package/" ++ n ++ "-" ++ v
+            ++ "/" ++ n ++ "-" ++ v ++ ".tar.gz"
+        | (n, v, _, _) <- closure
+        ]
+  if null out
+    then mapM_ putStrLn ls
+    else writeFile out (unlines ls)
+  hPutStrLn stderr ("prefetch-list: " ++ show (length ls) ++ " packages")
+
+
+-- | Library build edges: @library@ stanza deps inside the closure.
+-- These alone fix the build-wave order.
+-- Self-edges are excluded: they are satisfied by the package's own build.
+pkgLibEdges :: CabalFile -> [String] -> [String]
+pkgLibEdges cf closureNames =
+  sort
+    (nub
+       [ d
+       | s <- cfStanzas cf
+       , rsKind s == "library"
+       , d <- stanzaDepNames s
+       , d `elem` closureNames
+       , d /= cfName cf
+       ])
+
+-- | Test-scheduling edges: @test-suite@ stanza deps inside the closure.
+-- Used only for suite readiness ('wpTestReady'), never for build waves.
+pkgTestEdges :: CabalFile -> [String] -> [String]
+pkgTestEdges cf closureNames =
+  sort
+    (nub
+       [ d
+       | s <- cfStanzas cf
+       , rsKind s == "test-suite"
+       , d <- stanzaDepNames s
+       , d `elem` closureNames
+       , d /= cfName cf
+       ])
+
+-- | OS-exclusion marker for the planner: packages whose profile is
+-- OS-excluded are pruned with upstream-blocker attribution.
+osExcluded :: String -> CabalFile -> Maybe String
+osExcluded n cf = case classifyPackage n (cfStanzas cf) of
+  (ProfileOsExcluded why, _) -> Just why
+  _ -> Nothing
+
+-- | @plan@: waves over the resolved closure with profiles and CAS keys.
+cmdPlan :: Map.Map String String -> IO ()
+cmdPlan m = do
+  snap <- loadSnapshot (opt m "snapshot" "stackage-914-snapshot.json")
+  let seeds = tierKeys m
+  closure <- resolveClosure snap seeds (cacheOpt m)
+  let closureNames = map (\(a, _, _, _) -> a) closure
+      nodes =
+        [ DepNode
+            { dnName = n
+            , dnVersion = v
+            , dnDeps = pkgLibEdges cf closureNames
+            , dnTestDeps = pkgTestEdges cf closureNames
+            , dnExcluded = osExcluded n cf
+            , dnEdgesUnknown = False
+            }
+        | (n, v, _, cf) <- closure
+        ]
+      plan = planWaves nodes
+      out = opt m "out" ""
+      txt =
+        unlines
+          ( ("waves: " ++ show (length (wpWaves plan)))
+            : concatMap waveLines (zip [0 :: Int ..] (wpWaves plan))
+              ++ ("test-ready:" : readyLines)
+          )
+      waveLines (i, w) = [("Wave " ++ show i ++ ": " ++ intercalate ", " w)]
+      readyLines =
+        ["TestReady " ++ p ++ ": wave " ++ show w | (p, w) <- wpTestReady plan]
+  if null out
+    then putStr txt
+    else writeFile out txt
+  hPutStrLn stderr ("plan: " ++ show (length nodes) ++ " nodes")
+  mapM_ (hPutStrLn stderr . ("blocked: " ++) . show) (take 5 (wpBlocked plan))
+
+-- ------------------------------------------------------- receipts
+
+receiptDir :: FilePath -> FilePath
+receiptDir work = work </> "receipts"
+
+receiptPath :: FilePath -> String -> FilePath
+receiptPath work pkg = receiptDir work </> (pkg ++ ".receipt")
+
+-- | Receipts stay single-line per key: newlines in suite details are
+-- flattened on write (the reader takes the line verbatim).
+flatNL :: Char -> Char
+flatNL '\n' = ' '
+flatNL c = c
+
+writeReceipt :: FilePath -> PackageRecord -> [FilePath] -> [FilePath] -> IO ()
+writeReceipt work p srcDirs objs = do
+  createDirectoryIfMissing True (receiptDir work)
+  let ls =
+        [ "package=" ++ prName p
+        , "version=" ++ prVersion p
+        , "profile=" ++ prProfile p
+        , "reasons=" ++ intercalate ";" (prProfileReasons p)
+        , "wave=" ++ show (prWave p)
+        , "buildKey=" ++ prBuildKey p
+        , "buildStatus=" ++ prBuildStatus p
+        , "suites=" ++ show (length (prSuites p))
+        , "receiptSrcDirs=" ++ intercalate ";" srcDirs
+        , "receiptObjects=" ++ intercalate ";" objs
+        ]
+        ++ concatMap suiteLines (zip [0 :: Int ..] (prSuites p))
+      suiteLines (i, s) =
+        [ "suite." ++ show i ++ ".name=" ++ srSuite s
+        , "suite." ++ show i ++ ".origin=" ++ srOrigin s
+        , "suite." ++ show i ++ ".type=" ++ srSuiteType s
+        , "suite." ++ show i ++ ".profile=" ++ srProfile s
+        , "suite." ++ show i ++ ".nativeExit=" ++ maybe "none" show (srNativeExit s)
+        , "suite." ++ show i ++ ".targetExit=" ++ maybe "none" show (srTargetExit s)
+        , "suite." ++ show i ++ ".verdict=" ++ srVerdict s
+        , "suite." ++ show i ++ ".detail=" ++ map flatNL (srDetail s)
+        , "suite." ++ show i ++ ".testKey=" ++ srTestKey s
+        ]
+  writeFile (receiptPath work (prName p ++ "-" ++ prVersion p)) (unlines ls)
+
+readReceipt :: FilePath -> String -> IO (Maybe (PackageRecord, [FilePath], [FilePath]))
+readReceipt work pkg = do
+  let p = receiptPath work pkg
+  e <- doesFileExist p
+  if not e
+    then return Nothing
+    else do
+      content <- readFile p
+      let kv =
+            Map.fromList
+              [ (k, v)
+              | l <- lines content
+              , (k, '=':v) <- [break (== '=') l]
+              ]
+          get k = Map.findWithDefault "" k kv
+          nSuites = case reads (get "suites") of
+            [(n, _)] -> n :: Int
+            _ -> 0
+          suites =
+            [ SuiteRecord
+                { srPackage = get "package"
+                , srSuite = get ("suite." ++ show i ++ ".name")
+                , srOrigin = get ("suite." ++ show i ++ ".origin")
+                , srSuiteType = get ("suite." ++ show i ++ ".type")
+                , srProfile = get ("suite." ++ show i ++ ".profile")
+                , srNativeExit = parseExit (get ("suite." ++ show i ++ ".nativeExit"))
+                , srTargetExit = parseExit (get ("suite." ++ show i ++ ".targetExit"))
+                , srVerdict = get ("suite." ++ show i ++ ".verdict")
+                , srDetail = get ("suite." ++ show i ++ ".detail")
+                , srBuildKey = get "buildKey"
+                , srTestKey = get ("suite." ++ show i ++ ".testKey")
+                }
+            | i <- [0 .. nSuites - 1]
+            ]
+      return
+        (Just
+           ( PackageRecord
+               { prName = get "package"
+               , prVersion = get "version"
+               , prProfile = get "profile"
+               , prProfileReasons = splitSemi (get "reasons")
+               , prWave = case reads (get "wave") of
+                   [(n, _)] -> n
+                   _ -> 0
+               , prBuildKey = get "buildKey"
+               , prBuildStatus = get "buildStatus"
+               , prSuites = suites
+               }
+           , splitSemi (get "receiptSrcDirs")
+           , splitSemi (get "receiptObjects")
+           ))
+  where
+    parseExit "none" = Nothing
+    parseExit s = case reads s of
+      [(n, _)] -> Just n
+      _ -> Nothing
+    splitSemi s = case break (== ';') s of
+      (a, ';':b) -> a : splitSemi b
+      (a, _) -> [a | not (null a)]
+
+-- ------------------------------------------------------- run-all
+
+data BuiltLib = BuiltLib
+  { blName :: String
+  , blVersion :: String
+  , blSrcDirs :: [FilePath]
+  , blObjects :: [FilePath]
+  , blArchive :: Maybe FilePath
+  , blBuildDir :: FilePath
+  , blIncDirs :: [FilePath]
+  , blLinkOpts :: [String]
+  , blKey :: String
+  } deriving (Eq, Show)
+
+-- | Find the sdist tarball for a package in the sdists dir.
+findTarball :: FilePath -> String -> String -> IO (Maybe FilePath)
+findTarball dir name ver = do
+  let direct = dir </> (name ++ "-" ++ ver ++ ".tar.gz")
+  e <- doesFileExist direct
+  if e
+    then return (Just direct)
+    else do
+      entries <- getDirectoryContents dir
+      let cands =
+            [ dir </> x
+            | x <- entries
+            , (name ++ "-" ++ ver) `isPrefixOf` x
+            , ".tar.gz" `isSuffixOf'` x
+            ]
+      return (firstJust cands)
+  where
+    isSuffixOf' suf s = drop (length s - length suf) s == suf
+    firstJust [] = Nothing
+    firstJust (x:_) = Just x
+
+cmdRunAll :: Map.Map String String -> IO ()
+cmdRunAll m = do
+  snap <- loadSnapshot (opt m "snapshot" "stackage-914-snapshot.json")
+  let sdists = opt m "sdists" "sdists"
+      work = opt m "work" "work"
+      reportDir = opt m "report-dir" (work </> "reports")
+      seeds = tierKeys m
+      resume = Map.member "resume" m
+      seedCfg = "seed-42"
+      -- v4: suite\/driver links consume one @libpkg.a@ static archive
+      -- per built library instead of the raw @.o@ list (WO71g: GHC's
+      -- @cc@ spawn died with @posix_spawnp: resource exhausted@ past
+      -- @ARG_MAX@ once 47+ libraries' objects accumulated; archives
+      -- also stop @ld@ pulling unreferenced objects with unused FFI
+      -- symbols). v3: boot libraries resolve to the oracle global-DB
+      -- units and suite\/driver compiles run under cwd isolation.
+      artifactAbi = "artifact-abi-v4"
+      targetId = "native-oracle-9.14+jvm-temurin-25"
+  createDirectoryIfMissing True work
+  tc <- detectToolchain
+  putStrLn ("toolchain ghc: " ++ tcGhc tc)
+  jvmProbe <- probeJvmTarget
+  case jvmProbe of
+    TargetAvailable {} -> putStrLn "jvm target: available"
+    TargetUnavailable why -> putStrLn ("jvm target: UNAVAILABLE (" ++ take 120 why ++ ")")
+  closure <- resolveClosure snap seeds (cacheOpt m)
+  requireSeeds seeds closure
+  let entryMap =
+        Map.fromList [(entryKey e, e) | e <- snapPackages snap]
+      closureNames = map (\(a, _, _, _) -> a) closure
+      nodes =
+        [ DepNode
+            { dnName = n
+            , dnVersion = v
+            , dnDeps = pkgLibEdges cf closureNames
+            , dnTestDeps = pkgTestEdges cf closureNames
+            , dnExcluded = osExcluded n cf
+            , dnEdgesUnknown = False
+            }
+        | (n, v, _, cf) <- closure
+        ]
+      plan = planWaves nodes
+      cfMap = Map.fromList [((n ++ "-" ++ v), (raw, cf)) | (n, v, raw, cf) <- closure]
+      verMap = Map.fromList [(n, v) | (n, v, _, _) <- closure]
+  putStrLn ("waves: " ++ show (length (wpWaves plan)))
+  built <- buildWaves tc snap entryMap cfMap plan work sdists seeds seedCfg artifactAbi targetId resume verMap
+  let pkgs =
+        sortBy
+          (comparing prName)
+          (map snd (Map.toList built))
+      report =
+        (emptyReport :: CampaignReport)
+          { crUpstream = snapUpstream snap
+          , crCompiler = snapCompiler snap
+          , crArtifactAbi = artifactAbi
+          -- The header names the LIVE probe outcome, never a hardcoded
+          -- blocked message.
+          , crTargetStatus = targetProbeStatus jvmProbe
+          , crPackages = pkgs
+          }
+  createDirectoryIfMissing True reportDir
+  writeFile (reportDir </> "stackage-914-conformance.json") (emitReportJson report)
+  writeFile (reportDir </> "STACKAGE-914-CONFORMANCE.md") (emitReportMarkdown report)
+  writeFile (reportDir </> "pixel-matrix.json") (emitPixelJson report)
+  B.writeFile (reportDir </> "pixel-matrix.png") (B.pack (emitPixelPng report))
+  writeFile (work </> "campaign-state.json") (emitReportJson report)
+  putStrLn
+    ("run-all: " ++ show (length pkgs) ++ " packages, "
+       ++ show (length (concatMap prSuites pkgs)) ++ " suites")
+
+buildWaves
+  :: Toolchain
+  -> Snapshot
+  -> Map.Map String PackageEntry
+  -> Map.Map String (String, CabalFile)
+  -> WavePlan
+  -> FilePath
+  -> FilePath
+  -> [String]
+  -> String
+  -> String
+  -> String
+  -> Bool
+  -> Map.Map String String
+  -> IO (Map.Map String PackageRecord)
+-- | Rooted library source dirs of every unpacked closure package (built
+-- or not): the from-source fallback for drivers whose dependencies did
+-- not build.
+unpackedSrcMap
+  :: Map.Map String (String, CabalFile) -> FilePath
+  -> IO (Map.Map String [FilePath])
+unpackedSrcMap cfMap work = do
+  pairs <- mapM one (Map.toList cfMap)
+  return (Map.fromList [(n, ds) | (n, ds) <- pairs, not (null ds)])
+  where
+    one (key, (_, cf)) = do
+      let (n, _) = splitPkgId key
+          ud = work </> "unpacked" </> key
+      e <- doesDirectoryExist ud
+      if not e
+        then return (n, [])
+        else do
+          let libs = [s | s <- cfStanzas cf, rsKind s == "library"]
+              dirs = case libs of (l:_) -> map (ud </>) (libSrcDirsOf l); [] -> []
+          return (n, dirs)
+
+-- | A package's own rooted library source dirs (for driver compiles when
+-- the package's own library did not build).
+ownLibSrcDirs :: CabalFile -> FilePath -> [FilePath]
+ownLibSrcDirs cf srcDir =
+  nub
+    (concatMap
+       (\s -> map (srcDir </>) (libSrcDirsOf s))
+       [s | s <- cfStanzas cf, rsKind s == "library"])
+
+-- | Dependency versions for @cabal_macros.h@: boot packages first, then
+-- every built library.
+depVersions :: [(String, String)] -> Map.Map String BuiltLib -> [(String, String)]
+depVersions bootVers bl =
+  bootVers ++ [(blName b, blVersion b) | b <- Map.elems bl]
+
+-- | Boot dependencies of one compile unit (suite or driver), drawn from
+-- the package's own name plus its stanza dependencies: exactly these
+-- installed boot libraries are exposed via @-package@, so their imports
+-- resolve to the oracle global DB and their unpacked sources are never
+-- ingested as home modules.
+bootDepPkgs :: String -> [String] -> [String]
+bootDepPkgs own deps = nub [d | d <- own : deps, d `elem` bootOracleLibs]
+
+-- | Whether a package's own unpacked sources stay out of the JVM leg.
+-- Units with pre-emitted docs resolve to installed units, exactly like
+-- the native leg. @pretty@\/@parsec@ are installed boot units WITHOUT
+-- pre-emitted docs, so the JVM leg emits their unpacked wave sources as
+-- home modules instead. Every other boot unit keeps its current
+-- resolution (e.g. @xhtml@ passes today via installed unit plus closure
+-- docs and must not be rerouted).
+isJvmBootUnit :: String -> Bool
+isJvmBootUnit n =
+  n `elem` jvmPreemittedBootLibs
+    || (n `elem` bootOracleLibs && n `notElem` jvmFromSourceBootLibs)
+
+-- | JVM-leg split of installed-boot dependencies: pre-emitted units stay
+-- exposed via @-package@; from-source units (@pretty@\/@parsec@, devoid
+-- of pre-emitted docs) are hidden so the frontend emits their unpacked
+-- wave sources as home modules instead of resolving to the installed DB
+-- (which the link would refuse as @not in the program@). Returns the
+-- exposed subset plus extra frontend args: @-hide-package@ flags plus
+-- @-XCPP@ (their sources use CPP) whenever anything emits from source.
+jvmBootSplit :: [String] -> ([String], [String])
+jvmBootSplit boots =
+  let src = filter (`elem` jvmFromSourceBootLibs) boots
+      exposed = filter (`notElem` jvmFromSourceBootLibs) boots
+      extra = (if null src then [] else ["-XCPP"])
+        ++ concatMap (\p -> ["-hide-package", p]) src
+   in (exposed, extra)
+
+-- | Link environment over all built libraries: @.hi@ build dirs for
+-- typechecking, one static archive per built library for linking (never
+-- the raw @.o@ list, so link lines stay far below @ARG_MAX@),
+-- transitive link options, and @-package@ exposure for the given
+-- installed boot dependencies.
+allBuiltLinkEnv :: [(String, String)] -> Map.Map String BuiltLib -> [String] -> LinkEnv
+allBuiltLinkEnv bootVers bl boots =
+  LinkEnv
+    { leHiDirs = [blBuildDir b | b <- Map.elems bl]
+    , leFallbackSrcs = []
+    , leArchives = [a | Just a <- map blArchive (Map.elems bl)]
+    , leLinkOpts = nub (concatMap blLinkOpts (Map.elems bl))
+    , leDepVersions = depVersions bootVers bl
+    , lePackages = boots
+    }
+
+-- | Link environment for a bundled driver: as above, plus the unpacked
+-- source dirs of still-unbuilt library dependencies (compiled from source
+-- into the disposable driver objdir) and the package's own stanza link
+-- options.
+driverLinkEnv
+  :: [(String, String)] -> Map.Map String BuiltLib -> Map.Map String [FilePath] -> CabalFile
+  -> LinkEnv
+driverLinkEnv bootVers bl fbMap cf =
+  LinkEnv
+    { leHiDirs = [blBuildDir b | b <- Map.elems bl]
+    , leFallbackSrcs =
+        nub (concatMap (\d -> Map.findWithDefault [] d fbMap) unbuiltDeps)
+    , leArchives = [a | Just a <- map blArchive (Map.elems bl)]
+    , leLinkOpts = nub (ownLinkOpts ++ concatMap blLinkOpts (Map.elems bl))
+    , leDepVersions = depVersions bootVers bl
+    , lePackages = bootDepPkgs (cfName cf) libDeps
+    }
+  where
+    libDeps =
+      nub [d | s <- cfStanzas cf, rsKind s == "library", d <- stanzaDepNames s]
+    -- Boot libraries resolve via the global package DB (same rule as the
+    -- suite missing-deps check); compiling their unpacked sources from
+    -- scratch would shadow the installed build with a partial one.
+    unbuiltDeps =
+      [ d
+      | d <- libDeps
+      , not (d `elem` Map.keys bl)
+      , d `notElem` bootOracleLibs
+      ]
+    ownLinkOpts =
+      concatMap stanzaLinkOpts [s | s <- cfStanzas cf, rsKind s == "library"]
+
+buildWaves tc snap entryMap cfMap plan work sdists _seeds seedCfg artifactAbi targetId resume verMap = do
+  fallbackMap <- unpackedSrcMap cfMap work
+  bootVers <- bootPackageVersions tc
+  (builtLibs, libRecs, ctxs, allCtxs) <-
+    buildLibWaves bootVers Map.empty Map.empty Map.empty Map.empty (zip [0 :: Int ..] (wpWaves plan))
+  -- Phase B: run every built package's suites in test-ready order with
+  -- the complete library map, so a suite always links already-built
+  -- upstream libraries (test edges delay suites, never libraries).
+  -- Drivers additionally see unpacked sources of unbuilt dependencies.
+  let readyOrder = sortBy (comparing snd) (wpTestReady plan)
+  recsB <- runSuitePhase builtLibs libRecs ctxs fallbackMap bootVers readyOrder
+  -- Phase C: bundled drivers for packages whose library did not build
+  -- (their upstream suites never ran). Records already carrying a
+  -- driver-origin suite are left untouched.
+  runDriverPhase builtLibs recsB allCtxs fallbackMap bootVers readyOrder
+  where
+    buildLibWaves _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
+    buildLibWaves bv bl rec ctx actx ((wi, wave):rest) = do
+      putStrLn ("Wave " ++ show wi ++ " (libs): " ++ intercalate ", " wave)
+      (bl2, rec2, ctx2, all2) <- foldLib bv bl rec ctx actx wave
+      buildLibWaves bv bl2 rec2 ctx2 all2 rest
+    foldLib _bv bl rec ctx actx [] = return (bl, rec, ctx, actx)
+    foldLib bv bl rec ctx actx (pkg:pkgs) = do
+      let ver = Map.findWithDefault "0" pkg verMap
+      (bl2, r, mc, mp) <- buildLibOne tc snap entryMap cfMap work sdists bl bv seedCfg artifactAbi targetId resume pkg ver (waveNum pkg)
+      let ctx2 = case mc of
+            Nothing -> ctx
+            Just c -> Map.insert pkg c ctx
+          all2 = case mp of
+            Nothing -> actx
+            Just c -> Map.insert pkg c actx
+      foldLib bv bl2 (Map.insert pkg r rec) ctx2 all2 pkgs
+    runSuitePhase _bl recs _ctx _fb _bv [] = return recs
+    runSuitePhase bl recs ctx fb bv ((pkg, tw):rest) = do
+      recs2 <- case (Map.lookup pkg recs, Map.lookup pkg ctx) of
+        (Just r, Just (cf, srcDir, buildDir, bKey, name, ver))
+          | prBuildStatus r == "built" -> do
+              putStrLn ("Suites " ++ pkg ++ " (test-ready wave " ++ show tw ++ ")")
+              suites <- buildSuites tc cf srcDir buildDir bl fb bv seedCfg work name ver bKey
+              let r2 = r {prSuites = suites}
+                  -- The receipt keeps THIS package's own sources\/objects:
+                  -- storing the global concat here once poisoned every
+                  -- resume with all libraries' objects (quadratic argv
+                  -- growth into @ARG_MAX@ at link time).
+                  (ownSrcs, ownObjs) = case Map.lookup pkg bl of
+                    Just b -> (blSrcDirs b, blObjects b)
+                    Nothing -> ([], [])
+              writeReceipt work r2 ownSrcs ownObjs
+              return (Map.insert pkg r2 recs)
+        _ -> return recs
+      runSuitePhase bl recs2 ctx fb bv rest
+    runDriverPhase _bl recs _actx _fb _bv [] = return recs
+    runDriverPhase bl recs actx fb bv ((pkg, _):rest) = do
+      recs2 <- case (Map.lookup pkg recs, Map.lookup pkg actx) of
+        (Just r, Just (cf, srcDir, buildDir, bKey, name, ver))
+          | prBuildStatus r /= "built"
+          , not (any ((== "driver") . srOrigin) (prSuites r))
+          , Just src <- driverFor name -> do
+              putStrLn ("Driver " ++ pkg ++ " (unbuilt-lib fallback)")
+              let allSuiteDirs =
+                    nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
+              libFiles <- libSourceFiles cf srcDir allSuiteDirs
+              d <-
+                runDriverSuite tc cf srcDir buildDir bl fb bv work name ver
+                  "driver" "exitcode-stdio-1.0" (testKey bKey "driver" seedCfg) bKey src libFiles
+              let r2 = r {prSuites = prSuites r ++ [d]}
+                  -- Unbuilt library: no own objects; never the global
+                  -- concat (see the resume-poisoning note above).
+                  (ownSrcs, ownObjs) = case Map.lookup pkg bl of
+                    Just b -> (blSrcDirs b, blObjects b)
+                    Nothing -> ([], [])
+              writeReceipt work r2 ownSrcs ownObjs
+              return (Map.insert pkg r2 recs)
+        _ -> return recs
+      runDriverPhase bl recs2 actx fb bv rest
+    waveNum pkg =
+      firstOr 0 [i | (i, w) <- zip [0 :: Int ..] (wpWaves plan), pkg `elem` w]
+    firstOr :: Int -> [Int] -> Int
+    firstOr d [] = d
+    firstOr _ (x:_) = x
+
+-- | Ensure the package archive exists, (re)creating it from the given
+-- objects when an older receipt predates archives. Links consume the
+-- archive, never the raw object list. An @ar@ failure degrades to
+-- @Nothing@ (the link then fails honestly) rather than aborting the
+-- whole wave.
+ensurePkgArchive :: FilePath -> [FilePath] -> IO (Maybe FilePath)
+ensurePkgArchive buildDir objs = do
+  let arch = pkgArchivePath buildDir
+  e <- doesFileExist arch
+  if e
+    then return (Just arch)
+    else case objs of
+      [] -> return Nothing
+      _ -> do
+        ae <- archiveObjects buildDir objs
+        case ae of
+          Right ma -> return ma
+          Left err -> do
+            putStrLn ("archive warning (" ++ buildDir ++ "): " ++ err)
+            return Nothing
+
+-- | Build one package's library (Phase A), honoring --resume receipts.
+-- Test suites are deferred to Phase B ('runSuitePhase'), which runs them in
+-- test-ready order with the complete library map. Returns the updated
+-- library map, the package record (suites empty until Phase B), and -- on a
+-- fresh successful library build -- the context Phase B needs to run that
+-- package's suites. Resume hits and failure records carry no context, so
+-- Phase B leaves their (stored or empty) suite lists untouched.
+buildLibOne
+  :: Toolchain
+  -> Snapshot
+  -> Map.Map String PackageEntry
+  -> Map.Map String (String, CabalFile)
+  -> FilePath
+  -> FilePath
+  -> Map.Map String BuiltLib
+  -> [(String, String)]
+  -> String
+  -> String
+  -> String
+  -> Bool
+  -> String
+  -> String
+  -> Int
+  -> IO (Map.Map String BuiltLib, PackageRecord, Maybe (CabalFile, FilePath, FilePath, String, String, String), Maybe (CabalFile, FilePath, FilePath, String, String, String))
+buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artifactAbi targetId resume pkg verWant wave = do
+  -- Snapshot, cabal-file and receipt maps are keyed by @name-ver@ while
+  -- waves carry bare package names; qualify here so every lookup hits.
+  -- A closure package missing from the snapshot (never happens for
+  -- resolved seeds) falls back to an unverified nightly-style entry so the
+  -- sdist path still names the real package version.
+  let key = pkg ++ "-" ++ verWant
+      entry =
+        Map.findWithDefault
+          (PackageEntry pkg verWant HashNone "" Nothing SourceSnapshotNightly Nothing)
+          key
+          entryMap
+  goEntry key entry
+  where
+    goEntry key entry = do
+      let name = peName entry
+          ver = peVersion entry
+      mTar <- findTarball sdists name ver
+      case mTar of
+        Nothing -> do
+          let (prof, reasons) = classifyName key name
+          missingRec name ver ("missing-sdist:" ++ profLbl prof reasons)
+        Just tar -> do
+          verified <- verifyTarball entry tar
+          case verified of
+            Left err -> do
+              let (prof, reasons) = classifyName key name
+                  r =
+                    mkRec name ver (profileLabel prof) reasons wave "none"
+                      ("hash-mismatch:" ++ take 64 err) []
+              writeReceipt work r [] []
+              return (builtLibs, r, Nothing, Nothing)
+            Right () -> do
+              let unpackDir = work </> "unpacked"
+              ue <- unpackSdist unpackDir (name ++ "-" ++ ver) tar
+              case ue of
+                Left err -> do
+                  let (prof, reasons) = classifyName key name
+                      r =
+                        mkRec name ver (profileLabel prof) reasons wave "none"
+                          ("unpack-failed:" ++ take 120 err) []
+                  writeReceipt work r [] []
+                  return (builtLibs, r, Nothing, Nothing)
+                Right srcDir -> do
+                  mCabal <- findCabalFile srcDir
+                  case mCabal of
+                    Nothing -> do
+                      let (prof, reasons) = classifyName key name
+                          r = mkRec name ver (profileLabel prof) reasons wave "none" "no-cabal-file" []
+                      writeReceipt work r [] []
+                      return (builtLibs, r, Nothing, Nothing)
+                    Just cabalPath -> do
+                      content <- readFile cabalPath
+                      case parseCabalFile defaultTargetProfile Map.empty content name of
+                        Left err -> do
+                          let (prof, reasons) = classifyName key name
+                              r =
+                                mkRec name ver (profileLabel prof) reasons wave "none"
+                                  ("cabal-parse-failed:" ++ take 120 err) []
+                          writeReceipt work r [] []
+                          return (builtLibs, r, Nothing, Nothing)
+                        Right realCf ->
+                          buildParsed key entry realCf content srcDir
+    classifyName k n = case Map.lookup k cfMap of
+      Just (_, cf) -> classifyPackage n (cfStanzas cf)
+      Nothing -> classifyPackage n []
+    profLbl prof reasons = profileLabel prof ++ ":" ++ intercalate ";" (take 1 reasons)
+    mkRec n v p rs w k st ss =
+      PackageRecord
+        { prName = n
+        , prVersion = v
+        , prProfile = p
+        , prProfileReasons = rs
+        , prWave = w
+        , prBuildKey = k
+        , prBuildStatus = st
+        , prSuites = ss
+        }
+    missingRec n v st = do
+      let r = mkRec n v "unknown" ["no snapshot entry or sdist"] wave "none" st []
+      writeReceipt work r [] []
+      return (builtLibs, r, Nothing, Nothing)
+    buildParsed key entry realCf content srcDir = do
+      let name = peName entry
+          ver = peVersion entry
+          cabalSha = hashToHex (hashRaw (BC8.pack content))
+          (prof, reasons) = classifyPackage name (cfStanzas realCf)
+          profLabel' = profileLabel prof
+          libStanzas = [s | s <- cfStanzas realCf, rsKind s == "library"]
+          libDepNames =
+            nub [d | s <- libStanzas, d <- stanzaDepNames s]
+          depLibs =
+            [ b
+            | d <- libDepNames
+            , Just b <- [Map.lookup d builtLibs]
+            ]
+          ownIncDirs =
+            nub (concatMap (stanzaIncludeDirs srcDir) libStanzas)
+          ownLinkOpts = concatMap stanzaLinkOpts libStanzas
+          bKey =
+            buildKey
+              (name ++ "-" ++ ver) cabalSha targetId artifactAbi
+              (map blKey depLibs) seedCfg
+          buildDir = work </> "build" </> (name ++ "-" ++ ver)
+          mkBl rSrcs rObjs rArch =
+            BuiltLib
+              { blName = name
+              , blVersion = ver
+              , blSrcDirs = rSrcs
+              , blObjects = rObjs
+              , blArchive = rArch
+              , blBuildDir = buildDir
+              , blIncDirs =
+                  nub (ownIncDirs ++ concatMap blIncDirs depLibs)
+              , blLinkOpts =
+                  nub (ownLinkOpts ++ concatMap blLinkOpts depLibs)
+              , blKey = bKey
+              }
+          -- Resume rebuilds the library entry from on-disk truth: the
+          -- package's own source dirs plus a fresh object glob. Stored
+          -- receipt lists are ignored here because older receipts
+          -- recorded the GLOBAL concat of every library's objects (the
+          -- resume-poisoning that blew link lines past @ARG_MAX@).
+          resumeBl = do
+            let ownSrcs = ownLibSrcDirs realCf srcDir
+            ownObjs <- collectObjects buildDir
+            arch <- ensurePkgArchive buildDir ownObjs
+            return (mkBl ownSrcs ownObjs arch)
+          -- Macro versions: boot packages, then built library deps.
+          depVers = bootVers ++ [(blName b, blVersion b) | b <- depLibs]
+          -- Parse context for Phase C drivers, whether or not the
+          -- library itself built.
+          ctx = (realCf, srcDir, buildDir, bKey, name, ver)
+      -- Installed boot library: the oracle global DB already provides
+      -- the compiled units (recompiling unpacked boot sources over
+      -- wired-in unit IDs fails on missing autoconf\/hsc2hs headers), so
+      -- the library is marked built without recompiling raw @.hs@. Its
+      -- modules resolve to the installed units via @-package@ for every
+      -- suite\/driver compile (native and JVM legs). The package is never
+      -- inserted into the built map, so downstream @-i@ paths and link
+      -- lines see only installed units. The build dir still gets
+      -- @Paths_\<pkg\>@ and @cabal_macros.h@ for suites that import them.
+      if name `elem` bootOracleLibs
+        then do
+          resumed <- if resume then readReceipt work key else return Nothing
+          case resumed of
+            Just (r, _, _)
+              | prBuildKey r == bKey -> do
+                  putStrLn ("resume hit: " ++ key)
+                  return (builtLibs, r, Nothing, Just ctx)
+            _ -> do
+              createDirectoryIfMissing True buildDir
+              _ <- generatePathsModule name ver srcDir buildDir
+              writeCabalMacros buildDir name ver depVers
+              let r =
+                    mkRec name ver profLabel' (reasons ++ ["oracle-boot-library"]) wave bKey "built" []
+              writeReceipt work r [] []
+              return (builtLibs, r, Just ctx, Just ctx)
+        else do
+          resumed <- if resume then readReceipt work key else return Nothing
+          case resumed of
+            Just (r, _, _)
+              | prBuildKey r == bKey -> do
+                  putStrLn ("resume hit: " ++ key)
+                  bl <- resumeBl
+                  return (Map.insert name bl builtLibs, r, Nothing, Just ctx)
+            _ -> do
+              let hiDirs = [blBuildDir b | b <- depLibs]
+                  incDirs = nub (ownIncDirs ++ concatMap blIncDirs depLibs)
+              bo <-
+                compileLibrary tc defaultTargetProfile realCf srcDir buildDir hiDirs incDirs depVers
+              case bo of
+                BuildFailed bucket blog -> do
+                  let r =
+                        mkRec name ver profLabel' reasons wave bKey
+                          ("build-failed:" ++ bucket ++ ":" ++ take 200 blog) []
+                  writeReceipt work r [] []
+                  return (builtLibs, r, Nothing, Just ctx)
+                Built arts -> do
+                  let bl = mkBl (baSrcDirs arts) (baObjects arts) (baArchive arts)
+                      builtLibs2 = Map.insert name bl builtLibs
+                      -- Suites run in Phase B with the complete library map.
+                      r = mkRec name ver profLabel' reasons wave bKey "built" []
+                  writeReceipt work r (baSrcDirs arts) (baObjects arts)
+                  return (builtLibs2, r, Just ctx, Just ctx)
+
+-- | Verify a tarball against the snapshot's recorded sdist hash.
+verifyTarball :: PackageEntry -> FilePath -> IO (Either String ())
+verifyTarball entry tar = case expectedHex entry of
+  Nothing -> return (Right ())
+  Just want -> do
+    got <- fileShaHex tar
+    if map toLower got == map toLower want
+      then return (Right ())
+      else
+        return
+          (Left
+             ("expected " ++ take 16 want ++ ".. got " ++ take 16 got))
+
+-- | @hs-source-dirs@ of a stanza, defaulting to @["."]@.
+suiteSrcDirsOf :: RawStanza -> [String]
+suiteSrcDirsOf s =
+  let ds = stanzaFieldList s "hs-source-dirs"
+   in if null ds then ["."] else ds
+
+-- | Library @.hs@\/@.lhs@ sources (absolute) for JVM emission, restricted
+-- to the modules the library stanza names and excluding files owned by
+-- the given suite source dirs (test mains and helpers are emitted with
+-- their own suite, not the library). @.hsc@ files are dropped: the
+-- frontend cannot process them (packages needing native code skip the JVM
+-- leg via 'nativeCodeSkip').
+libSourceFiles :: CabalFile -> FilePath -> [String] -> IO [FilePath]
+libSourceFiles cf srcDir excludeDirs = do
+  let libs = [s | s <- cfStanzas cf, rsKind s == "library"]
+  case libs of
+    [] -> return []
+    (l:_) -> do
+      eFiles <- libModuleSources srcDir l
+      let files = either (const []) id eFiles
+      return
+        [ f
+        | f <- files
+        , not (".hsc" `isSuffixOf` f)
+        , not (ownedBySuite (makeRelative srcDir f))
+        ]
+  where
+    ownedBySuite f =
+      any (\d -> d /= "." && (d == f || (d ++ "/") `isPrefixOf` f)) excludeDirs
+
+-- | Main + @other-modules@ files of a suite (absolute), mirroring the
+-- 'compileTestMain' lookup.
+suiteMainFiles :: RawStanza -> FilePath -> IO (FilePath, [FilePath])
+suiteMainFiles suite srcDir = do
+  let dirs = suiteSrcDirsOf suite
+      mains = stanzaField suite "main-is"
+      mainCands = [srcDir </> d </> m | d <- dirs, m <- mains]
+  mainFound <- firstExistingFile (mainCands ++ [srcDir </> "Main.hs"])
+  let mainAbs = case mainFound of
+        Just p -> p
+        Nothing -> srcDir </> "Main.hs"
+  others <-
+    fmap concat
+      (mapM
+         (\m -> do
+            let rel = map dotSlash m
+            found <-
+              mapM
+                (\d -> do
+                   let cands = [srcDir </> d </> rel ++ ext | ext <- [".hs", ".lhs"]]
+                   existing <- filterM' doesFileExist cands
+                   return existing)
+                dirs
+            return (concat found))
+         (stanzaFieldList suite "other-modules"))
+  return (mainAbs, others)
+  where
+    dotSlash '.' = '/'
+    dotSlash c = c
+    filterM' _ [] = return []
+    filterM' p (x:xs) = do
+      b <- p x
+      rest <- filterM' p xs
+      return (if b then x : rest else rest)
+
+-- | Build and run every test-suite stanza (upstream when deps resolve,
+-- bundled driver as fallback), then compare native vs JVM legs. A bundled
+-- driver is ALWAYS registered alongside the upstream suites when one
+-- exists, so every covered package has a live native + JVM differential
+-- verdict even when its upstream suites cannot run (missing test-only
+-- dependencies are the common case).
+buildSuites
+  :: Toolchain
+  -> CabalFile
+  -> FilePath
+  -> FilePath
+  -> Map.Map String BuiltLib
+  -> Map.Map String [FilePath]
+  -> [(String, String)]
+  -> String
+  -> FilePath
+  -> String
+  -> String
+  -> String
+  -> IO [SuiteRecord]
+buildSuites tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work name ver bKey = do
+  let suites = [s | s <- cfStanzas cf, rsKind s == "test-suite"]
+  ups <-
+    mapM
+      (buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work name ver bKey)
+      suites
+  let hasDriver = any ((== "driver") . srOrigin) ups
+  extra <- case (driverFor name, hasDriver) of
+    (Just src, False) -> do
+      let allSuiteDirs =
+            nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
+      libFiles <- libSourceFiles cf srcDir allSuiteDirs
+      r <-
+        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ver
+          "driver" "exitcode-stdio-1.0" (testKey bKey "driver" seedCfg) bKey src libFiles
+      return [r]
+    _ -> return []
+  return (ups ++ extra)
+
+buildSuite
+  :: Toolchain
+  -> CabalFile
+  -> FilePath
+  -> FilePath
+  -> Map.Map String BuiltLib
+  -> Map.Map String [FilePath]
+  -> [(String, String)]
+  -> String
+  -> FilePath
+  -> String
+  -> String
+  -> String
+  -> RawStanza
+  -> IO SuiteRecord
+buildSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers seedCfg work name ver bKey suite = do
+  let sName = rsName suite
+      sType = case testSuiteType suite of
+        TExitcodeStdio -> "exitcode-stdio-1.0"
+        TDetailed -> "detailed-0.9"
+        TUnknownType t -> "unknown:" ++ t
+      deps = stanzaDepNames suite
+      missing =
+        [ d
+        | d <- deps
+        , d /= name
+        , d `notElem` bootOracleLibs
+        , not (d `elem` Map.keys builtLibs)
+        ]
+      tKey = testKey bKey sName seedCfg
+      base =
+        SuiteRecord
+          { srPackage = name ++ "-" ++ ver
+          , srSuite = sName
+          , srOrigin = "upstream"
+          , srSuiteType = sType
+          , srProfile = profileLabel (fst (classifyPackage name [suite]))
+          , srNativeExit = Nothing
+          , srTargetExit = Nothing
+          , srVerdict = "pending"
+          , srDetail = ""
+          , srBuildKey = bKey
+          , srTestKey = tKey
+          }
+  if not (null missing)
+    then case driverFor name of
+      Just src -> do
+        let allSuiteDirs =
+              nub (concatMap suiteSrcDirsOf [s | s <- cfStanzas cf, rsKind s == "test-suite"])
+        libFiles <- libSourceFiles cf srcDir allSuiteDirs
+        runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ver
+          (sName ++ "-driver") sType tKey bKey src libFiles
+      Nothing ->
+        return
+          base
+            { srOrigin = "unresolved"
+            , srVerdict = "compile-failure:missing-deps:" ++ intercalate "," (take 5 missing)
+            }
+    else runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work base
+
+-- | Record a compile failure with a clean taxonomy-slug verdict; the
+-- raw compiler output rides in @srDetail@, never appended to the
+-- verdict, so @verdict allowed@ gates see only clean
+-- @compile-failure@ slug tokens.
+withCompileFailure :: SuiteRecord -> String -> SuiteRecord
+withCompileFailure base err =
+  let (b, d) = splitBucket err
+   in base {srVerdict = "compile-failure:" ++ b, srDetail = d}
+
+-- | Driver-compile failures carry their own bucket.
+withDriverFailure :: SuiteRecord -> String -> SuiteRecord
+withDriverFailure base err =
+  let (b, d) = splitBucket err
+   in base {srVerdict = "compile-failure:driver-compile:" ++ b, srDetail = d}
+
+-- | Compile and run an upstream test-suite main; compare with the JVM leg.
+runUpstreamSuite
+  :: Toolchain
+  -> CabalFile
+  -> RawStanza
+  -> FilePath
+  -> FilePath
+  -> Map.Map String BuiltLib
+  -> Map.Map String [FilePath]
+  -> [(String, String)]
+  -> FilePath
+  -> SuiteRecord
+  -> IO SuiteRecord
+runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work base = do
+  let boots = bootDepPkgs (cfName cf) (stanzaDepNames suite)
+      lenv = allBuiltLinkEnv bootVers builtLibs boots
+  ec <- compileTestMain tc cf suite srcDir buildDir lenv
+  case ec of
+    Left err -> return (withCompileFailure base err)
+    Right exe -> do
+      let env = defaultTestEnv (work </> "run" </> (srPackage base) </> (srSuite base))
+      nat <- runLeg env exe []
+      -- The JVM leg runs only when the full JVM backend (frontend,
+      -- compiler/RTS jars, boot docs, Temurin 25) is present; otherwise the
+      -- target leg is an explicit compile-failure, never an implicit skip.
+      probe <- probeJvmTarget
+      (tgt, jvmNote) <- attemptSuiteJvm probe
+      let withExits =
+            base
+              { srNativeExit = Just (lrExit nat)
+              , srTargetExit = fmap lrExit tgt
+              }
+      return
+        ( case (tgt, probe) of
+            (Just _, _) ->
+              withExits {srVerdict = verdictLabel (compareLegs (Just nat) tgt)}
+            (Nothing, TargetAvailable {}) ->
+              withCompileFailure withExits jvmNote
+            (Nothing, TargetUnavailable {}) ->
+              withExits {srVerdict = verdictLabel (compareLegs (Just nat) Nothing)}
+        )
+  where
+    attemptSuiteJvm probe = case probe of
+      TargetUnavailable _ -> return (Nothing, "")
+      TargetAvailable {} -> do
+        skip <- nativeCodeSkip cf srcDir
+        case skip of
+          Just why -> return (Nothing, why)
+          Nothing -> do
+            libFiles <- libSourceFiles cf srcDir (suiteSrcDirsOf suite)
+            (mainAbs, otherAbs) <- suiteMainFiles suite srcDir
+            entry <- suiteMainEntry mainAbs
+            -- Boot libraries resolve to the installed oracle units (and
+            -- the pre-emitted boot docs at link time): their unpacked
+            -- sources stay off the frontend search path and out of the
+            -- emission targets, so raw boot sources are never ingested
+            -- as home modules. Non-boot libraries still emit from
+            -- source (their docs are not prebuilt). The exception is a
+            -- from-source boot unit (@pretty@\/@parsec@, devoid of
+            -- pre-emitted docs): its unpacked sources stay on the
+            -- search path and join the targets, with the installed unit
+            -- hidden (see 'jvmBootSplit').
+            let isJvmBoot = isJvmBootUnit (cfName cf)
+                boots = bootDepPkgs (cfName cf) (stanzaDepNames suite)
+                (jvmBoots, jvmFeExtra) = jvmBootSplit boots
+                lenv = allBuiltLinkEnv bootVers builtLibs boots
+                suiteDirs = map (srcDir </>) (suiteSrcDirsOf suite)
+                ownBootDirs =
+                  if isJvmBoot
+                    then ownLibSrcDirs cf srcDir
+                    else []
+                -- Own unpacked library sources, needed on the search
+                -- path exactly when emitting a from-source boot unit
+                -- as home modules (its @hs-source-dirs@, e.g. @src@,
+                -- is not implied by the unpacked root on @-i@).
+                -- Absent for every other package: their search path is
+                -- byte-identical to the previous boot-rule behavior.
+                ownJvmSrcs =
+                  if cfName cf `elem` jvmFromSourceBootLibs
+                    then ownLibSrcDirs cf srcDir
+                    else []
+                -- Unpacked sources of from-source boot dependencies
+                -- (still-unbuilt tier libraries the suite imports).
+                depJvmSrcs =
+                  nub
+                    (concatMap
+                       (\d -> Map.findWithDefault [] d fallbackMap)
+                       [ b
+                       | b <- boots
+                       , b `elem` jvmFromSourceBootLibs
+                       , b /= cfName cf
+                       , not (b `elem` Map.keys builtLibs)
+                       ])
+                idirs =
+                  filter (`notElem` ownBootDirs)
+                    (suiteDirs ++ [srcDir, buildDir] ++ ownJvmSrcs ++ depJvmSrcs ++ leHiDirs lenv)
+                targets =
+                  if isJvmBoot
+                    then [mainAbs] ++ otherAbs
+                    else libFiles ++ [mainAbs] ++ otherAbs
+                jvmWork = work </> "jvm" </> srPackage base </> srSuite base
+            -- RNG seed matches the native leg's 'defaultTestEnv' seed.
+            runJvmLeg probe "42" jvmWork entry targets idirs jvmBoots jvmFeExtra
+
+-- | Compile and run a bundled driver suite (origin=driver).
+runDriverSuite
+  :: Toolchain
+  -> CabalFile
+  -> FilePath
+  -> FilePath
+  -> Map.Map String BuiltLib
+  -> Map.Map String [FilePath]
+  -> [(String, String)]
+  -> FilePath
+  -> String
+  -> String
+  -> String
+  -> String
+  -> String
+  -> String
+  -> String
+  -> [FilePath]
+  -> IO SuiteRecord
+runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ver fullSuite sType tKey bKey src libFiles = do
+  let tag = map toLower (filter (/= ' ') fullSuite)
+      drvDir = buildDir ++ "-driver-" ++ tag
+      drvMain = drvDir </> "DriverMain.hs"
+      drvExe = drvDir </> ("driver-" ++ tag)
+      lenv0 = driverLinkEnv bootVers builtLibs fallbackMap cf
+      -- Own library sources ride along only when the library did NOT
+      -- build (nothing else provides its modules) and it is not an
+      -- installed boot library (the oracle units provide its modules;
+      -- compiling unpacked boot sources over wired-in unit IDs fails).
+      -- A built library links its @.hi@\/@.o@ artifacts instead: keeping
+      -- its sources on @-i@ would force a stale from-source recompilation
+      -- with driver flags.
+      ownSrcs =
+        if Map.member name builtLibs || name `elem` bootOracleLibs
+          then []
+          else ownLibSrcDirs cf srcDir
+      lenv =
+        lenv0
+          { leFallbackSrcs =
+              ownSrcs ++ leFallbackSrcs lenv0
+          }
+  createDirectoryIfMissing True drvDir
+  writeFile drvMain src
+  res <- compileDriver tc srcDir buildDir lenv name ver drvMain drvExe tag
+  case res of
+    Left err ->
+      return
+        (withDriverFailure
+           (SuiteRecord
+              { srPackage = name ++ "-" ++ ver
+              , srSuite = fullSuite
+              , srOrigin = "driver"
+              , srSuiteType = sType
+              , srProfile = "pure"
+              , srNativeExit = Nothing
+              , srTargetExit = Nothing
+              , srVerdict = ""
+              , srDetail = ""
+              , srBuildKey = bKey
+              , srTestKey = tKey
+              })
+           err)
+    Right exe -> do
+      let env = defaultTestEnv (work </> "run" </> (name ++ "-" ++ ver) </> fullSuite)
+      nat <- runLeg env exe []
+      -- Differential JVM leg for the bundled driver (same sources the
+      -- native leg ran); absent backend stays an explicit compile-failure.
+      probe <- probeJvmTarget
+      (tgt, jvmNote) <- case probe of
+        TargetUnavailable _ -> return (Nothing, "")
+        TargetAvailable {} -> do
+          skip <- nativeCodeSkip cf srcDir
+          case skip of
+            Just why -> return (Nothing, why)
+            Nothing -> do
+              entry <- suiteMainEntry drvMain
+              -- As for upstream suites: boot libraries resolve to the
+              -- installed units, so their unpacked sources stay off the
+              -- frontend search path and out of the emission targets.
+              -- From-source boot units (@pretty@\/@parsec@) emit from
+              -- their unpacked wave sources instead (see 'jvmBootSplit').
+              let isJvmBoot = isJvmBootUnit name
+                  (jvmBoots, jvmFeExtra) = jvmBootSplit (lePackages lenv)
+                  ownBootDirs =
+                    if isJvmBoot
+                      then ownLibSrcDirs cf srcDir
+                      else []
+                  ownJvmSrcs =
+                    if name `elem` jvmFromSourceBootLibs
+                      then ownLibSrcDirs cf srcDir
+                      else []
+                  depJvmSrcs =
+                    nub
+                      (concatMap
+                         (\d -> Map.findWithDefault [] d fallbackMap)
+                         [ b
+                         | b <- lePackages lenv
+                         , b `elem` jvmFromSourceBootLibs
+                         , b /= name
+                         , not (b `elem` Map.keys builtLibs)
+                         ])
+                  idirs =
+                    filter (`notElem` ownBootDirs)
+                      (srcDir : buildDir : ownJvmSrcs ++ depJvmSrcs ++ leHiDirs lenv ++ leFallbackSrcs lenv)
+                  targets =
+                    if isJvmBoot
+                      then [drvMain]
+                      else libFiles ++ [drvMain]
+                  jvmWork = work </> "jvm" </> (name ++ "-" ++ ver) </> fullSuite
+              runJvmLeg probe "42" jvmWork entry targets idirs jvmBoots jvmFeExtra
+      let withExits =
+            SuiteRecord
+              { srPackage = name ++ "-" ++ ver
+              , srSuite = fullSuite
+              , srOrigin = "driver"
+              , srSuiteType = sType
+              , srProfile = "pure"
+              , srNativeExit = Just (lrExit nat)
+              , srTargetExit = fmap lrExit tgt
+              , srVerdict = ""
+              , srDetail = ""
+              , srBuildKey = bKey
+              , srTestKey = tKey
+              }
+      return
+        ( case (tgt, probe) of
+            (Just _, _) ->
+              withExits {srVerdict = verdictLabel (compareLegs (Just nat) tgt)}
+            (Nothing, TargetAvailable {}) ->
+              withCompileFailure withExits jvmNote
+            (Nothing, TargetUnavailable {}) ->
+              withExits
+                { srVerdict =
+                    if lrExit nat == 0
+                      then "compile-failure:target-backend-unavailable"
+                      else "semantic-mismatch:driver-native-exit-" ++ show (lrExit nat)
+                }
+        )
+
+-- | Compile a driver main against installed boot units (@-package@) or
+-- already-built library archives plus stanza link options, in a
+-- per-driver objdir with @-main-is@, @-pgml unlit@, a @cabal_macros.h@
+-- for the driver's version guards and a trailing @-Wwarn@; driver
+-- failures carry their own bucket (@\"bucket: detail\"@ with a clean
+-- slug). The compile runs with
+-- the objdir as cwd (never the unpacked source root): GHC always searches
+-- the cwd implicitly, so compiling from the source root would expose
+-- colocated library sources as home modules and force their recompilation
+-- with driver flags. Unpacked boot sources never ride along on @-i@.
+-- Compilation and linking run as two GHC invocations via 'linkTestMain',
+-- since the oracle @-pgml@ pin would otherwise redirect the link phase
+-- through @unlit@.
+compileDriver
+  :: Toolchain -> FilePath -> FilePath -> LinkEnv -> String -> String -> FilePath -> FilePath -> String
+  -> IO (Either String FilePath)
+compileDriver tc srcDir buildDir lenv ownName ownVer drvMain drvExe tag = do
+  let objDir = buildDir ++ "-driver-obj-" ++ tag
+      -- An installed boot package's own unpacked root stays off @-i@;
+      -- its modules resolve to the oracle units via @-package@.
+      rootDirs =
+        if ownName `elem` bootOracleLibs then [buildDir] else [srcDir, buildDir]
+      iFlags =
+        concatMap (\d -> ["-i" ++ d])
+          (rootDirs ++ leHiDirs lenv ++ leFallbackSrcs lenv)
+  -- Fresh objdir: the link phase below globs its objects, so stale
+  -- outputs from older runs must never leak in.
+  haveObj <- doesDirectoryExist objDir
+  if haveObj then removeDirectoryRecursive objDir else return ()
+  createDirectoryIfMissing True objDir
+  unlit <- unlitArgs tc
+  entry <- suiteMainEntry drvMain
+  writeCabalMacros objDir ownName ownVer (nub ((ownName, ownVer) : leDepVersions lenv))
+  let pkgFlags = packageFlags (lePackages lenv)
+      compileArgs =
+        unlit ++ ["--make", "-no-link", "-O1", "-outputdir", objDir
+        , "-hidir", objDir, "-odir", objDir]
+          ++ ["-I" ++ objDir]
+          ++ iFlags
+          ++ pkgFlags
+          ++ [drvMain]
+          ++ safeWarningFlags
+          ++ ["-main-is", entry, "-Wwarn"]
+  r <- runBounded 600 (tcGhc tc) compileArgs (Just objDir) []
+  case prExit r of
+    ExitSuccess ->
+      linkTestMain tc objDir drvExe entry (leArchives lenv) (leLinkOpts lenv)
+    _ ->
+      return
+        (Left
+           (classifyDriverError (prStderr r)
+              ++ ": " ++ take 800 (prStdout r ++ "\n" ++ prStderr r)))
+
+classifyDriverError :: String -> String
+classifyDriverError msg
+  | "Could not find module" `isInfixOfL'` msg = "missing-module-dep"
+  | otherwise = "ghc-compile-failure"
+  where
+    isInfixOfL' p s = any (p `isPrefixOf`) (tailsOf s)
+    tailsOf [] = []
+    tailsOf x@(_:xs) = x : tailsOf xs
+
+-- ------------------------------------------------------- report
+
+-- | Regenerate reports from receipts + snapshot.
+cmdReport :: Map.Map String String -> IO ()
+cmdReport m = do
+  snap <- loadSnapshot (opt m "snapshot" "stackage-914-snapshot.json")
+  let work = opt m "work" "work"
+      reportDir = opt m "report-dir" (work </> "reports")
+      entryMap = Map.fromList [(entryKey e, e) | e <- snapPackages snap]
+  recTriples <- mapM (readReceipt work) (Map.keys entryMap)
+  probe <- probeJvmTarget
+  let recs = [r | Just (r, _, _) <- recTriples]
+  let pkgs = sortBy (comparing prName) recs
+      report =
+        (emptyReport :: CampaignReport)
+          { crUpstream = snapUpstream snap
+          , crCompiler = snapCompiler snap
+          , crTargetStatus = targetProbeStatus probe
+          , crPackages = pkgs
+          }
+  createDirectoryIfMissing True reportDir
+  writeFile (reportDir </> "stackage-914-conformance.json") (emitReportJson report)
+  writeFile (reportDir </> "STACKAGE-914-CONFORMANCE.md") (emitReportMarkdown report)
+  writeFile (reportDir </> "pixel-matrix.json") (emitPixelJson report)
+  B.writeFile (reportDir </> "pixel-matrix.png") (B.pack (emitPixelPng report))
+  putStrLn ("report: " ++ show (length pkgs) ++ " packages")
