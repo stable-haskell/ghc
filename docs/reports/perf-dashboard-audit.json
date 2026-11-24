@@ -6,24 +6,24 @@
       "A3": 15,
       "A4": 1,
       "A5": 61,
-      "A6": 15
+      "A6": 14
     },
     "by_severity": {
       "CRITICAL": 88,
       "INFO": 32,
-      "WARNING": 97
+      "WARNING": 96
     },
-    "total": 217
+    "total": 216
   },
-  "audited_at_utc": "2026-11-24T04:32:26Z",
-  "audited_head_commit": "b5b20d3802ee3ec1ededd9ed675cff181c135989",
+  "audited_at_utc": "2026-11-24T06:23:50Z",
+  "audited_head_commit": "dc2e210fb147c2e5b37950a74eb989caec456f84",
   "cadence": {
     "audit_status": "FRESH",
-    "audited_head_commit": "07d4ebf8a89bc75a6102fc2eebaf88ac6a35c7f8",
+    "audited_head_commit": "b5b20d3802ee3ec1ededd9ed675cff181c135989",
     "cadence_commits": 100,
-    "commits_since_audit": 13,
-    "commits_since_snapshot": 10,
-    "head_commit": "b5b20d3802ee3ec1ededd9ed675cff181c135989",
+    "commits_since_audit": 1,
+    "commits_since_snapshot": 11,
+    "head_commit": "dc2e210fb147c2e5b37950a74eb989caec456f84",
     "latest_snapshot_commit": "6f008b5b8",
     "latest_snapshot_id": "2026-11-24-post-wave38-darwin4",
     "snapshot_status": "FRESH"
@@ -1984,14 +1984,6 @@
       "detector": "A6",
       "message": "exception-catch-unwind:cancel-O0 has no llvm_phaseb warm ratio on latest snapshot 2026-11-24-post-wave38-darwin4",
       "severity": "WARNING"
-    },
-    {
-      "detector": "A6",
-      "last_geomean_ratio": 7.203779192893598,
-      "last_snapshot_id": "2026-11-23-post-wave36-w29ag-darwin3",
-      "message": "nofib_slow_summary is null on latest snapshot 2026-11-24-post-wave38-darwin4; last: 7.204x @ 2026-11-23-post-wave36-w29ag-darwin3",
-      "severity": "WARNING",
-      "slot": "nofib_slow_summary"
     },
     {
       "backend": "graalvm",
