@@ -175,7 +175,16 @@ import UnifiedGhcdDaemon
   , tagStopReq
   , tagStopResp
   )
-import MstgAst (MstgModule (..))
+import MstgAst
+  ( MstgBind (..)
+  , MstgBinder (..)
+  , MstgExpr (..)
+  , MstgItem (..)
+  , MstgModule (..)
+  , MstgOp (..)
+  , MstgRep (..)
+  , MstgRhs (..)
+  )
 import MstgEval (EvalValue (..), evalModule)
 import MstgLint (lintModule)
 import MstgCodec (freezeBinary, freezeText, thawText)
@@ -684,6 +693,21 @@ cliFlagsLeg ref = do
   good ["--daemon-stop"] base { flagDaemon = DaemonStop }
   good ["--stop-daemon"] base { flagDaemon = DaemonStop }
   good ["--no-daemon"] base { flagDaemon = DaemonNoDaemon }
+  good ["-fallow-java-ffi"] base { flagAllowJavaFfi = True }
+  good ["-fno-allow-java-ffi"] base { flagAllowJavaFfi = False }
+  good ["-fallow-clr-ffi"] base { flagAllowClrFfi = True }
+  good ["-fno-allow-clr-ffi"] base { flagAllowClrFfi = False }
+  good ["-fallow-js-ffi"] base { flagAllowJsFfi = True }
+  good ["-fno-allow-js-ffi"] base { flagAllowJsFfi = False }
+  good ["-fallow-java-ffi", "-fallow-clr-ffi", "-fallow-js-ffi"]
+    base { flagAllowJavaFfi = True, flagAllowClrFfi = True, flagAllowJsFfi = True }
+  good ["-fallow-java-ffi", "-fno-allow-java-ffi"] base { flagAllowJavaFfi = False }
+  good ["-fno-allow-java-ffi", "-fallow-java-ffi"] base { flagAllowJavaFfi = True }
+  good ["-fallow-clr-ffi", "-fno-allow-clr-ffi"] base { flagAllowClrFfi = False }
+  good ["-fno-allow-clr-ffi", "-fallow-clr-ffi"] base { flagAllowClrFfi = True }
+  good ["-fallow-js-ffi", "-fno-allow-js-ffi"] base { flagAllowJsFfi = False }
+  good ["-fno-allow-js-ffi", "-fallow-js-ffi"] base { flagAllowJsFfi = True }
+  good ["-fallow-java-ffi", "-fallow-js-ffi"] base { flagAllowJavaFfi = True, flagAllowJsFfi = True }
   case parseCliFlags ["A.hs", "-c", "B.mstg"] of
     Right flags -> do
       check ref "cliflags:inputs" (flagInputs flags == ["A.hs", "B.mstg"])
@@ -1103,6 +1127,64 @@ refusalLeg ctx env srcDir = do
     ["-o", "bad2.jar", srcDir </> "bad.mstg"] ""
   check ref "cli:refuse:bad-mstg" (codeMstg /= ExitSuccess)
 
+-- | Default-closed host-VM FFI capability legs (ADR 0032 §3): the
+-- six @-fallow-*\/-fno-allow-*-ffi@ flags parse (see 'cliFlagsLeg'),
+-- and the staged compilers enforce them end to end. A synthetic
+-- foreign-call binding appended to the const42 module proves the
+-- gate: default-closed refuses naming the required flag, the
+-- matching opt-in admits through @-c@ object emission (which runs no
+-- backend), re-closing refuses again, and the native target's C FFI
+-- is untouched. Pure modules link with every opt-in flag.
+ffiLeg :: Ctx -> [(String, String)] -> FilePath -> IO ()
+ffiLeg ctx env srcDir = do
+  let ref = cxRef ctx
+  (codeH, outH, _) <- cliRun 60 (ghcFor ctx TargetJvm) srcDir env ["--help"] ""
+  check ref "cli:help:ffi-flags"
+    (codeH == ExitSuccess && "-fallow-java-ffi" `isInfixOf` outH)
+  eUnit <- compileFiles (pFiles const42Prog)
+  case eUnit of
+    Left err -> check ref ("ffi:fixture-compile:" ++ take 200 err) False
+    Right unit -> do
+      let appendForeign conv label =
+            let mm = Decl.duModule unit
+                binder = MstgBinder (Decl.globalIdentFor "hostFfiProbe") [MstgRep "int"] Nothing
+                call = MOp (MForeignStatic conv "unsafe" label True) [] [MstgRep "int"] Nothing
+            in mm { mstgItems = mstgItems mm ++ [MBindGroup False [MstgBind binder (MSingleEntry call)]] }
+      BS.writeFile (srcDir </> "foreign-js.mstg")
+        (freezeText (appendForeign "javascript" "globalThis.Array(1)"))
+      BS.writeFile (srcDir </> "foreign-c.mstg")
+        (freezeText (appendForeign "ccall" "ffi_probe_sym"))
+      let managed =
+            [ (TargetJvm, "-fallow-java-ffi", "-fno-allow-java-ffi", "foreign-c.mstg")
+            , (TargetClr, "-fallow-clr-ffi", "-fno-allow-clr-ffi", "foreign-c.mstg")
+            , (TargetWasmGc, "-fallow-js-ffi", "-fno-allow-js-ffi", "foreign-js.mstg")
+            ]
+      forM_ managed $ \(t, allow, deny, file) -> do
+        let tag = "ffi:" ++ targetProgramName t
+            exe = ghcFor ctx t
+        (codeR, _, errR) <- cliRun 120 exe srcDir env
+          ["-o", tag ++ "-refused.out", srcDir </> file] ""
+        check ref (tag ++ ":closed-exit") (codeR /= ExitSuccess)
+        check ref (tag ++ ":closed-flag") (("requires " ++ allow) `isInfixOf` errR)
+        (codeA, _, errA) <- cliRun 120 exe srcDir env
+          ["-c", "-o", tag ++ "-admit.mstg", allow, srcDir </> file] ""
+        check ref (tag ++ ":open-exit") (codeA == ExitSuccess)
+        check ref (tag ++ ":open-quiet") (not (("requires " ++ allow) `isInfixOf` errA))
+        when (codeA == ExitSuccess) $
+          check ref (tag ++ ":open-object")
+            =<< doesFileExist (srcDir </> (tag ++ "-admit.mstg"))
+        (codeD, _, errD) <- cliRun 120 exe srcDir env
+          ["-c", "-o", tag ++ "-reclosed.mstg", allow, deny, srcDir </> file] ""
+        check ref (tag ++ ":reclosed-exit") (codeD /= ExitSuccess)
+        check ref (tag ++ ":reclosed-flag") (("requires " ++ allow) `isInfixOf` errD)
+        (codeP, _, _) <- cliRun 180 exe srcDir env
+          [allow, "-o", tag ++ "-pure.out", srcDir </> "Main.hs"] ""
+        check ref (tag ++ ":pure-open-exit") (codeP == ExitSuccess)
+      (codeN, _, errN) <- cliRun 120 (ghcFor ctx TargetNativeAarch64Darwin) srcDir env
+        ["-c", "-o", "ffi-native.mstg", srcDir </> "foreign-c.mstg"] ""
+      check ref "ffi:native-untouched-exit" (codeN == ExitSuccess)
+      check ref "ffi:native-untouched-quiet" (not ("requires -fallow-" `isInfixOf` errN))
+
 -- | @-E@, @-c@, dumps and @--mstg-out@\/@--jstg-out@ legs on const42.
 stopDumpLeg :: Ctx -> [(String, String)] -> FilePath -> String -> IO ()
 stopDumpLeg ctx env srcDir srcBytes = do
@@ -1387,7 +1469,7 @@ versionLeg ctx = do
   let ref = cxRef ctx
   (codeJ, outJ, errJ) <- runBounded 60 (proc (cxJava ctx) ["-version"]) ""
   check ref "tool:java-exit" (codeJ == ExitSuccess)
-  check ref "tool:java-25" ("25.0.2" `isInfixOf` (outJ ++ errJ))
+  check ref "tool:java-25" ("25.0.3" `isInfixOf` (outJ ++ errJ))
   (codeD, outD, _) <- runBounded 60 (proc (cxDotnet ctx) ["--version"]) ""
   check ref "tool:dotnet-exit" (codeD == ExitSuccess)
   check ref "tool:dotnet-10" ("10.0.302" `isInfixOf` takeWhile (/= '\n') outD)
@@ -1501,6 +1583,7 @@ main = do
   writeFile (probeDir </> "A.hs") "module A where\na :: Int\na = 1\n"
   writeFile (probeDir </> "B.hs") "module B where\nb :: Int\nb = 2\n"
   refusalLeg ctx env probeDir
+  ffiLeg ctx env probeDir
   stopDumpLeg ctx env probeDir const42Src
   poisonLeg ctx refCells
   daemonLeg ctx env

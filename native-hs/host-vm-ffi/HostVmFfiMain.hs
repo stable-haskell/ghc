@@ -7,6 +7,8 @@
 --   ClassFile v69 jar (requires @-fallow-java-ffi@).
 -- * @--target=cil-dll --kernel=C1 -o OUT.dll@: emit an AnyCPU PE32
 --   dll plus @.runtimeconfig.json@ (requires @-fallow-clr-ffi@).
+-- * @--target=wasm-js --kernel=W1 -o OUT.wasm@: emit a WasmGC module
+--   plus its @.mjs@ companion (requires @-fallow-js-ffi@).
 --
 -- Everything is pure Haskell: no @javac@, @csc@, @ilasm@, or Python
 -- is ever invoked (INV-COMP-006).
@@ -16,7 +18,7 @@ import qualified Data.ByteString as BS
 import Data.List (isPrefixOf, isSuffixOf)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.FilePath (replaceExtension)
+import System.FilePath (replaceExtension, takeBaseName)
 import System.IO (hPutStrLn, stderr)
 import HostVmFfiAst
 import HostVmFfiSurfaceParser (parseSurface)
@@ -24,9 +26,10 @@ import HostVmFfiVerifier
 import JarWriter (ZipEntryRaw (..), readZipEntriesRaw)
 import MstgToCilHostFfi
 import MstgToJvmHostFfi
+import MstgToWasmGcHostFfi
 import PeCliVerifier (DllSummary (..))
 
-data Target = TJvmJar | TCilDll
+data Target = TJvmJar | TCilDll | TWasmJs
   deriving (Eq, Show)
 
 data Options = Options
@@ -38,11 +41,13 @@ data Options = Options
   , optJavaAllow :: [String]
   , optAllowClr :: Bool
   , optClrAllow :: [String]
+  , optAllowJs :: Bool
+  , optJsAllow :: [String]
   } deriving (Show)
 
 defaultOptions :: Options
 defaultOptions = Options Nothing Nothing Nothing Nothing
-  False [] False []
+  False [] False [] False []
 
 parseArgs :: [String] -> Either String Options
 parseArgs = go defaultOptions
@@ -54,6 +59,8 @@ parseArgs = go defaultOptions
       go (opts { optTarget = Just TJvmJar }) rest
     go opts ("--target=cil-dll" : rest) =
       go (opts { optTarget = Just TCilDll }) rest
+    go opts ("--target=wasm-js" : rest) =
+      go (opts { optTarget = Just TWasmJs }) rest
     go opts (a : rest)
       | "--kernel=" `isPrefixOf` a =
           go (opts { optKernel = Just (drop 9 a) }) rest
@@ -61,6 +68,8 @@ parseArgs = go defaultOptions
           go (opts { optJavaAllow = splitComma (drop 17 a) }) rest
       | "--clr-allowlist=" `isPrefixOf` a =
           go (opts { optClrAllow = splitComma (drop 16 a) }) rest
+      | "--js-allowlist=" `isPrefixOf` a =
+          go (opts { optJsAllow = splitComma (drop 15 a) }) rest
     go opts ("-fallow-java-ffi" : rest) =
       go (opts { optAllowJava = True }) rest
     go opts ("-fno-allow-java-ffi" : rest) =
@@ -69,6 +78,10 @@ parseArgs = go defaultOptions
       go (opts { optAllowClr = True }) rest
     go opts ("-fno-allow-clr-ffi" : rest) =
       go (opts { optAllowClr = False }) rest
+    go opts ("-fallow-js-ffi" : rest) =
+      go (opts { optAllowJs = True }) rest
+    go opts ("-fno-allow-js-ffi" : rest) =
+      go (opts { optAllowJs = False }) rest
     go opts ("-o" : f : rest) = go (opts { optOut = Just f }) rest
     go _ (flag : _) = Left ("unknown flag '" ++ flag ++ "'")
 
@@ -84,6 +97,8 @@ toPolicy opts = HostFfiPolicy
   , hfpJavaAllowlist = optJavaAllow opts
   , hfpAllowClrFfi = optAllowClr opts
   , hfpClrAllowlist = optClrAllow opts
+  , hfpAllowJsFfi = optAllowJs opts
+  , hfpJsAllowlist = optJsAllow opts
   }
 
 die :: String -> IO a
@@ -98,6 +113,7 @@ main = do
     Nothing -> case optTarget opts of
       Just TJvmJar -> runJvmJar opts
       Just TCilDll -> runCilDll opts
+      Just TWasmJs -> runWasmJs opts
       Nothing -> die "nothing to do (pass --check-surface or --target)"
 
 runCheckSurface :: Options -> FilePath -> IO ()
@@ -179,7 +195,9 @@ jvmKernelOwners KJ3 =
   ]
 jvmKernelOwners KJ4 =
   [ "java/util/concurrent/CompletableFuture"
-  , "java/util/function/Supplier", "java/lang/Long"
+  , "java/util/concurrent/CountDownLatch"
+  , "java/util/function/Supplier", "java/util/function/BiConsumer"
+  , "java/lang/Long", "java/lang/Throwable"
   , "java/io/PrintStream", "java/lang/System", "java/lang/Object"
   ]
 
@@ -198,6 +216,43 @@ parseClrKernel "C3NEG" = Right CK3Neg
 parseClrKernel "C4" = Right CK4
 parseClrKernel s = Left ("unknown CLR kernel '" ++ s
   ++ "' (C1..C4, C3NEG)")
+
+parseWasmKernel :: String -> Either String WasmKernel
+parseWasmKernel "W1" = Right WJ1
+parseWasmKernel "W2" = Right WJ2
+parseWasmKernel "W3" = Right WJ3
+parseWasmKernel "W4" = Right WJ4
+parseWasmKernel s = Left ("unknown WasmGC kernel '" ++ s
+  ++ "' (W1..W4)")
+
+runWasmJs :: Options -> IO ()
+runWasmJs opts = do
+  kname <- maybe (die "--kernel=W1..W4 required") return (optKernel opts)
+  out <- maybe (die "-o OUT.wasm required") return (optOut opts)
+  k <- either die return (parseWasmKernel kname)
+  let pol = toPolicy opts
+  if hfpAllowJsFfi pol
+    then return ()
+    else die "WasmGC kernel requires -fallow-js-ffi (default-closed)"
+  mapM_ (checkJsOwner pol) (wasmKernelOwners k)
+  let (imps, exps) = wasmKernelDecls k
+  manifest <- either die return (verifyManifest pol imps exps)
+  let stem = takeBaseName out
+  (bytes, mjs) <- either die return (emitWasmKernel k stem)
+  _ <- either die return (verifyWasmHostBytes bytes)
+  BS.writeFile out bytes
+  writeFile (replaceExtension out ".mjs") mjs
+  putStrLn ("wasm-ok kernel=" ++ kname
+    ++ " bytes=" ++ show (BS.length bytes)
+    ++ " hash=" ++ hfmHash manifest)
+  where
+    checkJsOwner pol owner =
+      case hfpJsAllowlist pol of
+        [] -> return ()
+        allow
+          | matchJsAllowlist allow owner -> return ()
+          | otherwise -> die ("owner '" ++ owner
+              ++ "' outside --js-allowlist")
 
 runJvmJar :: Options -> IO ()
 runJvmJar opts = do

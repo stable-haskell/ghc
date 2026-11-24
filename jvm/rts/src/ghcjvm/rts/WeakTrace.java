@@ -1072,6 +1072,14 @@ public final class WeakTrace {
     if (o instanceof Weak || o instanceof ByteArray || o instanceof NativeSegment) {
       return;
     }
+    if (o instanceof HostRef) {
+      // ADR 0032 §1.1 / INV-HEAP-002: a HostRef is a foreign payload,
+      // never a Haskell-semantic root. The physical reference keeps
+      // the target alive, but the semantic trace stops here and never
+      // walks the arbitrary host object graph behind it, so Weak#
+      // key reachability is unaffected by host topology.
+      return;
+    }
     if (o instanceof byte[]) {
       // W13-3 2-lane: a static-bytes owner sitting directly in f.r[]/f.rs[]
       // is a non-semantic static leaf (same rule as a STATIC Addr, which

@@ -1,12 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | @host-vm-ffi-check@: conformance suite for ADR 0032
--- (>= 350 assertions, 0 failures, 0 skips across live Temurin 25,
--- live GraalVM 25, and live .NET 10.0.302).
+-- (>= 480 assertions, 0 failures, 0 skips across live Temurin 25,
+-- live GraalVM 25, live .NET 10.0.302, and live Node.js 24).
 --
 -- Pure sections (surface parser, verifier gates, binary structure)
 -- run anywhere. Live sections shell out to @java@ (Temurin +
--- GraalVM), @javap@, and @dotnet@ from environment configurable
--- paths; missing tools are hard failures, never skips.
+-- GraalVM), @javap@, @dotnet@, and @node@ from environment
+-- configurable paths; missing tools are hard failures, never skips.
 module Main (main) where
 
 import Control.Monad (when)
@@ -28,12 +28,18 @@ import HostVmFfiVerifier
 import JarWriter (ZipEntryRaw (..), readZipEntriesRaw)
 import MstgToCilHostFfi
 import MstgToJvmHostFfi
+import MstgToWasmGcHostFfi
 import PeCliVerifier
   ( DllSummary (..)
   , dllAssemblyRefNames
   , maxStackVerify
   , verifyDllWithExts
   )
+import WasmGcAst (FuncType (..), HeapType (..), RefType (..), ValType (..))
+import WasmGcJsFfiAst
+  (JsExportDecl (..), JsImportDecl (..), JsSafety (..), JsType (..))
+import WasmGcJsFfiLower (JsExportBinding (..), LowerResult (..))
+import WasmGcVerifier (verifyWasmGcBytes, verifyWasmModule)
 
 -- ---------------------------------------------------------------
 -- Harness
@@ -205,6 +211,54 @@ parserTests ref = do
     Right ([d], []) -> checkEq ref [HTRawClosureForbidden "X"]
       (hsParams (hidSig d)) "p14 rawclosure"
     _ -> check ref False "p14 parse failed"
+  -- javascript imports across all three calling modes.
+  let r15 = parseSurface
+        "foreign import javascript unsafe \"static Array.of (Int32)JSVal\" hsArr :: K\n"
+  case r15 of
+    Right ([d], []) -> do
+      checkEq ref HostJs (hidTarget d) "p15 target"
+      checkEq ref HostUnsafe (hidSafety d) "p15 safety"
+      checkEq ref "Array" (hidOwner d) "p15 owner"
+      checkEq ref (HMKStaticMethod "of") (hidMember d) "p15 member"
+      checkEq ref [HTInt32] (hsParams (hidSig d)) "p15 params"
+      checkEq ref HTJSVal (hsReturn (hidSig d)) "p15 return"
+    _ -> check ref False "p15 parse failed"
+  let r16 = parseSurface
+        "foreign import javascript async \"static Promise.resolve (Int32)Async(Int32)\" hsFetch :: L\n"
+  case r16 of
+    Right ([d], []) -> do
+      checkEq ref HostAsync (hidSafety d) "p16 safety"
+      checkEq ref (HTAsync HTInt32) (hsReturn (hidSig d)) "p16 async"
+    _ -> check ref False "p16 parse failed"
+  let r17 = parseSurface
+        "foreign import javascript safe \"virtual Array.at (JSVal,Int32)JSVal\" hsAt :: M\n"
+  case r17 of
+    Right ([d], []) -> do
+      checkEq ref HostSafe (hidSafety d) "p17 safety"
+      checkEq ref (HMKVirtualMethod "at") (hidMember d) "p17 member"
+      checkEq ref [HTJSVal, HTInt32] (hsParams (hidSig d)) "p17 params"
+    _ -> check ref False "p17 parse failed"
+  let r18 = parseSurface
+        "foreign export javascript \"Handlers.onClick\" hsClick :: N\n"
+  case r18 of
+    Right ([], [e]) -> do
+      checkEq ref HostJs (hedTarget e) "p18 target"
+      checkEq ref "Handlers" (hedOwner e) "p18 owner"
+      checkEq ref "onClick" (hedMethod e) "p18 method"
+    _ -> check ref False "p18 parse failed"
+  let r19 = parseSurface
+        "foreign import javascript unsafe \"new Object ()JSVal\" hsObj :: O\n"
+  case r19 of
+    Right ([d], []) ->
+      checkEq ref HMKConstructor (hidMember d) "p19 ctor"
+    _ -> check ref False "p19 parse failed"
+  let r20 = parseSurface
+        "foreign import javascript unsafe \"getfield Array.length Int32\" hsLen :: P\n"
+  case r20 of
+    Right ([d], []) -> do
+      checkEq ref (HMKGetField "length") (hidMember d) "p20 getfield"
+      checkEq ref HTInt32 (hsReturn (hidSig d)) "p20 fieldtype"
+    _ -> check ref False "p20 parse failed"
   -- Negative surface cases, each with a line diagnostic.
   let bad n src = case parseSurface src of
         Left err -> check ref ("line " `isPrefixOf` err) ("neg" ++ n ++ " diag")
@@ -228,6 +282,8 @@ parserTests ref = do
   bad "17" "foreign import dotnet unsafe \"static [A (Int32)Void\" x :: T\n"
   bad "18" "foreign import jvm unsafe \"getfield A\" x :: T\n"
   bad "19" "foreign dance jvm unsafe \"new A ()V\" x :: T\n"
+  bad "20" "foreign import javascript unsafe \"static Array.of (Weird)JSVal\" x :: T\n"
+  bad "21" "foreign export javascript \"NoDot\" x :: T\n"
   -- Multi-declaration file with mixed content.
   let multi = unlines
         [ "-- header"
@@ -252,6 +308,12 @@ mkJvmImport :: String -> HostMemberKind -> HostType -> [HostType] -> Int
             -> HostImportDecl
 mkJvmImport owner member ret params line = HostImportDecl
   HostJvm HostUnsafe owner member (HostSig params ret)
+  ("hs" ++ show line) "T" line
+
+mkJsImport :: String -> HostMemberKind -> HostType -> [HostType] -> Int
+           -> HostImportDecl
+mkJsImport owner member ret params line = HostImportDecl
+  HostJs HostUnsafe owner member (HostSig params ret)
   ("hs" ++ show line) "T" line
 
 verifierTests :: IORef Counts -> IO ()
@@ -298,6 +360,48 @@ verifierTests ref = do
   case verifyManifest clrPol [clrImp] [clrExp] of
     Right m -> checkEq ref ["clr-ffi"] (hfmCapabilities m) "clr caps"
     _ -> check ref False "clr accept failed"
+  -- JavaScript default-closed gate and capability.
+  let jsImp = mkJsImport "Array" (HMKStaticMethod "of")
+        HTJSVal [HTInt32] 5
+      jsExp = HostExportDecl HostJs "Handlers" "onClick" "hsClick" "T" 6
+  checkLeft ref (verifyManifest closed [jsImp] []) "gate js import"
+  checkLeft ref (verifyManifest closed [] [jsExp]) "gate js export"
+  case verifyManifest closed [jsImp] [] of
+    Left err -> check ref ("-fallow-js-ffi" `isInfixOf` err)
+      "gate js flag named"
+    _ -> check ref False "gate js flag named"
+  let jsPol = allowJsFfi [] closed
+  case verifyManifest jsPol [jsImp] [jsExp] of
+    Right m -> do
+      checkEq ref ["js-ffi"] (hfmCapabilities m) "js caps"
+      checkEq ref ["Handlers"] (hfmExportRoots m) "js export roots"
+    _ -> check ref False "js accept failed"
+  -- JavaScript allowlist: exact, prefix, and refusals.
+  let jsScoped = allowJsFfi ["Array", "globalThis.*"] closed
+  check ref (isLeft (verifyManifest jsScoped
+    [mkJsImport "Process" (HMKStaticMethod "exit")
+      HTVoid [] 7] []))
+    "reject Process.exit"
+  case verifyManifest jsScoped [jsImp] [] of
+    Right _ -> check ref True "js exact allow ok"
+    _ -> check ref False "js exact allow ok"
+  let globImp = mkJsImport "globalThis.Array" HMKConstructor
+        HTJSVal [] 8
+  case verifyManifest jsScoped [globImp] [] of
+    Right _ -> check ref True "js prefix allow ok"
+    _ -> check ref False "js prefix allow ok"
+  check ref (isLeft (verifyManifest jsScoped
+    [mkJsImport "globalThisX.Evil" HMKConstructor HTJSVal [] 9] []))
+    "reject js lookalike package"
+  check ref (isLeft (verifyManifest jsScoped
+    [mkJsImport "globalThis" HMKConstructor HTJSVal [] 10] []))
+    "reject js bare prefix"
+  -- All three capabilities at once.
+  let open3 = allowJsFfi [] (allowClrFfi [] (allowJavaFfi [] closed))
+  case verifyManifest open3 [jvmImp, clrImp, jsImp] [jsExp] of
+    Right m -> checkEq ref ["java-ffi", "clr-ffi", "js-ffi"]
+      (hfmCapabilities m) "all three caps"
+    _ -> check ref False "all three accept failed"
   -- Java allowlist: exact, prefix, and refusals.
   let scoped = allowJavaFfi ["java.lang.StringBuilder", "java.util.*"] closed
   check ref (isLeft (verifyManifest scoped
@@ -360,6 +464,17 @@ verifierTests ref = do
     [mkJvmImport "java/lang/Object" (HMKStaticMethod "ClosureLeak")
       (HTObject "java/lang/Object") [] 19] []))
     "closure-named member rejected"
+  check ref (isLeft (verifyManifest open3
+    [mkJsImport "Array" (HMKStaticMethod "push")
+      HTJSVal [HTRawClosureForbidden "X"] 20] []))
+    "reject js HTRawClosureForbidden param"
+  check ref (isLeft (verifyManifest open3
+    [mkJsImport "ghcjvm/rts/Closure" (HMKStaticMethod "get")
+      HTVoid [] 21] []))
+    "reject Closure owner on js"
+  check ref (isLeft (verifyManifest open3 []
+    [HostExportDecl HostJs "ghcjvm/rts/Fiber" "run" "hsX" "T" 22]))
+    "reject Fiber export owner on js"
   -- Allowlist matchers, unit level.
   check ref (matchJavaAllowlist ["java.lang.StringBuilder"]
     "java/lang/StringBuilder") "matcher exact slash"
@@ -378,6 +493,15 @@ verifierTests ref = do
     "clr matcher reject"
   check ref (matchClrAllowlist ["System.Text.*"]
     "[System.Text]System.Text.StringBuilder") "clr matcher prefix"
+  check ref (matchJsAllowlist ["Array"] "Array") "js matcher exact"
+  check ref (matchJsAllowlist ["globalThis.*"] "globalThis.Array")
+    "js matcher prefix"
+  check ref (not (matchJsAllowlist ["globalThis.*"] "globalThisX.Array"))
+    "js matcher no lookalike"
+  check ref (not (matchJsAllowlist ["globalThis.*"] "globalThis"))
+    "js matcher no bare prefix"
+  check ref (not (matchJsAllowlist ["Array"] "console"))
+    "js matcher reject"
 
 closureCase :: IORef Counts -> HostFfiPolicy -> String -> IO ()
 closureCase ref pol tok = do
@@ -416,6 +540,8 @@ binaryTests ref = do
   checkEq ref
     [ "ghcjvm/hostffi/ConstSupplier.class"
     , "ghcjvm/hostffi/HaskellConPair.class"
+    , "ghcjvm/hostffi/HostAsyncBox.class"
+    , "ghcjvm/hostffi/HostAsyncCallback.class"
     , "ghcjvm/hostffi/HostAsyncFiber.class"
     , "ghcjvm/hostffi/HostRef.class"
     , "ghcjvm/hostffi/HsHandle.class"
@@ -451,6 +577,22 @@ binaryTests ref = do
     "HostAsyncFiber sumLongs"
   check ref ("awaitLong" `elem` map fst (jciMethods af))
     "HostAsyncFiber awaitLong"
+  check ref ("whenComplete" `elem` jciPoolUtf8 af)
+    "HostAsyncFiber whenComplete parking"
+  check ref (any ("CountDownLatch" `isInfixOf`) (jciPoolUtf8 af))
+    "HostAsyncFiber latch parking"
+  check ref (not ("isDone" `elem` jciPoolUtf8 af))
+    "HostAsyncFiber never spin-polls"
+  boxBs <- findClass "ghcjvm/hostffi/HostAsyncBox"
+  boxCl <- fromRight (verifyJvmClassBytes boxBs)
+  checkEq ref [("e", "Ljava/lang/Throwable;"), ("v", "Ljava/lang/Object;")]
+    (sort (jciFields boxCl)) "HostAsyncBox fields"
+  cbBs <- findClass "ghcjvm/hostffi/HostAsyncCallback"
+  cbCl <- fromRight (verifyJvmClassBytes cbBs)
+  check ref ("accept" `elem` map fst (jciMethods cbCl))
+    "HostAsyncCallback accept"
+  check ref ("java/util/function/BiConsumer" `elem` jciPoolUtf8 cbCl)
+    "HostAsyncCallback BiConsumer"
   -- Forged closure members rejected at binary level.
   mapM_ (forgeClassCase ref)
     ["ClosureLeak", "ThunkLeak", "PapLeak", "FiberLeak"]
@@ -505,7 +647,7 @@ jarCase ref k = do
   jar <- fromRight (buildKernelJar k)
   entries <- fromRight (readZipEntriesRaw jar)
   let classes = filter ((".class" `isSuffixOf`) . zerPath) entries
-  checkEq ref 6 (length classes) ("jar class count " ++ show k)
+  checkEq ref 8 (length classes) ("jar class count " ++ show k)
   check ref (any ((== kernelMainClass k ++ ".class") . zerPath) classes)
     ("jar has main " ++ show k)
   mapM_ (classCase ref) classes
@@ -554,6 +696,141 @@ dllCase ref k = do
     ("main method present " ++ show k)
 
 -- ---------------------------------------------------------------
+-- WasmGC structural tests (pure: emitted .wasm + .mjs only)
+-- ---------------------------------------------------------------
+
+wasmTests :: IORef Counts -> IO ()
+wasmTests ref = do
+  mapM_ (wasmCase ref) [WJ1, WJ2, WJ3, WJ4]
+  translatorTests ref
+  manifestTests ref
+
+wasmCase :: IORef Counts -> WasmKernel -> IO ()
+wasmCase ref k = do
+  lr <- fromRight (buildWasmKernel k)
+  _ <- fromRight (verifyWasmModule (lrModule lr))
+  check ref True ("wasm verifies " ++ show k)
+  bytes <- case emitWasmKernel k ("w" ++ drop 1 (show k)) of
+    Right (bs, _) -> return bs
+    Left err -> hPutStrLn stderr ("wasm emit: " ++ err) >> exitFailure
+  _ <- fromRight (verifyWasmGcBytes bytes)
+  check ref True ("wasm bytes verify " ++ show k)
+  _ <- fromRight (verifyWasmHostBytes bytes)
+  check ref True ("wasm tamper gate " ++ show k)
+  check ref (0x6F `elem` BS.unpack bytes)
+    ("wasm externref 0x6F " ++ show k)
+  checkLeft ref (verifyWasmHostBytes (BS.append bytes closurePlant))
+    ("wasm tamper plant " ++ show k)
+  let names = map jebJsName (lrExports lr)
+  case k of
+    WJ3 -> do
+      checkEq ref ["main", "neg"] names "W3 exports"
+      checkEq ref [FuncType [] [extVal], FuncType [extVal] [VT_I32]]
+        (map jebSig (lrExports lr)) "W3 export sigs"
+    _ -> checkEq ref ["main"] names ("exports " ++ show k)
+  (_, mjs) <- case emitWasmKernel k "wmod" of
+    Right pair -> return pair
+    Left err -> hPutStrLn stderr ("wasm mjs: " ++ err) >> exitFailure
+  check ref ("const ghc_hostffi = {" `isInfixOf` mjs)
+    ("mjs host module " ++ show k)
+  check ref ("sha256:" `isInfixOf` mjs) ("mjs digest " ++ show k)
+  where
+    extVal = VT_Ref (RefType True HT_Extern)
+    closurePlant = BS.pack (map (fromIntegral . fromEnum) "xxghcjvm/rts/Closureyy")
+
+translatorTests :: IORef Counts -> IO ()
+translatorTests ref = do
+  checkEq ref (Right JT_Int32) (hostTypeToJs HTInt32) "ty int32"
+  checkEq ref (Right JT_Int64) (hostTypeToJs HTInt64) "ty int64"
+  checkEq ref (Right JT_Double) (hostTypeToJs HTDouble) "ty double"
+  checkEq ref (Right JT_Bool) (hostTypeToJs HTBool) "ty bool"
+  checkEq ref (Right JT_JSString) (hostTypeToJs HTString) "ty string"
+  checkEq ref (Right JT_Unit) (hostTypeToJs HTVoid) "ty void"
+  checkEq ref (Right JT_JSVal) (hostTypeToJs (HTObject "A")) "ty object"
+  checkEq ref (Right JT_JSVal) (hostTypeToJs HTJSVal) "ty jsval"
+  checkEq ref (Right JT_JSVal) (hostTypeToJs (HTHsHandle "h")) "ty handle"
+  checkEq ref (Right JT_Int32) (hostTypeToJs (HTAsync HTInt32)) "ty async"
+  check ref (isLeft (hostTypeToJs (HTRawClosureForbidden "X")))
+    "ty rawclosure refused"
+  checkEq ref JsUnsafe (hostSafetyToJs HostUnsafe) "safety unsafe"
+  checkEq ref JsSafe (hostSafetyToJs HostSafe) "safety safe"
+  checkEq ref JsSafe (hostSafetyToJs HostAsync) "safety async"
+  let jsD member sig = HostImportDecl HostJs HostUnsafe
+        "Array" member sig "hsX" "T" 1
+      jsAsync member sig = HostImportDecl HostJs HostAsync
+        "Promise" member sig "hsX" "T" 1
+  checkEq ref
+    (Right (JsImportDecl "hsX" "new Array($1)" JsUnsafe
+      [JT_Int32] (JT_IO JT_JSVal)))
+    (hostImportToJs (jsD HMKConstructor (HostSig [HTInt32] HTJSVal)))
+    "op new"
+  checkEq ref
+    (Right (JsImportDecl "hsX" "Array.of($1)" JsUnsafe
+      [JT_Int32] (JT_IO JT_JSVal)))
+    (hostImportToJs (jsD (HMKStaticMethod "of")
+      (HostSig [HTInt32] HTJSVal)))
+    "op static"
+  checkEq ref
+    (Right (JsImportDecl "hsX" "$1.at($2)" JsUnsafe
+      [JT_JSVal, JT_Int32] (JT_IO JT_JSVal)))
+    (hostImportToJs (jsD (HMKVirtualMethod "at")
+      (HostSig [HTInt32] HTJSVal)))
+    "op virtual"
+  checkEq ref
+    (Right (JsImportDecl "hsX" "$1.get($2)" JsUnsafe
+      [JT_JSVal, JT_Int32] (JT_IO JT_JSVal)))
+    (hostImportToJs (jsD (HMKInterfaceMethod "get")
+      (HostSig [HTInt32] HTJSVal)))
+    "op interface"
+  checkEq ref
+    (Right (JsImportDecl "hsX" "$1.length" JsUnsafe
+      [JT_JSVal] (JT_IO JT_Int32)))
+    (hostImportToJs (jsD (HMKGetField "length") (HostSig [] HTInt32)))
+    "op getfield"
+  checkEq ref
+    (Right (JsImportDecl "hsX" "($1.closed = $2)" JsUnsafe
+      [JT_JSVal, JT_Int32] (JT_IO JT_Int32)))
+    (hostImportToJs (jsD (HMKSetField "closed") (HostSig [] HTInt32)))
+    "op setfield"
+  checkEq ref
+    (Right (JsImportDecl "hsX" "Promise.resolve($1)" JsSafe
+      [JT_Int32] (JT_IO JT_Int32)))
+    (hostImportToJs (jsAsync (HMKStaticMethod "resolve")
+      (HostSig [HTInt32] (HTAsync HTInt32))))
+    "op async"
+  check ref (isLeft (hostImportToJs (jsD (HMKStaticMethod "get")
+    (HostSig [HTRawClosureForbidden "X"] HTVoid))))
+    "op rawclosure refused"
+  check ref (isLeft (hostImportToJs (HostImportDecl HostJvm HostUnsafe
+    "A" HMKConstructor (HostSig [] HTVoid) "hsX" "T" 1)))
+    "op non-js refused"
+  checkEq ref
+    (Right (JsExportDecl "onClick" "hsClick" [JT_JSVal] (JT_IO JT_Unit)))
+    (hostExportShell (HostExportDecl HostJs "H" "onClick" "hsClick" "T" 1)
+      [JT_JSVal] JT_Unit)
+    "export shell"
+  check ref (isLeft (hostExportShell
+    (HostExportDecl HostJvm "H" "m" "hsM" "T" 1) [] JT_Unit))
+    "export non-js refused"
+
+manifestTests :: IORef Counts -> IO ()
+manifestTests ref = do
+  mapM_ manifestCase [WJ1, WJ2, WJ3, WJ4]
+  where
+    manifestCase k = do
+      let (imps, exps) = wasmKernelDecls k
+      check ref (not (null imps)) ("decls non-empty " ++ show k)
+      check ref (not (null (wasmKernelOwners k)))
+        ("owners non-empty " ++ show k)
+      case verifyManifest (allowJsFfi [] defaultHostFfiPolicy) imps exps of
+        Right m -> do
+          checkEq ref ["js-ffi"] (hfmCapabilities m)
+            ("manifest caps " ++ show k)
+          check ref (all isHexDigit (hfmHash m))
+            ("manifest hash hex " ++ show k)
+        Left err -> check ref False ("manifest " ++ show k ++ ": " ++ err)
+
+-- ---------------------------------------------------------------
 -- Focused regression tests for the exact managed host-VM FFI fixes:
 -- each pins the binary shape a live failure forced us to repair.
 -- ---------------------------------------------------------------
@@ -591,7 +868,44 @@ regressionTests ref = do
   check ref ("FromResult" `elem`
     [nm | (_, _, _, nm) <- dsMemberRefs ds4])
     "CK4 FromResult MemberRef"
-  check ref (not (null (dsMethodSpecs ds4))) "CK4 MethodSpec present"
+  -- Every C4 leg attaches a literal 'Task.ContinueWith' continuation
+  -- through the reflection bridge (Delegate.CreateDelegate +
+  -- MethodInfo.Invoke): no direct generic-instance call site is
+  -- emitted, so the bridge stays Day-1 encodable.
+  check ref ("FromException" `elem`
+    [nm | (_, _, _, nm) <- dsMemberRefs ds4])
+    "CK4 FromException MemberRef"
+  check ref ("CreateDelegate" `elem`
+    [nm | (_, _, _, nm) <- dsMemberRefs ds4])
+    "CK4 CreateDelegate MemberRef"
+  check ref ("Invoke" `elem`
+    [nm | (_, _, _, nm) <- dsMemberRefs ds4])
+    "CK4 MethodBase.Invoke MemberRef"
+  check ref ("WaitAll" `elem`
+    [nm | (_, _, _, nm) <- dsMemberRefs ds4])
+    "CK4 WaitAll MemberRef"
+  check ref ("GetMethod" `elem`
+    [nm | (_, _, _, nm) <- dsMemberRefs ds4])
+    "CK4 GetMethod MemberRef"
+  check ref (not ("ContinueWith" `elem`
+    [nm | (_, _, _, nm) <- dsMemberRefs ds4]))
+    "CK4 no direct generic-instance call"
+  checkEq ref 2 (length (dsMethodSpecs ds4)) "CK4 two MethodSpecs"
+  let ck4Asm = kernelAssembly CK4
+  case [t | t <- caTypes ck4Asm, tdName t == "Ck4Cont"] of
+    [ck4Cont] -> do
+      let mains = [t | t <- caTypes ck4Asm, tdName t == "Ck4Main"]
+      case mains of
+        [ck4MainT] ->
+          checkEq ref [("S1", True), ("S2", True)]
+            (sort [(fldName f, fldStatic f) | f <- tdFields ck4MainT])
+            "CK4 static result slots"
+        _ -> check ref False "CK4 Ck4Main typedef"
+      checkEq ref (sort ["OnDelay", "OnFirst", "OnSecond", "OnFault",
+          "GetLong", "GetFaulted", ".ctor"])
+        (sort (map metName (tdMethods ck4Cont)))
+        "CK4 callbacks"
+    _ -> check ref False "CK4 Ck4Cont typedef"
   -- CK3 reflection-sequence pins (BadImageFormatException fix): the
   -- Ck3Main locals are precisely typed (Type/FieldInfo instance
   -- targets), the by-name Type.GetType literal is gone, and the field
@@ -792,7 +1106,7 @@ liveClrTests ref workdir dotnetBin = do
           hPutStrLn stderr ("dotnet " ++ show k ++ " stderr: " ++ err)
   drun CK1 ["C1:hello, host-ffi!|42"]
   drun CK2 ["C2:5|-1"]
-  drun CK4 ["C4DELAY:done", "C4:3000000"]
+  drun CK4 ["C4DELAY:done", "C4:3000000", "C4FAULT:-1"]
   -- C3 exact lines in metadata order.
   (dll3, cfg3) <- fromRight (buildClrHostFfiDll CK3)
   BS.writeFile (workdir </> "CK3.dll") dll3
@@ -830,6 +1144,53 @@ liveClrTests ref workdir dotnetBin = do
     "dotnet CK3Neg stderr"
 
 -- ---------------------------------------------------------------
+-- Live WasmGC tests (Node.js 24): emitted .wasm + .mjs only
+-- ---------------------------------------------------------------
+
+liveWasmTests :: IORef Counts -> FilePath -> FilePath -> IO ()
+liveWasmTests ref workdir nodeBin = do
+  let wrun k expected extraArgs = do
+        (bytes, mjs) <- fromRight (emitWasmKernel k ("live-" ++ show k))
+        let base = workdir </> ("live-" ++ show k)
+        BS.writeFile (base ++ ".wasm") bytes
+        writeFile (base ++ ".mjs") mjs
+        writeFile (base ++ ".run.mjs")
+          ("import { runMain } from './live-" ++ show k ++ ".mjs';\n"
+            ++ "const v = await runMain();\n"
+            ++ "if (v !== undefined) console.log('RET:' + String(v));\n")
+        (code, out, err) <- runTool nodeBin (extraArgs ++ [base ++ ".run.mjs"])
+        checkEq ref ExitSuccess code ("node " ++ show k ++ " exit")
+        checkEq ref expected (lines out) ("node " ++ show k ++ " output")
+        when (code /= ExitSuccess) $
+          hPutStrLn stderr ("node " ++ show k ++ " stderr: " ++ err)
+  wrun WJ1 ["W1:1|42"] []
+  wrun WJ2 ["W2:22|5|-1"] []
+  wrun WJ3
+    [ "W3FIELD:rootId:i64"
+    , "W3FIELD:disposed:bool"
+    , "W3SUM:15550"
+    , "W3:DISPOSED:HSError"
+    , "RET:[object Object]"
+    ] []
+  -- W4 needs JSPI: the Suspending import only suspends under
+  -- --experimental-wasm-jspi (without the flag the promise never
+  -- resolves into the import, which is itself the negative proof).
+  wrun WJ4 ["W4:3000000", "RET:3000000"] ["--experimental-wasm-jspi"]
+  -- W3neg: invoking after close must trap with the closed-handle error.
+  (bytes3, mjs3) <- fromRight (emitWasmKernel WJ3 "live-neg")
+  let base3 = workdir </> "live-neg"
+  BS.writeFile (base3 ++ ".wasm") bytes3
+  writeFile (base3 ++ ".mjs") mjs3
+  writeFile (base3 ++ ".run.mjs")
+    ("import { instantiate } from './live-neg.mjs';\n"
+      ++ "const { instance } = await instantiate();\n"
+      ++ "const h = await instance.exports.main();\n"
+      ++ "await instance.exports.neg(h);\n")
+  (codeN, _, errN) <- runTool nodeBin [base3 ++ ".run.mjs"]
+  check ref (codeN /= ExitSuccess) "node W3neg fails"
+  check ref ("already closed" `isInfixOf` errN) "node W3neg closed"
+
+-- ---------------------------------------------------------------
 -- Poison-PATH and CLI tests
 -- ---------------------------------------------------------------
 
@@ -843,17 +1204,24 @@ cliTests ref workdir cliBin poisonDir = do
   writeFile (workdir </> "surf-good.hs") (unlines
     [ "foreign import jvm unsafe \"static java/lang/Math.abs (Int32)Int32\" hsAbs :: T"
     , "foreign import dotnet safe \"static [System.Runtime]System.Math.Abs (Int64)Int64\" hsAbs2 :: U"
+    , "foreign import javascript unsafe \"static Array.of (Int32)JSVal\" hsArr :: V"
+    , "foreign export javascript \"Handlers.onClick\" hsClick :: W"
     ])
-  -- The good surface needs both capabilities enabled: --check-surface
-  -- verifies against the capability\/allowlist policy, and the default
-  -- is closed, so without the flags this would (correctly) fail.
+  -- The good surface needs all three capabilities enabled:
+  -- --check-surface verifies against the capability\/allowlist
+  -- policy, and the default is closed, so without the flags this
+  -- would (correctly) fail.
   (c1, o1, _) <- normal ["--check-surface", workdir </> "surf-good.hs"
-    , "-fallow-java-ffi", "-fallow-clr-ffi"]
+    , "-fallow-java-ffi", "-fallow-clr-ffi", "-fallow-js-ffi"]
   checkEq ref ExitSuccess c1 "cli surface ok exit"
   check ref ("surface-ok" `isInfixOf` o1) "cli surface ok output"
   (c2, _, _) <- normal ["--check-surface", workdir </> "surf-good.hs"
-    , "-fallow-java-ffi", "-fallow-clr-ffi"]
+    , "-fallow-java-ffi", "-fallow-clr-ffi", "-fallow-js-ffi"]
   checkEq ref ExitSuccess c2 "cli surface rerun exit"
+  writeFile (workdir </> "surf-js.hs")
+    "foreign import javascript unsafe \"static Array.of (Int32)JSVal\" hsArr :: V\n"
+  (cJs, _, _) <- normal ["--check-surface", workdir </> "surf-js.hs"]
+  checkEq ref (ExitFailure 1) cJs "cli js default-closed"
   writeFile (workdir </> "surf-bad.hs")
     "foreign import jvm unsafe \"static java/lang/Math.abs (Int32)Int32\" hsAbs :: T\n"
   (c3, _, _) <- normal ["--check-surface", workdir </> "surf-bad.hs"]
@@ -878,6 +1246,22 @@ cliTests ref workdir cliBin poisonDir = do
   (c9, _, _) <- normal ["--target=jvm-jar", "-fallow-java-ffi"
     , "-o", workdir </> "cli3.jar"]
   checkEq ref (ExitFailure 1) c9 "cli missing kernel"
+  (cw0, _, ew0) <- normal ["--target=wasm-js", "--kernel=W1"
+    , "-o", workdir </> "cli0.wasm"]
+  checkEq ref (ExitFailure 1) cw0 "cli wasm needs flag"
+  check ref ("-fallow-js-ffi" `isInfixOf` ew0) "cli wasm flag message"
+  (cw1, _, _) <- normal ["--target=wasm-js", "--kernel=W1"
+    , "-fallow-js-ffi", "--js-allowlist=console"
+    , "-o", workdir </> "cli1w.wasm"]
+  checkEq ref (ExitFailure 1) cw1 "cli wasm allowlist refuses"
+  (cw2, oW, _) <- normal ["--target=wasm-js", "--kernel=W1"
+    , "-fallow-js-ffi", "-o", workdir </> "cli1.wasm"]
+  checkEq ref ExitSuccess cw2 "cli wasm exit"
+  check ref ("wasm-ok" `isInfixOf` oW) "cli wasm output"
+  wasmOk <- doesFileExist (workdir </> "cli1.wasm")
+  check ref wasmOk "cli wasm exists"
+  mjsOk <- doesFileExist (workdir </> "cli1.mjs")
+  check ref mjsOk "cli mjs exists"
   -- Poisoned PATH: shims must never fire.
   let poisoned = poisonDir ++ ":" ++ sysPath
   (p1, _, _) <- runEnv poisoned ["--target=jvm-jar", "--kernel=J2"
@@ -890,6 +1274,11 @@ cliTests ref workdir cliBin poisonDir = do
   checkEq ref ExitSuccess p2 "poison dll exit"
   dllOk <- doesFileExist (workdir </> "poison.dll")
   check ref dllOk "poison dll exists"
+  (p3, _, _) <- runEnv poisoned ["--target=wasm-js", "--kernel=W2"
+    , "-fallow-js-ffi", "-o", workdir </> "poison.wasm"]
+  checkEq ref ExitSuccess p3 "poison wasm exit"
+  wasmPoisonOk <- doesFileExist (workdir </> "poison.wasm")
+  check ref wasmPoisonOk "poison wasm exists"
   mapM_ (shimQuiet ref) ["javac", "csc", "ilasm", "python", "python3"]
   where
     shimQuiet r tool = do
@@ -906,6 +1295,7 @@ main = do
   parserTests ref
   verifierTests ref
   binaryTests ref
+  wasmTests ref
   regressionTests ref
   pureOnly <- lookupEnv "HOST_VM_FFI_PURE_ONLY"
   when (pureOnly /= Just "1") $ do
@@ -921,9 +1311,12 @@ main = do
     poisonDir <- fmap (</> "poison-shims") getWorkDir
     createDirectoryIfMissing True poisonDir
     setupShims poisonDir
+    node <- getEnvDefault "JSFFI_NODE"
+      "/nix/store/7cvylnf8wf3r89hb983binvjb142sgkd-nodejs-24.19.0/bin/node"
     liveJvmTests ref workdir temurin (javapOf temurin) "temurin"
     liveJvmTests ref workdir graal (javapOf graal) "graal"
     liveClrTests ref workdir dotnet
+    liveWasmTests ref workdir node
     cliTests ref workdir cliBin poisonDir
   Counts passed failures <- readIORef ref
   putStrLn ("host-vm-ffi-check: " ++ show passed ++ " assertions, "

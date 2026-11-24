@@ -283,11 +283,59 @@ propGetValue :: CallSite
 propGetValue = CallSite propInfoRef "GetValue" True []
   TObject [TObject, TSzArray TObject]
 
-isCompletedGet :: CallSite
-isCompletedGet = CallSite taskRef "get_IsCompleted" True [] TBool []
-
 taskDelay :: CallSite
 taskDelay = CallSite taskRef "Delay" False [] (TClass taskRef) [TInt32]
+
+-- | Non-generic reflection vocabulary for the @ContinueWith@
+-- continuation bridge (Day-1 has no delegate-construction or
+-- generic-instance call sites, so the @Action\<Task\>@ \/
+-- @Action\<Task\<long\>\>@ delegates are built with
+-- @Delegate.CreateDelegate@ over by-name framework types and the
+-- continuation is attached with @MethodInfo.Invoke@ — every call
+-- site is plainly resolvable, verifiable, and live-proven).
+typeGetType :: CallSite
+typeGetType = CallSite typeRef "GetType" False []
+  (TClass typeRef) [TString]
+
+getMethod2 :: CallSite
+getMethod2 = CallSite typeRef "GetMethod" True []
+  (TClass methodInfoRef) [TString, TSzArray (TClass typeRef)]
+
+createDelegate :: CallSite
+createDelegate = CallSite delegateRef "CreateDelegate" False []
+  (TClass delegateRef)
+  [TClass typeRef, TObject, TClass methodInfoRef]
+
+methodInvoke :: CallSite
+methodInvoke = CallSite methodBaseRef "Invoke" True []
+  TObject [TObject, TSzArray TObject]
+
+waitAll :: CallSite
+waitAll = CallSite taskRef "WaitAll" False [] TVoid
+  [TSzArray (TClass taskRef)]
+
+-- | 'Task.FromException<T>(Exception)': generic-method MethodSpec
+-- like 'fromResult' (faulted-antecedent leg of C4).
+fromException :: CallSite
+fromException = CallSite taskRef "FromException" False [TInt64]
+  (TGenericInst (TClass task1Ref) [TMVar 0]) [TClass exceptionRef]
+
+delegateRef, methodInfoRef, methodBaseRef, exceptionRef :: CilTypeRef
+delegateRef = net10Ref "System.Runtime" "System" "Delegate"
+methodInfoRef = net10Ref "System.Runtime" "System.Reflection" "MethodInfo"
+methodBaseRef = net10Ref "System.Runtime" "System.Reflection" "MethodBase"
+exceptionRef = net10Ref "System.Runtime" "System" "Exception"
+
+exCtor :: CallSite
+exCtor = CallSite exceptionRef ".ctor" True [] TVoid [TString]
+
+-- | Framework delegate type names (exact assembly-qualified
+-- spelling, resolved live by @Type.GetType@).
+actionTaskName, actionTaskLongName :: String
+actionTaskName =
+  "System.Action`1[[System.Threading.Tasks.Task, System.Runtime]], System.Runtime"
+actionTaskLongName =
+  "System.Action`1[[System.Threading.Tasks.Task`1[[System.Int64, System.Runtime]], System.Runtime]], System.Runtime"
 
 -- | 'Task.FromResult<T>(T)': a generic method, so the declaration is
 -- the open generic definition over 'TMVar 0' ('!!0') returning
@@ -467,43 +515,147 @@ ck3NegMain = CilTypeDef ns "Ck3NegMain" True False False sysObject []
       ]
   ]
 
--- | C4: async Task<long> bridge — real Task.Delay wait via
--- IsCompleted polling (no blocking Wait/Result in emitted code),
--- Task.FromResult values read through the reflection bridge, exact
--- sum printed.
-ck4Main :: CilTypeDef
-ck4Main = CilTypeDef ns "Ck4Main" True False False sysObject []
-  [ mkMethod "Main" TVoid [] True
-      [TObject, TObject, TObject, TInt64]
-      [ ILdcI4 200, ICall taskDelay, IStLoc 0
-      , ILabel (Label "WLOOP")
-      , ILdLoc 0, ICall isCompletedGet
-      , IBrTrue (Label "WDONE")
-      , IBr (Label "WLOOP")
-      , ILabel (Label "WDONE")
-      , ILdStr "C4DELAY:done", ICall writeLine
-      , ILdcI8 1000000, ICall fromResult, IStLoc 1
-      , ILdcI8 2000000, ICall fromResult, IStLoc 2
-      , ILdLoc 1, ICall (CallSite (localRef "Ck4Main") "GetResult" False []
-          TInt64 [TObject])
-      , IStLoc 3
-      , ILdLoc 2, ICall (CallSite (localRef "Ck4Main") "GetResult" False []
-          TInt64 [TObject])
-      , ILdLoc 3, IAdd, IStLoc 3
-      , ILdStr "C4:"
-      , ILdLocA 3, ICall int64ToString, ICall strConcat2
-      , ICall writeLine
-      , IRet
-      ]
-  , mkMethod "GetResult" TInt64 [("task", TObject)] True [TObject, TObject]
-      [ ILdArg 0, ICall getTypeOf
+-- | C4 continuation carrier: public instance callbacks (bound
+-- with @Delegate.CreateDelegate@) plus the shared static result
+-- slots. Callbacks do the whole leg (extract, print or store), so no
+-- continuation ever blocks a pool thread: the driver only awaits the
+-- final handle with @Task.WaitAll@.
+ck4ContDef :: CilTypeDef
+ck4ContDef = CilTypeDef ns "Ck4Cont" True False False sysObject []
+  [ mkMethod ".ctor" TVoid [] False []
+      [ ILdArg 0, ICall objCtor, IRet ]
+  , mkMethod "GetLong" TInt64 [("task", TObject)] False [TObject, TObject]
+      [ ILdArg 1, ICall getTypeOf
       , ILdStr "Result", ICall getProp
       , IStLoc 0
-      , ILdLoc 0, ILdArg 0, ILdNull, ICall propGetValue
+      , ILdLoc 0, ILdArg 1, ILdNull, ICall propGetValue
       , IStLoc 1
       , ILdLoc 1, IUnboxAny TInt64
       , IRet
       ]
+  , mkMethod "GetFaulted" TBool [("task", TObject)] False [TObject, TObject]
+      [ ILdArg 1, ICall getTypeOf
+      , ILdStr "IsFaulted", ICall getProp
+      , IStLoc 0
+      , ILdLoc 0, ILdArg 1, ILdNull, ICall propGetValue
+      , IStLoc 1
+      , ILdLoc 1, IUnboxAny TBool
+      , IRet
+      ]
+  , mkMethod "OnDelay" TVoid [("task", TObject)] False []
+      [ ILdStr "C4DELAY:done", ICall writeLine, IRet ]
+  , mkMethod "OnFirst" TVoid [("task", TObject)] False []
+      [ ILdArg 0, ILdArg 1
+      , ICall (CallSite (localRef "Ck4Cont") "GetLong" True []
+          TInt64 [TObject])
+      , IStSFld (FieldRefSite (localRef "Ck4Main") "S1" TInt64)
+      , IRet
+      ]
+  , mkMethod "OnSecond" TVoid [("task", TObject)] False []
+      [ ILdArg 0, ILdArg 1
+      , ICall (CallSite (localRef "Ck4Cont") "GetLong" True []
+          TInt64 [TObject])
+      , IStSFld (FieldRefSite (localRef "Ck4Main") "S2" TInt64)
+      , IRet
+      ]
+  , mkMethod "OnFault" TVoid [("task", TObject)] False []
+      [ ILdArg 0, ILdArg 1
+      , ICall (CallSite (localRef "Ck4Cont") "GetFaulted" True []
+          TBool [TObject])
+      , IBrFalse (Label "OK")
+      , ILdStr "C4FAULT:-1", ICall writeLine, IRet
+      , ILabel (Label "OK")
+      , ILdStr "C4FAULT:UNEXPECTED", ICall writeLine, IRet
+      ]
+  ]
+
+-- | Constructor of the C4 continuation carrier.
+contCtor :: CallSite
+contCtor = CallSite (localRef "Ck4Cont") ".ctor" True [] TVoid []
+
+-- | Build a one-element @Type[]@ holding the type in local @n@.
+singleTypeArray :: Int -> [CilInstr]
+singleTypeArray n =
+  [ ILdcI4 1, INewArr (TClass typeRef), IDup, ILdcI4 0, ILdLoc (fromIntegral n)
+  , IStElem ElemRef
+  ]
+
+-- | Build a one-element @object[]@ holding the value in local @n@.
+singleObjectArray :: Int -> [CilInstr]
+singleObjectArray n =
+  [ ILdcI4 1, INewArr TObject, IDup, ILdcI4 0, ILdLoc (fromIntegral n)
+  , IStElem ElemRef
+  ]
+
+-- | Await the continuation task in local @n@ with @Task.WaitAll@ (the
+-- driver parks here; pool threads stay free).
+waitTaskArray :: Int -> [CilInstr]
+waitTaskArray n =
+  [ ILdcI4 1, INewArr (TClass taskRef), IDup, ILdcI4 0, ILdLoc (fromIntegral n)
+  , IStElem ElemRef, ICall waitAll
+  ]
+
+-- | One @Task.ContinueWith@ attach through the reflection bridge:
+-- resolve the delegate type by name, bind the named carrier callback,
+-- look up the single-argument @ContinueWith@ overload, and invoke it
+-- on the antecedent task in local @t@. Leaves the continuation task
+-- in local 4. Uses locals 1 (carrier), 2 (delegate type), 3
+-- (method) and 4 (delegate\/continuation).
+continueWith :: String -> String -> Int -> [CilInstr]
+continueWith actionName callback t =
+  [ INewObj contCtor, IStLoc 1
+  , ILdStr actionName, ICall typeGetType, IStLoc 2
+  , ILdLoc 1, ICall getTypeOf
+  , ILdStr callback
+  ]
+  ++ singleTypeArray 2
+  ++ [ ICall getMethod2, IStLoc 3
+     , ILdLoc 2, ILdLoc 1, ILdLoc 3, ICall createDelegate, IStLoc 4
+     , ILdLoc (fromIntegral t), ICall getTypeOf
+     , ILdStr "ContinueWith"
+     ]
+  ++ singleTypeArray 2
+  ++ [ ICall getMethod2, IStLoc 3
+     , ILdLoc 3, ILdLoc (fromIntegral t)
+     ]
+  ++ singleObjectArray 4
+  ++ [ICall methodInvoke, IStLoc 4]
+
+-- | C4: async Task<long> bridge — every leg attaches a literal
+-- @Task.ContinueWith@ continuation (built with
+-- @Delegate.CreateDelegate@, invoked with @MethodInfo.Invoke@, zero
+-- pool threads blocked while @Task.Delay@ is pending), results are
+-- read through the reflection bridge, and the faulted antecedent
+-- resumes as the @C4FAULT:-1@ sentinel (the CLR shape of the
+-- structured @HostException@ recovery).
+ck4Main :: CilTypeDef
+ck4Main = CilTypeDef ns "Ck4Main" True False False sysObject
+  [ mkField "S1" TInt64 True True False
+  , mkField "S2" TInt64 True True False
+  ]
+  [ mkMethod "Main" TVoid [] True
+      [TObject, TObject, TObject, TObject, TObject, TObject, TObject, TInt64]
+      ( [ ILdcI4 200, ICall taskDelay, IStLoc 0 ]
+        ++ continueWith actionTaskName "OnDelay" 0
+        ++ waitTaskArray 4
+        ++ [ ILdcI8 1000000, ICall fromResult, IStLoc 0
+           , ILdcI8 2000000, ICall fromResult, IStLoc 5
+           ]
+        ++ continueWith actionTaskLongName "OnFirst" 0
+        ++ waitTaskArray 4
+        ++ continueWith actionTaskLongName "OnSecond" 5
+        ++ waitTaskArray 4
+        ++ [ ILdSFld (FieldRefSite (localRef "Ck4Main") "S1" TInt64)
+           , ILdSFld (FieldRefSite (localRef "Ck4Main") "S2" TInt64)
+           , IAdd, IStLoc 7
+           , ILdStr "C4:"
+           , ILdLocA 7, ICall int64ToString, ICall strConcat2
+           , ICall writeLine
+           , ILdStr "boom", INewObj exCtor, ICall fromException, IStLoc 0
+           ]
+        ++ continueWith actionTaskLongName "OnFault" 0
+        ++ waitTaskArray 4 ++ [IRet]
+      )
   ]
 
 -- ---------------------------------------------------------------
@@ -527,4 +679,7 @@ kernelAssembly k = CilAssembly
       CK3Neg -> ck3NegMain
       CK4 -> ck4Main
     sharedTypes = [clrHostRefDef, conPairDef, clrHsHandleDef]
+      ++ contTypes k
+    contTypes CK4 = [ck4ContDef]
+    contTypes _ = []
 

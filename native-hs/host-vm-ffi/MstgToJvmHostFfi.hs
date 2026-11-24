@@ -156,6 +156,8 @@ hostSupportClassNames =
   , "ghcjvm/hostffi/HaskellConPair"
   , "ghcjvm/hostffi/HsHandle"
   , "ghcjvm/hostffi/ConstSupplier"
+  , "ghcjvm/hostffi/HostAsyncBox"
+  , "ghcjvm/hostffi/HostAsyncCallback"
   , "ghcjvm/hostffi/HostAsyncFiber"
   ]
 
@@ -1061,64 +1063,199 @@ constSupplierClass = JClass 0x0031 "ghcjvm/hostffi/ConstSupplier"
       ]
   ]
 
+-- | Async result box: the @whenComplete@ callback publishes either
+-- the value or the failure here and releases the latch. Volatile
+-- fields (no locks, no spinning): the awaiting fiber parks on the
+-- latch with zero carrier threads consumed while pending.
+hostAsyncBoxClass :: JClass
+hostAsyncBoxClass = JClass 0x0031 "ghcjvm/hostffi/HostAsyncBox"
+  "java/lang/Object" []
+  [ JField 0x0041 "v" "Ljava/lang/Object;"
+  , JField 0x0041 "e" "Ljava/lang/Throwable;"
+  ]
+  [ mkMethod 0x0001 "<init>" "()V" 1 1
+      [LT_Ref "ghcjvm/hostffi/HostAsyncBox"]
+      [ JR [0x2A]
+      , JInvokeSpecial "java/lang/Object" "<init>" "()V"
+      , JR [0xB1]
+      ]
+  ]
+
+-- | @BiConsumer@ callback attached via @CompletableFuture.whenComplete@:
+-- stores the outcome in the box and counts the latch down, waking the
+-- parked fiber. A failure resumes as a structured @Throwable@ in the
+-- box (rethrown by @awaitLong@\/@sumLongs@), never a dropped signal.
+hostAsyncCallbackClass :: JClass
+hostAsyncCallbackClass =
+  JClass 0x0031 "ghcjvm/hostffi/HostAsyncCallback"
+    "java/lang/Object" ["java/util/function/BiConsumer"]
+  [ JField 0x0012 "box" "Lghcjvm/hostffi/HostAsyncBox;"
+  , JField 0x0012 "latch" "Ljava/util/concurrent/CountDownLatch;"
+  ]
+  [ mkMethod 0x0001 "<init>"
+      "(Lghcjvm/hostffi/HostAsyncBox;Ljava/util/concurrent/CountDownLatch;)V"
+      3 3
+      [ LT_Ref "ghcjvm/hostffi/HostAsyncCallback"
+      , LT_Ref "ghcjvm/hostffi/HostAsyncBox"
+      , LT_Ref "java/util/concurrent/CountDownLatch"
+      ]
+      [ JR [0x2A]
+      , JInvokeSpecial "java/lang/Object" "<init>" "()V"
+      , JR [0x2A, 0x2B]
+      , JPutField "ghcjvm/hostffi/HostAsyncCallback" "box"
+          "Lghcjvm/hostffi/HostAsyncBox;"
+      , JR [0x2A, 0x2C]
+      , JPutField "ghcjvm/hostffi/HostAsyncCallback" "latch"
+          "Ljava/util/concurrent/CountDownLatch;"
+      , JR [0xB1]
+      ]
+  -- Erasure note: @BiConsumer.accept@ is @(Object,Object)V@; the
+  -- @Throwable@ leg is recovered with @checkcast@ so the callback
+  -- actually overrides the interface method (a @(Object,Throwable)V@
+  -- spelling leaves the interface method unimplemented and the
+  -- @CountDownLatch@ is never released).
+  , mkBranchMethod 0x0001 "accept"
+      "(Ljava/lang/Object;Ljava/lang/Object;)V" 2 3
+      [ LT_Ref "ghcjvm/hostffi/HostAsyncCallback"
+      , LT_Ref "java/lang/Object"
+      , LT_Ref "java/lang/Object"
+      ]
+      [ JR [0x2C]
+      , JIf JNonNull "EPATH"
+      , JR [0x2A]
+      , JGetField "ghcjvm/hostffi/HostAsyncCallback" "box"
+          "Lghcjvm/hostffi/HostAsyncBox;"
+      , JR [0x2B]
+      , JPutField "ghcjvm/hostffi/HostAsyncBox" "v" "Ljava/lang/Object;"
+      , JGoto "DONE"
+      , JLabel "EPATH"
+      , JR [0x2A]
+      , JGetField "ghcjvm/hostffi/HostAsyncCallback" "box"
+          "Lghcjvm/hostffi/HostAsyncBox;"
+      , JR [0x2C]
+      , JCheckCast "java/lang/Throwable"
+      , JPutField "ghcjvm/hostffi/HostAsyncBox" "e" "Ljava/lang/Throwable;"
+      , JLabel "DONE"
+      , JR [0x2A]
+      , JGetField "ghcjvm/hostffi/HostAsyncCallback" "latch"
+          "Ljava/util/concurrent/CountDownLatch;"
+      , JInvokeVirtual "java/util/concurrent/CountDownLatch" "countDown" "()V"
+      , JR [0xB1]
+      ]
+      [] []
+  ]
+
 hostAsyncFiberClass :: JClass
 hostAsyncFiberClass = JClass 0x0031 "ghcjvm/hostffi/HostAsyncFiber"
   "java/lang/Object" [] []
-  [ mkMethod 0x0009 "isDone"
-      "(Ljava/util/concurrent/CompletableFuture;)Z" 1 1
-      [LT_Ref "java/util/concurrent/CompletableFuture"]
-      [ JR [0x2A]
-      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "isDone" "()Z"
-      , JR [0xAC]
+  [ mkBranchMethod 0x0009 "awaitLong"
+      "(Ljava/util/concurrent/CompletableFuture;)J" 4 4
+      [ LT_Ref "java/util/concurrent/CompletableFuture"
+      , LT_Ref "ghcjvm/hostffi/HostAsyncBox"
+      , LT_Ref "java/util/concurrent/CountDownLatch"
+      , LT_Ref "ghcjvm/hostffi/HostAsyncCallback"
       ]
-  , mkMethod 0x0009 "getNowLong"
-      "(Ljava/util/concurrent/CompletableFuture;)J" 2 1
-      [LT_Ref "java/util/concurrent/CompletableFuture"]
-      [ JR [0x2A, 0x01]
-      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "getNow"
-          "(Ljava/lang/Object;)Ljava/lang/Object;"
+      [ JNew "ghcjvm/hostffi/HostAsyncBox"
+      , JR [0x59]
+      , JInvokeSpecial "ghcjvm/hostffi/HostAsyncBox" "<init>" "()V"
+      , JR [0x3A, 0x01]
+      , JNew "java/util/concurrent/CountDownLatch"
+      , JR [0x59]
+      , JLdcInt 1
+      , JInvokeSpecial "java/util/concurrent/CountDownLatch" "<init>" "(I)V"
+      , JR [0x3A, 0x02]
+      , JNew "ghcjvm/hostffi/HostAsyncCallback"
+      , JR [0x59, 0x19, 0x01, 0x19, 0x02]
+      , JInvokeSpecial "ghcjvm/hostffi/HostAsyncCallback" "<init>"
+          "(Lghcjvm/hostffi/HostAsyncBox;Ljava/util/concurrent/CountDownLatch;)V"
+      , JR [0x3A, 0x03]
+      , JR [0x2A, 0x19, 0x03]
+      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "whenComplete"
+          "(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;"
+      , JR [0x57]
+      , JR [0x19, 0x02]
+      , JInvokeVirtual "java/util/concurrent/CountDownLatch" "await" "()V"
+      , JR [0x19, 0x01]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "e" "Ljava/lang/Throwable;"
+      , JIf JNonNull "EPATH"
+      , JR [0x19, 0x01]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "v" "Ljava/lang/Object;"
       , JCheckCast "java/lang/Long"
       , JInvokeVirtual "java/lang/Long" "longValue" "()J"
       , JR [0xAD]
-      ]
-  , mkBranchMethod 0x0009 "awaitLong"
-      "(Ljava/util/concurrent/CompletableFuture;)J" 2 1
-      [LT_Ref "java/util/concurrent/CompletableFuture"]
-      [ JLabel "ALOOP"
-      , JR [0x2A]
-      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "isDone" "()Z"
-      , JIf JNe "ADONE"
-      , JGoto "ALOOP"
-      , JLabel "ADONE"
-      , JR [0x2A]
-      , JInvokeStatic "ghcjvm/hostffi/HostAsyncFiber" "getNowLong"
-          "(Ljava/util/concurrent/CompletableFuture;)J"
-      , JR [0xAD]
+      , JLabel "EPATH"
+      , JR [0x19, 0x01]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "e" "Ljava/lang/Throwable;"
+      , JR [0xBF]
       ]
       [] []
   , mkBranchMethod 0x0009 "sumLongs"
       "(Ljava/util/concurrent/CompletableFuture;Ljava/util/concurrent/CompletableFuture;)J"
-      4 2
+      4 7
       [ LT_Ref "java/util/concurrent/CompletableFuture"
       , LT_Ref "java/util/concurrent/CompletableFuture"
+      , LT_Ref "ghcjvm/hostffi/HostAsyncBox"
+      , LT_Ref "ghcjvm/hostffi/HostAsyncBox"
+      , LT_Ref "java/util/concurrent/CountDownLatch"
+      , LT_Ref "ghcjvm/hostffi/HostAsyncCallback"
+      , LT_Ref "ghcjvm/hostffi/HostAsyncCallback"
       ]
-      [ JLabel "SLOOP"
-      , JR [0x2A]
-      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "isDone" "()Z"
-      , JIf JEq "SSPIN"
-      , JR [0x2B]
-      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "isDone" "()Z"
-      , JIf JNe "SSUM"
-      , JLabel "SSPIN"
-      , JGoto "SLOOP"
-      , JLabel "SSUM"
-      , JR [0x2A]
-      , JInvokeStatic "ghcjvm/hostffi/HostAsyncFiber" "getNowLong"
-          "(Ljava/util/concurrent/CompletableFuture;)J"
-      , JR [0x2B]
-      , JInvokeStatic "ghcjvm/hostffi/HostAsyncFiber" "getNowLong"
-          "(Ljava/util/concurrent/CompletableFuture;)J"
+      [ JNew "ghcjvm/hostffi/HostAsyncBox"
+      , JR [0x59]
+      , JInvokeSpecial "ghcjvm/hostffi/HostAsyncBox" "<init>" "()V"
+      , JR [0x3A, 0x02]
+      , JNew "ghcjvm/hostffi/HostAsyncBox"
+      , JR [0x59]
+      , JInvokeSpecial "ghcjvm/hostffi/HostAsyncBox" "<init>" "()V"
+      , JR [0x3A, 0x03]
+      , JNew "java/util/concurrent/CountDownLatch"
+      , JR [0x59]
+      , JLdcInt 2
+      , JInvokeSpecial "java/util/concurrent/CountDownLatch" "<init>" "(I)V"
+      , JR [0x3A, 0x04]
+      , JNew "ghcjvm/hostffi/HostAsyncCallback"
+      , JR [0x59, 0x19, 0x02, 0x19, 0x04]
+      , JInvokeSpecial "ghcjvm/hostffi/HostAsyncCallback" "<init>"
+          "(Lghcjvm/hostffi/HostAsyncBox;Ljava/util/concurrent/CountDownLatch;)V"
+      , JR [0x3A, 0x05]
+      , JNew "ghcjvm/hostffi/HostAsyncCallback"
+      , JR [0x59, 0x19, 0x03, 0x19, 0x04]
+      , JInvokeSpecial "ghcjvm/hostffi/HostAsyncCallback" "<init>"
+          "(Lghcjvm/hostffi/HostAsyncBox;Ljava/util/concurrent/CountDownLatch;)V"
+      , JR [0x3A, 0x06]
+      , JR [0x2A, 0x19, 0x05]
+      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "whenComplete"
+          "(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;"
+      , JR [0x57]
+      , JR [0x2B, 0x19, 0x06]
+      , JInvokeVirtual "java/util/concurrent/CompletableFuture" "whenComplete"
+          "(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;"
+      , JR [0x57]
+      , JR [0x19, 0x04]
+      , JInvokeVirtual "java/util/concurrent/CountDownLatch" "await" "()V"
+      , JR [0x19, 0x02]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "e" "Ljava/lang/Throwable;"
+      , JIf JNonNull "EPATHA"
+      , JR [0x19, 0x03]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "e" "Ljava/lang/Throwable;"
+      , JIf JNonNull "EPATHB"
+      , JR [0x19, 0x02]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "v" "Ljava/lang/Object;"
+      , JCheckCast "java/lang/Long"
+      , JInvokeVirtual "java/lang/Long" "longValue" "()J"
+      , JR [0x19, 0x03]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "v" "Ljava/lang/Object;"
+      , JCheckCast "java/lang/Long"
+      , JInvokeVirtual "java/lang/Long" "longValue" "()J"
       , JR [0x61, 0xAD]
+      , JLabel "EPATHA"
+      , JR [0x19, 0x02]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "e" "Ljava/lang/Throwable;"
+      , JR [0xBF]
+      , JLabel "EPATHB"
+      , JR [0x19, 0x03]
+      , JGetField "ghcjvm/hostffi/HostAsyncBox" "e" "Ljava/lang/Throwable;"
+      , JR [0xBF]
       ]
       [] []
   ]
@@ -1454,9 +1591,10 @@ k3MainClass = JClass 0x0021 "ghcjvm/hostffi/K3Main" "java/lang/Object" [] []
       []
   ]
 
--- | J4: async 'CompletableFuture' bridge — two suppliers awaited on
--- the explicit continuation queue (no blocking '.get()'), exact sum
--- printed.
+-- | J4: async 'CompletableFuture' bridge — two suppliers composed
+-- with @whenComplete@ parking on a @CountDownLatch@ (zero carrier
+-- threads blocked while pending, no busy-spin, no blocking '.get()');
+-- a failure resumes as the boxed @Throwable@, exact sum printed.
 k4MainClass :: JClass
 k4MainClass = JClass 0x0021 "ghcjvm/hostffi/K4Main" "java/lang/Object" [] []
   [ mkMethod 0x0009 "main" "([Ljava/lang/String;)V" 6 5
@@ -1522,6 +1660,8 @@ buildHostSupportClasses = mapM emit named
       , (conPairClass, "ghcjvm/hostffi/HaskellConPair")
       , (hsHandleClass, "ghcjvm/hostffi/HsHandle")
       , (constSupplierClass, "ghcjvm/hostffi/ConstSupplier")
+      , (hostAsyncBoxClass, "ghcjvm/hostffi/HostAsyncBox")
+      , (hostAsyncCallbackClass, "ghcjvm/hostffi/HostAsyncCallback")
       , (hostAsyncFiberClass, "ghcjvm/hostffi/HostAsyncFiber")
       ]
     emit (cls, name) = do

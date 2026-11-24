@@ -22,6 +22,7 @@ library
     HostVmFfiVerifier
     MstgToJvmHostFfi
     MstgToCilHostFfi
+    MstgToWasmGcHostFfi
   hs-source-dirs:   .
   default-language: GHC2021
   default-extensions: StrictData

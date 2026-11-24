@@ -4,7 +4,11 @@
 -- Covers the stop flags (@-E@/@-c@/@-C@/@-S@), @-prof@, the MSTG/JSTG dump
 -- and output flags (@-ddump-mstg-core@, @-ddump-mstg@, @--mstg-out@,
 -- @--jstg-out@), input-language selection (@-x@), @--ghc-settings@,
--- @--info@, @--print-libdir@, and the daemon mode flags. Parsing is pure:
+-- @--info@, @--print-libdir@, the daemon mode flags, and the
+-- default-closed host-VM FFI capabilities
+-- (@-fallow-java-ffi@/@-fno-allow-java-ffi@,
+-- @-fallow-clr-ffi@/@-fno-allow-clr-ffi@,
+-- @-fallow-js-ffi@/@-fno-allow-js-ffi@). Parsing is pure:
 -- 'parseCliFlags' never touches the environment or the filesystem.
 module UnifiedCliFlags
   ( StopPhase (..)
@@ -46,7 +50,10 @@ data DaemonMode
   | DaemonNoDaemon
   deriving (Eq, Show)
 
--- | Parsed driver flags.
+-- | Parsed driver flags. The three host-VM FFI capabilities are
+-- default-closed ('False'); each @-fno-allow-*-ffi@ spelling re-closes
+-- its capability so a later flag always wins (last-wins, mirroring
+-- 'HostVmFfiMain.parseArgs').
 data CliFlags = CliFlags
   { flagStop :: Maybe StopPhase
   , flagProf :: Bool
@@ -62,6 +69,9 @@ data CliFlags = CliFlags
   , flagDaemonSocket :: Maybe FilePath
   , flagOutput :: Maybe FilePath
   , flagInputs :: [FilePath]
+  , flagAllowJavaFfi :: Bool
+  , flagAllowClrFfi :: Bool
+  , flagAllowJsFfi :: Bool
   }
   deriving (Eq, Show)
 
@@ -83,6 +93,9 @@ defaultCliFlags =
     , flagDaemonSocket = Nothing
     , flagOutput = Nothing
     , flagInputs = []
+    , flagAllowJavaFfi = False
+    , flagAllowClrFfi = False
+    , flagAllowJsFfi = False
     }
 
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
@@ -116,6 +129,12 @@ parseCliFlags = go defaultCliFlags
     go acc ("--daemon-stop" : rest) = go acc {flagDaemon = DaemonStop} rest
     go acc ("--stop-daemon" : rest) = go acc {flagDaemon = DaemonStop} rest
     go acc ("--no-daemon" : rest) = go acc {flagDaemon = DaemonNoDaemon} rest
+    go acc ("-fallow-java-ffi" : rest) = go acc {flagAllowJavaFfi = True} rest
+    go acc ("-fno-allow-java-ffi" : rest) = go acc {flagAllowJavaFfi = False} rest
+    go acc ("-fallow-clr-ffi" : rest) = go acc {flagAllowClrFfi = True} rest
+    go acc ("-fno-allow-clr-ffi" : rest) = go acc {flagAllowClrFfi = False} rest
+    go acc ("-fallow-js-ffi" : rest) = go acc {flagAllowJsFfi = True} rest
+    go acc ("-fno-allow-js-ffi" : rest) = go acc {flagAllowJsFfi = False} rest
     go _ ("--mstg-out" : []) = Left "--mstg-out requires a directory argument"
     go _ ("--jstg-out" : []) = Left "--jstg-out requires a directory argument"
     go _ ("--ghc-settings" : []) = Left "--ghc-settings requires a file argument"

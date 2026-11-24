@@ -465,11 +465,17 @@ public final class Loader extends ClassLoader {
           throw new Rejected(internalName + ": field reference to direct-worker owner "
               + owner + " is refused");
         }
+        if (isOptInHostOwner(owner, modulePrefix)) {
+          hostDescriptor(internalName, fre.type().stringValue());
+        }
       } else if (e instanceof InterfaceMethodRefEntry imre) {
         String owner = imre.owner().asInternalName();
         if (directWorkers != null && directWorkers.contains(owner)) {
           throw new Rejected(internalName + ": interface-method reference to direct-worker owner "
               + owner + " is refused");
+        }
+        if (isOptInHostOwner(owner, modulePrefix)) {
+          hostDescriptor(internalName, imre.type().stringValue());
         }
       } else if (e instanceof MethodRefEntry mre) {
         String owner = mre.owner().asInternalName();
@@ -481,6 +487,8 @@ public final class Loader extends ClassLoader {
                 + owner + " must be a b<N>$direct/$sdirect/$pure/$pureRec/$unboxed/$jvmDirect worker, got "
                 + owner + "." + refName + refDesc);
           }
+        } else if (isOptInHostOwner(owner, modulePrefix)) {
+          hostDescriptor(internalName, mre.type().stringValue());
         }
       } else if (e instanceof NameAndTypeEntry nt) {
         descriptor(internalName, modulePrefix, nt.type().stringValue());
@@ -1474,6 +1482,165 @@ public final class Loader extends ClassLoader {
         || name.startsWith("ghcjvm/rts/UnboxedRet$") || JAVA_ALLOWLIST.contains(name)) {
       return;
     }
+    // ADR 0032 §3: managed host-VM FFI is default-closed. The default
+    // path above is unchanged and fail-closed; only with the explicit
+    // opt-in -Dghcjvm.ffi.allowJavaFfi=true are authorized host
+    // descriptors (optionally scoped by -Dghcjvm.ffi.javaAllowlist)
+    // and the two RTS interop value types admitted. Runtime-private
+    // closure types (Closure/Thunk/Pap/Con/Fiber/Info) are never
+    // admitted through this path even when allowlisted (INV-HEAP-005):
+    // a host descriptor mentioning them reaches allowed() via the
+    // descriptor decomposition and is refused here.
+    if (allowJavaFfi() && isAdmittedHost(name)) {
+      return;
+    }
     throw new Rejected(owner + ": references " + name + ", outside its module, the runtime allowlist and the java.lang allowlist");
+  }
+
+  /**
+   * ADR 0032 §3 capability switch: managed host-VM FFI is
+   * default-closed. Reads {@code -Dghcjvm.ffi.allowJavaFfi} on every
+   * call (never cached) so tests and embeddings can toggle the gate
+   * without reloading the runtime.
+   */
+  static boolean allowJavaFfi() {
+    return Boolean.parseBoolean(System.getProperty("ghcjvm.ffi.allowJavaFfi", "false"));
+  }
+
+  /**
+   * Optional allowlist scoping the opt-in above
+   * ({@code -Dghcjvm.ffi.javaAllowlist=com.acme.*,org.example.Foo}):
+   * comma-separated, dot or slash spelling, exact or {@code pkg.*}
+   * prefix globs. Empty (absent) means every host namespace is
+   * authorized once the opt-in flag is on.
+   */
+  static java.util.List<String> javaAllowlist() {
+    String raw = System.getProperty("ghcjvm.ffi.javaAllowlist", "");
+    java.util.List<String> out = new java.util.ArrayList<>();
+    for (String part : raw.split(",")) {
+      String entry = part.trim();
+      if (!entry.isEmpty()) {
+        out.add(entry);
+      }
+    }
+    return out;
+  }
+
+  /** True when {@code owner} (slash spelling) is allowlisted. */
+  static boolean javaAllowlistAdmits(String owner) {
+    java.util.List<String> allow = javaAllowlist();
+    if (allow.isEmpty()) {
+      return true;
+    }
+    String dotted = owner.replace('/', '.');
+    for (String entry : allow) {
+      String want = entry.replace('/', '.');
+      if (want.endsWith(".*")) {
+        String prefix = want.substring(0, want.length() - 1);
+        if (dotted.startsWith(prefix)) {
+          return true;
+        }
+      } else if (dotted.equals(want)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Admission for the opt-in path: every non-RTS host namespace
+   * authorized by {@link #javaAllowlistAdmits}, plus exactly the two
+   * RTS interop value types ({@code HostRef}, {@code HsHandle}).
+   * {@code jdk/internal/*} stays refused, and every other
+   * {@code ghcjvm/rts/*} type — in particular {@code Closure},
+   * {@code Thunk}, {@code Pap}, {@code Con}, {@code Fiber}, and
+   * {@code Info} — is refused unconditionally (INV-HEAP-005), even
+   * when the allowlist would otherwise authorize it.
+   */
+  static boolean isAdmittedHost(String name) {
+    if (name.startsWith("jdk/internal/")) {
+      return false;
+    }
+    if (name.startsWith("ghcjvm/rts/")) {
+      return name.equals("ghcjvm/rts/HostRef") || name.equals("ghcjvm/rts/HsHandle");
+    }
+    return javaAllowlistAdmits(name);
+  }
+
+  /**
+   * ADR 0032 §3 + INV-HEAP-005: an owner admitted only through the
+   * opt-in host path keeps its owner admission, but its member
+   * signatures must not leak runtime-private closure state into host
+   * code. Owners admitted by the default path (own module, runtime or
+   * JDK vocabulary) keep their existing descriptor rules, and
+   * RTS-namespace owners are classified by {@link #allowed} instead.
+   */
+  static boolean isOptInHostOwner(String owner, String prefix) {
+    if (!allowJavaFfi() || !javaAllowlistAdmits(owner)) {
+      return false;
+    }
+    if (owner.equals(prefix) || owner.startsWith(prefix + "$")) {
+      return false;
+    }
+    if (owner.startsWith("ghcjvm/rts/")) {
+      return false;
+    }
+    return !JAVA_ALLOWLIST.contains(owner);
+  }
+
+  /**
+   * Host-context descriptor for a member of an opt-in host owner:
+   * primitives, the two RTS interop value types, JDK vocabulary and
+   * allowlist-scoped host namespaces pass. Any other RTS namespace
+   * type ({@code Closure}/{@code Thunk}/{@code Pap}/{@code Con}/
+   * {@code Fiber}/{@code Info}/...) is refused: raw Haskell closure
+   * references cannot escape into arbitrary Java code (INV-HEAP-005).
+   */
+  static void hostDescriptor(String owner, String desc) throws Rejected {
+    try {
+      if (desc.startsWith("(")) {
+        MethodTypeDesc mt = MethodTypeDesc.ofDescriptor(desc);
+        hostClassDesc(owner, mt.returnType());
+        for (ClassDesc p : mt.parameterList()) {
+          hostClassDesc(owner, p);
+        }
+      } else {
+        hostClassDesc(owner, ClassDesc.ofDescriptor(desc));
+      }
+    } catch (IllegalArgumentException e) {
+      throw new Rejected(owner + ": malformed descriptor " + desc);
+    }
+  }
+
+  static void hostClassDesc(String owner, ClassDesc d) throws Rejected {
+    while (d.isArray()) {
+      d = d.componentType();
+    }
+    if (d.isClassOrInterface()) {
+      String name = d.descriptorString();
+      hostAllowed(owner, name.substring(1, name.length() - 1));
+    }
+  }
+
+  static void hostAllowed(String owner, String name) throws Rejected {
+    while (name.startsWith("[")) {
+      name = name.substring(1);
+    }
+    if (name.length() == 1) {
+      return; // primitive array component
+    }
+    if (name.startsWith("L") && name.endsWith(";")) {
+      name = name.substring(1, name.length() - 1);
+    }
+    if (name.equals("ghcjvm/rts/HostRef") || name.equals("ghcjvm/rts/HsHandle")
+        || JAVA_ALLOWLIST.contains(name) || javaAllowlistAdmits(name)) {
+      return;
+    }
+    if (name.startsWith("ghcjvm/rts/")) {
+      throw new Rejected(owner + ": host member leaks runtime-private " + name
+          + " (INV-HEAP-005)");
+    }
+    throw new Rejected(owner + ": references " + name
+        + ", outside its module, the runtime allowlist and the java.lang allowlist");
   }
 }

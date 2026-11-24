@@ -21,6 +21,11 @@
 -- (per-module @.mstg@ objects), @-C@\/@-S@ (refused on every target in
 -- this slice: there is no C or assembly product), @-prof@ (refused:
 -- profiling lives in the separate @\<triple\>-prof-ghc@ bindist),
+-- @-fallow-java-ffi@\/@-fno-allow-java-ffi@,
+-- @-fallow-clr-ffi@\/@-fno-allow-clr-ffi@ and
+-- @-fallow-js-ffi@\/@-fno-allow-js-ffi@ (default-closed host-VM FFI
+-- capabilities, last flag wins; a foreign operation on a managed
+-- target requires the target-bound capability),
 -- @-ddump-mstg@ (pre-opt normalized module), @-ddump-mstg-core@
 -- (post-opt module), @--mstg-out DIR@ (write per-module @.mstg@ files;
 -- stops unless @-o@ is also given), @-o FILE@ (link), @-x LANG@,
@@ -57,7 +62,8 @@ import System.FilePath
   , (</>)
   )
 import System.IO (stderr)
-import MstgAst (MstgModule)
+import HostVmFfiAst (HostFfiPolicy (..), defaultHostFfiPolicy)
+import MstgAst
 import MstgCodec (freezeText, utf8ToString)
 import UnifiedCliFlags
   ( CliFlags (..)
@@ -196,6 +202,10 @@ usageText = unlines
   , "  --daemon ...         target-isolated persistent compiler daemon"
   , "  -C/-S/-prof          refused: no C/asm product; profiling is a"
   , "                       separate <triple>-prof-ghc bindist"
+  , "  -fallow-java-ffi     admit Java host calls on jvm-unknown-java25-ghc"
+  , "  -fallow-clr-ffi      admit CLR host calls on clr-unknown-net10-ghc"
+  , "  -fallow-js-ffi       admit JavaScript host calls on wasm32-wasi-wasmgc-ghc"
+  , "  -fno-allow-*-ffi     re-close the matching capability (default: closed)"
   ]
 
 -- | Bound link target for each compiler triple.
@@ -319,6 +329,89 @@ readInputs cwd langOpt paths stdinBs = go paths
 -- @.mstg@\/@.mstg.sexpr@ through the canonical thaw and @.jstg@
 -- through the target-profile adapter ('PhaseMstg'). Fails closed with
 -- the offending input named.
+--
+-- | Host-VM FFI capability policy for one compilation: the shared
+-- ADR 0032 'HostFfiPolicy', default-closed, opened only by the
+-- matching @-fallow-*-ffi@ flag. The driver carries no allowlists in
+-- this slice (an empty allowlist admits every owner once the
+-- capability is enabled, mirroring 'HostVmFfiMain.toPolicy' with no
+-- @--*-allowlist@ flags).
+driverFfiPolicy :: CliFlags -> HostFfiPolicy
+driverFfiPolicy flags = defaultHostFfiPolicy
+  { hfpAllowJavaFfi = flagAllowJavaFfi flags
+  , hfpAllowClrFfi = flagAllowClrFfi flags
+  , hfpAllowJsFfi = flagAllowJsFfi flags
+  }
+
+-- | True for foreign operations: the only MSTG-level host-VM channel.
+isForeignOp :: MstgOp -> Bool
+isForeignOp (MForeignStatic _ _ _ _) = True
+isForeignOp (MForeignDynamic _ _) = True
+isForeignOp _ = False
+
+-- | Convention spelling carried by a foreign operation (for refusal
+-- diagnostics).
+foreignConv :: MstgOp -> String
+foreignConv (MForeignStatic conv _ _ _) = conv
+foreignConv (MForeignDynamic conv _) = conv
+foreignConv _ = ""
+
+-- | Every foreign operation in the lowered modules, module-tagged, in
+-- item order (the first offense reports).
+moduleForeignOps :: MstgModule -> [(String, MstgOp)]
+moduleForeignOps mm =
+  [(mstgName mm, op) | item <- mstgItems mm, op <- itemOps item]
+  where
+    itemOps (MBindGroup _ binds) = concatMap bindOps binds
+    itemOps (MStringItem _ _) = []
+    bindOps (MstgBind _ rhs) = rhsOps rhs
+    rhsOps (MClosure _ _ _ _ body _ _) = exprOps body
+    rhsOps (MThunk e) = exprOps e
+    rhsOps (MSingleEntry e) = exprOps e
+    rhsOps _ = []
+    exprOps (MOp op _ _ _)
+      | isForeignOp op = [op]
+      | otherwise = []
+    exprOps (MCase e _ _ alts) =
+      exprOps e ++ concatMap (\(MstgAlt _ _ ae) -> exprOps ae) alts
+    exprOps (MLet _ binds e) =
+      concatMap bindOps binds ++ exprOps e
+    exprOps (MLetNoEscape _ binds e) =
+      concatMap bindOps binds ++ exprOps e
+    exprOps (MTick _ e) = exprOps e
+    exprOps (MSpeculativeEval _ e1 e2) = exprOps e1 ++ exprOps e2
+    exprOps (MTmcLoop _ _ e _ _ _) = exprOps e
+    exprOps (MSimdCountedLoop _ _ _ e) = exprOps e
+    exprOps (MChargeBytes _ e) = exprOps e
+    exprOps _ = []
+
+-- | Default-closed host-VM FFI capability gate (ADR 0032 §3). On
+-- every managed target, any foreign operation in the lowered modules
+-- requires the target-bound capability: there is no C ABI on
+-- JVM\/CLR\/WasmGC in this slice, so a foreign operation there can
+-- only be a host call and it is refused unless the matching
+-- @-fallow-*-ffi@ flag opened the policy. The native target keeps
+-- its C FFI outside these flags. With the capability enabled the
+-- modules proceed to the backend's own verdict (which still refuses
+-- conventions it cannot lower).
+checkHostFfi :: TargetTriple -> HostFfiPolicy -> [MstgModule] -> Either String ()
+checkHostFfi target pol mods = case firstOffense of
+  Nothing -> Right ()
+  Just (modName, op)
+    | capabilityOn -> Right ()
+    | otherwise -> Left ("host-vm-ffi: module " ++ modName
+        ++ " uses foreign op (convention \"" ++ foreignConv op ++ "\")"
+        ++ " but " ++ capName ++ " host FFI is default-closed"
+        ++ " (requires " ++ flagSpelling ++ ")")
+  where
+    firstOffense = case concatMap moduleForeignOps mods of
+      [] -> Nothing
+      (offense : _) -> Just offense
+    (capabilityOn, capName, flagSpelling) = case target of
+      TargetJvm -> (hfpAllowJavaFfi pol, "Java", "-fallow-java-ffi")
+      TargetClr -> (hfpAllowClrFfi pol, "CLR", "-fallow-clr-ffi")
+      TargetWasmGc -> (hfpAllowJsFfi pol, "JavaScript", "-fallow-js-ffi")
+      TargetNativeAarch64Darwin -> (True, "native", "")
 lowerInputs
   :: LinkTarget
   -> Maybe String
@@ -440,7 +533,10 @@ compileAndLink target cwd pp flags stdinBs = do
               lowered <- lowerInputs bound langOpt inputs
               case lowered of
                 Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-                Right namedMods -> finishModules target cwd pp flags namedMods
+                Right namedMods ->
+                  case checkHostFfi target (driverFfiPolicy flags) (map snd namedMods) of
+                    Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+                    Right () -> finishModules target cwd pp flags namedMods
 
 -- | Effective @--mstg-out@ directory. @--jstg-out@ is the
 -- backwards-compatible spelling: 'prePass' rewrites it before

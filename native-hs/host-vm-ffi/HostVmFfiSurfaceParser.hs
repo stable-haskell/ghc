@@ -7,6 +7,8 @@
 -- foreign export jvm "\<owner\>.\<method\>" hsName :: hsType
 -- foreign import dotnet [unsafe|safe|async] "\<kind\> [Assembly]Namespace.Type[.\<member\>] [sig]" hsName :: hsType
 -- foreign export dotnet "\<Namespace.Type\>.\<Method\>" hsName :: hsType
+-- foreign import javascript [unsafe|safe|async] "\<kind\> Owner[.\<member\>] [sig]" hsName :: hsType
+-- foreign export javascript "Owner.\<method\>" hsName :: hsType
 -- @
 --
 -- Every rejection carries a source line diagnostic. Unknown calling
@@ -52,9 +54,10 @@ parseForeign n l = case words l of
 parseTarget :: Int -> String -> Either String HostTarget
 parseTarget _ "jvm" = Right HostJvm
 parseTarget _ "dotnet" = Right HostClr
+parseTarget _ "javascript" = Right HostJs
 parseTarget n t =
   Left (diag n ("unknown foreign target '" ++ t
-    ++ "': expected 'jvm' or 'dotnet'"))
+    ++ "': expected 'jvm', 'dotnet' or 'javascript'"))
 
 parseSafety :: Int -> String -> Either String HostCallSafety
 parseSafety _ "unsafe" = Right HostUnsafe
@@ -255,10 +258,11 @@ parseOneType n s
       Right (HTHsHandle (init (drop 7 s)))
   | "RawClosure(" `isPrefixOf` s && lastMay s == Just ')' =
       Right (HTRawClosureForbidden (init (drop 11 s)))
+  | s == "JSVal" = Right HTJSVal
   | "L" `isPrefixOf` s && lastMay s == Just ';' =
       jvmRefToHost (init (drop 1 s))
   | otherwise = Left (diag n ("unknown type '" ++ s
-      ++ "': expected Int32, Int64, Double, Bool, String, Void,"
+      ++ "': expected Int32, Int64, Double, Bool, String, Void, JSVal,"
       ++ " Object(..), Async(..), Handle(..) or a JVM reference type"))
   where
     jvmRefToHost "java/lang/String" = Right HTString

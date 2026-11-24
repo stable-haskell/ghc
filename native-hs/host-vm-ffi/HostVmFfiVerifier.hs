@@ -13,6 +13,7 @@ module HostVmFfiVerifier
   ( verifyManifest
   , verifyJvmClassBytes
   , verifyClrDllBytes
+  , verifyWasmHostBytes
   , countJvmClinit
   , countClrCctor
   , checkHostRefShapeJvm
@@ -21,6 +22,7 @@ module HostVmFfiVerifier
   , forbiddenClosureTokens
   , matchJavaAllowlist
   , matchClrAllowlist
+  , matchJsAllowlist
   ) where
 
 import Data.Bits ((.&.), shiftL, (.|.))
@@ -114,6 +116,10 @@ checkCapability pol HostClr what
   | hfpAllowClrFfi pol = Right ()
   | otherwise = Left ("host-vm-ffi: " ++ what ++ " requires -fallow-clr-ffi"
       ++ " (CLR host FFI is default-closed)")
+checkCapability pol HostJs what
+  | hfpAllowJsFfi pol = Right ()
+  | otherwise = Left ("host-vm-ffi: " ++ what ++ " requires -fallow-js-ffi"
+      ++ " (JavaScript host FFI is default-closed)")
 
 checkAllowlist :: HostFfiPolicy -> HostTarget -> String -> String -> Either String ()
 checkAllowlist pol HostJvm owner what =
@@ -130,6 +136,13 @@ checkAllowlist pol HostClr owner what =
       | matchClrAllowlist allow owner -> Right ()
       | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
           ++ owner ++ "' outside --clr-allowlist")
+checkAllowlist pol HostJs owner what =
+  case hfpJsAllowlist pol of
+    [] -> Right ()
+    allow
+      | matchJsAllowlist allow owner -> Right ()
+      | otherwise -> Left ("host-vm-ffi: " ++ what ++ " references '"
+          ++ owner ++ "' outside --js-allowlist")
 
 -- | Java allowlist: exact class (@java.lang.StringBuilder@, either
 -- @.@ or @\/@ spelling) or @pkg.*@ prefix globs.
@@ -145,6 +158,20 @@ matchJavaAllowlist allow owner = any match allow
             && slashed !! length prefix == '/'
       | otherwise = dotToSlash entry == slashed
     dotToSlash = map (\c -> if c == '.' then '/' else c)
+
+-- | JavaScript allowlist: exact JS owner path (@Math@, @console@,
+-- @globalThis.Array@) or @prefix.*@ globs (@globalThis.*@ admits
+-- @globalThis.Array@ but not @globalThisX@ or bare @globalThis@).
+matchJsAllowlist :: [String] -> String -> Bool
+matchJsAllowlist allow owner = any match allow
+  where
+    match entry
+      | ".*" `isSuffixOf` entry =
+          let prefix = take (length entry - 2) entry
+          in prefix `isPrefixOf` owner
+            && length owner > length prefix
+            && owner !! length prefix == '.'
+      | otherwise = entry == owner
 
 -- | CLR allowlist: exact assembly (@System.Runtime@) or
 -- @Assembly.Namespace.*@ prefix globs over @[Assembly]Namespace.Type@.
@@ -186,6 +213,7 @@ checkHostType pol tgt what t = case t of
         checkText c what
         checkAllowlist pol tgt c what
   HTHsHandle _ -> Right ()
+  HTJSVal -> Right ()
   _ -> Right ()
 
 checkMember :: HostMemberKind -> String -> Either String ()
@@ -288,6 +316,21 @@ countClrCctor :: [String] -> ByteString -> Either String Int
 countClrCctor exts bs = do
   ds <- verifyDllWithExts exts bs
   Right (length (filter (\(_, _, _, nm) -> nm == ".cctor") (dsMethodDefs ds)))
+
+-- | Verify one emitted @.wasm@ module's raw bytes: zero forbidden
+-- closure tokens anywhere in the binary (export\/import\/custom-section
+-- names included), so no raw @Closure@\/@Thunk@\/@Pap@\/@Con@\/@Fiber@
+-- reference can escape into untyped JavaScript (INV-HEAP-005 \/
+-- INV-COMP-005). Structural validation is 'WasmGcVerifier''s job;
+-- this scan is the unconditional text-level tamper gate.
+verifyWasmHostBytes :: ByteString -> Either String ()
+verifyWasmHostBytes bs =
+  case filter (`isInfixOf` raw) forbiddenClosureTokens of
+    [] -> Right ()
+    (bad : _) -> Left ("host-vm-ffi: .wasm blob mentions '"
+      ++ bad ++ "' (INV-HEAP-005 / INV-COMP-005: unconditional rejection)")
+  where
+    raw = bsToChars bs
 
 bsToChars :: ByteString -> String
 bsToChars = map (toEnum . fromEnum) . BS.unpack

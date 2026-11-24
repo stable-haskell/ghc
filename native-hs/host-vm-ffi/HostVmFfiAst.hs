@@ -23,6 +23,7 @@ module HostVmFfiAst
   , defaultHostFfiPolicy
   , allowJavaFfi
   , allowClrFfi
+  , allowJsFfi
   , manifestHash
   , manifestCapabilities
   , hostTypeName
@@ -37,6 +38,7 @@ import MstgCasHasher (hashRaw, hashToHex)
 data HostTarget
   = HostJvm
   | HostClr
+  | HostJs
   deriving (Eq, Ord, Show)
 
 -- | Host-side types. 'HTObject' carries the host class in descriptor
@@ -54,6 +56,7 @@ data HostType
   | HTString
   | HTVoid
   | HTObject String
+  | HTJSVal
   | HTAsync HostType
   | HTHsHandle String
   | HTRawClosureForbidden String
@@ -97,7 +100,7 @@ data HostSig = HostSig
   , hsReturn :: HostType
   } deriving (Eq, Ord, Show)
 
--- | One @foreign import jvm/dot-net@ declaration.
+-- | One @foreign import jvm/dotnet/javascript@ declaration.
 data HostImportDecl = HostImportDecl
   { hidTarget :: HostTarget
   , hidSafety :: HostCallSafety
@@ -109,8 +112,8 @@ data HostImportDecl = HostImportDecl
   , hidLine :: Int
   } deriving (Eq, Ord, Show)
 
--- | One @foreign export jvm/dot-net@ declaration: a Haskell closure
--- published to the host behind a registered 'HTHsHandle' root.
+-- | One @foreign export jvm/dotnet/javascript@ declaration: a Haskell
+-- closure published to the host behind a registered 'HTHsHandle' root.
 data HostExportDecl = HostExportDecl
   { hedTarget :: HostTarget
   , hedOwner :: String
@@ -142,11 +145,13 @@ data HostFfiPolicy = HostFfiPolicy
   , hfpJavaAllowlist :: [String]
   , hfpAllowClrFfi :: Bool
   , hfpClrAllowlist :: [String]
+  , hfpAllowJsFfi :: Bool
+  , hfpJsAllowlist :: [String]
   } deriving (Eq, Ord, Show)
 
--- | Default-closed policy: both host FFIs refused.
+-- | Default-closed policy: all three host FFIs refused.
 defaultHostFfiPolicy :: HostFfiPolicy
-defaultHostFfiPolicy = HostFfiPolicy False [] False []
+defaultHostFfiPolicy = HostFfiPolicy False [] False [] False []
 
 -- | Enable Java FFI with an optional owner allowlist.
 allowJavaFfi :: [String] -> HostFfiPolicy -> HostFfiPolicy
@@ -157,6 +162,12 @@ allowJavaFfi allow pol = pol
 allowClrFfi :: [String] -> HostFfiPolicy -> HostFfiPolicy
 allowClrFfi allow pol = pol
   { hfpAllowClrFfi = True, hfpClrAllowlist = allow }
+
+-- | Enable JavaScript FFI (WasmGC\/Node) with an optional JS owner
+-- allowlist.
+allowJsFfi :: [String] -> HostFfiPolicy -> HostFfiPolicy
+allowJsFfi allow pol = pol
+  { hfpAllowJsFfi = True, hfpJsAllowlist = allow }
 
 -- | Structured host kernel mini-IR. 'HCon' models a Haskell ADT
 -- constructor cell holding 'HostRef' fields directly (zero side
@@ -196,6 +207,7 @@ manifestCapabilities :: HostFfiPolicy -> [String]
 manifestCapabilities pol =
   [ "java-ffi" | hfpAllowJavaFfi pol ]
   ++ [ "clr-ffi" | hfpAllowClrFfi pol ]
+  ++ [ "js-ffi" | hfpAllowJsFfi pol ]
 
 -- | Canonical rendering hashed into the manifest (sorted, stable).
 manifestHash :: [HostImportDecl] -> [HostExportDecl] -> String
@@ -216,5 +228,6 @@ hostTypeName HTString = "String"
 hostTypeName HTVoid = "Void"
 hostTypeName (HTObject c) = "Object(" ++ c ++ ")"
 hostTypeName (HTAsync t) = "Async(" ++ hostTypeName t ++ ")"
+hostTypeName HTJSVal = "JSVal"
 hostTypeName (HTHsHandle h) = "HsHandle(" ++ h ++ ")"
 hostTypeName (HTRawClosureForbidden c) = "RAW-CLOSURE-FORBIDDEN(" ++ c ++ ")"
