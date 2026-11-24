@@ -24,7 +24,8 @@
 -- * Nullary closures (thunks and top-level constructor RHSs) are
 --   allocated once as typed fat-slot heap objects ('objType') and
 --   memoized: the first @case@ on one calls @mstg.forceThunk ::
---   ptr (ptr)@, which evaluates the uniform @ptr (ptr)@ code function
+--   ptr (ptr, ptr)@, which evaluates the uniform @ptr (ptr, ptr)@ code
+--   function (heap object, then the forwarded '%cap')
 --   once and updates the object tag to indirection. Sharing is by
 --   single allocation. Thunk code always returns a WHNF object
 --   pointer (heap references are entered before returning, so a thunk
@@ -60,10 +61,11 @@
 --   @int2Addr#@) and fire only when such a primop occurs in source.
 --   For the supported fragment the emitted bitcode contains zero
 --   @ptrtoint@, zero @inttoptr@ and zero pointer @bitcast@s.
--- * 'mstg.forceThunk' takes and returns opaque 'TyPtr'; thunk code is
---   the uniform @TyFun { i64, ptr } [TyPtr]@. A code pointer stored in
---   a payload is loaded as 'TyPtr' and called indirectly with exactly
---   that type, so no cast ever materializes.
+-- * 'mstg.forceThunk' takes @(ptr, ptr cap)@ and returns opaque
+--   'TyPtr'; thunk code is the uniform @TyFun { i64, ptr }
+--   [TyPtr, TyPtr]@. A code pointer stored in a payload is loaded as
+--   'TyPtr' and called indirectly with exactly that type, so no cast
+--   ever materializes.
 -- * Whole-module prototypes: 'rtsInterface' pins the exact prototype
 --   of every runtime\/external symbol before any body is lowered
 --   ('ctxProtos'), direct calls assert against it ('directCall'), and
@@ -114,7 +116,15 @@ module MstgToLlvmBitcode
   , lowerDocWith
   , lowerDocWithLayout
   , lowerDocWithLayoutAndProtos
+  , lowerDocWithLayoutTarget
   , docInterfaceProtos
+  , docInterfaceProtosFor
+  , docSigMap
+  , docSigMapFor
+  , coalesceAllocSlabsFunc
+  , resolveTargetLayout
+  , targetDataLayout
+  , targetFastccGprLimit
   , stripDeadMetadataBinds
   , rtsInterface
   , normalizeDocVersion
@@ -282,11 +292,39 @@ litConst lit = case lit of
 -- * Lowering monad
 -- ---------------------------------------------------------------------------
 
--- | Function signature (parameter types plus return type).
+-- | Function signature (register parameter types plus return type).
+-- 'sigCap' marks a leading @ptr noalias nonnull %cap@ 'Capability'
+-- parameter (ADR 0033 mitigation 2: runtime-aware workers take the
+-- capability first, pure arithmetic workers omit it). 'sigOverflow'
+-- holds unarised worker parameters past the target's @fastcc@ GPR
+-- budget ('targetFastccGprLimit'): they travel in a packed
+-- caller-allocated struct behind the final @ptr %overflow@ register
+-- parameter (ADR 0033 mitigation 4), never in C-stack spill slots.
 data Sig = Sig
   { sigParams :: [LlvmType]
   , sigRet :: LlvmType
+  , sigCap :: !Bool
+  , sigOverflow :: [LlvmType]
   } deriving (Eq, Show)
+
+-- | Register parameters of a call, excluding the leading '%cap'
+-- (present iff 'sigCap'). Used wherever call-site actuals are
+-- compared positionally against the callee signature.
+sigCallParams :: Sig -> [LlvmType]
+sigCallParams sig
+  | sigCap sig = drop 1 (sigParams sig)
+  | otherwise = sigParams sig
+
+-- | User-slot register parameters: 'sigCallParams' minus the trailing
+-- @ptr %overflow@ slot (when packed). Call-site user actuals
+-- (captures plus explicit arguments) line up against
+-- @sigUserRegs sig ++ sigOverflow sig@.
+sigUserRegs :: Sig -> [LlvmType]
+sigUserRegs sig
+  | null (sigOverflow sig) = sigCallParams sig
+  | otherwise = case sigCallParams sig of
+      [] -> []
+      regs -> init regs
 
 -- | Environment values: plain SSA values, local function references
 -- (outlined @let@ functions applied to their captured free-variable
@@ -307,6 +345,12 @@ data LoopInfo = LoopInfo
   } deriving (Eq, Show)
 
 -- | Combined function-local and module-level lowering state.
+-- 'stTriple' is the module target triple (packing budgets derive
+-- from it via 'targetFastccGprLimit'). 'stCap' is the current
+-- function's '%cap' value for forwarding ('Nothing' outside a
+-- capability-carrying function). 'stBswap' accumulates the
+-- @llvm.bswap.iN@ widths used by the module so their declarations
+-- can be emitted once.
 data St = St
   { stNext :: !Int
   , stDone :: [LlvmBlock]
@@ -320,6 +364,9 @@ data St = St
   , stGlobals :: [LlvmGlobal]
   , stStrs :: [(String, String)]
   , stCons :: [AstConstructor]
+  , stTriple :: String
+  , stCap :: Maybe LlvmValue
+  , stBswap :: [Int]
   }
 
 newtype M a = M { unM :: St -> Either String (a, St) }
@@ -421,7 +468,8 @@ beginBlock name = M $ \st ->
 
 -- | Run a sub-computation with a fresh function body context,
 -- keeping only module-level state (fresh counter, functions,
--- globals, strings) on return.
+-- globals, strings, intrinsic uses) on return. The module triple
+-- carries through; the function-local '%cap' resets.
 withFuncBody
   :: String -> [(AstIdent, EnvVal)] -> M a -> M (a, [LlvmBlock], [(String, [LlvmValue])])
 withFuncBody entry env (M g) = M $ \st ->
@@ -433,6 +481,7 @@ withFuncBody entry env (M g) = M $ \st ->
         , stEnv = env
         , stLoop = Nothing
         , stBack = []
+        , stCap = Nothing
         }
    in case g local of
         Left err -> Left err
@@ -445,6 +494,7 @@ withFuncBody entry env (M g) = M $ \st ->
                   , stFuncs = stFuncs local'
                   , stGlobals = stGlobals local'
                   , stStrs = stStrs local'
+                  , stBswap = stBswap local'
                   }
            in Right ((a, blocks, stBack local'), kept)
 
@@ -485,6 +535,7 @@ data Ctx = Ctx
   , ctxCons :: [AstConstructor]
   , ctxProtos :: ProtoTable
   , ctxExternal :: InterfaceProtoMap
+  , ctxSigMap :: Map.Map String Sig
   }
 
 -- | Authoritative prototypes of every runtime and external symbol
@@ -504,7 +555,7 @@ rtsInterface = Map.fromList
   , entry "mstg.abort" TyVoid [] CCFast
   , entry "mstg.alloc" TyPtr [i64] CCFast
   , entry "mstg.allocSlow" TyPtr [i64] CCFast
-  , entry "mstg.forceThunk" TyPtr [TyPtr] CCFast
+  , entry "mstg.forceThunk" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.itos" TyPtr [i64, TyPtr] CCFast
   , entry "mstg.showWord" TyPtr [i64, TyPtr] CCFast
   , entry "mstg.consChars" TyPtr [TyPtr, i64, i64, TyPtr] CCFast
@@ -531,6 +582,229 @@ topProtos tops =
     | (_, EVFun code sig _) <- tops
     ]
 
+-- | Prototype table entries from full capability/overflow-aware
+-- signatures: register parameters (which include a leading '%cap'
+-- and a trailing @ptr %overflow@ exactly as emitted) are the
+-- 'TyFun' 'directCall' asserts against, so cross-module calls to
+-- capability-carrying or packed workers verify instead of drifting.
+sigmapProtos :: Map.Map String Sig -> ProtoTable
+sigmapProtos sigmap =
+  Map.map
+    (\sig -> CanonicalFuncProto (sigRet sig) (sigParams sig) False CCFast)
+    sigmap
+
+-- ---------------------------------------------------------------------------
+-- * ADR 0033 stock fastcc target support
+-- ---------------------------------------------------------------------------
+
+-- | Target-aware @fastcc@ GPR budget: the number of general-purpose
+-- argument registers stock LLVM @fastcc@ passes on each target
+-- (@%r2..%r6@ on @s390x@, @%rdi..%r9@ on @x86_64@, @x0..x7@ on
+-- @aarch64@). A leading '%cap' counts against the budget. Unknown
+-- triples conservatively take the @s390x@ minimum (5): over-packing
+-- only costs codegen quality, never soundness.
+targetFastccGprLimit :: String -> Int
+targetFastccGprLimit triple
+  | "s390x" `isPrefixOf` triple = 5
+  | "x86_64" `isPrefixOf` triple = 6
+  | "aarch64" `isPrefixOf` triple = 8
+  | "arm64" `isPrefixOf` triple = 8
+  | otherwise = 5
+
+-- | Authoritative target @(triple, datalayout)@ registry, captured
+-- from @clang --target=<triple> -S -emit-llvm@ (LLVM 21). An
+-- explicit '--target' that names no registered triple fails closed:
+-- silently emitting the little-endian host layout for a big-endian
+-- target (notably @s390x-ibm-linux-gnu@, @E-m:e-...@,
+-- @ELFDATA2MSB@) would miscompile every multi-byte load and store.
+targetDataLayout :: String -> Either String (String, String)
+targetDataLayout triple = case triple of
+  "s390x-ibm-linux-gnu" ->
+    Right
+      ( triple
+      , "E-m:e-i1:8:16-i8:8:16-i64:64-f128:64-v128:64-a:8:16-n32:64"
+      )
+  "aarch64-unknown-linux-gnu" ->
+    Right
+      ( triple
+      , "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32"
+      )
+  "x86_64-unknown-linux-gnu" ->
+    Right
+      ( triple
+      , "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+      )
+  "arm64-apple-macosx" ->
+    Right (triple, hostDataLayout)
+  "aarch64-apple-darwin" ->
+    Right ("arm64-apple-macosx", hostDataLayout)
+  _ ->
+    Left
+      ("MstgToLlvmBitcode: unknown target triple (fail closed): "
+         ++ triple
+         ++ " (registered: s390x-ibm-linux-gnu, aarch64-unknown-linux-gnu,"
+         ++ " x86_64-unknown-linux-gnu, arm64-apple-macosx,"
+         ++ " aarch64-apple-darwin)"
+      )
+
+-- | Canonical host datalayout (matches the pinned clang 21
+-- @-target arm64-apple-macosx -emit-llvm@ output exactly).
+hostDataLayout :: String
+hostDataLayout =
+  "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+-- | Resolve the module @(triple, datalayout)@: 'Nothing' keeps the
+-- host default (byte-identical to historical output); @Just triple@
+-- consults the registry and fails closed on unknown triples.
+resolveTargetLayout :: Maybe String -> Either String (String, String)
+resolveTargetLayout Nothing = Right (mstgTriple, mstgDataLayout)
+resolveTargetLayout (Just triple) = targetDataLayout triple
+
+-- | The 'Capability' token type: an opaque pointer. Runtime-aware
+-- workers take it as leading @ptr noalias nonnull %cap@ (parameter
+-- 0 on every target, since '%cap' occupies the first @fastcc@ GPR).
+capTy :: LlvmType
+capTy = TyPtr
+
+-- | The root capability object: @Capability { directDepth :: i64 }@.
+-- Cap-less entry points (the @C@ @main@ wrappers) pass its address;
+-- capability-carrying functions forward their own '%cap'.
+capGlobalName :: String
+capGlobalName = "mstg.cap"
+
+-- | Bounded direct-call fuel (ADR 0033 mitigation 1, tier 3):
+-- decremented on every cross-signature tail-position direct call
+-- that cannot carry @musttail@. A zero trip means the program must
+-- bounce to the top-level RTS scheduler loop ('INV-STACK-001',
+-- 'INV-STACK-004'); the scheduler loop itself is future work, so
+-- the counter is accounting-only today and never gates codegen.
+capDirectDepthInit :: Integer
+capDirectDepthInit = 64
+
+-- | The explicit Fiber root-spill slot ('INV-STACK-003'): every
+-- semantic safe point that may suspend, relocate, or unwind (thunk
+-- forcing) materializes the entered heap object here before the
+-- call, so no live Haskell root exists solely in native registers
+-- or LLVM stack slots across the safe point. A future precise
+-- moving collector scans this rooted slot; nothing else is required
+-- to relocate it (there is no moving GC today, so no reload is
+-- emitted).
+fiberRootName :: String
+fiberRootName = "mstg.fiber.root"
+
+-- | Primops that observe or mutate RTS-managed state (pinned-buffer
+-- allocation and traffic, mutable cells, raising): functions whose
+-- bodies mention them take '%cap'. Pure arithmetic, comparisons,
+-- conversions, and pointer identities never do.
+effectfulPrimops :: [String]
+effectfulPrimops =
+  [ "newByteArray#"
+  , "readWordArray#"
+  , "writeWordArray#"
+  , "indexWordArray#"
+  , "unsafeFreezeByteArray#"
+  , "newMutVar#"
+  , "readMutVar#"
+  , "writeMutVar#"
+  , "tagToEnum#"
+  , "raise#"
+  , "raiseIO#"
+  ]
+
+-- | Whether an expression needs '%cap': heap allocation ('AstCon'),
+-- possibly-forcing matches (any non-unboxed 'case'), effectful
+-- primops, or anything nested inside them. Unboxed 'case'
+-- ('PrimAlt'), pure primops, literals, and direct applications never
+-- do on their own.
+exprNeedsCap :: AstExpr -> Bool
+exprNeedsCap expr = case expr of
+  AstApp _ _ -> False
+  AstLit _ -> False
+  AstCon _ _ _ -> True
+  AstOp (PrimOp name) _ _ _ -> name `elem` effectfulPrimops
+  AstOp _ _ _ _ -> True
+  AstCase _ _ alttype alts -> case alttype of
+    PrimAlt _ -> any altNeedsCap alts
+    _ -> True
+  AstLet _ binds body ->
+    any bindNeedsCap binds || exprNeedsCap body
+  AstLetNoEscape _ binds body ->
+    any bindNeedsCap binds || exprNeedsCap body
+  AstTick _ body -> exprNeedsCap body
+  where
+    altNeedsCap (AstAlt _ _ body) = exprNeedsCap body
+    bindNeedsCap (AstBind _ rhs) = rhsNeedsCap rhs
+
+-- | Whether a right-hand side needs '%cap'.
+rhsNeedsCap :: AstRhs -> Bool
+rhsNeedsCap (AstClosure _ _ _ _ body _ _) = exprNeedsCap body
+rhsNeedsCap (AstConRhs {}) = True
+
+-- | Split a full parameter list into register parameters and packed
+-- overflow parameters for the given GPR budget: at most @limit@
+-- register parameters survive (the last of which is the @ptr
+-- %overflow@ slot when anything spills); the rest travel in the
+-- packed caller-allocated struct in declaration order.
+splitOverflow :: Int -> [LlvmType] -> ([LlvmType], [LlvmType])
+splitOverflow limit tys
+  | length tys <= limit = (tys, [])
+  | otherwise = (take (limit - 1) tys ++ [TyPtr], drop (limit - 1) tys)
+
+-- | Build a worker 'Sig' for a parameter list (captures first, then
+-- explicit arguments) under the module triple's GPR budget.
+mkSig :: String -> Bool -> [LlvmType] -> LlvmType -> Sig
+mkSig triple hasCap userTys ret =
+  let full = (if hasCap then [capTy] else []) ++ userTys
+      (kept, overflow) = splitOverflow (targetFastccGprLimit triple) full
+   in Sig kept ret hasCap overflow
+
+-- | The packed overflow struct type for a signature ('TyStruct' of
+-- the spilled lanes in declaration order; 'TyVoid' never appears
+-- here because void formals lower to dummy word slots).
+overflowStructTy :: Sig -> LlvmType
+overflowStructTy sig = TyStruct False (sigOverflow sig)
+
+-- | Current module triple (packing budgets derive from it).
+getTriple :: M String
+getTriple = M $ \st -> Right (stTriple st, st)
+
+-- | Current function's '%cap' value for forwarding ('Nothing'
+-- outside a capability-carrying function).
+getCap :: M (Maybe LlvmValue)
+getCap = M $ \st -> Right (stCap st, st)
+
+-- | Set the current function's '%cap' value.
+setCap :: Maybe LlvmValue -> M ()
+setCap cap = M $ \st -> Right ((), st { stCap = cap })
+
+-- | The '%cap' actual for a call: forward the current function's
+-- capability, or the root capability object at cap-less entry
+-- points (the @C@ @main@ wrappers).
+capActual :: M LlvmValue
+capActual = do
+  found <- getCap
+  pure (maybe (ValGlobal capGlobalName) id found)
+
+-- | Record use of an @llvm.bswap.iN@ intrinsic declaration.
+noteBswap :: Int -> M ()
+noteBswap width = M $ \st ->
+  Right
+    ( ()
+    , if width `elem` stBswap st
+        then st
+        else st { stBswap = stBswap st ++ [width] }
+    )
+
+-- | Parameter attributes for a signature: the leading '%cap' (when
+-- present) is @noalias nonnull@; every other parameter is plain.
+sigParamAttrs :: Sig -> [(LlvmType, [LlvmAttr])]
+sigParamAttrs sig =
+  zip (sigParams sig) (map attrsFor [0 :: Int ..])
+  where
+    attrsFor i
+      | sigCap sig && i == 0 = [ANoAlias, ANonNull]
+      | otherwise = []
+
 -- | The authoritative interface of one link-unit member: the
 -- 'topProtos' of ALL its top-level function bindings (no
 -- reachability pruning: an unused-today export is still part of the
@@ -538,7 +812,14 @@ topProtos tops =
 -- every caller lowers against the callee owner's exact prototype;
 -- any collection failure is a loud refusal.
 docInterfaceProtos :: AstDoc -> Either String InterfaceProtoMap
-docInterfaceProtos doc = case unM collect initSt of
+docInterfaceProtos = docInterfaceProtosFor (mstgTriple, mstgDataLayout)
+
+-- | 'docInterfaceProtos' under an explicit @(triple, datalayout)@:
+-- cross-module callers must lower against interfaces computed under
+-- the same target (packing budgets change signatures).
+docInterfaceProtosFor
+  :: (String, String) -> AstDoc -> Either String InterfaceProtoMap
+docInterfaceProtosFor (triple, _) doc = case unM collect initSt of
   Left err -> Left err
   Right (protos, _) -> Right protos
   where
@@ -556,6 +837,9 @@ docInterfaceProtos doc = case unM collect initSt of
       , stGlobals = []
       , stStrs = []
       , stCons = []
+      , stTriple = triple
+      , stCap = Nothing
+      , stBswap = []
       }
     collect = do
       topTypes <- eitherFail
@@ -740,23 +1024,91 @@ directCall ctx name sig argVals = do
     else emitV (ICall TailNone cc funTy (ValGlobal name) argVals [])
 
 -- | Call a callee known by signature, coercing actuals to parameters.
+-- A leading '%cap' is forwarded (or rooted at 'capGlobalName'), and
+-- packed overflow arguments are materialized into a caller-allocated
+-- struct behind the trailing @ptr %overflow@ register parameter in
+-- declaration order (deterministic on every target).
 callWith
   :: Ctx -> String -> Sig -> [(LlvmValue, LlvmType)] -> M (LlvmValue, LlvmType)
 callWith ctx name sig actuals = do
-  let params = sigParams sig
-  if length actuals /= length params
+  let full = sigUserRegs sig ++ sigOverflow sig
+  if length actuals /= length full
     then
       lowerFail
         ("MstgToLlvmBitcode: arity mismatch calling " ++ name
-           ++ ": expected " ++ show (length params)
+           ++ ": expected " ++ show (length full)
            ++ ", got " ++ show (length actuals)
         )
     else do
-      coerced <- mapM (uncurry coerceTo') (zip actuals params)
-      val <- directCall ctx name sig coerced
+      coerced <- mapM (uncurry coerceTo') (zip actuals full)
+      let nKept = length (sigUserRegs sig)
+          (keptVals, overflowVals) = splitAt nKept coerced
+      capVals <- if sigCap sig then (: []) <$> capActual else pure []
+      overflowPtr <- case sigOverflow sig of
+        [] -> pure []
+        _ -> (: []) <$> buildOverflowStruct sig overflowVals
+      val <- directCall ctx name sig (capVals ++ keptVals ++ overflowPtr)
       pure (val, sigRet sig)
   where
     coerceTo' (v, t) want = coerceTo (v, t) want
+
+-- | Materialize packed overflow arguments into a caller-allocated
+-- struct: @insertvalue@ chain on @undef@, one @alloca@, one store.
+-- The struct lives in the caller's frame, so every dynamic call
+-- (including recursion) gets a private overflow frame and nested
+-- calls cannot clobber live overflow values.
+buildOverflowStruct :: Sig -> [LlvmValue] -> M LlvmValue
+buildOverflowStruct sig vals = do
+  let sty = overflowStructTy sig
+      base = ValConstTy sty ConstUndef
+  if length vals /= length (sigOverflow sig)
+    then lowerFail "MstgToLlvmBitcode: internal: overflow arity drift"
+    else pure ()
+  struct <- foldM insert base (zip [0 :: Int ..] vals)
+  slot <- emitV (IAlloca sty (intConst i64 1) (Just 8))
+  _ <- emit (IStore struct slot (Just 8) False)
+  pure slot
+  where
+    insert acc (idx, val) = emitV (IInsertValue acc val [idx])
+
+-- | Bind packed overflow parameters in a callee prologue: the
+-- trailing @ptr %overflow@ register points at the caller's struct;
+-- load each lane at its declaration-order index. Callee entry
+-- materializes every overflow argument into SSA before any nested
+-- call, so later argument-buffer traffic cannot clobber live values.
+loadOverflowArgs :: Sig -> LlvmValue -> M [LlvmValue]
+loadOverflowArgs sig slot = do
+  let sty = overflowStructTy sig
+      lane (idx, ty) = do
+        addr <-
+          emitV
+            (IGetElementPtr True sty slot
+              [intConst i64 0, intConst i32 (fromIntegral idx)])
+        emitV (ILoad ty addr Nothing False)
+  mapM lane (zip [0 :: Int ..] (sigOverflow sig))
+
+-- | Materialize the entered heap object into the explicit Fiber
+-- root-spill slot ('INV-STACK-003') before a safe-point call that
+-- may suspend, relocate, or unwind (thunk forcing).
+spillFiberRoot :: LlvmValue -> M ()
+spillFiberRoot obj = do
+  _ <- emit (IStore obj (ValGlobal fiberRootName) Nothing False)
+  pure ()
+
+-- | Decrement the bounded direct-call fuel on a cross-signature
+-- tail-position direct call that cannot carry @musttail@
+-- ('INV-STACK-001', 'INV-STACK-004'). Accounting-only until the
+-- top-level RTS scheduler loop exists to consume a zero trip.
+tickDirectDepth :: M ()
+tickDirectDepth = do
+  depthAddr <-
+    emitV
+      (IGetElementPtr True (TyStruct False [i64]) (ValGlobal capGlobalName)
+        [intConst i64 0, intConst i32 0])
+  depth <- emitV (ILoad i64 depthAddr Nothing False)
+  next <- emitV (IBinop BSub [] i64 depth (intConst i64 1))
+  _ <- emit (IStore next depthAddr Nothing False)
+  pure ()
 
 -- | Heap object type with @n@ fat-slot payloads: @tag@ plus one
 -- @(i64 word, ptr link)@ lane pair per payload. Every lane is 8
@@ -896,12 +1248,16 @@ loadTag obj = do
 
 -- | Force a heap object pointer to WHNF, returning the evaluated
 -- object pointer. Both sides are opaque 'TyPtr': no cast, in either
--- direction, on any forcing path.
+-- direction, on any forcing path. The entered object is spilled to
+-- the explicit Fiber root slot first ('INV-STACK-003'), and the
+-- current '%cap' is forwarded.
 forceObj :: LlvmValue -> M LlvmValue
 forceObj obj = do
-  let forceTy = TyFun TyPtr [TyPtr] False
+  let forceTy = TyFun TyPtr [TyPtr, TyPtr] False
+  spillFiberRoot obj
+  cap <- capActual
   emitV
-    (ICall TailNone CCFast forceTy (ValGlobal "mstg.forceThunk") [obj] [])
+    (ICall TailNone CCFast forceTy (ValGlobal "mstg.forceThunk") [obj, cap] [])
 
 -- | Module constructor table (front-end constructors plus runtime
 -- fallbacks), for representation crossings that need box tags.
@@ -1107,17 +1463,30 @@ lowerAppPlain ctx callee args = do
       -- member's interface ('docInterfaceProtos'); arity drift or a
       -- missing owner fails loudly in 'callWith'\/direct sealing,
       -- never as an invented placeholder declaration.
-      _ -> case Map.lookup (mangleTop callee) (ctxExternal ctx) of
-        Just proto
-          | not (cfpVarArgs proto) -> do
-              actuals <- mapM lowerArg args
-              callWith ctx (mangleTop callee)
-                (Sig (cfpParams proto) (cfpRet proto)) actuals
-        _ ->
-          lowerFail
-            ("MstgToLlvmBitcode: unknown callee (external calls unsupported): "
-               ++ show callee
-            )
+      _ -> case Map.lookup (mangleTop callee) (ctxSigMap ctx) of
+        -- Cross-member callee with a full capability/overflow-aware
+        -- signature (unioned by the driver from the owner's
+        -- interface): capability forwarding and overflow packing
+        -- apply exactly as for same-member calls.
+        Just sig -> do
+          actuals <- mapM lowerArg args
+          callWith ctx (mangleTop callee) sig actuals
+        Nothing -> case Map.lookup (mangleTop callee) (ctxExternal ctx) of
+          Just proto
+            | not (cfpVarArgs proto) -> do
+                actuals <- mapM lowerArg args
+                callWith ctx (mangleTop callee)
+                  (Sig (cfpParams proto) (cfpRet proto) False []) actuals
+            | otherwise ->
+                lowerFail
+                  ("MstgToLlvmBitcode: unknown callee (external calls unsupported): "
+                     ++ show callee
+                  )
+          Nothing ->
+            lowerFail
+              ("MstgToLlvmBitcode: unknown callee (external calls unsupported): "
+                 ++ show callee
+              )
 
 -- | Constructor value: explicit tag/payload heap allocation.
 lowerCon :: Ctx -> AstIdent -> [AstArg] -> M (LlvmValue, LlvmType)
@@ -1136,7 +1505,10 @@ lowerConArg _ (AstVar v) = do
   found <- lookupEnv v
   case found of
     Just (EVFun code sig freevals)
-      | sigParams sig == [TyPtr] && sigRet sig == TyPtr && null freevals -> do
+      | sigCallParams sig == [TyPtr]
+        && sigRet sig == TyPtr
+        && null freevals
+        && null (sigOverflow sig) -> do
           let codePtr = ValConstTy TyPtr (ConstGlobalAddr code)
           (obj, _) <- allocObject (intConst i64 showsTag)
             [ (intConst i64 showsKindFun, i64)
@@ -1370,6 +1742,15 @@ lowerPrimop ctx name args rets tycon = case name of
   "writeMutVar#" -> writeMutVar
   -- 'noDuplicate#' on an erased state token is the identity sequencing.
   "noDuplicate#" -> noDuplicate
+  -- Explicit-endian byte swaps (ADR 0033 big-endian audit): the
+  -- byte-reversed value of an N-bit word, lowered to the matching
+  -- @llvm.bswap.iN@ intrinsic. Endian-explicit by construction: on
+  -- little-endian targets this compiles to a byte reverse, on
+  -- big-endian @s390x@ to a field-preserving swap, never to a
+  -- byte-lane assumption.
+  "byteSwap16#" -> byteSwap 16
+  "byteSwap32#" -> byteSwap 32
+  "byteSwap64#" -> byteSwap 64
   _ ->
     lowerFail
       ("MstgToLlvmBitcode: unsupported primop: " ++ name)
@@ -1448,6 +1829,20 @@ lowerPrimop ctx name args rets tycon = case name of
         let narrow = TyInt w
         t <- emitV (ICast CTrunc (fst a) narrow)
         out <- emitV (ICast ext t ret)
+        pure (out, ret)
+      _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    byteSwap w = case args of
+      [a] -> do
+        ret <- oneRet rets name
+        let narrow = TyInt w
+        x <- coerceTo a narrow
+        noteBswap w
+        let bswapTy = TyFun narrow [narrow] False
+        swapped <-
+          emitV
+            (ICall TailNone CCC bswapTy
+              (ValGlobal ("llvm.bswap.i" ++ show w)) [x] [])
+        out <- coerceTo (swapped, narrow) ret
         pure (out, ret)
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
     floatBinop op = case args of
@@ -1945,7 +2340,8 @@ lowerVal ctx expr = case expr of
       -- (a function expecting explicit arguments) stays a loud
       -- 'lowerVar' refusal, as before.
       Just (EVFun name sig freevals)
-        | sigParams sig == map snd freevals ->
+        | sigCallParams sig == map snd freevals
+          && null (sigOverflow sig) ->
             callWith ctx name sig freevals
       -- Nullary base-library calls (division error helpers) lower
       -- through the builtin table; anything else stays a loud
@@ -1999,9 +2395,23 @@ lowerTail ctx self sig expr = case expr of
       Just info
         | callee == self -> do
             actuals <- mapM lowerArg args
-            vals <- mapM (uncurry coerceTo') (zip actuals (liPTys info))
+            let full = sigUserRegs sig ++ sigOverflow sig
+            if length actuals /= length full
+              then lowerFail
+                ("MstgToLlvmBitcode: self tail call arity differs from parameters")
+              else pure ()
+            coerced <- mapM (uncurry coerceTo') (zip actuals full)
+            let (keptU, ovfU) =
+                  splitAt (length (sigUserRegs sig)) coerced
+            capVs <- if sigCap sig then (: []) <$> capActual else pure []
+            case sigOverflow sig of
+              [] -> pure ()
+              _ -> do
+                triple <- getTriple
+                storeOverflowArgs sig
+                  (ValArg (targetFastccGprLimit triple - 1)) ovfU
             current <- currentBlock
-            recordBackedge current vals
+            recordBackedge current (capVs ++ keptU)
             _ <- emit (IBr (liHdr info))
             pure ()
       _ | null args -> do
@@ -2013,16 +2423,91 @@ lowerTail ctx self sig expr = case expr of
         out <- coerceTo (v, t) (sigRet sig)
         _ <- emit (IRet (Just (sigRet sig, out)))
         pure ()
-      _ -> do
-        (v, t) <- lowerApp ctx callee args
-        out <- coerceTo (v, t) (sigRet sig)
-        _ <- emit (IRet (Just (sigRet sig, out)))
-        pure ()
+      _ -> lowerDirectTail ctx self sig callee args
   _ -> do
     (v, t) <- lowerVal ctx expr
     out <- coerceTo (v, t) (sigRet sig)
     _ <- emit (IRet (Just (sigRet sig, out)))
     pure ()
+  where
+    coerceTo' (v, t) want = coerceTo (v, t) want
+
+-- | Store packed overflow arguments into an overflow allocation
+-- (the caller's struct, or the incoming @ptr %overflow@ reused as
+-- loop scratch): lane @i@ lands at struct index @i@.
+storeOverflowArgs :: Sig -> LlvmValue -> [LlvmValue] -> M ()
+storeOverflowArgs sig slot vals = do
+  if length vals /= length (sigOverflow sig)
+    then lowerFail "MstgToLlvmBitcode: internal: overflow arity drift"
+    else pure ()
+  let sty = overflowStructTy sig
+      store (idx, val) = do
+        addr <-
+          emitV
+            (IGetElementPtr True sty slot
+              [intConst i64 0, intConst i32 (fromIntegral idx)])
+        _ <- emit (IStore val addr Nothing False)
+        pure ()
+  mapM_ store (zip [0 :: Int ..] vals)
+
+-- | Tail-position direct call (ADR 0033 mitigation 1): a
+-- uniform-signature callee (identical register parameters and
+-- result, so the LLVM verifier accepts a guaranteed tail call)
+-- lowers to @musttail@, holding O(1) native stack without any RTS
+-- bounce ('INV-STACK-001'). Any other cross-function tail call
+-- decrements the bounded 'capDirectDepthInit' fuel
+-- ('INV-STACK-004') and lowers to a direct call plus return.
+lowerDirectTail
+  :: Ctx -> AstIdent -> Sig -> AstIdent -> [AstArg] -> M ()
+lowerDirectTail ctx _self sig callee args = do
+  found <- lookupEnv callee
+  target <- case found of
+    Just (EVFun name calleeSig freevals) ->
+      pure (Just (name, calleeSig, freevals))
+    _ -> case lookup callee (ctxTops ctx) of
+      Just (EVFun name calleeSig freevals) ->
+        pure (Just (name, calleeSig, freevals))
+      _ -> pure Nothing
+  case target of
+    Just (name, calleeSig, freevals)
+      | sigParams calleeSig == sigParams sig
+        && sigRet calleeSig == sigRet sig -> do
+          actuals <- mapM lowerArg args
+          let given = freevals ++ actuals
+              full = sigUserRegs calleeSig ++ sigOverflow calleeSig
+          if length given /= length full
+            then lowerFail
+              ("MstgToLlvmBitcode: tail call arity differs from parameters")
+            else pure ()
+          coerced <- mapM (uncurry coerceTo') (zip given full)
+          let (keptU, ovfU) =
+                splitAt (length (sigUserRegs calleeSig)) coerced
+          capVs <- if sigCap calleeSig then (: []) <$> capActual else pure []
+          ovfPtr <- case sigOverflow calleeSig of
+            [] -> pure []
+            _ -> (: []) <$> buildOverflowStruct calleeSig ovfU
+          let funTy =
+                TyFun (sigRet calleeSig) (sigParams calleeSig) False
+              call =
+                ICall TailMustTail CCFast funTy (ValGlobal name)
+                  (capVs ++ keptU ++ ovfPtr) []
+          -- A @musttail@ call must be returned directly: the call
+          -- value (or @void@) flows straight into @ret@.
+          if sigRet calleeSig == TyVoid
+            then do
+              _ <- emit call
+              _ <- emit (IRet Nothing)
+              pure ()
+            else do
+              val <- emitV call
+              _ <- emit (IRet (Just (sigRet sig, val)))
+              pure ()
+    _ -> do
+      tickDirectDepth
+      (v, t) <- lowerApp ctx callee args
+      out <- coerceTo (v, t) (sigRet sig)
+      _ <- emit (IRet (Just (sigRet sig, out)))
+      pure ()
   where
     coerceTo' (v, t) want = coerceTo (v, t) want
 
@@ -2209,8 +2694,12 @@ lowerLocalBind ctx (AstBind binder rhs) = case rhs of
         codeName <- fresh "let.fun"
         caps <- resolveCaptured ctx free
         paramTys <- mapM argRepType args
-        let sig = Sig (concatMap captureTypes caps ++ paramTys) (tupleOf resultTys)
-        emitFunCode ctx codeName sig caps args [] body
+        triple <- getTriple
+        let sig =
+              mkSig triple (rhsNeedsCap rhs)
+                (concatMap captureTypes caps ++ paramTys)
+                (tupleOf resultTys)
+        emitFunCode ctx (binderIdent binder) codeName sig caps args [] body
         bindEnv
           (binderIdent binder)
           (EVFun codeName sig (concatMap captureSlots caps))
@@ -2319,7 +2808,11 @@ memberInfo ctx expandRecFree types (AstBind binder rhs) = do
       codeName <- fresh "let.rec"
       caps <- resolveCaptured ctx (expandRecFree free)
       paramTys <- mapM argRepType args
-      let sig = Sig (concatMap captureTypes caps ++ paramTys) (tupleOf resultTys)
+      triple <- getTriple
+      let sig =
+            mkSig triple (rhsNeedsCap rhs)
+              (concatMap captureTypes caps ++ paramTys)
+              (tupleOf resultTys)
       -- A nullary @jumped-to@ member is a (possibly recursive) join
       -- point, not a thunk: it becomes a direct function, so
       -- recursive join loops lower to direct calls with zero heap
@@ -2350,7 +2843,8 @@ lowerMemberBody ctx infos info
   | mThunk info =
       emitThunkCode ctx (mCode info) (mFree info) (mRetTys info) funFellows (mBody info)
   | otherwise =
-      emitFunCode ctx (mCode info) (mSig info) (mFree info) (mArgs info)
+      emitFunCode ctx (binderIdent (mBinder info)) (mCode info) (mSig info)
+        (mFree info) (mArgs info)
         funFellows
         (mBody info)
   where
@@ -2375,7 +2869,9 @@ resolveFellow code caps fellow
       (Just
         ( binderIdent (mBinder fellow)
         , EVFun code (mSig fellow)
-            [(ValArg i, ty) | (i, ty) <- zip [0 :: Int ..] (concatMap captureTypes caps)]
+            [ (ValArg (capOff + i), ty)
+            | (i, ty) <- zip [0 :: Int ..] (concatMap captureTypes caps)
+            ]
         )
       )
   | otherwise = do
@@ -2394,6 +2890,7 @@ resolveFellow code caps fellow
                Nothing -> Nothing
             )
   where
+    capOff = if sigCap (mSig fellow) then 1 else 0
     resolveOne (CapVal ident _) = do
       found <- lookupEnv ident
       case found of
@@ -2425,11 +2922,13 @@ lowerLetBinds ctx rec binds
 thunkRetTy :: LlvmType
 thunkRetTy = TyStruct False [i64, TyPtr]
 
--- | Uniform thunk code type: @TyFun { i64, ptr } [TyPtr]@ for every
--- thunk in the module (so the forcer's indirect call always agrees
--- with its target). The code receives its own heap object.
+-- | Uniform thunk code type: @TyFun { i64, ptr } [TyPtr, TyPtr]@
+-- for every thunk in the module (so the forcer's indirect call
+-- always agrees with its target). The code receives its own heap
+-- object, then the forwarded '%cap': one uniform dynamic-entry
+-- signature across the module (ADR 0033 mitigation 1).
 thunkCodeTy :: LlvmType
-thunkCodeTy = TyFun thunkRetTy [TyPtr] False
+thunkCodeTy = TyFun thunkRetTy [TyPtr, TyPtr] False
 
 -- | Emit a uniform @TyFun { i64, ptr } [TyPtr]@ thunk code function.
 -- The environment holds one fat-slot payload per free variable
@@ -2449,6 +2948,7 @@ emitThunkCode ctx code caps resultTys fellows body = do
   _ <- checkThunkable resultTys
   ((), blocks, _) <-
     withFuncBody (code ++ ".entry") (ctxTops ctx) (do
+      setCap (Just (ValArg 1))
       unpackValueEnv caps
       resolved <- mapM (resolveFellow code caps) fellows
       mapM_ (uncurry bindEnv) [entry | Just entry <- resolved]
@@ -2457,7 +2957,9 @@ emitThunkCode ctx code caps resultTys fellows body = do
       _ <- emit (IRet (Just (thunkRetTy, res)))
       pure ())
   checkBlocks blocks
-  addFunc (mkFunc code LInternal CCFast thunkRetTy [(TyPtr, [])] [] [] blocks)
+  addFunc
+    (mkFunc code LInternal CCFast thunkRetTy
+      [(TyPtr, []), (TyPtr, [ANoAlias, ANonNull])] [] [] blocks)
 
 -- | Build the uniform thunk result pair: heap references are
 -- entered to WHNF first; scalars ride the word lane with a null
@@ -2504,6 +3006,7 @@ unpackValueEnv caps = do
 -- 'resolveFellow'), so recursive local functions are direct calls.
 emitFunCode
   :: Ctx
+  -> AstIdent
   -> String
   -> Sig
   -> [Capture]
@@ -2511,36 +3014,64 @@ emitFunCode
   -> [Member]
   -> AstExpr
   -> M ()
-emitFunCode ctx code sig caps argBinders fellows body = do
-  let paramTys = sigParams sig
-      nFree = length (concatMap captureTypes caps)
-      argEnv =
-        [ (binderIdent b, EVVal (ValArg i) (paramTys !! i))
-        | (b, i) <- zip argBinders [nFree ..]
-        ]
+emitFunCode ctx self code sig caps argBinders fellows body = do
+  let capOff = if sigCap sig then 1 else 0
+      packed = not (null (sigOverflow sig))
+      nKept = length (sigParams sig) - (if packed then 1 else 0)
+      -- User slot types in declaration order: captures, then explicit
+      -- arguments.
+  capTys <- mapM argRepType argBinders
+  triple <- getTriple
+  let limit = targetFastccGprLimit triple
+      nCapSlots = length (concatMap captureTypes caps)
+      -- Every capture must survive in registers: spilled captures
+      -- cannot rebind (their group-site SSA values would dangle), so
+      -- an over-budget capture environment fails closed here.
+      keptUser g = g < nKept
+  if packed && capOff + nCapSlots > limit - 1
+    then lowerFail
+      ("MstgToLlvmBitcode: captured environment past fastcc GPR budget ("
+         ++ triple ++ ")")
+    else pure ()
+  let slotTys = concatMap captureTypes caps ++ capTys
       -- Captured identifiers denote the leading parameters (the
       -- signature is built that way): binding the group-site SSA
       -- values here would dangle, since 'ValTmp' indices are
       -- function-scoped. Captured functions rebind by code name with
       -- their parameter slots.
-      freeEnv = rebind 0 caps
+      freeEnv = rebind capOff caps
       rebind _ [] = []
       rebind i (CapVal ident (_, t) : rest) =
         (ident, EVVal (ValArg i) t) : rebind (i + 1) rest
       rebind i (CapFun ident fcode fsig vals : rest) =
         (ident, EVFun fcode fsig [(ValArg (i + j), t) | (j, t) <- zip [0 :: Int ..] (map snd vals)])
           : rebind (i + length vals) rest
-      env0 = argEnv ++ freeEnv ++ ctxTops ctx
+      env0 = freeEnv ++ ctxTops ctx
   ((), blocks, _) <-
     withFuncBody (code ++ ".entry") env0 (do
+      setCap (if sigCap sig then Just (ValArg 0) else Nothing)
+      ovfVals <-
+        if packed
+          then loadOverflowArgs sig (ValArg (limit - 1))
+          else pure []
+      let bindSlot pos (mbBinder, ty)
+            | keptUser (capOff + pos) =
+                bindEnv' mbBinder (ValArg (capOff + pos)) ty
+            | otherwise =
+                bindEnv' mbBinder
+                  (ovfVals !! (capOff + pos - (limit - 1))) ty
+          bindEnv' Nothing _ _ = pure ()
+          bindEnv' (Just ident) val ty = bindEnv ident (EVVal val ty)
+          slots =
+            concatMap capSlot caps ++ map (Just . binderIdent) argBinders
+          capSlot (CapVal ident _) = [Just ident]
+          capSlot (CapFun _ _ _ vals) = replicate (length vals) Nothing
+      mapM_ (uncurry bindSlot) (zip [0 :: Int ..] (zip slots slotTys))
       resolved <- mapM (resolveFellow code caps) fellows
       mapM_ (uncurry bindEnv) [entry | Just entry <- resolved]
-      (v, t) <- lowerVal ctx body
-      out <- coerceTo (v, t) (sigRet sig)
-      _ <- emit (IRet (Just (sigRet sig, out)))
-      pure ())
+      lowerTail ctx self sig body)
   checkBlocks blocks
-  addFunc (mkFunc code LInternal CCFast (sigRet sig) (map (, []) paramTys) [] [] blocks)
+  addFunc (mkFunc code LInternal CCFast (sigRet sig) (sigParamAttrs sig) [] [] blocks)
 
 -- | Allocate a local thunk object: payload 0 is the code pointer
 -- (first-class 'TyPtr', never laundered), then one typed payload
@@ -2731,6 +3262,32 @@ lowerTopBind ctx (AstBind binder rhs) = case rhs of
   AstConRhs _ con args _ ->
     lowerTopThunkCon ctx binder con args
 
+-- | Bind top-level user arguments (no captures): register-kept
+-- arguments bind their 'ValArg' directly, packed overflow arguments
+-- bind prologue loads from the trailing @ptr %overflow@ register.
+bindTopArgs :: Sig -> [AstBinder] -> M ()
+bindTopArgs sig args = do
+  triple <- getTriple
+  let limit = targetFastccGprLimit triple
+      capOff = if sigCap sig then 1 else 0
+      packed = not (null (sigOverflow sig))
+      nKept = length (sigParams sig) - (if packed then 1 else 0)
+  argTys <- mapM argRepType args
+  if argTys /= sigUserRegs sig ++ sigOverflow sig
+    then lowerFail "MstgToLlvmBitcode: internal: parameter count drift"
+    else pure ()
+  ovfVals <-
+    if packed
+      then loadOverflowArgs sig (ValArg (limit - 1))
+      else pure []
+  let bind (j, (b, ty))
+        | capOff + j < nKept =
+            bindEnv (binderIdent b) (EVVal (ValArg (capOff + j)) ty)
+        | otherwise =
+            bindEnv (binderIdent b)
+              (EVVal (ovfVals !! (capOff + j - (limit - 1))) ty)
+  mapM_ bind (zip [0 :: Int ..] (zip args argTys))
+
 -- | Top-level function: direct form, or an SSA phi backedge loop when
 -- the function is self-tail-recursive.
 lowerTopFun :: Ctx -> AstBinder -> [AstBinder] -> AstExpr -> M ()
@@ -2738,31 +3295,32 @@ lowerTopFun ctx binder args body = do
   let self = binderIdent binder
       funName = mangleTop self
   sig <- topFunSig ctx self
-  let paramTys = sigParams sig
-      retTy = sigRet sig
+  let retTy = sigRet sig
   linkage <- case binderExported binder of
     Just True -> pure LExternal
     _ -> pure LInternal
-  argTys <- mapM argRepType args
-  if length argTys /= length paramTys
-    then lowerFail "MstgToLlvmBitcode: internal: parameter count drift"
+  if isSelfTail self body
+    then lowerLoopFun ctx funName self sig linkage args body
     else do
-      let env0 =
-            [(binderIdent b, EVVal (ValArg i) t) | (b, i, t) <- zip3 args [0 ..] paramTys]
-              ++ ctxTops ctx
-      if isSelfTail self body
-        then lowerLoopFun ctx funName self sig linkage args env0 body
-        else do
-          ((), blocks, _) <-
-            withFuncBody (funName ++ ".entry") env0 (do
-              (v, t) <- lowerVal ctx body
-              out <- coerceTo (v, t) retTy
-              _ <- emit (IRet (Just (retTy, out)))
-              pure ())
-          checkBlocks blocks
-          addFunc (mkFunc funName linkage CCFast retTy (map (, []) paramTys) [] [] blocks)
+      -- The body is in tail position: 'lowerTail' exposes
+      -- uniform-signature callees to @musttail@ (and accounts all
+      -- other cross-function tail calls against the direct-depth
+      -- fuel); every non-call tail lowers exactly as before.
+      ((), blocks, _) <-
+        withFuncBody (funName ++ ".entry") (ctxTops ctx) (do
+          setCap (if sigCap sig then Just (ValArg 0) else Nothing)
+          bindTopArgs sig args
+          lowerTail ctx self sig body)
+      checkBlocks blocks
+      addFunc (mkFunc funName linkage CCFast retTy (sigParamAttrs sig) [] [] blocks)
 
--- | Self-tail-recursive function as a phi backedge loop.
+-- | Self-tail-recursive function as a phi backedge loop. Register
+-- parameters (including a forwarded '%cap') circulate as header
+-- phis; packed overflow arguments reload from the incoming
+-- @ptr %overflow@ allocation each iteration, and backedges store
+-- the next iteration's overflow values there before branching, so
+-- the loop holds O(1) native stack across any arity
+-- ('INV-STACK-001').
 lowerLoopFun
   :: Ctx
   -> String
@@ -2770,39 +3328,64 @@ lowerLoopFun
   -> Sig
   -> Linkage
   -> [AstBinder]
-  -> [(AstIdent, EnvVal)]
   -> AstExpr
   -> M ()
-lowerLoopFun ctx funName self sig linkage args env0 body = do
+lowerLoopFun ctx funName self sig linkage args body = do
   let entry = funName ++ ".entry"
       hdr = funName ++ ".loop"
       ptys = sigParams sig
       retTy = sigRet sig
+      packed = not (null (sigOverflow sig))
+      nPhi = length ptys - (if packed then 1 else 0)
+  triple <- getTriple
+  let limit = targetFastccGprLimit triple
+      capOff = if sigCap sig then 1 else 0
+  argTys <- mapM argRepType args
+  if argTys /= sigUserRegs sig ++ sigOverflow sig
+    then lowerFail "MstgToLlvmBitcode: internal: parameter count drift"
+    else pure ()
   ((), blocks, backs) <-
-    withFuncBody entry env0 (do
+    withFuncBody entry (ctxTops ctx) (do
+      setCap (if sigCap sig then Just (ValArg 0) else Nothing)
       _ <- emit (IBr hdr)
       beginBlock hdr
-      phis <- mapM (\(i, ty) -> emitV (IPhi ty [(ValArg i, entry)])) (zip [0 ..] ptys)
+      phis <-
+        mapM (\(i, ty) -> emitV (IPhi ty [(ValArg i, entry)]))
+          (zip [0 :: Int ..] (take nPhi ptys))
       setLoop (Just (LoopInfo hdr entry (map phiIndex phis) ptys self))
-      mapM_
-        (\(b, i) -> bindEnv (binderIdent b) (EVVal (phis !! i) (ptys !! i)))
-        (zip args [0 :: Int ..])
+      ovfVals <-
+        if packed
+          then loadOverflowArgs sig (ValArg (limit - 1))
+          else pure []
+      let bindArg (j, (b, ty))
+            | capOff + j < nPhi =
+                bindEnv (binderIdent b)
+                  (EVVal (phis !! (capOff + j)) (ptys !! (capOff + j)))
+            | otherwise =
+                bindEnv (binderIdent b)
+                  (EVVal (ovfVals !! (capOff + j - (limit - 1))) ty)
+      mapM_ bindArg (zip [0 :: Int ..] (zip args argTys))
       lowerTail ctx self sig body)
-  patched <- patchLoop hdr entry ptys backs blocks
+  patched <- patchLoop hdr entry ptys nPhi backs blocks
   checkBlocks patched
-  addFunc (mkFunc funName linkage CCFast retTy (map (, []) ptys) [] [] patched)
+  addFunc (mkFunc funName linkage CCFast retTy (sigParamAttrs sig) [] [] patched)
   where
     phiIndex (ValTmp k) = k
     phiIndex _ = -1
 
 -- | Complete loop header phis once backedges are known.
+-- | Complete loop header phis: @nPhi@ leading parameters (the
+-- register file, including a forwarded '%cap') circulate as phis;
+-- packed overflow arguments reload per iteration and never join the
+-- phi prefix.
 patchLoop
-  :: String -> String -> [LlvmType] -> [(String, [LlvmValue])] -> [LlvmBlock] -> M [LlvmBlock]
-patchLoop hdr entry ptys backs blocks = mapM patch blocks
+  :: String -> String -> [LlvmType] -> Int -> [(String, [LlvmValue])] -> [LlvmBlock] -> M [LlvmBlock]
+patchLoop hdr entry ptys nPhi backs blocks = mapM patch blocks
   where
+    kept = take nPhi ptys
     patch blk
       | blockName blk == hdr = do
-          let (prefix, rest) = splitAt (length ptys) (blockInsts blk)
+          let (prefix, rest) = splitAt nPhi (blockInsts blk)
           mapM_ requirePhi prefix
           mapM_ checkBack backs
           pure blk { blockInsts = completed ++ rest }
@@ -2811,13 +3394,13 @@ patchLoop hdr entry ptys backs blocks = mapM patch blocks
     requirePhi _ =
       lowerFail "MstgToLlvmBitcode: loop header top is not a phi"
     checkBack (_, vals)
-      | length vals == length ptys = pure ()
+      | length vals == nPhi = pure ()
       | otherwise =
           lowerFail
             "MstgToLlvmBitcode: self tail call arity differs from parameters"
     completed =
       [ IPhi ty ((ValArg i, entry) : [(vals !! i, b) | (b, vals) <- backs])
-      | (i, ty) <- zip [0 ..] ptys
+      | (i, ty) <- zip [0 :: Int ..] kept
       ]
 
 -- | Top-level nullary closure: a memoized global thunk object plus
@@ -4200,6 +4783,112 @@ nurseryHpLim = LlvmGlobal
   , globAttrs = []
   }
 
+-- | The root capability object (@Capability { directDepth :: i64 }@)
+-- and the explicit Fiber root-spill slot, shared by every function
+-- in the link unit (ADR 0033 mitigations 1 and 3).
+capGlobal, fiberRootGlobal :: LlvmGlobal
+capGlobal = LlvmGlobal
+  { globName = capGlobalName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyStruct False [i64]
+  , globInit = Just (ConstStruct [ConstInt i64 capDirectDepthInit])
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+fiberRootGlobal = LlvmGlobal
+  { globName = fiberRootName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = TyPtr
+  , globInit = Just ConstNull
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
+-- | Declaration for one used @llvm.bswap.iN@ intrinsic (ADR 0033
+-- big-endian audit: explicit-endian byte swaps, never byte-lane
+-- assumptions).
+bswapDecl :: Int -> LlvmFunc
+bswapDecl w =
+  mkDecl ("llvm.bswap.i" ++ show w) LExternal CCC (TyInt w)
+    [(TyInt w, [])] [] []
+
+-- | Heap-check coalescing (ADR 0033 mitigation 2, basic-block tier).
+-- Within one basic block, maximal runs of adjacent @call
+-- @mstg.alloc@ slab requests separated only by slab-initializing
+-- instructions ('IGetElementPtr', 'IStore', 'ICast') merge into a
+-- single slab allocation: the first call grows to the summed size
+-- and every later call in the run becomes an @i8@ 'getelementptr'
+-- rebase off the merged base at its accumulated byte offset, in the
+-- same result slot (no SSA renumbering, no instruction motion).
+-- Runs stop at any load, non-alloc call, or other effect (a use
+-- could observe the heap state), so allocation order is preserved
+-- and every initialization store lands at the same address it would
+-- have without merging.
+coalesceAllocSlabsFunc :: LlvmFunc -> LlvmFunc
+coalesceAllocSlabsFunc func = case funBody func of
+  Nothing -> func
+  Just blocks -> func { funBody = Just (go 0 blocks) }
+  where
+    -- 'ValTmp' indices count producing instructions function-wide
+    -- (see 'emit'), so the running index threads across blocks in
+    -- emission order (which is list order: 'withFuncBody' appends the
+    -- current block last, and no later pass reorders blocks).
+    go _ [] = []
+    go k (blk : rest) =
+      let insts = blockInsts blk
+          blk' = blk { blockInsts = merge (numbered k insts) }
+          k' = k + length (filter produces insts)
+       in blk' : go k' rest
+    numbered _ [] = []
+    numbered k (inst : rest)
+      | produces inst = (Just k, inst) : numbered (k + 1) rest
+      | otherwise = (Nothing, inst) : numbered k rest
+    merge [] = []
+    merge ((midx, inst) : rest) = case (midx, matchAlloc inst) of
+      (Just baseIdx, Just n) ->
+        let (sizes, gaps, trailing, after) = collect [n] [] rest
+        in if length sizes == 1
+          then inst : merge rest
+          else
+            let total = sum sizes
+                offs = drop 1 (scanl (+) 0 sizes)
+                rebase off =
+                  IGetElementPtr True (TyInt 8) (ValTmp baseIdx)
+                    [intConst i64 off]
+                spliced =
+                  concat
+                    (zipWith (\gap off -> gap ++ [rebase off]) gaps offs)
+            in grow inst total : spliced ++ trailing ++ merge after
+      _ -> inst : merge rest
+    grow (ICall tk cc ft callee _ attrs) total =
+      ICall tk cc ft callee [intConst i64 total] attrs
+    grow inst _ = inst
+    matchAlloc (ICall _ _ _ (ValGlobal "mstg.alloc") [size] _) =
+      constInt size
+    matchAlloc _ = Nothing
+    constInt (ValConst (ConstInt _ n)) = Just n
+    constInt _ = Nothing
+    isInitOnly (_, IGetElementPtr {}) = True
+    isInitOnly (_, IStore {}) = True
+    isInitOnly (_, ICast {}) = True
+    isInitOnly _ = False
+    collect sizes gaps insts =
+      let (inits, rest') = span isInitOnly insts
+          here = map snd inits
+      in case rest' of
+        ((_, next) : rest'')
+          | Just m <- matchAlloc next ->
+              collect (sizes ++ [m]) (gaps ++ [here]) rest''
+        _ -> (sizes, gaps, here, rest')
+
 -- | Cold block refiller (@noinline@, @noalias@ return): large objects
 -- (> 1 MiB) allocate directly via @calloc@ without disturbing the
 -- current slab; otherwise a fresh zeroed 8 MiB slab is installed as
@@ -4264,7 +4953,7 @@ mstgAllocSlow =
 -- view is always sound. Plain typed loads only; no
 -- @invariant.load@ metadata anywhere.
 mstgForce :: LlvmFunc
-mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, [])] [] [] blocks
+mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [ANoAlias, ANonNull])] [] [] blocks
   where
     view = objType 1
     nullLink = ValConstTy TyPtr ConstNull
@@ -4285,7 +4974,7 @@ mstgForce = mkFunc "mstg.forceThunk" LInternal CCFast TyPtr [(TyPtr, [])] [] [] 
       , LlvmBlock "thunk"
           [ linkAddr (ValArg 0)
           , ILoad TyPtr (ValTmp 4) Nothing False
-          , ICall TailNone CCFast thunkCodeTy (ValTmp 5) [ValArg 0] []
+          , ICall TailNone CCFast thunkCodeTy (ValTmp 5) [ValArg 0, ValArg 1] []
           , IExtractValue (ValTmp 6) [0]
           , IExtractValue (ValTmp 6) [1]
           , tagAddr (ValArg 0)
@@ -4395,11 +5084,11 @@ mkMainThunk :: String -> LlvmFunc
 mkMainThunk objName = mkFunc "main" LExternal CCC i32 [] [] [] blocks
   where
     printTy = TyFun TyVoid [i64] False
-    forceTy = TyFun TyPtr [TyPtr] False
+    forceTy = TyFun TyPtr [TyPtr, TyPtr] False
     view = objType 1
     blocks =
       [ LlvmBlock "entry"
-          [ ICall TailNone CCFast forceTy (ValGlobal "mstg.forceThunk") [ValGlobal objName] []
+          [ ICall TailNone CCFast forceTy (ValGlobal "mstg.forceThunk") [ValGlobal objName, ValGlobal capGlobalName] []
           , IGetElementPtr True view (ValTmp 0) [intConst i64 0, intConst i32 1]
           , ILoad i64 (ValTmp 1) Nothing False
           , ICall TailNone CCFast printTy (ValGlobal "mstg.printI64") [ValTmp 2] []
@@ -4590,9 +5279,10 @@ mstgTriple = "arm64-apple-macosx"
 
 -- | Canonical @arm64-apple-macosx@ data layout as emitted by the pinned
 -- clang 21 (matches @clang -target arm64-apple-macosx -emit-llvm@).
+-- Identical to 'hostDataLayout' by construction (both verified
+-- against the same clang query).
 mstgDataLayout :: String
-mstgDataLayout =
-  "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+mstgDataLayout = hostDataLayout
 
 -- | Lower a whole document.
 lowerDoc :: AstDoc -> Either String LlvmModule
@@ -4709,6 +5399,60 @@ lowerDocWithLayoutAndProtos
   :: InfoLayout -> Maybe String -> InterfaceProtoMap -> AstDoc
   -> Either String LlvmModule
 lowerDocWithLayoutAndProtos layout mainOverride extraProtos doc =
+  lowerDocWithLayoutTarget layout mainOverride (mstgTriple, mstgDataLayout)
+    extraProtos Map.empty doc
+
+-- | Full capability/overflow-aware interfaces of one link-unit
+-- member, keyed by mangled code name. The driver unions these
+-- across members so cross-module callers forward '%cap' and pack
+-- overflow arguments exactly as the owner lowers them.
+docSigMap :: AstDoc -> Either String (Map.Map String Sig)
+docSigMap = docSigMapFor (mstgTriple, mstgDataLayout)
+
+-- | 'docSigMap' under an explicit @(triple, datalayout)@: packing
+-- budgets change signatures, so cross-module callers must use the
+-- interface computed under the same target.
+docSigMapFor
+  :: (String, String) -> AstDoc -> Either String (Map.Map String Sig)
+docSigMapFor (triple, _) doc = case unM collect initSt of
+  Left err -> Left err
+  Right (sigmap, _) -> Right sigmap
+  where
+    binds = [bind | AstBindGroup _ bs <- astItems doc, bind <- bs]
+    initSt = St
+      { stNext = 0
+      , stDone = []
+      , stCur = ""
+      , stRev = []
+      , stEnv = []
+      , stLoop = Nothing
+      , stBack = []
+      , stFresh = 0
+      , stFuncs = []
+      , stGlobals = []
+      , stStrs = []
+      , stCons = []
+      , stTriple = triple
+      , stCap = Nothing
+      , stBswap = []
+      }
+    collect = do
+      topTypes <- eitherFail
+        (fixResultTypes [] [(binderIdent b, r) | AstBind b r <- binds])
+      tops <- mapM (declareTop topTypes) binds
+      pure
+        (Map.fromList
+          [(code, sig) | (_, EVFun code sig _) <- tops])
+
+-- | Lower one link-unit member under an explicit 'InfoLayout',
+-- target triple, full cross-member signatures, and the other
+-- members' lossy interfaces. Unknown explicit triples fail closed
+-- in 'resolveTargetLayout' before any code is emitted; the resolved
+-- triple and datalayout land in the module header verbatim.
+lowerDocWithLayoutTarget
+  :: InfoLayout -> Maybe String -> (String, String) -> InterfaceProtoMap
+  -> Map.Map String Sig -> AstDoc -> Either String LlvmModule
+lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos sigmap doc =
   case unM assemble initSt of
     Left err -> Left err
     Right (modul, _) -> Right modul
@@ -4726,6 +5470,9 @@ lowerDocWithLayoutAndProtos layout mainOverride extraProtos doc =
       , stGlobals = []
       , stStrs = []
       , stCons = consoles
+      , stTriple = triple
+      , stCap = Nothing
+      , stBswap = []
       }
     items = astItems doc
     binds = [bind | AstBindGroup _ bs <- items, bind <- bs]
@@ -4751,8 +5498,9 @@ lowerDocWithLayoutAndProtos layout mainOverride extraProtos doc =
           -- it; the post-pass below pins the remainder.
           protos =
             Map.union (topProtos bindTops)
-              (Map.union extraProtos rtsInterface)
-          ctx = Ctx tops topTypes consoles protos extraProtos
+              (Map.union (sigmapProtos sigmap)
+                (Map.union extraProtos rtsInterface))
+          ctx = Ctx tops topTypes consoles protos extraProtos sigmap
       emitRtHelpers ctx
       mapM_ (lowerTopBind ctx) keptBinds
       mainFunc <- lowerMain ctx (Just (astModule doc)) mainName keptBinds
@@ -4760,10 +5508,11 @@ lowerDocWithLayoutAndProtos layout mainOverride extraProtos doc =
       let funcs =
             [mallocDecl, trapDecl, putcharDecl, callocDecl, ecvtDecl, strtodDecl]
               ++ [mstgAbort, mstgAlloc, mstgAllocSlow, mstgForce, printU64, printI64]
-              ++ stFuncs st
+              ++ map bswapDecl (stBswap st)
+              ++ map coalesceAllocSlabsFunc (stFuncs st)
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule mstgTriple mstgDataLayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
+            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, capGlobal, fiberRootGlobal] ++ stGlobals st ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the
@@ -4827,7 +5576,8 @@ declareTop topTypes (AstBind binder rhs) = case rhs of
       then pure (binderIdent binder, EVVal (ValGlobal (mangleTop (binderIdent binder))) TyPtr)
       else do
         paramTys <- mapM argRepType args
-        let sig = Sig paramTys (tupleOf resultTys)
+        triple <- getTriple
+        let sig = mkSig triple (rhsNeedsCap rhs) paramTys (tupleOf resultTys)
         pure (binderIdent binder, EVFun (mangleTop (binderIdent binder)) sig [])
   AstConRhs {} ->
     pure (binderIdent binder, EVVal (ValGlobal (mangleTop (binderIdent binder))) TyPtr)
@@ -4848,12 +5598,14 @@ lowerMain ctx prefModule mainName binds =
     [] -> pure Nothing
     (AstBind binder rhs : _) -> case lookup (binderIdent binder) (ctxTops ctx) of
       Just (EVFun name sig [])
-        | allVoidFormals rhs (sigParams sig) ->
+        | allVoidFormals rhs (sigUserRegs sig ++ sigOverflow sig) ->
             case sigRet sig of
-              TyInt _ ->
-                pure (Just (mkMain name sig (replicate (length (sigParams sig)) voidDummy)))
-              TyPtr ->
-                pure (Just (mkMainIO name sig (replicate (length (sigParams sig)) voidDummy)))
+              TyInt _ -> do
+                actuals <- mainActuals sig
+                pure (Just (mkMain name sig actuals))
+              TyPtr -> do
+                actuals <- mainActuals sig
+                pure (Just (mkMainIO name sig actuals))
               _ ->
                 lowerFail "MstgToLlvmBitcode: main must return an integer or IO"
       Just (EVFun _ _ _) ->
@@ -4871,6 +5623,18 @@ lowerMain ctx prefModule mainName binds =
       Just modName ->
         let mine = [b | b@(AstBind binder _) <- bs, identModule (binderIdent binder) == Just modName]
         in if null mine then bs else mine
+
+-- | Entry-point actuals for a void-formal @main@: dummy words for
+-- every register-kept user parameter (the root capability when the
+-- worker takes '%cap'), plus a packed overflow struct when void
+-- formals spill past the target GPR budget.
+mainActuals :: Sig -> M [LlvmValue]
+mainActuals sig = do
+  capVs <- if sigCap sig then (: []) <$> capActual else pure []
+  ovfPtr <- case sigOverflow sig of
+    [] -> pure []
+    ov -> (: []) <$> buildOverflowStruct sig (replicate (length ov) voidDummy)
+  pure (capVs ++ replicate (length (sigCallParams sig)) voidDummy ++ ovfPtr)
 
 -- | The @C@ entry point for a void-formal @IO@ @main@: run the action,
 -- discard the (state) result, and exit 0.
@@ -4890,11 +5654,11 @@ mkMainIO funName sig actuals = mkFunc "main" LExternal CCC i32 [] [] [] blocks
 mkMainThunkIO :: String -> LlvmFunc
 mkMainThunkIO objName = mkFunc "main" LExternal CCC i32 [] [] [] blocks
   where
-    forceTy = TyFun TyPtr [TyPtr] False
+    forceTy = TyFun TyPtr [TyPtr, TyPtr] False
     blocks =
       [ LlvmBlock "entry"
         [ ICall TailNone CCFast forceTy (ValGlobal "mstg.forceThunk")
-            [ValGlobal objName] []
+            [ValGlobal objName, ValGlobal capGlobalName] []
         , IRet (Just (i32, intConst i32 0))
         ]
       ]

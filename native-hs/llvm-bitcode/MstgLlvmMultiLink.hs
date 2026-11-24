@@ -66,9 +66,15 @@ data LinkMember = LinkMember
   , lmModule :: !LlvmModule
   } deriving (Eq, Show)
 
--- | Nursery globals owned by exactly one member (the entry module).
+-- | Link-unit singletons owned by exactly one member (the entry
+-- module): the nursery globals plus the ADR 0033 root capability
+-- (@mstg.cap@, including the bounded direct-depth fuel) and the
+-- explicit Fiber root-spill slot (@mstg.fiber.root@). Every other
+-- member's copies become @external@ declarations so the whole unit
+-- shares one slab, one fuel counter, and one safe-point root frame.
 nurseryGlobals :: [String]
-nurseryGlobals = ["mstg.hp", "mstg.hp_lim"]
+nurseryGlobals =
+  ["mstg.hp", "mstg.hp_lim", "mstg.cap", "mstg.fiber.root"]
 
 -- | Post-'TNTC' split-table globals unified in the entry module.
 gotEntryGlobal, gotInfoGlobal :: String

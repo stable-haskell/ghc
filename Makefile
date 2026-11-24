@@ -7110,6 +7110,17 @@ check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, dif
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-nofib"
 
+.PHONY: check-adr0033-fastcc-s390x
+check-adr0033-fastcc-s390x: check-llvm-phase-b-build ## Build and run the ADR 0033 stock fastcc tail/GC/arity guarantees and s390x big-endian bitcode readiness check (-Wall -Werror)
+	@mkdir -p "$(BUILD_ROOT)/adr0033/obj" "$(BUILD_ROOT)/adr0033/bin"
+	@set -eu; \
+	timeout -k 10 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
+	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	  native-hs/llvm-bitcode/Adr0033FastccS390xCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/adr0033/obj" \
+	  -o "$(BUILD_ROOT)/adr0033/bin/adr0033-fastcc-s390x-check"; \
+	timeout -k 10 600 "$(BUILD_ROOT)/adr0033/bin/adr0033-fastcc-s390x-check"
+
 check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelope, driver pipeline, pure-JVM 207-boot jar, and JVM/CIL backend bridge suite (2,234 assertions)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \

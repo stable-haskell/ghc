@@ -51,12 +51,14 @@ import LlvmBitcodeWriter (encodeModule)
 import MstgLlvmMultiLink (LinkMember (..), enableThinLTO, sealLinkUnit)
 import MstgToLlvmBitcode
   ( InfoLayout (..)
-  , docInterfaceProtos
-  , lowerDocWithLayout
-  , lowerDocWithLayoutAndProtos
+  , docInterfaceProtosFor
+  , docSigMapFor
+  , lowerDocWithLayoutTarget
   , normalizeDocVersion
   , parseInfoLayout
+  , resolveTargetLayout
   , stripDeadMetadataBinds
+  , targetDataLayout
   )
 import qualified Data.Map.Strict as Map
 
@@ -87,6 +89,7 @@ data Opts = Opts
   , optThinLTO :: Bool
   , optOutDir :: Maybe FilePath
   , optObjDir :: Maybe FilePath
+  , optTarget :: Maybe String
   }
 
 defaultOpts :: Opts
@@ -104,6 +107,7 @@ defaultOpts = Opts
   , optThinLTO = False
   , optOutDir = Nothing
   , optObjDir = Nothing
+  , optTarget = Nothing
   }
 
 parseOpts :: [String] -> Either String Opts
@@ -126,6 +130,11 @@ parseOpts = go defaultOpts
       go opts { optOutDir = Just dir } rest
     go opts ("--obj-dir" : dir : rest) =
       go opts { optObjDir = Just dir } rest
+    go opts ("--target" : triple : rest) =
+      go opts { optTarget = Just triple } rest
+    go opts (flag : rest)
+      | "--target=" `isPrefixOf` flag =
+          go opts { optTarget = Just (drop (length "--target=") flag) } rest
     go opts ("-o" : out : rest) =
       go opts { optOutput = Just out } rest
     go opts ("--main" : name : rest) =
@@ -155,7 +164,7 @@ parseOpts = go defaultOpts
       | flag `elem` ["--from-jstg", "--from-jstg-mod", "-o", "--main"
                     , "--compile-obj", "--link-exe", "--clang-bin"
                     , "--info-layout", "--entry-module", "--out-dir"
-                    , "--obj-dir"] =
+                    , "--obj-dir", "--target"] =
           Left (flag ++ " needs an argument")
     go _ (flag : _) = Left ("unknown flag: " ++ flag)
 
@@ -165,12 +174,12 @@ usage msg = do
   hPutStrLn stderr (prog ++ ": " ++ msg)
   hPutStrLn stderr
     ("usage: " ++ prog ++ " --from-jstg IN.jstg.json -o OUT.bc [--main NAME]"
-      ++ " [--info-layout fat-slot|got]"
+      ++ " [--info-layout fat-slot|got] [--target TRIPLE]"
       ++ " [--compile-obj OUT.o] [--link-exe EXE] [--clang-bin CLANG]"
       ++ " [--hs-producer TOK... --]\n"
       ++ "   or: " ++ prog ++ " --from-jstg-mod NAME=PATH [--from-jstg-mod ...]"
       ++ " --entry-module MOD --out-dir DIR [--thinlto]"
-      ++ " [--info-layout got] [--obj-dir DIR] [--link-exe EXE]"
+      ++ " [--info-layout got] [--target TRIPLE] [--obj-dir DIR] [--link-exe EXE]"
       ++ " [--clang-bin CLANG]")
   exitWith (ExitFailure 2)
 
@@ -234,11 +243,62 @@ resolveInput opts = case optInput opts of
           pure jsonPath
     | otherwise -> usage "input must end in .jstg.json or .hs"
 
+-- | Extra @clang@ flags for an explicit cross target. The object
+-- step compiles @.bc@ for the requested triple; natively-linked
+-- executables stay on the host (cross linking needs a target
+-- sysroot, which this driver does not invent).
+targetArgs :: Opts -> [String]
+targetArgs opts = case optTarget opts of
+  Nothing -> []
+  Just triple -> ["--target=" ++ triple]
+
+-- | Resolve the module @(triple, datalayout)@: the host default
+-- without @--target@; otherwise the authoritative @clang
+-- --target=<triple>@ datalayout when the clang query succeeds, the
+-- explicit 'targetDataLayout' registry when it does not, and a loud
+-- refusal when neither supplies the triple (fail closed: no
+-- little-endian fallback for a big-endian target).
+resolveTarget :: Opts -> IO (String, String)
+resolveTarget opts = case optTarget opts of
+  Nothing -> either fail pure (resolveTargetLayout Nothing)
+  Just triple -> do
+    queried <- queryClangLayout (optClangBin opts) triple
+    case queried of
+      Just resolved -> pure resolved
+      Nothing -> either fail pure (targetDataLayout triple)
+
+-- | Query @clang --target=<triple> -S -emit-llvm@ for the
+-- authoritative @(triple, datalayout)@, exactly as
+-- 'LlvmBitcodeDriver' queries the host layout. 'Nothing' when clang
+-- fails or its output does not parse (the registry is tried next).
+queryClangLayout :: FilePath -> String -> IO (Maybe (String, String))
+queryClangLayout clang triple = do
+  (code, out, _err) <- readProcessWithExitCode clang
+    ["--target=" ++ triple, "-S", "-emit-llvm", "-o", "-", "-x", "c", "/dev/null"] ""
+  case code of
+    ExitSuccess -> pure (parseTarget out)
+    _ -> pure Nothing
+  where
+    parseTarget text = do
+      layout <- findValue "target datalayout = \"" text
+      name <- findValue "target triple = \"" text
+      pure (name, layout)
+    findValue prefix text = case
+      [value | line <- lines text, Just value <- [stripPrefixLine prefix line]] of
+      (value : _) -> Just value
+      [] -> Nothing
+    stripPrefixLine prefix line = case splitAt (length prefix) line of
+      (pre, rest)
+        | pre == prefix -> case reverse rest of
+            ('"' : revValue) -> Just (reverse revValue)
+            _ -> Nothing
+        | otherwise -> Nothing
+
 compileObj :: Opts -> FilePath -> FilePath -> IO ()
 compileObj opts bcPath objPath = do
   (code, _out, err) <-
     readProcessWithExitCode (optClangBin opts)
-      ["-O2", "-c", bcPath, "-o", objPath] ""
+      (["-O2", "-c", bcPath, "-o", objPath] ++ targetArgs opts) ""
   case code of
     ExitSuccess -> pure ()
     ExitFailure n ->
@@ -249,7 +309,7 @@ linkExe opts inputs exePath = do
   let lto = ["-flto=thin" | optThinLTO opts]
   (code, _out, err) <-
     readProcessWithExitCode (optClangBin opts)
-      (["-O2"] ++ lto ++ ["-Wl,-dead_strip"] ++ inputs ++ ["-o", exePath]) ""
+      (["-O2"] ++ lto ++ targetArgs opts ++ ["-Wl,-dead_strip"] ++ inputs ++ ["-o", exePath]) ""
   case code of
     ExitSuccess -> pure ()
     ExitFailure n ->
@@ -270,10 +330,13 @@ compileMulti opts = do
   -- 'Typeable' metadata would otherwise chase refused external
   -- identifiers; drop the unreferenced metadata unit-wide while
   -- keeping genuinely unused exports.
+  target <- resolveTarget opts
   let docs = stripDeadMetadataBinds rawDocs
-  ifaces <- mapM collectIface (zip (map fst (optMods opts)) docs)
+  ifaces <- mapM (collectIface target) (zip (map fst (optMods opts)) docs)
+  sigmaps <- mapM (collectSigMap target) (zip (map fst (optMods opts)) docs)
   let unionAll = Map.unionsWith keepFirst ifaces
-  lowered <- mapM (lowerOne unionAll) (zip (map fst (optMods opts)) docs)
+      unionSig = Map.unionsWith keepFirst sigmaps
+  lowered <- mapM (lowerOne target unionAll unionSig) (zip (map fst (optMods opts)) docs)
   sealed <- case sealLinkUnit (optEntry opts) lowered of
     Left err -> fail ("link-unit sealing failed: " ++ err)
     Right sealed -> pure sealed
@@ -282,15 +345,19 @@ compileMulti opts = do
   mapM (writeMember outDir) withLTO
   where
     keepFirst first _second = first
-    collectIface (name, doc) = case docInterfaceProtos doc of
+    collectIface target (name, doc) = case docInterfaceProtosFor target doc of
       Left err -> fail ("interface collection failed for " ++ name
         ++ ": " ++ err)
       Right iface -> pure iface
-    lowerOne unionAll (name, doc) = do
+    collectSigMap target (name, doc) = case docSigMapFor target doc of
+      Left err -> fail ("signature collection failed for " ++ name
+        ++ ": " ++ err)
+      Right sigmap -> pure sigmap
+    lowerOne target unionAll unionSig (name, doc) = do
       let mainOverride =
             if name == optEntry opts then optMain opts else Nothing
-      modul <- case lowerDocWithLayoutAndProtos
-                      (optInfoLayout opts) mainOverride unionAll doc of
+      modul <- case lowerDocWithLayoutTarget
+                      (optInfoLayout opts) mainOverride target unionAll unionSig doc of
         Left err -> fail ("lowering failed for " ++ name ++ ": " ++ err)
         Right modul -> pure modul
       pure (LinkMember name modul)
@@ -335,7 +402,9 @@ runSingle opts = do
     Just path -> pure path
   inputPath <- resolveInput opts
   doc <- readDocFile inputPath
-  modul <- case lowerDocWithLayout (optInfoLayout opts) (optMain opts) doc of
+  target <- resolveTarget opts
+  modul <- case lowerDocWithLayoutTarget
+                  (optInfoLayout opts) (optMain opts) target Map.empty Map.empty doc of
     Left err -> fail ("lowering failed: " ++ err)
     Right modul -> pure modul
   createDirectoryIfMissing True (takeDirectory outPath)
