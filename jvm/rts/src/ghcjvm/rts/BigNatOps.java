@@ -242,22 +242,32 @@ public final class BigNatOps {
   }
 
   /**
-   * W11-2 (W28E-S2B: named {@code DEC_PAIRS}): ASCII digit pairs {@code
-   * 00..99} (200 bytes) for branch-free two-digits-at-a-time decimal
-   * formatting without {@code Long.toString}. Every 19-digit base-{@code
-   * 10^19} chunk writer ({@link #write19} below, used by {@link
-   * #decimalBytesBase} and hence {@link #integerToStringBytes} and {@link
-   * #decimalStringFromMag}) consumes two digits per unsigned {@code / 100}
-   * step by indexing this table, handling both fixed-width 19-digit
-   * middle/low chunks and the variable-width leading chunk with
-   * byte-identical output to the old one-digit-per-division loops.
+   * W34AY: ASCII digit quads {@code 0000..9999} packed four-per-{@code int}
+   * (big-endian byte order: {@code (c0 << 24) | (c1 << 16) | (c2 << 8) | c3})
+   * for four-digits-per-table-load decimal formatting. Every 19-digit
+   * base-{@code 10^19} chunk splits into a 3-digit head ({@code v /
+   * 10^16}) plus four quads, so {@link #write19} executes five unsigned
+   * divisions per chunk (each remainder via one multiply-subtract, never a
+   * second division) instead of nine {@code / 100} divisions plus nine
+   * {@code % 100} remainders. Output is byte-identical to the pair table.
    */
-  private static final byte[] DEC_PAIRS = new byte[200];
+  private static final int[] DEC_QUADS = new int[10000];
   static {
-    for (int i = 0; i < 100; i++) {
-      DEC_PAIRS[2 * i] = (byte) ('0' + i / 10);
-      DEC_PAIRS[2 * i + 1] = (byte) ('0' + i % 10);
+    for (int i = 0; i < 10000; i++) {
+      DEC_QUADS[i] = (('0' + i / 1000) << 24)
+          | ((('0' + (i / 100) % 10)) << 16)
+          | ((('0' + (i / 10) % 10)) << 8)
+          | ('0' + i % 10);
     }
+  }
+
+  /** W34AY: emit one {@link #DEC_QUADS} quad (exactly 4 digits) at {@code buf[off]}. */
+  private static void putQuad(byte[] buf, int off, int q) {
+    int p = DEC_QUADS[q];
+    buf[off] = (byte) (p >>> 24);
+    buf[off + 1] = (byte) (p >>> 16);
+    buf[off + 2] = (byte) (p >>> 8);
+    buf[off + 3] = (byte) p;
   }
 
   // ---------------- W28F-3F counted Integer recurrence loop runner -------
@@ -297,8 +307,10 @@ public final class BigNatOps {
   // `long[]`/`int[]` arrays (never `Closure`/`Con` references), so it
   // retains zero GC roots across calls (INV-HEAP-002). The hot legs
   // (`FROM_W`, `ADD`/`SUB`, 1x1 and small schoolbook `MUL`, the `O(1)`
-  // `MOD` fast path) allocate nothing per round; only rare limb growth
-  // and huge (`>= 32x32`) `BigInteger` fallbacks allocate.
+  // `MOD` fast path, and every pure-limb `DIV`/`QUOT`/`REM` shape, which
+  // publishes into the owned destination bank over the scratch Knuth
+  // workspace) allocate nothing per round; only rare limb growth and
+  // huge (`>= 32x32`) `BigInteger` fallbacks allocate.
 
   /** `cmpOp`: exit when {@code r >= limit}. */
   public static final int COUNTED_CMP_GE = 1;
@@ -1021,6 +1033,37 @@ public final class BigNatOps {
     final long[] w = new long[64];
     final long[] mulTmp = new long[128];
     /**
+     * W34AY: in-place Knuth division workspace for {@link
+     * #countedDivPure}: the normalized divisor ({@code knV}), normalized
+     * dividend ({@code knU}), quotient digits ({@code knQ}), and
+     * multiply-subtract product ({@code knP}) ride owned banks sized to
+     * the widest shape seen on this scratch, so every counted-loop
+     * division publishes its quotient/remainder directly into the owned
+     * destination register bank with zero {@code long[]} allocation per
+     * round (growth only, amortized across loop entries).
+     */
+    long[] knV = new long[8];
+    long[] knU = new long[16];
+    long[] knQ = new long[8];
+    long[] knP = new long[9];
+
+    /** W34AY: grow the Knuth workspace to {@code vn}/{@code un} (see above). */
+    void ensureKnuth(int vn, int un) {
+      if (knV.length < vn) {
+        knV = new long[Math.max(vn, knV.length * 2)];
+      }
+      if (knU.length < un + 1) {
+        knU = new long[Math.max(un + 1, knU.length * 2)];
+      }
+      int qn = un - vn + 1;
+      if (knQ.length < qn) {
+        knQ = new long[Math.max(qn, knQ.length * 2)];
+      }
+      if (knP.length < vn + 1) {
+        knP = new long[Math.max(vn + 1, knP.length * 2)];
+      }
+    }
+    /**
      * W35B: native-repr ({@link BigInteger}) view cache over the limb
      * registers. {@code bigs[k]} is the value of register {@code k} iff
      * {@code bigStamp[k] == regStamp[k]}; every limb-register write bumps
@@ -1601,9 +1644,10 @@ public final class BigNatOps {
     }
     // W34AU-fix: multi-limb counted divisions that miss the small fast
     // paths above (2+-limb QUOT/REM, MOD with a >= b, wide accumulator
-    // reductions) ride the pure-limb quotRemMag (quot128/divSameLen/
-    // Knuth-D, zero BigInteger conversions) via the outlined helper
-    // below instead of the BigInteger divide. Truncating QUOT/REM follow
+    // reductions) ride the pure-limb in-place engine (quot128/divSameLen/
+    // Knuth-D over the LoopScratch workspace, zero allocation and zero
+    // BigInteger conversions) via the outlined helper below instead of
+    // the BigInteger divide. Truncating QUOT/REM follow
     // from magnitudes plus the operand signs exactly; flooring MOD
     // matches the remainder exactly when both operands are positive
     // (every other sign combination keeps the BigInteger floor path).
@@ -1622,35 +1666,163 @@ public final class BigNatOps {
 
   /**
    * Outlined pure-limb leg of {@link #countedDivSlow}: magnitudes through
-   * {@link #quotRemMag} with sign fixup (see the caller for the exactness
-   * contract). Small enough to inline back at C2's discretion.
+   * the {@code quot128} scan (single-limb divisor), {@link #divSameLenInto}
+   * (equal lengths), or base-{@code 2^64} Knuth D (see the caller for the
+   * exactness contract), publishing the quotient/remainder directly into
+   * the owned destination register bank.
+   *
+   * <p>W34AY: zero {@code long[]} allocation per round (the only
+   * allocation in this file's counted-loop division): inputs are
+   * snapshotted before growth (growth replaces, never mutates, so
+   * pre-growth views stay valid exactly like {@link #addCountedMag}),
+   * the Knuth normalized images and quotient digits ride the {@link
+   * LoopScratch} workspace ({@code knV}/{@code knU}/{@code knQ}/{@code
+   * knP}), and every result lands in {@code s.limbs[dst]} via {@link
+   * #ensureCountedCap}. Small enough to inline back at C2's discretion;
+   * the three shape legs below stay under the inline budget likewise.
    */
   private static long countedDivPure(LoopScratch s, int dst, int a, int b, int which) {
-    long[][] qr = quotRemMag(s.limbs[a], s.len[a], s.limbs[b], s.len[b]);
-    long[] mag = which == COUNTED_OP_INT_QUOT ? qr[0] : qr[1];
-    if (mag.length == 0) {
+    long[] ua = s.limbs[a];
+    int la = s.len[a];
+    long[] vb = s.limbs[b];
+    int lb = s.len[b];
+    int sa = s.sign[a];
+    int sb = s.sign[b];
+    touchCounted(s, dst);
+    if (la == 0) {
       zeroCountedReg(s, dst);
       return 16L;
     }
-    setCountedMag(s, dst, mag,
-        which == COUNTED_OP_INT_QUOT ? s.sign[a] * s.sign[b] : s.sign[a]);
+    if (lb == 1) {
+      return pureDivWordInto(s, dst, ua, la, vb[0], sa, sb, which);
+    }
+    if (la == lb) {
+      return pureDivSameLenInto(s, dst, ua, vb, la, sa, sb, which);
+    }
+    return pureDivKnuthInto(s, dst, ua, la, vb, lb, sa, sb, which);
+  }
+
+  /**
+   * W34AY: single-limb-divisor leg of {@link #countedDivPure}. The {@link
+   * #quot128} scan writes quotient digits straight into the owned
+   * destination bank (same-index read-before-write, so {@code dst == a}
+   * is sound); the remainder leg folds the scalar remainder out of the
+   * same scan. Zero allocation.
+   */
+  private static long pureDivWordInto(LoopScratch s, int dst, long[] ua, int la,
+      long d, int sa, int sb, int which) {
+    if (which == COUNTED_OP_INT_QUOT) {
+      ensureCountedCap(s, dst, la);
+      long[] dd = s.limbs[dst];
+      long rem = 0L;
+      for (int i = la - 1; i >= 0; i--) {
+        long qi = quot128(rem, ua[i], d);
+        dd[i] = qi;
+        rem = ua[i] - qi * d;
+      }
+      int n = la;
+      while (n > 0 && dd[n - 1] == 0L) {
+        n--;
+      }
+      s.len[dst] = n;
+      s.sign[dst] = n == 0 ? 0 : sa * sb;
+      return 16L;
+    }
+    long rem = 0L;
+    for (int i = la - 1; i >= 0; i--) {
+      rem = ua[i] - quot128(rem, ua[i], d) * d;
+    }
+    if (rem == 0L) {
+      zeroCountedReg(s, dst);
+      return 16L;
+    }
+    ensureCountedCap(s, dst, 1);
+    s.limbs[dst][0] = rem;
+    s.len[dst] = 1;
+    s.sign[dst] = sa;
     return 16L;
   }
 
   /**
-   * Install a freshly allocated canonical magnitude as a scratch register
-   * (see {@link #countedDivSlow}): the caller hands over exclusive
-   * ownership (every {@link #quotRemMag} result backing is freshly
-   * allocated), so no copy is needed. Bumps the stamp (invalidating any
-   * cached native repr exactly like {@link #touchCounted}) and drops a
-   * stale borrowed alias without copying.
+   * W34AY: equal-length leg of {@link #countedDivPure}. The quotient is a
+   * single unsigned word ({@link #divSameLenInto} with the scratch product
+   * bank as the throwaway remainder); the remainder publishes {@link
+   * #divSameLenInto} straight into the owned destination bank. Zero
+   * allocation.
    */
-  private static void setCountedMag(LoopScratch s, int dst, long[] mag, int sign) {
-    s.regStamp[dst]++;
-    s.borrowed[dst] = false;
-    s.limbs[dst] = mag;
-    s.len[dst] = mag.length;
-    s.sign[dst] = sign;
+  private static long pureDivSameLenInto(LoopScratch s, int dst, long[] ua, long[] vb,
+      int n, int sa, int sb, int which) {
+    if (which == COUNTED_OP_INT_QUOT) {
+      s.ensureKnuth(n, n);
+      long q0 = divSameLenInto(ua, vb, n, s.knP);
+      if (q0 == 0L) {
+        zeroCountedReg(s, dst);
+        return 16L;
+      }
+      ensureCountedCap(s, dst, 1);
+      s.limbs[dst][0] = q0;
+      s.len[dst] = 1;
+      s.sign[dst] = sa * sb;
+      return 16L;
+    }
+    ensureCountedCap(s, dst, n);
+    divSameLenInto(ua, vb, n, s.limbs[dst]);
+    long[] dd = s.limbs[dst];
+    int rEff = n;
+    while (rEff > 0 && dd[rEff - 1] == 0L) {
+      rEff--;
+    }
+    s.len[dst] = rEff;
+    s.sign[dst] = rEff == 0 ? 0 : sa;
+    return 16L;
+  }
+
+  /**
+   * W34AY: general Knuth leg of {@link #countedDivPure} for {@code la >
+   * lb >= 2}. Normalization, the D3/D4 estimate loop, and the
+   * multiply-subtract/add-back ride the {@link LoopScratch} workspace;
+   * the quotient copies out of {@code knQ} (or the remainder
+   * denormalizes out of {@code knU}) directly into the owned destination
+   * bank. Bit-identical to {@link #quotRemKnuth64On} digit for digit (same
+   * {@code knuthNormalize}/{@code knuthEstimateStep}/{@code
+   * knuthDenormalize} steps in the same order). Zero allocation.
+   */
+  private static long pureDivKnuthInto(LoopScratch s, int dst, long[] ua, int la,
+      long[] vb, int lb, int sa, int sb, int which) {
+    s.ensureKnuth(lb, la);
+    long[] vn2 = s.knV;
+    long[] un2 = s.knU;
+    long[] q = s.knQ;
+    int shift = knuthNormalize(ua, la, vb, lb, vn2, un2);
+    long vTop = vn2[lb - 1];
+    long vNm2 = vn2[lb - 2];
+    int m = la - lb;
+    for (int j = m; j >= 0; j--) {
+      q[j] = knuthEstimateStep(un2, j, lb, vn2, vTop, vNm2, s.knP);
+    }
+    if (which == COUNTED_OP_INT_QUOT) {
+      int qn = m + 1;
+      while (qn > 0 && q[qn - 1] == 0L) {
+        qn--;
+      }
+      if (qn == 0) {
+        zeroCountedReg(s, dst);
+        return 16L;
+      }
+      ensureCountedCap(s, dst, qn);
+      long[] dd = s.limbs[dst];
+      for (int i = 0; i < qn; i++) {
+        dd[i] = q[i];
+      }
+      s.len[dst] = qn;
+      s.sign[dst] = sa * sb;
+      return 16L;
+    }
+    ensureCountedCap(s, dst, lb);
+    int rn = knuthDenormalize(un2, shift, lb, s.limbs[dst]);
+    s.len[dst] = rn;
+    s.sign[dst] = rn == 0 ? 0 : sa;
+    return 16L;
   }
 
   /** True when the scratch value fits a signed 64-bit `long`. */
@@ -11833,15 +12005,31 @@ public final class BigNatOps {
     return out;
   }
 
-  /** Write exactly 19 decimal digits of {@code v} ({@code v < 10^19}) via {@link #DEC_PAIRS}. */
+  /**
+   * Write exactly 19 decimal digits of {@code v} ({@code v < 10^19}) via
+   * {@link #DEC_QUADS}. W34AY: the chunk splits into a 3-digit head plus
+   * four quads, so five unsigned divisions (each remainder via one
+   * multiply-subtract) replace nine {@code / 100} divisions plus nine
+   * {@code % 100} remainders; four digits emit per table load. Callers
+   * hold {@code v < 10^19} (every chunk is a {@code divQuot1e19}
+   * remainder), so the head is below 1000 and every quad below 10000.
+   */
   private static void write19(byte[] buf, int off, long v) {
-    for (int i = 18; i >= 1; i -= 2) {
-      int pair = (int) Long.remainderUnsigned(v, 100L);
-      v = Long.divideUnsigned(v, 100L);
-      buf[off + i - 1] = DEC_PAIRS[2 * pair];
-      buf[off + i] = DEC_PAIRS[2 * pair + 1];
-    }
-    buf[off] = (byte) ('0' + (int) v);
+    long qHi = Long.divideUnsigned(v, 10000000000000000L);
+    long r = v - qHi * 10000000000000000L;
+    buf[off] = (byte) ('0' + (int) (qHi / 100));
+    buf[off + 1] = (byte) ('0' + (int) ((qHi / 10) % 10));
+    buf[off + 2] = (byte) ('0' + (int) (qHi % 10));
+    long q0 = Long.divideUnsigned(r, 10000L);
+    long r0 = r - q0 * 10000L;
+    long q1 = Long.divideUnsigned(q0, 10000L);
+    long r1 = q0 - q1 * 10000L;
+    long q2 = Long.divideUnsigned(q1, 10000L);
+    long r2 = q1 - q2 * 10000L;
+    putQuad(buf, off + 3, (int) q2);
+    putQuad(buf, off + 7, (int) r2);
+    putQuad(buf, off + 11, (int) r1);
+    putQuad(buf, off + 15, (int) r0);
   }
 
   /**
@@ -11912,14 +12100,41 @@ public final class BigNatOps {
    * top. Callers hold {@code top >= 2} with {@code w[top - 1] != 0}, so
    * {@code w >= 2^64 > 10^19}, {@code q0 >= 1}, and the second chunk is
    * never a spurious leading zero.
+   *
+   * <p>W34AY: the limb loop is two-way unrolled (four {@link #divQuot1e19}
+   * calls per iteration, remainders in locals instead of a per-pass {@code
+   * new long[2]}), halving loop/branch/bounds overhead and widening the
+   * compiler's scheduling window over consecutive divide steps.
    */
   static int divPass2Chunks(long[] w, int top, long[] chunks, int nc) {
-    long[] rems = new long[2];
-    for (int i = top - 1; i >= 0; i--) {
-      divPass2Step(w, i, rems);
+    long r0 = 0L;
+    long r1 = 0L;
+    int i = top - 1;
+    int stop = (top & 1) == 0 ? -1 : 0;
+    for (; i > stop; i -= 2) {
+      long limbA = w[i];
+      long q0a = divQuot1e19(r0, limbA);
+      r0 = limbA - q0a * DEC_CHUNK;
+      long q1a = divQuot1e19(r1, q0a);
+      r1 = q0a - q1a * DEC_CHUNK;
+      w[i] = q1a;
+      long limbB = w[i - 1];
+      long q0b = divQuot1e19(r0, limbB);
+      r0 = limbB - q0b * DEC_CHUNK;
+      long q1b = divQuot1e19(r1, q0b);
+      r1 = q0b - q1b * DEC_CHUNK;
+      w[i - 1] = q1b;
     }
-    chunks[nc] = rems[0];
-    chunks[nc + 1] = rems[1];
+    for (; i >= 0; i--) {
+      long limb = w[i];
+      long q0 = divQuot1e19(r0, limb);
+      r0 = limb - q0 * DEC_CHUNK;
+      long q1 = divQuot1e19(r1, q0);
+      r1 = q0 - q1 * DEC_CHUNK;
+      w[i] = q1;
+    }
+    chunks[nc] = r0;
+    chunks[nc + 1] = r1;
     while (top > 0 && w[top - 1] == 0L) {
       top--;
     }
@@ -11927,30 +12142,11 @@ public final class BigNatOps {
   }
 
   /**
-   * W34AT: single-limb slice of {@link #divPass2Chunks} (deliberately under
-   * {@code 120B} of bytecode): one in-place two-chunk divide step over
-   * {@code w[i]} with the running remainders carried in {@code rems[0..1]}.
-   * Outlined so the per-limb work (two {@code divQuot1e19} calls) compiles
-   * to top-tier native code on invocation count: one 65-limb show runs it
-   * ~650 times, so a handful of warmup shows clear the C2/Graal thresholds
-   * even without {@code -XX:AOTCache} (eliminating the per-limb
-   * interpreter transitions of the inline loop).
-   */
-  private static void divPass2Step(long[] w, int i, long[] rems) {
-    long limb = w[i];
-    long q0 = divQuot1e19(rems[0], limb);
-    rems[0] = limb - q0 * DEC_CHUNK;
-    long q1 = divQuot1e19(rems[1], q0);
-    rems[1] = q0 - q1 * DEC_CHUNK;
-    w[i] = q1;
-  }
-
-  /**
    * W35B: `<= 8`-limb decimal rendering (the `integer-divmod` 256-bit and
    * small-`show` shapes): repeated in-place division by `10^19` over a
    * stack-sized copy with one `Long.divideUnsigned` step per limb (the
    * `hi == 0` leg of `divQuot1e19`), each 19-digit remainder formatted
-   * backwards with the precomputed `DEC_PAIRS` two-digit table. No chunk
+   * backwards with the precomputed `DEC_QUADS` four-digit table. No chunk
    * vector, no divide-and-conquer scaffolding: the only allocations are
    * the work copy and the exact-size output.
    */
@@ -11997,7 +12193,7 @@ public final class BigNatOps {
    * W11-2 base case (W28F: the only limb-direct decimal engine for
    * {@code 1..256} limbs): repeated in-place division by {@code 10^19}
    * ({@link #divQuot1e19}) over a single {@code long[]} copy, each
-   * 19-digit remainder chunk formatted backwards with {@link #DEC_PAIRS}
+   * 19-digit remainder chunk formatted backwards with {@link #DEC_QUADS}
    * directly into a pre-sized ASCII buffer (no {@code Long.toString},
    * {@code StringBuilder}, or reversal allocs). Two allocations total
    * (the work copy plus the {@code 19}-digit chunk vector) besides the
@@ -12013,7 +12209,7 @@ public final class BigNatOps {
       return new byte[]{(byte) '0'};
     }
     // W35B: `<= 8` limbs render on the dedicated tiny path (single
-    // `divideUnsigned` per limb, `DEC_PAIRS` formatting, no chunk vector).
+    // `divideUnsigned` per limb, `DEC_QUADS` formatting, no chunk vector).
     if (eff <= 8) {
       return decimalBytesTiny(mag, eff);
     }

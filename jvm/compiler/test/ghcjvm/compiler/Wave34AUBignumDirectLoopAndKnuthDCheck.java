@@ -897,7 +897,8 @@ public final class Wave34AUBignumDirectLoopAndKnuthDCheck {
     String[] hot = {
       "quotRemKnuth64", "quotRemKnuth64On", "knuthStep64",
       "execCountedBody", "execModMacA", "execModMacB", "execModMacC",
-      "matchModMacBody", "matchModMacC", "setCountedMag", "countedDivPure",
+      "matchModMacBody", "matchModMacC", "pureDivWordInto", "pureDivSameLenInto",
+      "pureDivKnuthInto", "countedDivPure",
       "countedSpecializedShape", "countedDiv", "countedDivSlow",
       "execCountedQuads", "stepCountedRound"};
     for (String m : hot) {
