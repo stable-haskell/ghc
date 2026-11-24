@@ -155,6 +155,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/StableTable",
       "ghcjvm/rts/StablePtrOps",
       "ghcjvm/rts/StablePtrCells",
+      "ghcjvm/rts/ForeignPtrOps",
       "ghcjvm/rts/ThreadId",
       "ghcjvm/rts/ThreadOps",
       "ghcjvm/rts/ThreadLabelOps",

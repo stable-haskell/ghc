@@ -159,6 +159,15 @@ public final class ConcSyncIntrinsic {
     if (TimeoutIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
       return true;
     }
+    // Wave 34AX: the ForeignPtr concurrent-finalizer install and the IORef
+    // strict-modify lanes share the same single call site and gate on their
+    // own modules/shapes.
+    if (ForeignPtrIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
+      return true;
+    }
+    if (MutVarIntrinsic.emitFastPathIfApplicable(cg, fn, cl, m)) {
+      return true;
+    }
     final Jstg.Doc doc;
     final ClassDesc thisClass;
     try {

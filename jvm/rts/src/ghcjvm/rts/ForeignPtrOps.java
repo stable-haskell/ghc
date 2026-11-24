@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+/**
+ * JVM-native fast path for {@code ghc-internal:GHC.Internal.ForeignPtr} Haskell-finalizer
+ * plumbing (WO-W34AX): the {@code $waddForeignPtrConcFinalizer} worker installs the finalizer
+ * list through a lazy {@code atomicModifyMutVar2#} (selector thunk plus result pair per call)
+ * even though the update function is total on the shapes that reach it. This lane performs the
+ * same update with one raw CAS — no selector, no pair — and the same {@code mkWeak#} claim,
+ * preserving the exact {@code ForeignPtrContents} representation, LIFO order, mixing refusal,
+ * and drain-once idempotence. Any shape doubt falls back to the unmodified worker body.
+ *
+ * <p>Shape contract (mirrors the pinned {@code $waddForeignPtrConcFinalizer} case tree):
+ * contents must be a {@code PlainForeignPtr} (keyed on its own {@link MutVar}) or a {@code
+ * MallocPtr} (keyed on its non-cell field) constructor; the cell must already hold a {@code
+ * NoFinalizers} or {@code HaskellFinalizers} constructor (never a thunk, never {@code
+ * CFinalizers}, which the worker reports through {@code noMixingError}). The new list is
+ * fully built before the single CAS; a lost race falls back so the normal body runs its own
+ * retry loop (no duplicated spinning here).
+ */
+public final class ForeignPtrOps {
+  private ForeignPtrOps() {}
+
+  /** The worker body must run instead: caller falls through to the unmodified body. */
+  public static final int FALLBACK = -1;
+
+  private static final byte[] REPS_RR = new byte[] {Abi.REP_REF, Abi.REP_REF};
+
+  static final Info DRAIN_FUN =
+      Info.blockWithFormal(DrainCode.CODE, 0, Abi.FUNCTION, "<foreignptr-drain>", 0, 2, 3, 0, 0);
+  static final Info DRAIN_PAP_DESC = Pap.descriptor("<foreignptr-drain-pap>");
+
+  /**
+   * Fast {@code $waddForeignPtrConcFinalizer}: prepend {@code fin} to the finalizer list with
+   * one CAS and claim the drain weak. Returns the {@code mkWeak#} dispatcher status on
+   * success (registers match the normal path: {@code r[0]} holds the new weak); {@link
+   * #FALLBACK} with registers untouched on any shape doubt or lost race.
+   */
+  public static int addConcFinalizer(
+      Fiber f,
+      Object contentsOrFp,
+      Object fin,
+      Info fpInfo,
+      Info plainInfo,
+      Info mallocInfo,
+      Info haskInfo,
+      Info noFinInfo,
+      Info cFinInfo,
+      Info consInfo,
+      Object nilStatic,
+      Object unitStatic,
+      Object noFinStatic) {
+    if (f == null
+        || contentsOrFp == null
+        || fin == null
+        || fpInfo == null
+        || plainInfo == null
+        || mallocInfo == null
+        || haskInfo == null
+        || noFinInfo == null
+        || cFinInfo == null
+        || consInfo == null
+        || nilStatic == null
+        || unitStatic == null
+        || noFinStatic == null) {
+      return FALLBACK;
+    }
+    // Cold shape work lives out of line (Wave 29Y cold-outline precedent) so this entry
+    // stays under C2's FreqInlineSize at its single call site.
+    Object[] cell = resolveCell(contentsOrFp, fpInfo, plainInfo, mallocInfo);
+    if (cell == null) {
+      return FALLBACK;
+    }
+    MutVar mv = (MutVar) cell[0];
+    Object key = cell[1];
+    Object cur = mv.read();
+    Con oldList = resolveOldList(cur, noFinInfo, haskInfo, nilStatic);
+    if (oldList == null) {
+      return FALLBACK;
+    }
+    // Fully built before the single CAS: after it commits, nothing below may fail.
+    Con newList = new Con.R2(consInfo, fin, oldList);
+    Con newVal = new Con.R1(haskInfo, newList);
+    DrainEnv env =
+        new DrainEnv(haskInfo, noFinInfo, cFinInfo, nilStatic, unitStatic, noFinStatic);
+    Pap drain;
+    try {
+      drain = Pap.ofR2(DRAIN_PAP_DESC, DRAIN_FUN, env, mv, REPS_RR, 1);
+    } catch (RuntimeException refused) {
+      return FALLBACK;
+    }
+    if (!mv.cas(cur, newVal)) {
+      return FALLBACK;
+    }
+    int st = Weak.mk(f, key, unitStatic, drain);
+    if (st == Abi.RETURN) {
+      chargeInstall(f, haskInfo, consInfo);
+    }
+    return st;
+  }
+
+  /**
+   * Cold cell resolution (Wave 34AX): wrapper/contents shape walk. Answers {@code {mv, key}}
+   * or null when the worker body must run instead. Out of line so {@link #addConcFinalizer}
+   * keeps its inline budget.
+   */
+  private static Object[] resolveCell(
+      Object contentsOrFp, Info fpInfo, Info plainInfo, Info mallocInfo) {
+    if (!(contentsOrFp instanceof Con fpCon)) {
+      // Unevaluated value: the worker body forces it first. Stay out of the way.
+      return null;
+    }
+    Con cc = fpCon;
+    if (cc.info == fpInfo) {
+      // Wrapper entry (the full ForeignPtr): find the contents constructor field.
+      Con found = null;
+      if (cc instanceof Con.R1 r1 && isContents(r1.r0, plainInfo, mallocInfo)) {
+        found = (Con) r1.r0;
+      } else if (cc instanceof Con.R2 r2) {
+        if (isContents(r2.r0, plainInfo, mallocInfo) && !isContents(r2.r1, plainInfo, mallocInfo)) {
+          found = (Con) r2.r0;
+        } else if (isContents(r2.r1, plainInfo, mallocInfo)
+            && !isContents(r2.r0, plainInfo, mallocInfo)) {
+          found = (Con) r2.r1;
+        }
+      } else if (cc instanceof Con.ConN cn) {
+        for (int i = 0, n = cn.refCount(); i < n; i++) {
+          if (isContents(cn.r(i), plainInfo, mallocInfo)) {
+            if (found != null) {
+              return null;
+            }
+            found = (Con) cn.r(i);
+          }
+        }
+      }
+      if (found == null) {
+        return null;
+      }
+      cc = found;
+    }
+    MutVar mv;
+    Object key;
+    if (cc.info == plainInfo) {
+      mv = singleMutVarCell(cc);
+      if (mv == null) {
+        return null;
+      }
+      key = mv;
+    } else if (cc.info == mallocInfo) {
+      mv = singleMutVarCell(cc);
+      if (mv == null) {
+        return null;
+      }
+      key = nonCellField(cc, mv);
+      if (key == null) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    return new Object[] {mv, key};
+  }
+
+  /**
+   * Cold list resolution (Wave 34AX): maps the cell contents to the finalizer list to extend.
+   * Answers the list or null when the worker body must run instead (unevaluated cell, lazy
+   * spine, or {@code CFinalizers}, where the worker raises {@code noMixingError}).
+   */
+  private static Con resolveOldList(Object cur, Info noFinInfo, Info haskInfo, Object nilStatic) {
+    if (!(cur instanceof Con curCon)) {
+      // Unevaluated or foreign cell contents: the worker body evaluates first.
+      return null;
+    }
+    if (curCon.info == noFinInfo) {
+      return nilStatic instanceof Con nil ? nil : null;
+    }
+    if (curCon.info == haskInfo) {
+      Object oldList = singleRefField(curCon);
+      // A lazy spine from an older lazy install must be forced by the worker body.
+      return oldList instanceof Con list ? list : null;
+    }
+    // CFinalizers (the worker raises noMixingError) or anything else: decline.
+    return null;
+  }
+
+  /**
+   * Best-effort nursery charge mirroring the worker body (TimeoutOps precedent): two
+   * constructor words for the list cell plus the finalizer wrapper. Never fails the install.
+   */
+  private static void chargeInstall(Fiber f, Info haskInfo, Info consInfo) {
+    try {
+      int words =
+          HeapClosureOps.constructorSizeWords(haskInfo)
+              + HeapClosureOps.constructorSizeWords(consInfo);
+      AllocationCharge.chargeAfterSuccess(f, 8L * words);
+    } catch (RuntimeException ignored) {
+      // Best-effort only (synthetic test descriptors may refuse the size query).
+    }
+  }
+
+  /** Whether the value is a finalizer-contents constructor of either shape. */
+  private static boolean isContents(Object v, Info plainInfo, Info mallocInfo) {
+    return v instanceof Con cc && (cc.info == plainInfo || cc.info == mallocInfo);
+  }
+
+  /** The single {@link MutVar} reference field of a contents constructor, or null. */
+  private static MutVar singleMutVarCell(Con cc) {
+    if (cc instanceof Con.R1 r1) {
+      return r1.r0 instanceof MutVar mv ? mv : null;
+    }
+    if (cc instanceof Con.W1R1 w) {
+      return w.r0 instanceof MutVar mv ? mv : null;
+    }
+    if (cc instanceof Con.R2 r2) {
+      MutVar a = r2.r0 instanceof MutVar mv ? mv : null;
+      MutVar b = r2.r1 instanceof MutVar mv ? mv : null;
+      if (a != null && b == null) {
+        return a;
+      }
+      if (a == null && b != null) {
+        return b;
+      }
+      return null;
+    }
+    if (cc instanceof Con.ConN cn) {
+      MutVar found = null;
+      for (int i = 0, n = cn.refCount(); i < n; i++) {
+        if (cn.r(i) instanceof MutVar mv) {
+          if (found != null) {
+            return null;
+          }
+          found = mv;
+        }
+      }
+      return found;
+    }
+    return null;
+  }
+
+  /** The single reference field of a one-field constructor, or null. */
+  private static Object singleRefField(Con cc) {
+    if (cc instanceof Con.R1 r1) {
+      return r1.r0;
+    }
+    if (cc instanceof Con.ConN cn && cn.refCount() == 1) {
+      return cn.r(0);
+    }
+    return null;
+  }
+
+  /** The first reference field that is not the cell, or null when there is none. */
+  private static Object nonCellField(Con cc, MutVar cell) {
+    if (cc instanceof Con.R1 r1) {
+      return r1.r0 != cell ? r1.r0 : null;
+    }
+    if (cc instanceof Con.W1R1 w) {
+      return w.r0 != cell ? w.r0 : null;
+    }
+    if (cc instanceof Con.R2 r2) {
+      if (r2.r0 != cell) {
+        return r2.r0;
+      }
+      if (r2.r1 != cell) {
+        return r2.r1;
+      }
+      return null;
+    }
+    if (cc instanceof Con.ConN cn) {
+      for (int i = 0, n = cn.refCount(); i < n; i++) {
+        if (cn.r(i) != cell) {
+          return cn.r(i);
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Death-time environment captured by every fast-path drain action: the constructor
+   * identities plus the shared nullary values the drain case tree needs. A plain heap
+   * carrier, never exposed to Haskell code (only the drain reads it), so it is an
+   * administrative (non-semantic) root under INV-HEAP-002.
+   */
+  static final class DrainEnv {
+    final Info haskInfo;
+    final Info noFinInfo;
+    final Info cFinInfo;
+    final Object nilStatic;
+    final Object unitStatic;
+    final Object noFinStatic;
+
+    DrainEnv(
+        Info haskInfo,
+        Info noFinInfo,
+        Info cFinInfo,
+        Object nilStatic,
+        Object unitStatic,
+        Object noFinStatic) {
+      this.haskInfo = haskInfo;
+      this.noFinInfo = noFinInfo;
+      this.cFinInfo = cFinInfo;
+      this.nilStatic = nilStatic;
+      this.unitStatic = unitStatic;
+      this.noFinStatic = noFinStatic;
+    }
+  }
+
+  /**
+   * The fast-path weak-finalizer action (Wave 34AX): bit-for-bit the pinned {@code sat5} drain
+   * — atomically swap the cell back to {@code NoFinalizers} (whoever wins runs the list once;
+   * every loser is a clean no-op), then sequence {@code HaskellFinalizers} through the shared
+   * sequence loop, claim a {@code CFinalizers} weak exactly once, or stop on an empty cell.
+   * Entered once per weak death with {@code (env, mutvar)} captured; never entered, never
+   * resolved at install time.
+   */
+  static final class DrainCode extends Code {
+    static final DrainCode CODE = new DrainCode();
+
+    static final Info DRAIN =
+        Info.blockWithFormal(CODE, 0, Abi.FUNCTION, "<foreignptr-drain-run>", 0, 2, 3, 0, 0);
+    static final Info DRAIN_RESUME =
+        Info.block(CODE, 1, Abi.RETURN_POINT, "<foreignptr-drain-forced>", 0, 1, 0, 0);
+
+    private DrainCode() {}
+
+    @Override
+    public int run(int label, Fiber f) {
+      if (label == 1) {
+        f.popR(); // DRAIN_RESUME (continuations pop their own frame first)
+        Object forced = f.takeR(0);
+        Object envObj = f.popR();
+        if (!(envObj instanceof DrainEnv env)) {
+          return f.fault("foreignptr-drain: lost environment");
+        }
+        return drainCase(f, env, forced);
+      }
+      Object envObj = f.takeR(0);
+      Object bx = f.takeR(1);
+      if (!(envObj instanceof DrainEnv env)) {
+        return f.fault("foreignptr-drain: lost environment");
+      }
+      if (!(bx instanceof MutVar mv)) {
+        return f.fault("foreignptr-drain: cell is not a MutVar");
+      }
+      Object old = mv.getAndSet(env.noFinStatic);
+      Object u;
+      if (old instanceof Thunk t) {
+        u = t.unwrapWhnfOrNull();
+        if (u == null) {
+          // Unevaluated previous install (a lazy selector from the worker body or an
+          // application thunk): force it under the resume, exactly like the case tree.
+          if (!f.reserve(0, 2)) {
+            return f.reserveFailed();
+          }
+          f.pushR(env);
+          f.pushContinuation(DRAIN_RESUME);
+          f.r[0] = old;
+          return Abi.ENTER;
+        }
+      } else {
+        u = old;
+      }
+      return drainCase(f, env, u);
+    }
+
+    private static int drainCase(Fiber f, DrainEnv env, Object old) {
+      if (!(old instanceof Con oc)) {
+        return f.fault("foreignptr-drain: finalizers are not a constructor");
+      }
+      if (oc.info == env.noFinInfo) {
+        f.r[0] = env.unitStatic;
+        return Abi.RETURN;
+      }
+      if (oc.info == env.cFinInfo) {
+        Object w = singleWeakCell(oc);
+        if (w == null) {
+          return f.fault("foreignptr-drain: C finalizer has no weak");
+        }
+        int st = Weak.finalizeExplicit(f, w);
+        if (st != Abi.RETURN) {
+          return st;
+        }
+        if (f.w[0] == 1L) {
+          Object action = f.r[0];
+          return Apply.applyVoid(f, action);
+        }
+        f.r[0] = env.unitStatic;
+        return Abi.RETURN;
+      }
+      if (oc.info == env.haskInfo) {
+        Object list = singleRefField(oc);
+        if (list == null) {
+          return f.fault("foreignptr-drain: Haskell finalizers have no list");
+        }
+        if (!f.reserve(0, 2)) {
+          return f.reserveFailed();
+        }
+        // The shared values ride the explicit fiber stack below the sequence frames,
+        // so action entries cannot clobber them: [unit, nil].
+        f.pushR(env.unitStatic);
+        f.pushR(env.nilStatic);
+        f.r[0] = list;
+        return SeqCode.runEnter(f);
+      }
+      return f.fault("foreignptr-drain: unknown finalizer shape");
+    }
+
+    private static Object singleWeakCell(Con oc) {
+      if (oc instanceof Con.R1 r1) {
+        return r1.r0 instanceof Weak ? r1.r0 : null;
+      }
+      if (oc instanceof Con.ConN cn && cn.refCount() == 1) {
+        Object v = cn.r(0);
+        return v instanceof Weak ? v : null;
+      }
+      return null;
+    }
+
+    @Override
+    public Info info(int label) {
+      return label == 1 ? DRAIN_RESUME : DRAIN;
+    }
+  }
+
+  /**
+   * Shared Haskell-finalizer sequence loop (Wave 34AX): the compiled {@code
+   * addForeignPtrConcFinalizer2} recursion as explicit stack states. Label 0 enters with the
+   * list in {@code r[0]}; label 1 resumes with the tail on the fiber stack (pushed below the
+   * continuation, so the entered action cannot clobber it). Head-first LIFO order, one action
+   * per enter, no Java-stack growth; unwind drops the spilled values exactly like compiled
+   * spills. The shared {@code [unit, nil]} pair rides below every tail: the end test is
+   * reference identity against the linker's canonical empty list.
+   */
+  static final class SeqCode extends Code {
+    static final SeqCode CODE = new SeqCode();
+
+    static final Info SEQ_ENTER =
+        Info.block(CODE, 0, Abi.RETURN_POINT, "<foreignptr-seq>", 0, 1, 0, 0);
+    static final Info SEQ_RESUME =
+        Info.block(CODE, 1, Abi.RETURN_POINT, "<foreignptr-seq-next>", 0, 1, 0, 0);
+
+    private SeqCode() {}
+
+    static int runEnter(Fiber f) {
+      return CODE.run(0, f);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object list;
+      if (label == 1) {
+        f.popR(); // SEQ_RESUME (continuations pop their own frame first)
+        list = f.popR();
+      } else if (label == 0) {
+        list = f.takeR(0);
+      } else {
+        return f.fault("foreignptr-seq: bad resume label " + label);
+      }
+      return step(f, list);
+    }
+
+    private static int step(Fiber f, Object list) {
+      if (list instanceof Thunk) {
+        // Lazy spine: force it under the enter label, exactly like the compiled case.
+        if (!f.reserve(0, 2)) {
+          return f.reserveFailed();
+        }
+        f.pushR(list);
+        f.pushContinuation(SEQ_RESUME);
+        f.r[0] = list;
+        return Abi.ENTER;
+      }
+      if (!(list instanceof Con)) {
+        return f.fault("foreignptr-seq: finalizer spine is not a list");
+      }
+      // The canonical empty list sits below the pushed tails: pop it for the identity test.
+      Object nil = f.popR();
+      if (list == nil) {
+        Object unit = f.popR();
+        f.r[0] = unit;
+        return Abi.RETURN;
+      }
+      Object head;
+      Object tail;
+      if (list instanceof Con.R2 r2) {
+        head = r2.r0;
+        tail = r2.r1;
+      } else if (list instanceof Con.ConN cn && cn.refCount() == 2) {
+        head = cn.r(0);
+        tail = cn.r(1);
+      } else {
+        return f.fault("foreignptr-seq: finalizer spine cell is not a cons");
+      }
+      if (!f.reserve(0, 3)) {
+        return f.reserveFailed();
+      }
+      f.pushR(nil);
+      f.pushR(tail);
+      f.pushContinuation(SEQ_RESUME);
+      f.r[0] = head;
+      return Apply.applyVoid(f, head);
+    }
+
+    @Override
+    public Info info(int label) {
+      return label == 1 ? SEQ_RESUME : SEQ_ENTER;
+    }
+  }
+}
