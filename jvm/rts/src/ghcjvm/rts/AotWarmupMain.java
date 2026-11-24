@@ -187,8 +187,18 @@ public final class AotWarmupMain {
     ByteArray twoLimbC =
         BigNatOps.fromBigInteger(BigInteger.ONE.shiftLeft(100).add(BigInteger.valueOf(987654321L)));
     Con twoLimbIPC = new Con.R1(infoIP, twoLimbC);
+    // W34AT: zero-clone 1..5-limb divmod-lane training shapes: a 5-limb IP
+    // (2^300 + seed) and a 1-limb IP divisor for the 5/1 quot128 chain.
+    ByteArray fiveLimbs = BigNatOps.fromBigInteger(
+        BigInteger.ONE.shiftLeft(300).add(BigInteger.valueOf(987654321L)));
+    Con fiveLimbIP = new Con.R1(infoIP, fiveLimbs);
+    Con oneLimbIP = new Con.R1(infoIP,
+        BigNatOps.fromBigInteger(BigInteger.valueOf(1000000000000000003L)));
     if (BigNatOps.nLimbs(pool[0]) != 4 || BigNatOps.nLimbs(pool[1]) != 4
-        || BigNatOps.nLimbs(pool[2]) != 2 || BigNatOps.nLimbs(twoLimbC) != 2) {
+        || BigNatOps.nLimbs(pool[2]) != 2 || BigNatOps.nLimbs(twoLimbC) != 2
+        || BigNatOps.nLimbs(fiveLimbs) != 5
+        || BigNatOps.nLimbs(BigNatOps.fromBigInteger(
+            BigInteger.valueOf(1000000000000000003L))) != 1) {
       throw new IllegalStateException("warmup tiny-shape pool changed");
     }
     long checksum = 0;
@@ -503,6 +513,19 @@ public final class AotWarmupMain {
           throw new IllegalStateException("warmup integerDivModDirect mismatch at round " + i);
         }
         checksum += ((Con) qrD.r0).info.tag + ((Con) dmD.r1).info.tag * 3;
+        // W34AT: zero-clone 1..5-limb $jvmDirect divmod-lane training (past
+        // C2 with balanced equal/unequal small-wide shapes, so the Leyden
+        // AOTCache carries hot Tier-4 MDO profiles for
+        // quotRemTruncSmallDirect's single-compare/single-subtract and 5/1
+        // quot128 lanes plus the probe-first divMod reuse derivation).
+        // Every trip is quotRem-then-divMod on the same operands (the
+        // checkPair shape) with eager parity, including an opposite-sign
+        // pair for the flooring-adjust derivation.
+        trainDivModPair(f, twoLimbIP, twoLimbIPC, infoIS, infoIP, infoIN, i);
+        trainDivModPair(f, ints[3], twoLimbIP, infoIS, infoIP, infoIN, i);
+        trainDivModPair(f, fiveLimbIP, oneLimbIP, infoIS, infoIP, infoIN, i);
+        trainDivModPair(f, ints[1], twoLimbIP, infoIS, infoIP, infoIN, i);
+        checksum += 5;
       }
       // W28F: $w$spowImpl1 register-helper training (past C2 with balanced
       // <32- and >=32-limb profiles): O(1) pow2 on alternating 4096/20-bit
@@ -919,6 +942,30 @@ public final class AotWarmupMain {
       return BigNatOps.toBigInteger(bx).equals(BigNatOps.toBigInteger(by));
     }
     return false;
+  }
+
+  /**
+   * W34AT: one checkPair-shape {@code $jvmDirect} divmod training trip:
+   * quotRem then divMod on the same operands (so the probe-first reuse
+   * derivation trains), each parity-checked against its eager leg.
+   */
+  private static void trainDivModPair(Fiber f, Object a, Object b,
+      Info infoIS, Info infoIP, Info infoIN, int round) {
+    UnboxedRet.RetRR qrD = BigNatOps.integerQuotRemDirect(f, a, b);
+    UnboxedRet.RetRR dmD = BigNatOps.integerDivModDirect(f, a, b);
+    if (qrD == null || dmD == null) {
+      throw new IllegalStateException("warmup quotRem/divMod direct refused at round " + round);
+    }
+    if (!BigNatOps.integerQuotRem(f, a, b, infoIS, infoIP, infoIN)
+        || !conEquals((Con) f.r[0], (Con) qrD.r0)
+        || !conEquals((Con) f.r[1], (Con) qrD.r1)) {
+      throw new IllegalStateException("warmup integerQuotRemDirect mismatch at round " + round);
+    }
+    if (!BigNatOps.integerDivMod(f, a, b, infoIS, infoIP, infoIN)
+        || !conEquals((Con) f.r[0], (Con) dmD.r0)
+        || !conEquals((Con) f.r[1], (Con) dmD.r1)) {
+      throw new IllegalStateException("warmup integerDivModDirect mismatch at round " + round);
+    }
   }
 
   public static void main(String[] argv) {

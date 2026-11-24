@@ -5215,6 +5215,14 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (ft != null) {
       pendingTop.add(new Bind(new Binder(ft.tileId(), List.of(Rep.LIFTED), false),
           ft.tileCl()));
+      if (ft.midId() != null && ft.midCl() != null) {
+        pendingTop.add(new Bind(new Binder(ft.midId(), List.of(Rep.LIFTED), false),
+            ft.midCl()));
+      }
+      if (ft.topId() != null && ft.topCl() != null) {
+        pendingTop.add(new Bind(new Binder(ft.topId(), List.of(Rep.LIFTED), false),
+            ft.topCl()));
+      }
       finalBody = ft.loopBody();
       ctx.recordRewrite(NAME, "outline-join-foreign-tile");
     }
@@ -5225,8 +5233,14 @@ public final class StreamFoldFusionPass implements JstgPass {
     return next;
   }
 
-  /** W29G: result of tiling a foreign {@code sff_jloop} with a stride-step inner worker. */
-  private record ForeignTile(Ident tileId, Closure tileCl, Expr loopBody) {}
+  /**
+   * W29G: result of tiling a foreign {@code sff_jloop} with a stride-step
+   * inner worker. W34AT: plus the {@code sff_jmid}/{@code sff_jtop} driver
+   * tiers (null id/closure on the single-tier fallback, which keeps only
+   * the stride-32 tile).
+   */
+  private record ForeignTile(Ident tileId, Closure tileCl,
+      Ident midId, Closure midCl, Ident topId, Closure topCl, Expr loopBody) {}
 
   /** W29G: pure RTS thread helpers that already lower on the {@code $jvmDirect} tier (never tiled). */
   private static final Set<String> FOREIGN_TILE_PURE_THREADS =
@@ -5249,6 +5263,34 @@ public final class StreamFoldFusionPass implements JstgPass {
    * {@code idx +# STRIDE} cannot wrap when {@code idx <=# MAX_SAFE}).
    */
   static final long FOREIGN_TILE_MAX_SAFE = Long.MAX_VALUE - FOREIGN_TILE_STRIDE;
+
+  /**
+   * W34AT: mid-tier stride (steps per {@code sff_jmid} call: 2 tiles = 64
+   * steps). A 10,000-call foreign round issues ~156 mid calls, so 5 warmup
+   * iterations (~780 calls) clear {@code Tier4MinInvocationThreshold} (600)
+   * where a 128-step stride (5 * 10000/128 = 390) would not.
+   */
+  static final long FOREIGN_MID_STRIDE = 64L;
+
+  /**
+   * W34AT: overflow-free dispatch guard for {@link #FOREIGN_MID_STRIDE}
+   * (same contract as {@link #FOREIGN_TILE_MAX_SAFE}).
+   */
+  static final long FOREIGN_MID_MAX_SAFE = Long.MAX_VALUE - FOREIGN_MID_STRIDE;
+
+  /**
+   * W34AT: top-tier stride (steps per {@code sff_jtop} call: 16 mids =
+   * 1024 steps), so {@code sff_jloop} issues ~10 calls per 10,000-call
+   * foreign round instead of 312 per-round interpreter-to-compiled
+   * transitions.
+   */
+  static final long FOREIGN_TOP_STRIDE = 1024L;
+
+  /**
+   * W34AT: overflow-free dispatch guard for {@link #FOREIGN_TOP_STRIDE}
+   * (same contract as {@link #FOREIGN_TILE_MAX_SAFE}).
+   */
+  static final long FOREIGN_TOP_MAX_SAFE = Long.MAX_VALUE - FOREIGN_TOP_STRIDE;
 
   /** W29G: a {@code +# 1} counter bump found in a foreign loop step. */
   private record ForeignBump(String formal, String binder) {}
@@ -5438,52 +5480,31 @@ public final class StreamFoldFusionPass implements JstgPass {
     Ident counterId = workerArgs.get(counterPos).id();
     Ident accId = workerArgs.get(accPos).id();
     Ident boundId = workerArgs.get(boundPos).id();
-    Binder candB = tileBinder(taken, "sff_jtcand");
-    Binder nxB = tileBinder(taken, "sff_jtnx");
-    Binder nx2B = tileBinder(taken, "sff_jtnx2");
-    Binder w1B = tileBinder(taken, "sff_jtw1");
-    Binder w2B = tileBinder(taken, "sff_jtw2");
-    Op intLe = new Op("primop", "<=#", null, null, null, null, null);
-    Op intLt = new Op("primop", "<#", null, null, null, null, null);
-    Op intAdd = new Op("primop", "+#", null, null, null, null, null);
-    AltType intAlt = new AltType("prim", 0, null, Rep.INT);
-    Lit one = new Lit("number", "int", "1", null, null, null, null, null);
-    Lit strideLit = new Lit("number", "int", Long.toString(FOREIGN_TILE_STRIDE),
-        null, null, null, null, null);
-    Lit maxSafeLit =
-        new Lit("number", "int", Long.toString(FOREIGN_TILE_MAX_SAFE),
-            null, null, null, null, null);
-    Expr partTile = new CaseE(
-        new App(tileId, tileCallArgs(workerArgs, counterPos, accPos, boundPos,
-            counterId, accId, new VarArg(boundId))),
-        nx2B, intAlt,
-        List.of(new Alt("default", null, null, List.of(),
-            new App(workerId, loopCallArgs(workerArgs, counterPos, accPos, boundPos,
-                new VarArg(boundId), new VarArg(nx2B.id()))))));
-    Expr fullTile = new CaseE(
-        new App(tileId, tileCallArgs(workerArgs, counterPos, accPos, boundPos,
-            counterId, accId, new VarArg(candB.id()))),
-        nxB, intAlt,
-        List.of(new Alt("default", null, null, List.of(),
-            new App(workerId, loopCallArgs(workerArgs, counterPos, accPos, boundPos,
-                new VarArg(candB.id()), new VarArg(nxB.id()))))));
-    Expr candTest = new CaseE(
-        new OpE(intLt, List.of(new VarArg(candB.id()), new VarArg(boundId)),
-            List.of(Rep.INT), null),
-        w2B, intAlt,
-        List.of(new Alt("lit", null, one, List.of(), fullTile),
-            new Alt("default", null, null, List.of(), partTile)));
-    Expr fullArm = new CaseE(
-        new OpE(intAdd, List.of(new VarArg(counterId), new LitArg(strideLit)),
-            List.of(Rep.INT), null),
-        candB, intAlt,
-        List.of(new Alt("default", null, null, List.of(), candTest)));
-    Expr dispatch = new CaseE(
-        new OpE(intLe, List.of(new VarArg(counterId), new LitArg(maxSafeLit)),
-            List.of(Rep.INT), null),
-        w1B, intAlt,
-        List.of(new Alt("lit", null, one, List.of(), fullArm),
-            new Alt("default", null, null, List.of(), partTile)));
+    // W34AT: three-tier dispatch (sff_jloop 1024-chunks -> sff_jtop, sff_jtop
+    // 64-chunks -> sff_jmid, sff_jmid 32-chunks -> sff_jtile). Each tier is
+    // a pure chunk router over the same formals (no foreign ops, only Int
+    // binders, zero ConE), so every tier stays on the exact non-replaying
+    // $jvmDirect tier. Any driver refusal falls back to the single-tier
+    // stride-32 dispatch (today's shape, callee sff_jtile).
+    TierDriver mid = buildTierDriver("sff_jmid", "sff_jm", "sff_jmend", workerArgs,
+        counterPos, accPos, boundPos, cl, j, taken, topKeys, doc, tileId,
+        FOREIGN_TILE_STRIDE, FOREIGN_TILE_MAX_SAFE);
+    TierDriver top = null;
+    if (mid != null) {
+      top = buildTierDriver("sff_jtop", "sff_jp", "sff_jtopend", workerArgs,
+          counterPos, accPos, boundPos, cl, j, taken, topKeys, doc, mid.id(),
+          FOREIGN_MID_STRIDE, FOREIGN_MID_MAX_SAFE);
+    }
+    Expr dispatch;
+    if (mid != null && top != null) {
+      dispatch = foreignTierDispatch(workerArgs, counterPos, accPos, boundPos,
+          counterId, accId, boundId, top.id(), workerId,
+          FOREIGN_TOP_STRIDE, FOREIGN_TOP_MAX_SAFE, taken);
+    } else {
+      dispatch = foreignTierDispatch(workerArgs, counterPos, accPos, boundPos,
+          counterId, accId, boundId, tileId, workerId,
+          FOREIGN_TILE_STRIDE, FOREIGN_TILE_MAX_SAFE, taken);
+    }
     List<Alt> newAlts = new ArrayList<>();
     for (Alt a : header.alts()) {
       newAlts.add(a == stepArm
@@ -5498,11 +5519,144 @@ public final class StreamFoldFusionPass implements JstgPass {
     }
     dispFree.remove(workerId.key());
     dispFree.remove(tileId.key());
+    if (mid != null) {
+      dispFree.remove(mid.id().key());
+    }
+    if (top != null) {
+      dispFree.remove(top.id().key());
+    }
     if (!dispFree.isEmpty()) {
       return null;
     }
-    return new ForeignTile(tileId, tileCl, newLoopBody);
+    if (mid == null || top == null) {
+      return new ForeignTile(tileId, tileCl, null, null, null, null, newLoopBody);
+    }
+    return new ForeignTile(tileId, tileCl, mid.id(), mid.cl(), top.id(), top.cl(),
+        newLoopBody);
   }
+
+  /**
+   * W34AT: one tier of the overflow-free foreign dispatch (shared by the
+   * {@code sff_jloop} step arm and the {@code sff_jmid}/{@code sff_jtop}
+   * driver steps; only stride/callee/self differ). Full chunks call {@code
+   * callee} with the chunk end {@code cand = idx +# stride} and continue at
+   * {@code self}; a short tail calls {@code callee} once with the bound as
+   * the end; above {@code maxSafe} the bound needs no arithmetic at all.
+   * Every arm makes progress (chunk end strictly above idx) and stops at or
+   * below the bound.
+   */
+  private Expr foreignTierDispatch(List<Binder> workerArgs, int counterPos, int accPos,
+      int boundPos, Ident counterId, Ident accId, Ident boundId,
+      Ident calleeId, Ident selfId, long stride, long maxSafe, Set<String> taken) {
+    Binder candB = tileBinder(taken, "sff_jtcand");
+    Binder nxB = tileBinder(taken, "sff_jtnx");
+    Binder nx2B = tileBinder(taken, "sff_jtnx2");
+    Binder w1B = tileBinder(taken, "sff_jtw1");
+    Binder w2B = tileBinder(taken, "sff_jtw2");
+    Op intLe = new Op("primop", "<=#", null, null, null, null, null);
+    Op intLt = new Op("primop", "<#", null, null, null, null, null);
+    Op intAdd = new Op("primop", "+#", null, null, null, null, null);
+    AltType intAlt = new AltType("prim", 0, null, Rep.INT);
+    Lit one = new Lit("number", "int", "1", null, null, null, null, null);
+    Lit strideLit = new Lit("number", "int", Long.toString(stride),
+        null, null, null, null, null);
+    Lit maxSafeLit =
+        new Lit("number", "int", Long.toString(maxSafe),
+            null, null, null, null, null);
+    Expr partTier = new CaseE(
+        new App(calleeId, tileCallArgs(workerArgs, counterPos, accPos, boundPos,
+            counterId, accId, new VarArg(boundId))),
+        nx2B, intAlt,
+        List.of(new Alt("default", null, null, List.of(),
+            new App(selfId, loopCallArgs(workerArgs, counterPos, accPos, boundPos,
+                new VarArg(boundId), new VarArg(nx2B.id()))))));
+    Expr fullTier = new CaseE(
+        new App(calleeId, tileCallArgs(workerArgs, counterPos, accPos, boundPos,
+            counterId, accId, new VarArg(candB.id()))),
+        nxB, intAlt,
+        List.of(new Alt("default", null, null, List.of(),
+            new App(selfId, loopCallArgs(workerArgs, counterPos, accPos, boundPos,
+                new VarArg(candB.id()), new VarArg(nxB.id()))))));
+    Expr candTest = new CaseE(
+        new OpE(intLt, List.of(new VarArg(candB.id()), new VarArg(boundId)),
+            List.of(Rep.INT), null),
+        w2B, intAlt,
+        List.of(new Alt("lit", null, one, List.of(), fullTier),
+            new Alt("default", null, null, List.of(), partTier)));
+    Expr fullArm = new CaseE(
+        new OpE(intAdd, List.of(new VarArg(counterId), new LitArg(strideLit)),
+            List.of(Rep.INT), null),
+        candB, intAlt,
+        List.of(new Alt("default", null, null, List.of(), candTest)));
+    return new CaseE(
+        new OpE(intLe, List.of(new VarArg(counterId), new LitArg(maxSafeLit)),
+            List.of(Rep.INT), null),
+        w1B, intAlt,
+        List.of(new Alt("lit", null, one, List.of(), fullArm),
+            new Alt("default", null, null, List.of(), partTier)));
+  }
+
+  /**
+   * W34AT: one pure driver tier above {@code calleeId} (an {@code sff_jmid}
+   * over {@code sff_jtile}, or an {@code sff_jtop} over {@code sff_jmid}).
+   * The driver threads the worker's exact formals (bound slot renamed to
+   * the tier end) and steps {@code stride}-chunk calls to the callee until
+   * the tier end, then answers the accumulator. The body holds no foreign
+   * op, no {@code ConE}, and no lifted binder, so the tier lowers on the
+   * same $jvmDirect tier as the tile. Null on any refusal (the caller falls
+   * back to the single-tier dispatch).
+   */
+  private TierDriver buildTierDriver(String workerBase, String formalBase, String endBase,
+      List<Binder> workerArgs, int counterPos, int accPos, int boundPos,
+      Closure cl, JoinExit j, Set<String> taken, Set<String> topKeys, Doc doc,
+      Ident calleeId, long stride, long maxSafe) {
+    Ident driverId = topIdent(workerBase, doc, taken, topKeys);
+    List<Binder> driverFormals = new ArrayList<>(workerArgs.size());
+    Map<String, Ident> driverByKey = new HashMap<>();
+    for (int i = 0; i < workerArgs.size(); i++) {
+      Binder w = workerArgs.get(i);
+      Ident nid = freshLocalId(i == boundPos ? endBase : formalBase, taken);
+      taken.add(nid.key());
+      driverFormals.add(new Binder(nid, w.reps(), false));
+      driverByKey.put(w.id().key(), nid);
+    }
+    Ident counterId = driverByKey.get(workerArgs.get(counterPos).id().key());
+    Ident accId = driverByKey.get(workerArgs.get(accPos).id().key());
+    Ident boundId = driverByKey.get(workerArgs.get(boundPos).id().key());
+    if (counterId == null || accId == null || boundId == null) {
+      return null;
+    }
+    // W34AT: dispatch in the driver's own scope: pass-through positions
+    // thread the driver's fresh formals (driverFormals mirrors workerArgs
+    // positionally), never the worker's out-of-scope idents.
+    Expr dispatch = foreignTierDispatch(driverFormals, counterPos, accPos, boundPos,
+        counterId, accId, boundId, calleeId, driverId, stride, maxSafe, taken);
+    Op intGe = new Op("primop", ">=#", null, null, null, null, null);
+    AltType intAlt = new AltType("prim", 0, null, Rep.INT);
+    Lit one = new Lit("number", "int", "1", null, null, null, null, null);
+    Binder wB = tileBinder(taken, formalBase + "w");
+    Expr body = new CaseE(
+        new OpE(intGe, List.of(new VarArg(counterId), new VarArg(boundId)),
+            List.of(Rep.INT), null),
+        wB, intAlt,
+        List.of(new Alt("lit", null, one, List.of(), new App(accId, List.of())),
+            new Alt("default", null, null, List.of(), dispatch)));
+    Set<String> free = freeShowKeys(body);
+    for (Binder t : driverFormals) {
+      free.remove(t.id().key());
+    }
+    free.remove(driverId.key());
+    free.remove(calleeId.key());
+    if (!free.isEmpty()) {
+      return null;
+    }
+    Closure driverCl = new Closure("reentrant", cl.ccs(), List.of(),
+        List.copyOf(driverFormals), body, j.param().reps(), false);
+    return new TierDriver(driverId, driverCl);
+  }
+
+  /** W34AT: one driver tier above a foreign tile (null-able fallback). */
+  private record TierDriver(Ident id, Closure cl) {}
 
   /** W29G: single non-void scalar {@code Int} formal check. */
   private static boolean isIntBinder(Binder b) {

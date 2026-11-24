@@ -245,6 +245,169 @@ final class BigNatFastArithShow {
     return quotRemKnuth44(a0, a1, a2, a3, an, b0, b1, b2, b3, bn);
   }
 
+  // W34AT: zero-clone `$jvmDirect` entry for `integerQuotRemLimbsDirect`
+  // (and the eager `integerQuotRem`): `an == bn` (`2..5` limbs, non-zero
+  // canonical magnitudes) plus `an > bn` (`an <= 5`, `bn <= 4`) with zero
+  // input `long[]` clones (limbs read via `conLimb`: zero-copy `words[]`
+  // view when unpinned, else one `readInt64` per limb) and zero
+  // intermediate `Con[2]`/`long[][]` wrapper arrays for the `an == bn`
+  // lane. Same-length magnitudes compare top-down: `|a| < |b|` declines
+  // (the caller owns the `q = 0, r = a` alias leg with its canonical
+  // sharing discipline); `|a| == |b|` answers `(+-1, 0)`; `|a| > |b|`
+  // answers `|q| = 1` when `|a| - |b| < |b|` (always true when the MSB of
+  // `b` is set, checked in one pass) and declines when `|q| >= 2` (the
+  // scalar/Knuth lane owns that). `an > bn` delegates to
+  // `quotRemTruncSmall` (3..4 limbs, both `bn == 1` and Knuth legs) plus a
+  // dedicated 5-limb/1-limb `quot128` chain; wider or ragged shapes
+  // decline to the caller's `truncShortCon`/`truncKnuthCon` legs.
+  // Returns freshly packed canonical `Con` outputs (never the inputs, so
+  // the caller's `chargeDirect`/`chargeCon` accounting matches the limb
+  // legs bit-for-bit), or `null` exactly when another leg owns the shape.
+  static UnboxedRet.RetRR quotRemTruncSmallDirect(Con ca, Con cb, Info is, Info ip, Info in) {
+    if (ca == null || cb == null || is == null || ip == null || in == null) {
+      return null;
+    }
+    int sa = conSign(ca);
+    int sb = conSign(cb);
+    if (sa == INVALID || sb == INVALID || sb == 0 || sa == 0) {
+      return null;
+    }
+    int an = conEff(ca);
+    int bn = conEff(cb);
+    if (an <= 0 || bn <= 0 || bn > 4 || an > 5 || an < bn) {
+      return null;
+    }
+    int qs = sa == sb ? 1 : -1;
+    if (an == bn) {
+      int top = 0;
+      for (int i = an - 1; i >= 0; i--) {
+        top = Long.compareUnsigned(conLimb(ca, i), conLimb(cb, i));
+        if (top != 0) {
+          break;
+        }
+      }
+      if (top == 0) {
+        Con q = BigNatOps.boxIS(null, qs == 1 ? 1L : -1L, is);
+        Con r = BigNatOps.boxIS(null, 0L, is);
+        if (q == null || r == null) {
+          return null;
+        }
+        return new UnboxedRet.RetRR(q, r);
+      }
+      if (top < 0) {
+        return null;
+      }
+      // |a| > |b|: single-subtract probe. |q| == 1 iff |a| - |b| < |b|.
+      long[] d = new long[an];
+      long borrow = 0L;
+      for (int i = 0; i < an; i++) {
+        long x = conLimb(ca, i);
+        long y = conLimb(cb, i);
+        long dd = x - y - borrow;
+        borrow = Long.compareUnsigned(x, y) < 0
+            || (borrow != 0L && x - y == 0L) ? 1L : 0L;
+        d[i] = dd;
+      }
+      if (borrow != 0L) {
+        return null;
+      }
+      int de = an;
+      while (de > 0 && d[de - 1] == 0L) {
+        de--;
+      }
+      if (de == 0) {
+        Con q = BigNatOps.boxIS(null, qs == 1 ? 1L : -1L, is);
+        Con r = BigNatOps.boxIS(null, 0L, is);
+        if (q == null || r == null) {
+          return null;
+        }
+        return new UnboxedRet.RetRR(q, r);
+      }
+      boolean dLtB = de < bn;
+      if (!dLtB) {
+        if (de > bn) {
+          return null;
+        }
+        int c = 0;
+        for (int i = bn - 1; i >= 0; i--) {
+          long di = i < de ? d[i] : 0L;
+          c = Long.compareUnsigned(di, conLimb(cb, i));
+          if (c != 0) {
+            break;
+          }
+        }
+        dLtB = c < 0;
+      }
+      if (!dLtB) {
+        return null;
+      }
+      Con q = BigNatOps.boxIS(null, qs == 1 ? 1L : -1L, is);
+      Con r = packExact(is, ip, in, sa, d, de);
+      if (q == null || r == null) {
+        return null;
+      }
+      return new UnboxedRet.RetRR(q, r);
+    }
+    // an > bn from here.
+    long[][] tq;
+    if (an == 5 && bn == 1) {
+      long b0 = conLimb(cb, 0);
+      if (b0 == 0L) {
+        return null;
+      }
+      long rem = 0L;
+      long q4 = quot128(rem, conLimb(ca, 4), b0);
+      rem = conLimb(ca, 4) - q4 * b0;
+      long q3 = quot128(rem, conLimb(ca, 3), b0);
+      rem = conLimb(ca, 3) - q3 * b0;
+      long q2 = quot128(rem, conLimb(ca, 2), b0);
+      rem = conLimb(ca, 2) - q2 * b0;
+      long q1 = quot128(rem, conLimb(ca, 1), b0);
+      rem = conLimb(ca, 1) - q1 * b0;
+      long q0 = quot128(rem, conLimb(ca, 0), b0);
+      rem = conLimb(ca, 0) - q0 * b0;
+      int qn = 5;
+      if (q4 == 0L) {
+        qn = 4;
+      }
+      if (qn == 4 && q3 == 0L) {
+        qn = 3;
+      }
+      if (qn == 3 && q2 == 0L) {
+        qn = 2;
+      }
+      if (qn == 2 && q1 == 0L) {
+        qn = 1;
+      }
+      if (qn == 1 && q0 == 0L) {
+        qn = 0;
+      }
+      long[] qm = switch (qn) {
+        case 5 -> new long[] {q0, q1, q2, q3, q4};
+        case 4 -> new long[] {q0, q1, q2, q3};
+        case 3 -> new long[] {q0, q1, q2};
+        case 2 -> new long[] {q0, q1};
+        case 1 -> new long[] {q0};
+        default -> EMPTY_MAG;
+      };
+      long[] rm = rem == 0L ? EMPTY_MAG : new long[] {rem};
+      tq = new long[][] {qm, rm};
+    } else {
+      tq = quotRemTruncSmall(ca, cb, an, bn);
+      if (tq == null) {
+        return null;
+      }
+    }
+    Con q = packExact(is, ip, in, qs, tq[0], tq[0].length);
+    Con r = packExact(is, ip, in, sa, tq[1], tq[1].length);
+    if (q == null || r == null) {
+      return null;
+    }
+    // Defensive: quotRemTruncSmall declines |a| <= |b|, so a zero quotient
+    // here would alias the caller's shortcut discipline; never emit it.
+    return new UnboxedRet.RetRR(q, r);
+  }
+
   // W34AO: flooring counterpart of `quotRemTruncSmall` for the
   // `divMod` half of `integer-divmod/checkPair`. Runs the truncating
   // divider above, then folds the opposite-sign adjustment (`q + 1`,

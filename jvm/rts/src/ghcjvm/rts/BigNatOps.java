@@ -374,7 +374,28 @@ public final class BigNatOps {
     if (!countedRunnerHot && f != null && f.pollFlags == 0 && Info.isSingleFiberUnbounded()) {
       warmCountedRunnerOnce(f);
     }
-    LoopScratch s = COUNTED_SCRATCH.get();
+    // W34AT: single-capability fast scratch (zero ThreadLocal.get()): the
+    // LoopScratch is owned between entry and return on a single capability,
+    // so a plain static replaces the ThreadLocal probe. The inUse guard
+    // covers re-entrant entries (quantum/deopt paths that re-enter the
+    // runner) by falling back to the ThreadLocal.
+    if (RtsSwitchPoints.isSingleCapability() && !singleCapCountedInUse) {
+      singleCapCountedInUse = true;
+      try {
+        return runCountedLoopOn(f, cmpOp, accInit, invRefs, invWords, preProg, bodyProg,
+            SINGLE_CAP_COUNTED_SCRATCH);
+      } finally {
+        singleCapCountedInUse = false;
+      }
+    }
+    return runCountedLoopOn(f, cmpOp, accInit, invRefs, invWords, preProg, bodyProg,
+        COUNTED_SCRATCH.get());
+  }
+
+  /** Scratch-parameterized body of {@link #runCountedIntegerLoop}. */
+  private static Con runCountedLoopOn(
+      Fiber f, int cmpOp, Object accInit, Object[] invRefs, long[] invWords,
+      String preProg, String bodyProg, LoopScratch s) {
     Con[] cons = prepareCountedLoop(f, accInit, invRefs, invWords, s);
     if (cons == null) {
       return null;
@@ -687,6 +708,16 @@ public final class BigNatOps {
     final BigInteger[] bigs = new BigInteger[64];
     final int[] bigStamp = new int[64];
     final int[] regStamp = new int[64];
+    /**
+     * W34AT: copy-on-write borrow markers. {@code borrowed[k]} is true when
+     * {@code limbs[k]} aliases an unpinned source {@code ByteArray} installed
+     * by {@link #initCountedReg} instead of an owned copy. The register is
+     * logically read-only while borrowed: every limb write path funnels
+     * through {@link #touchCounted}, which installs an owned copy on the
+     * first write, so read-only loop-invariant inputs (the 64-limb modulus)
+     * never copy on any {@code arithKernel} call.
+     */
+    final boolean[] borrowed = new boolean[64];
     String cachedPreStr;
     int[] cachedPreQuads = EMPTY_QUADS;
     String cachedBodyStr;
@@ -737,6 +768,21 @@ public final class BigNatOps {
 
   private static final ThreadLocal<LoopScratch> COUNTED_SCRATCH =
       ThreadLocal.withInitial(LoopScratch::new);
+
+  /**
+   * W34AT: single-capability fast scratch for {@link #COUNTED_SCRATCH} (see
+   * {@link #runCountedIntegerLoop}): on a single capability the scratch is
+   * never shared across threads, so a plain static replaces the {@code
+   * ThreadLocalMap} probe on every {@code arithKernel} call.
+   */
+  private static final LoopScratch SINGLE_CAP_COUNTED_SCRATCH = new LoopScratch();
+
+  /**
+   * W34AT: re-entrancy guard for {@link #SINGLE_CAP_COUNTED_SCRATCH}. Plain
+   * boolean (single capability means no cross-thread use); a re-entrant
+   * entry falls back to {@link #COUNTED_SCRATCH}.
+   */
+  private static boolean singleCapCountedInUse;
 
   /** Execute one decoded quad program; returns its logical constructor charge. */
   private static long execCountedQuads(LoopScratch s, int[] q) {
@@ -834,11 +880,24 @@ public final class BigNatOps {
     }
   }
 
-  /** Load one evaluated `Integer` con into a scratch register. */
+  /**
+   * Load one evaluated `Integer` con into a scratch register. W34AT: the
+   * canonical lane borrows the unpinned source view instead of cloning it:
+   * {@code canonicalBigNatWordsOrNull} proves the wrapWords canonical shape
+   * (unpinned-birth, capacity-matched), and {@link Integer} payloads are
+   * values (never mutated after publication, the same immutability every
+   * zero-copy limb view in this file already relies on). Read-only inputs
+   * therefore pay zero copies per loop entry; the first quad write to a
+   * borrowed register detaches via {@link #touchCounted}.
+   */
   private static void initCountedReg(LoopScratch s, int reg, Con c) {
     // W35B: entry load invalidates any retained native repr (see `countedBig`).
-    touchCounted(s, reg);
+    // W34AT: stamp bump only, no copy-on-write detach: every lane below
+    // either installs a fresh view or drops a stale alias before writing,
+    // so detaching here would copy limbs the borrow lane then discards.
+    s.regStamp[reg]++;
     if (c instanceof Con.W1 wv) {
+      dropBorrowedAlias(s, reg);
       long x = wv.w0;
       if (x == 0L) {
         s.sign[reg] = 0;
@@ -867,12 +926,14 @@ public final class BigNatOps {
       }
       s.sign[reg] = c.info.tag == 2 ? 1 : -1;
       s.len[reg] = eff;
-      ensureCountedCap(s, reg, eff);
-      if (eff > 0) {
-        System.arraycopy(canon, 0, s.limbs[reg], 0, eff);
-      }
+      // Borrow the canonical source view (never mutated: see above); the
+      // previous array is dropped without copying (a stale borrowed alias
+      // was never written through, an owned array is simply replaced).
+      s.limbs[reg] = canon;
+      s.borrowed[reg] = true;
       return;
     }
+    dropBorrowedAlias(s, reg);
     int eff = ba.length() >>> 3;
     while (eff > 0 && ba.readInt64((eff - 1) << 3) == 0L) {
       eff--;
@@ -883,6 +944,18 @@ public final class BigNatOps {
     long[] dd = s.limbs[reg];
     for (int i = 0; i < eff; i++) {
       dd[i] = ba.readInt64(i << 3);
+    }
+  }
+
+  /**
+   * W34AT: drop a stale borrowed alias before an owned-lane entry load.
+   * Borrowed arrays are never mutated (all writers detach first), so no
+   * copy is needed; a fresh owned bank is installed for the writes below.
+   */
+  private static void dropBorrowedAlias(LoopScratch s, int reg) {
+    if (s.borrowed[reg]) {
+      s.limbs[reg] = new long[8];
+      s.borrowed[reg] = false;
     }
   }
 
@@ -1250,9 +1323,25 @@ public final class BigNatOps {
     }
   }
 
-  /** Mark one limb register written (invalidates its cached native repr). */
+  /**
+   * Mark one limb register written (invalidates its cached native repr).
+   * W34AT: copy-on-write detach for borrowed invariant views (see {@link
+   * #initCountedReg}): the first write to a borrowed register installs an
+   * owned copy, so publishing a source view stays sound under every quad
+   * program (written registers copy once; read-only registers never copy).
+   */
   private static void touchCounted(LoopScratch s, int reg) {
     s.regStamp[reg]++;
+    if (s.borrowed[reg]) {
+      s.borrowed[reg] = false;
+      long[] src = s.limbs[reg];
+      int n = s.len[reg];
+      long[] owned = new long[Math.max(n, 8)];
+      if (n > 0) {
+        System.arraycopy(src, 0, owned, 0, n);
+      }
+      s.limbs[reg] = owned;
+    }
   }
 
   /**
@@ -1322,6 +1411,9 @@ public final class BigNatOps {
 
   /** Load a `BigInteger` into a scratch register (canonical, cold paths). */
   private static void regFromCountedBig(LoopScratch s, int dst, BigInteger v) {
+    // W34AT: touch first (copy-on-write detach before the writes below);
+    // the trailing touch this replaces only re-bumped the stamp.
+    touchCounted(s, dst);
     if (v.signum() == 0) {
       zeroCountedReg(s, dst);
       return;
@@ -1361,7 +1453,6 @@ public final class BigNatOps {
     }
     s.len[dst] = n;
     s.sign[dst] = v.signum() > 0 ? 1 : -1;
-    touchCounted(s, dst);
   }
 
   // ------------------------------------------------------------ conversions
@@ -9243,12 +9334,27 @@ public final class BigNatOps {
       ThreadLocal.withInitial(QuotRemPair::new);
 
   /**
+   * W34AT: single-capability fast slot for {@link #LAST_QUOTREM} (see
+   * {@link #quotRemReuseSlot}): on a single capability the reuse pair is
+   * never shared across threads, so the pair is kept in a plain static
+   * instead of paying a {@code ThreadLocalMap} probe per
+   * {@code quotRem}/{@code divMod} (2 x 2,000 probes per
+   * {@code integer-divmod} round).
+   */
+  private static final QuotRemPair SINGLE_CAP_LAST_QUOTREM = new QuotRemPair();
+
+  /** W34AT: single-capability view of the last-pair quotRem/divMod reuse. */
+  private static QuotRemPair lastQuotRemSlot() {
+    return RtsSwitchPoints.isSingleCapability() ? SINGLE_CAP_LAST_QUOTREM : LAST_QUOTREM.get();
+  }
+
+  /**
    * Remember one successful {@code integerQuotRem} result for a later {@code
    * integerDivMod} on the same pair. All outputs are valid canonical Cons;
    * callers invoke this on every success leg (registers already published).
    */
   static void noteQuotRemPair(Con a, Con b, Con q, Con r) {
-    QuotRemPair p = LAST_QUOTREM.get();
+    QuotRemPair p = lastQuotRemSlot();
     p.a = a;
     p.b = b;
     p.q = q;
@@ -9276,7 +9382,7 @@ public final class BigNatOps {
    */
   static boolean deriveDivModFromQuotRem(
       Fiber f, Con ca, Con cb, Info infoIS, Info infoIP, Info infoIN) {
-    QuotRemPair p = LAST_QUOTREM.get();
+    QuotRemPair p = lastQuotRemSlot();
     Con q = p.q;
     Con r = p.r;
     if (q == null || r == null || p.a != ca || p.b != cb) {
@@ -9357,6 +9463,20 @@ public final class BigNatOps {
     // W11-2 zero-box legs: no IntView allocation.
     if (!isValidIntCon(ca) || !isValidIntCon(cb)) {
       return false;
+    }
+    // W34AT: zero-clone 1..5-limb shapes first (same ownership split as
+    // the $jvmDirect limbs leg above); each output charges once under its
+    // own Info exactly like the packSignedLimbs/newIS legs below.
+    UnboxedRet.RetRR dd = BigNatFastArithShow.quotRemTruncSmallDirect(ca, cb, infoIS, infoIP, infoIN);
+    if (dd != null) {
+      Con dq = (Con) dd.r0;
+      Con dr = (Con) dd.r1;
+      chargeCon(f, dq.info);
+      chargeCon(f, dr.info);
+      f.r[0] = dq;
+      f.r[1] = dr;
+      noteQuotRemPair(ca, cb, dq, dr);
+      return true;
     }
     Con[] s = truncShortCon(f, ca, cb, NEED_Q | NEED_R, infoIS, infoIP, infoIN);
     if (s != null) {
@@ -11327,22 +11447,35 @@ public final class BigNatOps {
    * never a spurious leading zero.
    */
   static int divPass2Chunks(long[] w, int top, long[] chunks, int nc) {
-    long rem0 = 0L;
-    long rem1 = 0L;
+    long[] rems = new long[2];
     for (int i = top - 1; i >= 0; i--) {
-      long limb = w[i];
-      long q0 = divQuot1e19(rem0, limb);
-      rem0 = limb - q0 * DEC_CHUNK;
-      long q1 = divQuot1e19(rem1, q0);
-      rem1 = q0 - q1 * DEC_CHUNK;
-      w[i] = q1;
+      divPass2Step(w, i, rems);
     }
-    chunks[nc] = rem0;
-    chunks[nc + 1] = rem1;
+    chunks[nc] = rems[0];
+    chunks[nc + 1] = rems[1];
     while (top > 0 && w[top - 1] == 0L) {
       top--;
     }
     return top;
+  }
+
+  /**
+   * W34AT: single-limb slice of {@link #divPass2Chunks} (deliberately under
+   * {@code 120B} of bytecode): one in-place two-chunk divide step over
+   * {@code w[i]} with the running remainders carried in {@code rems[0..1]}.
+   * Outlined so the per-limb work (two {@code divQuot1e19} calls) compiles
+   * to top-tier native code on invocation count: one 65-limb show runs it
+   * ~650 times, so a handful of warmup shows clear the C2/Graal thresholds
+   * even without {@code -XX:AOTCache} (eliminating the per-limb
+   * interpreter transitions of the inline loop).
+   */
+  private static void divPass2Step(long[] w, int i, long[] rems) {
+    long limb = w[i];
+    long q0 = divQuot1e19(rems[0], limb);
+    rems[0] = limb - q0 * DEC_CHUNK;
+    long q1 = divQuot1e19(rems[1], q0);
+    rems[1] = q0 - q1 * DEC_CHUNK;
+    w[i] = q1;
   }
 
   /**
@@ -11772,6 +11905,39 @@ public final class BigNatOps {
       return acc0;
     }
     int len = ba.length();
+    // W34AT: unpinned words fast lane (the fused show-fold box from
+    // fromAsciiBytes/integerToStringBytesBoxed is unpinned-at-birth, so
+    // wordsIfUnpinned() is non-null): hoist the words[] once and fold
+    // bytes out with shift/mask instead of paying the per-byte readInt8
+    // lane checks. Same lanes as below (empty answers acc0: the len == 0
+    // fast path falls out of both loops with byteSum == 0). Little-endian
+    // only, matching every other direct words[] lane in this file.
+    long[] w = HEAP_WORDS_LE ? ba.wordsIfUnpinned() : null;
+    if (w != null) {
+      if (accMul == 1L) {
+        long byteSum = 0L;
+        int i = 0;
+        int full = len & ~7;
+        while (i < full) {
+          long word = w[i >>> 3];
+          byteSum += (word & 0xFFL) + ((word >>> 8) & 0xFFL)
+              + ((word >>> 16) & 0xFFL) + ((word >>> 24) & 0xFFL)
+              + ((word >>> 32) & 0xFFL) + ((word >>> 40) & 0xFFL)
+              + ((word >>> 48) & 0xFFL) + (word >>> 56);
+          i += 8;
+        }
+        while (i < len) {
+          byteSum += (w[i >>> 3] >>> ((i & 7) << 3)) & 0xFFL;
+          i++;
+        }
+        return acc0 + byteMul * byteSum + addConst * (long) len;
+      }
+      long acc = acc0;
+      for (int i = 0; i < len; i++) {
+        acc = acc * accMul + byteMul * ((w[i >>> 3] >>> ((i & 7) << 3)) & 0xFFL) + addConst;
+      }
+      return acc;
+    }
     if (accMul == 1L) {
       long byteSum = 0L;
       for (int i = 0; i < len; i++) {
@@ -13487,8 +13653,22 @@ public final class BigNatOps {
   private static final ThreadLocal<QuotRemReuse> QUOTREM_REUSE =
       ThreadLocal.withInitial(QuotRemReuse::new);
 
+  /**
+   * W34AT: single-capability fast slot for {@link #QUOTREM_REUSE} (same
+   * discipline as {@link #SINGLE_CAP_LAST_QUOTREM}): on a single
+   * capability the reuse pair is never shared across threads, so the pair
+   * is kept in a plain static instead of paying a {@code ThreadLocalMap}
+   * probe per {@code quotRem}/{@code divMod} direct pair.
+   */
+  private static final QuotRemReuse SINGLE_CAP_QUOTREM_REUSE = new QuotRemReuse();
+
+  /** W34AT: single-capability view of the direct quotRem/divMod reuse. */
+  private static QuotRemReuse quotRemReuseSlot() {
+    return RtsSwitchPoints.isSingleCapability() ? SINGLE_CAP_QUOTREM_REUSE : QUOTREM_REUSE.get();
+  }
+
   private static void storeQuotRemReuse(Con a, Con b, Con q, Con r) {
-    QuotRemReuse re = QUOTREM_REUSE.get();
+    QuotRemReuse re = quotRemReuseSlot();
     re.a = a;
     re.b = b;
     re.q = q;
@@ -13507,7 +13687,7 @@ public final class BigNatOps {
    */
   private static UnboxedRet.RetRR divModFromQuotRem(
       Fiber f, Con ca, Con cb) {
-    QuotRemReuse re = QUOTREM_REUSE.get();
+    QuotRemReuse re = quotRemReuseSlot();
     if (re.q == null || re.r == null || re.a != ca || re.b != cb) {
       return null;
     }
@@ -13558,9 +13738,14 @@ public final class BigNatOps {
         return null;
       }
       if (x != Long.MIN_VALUE || y != -1L) {
+        // W34AT: publish the small pair for the flooring reuse below (the
+        // derivation leg charges both outputs exactly like these two
+        // boxISDirect charges, so checkPair-style divMod derives O(1)).
         Info is0 = ca.info;
-        return new UnboxedRet.RetRR(
-            boxISDirect(f, x / y, is0), boxISDirect(f, x % y, is0));
+        Con q = boxISDirect(f, x / y, is0);
+        Con r = boxISDirect(f, x % y, is0);
+        storeQuotRemReuse(ca, cb, q, r);
+        return new UnboxedRet.RetRR(q, r);
       }
     }
     if (isSmallVsWide(ca, cb)) {
@@ -13569,7 +13754,12 @@ public final class BigNatOps {
         JvmDirectSupport.abortThunkPeek(f);
         return null;
       }
-      return new UnboxedRet.RetRR(boxISDirect(f, 0L, is0), ca);
+      // W34AT: the |a| < |b| identity leg (~50% of pairs) also publishes
+      // (q = 0 fresh, r = a aliased); divModFromQuotRem skips the aliased
+      // charge exactly like this leg never charges r, so parity holds.
+      Con q = boxISDirect(f, 0L, is0);
+      storeQuotRemReuse(ca, cb, q, ca);
+      return new UnboxedRet.RetRR(q, ca);
     }
     return integerQuotRemLimbsDirect(f, ca, cb);
   }
@@ -13594,6 +13784,18 @@ public final class BigNatOps {
     if (is == null || ip == null || in == null) {
       JvmDirectSupport.abortThunkPeek(f);
       return null;
+    }
+    // W34AT: zero-clone 1..5-limb shapes first (single-compare |a| == |b|
+    // and |q| == 1 lanes plus the 5/1 quot128 chain); declines to the
+    // truncShortCon/truncKnuthCon legs below on wider or ragged shapes.
+    UnboxedRet.RetRR small = BigNatFastArithShow.quotRemTruncSmallDirect(ca, cb, is, ip, in);
+    if (small != null) {
+      Con sq = (Con) small.r0;
+      Con sr = (Con) small.r1;
+      chargeDirect(f, sq, ca, cb);
+      chargeDirect(f, sr, ca, cb);
+      storeQuotRemReuse(ca, cb, sq, sr);
+      return small;
     }
     Con[] qr = truncShortCon(null, ca, cb, NEED_Q | NEED_R, is, ip, in);
     if (qr == null) {
@@ -13633,6 +13835,15 @@ public final class BigNatOps {
       JvmDirectSupport.abortThunkPeek(f);
       return null;
     }
+    // W34AT: consult the just-computed quotRem pair first (checkPair shape:
+    // quotRem runs immediately before divMod on the same operands), so the
+    // small and |a| < |b| fast legs above derive O(1) instead of
+    // re-dividing. Miss falls through untouched (divisor-zero and invalid
+    // shapes never store, so the slow legs keep their exact behavior).
+    UnboxedRet.RetRR cached = divModFromQuotRem(f, ca, cb);
+    if (cached != null) {
+      return cached;
+    }
     if (isSmallWord(ca) && isSmallWord(cb)) {
       long x = smallWord(ca);
       long y = smallWord(cb);
@@ -13655,10 +13866,6 @@ public final class BigNatOps {
         return null;
       }
       return new UnboxedRet.RetRR(boxISDirect(f, 0L, is0), ca);
-    }
-    UnboxedRet.RetRR reuse = divModFromQuotRem(f, ca, cb);
-    if (reuse != null) {
-      return reuse;
     }
     return integerDivModLimbsDirect(f, ca, cb);
   }
