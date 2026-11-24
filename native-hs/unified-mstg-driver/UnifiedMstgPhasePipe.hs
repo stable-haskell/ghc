@@ -41,10 +41,12 @@ module UnifiedMstgPhasePipe
   , StopRequest (..)
   , planStops
   , decodeMstgBytes
+  , decodeBmstgBytes
   , decodeJstgBytes
   , decodeInputBytes
   , roundTripMstgBytes
   , runMstgOptPhase
+  , runMstgOptPhaseLint
   , mstgOutputName
   , moduleKey
   , moduleDepKeys
@@ -75,10 +77,10 @@ import Jstg.Json (parseJson)
 import MstgAst
 import MstgBridge (fromJstgDoc)
 import MstgCasHasher (hashRaw, hashToHex)
-import MstgCodec (freezeBinary, freezeText, thawText, utf8ToString)
+import MstgCodec (freezeBinary, freezeText, thawBinary, thawText, utf8ToString)
 import MstgDriverPipeline (driverOutputName, parseOptMstg, resolvePasses)
 import MstgLint (lintModule)
-import MstgOpt (defaultOptEnv, runMstgPipeline)
+import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
 
 -- ---------------------------------------------------------------------------
 -- Phase table: StgToMstg -> MstgOpt
@@ -131,6 +133,7 @@ data InputLang
   = LangHs
   | LangLhs
   | LangMstg
+  | LangBmstg
   | LangMstgSexpr
   | LangJstg
   deriving (Eq, Show)
@@ -140,16 +143,17 @@ data InputLang
 inputLangFor :: FilePath -> Either String InputLang
 inputLangFor path
   | ".mstg.sexpr" `isSuffixOf` path = Right LangMstgSexpr
+  | ".bmstg" `isSuffixOf` path = Right LangBmstg
   | ".mstg" `isSuffixOf` path = Right LangMstg
   | ".jstg.json" `isSuffixOf` path = Right LangJstg
   | ".jstg" `isSuffixOf` path = Right LangJstg
   | ".lhs" `isSuffixOf` path = Right LangLhs
   | ".hs" `isSuffixOf` path = Right LangHs
-  | otherwise = Left ("unknown input suffix (want .hs/.lhs/.mstg/.mstg.sexpr/.jstg/.jstg.json): " ++ path)
+  | otherwise = Left ("unknown input suffix (want .hs/.lhs/.mstg/.bmstg/.mstg.sexpr/.jstg/.jstg.json): " ++ path)
 
 -- | Resolve the effective input language: an explicit @-x@ override wins,
 -- otherwise the file suffix decides. @-x mstg@ covers both @.mstg@
--- spellings for transition compatibility.
+-- spellings plus @.bmstg@ for transition compatibility.
 resolveInputLang :: Maybe String -> FilePath -> Either String InputLang
 resolveInputLang override path = case override of
   Nothing -> inputLangFor path
@@ -157,8 +161,9 @@ resolveInputLang override path = case override of
     "hs" -> Right LangHs
     "lhs" -> Right LangLhs
     "mstg" -> Right LangMstg
+    "bmstg" -> Right LangBmstg
     "jstg" -> Right LangJstg
-    _ -> Left ("unknown -x language (want hs|lhs|mstg|jstg): " ++ lang)
+    _ -> Left ("unknown -x language (want hs|lhs|mstg|bmstg|jstg): " ++ lang)
 
 -- | The phase an input language enters at. Haskell sources enter at
 -- 'PhaseHs' (they still need the StgToMstg\/DeclSCC producer); every
@@ -167,6 +172,7 @@ phaseForInput :: InputLang -> Phase
 phaseForInput LangHs = PhaseHs
 phaseForInput LangLhs = PhaseHs
 phaseForInput LangMstg = PhaseMstg
+phaseForInput LangBmstg = PhaseMstg
 phaseForInput LangMstgSexpr = PhaseMstg
 phaseForInput LangJstg = PhaseMstg
 
@@ -289,6 +295,10 @@ lintChecked mm = case lintModule mm of
   Left errs -> Left (unlines (map show errs))
   Right _ -> Right mm
 
+-- | Decode one @.bmstg@ binary module (fails closed on any thaw error).
+decodeBmstgBytes :: BS.ByteString -> Either String MstgModule
+decodeBmstgBytes = thawBinary
+
 -- | Decode one input file to a normalized module. @.hs@\/@.lhs@ inputs
 -- never reach this function: they enter at 'PhaseHs' ('lowerHsSources').
 decodeInputBytes
@@ -298,6 +308,7 @@ decodeInputBytes profile lang bytes =
     LangHs -> Left "decode: .hs inputs need the StgToMstg/DeclSCC producer (PhaseHs)"
     LangLhs -> Left "decode: .lhs inputs need the StgToMstg/DeclSCC producer (PhaseHs)"
     LangMstg -> decodeMstgBytes bytes
+    LangBmstg -> decodeBmstgBytes bytes
     LangMstgSexpr -> decodeMstgBytes bytes
     LangJstg -> decodeJstgBytes profile bytes)
     >>= lintChecked
@@ -319,9 +330,16 @@ roundTripMstgBytes bytes = do
 -- on. Any violation fails closed with the offending scope.
 runMstgOptPhase
   :: TargetProfile -> Maybe [String] -> MstgModule -> Either String MstgModule
-runMstgOptPhase profile sel mm = do
+runMstgOptPhase profile sel mm = runMstgOptPhaseLint profile sel True mm
+
+-- | 'runMstgOptPhase' with an explicit lint switch (@-dmstg-lint@ on,
+-- @-fno-mstg-lint@ off). Lint off still runs the selected passes; only
+-- the pre\/post-pass boundary is skipped.
+runMstgOptPhaseLint
+  :: TargetProfile -> Maybe [String] -> Bool -> MstgModule -> Either String MstgModule
+runMstgOptPhaseLint profile sel lintOn mm = do
   passes <- resolvePasses sel
-  case runMstgPipeline (defaultOptEnv profile) passes mm of
+  case runMstgPipeline ((defaultOptEnv profile) {envLint = lintOn}) passes mm of
     Right optimized -> Right optimized
     Left errs -> Left (unlines (map show errs))
 

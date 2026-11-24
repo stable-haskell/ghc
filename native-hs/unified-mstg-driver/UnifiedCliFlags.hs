@@ -34,6 +34,7 @@ data InputLanguage
   | LangC
   | LangJstg
   | LangMstg
+  | LangBmstg
   | LangClass
   | LangJar
   | LangJava
@@ -72,6 +73,8 @@ data CliFlags = CliFlags
   , flagAllowJavaFfi :: Bool
   , flagAllowClrFfi :: Bool
   , flagAllowJsFfi :: Bool
+  , flagOptMstg :: Maybe [String]
+  , flagLint :: Bool
   }
   deriving (Eq, Show)
 
@@ -96,6 +99,8 @@ defaultCliFlags =
     , flagAllowJavaFfi = False
     , flagAllowClrFfi = False
     , flagAllowJsFfi = False
+    , flagOptMstg = Nothing
+    , flagLint = True
     }
 
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
@@ -111,6 +116,13 @@ parseCliFlags = go defaultCliFlags
     go acc ("-prof" : rest) = go acc {flagProf = True} rest
     go acc ("-ddump-mstg-core" : rest) = go acc {flagDumpMstgCore = True} rest
     go acc ("-ddump-mstg" : rest) = go acc {flagDumpMstg = True} rest
+    go acc ("-ddump-jstg" : rest) = go acc {flagDumpMstg = True} rest
+    go acc ("-dmstg-lint" : rest) = go acc {flagLint = True} rest
+    go acc ("-fno-mstg-lint" : rest) = go acc {flagLint = False} rest
+    go acc ("--opt-mstg" : val : rest)
+      | "-" `isPrefixOf` val || val == "-" = go acc {flagOptMstg = Nothing} (val : rest)
+      | otherwise = go acc {flagOptMstg = Just (splitOptPasses val)} rest
+    go acc ("--opt-mstg" : rest) = go acc {flagOptMstg = Nothing} rest
     go acc ("--mstg-out" : dir : rest) = go acc {flagMstgOut = Just dir} rest
     go acc ("--jstg-out" : dir : rest) = go acc {flagJstgOut = Just dir} rest
     go acc ("--ghc-settings" : fp : rest) = go acc {flagGhcSettings = Just fp} rest
@@ -142,6 +154,8 @@ parseCliFlags = go defaultCliFlags
     go _ ("-o" : []) = Left "-o requires an output file argument"
     go _ ("-x" : []) = Left "-x requires a language argument"
     go acc (arg : rest)
+      | "--opt-mstg=" `isPrefixOf` arg =
+          go acc {flagOptMstg = Just (splitOptPasses (drop (length "--opt-mstg=") arg))} rest
       | "--mstg-out=" `isPrefixOf` arg =
           go acc {flagMstgOut = Just (drop (length "--mstg-out=") arg)} rest
       | "--jstg-out=" `isPrefixOf` arg =
@@ -164,10 +178,20 @@ parseInputLanguage s = case s of
   "c" -> Just LangC
   "jstg" -> Just LangJstg
   "mstg" -> Just LangMstg
+  "bmstg" -> Just LangBmstg
   "class" -> Just LangClass
   "jar" -> Just LangJar
   "java" -> Just LangJava
   _ -> Nothing
+
+-- | Split a comma-separated @--opt-mstg=@ pass list.
+splitOptPasses :: String -> [String]
+splitOptPasses [] = []
+splitOptPasses text =
+  let (field, rest) = break (== ',') text
+  in field : case rest of
+    [] -> []
+    (_ : more) -> splitOptPasses more
 
 isPrefixOf :: String -> String -> Bool
 isPrefixOf [] _ = True

@@ -1,9 +1,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | @pure-jvm-suite-check@: comprehensive verification suite for the
--- pure-Haskell JVM boot-linked workload suite (@>= 500@ counted
+-- pure-Haskell JVM boot-linked workload suite (@>= 2200@ counted
 -- assertions, @0@ failures, @0@ skips).
 --
--- Per workload (20 programs) the suite:
+-- Per workload (63 programs: 20 original plus 35 canonical Tier 1-3
+-- benchmark cells plus 12 NoFib programs, with shared selectors
+-- counted once) the suite:
 --
 -- * compiles the @.hs@ sources in memory via @GHC.StgToMstg@ (one
 --   pinned-GHC session per workload, @-O1@ STG);
@@ -475,7 +477,7 @@ main = do
           verifyBootProbeExtras env
           verifyPoisonedPath env opts
           verifyNegatives env opts
-          requireFloor ctx 500
+          requireFloor ctx 2200
           putStrLn ""
           p <- readIORef (ctxPass ctx)
           f <- readIORef (ctxFail ctx)

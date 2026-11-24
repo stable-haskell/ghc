@@ -1,0 +1,486 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE LambdaCase #-}
+-- | Direct in-memory @GHC.Driver.Pipeline@ MSTG 3.0 backend hook
+-- (@native-hs/unified-mstg-driver@).
+--
+-- This module is the auditable in-tree cutover target: instead of
+-- serializing @.jstg.json@ and shelling out to an external @java@
+-- code generator, it intercepts post-@unarise@ @[CgStgTopBinding]@
+-- directly inside GHC's compilation pipeline through the public
+-- 'Hooks' ('stgToCmmHook' for capture plus a 'runPhaseHook' that
+-- neutralizes the downstream object\/assembler phases, mirroring
+-- 'PureJvmBootLinker.compileHsToMstg'), then runs the shared
+-- @GHC.StgToMstg -> MstgLint -> MstgOpt -> ClassFileWriter \/
+-- CilDllWriter \/ WasmGcBinaryWriter@ lowering in memory.
+--
+-- Supported flags (TODO.md:76):
+--
+-- * @-ddump-mstg-core@: dump the post-optimization module and continue.
+-- * @-ddump-mstg@: dump the pre-optimization module.
+-- * @--mstg-out DIR@: write per-module canonical @.mstg@ files.
+-- * @.mstg@ \/ @.bmstg@ inputs, @-x mstg@ \/ @-x bmstg@ overrides.
+-- * @-dmstg-lint@ (default) \/ @-fno-mstg-lint@: lint boundary switch.
+-- * @--opt-mstg[=PASSES]@: 'MstgOpt' pass selection (default: full).
+--
+-- Backwards-compatible aliases: @-ddump-jstg@ (spelling of
+-- @-ddump-mstg@), @--jstg-out DIR@ (spelling of @--mstg-out DIR@),
+-- @.jstg@ inputs and @-x jstg@ (decoded through the same adapter).
+--
+-- Only @base@, @bytestring@, @containers@, @directory@, @filepath@,
+-- @ghc@ and @ghc-boot@ are used besides the sibling MSTG
+-- packages. The only @IO@ is file reads\/writes and the GHC API
+-- session itself: zero subprocesses, zero @java@\/@python@ at
+-- compile time ('INV-COMP-006').
+module UnifiedInTreePipeline
+  ( InTreeToolchain (..)
+  , InTreeOptions (..)
+  , defaultInTreeOptions
+  , parseInTreeFlags
+  , InTreeInputs (..)
+  , resolveInTreeInputs
+  , compileInTreeModules
+  , applyInTreeOpt
+  , writeInTreeOutputs
+  , linkInTreeTargets
+  , inTreeFlagTable
+  ) where
+
+import qualified Data.ByteString as BS
+import Control.Exception (SomeException, try)
+import Control.Monad (forM_, unless)
+import Control.Monad.IO.Class (liftIO)
+import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.List (isPrefixOf, isSuffixOf)
+import qualified Data.Set as Set
+import System.Directory (createDirectoryIfMissing)
+import System.FilePath ((</>), takeBaseName, takeFileName)
+
+import qualified GHC as G
+import GHC.Driver.Env (hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
+import qualified GHC.Driver.Make as Make
+import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
+import GHC.Driver.Hooks (Hooks (..))
+import GHC.Driver.Monad (getSession, modifySession)
+import GHC.Driver.Pipeline (runPhase)
+import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
+import GHC.Driver.Session
+  ( DynFlags (..)
+  , GeneralFlag (..)
+  , gopt_set
+  )
+import GHC.Platform (Platform)
+import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
+import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
+import GHC.StgToCmm.Layout (mkArgDescr)
+import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
+import GHC.Types.Basic (TopLevelFlag (TopLevel))
+import GHC.Types.Id (Id, idName, idType)
+import GHC.Types.Name.Env (mkNameEnv)
+import GHC.Types.SrcLoc (noLoc)
+import GHC.Types.Unique.Supply (initUniqSupply)
+import GHC.Types.Var.Set (isEmptyDVarSet)
+import GHC.Unit.Module (moduleName, moduleNameString)
+import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
+import GHC.Utils.Outputable (ppr, text, (<+>))
+import GHC.Utils.Panic (assertPpr)
+import GHC.Version (cProjectVersion)
+import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
+import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.SourceError (throwErrors)
+
+import MstgAst (MstgModule (..), jvm25Profile)
+import MstgBridge (toJstgDoc)
+import MstgCodec (freezeText)
+import MstgDriverPipeline (resolvePasses)
+import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
+
+-- | One-line rendering of a lint error.
+lintText :: LintError -> String
+lintText err = "[" ++ lintScope err ++ "] " ++ lintMessage err
+import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
+import StgToMstg (StgInput (..), exportMstgModule)
+import UnifiedMstgPhasePipe
+  ( InputLang (..)
+  , decodeInputBytes
+  , resolveInputLang
+  )
+import UnifiedMultiTargetLink
+  ( LinkArtifact (..)
+  , LinkOptions (..)
+  , LinkTarget (..)
+  , linkModules
+  , linkTargetProfile
+  , prepareForLink
+  )
+
+-- ---------------------------------------------------------------------------
+-- Toolchain and options
+-- ---------------------------------------------------------------------------
+
+-- | Pinned-GHC toolchain coordinates for one in-tree capture session.
+data InTreeToolchain = InTreeToolchain
+  { ittLibdir :: FilePath
+  -- ^ Pinned GHC libdir (@ghc --print-libdir@).
+  , ittOpt :: String
+  -- ^ Optimization flag for the STG producer (for example @"-O1"@).
+  } deriving (Eq, Show)
+
+-- | In-tree pipeline options: exactly the TODO.md:76 flag surface.
+data InTreeOptions = InTreeOptions
+  { itoDumpMstgCore :: Bool
+  -- ^ @-ddump-mstg-core@: dump the post-optimization module.
+  , itoDumpMstg :: Bool
+  -- ^ @-ddump-mstg@ (and the @-ddump-jstg@ alias): dump the
+  -- pre-optimization module.
+  , itoMstgOut :: Maybe FilePath
+  -- ^ @--mstg-out DIR@ (and the @--jstg-out@ alias): write per-module
+  -- canonical @.mstg@ files.
+  , itoOptPasses :: Maybe [String]
+  -- ^ @--opt-mstg[=PASSES]@: pass selection ('Nothing' selects the
+  -- default full 6-pass pipeline).
+  , itoLint :: Bool
+  -- ^ @-dmstg-lint@ ('True', the default) versus @-fno-mstg-lint@.
+  , itoLangOverride :: Maybe String
+  -- ^ @-x mstg@ \/ @-x bmstg@ \/ @-x jstg@ input language override.
+  } deriving (Eq, Show)
+
+-- | Defaults: no dumps, no @--mstg-out@, default pipeline, lint on.
+defaultInTreeOptions :: InTreeOptions
+defaultInTreeOptions = InTreeOptions
+  { itoDumpMstgCore = False
+  , itoDumpMstg = False
+  , itoMstgOut = Nothing
+  , itoOptPasses = Nothing
+  , itoLint = True
+  , itoLangOverride = Nothing
+  }
+
+-- | Parse in-tree driver flags plus input paths. Unknown flags are
+-- refused; the first @--@ ends flag parsing (remaining arguments are
+-- paths). @-@ (stdin) is refused here: callers read stdin themselves
+-- and pass bytes via 'resolveInTreeInputs'.
+parseInTreeFlags :: [String] -> Either String (InTreeOptions, [FilePath])
+parseInTreeFlags = go defaultInTreeOptions []
+  where
+    go opts paths [] = Right (opts, reverse paths)
+    go opts paths ("--" : rest) = Right (opts, reverse paths ++ rest)
+    go opts paths (arg : rest)
+      | arg == "-ddump-mstg-core" = go (opts {itoDumpMstgCore = True}) paths rest
+      | arg == "-ddump-mstg" = go (opts {itoDumpMstg = True}) paths rest
+      | arg == "-ddump-jstg" = go (opts {itoDumpMstg = True}) paths rest
+      | arg == "-dmstg-lint" = go (opts {itoLint = True}) paths rest
+      | arg == "-fno-mstg-lint" = go (opts {itoLint = False}) paths rest
+      | arg == "--opt-mstg" = go (opts {itoOptPasses = Nothing}) paths rest
+      | "--opt-mstg=" `isPrefixOf` arg =
+          go (opts {itoOptPasses = Just (splitOpt (drop (length "--opt-mstg=") arg))}) paths rest
+      | arg == "--mstg-out" = need1 "--mstg-out" rest $ \val more ->
+          go (opts {itoMstgOut = Just val}) paths more
+      | "--mstg-out=" `isPrefixOf` arg =
+          go (opts {itoMstgOut = Just (drop (length "--mstg-out=") arg)}) paths rest
+      | arg == "--jstg-out" = need1 "--jstg-out" rest $ \val more ->
+          go (opts {itoMstgOut = Just val}) paths more
+      | "--jstg-out=" `isPrefixOf` arg =
+          go (opts {itoMstgOut = Just (drop (length "--jstg-out=") arg)}) paths rest
+      | arg == "-x" = need1 "-x" rest $ \val more ->
+          go (opts {itoLangOverride = Just val}) paths more
+      | "-x" `isPrefixOf` arg && length arg > 2 =
+          go (opts {itoLangOverride = Just (drop 2 arg)}) paths rest
+      | "-" `isPrefixOf` arg = Left ("unknown in-tree flag: " ++ arg)
+      | otherwise = go opts (arg : paths) rest
+    need1 _ [] _ = Left "missing argument to flag"
+    need1 _ (val : more) k = k val more
+    splitOpt [] = []
+    splitOpt text =
+      let (field, rest) = break (== ',') text
+      in field : case rest of
+        [] -> []
+        (_ : more) -> splitOpt more
+
+-- | The supported flag table: @(spelling, meaning)@, primary flags
+-- first, backwards-compatible aliases after the marker.
+inTreeFlagTable :: [(String, String)]
+inTreeFlagTable =
+  [ ("-ddump-mstg-core", "dump the post-optimization module and continue")
+  , ("-ddump-mstg", "dump the pre-optimization module")
+  , ("--mstg-out DIR", "write per-module canonical .mstg files")
+  , ("-dmstg-lint", "fail closed on lint violations (default)")
+  , ("-fno-mstg-lint", "skip the pre/post-pass lint boundary")
+  , ("--opt-mstg[=PASSES]", "select the MstgOpt pass pipeline")
+  , ("-x mstg|bmstg", "MSTG input language override")
+  , ("-- aliases --", "backwards-compatible spellings")
+  , ("-ddump-jstg", "spelling of -ddump-mstg")
+  , ("--jstg-out DIR", "spelling of --mstg-out DIR")
+  , ("-x jstg", "JSTG input language override")
+  ]
+
+-- ---------------------------------------------------------------------------
+-- Inputs: .mstg / .bmstg / .jstg decode
+-- ---------------------------------------------------------------------------
+
+-- | Named raw inputs for 'resolveInTreeInputs'.
+data InTreeInputs = InTreeInputs
+  { iiName :: FilePath
+  -- ^ Display name (used in diagnostics).
+  , iiBytes :: BS.ByteString
+  -- ^ Raw file bytes.
+  } deriving (Eq, Show)
+
+-- | Decode named IR inputs under the target profile and the @-x@
+-- override. @.hs@ inputs are refused here: they enter through
+-- 'compileInTreeModules' (PhaseHs).
+resolveInTreeInputs
+  :: LinkTarget -> Maybe String -> [InTreeInputs] -> Either String [(FilePath, MstgModule)]
+resolveInTreeInputs target langOpt = mapM decodeOne
+  where
+    profile = linkTargetProfile target
+    decodeOne (InTreeInputs name bytes) = case resolveInputLang langOpt name of
+      Left err -> Left (name ++ ": " ++ err)
+      Right LangHs -> Left (name ++ ": .hs inputs need compileInTreeModules (PhaseHs)")
+      Right LangLhs -> Left (name ++ ": .lhs inputs need compileInTreeModules (PhaseHs)")
+      Right lang -> case decodeInputBytes profile lang bytes of
+        Left err -> Left (name ++ ": " ++ err)
+        Right mm -> Right (name, mm)
+
+-- ---------------------------------------------------------------------------
+-- GHC session: post-unarise STG capture through public Hooks
+-- ---------------------------------------------------------------------------
+
+-- | Compile @.hs@ sources in memory through the pinned GHC API: one
+-- 'G.runGhc' session whose 'stgToCmmHook' calls
+-- 'StgToMstg.exportMstgModule' directly on the codegen-input STG and
+-- whose 'runPhaseHook' neutralizes the downstream native
+-- object\/assembler phases (zero external @clang@\/@as@\/@ld@
+-- spawns). Returns @(module-name, 'MstgModule')@ pairs, failing
+-- closed on any GHC, lint, or missing-module error.
+compileInTreeModules
+  :: InTreeToolchain -> FilePath -> [(FilePath, String)] -> IO (Either String [(String, MstgModule)])
+compileInTreeModules tc tmpRoot sources = do
+  createDirectoryIfMissing True tmpRoot
+  let objDir = tmpRoot </> "obj"
+      hiDir = tmpRoot </> "hi"
+  createDirectoryIfMissing True objDir
+  createDirectoryIfMissing True hiDir
+  forM_ sources $ \(rel, content) -> writeFile (tmpRoot </> rel) content
+  let files = [tmpRoot </> rel | (rel, _) <- sources]
+      wanted = [takeBaseName rel | (rel, _) <- sources]
+  outcome <- try (G.runGhc (Just (ittLibdir tc)) $ do
+    env0 <- getSession
+    df0 <- G.getSessionDynFlags
+    (df1, _leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc [ittOpt tc, "-no-link", "-i" ++ tmpRoot])
+    liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
+    let df2 = df1 { objectDir = Just objDir, hiDir = Just hiDir }
+    _ <- G.setSessionDynFlags (gopt_set df2 Opt_ForceRecomp)
+    targets <- mapM (\f -> G.guessTarget f Nothing Nothing) files
+    G.setTargets targets
+    installNoAsmPhaseHook
+    pending <- liftIO (newIORef [])
+    failures <- liftIO (newIORef [])
+    installCaptureHook pending failures
+    messager <- batchMessager
+    (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
+    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
+    unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
+    held <- liftIO (readIORef pending)
+    failed <- liftIO (readIORef failures)
+    pure (res, held, failed)
+    ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])]))
+  pure (finishLoad wanted outcome)
+
+-- | Neutralize downstream native object\/assembler phases since STG was
+-- already captured in memory (zero external @clang@\/@as@\/@ld@ spawns).
+installNoAsmPhaseHook :: G.Ghc ()
+installNoAsmPhaseHook = do
+  env <- getSession
+  let prior = runPhaseHook (hsc_hooks env)
+      runPrior :: TPhase a -> IO a
+      runPrior tp = case prior of
+        Nothing -> runPhase tp
+        Just (PhaseHook h) -> h tp
+      hooked :: TPhase a -> IO a
+      hooked tp = case tp of
+        T_LlvmOpt _ _ f -> pure f
+        T_LlvmLlc _ _ f -> pure f
+        T_LlvmMangle _ _ f -> pure f
+        T_LlvmAs _ _ _ _ f -> pure f
+        T_As _ _ _ _ f -> pure f
+        T_MergeForeign _ _ f _ -> pure f
+        _ -> runPrior tp
+  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}})
+
+-- | Interpret one 'G.runGhc' outcome fail-closed.
+finishLoad :: [String] -> Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])]) -> Either String [(String, MstgModule)]
+finishLoad _ (Left ex) = Left ("in-tree ghc: " ++ show ex)
+finishLoad wanted (Right (res, held, failed))
+  | not (G.succeeded res) = Left "in-tree ghc: load failed"
+  | not (null failed) = Left ("in-tree ghc: module failures: " ++ unwords (map fst failed))
+  | not (null missing) = Left ("in-tree ghc: no MSTG module for: " ++ unwords missing)
+  | otherwise = Right held
+  where
+    missing = [w | w <- wanted, w `notElem` map fst held]
+
+-- | Install the capture 'stgToCmmHook': direct lowering plus
+-- 'lintModule', recording successes and failures.
+installCaptureHook :: IORef [(String, MstgModule)] -> IORef [(String, [String])] -> G.Ghc ()
+installCaptureHook pending failures =
+  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}})
+  where
+    hook cfg _ipm tycons _ccs binds = do
+      let this = stgToCmmThisModule cfg
+          name = moduleNameString (moduleName this)
+          sinput = StgInput
+            { siModule = this
+            , siOpt = "-O1"
+            , siOptFlags = []
+            , siGhcVersion = cProjectVersion
+            , siFrontendVersion = "unified-intree-wo"
+            , siTyCons = tycons
+            , siBinds = binds
+            }
+      liftIO (case exportMstgModule jvm25Profile sinput of
+        Left msgs -> modifyIORef' failures ((name, msgs) :)
+        Right mm -> case lintModule mm of
+          Left errs -> modifyIORef' failures ((name, map lintText errs) :)
+          Right () -> modifyIORef' pending ((name, mm) :))
+      pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
+
+-- | The batch progress messager 'G.load' uses.
+batchMessager :: G.Ghc Messager
+batchMessager = do
+  env <- getSession
+  pure (if Set.size (hsc_all_home_unit_ids env) > 1 then batchMultiMsg else batchMsg)
+
+-- | The module's LFInfo from the actual post-STG bindings.
+stgLFInfos :: Platform -> [CgStgTopBinding] -> ModuleLFInfos
+stgLFInfos platform = mkNameEnv . concatMap lfInfos
+  where
+    lfInfos (StgTopLifted (StgNonRec binder rhs)) = [(idName binder, stgRhsLFInfo platform binder rhs)]
+    lfInfos (StgTopLifted (StgRec pairs)) =
+      [(idName binder, stgRhsLFInfo platform binder rhs) | (binder, rhs) <- pairs]
+    lfInfos (StgTopStringLit binder _) = [(idName binder, mkLFStringLit)]
+
+-- | LFInfo for one right-hand side.
+stgRhsLFInfo :: Platform -> Id -> CgStgRhs -> LambdaFormInfo
+stgRhsLFInfo platform binder rhs = case rhs of
+  StgRhsClosure fvs _ update args _ _ ->
+    assertPpr (isEmptyDVarSet fvs) (text "fvs:" <+> ppr fvs) $
+      if null args
+        then mkLFThunk (idType binder) TopLevel [] update
+        else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
+  StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
+
+-- ---------------------------------------------------------------------------
+-- Optimize: MstgLint + MstgOpt under the flag selection
+-- ---------------------------------------------------------------------------
+
+-- | Run the flag-selected passes over one captured module: lint the
+-- input when 'itoLint' holds, resolve @--opt-mstg@, run the pipeline
+-- with the matching lint switch, and demand @toJstgDoc@ success so
+-- backends never see an unrepresentable module. Returns the
+-- @(pre-opt, post-opt)@ pair.
+applyInTreeOpt :: InTreeOptions -> MstgModule -> Either String (MstgModule, MstgModule)
+applyInTreeOpt opts mm = do
+  whenLint (lintModule mm)
+  passes <- case resolvePasses (itoOptPasses opts) of
+    Left why -> Left ("--opt-mstg: " ++ why)
+    Right ps -> Right ps
+  post <- case runMstgPipeline ((defaultOptEnv jvm25Profile) {envLint = itoLint opts}) passes mm of
+    Left errs -> Left (unlines (map lintText errs))
+    Right m -> Right m
+  whenLint (lintModule post)
+  case toJstgDoc post of
+    Left err -> Left ("lower: " ++ err)
+    Right _ -> Right (mm, post)
+  where
+    whenLint :: Either [LintError] () -> Either String ()
+    whenLint res
+      | not (itoLint opts) = Right ()
+      | otherwise = case res of
+          Left errs -> Left (unlines (map lintText errs))
+          Right () -> Right ()
+
+-- ---------------------------------------------------------------------------
+-- Outputs: --mstg-out plus -ddump-mstg[-core]
+-- ---------------------------------------------------------------------------
+
+-- | Per-module object name: the input base name with source and IR
+-- suffixes stripped plus @.mstg@. Stdin (@-@) maps to @stdin.mstg@.
+inTreeObjectName :: FilePath -> FilePath
+inTreeObjectName "-" = "stdin.mstg"
+inTreeObjectName path = stripSrc (takeFileName path) ++ ".mstg"
+  where
+    stripSrc name
+      | ".mstg.sexpr" `isSuffixOf` name = take (length name - length ".mstg.sexpr") name
+      | ".jstg.json" `isSuffixOf` name = take (length name - length ".jstg.json") name
+      | ".bmstg" `isSuffixOf` name = take (length name - length ".bmstg") name
+      | ".mstg" `isSuffixOf` name = take (length name - length ".mstg") name
+      | ".jstg" `isSuffixOf` name = take (length name - length ".jstg") name
+      | ".lhs" `isSuffixOf` name = take (length name - length ".lhs") name
+      | ".hs" `isSuffixOf` name = take (length name - length ".hs") name
+      | otherwise = name
+
+-- | Write @--mstg-out@ objects plus dumps. @--mstg-out@ carries the
+-- post-optimization modules; @-ddump-mstg@ carries the pre-optimization
+-- modules as @<base>.dump-mstg@; @-ddump-mstg-core@ carries the
+-- post-optimization modules as @<base>.dump-mstg-core@. Dumps land in
+-- @--mstg-out DIR@ when it is set, otherwise in the caller workdir.
+writeInTreeOutputs
+  :: InTreeOptions -> FilePath -> [(FilePath, MstgModule, MstgModule)] -> IO (Either String ())
+writeInTreeOutputs opts workdir mods = do
+  let outDir = case itoMstgOut opts of
+        Just dir -> dir
+        Nothing -> workdir
+  created <- try (createDirectoryIfMissing True outDir) :: IO (Either SomeException ())
+  case created of
+    Left ex -> pure (Left ("cannot create output directory " ++ outDir ++ ": " ++ show ex))
+    Right () -> do
+      results <- mapM (writeOne outDir) mods
+      pure (case [err | Left err <- results] of
+        (err : _) -> Left err
+        [] -> Right ())
+  where
+    writeOne outDir (name, pre, post) = do
+      let base = inTreeObjectName name
+          wantOut = itoMstgOut opts /= Nothing
+          wantPre = itoDumpMstg opts
+          wantPost = itoDumpMstgCore opts
+      r1 <- if wantOut then writeBytes (outDir </> base) (freezeText post) else pure (Right ())
+      r2 <- if wantPre then writeBytes (outDir </> base ++ ".dump-mstg") (freezeText pre) else pure (Right ())
+      r3 <- if wantPost then writeBytes (outDir </> base ++ ".dump-mstg-core") (freezeText post) else pure (Right ())
+      pure (r1 >> r2 >> r3)
+    writeBytes path bytes = do
+      res <- try (BS.writeFile path bytes) :: IO (Either SomeException ())
+      pure (case res of
+        Left ex -> Left ("cannot write " ++ path ++ ": " ++ show ex)
+        Right () -> Right ())
+
+-- ---------------------------------------------------------------------------
+-- Link: per-target artifacts through UnifiedMultiTargetLink
+-- ---------------------------------------------------------------------------
+
+-- | Merge, optionally optimize, and link the post-optimization modules
+-- to every requested bound target. The entry defaults to @main@.
+linkInTreeTargets
+  :: InTreeOptions -> LinkOptions -> [LinkTarget] -> [MstgModule] -> Either String [LinkArtifact]
+linkInTreeTargets opts linkOpts targets mods = do
+  prepared <- case prepareForLink linkOpts mods of
+    Left err -> Left ("link: " ++ err)
+    Right mm -> Right mm
+  linked <- case itoOptPasses opts of
+    Just [] -> Right prepared
+    _ -> case applyLinkOpt prepared of
+      Left err -> Left ("mstg-opt: " ++ err)
+      Right m -> Right m
+  case linkModules linkOpts targets [linked] of
+    Left err -> Left ("link: " ++ err)
+    Right [] -> Left "link: no artifacts emitted"
+    Right arts -> Right arts
+  where
+    applyLinkOpt mm = do
+      passes <- case resolvePasses (itoOptPasses opts) of
+        Left why -> Left why
+        Right ps -> Right ps
+      case runMstgPipeline ((defaultOptEnv (linkTargetProfile (headDef LinkJvmJar targets))) {envLint = itoLint opts}) passes mm of
+        Left errs -> Left (unlines (map lintText errs))
+        Right m -> Right m
+    headDef def [] = def
+    headDef _ (t : _) = t

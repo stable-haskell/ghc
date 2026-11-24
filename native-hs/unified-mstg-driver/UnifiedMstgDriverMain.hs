@@ -28,7 +28,9 @@
 -- target requires the target-bound capability),
 -- @-ddump-mstg@ (pre-opt normalized module), @-ddump-mstg-core@
 -- (post-opt module), @--mstg-out DIR@ (write per-module @.mstg@ files;
--- stops unless @-o@ is also given), @-o FILE@ (link), @-x LANG@,
+-- stops unless @-o@ is also given), @--opt-mstg[=PASSES]@ (pass
+-- selection), @-dmstg-lint@\/@-fno-mstg-lint@ (lint boundary switch),
+-- @-o FILE@ (link), @-x LANG@,
 -- @--entry NAME@, @--daemon@\/@--daemon-serve@\/@--daemon-status@\/
 -- @--daemon-stop@\/@--no-daemon@\/@--socket PATH@ (target-isolated
 -- persistent compiler daemon, 'UnifiedGhcdDaemon'). Backwards
@@ -81,7 +83,7 @@ import UnifiedMstgPhasePipe
   , decodeInputBytes
   , lowerHsSources
   , resolveInputLang
-  , runMstgOptPhase
+  , runMstgOptPhaseLint
   )
 import qualified UnifiedMstgPhasePipe as Pipe
 import UnifiedMultiTargetLink
@@ -197,7 +199,10 @@ usageText = unlines
   , "  --mstg-out DIR       write per-module .mstg files (--jstg-out: same)"
   , "  -ddump-mstg          dump the pre-opt module (--ddump-jstg: same)"
   , "  -ddump-mstg-core     dump the post-opt module and continue"
-  , "  -x LANG              hs|lhs|mstg|jstg (c|class|jar|java refused)"
+  , "  --opt-mstg[=PASSES]  select MstgOpt passes (default: full pipeline)"
+  , "  -dmstg-lint          fail closed on lint violations (default)"
+  , "  -fno-mstg-lint       skip the pre/post-pass lint boundary"
+  , "  -x LANG              hs|lhs|mstg|bmstg|jstg (c|class|jar|java refused)"
   , "  --entry NAME         entry binder (default: main)"
   , "  --daemon ...         target-isolated persistent compiler daemon"
   , "  -C/-S/-prof          refused: no C/asm product; profiling is a"
@@ -272,11 +277,12 @@ overrideLanguage Nothing = Right Nothing
 overrideLanguage (Just LangHs) = Right (Just "hs")
 overrideLanguage (Just LangLhs) = Right (Just "lhs")
 overrideLanguage (Just LangMstg) = Right (Just "mstg")
+overrideLanguage (Just LangBmstg) = Right (Just "bmstg")
 overrideLanguage (Just LangJstg) = Right (Just "jstg")
-overrideLanguage (Just LangC) = Left "input language c is not supported in this slice (want hs|lhs|mstg|jstg)"
-overrideLanguage (Just LangClass) = Left "input language class is not supported in this slice (want hs|lhs|mstg|jstg)"
-overrideLanguage (Just LangJar) = Left "input language jar is not supported in this slice (want hs|lhs|mstg|jstg)"
-overrideLanguage (Just LangJava) = Left "input language java is not supported in this slice (want hs|lhs|mstg|jstg)"
+overrideLanguage (Just LangC) = Left "input language c is not supported in this slice (want hs|lhs|mstg|bmstg|jstg)"
+overrideLanguage (Just LangClass) = Left "input language class is not supported in this slice (want hs|lhs|mstg|bmstg|jstg)"
+overrideLanguage (Just LangJar) = Left "input language jar is not supported in this slice (want hs|lhs|mstg|bmstg|jstg)"
+overrideLanguage (Just LangJava) = Left "input language java is not supported in this slice (want hs|lhs|mstg|bmstg|jstg)"
 
 -- | Resolve one input path against the client working directory.
 resolveInputPath :: FilePath -> FilePath -> FilePath
@@ -614,7 +620,7 @@ linkBound _target cwd pp flags bound linkOpts mods = do
     Left err -> return (failShot 1 ("error: link: " ++ err ++ "\n"))
     Right prepared -> do
       let preDump = if ppDumpMstg pp then freezeText prepared else BS.empty
-      case runMstgOptPhase (linkTargetProfile bound) Nothing prepared of
+      case runMstgOptPhaseLint (linkTargetProfile bound) (flagOptMstg flags) (flagLint flags) prepared of
         Left err -> return (failShot 1 ("error: mstg-opt: " ++ err ++ "\n"))
         Right _optimized ->
           let postDump = if flagDumpMstgCore flags then freezeText _optimized else BS.empty

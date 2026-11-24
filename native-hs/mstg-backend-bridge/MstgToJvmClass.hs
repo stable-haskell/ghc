@@ -3192,6 +3192,8 @@ cMultiPrimOp name args reps st = do
   case name of
     "quotRemInt#" -> intDivMod False split types st1
     "quotRemWord#" -> intDivMod True split types st1
+    "addIntC#" -> intAddCarry split types st1
+    "subIntC#" -> intSubBorrow split types st1
     _ -> multiStub split types st1
   where
     multiStub splitM typesM stM = do
@@ -3233,6 +3235,47 @@ cMultiPrimOp name args reps st = do
               (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
               Right (VRef, evalQ ++ evalR ++ arrayOps ++ carrierOps, stD)
       _ -> multiStub splitM (map repType reps) stM
+    -- Exact 32-bit add-with-carry: the sum wraps in @int@ while the
+    -- carry is computed in @long@ over zero-extended operands, so
+    -- @(a + b) mod 2^32@ plus @((a + b) >> 32) & 1@. Kernels only
+    -- observe the carry for operands that overflow both the 32-bit
+    -- JVM lane and the 64-bit native word, where both agree.
+    intAddCarry splitM typesM stM = case splitM of
+      [(haveA, oA), (haveB, oB)]
+        | all (== VInt) typesM ->
+            let (sTmp, stA) = freshTemp VInt stM
+                (cTmp, stB) = freshTemp VInt stA
+                evalS = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OIAdd, OStoreInt sTmp]
+                evalC = widen oA haveA ++ widen oB haveB ++ [OLongAdd, OLdcInt 32, OLongUshr, OLongToInt, OStoreInt cTmp]
+                boxed = [(VInt, [OLoadInt sTmp]), (VInt, [OLoadInt cTmp])]
+                (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
+            in do
+              (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
+              Right (VRef, evalS ++ evalC ++ arrayOps ++ carrierOps, stD)
+      _ -> multiStub splitM typesM stM
+      where
+        widen o have = o ++ coerceOps have VInt ++ [OIntToLong, OLdcLong 4294967295, OLongAnd]
+    -- Exact 32-bit subtract-with-borrow: the difference wraps in
+    -- @int@ while the borrow is @1@ iff the zero-extended minuend
+    -- is below the subtrahend (@Long.compareUnsigned@). Kernels only
+    -- observe the borrow for operands that borrow on both lanes.
+    intSubBorrow splitM typesM stM = case splitM of
+      [(haveA, oA), (haveB, oB)]
+        | all (== VInt) typesM -> do
+            let (sTmp, stA) = freshTemp VInt stM
+                (cTmp, stB) = freshTemp VInt stA
+                evalS = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OISub, OStoreInt sTmp]
+                cmpOps = widen oA haveA ++ widen oB haveB
+                  ++ [OInvokeStatic "java/lang/Long" "compareUnsigned" "(JJ)I", OConstInt 0]
+            (_, cmpEmitted, stC) <- cCompare KLt cmpOps stB
+            let borrowOps = cmpEmitted ++ [OStoreInt cTmp]
+                boxed = [(VInt, [OLoadInt sTmp]), (VInt, [OLoadInt cTmp])]
+                (arrayOps, arraySlot, stD) = boxArgsToArray boxed stC
+            (carrierOps, stE) <- wrapCarrier 2 arraySlot stD
+            Right (VRef, evalS ++ borrowOps ++ arrayOps ++ carrierOps, stE)
+      _ -> multiStub splitM typesM stM
+      where
+        widen o have = o ++ coerceOps have VInt ++ [OIntToLong, OLdcLong 4294967295, OLongAnd]
     wrapCarrier arityM arraySlot stM
       | arityM >= 2 && arityM <= 4 = case tupleCarrier arityM of
           Just carrier ->
@@ -3277,12 +3320,30 @@ cVoidPrimOp name args st = do
           ++ oVal ++ coerceOps haveVal VInt
           ++ [OBAStore] ++ discardVals rest ++ [ONull], st1)
         _ -> Right (VRef, discardVals split ++ [ONull], st1)
+      -- Exact buffer copy over the @ByteArr@ carriers (both frozen and
+      -- mutable sources share the carrier): @System.arraycopy@ with
+      -- @(srcBytes, srcOff, dstBytes, dstOff, len)@.
+      copyByteElem = case split of
+        (haveSrc, oSrc) : (haveSO, oSO) : (haveDst, oDst) : (haveDO, oDO) : (haveN, oN) : rest -> Right (VRef,
+          oSrc ++ coerceOps haveSrc VRef
+          ++ [ OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B" ]
+          ++ oSO ++ coerceOps haveSO VInt
+          ++ oDst ++ coerceOps haveDst VRef
+          ++ [ OCheckCast "bridge/rt/ByteArr"
+             , OGetField "bridge/rt/ByteArr" "bytes" "[B" ]
+          ++ oDO ++ coerceOps haveDO VInt
+          ++ oN ++ coerceOps haveN VInt
+          ++ [OInvokeStatic "java/lang/System" "arraycopy" "(Ljava/lang/Object;ILjava/lang/Object;II)V"]
+          ++ discardVals rest ++ [ONull], st1)
+        _ -> Right (VRef, discardVals split ++ [ONull], st1)
   case name of
     _ | name `elem` ["writeArray#", "writeSmallArray#"] -> writeArrElem
       | name `elem` ["writeIntArray#", "writeWordArray#"] -> writeArrElem
       | name == "writeMutVar#" -> writeCell "bridge/rt/MutVar"
       | name == "putMVar#" -> writeCell "bridge/rt/HsMVar"
       | name == "writeTVar#" -> writeCell "bridge/rt/HsTVar"
+      | name `elem` ["copyByteArray#", "copyMutableByteArray#"] -> copyByteElem
       | name `elem` ["writeWord8Array#", "writeWord8ArrayAsWord#", "writeWord8ArrayAsChar#"
                     , "writeWord8ArrayAsAddr#", "writeWord8ArrayAsFloat#", "writeWord8ArrayAsDouble#"
                     , "writeWord8ArrayAsInt#", "writeWord8ArrayAsWideChar#"

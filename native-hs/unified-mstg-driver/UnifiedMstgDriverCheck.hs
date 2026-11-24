@@ -112,6 +112,7 @@ import UnifiedMstgPhasePipe
   , casLookup
   , casProbe
   , casStoreModules
+  , decodeBmstgBytes
   , decodeInputBytes
   , decodeJstgBytes
   , decodeMstgBytes
@@ -124,6 +125,7 @@ import UnifiedMstgPhasePipe
   , resolveInputLang
   , roundTripMstgBytes
   , runMstgOptPhase
+  , runMstgOptPhaseLint
   , sccLayerDigest
   , topoModules
   )
@@ -175,6 +177,7 @@ import UnifiedGhcdDaemon
   , tagStopReq
   , tagStopResp
   )
+import UnifiedInTreePipeline
 import MstgAst
   ( MstgBind (..)
   , MstgBinder (..)
@@ -717,6 +720,13 @@ cliFlagsLeg ref = do
            ["--mstg-out"], ["-o"], ["--socket"]] $ \args ->
     check ref ("cliflags:reject:" ++ unwords args)
       (case parseCliFlags args of Left _ -> True; Right _ -> False)
+  good ["-ddump-jstg"] base { flagDumpMstg = True }
+  good ["-dmstg-lint"] base { flagLint = True }
+  good ["-fno-mstg-lint"] base { flagLint = False }
+  good ["--opt-mstg"] base
+  good ["--opt-mstg=p1,p2"] base { flagOptMstg = Just ["p1", "p2"] }
+  good ["--opt-mstg", "p1,p2"] base { flagOptMstg = Just ["p1", "p2"] }
+  good ["-x", "bmstg"] base { flagInputLanguage = Just LangBmstg }
   good ["-x", "class"] base { flagInputLanguage = Just LangClass }
   good ["-x", "jar"] base { flagInputLanguage = Just LangJar }
   good ["-x", "java"] base { flagInputLanguage = Just LangJava }
@@ -730,7 +740,8 @@ phasePipeLeg ref sampleUnit = do
       canon = freezeText mm
       mkOpts e c d m o = Pipe.PipeOptions Nothing e c d m o Nothing
   forM_ [("A.hs", Pipe.LangHs), ("A.lhs", Pipe.LangLhs)
-        , ("A.mstg", Pipe.LangMstg), ("A.mstg.sexpr", Pipe.LangMstgSexpr)
+        , ("A.mstg", Pipe.LangMstg), ("A.bmstg", Pipe.LangBmstg)
+        , ("A.mstg.sexpr", Pipe.LangMstgSexpr)
         , ("A.jstg", Pipe.LangJstg), ("A.jstg.json", Pipe.LangJstg)] $ \(path, want) ->
     check ref ("pipe:suffix:" ++ path) (inputLangFor path == Right want)
   check ref "pipe:suffix:unknown"
@@ -738,14 +749,15 @@ phasePipeLeg ref sampleUnit = do
   check ref "pipe:suffix:sexpr-before-mstg"
     (inputLangFor "A.mstg.sexpr" == Right Pipe.LangMstgSexpr)
   forM_ [("hs", Pipe.LangHs), ("lhs", Pipe.LangLhs)
-        , ("mstg", Pipe.LangMstg), ("jstg", Pipe.LangJstg)] $ \(lang, want) ->
+        , ("mstg", Pipe.LangMstg), ("bmstg", Pipe.LangBmstg)
+        , ("jstg", Pipe.LangJstg)] $ \(lang, want) ->
     check ref ("pipe:override:" ++ lang)
       (resolveInputLang (Just lang) "whatever.o" == Right want)
   check ref "pipe:override:bad"
     (case resolveInputLang (Just "o") "A.hs" of Left _ -> True; Right _ -> False)
   check ref "pipe:override:empty-falls-back"
     (resolveInputLang Nothing "A.hs" == Right Pipe.LangHs)
-  forM_ [Pipe.LangHs, Pipe.LangLhs, Pipe.LangMstg, Pipe.LangMstgSexpr, Pipe.LangJstg] $ \lang ->
+  forM_ [Pipe.LangHs, Pipe.LangLhs, Pipe.LangMstg, Pipe.LangBmstg, Pipe.LangMstgSexpr, Pipe.LangJstg] $ \lang ->
     check ref ("pipe:phase:" ++ show lang)
       (phaseForInput lang == if lang == Pipe.LangHs || lang == Pipe.LangLhs
         then Pipe.PhaseHs else Pipe.PhaseMstg)
@@ -798,6 +810,24 @@ phasePipeLeg ref sampleUnit = do
       Left _ -> False)
   check ref "pipe:opt-bad-pass"
     (case runMstgOptPhase (linkTargetProfile LinkJvmJar) (Just ["no-such-pass"]) mm of
+      Left _ -> True
+      Right _ -> False)
+  check ref "pipe:opt-lint-on"
+    (case runMstgOptPhaseLint (linkTargetProfile LinkJvmJar) Nothing True mm of
+      Right _ -> True
+      Left _ -> False)
+  check ref "pipe:opt-lint-off"
+    (case runMstgOptPhaseLint (linkTargetProfile LinkJvmJar) Nothing False mm of
+      Right _ -> True
+      Left _ -> False)
+  check ref "pipe:opt-lint-off-bad-pass"
+    (case runMstgOptPhaseLint (linkTargetProfile LinkJvmJar) (Just ["no-such-pass"]) False mm of
+      Left _ -> True
+      Right _ -> False)
+  check ref "pipe:decode-bmstg-garbage"
+    (case decodeBmstgBytes (BSC.pack "{{{") of Left _ -> True; Right _ -> False)
+  check ref "pipe:decode-input-bmstg-garbage"
+    (case decodeInputBytes (linkTargetProfile LinkJvmJar) Pipe.LangBmstg (BSC.pack "{{{") of
       Left _ -> True
       Right _ -> False)
   check ref "pipe:plan-E"
@@ -1495,6 +1525,105 @@ driverPipeLeg ref = do
   check ref "pipe:resolve-bad"
     (case resolvePasses (Just ["bogus-pass"]) of Left _ -> True; Right _ -> False)
 
+-- | In-tree pipeline leg: flag matrix, IR decode, and (when
+-- @--ghc-libdir@ is given) the live GHC Hooks capture plus opt, link
+-- and live @java -jar@ run. Without @--ghc-libdir@ only the pure
+-- tests run, so other runners are unaffected.
+inTreeLeg :: Ctx -> Maybe FilePath -> IO ()
+inTreeLeg ctx mLibdir = do
+  let ref = cxRef ctx
+      flagCase args wantPaths wantOpts = case parseInTreeFlags args of
+        Right (opts, paths) ->
+          check ref ("intree:flags:" ++ unwords args) (opts == wantOpts && paths == wantPaths)
+        Left err ->
+          check ref ("intree:flags:" ++ unwords args ++ ": " ++ take 100 err) False
+      base = defaultInTreeOptions
+  flagCase ["-ddump-mstg-core", "--mstg-out", "d", "x.mstg"] ["x.mstg"]
+    (base { itoDumpMstgCore = True, itoMstgOut = Just "d" })
+  flagCase ["-ddump-jstg", "--jstg-out", "e", "y.jstg"] ["y.jstg"]
+    (base { itoDumpMstg = True, itoMstgOut = Just "e" })
+  flagCase ["--opt-mstg=p1,p2", "-x", "bmstg", "z.bmstg"] ["z.bmstg"]
+    (base { itoOptPasses = Just ["p1", "p2"], itoLangOverride = Just "bmstg" })
+  flagCase ["--opt-mstg", "-dmstg-lint", "w.hs"] ["w.hs"] base
+  flagCase ["-fno-mstg-lint", "v.hs"] ["v.hs"] (base { itoLint = False })
+  flagCase ["-x", "jstg", "a.jstg"] ["a.jstg"] (base { itoLangOverride = Just "jstg" })
+  flagCase ["--", "-E"] ["-E"] base
+  forM_ [["--bogus"], ["-x"], ["-"]] $ \args ->
+    check ref ("intree:flags:reject:" ++ unwords args)
+      (case parseInTreeFlags args of Left _ -> True; Right _ -> False)
+  check ref "intree:flagtable"
+    (length inTreeFlagTable == 11 && all (not . null . snd) inTreeFlagTable)
+  check ref "intree:decode-hs-refused"
+    (case resolveInTreeInputs LinkJvmJar Nothing [InTreeInputs "A.hs" "x"] of
+      Left _ -> True
+      Right _ -> False)
+  check ref "intree:decode-bmstg-garbage"
+    (case resolveInTreeInputs LinkJvmJar (Just "bmstg") [InTreeInputs "B.bmstg" (BS.pack [0, 1, 2])] of
+      Left _ -> True
+      Right _ -> False)
+  forM_ mLibdir $ \libdir -> do
+    tmp <- claimWorkdir (cxWork ctx) "intree"
+    let src = unlines
+          [ "{-# LANGUAGE MagicHash #-}"
+          , "module Main where"
+          , ""
+          , "import GHC.Exts"
+          , ""
+          , "fib# :: Int# -> Int#"
+          , "fib# 0# = 0#"
+          , "fib# 1# = 1#"
+          , "fib# n = fib# (n -# 1#) +# fib# (n -# 2#)"
+          , ""
+          , "{-# NOINLINE entry #-}"
+          , "entry :: Int"
+          , "entry = I# (fib# 25#)"
+          , ""
+          , "main :: IO ()"
+          , "main = print entry"
+          ]
+    eMods <- compileInTreeModules (InTreeToolchain libdir "-O1") (tmp </> "src") [("Main.hs", src)]
+    case eMods of
+      Left err -> check ref ("intree:compile:" ++ take 200 err) False
+      Right mods -> do
+        check ref "intree:compile:main" (map fst mods == ["Main"])
+        case lookup "Main" mods of
+          Nothing -> check ref "intree:compile:found" False
+          Just mm -> do
+            check ref "intree:compile:name" (mstgName mm == "Main")
+            case applyInTreeOpt base mm of
+              Left err -> check ref ("intree:opt:" ++ take 200 err) False
+              Right (pre, post) -> do
+                check ref "intree:opt:names"
+                  (mstgName pre == "Main" && mstgName post == "Main")
+                let frozen = freezeBinary post
+                case resolveInTreeInputs LinkJvmJar (Just "bmstg") [InTreeInputs "Main.bmstg" frozen] of
+                  Left err -> check ref ("intree:bmstg:" ++ take 200 err) False
+                  Right [(name, mm2)] -> do
+                    check ref "intree:bmstg:name" (name == "Main.bmstg" && mstgName mm2 == "Main")
+                    eOut <- writeInTreeOutputs
+                      (base { itoDumpMstg = True, itoDumpMstgCore = True, itoMstgOut = Just (tmp </> "out") })
+                      tmp [(name, pre, post)]
+                    case eOut of
+                      Left err -> check ref ("intree:outputs:" ++ take 200 err) False
+                      Right () -> do
+                        hasMstg <- doesFileExist (tmp </> "out" </> "Main.mstg")
+                        hasPre <- doesFileExist (tmp </> "out" </> "Main.mstg.dump-mstg")
+                        hasPost <- doesFileExist (tmp </> "out" </> "Main.mstg.dump-mstg-core")
+                        check ref "intree:outputs:mstg" hasMstg
+                        check ref "intree:outputs:pre" hasPre
+                        check ref "intree:outputs:post" hasPost
+                        let lopts = defaultLinkOptions { loEntry = "Main.entry", loOutStem = tmp </> "intree-fib" }
+                        case linkInTreeTargets base lopts [LinkJvmJar] [post] of
+                          Left err -> check ref ("intree:link:" ++ take 200 err) False
+                          Right [art] -> do
+                            let jarPath = tmp </> "intree-fib.jar"
+                            BS.writeFile jarPath (laBytes art)
+                            (code, out, _) <- runBounded 300 (proc (cxJava ctx) ["-jar", jarPath]) ""
+                            check ref "intree:live:exit" (code == ExitSuccess)
+                            check ref "intree:live:stdout" (out == "75025\n")
+                          Right _ -> check ref "intree:link:arity" False
+                  Right _ -> check ref "intree:bmstg:arity" False
+
 -- ------------------------------------------------------------ main
 
 -- | Usage for the check driver itself.
@@ -1502,6 +1631,7 @@ checkUsage :: String
 checkUsage = unlines
   [ "usage: UnifiedMstgDriverCheck --cli BIN [--java JAVA] [--dotnet DOTNET]"
   , "         [--wasmtime WASMTIME] [--programs tag,...] [--keep-tmp]"
+  , "         [--ghc-libdir DIR]"
   ]
 
 main :: IO ()
@@ -1588,9 +1718,10 @@ main = do
   poisonLeg ctx refCells
   daemonLeg ctx env
   versionLeg ctx
+  inTreeLeg ctx (flagValue "--ghc-libdir" args)
   Tally p f <- readIORef ref
   let total = p + f
-      required = if wanted == Nothing then 550 else 50
+      required = if wanted == Nothing then 570 else 50
   putStrLn ("SUMMARY assertions=" ++ show total
     ++ " failures=" ++ show f ++ " skips=0 required=" ++ show required
     ++ " modes=" ++ unwords args)

@@ -113,11 +113,13 @@ fixtureTables =
     , MstgDataCon consC listT 2 2 (FieldReps [intR, liftedR])
     , MstgDataCon pairC pairT 1 2 (FieldReps [intR, intR])
     , MstgDataCon boxC boxT 1 1 (FieldReps [intR])
+    , MstgDataCon tup2C tup2T 1 2 (UnboxedLayout "tuple")
     , MstgDataCon tup3C tup3T 1 3 (UnboxedLayout "tuple")
     ]
   , [ MstgTyCon listT [(nilC, 1), (consC, 2)]
     , MstgTyCon pairT [(pairC, 1)]
     , MstgTyCon boxT [(boxC, 1)]
+    , MstgTyCon tup2T [(tup2C, 1)]
     , MstgTyCon tup3T [(tup3C, 1)]
     ]
   )
@@ -460,7 +462,9 @@ realWorldArg =
   MVarArg (MstgIdent (Just "ghc-prim") (Just "GHC.Prim") "v" "realWorld#" Nothing Nothing)
 
 -- | Wired 3-tuple constructor and tycon (see @isWiredUnboxedTuple@).
-tup3C, tup3T :: MstgIdent
+tup2C, tup2T, tup3C, tup3T :: MstgIdent
+tup2C = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(#,#)" Nothing Nothing
+tup2T = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "(#,#)" Nothing Nothing
 tup3C = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(#,,#)" Nothing Nothing
 tup3T = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Tuple3#" Nothing Nothing
 
@@ -590,6 +594,81 @@ mvarKernel = fixtureModule "MVar" [MBindGroup True [entryBind]]
         ( seqLifted (MOp (MPrimOp "putMVar#") [MVarArg (binderIdent mvB), litInt 41, realWorldArg] [] Nothing) wB
           (MOp (MPrimOp "takeMVar#") [MVarArg (binderIdent mvB), realWorldArg] [intR] Nothing)))
 
+-- | @ByteArray#@: write @72, 105@ into 4 bytes, exact
+-- 'copyByteArray#' into a second buffer, read the copy back:
+-- @72 + 105 + 0 + 0 = 177@.
+kCopyIdent :: MstgIdent
+kCopyIdent = g "kCopy"
+
+copyKernel :: MstgModule
+copyKernel = fixtureModule "ByteCopy" [MBindGroup True [entryBind]]
+  where
+    srcB = liftedB "src" 0
+    w0B = liftedB "w0" 1
+    w1B = liftedB "w1" 2
+    fsrcB = liftedB "fsrc" 3
+    dstB = liftedB "dst" 4
+    w2B = liftedB "w2" 5
+    fdstB = liftedB "fdst" 6
+    r0B = intB "r0" 7
+    r1B = intB "r1" 8
+    r2B = intB "r2" 9
+    r3B = intB "r3" 10
+    t1B = intB "t1" 11
+    t2B = intB "t2" 12
+    entryBind =
+      intClosure0 kCopyIdent
+        ( seqLifted (MOp (MPrimOp "newByteArray#") [litInt 4, realWorldArg] [liftedR] Nothing) srcB
+        ( seqLifted (MOp (MPrimOp "writeWord8Array#") [MVarArg (binderIdent srcB), litInt 0, litInt 72, realWorldArg] [] Nothing) w0B
+        ( seqLifted (MOp (MPrimOp "writeWord8Array#") [MVarArg (binderIdent srcB), litInt 1, litInt 105, realWorldArg] [] Nothing) w1B
+        ( seqLifted (MOp (MPrimOp "unsafeFreezeByteArray#") [MVarArg (binderIdent srcB), realWorldArg] [liftedR] Nothing) fsrcB
+        ( seqLifted (MOp (MPrimOp "newByteArray#") [litInt 4, realWorldArg] [liftedR] Nothing) dstB
+        ( seqLifted (MOp (MPrimOp "copyByteArray#") [MVarArg (binderIdent fsrcB), litInt 0, MVarArg (binderIdent dstB), litInt 0, litInt 4, realWorldArg] [] Nothing) w2B
+        ( seqLifted (MOp (MPrimOp "unsafeFreezeByteArray#") [MVarArg (binderIdent dstB), realWorldArg] [liftedR] Nothing) fdstB
+        ( seqInt (MOp (MPrimOp "indexWord8Array#") [MVarArg (binderIdent fdstB), litInt 0, realWorldArg] [intR] Nothing) r0B
+        ( seqInt (MOp (MPrimOp "indexWord8Array#") [MVarArg (binderIdent fdstB), litInt 1, realWorldArg] [intR] Nothing) r1B
+        ( seqInt (MOp (MPrimOp "indexWord8Array#") [MVarArg (binderIdent fdstB), litInt 2, realWorldArg] [intR] Nothing) r2B
+        ( seqInt (MOp (MPrimOp "indexWord8Array#") [MVarArg (binderIdent fdstB), litInt 3, realWorldArg] [intR] Nothing) r3B
+        ( seqInt (MOp (MPrimOp "+#") [MVarArg (binderIdent r0B), MVarArg (binderIdent r1B)] [intR] Nothing) t1B
+        ( seqInt (MOp (MPrimOp "+#") [MVarArg (binderIdent r2B), MVarArg (binderIdent r3B)] [intR] Nothing) t2B
+          (MOp (MPrimOp "+#") [MVarArg (binderIdent t1B), MVarArg (binderIdent t2B)] [intR] Nothing))))))))))))))
+
+-- | @addIntC#@\/@subIntC#@: exact 32-bit carry and borrow with the
+-- wrapped sum and difference checked:
+-- @1 * 1000 + 1 * 100 + 1 * 10 + 1 = 1111@.
+kCarryIdent :: MstgIdent
+kCarryIdent = g "kCarry"
+
+carryKernel :: MstgModule
+carryKernel = fixtureModule "IntCarry" [MBindGroup True [entryBind]]
+  where
+    scr1B = liftedB "scr1" 0
+    scr2B = liftedB "scr2" 1
+    s1B = intB "s1" 2
+    c1B = intB "c1" 3
+    s2B = intB "s2" 4
+    c2B = intB "c2" 5
+    ok1B = intB "ok1" 6
+    ok2B = intB "ok2" 7
+    m1B = intB "m1" 8
+    m2B = intB "m2" 9
+    t1B = intB "t1" 10
+    m3B = intB "m3" 11
+    t2B = intB "t2" 12
+    entryBind =
+      intClosure0 kCarryIdent
+        (MCase (MOp (MPrimOp "addIntC#") [litInt (-1), litInt 1] [intR, intR] Nothing) scr1B (MMultiAlt 2)
+          [MstgAlt (MDataAlt tup2C) [s1B, c1B]
+            (MCase (MOp (MPrimOp "subIntC#") [litInt 0, litInt 1] [intR, intR] Nothing) scr2B (MMultiAlt 2)
+              [MstgAlt (MDataAlt tup2C) [s2B, c2B]
+                ( seqInt (MOp (MPrimOp "==#") [MVarArg (binderIdent s1B), litInt 0] [intR] Nothing) ok1B
+                ( seqInt (MOp (MPrimOp "==#") [MVarArg (binderIdent s2B), litInt (-1)] [intR] Nothing) ok2B
+                ( seqInt (MOp (MPrimOp "*#") [MVarArg (binderIdent c1B), litInt 1000] [intR] Nothing) m1B
+                ( seqInt (MOp (MPrimOp "*#") [MVarArg (binderIdent c2B), litInt 100] [intR] Nothing) m2B
+                ( seqInt (MOp (MPrimOp "+#") [MVarArg (binderIdent m1B), MVarArg (binderIdent m2B)] [intR] Nothing) t1B
+                ( seqInt (MOp (MPrimOp "*#") [MVarArg (binderIdent ok1B), litInt 10] [intR] Nothing) m3B
+                ( seqInt (MOp (MPrimOp "+#") [MVarArg (binderIdent m3B), MVarArg (binderIdent ok2B)] [intR] Nothing) t2B
+                  (MOp (MPrimOp "+#") [MVarArg (binderIdent t1B), MVarArg (binderIdent t2B)] [intR] Nothing))))))))])])
 -- | @AstString@ @Addr#@ byte indexing over @"Hello"@: @charAt 1 = 101@
 -- and @word8 1 = 101@; @101 + 101 = 202@.
 kAddrIdent :: MstgIdent
@@ -1302,6 +1381,8 @@ newSurfaceTests ref tooling = do
   liveKernel ref tooling "selectorShare" selKernel kSelIdent 84 (Just 2)
   liveKernel ref tooling "mutableArray" arrKernel kArrIdent 42 Nothing
   liveKernel ref tooling "mvar" mvarKernel kMVarIdent 41 Nothing
+  liveKernel ref tooling "byteCopy" copyKernel kCopyIdent 177 Nothing
+  liveKernel ref tooling "intCarry" carryKernel kCarryIdent 1111 Nothing
   liveKernel ref tooling "addrIndex" addrKernel kAddrIdent 202 Nothing
 
 -- ---------------------------------------------------------------------------

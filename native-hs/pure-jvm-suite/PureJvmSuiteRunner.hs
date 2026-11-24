@@ -2,7 +2,7 @@
 -- | @ghc-pure-jvm-suite@: standalone CLI over the pure-Haskell JVM
 -- boot-linked workload suite.
 --
--- @--list@ names the 20 workloads; @--run-all@ runs them end to end
+-- @--list@ names the 63 workloads; @--run-all@ runs them end to end
 -- (@.hs@ source through in-memory @GHC.StgToMstg@, 0-pass and 6-pass
 -- @MstgOpt@, @MstgToJvmClass@, live Java 25); @--workload NAME@
 -- selects one (repeatable); @--opt-comparison@ prints the 0-pass

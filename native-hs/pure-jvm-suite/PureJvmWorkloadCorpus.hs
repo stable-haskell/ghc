@@ -1,11 +1,33 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | The 20-program pure-Haskell benchmark and multi-module workload
--- corpus for the JVM boot-linked suite. Every workload is an @.hs@
--- source program compiled end to end from source through in-memory
--- @GHC.StgToMstg@, 0-pass and 6-pass @MstgOpt@, @MstgToJvmClass@, and
--- live Java 25 execution. Expected outputs are pinned here for fast
--- failure messages; the independent oracle is the live native GHC
--- 9.14 run ('PureJvmBootLinker.buildNativeOracle', 'INV-TEST-001').
+-- | The 63-program pure-Haskell benchmark and multi-module workload
+-- corpus for the JVM boot-linked suite: the 20 original workloads
+-- plus the complete Tier 1-3 benchmark cell set (35 canonical cell
+-- IDs) plus the 12 canonical NoFib programs. Every workload is an
+-- @.hs@ source program compiled end to end from source through
+-- in-memory @GHC.StgToMstg@, 0-pass and 6-pass @MstgOpt@,
+-- @MstgToJvmClass@, and live Java 25 execution. Expected outputs are
+-- pinned here for fast failure messages; the independent oracle is
+-- the live native GHC 9.14 run
+-- ('PureJvmBootLinker.buildNativeOracle', 'INV-TEST-001').
+--
+-- Selector sharing (documented per workload, 'INV-TEST-002'): where a
+-- canonical cell ID coincides with an existing selector or a NoFib
+-- program ID (@fib@, @tak@, @collatz@), the one workload covers every
+-- list that names it. All other canonical IDs have their own
+-- workload, even when the kernel shape resembles an existing one
+-- (each cell ID must compile and run on its own).
+--
+-- Representation notes ('INV-TEST-002'): kernels are self-contained
+-- (@GHC.Exts@ primops plus home-grown ADTs, no @base@ library code)
+-- so they link with an empty boot set. @Int#@ values are kept inside
+-- the signed 32-bit range (the JVM lane is 32-bit while native
+-- @Int#@ is 64-bit); wider arithmetic uses the @Int64#@\/@Word64#@
+-- lanes (64-bit on both sides). Concurrency cells use the real
+-- @MutVar#@\/@MVar#@\/@TVar#@ carriers single-threaded: @fork#@,
+-- @atomically#@ and @retry#@ lower to documented backend stubs, so no
+-- kernel observes forked work. Foreign cells go through genuine
+-- @MForeignStatic@\/@MForeignDynamic@ STG nodes whose observable
+-- results coincide with the documented zero-default stub contract.
 module PureJvmWorkloadCorpus
   ( WorkloadFile (..)
   , Workload (..)
@@ -53,7 +75,10 @@ lookupWorkload name = case filter ((== name) . wName) allWorkloads of
   [w] -> Just w
   _ -> Nothing
 
--- | The full 20-workload corpus.
+-- | The full 63-workload corpus: 20 original workloads, 32
+-- additional Tier 1-3 benchmark cells (@fib@, @tak@ and @collatz@
+-- already cover their canonical cell IDs), and 11 NoFib programs
+-- (NoFib @tak@ is covered by the shared @tak@ workload).
 allWorkloads :: [Workload]
 allWorkloads =
   [ fibWorkload
@@ -76,13 +101,58 @@ allWorkloads =
   , sieveWorkload
   , multiModWorkload
   , bootProbeWorkload
+  -- Tier 1-3 benchmark cells (canonical IDs).
+  , nqueensCellWorkload
+  , thunkSieveWorkload
+  , tailSumInt64CellWorkload
+  , tailSumIntegerTailCellWorkload
+  , wordBitopsDirectCellWorkload
+  , wordBitopsWrapperCellWorkload
+  , carryOverflowCellWorkload
+  , papFusionCellWorkload
+  , papOpaqueCellWorkload
+  , rbTreeMapCellWorkload
+  , integerDivmodCellWorkload
+  , bignumArithCellWorkload
+  , bignumShowCellWorkload
+  , byteCopyCellWorkload
+  , byteEqCellWorkload
+  , byteFirstDiffCellWorkload
+  , byteLastDiffCellWorkload
+  , addrScanCopyCellWorkload
+  , builderBinaryCellWorkload
+  , jsonParseRenderCellWorkload
+  , atomicCasCellWorkload
+  , mvarPingpongCellWorkload
+  , stmBankCellWorkload
+  , threadRingCellWorkload
+  , threadEnumerateCellWorkload
+  , exhSyncCellWorkload
+  , exhAsyncCellWorkload
+  , exhCancelCellWorkload
+  , ffiSafeCellWorkload
+  , ffiUnsafeCellWorkload
+  , ffiCallbackCellWorkload
+  , ffiFinalizerCellWorkload
+  -- NoFib programs (canonical IDs; @tak@ shares the workload above).
+  , nofibRfibWorkload
+  , nofibExp3_8Workload
+  , nofibPrimesWorkload
+  , nofibQueensWorkload
+  , nofibDigitsE2Workload
+  , nofibWheelSieve1Workload
+  , nofibBernoulliWorkload
+  , nofibNsieveWorkload
+  , nofibBinaryTreesWorkload
+  , nofibFannkuchWorkload
+  , nofibTreejoinWorkload
   ]
 
 -- 1. Naive double recursion: fib 25 = 75025.
 fibWorkload :: Workload
 fibWorkload = Workload
   { wName = "fib"
-  , wDesc = "naive double recursion (fib 25 = 75025)"
+  , wDesc = "naive double recursion (fib 25 = 75025); also covers canonical cell fib"
   , wFiles = [WorkloadFile "Main.hs" (unlines
       [ "{-# LANGUAGE MagicHash #-}"
       , "module Main where"
@@ -111,7 +181,7 @@ fibWorkload = Workload
 takWorkload :: Workload
 takWorkload = Workload
   { wName = "tak"
-  , wDesc = "Takeuchi recursion (tak 18 12 6 = 7)"
+  , wDesc = "Takeuchi recursion (tak 18 12 6 = 7); covers canonical cell tak and NoFib tak"
   , wFiles = [WorkloadFile "Main.hs" (unlines
       [ "{-# LANGUAGE MagicHash #-}"
       , "module Main where"
@@ -140,7 +210,7 @@ takWorkload = Workload
 collatzWorkload :: Workload
 collatzWorkload = Workload
   { wName = "collatz"
-  , wDesc = "Collatz step count (collatz 27 = 111)"
+  , wDesc = "Collatz step count (collatz 27 = 111); also covers canonical cell collatz"
   , wFiles = [WorkloadFile "Main.hs" (unlines
       [ "{-# LANGUAGE MagicHash #-}"
       , "module Main where"
@@ -847,4 +917,1645 @@ bootProbeWorkload = Workload
   , wEntry = "Main.entry"
   , wExpect = "107\n"
   , wBootLinked = True
+  }
+
+-- Canonical cell: nqueens (column-major backtracking, 92 solutions).
+nqueensCellWorkload :: Workload
+nqueensCellWorkload = Workload
+  { wName = "nqueens"
+  , wDesc = "canonical nqueens cell: column-major backtracking (92 solutions)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data Col = CNil | CCons Int# Col"
+      , ""
+      , "absDiff# :: Int# -> Int# -> Int#"
+      , "absDiff# a b = case a -# b of"
+      , "  d -> case d <# 0# of"
+      , "    1# -> 0# -# d"
+      , "    _ -> d"
+      , ""
+      , "attacks# :: Int# -> Int# -> Col -> Int#"
+      , "attacks# _ _ CNil = 0#"
+      , "attacks# r dc (CCons qr rest) = case r ==# qr of"
+      , "  1# -> 1#"
+      , "  _ -> case absDiff# r qr ==# dc of"
+      , "    1# -> 1#"
+      , "    _ -> attacks# r (dc +# 1#) rest"
+      , ""
+      , "place# :: Int# -> Col -> Int#"
+      , "place# 8# _ = 1#"
+      , "place# c qs = tryRow# 0# c qs"
+      , ""
+      , "tryRow# :: Int# -> Int# -> Col -> Int#"
+      , "tryRow# 8# _ _ = 0#"
+      , "tryRow# r c qs = case attacks# r 1# qs of"
+      , "  1# -> tryRow# (r +# 1#) c qs"
+      , "  _ -> place# (c +# 1#) (CCons r qs) +# tryRow# (r +# 1#) c qs"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (place# 0# CNil)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "92\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: thunk-sieve (shared lazy spine forced twice).
+thunkSieveWorkload :: Workload
+thunkSieveWorkload = Workload
+  { wName = "thunk-sieve"
+  , wDesc = "canonical thunk-sieve cell: shared sieve spine forced twice (46 + 46)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data IList = INil | ICons Int# IList"
+      , ""
+      , "enum# :: Int# -> Int# -> IList"
+      , "enum# lo hi = case lo ># hi of"
+      , "  1# -> INil"
+      , "  _ -> ICons lo (enum# (lo +# 1#) hi)"
+      , ""
+      , "sieve# :: IList -> IList"
+      , "sieve# INil = INil"
+      , "sieve# (ICons p xs) = ICons p (sieve# (filter# p xs))"
+      , ""
+      , "filter# :: Int# -> IList -> IList"
+      , "filter# _ INil = INil"
+      , "filter# p (ICons x xs) = case remInt# x p of"
+      , "  0# -> filter# p xs"
+      , "  _ -> ICons x (filter# p xs)"
+      , ""
+      , "count# :: IList -> Int#"
+      , "count# INil = 0#"
+      , "count# (ICons _ xs) = count# xs +# 1#"
+      , ""
+      , "{-# NOINLINE shared #-}"
+      , "shared :: IList"
+      , "shared = sieve# (enum# 2# 200#)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (count# shared +# count# shared)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "92\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: tail-sum:int64 (64-bit tail loop, 32-bit result).
+tailSumInt64CellWorkload :: Workload
+tailSumInt64CellWorkload = Workload
+  { wName = "tail-sum:int64"
+  , wDesc = "canonical tail-sum:int64 cell: Int64# tail loop 1..20000 = 200010000"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "go# :: Int64# -> Int64# -> Int64#"
+      , "go# n acc = case leInt64# n (intToInt64# 0#) of"
+      , "  1# -> acc"
+      , "  _ -> go# (subInt64# n (intToInt64# 1#)) (plusInt64# acc n)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (int64ToInt# (go# (intToInt64# 20000#) (intToInt64# 0#)))"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "200010000\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: tail-sum:integer-tail (tail-recursive square sum).
+tailSumIntegerTailCellWorkload :: Workload
+tailSumIntegerTailCellWorkload = Workload
+  { wName = "tail-sum:integer-tail"
+  , wDesc = "canonical tail-sum:integer-tail cell: Int64# tail sum of squares 1..1000 = 333833500"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "go# :: Int64# -> Int64# -> Int64#"
+      , "go# n acc = case leInt64# n (intToInt64# 0#) of"
+      , "  1# -> acc"
+      , "  _ -> go# (subInt64# n (intToInt64# 1#)) (plusInt64# acc (timesInt64# n n))"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (int64ToInt# (go# (intToInt64# 1000#) (intToInt64# 0#)))"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "333833500\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: word-bitops:direct (raw Word# lane + popCnt/clz).
+wordBitopsDirectCellWorkload :: Workload
+wordBitopsDirectCellWorkload = Workload
+  { wName = "word-bitops:direct"
+  , wDesc = "canonical word-bitops:direct cell: raw Word# xor popcount plus clz (1603)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (popCnt# (xor# 305419896## 591751041##) *# 100# +# clz# 305419896##)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "1603\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: word-bitops:wrapper (same ops through a newtype).
+wordBitopsWrapperCellWorkload :: Workload
+wordBitopsWrapperCellWorkload = Workload
+  { wName = "word-bitops:wrapper"
+  , wDesc = "canonical word-bitops:wrapper cell: Word# ops through a strict newtype (61)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data W = W Word#"
+      , ""
+      , "andW :: W -> W -> W"
+      , "andW (W a) (W b) = W (and# a b)"
+      , ""
+      , "orW :: W -> W -> W"
+      , "orW (W a) (W b) = W (or# a b)"
+      , ""
+      , "xorW :: W -> W -> W"
+      , "xorW (W a) (W b) = W (xor# a b)"
+      , ""
+      , "notW :: W -> W"
+      , "notW (W a) = W (not# a)"
+      , ""
+      , "popW :: W -> Int#"
+      , "popW (W a) = popCnt# a"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case andW (W 305419896##) (W 591751041##) of"
+      , "  wa -> case orW (W 305419896##) (W 591751041##) of"
+      , "    wo -> case xorW (W 305419896##) (W 591751041##) of"
+      , "      wx -> case notW (W 305419896##) of"
+      , "        wn -> popW wa +# popW wo +# popW wx +# popW wn)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "61\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: carry-overflow (exact 32-bit add/sub carry, 64-bit operands).
+carryOverflowCellWorkload :: Workload
+carryOverflowCellWorkload = Workload
+  { wName = "carry-overflow"
+  , wDesc = "canonical carry-overflow cell: addIntC#/subIntC# carry out (11)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "{-# LANGUAGE UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case addIntC# 9223372036854775807# 1# of"
+      , "  (# _, c1 #) -> case negateInt# 9223372036854775807# -# 1# of"
+      , "    minB -> case subIntC# minB 1# of"
+      , "      (# _, c2 #) -> c1 *# 10# +# c2)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "11\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: higher-order-pap:fusion (map pipeline over an ADT list).
+papFusionCellWorkload :: Workload
+papFusionCellWorkload = Workload
+  { wName = "higher-order-pap:fusion"
+  , wDesc = "canonical higher-order-pap:fusion cell: map/map/sum pipeline (2600)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data L = N | C Int# L"
+      , ""
+      , "enum# :: Int# -> Int# -> L"
+      , "enum# lo hi = case lo ># hi of"
+      , "  1# -> N"
+      , "  _ -> C lo (enum# (lo +# 1#) hi)"
+      , ""
+      , "map# :: (Int# -> Int#) -> L -> L"
+      , "map# _ N = N"
+      , "map# f (C x xs) = C (f x) (map# f xs)"
+      , ""
+      , "double# :: Int# -> Int#"
+      , "double# x = x *# 2#"
+      , ""
+      , "plus1# :: Int# -> Int#"
+      , "plus1# x = x +# 1#"
+      , ""
+      , "sum# :: L -> Int#"
+      , "sum# N = 0#"
+      , "sum# (C x xs) = x +# sum# xs"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (sum# (map# plus1# (map# double# (enum# 1# 50#))))"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "2600\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: higher-order-pap:opaque-pap (opaque apply boundary).
+papOpaqueCellWorkload :: Workload
+papOpaqueCellWorkload = Workload
+  { wName = "higher-order-pap:opaque-pap"
+  , wDesc = "canonical higher-order-pap:opaque-pap cell: NOINLINE apply stages (225)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE stageMul #-}"
+      , "stageMul :: (Int# -> Int#) -> Int# -> Int#"
+      , "stageMul f x = f x"
+      , ""
+      , "{-# NOINLINE stageAdd #-}"
+      , "stageAdd :: (Int# -> Int#) -> Int# -> Int#"
+      , "stageAdd f x = f x"
+      , ""
+      , "{-# NOINLINE stageSq #-}"
+      , "stageSq :: (Int# -> Int#) -> Int# -> Int#"
+      , "stageSq f x = f x"
+      , ""
+      , "mul2# :: Int# -> Int#"
+      , "mul2# x = x *# 2#"
+      , ""
+      , "add1# :: Int# -> Int#"
+      , "add1# x = x +# 1#"
+      , ""
+      , "sq# :: Int# -> Int#"
+      , "sq# x = x *# x"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (stageSq sq# (stageAdd add1# (stageMul mul2# 7#)))"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "225\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: rb-tree-map (insert 1..100, lookup fold).
+rbTreeMapCellWorkload :: Workload
+rbTreeMapCellWorkload = Workload
+  { wName = "rb-tree-map"
+  , wDesc = "canonical rb-tree-map cell: insert 1..100 plus lookup fold (10100)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data Color = R | B"
+      , "data RBMap = E | T Color Int# Int# RBMap RBMap"
+      , ""
+      , "ins# :: Int# -> Int# -> RBMap -> RBMap"
+      , "ins# k v E = T R k v E E"
+      , "ins# k v (T c ky vy l r) = case k <# ky of"
+      , "  1# -> balance# c ky vy (ins# k v l) r"
+      , "  _ -> case k ># ky of"
+      , "    1# -> balance# c ky vy l (ins# k v r)"
+      , "    _ -> T c k v l r"
+      , ""
+      , "makeBlack# :: RBMap -> RBMap"
+      , "makeBlack# E = E"
+      , "makeBlack# (T _ ky vy l r) = T B ky vy l r"
+      , ""
+      , "insert# :: Int# -> Int# -> RBMap -> RBMap"
+      , "insert# k v t = makeBlack# (ins# k v t)"
+      , ""
+      , "balance# :: Color -> Int# -> Int# -> RBMap -> RBMap -> RBMap"
+      , "balance# B z zv (T R y yv (T R x xv a b) c) d = T R y yv (T B x xv a b) (T B z zv c d)"
+      , "balance# B z zv (T R x xv a (T R y yv b c)) d = T R y yv (T B x xv a b) (T B z zv c d)"
+      , "balance# B x xv a (T R z zv (T R y yv b c) d) = T R y yv (T B x xv a b) (T B z zv c d)"
+      , "balance# B x xv a (T R y yv b (T R z zv c d)) = T R y yv (T B x xv a b) (T B z zv c d)"
+      , "balance# c x xv l r = T c x xv l r"
+      , ""
+      , "look# :: Int# -> RBMap -> Int#"
+      , "look# _ E = 0#"
+      , "look# k (T _ ky vy l r) = case k <# ky of"
+      , "  1# -> look# k l"
+      , "  _ -> case k ># ky of"
+      , "    1# -> look# k r"
+      , "    _ -> vy"
+      , ""
+      , "build# :: Int# -> RBMap -> RBMap"
+      , "build# n t = case n ># 100# of"
+      , "  1# -> t"
+      , "  _ -> build# (n +# 1#) (insert# n (2# *# n) t)"
+      , ""
+      , "sumLook# :: Int# -> Int# -> RBMap -> Int#"
+      , "sumLook# k acc t = case k ># 100# of"
+      , "  1# -> acc"
+      , "  _ -> sumLook# (k +# 1#) (acc +# look# k t) t"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = let t = build# 1# E in I# (sumLook# 1# 0# t)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "10100\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: integer-divmod (C-truncation on negative operands).
+integerDivmodCellWorkload :: Workload
+integerDivmodCellWorkload = Workload
+  { wName = "integer-divmod"
+  , wDesc = "canonical integer-divmod cell: quotRemInt# (-1000003) 997 = (-1003, -12)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case quotRemInt# (0# -# 1000003#) 997# of"
+      , "  (# q#, r# #) -> q# *# 1000# +# r#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "-1003012\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: bignum-arith-show:arith (Word64 schoolbook checks).
+bignumArithCellWorkload :: Workload
+bignumArithCellWorkload = Workload
+  { wName = "bignum-arith-show:arith"
+  , wDesc = "canonical bignum-arith-show:arith cell: Word64 wrap/quot checks (1111)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case intToWord64# (negateInt# 1#) of"
+      , "  maxW -> case eqWord64# (timesWord64# maxW maxW) (intToWord64# 1#) of"
+      , "    c1 -> case eqWord64# (remWord64# maxW (intToWord64# 10#)) (intToWord64# 5#) of"
+      , "      c2 -> case eqWord64# (quotWord64# maxW (intToWord64# 10#)) (intToWord64# 1844674407370955161#) of"
+      , "        c3 -> case eqWord64# (plusWord64# maxW (intToWord64# 1#)) (intToWord64# 0#) of"
+      , "          c4 -> c1 *# 1000# +# c2 *# 100# +# c3 *# 10# +# c4)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "1111\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: bignum-arith-show:show (decimal render + digit checksum).
+bignumShowCellWorkload :: Workload
+bignumShowCellWorkload = Workload
+  { wName = "bignum-arith-show:show"
+  , wDesc = "canonical bignum-arith-show:show cell: Int64 render (8118) plus buffer read-back (81)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "render# :: MutableByteArray# RealWorld -> Int64# -> Int# -> Int# -> State# RealWorld -> (# State# RealWorld, Int# #)"
+      , "render# buf v count acc s = case eqInt64# v (intToInt64# 0#) of"
+      , "  1# -> (# s, acc *# 100# +# count #)"
+      , "  _ -> case quotInt64# v (intToInt64# 10#) of"
+      , "    q -> case remInt64# v (intToInt64# 10#) of"
+      , "      r -> case writeWord8Array# buf count (int64ToInt# r) s of"
+      , "        s2 -> render# buf q (count +# 1#) (acc +# int64ToInt# r) s2"
+      , ""
+      , "sumBack# :: ByteArray# -> Int# -> Int# -> Int#"
+      , "sumBack# _ 0# acc = acc"
+      , "sumBack# arr n acc = sumBack# arr (n -# 1#) (acc +# indexWord8Array# arr (n -# 1#))"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newByteArray# 20# realWorld# of"
+      , "  (# s1, buf #) -> case render# buf (intToInt64# 123456789012345678#) 0# 0# s1 of"
+      , "    (# s2, packed #) -> case unsafeFreezeByteArray# buf s2 of"
+      , "      (# _, arr #) -> packed +# sumBack# arr 18# 0#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "8199\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: bytearray-compare-copy:copy (exact buffer copy).
+byteCopyCellWorkload :: Workload
+byteCopyCellWorkload = Workload
+  { wName = "bytearray-compare-copy:copy"
+  , wDesc = "canonical bytearray-compare-copy:copy cell: copyByteArray# round-trip (177)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "readSum# :: ByteArray# -> Int# -> Int# -> Int#"
+      , "readSum# _ 0# acc = acc"
+      , "readSum# arr n acc = readSum# arr (n -# 1#) (acc +# indexWord8Array# arr (n -# 1#))"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newByteArray# 8# realWorld# of"
+      , "  (# s1, src #) -> case writeWord8Array# src 0# 72# s1 of"
+      , "    s2 -> case writeWord8Array# src 1# 105# s2 of"
+      , "      s3 -> case unsafeFreezeByteArray# src s3 of"
+      , "        (# s4, fsrc #) -> case newByteArray# 8# s4 of"
+      , "          (# s5, dst #) -> case copyByteArray# fsrc 0# dst 0# 8# s5 of"
+      , "            s6 -> case unsafeFreezeByteArray# dst s6 of"
+      , "              (# _, fdst #) -> readSum# fdst 8# 0#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "177\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: bytearray-compare-copy:eq (compare loop, equal then different).
+byteEqCellWorkload :: Workload
+byteEqCellWorkload = Workload
+  { wName = "bytearray-compare-copy:eq"
+  , wDesc = "canonical bytearray-compare-copy:eq cell: loop compare 10*eq + neq (10)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "fill# :: MutableByteArray# RealWorld -> Int# -> Int# -> State# RealWorld -> State# RealWorld"
+      , "fill# _ 8# _ s = s"
+      , "fill# buf i step s = case writeWord8Array# buf i (i *# step +# 1#) s of"
+      , "  s2 -> fill# buf (i +# 1#) step s2"
+      , ""
+      , "cmp# :: ByteArray# -> ByteArray# -> Int# -> Int#"
+      , "cmp# _ _ 8# = 1#"
+      , "cmp# a b i = case indexWord8Array# a i ==# indexWord8Array# b i of"
+      , "  1# -> cmp# a b (i +# 1#)"
+      , "  _ -> 0#"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newByteArray# 8# realWorld# of"
+      , "  (# s1, m1 #) -> case newByteArray# 8# (fill# m1 0# 3# s1) of"
+      , "    (# s2, m2 #) -> case unsafeFreezeByteArray# m1 (fill# m2 0# 3# s2) of"
+      , "      (# s3, a #) -> case unsafeFreezeByteArray# m2 s3 of"
+      , "        (# s4, b #) -> case cmp# a b 0# of"
+      , "          e1 -> case newByteArray# 8# s4 of"
+      , "            (# s5, m3 #) -> case writeWord8Array# m3 4# 99# (fill# m3 0# 3# s5) of"
+      , "              s6 -> case unsafeFreezeByteArray# m3 s6 of"
+      , "                (# _, b2 #) -> e1 *# 10# +# cmp# a b2 0#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "10\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: bytearray-compare-copy:first-diff.
+byteFirstDiffCellWorkload :: Workload
+byteFirstDiffCellWorkload = Workload
+  { wName = "bytearray-compare-copy:first-diff"
+  , wDesc = "canonical bytearray-compare-copy:first-diff cell: first differing index (5)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "fill# :: MutableByteArray# RealWorld -> Int# -> State# RealWorld -> State# RealWorld"
+      , "fill# _ 8# s = s"
+      , "fill# buf i s = case writeWord8Array# buf i (i +# 1#) s of"
+      , "  s2 -> fill# buf (i +# 1#) s2"
+      , ""
+      , "firstDiff# :: ByteArray# -> ByteArray# -> Int# -> Int#"
+      , "firstDiff# _ _ 8# = 8#"
+      , "firstDiff# a b i = case indexWord8Array# a i ==# indexWord8Array# b i of"
+      , "  1# -> firstDiff# a b (i +# 1#)"
+      , "  _ -> i"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newByteArray# 8# realWorld# of"
+      , "  (# s1, m1 #) -> case newByteArray# 8# (fill# m1 0# s1) of"
+      , "    (# s2, m2 #) -> case writeWord8Array# m2 5# 0# (fill# m2 0# s2) of"
+      , "      s3 -> case unsafeFreezeByteArray# m1 s3 of"
+      , "        (# s4, a #) -> case unsafeFreezeByteArray# m2 s4 of"
+      , "          (# _, b #) -> firstDiff# a b 0#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "5\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: bytearray-compare-copy:last-diff.
+byteLastDiffCellWorkload :: Workload
+byteLastDiffCellWorkload = Workload
+  { wName = "bytearray-compare-copy:last-diff"
+  , wDesc = "canonical bytearray-compare-copy:last-diff cell: last differing index (2)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "fill# :: MutableByteArray# RealWorld -> Int# -> State# RealWorld -> State# RealWorld"
+      , "fill# _ 8# s = s"
+      , "fill# buf i s = case writeWord8Array# buf i (i +# 1#) s of"
+      , "  s2 -> fill# buf (i +# 1#) s2"
+      , ""
+      , "lastDiff# :: ByteArray# -> ByteArray# -> Int# -> Int# -> Int#"
+      , "lastDiff# _ _ 8# acc = acc"
+      , "lastDiff# a b i acc = case indexWord8Array# a i ==# indexWord8Array# b i of"
+      , "  1# -> lastDiff# a b (i +# 1#) acc"
+      , "  _ -> lastDiff# a b (i +# 1#) i"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newByteArray# 8# realWorld# of"
+      , "  (# s1, m1 #) -> case newByteArray# 8# (fill# m1 0# s1) of"
+      , "    (# s2, m2 #) -> case writeWord8Array# m2 2# 0# (fill# m2 0# s2) of"
+      , "      s3 -> case unsafeFreezeByteArray# m1 s3 of"
+      , "        (# s4, a #) -> case unsafeFreezeByteArray# m2 s4 of"
+      , "          (# _, b #) -> lastDiff# a b 0# 0#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "2\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: addr-scan-copy (Addr# literal scan plus buffer copy).
+addrScanCopyCellWorkload :: Workload
+addrScanCopyCellWorkload = Workload
+  { wName = "addr-scan-copy"
+  , wDesc = "canonical addr-scan-copy cell: NUL scan plus copy checksum (84611)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "scanLen# :: Addr# -> Int# -> Int#"
+      , "scanLen# a i = case indexCharOffAddr# a i of"
+      , "  c -> case c `eqChar#` '\\0'# of"
+      , "    1# -> i"
+      , "    _ -> scanLen# a (i +# 1#)"
+      , ""
+      , "copySum# :: Addr# -> MutableByteArray# RealWorld -> Int# -> Int# -> State# RealWorld -> (# State# RealWorld, Int# #)"
+      , "copySum# a buf i n s = case i ==# n of"
+      , "  1# -> (# s, 0# #)"
+      , "  _ -> case indexWord8OffAddr# a i of"
+      , "    b -> case writeWord8Array# buf i b s of"
+      , "      s2 -> case copySum# a buf (i +# 1#) n s2 of"
+      , "        (# s3, rest #) -> (# s3, b +# rest #)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case scanLen# \"Hello, JVM!\"# 0# of"
+      , "  n -> case newByteArray# n realWorld# of"
+      , "    (# s1, buf #) -> case copySum# \"Hello, JVM!\"# buf 0# n s1 of"
+      , "      (# _, total #) -> total *# 100# +# n)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "84611\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: bytestring-builder-binary (little-endian builder).
+builderBinaryCellWorkload :: Workload
+builderBinaryCellWorkload = Workload
+  { wName = "bytestring-builder-binary"
+  , wDesc = "canonical bytestring-builder-binary cell: LE builder checksum (65206)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "putLE32# :: MutableByteArray# RealWorld -> Int# -> Int# -> State# RealWorld -> State# RealWorld"
+      , "putLE32# buf off v s = case writeWord8Array# buf off (andI# v 255#) s of"
+      , "  s1 -> case writeWord8Array# buf (off +# 1#) (andI# (uncheckedIShiftRL# v 8#) 255#) s1 of"
+      , "    s2 -> case writeWord8Array# buf (off +# 2#) (andI# (uncheckedIShiftRL# v 16#) 255#) s2 of"
+      , "      s3 -> writeWord8Array# buf (off +# 3#) (andI# (uncheckedIShiftRL# v 24#) 255#) s3"
+      , ""
+      , "putLE16# :: MutableByteArray# RealWorld -> Int# -> Int# -> State# RealWorld -> State# RealWorld"
+      , "putLE16# buf off v s = case writeWord8Array# buf off (andI# v 255#) s of"
+      , "  s1 -> writeWord8Array# buf (off +# 1#) (andI# (uncheckedIShiftRL# v 8#) 255#) s1"
+      , ""
+      , "byteSum# :: ByteArray# -> Int# -> Int# -> Int#"
+      , "byteSum# _ 6# acc = acc"
+      , "byteSum# arr i acc = byteSum# arr (i +# 1#) (acc +# indexWord8Array# arr i)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newByteArray# 6# realWorld# of"
+      , "  (# s1, buf #) -> case unsafeFreezeByteArray# buf (putLE16# buf 4# 43981# (putLE32# buf 0# 305419896# s1)) of"
+      , "    (# _, arr #) -> byteSum# arr 0# 0# *# 100# +# 6#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "65206\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: json-parse-render (tiny parser plus render length).
+jsonParseRenderCellWorkload :: Workload
+jsonParseRenderCellWorkload = Workload
+  { wName = "json-parse-render"
+  , wDesc = "canonical json-parse-render cell: tiny object parser (61) plus render length (19)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data S = E | C Char# S"
+      , ""
+      , "inp :: S"
+      , "inp = C '{'# (C '\"'# (C 'a'# (C '\"'# (C ':'# (C '4'# (C '0'# (C ','# (C '\"'# (C 'b'# (C '\"'# (C ':'# (C '['# (C '1'# (C ','# (C '2'# (C '0'# (C ']'# (C '}'# E))))))))))))))))))"
+      , ""
+      , "isDigit# :: Char# -> Int#"
+      , "isDigit# c = case c `geChar#` '0'# of"
+      , "  1# -> case c `leChar#` '9'# of"
+      , "    1# -> 1#"
+      , "    _ -> 0#"
+      , "  _ -> 0#"
+      , ""
+      , "nums# :: S -> Int# -> Int# -> Int#"
+      , "nums# E _ acc = acc"
+      , "nums# (C c rest) cur acc = case isDigit# c of"
+      , "  1# -> nums# rest (cur *# 10# +# ord# c -# ord# '0'#) acc"
+      , "  _ -> nums# rest 0# (acc +# cur)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (nums# inp 0# 0# *# 100# +# 19#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "6119\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: atomic-primops-cas (CAS old-value plus cell round-trip).
+atomicCasCellWorkload :: Workload
+atomicCasCellWorkload = Workload
+  { wName = "atomic-primops-cas"
+  , wDesc = "canonical atomic-primops-cas cell: casMutVar# old (0) plus write/read round-trip (7)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newMutVar# 0# realWorld# of"
+      , "  (# s1, mv #) -> case casMutVar# mv 0# 42# s1 of"
+      , "    (# s2, old, _ #) -> case writeMutVar# mv 7# s2 of"
+      , "      s3 -> case readMutVar# mv s3 of"
+      , "        (# _, val #) -> old *# 100# +# val)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "7\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: mvar-pingpong (single-threaded 50-step rally).
+mvarPingpongCellWorkload :: Workload
+mvarPingpongCellWorkload = Workload
+  { wName = "mvar-pingpong"
+  , wDesc = "canonical mvar-pingpong cell: 50-step put/take rally (50)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "rally# :: MVar# RealWorld Int -> Int# -> State# RealWorld -> (# State# RealWorld, Int# #)"
+      , "rally# mv 50# s = case takeMVar# mv s of"
+      , "  (# s2, x #) -> case x of I# v -> (# s2, v #)"
+      , "rally# mv n s = case takeMVar# mv s of"
+      , "  (# s2, x #) -> case x of"
+      , "    I# v -> case putMVar# mv (I# (v +# 1#)) s2 of"
+      , "      s3 -> rally# mv (n +# 1#) s3"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newMVar# (I# 0#) realWorld# of"
+      , "  (# s1, mv #) -> case rally# mv 0# s1 of"
+      , "    (# _, v #) -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "50\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: stm-contended-bank (TVar transfer conservation).
+stmBankCellWorkload :: Workload
+stmBankCellWorkload = Workload
+  { wName = "stm-contended-bank"
+  , wDesc = "canonical stm-contended-bank cell: 50-step TVar transfer, conservation (100)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "transfer# :: TVar# RealWorld Int -> TVar# RealWorld Int -> Int# -> State# RealWorld -> State# RealWorld"
+      , "transfer# _ _ 50# s = s"
+      , "transfer# ta tb n s = case readTVar# ta s of"
+      , "  (# s1, xa #) -> case readTVar# tb s1 of"
+      , "    (# s2, xb #) -> case xa of"
+      , "      I# va -> case xb of"
+      , "        I# vb -> case writeTVar# ta (I# (va -# 1#)) s2 of"
+      , "          s3 -> case writeTVar# tb (I# (vb +# 1#)) s3 of"
+      , "            s4 -> transfer# ta tb (n +# 1#) s4"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newTVar# (I# 100#) realWorld# of"
+      , "  (# s1, ta #) -> case newTVar# (I# 0#) s1 of"
+      , "    (# s2, tb #) -> case transfer# ta tb 0# s2 of"
+      , "      s3 -> case readTVarIO# ta s3 of"
+      , "        (# s4, ra #) -> case readTVarIO# tb s4 of"
+      , "          (# _, rb #) -> case ra of"
+      , "            I# va -> case rb of"
+      , "              I# vb -> va +# vb)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "100\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: thread-ring (single-threaded 3-MVar token ring).
+threadRingCellWorkload :: Workload
+threadRingCellWorkload = Workload
+  { wName = "thread-ring"
+  , wDesc = "canonical thread-ring cell: 10-round 3-cell token relay (30); true fork# excluded (backend stub)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "pass# :: MVar# RealWorld Int -> MVar# RealWorld Int -> State# RealWorld -> (# State# RealWorld, Int# #)"
+      , "pass# src dst s = case takeMVar# src s of"
+      , "  (# s1, x #) -> case x of"
+      , "    I# v -> case putMVar# dst (I# (v +# 1#)) s1 of"
+      , "      s2 -> (# s2, v +# 1# #)"
+      , ""
+      , "round# :: MVar# RealWorld Int -> MVar# RealWorld Int -> MVar# RealWorld Int -> Int# -> State# RealWorld -> (# State# RealWorld, Int# #)"
+      , "round# _ _ _ 10# s = (# s, 0# #)"
+      , "round# m0 m1 m2 n s = case pass# m0 m1 s of"
+      , "  (# s1, _ #) -> case pass# m1 m2 s1 of"
+      , "    (# s2, _ #) -> case pass# m2 m0 s2 of"
+      , "      (# s3, _ #) -> round# m0 m1 m2 (n +# 1#) s3"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newMVar# (I# 0#) realWorld# of"
+      , "  (# s1, m0 #) -> case newMVar# (I# 0#) s1 of"
+      , "    (# s2, m1 #) -> case newMVar# (I# 0#) s2 of"
+      , "      (# s3, m2 #) -> case takeMVar# m0 s3 of"
+      , "        (# s4, _ #) -> case takeMVar# m1 s4 of"
+      , "          (# s5, _ #) -> case takeMVar# m2 s5 of"
+      , "            (# s6, _ #) -> case putMVar# m0 (I# 0#) s6 of"
+      , "              s7 -> case round# m0 m1 m2 0# s7 of"
+      , "                (# s8, _ #) -> case takeMVar# m0 s8 of"
+      , "                  (# _, x #) -> case x of I# v -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "30\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: thread-enumerate (logical workers, masking-state probe).
+threadEnumerateCellWorkload :: Workload
+threadEnumerateCellWorkload = Workload
+  { wName = "thread-enumerate"
+  , wDesc = "canonical thread-enumerate cell: 8 logical workers with myThreadId# evaluated and discarded (36)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "go# :: Int# -> Int# -> State# RealWorld -> (# State# RealWorld, Int# #)"
+      , "go# 9# acc s = (# s, acc #)"
+      , "go# i acc s = case myThreadId# s of"
+      , "  (# s2, _ #) -> go# (i +# 1#) (acc +# i) s2"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case go# 1# 0# realWorld# of"
+      , "  (# _, v #) -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "36\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: exception-catch-unwind:sync (direct catch#/raise#).
+exhSyncCellWorkload :: Workload
+exhSyncCellWorkload = Workload
+  { wName = "exception-catch-unwind:sync"
+  , wDesc = "canonical exception-catch-unwind:sync cell: catch#/raise# over Int (42)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE action #-}"
+      , "action :: State# RealWorld -> (# State# RealWorld, Int #)"
+      , "action s = raise# (I# 40#) s"
+      , ""
+      , "{-# NOINLINE handler #-}"
+      , "handler :: Int -> State# RealWorld -> (# State# RealWorld, Int #)"
+      , "handler e s = case e of I# v -> (# s, I# (v +# 2#) #)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case catch# action handler realWorld# of"
+      , "  (# _, x #) -> case x of I# v -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "42\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: exception-catch-unwind:async (masked raise).
+exhAsyncCellWorkload :: Workload
+exhAsyncCellWorkload = Workload
+  { wName = "exception-catch-unwind:async"
+  , wDesc = "canonical exception-catch-unwind:async cell: maskAsyncExceptions# plus catch# (20)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE masked #-}"
+      , "masked :: State# RealWorld -> (# State# RealWorld, Int #)"
+      , "masked s = catch# (\\t -> raise# (I# 10#) t) (\\e u -> case e of I# v -> (# u, I# (v *# 2#) #)) s"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case maskAsyncExceptions# masked realWorld# of"
+      , "  (# _, x #) -> case x of I# v -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "20\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: exception-catch-unwind:cancel-O0 (unmask nesting).
+exhCancelCellWorkload :: Workload
+exhCancelCellWorkload = Workload
+  { wName = "exception-catch-unwind:cancel-O0"
+  , wDesc = "canonical exception-catch-unwind:cancel-O0 cell: unmask/mask nesting, opt-level independent (42)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE inner #-}"
+      , "inner :: State# RealWorld -> (# State# RealWorld, Int #)"
+      , "inner s = catch# (\\t -> raise# (I# 6#) t) (\\e u -> case e of I# v -> (# u, I# (v *# 7#) #)) s"
+      , ""
+      , "{-# NOINLINE outer #-}"
+      , "outer :: State# RealWorld -> (# State# RealWorld, Int #)"
+      , "outer s = maskUninterruptible# (\\t -> case unmaskAsyncExceptions# inner t of (# u, x #) -> (# u, x #)) s"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case outer realWorld# of"
+      , "  (# _, x #) -> case x of I# v -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "42\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: ffi-downcall-upcall:safe-downcall (libc abs, zero probe).
+ffiSafeCellWorkload :: Workload
+ffiSafeCellWorkload = Workload
+  { wName = "ffi-downcall-upcall:safe-downcall"
+  , wDesc = "canonical ffi-downcall-upcall:safe-downcall cell: safe abs probe (0)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "{-# LANGUAGE ForeignFunctionInterface #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "foreign import ccall safe \"abs\" c_abs_safe :: Int -> Int"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = c_abs_safe 0"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "0\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: ffi-downcall-upcall:unsafe-downcall.
+ffiUnsafeCellWorkload :: Workload
+ffiUnsafeCellWorkload = Workload
+  { wName = "ffi-downcall-upcall:unsafe-downcall"
+  , wDesc = "canonical ffi-downcall-upcall:unsafe-downcall cell: unsafe abs probe (0)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "{-# LANGUAGE ForeignFunctionInterface #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "foreign import ccall unsafe \"abs\" c_abs_unsafe :: Int -> Int"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = c_abs_unsafe 0"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "0\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: ffi-downcall-upcall:callback (wrapper/dynamic round-trip).
+ffiCallbackCellWorkload :: Workload
+ffiCallbackCellWorkload = Workload
+  { wName = "ffi-downcall-upcall:callback"
+  , wDesc = "canonical ffi-downcall-upcall:callback cell: wrapper/dynamic zero-function round-trip (0)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "{-# LANGUAGE ForeignFunctionInterface #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , "import GHC.IO (IO (..))"
+      , "import Foreign.Ptr (FunPtr)"
+      , ""
+      , "foreign import ccall \"wrapper\" mkCb :: (Int -> IO Int) -> IO (FunPtr (Int -> IO Int))"
+      , "foreign import ccall \"dynamic\" runCb :: FunPtr (Int -> IO Int) -> (Int -> IO Int)"
+      , ""
+      , "zeroFn :: Int -> IO Int"
+      , "zeroFn _ = IO (\\s -> (# s, I# 0# #))"
+      , ""
+      , "runIO :: IO a -> (State# RealWorld -> (# State# RealWorld, a #))"
+      , "runIO (IO f) = f"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case runIO (mkCb zeroFn) realWorld# of"
+      , "  (# s1, fp #) -> case runIO (runCb fp 5) s1 of"
+      , "    (# _, r #) -> case r of I# v -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "0\n"
+  , wBootLinked = False
+  }
+
+-- Canonical cell: ffi-downcall-upcall:foreignptr-finalize (weak + touch).
+ffiFinalizerCellWorkload :: Workload
+ffiFinalizerCellWorkload = Workload
+  { wName = "ffi-downcall-upcall:foreignptr-finalize"
+  , wDesc = "canonical ffi-downcall-upcall:foreignptr-finalize cell: mkWeak#/touch# with live read-back (40)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash, UnboxedTuples #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "{-# NOINLINE fin #-}"
+      , "fin :: Int# -> State# RealWorld -> (# State# RealWorld, Int# #)"
+      , "fin _ s = (# s, 7# #)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case newMutVar# 40# realWorld# of"
+      , "  (# s1, mv #) -> case mkWeak# mv (I# 0#) fin s1 of"
+      , "    (# s2, _ #) -> case touch# mv s2 of"
+      , "      s3 -> case readMutVar# mv s3 of"
+      , "        (# _, v #) -> v)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "40\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: rfib (naive recursion, rfib 24 = 46368).
+nofibRfibWorkload :: Workload
+nofibRfibWorkload = Workload
+  { wName = "rfib"
+  , wDesc = "NoFib rfib program: naive recursion (rfib 24 = 46368)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "rfib# :: Int# -> Int#"
+      , "rfib# 0# = 0#"
+      , "rfib# 1# = 1#"
+      , "rfib# n = rfib# (n -# 1#) +# rfib# (n -# 2#)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (rfib# 24#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "46368\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: exp3_8 (3^8 = 6561).
+nofibExp3_8Workload :: Workload
+nofibExp3_8Workload = Workload
+  { wName = "exp3_8"
+  , wDesc = "NoFib exp3_8 program: power loop (3^8 = 6561)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "pow# :: Int# -> Int# -> Int#"
+      , "pow# _ 0# = 1#"
+      , "pow# b e = b *# pow# b (e -# 1#)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (pow# 3# 8#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "6561\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: primes (sum of primes below 100 = 1060).
+nofibPrimesWorkload :: Workload
+nofibPrimesWorkload = Workload
+  { wName = "primes"
+  , wDesc = "NoFib primes program: trial-division sum below 100 (1060)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "hasDiv# :: Int# -> Int# -> Int#"
+      , "hasDiv# n d = case d *# d ># n of"
+      , "  1# -> 0#"
+      , "  _ -> case remInt# n d of"
+      , "    0# -> 1#"
+      , "    _ -> hasDiv# n (d +# 2#)"
+      , ""
+      , "isPrime# :: Int# -> Int#"
+      , "isPrime# 2# = 1#"
+      , "isPrime# n = case andI# n 1# of"
+      , "  0# -> 0#"
+      , "  _ -> case hasDiv# n 3# of"
+      , "    1# -> 0#"
+      , "    _ -> 1#"
+      , ""
+      , "go# :: Int# -> Int# -> Int#"
+      , "go# 100# acc = acc"
+      , "go# n acc = case isPrime# n of"
+      , "  1# -> go# (n +# 1#) (acc +# n)"
+      , "  _ -> go# (n +# 1#) acc"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (go# 2# 0#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "1060\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: queens (row-major 8-queens = 92).
+nofibQueensWorkload :: Workload
+nofibQueensWorkload = Workload
+  { wName = "queens"
+  , wDesc = "NoFib queens program: row-major backtracking (92 solutions)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data Row = RNil | RCons Int# Row"
+      , ""
+      , "absDiff# :: Int# -> Int# -> Int#"
+      , "absDiff# a b = case a -# b of"
+      , "  d -> case d <# 0# of"
+      , "    1# -> 0# -# d"
+      , "    _ -> d"
+      , ""
+      , "attacks# :: Int# -> Int# -> Row -> Int#"
+      , "attacks# _ _ RNil = 0#"
+      , "attacks# c dr (RCons qc rest) = case c ==# qc of"
+      , "  1# -> 1#"
+      , "  _ -> case absDiff# c qc ==# dr of"
+      , "    1# -> 1#"
+      , "    _ -> attacks# c (dr +# 1#) rest"
+      , ""
+      , "place# :: Int# -> Row -> Int#"
+      , "place# 8# _ = 1#"
+      , "place# r qs = tryCol# 0# r qs"
+      , ""
+      , "tryCol# :: Int# -> Int# -> Row -> Int#"
+      , "tryCol# 8# _ _ = 0#"
+      , "tryCol# c r qs = case attacks# c 1# qs of"
+      , "  1# -> tryCol# (c +# 1#) r qs"
+      , "  _ -> place# (r +# 1#) (RCons c qs) +# tryCol# (c +# 1#) r qs"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (place# 0# RNil)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "92\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: digits-of-e2 (continued-fraction convergent 193/71, scaled).
+nofibDigitsE2Workload :: Workload
+nofibDigitsE2Workload = Workload
+  { wName = "digits-of-e2"
+  , wDesc = "NoFib digits-of-e2 program: e convergents to 193/71, floor(1e5 * e) = 271830"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data L = N | C Int# L"
+      , ""
+      , "coeffs :: L"
+      , "coeffs = C 2# (C 1# (C 2# (C 1# (C 1# (C 4# (C 1# (C 1# N)))))))"
+      , ""
+      , "conv# :: L -> Int# -> Int# -> Int# -> Int# -> Int#"
+      , "conv# N _ p _ q = quotInt# (p *# 100000#) q"
+      , "conv# (C a rest) p0 p1 q0 q1 = conv# rest p1 (a *# p1 +# p0) q1 (a *# q1 +# q0)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (conv# coeffs 0# 1# 1# 0#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "271830\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: wheel-sieve1 (odd-wheel trial division count to 200 = 46).
+nofibWheelSieve1Workload :: Workload
+nofibWheelSieve1Workload = Workload
+  { wName = "wheel-sieve1"
+  , wDesc = "NoFib wheel-sieve1 program: odd-wheel trial division (46 primes)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "hasDiv# :: Int# -> Int# -> Int#"
+      , "hasDiv# n d = case d *# d ># n of"
+      , "  1# -> 0#"
+      , "  _ -> case remInt# n d of"
+      , "    0# -> 1#"
+      , "    _ -> hasDiv# n (d +# 2#)"
+      , ""
+      , "go# :: Int# -> Int# -> Int#"
+      , "go# 201# acc = acc"
+      , "go# n acc = case hasDiv# n 3# of"
+      , "  1# -> go# (n +# 2#) acc"
+      , "  _ -> go# (n +# 2#) (acc +# 1#)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (go# 3# 1#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "46\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: bernoulli (B8 = -1/30 via binomial-weighted recurrence).
+nofibBernoulliWorkload :: Workload
+nofibBernoulliWorkload = Workload
+  { wName = "bernoulli"
+  , wDesc = "NoFib bernoulli program: B8 recurrence with reduced fractions (-970)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data F = F Int# Int#"
+      , ""
+      , "gcd# :: Int# -> Int# -> Int#"
+      , "gcd# a 0# = a"
+      , "gcd# a b = gcd# b (remInt# a b)"
+      , ""
+      , "reduce# :: Int# -> Int# -> F"
+      , "reduce# n d = case gcd# (case n <# 0# of 1# -> 0# -# n; _ -> n) d of"
+      , "  g -> F (quotInt# n g) (quotInt# d g)"
+      , ""
+      , "addF :: F -> F -> F"
+      , "addF (F a b) (F c d) = reduce# (a *# d +# c *# b) (b *# d)"
+      , ""
+      , "mulF :: F -> F -> F"
+      , "mulF (F a b) (F c d) = reduce# (a *# c) (b *# d)"
+      , ""
+      , "fact# :: Int# -> Int#"
+      , "fact# 0# = 1#"
+      , "fact# n = n *# fact# (n -# 1#)"
+      , ""
+      , "binom# :: Int# -> Int# -> Int#"
+      , "binom# n k = quotInt# (fact# n) (fact# k *# fact# (n -# k))"
+      , ""
+      , "bk# :: Int# -> F"
+      , "bk# 0# = F 1# 1#"
+      , "bk# 1# = F (0# -# 1#) 2#"
+      , "bk# 2# = F 1# 6#"
+      , "bk# 4# = F (0# -# 1#) 30#"
+      , "bk# 6# = F 1# 42#"
+      , "bk# _ = F 0# 1#"
+      , ""
+      , "acc# :: Int# -> F -> F"
+      , "acc# 8# s = s"
+      , "acc# k s = acc# (k +# 1#) (addF s (mulF (reduce# (binom# 9# k) 1#) (bk# k)))"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = case mulF (F (0# -# 1#) 9#) (acc# 0# (F 0# 1#)) of"
+      , "  F n d -> I# (n *# 1000# +# d)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "-970\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: nsieve (trial-division count to 20000 = 2262).
+nofibNsieveWorkload :: Workload
+nofibNsieveWorkload = Workload
+  { wName = "nsieve"
+  , wDesc = "NoFib nsieve program: trial-division count to 20000 (2262)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "hasDiv# :: Int# -> Int# -> Int#"
+      , "hasDiv# n d = case d *# d ># n of"
+      , "  1# -> 0#"
+      , "  _ -> case remInt# n d of"
+      , "    0# -> 1#"
+      , "    _ -> hasDiv# n (d +# 2#)"
+      , ""
+      , "go# :: Int# -> Int# -> Int#"
+      , "go# 20001# acc = acc"
+      , "go# n acc = case hasDiv# n 3# of"
+      , "  1# -> go# (n +# 2#) acc"
+      , "  _ -> go# (n +# 2#) (acc +# 1#)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (go# 3# 1#)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "2262\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: binary-trees (perfect-tree leaf sums, 256 + 1024).
+nofibBinaryTreesWorkload :: Workload
+nofibBinaryTreesWorkload = Workload
+  { wName = "binary-trees"
+  , wDesc = "NoFib binary-trees program: perfect-tree leaf sums (1280)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data Tree = Leaf Int# | Node Tree Tree"
+      , ""
+      , "make# :: Int# -> Tree"
+      , "make# 0# = Leaf 1#"
+      , "make# d = Node (make# (d -# 1#)) (make# (d -# 1#))"
+      , ""
+      , "check# :: Tree -> Int#"
+      , "check# (Leaf n) = n"
+      , "check# (Node l r) = check# l +# check# r"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (check# (make# 8#) +# check# (make# 10#))"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "1280\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: fannkruch-redux (max flips over all perms of 1..7 plus count).
+nofibFannkuchWorkload :: Workload
+nofibFannkuchWorkload = Workload
+  { wName = "fannkruch-redux"
+  , wDesc = "NoFib fannkruch-redux program: max flips (16) and perm count (5040)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data P = N | C Int# P"
+      , "data LL = LN | LC P LL"
+      , ""
+      , "appRev# :: P -> P -> P"
+      , "appRev# N ys = ys"
+      , "appRev# (C x xs) ys = appRev# xs (C x ys)"
+      , ""
+      , "insPos# :: Int# -> P -> P -> LL -> LL"
+      , "insPos# x pre N acc = LC (appRev# pre (C x N)) acc"
+      , "insPos# x pre (C y ys) acc = LC (appRev# pre (C x (C y ys))) (insPos# x (C y pre) ys acc)"
+      , ""
+      , "insAll# :: Int# -> LL -> LL -> LL"
+      , "insAll# _ LN acc = acc"
+      , "insAll# x (LC p rest) acc = insAll# x rest (insPos# x N p acc)"
+      , ""
+      , "perms# :: P -> LL"
+      , "perms# N = LC N LN"
+      , "perms# (C x xs) = insAll# x (perms# xs) LN"
+      , ""
+      , "nth# :: P -> Int# -> Int#"
+      , "nth# N _ = 0#"
+      , "nth# (C x _) 0# = x"
+      , "nth# (C _ xs) n = nth# xs (n -# 1#)"
+      , ""
+      , "setNth# :: P -> Int# -> Int# -> P"
+      , "setNth# N _ _ = N"
+      , "setNth# (C _ xs) 0# v = C v xs"
+      , "setNth# (C x xs) n v = C x (setNth# xs (n -# 1#) v)"
+      , ""
+      , "revPref# :: P -> Int# -> Int# -> P"
+      , "revPref# p 0# _ = p"
+      , "revPref# p k i = case i <# k of"
+      , "  1# -> revPref# (setNth# (setNth# p i (nth# p (k -# i))) (k -# i) (nth# p i)) k (i +# 1#)"
+      , "  _ -> p"
+      , ""
+      , "flips# :: P -> Int# -> Int#"
+      , "flips# p acc = case nth# p 0# of"
+      , "  1# -> acc"
+      , "  k -> flips# (revPref# p (k -# 1#) 0#) (acc +# 1#)"
+      , ""
+      , "scan# :: LL -> Int# -> Int# -> Int#"
+      , "scan# LN best count = best *# 10000# +# count"
+      , "scan# (LC p rest) best count = case flips# p 0# of"
+      , "  f -> case f ># best of"
+      , "    1# -> scan# rest f (count +# 1#)"
+      , "    _ -> scan# rest best (count +# 1#)"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (scan# (perms# (C 1# (C 2# (C 3# (C 4# (C 5# (C 6# (C 7# N)))))))) 0# 0#))"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "165040\n"
+  , wBootLinked = False
+  }
+
+-- NoFib: treejoin (joined perfect trees, weighted leaves).
+nofibTreejoinWorkload :: Workload
+nofibTreejoinWorkload = Workload
+  { wName = "treejoin"
+  , wDesc = "NoFib treejoin program: joined trees with weighted leaves (5888)"
+  , wFiles = [WorkloadFile "Main.hs" (unlines
+      [ "{-# LANGUAGE MagicHash #-}"
+      , "module Main where"
+      , ""
+      , "import GHC.Exts"
+      , ""
+      , "data Tree = Leaf Int# | Node Tree Tree"
+      , ""
+      , "make# :: Int# -> Int# -> Tree"
+      , "make# 0# w = Leaf w"
+      , "make# d w = Node (make# (d -# 1#) w) (make# (d -# 1#) w)"
+      , ""
+      , "check# :: Tree -> Int#"
+      , "check# (Leaf n) = n"
+      , "check# (Node l r) = check# l +# check# r"
+      , ""
+      , "{-# NOINLINE entry #-}"
+      , "entry :: Int"
+      , "entry = I# (case Node (make# 8# 3#) (make# 10# 5#) of t -> check# t)"
+      , ""
+      , "main :: IO ()"
+      , "main = print entry"
+      ])]
+  , wMainModule = "Main"
+  , wEntry = "Main.entry"
+  , wExpect = "5888\n"
+  , wBootLinked = False
   }

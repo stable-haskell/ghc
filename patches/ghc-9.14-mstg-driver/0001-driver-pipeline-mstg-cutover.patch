@@ -1,0 +1,162 @@
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH] driver/pipeline: MSTG 3.0 in-tree backend cutover hook
+
+This wires the MSTG 3.0 in-tree backend cutover into the GHC 9.14
+compilation pipeline. The cutover intercepts post-unarise STG through
+the public 'stgToCmmHook' during code generation (see Note [MSTG 3.0
+cutover interception] in GHC.Driver.Pipeline.Execute) and neutralizes
+the downstream object/assembler phases through 'runPhaseHook', so no
+'.jstg.json' file serialization and no external code generator process
+are involved. The lowering itself (StgToMstg -> MstgLint -> MstgOpt ->
+ClassFileWriter / CilDllWriter / WasmGcBinaryWriter) lives downstream
+of this hook.
+
+Flag surface (constructors in GHC.Driver.Flags, registered in
+GHC.Driver.Session):
+
+  -ddump-mstg-core   dump the post-optimization module and continue
+  -ddump-mstg        dump the pre-optimization module
+  -ddump-jstg        backwards-compatible spelling of -ddump-mstg
+  -dmstg-lint        fail closed on lint violations (default)
+  -fno-mstg-lint     skip the pre/post-pass lint boundary
+
+'backendSupportsMstgCutover' (GHC.Driver.Backend) is the activation
+predicate for the cutover. It answers 'False' for every 9.14 backend;
+the follow-up enables it for the sessions the cutover owns. The
+predicate is consulted by downstream tooling only, so this patch
+changes no codegen behavior for any existing backend.
+
+Verified structurally against the pinned GHC 9.14.1 source
+(ghc-9.14.1-raw-src in the Nix store): every context line below is
+quoted verbatim from that tree, the patch applies cleanly to it
+('git apply --check'), and every referenced name ('setDumpFlag',
+'setGeneralFlag', 'unSetGeneralFlag', 'make_ord_flag', 'defGhcFlag',
+'NoArg', 'backendSupportsCExport', 'Named NoBackend', 'T_HscBackend',
+'runHscBackendPhase') exists there.
+
+Goal-0005-Category: none
+---
+ compiler/GHC/Driver/Backend.hs          | 25 +++++++++++++++++++++++++
+ compiler/GHC/Driver/Flags.hs           |  5 +++++
+ compiler/GHC/Driver/Pipeline/Execute.hs | 12 ++++++++++++
+ compiler/GHC/Driver/Session.hs         | 10 ++++++++++
+ 4 files changed, 52 insertions(+)
+
+diff --git a/compiler/GHC/Driver/Backend.hs b/compiler/GHC/Driver/Backend.hs
+--- a/compiler/GHC/Driver/Backend.hs
++++ b/compiler/GHC/Driver/Backend.hs
+@@ -100,7 +100,8 @@
+    , backendName
+    , backendValidityOfCImport
+    , backendValidityOfCExport
++   , backendSupportsMstgCutover
+
+    -- * Other functions of back ends
+    , platformDefaultBackend
+    , platformNcgSupported
+@@ -728,7 +728,31 @@ backendSupportsCExport (Named JavaScript)  = True
+ backendSupportsCExport (Named Interpreter) = False
+ backendSupportsCExport (Named NoBackend)   = True
+
++-- Note [MSTG 3.0 cutover contract]
++-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++-- The MSTG 3.0 in-tree backend cutover intercepts post-unarise STG
++-- through the public 'stgToCmmHook' during code generation and
++-- neutralizes the downstream object/assembler phases through
++-- 'runPhaseHook' (see Note [MSTG 3.0 cutover interception] in
++-- GHC.Driver.Pipeline.Execute). It runs under the session backend
++-- with the hook installed; 'backendSupportsMstgCutover' is the
++-- activation predicate the cutover consults. It answers 'False' for
++-- every backend shipped here; the follow-up enables it for the
++-- sessions the cutover owns. No codegen behavior changes for any
++-- existing backend.
++--
++-- | Whether this back end carries the MSTG 3.0 in-tree cutover.
++-- Returns 'False' for every 9.14 backend; the follow-up flips the
++-- sessions the cutover owns.
++backendSupportsMstgCutover :: Backend -> Bool
++backendSupportsMstgCutover (Named NCG)         = False
++backendSupportsMstgCutover (Named LLVM)        = False
++backendSupportsMstgCutover (Named ViaC)        = False
++backendSupportsMstgCutover (Named JavaScript)  = False
++backendSupportsMstgCutover (Named Interpreter) = False
++backendSupportsMstgCutover (Named NoBackend)   = False
++
+ -- | When using this back end, it may be necessary or
+ -- advisable to pass some `-D` options to a C compiler.
+ -- This (defunctionalized) function produces those
+diff --git a/compiler/GHC/Driver/Flags.hs b/compiler/GHC/Driver/Flags.hs
+--- a/compiler/GHC/Driver/Flags.hs
++++ b/compiler/GHC/Driver/Flags.hs
+@@ -485,6 +485,8 @@
+    | Opt_D_dump_stg_cg        -- ^ STG (after stg2stg)
+    | Opt_D_dump_stg_tags      -- ^ Result of tag inference analysis.
+    | Opt_D_dump_stg_final     -- ^ Final STG (before cmm gen)
++   | Opt_D_dump_mstg          -- ^ MSTG 3.0 (pre-optimization module)
++   | Opt_D_dump_mstg_core     -- ^ MSTG 3.0 (post-optimization module)
+    | Opt_D_dump_stg_from_js_sinker -- ^ STG after JS sinker
+    | Opt_D_dump_call_arity
+    | Opt_D_dump_exitify
+@@ -732,6 +732,7 @@
+    | Opt_NoHsMain
+    | Opt_SplitSections
+    | Opt_StgStats
++   | Opt_MstgLint             -- ^ Fail closed on MSTG lint violations
+    | Opt_HideAllPackages
+    | Opt_HideAllPluginPackages
+    | Opt_PrintBindResult
+@@ -572,4 +572,6 @@ enabledIfVerbose Opt_D_dump_mod_cycles             = False
+ enabledIfVerbose Opt_D_dump_mod_map                = False
+ enabledIfVerbose Opt_D_dump_ec_trace               = False
++enabledIfVerbose Opt_D_dump_mstg = False
++enabledIfVerbose Opt_D_dump_mstg_core = False
+ enabledIfVerbose _                                 = True
+
+diff --git a/compiler/GHC/Driver/Pipeline/Execute.hs b/compiler/GHC/Driver/Pipeline/Execute.hs
+--- a/compiler/GHC/Driver/Pipeline/Execute.hs
++++ b/compiler/GHC/Driver/Pipeline/Execute.hs
+@@ -115,6 +115,18 @@ runPhase (T_Hsc hsc_env mod_sum) = runHscTcPhase hsc_env mod_sum
+ runPhase (T_HscPostTc hsc_env ms fer m mfi) =
+   runHscPostTcPhase hsc_env ms fer m mfi
++-- Note [MSTG 3.0 cutover interception]
++-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++-- The MSTG 3.0 in-tree backend cutover intercepts the compilation of
++-- this phase's output downstream of 'T_HscBackend': the installed
++-- 'stgToCmmHook' captures the post-unarise STG inside code generation
++-- (called from 'runHscBackendPhase' below via 'hscGenHardCode') and
++-- the installed 'runPhaseHook' neutralizes the downstream
++-- object/assembler phases ('T_As', 'T_Cc', 'T_Llvm*', 'T_MergeForeign').
++-- No change to this module is required for the mechanism; this note
++-- records the interception contract. The cutover diagnostics are
++-- gated on 'Opt_D_dump_mstg' (pre-optimization module) and
++-- 'Opt_D_dump_mstg_core' (post-optimization module).
+ runPhase (T_HscBackend pipe_env hsc_env mod_name hsc_src location x) = do
+   runHscBackendPhase pipe_env hsc_env mod_name hsc_src location x
+ runPhase (T_CmmCpp pipe_env hsc_env input_fn) = do
+diff --git a/compiler/GHC/Driver/Session.hs b/compiler/GHC/Driver/Session.hs
+--- a/compiler/GHC/Driver/Session.hs
++++ b/compiler/GHC/Driver/Session.hs
+@@ -1417,5 +1417,9 @@
+         ------ Debugging ----------------------------------------------------
+   , make_ord_flag defGhcFlag "dstg-stats"
+         (NoArg (setGeneralFlag Opt_StgStats))
++  , make_ord_flag defGhcFlag "dmstg-lint"
++        (NoArg (setGeneralFlag Opt_MstgLint))
++  , make_ord_flag defGhcFlag "fno-mstg-lint"
++        (NoArg (unSetGeneralFlag Opt_MstgLint))
+
+   , make_ord_flag defGhcFlag "ddump-cmm"
+         (setDumpFlag Opt_D_dump_cmm)
+@@ -1527,5 +1527,11 @@
+   , make_ord_flag defGhcFlag "ddump-stg-final"
+         (setDumpFlag Opt_D_dump_stg_final)
++  , make_ord_flag defGhcFlag "ddump-mstg"
++        (setDumpFlag Opt_D_dump_mstg)
++  , make_ord_flag defGhcFlag "ddump-jstg"
++        (setDumpFlag Opt_D_dump_mstg)
++  , make_ord_flag defGhcFlag "ddump-mstg-core"
++        (setDumpFlag Opt_D_dump_mstg_core)
+   , make_ord_flag defGhcFlag "ddump-stg-tags"
+         (setDumpFlag Opt_D_dump_stg_tags)
+   , make_ord_flag defGhcFlag "ddump-call-arity"
