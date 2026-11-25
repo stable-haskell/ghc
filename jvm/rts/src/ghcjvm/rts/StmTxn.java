@@ -36,6 +36,16 @@ import java.util.concurrent.atomic.AtomicLong;
  * one reusable resettable root per fiber ({@link #acquire}, stashed by
  * {@link #finish} into {@link Fiber#stmTxnCache}) removes the per-commit
  * transaction object.
+ *
+ * <p>Wave 40 (WO-P9): overflow-carrying transactions with at most 8
+ * distinct TVars validate ({@link #validateReads}), commit ({@link
+ * #finishInner} via the reusable {@link #flatScratch}), and retry-park
+ * ({@link #parkRetry}) over that scratch with zero {@code IdentityHashMap}/
+ * {@code ArrayList} allocation — a single ordered lock acquisition covers
+ * the authoritative version validation and the write application together
+ * (the two loops stay separate so a late validation failure can never
+ * observe an early write: atomicity is preserved exactly). Larger logs
+ * keep the general union-set/lock-order paths.
  */
 public final class StmTxn {
   public enum Outcome {
@@ -1185,6 +1195,39 @@ public final class StmTxn {
         unlockInline(a, b, c, d, n);
       }
     }
+    // Wave 40 (WO-P9): overflow-carrying transactions with at most 8
+    // distinct TVars validate over the reusable fiber-private flat scratch
+    // (linear scan + insertion sort on lockOrderId, zero IdentityHashMap /
+    // ArrayList allocation) instead of the union-set/lock-order lists. Same
+    // ordered commit locks, same authoritative readsValidLocked check, same
+    // early-abort trace discipline; the scratch is cleared on every exit so
+    // a pooled transaction never retains TVar references (INV-HEAP-002).
+    // Over-8 read sets keep the exact general path below.
+    if (readCount() <= FLAT_SORT_CAP) {
+      TVar[] flat = flatScratch;
+      if (flat == null) {
+        flat = new TVar[FLAT_SORT_CAP];
+        flatScratch = flat;
+      }
+      int n = lockOrderFlat(flat);
+      if (n >= 0) {
+        try {
+          lockAll(flat, n);
+          try {
+            return readsValidLocked();
+          } finally {
+            unlockAll(flat, n);
+          }
+        } finally {
+          for (int i = 0; i < n; i++) {
+            flat[i] = null;
+          }
+        }
+      }
+      for (int i = 0; i < flat.length; i++) {
+        flat[i] = null;
+      }
+    }
     List<TVar> locked = lockOrder();
     lockAll(locked);
     try {
@@ -2146,6 +2189,32 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return parkInline(fiber);
     }
+    // Wave 40 (WO-P9): overflow-carrying transactions with at most 8
+    // distinct TVars park over the reusable fiber-private flat scratch (same
+    // ordered commit locks via lockOrderFlat, same H3 revalidation, same
+    // D-028 grouped registration in insertion order) with zero
+    // IdentityHashMap/ArrayList allocation. The scratch is cleared on every
+    // exit (INV-HEAP-002); over-8 read sets keep the exact general path.
+    if (readCount() <= FLAT_SORT_CAP) {
+      TVar[] flat = flatScratch;
+      if (flat == null) {
+        flat = new TVar[FLAT_SORT_CAP];
+        flatScratch = flat;
+      }
+      int n = lockOrderFlat(flat);
+      if (n >= 0) {
+        try {
+          return parkUnderLocksFlat(fiber, flat, n);
+        } finally {
+          for (int i = 0; i < n; i++) {
+            flat[i] = null;
+          }
+        }
+      }
+      for (int i = 0; i < flat.length; i++) {
+        flat[i] = null;
+      }
+    }
     List<TVar> locked = lockOrder();
     return parkUnderLocks(fiber, locked);
   }
@@ -2335,6 +2404,64 @@ public final class StmTxn {
   private static WaitEdge edgeFor(Fiber fiber, TVar tv, long token) {
     return new WaitEdge(
         WaitEdge.Kind.STM_RETRY, WaitEdge.EdgeClass.RESOURCE_TO_WAITER, tv, fiber, token);
+  }
+
+  /**
+   * Wave 40 (WO-P9) flat retry-park for overflow-carrying transactions with
+   * at most 8 distinct TVars. Same contract as {@link #parkUnderLocks}: the
+   * same ordered commit locks (over the caller-owned pre-sorted array, which
+   * never escapes this commit and is cleared by the caller on every exit),
+   * the same H3 revalidation (ST4-3 &rarr; CONFLICT, not M9), the same D-028
+   * grouped park (distinct per-TVar RESOURCE_TO_WAITER edges, ONE canonical
+   * protocol token, insertion-order registration, canonical-head {@code
+   * blockedOn} pin), and the same lock nesting (commitLocks -&gt; RtsLock
+   * -&gt; edge). Zero IdentityHashMap/ArrayList allocation on this path.
+   */
+  private Outcome parkUnderLocksFlat(Fiber fiber, TVar[] order, int n) {
+    lockAll(order, n);
+    try {
+      // H3: revalidate before watch registration (ST4-3 → CONFLICT, not M9).
+      if (!readsValidLocked()) {
+        note("stm-abort");
+        return Outcome.CONFLICT;
+      }
+      long token = NEXT_TOKEN.getAndIncrement();
+      if (fiber.stmWatchTokens == null) {
+        fiber.stmWatchTokens = new ArrayList<>();
+      }
+      // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
+      // edge.resource each), but ONE canonical protocol token — the first
+      // edge — shared by every registration of this retry. Registration
+      // walks the insertion-ordered read sequence (readKeyAt), exactly as
+      // the listed path; only the lock shell rides the flat array.
+      int total = readCount();
+      WaitEdge canonical = edgeFor(fiber, readKeyAt(0), token);
+      StmRetryGroup group = new StmRetryGroup(fiber, canonical);
+      // D-028 cancel boundary: group link and watchlist appends happen
+      // together under RtsLock while the ordered TVar commit locks are
+      // held (commitLocks -> RtsLock -> edge; no reverse acquisition —
+      // watchGrouped takes RtsLock reentrantly and no commit locks), so
+      // both sides of the state machine observe the same record set.
+      synchronized (RtsLock.LOCK) {
+        for (int i = 0; i < total; i++) {
+          TVar tv = readKeyAt(i);
+          WaitEdge e = i == 0 ? canonical : edgeFor(fiber, tv, token);
+          tv.watchGrouped(fiber, e, canonical, group);
+          fiber.stmWatchTokens.add(new StmWatch(tv, token, e, group));
+        }
+        // Grouped-park identity: every link overwrites blockedOn, leaving the
+        // last TVar, while the protocol token is the canonical first edge.
+        // Pin the canonical (read head) TVar so blockedOn agrees with
+        // waitToken and the accepted orElse park oracle; every TVar stays
+        // watched and the authoritative wake identity remains waitToken plus
+        // the stmWatchTokens roots. Non-empty read set is guaranteed by the
+        // parkRetry empty-read abort above.
+        fiber.blockedOn = readKeyAt(0);
+      }
+      return Outcome.RETRY;
+    } finally {
+      unlockAll(order, n);
+    }
   }
 
   private Outcome parkUnderLocks(Fiber fiber, List<TVar> locked) {
