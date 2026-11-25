@@ -8,8 +8,12 @@
 -- symlinks, never with a second compilation pass. Any pre-existing regular
 -- @.dyn_o@\/@.dyn_hi@ file is treated as evidence of a forbidden second
 -- pass and refused loudly instead of overwritten.
+--
+-- See Note [DynToo shim atomicity] and Note [Relative shim targets].
 module WayDynShim
   ( DynTooShim (..)
+  , DynTooPaths (..)
+  , standardDynTooPaths
   , planDynTooShim
   , applyDynTooShim
   , verifyDynTooShim
@@ -19,12 +23,12 @@ module WayDynShim
 import Control.Exception (SomeException, try)
 import qualified Data.ByteString as B
 import System.Directory
-  ( doesFileExist
-  , getSymbolicLinkTarget
-  , pathIsSymbolicLink
+  ( getSymbolicLinkTarget
+  , renamePath
   )
-import System.FilePath ((</>), (<.>), takeDirectory, takeFileName)
+import System.FilePath ((</>), (<.>), makeRelative, takeDirectory)
 import qualified System.Posix.Files as Posix
+import qualified System.Posix.Process as Proc
 
 -- | One legacy compatibility link: 'shimLink' must resolve to 'shimSource'.
 data DynTooShim = DynTooShim
@@ -32,26 +36,50 @@ data DynTooShim = DynTooShim
   , shimLink :: FilePath
   } deriving (Eq, Show)
 
--- | Pure shim plan for one module: @<dir>/<mod>.dyn_o -> <mod>.o@ and
--- @<dir>/<mod>.dyn_hi -> <mod>.hi@. The link target is the bare file name
--- so the output directory stays relocatable.
-planDynTooShim :: FilePath -> String -> [DynTooShim]
-planDynTooShim outDir baseName =
+-- | The four artifact paths resolved for one module. The object pair and
+-- the interface pair may live in different directories (@-odir@ vs
+-- @-hidir@) and may carry custom suffixes (@-dynosuf@, @-dynhisuf@,
+-- @-dyno@, @-dynohi@); each pair is planned independently, so split
+-- layouts never collapse onto one directory.
+data DynTooPaths = DynTooPaths
+  { dtObjPath :: FilePath
+  , dtDynObjPath :: FilePath
+  , dtHiPath :: FilePath
+  , dtDynHiPath :: FilePath
+  } deriving (Eq, Show)
+
+-- | The conventional single-directory layout: @<dir>/<base>.o@,
+-- @<dir>/<base>.dyn_o@, @<dir>/<base>.hi@, @<dir>/<base>.dyn_hi@.
+standardDynTooPaths :: FilePath -> String -> DynTooPaths
+standardDynTooPaths outDir baseName =
+  DynTooPaths
+    { dtObjPath = outDir </> baseName <.> "o"
+    , dtDynObjPath = outDir </> baseName <.> "dyn_o"
+    , dtHiPath = outDir </> baseName <.> "hi"
+    , dtDynHiPath = outDir </> baseName <.> "dyn_hi"
+    }
+
+-- | Pure shim plan for one module: the dynamic object link and the dynamic
+-- interface link. See Note [Relative shim targets].
+planDynTooShim :: DynTooPaths -> [DynTooShim]
+planDynTooShim paths =
   [ DynTooShim
-      { shimSource = outDir </> baseName <.> "o"
-      , shimLink = outDir </> baseName <.> "dyn_o"
+      { shimSource = dtObjPath paths
+      , shimLink = dtDynObjPath paths
       }
   , DynTooShim
-      { shimSource = outDir </> baseName <.> "hi"
-      , shimLink = outDir </> baseName <.> "dyn_hi"
+      { shimSource = dtHiPath paths
+      , shimLink = dtDynHiPath paths
       }
   ]
 
 -- | Create every planned symlink. Idempotent: a link that already points
--- at the expected source is left alone. Fails closed when the single-pass
+-- at the expected target is left alone. Fails closed when the single-pass
 -- invariant is violated: a missing source (nothing was compiled) or a
 -- pre-existing non-link artifact (a second compilation pass materialized
 -- it) both refuse with a naming diagnostic.
+--
+-- See Note [DynToo shim atomicity].
 applyDynTooShim :: [DynTooShim] -> IO (Either String ())
 applyDynTooShim [] = return (Right ())
 applyDynTooShim (shim : rest) = do
@@ -62,9 +90,9 @@ applyDynTooShim (shim : rest) = do
   where
     applyOne :: DynTooShim -> IO (Either String ())
     applyOne entry = do
-      srcExists <- doesFileExist (shimSource entry)
-      if not srcExists
-        then
+      srcStatus <- try (Posix.getFileStatus (shimSource entry)) :: IO (Either SomeException Posix.FileStatus)
+      case srcStatus of
+        Left _ ->
           return
             ( Left
                 ( "WayDynShim: missing codegen output "
@@ -72,45 +100,82 @@ applyDynTooShim (shim : rest) = do
                     ++ " (compile once before shimming)"
                 )
             )
-        else do
-          linkState <- try (pathIsSymbolicLink (shimLink entry)) :: IO (Either SomeException Bool)
-          case linkState of
-            Right True -> do
-              targetState <- try (getSymbolicLinkTarget (shimLink entry)) :: IO (Either SomeException FilePath)
-              case targetState of
-                Right target
-                  | target == takeFileName (shimSource entry) -> return (Right ())
-                  | otherwise ->
-                      return
-                        ( Left
-                            ( "WayDynShim: "
-                                ++ shimLink entry
-                                ++ " already links to "
-                                ++ target
-                                ++ " (expected "
-                                ++ takeFileName (shimSource entry)
-                                ++ ")"
-                            )
-                        )
-                Left _ ->
-                  return (Left ("WayDynShim: cannot read link " ++ shimLink entry))
-            _ -> do
-              occupied <- doesFileExist (shimLink entry)
-              if occupied
-                then
+        Right _ -> do
+          linkStatus <- try (Posix.getSymbolicLinkStatus (shimLink entry)) :: IO (Either SomeException Posix.FileStatus)
+          case linkStatus of
+            Left _ -> publishTempLink entry
+            Right status
+              | Posix.isSymbolicLink status -> checkTarget entry
+              | otherwise ->
                   return
                     ( Left
-                        ( "WayDynShim: refusing to overwrite regular file "
+                        ( "WayDynShim: refusing to overwrite non-symlink "
                             ++ shimLink entry
                             ++ " (a second compilation pass materialized it; 1x codegen only)"
                         )
                     )
-                else do
-                  created <- try (Posix.createSymbolicLink (takeFileName (shimSource entry)) (shimLink entry)) :: IO (Either SomeException ())
-                  case created of
-                    Right () -> return (Right ())
-                    Left err ->
-                      return (Left ("WayDynShim: cannot link " ++ shimLink entry ++ ": " ++ show err))
+    checkTarget :: DynTooShim -> IO (Either String ())
+    checkTarget entry = do
+      targetState <- try (getSymbolicLinkTarget (shimLink entry)) :: IO (Either SomeException FilePath)
+      case targetState of
+        Right target
+          | target == shimRelativeTarget entry -> return (Right ())
+          | otherwise ->
+              return
+                ( Left
+                    ( "WayDynShim: "
+                        ++ shimLink entry
+                        ++ " already links to "
+                        ++ target
+                        ++ " (expected "
+                        ++ shimRelativeTarget entry
+                        ++ ")"
+                    )
+                )
+        Left _ ->
+          return (Left ("WayDynShim: cannot read link " ++ shimLink entry))
+
+-- | Publish a missing link atomically: create a temporary symlink beside
+-- the final path, then rename it over the final name, then re-read the
+-- link target to confirm the publish. Readers therefore never observe a
+-- half-written link. See Note [DynToo shim atomicity].
+publishTempLink :: DynTooShim -> IO (Either String ())
+publishTempLink entry = do
+  pid <- Proc.getProcessID
+  let tmp = shimLink entry ++ ".tmp-shim." ++ show pid
+  created <- try (Posix.createSymbolicLink (shimRelativeTarget entry) tmp) :: IO (Either SomeException ())
+  case created of
+    Left err ->
+      return (Left ("WayDynShim: cannot stage link " ++ tmp ++ ": " ++ show err))
+    Right () -> do
+      renamed <- try (renamePath tmp (shimLink entry)) :: IO (Either SomeException ())
+      case renamed of
+        Left err ->
+          return (Left ("WayDynShim: cannot publish link " ++ shimLink entry ++ ": " ++ show err))
+        Right () -> do
+          targetState <- try (getSymbolicLinkTarget (shimLink entry)) :: IO (Either SomeException FilePath)
+          case targetState of
+            Right target
+              | target == shimRelativeTarget entry -> return (Right ())
+              | otherwise ->
+                  return
+                    ( Left
+                        ( "WayDynShim: "
+                            ++ shimLink entry
+                            ++ " links to "
+                            ++ target
+                            ++ " after publish (expected "
+                            ++ shimRelativeTarget entry
+                            ++ ")"
+                        )
+                    )
+            Left _ ->
+              return (Left ("WayDynShim: cannot read link " ++ shimLink entry))
+
+-- | The link target stored in the symlink: the source path relative to
+-- the link's directory. See Note [Relative shim targets].
+shimRelativeTarget :: DynTooShim -> FilePath
+shimRelativeTarget entry = makeRelative (takeDirectory (shimLink entry)) (shimSource entry)
 
 -- | Verify every planned link: it must be a symlink whose resolved bytes
 -- are identical to the source's. Symlink-ness (not merely content
@@ -126,37 +191,38 @@ verifyDynTooShim (shim : rest) = do
   where
     verifyOne :: DynTooShim -> IO (Either String ())
     verifyOne entry = do
-      linkState <- try (pathIsSymbolicLink (shimLink entry)) :: IO (Either SomeException Bool)
-      case linkState of
-        Right True -> do
-          targetState <- try (getSymbolicLinkTarget (shimLink entry)) :: IO (Either SomeException FilePath)
-          case targetState of
-            Left _ -> return (Left ("WayDynShim: cannot read link " ++ shimLink entry))
-            Right target -> do
-              let resolved = takeDirectory (shimLink entry) </> target
-              srcBytes <- try (B.readFile (shimSource entry)) :: IO (Either SomeException B.ByteString)
-              dstBytes <- try (B.readFile resolved) :: IO (Either SomeException B.ByteString)
-              case (srcBytes, dstBytes) of
-                (Right src, Right dst)
-                  | src == dst -> return (Right ())
-                  | otherwise ->
+      linkStatus <- try (Posix.getSymbolicLinkStatus (shimLink entry)) :: IO (Either SomeException Posix.FileStatus)
+      case linkStatus of
+        Right status
+          | Posix.isSymbolicLink status -> do
+              targetState <- try (getSymbolicLinkTarget (shimLink entry)) :: IO (Either SomeException FilePath)
+              case targetState of
+                Left _ -> return (Left ("WayDynShim: cannot read link " ++ shimLink entry))
+                Right target -> do
+                  let resolved = takeDirectory (shimLink entry) </> target
+                  srcBytes <- try (B.readFile (shimSource entry)) :: IO (Either SomeException B.ByteString)
+                  dstBytes <- try (B.readFile resolved) :: IO (Either SomeException B.ByteString)
+                  case (srcBytes, dstBytes) of
+                    (Right src, Right dst)
+                      | src == dst -> return (Right ())
+                      | otherwise ->
+                          return
+                            ( Left
+                                ( "WayDynShim: "
+                                    ++ shimLink entry
+                                    ++ " resolves to different bytes than "
+                                    ++ shimSource entry
+                                )
+                            )
+                    _ ->
                       return
                         ( Left
-                            ( "WayDynShim: "
-                                ++ shimLink entry
-                                ++ " resolves to different bytes than "
+                            ( "WayDynShim: cannot read shim pair "
                                 ++ shimSource entry
+                                ++ " / "
+                                ++ shimLink entry
                             )
                         )
-                _ ->
-                  return
-                    ( Left
-                        ( "WayDynShim: cannot read shim pair "
-                            ++ shimSource entry
-                            ++ " / "
-                            ++ shimLink entry
-                        )
-                    )
         _ ->
           return
             ( Left
@@ -178,9 +244,38 @@ countMaterializedArtifacts shims = go (concatMap pairPaths shims) 0
     go :: [FilePath] -> Int -> IO Int
     go [] total = return total
     go (path : rest) total = do
-      linkState <- try (pathIsSymbolicLink path) :: IO (Either SomeException Bool)
-      case linkState of
-        Right True -> go rest total
-        _ -> do
-          exists <- doesFileExist path
-          if exists then go rest (total + 1) else go rest total
+      status <- try (Posix.getSymbolicLinkStatus path) :: IO (Either SomeException Posix.FileStatus)
+      case status of
+        Right st
+          | Posix.isSymbolicLink st -> go rest total
+          | Posix.isRegularFile st -> go rest (total + 1)
+          | otherwise -> go rest total
+        Left _ -> go rest total
+
+{-
+Note [Relative shim targets]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Symlink targets are stored relative to the link's directory
+('makeRelative' of the link directory and the source), so an output tree
+stays relocatable and split layouts (@-odir@ vs @-hidir@) keep working:
+each pair (object, interface) is planned from its own two explicit paths,
+and the common same-directory case degrades to a bare file name. Callers
+must therefore keep each link beside its source; 'verifyDynTooShim'
+resolves the stored target against the link's directory before comparing
+bytes.
+
+Note [DynToo shim atomicity]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Unix 'symlink(2)' creation is atomic but publishing must also be atomic:
+a fresh link is staged as a temporary symlink in the same directory and
+renamed over the final name, then re-read to confirm the stored target,
+so concurrent readers never observe a half-written link. Existence checks
+use 'getSymbolicLinkStatus' (lstat, never following links) rather than
+'doesFileExist', which reports 'False' for dangling symlinks and invites
+check-then-act races. A path that already exists -- symlink or regular
+file -- is never overwritten: an expected-target symlink is accepted
+(idempotent re-apply), anything else (foreign target, regular file from a
+forbidden second pass) is refused loudly. A racing second compilation
+pass is a build error, not an adversary; the guarantee here is that this
+module never destroys evidence of one.
+-}

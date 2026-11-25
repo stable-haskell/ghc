@@ -215,29 +215,62 @@ takeRoles input = do
       _ -> Left "LegacyHi: unknown role tag"
 
 -- | Fixity as @(assoc, precedence)@ bytes; @0x00@ assoc means absent.
+--
+-- See Note [Fixity precedence bounds].
 putFixity :: FixitySpec -> BB.Builder
 putFixity NoFixity = BB.word8 0x00 <> BB.word8 0x00
 putFixity (FixitySpec assoc prec) =
-  BB.word8 (assocByte assoc) <> BB.word8 (fromIntegral (prec `mod` 256))
+  BB.word8 (assocByte assoc) <> BB.word8 (fromIntegral (clampPrec prec))
   where
     assocByte :: Assoc -> Word8
     assocByte AssocLeft = 0x4C
     assocByte AssocRight = 0x52
     assocByte AssocNone = 0x4E
+    -- | The wire format carries one precedence byte, but only @0..9@ is
+    -- meaningful (matching GHC's own 'maxPrecedence'). Out-of-range inputs
+    -- saturate instead of wrapping modulo 256; producers must still validate
+    -- (see 'RealGhcHi.projectToGhcModIface', which refuses them loudly).
+    clampPrec :: Int -> Int
+    clampPrec p
+      | p < 0 = 0
+      | p > 9 = 9
+      | otherwise = p
 
--- | Parse a fixity pair back, refusing unknown associativity tags and
--- out-of-range precedences.
+-- | Parse a fixity pair back, refusing unknown associativity tags,
+-- out-of-range precedences, and a nonzero precedence byte on 'NoFixity'.
+--
+-- See Note [Fixity precedence bounds].
 takeFixity :: B.ByteString -> Either String (FixitySpec, B.ByteString)
 takeFixity input = do
   (assocByte, r1) <- takeByte input
   (precByte, r2) <- takeByte r1
   fixity <- case assocByte of
-    0x00 -> Right NoFixity
-    0x4C -> Right (FixitySpec AssocLeft (fromIntegral precByte))
-    0x52 -> Right (FixitySpec AssocRight (fromIntegral precByte))
-    0x4E -> Right (FixitySpec AssocNone (fromIntegral precByte))
+    0x00
+      | precByte == 0 -> Right NoFixity
+      | otherwise -> Left "LegacyHi: nonzero precedence with absent fixity"
+    0x4C -> boundedFixity AssocLeft precByte
+    0x52 -> boundedFixity AssocRight precByte
+    0x4E -> boundedFixity AssocNone precByte
     _ -> Left "LegacyHi: unknown fixity associativity"
   Right (fixity, r2)
+  where
+    boundedFixity :: Assoc -> Word8 -> Either String FixitySpec
+    boundedFixity assoc precByte
+      | precByte <= 9 = Right (FixitySpec assoc (fromIntegral precByte))
+      | otherwise = Left "LegacyHi: fixity precedence out of range (expected 0..9)"
+
+{-
+Note [Fixity precedence bounds]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC accepts precedences @0..9@ ('GHC.Types.Fixity.maxPrecedence' is 9).
+'putFixity' saturates out-of-range inputs into @0..9@ so encoding is total
+and can never wrap modulo 256; 'takeFixity' refuses any precedence byte
+above 9 and any nonzero precedence paired with the absent-fixity tag, so
+corrupt inputs fail closed. Producers that can report errors (notably
+'RealGhcHi.projectToGhcModIface', which maps these specs onto real GHC
+'Fixity' values) must refuse out-of-range precedences loudly instead of
+relying on saturation.
+-}
 
 -- ------------------------------------------------------------ primitives
 
@@ -299,9 +332,9 @@ takeU32 input
 
 -- | Take one byte, refusing truncation.
 takeByte :: B.ByteString -> Either String (Word8, B.ByteString)
-takeByte input
-  | B.null input = Left "LegacyHi: truncated byte"
-  | otherwise = Right (B.head input, B.tail input)
+takeByte input = case B.uncons input of
+  Nothing -> Left "LegacyHi: truncated byte"
+  Just (byte, rest) -> Right (byte, rest)
 
 -- | Take @n@ bytes, refusing truncation.
 takeBytes :: Int -> B.ByteString -> Either String (B.ByteString, B.ByteString)
@@ -352,7 +385,9 @@ utf8Bytes = B.pack . concatMap encodeChar
                       , fromIntegral (0x80 + o `mod` 64)
                       ]
 
--- | Best-effort UTF-8 decode; 'Nothing' on invalid input.
+-- | Strict UTF-8 decode; 'Nothing' on any invalid input.
+--
+-- See Note [Strict UTF-8 decoding].
 utf8Decode :: B.ByteString -> Maybe String
 utf8Decode bytes = decode (B.unpack bytes)
   where
@@ -360,32 +395,59 @@ utf8Decode bytes = decode (B.unpack bytes)
     decode [] = Just []
     decode (b : rest)
       | b < 0x80 = fmap (toEnum (fromIntegral b) :) (decode rest)
-      | b >= 0xC0 && b < 0xE0 = case rest of
+      | b >= 0xC2 && b < 0xE0 = case rest of
           (c1 : rest1)
-            | c1 >= 0x80 && c1 < 0xC0 ->
+            | isCont c1 ->
                 let o = (fromIntegral b - 0xC0) * 64 + (fromIntegral c1 - 0x80)
-                 in fmap (toEnum o :) (decode rest1)
+                 in emitChar 0x80 0x7FF o rest1
             | otherwise -> Nothing
           _ -> Nothing
       | b >= 0xE0 && b < 0xF0 = case rest of
           (c1 : c2 : rest2)
-            | c1 >= 0x80 && c1 < 0xC0 && c2 >= 0x80 && c2 < 0xC0 ->
+            | isCont c1 && isCont c2 ->
                 let o =
                       (fromIntegral b - 0xE0) * 4096
                         + (fromIntegral c1 - 0x80) * 64
                         + (fromIntegral c2 - 0x80)
-                 in fmap (toEnum o :) (decode rest2)
+                 in emitChar 0x800 0xFFFF o rest2
             | otherwise -> Nothing
           _ -> Nothing
       | b >= 0xF0 && b < 0xF5 = case rest of
           (c1 : c2 : c3 : rest3)
-            | c1 >= 0x80 && c1 < 0xC0 && c2 >= 0x80 && c2 < 0xC0 && c3 >= 0x80 && c3 < 0xC0 ->
+            | isCont c1 && isCont c2 && isCont c3 ->
                 let o =
                       (fromIntegral b - 0xF0) * 262144
                         + (fromIntegral c1 - 0x80) * 4096
                         + (fromIntegral c2 - 0x80) * 64
                         + (fromIntegral c3 - 0x80)
-                 in fmap (toEnum o :) (decode rest3)
+                 in emitChar 0x10000 0x10FFFF o rest3
             | otherwise -> Nothing
           _ -> Nothing
       | otherwise = Nothing
+    isCont :: Word8 -> Bool
+    isCont c = c >= 0x80 && c < 0xC0
+    -- | Emit a decoded code point only when it lies inside the range that
+    -- requires its sequence length (rejecting overlongs), is a Unicode
+    -- scalar value (rejecting UTF-16 surrogates), and fits in 'Char'
+    -- (rejecting out-of-range values before 'toEnum', which must never see
+    -- them). See Note [Strict UTF-8 decoding].
+    emitChar :: Int -> Int -> Int -> [Word8] -> Maybe String
+    emitChar lo hi o rest
+      | o < lo = Nothing
+      | o > hi = Nothing
+      | o >= 0xD800 && o <= 0xDFFF = Nothing
+      | otherwise = fmap (toEnum o :) (decode rest)
+
+{-
+Note [Strict UTF-8 decoding]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'utf8Decode' must be total over arbitrary bytes: it returns 'Nothing' for
+every invalid sequence and never throws ('Prelude.chr: bad argument' from an
+unchecked 'toEnum'/'chr' call was a corrupt-input crash). Concretely:
+overlong leaders @0xC0..0xC1@ are excluded by requiring @b >= 0xC2@;
+overlong payloads are excluded by requiring the decoded value to reach the
+minimum for its sequence length (@0x80@, @0x800@, @0x10000@); UTF-16
+surrogates @0xD800..0xDFFF@ are refused explicitly; and values above
+@0x10FFFF@ (notably @0xF4 0x90 0x80 0x80@, which decodes to @0x110000@) are
+refused before 'toEnum' ever runs.
+-}

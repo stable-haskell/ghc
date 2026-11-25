@@ -562,9 +562,9 @@ takeU32 input
 
 -- | Take one byte, refusing truncation.
 takeByte :: B.ByteString -> Either String (Word8, B.ByteString)
-takeByte input
-  | B.null input = Left "ArtifactABI: truncated byte"
-  | otherwise = Right (B.head input, B.tail input)
+takeByte input = case B.uncons input of
+  Nothing -> Left "ArtifactABI: truncated byte"
+  Just (byte, rest) -> Right (byte, rest)
 
 -- | Take @n@ bytes, refusing truncation.
 takeBytes :: Int -> B.ByteString -> Either String (B.ByteString, B.ByteString)

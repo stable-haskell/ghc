@@ -76,9 +76,21 @@ sampleAbi =
 
 -- ------------------------------------------------------------ section: bytes
 
+-- | Resolve an embedded hex test vector, recording a failure (and
+-- substituting an empty digest so the suite continues loudly) instead of
+-- throwing on a bad literal.
+resolveHex :: Counter -> String -> String -> IO B.ByteString
+resolveHex counter label text = case ABI.fromHex text of
+  Right bytes -> return bytes
+  Left err -> do
+    check counter ("hex-vector-" ++ label ++ ": " ++ err) False
+    return B.empty
+
 -- | SHA-256 wiring (OS crypto), hex codec and UTF-8 basics.
 sectionBytes :: Counter -> IO ()
 sectionBytes counter = do
+  emptyDigest <- resolveHex counter "empty-sha256" "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  abcDigest <- resolveHex counter "abc-sha256" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
   checkEq counter "sha256-empty-vector" emptyDigest (ABI.hashBytes B.empty)
   checkEq counter "sha256-abc-vector" abcDigest (ABI.hashBytes (ABI.utf8Bytes "abc"))
   checkEq counter "utf8-ascii" [65, 66, 67] (B.unpack (ABI.utf8Bytes "ABC"))
@@ -100,16 +112,11 @@ sectionBytes counter = do
   checkEq counter "sameAbiLayers-reflexive" True (ABI.sameAbiLayers sampleAbi sampleAbi)
   check counter "backend-names-cover-all-lanes" (length (sort (map ABI.backendName allBackends)) == 6)
   where
-    emptyDigest = mustHex "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    abcDigest = mustHex "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     sampleBytes = B.pack [0, 1, 254, 255]
     allBackends =
       [ ABI.TargetJvm25, ABI.TargetClr10, ABI.TargetLlvmBc
       , ABI.TargetNativeArm64, ABI.TargetNativeX86_64, ABI.TargetNativeArm32
       ]
-    mustHex text = case ABI.fromHex text of
-      Right bytes -> bytes
-      Left err -> error ("sectionBytes: bad embedded vector: " ++ err)
     isLeft result = case result of
       Left _ -> True
       Right _ -> False
@@ -341,21 +348,38 @@ findRepoRoot = go repoRootCandidates
       if exists then return (Just root) else go rest
 
 -- | Load live constants, falling back to an embedded excerpt (labeled)
--- when no checkout is present.
-loadConsts :: IO (Maybe FilePath, Ext.AbiJavaConstants)
+-- when no checkout is present. Parse failures are returned (never thrown)
+-- so the caller can record them as check failures and skip the dependent
+-- sections.
+loadConsts :: IO (Either String (Maybe FilePath, Ext.AbiJavaConstants))
 loadConsts = do
   found <- findRepoRoot
   case found of
     Just root -> do
       parsed <- Ext.readAbiJavaAt root
       case parsed of
-        Right consts -> return (Just root, consts)
-        Left err -> error ("loadConsts: cannot parse " ++ root ++ ": " ++ err)
+        Right consts -> return (Right (Just root, consts))
+        Left err -> return (Left ("loadConsts: cannot parse " ++ root ++ ": " ++ err))
     Nothing -> case Ext.parseAbiJava embeddedAbiJava of
-      Right consts -> return (Nothing, consts)
-      Left err -> error ("loadConsts: embedded excerpt failed: " ++ err)
+      Right consts -> return (Right (Nothing, consts))
+      Left err -> return (Left ("loadConsts: embedded excerpt failed: " ++ err))
+
+{-
+Note [Fail-closed Abi.java loading]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'loadConsts' never throws: a live @Abi.java@ that fails to parse and an
+embedded excerpt that fails to parse are both returned as 'Left' so 'main'
+records one loud failure and skips the dependent sections
+('sectionAbiJava', 'sectionTempCopy', 'sectionLive') instead of crashing
+the whole suite. The same discipline governs test vectors
+('resolveHex'): bad literals fail their assertion and substitute an empty
+digest, so every downstream comparison fails loudly rather than
+aborting the run.
+-}
 
 -- | Minimal excerpt mirroring the real @Abi.java@ constant shapes.
+--
+-- See Note [Fail-closed Abi.java loading].
 embeddedAbiJava :: String
 embeddedAbiJava =
   "package ghcjvm.rts;\n"
@@ -897,17 +921,20 @@ main = do
   sectionJson counter
   sectionLink counter
   sectionWayErasure counter
-  (found, consts) <- loadConsts
-  let isReal = case found of
-        Just _ -> True
-        Nothing -> False
-  sectionAbiJava counter isReal consts
-  sectionTempCopy counter found
+  constsResult <- loadConsts
+  case constsResult of
+    Left err -> check counter ("abi-consts-load: " ++ err) False
+    Right (found, consts) -> do
+      let isReal = case found of
+            Just _ -> True
+            Nothing -> False
+      sectionAbiJava counter isReal consts
+      sectionTempCopy counter found
+      sectionLive counter consts
   sectionDocExtractor counter
   sectionPlannerEdges counter
   sectionSynthetic207 counter
   sectionUnrelatedBackend counter
-  sectionLive counter consts
   (good, bad) <- readIORef counter
   let total = good + bad
   putStrLn ("assertions: " ++ show total ++ " passed: " ++ show good ++ " failed: " ++ show bad)
