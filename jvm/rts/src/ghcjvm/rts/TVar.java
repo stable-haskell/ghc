@@ -200,12 +200,19 @@ public final class TVar {
   /**
    * Wave 33I: single-capability zero-allocation snapshot append into
    * {@code txn}'s next inline slot. Valid only while
-   * {@link RtsSwitchPoints#isSingleCapability()} holds and the caller runs on
-   * the single mounted capability thread (zero concurrent writers can
-   * interleave between reading {@code value} and {@code version}, eliminating
-   * the 3-read acquire-triple loop).
+   * {@link RtsSwitchPoints#isSingleCarrierCapability()} holds (see Note
+   * [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths] in {@link
+   * RtsSwitchPoints}): the caller runs on the single registered carrier
+   * thread, so zero concurrent writers can interleave between reading
+   * {@code value} and {@code version}, eliminating the 3-read
+   * acquire-triple loop. Any unverified caller falls back to the exact
+   * locked snapshot triple.
    */
   void appendSnapshotIntoSingleCap(StmTxn txn) {
+    if (!RtsSwitchPoints.isSingleCarrierCapability()) {
+      appendSnapshotInto(txn);
+      return;
+    }
     txn.appendSlotFast(this, version, value);
   }
 
@@ -223,11 +230,16 @@ public final class TVar {
   /**
    * Wave 33I: single-capability unwatched/watched commit write without
    * acquiring {@link #commitLock}. Valid only while
-   * {@link RtsSwitchPoints#isSingleCapability()} holds on the single mounted
-   * capability thread and {@code trace == NO_TRACE}. Still publishes via
+   * {@link RtsSwitchPoints#isSingleCarrierCapability()} holds on the single
+   * registered carrier thread and {@code trace == NO_TRACE} (see Note
+   * [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths] in {@link
+   * RtsSwitchPoints}). Still publishes via
    * {@code VALUE.setRelease} and {@code VERSION.setRelease} so any future
    * capability started after a {@code SP_SINGLE_CAPABILITY} safepoint
-   * invalidation observes every committed write in release order.
+   * invalidation observes every committed write in release order. An
+   * unverified caller falls back to the exact locked write under {@link
+   * #commitLock} (same version check, same payload-before-version
+   * publication, same drain discipline).
    *
    * <p>Wave 29W: returns the drain list instead of a boolean. The watcher
    * census ({@code watcherCount}) is read strictly AFTER
@@ -241,6 +253,18 @@ public final class TVar {
    */
   List<Watch> applyWriteSingleCap(
       long expectedVersion, Object newValue, List<Watch> deferred, int census) {
+    if (!RtsSwitchPoints.isSingleCarrierCapability()) {
+      List<Watch> d = deferred != null ? deferred : new ArrayList<>(census);
+      commitLock.lock();
+      try {
+        if (!applyWriteLocked(expectedVersion, newValue, d)) {
+          return COMMIT_ABORTED;
+        }
+      } finally {
+        commitLock.unlock();
+      }
+      return d;
+    }
     if (version != expectedVersion) {
       return COMMIT_ABORTED;
     }

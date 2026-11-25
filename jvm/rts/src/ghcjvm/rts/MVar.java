@@ -49,6 +49,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Blocking uses {@link Fiber#park}; wakes go through
  * {@link Scheduler#postHandoffWake} (single-lock bypass-or-inbox).
  * Decision 1: re-check → link → BLOCKED under the lock (no wakeCredits).
+ *
+ * <p>See Note [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths] in
+ * {@link RtsSwitchPoints}: every non-CAS single-capability store below is
+ * gated on {@link RtsSwitchPoints#isSingleCarrierCapability()} and re-reads
+ * the cell with a plain {@code VarHandle.get} load inside that branch.
  */
 public final class MVar implements Blocker {
   private static final VarHandle STATE;
@@ -86,7 +91,18 @@ public final class MVar implements Blocker {
    */
   private static final class Contended {
     Object val;
-    boolean full;
+    /**
+     * Wave 40 (WO-P9): volatile so {@link #isFull()} / {@link #isEmpty()}
+     * observe a race-free full/empty bit across {@link
+     * #UNINSTALL_HYSTERESIS} hand-offs without re-writing {@link #state}.
+     * Under {@code STATE.getAcquire}, the acquire synchronizes-with only
+     * the installing CAS; a plain {@code full} bit would be a JMM data
+     * race (JLS 17.4.5) with the in-episode {@code full} transitions,
+     * letting C2 hoist a {@code while (mv.isEmpty())} spin or go stale on
+     * {@code aarch64}. Written under the per-MVar monitor exactly as
+     * before; the volatile only adds visibility for racy observers.
+     */
+    volatile boolean full;
     int emptyHandOffs;
     /**
      * W21-3 fast single-waiter slots: when at most one taker (or putter) is
@@ -385,10 +401,11 @@ public final class MVar implements Blocker {
    * monitor), so a release store suffices. On uninstall the episode is
    * scrubbed ({@code val}/{@code full}/{@code emptyHandOffs} cleared under
    * the monitor before publication) so no dead closure stays referenced
-   * (INV-HEAP-002); no lock-free reader ever reads {@code c.val} or {@code
-   * c.full} outside the monitor — the only unmonitored episode read is the
-   * racy full/empty observer in {@link #isFull}, which was already racy
-   * with in-episode hand-off mutation before this change.
+   * (INV-HEAP-002); no lock-free reader ever reads {@code c.val} outside
+   * the monitor, and {@code c.full} is volatile so the unmonitored
+   * full/empty observers ({@link #isFull}, the park hints) are race-free
+   * (a stale read only costs a slow-path trip, re-verified under both
+   * locks).
    */
   private void maybeUninstallLocked() {
     Object s = state;
@@ -687,8 +704,8 @@ public final class MVar implements Blocker {
     // -N1..N. Slow/traced paths are outlined so the hot entry stays well under
     // C2 FreqInlineSize (325B).
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        if (state == EMPTY) {
+      if (RtsSwitchPoints.isSingleCarrierCapability()) {
+        if (STATE.get(this) == EMPTY) {
           STATE.setRelease(this, v);
           consumePut(f);
           return Abi.CONTINUE;
@@ -757,8 +774,8 @@ public final class MVar implements Blocker {
     // call to the monolithic cold takeSlow (intentionally larger than C2
     // FreqInlineSize so it never inlines here), so the hot entry stays tiny.
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        Object cur = state;
+      if (RtsSwitchPoints.isSingleCarrierCapability()) {
+        Object cur = STATE.get(this);
         if (cur != EMPTY && !(cur instanceof Contended)) {
           STATE.setRelease(this, EMPTY);
           f.r[0] = decode(cur);
@@ -998,8 +1015,8 @@ public final class MVar implements Blocker {
     // C2 FreqInlineSize (325B). Returning false on flat FULL (or single-cap
     // Contended.full) skips acquiring RtsLock+monitor twice before put() parks.
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        Object cur = state;
+      if (RtsSwitchPoints.isSingleCarrierCapability()) {
+        Object cur = STATE.get(this);
         if (cur == EMPTY) {
           STATE.setRelease(this, ev);
           return true;
@@ -1115,8 +1132,8 @@ public final class MVar implements Blocker {
     // FreqInlineSize (325B). Returning FAST_MISS on EMPTY (or single-cap
     // !Contended.full) skips acquiring RtsLock+monitor twice before take() parks.
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        Object cur = state;
+      if (RtsSwitchPoints.isSingleCarrierCapability()) {
+        Object cur = STATE.get(this);
         if (cur == EMPTY) {
           return FAST_MISS;
         }
@@ -1216,8 +1233,8 @@ public final class MVar implements Blocker {
     // single-cap !Contended.full; contended FULL delegates to tryReadSyncSlow
     // without disturbing queued putters.
     if (trace == StmTxn.NO_TRACE) {
-      boolean single = f.mountedCap != null && RtsSwitchPoints.isSingleCapability();
-      Object cur = single ? state : STATE.getAcquire(this);
+      boolean single = RtsSwitchPoints.isSingleCarrierCapability();
+      Object cur = single ? STATE.get(this) : STATE.getAcquire(this);
       if (cur == EMPTY) {
         return FAST_MISS;
       }
@@ -1254,8 +1271,8 @@ public final class MVar implements Blocker {
     // invariant. Reads never consume, so concurrent fast readers each observe
     // the same published payload.
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = (f.mountedCap != null && RtsSwitchPoints.isSingleCapability())
-          ? state
+      Object cur = RtsSwitchPoints.isSingleCarrierCapability()
+          ? STATE.get(this)
           : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         f.r[0] = decode(cur);
@@ -1323,8 +1340,8 @@ public final class MVar implements Blocker {
     Object v = encode(f.r[1]);
     // W17-4 / W33J / W33M lock-free claim + flat-FULL fast fail.
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        Object cur = state;
+      if (RtsSwitchPoints.isSingleCarrierCapability()) {
+        Object cur = STATE.get(this);
         if (cur == EMPTY) {
           STATE.setRelease(this, v);
           consumePut(f);
@@ -1425,8 +1442,8 @@ public final class MVar implements Blocker {
   public long tryPutDirect(Fiber f, Object rawVal) {
     Object v = encode(rawVal);
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        Object cur = state;
+      if (RtsSwitchPoints.isSingleCarrierCapability()) {
+        Object cur = STATE.get(this);
         if (cur == EMPTY) {
           STATE.setRelease(this, v);
           return 1L;
@@ -1454,8 +1471,8 @@ public final class MVar implements Blocker {
     // W17-4 / W33J lock-free claim (uncontended production cells only; an EMPTY
     // pre-check skips the wasted RMW on the empty path).
     if (trace == StmTxn.NO_TRACE) {
-      if (f.mountedCap != null && RtsSwitchPoints.isSingleCapability()) {
-        Object cur = state;
+      if (RtsSwitchPoints.isSingleCarrierCapability()) {
+        Object cur = STATE.get(this);
         if (cur == EMPTY) {
           f.w[0] = 0;
           return Abi.CONTINUE;
@@ -1545,8 +1562,8 @@ public final class MVar implements Blocker {
   public int tryRead(Fiber f) {
     // W17-4 / W33J lock-free read (uncontended production cells only).
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = (f.mountedCap != null && RtsSwitchPoints.isSingleCapability())
-          ? state
+      Object cur = RtsSwitchPoints.isSingleCarrierCapability()
+          ? STATE.get(this)
           : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         f.r[0] = decode(cur);

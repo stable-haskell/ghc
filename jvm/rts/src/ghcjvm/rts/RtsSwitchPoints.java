@@ -242,6 +242,35 @@ public final class RtsSwitchPoints {
   }
 
   /**
+   * Note [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every non-CAS single-capability store/commit in {@link MVar}, {@link
+   * StmTxn}, and {@link TVar} (blind {@code STATE.setRelease} publishes,
+   * lock-free {@code TVar} version checks plus {@code VALUE}/{@code
+   * VERSION} release stores) is gated on {@link
+   * #isSingleCarrierCapability()}, not merely on {@link
+   * #isSingleCapability()}. {@code singleCapabilityActive} starts {@code
+   * true} at JVM init and stays {@code true} across {@code new
+   * Scheduler(1)} instances, so a bare {@code isSingleCapability()} check
+   * admits any second OS thread (test harness thread, watch thread, or a
+   * fiber mounted on a second {@code Scheduler(1)}) racing a mounted
+   * fiber: Thread 1 reads the cell word, Thread 2 CAS-installs a new
+   * value (or a {@code Contended} episode plus a parked waiter), and
+   * Thread 1's blind release store then overwrites it — duplicate {@code
+   * MVar} delivery, silent value loss, or an orphaned waiter (deadlock).
+   * The thread-identity leg closes this TOCTOU: only the registered
+   * carrier (see {@link Scheduler#bindCarrier}) may take the blind path;
+   * every other thread — including fibers with a non-null {@code
+   * mountedCap} on another scheduler — takes the CAS/locked path. Inside
+   * the verified branch no concurrent Haskell writer can exist, so the
+   * branch re-reads the cell with a plain ({@code VarHandle.get}) load
+   * instead of a volatile ({@code ldar}) load.
+   */
+  public static boolean isSingleCarrierCapability() {
+    return Thread.currentThread() == singleCarrierThread && isSingleCapability();
+  }
+
+  /**
    * W13-4 Tier-0 gate: true only on the registered single-carrier thread
    * while both the single-capability and the no-pin-or-shrink speculations
    * hold. The loser of any registration race fails the thread-identity
@@ -250,6 +279,10 @@ public final class RtsSwitchPoints {
    * this gate for the dispatch-observed {@code Thunk} claim fast path (same
    * safepoint discipline: widening only takes effect at a global safepoint
    * via {@link #invalidateSingleCapability}, never mid-claim).
+   *
+   * <p>See Note [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths]
+   * for why the MVar/STM blind stores use {@link
+   * #isSingleCarrierCapability()} instead of this conjunction.
    */
   static boolean isSingleCarrierFast() {
     return Thread.currentThread() == singleCarrierThread

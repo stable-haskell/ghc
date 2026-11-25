@@ -18,15 +18,15 @@ import java.util.concurrent.atomic.AtomicLong;
  * — no partial publish on abort (adversarial C2/C3/H2). Identity-hash order is
  * not used (R-4 / CC-15).
  *
- * <p>Small-transaction fast path (Wave 7): root and nested transactions
- * touching at most 4 distinct TVars keep their logs in inline slots
- * ({@code t0..t3}, insertion order) with zero {@code IdentityHashMap} or
- * {@code ArrayList} allocation — no read/write maps, no read-order list, no
- * lock map/list, and no wake-up collection unless a committed TVar actually
- * drains watchers. The 5th distinct TVar spills into lazily allocated overflow
- * maps; every accessor transparently covers inline slots plus overflow, so
- * {@code orElse} / {@code catchStm} merge, retry registration, and validation
- * observe the identical merged set as before.
+ * <p>Small-transaction fast path (Wave 7, widened to 8 by Wave 40): root
+ * and nested transactions touching at most 8 distinct TVars keep their logs
+ * in inline slots ({@code t0..t7}, insertion order) with zero {@code
+ * IdentityHashMap} or {@code ArrayList} allocation — no read/write maps, no
+ * read-order list, no lock map/list, and no wake-up collection unless a
+ * committed TVar actually drains watchers. The 9th distinct TVar spills into
+ * lazily allocated overflow maps; every accessor transparently covers inline
+ * slots plus overflow, so {@code orElse} / {@code catchStm} merge, retry
+ * registration, and validation observe the identical merged set as before.
  *
  * <p>W17-4: parentless inline-only transactions take single-scan
  * {@link #read}/{@link #write} fast paths (one {@code indexOf} scan, no
@@ -37,14 +37,15 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link #finish} into {@link Fiber#stmTxnCache}) removes the per-commit
  * transaction object.
  *
- * <p>Wave 40 (WO-P9): overflow-carrying transactions with at most 8
- * distinct TVars validate ({@link #validateReads}), commit ({@link
- * #finishInner} via the reusable {@link #flatScratch}), and retry-park
- * ({@link #parkRetry}) over that scratch with zero {@code IdentityHashMap}/
- * {@code ArrayList} allocation — a single ordered lock acquisition covers
- * the authoritative version validation and the write application together
- * (the two loops stay separate so a late validation failure can never
- * observe an early write: atomicity is preserved exactly). Larger logs
+ * <p>Wave 40 (WO-P9): transactions with at most 8 distinct TVars keep
+ * their whole log in the widened inline slots and validate ({@link
+ * #validateReads}), commit ({@link #finishInner}), and retry-park ({@link
+ * #parkRetry}) with zero {@code IdentityHashMap}/{@code ArrayList}/{@code
+ * TVar.Snapshot} allocation end to end — a single ordered lock acquisition
+ * covers the authoritative version validation and the write application
+ * together (the two loops stay separate so a late validation failure can
+ * never observe an early write: atomicity is preserved exactly). Only the
+ * 9th distinct TVar spills to the overflow maps, and only those larger logs
  * keep the general union-set/lock-order paths.
  */
 public final class StmTxn {
@@ -93,8 +94,16 @@ public final class StmTxn {
     return trace != NO_TRACE;
   }
 
-  /** Inline capacity: transactions touching at most this many TVars never allocate maps. */
-  private static final int INLINE_CAP = 4;
+  /**
+   * Inline capacity: transactions touching at most this many TVars never
+   * allocate maps. Wave 40 (WO-P9): widened from 4 to 8, so every {@code
+   * <= 8}-TVar transaction keeps its full log in the inline slots (plus the
+   * primitive version/value pairs) with zero {@code IdentityHashMap}, zero
+   * {@code ArrayList}, and zero {@code TVar.Snapshot} allocation end to end
+   * (read, write, validation, commit, retry-park); only the 9th distinct
+   * TVar spills to the lazily allocated overflow maps.
+   */
+  private static final int INLINE_CAP = 8;
 
   /**
    * Wave 29AS abort sentinel for {@link #applyWritesTracedLocked}: returned
@@ -129,10 +138,18 @@ public final class StmTxn {
   private TVar t1;
   private TVar t2;
   private TVar t3;
+  private TVar t4;
+  private TVar t5;
+  private TVar t6;
+  private TVar t7;
   private TVar.Snapshot s0;
   private TVar.Snapshot s1;
   private TVar.Snapshot s2;
   private TVar.Snapshot s3;
+  private TVar.Snapshot s4;
+  private TVar.Snapshot s5;
+  private TVar.Snapshot s6;
+  private TVar.Snapshot s7;
   /**
    * W29F primitive inline snapshot payloads. The inline fast path stores the
    * (version, value) pair directly here and leaves {@code s0..s3} null, so a
@@ -146,17 +163,29 @@ public final class StmTxn {
   private long sv1;
   private long sv2;
   private long sv3;
+  private long sv4;
+  private long sv5;
+  private long sv6;
+  private long sv7;
   private Object sr0;
   private Object sr1;
   private Object sr2;
   private Object sr3;
+  private Object sr4;
+  private Object sr5;
+  private Object sr6;
+  private Object sr7;
   private Object w0;
   private Object w1;
   private Object w2;
   private Object w3;
+  private Object w4;
+  private Object w5;
+  private Object w6;
+  private Object w7;
   private int writeMask;
   private int inlineSize;
-  // Spillover for the 5th+ distinct TVar; all null while the log fits inline.
+  // Spillover for the 9th+ distinct TVar; all null while the log fits inline.
   // overflowOrder preserves insertion order behind the inline slots, and every
   // written TVar always has a read entry (inline slot or overflowReads), so the
   // read sequence (inline slots then overflowOrder) is the full merged set.
@@ -164,14 +193,18 @@ public final class StmTxn {
   private Map<TVar, Object> overflowWrites;
   private List<TVar> overflowOrder;
   /**
-   * Wave 29AK reusable flat-sort scratch for 5-8 TVar commits (see {@link
-   * #finishInner}). Lazily allocated on the first 5-8 TVar commit of this
+   * Wave 29AK reusable flat-sort scratch for overflow commits (see {@link
+   * #finishInner}). Lazily allocated on the first overflow commit of this
    * pooled root, then reused across commits: the old per-commit {@code new
-   * TVar[8]} paid one TLAB array per 5-8 TVar transaction. Fiber-private
-   * (roots are pooled per fiber; nested children never touch the flat path),
-   * single-threaded like the log itself, so no synchronization is needed.
-   * Slots are cleared on every exit (commit, overflow fallback, or throw) so
-   * a pooled transaction never retains TVar references (INV-HEAP-002).
+   * TVar[8]} paid one TLAB array per overflow transaction. Fiber-private
+   * (roots are pooled per fiber; nested children never touch the flat path —
+   * every flat branch is gated on {@code parent == null}), single-threaded
+   * like the log itself, so no synchronization is needed. Slots are cleared
+   * on every exit (commit, overflow fallback, or throw) so a pooled
+   * transaction never retains TVar references (INV-HEAP-002). Wave 40
+   * (WO-P9): with the inline log widened to 8, overflow implies 9+ distinct
+   * TVars, so this scratch is a safety net past {@link #lockOrderFlat}
+   * capacity; the {@code <= 8} paths never allocate it.
    */
   private TVar[] flatScratch;
   private boolean retryRequested;
@@ -192,12 +225,16 @@ public final class StmTxn {
   private boolean pooledClean;
   /**
    * Wave 33I: true when acquired on a mounted single-capability fiber with
-   * {@code trace == NO_TRACE} while {@link RtsSwitchPoints#isSingleCapability()}
-   * held. Every fast-path read/commit re-checks {@code isSingleCapability()}
-   * (constant-folded to zero instructions while valid; safepoint-invalidated
-   * before any 2nd capability, bound thread, or foreign upcall enters RTS),
-   * and direct Java tests with {@code fiber == null || fiber.mountedCap == null}
-   * always keep {@code false} and stay on the full locked path.
+   * {@code trace == NO_TRACE} while {@link
+   * RtsSwitchPoints#isSingleCarrierCapability()} held (see Note
+   * [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths] in {@link
+   * RtsSwitchPoints}). Every fast-path read/commit re-checks {@code
+   * isSingleCarrierCapability()} (constant-folded to zero instructions while
+   * valid; safepoint-invalidated before any 2nd capability, bound thread, or
+   * foreign upcall enters RTS, and false on any thread but the registered
+   * carrier), and direct Java tests with {@code fiber == null ||
+   * fiber.mountedCap == null} always keep {@code false} and stay on the full
+   * locked path.
    */
   private boolean singleCapMounted;
   /**
@@ -239,7 +276,7 @@ public final class StmTxn {
    */
   public static StmTxn acquire(Fiber fiber, List<String> trace) {
     boolean singleCap = fiber != null && fiber.mountedCap != null
-        && trace == NO_TRACE && RtsSwitchPoints.isSingleCapability();
+        && trace == NO_TRACE && RtsSwitchPoints.isSingleCarrierCapability();
     StmTxn t = fiber.stmTxnCache;
     if (t != null) {
       fiber.stmTxnCache = null;
@@ -281,7 +318,7 @@ public final class StmTxn {
   }
 
   /**
-   * Wave 29AK test seam: true when the reusable 5-8 TVar flat scratch
+   * Wave 29AK test seam: true when the reusable overflow flat scratch
    * currently retains a {@link TVar} reference. Production commits clear the
    * scratch on every exit, so a pooled transaction observes {@code false}
    * here after {@link #finish}; a {@code true} observation proves a pooled
@@ -321,6 +358,38 @@ public final class StmTxn {
     // exactly 0..n-1; write slots only when the mask bit is set). Reference
     // snapshot payloads (sr) are always cleared so pooled transactions retain
     // zero guest references (INV-HEAP-002); versions (sv) are primitives.
+    if (n > 7) {
+      t7 = null;
+      s7 = null;
+      sr7 = null;
+      if ((wm & 128) != 0) {
+        w7 = null;
+      }
+    }
+    if (n > 6) {
+      t6 = null;
+      s6 = null;
+      sr6 = null;
+      if ((wm & 64) != 0) {
+        w6 = null;
+      }
+    }
+    if (n > 5) {
+      t5 = null;
+      s5 = null;
+      sr5 = null;
+      if ((wm & 32) != 0) {
+        w5 = null;
+      }
+    }
+    if (n > 4) {
+      t4 = null;
+      s4 = null;
+      sr4 = null;
+      if ((wm & 16) != 0) {
+        w4 = null;
+      }
+    }
     if (n > 3) {
       t3 = null;
       s3 = null;
@@ -380,6 +449,38 @@ public final class StmTxn {
     this.pooledClean = true;
     int n = inlineSize;
     int wm = writeMask;
+    if (n > 7) {
+      t7 = null;
+      s7 = null;
+      sr7 = null;
+      if ((wm & 128) != 0) {
+        w7 = null;
+      }
+    }
+    if (n > 6) {
+      t6 = null;
+      s6 = null;
+      sr6 = null;
+      if ((wm & 64) != 0) {
+        w6 = null;
+      }
+    }
+    if (n > 5) {
+      t5 = null;
+      s5 = null;
+      sr5 = null;
+      if ((wm & 32) != 0) {
+        w5 = null;
+      }
+    }
+    if (n > 4) {
+      t4 = null;
+      s4 = null;
+      sr4 = null;
+      if ((wm & 16) != 0) {
+        w4 = null;
+      }
+    }
     if (n > 3) {
       t3 = null;
       s3 = null;
@@ -483,7 +584,7 @@ public final class StmTxn {
       if (inlineSize < INLINE_CAP) {
         // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
         int j = inlineSize;
-        if (singleCapMounted && RtsSwitchPoints.isSingleCapability()) {
+        if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
           tv.appendSnapshotIntoSingleCap(this);
         } else {
           tv.appendSnapshotInto(this);
@@ -539,6 +640,18 @@ public final class StmTxn {
     if (inlineSize > 3 && t3 == tv) {
       return 3;
     }
+    if (inlineSize > 4 && t4 == tv) {
+      return 4;
+    }
+    if (inlineSize > 5 && t5 == tv) {
+      return 5;
+    }
+    if (inlineSize > 6 && t6 == tv) {
+      return 6;
+    }
+    if (inlineSize > 7 && t7 == tv) {
+      return 7;
+    }
     return -1;
   }
 
@@ -550,8 +663,16 @@ public final class StmTxn {
         return t1;
       case 2:
         return t2;
-      default:
+      case 3:
         return t3;
+      case 4:
+        return t4;
+      case 5:
+        return t5;
+      case 6:
+        return t6;
+      default:
+        return t7;
     }
   }
 
@@ -578,11 +699,31 @@ public final class StmTxn {
           s2 = new TVar.Snapshot(sv2, sr2);
         }
         return s2;
-      default:
+      case 3:
         if (s3 == null) {
           s3 = new TVar.Snapshot(sv3, sr3);
         }
         return s3;
+      case 4:
+        if (s4 == null) {
+          s4 = new TVar.Snapshot(sv4, sr4);
+        }
+        return s4;
+      case 5:
+        if (s5 == null) {
+          s5 = new TVar.Snapshot(sv5, sr5);
+        }
+        return s5;
+      case 6:
+        if (s6 == null) {
+          s6 = new TVar.Snapshot(sv6, sr6);
+        }
+        return s6;
+      default:
+        if (s7 == null) {
+          s7 = new TVar.Snapshot(sv7, sr7);
+        }
+        return s7;
     }
   }
 
@@ -595,8 +736,16 @@ public final class StmTxn {
         return sv1;
       case 2:
         return sv2;
-      default:
+      case 3:
         return sv3;
+      case 4:
+        return sv4;
+      case 5:
+        return sv5;
+      case 6:
+        return sv6;
+      default:
+        return sv7;
     }
   }
 
@@ -609,8 +758,16 @@ public final class StmTxn {
         return sr1;
       case 2:
         return sr2;
-      default:
+      case 3:
         return sr3;
+      case 4:
+        return sr4;
+      case 5:
+        return sr5;
+      case 6:
+        return sr6;
+      default:
+        return sr7;
     }
   }
 
@@ -630,6 +787,14 @@ public final class StmTxn {
         return sv2;
       case 3:
         return sv3;
+      case 4:
+        return sv4;
+      case 5:
+        return sv5;
+      case 6:
+        return sv6;
+      case 7:
+        return sv7;
       default:
         TVar.Snapshot s = overflowReads == null ? null : overflowReads.get(tv);
         return s == null ? tv.version() : s.version;
@@ -644,8 +809,16 @@ public final class StmTxn {
         return w1;
       case 2:
         return w2;
-      default:
+      case 3:
         return w3;
+      case 4:
+        return w4;
+      case 5:
+        return w5;
+      case 6:
+        return w6;
+      default:
+        return w7;
     }
   }
 
@@ -688,6 +861,14 @@ public final class StmTxn {
         return w2;
       case 3:
         return w3;
+      case 4:
+        return w4;
+      case 5:
+        return w5;
+      case 6:
+        return w6;
+      case 7:
+        return w7;
       default:
         return overflowWrites == null ? null : overflowWrites.get(tv);
     }
@@ -732,11 +913,35 @@ public final class StmTxn {
         sv2 = snap.version;
         sr2 = snap.value;
         break;
-      default:
+      case 3:
         t3 = tv;
         s3 = snap;
         sv3 = snap.version;
         sr3 = snap.value;
+        break;
+      case 4:
+        t4 = tv;
+        s4 = snap;
+        sv4 = snap.version;
+        sr4 = snap.value;
+        break;
+      case 5:
+        t5 = tv;
+        s5 = snap;
+        sv5 = snap.version;
+        sr5 = snap.value;
+        break;
+      case 6:
+        t6 = tv;
+        s6 = snap;
+        sv6 = snap.version;
+        sr6 = snap.value;
+        break;
+      default:
+        t7 = tv;
+        s7 = snap;
+        sv7 = snap.version;
+        sr7 = snap.value;
         break;
     }
     inlineSize++;
@@ -746,7 +951,7 @@ public final class StmTxn {
    * W29F: append {@code tv} with a primitive (version, value) pair, leaving
    * the object slot null. Called by {@link TVar#appendSnapshotInto} after its
    * zero-allocation snapshot triple. Caller guarantees {@code inlineSize <
-   * 4}.
+   * 8}.
    */
   void appendSlotFast(TVar tv, long version, Object value) {
     switch (inlineSize) {
@@ -765,10 +970,30 @@ public final class StmTxn {
         sv2 = version;
         sr2 = value;
         break;
-      default:
+      case 3:
         t3 = tv;
         sv3 = version;
         sr3 = value;
+        break;
+      case 4:
+        t4 = tv;
+        sv4 = version;
+        sr4 = value;
+        break;
+      case 5:
+        t5 = tv;
+        sv5 = version;
+        sr5 = value;
+        break;
+      case 6:
+        t6 = tv;
+        sv6 = version;
+        sr6 = value;
+        break;
+      default:
+        t7 = tv;
+        sv7 = version;
+        sr7 = value;
         break;
     }
     inlineSize++;
@@ -791,6 +1016,22 @@ public final class StmTxn {
       case 3:
         w3 = value;
         writeMask |= 8;
+        return;
+      case 4:
+        w4 = value;
+        writeMask |= 16;
+        return;
+      case 5:
+        w5 = value;
+        writeMask |= 32;
+        return;
+      case 6:
+        w6 = value;
+        writeMask |= 64;
+        return;
+      case 7:
+        w7 = value;
+        writeMask |= 128;
         return;
       default:
         if (overflowWrites == null) {
@@ -835,7 +1076,7 @@ public final class StmTxn {
   public void write(TVar tv, Object value) {
     // W17-4 small-transaction fast path: one scan, no parent walk, no
     // re-scan. A miss with a free inline slot appends and sets the write
-    // bit directly; the 5th distinct TVar falls through to the general
+    // bit directly; the 9th distinct TVar falls through to the general
     // overflow path. Wave 29BD: the flat-log predicate is cached in
     // {@link #flatFast} (same condition).
     if (flatFast) {
@@ -847,7 +1088,7 @@ public final class StmTxn {
       if (inlineSize < INLINE_CAP) {
         // W29F / W33I: zero-allocation snapshot straight into the primitive slots.
         int j = inlineSize;
-        if (singleCapMounted && RtsSwitchPoints.isSingleCapability()) {
+        if (singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()) {
           tv.appendSnapshotIntoSingleCap(this);
         } else {
           tv.appendSnapshotInto(this);
@@ -878,9 +1119,25 @@ public final class StmTxn {
         w2 = value;
         writeMask |= 4;
       }
-      default -> {
+      case 3 -> {
         w3 = value;
         writeMask |= 8;
+      }
+      case 4 -> {
+        w4 = value;
+        writeMask |= 16;
+      }
+      case 5 -> {
+        w5 = value;
+        writeMask |= 32;
+      }
+      case 6 -> {
+        w6 = value;
+        writeMask |= 64;
+      }
+      default -> {
+        w7 = value;
+        writeMask |= 128;
       }
     }
   }
@@ -923,7 +1180,7 @@ public final class StmTxn {
       putWrite(tv, child.writeAt(i));
     }
     if (child.overflowWrites != null) {
-      for (int i = 0; i < child.overflowOrder.size(); i++) {
+      for (int i = 0, m = child.overflowOrder.size(); i < m; i++) {
         TVar tv = child.overflowOrder.get(i);
         if (!child.overflowWrites.containsKey(tv)) {
           continue;
@@ -1063,8 +1320,10 @@ public final class StmTxn {
         set.put(txn.keyAt(i), Boolean.TRUE);
       }
       if (txn.overflowReads != null) {
-        for (TVar tv : txn.overflowReads.keySet()) {
-          set.put(tv, Boolean.TRUE);
+        // Wave 40 (WO-P9): indexed walk — zero keySet iterator allocation.
+        List<TVar> keys = txn.overflowOrder;
+        for (int i = 0, n = keys.size(); i < n; i++) {
+          set.put(keys.get(i), Boolean.TRUE);
         }
       }
     }
@@ -1098,9 +1357,13 @@ public final class StmTxn {
       }
     }
     if (child.overflowReads != null) {
-      for (Map.Entry<TVar, TVar.Snapshot> e : child.overflowReads.entrySet()) {
-        StmTxn owner = findSnapshotOwner(e.getKey());
-        if (owner != null && !sameSnapshot(owner.snapshotOf(e.getKey()), e.getValue())) {
+      // Wave 40 (WO-P9): indexed walk over the child's insertion-ordered
+      // overflow keys — zero entrySet iterator allocation.
+      for (int i = 0, m = child.overflowOrder.size(); i < m; i++) {
+        TVar tv = child.overflowOrder.get(i);
+        TVar.Snapshot snap = child.overflowReads.get(tv);
+        StmTxn owner = findSnapshotOwner(tv);
+        if (owner != null && !sameSnapshot(owner.snapshotOf(tv), snap)) {
           return true;
         }
       }
@@ -1137,73 +1400,27 @@ public final class StmTxn {
       return false;
     }
     if (overflowReads == null) {
-      TVar a = null;
-      TVar b = null;
-      TVar c = null;
-      TVar d = null;
+      // Wave 40 (WO-P9): the whole inline log (up to 8 slots) validates
+      // under zero-alloc ordered inline locks (see lockInlineN) — no union
+      // set, no lock-order list.
       int n = inlineSize;
-      if (n > 0) {
-        a = t0;
-      }
-      if (n > 1) {
-        b = t1;
-      }
-      if (n > 2) {
-        c = t2;
-      }
-      if (n > 3) {
-        d = t3;
-      }
-      if (n > 1 && b.lockOrderId < a.lockOrderId) {
-        TVar tmp = a;
-        a = b;
-        b = tmp;
-      }
-      if (n > 2) {
-        if (c.lockOrderId < b.lockOrderId) {
-          TVar tmp = b;
-          b = c;
-          c = tmp;
-        }
-        if (b.lockOrderId < a.lockOrderId) {
-          TVar tmp = a;
-          a = b;
-          b = tmp;
-        }
-      }
-      if (n > 3) {
-        if (d.lockOrderId < c.lockOrderId) {
-          TVar tmp = c;
-          c = d;
-          d = tmp;
-        }
-        if (c.lockOrderId < b.lockOrderId) {
-          TVar tmp = b;
-          b = c;
-          c = tmp;
-        }
-        if (b.lockOrderId < a.lockOrderId) {
-          TVar tmp = a;
-          a = b;
-          b = tmp;
-        }
-      }
-      lockInline(a, b, c, d, n);
+      lockInlineN(n);
       try {
         return readsValidLocked();
       } finally {
-        unlockInline(a, b, c, d, n);
+        unlockInlineN(n);
       }
     }
-    // Wave 40 (WO-P9): overflow-carrying transactions with at most 8
-    // distinct TVars validate over the reusable fiber-private flat scratch
-    // (linear scan + insertion sort on lockOrderId, zero IdentityHashMap /
-    // ArrayList allocation) instead of the union-set/lock-order lists. Same
-    // ordered commit locks, same authoritative readsValidLocked check, same
-    // early-abort trace discipline; the scratch is cleared on every exit so
-    // a pooled transaction never retains TVar references (INV-HEAP-002).
-    // Over-8 read sets keep the exact general path below.
-    if (readCount() <= FLAT_SORT_CAP) {
+    // Wave 40 (WO-P9): with the inline log widened to 8, an overflow log
+    // always carries 9+ distinct TVars, so this flat-scratch branch is a
+    // dead safety net (lockOrderFlat returns -1 past capacity and the
+    // general path below runs). It stays gated on parentless roots:
+    // nested children never touch the fiber-pooled flat path and always
+    // validate over the general path. Same ordered commit locks, same
+    // authoritative readsValidLocked check, same early-abort trace
+    // discipline; the scratch is cleared on every exit so a pooled
+    // transaction never retains TVar references (INV-HEAP-002).
+    if (parent == null && readCount() <= FLAT_SORT_CAP) {
       TVar[] flat = flatScratch;
       if (flat == null) {
         flat = new TVar[FLAT_SORT_CAP];
@@ -1247,14 +1464,23 @@ public final class StmTxn {
    * (TOCTOU: a passing pre-check proves nothing).
    */
   private boolean readsStalePlain() {
+    // Wave 40 (WO-P9): plain version reads throughout — on the optimistic
+    // pre-lock path a stale plain read can only skip a doomed lock trip
+    // (versions increase monotonically, so staleness implies the locked
+    // check would fail too), never commit a stale transaction (the
+    // authoritative check re-reads under the commit locks).
     for (int i = 0; i < inlineSize; i++) {
-      if (keyAt(i).version() != snapVerAt(i)) {
+      if (keyAt(i).versionPlain() != snapVerAt(i)) {
         return true;
       }
     }
     if (overflowReads != null) {
-      for (Map.Entry<TVar, TVar.Snapshot> e : overflowReads.entrySet()) {
-        if (e.getKey().version() != e.getValue().version) {
+      // Indexed walk over the insertion-ordered overflow keys: zero
+      // entrySet/keySet iterator allocation on this lock-free scan.
+      List<TVar> order = overflowOrder;
+      for (int i = 0, n = order.size(); i < n; i++) {
+        TVar tv = order.get(i);
+        if (tv.versionPlain() != overflowReads.get(tv).version) {
           return true;
         }
       }
@@ -1271,13 +1497,64 @@ public final class StmTxn {
       }
     }
     if (overflowReads != null) {
-      for (Map.Entry<TVar, TVar.Snapshot> e : overflowReads.entrySet()) {
-        if (e.getKey().version() != e.getValue().version) {
+      // Wave 40 (WO-P9): indexed walk over the insertion-ordered overflow
+      // keys — zero entrySet/keySet iterator allocation while holding the
+      // commit locks.
+      List<TVar> order = overflowOrder;
+      for (int i = 0, n = order.size(); i < n; i++) {
+        TVar tv = order.get(i);
+        if (tv.version() != overflowReads.get(tv).version) {
           return false;
         }
       }
     }
     return true;
+  }
+
+  /**
+   * Wave 40 (WO-P9): acquire the commit locks of inline slots {@code
+   * [0, n)} in {@code lockOrderId} order with zero allocation. The minimum
+   * unpicked slot is selected per round ({@code lockOrderId} values are
+   * unique, so the order matches the old manual sorting networks exactly);
+   * unlocking needs no order record — any release order is sound for
+   * reentrant {@link TVar#commitLock}s, so {@link #unlockInlineN} releases
+   * by reverse slot order. Partial acquisition is unwound on {@link
+   * Throwable} so a failed acquire never leaks a held lock.
+   */
+  private void lockInlineN(int n) {
+    int picked = 0;
+    try {
+      for (int k = 0; k < n; k++) {
+        long best = Long.MAX_VALUE;
+        int bi = -1;
+        for (int i = 0; i < n; i++) {
+          if ((picked & (1 << i)) != 0) {
+            continue;
+          }
+          long id = keyAt(i).lockOrderId;
+          if (id < best) {
+            best = id;
+            bi = i;
+          }
+        }
+        keyAt(bi).commitLock.lock();
+        picked |= (1 << bi);
+      }
+    } catch (Throwable t) {
+      for (int i = 0; i < n; i++) {
+        if ((picked & (1 << i)) != 0) {
+          keyAt(i).commitLock.unlock();
+        }
+      }
+      throw t;
+    }
+  }
+
+  /** Release inline commit locks in reverse slot order (any order is sound). */
+  private void unlockInlineN(int n) {
+    for (int i = n - 1; i >= 0; i--) {
+      keyAt(i).commitLock.unlock();
+    }
   }
 
   /**
@@ -1357,9 +1634,12 @@ public final class StmTxn {
   }
 
   /**
-   * W35B v2 (Gate-2): flat sort capacity for 5-8 TVar transactions. The
+   * W35B v2 (Gate-2): flat sort capacity for overflow transactions. The
    * array is a plain commit-local (see {@link #finishInner}); no
-   * {@code ThreadLocal}, no sharing, no release protocol.
+   * {@code ThreadLocal}, no sharing, no release protocol. Wave 40 (WO-P9):
+   * with the inline log widened to 8, overflow implies 9+ distinct TVars,
+   * so this capacity is a safety net past it; the {@code <= 8} paths never
+   * reach the flat branches.
    */
   private static final int FLAT_SORT_CAP = 8;
 
@@ -1391,7 +1671,12 @@ public final class StmTxn {
       out[n++] = keyAt(i);
     }
     if (overflowReads != null) {
-      for (TVar tv : overflowReads.keySet()) {
+      // Wave 40 (WO-P9): indexed walk over the insertion-ordered overflow
+      // keys — zero keySet iterator allocation while the caller holds (or is
+      // about to acquire) the commit locks.
+      List<TVar> order = overflowOrder;
+      for (int k = 0, m = order.size(); k < m; k++) {
+        TVar tv = order.get(k);
         if (containsRef(out, n, tv)) {
           continue;
         }
@@ -1402,7 +1687,9 @@ public final class StmTxn {
       }
     }
     if (overflowWrites != null) {
-      for (TVar tv : overflowWrites.keySet()) {
+      List<TVar> order = overflowOrder;
+      for (int k = 0, m = order.size(); k < m; k++) {
+        TVar tv = order.get(k);
         if (containsRef(out, n, tv)) {
           continue;
         }
@@ -1448,7 +1735,7 @@ public final class StmTxn {
   }
 
   /**
-   * W35B v2 (Gate-2): commit over a flat pre-sorted TVar array (5-8 TVar
+   * W35B v2 (Gate-2): commit over a flat pre-sorted TVar array (overflow
    * transactions): same ordered locking, optimistic revalidation, write
    * application (payload-before-version) and deferred-wake protocol as
    * {@link #commitUnderLocks}, without the union-set/lock-order
@@ -1458,8 +1745,8 @@ public final class StmTxn {
    */
   private Outcome commitUnderLocksFlat(Fiber fiber, TVar[] order, int n) {
     // W35B v2 (Gate-2): optimistic pre-lock validation, gated on the
-    // overflow log — overflow transactions hold 5+ TVars, so skipping
-    // doomed multi-lock traffic is worth one scan. 1-4 TVar commits never
+    // overflow log — overflow transactions hold 9+ TVars, so skipping
+    // doomed multi-lock traffic is worth one scan. Inline commits never
     // reach this path (see finishInline) and never pay the double read.
     // order is a commit-local array: it never escapes (lock/unlock/validate
     // only read it), so no release protocol is needed.
@@ -1522,12 +1809,15 @@ public final class StmTxn {
       }
     }
     if (child.overflowReads != null) {
-      for (Map.Entry<TVar, TVar.Snapshot> e : child.overflowReads.entrySet()) {
-        TVar tv = e.getKey();
+      // Wave 40 (WO-P9): indexed walk over the child's insertion-ordered
+      // overflow keys — zero entrySet iterator allocation.
+      for (int i = 0, m = child.overflowOrder.size(); i < m; i++) {
+        TVar tv = child.overflowOrder.get(i);
+        TVar.Snapshot snap = child.overflowReads.get(tv);
         StmTxn owner = findSnapshotOwner(tv);
         if (owner == null) {
-          recordRead(tv, e.getValue());
-        } else if (!sameSnapshot(owner.snapshotOf(tv), e.getValue())) {
+          recordRead(tv, snap);
+        } else if (!sameSnapshot(owner.snapshotOf(tv), snap)) {
           owner.condemned = true;
           condemned = true;
           consistent = false;
@@ -1604,36 +1894,39 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return finishInline(fiber);
     }
-    // Wave 29AK: 5-8 TVar transactions commit over the reusable fiber-private
-    // flat scratch (linear scan + insertion sort on lockOrderId) without the
-    // IdentityHashMap/ArrayList union-set/lock-order allocations and without
-    // the old per-commit TLAB 8-element array. The W35B ThreadLocal sort
-    // scratch is gone: on virtual-thread carriers ThreadLocal.get() hashes
-    // into a per-virtual-thread map and defeats escape analysis. The scratch
+    // Wave 40 (WO-P9): with the inline log widened to 8, an overflow log
+    // always carries 9+ distinct TVars, so this flat-scratch branch is a
+    // dead safety net (lockOrderFlat returns -1 past capacity and the
+    // general path below runs). The W35B ThreadLocal sort scratch is gone:
+    // on virtual-thread carriers ThreadLocal.get() hashes into a
+    // per-virtual-thread map and defeats escape analysis. The scratch
     // travels with this pooled root (never shared across fibers, never
     // re-entered mid-commit) and is cleared on every exit, so pooled
     // retention stays empty (INV-HEAP-002); larger transactions keep the
-    // exact general path.
-    TVar[] flat = flatScratch;
-    if (flat == null) {
-      flat = new TVar[FLAT_SORT_CAP];
-      flatScratch = flat;
-    }
-    int n = lockOrderFlat(flat);
-    if (n >= 0) {
-      try {
-        return commitUnderLocksFlat(fiber, flat, n);
-      } finally {
-        for (int i = 0; i < n; i++) {
-          flat[i] = null;
+    // exact general path. Gated on parentless roots: nested children never
+    // touch the fiber-pooled flat path.
+    if (parent == null) {
+      TVar[] flat = flatScratch;
+      if (flat == null) {
+        flat = new TVar[FLAT_SORT_CAP];
+        flatScratch = flat;
+      }
+      int n = lockOrderFlat(flat);
+      if (n >= 0) {
+        try {
+          return commitUnderLocksFlat(fiber, flat, n);
+        } finally {
+          for (int i = 0; i < n; i++) {
+            flat[i] = null;
+          }
         }
       }
-    }
-    // Over 8 distinct TVars: lockOrderFlat may hold partial references, so
-    // scrub the whole scratch before the general path (same release the old
-    // commit-local array had by construction).
-    for (int i = 0; i < flat.length; i++) {
-      flat[i] = null;
+      // Over 8 distinct TVars: lockOrderFlat may hold partial references, so
+      // scrub the whole scratch before the general path (same release the old
+      // commit-local array had by construction).
+      for (int i = 0; i < flat.length; i++) {
+        flat[i] = null;
+      }
     }
     List<TVar> locked = lockOrder();
     // W29F: the deferred list is allocated lazily inside commitUnderLocks
@@ -1642,19 +1935,19 @@ public final class StmTxn {
   }
 
   /**
-   * Commit path for transactions that fit the inline log (at most 4 distinct
-   * TVars). Locks at most 4 TVars in {@code lockOrderId} order using sorted
-   * locals — no {@code IdentityHashMap}, no {@code ArrayList} for the lock
-   * set — and, since W29F, no deferred-wake collection at all unless a
-   * committed TVar actually has watchers to drain; the wake collection only
-   * when the drain is non-empty.
+   * Commit path for transactions that fit the inline log (at most 8 distinct
+   * TVars). Locks at most 8 TVars in {@code lockOrderId} order with
+   * zero-alloc inline locks — no {@code IdentityHashMap}, no {@code
+   * ArrayList} for the lock set — and, since W29F, no deferred-wake
+   * collection at all unless a committed TVar actually has watchers to
+   * drain; the wake collection only when the drain is non-empty.
    */
   private Outcome finishInline(Fiber fiber) {
     int n = inlineSize;
-    if (singleCapMounted && trace == NO_TRACE && RtsSwitchPoints.isSingleCapability()) {
+    if (singleCapMounted && trace == NO_TRACE && RtsSwitchPoints.isSingleCarrierCapability()) {
       return finishInlineSingleCap(n);
     }
-    // W35B v2 (Gate-2): first-try 1-4 TVar commits (the whole
+    // W35B v2 (Gate-2): first-try 1-8 TVar commits (the whole
     // stm-contended-bank shape) go straight to the ordered commit locks
     // and validate authoritatively under them while no concurrent
     // invalidator can exist. W29Z-P3-T1 adds the contended-only
@@ -1694,62 +1987,16 @@ public final class StmTxn {
    * old body was unused and is dropped.
    */
   private Outcome finishInlineGeneral(int n) {
-    TVar a = null;
-    TVar b = null;
-    TVar c = null;
-    TVar d = null;
-    if (n > 0) {
-      a = t0;
-    }
-    if (n > 1) {
-      b = t1;
-    }
-    if (n > 2) {
-      c = t2;
-    }
-    if (n > 3) {
-      d = t3;
-    }
-    if (n > 1 && b.lockOrderId < a.lockOrderId) {
-      TVar tmp = a;
-      a = b;
-      b = tmp;
-    }
-    if (n > 2) {
-      if (c.lockOrderId < b.lockOrderId) {
-        TVar tmp = b;
-        b = c;
-        c = tmp;
-      }
-      if (b.lockOrderId < a.lockOrderId) {
-        TVar tmp = a;
-        a = b;
-        b = tmp;
-      }
-    }
-    if (n > 3) {
-      if (d.lockOrderId < c.lockOrderId) {
-        TVar tmp = c;
-        c = d;
-        d = tmp;
-      }
-      if (c.lockOrderId < b.lockOrderId) {
-        TVar tmp = b;
-        b = c;
-        c = tmp;
-      }
-      if (b.lockOrderId < a.lockOrderId) {
-        TVar tmp = a;
-        a = b;
-        b = tmp;
-      }
-    }
+    // Wave 40 (WO-P9): the whole inline log (up to 8 slots) commits under
+    // zero-alloc ordered inline locks (see lockInlineN) — no union set, no
+    // lock-order list. Write application walks insertion order (keyAt):
+    // order is irrelevant with all commit locks held.
     // W29F: no eager ArrayList — allocated below only when a committed TVar
     // actually has watchers to drain (checked under the commit locks that
     // exclude new insertions, so a null list provably meets an empty queue).
     List<TVar.Watch> deferred = null;
     List<MessageWakeup> pending = null;
-    lockInline(a, b, c, d, n);
+    lockInlineN(n);
     try {
       if (!readsValidLocked()) {
         note("stm-abort");
@@ -1776,7 +2023,7 @@ public final class StmTxn {
         // transactions only) so the production NO_TRACE loop above keeps
         // this hot method small; the abort sentinel preserves the exact
         // pre-outline trace event below.
-        deferred = applyWritesTracedLocked(a, b, c, d, n);
+        deferred = applyWritesTracedLocked(n);
         if (deferred == TRACED_ABORTED) {
           note("stm-abort");
           return Outcome.ABORTED;
@@ -1787,7 +2034,7 @@ public final class StmTxn {
         pending = collectWakes(deferred);
       }
     } finally {
-      unlockInline(a, b, c, d, n);
+      unlockInlineN(n);
     }
     // D-028: owner wake posts only after the commit locks are released.
     if (pending != null && !pending.isEmpty()) {
@@ -1911,10 +2158,10 @@ public final class StmTxn {
    * ({@code lockOrderId}), payload-before-version publication, and D-028
    * deferred-wake discipline are unchanged.
    */
-  private List<TVar.Watch> applyWritesTracedLocked(TVar a, TVar b, TVar c, TVar d, int n) {
+  private List<TVar.Watch> applyWritesTracedLocked(int n) {
     List<TVar.Watch> deferred = null;
     for (int i = 0; i < n; i++) {
-      TVar tv = i == 0 ? a : i == 1 ? b : i == 2 ? c : d;
+      TVar tv = keyAt(i);
       if (!hasWrite(tv)) {
         continue;
       }
@@ -1932,10 +2179,12 @@ public final class StmTxn {
 
   /**
    * Wave 33I: lock-free single-capability inline commit for parentless
-   * {@code <= 4}-TVar transactions over {@link #NO_TRACE}. Runs only when
-   * {@code singleCapMounted && RtsSwitchPoints.isSingleCapability()} holds
-   * (single OS thread executing Haskell/STM code; safepoint-invalidated before
-   * any 2nd capability, bound thread, or foreign upcall enters RTS). Eliminates
+   * {@code <= 8}-TVar transactions over {@link #NO_TRACE}. Runs only when
+   * {@code singleCapMounted && RtsSwitchPoints.isSingleCarrierCapability()}
+   * holds (see Note [Single-Carrier Identity for Non-CAS MVar/STM Fast Paths]
+   * in {@link RtsSwitchPoints}: single registered carrier thread executing
+   * Haskell/STM code; safepoint-invalidated before any 2nd capability, bound
+   * thread, or foreign upcall enters RTS). Eliminates
    * per-TVar {@code commitLock} acquire/release, {@code lockOrderId} sorting,
    * and {@code indexOf} linear scans while preserving release-store publication
    * and D-028 post-commit watcher wakeups.
@@ -1951,7 +2200,11 @@ public final class StmTxn {
     if ((n > 0 && t0.versionPlain() != sv0)
         || (n > 1 && t1.versionPlain() != sv1)
         || (n > 2 && t2.versionPlain() != sv2)
-        || (n > 3 && t3.versionPlain() != sv3)) {
+        || (n > 3 && t3.versionPlain() != sv3)
+        || (n > 4 && t4.versionPlain() != sv4)
+        || (n > 5 && t5.versionPlain() != sv5)
+        || (n > 6 && t6.versionPlain() != sv6)
+        || (n > 7 && t7.versionPlain() != sv7)) {
       return Outcome.ABORTED;
     }
     int wm = writeMask;
@@ -2038,6 +2291,30 @@ public final class StmTxn {
         return TVar.COMMIT_ABORTED;
       }
     }
+    if ((wm & 16) != 0) {
+      deferred = t4.applyWriteSingleCap(sv4, w4, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 32) != 0) {
+      deferred = t5.applyWriteSingleCap(sv5, w5, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 64) != 0) {
+      deferred = t6.applyWriteSingleCap(sv6, w6, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
+    if ((wm & 128) != 0) {
+      deferred = t7.applyWriteSingleCap(sv7, w7, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return TVar.COMMIT_ABORTED;
+      }
+    }
     return deferred;
   }
 
@@ -2051,7 +2328,11 @@ public final class StmTxn {
     if ((n > 0 && t0.versionPlain() != sv0)
         || (n > 1 && t1.versionPlain() != sv1)
         || (n > 2 && t2.versionPlain() != sv2)
-        || (n > 3 && t3.versionPlain() != sv3)) {
+        || (n > 3 && t3.versionPlain() != sv3)
+        || (n > 4 && t4.versionPlain() != sv4)
+        || (n > 5 && t5.versionPlain() != sv5)
+        || (n > 6 && t6.versionPlain() != sv6)
+        || (n > 7 && t7.versionPlain() != sv7)) {
       return Outcome.ABORTED;
     }
     int wm = writeMask;
@@ -2096,6 +2377,46 @@ public final class StmTxn {
         deferred = new ArrayList<>(Integer.bitCount(wm));
       }
       deferred = t3.applyWriteSingleCap(sv3, w3, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
+      }
+    }
+    if ((wm & 16) != 0) {
+      boolean watched = t4.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      deferred = t4.applyWriteSingleCap(sv4, w4, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
+      }
+    }
+    if ((wm & 32) != 0) {
+      boolean watched = t5.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      deferred = t5.applyWriteSingleCap(sv5, w5, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
+      }
+    }
+    if ((wm & 64) != 0) {
+      boolean watched = t6.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      deferred = t6.applyWriteSingleCap(sv6, w6, deferred, census);
+      if (deferred == TVar.COMMIT_ABORTED) {
+        return Outcome.ABORTED;
+      }
+    }
+    if ((wm & 128) != 0) {
+      boolean watched = t7.hasWatchers();
+      if (watched && deferred == null) {
+        deferred = new ArrayList<>(Integer.bitCount(wm));
+      }
+      deferred = t7.applyWriteSingleCap(sv7, w7, deferred, census);
       if (deferred == TVar.COMMIT_ABORTED) {
         return Outcome.ABORTED;
       }
@@ -2165,13 +2486,17 @@ public final class StmTxn {
       set.put(keyAt(i), Boolean.TRUE);
     }
     if (overflowReads != null) {
-      for (TVar tv : overflowReads.keySet()) {
-        set.put(tv, Boolean.TRUE);
+      // Wave 40 (WO-P9): indexed walk over the insertion-ordered overflow
+      // keys — zero keySet iterator allocation.
+      List<TVar> order = overflowOrder;
+      for (int i = 0, n = order.size(); i < n; i++) {
+        set.put(order.get(i), Boolean.TRUE);
       }
     }
     if (overflowWrites != null) {
-      for (TVar tv : overflowWrites.keySet()) {
-        set.put(tv, Boolean.TRUE);
+      List<TVar> order = overflowOrder;
+      for (int i = 0, n = order.size(); i < n; i++) {
+        set.put(order.get(i), Boolean.TRUE);
       }
     }
     List<TVar> order = new ArrayList<>(set.keySet());
@@ -2189,13 +2514,13 @@ public final class StmTxn {
     if (overflowReads == null && overflowWrites == null) {
       return parkInline(fiber);
     }
-    // Wave 40 (WO-P9): overflow-carrying transactions with at most 8
-    // distinct TVars park over the reusable fiber-private flat scratch (same
-    // ordered commit locks via lockOrderFlat, same H3 revalidation, same
-    // D-028 grouped registration in insertion order) with zero
-    // IdentityHashMap/ArrayList allocation. The scratch is cleared on every
-    // exit (INV-HEAP-002); over-8 read sets keep the exact general path.
-    if (readCount() <= FLAT_SORT_CAP) {
+    // Wave 40 (WO-P9): with the inline log widened to 8, an overflow log
+    // always carries 9+ distinct TVars, so this flat-scratch branch is a
+    // dead safety net (lockOrderFlat returns -1 past capacity and the
+    // general path below runs). Gated on parentless roots: nested children
+    // never touch the fiber-pooled flat path and always park over the
+    // general path. The scratch is cleared on every exit (INV-HEAP-002).
+    if (parent == null && readCount() <= FLAT_SORT_CAP) {
       TVar[] flat = flatScratch;
       if (flat == null) {
         flat = new TVar[FLAT_SORT_CAP];
@@ -2221,69 +2546,19 @@ public final class StmTxn {
 
   /**
    * Retry-park path for transactions that fit the inline log. Locks the slots
-   * in {@code lockOrderId} order with sorted locals (no lock map/list), then
-   * registers every read TVar in slot (insertion) order — the same merged
-   * read set and canonical-head identity as the general path — without the
-   * transient edge list.
+   * in {@code lockOrderId} order with zero-alloc inline locks (see {@link
+   * #lockInlineN}; no lock map/list), then registers every read TVar in slot
+   * (insertion) order — the same merged read set and canonical-head identity
+   * as the general path — without the transient edge list.
    */
   private Outcome parkInline(Fiber fiber) {
-    // Wave 29AV: 2-TVar retry parks skip the 3/4-slot sort branches (see
-    // parkInline2); larger inline logs keep the exact general path below.
+    // Wave 29AV: 2-TVar retry parks skip the general sort (see parkInline2);
+    // larger inline logs keep the exact general path below.
     if (inlineSize == 2) {
       return parkInline2(fiber);
     }
-    TVar a = null;
-    TVar b = null;
-    TVar c = null;
-    TVar d = null;
     int n = inlineSize;
-    if (n > 0) {
-      a = t0;
-    }
-    if (n > 1) {
-      b = t1;
-    }
-    if (n > 2) {
-      c = t2;
-    }
-    if (n > 3) {
-      d = t3;
-    }
-    if (n > 1 && b.lockOrderId < a.lockOrderId) {
-      TVar tmp = a;
-      a = b;
-      b = tmp;
-    }
-    if (n > 2) {
-      if (c.lockOrderId < b.lockOrderId) {
-        TVar tmp = b;
-        b = c;
-        c = tmp;
-      }
-      if (b.lockOrderId < a.lockOrderId) {
-        TVar tmp = a;
-        a = b;
-        b = tmp;
-      }
-    }
-    if (n > 3) {
-      if (d.lockOrderId < c.lockOrderId) {
-        TVar tmp = c;
-        c = d;
-        d = tmp;
-      }
-      if (c.lockOrderId < b.lockOrderId) {
-        TVar tmp = b;
-        b = c;
-        c = tmp;
-      }
-      if (b.lockOrderId < a.lockOrderId) {
-        TVar tmp = a;
-        a = b;
-        b = tmp;
-      }
-    }
-    lockInline(a, b, c, d, n);
+    lockInlineN(n);
     try {
       // H3: revalidate before watch registration (ST4-3 → CONFLICT, not M9).
       if (!readsValidLocked()) {
@@ -2297,10 +2572,7 @@ public final class StmTxn {
       // D-028: DISTINCT per-TVar RESOURCE_TO_WAITER edges (correct
       // edge.resource each), but ONE canonical protocol token — the first
       // edge — shared by every registration of this retry.
-      WaitEdge e0 = edgeFor(fiber, t0, token);
-      WaitEdge e1 = n > 1 ? edgeFor(fiber, t1, token) : null;
-      WaitEdge e2 = n > 2 ? edgeFor(fiber, t2, token) : null;
-      WaitEdge e3 = n > 3 ? edgeFor(fiber, t3, token) : null;
+      WaitEdge e0 = edgeFor(fiber, keyAt(0), token);
       StmRetryGroup group = new StmRetryGroup(fiber, e0);
       // D-028 cancel boundary: group link and watchlist appends happen
       // together under RtsLock while the ordered TVar commit locks are
@@ -2308,19 +2580,11 @@ public final class StmTxn {
       // watchGrouped takes RtsLock reentrantly and no commit locks), so
       // both sides of the state machine observe the same record set.
       synchronized (RtsLock.LOCK) {
-        t0.watchGrouped(fiber, e0, e0, group);
-        fiber.stmWatchTokens.add(new StmWatch(t0, token, e0, group));
-        if (n > 1) {
-          t1.watchGrouped(fiber, e1, e0, group);
-          fiber.stmWatchTokens.add(new StmWatch(t1, token, e1, group));
-        }
-        if (n > 2) {
-          t2.watchGrouped(fiber, e2, e0, group);
-          fiber.stmWatchTokens.add(new StmWatch(t2, token, e2, group));
-        }
-        if (n > 3) {
-          t3.watchGrouped(fiber, e3, e0, group);
-          fiber.stmWatchTokens.add(new StmWatch(t3, token, e3, group));
+        for (int i = 0; i < n; i++) {
+          TVar tv = keyAt(i);
+          WaitEdge e = i == 0 ? e0 : edgeFor(fiber, tv, token);
+          tv.watchGrouped(fiber, e, e0, group);
+          fiber.stmWatchTokens.add(new StmWatch(tv, token, e, group));
         }
         // Grouped-park identity: every link overwrites blockedOn, leaving the
         // last TVar, while the protocol token is the canonical first edge.
@@ -2329,11 +2593,11 @@ public final class StmTxn {
         // watched and the authoritative wake identity remains waitToken plus
         // the stmWatchTokens roots. Non-empty read set is guaranteed by the
         // parkRetry empty-read abort above.
-        fiber.blockedOn = t0;
+        fiber.blockedOn = keyAt(0);
       }
       return Outcome.RETRY;
     } finally {
-      unlockInline(a, b, c, d, n);
+      unlockInlineN(n);
     }
   }
 
@@ -2407,8 +2671,9 @@ public final class StmTxn {
   }
 
   /**
-   * Wave 40 (WO-P9) flat retry-park for overflow-carrying transactions with
-   * at most 8 distinct TVars. Same contract as {@link #parkUnderLocks}: the
+   * Wave 40 (WO-P9) flat retry-park for overflow-carrying transactions (9+
+   * distinct TVars on the widened inline log; a safety net past {@link
+   * #lockOrderFlat} capacity). Same contract as {@link #parkUnderLocks}: the
    * same ordered commit locks (over the caller-owned pre-sorted array, which
    * never escapes this commit and is cleared by the caller on every exit),
    * the same H3 revalidation (ST4-3 &rarr; CONFLICT, not M9), the same D-028

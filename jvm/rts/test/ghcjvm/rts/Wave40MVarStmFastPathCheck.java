@@ -23,9 +23,10 @@ import java.util.concurrent.atomic.AtomicReference;
  *   invalidated. Multi-threaded ping-pong and producer/consumer conservation,
  *   plus {@code throwTo} interruptibility of a parked taker (waiter scrubbed,
  *   never stranded).</li>
- *   <li>STM: 5-8 TVar transactions validate, commit, and retry-park over the
- *   reusable flat scratch with zero {@code IdentityHashMap}/{@code ArrayList}
- *   allocation; 9-TVar logs keep the general path. Nested {@code orElse}
+ *   <li>STM: 5-8 TVar transactions fit the widened 8-slot inline log and
+ *   validate, commit, and retry-park with zero {@code IdentityHashMap}/
+ *   {@code ArrayList}/{@code Snapshot} allocation; 9-TVar logs keep the
+ *   general path. Nested {@code orElse}
  *   merge, {@code commitChild}/{@code commitChildEx} discrimination
  *   (MERGED / RETRY_CHILD / RESTART_OUTER), empty-read-set abort, conflict
  *   abort, retry-park/wake identity, and pooled-root retention hygiene.</li>
@@ -402,8 +403,8 @@ public final class Wave40MVarStmFastPathCheck {
       sum += ((Integer) txn.read(tv)).intValue();
     }
     check("w40:flat6-sum", sum == 15L, "sum=" + sum);
-    // Six distinct TVars spill the 4-slot log: explicit validation rides the
-    // Wave-40 flat scratch path (no map/list allocation).
+    // Six distinct TVars fit the widened 8-slot inline log: explicit
+    // validation rides the zero-alloc inline path (no map/list allocation).
     check("w40:flat6-validate", txn.validate(), t.toString());
     txn.write(six[0], Integer.valueOf(100));
     txn.write(six[5], Integer.valueOf(500));
@@ -424,9 +425,9 @@ public final class Wave40MVarStmFastPathCheck {
     List<String> t = new ArrayList<>();
     Scheduler sched = new Scheduler(1);
     Fiber f = sched.newFiber(0);
-    // Eight distinct TVars: largest log on the flat paths.
+    // Eight distinct TVars: largest log on the inline paths.
     TVar[] eight = newTVars(8, Integer.valueOf(0), t);
-    StmTxn w8 = new StmTxn(t);
+    StmTxn w8 = StmTxn.acquire(f, t);
     for (int i = 0; i < eight.length; i++) {
       w8.write(eight[i], Integer.valueOf(100 + i));
     }
@@ -438,7 +439,7 @@ public final class Wave40MVarStmFastPathCheck {
     check("w40:flat8-values", ok8, "mismatch");
     // Nine distinct TVars: general union-set path, same atomicity.
     TVar[] nine = newTVars(9, Integer.valueOf(0), t);
-    StmTxn w9 = new StmTxn(t);
+    StmTxn w9 = StmTxn.acquire(f, t);
     for (int i = 0; i < nine.length; i++) {
       w9.write(nine[i], Integer.valueOf(200 + i));
     }
@@ -535,8 +536,8 @@ public final class Wave40MVarStmFastPathCheck {
     for (TVar tv : six) {
       r.read(tv);
     }
-    // Six distinct TVars spill the inline log: the park rides the Wave-40
-    // flat scratch path with the same D-028 grouped identity.
+    // Six distinct TVars fit the widened 8-slot inline log: the park rides
+    // the zero-alloc inline path with the same D-028 grouped identity.
     check("w40:parkflat-parks", r.finish(waiter, true) == StmTxn.Outcome.RETRY, t.toString());
     check("w40:parkflat-blocked",
         waiter.state == FiberState.BLOCKED && waiter.blockedOn == six[0],
@@ -637,7 +638,7 @@ public final class Wave40MVarStmFastPathCheck {
                     }
                     long amount = 1L + rng.nextInt(100);
                     for (;;) {
-                      StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
+                      StmTxn txn = StmTxn.acquire(f, StmTxn.NO_TRACE);
                       long va = ((Long) txn.read(acc[a])).longValue();
                       long vb = ((Long) txn.read(acc[b])).longValue();
                       if (va >= amount) {
@@ -706,7 +707,7 @@ public final class Wave40MVarStmFastPathCheck {
   private static double benchStmCommit6(TVar[] six, Fiber f, int n) {
     long start = System.nanoTime();
     for (int i = 0; i < n; i++) {
-      StmTxn txn = new StmTxn(StmTxn.NO_TRACE);
+      StmTxn txn = StmTxn.acquire(f, StmTxn.NO_TRACE);
       for (TVar tv : six) {
         txn.read(tv);
       }
