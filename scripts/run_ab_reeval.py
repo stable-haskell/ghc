@@ -19,16 +19,33 @@ Every ingested campaign payload must carry an ``INV-TEST-004``
 and a passing seeded canary; missing or mismatched provenance refuses
 fail-closed with exit ``2`` and leaves the ledger untouched.
 
-Wave 41 experiment toggles (PRD §§1–7; ``-f*`` driver switch plus the
-``-Dghcjvm.*`` kill-switch mirror)::
+Wave 41 experiment toggles (PRD §§1–7; user-facing ``-f*`` label plus the
+``-Dghcjvm.*`` kill-switch mirror where one exists on ``master``).
+
+The ``-f*`` spellings are opt-in contract labels (PRD §8.2); no driver
+switch parses them on ``master`` — the treatment arm is the ``-D``
+system property passed to the compiler/runtime JVM (baseline omits it).
+Four arms have **no operable runtime kill-switch on ``master``** yet
+(``None`` below with the real gate location); running a campaign for
+those arms today would compare baseline against baseline, so the plan
+marks them ``NOT OPERABLE`` until their wiring slice lands::
 
     iso-w41-01  -fstingy-selector-peek   -Dghcjvm.codegen.stingySelectorPeek=true
-    iso-w41-02  -funboxed-scalar-thunks  -Dghcjvm.codegen.unboxedPrimThunk=true
-    iso-w41-03  -fcondy-cross-module     -Dghcjvm.codegen.hotCondyInfoCon0=true
-    iso-w41-04  -flazy-spill-window      -Dghcjvm.codegen.boundedLazySpillWindow=true
-    iso-w41-05  -fgrin-eval-devirt       -Dghcjvm.codegen.grinPointsToEvalDevirt=true
-    iso-w41-06  -fdemand-producer-clone  -Dghcjvm.codegen.demandProducerCloning=true
-    iso-w41-07  -foptimistic-eval-v2     -Dghcjvm.codegen.optimisticEvalV2=true
+    iso-w41-02  -funboxed-scalar-thunks  (none: Thunk.PrimResult/Info.primThunk
+                                         exist but no compiler emission gate
+                                         reads any property)
+    iso-w41-03  -fcondy-cross-module     -Dghcjvm.codegen.condyCrossModule=true
+    iso-w41-04  -flazy-spill-window      -Dghcjvm.lazySpillWindow=true
+    iso-w41-05  -fgrin-eval-devirt       (none: MstgOptGeneral.grinEvalDevirt is
+                                         Bool-gated, default False; MstgOpt
+                                         pipeline wiring pending)
+    iso-w41-06  -fdemand-producer-clone  (none: MstgOptGeneral.demandProducerClone
+                                         is Bool-gated, default False; MstgOpt
+                                         pipeline wiring pending)
+    iso-w41-07  -foptimistic-eval-v2     (none: OptimisticEval.classifyV2 exists
+                                         but no production emitter generates
+                                         b<site>$spec* pairs; unreachable by
+                                         construction)
 """
 from __future__ import annotations
 
@@ -56,37 +73,129 @@ MIN_ABBA_BLOCKS = 5
 # Warm legs that must both be present for a full re-evaluation.
 REQUIRED_WARM_RUNTIMES = ("temurin", "graalvm")
 
-# Experiment id -> (driver -f* switch, -Dghcjvm.* kill-switch).
-W41_TOGGLES: dict[str, tuple[str, str]] = {
+# Experiment id -> (user-facing -f* label, -Dghcjvm.* kill-switch or
+# None when no operable runtime kill-switch exists on master). The -f*
+# spellings are PRD §8.2 opt-in contract labels; the treatment arm is
+# the -D property (baseline omits it). Verified against master:
+#   w41-01  Codegen.STINGY_SELECTOR_PEEK_PROPERTY -> stingySelectorPeekEnabled()
+#   w41-03  Codegen.CONDY_CROSS_MODULE_PROPERTY -> condyCrossModuleEnabled()
+#           (hotCondyInfoCon0 was never read anywhere on master)
+#   w41-04  Dispatcher.LAZY_SPILL_WINDOW <- Boolean.getBoolean("ghcjvm.lazySpillWindow")
+#           (ghcjvm.codegen.boundedLazySpillWindow was never read anywhere)
+W41_TOGGLES: dict[str, tuple[str, str | None]] = {
     "iso-w41-01": (
         "-fstingy-selector-peek",
         "-Dghcjvm.codegen.stingySelectorPeek=true",
     ),
     "iso-w41-02": (
         "-funboxed-scalar-thunks",
-        "-Dghcjvm.codegen.unboxedPrimThunk=true",
+        None,
     ),
     "iso-w41-03": (
         "-fcondy-cross-module",
-        "-Dghcjvm.codegen.hotCondyInfoCon0=true",
+        "-Dghcjvm.codegen.condyCrossModule=true",
     ),
     "iso-w41-04": (
         "-flazy-spill-window",
-        "-Dghcjvm.codegen.boundedLazySpillWindow=true",
+        "-Dghcjvm.lazySpillWindow=true",
     ),
     "iso-w41-05": (
         "-fgrin-eval-devirt",
-        "-Dghcjvm.codegen.grinPointsToEvalDevirt=true",
+        None,
     ),
     "iso-w41-06": (
         "-fdemand-producer-clone",
-        "-Dghcjvm.codegen.demandProducerCloning=true",
+        None,
     ),
     "iso-w41-07": (
         "-foptimistic-eval-v2",
-        "-Dghcjvm.codegen.optimisticEvalV2=true",
+        None,
     ),
 }
+
+# Arms without an operable kill-switch: where the real gate lives, so a
+# campaign is not mistaken for a measured treatment (baseline vs
+# baseline). Each reason names the implemented symbol a wiring slice
+# must connect to a -D property before the arm becomes operable.
+W41_NO_KILLSWITCH_REASON: dict[str, str] = {
+    "iso-w41-02": (
+        "no compiler emission gate on master: Thunk.PrimResult and "
+        "Info.primThunk exist but no Codegen/JstgOpt site creates them "
+        "behind a property (unboxedPrimThunk is never read)"
+    ),
+    "iso-w41-05": (
+        "MstgOptGeneral.grinEvalDevirt is Bool-gated with default "
+        "moGrinEvalDevirt=False; MstgOpt pipeline wiring is left to the "
+        "integration owner, so there is no CLI/-D surface yet"
+    ),
+    "iso-w41-06": (
+        "MstgOptGeneral.demandProducerClone is Bool-gated with default "
+        "moDemandProducerClone=False; MstgOpt pipeline wiring is left to "
+        "the integration owner, so there is no CLI/-D surface yet"
+    ),
+    "iso-w41-07": (
+        "OptimisticEval.classifyV2 exists but no production emitter "
+        "generates b<site>$spec* pairs (unreachable by construction); "
+        "optimisticEvalV2 is never read"
+    ),
+}
+
+# Inner-timer marker: measurement-only, never a treatment arm. Always
+# allowed in --flag; it keeps HotSpot -XX:AOTCache fully active (zero
+# -javaagent) per 97f8dcfca.
+INNER_TIMER_DPROP = "ghcjvm.innerTimer"
+
+
+def toggle_gate(exp_id: str) -> tuple[str, str | None, str | None]:
+    """Return ``(f_label, sysprop_or_None, reason_or_None)`` for *exp_id*.
+
+    Raises :class:`ReevalRefused` for ids with no recorded Wave 41
+    toggle (historical entries such as ``iso-06-tmc`` carry their own
+    ``flag`` text and bypass this map).
+    """
+    try:
+        label, sysprop = W41_TOGGLES[exp_id]
+    except KeyError:
+        raise ReevalRefused(
+            f"no Wave 41 toggle recorded for {exp_id!r}"
+        ) from None
+    if sysprop is None:
+        return label, None, W41_NO_KILLSWITCH_REASON.get(exp_id)
+    return label, sysprop, None
+
+
+def _flag_dprops(flag: str) -> list[str]:
+    """Extract ``-D<name>`` property names claimed by a ``--flag`` string."""
+    props: list[str] = []
+    for token in flag.replace("(", " ").replace(")", " ").split():
+        if token.startswith("-D"):
+            props.append(token[2:].split("=", 1)[0])
+    return props
+
+
+def validate_flag_against_toggle(exp_id: str, flag: str) -> None:
+    """Fail closed when ``--flag`` claims a treatment that cannot exist.
+
+    A ``-Dghcjvm.*`` treatment claim for a Wave 41 arm with no operable
+    kill-switch (or naming a property other than the recorded toggle)
+    would record baseline-vs-baseline as a measured treatment, so it is
+    refused with exit 2. Historical non-Wave-41 entries bypass this map.
+    """
+    if exp_id not in W41_TOGGLES:
+        return
+    _label, sysprop, _reason = toggle_gate(exp_id)
+    wanted = sysprop[2:].split("=", 1)[0] if sysprop is not None else None
+    for prop in _flag_dprops(flag):
+        if prop == INNER_TIMER_DPROP or not prop.startswith("ghcjvm."):
+            continue
+        if wanted is None or prop != wanted:
+            raise ReevalRefused(
+                f"refusing --flag for {exp_id!r}: -D{prop} is not the "
+                f"recorded treatment gate"
+                + (f" (-D{wanted})" if wanted is not None
+                   else " (this arm has no operable kill-switch on master; "
+                   "see W41_NO_KILLSWITCH_REASON)")
+            )
 
 
 class ReevalRefused(ValueError):
@@ -385,9 +494,12 @@ def reevaluate_entry(
     if flag is not None:
         entry["flag"] = flag
     elif exp_id in W41_TOGGLES and "flag" not in entry:
-        entry["flag"] = (
-            f"{W41_TOGGLES[exp_id][1]} ({W41_TOGGLES[exp_id][0]})"
-        )
+        _label, sysprop, _reason = toggle_gate(exp_id)
+        if sysprop is not None:
+            entry["flag"] = f"{sysprop} ({_label})"
+        # Arms with no operable kill-switch keep whatever flag text the
+        # entry already carries (or none): writing a fabricated -D
+        # string would fake a treatment that cannot exist on master.
     if notes:
         entry["notes"] = notes
     dash.upsert_ab_experiment(history, entry)
@@ -415,9 +527,12 @@ def describe_plan(exp_id: str, entry: dict | None) -> list[str]:
         f"last_eval_commit {entry.get('last_eval_commit')}; "
         f"staleness {entry.get('staleness_state')}"
     )
-    toggles = W41_TOGGLES.get(exp_id)
-    if toggles:
-        lines.append(f"  toggles: {toggles[0]} / {toggles[1]}")
+    if exp_id in W41_TOGGLES:
+        label, sysprop, reason = toggle_gate(exp_id)
+        if sysprop is not None:
+            lines.append(f"  toggles: {label} / {sysprop}")
+        else:
+            lines.append(f"  toggles: {label} / NOT OPERABLE: {reason}")
     elif entry.get("flag"):
         lines.append(f"  toggle: {entry.get('flag')}")
     triggers = entry.get("reeval_triggers") or []
@@ -515,6 +630,8 @@ def main(argv: list[str] | None = None) -> int:
          None, False),
     ]
     try:
+        if args.flag is not None:
+            validate_flag_against_toggle(exp_id, args.flag)
         for key, base, exp, _runtime, _warm in pairs:
             if (base is None) != (exp is None):
                 raise ReevalRefused(

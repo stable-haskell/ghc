@@ -37,26 +37,72 @@ if str(SCRIPTS) not in sys.path:
 import perf_dashboard as dash
 import run_ab_reeval as reeval
 
-# Wave 41 kill-switches under test (kept in sync with run_ab_reeval and
-# docs/reports/flag-sprawl-registry.json).
-W41_SYSPROPS = (
-    "ghcjvm.codegen.stingySelectorPeek",
-    "ghcjvm.codegen.unboxedPrimThunk",
-    "ghcjvm.codegen.hotCondyInfoCon0",
-    "ghcjvm.codegen.boundedLazySpillWindow",
-    "ghcjvm.codegen.grinPointsToEvalDevirt",
-    "ghcjvm.codegen.demandProducerCloning",
-    "ghcjvm.codegen.optimisticEvalV2",
-)
-W41_FLAGS = (
-    "-fstingy-selector-peek",
-    "-funboxed-scalar-thunks",
-    "-fcondy-cross-module",
-    "-flazy-spill-window",
-    "-fgrin-eval-devirt",
-    "-fdemand-producer-clone",
-    "-foptimistic-eval-v2",
-)
+# Wave 41 toggles under test: single source of truth is
+# scripts/run_ab_reeval.py (W41_TOGGLES / W41_NO_KILLSWITCH_REASON).
+# These tests verify every toggle resolves to a gate actually implemented
+# on master; they do NOT consult docs/reports/flag-sprawl-registry.json,
+# which still pins pre-preflight spellings (integration-owner follow-up).
+def _w41_label(exp_id: str) -> str:
+    return reeval.W41_TOGGLES[exp_id][0]
+
+
+def _w41_sysprop(exp_id: str) -> str | None:
+    prop = reeval.W41_TOGGLES[exp_id][1]
+    if prop is None:
+        return None
+    assert prop.startswith("-D") and prop.endswith("=true"), prop
+    return prop[2:-len("=true")]
+
+
+def _w41_flag_text(exp_id: str) -> str:
+    prop = reeval.W41_TOGGLES[exp_id][1]
+    label = _w41_label(exp_id)
+    if prop is None:
+        return label
+    return f"{prop} ({label})"
+
+
+def _java_sources() -> list[Path]:
+    """Non-test JVM sources: the ground truth for implemented gates."""
+    roots = [ROOT / "jvm" / "compiler" / "src", ROOT / "jvm" / "rts" / "src"]
+    out: list[Path] = []
+    for root in roots:
+        out.extend(
+            p for p in root.rglob("*.java")
+            if "/test/" not in p.as_posix()
+        )
+    assert out, "no JVM sources found under jvm/*/src"
+    return out
+
+
+def _property_reads() -> set[str]:
+    """``ghcjvm.*`` keys wired to a live property read.
+
+    A key counts only when its string literal sits on a line that also
+    performs the read (``getProperty``/``getBoolean``) or declares the
+    ``*_PROPERTY`` constant consumed by such a read — covering both
+    direct reads (``Boolean.getBoolean("ghcjvm.lazySpillWindow")``) and
+    constant-indirect reads (``System.getProperty(
+    STINGY_SELECTOR_PEEK_PROPERTY, ...)``). Bare mentions in comments
+    do not count.
+    """
+    reads: set[str] = set()
+    for path in _java_sources():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if ("getProperty" not in line and "getBoolean" not in line
+                    and "PROPERTY" not in line):
+                continue
+            start = 0
+            while True:
+                idx = line.find('"ghcjvm.', start)
+                if idx == -1:
+                    break
+                end = line.find('"', idx + 1)
+                if end == -1:
+                    break
+                reads.add(line[idx + 1:end])
+                start = end + 1
+    return reads
 
 _HASHES = dash.canonical_source_hashes()
 assert "collatz:default" in _HASHES, "suite manifest must pin collatz"
@@ -172,7 +218,7 @@ def _pending_w41_entry(exp_id: str, epoch: dict[str, str]) -> dict:
         "label": f"Wave 41 A/B {exp_id}",
         "verdict": "pending",
         "notes": "registered pending: awaiting first paired ABBA",
-        "flag": f"-D{W41_SYSPROPS[int(exp_id[-2:]) - 1]}=true",
+        "flag": _w41_flag_text(exp_id),
         "compiler_epoch": dict(epoch),
         "last_eval_commit": "203c22355",
         "staleness_state": "fresh",
@@ -268,9 +314,14 @@ class RegressionEpochTests(unittest.TestCase):
                 {"ab_experiments": [pending]}, _epoch("new")), [])
 
 
-def _reeval_fixture(tmp: Path, verdict: str = "pending") -> dict:
+def _reeval_fixture(
+    tmp: Path, verdict: str = "pending", exp_id: str = "iso-w41-01",
+) -> dict:
     """Temp history + paired ABBA campaign payloads with valid provenance."""
-    entry = _pending_w41_entry("iso-w41-01", _epoch("fixture"))
+    if exp_id in reeval.W41_TOGGLES:
+        entry = _pending_w41_entry(exp_id, _epoch("fixture"))
+    else:
+        entry = _legacy_opt_in_entry(exp_id, ["codegen"])
     entry["verdict"] = verdict
     history_path = _history_file(Path(tmp), [entry])
     sha_map = {cell: _HASHES[cell] for cell in WARM_CELLS}
@@ -339,12 +390,14 @@ def _reeval_fixture(tmp: Path, verdict: str = "pending") -> dict:
     }
 
 
-def _reeval_args(fixture: dict, *extra: str) -> list[str]:
+def _reeval_args(
+    fixture: dict, *extra: str, exp_id: str = "iso-w41-01",
+) -> list[str]:
     return [
         "--history", str(fixture["history"]),
         "--md-out", str(fixture["md"]),
         "--html-out", str(fixture["html"]),
-        "--reeval-ab", "iso-w41-01",
+        "--reeval-ab", exp_id,
         "--verdict", "opt-in",
         "--eval-commit", "deadbee1",
         "--notes", "boundary re-evaluation at exactly 5 percent",
@@ -441,18 +494,111 @@ class PositiveRegistrationTests(unittest.TestCase):
             self.assertFalse(fixture["md"].exists())
             self.assertFalse(fixture["html"].exists())
 
-    def test_registry_covers_all_seven_wave41_flag_pairs(self) -> None:
-        registry = json.loads(
-            (ROOT / "docs" / "reports"
-             / "flag-sprawl-registry.json").read_text(encoding="utf-8"))
-        names = {(item.get("kind"), item.get("name")) for item in
-                 registry.get("flags", [])}
-        for sysprop in W41_SYSPROPS:
-            self.assertIn(("sysprop", sysprop), names,
-                          f"missing sysprop registration for {sysprop}")
-        for flag in W41_FLAGS:
-            self.assertIn(("compiler-flag", flag), names,
-                          f"missing compiler-flag registration for {flag}")
+    def test_all_seven_wave41_toggles_recorded(self) -> None:
+        # regression: the preflight found two wrong kill-switches
+        # (hotCondyInfoCon0, boundedLazySpillWindow — neither ever read on
+        # master) and four arms with no operable switch at all. The exact
+        # corrected map below fails on the pre-fix script.
+        self.assertEqual(
+            reeval.W41_TOGGLES,
+            {
+                "iso-w41-01": ("-fstingy-selector-peek",
+                               "-Dghcjvm.codegen.stingySelectorPeek=true"),
+                "iso-w41-02": ("-funboxed-scalar-thunks", None),
+                "iso-w41-03": ("-fcondy-cross-module",
+                               "-Dghcjvm.codegen.condyCrossModule=true"),
+                "iso-w41-04": ("-flazy-spill-window",
+                               "-Dghcjvm.lazySpillWindow=true"),
+                "iso-w41-05": ("-fgrin-eval-devirt", None),
+                "iso-w41-06": ("-fdemand-producer-clone", None),
+                "iso-w41-07": ("-foptimistic-eval-v2", None),
+            },
+        )
+
+    def test_wired_sysprops_are_read_on_master(self) -> None:
+        # positive (+): every operable treatment gate is literally read
+        # in non-test JVM sources, so the B arm changes codegen/RTS.
+        reads = _property_reads()
+        for i in range(1, 8):
+            exp_id = f"iso-w41-{i:02d}"
+            with self.subTest(exp_id=exp_id):
+                prop = _w41_sysprop(exp_id)
+                if prop is None:
+                    self.assertIn(exp_id, reeval.W41_NO_KILLSWITCH_REASON)
+                else:
+                    self.assertIn(
+                        prop, reads,
+                        f"{exp_id}: -D{prop} is never read on master; "
+                        "the treatment arm would be baseline vs baseline",
+                    )
+
+    def test_removed_phantom_sysprops_unread_on_master(self) -> None:
+        # negative (-): the pre-preflight spellings are never *read* as
+        # live gates on master. (They still appear in comments naming
+        # the designated future gate, e.g. SpeculativeEvalBootstrap and
+        # OptimisticEval docs for optimisticEvalV2, so this asserts on
+        # getProperty/getBoolean reads, not raw mentions.)
+        phantoms = (
+            "ghcjvm.codegen.unboxedPrimThunk",
+            "ghcjvm.codegen.hotCondyInfoCon0",
+            "ghcjvm.codegen.boundedLazySpillWindow",
+            "ghcjvm.codegen.grinPointsToEvalDevirt",
+            "ghcjvm.codegen.demandProducerCloning",
+            "ghcjvm.codegen.optimisticEvalV2",
+        )
+        reads = _property_reads()
+        for phantom in phantoms:
+            with self.subTest(prop=phantom):
+                self.assertNotIn(phantom, reads)
+
+    def test_nonoperable_arms_name_real_gate_locations(self) -> None:
+        # positive (+): every None arm documents the real gate symbol,
+        # and the anchor file carrying that symbol exists on master.
+        anchors = {
+            "iso-w41-02": (ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
+                           / "Thunk.java", "PrimResult"),
+            "iso-w41-05": (ROOT / "native-hs" / "mstg-ir"
+                           / "MstgOptGeneral.hs", "grinEvalDevirt"),
+            "iso-w41-06": (ROOT / "native-hs" / "mstg-ir"
+                           / "MstgOptGeneral.hs", "demandProducerClone"),
+            "iso-w41-07": (ROOT / "jvm" / "compiler" / "src" / "ghcjvm"
+                           / "compiler" / "OptimisticEval.java",
+                           "classifyV2"),
+        }
+        self.assertEqual(
+            set(reeval.W41_NO_KILLSWITCH_REASON),
+            {e for e in reeval.W41_TOGGLES
+             if reeval.W41_TOGGLES[e][1] is None},
+        )
+        for exp_id, (anchor, symbol) in anchors.items():
+            with self.subTest(exp_id=exp_id):
+                self.assertTrue(anchor.is_file(), f"missing {anchor}")
+                self.assertIn(symbol,
+                              anchor.read_text(encoding="utf-8"))
+                self.assertIn(
+                    symbol, reeval.W41_NO_KILLSWITCH_REASON[exp_id])
+
+    def test_stale_historical_entries_route_to_reeval(self) -> None:
+        # positive (+): the three stale-needs-reeval entries use their
+        # real ledger ids and re-evaluate end to end (general corpus).
+        stale_ids = ("iso-02b-immediate-return-cont",
+                     "iso-06-tmc", "iso-07c-generational-zgc")
+        for exp_id in stale_ids:
+            with self.subTest(exp_id=exp_id):
+                with tempfile.TemporaryDirectory() as tmp:
+                    fixture = _reeval_fixture(
+                        Path(tmp), verdict="opt-in", exp_id=exp_id)
+                    args = _reeval_args(fixture, exp_id=exp_id)
+                    self.assertEqual(reeval.main(args), 0)
+                    history = dash.load_history(fixture["history"])
+                    (updated,) = [
+                        e for e in history["ab_experiments"]
+                        if e["id"] == exp_id
+                    ]
+                    self.assertEqual(updated["verdict"], "opt-in")
+                    self.assertEqual(
+                        updated["staleness_state"], "fresh")
+                    self.assertIn("eval_history", updated)
 
 
 class NegativeRefusalTests(unittest.TestCase):
@@ -555,6 +701,81 @@ class NegativeRefusalTests(unittest.TestCase):
             fixture["base_graal"].write_text(
                 json.dumps(thin), encoding="utf-8")
             self.assertEqual(reeval.main(_reeval_args(fixture)), 2)
+
+    def test_unknown_experiment_id_refused(self) -> None:
+        # negative (-): an unregistered id exits 2 with the ledger
+        # untouched (covers iso-w41-08+ typos and stale id variants
+        # such as the bare "iso-02b" instead of the ledger's
+        # "iso-02b-immediate-return-cont").
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = _reeval_fixture(Path(tmp))
+            before = fixture["history"].read_bytes()
+            for unknown in ("iso-w41-08", "iso-02b", "iso-99"):
+                with self.subTest(unknown=unknown):
+                    args = _reeval_args(fixture, "--dry-run",
+                                        exp_id=unknown)
+                    self.assertEqual(reeval.main(args), 2)
+            self.assertEqual(fixture["history"].read_bytes(), before)
+
+    def test_bogus_treatment_flag_refused(self) -> None:
+        # negative (-): --flag claims that do not match the recorded
+        # treatment gate exit 2 with the ledger untouched. The first
+        # case is the exact pre-preflight bug (hotCondyInfoCon0 was
+        # never read on master); the second claims any treatment for an
+        # arm with no operable kill-switch.
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = _reeval_fixture(Path(tmp))
+            before = fixture["history"].read_bytes()
+            args = _reeval_args(
+                fixture, "--dry-run", "--flag",
+                "-Dghcjvm.codegen.hotCondyInfoCon0=true "
+                "(-fcondy-cross-module)")
+            self.assertEqual(reeval.main(args), 2)
+            self.assertEqual(fixture["history"].read_bytes(), before)
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = _reeval_fixture(
+                Path(tmp), exp_id="iso-w41-02")
+            before = fixture["history"].read_bytes()
+            args = _reeval_args(
+                fixture, "--dry-run",
+                "--flag",
+                "-Dghcjvm.codegen.unboxedPrimThunk=true "
+                "(-funboxed-scalar-thunks)", exp_id="iso-w41-02")
+            self.assertEqual(reeval.main(args), 2)
+            self.assertEqual(fixture["history"].read_bytes(), before)
+
+    def test_recorded_treatment_flag_accepted(self) -> None:
+        # positive (+): the recorded gate (plus the measurement-only
+        # inner-timer marker) passes validation and dries clean.
+        reeval.validate_flag_against_toggle(
+            "iso-w41-03", "-Dghcjvm.codegen.condyCrossModule=true "
+            "(-fcondy-cross-module)")
+        reeval.validate_flag_against_toggle(
+            "iso-w41-04", "-Dghcjvm.lazySpillWindow=true "
+            "-Dghcjvm.innerTimer=true (-flazy-spill-window)")
+        reeval.validate_flag_against_toggle("iso-06-tmc", "-Danything=true")
+        # Historical non-Wave-41 entries carry their own flag text and
+        # bypass the toggle map (no raise, no-op).
+        self.assertIsNone(
+            reeval.validate_flag_against_toggle("iso-w99-01", "-Dx=true"))
+        with self.assertRaises(reeval.ReevalRefused):
+            reeval.toggle_gate("iso-w99-01")
+
+    def test_cross_leg_sha_disagreement_refused(self) -> None:
+        # negative (-): Temurin and GraalVM legs claiming different
+        # canonical sources for the same cell fail closed (cheating
+        # config: the arms did not compile the same .hs).
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = _reeval_fixture(Path(tmp))
+            graal = json.loads(
+                fixture["exp_graal"].read_text(encoding="utf-8"))
+            graal["provenance"]["canonical_source_sha256"][
+                "collatz:default"] = "ee" * 32
+            fixture["exp_graal"].write_text(
+                json.dumps(graal), encoding="utf-8")
+            before = fixture["history"].read_bytes()
+            self.assertEqual(reeval.main(_reeval_args(fixture)), 2)
+            self.assertEqual(fixture["history"].read_bytes(), before)
 
     def test_snapshot_mutation_guard_fires_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
