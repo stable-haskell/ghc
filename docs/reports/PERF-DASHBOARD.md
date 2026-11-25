@@ -57,8 +57,9 @@ _All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, `10x` is `1.0`
 | `2026-11-24-post-wave37-darwin4` | 2026-11-23T21:08:11Z | `23258282e` | Post-Wave 37 / Batch 8 (W34AF..AH + W29AI/AK: CSD Lazy-Import Cache + Stein/Lehmer GCD + Zero-Field Unwind + Single-Cap MVar, darwin-4) | 35 | 1.28x | 0.107 | 6.12x |
 | `2026-11-24-post-wave38-darwin4` | 2026-11-24T03:32:09Z | `6f008b5b8` | Post-Wave 38 / Batch 9 (W33G Cold Link + W34AM..AP BigNat/Show + W29AR..AV STM/Unwind + W29AU Lazy Catch Pap Elision, darwin-4) | 35 | 1.27x | 0.105 | 6.22x |
 | `2026-11-24-post-wave39-darwin4` | 2026-11-24T14:36:52Z | `1f13cecec` | Post-Wave 39 (W29AX..BD + W34AS..AZ + PureTH + Host-VM FFI + LLVM-PB 18fe23f2b) | 35 | 1.18x | 0.071 | 5.97x |
+| `2026-11-25-post-wave40-darwin4` | 2026-11-25T15:14:18Z | `41f279802` | Post-Wave 40 (Full 6-Speed NoFib fast/norm/slow Temurin+GraalVM + Tier 1-3 Warm/Cold, darwin-4) | 34 | 1.54x | 0.187 | 11.4x |
 <details>
-<summary><strong>Host provenance</strong> (46 snapshots)</summary>
+<summary><strong>Host provenance</strong> (47 snapshots)</summary>
 
 ## Host provenance
 
@@ -108,6 +109,7 @@ _All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, `10x` is `1.0`
 - `2026-11-24-post-wave37-darwin4`: host `aarch64-darwin-4`, ncpu=8, max_loadavg_1m=4.11
 - `2026-11-24-post-wave38-darwin4`: host `aarch64-darwin-4`, ncpu=8, max_loadavg_1m=4.09
 - `2026-11-24-post-wave39-darwin4`: host `aarch64-darwin-4`, ncpu=8, max_loadavg_1m=3.86
+- `2026-11-25-post-wave40-darwin4`: host `aarch64-darwin-4`, ncpu=8, max_loadavg_1m=6.48
 
 </details>
 
@@ -117,13 +119,13 @@ _All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, `10x` is `1.0`
 ```mermaid
 xychart-beta
     title "Managed/Native geomean ratio trend (log10; parity = 0.0)"
-    x-axis ["baseline", "wave-2", "wave-3", "wave-4", "wave-5", "wave-5b", "wave-6", "wave-7", "wave-8", "wave-9", "wave-10", "wave-11", "wave-12", "wave-13", "wave-14", "wave-15", "wave-16", "wave-17", "wave-18", "wave-19", "wave-20", "wave-21", "wave-25", "wave-26b", "wave-27", "wave-22a", "wave-21b", "wave-28", "wave-26a", "wave-24", "wave-28d", "wave-29", "wave-28c", "wave-30", "wave-31", "wave-32", "wave-33", "wave-33c", "wave-33d", "wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s", "wave-35d", "wave-35h", "wave-35i", "wave-36", "wave-37", "wave-38", "wave-39"]
+    x-axis ["baseline", "wave-2", "wave-3", "wave-4", "wave-5", "wave-5b", "wave-6", "wave-7", "wave-8", "wave-9", "wave-10", "wave-11", "wave-12", "wave-13", "wave-14", "wave-15", "wave-16", "wave-17", "wave-18", "wave-19", "wave-20", "wave-21", "wave-25", "wave-26b", "wave-27", "wave-22a", "wave-21b", "wave-28", "wave-26a", "wave-24", "wave-28d", "wave-29", "wave-28c", "wave-30", "wave-31", "wave-32", "wave-33", "wave-33c", "wave-33d", "wave-34a", "wave-34b", "wave-34d", "wave-34k", "wave-29s", "wave-35d", "wave-35h", "wave-35i", "wave-36", "wave-37", "wave-38", "wave-39", "wave-40"]
     y-axis "log10(Target/Native)" 0.0 --> 2.5
-    line [1.832, 1.754, 1.684, 1.702, 1.708, 1.393, 1.393, 1.269, 1.217, 1.243, 1.097, 1.067, 1.175, 1.208, 1.194, 1.144, 1.093, 1.094, 1.105, 1.049, 1.051, 1.047, 1.047, 1.048, 1.045, 1.044, 1.042, 1.043, 1.043, 0.975, 0.888, 0.785, 0.580, 0.576, 0.542, 0.439, 0.352, 0.339, 0.338, 0.284, 0.256, 0.214, 0.143, 0.121, 0.116, 0.108, 0.105, 0.098, 0.107, 0.105, 0.071]
-    line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847, 0.796, 0.787, 0.794, 0.776]
+    line [1.832, 1.754, 1.684, 1.702, 1.708, 1.393, 1.393, 1.269, 1.217, 1.243, 1.097, 1.067, 1.175, 1.208, 1.194, 1.144, 1.093, 1.094, 1.105, 1.049, 1.051, 1.047, 1.047, 1.048, 1.045, 1.044, 1.042, 1.043, 1.043, 0.975, 0.888, 0.785, 0.580, 0.576, 0.542, 0.439, 0.352, 0.339, 0.338, 0.284, 0.256, 0.214, 0.143, 0.121, 0.116, 0.108, 0.105, 0.098, 0.107, 0.105, 0.071, 0.187]
+    line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847, 0.796, 0.787, 0.794, 0.776, 1.056]
 ```
 _Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
-_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.23x` (`log10 +0.088`, 35/39 benchmarks @ `wave-39`); GraalVM 25 cold `6.70x` (`log10 +0.826`, 39/39 benchmarks @ `wave-39`); CoreCLR 10 warm `1.12x` (`log10 +0.050`, 39/39 benchmarks @ `wave-39`); CoreCLR 10 cold `1.74x` (`log10 +0.240`, 39/39 benchmarks @ `wave-39`); LLVM Phase B warm `0.79x` (`log10 -0.104`, 35/39 benchmarks @ `wave-39`); LLVM Phase B cold `0.31x` (`log10 -0.508`, 39/39 benchmarks @ `wave-39`); Wasmtime 47 warm `0.46x` (`log10 -0.334`, 39/39 benchmarks @ `wave-39`); Wasmtime 47 cold `0.38x` (`log10 -0.421`, 39/39 benchmarks @ `wave-39`)._
+_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `1.53x` (`log10 +0.186`, 34/39 benchmarks @ `wave-40`); GraalVM 25 cold `11.4x` (`log10 +1.055`, 35/39 benchmarks @ `wave-40`); CoreCLR 10 warm `1.12x` (`log10 +0.050`, 39/39 benchmarks @ `wave-39`); CoreCLR 10 cold `1.74x` (`log10 +0.240`, 39/39 benchmarks @ `wave-39`); LLVM Phase B warm `0.79x` (`log10 -0.104`, 35/39 benchmarks @ `wave-39`); LLVM Phase B cold `0.31x` (`log10 -0.508`, 39/39 benchmarks @ `wave-39`); Wasmtime 47 warm `0.46x` (`log10 -0.334`, 39/39 benchmarks @ `wave-39`); Wasmtime 47 cold `0.38x` (`log10 -0.421`, 39/39 benchmarks @ `wave-39`)._
 
 ## 1b · NoFib speed geomeans (`fast` / `norm` / `slow`)
 
@@ -131,16 +133,16 @@ _NoFib geomean per input-size speed on the latest snapshot. `last: <val> (<wave>
 
 | Runtime | Speed | Geomean | Source |
 | --- | --- | --- | --- |
-| Temurin | `fast` | 5.91x | `2026-11-24-post-wave39-darwin4` (current) |
-| Temurin | `norm` | 7.10x | `2026-11-24-post-wave39-darwin4` (current) |
-| Temurin | `slow` | 6.97x | `2026-11-24-post-wave39-darwin4` (current) |
-| GraalVM | `fast` | 8.02x | `2026-11-24-post-wave39-darwin4` (current) |
-| GraalVM | `norm` | 8.87x | `2026-11-24-post-wave39-darwin4` (current) |
-| GraalVM | `slow` | 7.87x | `2026-11-24-post-wave39-darwin4` (current) |
+| Temurin | `fast` | 19.9x | `2026-11-25-post-wave40-darwin4` (current) |
+| Temurin | `norm` | 11.0x | `2026-11-25-post-wave40-darwin4` (current) |
+| Temurin | `slow` | 8.56x | `2026-11-25-post-wave40-darwin4` (current) |
+| GraalVM | `fast` | 25.4x | `2026-11-25-post-wave40-darwin4` (current) |
+| GraalVM | `norm` | 13.6x | `2026-11-25-post-wave40-darwin4` (current) |
+| GraalVM | `slow` | 9.85x | `2026-11-25-post-wave40-darwin4` (current) |
 
 
 <details>
-<summary><strong>Per-wave optimizations</strong> (51 waves)</summary>
+<summary><strong>Per-wave optimizations</strong> (52 waves)</summary>
 
 ## Per-wave optimizations
 
@@ -199,56 +201,57 @@ _High-level compiler & RTS optimizations per wave, with that wave's ingested war
 | `wave-37` | `23258282e` | 1.28x | 6.12x | 5.47x | 7.14x | 7.20x (last: `wave-36`) | Post-Wave 37 / Batch 8 (W34AF..AH + W29AI/AK: CSD Lazy-Import Cache + Stein/Lehmer GCD + Zero-Field Unwind + Single-Cap MVar, darwin-4) |
 | `wave-38` | `6f008b5b8` | 1.27x | 6.22x | 5.71x | 7.23x | 7.22x | Post-Wave 38 / Batch 9 (W33G Cold Link + W34AM..AP BigNat/Show + W29AR..AV STM/Unwind + W29AU Lazy Catch Pap Elision, darwin-4) |
 | `wave-39` | `1f13cecec` | 1.18x | 5.97x | 5.91x | 7.10x | 6.97x | Post-Wave 39 (W29AX..BD + W34AS..AZ + PureTH + Host-VM FFI + LLVM-PB 18fe23f2b) |
+| `wave-40` | `41f279802` | 1.54x | 11.4x | 19.9x | 11.0x | 8.56x | Post-Wave 40 (Full 6-Speed NoFib fast/norm/slow Temurin+GraalVM + Tier 1-3 Warm/Cold, darwin-4) |
 
-_Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a, wave-24, wave-28d, wave-29, wave-28c, wave-30, wave-31, wave-32, wave-33, wave-33c, wave-33d, wave-34a, wave-34b, wave-34d, wave-34k, wave-29s, wave-35d, wave-35h, wave-35i, wave-36, wave-37, wave-38, wave-39._
+_Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a, wave-24, wave-28d, wave-29, wave-28c, wave-30, wave-31, wave-32, wave-33, wave-33c, wave-33d, wave-34a, wave-34b, wave-34d, wave-34k, wave-29s, wave-35d, wave-35h, wave-35i, wave-36, wave-37, wave-38, wave-39, wave-40._
 
 </details>
 
 
 ## Executive summary
 
-Warm-jit JVM/Native geomean ratio: 67.9x → 1.18x (57.67x ratio improvement, log10 Δ -1.761). (`2026-11-09-pre-wave1` @ `d860ad7db` → `2026-11-24-post-wave39-darwin4` @ `1f13cecec`). Ratio gain (×) = `pre_ratio / post_ratio`; JVM time speedup (×) = `pre_jvm_ms / post_jvm_ms` (see per-cell table; the two differ when the native baseline shifts).
+Warm-jit JVM/Native geomean ratio: 67.9x → 1.54x (44.15x ratio improvement, log10 Δ -1.645). (`2026-11-09-pre-wave1` @ `d860ad7db` → `2026-11-25-post-wave40-darwin4` @ `41f279802`). Ratio gain (×) = `pre_ratio / post_ratio`; JVM time speedup (×) = `pre_jvm_ms / post_jvm_ms` (see per-cell table; the two differ when the native baseline shifts).
 
 ## Log-scale cell chart (warm ratios; ○ pre, ● post)
 
 ```
 parity 1x at `|`; ticks: 1.00x 2.00x 5.00x 10.0x 20.0x 50.0x 100x 500x 1000x 2000x
                                   |1.00x2.00x5.00x10.0x20.0x50.0x100x500x1000x
-exception-catch-unwind:sync        ||------------------●----------○-------------------------|    60.9x →    13.3x (ratio gain 4.56x, JVM time 8.38x)
-exception-catch-unwind:async       ||---------------●--------------------------○------------|     399x →    9.23x (ratio gain 43.18x, JVM time 39.42x)
-bignum-arith-show:arith            ||-------------●------------------------------○----------|     526x →    6.97x (ratio gain 75.35x, JVM time 54.95x)
-bignum-arith-show:show             ||---------●-------------------------○-------------------|     145x →    4.12x (ratio gain 35.17x, JVM time 64.93x)
-stm-contended-bank:default         ||---------●-------------------○-------------------------|    63.6x →    4.09x (ratio gain 15.57x, JVM time 10.46x)
-mvar-pingpong:default              ||---------●---------------------------------------------|      n/a →    3.93x (ratio gain n/a, JVM time n/a)
-exception-catch-unwind:cancel-O0   ||--------●------------------------------------○---------|     604x →    3.24x (ratio gain 186.19x, JVM time 193.15x)
-atomic-primops-cas:default         ||-------●---------------○-------------------------------|    29.4x →    3.20x (ratio gain 9.18x, JVM time 9.77x)
-thread-ring:default                ||------●------------------------------------------------|      n/a →    2.78x (ratio gain n/a, JVM time n/a)
-ffi-downcall-upcall:foreignptr-finalize ||-----●-------------------------------------○-----------|     413x →    2.31x (ratio gain 178.85x, JVM time 106.35x)
-bytestring-builder-binary:default  ||----●------------------------○-------------------------|    61.4x →    1.98x (ratio gain 31.03x, JVM time 37.30x)
-json-parse-render:default          ||----●---------------------○----------------------------|    41.2x →    1.96x (ratio gain 21.03x, JVM time 24.48x)
-integer-divmod:default             ||----●--------------------------○-----------------------|    79.9x →    1.89x (ratio gain 42.23x, JVM time 45.52x)
-ffi-downcall-upcall:unsafe-downcall ||---●--------------------------------------○------------|     373x →    1.85x (ratio gain 202.14x, JVM time 216.41x)
-tak:default                        ||---●-------------------------○-------------------------|    60.7x →    1.84x (ratio gain 33.06x, JVM time 17.70x)
-carry-overflow:default             ||---●-----------------------○---------------------------|    48.0x →    1.78x (ratio gain 27.00x, JVM time 53.30x)
-rb-tree-map:default                ||---●-----------------○---------------------------------|    20.0x →    1.69x (ratio gain 11.86x, JVM time 19.46x)
-ffi-downcall-upcall:callback       ||--●---------------○------------------------------------|    13.0x →    1.55x (ratio gain 8.40x, JVM time 9.59x)
-higher-order-pap:opaque-pap        ||--●----------------------------○-----------------------|    79.3x →    1.47x (ratio gain 54.00x, JVM time 45.17x)
-nqueens:default                    ||-●--------------------○--------------------------------|    22.8x →    1.36x (ratio gain 16.68x, JVM time 24.06x)
-higher-order-pap:fusion            ||●-------------------------○----------------------------|    41.2x →    1.17x (ratio gain 35.26x, JVM time 20.03x)
-thunk-sieve:default                |●------------------------------○------------------------|    70.5x →    0.66x (ratio gain 106.88x, JVM time 69.32x)
-thread-enumerate:default           |●------------------------------------------------○------|     862x →    0.63x (ratio gain 1362.99x, JVM time 491.67x)
-bytearray-compare-copy:last-diff   |●--------------------------○----------------------------|    40.1x →    0.53x (ratio gain 75.65x, JVM time 135.38x)
-bytearray-compare-copy:eq          |●----------------------------------○--------------------|     123x →    0.52x (ratio gain 235.15x, JVM time 214.66x)
-bytearray-compare-copy:first-diff  |●-------------------------○-----------------------------|    34.6x →    0.52x (ratio gain 66.15x, JVM time 181.06x)
-collatz:default                    |●---------------○---------------------------------------|    9.10x →    0.51x (ratio gain 17.74x, JVM time 9.80x)
-fib:default                        |●----------------------○--------------------------------|    25.3x →    0.48x (ratio gain 52.39x, JVM time 29.17x)
-bytearray-compare-copy:copy        |●--------------------------○----------------------------|    43.2x →    0.43x (ratio gain 101.52x, JVM time 143.20x)
-word-bitops:wrapper                |●----------------------------○--------------------------|    53.9x →    0.41x (ratio gain 129.85x, JVM time 152.25x)
-addr-scan-copy:default             |●--------------------------○----------------------------|    41.1x →    0.28x (ratio gain 148.73x, JVM time 144.43x)
-ffi-downcall-upcall:safe-downcall  |●-------------------------------○-----------------------|    85.4x →    0.23x (ratio gain 375.01x, JVM time 131.89x)
-tail-sum:int64                     |●------------------------○------------------------------|    29.9x →    0.15x (ratio gain 201.85x, JVM time 234.30x)
-word-bitops:direct                 |●--------------------------○----------------------------|    39.3x →    0.13x (ratio gain 303.86x, JVM time 342.21x)
-tail-sum:integer-tail              |●------------------------○------------------------------|    33.4x →    0.09x (ratio gain 361.39x, JVM time 591.71x)
+json-parse-render:default          ||--------------------------○----------------------------|    41.2x →      n/a (ratio gain n/a, JVM time n/a)
+exception-catch-unwind:sync        ||------------------●----------○-------------------------|    60.9x →    13.6x (ratio gain 4.48x, JVM time 7.65x)
+integer-divmod:default             ||-----------------●-------------○-----------------------|    79.9x →    12.4x (ratio gain 6.46x, JVM time 8.01x)
+exception-catch-unwind:async       ||-----------------●------------------------○------------|     399x →    11.6x (ratio gain 34.45x, JVM time 37.47x)
+bignum-arith-show:arith            ||----------------●---------------------------○----------|     526x →    10.4x (ratio gain 50.30x, JVM time 46.67x)
+stm-contended-bank:default         ||--------------●--------------○-------------------------|    63.6x →    7.57x (ratio gain 8.40x, JVM time 7.76x)
+bignum-arith-show:show             ||-------------●---------------------○-------------------|     145x →    6.99x (ratio gain 20.70x, JVM time 54.95x)
+rb-tree-map:default                ||-------------●-------○---------------------------------|    20.0x →    6.53x (ratio gain 3.07x, JVM time 4.67x)
+mvar-pingpong:default              ||------------●------------------------------------------|      n/a →    6.09x (ratio gain n/a, JVM time n/a)
+atomic-primops-cas:default         ||----------●------------○-------------------------------|    29.4x →    4.45x (ratio gain 6.61x, JVM time 9.19x)
+exception-catch-unwind:cancel-O0   ||---------●-----------------------------------○---------|     604x →    4.07x (ratio gain 148.48x, JVM time 188.98x)
+thread-ring:default                ||--------●----------------------------------------------|      n/a →    3.39x (ratio gain n/a, JVM time n/a)
+ffi-downcall-upcall:foreignptr-finalize ||--------●----------------------------------○-----------|     413x →    3.29x (ratio gain 125.67x, JVM time 95.48x)
+higher-order-pap:opaque-pap        ||------●------------------------○-----------------------|    79.3x →    2.58x (ratio gain 30.78x, JVM time 32.95x)
+ffi-downcall-upcall:unsafe-downcall ||------●-----------------------------------○------------|     373x →    2.49x (ratio gain 150.03x, JVM time 208.36x)
+tak:default                        ||-----●-----------------------○-------------------------|    60.7x →    2.42x (ratio gain 25.06x, JVM time 17.35x)
+bytestring-builder-binary:default  ||-----●-----------------------○-------------------------|    61.4x →    2.23x (ratio gain 27.46x, JVM time 30.44x)
+higher-order-pap:fusion            ||----●---------------------○----------------------------|    41.2x →    2.13x (ratio gain 19.37x, JVM time 13.73x)
+carry-overflow:default             ||----●----------------------○---------------------------|    48.0x →    1.88x (ratio gain 25.58x, JVM time 47.55x)
+nqueens:default                    ||--●-------------------○--------------------------------|    22.8x →    1.61x (ratio gain 14.14x, JVM time 18.99x)
+ffi-downcall-upcall:callback       ||--●---------------○------------------------------------|    13.0x →    1.56x (ratio gain 8.33x, JVM time 9.05x)
+thunk-sieve:default                |●------------------------------○------------------------|    70.5x →    0.68x (ratio gain 103.95x, JVM time 81.19x)
+fib:default                        |●----------------------○--------------------------------|    25.3x →    0.67x (ratio gain 37.85x, JVM time 26.31x)
+thread-enumerate:default           |●------------------------------------------------○------|     862x →    0.61x (ratio gain 1409.05x, JVM time 453.26x)
+bytearray-compare-copy:last-diff   |●--------------------------○----------------------------|    40.1x →    0.54x (ratio gain 73.80x, JVM time 128.12x)
+bytearray-compare-copy:eq          |●----------------------------------○--------------------|     123x →    0.54x (ratio gain 228.74x, JVM time 194.79x)
+bytearray-compare-copy:first-diff  |●-------------------------○-----------------------------|    34.6x →    0.53x (ratio gain 65.34x, JVM time 168.83x)
+collatz:default                    |●---------------○---------------------------------------|    9.10x →    0.51x (ratio gain 17.68x, JVM time 9.33x)
+bytearray-compare-copy:copy        |●--------------------------○----------------------------|    43.2x →    0.45x (ratio gain 96.22x, JVM time 123.00x)
+word-bitops:wrapper                |●----------------------------○--------------------------|    53.9x →    0.42x (ratio gain 128.25x, JVM time 142.23x)
+addr-scan-copy:default             |●--------------------------○----------------------------|    41.1x →    0.33x (ratio gain 126.21x, JVM time 91.78x)
+ffi-downcall-upcall:safe-downcall  |●-------------------------------○-----------------------|    85.4x →    0.30x (ratio gain 281.71x, JVM time 123.80x)
+tail-sum:int64                     |●------------------------○------------------------------|    29.9x →    0.16x (ratio gain 190.54x, JVM time 215.41x)
+word-bitops:direct                 |●--------------------------○----------------------------|    39.3x →    0.13x (ratio gain 302.87x, JVM time 323.44x)
+tail-sum:integer-tail              |●------------------------○------------------------------|    33.4x →    0.09x (ratio gain 373.68x, JVM time 575.99x)
 bignum-arith-show:sentinel-t22671  ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 compile-module-graph:default       ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
 self-compile-hello:backend         ||-------------------------------------------------------|      n/a →      n/a (ratio gain n/a, JVM time n/a)
@@ -259,58 +262,58 @@ self-compile-hello:source_composite ||------------------------------------------
 
 ```mermaid
 xychart-beta
-    title "Per-cell log10(Target/Native) warm: baseline vs wave-39"
-    x-axis ["addr-scan-copy", "atomic-primops-cas", "bignum-arith-show:arith", "bignum-arith-show:show", "bytearray-compare-copy:copy", "bytearray-compare-copy:eq", "bytearray-compare-copy:first-diff", "bytearray-compare-copy:last-diff", "bytestring-builder-binary", "carry-overflow", "collatz", "exception-catch-unwind:async", "exception-catch-unwind:cancel-O0", "exception-catch-unwind:sync", "ffi-downcall-upcall:callback", "ffi-downcall-upcall:foreignptr-finalize", "ffi-downcall-upcall:safe-downcall", "ffi-downcall-upcall:unsafe-downcall", "fib", "higher-order-pap:fusion", "higher-order-pap:opaque-pap", "integer-divmod", "json-parse-render", "nqueens", "rb-tree-map", "stm-contended-bank", "tail-sum:int64", "tail-sum:integer-tail", "tak", "thread-enumerate", "thunk-sieve", "word-bitops:direct", "word-bitops:wrapper"]
+    title "Per-cell log10(Target/Native) warm: baseline vs wave-40"
+    x-axis ["addr-scan-copy", "atomic-primops-cas", "bignum-arith-show:arith", "bignum-arith-show:show", "bytearray-compare-copy:copy", "bytearray-compare-copy:eq", "bytearray-compare-copy:first-diff", "bytearray-compare-copy:last-diff", "bytestring-builder-binary", "carry-overflow", "collatz", "exception-catch-unwind:async", "exception-catch-unwind:cancel-O0", "exception-catch-unwind:sync", "ffi-downcall-upcall:callback", "ffi-downcall-upcall:foreignptr-finalize", "ffi-downcall-upcall:safe-downcall", "ffi-downcall-upcall:unsafe-downcall", "fib", "higher-order-pap:fusion", "higher-order-pap:opaque-pap", "integer-divmod", "nqueens", "rb-tree-map", "stm-contended-bank", "tail-sum:int64", "tail-sum:integer-tail", "tak", "thread-enumerate", "thunk-sieve", "word-bitops:direct", "word-bitops:wrapper"]
     y-axis "log10 ratio" -2 --> 3
-    bar [1.613, 1.468, 2.721, 2.161, 1.636, 2.091, 1.539, 1.604, 1.788, 1.681, 0.959, 2.600, 2.781, 1.784, 1.115, 2.616, 1.932, 2.572, 1.404, 1.615, 1.899, 1.903, 1.615, 1.357, 1.302, 1.804, 1.475, 1.523, 1.783, 2.935, 1.848, 1.595, 1.731]
-    bar [-0.559, 0.505, 0.844, 0.614, -0.371, -0.280, -0.281, -0.275, 0.296, 0.250, -0.290, 0.965, 0.511, 1.125, 0.191, 0.363, -0.642, 0.266, -0.315, 0.068, 0.167, 0.277, 0.292, 0.135, 0.228, 0.611, -0.830, -1.035, 0.264, -0.199, -0.181, -0.888, -0.382]
+    bar [1.613, 1.468, 2.721, 2.161, 1.636, 2.091, 1.539, 1.604, 1.788, 1.681, 0.959, 2.600, 2.781, 1.784, 1.115, 2.616, 1.932, 2.572, 1.404, 1.615, 1.899, 1.903, 1.357, 1.302, 1.804, 1.475, 1.523, 1.783, 2.935, 1.848, 1.595, 1.731]
+    bar [-0.488, 0.648, 1.019, 0.845, -0.347, -0.268, -0.276, -0.264, 0.349, 0.273, -0.288, 1.063, 0.609, 1.133, 0.194, 0.517, -0.518, 0.396, -0.174, 0.328, 0.411, 1.093, 0.207, 0.815, 0.879, -0.805, -1.049, 0.384, -0.214, -0.169, -0.887, -0.377]
 ```
 
-_Unpaired/unresolved cells excluded from the chart (6): `bignum-arith-show:sentinel-t22671`, `compile-module-graph:default`, `mvar-pingpong:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`, `thread-ring:default`._
+_Unpaired/unresolved cells excluded from the chart (7): `bignum-arith-show:sentinel-t22671`, `compile-module-graph:default`, `json-parse-render:default`, `mvar-pingpong:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`, `thread-ring:default`._
 
 ## Per-cell comparison (pre → post)
 
 | Cell | Pre native ms | Pre JVM ms | Pre ratio | Post native ms | Post JVM ms | Post ratio | Ratio gain (×) | JVM time speedup (×) | log10 Δ |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `thread-enumerate:default` | 6.86 | 5,411.2 | 862x | 17.39 | 11.01 | 0.63x | 1362.99x | 491.67x | -3.134 |
-| `ffi-downcall-upcall:safe-downcall` | 0.260 | 23.50 | 85.4x | 0.782 | 0.178 | 0.23x | 375.01x | 131.89x | -2.574 |
-| `tail-sum:integer-tail` | 12.46 | 476.7 | 33.4x | 8.73 | 0.806 | 0.09x | 361.39x | 591.71x | -2.558 |
-| `word-bitops:direct` | 18.32 | 791.4 | 39.3x | 17.87 | 2.31 | 0.13x | 303.86x | 342.21x | -2.483 |
-| `bytearray-compare-copy:eq` | 22.50 | 2,465.9 | 123x | 21.90 | 11.49 | 0.52x | 235.15x | 214.66x | -2.371 |
-| `ffi-downcall-upcall:unsafe-downcall` | 0.062 | 24.55 | 373x | 0.061 | 0.113 | 1.85x | 202.14x | 216.41x | -2.306 |
-| `tail-sum:int64` | 4.21 | 125.0 | 29.9x | 3.61 | 0.533 | 0.15x | 201.85x | 234.30x | -2.305 |
-| `exception-catch-unwind:cancel-O0` | 1.34 | 886.3 | 604x | 1.42 | 4.59 | 3.24x | 186.19x | 193.15x | -2.270 |
-| `ffi-downcall-upcall:foreignptr-finalize` | 0.038 | 15.14 | 413x | 0.062 | 0.142 | 2.31x | 178.85x | 106.35x | -2.252 |
-| `addr-scan-copy:default` | 15.41 | 591.0 | 41.1x | 14.82 | 4.09 | 0.28x | 148.73x | 144.43x | -2.172 |
-| `word-bitops:wrapper` | 33.19 | 1,889.5 | 53.9x | 29.92 | 12.41 | 0.41x | 129.85x | 152.25x | -2.113 |
-| `thunk-sieve:default` | 0.973 | 72.14 | 70.5x | 1.55 | 1.04 | 0.66x | 106.88x | 69.32x | -2.029 |
-| `bytearray-compare-copy:copy` | 33.31 | 1,334.3 | 43.2x | 21.87 | 9.32 | 0.43x | 101.52x | 143.20x | -2.007 |
-| `bytearray-compare-copy:last-diff` | 37.74 | 1,574.4 | 40.1x | 21.91 | 11.63 | 0.53x | 75.65x | 135.38x | -1.879 |
-| `bignum-arith-show:arith` | 0.006 | 3.58 | 526x | 0.009 | 0.065 | 6.97x | 75.35x | 54.95x | -1.877 |
-| `bytearray-compare-copy:first-diff` | 53.44 | 2,063.8 | 34.6x | 21.79 | 11.40 | 0.52x | 66.15x | 181.06x | -1.821 |
-| `higher-order-pap:opaque-pap` | 0.322 | 27.29 | 79.3x | 0.411 | 0.604 | 1.47x | 54.00x | 45.17x | -1.732 |
-| `fib:default` | 0.723 | 17.63 | 25.3x | 1.25 | 0.604 | 0.48x | 52.39x | 29.17x | -1.719 |
-| `exception-catch-unwind:async` | 0.805 | 273.1 | 399x | 0.750 | 6.93 | 9.23x | 43.18x | 39.42x | -1.635 |
-| `integer-divmod:default` | 1.73 | 135.8 | 79.9x | 1.58 | 2.98 | 1.89x | 42.23x | 45.52x | -1.626 |
-| `higher-order-pap:fusion` | 0.254 | 10.51 | 41.2x | 0.447 | 0.525 | 1.17x | 35.26x | 20.03x | -1.547 |
-| `bignum-arith-show:show` | 0.036 | 5.87 | 145x | 0.022 | 0.090 | 4.12x | 35.17x | 64.93x | -1.546 |
-| `tak:default` | 0.081 | 4.55 | 60.7x | 0.140 | 0.257 | 1.84x | 33.06x | 17.70x | -1.519 |
-| `bytestring-builder-binary:default` | 9.59 | 570.6 | 61.4x | 7.70 | 15.30 | 1.98x | 31.03x | 37.30x | -1.492 |
-| `carry-overflow:default` | 21.75 | 973.7 | 48.0x | 10.28 | 18.27 | 1.78x | 27.00x | 53.30x | -1.431 |
-| `json-parse-render:default` | 337.2 | 15,490.2 | 41.2x | 322.8 | 632.7 | 1.96x | 21.03x | 24.48x | -1.323 |
-| `collatz:default` | 3.12 | 27.52 | 9.10x | 5.47 | 2.81 | 0.51x | 17.74x | 9.80x | -1.249 |
-| `nqueens:default` | 10.50 | 248.6 | 22.8x | 7.51 | 10.33 | 1.36x | 16.68x | 24.06x | -1.222 |
-| `stm-contended-bank:default` | 0.339 | 24.21 | 63.6x | 0.567 | 2.32 | 4.09x | 15.57x | 10.46x | -1.192 |
-| `rb-tree-map:default` | 5.74 | 109.4 | 20.0x | 3.33 | 5.62 | 1.69x | 11.86x | 19.46x | -1.074 |
-| `atomic-primops-cas:default` | 0.985 | 26.75 | 29.4x | 0.855 | 2.74 | 3.20x | 9.18x | 9.77x | -0.963 |
-| `ffi-downcall-upcall:callback` | 1.82 | 25.57 | 13.0x | 1.72 | 2.67 | 1.55x | 8.40x | 9.59x | -0.924 |
-| `exception-catch-unwind:sync` | 10.27 | 630.1 | 60.9x | 5.64 | 75.20 | 13.3x | 4.56x | 8.38x | -0.659 |
+| `thread-enumerate:default` | 6.86 | 5,411.2 | 862x | 19.53 | 11.94 | 0.61x | 1409.05x | 453.26x | -3.149 |
+| `tail-sum:integer-tail` | 12.46 | 476.7 | 33.4x | 9.27 | 0.828 | 0.09x | 373.68x | 575.99x | -2.573 |
+| `word-bitops:direct` | 18.32 | 791.4 | 39.3x | 18.83 | 2.45 | 0.13x | 302.87x | 323.44x | -2.481 |
+| `ffi-downcall-upcall:safe-downcall` | 0.260 | 23.50 | 85.4x | 0.629 | 0.190 | 0.30x | 281.71x | 123.80x | -2.450 |
+| `bytearray-compare-copy:eq` | 22.50 | 2,465.9 | 123x | 23.41 | 12.66 | 0.54x | 228.74x | 194.79x | -2.359 |
+| `tail-sum:int64` | 4.21 | 125.0 | 29.9x | 3.70 | 0.580 | 0.16x | 190.54x | 215.41x | -2.280 |
+| `ffi-downcall-upcall:unsafe-downcall` | 0.062 | 24.55 | 373x | 0.051 | 0.118 | 2.49x | 150.03x | 208.36x | -2.176 |
+| `exception-catch-unwind:cancel-O0` | 1.34 | 886.3 | 604x | 1.15 | 4.69 | 4.07x | 148.48x | 188.98x | -2.172 |
+| `word-bitops:wrapper` | 33.19 | 1,889.5 | 53.9x | 31.44 | 13.28 | 0.42x | 128.25x | 142.23x | -2.108 |
+| `addr-scan-copy:default` | 15.41 | 591.0 | 41.1x | 16.19 | 6.44 | 0.33x | 126.21x | 91.78x | -2.101 |
+| `ffi-downcall-upcall:foreignptr-finalize` | 0.038 | 15.14 | 413x | 0.052 | 0.159 | 3.29x | 125.67x | 95.48x | -2.099 |
+| `thunk-sieve:default` | 0.973 | 72.14 | 70.5x | 1.30 | 0.889 | 0.68x | 103.95x | 81.19x | -2.017 |
+| `bytearray-compare-copy:copy` | 33.31 | 1,334.3 | 43.2x | 23.95 | 10.85 | 0.45x | 96.22x | 123.00x | -1.983 |
+| `bytearray-compare-copy:last-diff` | 37.74 | 1,574.4 | 40.1x | 22.59 | 12.29 | 0.54x | 73.80x | 128.12x | -1.868 |
+| `bytearray-compare-copy:first-diff` | 53.44 | 2,063.8 | 34.6x | 23.08 | 12.22 | 0.53x | 65.34x | 168.83x | -1.815 |
+| `bignum-arith-show:arith` | 0.006 | 3.58 | 526x | 0.008 | 0.077 | 10.4x | 50.30x | 46.67x | -1.702 |
+| `fib:default` | 0.723 | 17.63 | 25.3x | 0.996 | 0.670 | 0.67x | 37.85x | 26.31x | -1.578 |
+| `exception-catch-unwind:async` | 0.805 | 273.1 | 399x | 0.637 | 7.29 | 11.6x | 34.45x | 37.47x | -1.537 |
+| `higher-order-pap:opaque-pap` | 0.322 | 27.29 | 79.3x | 0.321 | 0.828 | 2.58x | 30.78x | 32.95x | -1.488 |
+| `bytestring-builder-binary:default` | 9.59 | 570.6 | 61.4x | 8.32 | 18.75 | 2.23x | 27.46x | 30.44x | -1.439 |
+| `carry-overflow:default` | 21.75 | 973.7 | 48.0x | 10.92 | 20.48 | 1.88x | 25.58x | 47.55x | -1.408 |
+| `tak:default` | 0.081 | 4.55 | 60.7x | 0.115 | 0.262 | 2.42x | 25.06x | 17.35x | -1.399 |
+| `bignum-arith-show:show` | 0.036 | 5.87 | 145x | 0.015 | 0.107 | 6.99x | 20.70x | 54.95x | -1.316 |
+| `higher-order-pap:fusion` | 0.254 | 10.51 | 41.2x | 0.349 | 0.765 | 2.13x | 19.37x | 13.73x | -1.287 |
+| `collatz:default` | 3.12 | 27.52 | 9.10x | 5.73 | 2.95 | 0.51x | 17.68x | 9.33x | -1.247 |
+| `nqueens:default` | 10.50 | 248.6 | 22.8x | 8.11 | 13.09 | 1.61x | 14.14x | 18.99x | -1.150 |
+| `stm-contended-bank:default` | 0.339 | 24.21 | 63.6x | 0.411 | 3.12 | 7.57x | 8.40x | 7.76x | -0.924 |
+| `ffi-downcall-upcall:callback` | 1.82 | 25.57 | 13.0x | 1.81 | 2.82 | 1.56x | 8.33x | 9.05x | -0.921 |
+| `atomic-primops-cas:default` | 0.985 | 26.75 | 29.4x | 0.663 | 2.91 | 4.45x | 6.61x | 9.19x | -0.820 |
+| `integer-divmod:default` | 1.73 | 135.8 | 79.9x | 1.36 | 16.96 | 12.4x | 6.46x | 8.01x | -0.810 |
+| `exception-catch-unwind:sync` | 10.27 | 630.1 | 60.9x | 6.09 | 82.42 | 13.6x | 4.48x | 7.65x | -0.651 |
+| `rb-tree-map:default` | 5.74 | 109.4 | 20.0x | 3.61 | 23.46 | 6.53x | 3.07x | 4.67x | -0.487 |
 | `bignum-arith-show:sentinel-t22671` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `compile-module-graph:default` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| `mvar-pingpong:default` | n/a | n/a | n/a | 0.922 | 3.63 | 3.93x | n/a | n/a | n/a |
+| `json-parse-render:default` | 337.2 | 15,490.2 | 41.2x | n/a | n/a | n/a | n/a | n/a | n/a |
+| `mvar-pingpong:default` | n/a | n/a | n/a | 0.719 | 4.41 | 6.09x | n/a | n/a | n/a |
 | `self-compile-hello:backend` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | `self-compile-hello:source_composite` | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| `thread-ring:default` | n/a | n/a | n/a | 2.94 | 8.16 | 2.78x | n/a | n/a | n/a |
+| `thread-ring:default` | n/a | n/a | n/a | 2.84 | 9.70 | 3.39x | n/a | n/a | n/a |
 
 ## 4 · nofib distribution across waves
 
@@ -368,22 +371,23 @@ _Unified color-coded NoFib distribution: one sub-lane per wave in each category 
 | `wave-37` | 114/118 | 5.47x | 3.40x | 5.73x | 7.93x | 4.15x | 5.89x | 4.78x | 5.59x |
 | `wave-38` | 114/118 | 5.71x | 3.51x | 6.10x | 8.10x | 4.36x | 6.26x | 5.30x | 5.57x |
 | `wave-39` | 114/118 | 5.91x | 3.74x | 6.25x | 8.48x | 4.53x | 6.49x | 5.20x | 5.80x |
+| `wave-40` | 114/118 | 19.9x | 11.8x | 22.4x | 31.0x | 15.5x | 23.2x | 18.1x | 17.3x |
 
 
 ## 4b · NoFib speed stratification (`fast` / `norm` / `slow`)
 
 _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is the canonical longitudinal slot; `norm` / `slow` grow input sizes to cancel cold-start effects (marginal `ΔJVM/ΔNat`) and expose superlinear RTS/GC scaling. Speeds missing on the latest snapshot show the latest earlier value (`last:`) or an explicit never-run note._
 
-### Speed-stratified summary (latest snapshot: `2026-11-24-post-wave39-darwin4`)
+### Speed-stratified summary (latest snapshot: `2026-11-25-post-wave40-darwin4`)
 
 | Speed | Runtime | Passed / Total | Geomean | log10 | p10 / p50 / p90 | imaginary | real | shootout | spectral |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | Temurin | 114/118 | 5.91x | 0.772 | 3.74x / 6.25x / 8.48x | 4.53x | 5.80x | 5.20x | 6.49x |
-| `fast` | GraalVM | 114/118 | 8.02x | 0.904 | 4.41x / 8.66x / 12.9x | 5.61x | 7.63x | 6.50x | 9.27x |
-| `norm` | Temurin | 111/118 | 7.10x | 0.851 | 2.77x / 8.20x / 12.7x | 4.18x | 7.04x | 5.65x | 8.33x |
-| `norm` | GraalVM | 111/118 | 8.87x | 0.948 | 2.97x / 10.3x / 17.4x | 4.48x | 8.77x | 5.83x | 11.0x |
-| `slow` | Temurin | 106/118 | 6.97x | 0.843 | 2.23x / 7.92x / 13.3x | 3.23x | 7.00x | 6.19x | 8.55x |
-| `slow` | GraalVM | 103/118 | 7.87x | 0.896 | 2.35x / 9.24x / 17.2x | 3.39x | 8.30x | 5.82x | 9.81x |
+| `fast` | Temurin | 114/118 | 19.9x | 1.299 | 11.8x / 22.4x / 31.0x | 15.5x | 17.3x | 18.1x | 23.2x |
+| `fast` | GraalVM | 114/118 | 25.4x | 1.405 | 14.0x / 30.2x / 42.1x | 18.9x | 21.3x | 21.3x | 30.9x |
+| `norm` | Temurin | 111/118 | 11.0x | 1.040 | 4.00x / 12.9x / 19.2x | 5.86x | 11.0x | 7.89x | 13.2x |
+| `norm` | GraalVM | 111/118 | 13.6x | 1.134 | 4.63x / 16.1x / 24.9x | 6.56x | 13.3x | 10.7x | 16.9x |
+| `slow` | Temurin | 106/118 | 8.56x | 0.933 | 3.05x / 10.3x / 17.0x | 3.69x | 9.01x | 6.70x | 10.5x |
+| `slow` | GraalVM | 103/118 | 9.85x | 0.993 | 3.04x / 11.9x / 20.5x | 3.94x | 10.3x | 8.72x | 12.3x |
 
 ### Longitudinal speed-stratified history
 
@@ -440,6 +444,7 @@ _Temurin and GraalVM NoFib geomeans stratified by input-size speed. `fast` is th
 | `2026-11-24-post-wave37-darwin4` | `23258282e` | 5.47x | 7.14x | n/a | 7.47x | n/a | n/a |
 | `2026-11-24-post-wave38-darwin4` | `6f008b5b8` | 5.71x | 7.23x | 7.22x | 7.78x | n/a | n/a |
 | `2026-11-24-post-wave39-darwin4` | `1f13cecec` | 5.91x | 7.10x | 6.97x | 8.02x | 8.87x | 7.87x |
+| `2026-11-25-post-wave40-darwin4` | `41f279802` | 19.9x | 11.0x | 8.56x | 25.4x | 13.6x | 9.85x |
 
 ### Asymptotic input-size scaling & superlinearity stratification (`fast` → `norm` → `slow`)
 
@@ -447,184 +452,159 @@ _Marginal `ΔJVM/ΔNat` cancels the fixed cold-process startup offset on both si
 
 #### Sub-native / sublinear scaling highlights (marginal `ΔJVM/ΔNat <= 2.5x` or `Amp < 0.85x`, top 15)
 
-- `eff/FS`: marginal `-4.18x`, Amp `0.92x`
-- `eff/VS`: marginal `-2.54x`, Amp `0.92x`
-- `eff/CS`: marginal `-2.23x`, Amp `0.90x`
-- `pretty`: marginal `-2.15x`, Amp `0.85x`
-- `tak`: marginal `0.49x`, Amp `0.23x`
-- `last-piece`: marginal `0.68x`, Amp `0.96x`
-- `rfib`: marginal `0.86x`, Amp `0.35x`
-- `gen_regexps`: marginal `0.99x`, Amp `0.31x`
-- `mandel2`: marginal `1.15x`, Amp `0.66x`
-- `wheel-sieve1`: marginal `1.44x`, Amp `0.44x`
-- `treejoin`: marginal `1.72x`, Amp `0.38x`
-- `binary-trees`: marginal `1.73x`, Amp `0.52x`
-- `x2n1`: marginal `1.96x`, Amp `0.63x`
-- `kahan`: marginal `2.18x`, Amp `0.67x`
-- `digits-of-e1`: marginal `3.17x`, Amp `0.75x`
+- `tak`: marginal `0.51x`, Amp `0.07x`
+- `rfib`: marginal `0.89x`, Amp `0.11x`
+- `gen_regexps`: marginal `1.05x`, Amp `0.13x`
+- `binary-trees`: marginal `1.72x`, Amp `0.15x`
+- `treejoin`: marginal `1.76x`, Amp `0.17x`
+- `wheel-sieve1`: marginal `1.80x`, Amp `0.24x`
+- `mandel2`: marginal `1.81x`, Amp `0.18x`
+- `x2n1`: marginal `2.00x`, Amp `0.22x`
+- `kahan`: marginal `2.27x`, Amp `0.25x`
+- `paraffins`: marginal `3.22x`, Amp `0.11x`
+- `digits-of-e1`: marginal `3.26x`, Amp `0.25x`
+- `fft2`: marginal `3.57x`, Amp `0.18x`
+- `hartel/fft`: marginal `3.65x`, Amp `0.15x`
+- `multiplier`: marginal `3.84x`, Amp `0.22x`
+- `spectral-norm`: marginal `4.30x`, Amp `0.38x`
 
 #### Superlinear / high-slope outliers (`Amp >= 1.5x` or top 15 by marginal `ΔJVM/ΔNat`)
 
-- `exact-reals`: Amp `5.26x`, marginal `40.31x`
-- `puzzle`: Amp `2.44x`, marginal `38.94x`
-- `simple`: Amp `2.01x`, marginal `33.25x`
-- `ansi`: Amp `2.08x`, marginal `18.83x`
-- `sphere`: Amp `1.72x`, marginal `18.68x`
-- `cryptarithm1`: Amp `1.81x`, marginal `18.26x`
-- `integrate`: Amp `2.01x`, marginal `18.22x`
-- `fluid`: Amp `1.60x`, marginal `17.57x`
-- `bernouilli`: Amp `2.78x`, marginal `16.96x`
-- `mkhprog`: Amp `2.18x`, marginal `16.79x`
-- `knights`: Amp `2.18x`, marginal `16.17x`
-- `para`: Amp `1.80x`, marginal `15.62x`
-- `hartel/listcompr`: Amp `2.32x`, marginal `14.97x`
-- `scs`: Amp `1.63x`, marginal `14.78x`
-- `hartel/listcopy`: Amp `2.18x`, marginal `14.53x`
-- `pidigits`: Amp `2.74x`, marginal `14.49x`
-- `calendar`: Amp `2.08x`, marginal `13.85x`
-- `rewrite`: Amp `1.73x`, marginal `13.78x`
-- `veritas`: Amp `1.68x`, marginal `13.73x`
-- `n-body`: Amp `2.42x`, marginal `13.51x`
-- `reptile`: Amp `2.55x`, marginal `13.30x`
-- `banner`: Amp `1.65x`, marginal `12.91x`
-- `boyer`: Amp `1.80x`, marginal `12.87x`
-- `hartel/sched`: Amp `1.77x`, marginal `12.77x`
-- `hartel/parstof`: Amp `1.64x`, marginal `12.72x`
-- `eliza`: Amp `1.72x`, marginal `12.39x`
-- `fish`: Amp `1.91x`, marginal `12.27x`
-- `prolog`: Amp `1.54x`, marginal `11.56x`
-- `mate`: Amp `1.64x`, marginal `11.55x`
-- `awards`: Amp `1.61x`, marginal `11.53x`
-- `gg`: Amp `1.50x`, marginal `11.49x`
-- `gcd`: Amp `2.04x`, marginal `11.34x`
-- `grep`: Amp `1.78x`, marginal `10.69x`
-- `boyer2`: Amp `1.54x`, marginal `10.47x`
-- `life`: Amp `1.69x`, marginal `10.44x`
-- `cryptarithm2`: Amp `1.56x`, marginal `10.40x`
-- `cse`: Amp `1.89x`, marginal `10.37x`
-- `clausify`: Amp `1.69x`, marginal `9.98x`
-- `lambda`: Amp `1.58x`, marginal `9.79x`
-- `hartel/genfft`: Amp `1.53x`, marginal `9.47x`
+- `exact-reals`: Amp `1.38x`, marginal `41.56x`
+- `simple`: Amp `0.63x`, marginal `33.93x`
+- `puzzle`: Amp `0.86x`, marginal `32.60x`
+- `sphere`: Amp `0.72x`, marginal `20.66x`
+- `cryptarithm1`: Amp `0.85x`, marginal `18.32x`
+- `fluid`: Amp `0.35x`, marginal `18.30x`
+- `integrate`: Amp `0.68x`, marginal `17.91x`
+- `scs`: Amp `0.84x`, marginal `17.82x`
+- `mkhprog`: Amp `0.68x`, marginal `17.23x`
+- `bernouilli`: Amp `0.61x`, marginal `17.12x`
+- `para`: Amp `0.62x`, marginal `16.78x`
+- `ansi`: Amp `0.79x`, marginal `16.75x`
+- `knights`: Amp `0.86x`, marginal `16.55x`
+- `hartel/listcopy`: Amp `0.67x`, marginal `15.30x`
+- `fem`: Amp `0.53x`, marginal `14.66x`
 
 <details>
 <summary><strong>All paired multi-speed NoFib benchmarks (114)</strong></summary>
 
 | Benchmark | fast (nat/jvm/ratio) | norm (nat/jvm/ratio) | slow (nat/jvm/ratio) | Nat Scale | JVM Scale | Amp | Marginal ΔJVM/ΔNat |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `exact-reals` | `326ms` / `2252ms` (`6.90x`) | `802ms` / `11148ms` (`13.9x`) | `2680ms` / `97132ms` (`36.2x`) | `8.21x` | `43.14x` | `5.26x` | **`40.31x`** |
-| `puzzle` | `377ms` / `4481ms` (`11.9x`) | `1021ms` / `29563ms` (`28.9x`) | — | `2.71x` | `6.60x` | `2.44x` | **`38.94x`** |
-| `simple` | `342ms` / `4715ms` (`13.8x`) | `1189ms` / `32856ms` (`27.6x`) | — | `3.47x` | `6.97x` | `2.01x` | **`33.25x`** |
-| `ansi` | `351ms` / `2270ms` (`6.46x`) | `806ms` / `10831ms` (`13.4x`) | — | `2.29x` | `4.77x` | `2.08x` | **`18.83x`** |
-| `sphere` | `358ms` / `3749ms` (`10.5x`) | `970ms` / `15616ms` (`16.1x`) | `4426ms` / `79749ms` (`18.0x`) | `12.37x` | `21.27x` | `1.72x` | **`18.68x`** |
-| `cryptarithm1` | `480ms` / `4458ms` (`9.29x`) | `853ms` / `11180ms` (`13.1x`) | `3047ms` / `51335ms` (`16.8x`) | `6.35x` | `11.52x` | `1.81x` | **`18.26x`** |
-| `integrate` | `333ms` / `2128ms` (`6.39x`) | `731ms` / `9374ms` (`12.8x`) | — | `2.19x` | `4.40x` | `2.01x` | **`18.22x`** |
-| `fluid` | `329ms` / `3412ms` (`10.4x`) | `717ms` / `11711ms` (`16.3x`) | `2493ms` / `41421ms` (`16.6x`) | `7.57x` | `12.14x` | `1.60x` | **`17.57x`** |
-| `bernouilli` | `357ms` / `1981ms` (`5.55x`) | `726ms` / `8392ms` (`11.6x`) | `2664ms` / `41121ms` (`15.4x`) | `7.47x` | `20.76x` | `2.78x` | **`16.96x`** |
-| `mkhprog` | `361ms` / `2640ms` (`7.32x`) | `1073ms` / `14842ms` (`13.8x`) | `4049ms` / `64572ms` (`15.9x`) | `11.22x` | `24.46x` | `2.18x` | **`16.79x`** |
-| `knights` | `397ms` / `2809ms` (`7.07x`) | `1537ms` / `19538ms` (`12.7x`) | `4972ms` / `76761ms` (`15.4x`) | `12.51x` | `27.33x` | `2.18x` | **`16.17x`** |
-| `para` | `366ms` / `3019ms` (`8.24x`) | `925ms` / `11137ms` (`12.0x`) | `3436ms` / `50968ms` (`14.8x`) | `9.38x` | `16.88x` | `1.80x` | **`15.62x`** |
-| `hartel/listcompr` | `342ms` / `2045ms` (`5.98x`) | `792ms` / `7805ms` (`9.85x`) | `2797ms` / `38784ms` (`13.9x`) | `8.18x` | `18.97x` | `2.32x` | **`14.97x`** |
-| `scs` | `341ms` / `2891ms` (`8.47x`) | `728ms` / `8411ms` (`11.6x`) | `2178ms` / `30042ms` (`13.8x`) | `6.38x` | `10.39x` | `1.63x` | **`14.78x`** |
-| `hartel/listcopy` | `340ms` / `2124ms` (`6.26x`) | `858ms` / `9628ms` (`11.2x`) | `3069ms` / `41783ms` (`13.6x`) | `9.04x` | `19.67x` | `2.18x` | **`14.53x`** |
-| `pidigits` | `405ms` / `1885ms` (`4.65x`) | `780ms` / `7952ms` (`10.2x`) | `2292ms` / `29222ms` (`12.7x`) | `5.65x` | `15.50x` | `2.74x` | **`14.49x`** |
-| `calendar` | `343ms` / `2135ms` (`6.23x`) | `853ms` / `9104ms` (`10.7x`) | `3006ms` / `39010ms` (`13.0x`) | `8.78x` | `18.27x` | `2.08x` | **`13.85x`** |
-| `rewrite` | `322ms` / `2442ms` (`7.57x`) | `820ms` / `8346ms` (`10.2x`) | `2860ms` / `37399ms` (`13.1x`) | `8.87x` | `15.32x` | `1.73x` | **`13.78x`** |
-| `veritas` | `336ms` / `2587ms` (`7.71x`) | `758ms` / `8959ms` (`11.8x`) | `2508ms` / `32414ms` (`12.9x`) | `7.47x` | `12.53x` | `1.68x` | **`13.73x`** |
-| `n-body` | `330ms` / `1690ms` (`5.12x`) | `753ms` / `6568ms` (`8.72x`) | `2494ms` / `30919ms` (`12.4x`) | `7.56x` | `18.29x` | `2.42x` | **`13.51x`** |
-| `reptile` | `349ms` / `1630ms` (`4.67x`) | `695ms` / `6175ms` (`8.88x`) | `2155ms` / `25649ms` (`11.9x`) | `6.17x` | `15.73x` | `2.55x` | **`13.30x`** |
-| `hartel/nucleic2` | `339ms` / `2875ms` (`8.49x`) | `747ms` / `8249ms` (`11.0x`) | `2532ms` / `31879ms` (`12.6x`) | `7.48x` | `11.09x` | `1.48x` | **`13.22x`** |
-| `hidden` | `341ms` / `3148ms` (`9.24x`) | `1007ms` / `12938ms` (`12.9x`) | `3158ms` / `39578ms` (`12.5x`) | `9.27x` | `12.57x` | `1.36x` | **`12.93x`** |
-| `banner` | `356ms` / `2259ms` (`6.34x`) | `946ms` / `9868ms` (`10.4x`) | — | `2.65x` | `4.37x` | `1.65x` | **`12.91x`** |
-| `boyer` | `369ms` / `2503ms` (`6.79x`) | `946ms` / `9799ms` (`10.4x`) | `3508ms` / `42905ms` (`12.2x`) | `9.51x` | `17.14x` | `1.80x` | **`12.87x`** |
-| `hartel/sched` | `338ms` / `2319ms` (`6.87x`) | `932ms` / `8419ms` (`9.03x`) | `3172ms` / `38517ms` (`12.1x`) | `9.40x` | `16.61x` | `1.77x` | **`12.77x`** |
-| `hartel/parstof` | `354ms` / `2609ms` (`7.37x`) | `837ms` / `8418ms` (`10.1x`) | `2962ms` / `35786ms` (`12.1x`) | `8.36x` | `13.72x` | `1.64x` | **`12.72x`** |
-| `eliza` | `353ms` / `2415ms` (`6.85x`) | `953ms` / `9473ms` (`9.94x`) | `3369ms` / `39801ms` (`11.8x`) | `9.56x` | `16.48x` | `1.72x` | **`12.39x`** |
-| `cacheprof` | `340ms` / `2975ms` (`8.74x`) | `803ms` / `9316ms` (`11.6x`) | `3281ms` / `39410ms` (`12.0x`) | `9.64x` | `13.25x` | `1.37x` | **`12.39x`** |
-| `anna` | `359ms` / `4456ms` (`12.4x`) | `1103ms` / `16602ms` (`15.1x`) | `4614ms` / `57025ms` (`12.4x`) | `12.85x` | `12.80x` | `1.00x` | **`12.36x`** |
-| `fish` | `342ms` / `2074ms` (`6.07x`) | `840ms` / `8004ms` (`9.53x`) | `2981ms` / `34460ms` (`11.6x`) | `8.72x` | `16.62x` | `1.91x` | **`12.27x`** |
-| `fem` | `392ms` / `3287ms` (`8.39x`) | `807ms` / `8705ms` (`10.8x`) | `2933ms` / `33744ms` (`11.5x`) | `7.49x` | `10.27x` | `1.37x` | **`11.98x`** |
-| `prolog` | `327ms` / `2326ms` (`7.12x`) | `823ms` / `7565ms` (`9.19x`) | `2575ms` / `28309ms` (`11.0x`) | `7.88x` | `12.17x` | `1.54x` | **`11.56x`** |
-| `mate` | `311ms` / `2074ms` (`6.67x`) | `1391ms` / `16586ms` (`11.9x`) | `2413ms` / `26348ms` (`10.9x`) | `7.76x` | `12.70x` | `1.64x` | **`11.55x`** |
-| `awards` | `351ms` / `2427ms` (`6.92x`) | `1022ms` / `9724ms` (`9.51x`) | `3894ms` / `43272ms` (`11.1x`) | `11.11x` | `17.83x` | `1.61x` | **`11.53x`** |
-| `gg` | `335ms` / `2394ms` (`7.15x`) | `687ms` / `6589ms` (`9.59x`) | `1956ms` / `21023ms` (`10.7x`) | `5.84x` | `8.78x` | `1.50x` | **`11.49x`** |
-| `gcd` | `337ms` / `1766ms` (`5.24x`) | `839ms` / `6616ms` (`7.89x`) | `3129ms` / `33434ms` (`10.7x`) | `9.29x` | `18.94x` | `2.04x` | **`11.34x`** |
-| `dom-lt` | `438ms` / `4117ms` (`9.39x`) | `1191ms` / `12635ms` (`10.6x`) | `4563ms` / `50272ms` (`11.0x`) | `10.41x` | `12.21x` | `1.17x` | **`11.19x`** |
-| `parser` | `326ms` / `2459ms` (`7.53x`) | `762ms` / `8333ms` (`10.9x`) | `3543ms` / `37445ms` (`10.6x`) | `10.85x` | `15.23x` | `1.40x` | **`10.88x`** |
-| `grep` | `341ms` / `1945ms` (`5.71x`) | `867ms` / `7700ms` (`8.88x`) | `3115ms` / `31604ms` (`10.1x`) | `9.15x` | `16.25x` | `1.78x` | **`10.69x`** |
-| `boyer2` | `351ms` / `2307ms` (`6.57x`) | `1038ms` / `8763ms` (`8.44x`) | `3925ms` / `39715ms` (`10.1x`) | `11.18x` | `17.21x` | `1.54x` | **`10.47x`** |
-| `life` | `318ms` / `1881ms` (`5.92x`) | `1050ms` / `9518ms` (`9.07x`) | `3465ms` / `34718ms` (`10.0x`) | `10.89x` | `18.45x` | `1.69x` | **`10.44x`** |
-| `cryptarithm2` | `352ms` / `2270ms` (`6.45x`) | `1036ms` / `9055ms` (`8.74x`) | `3968ms` / `39860ms` (`10.0x`) | `11.26x` | `17.56x` | `1.56x` | **`10.40x`** |
-| `cse` | `383ms` / `1984ms` (`5.18x`) | `940ms` / `7434ms` (`7.91x`) | `3315ms` / `32393ms` (`9.77x`) | `8.66x` | `16.33x` | `1.89x` | **`10.37x`** |
-| `expert` | `340ms` / `2699ms` (`7.93x`) | `857ms` / `7734ms` (`9.03x`) | `3097ms` / `30928ms` (`9.99x`) | `9.10x` | `11.46x` | `1.26x` | **`10.24x`** |
-| `primes` | `340ms` / `2195ms` (`6.46x`) | `740ms` / `6948ms` (`9.39x`) | `2487ms` / `24063ms` (`9.68x`) | `7.32x` | `10.96x` | `1.50x` | **`10.18x`** |
-| `hartel/ida` | `351ms` / `2628ms` (`7.48x`) | `1139ms` / `10123ms` (`8.88x`) | `4441ms` / `44183ms` (`9.95x`) | `12.64x` | `16.81x` | `1.33x` | **`10.16x`** |
-| `gamteb` | `353ms` / `2940ms` (`8.32x`) | `1059ms` / `10107ms` (`9.55x`) | `4189ms` / `41896ms` (`10.0x`) | `11.86x` | `14.25x` | `1.20x` | **`10.16x`** |
-| `clausify` | `373ms` / `2081ms` (`5.58x`) | `856ms` / `6670ms` (`7.79x`) | `3057ms` / `28875ms` (`9.45x`) | `8.19x` | `13.88x` | `1.69x` | **`9.98x`** |
-| `lambda` | `346ms` / `2065ms` (`5.96x`) | `941ms` / `8330ms` (`8.86x`) | `3545ms` / `33390ms` (`9.42x`) | `10.24x` | `16.17x` | `1.58x` | **`9.79x`** |
-| `hartel/transform` | `356ms` / `2514ms` (`7.05x`) | `926ms` / `8107ms` (`8.76x`) | `3308ms` / `31205ms` (`9.43x`) | `9.28x` | `12.41x` | `1.34x` | **`9.72x`** |
-| `hartel/genfft` | `324ms` / `1963ms` (`6.07x`) | `1070ms` / `9793ms` (`9.15x`) | `5060ms` / `46840ms` (`9.26x`) | `15.64x` | `23.86x` | `1.53x` | **`9.47x`** |
-| `constraints` | `487ms` / `4011ms` (`8.23x`) | `1142ms` / `9395ms` (`8.23x`) | `4078ms` / `37750ms` (`9.26x`) | `8.37x` | `9.41x` | `1.13x` | **`9.40x`** |
-| `lcss` | `348ms` / `2470ms` (`7.10x`) | `990ms` / `9800ms` (`9.90x`) | `2121ms` / `19081ms` (`9.00x`) | `6.10x` | `7.73x` | `1.27x` | **`9.37x`** |
-| `sorting` | `353ms` / `2393ms` (`6.78x`) | `1078ms` / `8839ms` (`8.20x`) | `4267ms` / `37315ms` (`8.74x`) | `12.08x` | `15.59x` | `1.29x` | **`8.92x`** |
-| `hartel/wave4main` | `356ms` / `2449ms` (`6.87x`) | `808ms` / `6530ms` (`8.09x`) | `2990ms` / `24509ms` (`8.20x`) | `8.39x` | `10.01x` | `1.19x` | **`8.38x`** |
-| `lift` | `338ms` / `2358ms` (`6.97x`) | `848ms` / `6730ms` (`7.94x`) | `3028ms` / `24549ms` (`8.11x`) | `8.95x` | `10.41x` | `1.16x` | **`8.25x`** |
-| `hartel/typecheck` | `358ms` / `2135ms` (`5.97x`) | `947ms` / `6703ms` (`7.08x`) | `3518ms` / `27967ms` (`7.95x`) | `9.84x` | `13.10x` | `1.33x` | **`8.17x`** |
-| `compress` | `368ms` / `1963ms` (`5.34x`) | `775ms` / `5303ms` (`6.85x`) | `2068ms` / `15817ms` (`7.65x`) | `5.62x` | `8.06x` | `1.43x` | **`8.15x`** |
-| `cichelli` | `372ms` / `2058ms` (`5.53x`) | `1127ms` / `7743ms` (`6.87x`) | `4391ms` / `34509ms` (`7.86x`) | `11.79x` | `16.77x` | `1.42x` | **`8.08x`** |
-| `digits-of-e2` | `341ms` / `1858ms` (`5.45x`) | `719ms` / `5027ms` (`7.00x`) | `2293ms` / `17579ms` (`7.66x`) | `6.73x` | `9.46x` | `1.41x` | **`8.05x`** |
-| `integer` | `337ms` / `1811ms` (`5.37x`) | `823ms` / `5221ms` (`6.34x`) | `2852ms` / `21162ms` (`7.42x`) | `8.46x` | `11.68x` | `1.38x` | **`7.69x`** |
-| `linear` | `371ms` / `2812ms` (`7.57x`) | `1219ms` / `10360ms` (`8.50x`) | `4059ms` / `31098ms` (`7.66x`) | `10.94x` | `11.06x` | `1.01x` | **`7.67x`** |
-| `power` | `345ms` / `2064ms` (`5.98x`) | `802ms` / `6005ms` (`7.49x`) | `2281ms` / `16870ms` (`7.40x`) | `6.60x` | `8.17x` | `1.24x` | **`7.65x`** |
-| `circsim` | `352ms` / `2386ms` (`6.78x`) | `1109ms` / `8462ms` (`7.63x`) | `4818ms` / `36470ms` (`7.57x`) | `13.69x` | `15.28x` | `1.12x` | **`7.63x`** |
-| `hpg` | `343ms` / `2855ms` (`8.33x`) | `819ms` / `7327ms` (`8.94x`) | `3096ms` / `23656ms` (`7.64x`) | `9.04x` | `8.29x` | `0.92x` | **`7.55x`** |
-| `hartel/comp_lab_zift` | `355ms` / `2315ms` (`6.53x`) | `1168ms` / `8159ms` (`6.98x`) | `4951ms` / `36963ms` (`7.47x`) | `13.96x` | `15.97x` | `1.14x` | **`7.54x`** |
-| `primetest` | `327ms` / `1627ms` (`4.98x`) | `836ms` / `5130ms` (`6.13x`) | `2896ms` / `20604ms` (`7.12x`) | `8.86x` | `12.66x` | `1.43x` | **`7.39x`** |
-| `rsa` | `390ms` / `2014ms` (`5.17x`) | `1466ms` / `9552ms` (`6.52x`) | `6371ms` / `45249ms` (`7.10x`) | `16.35x` | `22.47x` | `1.37x` | **`7.23x`** |
-| `fulsom` | `349ms` / `2407ms` (`6.89x`) | `551ms` / `4317ms` (`7.83x`) | `1752ms` / `12501ms` (`7.14x`) | `5.02x` | `5.19x` | `1.04x` | **`7.20x`** |
-| `fibheaps` | `378ms` / `2533ms` (`6.69x`) | `1242ms` / `8833ms` (`7.11x`) | `5614ms` / `40038ms` (`7.13x`) | `14.84x` | `15.81x` | `1.07x` | **`7.16x`** |
-| `hartel/wang` | `340ms` / `2256ms` (`6.63x`) | `1061ms` / `7904ms` (`7.45x`) | `3356ms` / `23565ms` (`7.02x`) | `9.86x` | `10.45x` | `1.06x` | **`7.07x`** |
-| `infer` | `340ms` / `2229ms` (`6.56x`) | `931ms` / `6774ms` (`7.28x`) | `2899ms` / `20201ms` (`6.97x`) | `8.54x` | `9.06x` | `1.06x` | **`7.02x`** |
-| `k-nucleotide` | `419ms` / `2468ms` (`5.89x`) | `1082ms` / `7282ms` (`6.73x`) | `4077ms` / `27769ms` (`6.81x`) | `9.73x` | `11.25x` | `1.16x` | **`6.92x`** |
-| `minimax` | `382ms` / `2210ms` (`5.78x`) | `1262ms` / `7939ms` (`6.29x`) | `5090ms` / `33828ms` (`6.65x`) | `13.32x` | `15.30x` | `1.15x` | **`6.72x`** |
-| `hartel/solid` | `415ms` / `2591ms` (`6.24x`) | `897ms` / `6612ms` (`7.37x`) | `3773ms` / `24467ms` (`6.48x`) | `9.08x` | `9.44x` | `1.04x` | **`6.51x`** |
-| `pic` | `348ms` / `2665ms` (`7.65x`) | `647ms` / `5738ms` (`8.87x`) | `2421ms` / `16108ms` (`6.65x`) | `6.95x` | `6.04x` | `0.87x` | **`6.49x`** |
-| `wheel-sieve2` | `337ms` / `1882ms` (`5.58x`) | `718ms` / `5016ms` (`6.99x`) | `2471ms` / `15602ms` (`6.31x`) | `7.33x` | `8.29x` | `1.13x` | **`6.43x`** |
-| `mandel` | `341ms` / `1770ms` (`5.19x`) | `756ms` / `3948ms` (`5.23x`) | `2510ms` / `13914ms` (`5.54x`) | `7.36x` | `7.86x` | `1.07x` | **`5.60x`** |
-| `symalg` | `336ms` / `1935ms` (`5.76x`) | `947ms` / `5015ms` (`5.29x`) | `3013ms` / `16817ms` (`5.58x`) | `8.96x` | `8.69x` | `0.97x` | **`5.56x`** |
-| `compress2` | `356ms` / `2063ms` (`5.80x`) | `828ms` / `5278ms` (`6.37x`) | `2661ms` / `14559ms` (`5.47x`) | `7.48x` | `7.06x` | `0.94x` | **`5.42x`** |
-| `hartel/event` | `338ms` / `2045ms` (`6.04x`) | `1076ms` / `7184ms` (`6.67x`) | `5762ms` / `30873ms` (`5.36x`) | `17.03x` | `15.10x` | `0.89x` | **`5.32x`** |
-| `atom` | `357ms` / `1877ms` (`5.26x`) | `837ms` / `4587ms` (`5.48x`) | `1950ms` / `10168ms` (`5.22x`) | `5.46x` | `5.42x` | `0.99x` | **`5.21x`** |
-| `bspt` | `398ms` / `1975ms` (`4.96x`) | `1421ms` / `6979ms` (`4.91x`) | `6010ms` / `28541ms` (`4.75x`) | `15.11x` | `14.45x` | `0.96x` | **`4.73x`** |
-| `queens` | `488ms` / `2058ms` (`4.21x`) | `1576ms` / `7005ms` (`4.44x`) | `8790ms` / `38816ms` (`4.42x`) | `18.00x` | `18.86x` | `1.05x` | **`4.43x`** |
-| `spectral-norm` | `371ms` / `1547ms` (`4.17x`) | `1280ms` / `5262ms` (`4.11x`) | `5891ms` / `25181ms` (`4.27x`) | `15.89x` | `16.28x` | `1.02x` | **`4.28x`** |
-| `multiplier` | `347ms` / `1876ms` (`5.40x`) | `944ms` / `5055ms` (`5.35x`) | `2161ms` / `9556ms` (`4.42x`) | `6.22x` | `5.09x` | `0.82x` | **`4.23x`** |
-| `exp3_8` | `367ms` / `1516ms` (`4.13x`) | `1098ms` / `4516ms` (`4.11x`) | `1087ms` / `4504ms` (`4.14x`) | `2.96x` | `2.97x` | `1.00x` | **`4.15x`** |
-| `fft2` | `364ms` / `2162ms` (`5.93x`) | `1276ms` / `5565ms` (`4.36x`) | `5193ms` / `19687ms` (`3.79x`) | `14.25x` | `9.11x` | `0.64x` | **`3.63x`** |
-| `hartel/fft` | `336ms` / `2047ms` (`6.09x`) | `543ms` / `3478ms` (`6.41x`) | `2715ms` / `10508ms` (`3.87x`) | `8.08x` | `5.13x` | `0.64x` | **`3.56x`** |
-| `paraffins` | `324ms` / `2319ms` (`7.16x`) | `837ms` / `5462ms` (`6.53x`) | `2767ms` / `10341ms` (`3.74x`) | `8.54x` | `4.46x` | `0.52x` | **`3.28x`** |
-| `digits-of-e1` | `323ms` / `1464ms` (`4.53x`) | `655ms` / `2620ms` (`4.00x`) | `1951ms` / `6632ms` (`3.40x`) | `6.04x` | `4.53x` | `0.75x` | **`3.17x`** |
-| `kahan` | `373ms` / `1268ms` (`3.39x`) | `1104ms` / `2908ms` (`2.63x`) | `4389ms` / `10031ms` (`2.29x`) | `11.75x` | `7.91x` | `0.67x` | **`2.18x`** |
-| `x2n1` | `352ms` / `1216ms` (`3.46x`) | `879ms` / `2217ms` (`2.52x`) | `2578ms` / `5584ms` (`2.17x`) | `7.33x` | `4.59x` | `0.63x` | **`1.96x`** |
-| `binary-trees` | `339ms` / `1282ms` (`3.79x`) | `1208ms` / `2824ms` (`2.34x`) | `2937ms` / `5783ms` (`1.97x`) | `8.67x` | `4.51x` | `0.52x` | **`1.73x`** |
-| `treejoin` | `397ms` / `1964ms` (`4.95x`) | `1729ms` / `4791ms` (`2.77x`) | `7401ms` / `14017ms` (`1.89x`) | `18.64x` | `7.14x` | `0.38x` | **`1.72x`** |
-| `wheel-sieve1` | `359ms` / `1416ms` (`3.94x`) | `816ms` / `2169ms` (`2.66x`) | `2944ms` / `5130ms` (`1.74x`) | `8.19x` | `3.62x` | `0.44x` | **`1.44x`** |
-| `mandel2` | `274ms` / `1099ms` (`4.02x`) | `348ms` / `1127ms` (`3.24x`) | `519ms` / `1381ms` (`2.66x`) | `1.89x` | `1.26x` | `0.66x` | **`1.15x`** |
-| `gen_regexps` | `398ms` / `1483ms` (`3.72x`) | `1717ms` / `2583ms` (`1.50x`) | `7554ms` / `8583ms` (`1.14x`) | `18.96x` | `5.79x` | `0.31x` | **`0.99x`** |
-| `rfib` | `336ms` / `1123ms` (`3.34x`) | `854ms` / `1570ms` (`1.84x`) | `2668ms` / `3133ms` (`1.17x`) | `7.94x` | `2.79x` | `0.35x` | **`0.86x`** |
-| `last-piece` | `523ms` / `3765ms` (`7.20x`) | `543ms` / `3647ms` (`6.72x`) | `550ms` / `3783ms` (`6.88x`) | `1.05x` | `1.00x` | `0.96x` | **`0.68x`** |
-| `tak` | `355ms` / `1099ms` (`3.09x`) | `1154ms` / `1489ms` (`1.29x`) | `4403ms` / `3081ms` (`0.70x`) | `12.40x` | `2.80x` | `0.23x` | **`0.49x`** |
-| `pretty` | `273ms` / `965ms` (`3.54x`) | `298ms` / `901ms` (`3.02x`) | `300ms` / `906ms` (`3.02x`) | `1.10x` | `0.94x` | `0.85x` | **`-2.15x`** |
-| `eff/CS` | `587ms` / `1039ms` (`1.77x`) | `594ms` / `1020ms` (`1.72x`) | `613ms` / `980ms` (`1.60x`) | `1.05x` | `0.94x` | `0.90x` | **`-2.23x`** |
-| `eff/VS` | `937ms` / `1285ms` (`1.37x`) | `939ms` / `1271ms` (`1.35x`) | `964ms` / `1217ms` (`1.26x`) | `1.03x` | `0.95x` | `0.92x` | **`-2.54x`** |
-| `eff/FS` | `486ms` / `4162ms` (`8.56x`) | `490ms` / `4045ms` (`8.26x`) | `513ms` / `4049ms` (`7.89x`) | `1.06x` | `0.97x` | `0.92x` | **`-4.18x`** |
-| `scc` | `272ms` / `954ms` (`3.51x`) | `302ms` / `880ms` (`2.92x`) | `292ms` / `1024ms` (`3.51x`) | `1.07x` | `1.07x` | `1.00x` | — |
-| `eff/S` | `673ms` / `1553ms` (`2.31x`) | `664ms` / `1567ms` (`2.36x`) | `694ms` / `1507ms` (`2.17x`) | `1.03x` | `0.97x` | `0.94x` | — |
-| `eff/VSM` | `948ms` / `1039ms` (`1.10x`) | `951ms` / `1033ms` (`1.09x`) | `970ms` / `970ms` (`1.00x`) | `1.02x` | `0.93x` | `0.91x` | — |
-| `eff/VSD` | `305ms` / `953ms` (`3.13x`) | `298ms` / `945ms` (`3.17x`) | `325ms` / `882ms` (`2.71x`) | `1.07x` | `0.93x` | `0.87x` | — |
-| `eff/CSD` | `581ms` / `4459ms` (`7.67x`) | `575ms` / `4031ms` (`7.01x`) | `603ms` / `3826ms` (`6.35x`) | `1.04x` | `0.86x` | `0.83x` | — |
-| `fasta` | `365ms` / `1979ms` (`5.43x`) | — | — | — | — | — | — |
-| `maillist` | `771ms` / `3958ms` (`5.13x`) | — | — | — | — | — | — |
-| `reverse-complement` | `387ms` / `3320ms` (`8.59x`) | — | — | — | — | — | — |
+| `exact-reals` | `73ms` / `2193ms` (`30.0x`) | `484ms` / `10980ms` (`22.7x`) | `2419ms` / `99686ms` (`41.2x`) | `33.05x` | `45.46x` | `1.38x` | **`41.56x`** |
+| `simple` | `88ms` / `5026ms` (`57.0x`) | `920ms` / `33246ms` (`36.1x`) | — | `10.43x` | `6.61x` | `0.63x` | **`33.93x`** |
+| `puzzle` | `119ms` / `4665ms` (`39.2x`) | `739ms` / `24882ms` (`33.7x`) | — | `6.22x` | `5.33x` | `0.86x` | **`32.60x`** |
+| `sphere` | `144ms` / `4192ms` (`29.1x`) | `694ms` / `17034ms` (`24.5x`) | `4147ms` / `86876ms` (`20.9x`) | `28.82x` | `20.72x` | `0.72x` | **`20.66x`** |
+| `cryptarithm1` | `233ms` / `5114ms` (`21.9x`) | `590ms` / `11350ms` (`19.2x`) | `2792ms` / `51994ms` (`18.6x`) | `11.97x` | `10.17x` | `0.85x` | **`18.32x`** |
+| `fluid` | `72ms` / `3976ms` (`55.1x`) | `454ms` / `12444ms` (`27.4x`) | `2177ms` / `42495ms` (`19.5x`) | `30.17x` | `10.69x` | `0.35x` | **`18.30x`** |
+| `integrate` | `76ms` / `2170ms` (`28.6x`) | `479ms` / `9388ms` (`19.6x`) | — | `6.32x` | `4.33x` | `0.68x` | **`17.91x`** |
+| `scs` | `149ms` / `3188ms` (`21.5x`) | `454ms` / `8940ms` (`19.7x`) | `1922ms` / `34807ms` (`18.1x`) | `12.94x` | `10.92x` | `0.84x` | **`17.82x`** |
+| `mkhprog` | `111ms` / `2844ms` (`25.6x`) | `825ms` / `15132ms` (`18.3x`) | `3800ms` / `66427ms` (`17.5x`) | `34.20x` | `23.36x` | `0.68x` | **`17.23x`** |
+| `bernouilli` | `64ms` / `1829ms` (`28.8x`) | `468ms` / `8369ms` (`17.9x`) | `2398ms` / `41805ms` (`17.4x`) | `37.76x` | `22.85x` | `0.61x` | **`17.12x`** |
+| `para` | `120ms` / `3315ms` (`27.6x`) | `660ms` / `11802ms` (`17.9x`) | `3170ms` / `54474ms` (`17.2x`) | `26.38x` | `16.43x` | `0.62x` | **`16.78x`** |
+| `ansi` | `107ms` / `2456ms` (`22.9x`) | `528ms` / `9506ms` (`18.0x`) | — | `4.92x` | `3.87x` | `0.79x` | **`16.75x`** |
+| `knights` | `143ms` / `2765ms` (`19.3x`) | `1265ms` / `18771ms` (`14.8x`) | `4699ms` / `78149ms` (`16.6x`) | `32.80x` | `28.26x` | `0.86x` | **`16.55x`** |
+| `hartel/listcopy` | `86ms` / `2000ms` (`23.2x`) | `588ms` / `9632ms` (`16.4x`) | `2795ms` / `43445ms` (`15.5x`) | `32.38x` | `21.73x` | `0.67x` | **`15.30x`** |
+| `fem` | `138ms` / `4049ms` (`29.3x`) | `559ms` / `10096ms` (`18.1x`) | `2675ms` / `41223ms` (`15.4x`) | `19.33x` | `10.18x` | `0.53x` | **`14.66x`** |
+| `rewrite` | `75ms` / `2549ms` (`33.9x`) | `539ms` / `8302ms` (`15.4x`) | `2466ms` / `37246ms` (`15.1x`) | `32.77x` | `14.61x` | `0.45x` | **`14.52x`** |
+| `veritas` | `142ms` / `3025ms` (`21.3x`) | `469ms` / `9348ms` (`19.9x`) | `2240ms` / `33407ms` (`14.9x`) | `15.76x` | `11.04x` | `0.70x` | **`14.48x`** |
+| `hartel/listcompr` | `84ms` / `2031ms` (`24.2x`) | `523ms` / `7934ms` (`15.2x`) | `2509ms` / `36506ms` (`14.6x`) | `29.93x` | `17.97x` | `0.60x` | **`14.22x`** |
+| `calendar` | `88ms` / `2185ms` (`24.8x`) | `571ms` / `9074ms` (`15.9x`) | `2749ms` / `39983ms` (`14.5x`) | `31.26x` | `18.30x` | `0.59x` | **`14.20x`** |
+| `pidigits` | `81ms` / `1823ms` (`22.6x`) | `512ms` / `7961ms` (`15.5x`) | `2044ms` / `29237ms` (`14.3x`) | `25.36x` | `16.04x` | `0.63x` | **`13.96x`** |
+| `hartel/nucleic2` | `95ms` / `3458ms` (`36.5x`) | `470ms` / `8219ms` (`17.5x`) | `2257ms` / `33310ms` (`14.8x`) | `23.83x` | `9.63x` | `0.40x` | **`13.81x`** |
+| `hartel/sched` | `79ms` / `2457ms` (`30.9x`) | `606ms` / `8864ms` (`14.6x`) | `2911ms` / `41130ms` (`14.1x`) | `36.63x` | `16.74x` | `0.46x` | **`13.66x`** |
+| `hidden` | `91ms` / `3550ms` (`39.0x`) | `754ms` / `13610ms` (`18.1x`) | `2885ms` / `41348ms` (`14.3x`) | `31.65x` | `11.65x` | `0.37x` | **`13.53x`** |
+| `hartel/parstof` | `100ms` / `2946ms` (`29.6x`) | `559ms` / `9324ms` (`16.7x`) | `2701ms` / `37882ms` (`14.0x`) | `27.14x` | `12.86x` | `0.47x` | **`13.43x`** |
+| `n-body` | `77ms` / `1599ms` (`20.8x`) | `464ms` / `6415ms` (`13.8x`) | `2227ms` / `30305ms` (`13.6x`) | `28.91x` | `18.96x` | `0.66x` | **`13.35x`** |
+| `banner` | `90ms` / `2213ms` (`24.6x`) | `670ms` / `9874ms` (`14.7x`) | — | `7.45x` | `4.46x` | `0.60x` | **`13.20x`** |
+| `reptile` | `86ms` / `1772ms` (`20.6x`) | `424ms` / `6348ms` (`15.0x`) | `1902ms` / `25336ms` (`13.3x`) | `22.10x` | `14.30x` | `0.65x` | **`12.98x`** |
+| `anna` | `97ms` / `4962ms` (`50.9x`) | `844ms` / `18407ms` (`21.8x`) | `4325ms` / `59193ms` (`13.7x`) | `44.39x` | `11.93x` | `0.27x` | **`12.83x`** |
+| `boyer` | `166ms` / `3025ms` (`18.2x`) | `675ms` / `9430ms` (`14.0x`) | `3245ms` / `41741ms` (`12.9x`) | `19.52x` | `13.80x` | `0.71x` | **`12.58x`** |
+| `eliza` | `93ms` / `2406ms` (`26.0x`) | `649ms` / `9314ms` (`14.4x`) | `3121ms` / `40386ms` (`12.9x`) | `33.67x` | `16.78x` | `0.50x` | **`12.54x`** |
+| `cacheprof` | `144ms` / `3342ms` (`23.3x`) | `544ms` / `9350ms` (`17.2x`) | `3021ms` / `39352ms` (`13.0x`) | `21.02x` | `11.78x` | `0.56x` | **`12.51x`** |
+| `fish` | `85ms` / `2063ms` (`24.1x`) | `574ms` / `8137ms` (`14.2x`) | `2735ms` / `35158ms` (`12.9x`) | `32.01x` | `17.04x` | `0.53x` | **`12.49x`** |
+| `gcd` | `90ms` / `1750ms` (`19.4x`) | `559ms` / `7323ms` (`13.1x`) | `2866ms` / `36288ms` (`12.7x`) | `31.75x` | `20.73x` | `0.65x` | **`12.44x`** |
+| `prolog` | `129ms` / `2911ms` (`22.6x`) | `543ms` / `7838ms` (`14.4x`) | `2314ms` / `29725ms` (`12.8x`) | `18.00x` | `10.21x` | `0.57x` | **`12.27x`** |
+| `mate` | `104ms` / `2212ms` (`21.3x`) | `1130ms` / `17155ms` (`15.2x`) | `2149ms` / `27160ms` (`12.6x`) | `20.67x` | `12.28x` | `0.59x` | **`12.20x`** |
+| `awards` | `104ms` / `2666ms` (`25.7x`) | `755ms` / `10115ms` (`13.4x`) | `3644ms` / `44663ms` (`12.3x`) | `35.09x` | `16.76x` | `0.48x` | **`11.86x`** |
+| `parser` | `87ms` / `2576ms` (`29.5x`) | `484ms` / `7981ms` (`16.5x`) | `3168ms` / `38603ms` (`12.2x`) | `36.26x` | `14.99x` | `0.41x` | **`11.70x`** |
+| `expert` | `89ms` / `2580ms` (`28.9x`) | `574ms` / `8603ms` (`15.0x`) | `2746ms` / `32723ms` (`11.9x`) | `30.77x` | `12.69x` | `0.41x` | **`11.35x`** |
+| `dom-lt` | `147ms` / `4525ms` (`30.8x`) | `886ms` / `12820ms` (`14.5x`) | `4275ms` / `51134ms` (`12.0x`) | `29.14x` | `11.30x` | `0.39x` | **`11.29x`** |
+| `gg` | `71ms` / `2403ms` (`33.9x`) | `424ms` / `6611ms` (`15.6x`) | `1681ms` / `20334ms` (`12.1x`) | `23.71x` | `8.46x` | `0.36x` | **`11.13x`** |
+| `grep` | `82ms` / `2174ms` (`26.5x`) | `617ms` / `7831ms` (`12.7x`) | `2853ms` / `32624ms` (`11.4x`) | `34.81x` | `15.01x` | `0.43x` | **`10.99x`** |
+| `lcss` | `104ms` / `2904ms` (`27.8x`) | `709ms` / `10527ms` (`14.8x`) | `1849ms` / `22038ms` (`11.9x`) | `17.71x` | `7.59x` | `0.43x` | **`10.97x`** |
+| `life` | `65ms` / `2011ms` (`31.1x`) | `783ms` / `9941ms` (`12.7x`) | `3199ms` / `36138ms` (`11.3x`) | `49.46x` | `17.97x` | `0.36x` | **`10.89x`** |
+| `boyer2` | `101ms` / `2292ms` (`22.8x`) | `754ms` / `9453ms` (`12.5x`) | `3664ms` / `40592ms` (`11.1x`) | `36.43x` | `17.71x` | `0.49x` | **`10.75x`** |
+| `hartel/ida` | `99ms` / `2723ms` (`27.6x`) | `858ms` / `10443ms` (`12.2x`) | `4181ms` / `46049ms` (`11.0x`) | `42.31x` | `16.91x` | `0.40x` | **`10.61x`** |
+| `cryptarithm2` | `109ms` / `2327ms` (`21.4x`) | `770ms` / `9168ms` (`11.9x`) | `3712ms` / `40017ms` (`10.8x`) | `34.10x` | `17.20x` | `0.50x` | **`10.46x`** |
+| `primes` | `92ms` / `2257ms` (`24.4x`) | `481ms` / `7068ms` (`14.7x`) | `2223ms` / `24516ms` (`11.0x`) | `24.06x` | `10.86x` | `0.45x` | **`10.45x`** |
+| `gamteb` | `106ms` / `3042ms` (`28.7x`) | `814ms` / `10238ms` (`12.6x`) | `3933ms` / `42857ms` (`10.9x`) | `37.05x` | `14.09x` | `0.38x` | **`10.40x`** |
+| `cse` | `88ms` / `1933ms` (`22.0x`) | `634ms` / `7354ms` (`11.6x`) | `3046ms` / `32223ms` (`10.6x`) | `34.72x` | `16.67x` | `0.48x` | **`10.24x`** |
+| `hartel/genfft` | `75ms` / `1944ms` (`26.0x`) | `797ms` / `10090ms` (`12.7x`) | `4816ms` / `49731ms` (`10.3x`) | `64.32x` | `25.59x` | `0.40x` | **`10.08x`** |
+| `hartel/transform` | `110ms` / `2732ms` (`24.9x`) | `634ms` / `8340ms` (`13.2x`) | `3034ms` / `32114ms` (`10.6x`) | `27.65x` | `11.75x` | `0.43x` | **`10.05x`** |
+| `clausify` | `106ms` / `2064ms` (`19.4x`) | `585ms` / `6589ms` (`11.3x`) | `2780ms` / `28660ms` (`10.3x`) | `26.14x` | `13.88x` | `0.53x` | **`9.95x`** |
+| `lambda` | `87ms` / `1954ms` (`22.5x`) | `659ms` / `8646ms` (`13.1x`) | `3201ms` / `32678ms` (`10.2x`) | `36.85x` | `16.72x` | `0.45x` | **`9.87x`** |
+| `sorting` | `101ms` / `2532ms` (`25.0x`) | `814ms` / `9118ms` (`11.2x`) | `3931ms` / `38457ms` (`9.78x`) | `38.87x` | `15.19x` | `0.39x` | **`9.38x`** |
+| `constraints` | `251ms` / `4567ms` (`18.2x`) | `870ms` / `9753ms` (`11.2x`) | `3814ms` / `37933ms` (`9.95x`) | `15.22x` | `8.31x` | `0.55x` | **`9.36x`** |
+| `hartel/wave4main` | `93ms` / `2598ms` (`27.8x`) | `528ms` / `6835ms` (`12.9x`) | `2714ms` / `25806ms` (`9.51x`) | `29.03x` | `9.93x` | `0.34x` | **`8.86x`** |
+| `cichelli` | `164ms` / `2055ms` (`12.5x`) | `844ms` / `8033ms` (`9.52x`) | `4143ms` / `36189ms` (`8.73x`) | `25.23x` | `17.61x` | `0.70x` | **`8.58x`** |
+| `lift` | `85ms` / `2544ms` (`29.9x`) | `574ms` / `6815ms` (`11.9x`) | `2776ms` / `25172ms` (`9.07x`) | `32.62x` | `9.89x` | `0.30x` | **`8.41x`** |
+| `compress` | `130ms` / `2154ms` (`16.6x`) | `514ms` / `5291ms` (`10.3x`) | `1800ms` / `16193ms` (`8.99x`) | `13.84x` | `7.52x` | `0.54x` | **`8.41x`** |
+| `primetest` | `77ms` / `1647ms` (`21.5x`) | `545ms` / `5580ms` (`10.2x`) | `2615ms` / `22955ms` (`8.78x`) | `34.17x` | `13.94x` | `0.41x` | **`8.40x`** |
+| `hartel/typecheck` | `112ms` / `2396ms` (`21.4x`) | `679ms` / `7358ms` (`10.8x`) | `3245ms` / `28643ms` (`8.83x`) | `28.94x` | `11.95x` | `0.41x` | **`8.38x`** |
+| `hartel/comp_lab_zift` | `151ms` / `2467ms` (`16.4x`) | `903ms` / `8438ms` (`9.35x`) | `4699ms` / `40301ms` (`8.58x`) | `31.22x` | `16.34x` | `0.52x` | **`8.32x`** |
+| `integer` | `107ms` / `1775ms` (`16.6x`) | `544ms` / `5374ms` (`9.88x`) | `2570ms` / `21871ms` (`8.51x`) | `24.07x` | `12.32x` | `0.51x` | **`8.16x`** |
+| `digits-of-e2` | `111ms` / `2351ms` (`21.2x`) | `453ms` / `4997ms` (`11.0x`) | `2014ms` / `17674ms` (`8.78x`) | `18.13x` | `7.52x` | `0.41x` | **`8.05x`** |
+| `linear` | `116ms` / `3107ms` (`26.7x`) | `963ms` / `10629ms` (`11.0x`) | `3794ms` / `32694ms` (`8.62x`) | `32.62x` | `10.52x` | `0.32x` | **`8.05x`** |
+| `power` | `78ms` / `1982ms` (`25.4x`) | `513ms` / `6031ms` (`11.7x`) | `2011ms` / `17046ms` (`8.48x`) | `25.77x` | `8.60x` | `0.33x` | **`7.79x`** |
+| `hpg` | `140ms` / `3291ms` (`23.4x`) | `559ms` / `7336ms` (`13.1x`) | `2835ms` / `24292ms` (`8.57x`) | `20.20x` | `7.38x` | `0.37x` | **`7.79x`** |
+| `circsim` | `178ms` / `3032ms` (`17.0x`) | `840ms` / `8864ms` (`10.5x`) | `4560ms` / `36585ms` (`8.02x`) | `25.55x` | `12.07x` | `0.47x` | **`7.66x`** |
+| `fulsom` | `96ms` / `2448ms` (`25.4x`) | `288ms` / `4377ms` (`15.2x`) | `1475ms` / `12588ms` (`8.54x`) | `15.30x` | `5.14x` | `0.34x` | **`7.36x`** |
+| `fibheaps` | `173ms` / `2909ms` (`16.8x`) | `964ms` / `9131ms` (`9.47x`) | `5363ms` / `40206ms` (`7.50x`) | `30.93x` | `13.82x` | `0.45x` | **`7.19x`** |
+| `rsa` | `140ms` / `1959ms` (`14.0x`) | `1195ms` / `9504ms` (`7.95x`) | `6108ms` / `44654ms` (`7.31x`) | `43.77x` | `22.80x` | `0.52x` | **`7.15x`** |
+| `k-nucleotide` | `157ms` / `2438ms` (`15.5x`) | `785ms` / `7008ms` (`8.92x`) | `3627ms` / `26572ms` (`7.33x`) | `23.10x` | `10.90x` | `0.47x` | **`6.95x`** |
+| `hartel/wang` | `92ms` / `2389ms` (`26.1x`) | `784ms` / `8096ms` (`10.3x`) | `3096ms` / `23148ms` (`7.48x`) | `33.76x` | `9.69x` | `0.29x` | **`6.91x`** |
+| `infer` | `79ms` / `2441ms` (`30.7x`) | `679ms` / `6705ms` (`9.88x`) | `2631ms` / `20072ms` (`7.63x`) | `33.10x` | `8.22x` | `0.25x` | **`6.91x`** |
+| `wheel-sieve2` | `85ms` / `1863ms` (`21.8x`) | `468ms` / `5064ms` (`10.8x`) | `2209ms` / `16476ms` (`7.46x`) | `25.90x` | `8.85x` | `0.34x` | **`6.88x`** |
+| `minimax` | `136ms` / `2295ms` (`16.9x`) | `991ms` / `8155ms` (`8.23x`) | `4844ms` / `34625ms` (`7.15x`) | `35.62x` | `15.08x` | `0.42x` | **`6.87x`** |
+| `hartel/solid` | `169ms` / `2729ms` (`16.2x`) | `630ms` / `6591ms` (`10.5x`) | `3522ms` / `25466ms` (`7.23x`) | `20.90x` | `9.33x` | `0.45x` | **`6.78x`** |
+| `pic` | `95ms` / `3070ms` (`32.2x`) | `363ms` / `6073ms` (`16.7x`) | `2165ms` / `16310ms` (`7.53x`) | `22.71x` | `5.31x` | `0.23x` | **`6.40x`** |
+| `atom` | `154ms` / `1895ms` (`12.3x`) | `558ms` / `4625ms` (`8.29x`) | `1560ms` / `9872ms` (`6.33x`) | `10.11x` | `5.21x` | `0.52x` | **`5.67x`** |
+| `symalg` | `87ms` / `1953ms` (`22.5x`) | `675ms` / `4973ms` (`7.37x`) | `2735ms` / `16842ms` (`6.16x`) | `31.47x` | `8.62x` | `0.27x` | **`5.62x`** |
+| `mandel` | `76ms` / `1710ms` (`22.4x`) | `469ms` / `3900ms` (`8.31x`) | `2225ms` / `13740ms` (`6.18x`) | `29.10x` | `8.04x` | `0.28x` | **`5.60x`** |
+| `compress2` | `107ms` / `2119ms` (`19.7x`) | `574ms` / `5261ms` (`9.17x`) | `2401ms` / `14868ms` (`6.19x`) | `22.35x` | `7.01x` | `0.31x` | **`5.56x`** |
+| `hartel/event` | `94ms` / `2079ms` (`22.0x`) | `799ms` / `7293ms` (`9.13x`) | `5499ms` / `31582ms` (`5.74x`) | `58.28x` | `15.19x` | `0.26x` | **`5.46x`** |
+| `bspt` | `143ms` / `1952ms` (`13.6x`) | `1170ms` / `6879ms` (`5.88x`) | `5678ms` / `28296ms` (`4.98x`) | `39.69x` | `14.50x` | `0.37x` | **`4.76x`** |
+| `exp3_8` | `120ms` / `1444ms` (`12.1x`) | `810ms` / `4590ms` (`5.66x`) | `803ms` / `4586ms` (`5.71x`) | `6.71x` | `3.18x` | `0.47x` | **`4.60x`** |
+| `queens` | `251ms` / `2103ms` (`8.36x`) | `1324ms` / `6798ms` (`5.13x`) | `8528ms` / `39112ms` (`4.59x`) | `33.92x` | `18.60x` | `0.55x` | **`4.47x`** |
+| `spectral-norm` | `124ms` / `1448ms` (`11.6x`) | `994ms` / `5229ms` (`5.26x`) | `5617ms` / `25063ms` (`4.46x`) | `45.14x` | `17.31x` | `0.38x` | **`4.30x`** |
+| `multiplier` | `91ms` / `1902ms` (`20.8x`) | `676ms` / `4807ms` (`7.11x`) | `1880ms` / `8764ms` (`4.66x`) | `20.55x` | `4.61x` | `0.22x` | **`3.84x`** |
+| `hartel/fft` | `71ms` / `2122ms` (`30.0x`) | `255ms` / `3506ms` (`13.8x`) | `2438ms` / `10771ms` (`4.42x`) | `34.46x` | `5.08x` | `0.15x` | **`3.65x`** |
+| `fft2` | `101ms` / `2144ms` (`21.3x`) | `994ms` / `5584ms` (`5.62x`) | `4911ms` / `19312ms` (`3.93x`) | `48.82x` | `9.01x` | `0.18x` | **`3.57x`** |
+| `digits-of-e1` | `94ms` / `1509ms` (`16.1x`) | `394ms` / `2522ms` (`6.40x`) | `1685ms` / `6704ms` (`3.98x`) | `17.97x` | `4.44x` | `0.25x` | **`3.26x`** |
+| `paraffins` | `70ms` / `2565ms` (`36.8x`) | `589ms` / `5518ms` (`9.38x`) | `2495ms` / `10371ms` (`4.16x`) | `35.79x` | `4.04x` | `0.11x` | **`3.22x`** |
+| `kahan` | `115ms` / `1141ms` (`9.90x`) | `843ms` / `2815ms` (`3.34x`) | `4086ms` / `10152ms` (`2.48x`) | `35.43x` | `8.89x` | `0.25x` | **`2.27x`** |
+| `x2n1` | `102ms` / `1121ms` (`11.0x`) | `619ms` / `2104ms` (`3.40x`) | `2307ms` / `5541ms` (`2.40x`) | `22.71x` | `4.94x` | `0.22x` | **`2.00x`** |
+| `mandel2` | `30ms` / `983ms` (`32.8x`) | `63ms` / `1108ms` (`17.5x`) | `228ms` / `1342ms` (`5.88x`) | `7.61x` | `1.36x` | `0.18x` | **`1.81x`** |
+| `wheel-sieve1` | `165ms` / `1578ms` (`9.55x`) | `559ms` / `2235ms` (`4.00x`) | `2675ms` / `6090ms` (`2.28x`) | `16.18x` | `3.86x` | `0.24x` | **`1.80x`** |
+| `treejoin` | `155ms` / `1866ms` (`12.0x`) | `1460ms` / `4631ms` (`3.17x`) | `7075ms` / `14078ms` (`1.99x`) | `45.69x` | `7.55x` | `0.17x` | **`1.76x`** |
+| `binary-trees` | `86ms` / `1204ms` (`13.9x`) | `932ms` / `2823ms` (`3.03x`) | `2665ms` / `5648ms` (`2.12x`) | `30.81x` | `4.69x` | `0.15x` | **`1.72x`** |
+| `gen_regexps` | `142ms` / `1358ms` (`9.57x`) | `1459ms` / `2519ms` (`1.73x`) | `7284ms` / `8827ms` (`1.21x`) | `51.30x` | `6.50x` | `0.13x` | **`1.05x`** |
+| `rfib` | `88ms` / `1060ms` (`12.1x`) | `591ms` / `1482ms` (`2.51x`) | `2389ms` / `3110ms` (`1.30x`) | `27.19x` | `2.94x` | `0.11x` | **`0.89x`** |
+| `tak` | `97ms` / `1015ms` (`10.5x`) | `890ms` / `1408ms` (`1.58x`) | `4125ms` / `3055ms` (`0.74x`) | `42.66x` | `3.01x` | `0.07x` | **`0.51x`** |
+| `scc` | `49ms` / `969ms` (`19.9x`) | `34ms` / `865ms` (`25.6x`) | `33ms` / `856ms` (`25.9x`) | `0.68x` | `0.88x` | `1.30x` | — |
+| `eff/VSD` | `57ms` / `771ms` (`13.5x`) | `48ms` / `789ms` (`16.5x`) | `47ms` / `790ms` (`16.7x`) | `0.83x` | `1.03x` | `1.24x` | — |
+| `last-piece` | `301ms` / `4150ms` (`13.8x`) | `244ms` / `3748ms` (`15.4x`) | `245ms` / `3807ms` (`15.6x`) | `0.81x` | `0.92x` | `1.13x` | — |
+| `eff/VSM` | `724ms` / `860ms` (`1.19x`) | `694ms` / `885ms` (`1.27x`) | `679ms` / `888ms` (`1.31x`) | `0.94x` | `1.03x` | `1.10x` | — |
+| `eff/S` | `465ms` / `1484ms` (`3.19x`) | `410ms` / `1429ms` (`3.49x`) | `410ms` / `1431ms` (`3.49x`) | `0.88x` | `0.96x` | `1.09x` | — |
+| `eff/VS` | `712ms` / `1121ms` (`1.58x`) | `679ms` / `1146ms` (`1.69x`) | `679ms` / `1132ms` (`1.67x`) | `0.95x` | `1.01x` | `1.06x` | — |
+| `eff/CS` | `346ms` / `874ms` (`2.52x`) | `334ms` / `877ms` (`2.63x`) | `335ms` / `876ms` (`2.62x`) | `0.97x` | `1.00x` | `1.04x` | — |
+| `eff/FS` | `256ms` / `4295ms` (`16.8x`) | `227ms` / `3913ms` (`17.3x`) | `229ms` / `3972ms` (`17.3x`) | `0.89x` | `0.92x` | `1.03x` | — |
+| `eff/CSD` | `334ms` / `4544ms` (`13.6x`) | `320ms` / `4128ms` (`12.9x`) | `314ms` / `4124ms` (`13.1x`) | `0.94x` | `0.91x` | `0.96x` | — |
+| `pretty` | `30ms` / `842ms` (`27.7x`) | `33ms` / `867ms` (`25.9x`) | `33ms` / `866ms` (`26.3x`) | `1.09x` | `1.03x` | `0.95x` | — |
+| `fasta` | `89ms` / `1957ms` (`22.0x`) | — | — | — | — | — | — |
+| `maillist` | `531ms` / `4206ms` (`7.93x`) | — | — | — | — | — | — |
+| `reverse-complement` | `132ms` / `3178ms` (`24.1x`) | — | — | — | — | — | — |
 
 </details>
 
