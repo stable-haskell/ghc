@@ -119,7 +119,8 @@ positiveChecks =
   ++ [("final row of exact1024 remains lookupable",
       lookupRaw (ordinary "2" [row (numberedIdentity n) n "hs/main/Main" "hs/main/Main.class" | n <- [0..1023]])
         (numberedIdentity 1023) == Right (binding (numberedIdentity 1023) 1023 "hs/main/Main" "hs/main/Main.class"))]
-  where numberedIdentity n = (valueId Nothing) {identName = "worker" ++ show n}
+  where numberedIdentity :: Integer -> AstIdent
+        numberedIdentity n = (valueId Nothing) {identName = "worker" ++ show n}
 
 -- All same-spelling full identities below coexist in ONE decoded record.
 -- A short-name, optional-ord-erasing, or unit/module-erasing lookup cannot

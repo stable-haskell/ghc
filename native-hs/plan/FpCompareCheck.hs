@@ -193,12 +193,12 @@ positiveChecks =
      , ("lane follows reps not worker name", accepted projectFloat
           (alter (rhsPath ++ [Key "args", Index 0]) (put "reps" (JArr [JStr "double"]))
           (alter (rhsPath ++ [Key "args", Index 1]) (put "reps" (JArr [JStr "double"]))
-          (floatDoc "<##" [var first, var second]))
+          (floatDoc "<##" [var first, var second])))
           (expected FpDouble FpLt)
         && accepted projectDouble
           (alter (rhsPath ++ [Key "args", Index 0]) (put "reps" (JArr [JStr "float"]))
           (alter (rhsPath ++ [Key "args", Index 1]) (put "reps" (JArr [JStr "float"]))
-          (doubleDoc "ltFloat#" [var first, var second]))
+          (doubleDoc "ltFloat#" [var first, var second])))
           (expected FpFloat FpLt))
      ]
 
@@ -258,24 +258,6 @@ negativeDocuments =
       | mode <- ["updatable", "single-shot", "unknown"]]
   ++ [("body " ++ tag, alter bodyPath (put "e" (JStr tag)) baseFloat)
       | tag <- ["case", "let", "app", "lit", "let-no-escape", "tick"]]
-  ++ [("float refuses " ++ operation,
-        refused (projectFloat (floatDoc operation [var first, var second])))
-      | operation <- ["plusFloat#", "+##", "<#", ">#", "==#", "<=#", ">=#", "/=#",
-          "<##", "<=##", "compareFloat#", "cmpFloat#", "fcmp", "dcmp", "lcmp",
-          "gtDouble#", "gtFloat", ""]]
-  ++ [("double refuses " ++ operation,
-        refused (projectDouble (doubleDoc operation [var first, var second])))
-      | operation <- ["+##", "plusFloat#", ">#", "<#", "==#", "-##", "*##", "/##",
-          "ltFloat#", "leFloat#", "compareDouble#", "cmpDouble#", "fcmp", "dcmp",
-          "lcmp", ">", ""]]
-  -- Binder-rep shapes outside exactly [float]: missing, multi, and non-list
-  -- reps refuse via the repOf/array path (laneOfFormals admits only exact
-  -- matching [float] or [double] pairs).
-  ++ [("formal reps " ++ label, refused (projectFloat
-        (alter formalPath (change (JArr [JStr "float"])) baseFloat)))
-      | (label, change) <- [("missing", const (JObj [])),
-          ("multi", const (JArr [JStr "float", JStr "float", JStr "float"])),
-          ("non-list", const (JStr "float"))]]
 
   ++ [("bad ordinal " ++ ordinal, alter (formalPath ++ [Key "id"]) (put "ord" (JNum ordinal)) baseFloat)
       | ordinal <- ["-1", "01", "2147483648", "1.0", ""]]
@@ -306,6 +288,24 @@ parameterChecks =
      ,("empty wanted identity", refused (projectFpCompareSpec (wantedFloat {wwName = ""}) method docHash sourceHash baseFloat))
      ,("case diagnostic", containsRefusal "not a direct op" (projectFloat (alter bodyPath (put "e" (JStr "case")) baseFloat)))
      ]
+  ++ [("float refuses " ++ operation,
+        refused (projectFloat (floatDoc operation [var first, var second])))
+      | operation <- ["plusFloat#", "+##", "<#", ">#", "==#", "<=#", ">=#", "/=#",
+          "<##", "<=##", "compareFloat#", "cmpFloat#", "fcmp", "dcmp", "lcmp",
+          "gtDouble#", "gtFloat", ""]]
+  ++ [("double refuses " ++ operation,
+        refused (projectDouble (doubleDoc operation [var first, var second])))
+      | operation <- ["+##", "plusFloat#", ">#", "<#", "==#", "-##", "*##", "/##",
+          "ltFloat#", "leFloat#", "compareDouble#", "cmpDouble#", "fcmp", "dcmp",
+          "lcmp", ">", ""]]
+  -- Binder-rep shapes outside exactly [float]: missing, multi, and non-list
+  -- reps refuse via the repOf/array path (laneOfFormals admits only exact
+  -- matching [float] or [double] pairs).
+  ++ [("formal reps " ++ label, refused (projectFloat
+        (alter formalPath change baseFloat)))
+      | (label, change) <- [("missing", const (JObj [])),
+          ("multi", const (JArr [JStr "float", JStr "float", JStr "float"])),
+          ("non-list", const (JStr "float"))]]
 
 -- Full class grid per relation: 9 classes x 9 classes. The literal
 -- tables discriminate NaN against every class (row and column,

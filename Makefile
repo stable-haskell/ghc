@@ -1488,7 +1488,7 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/classfile-writer -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
@@ -1684,7 +1684,7 @@ native-stm-app-check-build: ## Build the source-bound STM application-shape regr
 
 .PHONY: native-module-envelope-check-build
 .NOTPARALLEL: native-module-envelope-check-build
-native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan, link-metadata, jstg-ast, jstg-reader, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
+native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan, classfile-writer, link-metadata, jstg-ast, jstg-reader, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
@@ -4112,7 +4112,7 @@ native-int-nontail-codec-check-build: ## Strict single-job build of the v1.11 no
 	  -inative-hs/plan -inative-hs/jstg-ast \
 	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-nontail-codec-check \
-	  native-hs/plan/IntNonTailCallCodecRegressionCheck.hs \
+	  -main-is IntNonTailCallCodecRegressionCheck native-hs/plan/IntNonTailCallCodecRegressionCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-nontail-codec-check"
 
 native-fp-negate-check-build: ## Strict build of unary FP negation source/physical-plan checks (existing v1.1 LONG bit gate; no GHC fixture or JVM execution)

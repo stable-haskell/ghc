@@ -1354,7 +1354,7 @@ checkGateV15 old = fmap sum (mapM check vectors)
       , ("v15-canonical-target-label-max-valid", isRight (validatePlan
           (makeWith (target {tbMethod = MethodRef owner "b2147483647"}))))
       , ("v15-canonical-target-label-max-wire-valid", maybe False validRawTarget
-          (rawTargetEdit "\"name\":\"b9\"" "\"name\":\"b2147483647\"" plan))
+          (rawTargetEdit "\"name\":\"b9\"" "\"name\":\"b2147483647\""))
       , ("v15-optional-ord-presence-zero", let withZero = makeWith (target {tbOrd = Just 0})
           in isRight (validatePlan withZero) && encodePlan withZero /= encodePlan plan
              && roundtrip withZero && rawPlan (encodePlan plan) == Right plan)
