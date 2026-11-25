@@ -29,21 +29,45 @@
 --   the canonical MSTG worker metadata every backend lowers to direct
 --   unboxed workers without re-deriving the analysis.
 --
--- All four passes preserve 'MstgLint' cleanliness and 'MstgEval'
+-- * 'grinEvalDevirt' (Wave 41 @iso-w41-05@, default off): whole-module
+--   GRIN-style points-to closure analysis over closed-world MSTG 3.0.
+--   Eligible @CaseE@ sites record a guarded-dispatch decision (up to 3
+--   known thunk targets plus riding constructor targets, mandatory
+--   @else ->@ open-world fallback) as a backend-consumable advisory
+--   fact. See Note [Summary-Guided GRIN Eval Devirtualization].
+-- * 'demandProducerClone' (Wave 41 @iso-w41-06@, default off):
+--   per-caller @f$cpr@ outer-box-unboxing siblings plus strictly-gated
+--   @f$strictFields@ field-strict siblings. See Note [Split f$cpr and
+--   f$strictFields Producer Cloning].
+--
+-- All six passes preserve 'MstgLint' cleanliness and 'MstgEval'
 -- observable values by construction; every refusal is fail-closed
 -- (the input node is returned unchanged).
 -- The pass bodies are plain @MstgModule -> MstgModule@ (or
--- @TargetProfile -> MstgModule -> MstgModule@) functions over 'MstgAst'
--- only; 'MstgOpt' wraps them into composable 'MstgToDo' pipeline steps.
+-- @TargetProfile -> MstgModule -> MstgModule@, or @Bool ->
+-- MstgModule -> MstgModule@) functions over 'MstgAst' only; 'MstgOpt'
+-- wraps them into composable 'MstgToDo' pipeline steps.
 -- This keeps the general analyses free of pipeline plumbing and avoids
 -- an import cycle with the pipeline driver.
+--
+-- Wave 41 integration note: 'MstgOpt' pipeline wiring (new
+-- 'MstgOptEnv' flag fields and 'MstgToDo' pass entries) is deliberately
+-- left to the integration owner; this module exposes the gated
+-- @Bool -> MstgModule -> MstgModule@ bodies plus the 'moGrinEvalDevirt'
+-- and 'moDemandProducerClone' default flag values so the pipeline can
+-- adopt them without touching any analysis code.
 module MstgOptGeneral
   ( lambdaLift
   , contify
   , strictFusion
   , generalWorkerTier
+  , moGrinEvalDevirt
+  , moDemandProducerClone
+  , grinEvalDevirt
+  , demandProducerClone
   ) where
 
+import Data.List (isSuffixOf)
 import qualified Data.Graph as Graph
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -1059,3 +1083,1244 @@ markDirectCalls eligible mm = mm {mstgItems = map markItem (mstgItems mm)}
         MSimdCountedLoop width idx bound (markExpr body)
       MChargeBytes n body -> MChargeBytes n (markExpr body)
       _ -> expr
+
+-- Pass 5: summary-guided GRIN @eval@ devirtualization (@iso-w41-05@).
+--------------------------------------------------------------------------------
+
+-- Note [Summary-Guided GRIN Eval Devirtualization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Wall 3 (megamorphic @Closure@ forcing blinds C2 inlining) is attacked
+-- statically: a whole-program 0-CFA\/Andersen-subset closure-tag
+-- points-to analysis over closed-world MSTG 3.0 computes, for every
+-- polymorphic force site (@MCase@ scrutinee), the set of thunk bodies
+-- that may flow there. When that set holds 1-3 known thunk targets,
+-- carries no @UNKNOWN_EXTERNAL@, and totals at most 4 entries
+-- (already-evaluated constructors ride along), the pass records a
+-- guarded-dispatch decision as an @mstgAdvisory@ fact
+-- @("grin-eval-devirt", "<site>|thunk=<t,..>|con=<c,..>|fallback=else")@
+-- for the backend to lower as a direct @Info@ guard chain with the
+-- mandatory @else ->@ open-world fallback. See Note [Split f$cpr and
+-- f$strictFields Producer Cloning] for the companion Wave 41
+-- producer-side pass.
+--
+-- Lattice: per-binder sets over thunk binders, constructor identities,
+-- and the @UNKNOWN_EXTERNAL@ top element. Seeding (conservative,
+-- over-approximating, never unsound monomorphization): parameters of
+-- exported library functions (unless explicitly internal), every
+-- primop\/primcall\/foreign\/weak\/slice result, selector results, and
+-- applications of unknown (higher-order, arity-mismatched, or
+-- non-closure) callees. Copy, constructor-field (merged per
+-- constructor and index, Andersen-style), case-binder, alternative-
+-- binder, call-argument, and return-summary constraints are solved by a
+-- monotone worklist to a fixpoint; the fixpoint over-approximates every
+-- runtime flow, so any emitted target set is a proven superset.
+--
+-- Bounds: emission fires only for 1-3 known thunk targets with zero
+-- @UNKNOWN_EXTERNAL@ and at most 4 total entries; anything else keeps
+-- the legacy path (fail closed, no fact recorded). The solver bails to
+-- @Nothing@ (whole module refused, input returned unchanged) when the
+-- binder universe exceeds 1,000,000 entries or 256 sweeps do not reach
+-- a fixpoint, bounding compile time per @POINTS_TO_BUDGET@.
+--
+-- Sharing and soundness: the pass changes no code — decisions are
+-- lint-neutral advisory facts ('MstgEval' ignores them) — so
+-- call-by-need sharing, @noDuplicate#@ memoization, blackhole
+-- detection, and imprecise-exception order are untouched by
+-- construction; the backend revalidates every bound at emission and
+-- retains the @else ->@ fallback even for a single target (guarded
+-- monomorphic inlining, never an unguarded cast).
+--
+-- See Note [Summary-Guided GRIN Eval Devirtualization] at
+-- 'grinEvalDevirt' for the pass entry point.
+
+-- | Default for the @iso-w41-05@ gate. @False@ until the A\/B proves
+-- the guarded dispatch wins; while @False@, 'grinEvalDevirt' is the
+-- identity and the pipeline is bit-for-bit unchanged.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+moGrinEvalDevirt :: Bool
+moGrinEvalDevirt = False
+
+-- | Points-to summary element: a thunk binder that may be entered, a
+-- constructor the value may already be, or the open-world top.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+data GrinTarget
+  = GtThunk MstgIdent
+  | GtCon MstgIdent
+  | GtUnknown
+  deriving (Eq, Ord, Show)
+
+-- | Collected whole-module facts feeding the constraint solver.
+data GrinProg = GrinProg
+  { grinRhsMap :: Map.Map MstgIdent GrinRhs
+  , grinExportMap :: Map.Map MstgIdent (Maybe Bool)
+  , grinCallList :: [(MstgIdent, [MstgArg])]
+  , grinBuildList :: [(MstgIdent, [MstgArg])]
+  , grinCaseList :: [(MstgExpr, MstgBinder, [MstgAlt])]
+  , grinParamList :: [(MstgIdent, MstgIdent)]
+  }
+
+-- | Right-hand-side shape relevant to value flow.
+data GrinRhs
+  = GrinFun [MstgBinder] MstgExpr
+  | GrinThunk MstgExpr
+  | GrinSelector Int MstgIdent MstgArg
+  | GrinCon MstgIdent [MstgArg]
+
+-- | Points-to facts: per-binder value sets and per-constructor-field
+-- value sets (merged over every construction site, Andersen-style).
+data GrinFacts = GrinFacts
+  { grinBindMap :: Map.Map MstgIdent (Set.Set GrinTarget)
+  , grinFieldMap :: Map.Map (MstgIdent, Int) (Set.Set GrinTarget)
+  }
+  deriving (Eq)
+
+-- | Stable rendering of an identity for advisory facts (backend
+-- re-parses these; every component is present, @-@ marks absence).
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+renderW41Ident :: MstgIdent -> String
+renderW41Ident ident =
+  optText (miUnit ident)
+    ++ "."
+    ++ optText (miModule ident)
+    ++ "."
+    ++ miNamespace ident
+    ++ ":"
+    ++ miName ident
+    ++ optText (miParent ident)
+    ++ "#"
+    ++ ordText (miOrdinal ident)
+  where
+    optText Nothing = "-"
+    optText (Just text) = text
+    ordText Nothing = "-"
+    ordText (Just n) = show n
+
+-- | Gated entry point: @False@ returns the input unchanged; @True@
+-- runs the solver and records per-site decisions. The default is
+-- 'moGrinEvalDevirt' (@False@ until A\/B proven).
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinEvalDevirt :: Bool -> MstgModule -> MstgModule
+grinEvalDevirt False mm = mm
+grinEvalDevirt True mm =
+  case solveGrin mm of
+    Nothing -> mm
+    Just facts ->
+      mm
+        { mstgAdvisory = addFreshAdvisory (mstgAdvisory mm) (grinDecisions mm (collectGrin mm) facts)
+        }
+
+-- | Advisory fact key for GRIN devirtualization decisions.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinNoteKey :: String
+grinNoteKey = "grin-eval-devirt"
+
+-- | Append only genuinely new advisory facts. Re-running a pass
+-- re-derives identical decisions for already-rewritten sites (or no
+-- decision at all), so repeated application converges instead of
+-- stacking duplicates.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+addFreshAdvisory :: [(String, String)] -> [(String, String)] -> [(String, String)]
+addFreshAdvisory old new = old ++ [fact | fact <- new, not (fact `elem` old)]
+
+-- | Solve the points-to constraints, or refuse the whole module.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+solveGrin :: MstgModule -> Maybe GrinFacts
+solveGrin mm
+  | binderUniverse > 1000000 = Nothing
+  | otherwise = go (0 :: Int) emptyFacts
+  where
+    prog = collectGrin mm
+    binderUniverse =
+      Map.size (grinRhsMap prog)
+        + length (grinParamList prog)
+        + sum [1 + altCount | (_, _, alts) <- grinCaseList prog, let altCount = sum [length bs | MstgAlt _ bs _ <- alts]]
+    emptyFacts = GrinFacts Map.empty Map.empty
+    go n facts
+      | n >= 256 = Nothing
+      | facts2 == facts = Just facts
+      | otherwise = go (n + 1) facts2
+      where
+        facts2 = grinSweep prog facts
+
+-- | One monotone sweep: every equation is re-evaluated against the old
+-- facts and unioned in. Never shrinks, so iteration reaches the least
+-- fixpoint or bails via the sweep cap in 'solveGrin'.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinSweep :: GrinProg -> GrinFacts -> GrinFacts
+grinSweep prog facts =
+  GrinFacts bind2 field2
+  where
+    bind0 = grinBindMap facts
+    field0 = grinFieldMap facts
+    bindRhs = Map.foldlWithKey' addRhs bind0 (grinRhsMap prog)
+    bindCalls = foldl addCalls bindRhs (grinCallList prog)
+    bindParams = foldl addExportSeed bindCalls (grinParamList prog)
+    bindCases = foldl addCase bindParams (grinCaseList prog)
+    bind2 = bindCases
+    fieldBuilds = foldl addBuild field0 (grinBuildList prog)
+    field2 = fieldBuilds
+    lookField key = Map.findWithDefault Set.empty key field0
+    addRhs acc binder rhs = case rhs of
+      GrinFun _ _ -> acc
+      GrinThunk body ->
+        Map.insertWith Set.union binder (Set.insert (GtThunk binder) (grinValExpr prog facts body)) acc
+      GrinSelector field con scrut ->
+        Map.insertWith
+          Set.union
+          binder
+          (Set.insert (GtThunk binder) (Set.insert GtUnknown (Set.union (grinValArg facts scrut) (lookField (con, field)))))
+          acc
+      GrinCon con _ -> Map.insertWith Set.union binder (Set.singleton (GtCon con)) acc
+    addCalls acc (fun, args) = case Map.lookup fun (grinRhsMap prog) of
+      Just (GrinFun params _) ->
+        if length params == length args
+          then foldl (\m (p, a) -> Map.insertWith Set.union (binderIdent p) (grinValArg facts a) m) acc (zip params args)
+          else acc
+      _ -> acc
+    addExportSeed acc (owner, param) = case Map.lookup owner (grinExportMap prog) of
+      Just (Just False) -> acc
+      Just _ -> Map.insertWith Set.union param (Set.singleton GtUnknown) acc
+      Nothing -> acc
+    addCase acc (scrut, binder, alts) =
+      foldl addAlt (Map.insertWith Set.union (binderIdent binder) (grinValExpr prog facts scrut) acc) alts
+      where
+        scrutPts = grinValExpr prog facts scrut
+        addAlt m (MstgAlt altCon binders _) = case altCon of
+          MDataAlt con ->
+            foldl
+              (\m2 (i, b) -> Map.insertWith Set.union (binderIdent b) (lookField (con, i)) m2)
+              m
+              (zip [0 :: Int ..] binders)
+          MDefaultAlt -> foldl (\m2 b -> Map.insertWith Set.union (binderIdent b) scrutPts m2) m binders
+          MLitAlt _ -> m
+    addBuild acc (con, args) =
+      foldl
+        (\m (i, a) -> Map.insertWith Set.union (con, i) (grinValArg facts a) m)
+        acc
+        (zip [0 :: Int ..] args)
+
+-- | Value-set of an argument under the current facts.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinValArg :: GrinFacts -> MstgArg -> Set.Set GrinTarget
+grinValArg facts arg = case arg of
+  MVarArg ident -> Map.findWithDefault Set.empty ident (grinBindMap facts)
+  MLitArg _ -> Set.empty
+
+-- | Value-set of an expression root under the current facts: the union
+-- of branch values for @case@, the body value for @let@, the callee
+-- return summary for known saturated calls, the open-world top for
+-- primop\/foreign\/unknown flows.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinValExpr :: GrinProg -> GrinFacts -> MstgExpr -> Set.Set GrinTarget
+grinValExpr prog facts expr = case expr of
+  MVar ident -> Map.findWithDefault Set.empty ident (grinBindMap facts)
+  MLit _ -> Set.empty
+  MCon con _ -> Set.singleton (GtCon con)
+  MOp _ _ _ _ -> Set.singleton GtUnknown
+  MCase _ _ _ alts ->
+    Set.unions [grinValExpr prog facts rhs | MstgAlt _ _ rhs <- alts]
+  MLet _ _ body -> grinValExpr prog facts body
+  MLetNoEscape _ _ body -> grinValExpr prog facts body
+  MTick _ body -> grinValExpr prog facts body
+  MChargeBytes _ body -> grinValExpr prog facts body
+  MSpeculativeEval _ fast fallback ->
+    Set.union (grinValExpr prog facts fast) (grinValExpr prog facts fallback)
+  MApp fun args -> grinCallResult fun args
+  MDirectCall fun args _ -> grinCallResult fun args
+  MPureRecCall fun args _ _ -> grinCallResult fun args
+  MUnboxedReturn con _ -> Set.singleton (GtCon con)
+  MAllocCon _ con _ -> Set.singleton (GtCon con)
+  MRegionVirtualCon con _ -> Set.singleton (GtCon con)
+  MAllocSelector field con _ ->
+    Set.insert GtUnknown (Map.findWithDefault Set.empty (con, field) (grinFieldMap facts))
+  MTmcLoop _ _ nil cons _ _ ->
+    Set.insert (GtCon cons) (grinValExpr prog facts nil)
+  MSimdCountedLoop _ _ _ _ -> Set.empty
+  MManagedSlice _ _ _ -> Set.singleton GtUnknown
+  MMakeHaskellWeak _ _ _ -> Set.singleton GtUnknown
+  where
+    grinCallResult fun args = case Map.lookup fun (grinRhsMap prog) of
+      Just (GrinFun params body)
+        | length params == length args -> grinValExpr prog facts body
+      Just (GrinThunk body)
+        | null args -> grinValExpr prog facts body
+      _ -> Set.singleton GtUnknown
+
+-- | Collect the whole-module constraint program.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+collectGrin :: MstgModule -> GrinProg
+collectGrin mm = GrinProg rhsMap exportMap calls builds cases params
+  where
+    (rhsMap, exportMap, calls, builds, cases, params) = foldl collectItem initAcc (mstgItems mm)
+    initAcc = (Map.empty, Map.empty, [], [], [], [])
+    collectItem (r, e, c, b, k, p) item = case item of
+      MBindGroup _ binds -> foldl collectTop (r, e, c, b, k, p) binds
+      MStringItem _ _ -> (r, e, c, b, k, p)
+    collectTop (r, e, c, b, k, p) (MstgBind binder rhs) =
+      collectRhs (r, Map.insert (binderIdent binder) (binderExported binder) e, c, b, k, p) binder rhs
+    collectRhs (r, e, c, b, k, p) binder rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        let info = if null args then GrinThunk body else GrinFun args body
+            params2 = [(binderIdent binder, binderIdent param) | param <- args]
+         in walkExpr (Map.insert (binderIdent binder) info r, e, c, b, k, params2 ++ p) body
+      MThunk body ->
+        walkExpr (Map.insert (binderIdent binder) (GrinThunk body) r, e, c, b, k, p) body
+      MSingleEntry body ->
+        walkExpr (Map.insert (binderIdent binder) (GrinThunk body) r, e, c, b, k, p) body
+      MSelector field con scrut ->
+        (Map.insert (binderIdent binder) (GrinSelector field con scrut) r, e, c, b, k, p)
+      MConRhs _ con args _ ->
+        (Map.insert (binderIdent binder) (GrinCon con args) r, e, (con, args) : c, b, k, p)
+    walkExpr acc expr = case expr of
+      MApp fun args -> addCall acc fun args
+      MDirectCall fun args _ -> addCall acc fun args
+      MPureRecCall fun args _ _ -> addCall acc fun args
+      MCon con args -> addBuild acc con args
+      MAllocCon _ con args -> addBuild acc con args
+      MUnboxedReturn con args -> addBuild acc con args
+      MRegionVirtualCon con args -> addBuild acc con args
+      MCase scrut binder _ alts ->
+        foldl walkAlt (addCase acc scrut binder alts) alts
+        where
+          walkAlt a (MstgAlt _ _ rhs) = walkExpr a rhs
+      MLet _ binds body -> walkBinds acc binds body
+      MLetNoEscape _ binds body -> walkBinds acc binds body
+      MTick _ body -> walkExpr acc body
+      MChargeBytes _ body -> walkExpr acc body
+      MSpeculativeEval _ fast fallback -> walkExpr (walkExpr acc fast) fallback
+      MTmcLoop _ _ nil _ _ _ -> walkExpr acc nil
+      MSimdCountedLoop _ _ _ body -> walkExpr acc body
+      MOp _ _ _ _ -> acc
+      MVar _ -> acc
+      MLit _ -> acc
+      MAllocSelector _ _ _ -> acc
+      MManagedSlice _ _ _ -> acc
+      MMakeHaskellWeak _ _ _ -> acc
+    addCall (r, e, c, b, k, p) fun args = (r, e, (fun, args) : c, b, k, p)
+    addBuild (r, e, c, b, k, p) con args = (r, e, c, (con, args) : b, k, p)
+    addCase (r, e, c, b, k, p) scrut binder alts = (r, e, c, b, (scrut, binder, alts) : k, p)
+    walkBinds acc binds body =
+      foldl (\a (MstgBind binder rhs) -> collectRhs a binder rhs) (walkExpr acc body) binds
+
+-- | Per-site decisions for every eligible @MCase@ scrutinee. The
+-- state is the enclosing top-level binder name plus a per-binder site
+-- counter, so every decision key is unique and deterministic.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinDecisions :: MstgModule -> GrinProg -> GrinFacts -> [(String, String)]
+grinDecisions mm prog facts = concatMap walkItem (mstgItems mm)
+  where
+    walkItem item = case item of
+      MBindGroup _ binds -> concatMap walkBind binds
+      MStringItem _ _ -> []
+    walkBind (MstgBind binder rhs) = case rhs of
+      MClosure _ _ _ _ body _ _ -> snd (walkExpr (renderW41Ident (binderIdent binder), 0 :: Int) body)
+      MThunk body -> snd (walkExpr (renderW41Ident (binderIdent binder), 0 :: Int) body)
+      MSingleEntry body -> snd (walkExpr (renderW41Ident (binderIdent binder), 0 :: Int) body)
+      _ -> []
+    walkExpr st expr = case expr of
+      MCase scrut _ _ alts ->
+        let (st1, found) = walkExpr st scrut
+            (st2, rest) = walkAlts st1 alts
+            (top, idx) = st2
+            st3 = (top, idx + 1)
+         in (st3, found ++ rest ++ siteFact top idx scrut)
+      MLet _ binds body -> walkBinds st binds body
+      MLetNoEscape _ binds body -> walkBinds st binds body
+      MTick _ body -> walkExpr st body
+      MChargeBytes _ body -> walkExpr st body
+      MSpeculativeEval _ fast fallback ->
+        let (st1, d1) = walkExpr st fast
+            (st2, d2) = walkExpr st1 fallback
+         in (st2, d1 ++ d2)
+      MTmcLoop _ _ nil _ _ _ -> walkExpr st nil
+      MSimdCountedLoop _ _ _ body -> walkExpr st body
+      _ -> (st, [])
+    walkAlts st [] = (st, [])
+    walkAlts st (MstgAlt _ _ rhs : rest) =
+      let (st1, d1) = walkExpr st rhs
+          (st2, d2) = walkAlts st1 rest
+       in (st2, d1 ++ d2)
+    walkBinds st binds body =
+      let (st1, d1) = walkRhsList st binds
+          (st2, d2) = walkExpr st1 body
+       in (st2, d1 ++ d2)
+    walkRhsList st [] = (st, [])
+    walkRhsList st (MstgBind _ rhs : rest) =
+      let (st1, d1) = walkRhs st rhs
+          (st2, d2) = walkRhsList st1 rest
+       in (st2, d1 ++ d2)
+    walkRhs st rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> walkExpr st body
+      MThunk body -> walkExpr st body
+      MSingleEntry body -> walkExpr st body
+      _ -> (st, [])
+    siteFact top idx scrut = case grinSiteFact prog facts scrut of
+      Nothing -> []
+      Just text -> [(grinNoteKey, top ++ "#" ++ show idx ++ "|" ++ text)]
+
+-- | Emission rule for one force site: 1-3 known thunk targets, zero
+-- @UNKNOWN_EXTERNAL@, at most 4 total entries. Anything else is
+-- refused (no fact, legacy path). The fact always carries the
+-- mandatory @fallback=else@ so the backend retains the open-world
+-- fallback even for a single target.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinSiteFact :: GrinProg -> GrinFacts -> MstgExpr -> Maybe String
+grinSiteFact prog facts scrut =
+  if length thunks >= 1 && length thunks <= 3 && not hasUnknown && Set.size vals <= 4
+    then Just ("thunk=" ++ joinComma (map renderW41Ident thunks) ++ "|con=" ++ joinComma (map renderW41Ident cons) ++ "|fallback=else")
+    else Nothing
+  where
+    vals = grinValExpr prog facts scrut
+    listed = Set.toList vals
+    thunks = thunksOf listed
+    cons = consOf listed
+    hasUnknown = GtUnknown `Set.member` vals
+    joinComma [] = "-"
+    joinComma (part : parts) = part ++ concatMap ("," ++) parts
+    thunksOf [] = []
+    thunksOf (GtThunk ident : rest) = ident : thunksOf rest
+    thunksOf (_ : rest) = thunksOf rest
+    consOf [] = []
+    consOf (GtCon ident : rest) = ident : consOf rest
+    consOf (_ : rest) = consOf rest
+
+-- Pass 6: split @f$cpr@ and @f$strictFields@ producer cloning (@iso-w41-06@).
+--------------------------------------------------------------------------------
+
+-- Note [Split f$cpr and f$strictFields Producer Cloning]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Small\/medium functions that build an ADT with lazy thunk fields and
+-- whose callers immediately force those fields pay a thunk per field
+-- plus downstream @Fiber@ update traffic. Two orthogonal clones split
+-- the win from the risk; both are per-caller rewrites keeping the
+-- original @f$lazy@ untouched for open, higher-order, and lazy
+-- callers. See Note [Summary-Guided GRIN Eval Devirtualization] for
+-- the companion Wave 41 force-site analysis.
+--
+-- @f$cpr@ (outer-box unboxing): when @f@ constructs a fresh outer ADT
+-- on returning paths and the caller's @MCase@ directly scrutinizes
+-- @f args@, the site is rewritten to a @f$cpr@ sibling with an
+-- identical body. Only the outer box routing changes (a lowering
+-- decision for the backend: return the tag plus raw fields without
+-- allocating the outer constructor); field laziness and evaluation
+-- order are untouched, so @f$cpr@ is valid under @catch#@ and
+-- non-termination by construction.
+--
+-- @f$strictFields@ (field-strict clone): a sibling whose tail
+-- constructor occurrences are wrapped in nested forcing cases
+-- (@case field of _ { ... }@, first-demanded outermost) is used only
+-- when every gate holds at the rewritten call site: the caller demand
+-- is strict across 100% of continuation branches with zero
+-- intervening effect boundary, every demanded field's first-force
+-- prefix is identical across all paths (consensus order, no
+-- non-demanded effect between demanded forces), the producer is not
+-- directly self-recursive, the sibling body fits @CLONE_BUDGET = 200@
+-- IR nodes, the sibling name is fresh, and at most one strict sibling
+-- exists per function per demand pattern (a second, different demand
+-- pattern keeps @f$lazy@).
+--
+-- Strictness and order are decided by a syntactic forcing-path
+-- analysis over 'MstgEval' forcing semantics: @case@ scrutinees and
+-- scalar-result primop arguments force (left to right); constructor,
+-- call, and binder positions are lazy. An operation is spine-admissible
+-- only when it is a primop whose result representations are all scalar
+-- lanes — representation shapes, never primop names (every primop
+-- argument is forced before dispatch, so argument occurrences force
+-- regardless of type). In particular @catch#@, @maskAsync#@, @raise#@,
+-- @takeMVar#@, @noDuplicate#@, and every @RealWorld@-threading primop
+-- return an unboxed tuple, a state token, or a lifted value, so each
+-- fails the spine test and deterministically refuses (fail closed).
+-- A scalar-result primop applied on the demand spine is treated as a
+-- genuine force with no intervening effect of its own. Residual timing
+-- approximations (asynchronous delivery narrowing from earlier
+-- forcing) ride under the default-@False@ gate and the differential
+-- A\/B, exactly like every strictness transformation.
+--
+-- Soundness: @f$cpr@ is body-identical (evaluator-identical by
+-- construction). @f$strictFields@ forces exactly the fields every
+-- caller path forces, in the consensus order, as a prefix of every
+-- path — later effects keep their relative order, so catchable
+-- exception before divergence is preserved (@let (a, b) = (loop,
+-- error "e") in b@ refuses: @a@ is never a demanded prefix). Recursive
+-- spine cloning is refused unless the consumer's own paths prove
+-- strictness (@take@-shaped partial consumers never do). Cross-module
+-- propagation stays local (@f$lazy@ remains exported); over-budget
+-- bodies keep @f$lazy@. Repeated application converges: generated
+-- siblings (recognized by our own @f$cpr@\/@f$strictFields@ suffixes,
+-- never workload symbols) are excluded from candidacy, deterministic
+-- sibling names allow reuse, already-recorded decisions are not
+-- duplicated, and single application is the supported pipeline shape.
+--
+-- See Note [Split f$cpr and f$strictFields Producer Cloning] at
+-- 'demandProducerClone' for the pass entry point.
+
+-- | Default for the @iso-w41-06@ gate. @False@ until the A\/B proves
+-- the clones win; while @False@, 'demandProducerClone' is the
+-- identity and the pipeline is bit-for-bit unchanged.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+moDemandProducerClone :: Bool
+moDemandProducerClone = False
+
+-- | Maximum MSTG IR nodes per cloned sibling body; over-budget
+-- producers keep @f$lazy@ at every call site.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneBudget :: Int
+cloneBudget = 200
+
+-- | A top-level producer candidate: binder, parameters, body, and the
+-- closure header fields copied verbatim into siblings.
+data CloneFun = CloneFun
+  { cloneOrigBinder :: MstgBinder
+  , cloneOrigParams :: [MstgBinder]
+  , cloneOrigBody :: MstgExpr
+  , cloneOrigUpdate :: String
+  , cloneOrigCcs :: String
+  , cloneOrigFree :: [MstgIdent]
+  , cloneOrigTypeReps :: Maybe [MstgRep]
+  , cloneOrigDeadEnd :: Maybe Bool
+  }
+
+-- | Per-site traversal state: site counter, taken identities,
+-- emitted siblings, per-function clone maps, every top-level closure
+-- body (for deterministic sibling reuse across repeated runs), and
+-- advisory notes.
+data CloneSt = CloneSt
+  { cloneSiteIdx :: Int
+  , cloneTaken :: Set.Set MstgIdent
+  , cloneSibs :: [MstgBind]
+  , cloneCprMap :: Map.Map MstgIdent MstgIdent
+  , cloneStrictMap :: Map.Map MstgIdent (MstgIdent, [(MstgIdent, [Int])])
+  , cloneSibBodies :: Map.Map MstgIdent MstgExpr
+  , cloneNotes :: [(String, String)]
+  }
+
+-- | True for top-level identities generated by this pass (@f$cpr@,
+-- @f$strictFields@). Only our own PRD-mandated suffixes are matched —
+-- never workload or library symbols — so generated siblings stay
+-- excluded from candidacy and repeated application converges instead
+-- of stacking clones.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+isCloneSibName :: String -> Bool
+isCloneSibName name =
+  "$cpr" `isSuffixOf` name || "$strictFields" `isSuffixOf` name
+
+-- | Deterministic sibling identity for a producer and clone kind.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+sibIdentOf :: MstgIdent -> String -> MstgIdent
+sibIdentOf fun suffix =
+  MstgIdent
+    (miUnit fun)
+    (miModule fun)
+    (miNamespace fun)
+    (miName fun ++ suffix)
+    (miParent fun)
+    Nothing
+
+-- | Normalized forcing element: a demanded field position or any other
+-- forced variable.
+data NormEl
+  = NPos Int
+  | NVar MstgIdent
+  deriving (Eq, Show)
+
+-- | Gated entry point: @False@ returns the input unchanged; @True@
+-- runs demand analysis, emits @f$cpr@\/@f$strictFields@ siblings, and
+-- rewrites proven call sites. The default is 'moDemandProducerClone'
+-- (@False@ until A\/B proven).
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+demandProducerClone :: Bool -> MstgModule -> MstgModule
+demandProducerClone False mm = mm
+demandProducerClone True mm =
+  mm {mstgItems = newItems, mstgAdvisory = addFreshAdvisory (mstgAdvisory mm) (cloneNotes stFinal)}
+  where
+    allTops = collectCloneFuns mm
+    tops = Map.filterWithKey (\ident _ -> not (isCloneSibName (miName ident))) allTops
+    repEnv = repBinders mm
+    st0 =
+      CloneSt
+        0
+        (collectCloneTaken mm)
+        []
+        Map.empty
+        Map.empty
+        (Map.map cloneOrigBody allTops)
+        []
+    (newItems, stFinal) = cloneItems tops repEnv (mstgItems mm) st0
+
+-- | Every top-level closure by identity.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+collectCloneFuns :: MstgModule -> Map.Map MstgIdent CloneFun
+collectCloneFuns mm = foldl collectItem Map.empty (mstgItems mm)
+  where
+    collectItem acc item = case item of
+      MBindGroup _ binds -> foldl collectBind acc binds
+      MStringItem _ _ -> acc
+    collectBind acc (MstgBind binder rhs) = case rhs of
+      MClosure upd ccs free args body tr dd ->
+        Map.insert
+          (binderIdent binder)
+          (CloneFun binder args body upd ccs free tr dd)
+          acc
+      _ -> acc
+
+-- | Every identity already taken (binders anywhere plus externals),
+-- seeding sibling and forcing-binder freshness.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+collectCloneTaken :: MstgModule -> Set.Set MstgIdent
+collectCloneTaken mm =
+  Set.union
+    (Set.fromList [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm])
+    (foldl collectItem Set.empty (mstgItems mm))
+  where
+    collectItem acc item = case item of
+      MBindGroup _ binds -> foldl collectBind acc binds
+      MStringItem binder _ -> Set.insert (binderIdent binder) acc
+    collectBind acc (MstgBind binder rhs) =
+      collectRhs (Set.insert (binderIdent binder) acc) rhs
+    collectRhs acc rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        collectExpr (foldl (\m p -> Set.insert (binderIdent p) m) acc args) body
+      MThunk body -> collectExpr acc body
+      MSingleEntry body -> collectExpr acc body
+      _ -> acc
+    collectExpr acc expr = case expr of
+      MCase _ binder _ alts ->
+        foldl collectAlt (Set.insert (binderIdent binder) acc) alts
+      MLet _ binds body ->
+        collectExpr (foldl collectBind acc binds) body
+      MLetNoEscape _ binds body ->
+        collectExpr (foldl collectBind acc binds) body
+      MTick _ body -> collectExpr acc body
+      MChargeBytes _ body -> collectExpr acc body
+      MSpeculativeEval _ fast fallback ->
+        collectExpr (collectExpr acc fast) fallback
+      MTmcLoop hole _ nil _ _ _ ->
+        collectExpr (Set.insert (binderIdent hole) acc) nil
+      MSimdCountedLoop _ idx _ body ->
+        collectExpr (Set.insert (binderIdent idx) acc) body
+      _ -> acc
+    collectAlt acc (MstgAlt _ binders rhs) =
+      collectExpr (foldl (\m b -> Set.insert (binderIdent b) m) acc binders) rhs
+
+-- | Constructors built on returning paths (tail positions only: the
+-- body root, case-alternative bodies, let bodies, and tick\/charge\/
+-- speculative wrappers). Right-hand sides, scrutinees, arguments, and
+-- nested function bodies are not returning paths.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+tailCons :: MstgExpr -> Set.Set MstgIdent
+tailCons expr = case expr of
+  MCon con _ -> Set.singleton con
+  MAllocCon _ con _ -> Set.singleton con
+  MCase _ _ _ alts -> Set.unions [tailCons rhs | MstgAlt _ _ rhs <- alts]
+  MLet _ _ body -> tailCons body
+  MLetNoEscape _ _ body -> tailCons body
+  MTick _ body -> tailCons body
+  MChargeBytes _ body -> tailCons body
+  MSpeculativeEval _ fast fallback ->
+    Set.union (tailCons fast) (tailCons fallback)
+  _ -> Set.empty
+
+-- | Total IR node count (expressions, right-hand sides, and argument
+-- leaves) for the clone budget.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+countNodesExpr :: MstgExpr -> Int
+countNodesExpr expr = case expr of
+  MApp _ args -> 1 + length args
+  MVar _ -> 1
+  MLit _ -> 1
+  MCon _ args -> 1 + length args
+  MOp _ args _ _ -> 1 + length args
+  MCase scrut _ _ alts ->
+    1 + countNodesExpr scrut + sum [countNodesExpr rhs | MstgAlt _ _ rhs <- alts]
+  MLet _ binds body ->
+    1 + sum [countNodesBind bind | bind <- binds] + countNodesExpr body
+  MLetNoEscape _ binds body ->
+    1 + sum [countNodesBind bind | bind <- binds] + countNodesExpr body
+  MTick _ body -> 1 + countNodesExpr body
+  MChargeBytes _ body -> 1 + countNodesExpr body
+  MDirectCall _ args _ -> 1 + length args
+  MPureRecCall _ args _ _ -> 1 + length args
+  MUnboxedReturn _ args -> 1 + length args
+  MAllocCon _ _ args -> 1 + length args
+  MAllocSelector _ _ _ -> 2
+  MSpeculativeEval _ fast fallback ->
+    1 + countNodesExpr fast + countNodesExpr fallback
+  MRegionVirtualCon _ args -> 1 + length args
+  MTmcLoop _ _ nil _ _ _ -> 1 + countNodesExpr nil
+  MManagedSlice _ _ _ -> 4
+  MSimdCountedLoop _ _ _ body -> 1 + countNodesExpr body
+  MMakeHaskellWeak _ _ _ -> 4
+  where
+    countNodesBind (MstgBind _ rhs) = countNodesRhs rhs
+    countNodesRhs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> 1 + countNodesExpr body
+      MConRhs _ _ args _ -> 1 + length args
+      MThunk body -> 1 + countNodesExpr body
+      MSingleEntry body -> 1 + countNodesExpr body
+      MSelector _ _ _ -> 2
+
+-- | True only for primops with first-order scalar results: a bare
+-- primop (never a primcall or foreign call) with non-empty all-scalar
+-- result lanes. Representation shapes only; no primop is ever matched
+-- by name. Effect threading (@State#@, @RealWorld@), unboxed tuples,
+-- and lifted results all fail this test. Arguments are unrestricted:
+-- evaluation forces every primop argument before dispatch, so any
+-- argument occurrence on a spine is a genuine force.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+isScalarSpine :: MstgOp -> [MstgRep] -> Bool
+isScalarSpine op reps = case op of
+  MPrimOp _ -> not (null reps) && all (scalarLane . repSpelling) reps
+  _ -> False
+
+-- | Forcing paths: every order in which evaluating the expression to
+-- weak-head-normal form may force variables, following 'MstgEval'
+-- (case scrutinees and scalar-result primop arguments force left to
+-- right; constructor, call, and binder positions are lazy; closure
+-- right-hand sides are opaque). @Nothing@ gives up (path explosion),
+-- which the caller treats as refusal.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+forcePaths :: MstgExpr -> Maybe [[MstgIdent]]
+forcePaths expr = go (1024 :: Int) expr
+  where
+    go fuel e
+      | fuel <= 0 = Nothing
+      | otherwise = case e of
+          MVar _ -> Just [[]]
+          MLit _ -> Just [[]]
+          MCon _ _ -> Just [[]]
+          MApp _ _ -> Just [[]]
+          MDirectCall _ _ _ -> Just [[]]
+          MPureRecCall _ _ _ _ -> Just [[]]
+          MUnboxedReturn _ _ -> Just [[]]
+          MAllocCon _ _ _ -> Just [[]]
+          MRegionVirtualCon _ _ -> Just [[]]
+          MOp op args reps _
+            | isScalarSpine op reps -> Just [varsOfArgs args]
+            | otherwise -> Just [[]]
+          MCase scrut _ _ alts -> case go (fuel - 1) scrut of
+            Nothing -> Nothing
+            Just pss -> combinePaths pss alts
+          MLet _ _ body -> go (fuel - 1) body
+          MLetNoEscape _ _ body -> go (fuel - 1) body
+          MTick _ body -> go (fuel - 1) body
+          MChargeBytes _ body -> go (fuel - 1) body
+          MSpeculativeEval _ fast _ -> go (fuel - 1) fast
+          MAllocSelector _ _ scrut -> Just [selVars scrut]
+          _ -> Just [[]]
+    combinePaths pss alts = case mapM (\(MstgAlt _ _ rhs) -> goStep rhs) alts of
+      Nothing -> Nothing
+      Just pathLists ->
+        let combined = [ps ++ pa | ps <- pss, palts <- pathLists, pa <- palts]
+         in if length combined > 256 then Nothing else Just combined
+      where
+        goStep rhs = go (1023 :: Int) rhs
+    varsOfArgs [] = []
+    varsOfArgs (MVarArg ident : rest) = ident : varsOfArgs rest
+    varsOfArgs (_ : rest) = varsOfArgs rest
+    selVars (MVarArg ident) = [ident]
+    selVars (MLitArg _) = []
+
+-- | Order-preserving deduplication (first forces win; re-forces are
+-- memoized no-ops).
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+nubOrd :: Eq a => [a] -> [a]
+nubOrd = go []
+  where
+    go _ [] = []
+    go seen (x : xs)
+      | x `elem` seen = go seen xs
+      | otherwise = x : go (x : seen) xs
+
+-- | Position of an element in a list, or @Nothing@.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+posOf :: Eq a => [a] -> a -> Maybe Int
+posOf items target = go (0 :: Int) items
+  where
+    go _ [] = Nothing
+    go n (x : rest)
+      | x == target = Just n
+      | otherwise = go (n + 1) rest
+
+-- | Normalize one arm path: field binders become positions, every
+-- other forced variable stays by identity.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+normPath :: [MstgBinder] -> [MstgIdent] -> [NormEl]
+normPath binders forced = map toNorm forced
+  where
+    idents = map binderIdent binders
+    toNorm ident = case posOf idents ident of
+      Just i -> NPos i
+      Nothing -> NVar ident
+
+-- | Longest common prefix restricted to leading demanded-field
+-- positions shared by every path. Empty means no consensus.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+commonFieldPrefix :: [[NormEl]] -> [Int]
+commonFieldPrefix [] = []
+commonFieldPrefix (first : rest) = takeNPos (foldl commonTwo first rest)
+  where
+    commonTwo [] _ = []
+    commonTwo _ [] = []
+    commonTwo (x : xs) (y : ys)
+      | x == y = x : commonTwo xs ys
+      | otherwise = []
+    takeNPos [] = []
+    takeNPos (NPos i : els) = i : takeNPos els
+    takeNPos _ = []
+
+-- | True when the expression contains no effect boundary: every
+-- operation is a scalar-spine primop, and there is no managed slice
+-- or weak pointer. Inspects nested right-hand sides too (a boundary
+-- in a forced thunk still orders against the field forces).
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+boundaryFreeExpr :: Map.Map MstgIdent [MstgRep] -> MstgExpr -> Bool
+boundaryFreeExpr repEnv expr = case expr of
+  MOp op _ reps _ -> isScalarSpine op reps
+  MManagedSlice _ _ _ -> False
+  MMakeHaskellWeak _ _ _ -> False
+  MCase scrut _ _ alts ->
+    boundaryFreeExpr repEnv scrut
+      && all (\(MstgAlt _ _ rhs) -> boundaryFreeExpr repEnv rhs) alts
+  MLet _ binds body ->
+    all (\(MstgBind _ rhs) -> boundaryFreeRhs repEnv rhs) binds
+      && boundaryFreeExpr repEnv body
+  MLetNoEscape _ binds body ->
+    all (\(MstgBind _ rhs) -> boundaryFreeRhs repEnv rhs) binds
+      && boundaryFreeExpr repEnv body
+  MTick _ body -> boundaryFreeExpr repEnv body
+  MChargeBytes _ body -> boundaryFreeExpr repEnv body
+  MSpeculativeEval _ fast fallback ->
+    boundaryFreeExpr repEnv fast && boundaryFreeExpr repEnv fallback
+  MTmcLoop _ _ nil _ _ _ -> boundaryFreeExpr repEnv nil
+  MSimdCountedLoop _ _ _ body -> boundaryFreeExpr repEnv body
+  _ -> True
+
+-- | Right-hand-side half of 'boundaryFreeExpr'.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+boundaryFreeRhs :: Map.Map MstgIdent [MstgRep] -> MstgRhs -> Bool
+boundaryFreeRhs repEnv rhs = case rhs of
+  MClosure _ _ _ _ body _ _ -> boundaryFreeExpr repEnv body
+  MThunk body -> boundaryFreeExpr repEnv body
+  MSingleEntry body -> boundaryFreeExpr repEnv body
+  _ -> True
+
+-- | Strict demand for one constructor at one call site: every matching
+-- arm forces the same leading run of field positions (as a pure
+-- prefix of every forcing path), no arm rebinds a field binder, and
+-- every continuation branch of the case is boundary-free. Returns the
+-- demanded positions in force order, or @Nothing@ to refuse.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+strictDemandForCon ::
+  Map.Map MstgIdent [MstgRep] ->
+  [([MstgBinder], MstgExpr)] ->
+  [MstgExpr] ->
+  Maybe [Int]
+strictDemandForCon repEnv conArms allRhs
+  | not (all (boundaryFreeExpr repEnv) allRhs) = Nothing
+  | not (sameArity (map fst conArms)) = Nothing
+  | any armShadows conArms = Nothing
+  | otherwise = case mapM armPaths conArms of
+      Nothing -> Nothing
+      Just pathLists ->
+        let consensus = commonFieldPrefix (concat pathLists)
+         in if null consensus then Nothing else Just consensus
+  where
+    sameArity [] = True
+    sameArity (first : rest) = all (\binders -> length binders == length first) rest
+    armShadows (binders, rhs) =
+      any (`Set.member` boundIdentsExpr rhs) (map binderIdent binders)
+    armPaths (binders, rhs) = case forcePaths rhs of
+      Nothing -> Nothing
+      Just paths -> Just (map (normPath binders . nubOrd) paths)
+
+-- | Traverse top-level items, rewriting eligible call sites and
+-- appending fresh siblings at the end (siblings are never
+-- retraversed, so one pass terminates).
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneItems ::
+  Map.Map MstgIdent CloneFun ->
+  Map.Map MstgIdent [MstgRep] ->
+  [MstgItem] ->
+  CloneSt ->
+  ([MstgItem], CloneSt)
+cloneItems tops repEnv items st0 =
+  let (items2, st1) = foldl walkItem ([], st0) items
+   in (reverse items2 ++ siblingGroups st1, st1)
+  where
+    walkItem (acc, st) item = case item of
+      MBindGroup rec binds ->
+        let (binds2, st2) = cloneTopBinds tops repEnv binds st
+         in (MBindGroup rec binds2 : acc, st2)
+      MStringItem _ _ -> (item : acc, st)
+    siblingGroups st = case cloneSibs st of
+      [] -> []
+      sibs -> [MBindGroup False sibs]
+    cloneTopBinds _ _ [] st = ([], st)
+    cloneTopBinds tx rx (bind : rest) st =
+      let (bind2, st1) = cloneTopBind tx rx bind st
+          (rest2, st2) = cloneTopBinds tx rx rest st1
+       in (bind2 : rest2, st2)
+
+-- | Traverse one top-level binding; the state threads siblings.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneTopBind ::
+  Map.Map MstgIdent CloneFun ->
+  Map.Map MstgIdent [MstgRep] ->
+  MstgBind ->
+  CloneSt ->
+  (MstgBind, CloneSt)
+cloneTopBind tops repEnv (MstgBind binder rhs) st =
+  (MstgBind binder rhs2, st2)
+  where
+    top = renderW41Ident (binderIdent binder)
+    (rhs2, st2) = cloneRhs tops repEnv top Set.empty rhs st
+
+-- | Traverse a right-hand side under the enclosing top name.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneRhs ::
+  Map.Map MstgIdent CloneFun ->
+  Map.Map MstgIdent [MstgRep] ->
+  String ->
+  Set.Set MstgIdent ->
+  MstgRhs ->
+  CloneSt ->
+  (MstgRhs, CloneSt)
+cloneRhs tops repEnv top scope rhs st = case rhs of
+  MClosure upd ccs free args body tr dd ->
+    let (body2, st2) = cloneExpr tops repEnv top (extendScope scope args) body st
+     in (MClosure upd ccs free args body2 tr dd, st2)
+  MThunk body ->
+    let (body2, st2) = cloneExpr tops repEnv top scope body st
+     in (MThunk body2, st2)
+  MSingleEntry body ->
+    let (body2, st2) = cloneExpr tops repEnv top scope body st
+     in (MSingleEntry body2, st2)
+  _ -> (rhs, st)
+  where
+    extendScope sc params = foldl (\m p -> Set.insert (binderIdent p) m) sc params
+
+-- | Traverse an expression, rewriting eligible @MCase (MApp f args)@
+-- scrutinees. Scope carries enclosing binders so shadowed callees are
+-- never rewritten.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneExpr ::
+  Map.Map MstgIdent CloneFun ->
+  Map.Map MstgIdent [MstgRep] ->
+  String ->
+  Set.Set MstgIdent ->
+  MstgExpr ->
+  CloneSt ->
+  (MstgExpr, CloneSt)
+cloneExpr tops repEnv top scope expr st = case expr of
+  MCase (MApp fun args) binder altType alts ->
+    let idx = cloneSiteIdx st
+        stIdx = st {cloneSiteIdx = idx + 1}
+        (alts2, stAlts) = cloneAlts tops repEnv top (extendAltScope scope binder alts) alts stIdx
+     in case cloneSite tops repEnv top idx scope fun args binder altType alts stAlts of
+          Nothing -> (MCase (MApp fun args) binder altType alts2, stAlts)
+          Just (callee, stSite) -> (MCase (MApp callee args) binder altType alts2, stSite)
+  MCase scrut binder altType alts ->
+    let (scrut2, st1) = cloneExpr tops repEnv top scope scrut st
+        (alts2, st2) = cloneAlts tops repEnv top (extendAltScope scope binder alts) alts st1
+     in (MCase scrut2 binder altType alts2, st2)
+  MLet rec binds body ->
+    let (binds2, st1) = cloneBinds tops repEnv top scope binds st
+        (body2, st2) = cloneExpr tops repEnv top (extendBindScope scope binds) body st1
+     in (MLet rec binds2 body2, st2)
+  MLetNoEscape rec binds body ->
+    let (binds2, st1) = cloneBinds tops repEnv top scope binds st
+        (body2, st2) = cloneExpr tops repEnv top (extendBindScope scope binds) body st1
+     in (MLetNoEscape rec binds2 body2, st2)
+  MTick tick body ->
+    let (body2, st2) = cloneExpr tops repEnv top scope body st
+     in (MTick tick body2, st2)
+  MChargeBytes n body ->
+    let (body2, st2) = cloneExpr tops repEnv top scope body st
+     in (MChargeBytes n body2, st2)
+  MSpeculativeEval budget fast fallback ->
+    let (fast2, st1) = cloneExpr tops repEnv top scope fast st
+        (fallback2, st2) = cloneExpr tops repEnv top scope fallback st1
+     in (MSpeculativeEval budget fast2 fallback2, st2)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let (nil2, st2) = cloneExpr tops repEnv top (Set.insert (binderIdent hole) scope) nil st
+     in (MTmcLoop hole input nil2 cons elemFn tailFn, st2)
+  MSimdCountedLoop width idx bound body ->
+    let (body2, st2) = cloneExpr tops repEnv top (Set.insert (binderIdent idx) scope) body st
+     in (MSimdCountedLoop width idx bound body2, st2)
+  _ -> (expr, st)
+  where
+    extendAltScope sc binder alts =
+      foldl (\m b -> Set.insert (binderIdent b) m) (Set.insert (binderIdent binder) sc) [b | MstgAlt _ bs _ <- alts, b <- bs]
+    extendBindScope sc binds =
+      foldl (\m (MstgBind b _) -> Set.insert (binderIdent b) m) sc binds
+
+-- | Traverse case alternatives.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneAlts ::
+  Map.Map MstgIdent CloneFun ->
+  Map.Map MstgIdent [MstgRep] ->
+  String ->
+  Set.Set MstgIdent ->
+  [MstgAlt] ->
+  CloneSt ->
+  ([MstgAlt], CloneSt)
+cloneAlts _ _ _ _ [] st = ([], st)
+cloneAlts tops repEnv top scope (MstgAlt con binders rhs : rest) st =
+  let (rhs2, st1) = cloneExpr tops repEnv top scope rhs st
+      (rest2, st2) = cloneAlts tops repEnv top scope rest st1
+   in (MstgAlt con binders rhs2 : rest2, st2)
+
+-- | Traverse nested bindings.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneBinds ::
+  Map.Map MstgIdent CloneFun ->
+  Map.Map MstgIdent [MstgRep] ->
+  String ->
+  Set.Set MstgIdent ->
+  [MstgBind] ->
+  CloneSt ->
+  ([MstgBind], CloneSt)
+cloneBinds _ _ _ _ [] st = ([], st)
+cloneBinds tops repEnv top scope (MstgBind binder rhs : rest) st =
+  let (rhs2, st1) = cloneRhs tops repEnv top scope rhs st
+      (rest2, st2) = cloneBinds tops repEnv top scope rest st1
+   in (MstgBind binder rhs2 : rest2, st2)
+
+-- | Attempt one call-site rewrite: strict sibling first, @f$cpr@
+-- second, unchanged otherwise. Returns the replacement callee.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneSite ::
+  Map.Map MstgIdent CloneFun ->
+  Map.Map MstgIdent [MstgRep] ->
+  String ->
+  Int ->
+  Set.Set MstgIdent ->
+  MstgIdent ->
+  [MstgArg] ->
+  MstgBinder ->
+  MstgAltType ->
+  [MstgAlt] ->
+  CloneSt ->
+  Maybe (MstgIdent, CloneSt)
+cloneSite tops repEnv top idx scope fun args _ _ alts st
+  | fun `Set.member` scope = Nothing
+  | otherwise = case Map.lookup fun tops of
+      Nothing -> Nothing
+      Just target
+        | length args /= length (cloneOrigParams target) -> Nothing
+        | otherwise -> trySite target
+  where
+    trySite target =
+      let produced = tailCons (cloneOrigBody target)
+          matched = [(con, binders, rhs) | MstgAlt (MDataAlt con) binders rhs <- alts, con `Set.member` produced]
+       in if null matched
+            then Nothing
+            else case tryStrict target matched of
+              Just result -> Just result
+              Nothing -> tryCpr target
+    tryStrict target matched
+      | countNodesExpr (cloneOrigBody target) > cloneBudget = Nothing
+      | fun `Set.member` freeVarsExprSet (cloneOrigBody target) = Nothing
+      | otherwise = case strictPattern matched of
+          Nothing -> Nothing
+          Just pattern
+            | null pattern -> Nothing
+            | otherwise -> strictSibling target pattern
+      where
+        allRhs = [rhs | MstgAlt _ _ rhs <- alts]
+        strictPattern arms =
+          let cons = nubOrd [con | (con, _, _) <- arms]
+           in case mapM (conDemand arms) cons of
+                Nothing -> Nothing
+                Just pairs -> Just [pair | pair@(_, order) <- pairs, not (null order)]
+        conDemand arms con =
+          let conArms = [(binders, rhs) | (con2, binders, rhs) <- arms, con2 == con]
+           in fmap (\order -> (con, order)) (strictDemandForCon repEnv conArms allRhs)
+    tryCpr target
+      | countNodesExpr (cloneOrigBody target) > cloneBudget = Nothing
+      | otherwise = Just (cprSibling target)
+    strictSibling target pattern = case Map.lookup fun (cloneStrictMap st) of
+      Just (sib, oldPattern)
+        | oldPattern == pattern -> Just (sib, noteStrict sib pattern st)
+        | otherwise -> Nothing
+      _ -> case reuseStrict target pattern of
+        Just sib ->
+          Just
+            ( sib
+            , noteStrict sib pattern (st {cloneStrictMap = Map.insert fun (sib, pattern) (cloneStrictMap st)})
+            )
+        Nothing -> case buildSibling fun "$strictFields" target (\_ sta -> wrapStrictBody pattern repEnv (cloneOrigBody target) idx True sta) st of
+          Nothing -> Nothing
+          Just (sib, st2) ->
+            Just
+              ( sib
+              , noteStrict sib pattern (st2 {cloneStrictMap = Map.insert fun (sib, pattern) (cloneStrictMap st2)})
+              )
+    reuseStrict target pattern =
+      let sib = sibIdentOf fun "$strictFields"
+          (rebuilt, _) = wrapStrictBody pattern repEnv (cloneOrigBody target) idx False st
+       in case (Map.lookup sib (cloneSibBodies st), rebuilt) of
+            (Just existing, Just newBody)
+              | existing == newBody -> Just sib
+            _ -> Nothing
+    cprSibling target = case Map.lookup fun (cloneCprMap st) of
+      Just sib -> (sib, noteCpr sib st)
+      Nothing -> case reuseCpr target of
+        Just sib -> (sib, noteCpr sib (st {cloneCprMap = Map.insert fun sib (cloneCprMap st)}))
+        Nothing -> case buildSibling fun "$cpr" target (\body sta -> (Just body, sta)) st of
+          Nothing -> (fun, st)
+          Just (sib, st2) ->
+            (sib, noteCpr sib (st2 {cloneCprMap = Map.insert fun sib (cloneCprMap st2)}))
+    reuseCpr target =
+      let sib = sibIdentOf fun "$cpr"
+       in case Map.lookup sib (cloneSibBodies st) of
+            Just existing
+              | existing == cloneOrigBody target -> Just sib
+            _ -> Nothing
+    noteCpr sib sta =
+      sta {cloneNotes = cloneNotes sta ++ [(cloneNoteKey, renderW41Ident fun ++ "->" ++ renderW41Ident sib ++ "|kind=cpr|site=" ++ top ++ "#" ++ show idx)]}
+    noteStrict sib pattern sta =
+      sta {cloneNotes = cloneNotes sta ++ [(cloneNoteKey, renderW41Ident fun ++ "->" ++ renderW41Ident sib ++ "|kind=strictFields|site=" ++ top ++ "#" ++ show idx ++ "|fields=" ++ renderPattern pattern)]}
+
+-- | Advisory fact key for producer-clone decisions.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+cloneNoteKey :: String
+cloneNoteKey = "producer-clone"
+
+-- | Render a strict demand pattern for advisory facts.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+renderPattern :: [(MstgIdent, [Int])] -> String
+renderPattern [] = "-"
+renderPattern ((con, order) : rest) =
+  renderW41Ident con ++ ":" ++ renderOrder order ++ concatMap renderMore rest
+  where
+    renderMore (con2, order2) = ";" ++ renderW41Ident con2 ++ ":" ++ renderOrder order2
+    renderOrder [] = "-"
+    renderOrder (i : is) = show i ++ concatMap (\j -> "." ++ show j) is
+
+-- | Build a fresh sibling binding (name must be untaken); the body
+-- transformer wraps strict fields or returns the body unchanged.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+buildSibling ::
+  MstgIdent ->
+  String ->
+  CloneFun ->
+  (MstgExpr -> CloneSt -> (Maybe MstgExpr, CloneSt)) ->
+  CloneSt ->
+  Maybe (MstgIdent, CloneSt)
+buildSibling fun suffix target mkBody st
+  | sibIdent `Set.member` cloneTaken st = Nothing
+  | otherwise = case mkBody (cloneOrigBody target) stFresh of
+      (Nothing, _) -> Nothing
+      (Just newBody, stBody) ->
+        Just
+          ( sibIdent
+          , stBody
+              { cloneTaken = Set.insert sibIdent (cloneTaken stBody)
+              , cloneSibs = cloneSibs stBody ++ [sibBind newBody]
+              }
+          )
+  where
+    sibIdent = sibIdentOf fun suffix
+    stFresh = st {cloneTaken = Set.insert sibIdent (cloneTaken st)}
+    sibBind newBody =
+      MstgBind
+        (MstgBinder sibIdent (binderReps (cloneOrigBinder target)) (Just False))
+        ( MClosure
+            (cloneOrigUpdate target)
+            (cloneOrigCcs target)
+            (cloneOrigFree target)
+            (cloneOrigParams target)
+            newBody
+            (cloneOrigTypeReps target)
+            (cloneOrigDeadEnd target)
+        )
+
+-- | Wrap tail constructor occurrences with nested forcing cases for
+-- the demanded positions (first-demanded outermost). Non-tail
+-- positions and undemanded constructors are untouched. Forcing-binder
+-- names derive deterministically from the site index and field
+-- position; the freshness check runs only for fresh builds, while
+-- reuse comparison skips it (a resident sibling already proves the
+-- names were fresh when built).
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+wrapStrictBody ::
+  [(MstgIdent, [Int])] ->
+  Map.Map MstgIdent [MstgRep] ->
+  MstgExpr ->
+  Int ->
+  Bool ->
+  CloneSt ->
+  (Maybe MstgExpr, CloneSt)
+wrapStrictBody pattern repEnv expr siteIdx checkFresh st = wrapTail expr st
+  where
+    wrapTail e sta = case e of
+      MCon con fargs -> wrapCon con fargs (MCon con fargs) sta
+      MAllocCon mode con fargs -> wrapCon con fargs (MAllocCon mode con fargs) sta
+      MCase scrut binder altType alts ->
+        let (alts2, sta2) = wrapAlts alts sta
+         in (fmap (MCase scrut binder altType) alts2, sta2)
+      MLet rec binds body ->
+        let (body2, sta2) = wrapTail body sta
+         in (fmap (MLet rec binds) body2, sta2)
+      MLetNoEscape rec binds body ->
+        let (body2, sta2) = wrapTail body sta
+         in (fmap (MLetNoEscape rec binds) body2, sta2)
+      MTick tick body ->
+        let (body2, sta2) = wrapTail body sta
+         in (fmap (MTick tick) body2, sta2)
+      MChargeBytes n body ->
+        let (body2, sta2) = wrapTail body sta
+         in (fmap (MChargeBytes n) body2, sta2)
+      MSpeculativeEval budget fast fallback ->
+        let (fast2, sta1) = wrapTail fast sta
+            (fallback2, sta2) = wrapTail fallback sta1
+         in (combineTwo (\f fb -> MSpeculativeEval budget f fb) fast2 fallback2, sta2)
+      _ -> (Just e, sta)
+    wrapAlts [] sta = (Just [], sta)
+    wrapAlts (MstgAlt con binders rhs : rest) sta =
+      let (rhs2, sta1) = wrapTail rhs sta
+          (rest2, sta2) = wrapAlts rest sta1
+       in (combineTwo (\r rs -> MstgAlt con binders r : rs) rhs2 rest2, sta2)
+    combineTwo _ Nothing _ = Nothing
+    combineTwo _ _ Nothing = Nothing
+    combineTwo f (Just x) (Just y) = Just (f x y)
+    wrapCon con fargs rebuilt sta = case conOrder con of
+      Nothing -> (Just rebuilt, sta)
+      Just order -> foldr wrapOne (Just rebuilt, sta) order
+      where
+        wrapOne _ (Nothing, sta1) = (Nothing, sta1)
+        wrapOne pos (Just inner, sta1) = case safeIndex fargs pos of
+          Nothing -> (Nothing, sta1)
+          Just arg
+            | checkFresh && binderIdent (freshSeq arg pos) `Set.member` cloneTaken sta1 -> (Nothing, sta1)
+            | otherwise -> (Just (seqCase arg (freshSeq arg pos) inner), bumpSeq arg pos sta1)
+    conOrder con = lookupCon con pattern
+    lookupCon _ [] = Nothing
+    lookupCon con ((con2, order) : rest)
+      | con == con2 = Just order
+      | otherwise = lookupCon con rest
+    freshSeq arg pos =
+      MstgBinder (MstgIdent Nothing Nothing "v" (seqName pos) Nothing Nothing) (repOfArg repEnv arg) Nothing
+    seqName pos = "$w41seq" ++ show siteIdx ++ "_" ++ show pos
+    bumpSeq arg pos sta =
+      sta {cloneTaken = Set.insert (binderIdent (freshSeq arg pos)) (cloneTaken sta)}
+    repOfArg _ (MLitArg (NumberLit typ _)) = [MstgRep typ]
+    repOfArg _ (MLitArg _) = [MstgRep "lifted"]
+    repOfArg renv (MVarArg ident) = case Map.lookup ident renv of
+      Just reps
+        | not (null reps) -> reps
+      _ -> [MstgRep "lifted"]
+    seqCase arg wild inner =
+      MCase (argToExpr arg) wild MPolyAlt [MstgAlt MDefaultAlt [] inner]
+    argToExpr (MVarArg ident) = MVar ident
+    argToExpr (MLitArg lit) = MLit lit
+
+-- | Safe list indexing for field positions.
+-- See Note [Split f$cpr and f$strictFields Producer Cloning].
+safeIndex :: [a] -> Int -> Maybe a
+safeIndex [] _ = Nothing
+safeIndex (x : _) 0 = Just x
+safeIndex (_ : rest) n
+  | n < 0 = Nothing
+  | otherwise = safeIndex rest (n - 1)
