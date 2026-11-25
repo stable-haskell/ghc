@@ -39,6 +39,11 @@ module JvmRtsAbi
   , isBridgeRtClass
   , assertNoBridgeRt
   , rtsAbiNeedsProductionJar
+  -- * Cross-module worker surface (Loader parity, Track H Slice 2)
+  , directWorkerSuffixes
+  , isDirectWorkerName
+  , isFiberLedDescriptor
+  , isDirectWorkerRef
   ) where
 
 import qualified Data.ByteString as BS
@@ -162,3 +167,56 @@ assertNoBridgeRt classes = case [name | (name, _) <- classes, isBridgeRtClass na
 rtsAbiNeedsProductionJar :: RtsAbi -> Bool
 rtsAbiNeedsProductionJar RtsAbiBridge = False
 rtsAbiNeedsProductionJar RtsAbiProduction = True
+
+-- ---------------------------------------------------------------------------
+-- Cross-module worker surface (Loader parity, Track H Slice 2)
+-- ---------------------------------------------------------------------------
+
+-- | Admitted cross-module static worker suffixes, mirroring
+-- @Loader.isDirectWorkerName@: the instance worker (@$direct@), the
+-- in-class static forwarder (@$sdirect@, condy-loaded and
+-- @invokevirtual@-delegating, same module so no smuggling rule), the
+-- scalar clones (@$pure@, @$pureRec@), the multi-result sibling
+-- (@$unboxed@, 'UnboxedRet' carriers) and the speculative leaf worker
+-- (@$jvmDirect@). 'ModuleFastPathMethods' admits the same set minus
+-- the in-class @$sdirect@ forwarder (its scope is the direct-entry
+-- shapes, not the forwarder); the 'Loader' is the authority and this
+-- list matches it exactly.
+directWorkerSuffixes :: [String]
+directWorkerSuffixes =
+  ["$direct", "$sdirect", "$pure", "$pureRec", "$unboxed", "$jvmDirect"]
+
+-- | True for @b\<N\>$worker@ names the 'Loader' accepts: a @b@ prefix,
+-- a nonempty decimal label, and one of 'directWorkerSuffixes'.
+-- Mirrors @Loader.isDirectWorkerName@ character for character.
+isDirectWorkerName :: String -> Bool
+isDirectWorkerName name = case stripBLabel name of
+  Just rest -> any (`isWorkerSuffixOf` rest) directWorkerSuffixes
+  Nothing -> False
+  where
+    stripBLabel ('b' : digits) =
+      let (ds, rest) = span (`elem` ['0' .. '9']) digits
+      in case rest of
+        ('$' : _) | not (null ds) -> Just rest
+        _ -> Nothing
+    stripBLabel _ = Nothing
+    isWorkerSuffixOf suffix rest = rest == suffix
+
+-- | True for the Fibre-led worker descriptors the 'Loader' admits for
+-- cross-module static calls: @(Lghcjvm\/rts\/Fiber;...@. Lane detail is
+-- checked per site by 'ModuleFastPathMethods' ('isDirectDescriptor'
+-- and friends); the class-prefix rule here mirrors
+-- @Loader.isDirectWorkerRef@.
+isFiberLedDescriptor :: String -> Bool
+isFiberLedDescriptor desc = "(Lghcjvm/rts/Fiber;" `isPrefixOf` desc
+  where
+    isPrefixOf prefix text = take (length prefix) text == prefix
+
+-- | True for @(owner, name, descriptor)@ triples the 'Loader' admits
+-- as statically-bound cross-module worker calls: an @hs\/@ owner, an
+-- admitted worker name, and a Fibre-led descriptor.
+isDirectWorkerRef :: String -> String -> String -> Bool
+isDirectWorkerRef owner name desc =
+  "hs/" `isPrefixOf` owner && isDirectWorkerName name && isFiberLedDescriptor desc
+  where
+    isPrefixOf prefix text = take (length prefix) text == prefix
