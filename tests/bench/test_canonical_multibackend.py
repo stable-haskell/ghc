@@ -352,5 +352,204 @@ class ModuleQualifiedDisambiguationTests(unittest.TestCase):
             self.assertIn("ratio_target_over_native", cell)
 
 
+class CanonicalDisambiguationContractTests(unittest.TestCase):
+    """REM-P2 (P2-1..P2-3): shared disambiguation + ``-dmstg-lint``.
+
+    Pins the audit remediation in the owned Haskell sources (pure
+    source-contract guards: this suite runs with no GHC and no backend
+    execution). The rename map must live in exactly one shared module
+    (``StgMultiTargetPipeline``), resolve a single entry up front
+    (``:Main`` wrapper first, so ``:Main.main`` + ``Main.main`` /
+    ``Lib.main`` never collide), shadow lexically bound locals instead
+    of rewriting them, and link with ``-dmstg-lint`` on.
+    """
+
+    PIPELINE = ROOT / "native-hs" / "stg-to-mstg" / "StgMultiTargetPipeline.hs"
+    DRIVER = (ROOT / "native-hs" / "canonical-multibackend"
+              / "CanonicalMultibackendCompile.hs")
+    LINK = (ROOT / "native-hs" / "unified-mstg-driver"
+            / "UnifiedMultiTargetLink.hs")
+
+    @classmethod
+    def _read(cls, path: Path) -> str:
+        if not path.is_file():
+            cls.fail(f"missing owned source: {path}")
+        return path.read_text(encoding="utf-8")
+
+    def test_disambiguation_lives_in_shared_pipeline(self) -> None:
+        """P2-1: one shared implementation, imported (never copied)."""
+        pipeline = self._read(self.PIPELINE)
+        driver = self._read(self.DRIVER)
+        self.assertIn("disambiguateTopBinders", pipeline)
+        self.assertIn("countRenamed", pipeline)
+        self.assertIn("disambiguateTopBinders :: String -> [MstgModule]",
+                      pipeline)
+        self.assertIn("countRenamed :: [MstgModule] -> [MstgModule] -> Int",
+                      pipeline)
+        self.assertIn(
+            "import StgMultiTargetPipeline (countRenamed, disambiguateTopBinders)",
+            driver)
+        for local_def in ("disambiguateTopBinders ::",
+                          "buildRenameMap ::",
+                          "renameModule ::",
+                          "renameIdent ::"):
+            self.assertNotIn(local_def, driver,
+                             msg=f"driver must not define its own {local_def}")
+
+    def test_single_entry_resolution_prefers_main_wrapper(self) -> None:
+        """P2-2: one entry keeper (``:Main`` then ``Main``); every other
+        ``miName == entry`` binder is renamed, so ``:Main.main`` +
+        ``Main.main`` / ``Lib.main`` never collide."""
+        pipeline = self._read(self.PIPELINE)
+        driver = self._read(self.DRIVER)
+        main_wrapper = pipeline.index('Just ":Main"')
+        main_module = pipeline.index('Just "Main"')
+        self.assertLess(main_wrapper, main_module,
+                        msg=":Main wrapper must be preferred over Main")
+        self.assertIn("entryKeep", pipeline)
+        self.assertIn("Just ident /= entryKeep", pipeline)
+        self.assertNotIn("miName ident /= entry", driver,
+                         msg="blanket entry-name exclusion must be gone: "
+                             "every non-keeper entry binder is renamed")
+
+    def test_disambiguation_is_a_fixpoint(self) -> None:
+        """P2-1/P2-2: only colliding occurrence names are renamed, so
+        a second pass over an already-disambiguated unit renames
+        nothing (prepared modules are linked again downstream)."""
+        pipeline = self._read(self.PIPELINE)
+        self.assertIn("colliding", pipeline)
+        self.assertIn("Fixpoint", pipeline)
+
+    def test_lexical_shadowing_without_local_rewrite(self) -> None:
+        """P2-2: scopes binding locals shadow the rename map; local
+        binder definitions and con/tycon rows pass through."""
+        pipeline = self._read(self.PIPELINE)
+        self.assertIn("Map.withoutKeys", pipeline)
+        for scope in ("scopeArgs", "scopeLocal", "scopeAlt", "scopeLoop",
+                      "scopeBody"):
+            self.assertIn(scope, pipeline,
+                          msg=f"missing shadowing scope: {scope}")
+        self.assertNotIn("renameDataCon", pipeline)
+        self.assertNotIn("renameTyCon", pipeline)
+        self.assertNotIn("map renameBinder args", pipeline,
+                         msg="MClosure args are local definitions: no rewrite")
+
+    def test_complexity_and_ord_determinism(self) -> None:
+        """P2-3: ``Set`` membership, reversed ``--ghc-arg``
+        accumulation, ``Ord`` (never ``show``) ordering."""
+        pipeline = self._read(self.PIPELINE)
+        driver = self._read(self.DRIVER)
+        self.assertNotIn("comparing show", pipeline)
+        self.assertNotIn("comparing show", driver)
+        self.assertNotIn("comparing (show . fst)", pipeline)
+        self.assertNotIn("notElem", pipeline)
+        self.assertIn("Set.difference", pipeline)
+        self.assertIn("sortOn fst", pipeline)
+        self.assertNotIn("coGhcArgs opts ++ [v]", driver)
+        self.assertIn("v : coGhcArgs opts", driver)
+        self.assertIn("reverse (coGhcArgs opts)", driver)
+
+    def test_lint_on_and_shared_link_call_sites(self) -> None:
+        """P2-1: post-disambiguation link runs ``-dmstg-lint``; the
+        unified link phase disambiguates before merging."""
+        driver = self._read(self.DRIVER)
+        link = self._read(self.LINK)
+        self.assertIn("mergeForLink True (coEntry opts) disambiguated",
+                      driver)
+        self.assertNotIn("mergeForLink False", driver)
+        self.assertIn("disambiguateTopBinders (loEntry opts) mms", link)
+
+    def test_note_block_and_cross_references(self) -> None:
+        """P2-3: the contract is a mechanical ``Note`` with ``See``
+        cross-references at both call sites."""
+        pipeline = self._read(self.PIPELINE)
+        driver = self._read(self.DRIVER)
+        link = self._read(self.LINK)
+        self.assertIn("Note [Canonical Worker Disambiguation]", pipeline)
+        self.assertIn("See Note [Canonical Worker Disambiguation]", driver)
+        self.assertIn("See Note [Canonical Worker Disambiguation]", link)
+
+
+class CanonicalDisambiguationPositiveTests(unittest.TestCase):
+    """REM-P2 POSITIVE (+) leg: valid boundary/corpus acceptance.
+
+    Regression anchor: P2-2. Valid inputs must link: a single
+    ``:Main`` keeper wins the entry while ``Main.main`` / ``Lib.main``
+    are renamed away, lexically bound locals shadow the rename map
+    (``Map.withoutKeys``), and re-running disambiguation over an
+    already-disambiguated corpus unit renames nothing (fixpoint
+    idempotence at the unique-name boundary).
+    """
+
+    @classmethod
+    def _pipeline(cls) -> str:
+        return CanonicalDisambiguationContractTests._read(
+            CanonicalDisambiguationContractTests.PIPELINE)
+
+    def test_valid_boundary_single_main_keeper(self) -> None:
+        """Valid boundary (+): one ``:Main`` keeper; ``Main.main`` /
+        ``Lib.main`` never collide after pruning."""
+        pipeline = self._pipeline()
+        main_wrapper = pipeline.index('Just ":Main"')
+        main_module = pipeline.index('Just "Main"')
+        self.assertLess(main_wrapper, main_module,
+                        msg=":Main wrapper must be preferred over Main")
+        self.assertIn("entryKeep", pipeline)
+        self.assertIn("Just ident /= entryKeep", pipeline)
+        self.assertIn("Lib.main", pipeline)
+
+    def test_valid_corpus_shadowing_and_fixpoint(self) -> None:
+        """Valid corpus (+): locals shadow via ``Map.withoutKeys``;
+        unique names pass through untouched, so a second pass over the
+        corpus unit is a fixpoint (empty rename map)."""
+        pipeline = self._pipeline()
+        self.assertIn("Map.withoutKeys", pipeline)
+        self.assertIn("Unique names", pipeline)
+        self.assertIn("pass through untouched", pipeline)
+        self.assertIn("the rename map is empty", pipeline)
+
+
+class CanonicalDisambiguationNegativeTests(unittest.TestCase):
+    """REM-P2 NEGATIVE (-) leg: adversarial/malformed refusal.
+
+    Regression anchor: P2-1. Adversarial inputs must fail closed:
+    colliding top-level binders are rejected when disambiguation is
+    bypassed, and a malformed/invalid module is refused by
+    ``-dmstg-lint`` (``mergeForLink True``).
+    """
+
+    INTREE = (ROOT / "native-hs" / "intree-mstg-driver"
+              / "InTreeMstgPipeline.hs")
+
+    def test_adversarial_collision_rejected_when_disambiguation_bypassed(
+            self) -> None:
+        """Adversarial (-) binders reaching the uniqueness check are
+        rejected fail-closed instead of linking ambiguously."""
+        pipeline = CanonicalDisambiguationContractTests._read(
+            CanonicalDisambiguationContractTests.PIPELINE)
+        intree = CanonicalDisambiguationContractTests._read(self.INTREE)
+        link = CanonicalDisambiguationContractTests._read(
+            CanonicalDisambiguationContractTests.LINK)
+        self.assertIn(
+            'Left ("link: top-level name collision after pruning: "',
+            pipeline)
+        self.assertIn("checkUniqueTopNames pruned", intree)
+        self.assertIn("checkUniqueTopNames pruned", link)
+        self.assertIn("disambiguateTopBinders (loEntry opts) mms", link)
+
+    def test_malformed_module_rejected_by_dmstg_lint(self) -> None:
+        """Malformed/invalid (-) modules are refused by ``-dmstg-lint``:
+        the canonical driver links with ``mergeForLink True`` (never
+        ``False``), which runs ``lintModule`` fail-closed."""
+        driver = CanonicalDisambiguationContractTests._read(
+            CanonicalDisambiguationContractTests.DRIVER)
+        intree = CanonicalDisambiguationContractTests._read(self.INTREE)
+        self.assertIn("mergeForLink True (coEntry opts) disambiguated",
+                      driver)
+        self.assertNotIn("mergeForLink False", driver)
+        self.assertIn("case lintModule pruned of", intree)
+        self.assertIn('Left ("link lint failed: "', intree)
+
+
 if __name__ == "__main__":
     unittest.main()

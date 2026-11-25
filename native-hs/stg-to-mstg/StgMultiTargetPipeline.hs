@@ -49,10 +49,13 @@ module StgMultiTargetPipeline
   , unboxIntEntry
   , pruneDeadFromEntry
   , checkUniqueTopNames
+  , disambiguateTopBinders
+  , countRenamed
   ) where
 
 import qualified Data.ByteString as BS
-import Data.List (intercalate, nub, sort)
+import Data.Char (isAlphaNum)
+import Data.List (intercalate, nub, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import CodeAtom (ArchABI (..), linkReachable)
@@ -465,6 +468,264 @@ conIdentsOfExpr = \case
 conIdentsOfArg :: MstgArg -> Set.Set MstgIdent
 conIdentsOfArg (MVarArg _) = Set.empty
 conIdentsOfArg (MLitArg _) = Set.empty
+
+-- ---------------------------------------------------------------------------
+-- Canonical worker disambiguation
+-- ---------------------------------------------------------------------------
+
+-- Note [Canonical Worker Disambiguation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Every backend keys its symbol table by bare binder name, so two
+-- distinct top-level identities sharing one 'miName' can never link.
+-- GHC routinely emits such same-named binders: harness loop workers
+-- ('$lgo1'\/'$lgo3'), a 'go' worker repeated across modules, or the
+-- ':Main' program 'main' next to the user's 'Main.main'. Worse, two
+-- reachable same-named binders (':Main.main' calling 'Main.main', or
+-- 'Main.main' calling a helper 'Lib.main') both survive pruning and
+-- fail 'checkUniqueTopNames' with a name collision.
+--
+-- 'disambiguateTopBinders' renames every top-level value binder that
+-- does not resolve to the link entry, qualifying it by
+-- @(unit, module, unique)@ so GHC-distinct same-named binders never
+-- share the bare name:
+--
+-- * Only occurrence names claimed by two or more distinct identities
+--   are renamed (the single entry identity is resolved up front via
+--   'resolveEntryIdent': candidates sharing the entry occurrence name
+--   prefer the ':Main' module wrapper, then the 'Main' module, then
+--   module order; every *other* entry-named binder ('Main.main',
+--   'Lib.main') is renamed like any other worker, so ':Main.main' +
+--   'Main.main'\/'Lib.main' never collide after pruning). Unique names
+--   pass through untouched, which makes disambiguation a fixpoint:
+--   re-running it on an already-disambiguated unit (e.g. a prepared
+--   module linked again downstream) renames nothing.
+-- * References are rewritten by EXACT 'MstgIdent' match over the whole
+--   link unit (binders, bodies, closure free-variable rows, externals).
+--   Module-local binders carry no unit\/module and RTS\/prim externals
+--   never appear as map keys, so both are untouched; cross-module uses
+--   resolve because a use and its binder are the same 'globalId'
+--   identity. Unmapped identities pass through (fail closed downstream).
+-- * Lexical shadowing is preserved: entering a scope that binds locals
+--   ('MClosure' args, 'MLet'\/'MLetNoEscape' binds, 'MCase'
+--   scrutinee\/alt binders, the 'MTmcLoop' hole, the
+--   'MSimdCountedLoop' index) removes those exact identities from the
+--   rename map ('Map.withoutKeys'), and local binder definitions are
+--   never rewritten through the top-level map (an 'MstgOpt'-synthesized
+--   local sharing an 'MstgIdent' with a top-level binder keeps
+--   referring to the local).
+-- * Constructor\/tycon table rows ('mstgDataCons'\/'mstgTyCons') are
+--   never rewritten through the value-binder map (it only keys value
+--   binders).
+-- * Deterministic: the same input modules always produce the same
+--   output names (all orders use 'Ord MstgIdent', never 'show').
+--
+-- Callers run this BEFORE merge\/prune, so production multi-module
+-- links never see the collision: see
+-- 'UnifiedMultiTargetLink.prepareForLink' (which disambiguates every
+-- link) and the canonical Track F driver (which disambiguates before
+-- 'mergeForLink'). Entry-named binders that survive pruning still fail
+-- closed downstream, as before.
+
+-- | Rename every top-level value binder sharing its occurrence name
+-- with another distinct identity (except the resolved link entry),
+-- qualifying it by @(unit, module, unique)@. See Note [Canonical
+-- Worker Disambiguation].
+disambiguateTopBinders :: String -> [MstgModule] -> [MstgModule]
+disambiguateTopBinders entry mms =
+  map (renameModule renameMap) mms
+  where
+    renameMap = buildRenameMap entry mms
+
+-- | Count renamed top-level binders (forensics for the @renamed=@
+-- line). Set difference, $O(B \log B)$.
+countRenamed :: [MstgModule] -> [MstgModule] -> Int
+countRenamed before after =
+  sum
+    [ Set.size (Set.fromList (topIdents mm1) `Set.difference` Set.fromList (topIdents mm0))
+    | (mm0, mm1) <- zip before after
+    ]
+  where
+    topIdents mm = [binderIdent b | item <- mstgItems mm, MstgBind b _ <- bindsOfItem item]
+    bindsOfItem (MBindGroup _ binds) = binds
+    bindsOfItem _ = []
+
+-- | Build the exact-match rename map for the whole link unit. Fresh
+-- names are qualified by @(namespace, unit, module, ordinal)@; a final
+-- deterministic de-duplication pass appends @__cN@ if two distinct
+-- identities ever produce the same spelling (fail safe, never merge).
+-- See Note [Canonical Worker Disambiguation].
+buildRenameMap :: String -> [MstgModule] -> Map.Map MstgIdent MstgIdent
+buildRenameMap entry mms = Map.fromList (dedupeFresh renamed)
+  where
+    tops =
+      [ ident
+      | mm <- mms
+      , item <- mstgItems mm
+      , MstgBind binder _ <- bindsOfItem item
+      , let ident = binderIdent binder
+      ]
+    entryKeep = resolveEntryIdent entry tops
+    -- Occurrence names claimed by two or more distinct identities:
+    -- only these can break backend symbol tables. Fixpoint: on an
+    -- already-disambiguated unit every name is unique, so 'targets' is
+    -- empty and the rename map is empty.
+    colliding =
+      Set.fromList
+        [ name
+        | (name, idents) <- Map.toList groups
+        , Set.size (Set.fromList idents) > 1
+        ]
+      where
+        groups = Map.fromListWith (++) [(miName ident, [ident]) | ident <- tops]
+    targets =
+      [ ident
+      | ident <- tops
+      , miName ident `Set.member` colliding
+      , Just ident /= entryKeep
+      ]
+    bindsOfItem (MBindGroup _ binds) = binds
+    bindsOfItem _ = []
+    -- Resolve the single entry identity up front: candidates sharing
+    -- the entry occurrence name prefer the ':Main' module wrapper,
+    -- then the 'Main' module, then module order.
+    resolveEntryIdent :: String -> [MstgIdent] -> Maybe MstgIdent
+    resolveEntryIdent want idents = prefer (filter ((== want) . miName) idents)
+      where
+        prefer [] = Nothing
+        prefer cands@(fallback : _) =
+          Just $ case filter ((== Just ":Main") . miModule) cands of
+            (ident : _) -> ident
+            [] -> case filter ((== Just "Main") . miModule) cands of
+              (ident : _) -> ident
+              [] -> fallback
+    -- Stable per-identity index within its (unit, module, ns, parent,
+    -- name) group; covers ordinal-less external identities sharing one
+    -- occurrence name in a module.
+    groupKey ident =
+      (miUnit ident, miModule ident, miNamespace ident, miParent ident, miName ident)
+    ranked =
+      concatMap rankGroup groupSorted
+    groupSorted =
+      Map.elems (Map.fromListWith (++) [(groupKey ident, [ident]) | ident <- targets])
+    rankGroup idents =
+      zip (sort idents) [0 :: Int ..]
+    renamed =
+      [ (ident, ident {miName = freshName ident idx})
+      | (ident, idx) <- ranked
+      ]
+    -- Deterministic de-duplication of fresh spellings: singletons keep
+    -- their spelling; a group sharing one spelling gets @__cN@ suffixes
+    -- in old-identity order (fail safe, never merged).
+    dedupeFresh pairs = concatMap fixGroup (Map.toList bySpelling)
+      where
+        bySpelling =
+          Map.fromListWith (++)
+            [(miName new, [(old, new)]) | (old, new) <- pairs]
+        fixGroup (_, [(old, new)]) = [(old, new)]
+        fixGroup (_, olds) =
+          [ (old, new {miName = miName new ++ "__c" ++ show n})
+          | (n, (old, new)) <- zip [1 :: Int ..] (sortOn fst olds)
+          ]
+    freshName ident idx =
+      sym (miName ident) ++ "__" ++ sym (miNamespace ident)
+        ++ maybe "" (("__p" ++) . sym) (miParent ident)
+        ++ "_" ++ sym (maybe "nounit" id (miUnit ident))
+        ++ "_" ++ sym (maybe "nomod" id (miModule ident))
+        ++ "_u" ++ maybe (show idx) show (miOrdinal ident)
+    sym = map (\c -> if isAlphaNum c || c == '$' then c else '_')
+
+-- | Apply an exact-match rename map to every identity in a module:
+-- top-level binders, bodies, closure free-variable rows, and externals
+-- (so home-resolving externals still match their renamed binders).
+-- Local binder definitions and constructor\/tycon table rows pass
+-- through unchanged; scopes binding locals shadow the map. Unmapped
+-- identities pass through unchanged.
+-- See Note [Canonical Worker Disambiguation].
+renameModule :: Map.Map MstgIdent MstgIdent -> MstgModule -> MstgModule
+renameModule ren mm = mm
+  { mstgExternals = map renameExternal (mstgExternals mm)
+  , mstgItems = map renameTopItem (mstgItems mm)
+  }
+  where
+    renameTopItem (MBindGroup rec binds) = MBindGroup rec (map renameTopBind binds)
+    renameTopItem (MStringItem binder bytes) =
+      MStringItem (renameTopBinder binder) bytes
+    renameTopBinder (MstgBinder ident reps ex) = MstgBinder (renameIdent ren ident) reps ex
+    renameTopBind (MstgBind binder rhs) = MstgBind (renameTopBinder binder) (renameRhs ren rhs)
+    renameExternal (MstgExternal ident arity lambda details reps dead) =
+      MstgExternal (renameIdent ren ident) arity lambda details reps dead
+    shadow scope locals = Map.withoutKeys scope (Set.fromList locals)
+    renameArg scope (MVarArg ident) = MVarArg (renameIdent scope ident)
+    renameArg _ lit = lit
+    renameAltCon _ MDefaultAlt = MDefaultAlt
+    renameAltCon scope (MDataAlt con) = MDataAlt (renameIdent scope con)
+    renameAltCon _ (MLitAlt lit) = MLitAlt lit
+    renameAltType _ MPolyAlt = MPolyAlt
+    renameAltType _ (MMultiAlt n) = MMultiAlt n
+    renameAltType scope (MAlgAlt con) = MAlgAlt (renameIdent scope con)
+    renameAltType _ (MPrimAlt rep) = MPrimAlt rep
+    renameAlt scope (MstgAlt con binders body) =
+      MstgAlt (renameAltCon scope con) binders (renameExpr scopeBody body)
+      where
+        scopeBody = shadow scope (map binderIdent binders)
+    renameLocalBinds scope binds =
+      let scopeLocal = shadow scope [binderIdent b | MstgBind b _ <- binds]
+      in (scopeLocal, [MstgBind b (renameRhs scopeLocal rhs) | MstgBind b rhs <- binds])
+    renameRhs scope (MClosure upd ccs free args body reps dd) =
+      MClosure upd ccs (map (renameIdent scope) free) args (renameExpr scopeArgs body) reps dd
+      where
+        scopeArgs = shadow scope (map binderIdent args)
+    renameRhs scope (MConRhs tag con args layout) =
+      MConRhs tag (renameIdent scope con) (map (renameArg scope) args) layout
+    renameRhs scope (MThunk body) = MThunk (renameExpr scope body)
+    renameRhs scope (MSingleEntry body) = MSingleEntry (renameExpr scope body)
+    renameRhs scope (MSelector n con scrut) = MSelector n (renameIdent scope con) (renameArg scope scrut)
+    renameExpr scope expr = case expr of
+      MApp fun args -> MApp (renameIdent scope fun) (map (renameArg scope) args)
+      MVar ident -> MVar (renameIdent scope ident)
+      MLit lit -> MLit lit
+      MCon con args -> MCon (renameIdent scope con) (map (renameArg scope) args)
+      MOp op args reps tycon -> MOp op (map (renameArg scope) args) reps (fmap (renameIdent scope) tycon)
+      MCase scrut binder ty alts ->
+        MCase (renameExpr scope scrut) binder (renameAltType scope ty) (map (renameAlt scopeAlt) alts)
+        where
+          scopeAlt = shadow scope (binderIdent binder : [ident | MstgAlt _ bs _ <- alts, ident <- map binderIdent bs])
+      MLet rec binds body ->
+        MLet rec binds' (renameExpr scopeLocal body)
+        where
+          (scopeLocal, binds') = renameLocalBinds scope binds
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec binds' (renameExpr scopeLocal body)
+        where
+          (scopeLocal, binds') = renameLocalBinds scope binds
+      MTick name body -> MTick name (renameExpr scope body)
+      MDirectCall fun args reps -> MDirectCall (renameIdent scope fun) (map (renameArg scope) args) reps
+      MPureRecCall fun args depth reps ->
+        MPureRecCall (renameIdent scope fun) (map (renameArg scope) args) depth reps
+      MUnboxedReturn con args -> MUnboxedReturn (renameIdent scope con) (map (renameArg scope) args)
+      MAllocCon pub con args -> MAllocCon pub (renameIdent scope con) (map (renameArg scope) args)
+      MAllocSelector n con scrut -> MAllocSelector n (renameIdent scope con) (renameArg scope scrut)
+      MSpeculativeEval n fast slow ->
+        MSpeculativeEval n (renameExpr scope fast) (renameExpr scope slow)
+      MRegionVirtualCon con args -> MRegionVirtualCon (renameIdent scope con) (map (renameArg scope) args)
+      MTmcLoop hole input nil cons fun tl ->
+        MTmcLoop hole (renameArg scope input) (renameExpr scopeLoop nil)
+          (renameIdent scopeLoop cons) (renameIdent scopeLoop fun) (renameIdent scopeLoop tl)
+        where
+          scopeLoop = shadow scope [binderIdent hole]
+      MManagedSlice owner off len ->
+        MManagedSlice (renameArg scope owner) (renameArg scope off) (renameArg scope len)
+      MSimdCountedLoop n idx bound body ->
+        MSimdCountedLoop n idx (renameArg scope bound) (renameExpr scopeBody body)
+        where
+          scopeBody = shadow scope [binderIdent idx]
+      MMakeHaskellWeak key val fin ->
+        MMakeHaskellWeak (renameArg scope key) (renameArg scope val) (fmap (renameArg scope) fin)
+      MChargeBytes n body -> MChargeBytes n (renameExpr scope body)
+
+-- | Exact-match rename of one identity (unmapped passes through).
+renameIdent :: Map.Map MstgIdent MstgIdent -> MstgIdent -> MstgIdent
+renameIdent ren ident = Map.findWithDefault ident ident ren
 
 -- ---------------------------------------------------------------------------
 -- Full pipeline: link, prune, lint, optimize, emit, verify

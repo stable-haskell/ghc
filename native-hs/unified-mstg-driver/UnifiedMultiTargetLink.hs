@@ -53,6 +53,7 @@ import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
 import MstgToWasmGc (compileModule)
 import StgMultiTargetPipeline
   ( checkUniqueTopNames
+  , disambiguateTopBinders
   , mergeMstgModules
   , normalizeAltOrder
   , pruneDeadFromEntry
@@ -203,13 +204,15 @@ resolveWasmEntry want mm = case filter ((== want) . miName) closures of
 -- Link front end: merge, normalize, unbox, prune, uniqueness
 -- ---------------------------------------------------------------------------
 
--- | Prepare linked modules for emission: merge (first module keeps its
--- identity rows), default-last alternative order, boxed-@Int@ entry
--- unboxing, entry-reachable pruning, top-level uniqueness, and a final
--- lint. Fails closed with the offending stage named.
+-- | Prepare linked modules for emission: module-qualified worker
+-- disambiguation, merge (first module keeps its identity rows),
+-- default-last alternative order, boxed-@Int@ entry unboxing,
+-- entry-reachable pruning, top-level uniqueness, and a final lint.
+-- See Note [Canonical Worker Disambiguation] in
+-- 'StgMultiTargetPipeline'. Fails closed with the offending stage named.
 prepareForLink :: LinkOptions -> [MstgModule] -> Either String MstgModule
 prepareForLink opts mms = do
-  merged <- mergeMstgModules mms
+  merged <- mergeMstgModules (disambiguateTopBinders (loEntry opts) mms)
   let unboxed = unboxIntEntry (loEntry opts) (normalizeAltOrder merged)
   pruned <- pruneDeadFromEntry (loEntry opts) unboxed
   _ <- checkUniqueTopNames pruned
