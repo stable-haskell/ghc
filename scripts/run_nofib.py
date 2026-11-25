@@ -3310,18 +3310,23 @@ def run_benchmark(
         """Run both sides under primary + alternate argv; canary verdict.
 
         Re-executes the already-compiled native binary and JVM program
-        under the campaign's primary ``prog_args`` and the alternate
-        numeric argv (identical program argv on both sides; only the
-        launcher prefix differs), then checks JVM/native agreement plus
-        seed-sensitivity via :func:`verify_two_seed_canary`. Never
-        raises (any failure fails closed to False).
+        under the campaign's primary combined ``[*args, *prog_args]``
+        CLI argv and the alternate numeric argv (identical program argv
+        on both sides; only the launcher prefix differs), then checks
+        JVM/native agreement plus seed-sensitivity via
+        :func:`verify_two_seed_canary`. Never raises (any failure fails
+        closed to False).
         """
         primary = [str(token) for token in primary_args]
         alternate = [str(token) for token in alternate_argv]
         seed_argvs = [primary, alternate]
 
         def _launch(side: str, suffix: list[str]) -> bytes | None:
-            tail = [*args, *suffix]
+            # ``primary_args``/``alternate_argv`` already carry the full
+            # combined ``[*args, *prog_args]`` CLI vector, so the launch
+            # tail is exactly the seed argv (never ``[*args, *seed_argv]``,
+            # which would duplicate ``args``).
+            tail = list(suffix)
             try:
                 if side == "native":
                     if native_readable_list is None:
@@ -3441,11 +3446,15 @@ def run_benchmark(
     # INV-TEST-004: genuine 2-seed canary on one compiled NoFib program.
     # The campaign shares one ``canary_state`` holder: the first
     # verdict-ok benchmark with purely numeric CLI args and no stdin
-    # runs both sides once more under an alternate argv (bumped last
-    # numeric arg, e.g. ``tak`` ``["6", "4", "2"]`` vs ``["6", "4",
-    # "3"]``) and must agree with native on BOTH seeds while outputs
-    # differ across seeds. Later benchmarks retry only until one
-    # passes; with no eligible benchmark the claim stays False
+    # runs both sides once more under an alternate argv (decremented
+    # last numeric arg, e.g. ``tak`` ``["27", "16", "8"]`` vs ``["27",
+    # "16", "7"]``) and must agree with native on BOTH seeds while
+    # outputs differ across seeds. The seed argv is the combined
+    # ``[*args, *prog_args]`` CLI vector (``args`` from
+    # ``FAST_OPTS``/``NORM_OPTS``/``SLOW_OPTS``, which carries the
+    # numeric workload for ``tak``/``bernouilli``/``rfib`` while
+    # ``PROG_ARGS`` is ``[]`` there). Later benchmarks retry only until
+    # one passes; with no eligible benchmark the claim stays False
     # (fail-closed).
     record["seeded_canary"] = {
         "eligible": False, "passed": False,
@@ -3453,16 +3462,18 @@ def run_benchmark(
     }
     if (canary_state is not None and not canary_state.get("passed")
             and record.get("ok") is True and staged_stdin is None):
-        alternate = _canary_alternate_args(prog_args)
+        effective_cli_args = [*args, *prog_args]
+        alternate = _canary_alternate_args(effective_cli_args)
         if alternate is not None:
             record["seeded_canary"] = {
                 "eligible": True, "passed": False,
                 "note": "canary attempted",
-                "primary_argv": [str(token) for token in prog_args],
+                "primary_argv": [str(token) for token in effective_cli_args],
                 "alternate_argv": list(alternate),
             }
             try:
-                passed = _run_nofib_seed_canary(prog_args, alternate)
+                passed = _run_nofib_seed_canary(
+                    effective_cli_args, alternate)
             except Exception:  # noqa: BLE001 - canary never fails a record
                 passed = False
             record["seeded_canary"]["passed"] = bool(passed)
@@ -3689,11 +3700,15 @@ def _canary_alternate_args(prog_args: Sequence[str]) -> list[str] | None:
     """Alternate numeric argv for the 2-seed canary, else None.
 
     Only purely numeric CLI programs qualify (e.g. ``tak`` with
-    ``["6", "4", "2"]`` -> ``["6", "4", "3"]``, ``rfib`` with ``["10"]``
-    -> ``["11"]``): bumping the last argument keeps the workload in the
-    same complexity class while (for genuine programs) changing stdout.
-    Non-numeric, empty, or stdin-driven argv yield None (ineligible) so
-    the canary never invents meaningless inputs.
+    ``["27", "16", "8"]`` -> ``["27", "16", "7"]``, ``bernouilli`` with
+    ``["220"]`` -> ``["219"]``): decrementing the last argument keeps the
+    workload in the same complexity class while running strictly cheaper
+    than the primary seed (so the alternate canary never risks an
+    exponential blowup or a ``slow``/``norm`` timeout), and (for genuine
+    programs) changes stdout. A trailing ``1`` (or any value ``<= 1``)
+    increments instead (``["1"]`` -> ``["2"]``) since ``0`` may be
+    degenerate. Non-numeric, empty, or stdin-driven argv yield None
+    (ineligible) so the canary never invents meaningless inputs.
     """
     try:
         tokens = [str(token) for token in prog_args]
@@ -3710,7 +3725,10 @@ def _canary_alternate_args(prog_args: Sequence[str]) -> list[str] | None:
         except ValueError:
             return None
     alternate = [str(value) for value in values]
-    alternate[-1] = str(values[-1] + 1)
+    if values[-1] > 1:
+        alternate[-1] = str(values[-1] - 1)
+    else:
+        alternate[-1] = str(values[-1] + 1)
     if alternate == tokens:
         return None
     return alternate

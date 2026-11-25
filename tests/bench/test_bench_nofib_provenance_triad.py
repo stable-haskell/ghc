@@ -194,10 +194,13 @@ class PositiveCanaryTests(unittest.TestCase):
             _map_runner({("--seed=1",): b"out seed=1\n",
                          ("--seed=2",): b"out seed=2\n"}),
             [["--seed=1"], ["--seed=2"]]))
-        # Numeric alternate-arg derivation (tak / rfib boundary shapes).
+        # Numeric alternate-arg derivation (tak / rfib boundary shapes):
+        # the alternate seed decrements the last value so the canary
+        # runs strictly cheaper than the primary seed (``2 -> 1``,
+        # ``10 -> 9``); a trailing ``<= 1`` increments instead.
         self.assertEqual(nofib._canary_alternate_args(["6", "4", "2"]),
-                         ["6", "4", "3"])
-        self.assertEqual(nofib._canary_alternate_args(["10"]), ["11"])
+                         ["6", "4", "1"])
+        self.assertEqual(nofib._canary_alternate_args(["10"]), ["9"])
         self.assertEqual(nofib._canary_alternate_args(["-3"]), ["-2"])
 
     def test_canonical_hashes_match_dashboard_across_variants(self) -> None:
@@ -427,6 +430,133 @@ class NegativeRefusalTests(unittest.TestCase):
                 {"provenance": exp_prov, "results": [ok_record]})
             with self.assertRaises(reeval.ReevalRefused):
                 reeval.check_nofib_provenance(drift_base, drift_exp)
+
+
+class CanarySpeedArgsTriadTests(unittest.TestCase):
+    """INV-QUAL-007 triad for the canary ``[*args, *prog_args]`` fix.
+
+    Defect: the NoFib 2-seed canary passed ``prog_args`` (``PROG_ARGS``,
+    ``[]`` for ``tak``/``bernouilli``/``rfib``) to
+    ``_canary_alternate_args`` instead of the combined runtime CLI argv
+    ``[*args, *prog_args]`` (``args`` from ``FAST_OPTS``/``NORM_OPTS``/
+    ``SLOW_OPTS``), so ``_canary_alternate_args([])`` returned ``None``
+    and real benchmark runs reported ``seeded_canary_passed: False``.
+    The fix derives ``effective_cli_args = [*args, *prog_args]`` for
+    both the alternate derivation and the seed launch (whose tail is
+    exactly the seed argv -- never ``[*args, *seed_argv]``), and the
+    alternate seed decrements the trailing value so it runs strictly
+    cheaper than the primary seed.
+    """
+
+    def _wiring_source(self) -> str:
+        return (ROOT / "scripts" / "run_nofib.py").read_text(
+            encoding="utf-8")
+
+    def test_regression_speed_args_form_the_canary_seed(self) -> None:
+        # regression leg: the exact pre-fix failure shape. Upstream
+        # ``imaginary/tak``-style records carry the numeric workload in
+        # ``FAST_OPTS``/``NORM_OPTS`` (``args``) with ``PROG_ARGS`` empty.
+        _mode, args = nofib.resolve_speed_args(
+            {"fast_opts": ["18", "12", "6"]}, "fast")
+        prog_args, _rts = nofib.split_rts_args([])
+        self.assertEqual(args, ["18", "12", "6"])
+        self.assertEqual(prog_args, [])
+        # Old buggy call: ``prog_args`` alone -> ineligible (the defect:
+        # eligible False, canary never attempted on real NoFib runs).
+        self.assertIsNone(nofib._canary_alternate_args(prog_args))
+        # Fixed call: the combined CLI vector is eligible and passes.
+        effective_cli_args = [*args, *prog_args]
+        alternate = nofib._canary_alternate_args(effective_cli_args)
+        self.assertEqual(effective_cli_args, ["18", "12", "6"])
+        self.assertEqual(alternate, ["18", "12", "5"])
+        seen: list[list[str]] = []
+
+        def _recording_runner(mapping: dict[tuple[str, ...], bytes]):
+            def run(suffix: list[str]) -> bytes | None:
+                seen.append(list(suffix))
+                return mapping.get(tuple(suffix))
+            return run
+
+        primary_out = b"tak result 775\n"
+        alternate_out = b"tak result 620\n"
+        mapping = {tuple(effective_cli_args): primary_out,
+                   tuple(alternate): alternate_out}
+        self.assertTrue(nofib.verify_two_seed_canary(
+            _recording_runner(mapping), _recording_runner(dict(mapping)),
+            [effective_cli_args, alternate]))
+        # Exact single tail argv: each launch saw exactly the seed argv
+        # once -- no duplicated ``args`` prefix.
+        self.assertEqual(seen, [effective_cli_args, alternate,
+                                effective_cli_args, alternate])
+        for tail in seen:
+            self.assertNotEqual(tail, [*effective_cli_args,
+                                      *effective_cli_args])
+        # Wiring guard: the driver derives the combined vector and the
+        # seed launch uses the seed argv verbatim.
+        source = self._wiring_source()
+        self.assertIn("effective_cli_args = [*args, *prog_args]", source)
+        self.assertIn(
+            "_canary_alternate_args(effective_cli_args)", source)
+        self.assertIn("tail = list(suffix)", source)
+        self.assertNotIn("_canary_alternate_args(prog_args)", source)
+        self.assertNotIn("tail = [*args, *suffix]", source)
+
+    def test_positive_combined_and_boundary_seeds_pass(self) -> None:
+        # positive (+) leg: valid general inputs (``args`` and
+        # ``prog_args`` both non-empty) and boundary shapes
+        # (``values[-1] == 1`` increments, ``values[-1] > 1``
+        # decrements) yield agreeing, seed-sensitive 2-seed canaries.
+        cases = [
+            # ``args`` + ``prog_args`` both non-empty.
+            (["27", "16"], ["8"], ["27", "16", "7"]),
+            # bernouilli-style single value decrements (cheaper seed).
+            (["220"], [], ["219"]),
+            # Trailing ``1`` increments (``0`` may be degenerate).
+            (["5", "1"], [], ["5", "2"]),
+        ]
+        for args, prog_args, expected in cases:
+            with self.subTest(args=args, prog_args=prog_args):
+                effective = [*args, *prog_args]
+                alternate = nofib._canary_alternate_args(effective)
+                self.assertEqual(alternate, expected)
+                primary_out = ("out %s\n" % " ".join(effective)).encode()
+                alternate_out = ("out %s\n" % " ".join(
+                    alternate)).encode()
+                self.assertNotEqual(primary_out, alternate_out)
+                mapping = {tuple(effective): primary_out,
+                           tuple(alternate): alternate_out}
+                self.assertTrue(nofib.verify_two_seed_canary(
+                    _map_runner(mapping),
+                    _map_runner(dict(mapping)),
+                    [effective, alternate]))
+
+    def test_negative_ineligible_shapes_fail_closed(self) -> None:
+        # negative (-) leg: corrupt, missing, or meaningless seed inputs
+        # fail closed (``seeded_canary_passed: False``) deterministically.
+        # Empty ``args == []`` with empty ``prog_args == []``.
+        self.assertIsNone(nofib._canary_alternate_args([]))
+        self.assertIsNone(nofib._canary_alternate_args([*[], *[]]))
+        # Non-numeric flags / filenames (``maillist``-style data paths).
+        for bad in (["runtime_files/8000.1"], ["--foo"],
+                    ["10", "fast"], ["1.5"], ["0x10"]):
+            self.assertIsNone(nofib._canary_alternate_args(bad), msg=bad)
+        # Constant-output fake binaries (prebaked stdout) fail closed
+        # even on an otherwise eligible numeric seed pair.
+        effective = ["18", "12", "6"]
+        alternate = ["18", "12", "5"]
+        self.assertIsNotNone(alternate)
+        assert alternate is not None
+        constant = {tuple(effective): b"prebaked\n",
+                    tuple(alternate): b"prebaked\n"}
+        self.assertFalse(nofib.verify_two_seed_canary(
+            _map_runner(constant), _map_runner(dict(constant)),
+            [effective, alternate]))
+        # Stdin-driven benchmarks are never canary-eligible: the driver
+        # gates the canary on ``staged_stdin is None`` (a benchmark that
+        # reads its workload from stdin has no meaningful numeric argv
+        # to perturb), so a staged-stdin record stays fail-closed.
+        source = self._wiring_source()
+        self.assertIn("staged_stdin is None", source)
 
 
 if __name__ == "__main__":
