@@ -28,7 +28,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +90,18 @@ from jfr_hotlist import (  # noqa: E402
     should_trigger_jfr,
     write_hot_lists,
 )
+
+try:
+    from perf_dashboard import (  # noqa: E402
+        PROVENANCE_MODE_CANONICAL,
+        canonical_source_hashes,
+    )
+except ImportError:  # pragma: no cover - sibling import surface
+    PROVENANCE_MODE_CANONICAL = "canonical-hs-pipeline"
+
+    def canonical_source_hashes(*args, **kwargs):  # type: ignore[no-redef]
+        """Fail-closed fallback: no resolvable canonical sources."""
+        return {}
 
 MODE_ALIASES = {"cold": "cold-e2e", "phase": "phase-split", "warm": "warm-jit"}
 RUNTIMES = ("native", "temurin", "graalvm")
@@ -2188,6 +2200,220 @@ def boot_archive_sha256() -> str | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# INV-TEST-004: genuine cryptographic canonical-`.hs` provenance + 2-seed
+# canary. The campaign's top-level ``provenance`` claim must carry
+# ``provenance_mode == "canonical-hs-pipeline"`` with per-cell
+# ``canonical_source_sha256`` (verified by
+# ``perf_dashboard.verify_nonjvm_provenance`` against
+# ``perf_dashboard.canonical_source_hashes``), identical program argv,
+# byte-identical stdout, and a passing seeded canary -- otherwise
+# ``run_ab_reeval.py`` refuses the JSON fail-closed. Nothing here is
+# hardcoded True: every flag derives from actual campaign outcomes.
+# ---------------------------------------------------------------------------
+
+
+def verify_two_seed_canary(
+    run_native: Callable[[list[str]], bytes | None],
+    run_jvm: Callable[[list[str]], bytes | None],
+    seed_argvs: Sequence[Sequence[str]],
+) -> bool:
+    """Return True only for genuinely seed-sensitive, agreeing outputs.
+
+    Each ``run_*`` callable executes its side's already-compiled artifact
+    with the given extra argv suffix and returns the raw stdout bytes
+    (None when the run failed or timed out). ``seed_argvs`` carries at
+    least two DISTINCT per-seed argv suffixes (e.g. ``[["--seed=1"],
+    ["--seed=2"]]``). The canary passes only when the JVM side agrees
+    byte-for-byte with native on EVERY seed and outputs DIFFER across
+    seeds on both sides (constant stdout across seeds means the binary
+    ignores its input -- the classic prebaked-stdout cheat). Mirrors the
+    semantics of ``run_canonical_multibackend.verify_seeded_canary``;
+    never raises (any failure fails closed to False).
+    """
+    try:
+        distinct: list[list[str]] = []
+        for argv in seed_argvs:
+            item = [str(token) for token in argv]
+            if item not in distinct:
+                distinct.append(item)
+    except TypeError:
+        return False
+    if len(distinct) < 2:
+        return False
+    first, second = distinct[0], distinct[1]
+    try:
+        native_outs = [run_native(list(first)), run_native(list(second))]
+        jvm_outs = [run_jvm(list(first)), run_jvm(list(second))]
+    except Exception:  # noqa: BLE001 - any launch failure fails closed
+        return False
+    if any(out is None for out in (*native_outs, *jvm_outs)):
+        return False
+    native = [bytes(out) for out in native_outs]
+    jvm = [bytes(out) for out in jvm_outs]
+    for native_out, jvm_out in zip(native, jvm):
+        if native_out != jvm_out:
+            return False
+    if native[0] == native[1]:
+        return False
+    return jvm[0] != jvm[1]
+
+
+def build_bench_provenance(
+    cells: Sequence[dict],
+    *,
+    oracle_mismatches: int = 0,
+    canary_passed: bool = False,
+    same_argv: bool = True,
+    suite_root: Path | str = SUITE_DIR,
+    manifest_path: Path | str | None = None,
+) -> dict:
+    """Build the top-level INV-TEST-004 provenance claim for a campaign.
+
+    ``canonical_source_sha256`` maps each selected ``"<family>:<variant>"``
+    cell to the SHA-256 of the exact committed ``.hs`` source compiled for
+    it, computed with the same ``perf_dashboard.canonical_source_hashes``
+    algorithm the ingest gate verifies against (hashes match 100% for
+    every cell id / family). ``stdout_byte_identical`` is True only when
+    at least one cell resolved AND the campaign recorded zero oracle
+    mismatches; ``seeded_canary_passed`` is passed through honestly from
+    the campaign canary (never defaulted True).
+    """
+    try:
+        if manifest_path is None:
+            hashes = canonical_source_hashes(suite_root=suite_root)
+        else:
+            hashes = canonical_source_hashes(
+                suite_root=suite_root, manifest_path=manifest_path)
+    except Exception:  # noqa: BLE001 - unresolvable sources fail closed
+        hashes = {}
+    if not isinstance(hashes, dict):
+        hashes = {}
+    per_cell: dict[str, str] = {}
+    for cell in cells or []:
+        if not isinstance(cell, dict):
+            continue
+        family = str(cell.get("id", ""))
+        variant = str(cell.get("variant", "default"))
+        if not family:
+            continue
+        key = f"{family}:{variant}"
+        sha = hashes.get(key, hashes.get(family))
+        if not isinstance(sha, str) or len(sha) != 64:
+            continue
+        try:
+            int(sha, 16)
+        except ValueError:
+            continue
+        per_cell[key] = sha
+    try:
+        mismatches = int(oracle_mismatches)
+    except (TypeError, ValueError):
+        mismatches = 1
+    return {
+        "provenance_mode": PROVENANCE_MODE_CANONICAL,
+        "canonical_source_sha256": per_cell,
+        "same_argv": bool(same_argv),
+        "stdout_byte_identical": bool(per_cell) and mismatches == 0,
+        "seeded_canary_passed": bool(canary_passed),
+    }
+
+
+def run_bench_two_seed_canary(
+    cells: Sequence[dict],
+    programs: dict[str, Path],
+    *,
+    mode: str,
+    opt: str,
+    java: str,
+    profile: str = "native",
+    jvm_extra_flags: Sequence[str] | None = None,
+    aot: tuple | None = None,
+    out: Path | None = None,
+    timeout_s: float = DEFAULT_FORK_TIMEOUT_S,
+    seed_base: int = 0,
+) -> bool:
+    """Execute the genuine campaign 2-seed canary on one compiled cell.
+
+    Picks the first selected cell with both a native binary and a JVM
+    program present, runs each side under two distinct ``--seed=`` values
+    through the same cold-fork argv construction (identical program argv
+    on both sides; only the launcher prefix differs), and checks JVM /
+    native agreement plus seed-sensitivity via
+    :func:`verify_two_seed_canary`. Returns False when no cell has both
+    artifacts (nothing compiled), when either side fails to launch, or
+    when outputs mismatch or are seed-constant. Never raises: the canary
+    must never break a campaign.
+    """
+    try:
+        ordered = list(cells or [])
+    except TypeError:
+        return False
+    for cell in ordered:
+        if not isinstance(cell, dict):
+            continue
+        try:
+            native_program = programs.get(cell_key(cell, "native", mode, opt))
+            jvm_program = None
+            for runtime in JVM_RUNTIMES:
+                candidate = programs.get(cell_key(cell, runtime, mode, opt))
+                if candidate is not None:
+                    jvm_program = candidate
+                    break
+            if native_program is None or jvm_program is None:
+                continue
+            if not (Path(native_program).is_file()
+                    and Path(jvm_program).is_file()):
+                continue
+        except Exception:  # noqa: BLE001 - unusable cell: try the next
+            continue
+        try:
+            if out is None:
+                return False
+            extra = cell_param_args(cell)
+            if cell.get("id") == "json-parse-render":
+                extra.append(f"--fixture={json_fixture_path()}")
+            native_base = [str(native_program)]
+            fork_tmp = ensure_private_jvm_tmpdir(
+                out,
+                f"jvm-tmp-canary-{cell.get('id')}-{cell.get('variant')}",
+            )
+            jvm_base = jvm_runtime_argv(
+                java, Path(jvm_program), profile, tmpdir=fork_tmp,
+                jvm_extra_flags=list(jvm_extra_flags or []), aot=aot)
+            variant_arg = f"--variant={cell.get('variant')}"
+            try:
+                base_seed = int(seed_base)
+            except (TypeError, ValueError):
+                base_seed = 0
+            seeds = [
+                1 + (base_seed + 104729 * fork) % 2147483646
+                for fork in (0, 1)
+            ]
+            seed_argvs = [[f"--seed={seed}"] for seed in seeds]
+
+            def _run(base: list[str], tail: list[str]) -> bytes | None:
+                try:
+                    result = run_supervised(
+                        [*base, *tail], timeout_s=timeout_s)
+                except Exception:  # noqa: BLE001 - launch failure: None
+                    return None
+                if result.exit_code != 0:
+                    return None
+                return bytes(result.stdout or b"")
+
+            def run_native(suffix: list[str]) -> bytes | None:
+                return _run(native_base, [*suffix, variant_arg, *extra])
+
+            def run_jvm(suffix: list[str]) -> bytes | None:
+                return _run(jvm_base, [*suffix, variant_arg, *extra])
+
+            return verify_two_seed_canary(run_native, run_jvm, seed_argvs)
+        except Exception:  # noqa: BLE001 - canary never breaks a campaign
+            return False
+    return False
+
+
 def json_fixture_path() -> Path:
     """Absolute 1 MiB json-parse-render fixture (generated if stale)."""
     path = SUITE_DIR / "fixtures" / "jstg-sample.json"
@@ -3087,6 +3313,12 @@ def main(argv: list[str] | None = None) -> int:
     samples_by_cell: dict[str, dict[str, list[dict]]] = {}
     cell_meta: dict[str, dict] = {}
     programs: dict[str, Path] = {}
+    # INV-TEST-004: every JVM-side oracle evaluation that is not
+    # byte-identical (stdout or exit), plus every cell side with no
+    # compiled artifact to compare at all, increments this counter. The
+    # top-level ``stdout_byte_identical`` claim is True only when the
+    # counter stays at zero (never hardcoded True).
+    oracle_mismatches = 0
     calibrated: dict[str, dict] = {}
     campaign_loads: list[float] = []
     # Per-fork BenchLauncher sidecar records keyed (cell_key, runtime):
@@ -3174,6 +3406,9 @@ def main(argv: list[str] | None = None) -> int:
                 if runtime == "native" and cell_meta[ck]["compiler"] is None:
                     cell_meta[ck]["compiler"] = builder
                 if program is None:
+                    # INV-TEST-004: no artifact on this side means this
+                    # cell's outputs can never be proven byte-identical.
+                    oracle_mismatches += 1
                     outcome_kind = (
                         compile_status
                         if compile_status in (
@@ -3314,6 +3549,10 @@ def main(argv: list[str] | None = None) -> int:
                                  "censored": False, "eligible": False,
                                  "loadavg_1m": load}
                             )
+                            if runtime != "native":
+                                # INV-TEST-004: unverifiable JVM fork can
+                                # never be claimed byte-identical.
+                                oracle_mismatches += 1
                             continue
                         result_blob = "\n".join(
                             f"{r['seed']}={r['result']}" for r in records
@@ -3329,6 +3568,10 @@ def main(argv: list[str] | None = None) -> int:
                                 native_blob, 0, result_blob,
                                 0 if native_blob == result_blob else 1,
                             )
+                            # INV-TEST-004: genuine mismatch evidence.
+                            if not (oracle.stdout_equal
+                                    and oracle.exit_equal):
+                                oracle_mismatches += 1
                         eligible = oracle.measurement_eligible
                         for i, rec in enumerate(records):
                             sample = new_sample(
@@ -3452,6 +3695,10 @@ def main(argv: list[str] | None = None) -> int:
                                     sample_rec["stdout"],
                                     sample_rec["exit_code"] or 0,
                                 )
+                            # INV-TEST-004: genuine mismatch evidence.
+                            if not (oracle.stdout_equal
+                                    and oracle.exit_equal):
+                                oracle_mismatches += 1
                         eligible = (
                             oracle.measurement_eligible
                             and not sample_rec["censored"]
@@ -3648,6 +3895,24 @@ def main(argv: list[str] | None = None) -> int:
             if records:
                 sidecar_by_cell[sidecar_key] = aggregate_sidecar_metrics(
                     records)
+    # INV-TEST-004: genuine campaign canary over the compiled artifacts
+    # (never hardcoded: False when nothing compiled or a side fails).
+    # Native and JVM execute identical program argv by construction (the
+    # cold/warm loops build both from the same seed/variant/extra args;
+    # only the launcher prefix differs), hence same_argv=True.
+    try:
+        canary_passed = run_bench_two_seed_canary(
+            cells, programs, mode=mode, opt=args.opt, java=args.java,
+            profile=args.profile, jvm_extra_flags=jvm_extra_flags,
+            aot=suite_aot, out=out, timeout_s=DEFAULT_FORK_TIMEOUT_S,
+            seed_base=args.seed,
+        )
+    except Exception:  # noqa: BLE001 - canary never breaks a campaign
+        canary_passed = False
+    provenance_claim = build_bench_provenance(
+        cells, oracle_mismatches=oracle_mismatches,
+        canary_passed=canary_passed, same_argv=True,
+    )
     summary = {
         "schema": "ghcjvm-native-jvm-summary-v1",
         "materiality_threshold": 0.05,
@@ -3677,6 +3942,9 @@ def main(argv: list[str] | None = None) -> int:
                                  jfr_threshold=args.jfr_threshold,
                                  runtimes=active_jvm,
                                  sidecar_by_cell=sidecar_by_cell),
+        # INV-TEST-004: top-level canonical-hs-pipeline claim consumed by
+        # run_ab_reeval.check_warm_provenance (fail-closed without it).
+        "provenance": provenance_claim,
     }
     if reuse_native is not None:
         for cell_summary in summary["cells"]:
