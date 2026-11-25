@@ -35,13 +35,13 @@
     ]
   },
   "summary": {
-    "total": 381,
+    "total": 382,
     "keep-user": 46,
-    "keep-diagnostic": 70,
+    "keep-diagnostic": 71,
     "retire-commit-default": 52,
     "retire-dead": 213,
     "sysprop": 105,
-    "env": 262,
+    "env": 263,
     "compiler-flag": 14
   },
   "flags": [
@@ -3274,7 +3274,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 156,
+          "line": 161,
           "role": "mention",
           "detail": "mention"
         }
@@ -3884,7 +3884,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6424,
+          "line": 6431,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3918,7 +3918,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6424,
+          "line": 6431,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -3946,7 +3946,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6424,
+          "line": 6431,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -5350,97 +5350,97 @@
         },
         {
           "file": "Makefile",
-          "line": 5934,
+          "line": 5941,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5943,
+          "line": 5950,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5971,
+          "line": 5978,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5990,
+          "line": 5997,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6005,
+          "line": 6012,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6392,
+          "line": 6399,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6400,
+          "line": 6407,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6408,
+          "line": 6415,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6416,
+          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6432,
+          "line": 6439,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6440,
+          "line": 6447,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6448,
+          "line": 6455,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6456,
+          "line": 6463,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6464,
+          "line": 6471,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6472,
+          "line": 6479,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6480,
+          "line": 6487,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -6510,13 +6510,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4182,
+          "line": 4197,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4192,
+          "line": 4207,
           "role": "mention",
           "detail": "mention"
         },
@@ -7081,6 +7081,46 @@
         {
           "file": "scripts/jvm_unknown_java25_ghc.py",
           "line": 38,
+          "role": "mention",
+          "detail": "mention"
+        }
+      ]
+    },
+    {
+      "name": "GHC_JVM_INNER_TIMER_STDERR",
+      "kind": "env",
+      "bucket": "keep-diagnostic",
+      "rationale": "CI/harness orchestration plumbing that load-bearing workflows depend on (not a user contract; revisit if the workflow retires).",
+      "default": "unset",
+      "production_reads": 1,
+      "production_mentions": 3,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/JarMain.java:102",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
+          "line": 102,
+          "role": "read",
+          "detail": "get"
+        },
+        {
+          "file": "scripts/jvm_sandbox.py",
+          "line": 171,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/jvm_sandbox.py",
+          "line": 175,
+          "role": "mention",
+          "detail": "mention"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 3281,
           "role": "mention",
           "detail": "mention"
         }
@@ -7990,7 +8030,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6803,
+          "line": 6810,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8024,7 +8064,7 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6803,
+          "line": 6810,
           "role": "mention",
           "detail": "shell-ref"
         },
@@ -8732,43 +8772,43 @@
         },
         {
           "file": "Makefile",
-          "line": 5880,
+          "line": 5887,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5884,
+          "line": 5891,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5888,
+          "line": 5895,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5894,
+          "line": 5901,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5898,
+          "line": 5905,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5902,
+          "line": 5909,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5908,
+          "line": 5915,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -8896,19 +8936,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2764,
+          "line": 2771,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3969,
+          "line": 3984,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4219,
+          "line": 4234,
           "role": "mention",
           "detail": "mention"
         },
@@ -10234,13 +10274,13 @@
       "defining": [
         {
           "file": "Makefile",
-          "line": 6061,
+          "line": 6068,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "Makefile",
-          "line": 6062,
+          "line": 6069,
           "role": "mention",
           "detail": "mention"
         },
@@ -12112,73 +12152,73 @@
         },
         {
           "file": "Makefile",
-          "line": 5934,
+          "line": 5941,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5943,
+          "line": 5950,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5971,
+          "line": 5978,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 5990,
+          "line": 5997,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6005,
+          "line": 6012,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6392,
+          "line": 6399,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6400,
+          "line": 6407,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6408,
+          "line": 6415,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6416,
+          "line": 6423,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6432,
+          "line": 6439,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6440,
+          "line": 6447,
           "role": "mention",
           "detail": "shell-ref"
         },
         {
           "file": "Makefile",
-          "line": 6448,
+          "line": 6455,
           "role": "mention",
           "detail": "shell-ref"
         }
@@ -15464,7 +15504,7 @@
       "default": "false",
       "production_reads": 66,
       "production_mentions": 6,
-      "test_refs": 449,
+      "test_refs": 450,
       "override_refs": 60,
       "hot_reads": 72,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Admission.java:1630",
@@ -15818,19 +15858,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2765,
+          "line": 2772,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3969,
+          "line": 3984,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4220,
+          "line": 4235,
           "role": "override",
           "detail": "-D=false"
         },
@@ -15906,7 +15946,7 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 156,
+          "line": 161,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -16874,7 +16914,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave32DLoopInlineBitopsAndUnwindCheck.java",
-          "line": 1061,
+          "line": 1132,
           "role": "mention",
           "detail": "literal"
         },
@@ -16976,7 +17016,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 2,
-      "test_refs": 13,
+      "test_refs": 14,
       "override_refs": 3,
       "hot_reads": 2,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:127",
@@ -17003,6 +17043,12 @@
         {
           "file": "jvm/rts/src/ghcjvm/rts/JvmDirectSupport.java",
           "line": 66,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/NofibEGeneralizedAdmissionCheck.java",
+          "line": 935,
           "role": "mention",
           "detail": "literal"
         },
@@ -17424,19 +17470,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 937,
+          "line": 953,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 947,
+          "line": 963,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 953,
+          "line": 969,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -17566,19 +17612,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 928,
+          "line": 944,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 935,
+          "line": 951,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 942,
+          "line": 958,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -18210,8 +18256,8 @@
       "default": "false",
       "production_reads": 26,
       "production_mentions": 2,
-      "test_refs": 222,
-      "override_refs": 94,
+      "test_refs": 225,
+      "override_refs": 96,
       "hot_reads": 28,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Apply.java:36",
       "values_seen": [],
@@ -18338,13 +18384,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 153,
+          "line": 158,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/JarMain.java",
-          "line": 154,
+          "line": 159,
           "role": "mention",
           "detail": "literal"
         },
@@ -18469,24 +18515,24 @@
       "test_refs": 6,
       "override_refs": 3,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1544",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1568",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1524,
+          "line": 1548,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1539,
+          "line": 1563,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1544,
+          "line": 1568,
           "role": "read",
           "detail": "parseBoolean(getProperty)=false"
         },
@@ -18539,24 +18585,24 @@
       "test_refs": 6,
       "override_refs": 3,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1555",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Loader.java:1579",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1525,
+          "line": 1549,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1549,
+          "line": 1573,
           "role": "override",
           "detail": "-D=com.acme.*"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Loader.java",
-          "line": 1555,
+          "line": 1579,
           "role": "read",
           "detail": "System.getProperty="
         },
@@ -19240,7 +19286,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 1,
-      "test_refs": 6,
+      "test_refs": 7,
       "override_refs": 3,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java:160",
@@ -19261,6 +19307,12 @@
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
           "line": 160,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/NofibEGeneralizedAdmissionCheck.java",
+          "line": 933,
           "role": "mention",
           "detail": "literal"
         },
@@ -19310,7 +19362,7 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 1,
-      "test_refs": 3,
+      "test_refs": 5,
       "override_refs": 2,
       "hot_reads": 1,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:195",
@@ -19329,6 +19381,18 @@
           "detail": "literal"
         },
         {
+          "file": "jvm/compiler/test/ghcjvm/compiler/NofibEGeneralizedAdmissionCheck.java",
+          "line": 931,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/NofibEGeneralizedAdmissionCheck.java",
+          "line": 938,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave23MultiResultUnboxedWorkerCheck.java",
           "line": 33,
           "role": "override",
@@ -19336,13 +19400,13 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave23MultiResultUnboxedWorkerCheck.java",
-          "line": 948,
+          "line": 981,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave23MultiResultUnboxedWorkerCheck.java",
-          "line": 951,
+          "line": 984,
           "role": "mention",
           "detail": "literal"
         }
@@ -20092,13 +20156,13 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 748,
+          "line": 752,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 945,
+          "line": 949,
           "role": "mention",
           "detail": "literal"
         },
@@ -20240,13 +20304,13 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 747,
+          "line": 751,
           "role": "override",
           "detail": "-D=native"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 943,
+          "line": 947,
           "role": "mention",
           "detail": "literal"
         },
@@ -20334,7 +20398,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 974,
+          "line": 978,
           "role": "mention",
           "detail": "literal"
         },
@@ -20380,7 +20444,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 5513,
+          "line": 5573,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -20492,7 +20556,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 5008,
+          "line": 5068,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -20704,7 +20768,7 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3804,
+          "line": 3819,
           "role": "override",
           "detail": "-D=true"
         },
@@ -20722,7 +20786,7 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 746,
+          "line": 750,
           "role": "override",
           "detail": "-D=true"
         },
@@ -21118,31 +21182,31 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 3769,
+          "line": 3857,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 3779,
+          "line": 3867,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 3789,
+          "line": 3877,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 3803,
+          "line": 3891,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 4294,
+          "line": 4399,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -21516,19 +21580,19 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 938,
+          "line": 954,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 948,
+          "line": 964,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 954,
+          "line": 970,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -21695,18 +21759,18 @@
       "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Thunk.java:673",
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/Thunk.java:689",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 665,
+          "line": 681,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/Thunk.java",
-          "line": 673,
+          "line": 689,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -21848,19 +21912,19 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave32DLoopInlineBitopsAndUnwindCheck.java",
-          "line": 857,
+          "line": 909,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave32DLoopInlineBitopsAndUnwindCheck.java",
-          "line": 858,
+          "line": 910,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave32DLoopInlineBitopsAndUnwindCheck.java",
-          "line": 871,
+          "line": 923,
           "role": "mention",
           "detail": "literal"
         }
@@ -22315,12 +22379,12 @@
       "test_refs": 2,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:3168",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:3229",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 3168,
+          "line": 3229,
           "role": "mention",
           "detail": "literal"
         },
@@ -22408,11 +22472,11 @@
       "bucket": "retire-commit-default",
       "rationale": "Experimental w34q wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "false",
-      "production_reads": 7,
+      "production_reads": 8,
       "production_mentions": 0,
       "test_refs": 20,
       "override_refs": 10,
-      "hot_reads": 7,
+      "hot_reads": 8,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:29324",
       "values_seen": [],
       "defining": [
@@ -22508,7 +22572,13 @@
         },
         {
           "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
-          "line": 697,
+          "line": 700,
+          "role": "read",
+          "detail": "System.getProperty=false"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/ThreadObserveOps.java",
+          "line": 705,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -22574,55 +22644,55 @@
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 707,
+          "line": 709,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 708,
+          "line": 710,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 717,
+          "line": 720,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 719,
+          "line": 722,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 751,
+          "line": 755,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 1119,
+          "line": 1125,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 1120,
+          "line": 1126,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 1130,
+          "line": 1137,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave34QJsonAndByteStringSub2xCheck.java",
-          "line": 1132,
+          "line": 1139,
           "role": "mention",
           "detail": "literal"
         },
