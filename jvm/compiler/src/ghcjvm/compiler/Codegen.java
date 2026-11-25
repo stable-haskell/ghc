@@ -4543,18 +4543,32 @@ final class Codegen {
    * last shard means the label is at/above its base; its tableswitch default
    * faults for every label outside its range, so negative, past-end, and
    * in-shard out-of-range labels all fault exactly like the single shape.
+   *
+   * <p>WO-NOFIB-O2-C2-BAILOUT: past {@link ClassLimits#RUN_MID_FANOUT} shards
+   * the dispatcher goes two-level ({@code run} over {@code runMid$g} over
+   * {@code runRange$k}) so {@code run} itself stays a small dispatcher (the
+   * sharding checks cap it at 512 B) and every level stays under C2
+   * {@code FreqInlineSize}. A single-level switch over 84 shards reached
+   * 956 B. Group routing is exact: labels per group form a multiple of
+   * {@code RUN_SHARD_BLOCKS}, so {@code label / stride == (label /
+   * RUN_SHARD_BLOCKS) / RUN_MID_FANOUT} and each mid owns a contiguous
+   * quotient slice; out-of-slice quotients fault through the mid default.
    */
   private void runSharded(ClassBuilder clb) {
     int n = blocks.size();
     int shards = ClassLimits.shardCount(n, ClassLimits.RUN_SHARD_BLOCKS);
+    if (shards > ClassLimits.RUN_MID_FANOUT) {
+      runShardedTwoLevel(clb, shards);
+      return;
+    }
     MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
     clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
       // Single-dispatch shape (OPT-02 reverted): each shard helper returns
       // its status to Dispatcher.runInner, which owns the block-boundary
       // async/delivery checks (INV-RTS-002). No in-method re-dispatch loop.
       // OPT-09: at 4+ shards dispatch on the quotient (label / RUN_SHARD_BLOCKS)
-      // via tableswitch; negative labels fault (Java -1 / 250 == 0 would
-      // otherwise hit shard 0).
+      // via tableswitch; negative labels fault (Java -1 / RUN_SHARD_BLOCKS
+      // == 0 would otherwise hit shard 0).
       if (shards >= 4) {
         Label bad = cb.newLabel();
         cb.iload(1);
@@ -4601,6 +4615,87 @@ final class Codegen {
       cb.iload(1);
       cb.aload(2);
       cb.invokevirtual(thisClass, "runRange$" + (shards - 1), MT_RUN_RANGE);
+      cb.ireturn();
+    });
+  }
+
+  /**
+   * Two-level {@code run}: group dispatch over {@code runMid$g} helpers.
+   * Each group owns {@link ClassLimits#RUN_MID_FANOUT} consecutive shards,
+   * so {@code run} holds one tableswitch case per group (not per shard) and
+   * stays a small dispatcher while every mid stays under C2
+   * {@code FreqInlineSize}. Fault parity matches the single shape: negative
+   * labels hit the guard, past-end groups hit the switch default, and a
+   * valid-group label with an out-of-slice quotient faults in the mid.
+   */
+  private void runShardedTwoLevel(ClassBuilder clb, int shards) {
+    int fanout = ClassLimits.RUN_MID_FANOUT;
+    int groups = (shards + fanout - 1) / fanout;
+    int stride = ClassLimits.RUN_SHARD_BLOCKS * fanout;
+    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    clb.withMethodBody("run", mt, ClassFile.ACC_PUBLIC, cb -> {
+      Label bad = cb.newLabel();
+      cb.iload(1);
+      cb.iflt(bad);
+      cb.iload(1);
+      cb.ldc(stride);
+      cb.idiv();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+      List<Label> targets = new ArrayList<>();
+      for (int g = 0; g < groups; g++) {
+        Label t = cb.newLabel();
+        targets.add(t);
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(g, t));
+      }
+      cb.tableswitch(0, groups - 1, bad, cases);
+      for (int g = 0; g < groups; g++) {
+        cb.labelBinding(targets.get(g));
+        cb.aload(0);
+        cb.iload(1);
+        cb.aload(2);
+        cb.invokevirtual(thisClass, "runMid$" + g, MT_RUN_RANGE);
+        cb.ireturn();
+      }
+      cb.labelBinding(bad);
+      cb.aload(2);
+      cb.ldc("no block with this label");
+      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
+      cb.ireturn();
+    });
+  }
+
+  /**
+   * Mid dispatcher for one group of shards: routes the shard quotient
+   * ({@code label / RUN_SHARD_BLOCKS}) within the group's slice
+   * {@code [gLo, gHi)} to the owning {@code runRange$k} helper.
+   */
+  private void runMidShard(ClassBuilder clb, int group, int gLo, int gHi) {
+    MethodTypeDesc mt = MethodTypeDesc.of(CD_int, CD_int, CD_FIBER);
+    clb.withMethodBody("runMid$" + group, mt, ClassFile.ACC_PRIVATE, cb -> {
+      Label bad = cb.newLabel();
+      cb.iload(1);
+      cb.ldc(ClassLimits.RUN_SHARD_BLOCKS);
+      cb.idiv();
+      List<java.lang.classfile.instruction.SwitchCase> cases = new ArrayList<>();
+      List<Label> targets = new ArrayList<>();
+      for (int k = gLo; k < gHi; k++) {
+        Label t = cb.newLabel();
+        targets.add(t);
+        cases.add(java.lang.classfile.instruction.SwitchCase.of(k, t));
+      }
+      cb.tableswitch(gLo, gHi - 1, bad, cases);
+      for (int k = gLo; k < gHi; k++) {
+        cb.labelBinding(targets.get(k - gLo));
+        cb.aload(0);
+        cb.iload(1);
+        cb.aload(2);
+        cb.invokevirtual(thisClass, "runRange$" + k, MT_RUN_RANGE);
+        cb.ireturn();
+      }
+      cb.labelBinding(bad);
+      cb.aload(2);
+      cb.ldc("no block with this label");
+      cb.invokevirtual(CD_FIBER, "fault", MethodTypeDesc.of(CD_int, CD_String));
       cb.ireturn();
     });
   }
@@ -4668,6 +4763,13 @@ final class Codegen {
         int hi = Math.min(lo + ClassLimits.RUN_SHARD_BLOCKS, n);
         runRangeShard(clb, k, lo, hi);
       }
+      if (runShards > ClassLimits.RUN_MID_FANOUT) {
+        int fanout = ClassLimits.RUN_MID_FANOUT;
+        int groups = (runShards + fanout - 1) / fanout;
+        for (int g = 0; g < groups; g++) {
+          runMidShard(clb, g, g * fanout, Math.min((g + 1) * fanout, runShards));
+        }
+      }
     }
   }
 
@@ -4701,6 +4803,9 @@ final class Codegen {
         ClassLimits.requireShardEstimate(null, "runRange$" + k, entries, ClassLimits.RUN_BYTES_PER_BLOCK_MAX);
       }
       helpers += runShards;
+      if (runShards > ClassLimits.RUN_MID_FANOUT) {
+        helpers += (runShards + ClassLimits.RUN_MID_FANOUT - 1) / ClassLimits.RUN_MID_FANOUT;
+      }
     }
     Set<Integer> topEntryLabels = new HashSet<>(entryLabel.values());
     int directExtra = 0;

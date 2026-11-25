@@ -279,7 +279,11 @@ public final class PerfAndDefectsTier2Check {
         "applyWord=" + applyWord + " applyRef=" + applyRef + " applyVoid=" + applyVoid);
   }
 
-  /** OPT-09: 4+ run shards dispatch via quotient tableswitch with a guard. */
+  /**
+   * OPT-09: 4+ run shards dispatch via quotient tableswitch with a guard
+   * (past RUN_MID_FANOUT shards the switch ranges over runMid$ groups,
+   * which is still a guarded quotient tableswitch in run).
+   */
   private static void opt09QuotientTableswitch() {
     List<Verdict> order = new ArrayList<>();
     byte[] big = compileDoc("tier2: opt09-big", shardDoc(1000), order);
@@ -314,9 +318,13 @@ public final class PerfAndDefectsTier2Check {
     } catch (Throwable t) {
       check("tier2: 4-shard run shape", false, String.valueOf(t));
     }
-    // Small sharded shape (3 shards) keeps the linear ladder: no tableswitch.
+    // Small sharded shape (exactly 3 shards) keeps the linear ladder: no
+    // tableswitch. Sized from RUN_SHARD_BLOCKS so the shard count (not the
+    // block count) pins the shape: 3 shards stay on the ladder while 4+
+    // take the quotient switch and past-RUN_MID_FANOUT shards go two-level.
     List<Verdict> order2 = new ArrayList<>();
-    byte[] small = compileDoc("tier2: opt09-small", shardDoc(600), order2);
+    byte[] small =
+        compileDoc("tier2: opt09-small", shardDoc(3 * ClassLimits.RUN_SHARD_BLOCKS), order2);
     if (small == null) {
       return;
     }

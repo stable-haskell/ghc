@@ -16,8 +16,17 @@ public final class ClassLimits {
   /** Blocks per {@code <init>} shard ({@code initInfos$k}); envelope: 1818 (CS1-2 option b). */
   public static final int SHARD_BLOCKS = 1818;
 
-  /** Blocks per {@code run} shard ({@code runRange$k}); envelope: 250 (OPT-01: under HotSpot 8K HugeMethodLimit). */
-  public static final int RUN_SHARD_BLOCKS = 250;
+  /**
+   * Blocks per {@code run} shard ({@code runRange$k}); envelope: 24 (WO-NOFIB-O2-C2-BAILOUT:
+   * under HotSpot C2 {@code FreqInlineSize} 325 B so hot dispatch inlines and collapses).
+   * Worst case {@code 24 * RUN_BYTES_PER_BLOCK_MAX + 64 = 304 B} ({@code +64} covers the
+   * tableswitch header and fault epilogue, as in {@link #requireShardEstimate}), comfortably
+   * under {@link HotMethodOutliner#FREQ_INLINE_SIZE} and far under {@code HugeMethodLimit} 8000 B.
+   * GHC {@code -O2} (SpecConstr/LiberateCase) multiplies block counts; at 250 blocks per shard
+   * every {@code runRange$k} reached ~2524 B and C2 refused to inline the dispatch
+   * ({@code failed to inline: callee is too large / too big}), doubling block-transition cost.
+   */
+  public static final int RUN_SHARD_BLOCKS = 24;
 
   /**
    * Worst-case {@code <init>} bytes per block: {@code dup}/{@code aload} (1) +
@@ -56,6 +65,20 @@ public final class ClassLimits {
    * 6) = 10.
    */
   public static final int RUN_BYTES_PER_BLOCK_MAX = 10;
+
+  /**
+   * Run shards per mid dispatcher ({@code runMid$g}); envelope: 16
+   * (WO-NOFIB-O2-C2-BAILOUT). When a module needs more than this many
+   * {@code runRange$k} shards, {@code run} switches to a two-level dispatch
+   * ({@code run} over {@code runMid$g} over {@code runRange$k}) so every
+   * dispatcher level stays under {@link HotMethodOutliner#FREQ_INLINE_SIZE}:
+   * a full mid (16 shards) costs about {@code 16 * 10 + 64 = 224 B} and
+   * {@code run} costs about {@code groups * 10 + 64} (11 groups for a
+   * 4001-block module, ~174 B), both far from the 512 B dispatcher cap the
+   * sharding checks pin. A single-level quotient switch over 84+ shards
+   * reached 956 B and tripped that cap.
+   */
+  public static final int RUN_MID_FANOUT = 16;
 
   /**
    * Backstop for shard helpers ({@code initInfos$k}/{@code fillCafs$k}):
