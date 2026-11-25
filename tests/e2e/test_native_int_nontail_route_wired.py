@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CODEGEN = ROOT / "jvm/compiler/src/ghcjvm/compiler/Codegen.java"
 PLAN_FRAME = ROOT / "jvm/compiler/src/ghcjvm/compiler/plan/PlanFrame111.java"
-FIXTURE_ROOT = ROOT / "native-hs/plan-int-nontail-call/fixtures"
+FIXTURE_ROOT = ROOT / "native-hs/plan/fixtures/plan-int-nontail-call"
 INTERFACE_DOC = ROOT / "docs/v111-production-interface.md"
 
 ENTRY_FRAME_SIG = "void entryFrame(Ident fn, Closure cl, String sidecarJson) throws Failure"
@@ -213,7 +213,7 @@ class ReceiptSchema(unittest.TestCase):
 class RouteSelectionWired(unittest.TestCase):
     BRIDGE = ROOT / "jvm/compiler/src/ghcjvm/compiler/FrameBridge.java"
     MAIN = ROOT / "jvm/compiler/src/ghcjvm/compiler/Main.java"
-    PLAN_AUTO = ROOT / "native-hs/plan-auto/NativePlanAuto.hs"
+    PLAN_AUTO = ROOT / "native-hs/plan/NativePlanAuto.hs"
     SOURCE_TO_JAR = ROOT / "native-hs/native-driver/SourceToJar.hs"
     MAKEFILE = ROOT / "Makefile"
 
@@ -277,8 +277,9 @@ class RouteSelectionWired(unittest.TestCase):
 
     def test_make_closures_reach_frame_modules(self) -> None:
         make = self.MAKEFILE.read_text()
-        self.assertIn("-inative-hs/plan-int-nontail-frame", make)
-        self.assertIn("-inative-hs/plan-int-nontail-call", make)
+        self.assertIn("-inative-hs/plan", make)
+        self.assertNotIn("-inative-hs/plan-int-nontail-frame", make)
+        self.assertNotIn("-inative-hs/plan-int-nontail-call", make)
 
 
 if __name__ == "__main__":

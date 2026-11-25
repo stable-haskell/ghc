@@ -52,7 +52,7 @@ SPEC.loader.exec_module(runtime)
 common = runtime.common
 tree_helpers, canonical, shared = runtime.tree_helpers, runtime.canonical, runtime.shared
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = runtime.PLAN_PATH, runtime.RECEIPT_PATH, runtime.DOC_PATH
-SOURCE = "native-hs/plan-word-clz32/fixtures/word32/Main.hs"
+SOURCE = "native-hs/plan/fixtures/plan-word-clz32/word32/Main.hs"
 SOURCE_SHA256 = "46ce8f1a574ee687d2168123d3ae784d81087304a92df2c11f8487172bbf0956"
 PROBE_COUNT = 102
 MASK64 = (1 << 64) - 1

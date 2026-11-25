@@ -76,14 +76,14 @@ class ConvertCase:
 
 CONVERSIONS = (
     ConvertCase("FloatToDouble", 32, 64, "float2Double#", "float", "double", "rawWiden",
-        "native-hs/plan-fp-convert/fixtures/float2double/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-convert/float2double/Main.hs",
         "78698dab25ac5c1c50cf9ea11fc61eb1a7d7e61d71bc9af2e617f07f1937a628",
         (0x00000000,0x80000000,0x3f800000,0xbf800000,0x40000000,0x3f000000,
          0x40200000,0xc0200000,0x3dcccccd,0x3f800001,0x00000001,0x007fffff,
          0x00800000,0x00800001,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,
          0x7fc00000,0x7fc12345,0xffc00000,0x42f6e979,0xbf666666,0x80000001)),
     ConvertCase("DoubleToFloat", 64, 32, "double2Float#", "double", "float", "rawNarrow",
-        "native-hs/plan-fp-convert/fixtures/double2float/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-convert/double2float/Main.hs",
         "945805ff20f2673a4827c0b0a49daee780366bc9a89d99d1b2941fbd2f337349",
         (0x0000000000000000,0x8000000000000000,0x3ff0000000000000,0xbff0000000000000,
          0x3fb999999999999a,0x3ff0000010000000,0x3ff0000030000000,0x3690000000000000,

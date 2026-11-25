@@ -97,7 +97,7 @@ def _signed(value: int, width: int) -> int:
 
 def _fixture(test, case):
     path = ROOT / case.fixture
-    native_path = ROOT / "native-hs/plan-sized-int-arithmetic-literal/fixtures" / Path(case.fixture).parent.name / "Main.hs"
+    native_path = ROOT / "native-hs/plan/fixtures/plan-sized-int-arithmetic-literal" / Path(case.fixture).parent.name / "Main.hs"
     test.assertTrue(path.is_file(), f"missing original sized Int literal fixture {path}")
     source = path.read_bytes()
     test.assertEqual(_sha(source), case.source_sha256, "owned source fixture must stay immutable")

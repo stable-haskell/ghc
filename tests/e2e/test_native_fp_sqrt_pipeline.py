@@ -69,7 +69,7 @@ class SqrtCase:
 
 CASES = (
     SqrtCase("Double", 64, "sqrtDouble#", "double", "rawSqrt",
-        "native-hs/plan-fp-sqrt/fixtures/double/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-sqrt/double/Main.hs",
         "9fb88e97db497bf65a9c1d0771696d117eda13f7c78d1e62b5137b2eec131bf3",
         (0x0000000000000000,0x8000000000000000,0x0000000000000001,0x000fffffffffffff,
          0x0010000000000000,0x0010000000000001,0x3fefffffffffffff,0x3fd0000000000000,
@@ -78,7 +78,7 @@ CASES = (
          0x7ff0000000000000,0xbff0000000000000,0xc000000000000000,0xffefffffffffffff,
          0xfff0000000000000,0x7ff8123456789abc,0x7ff0000000000001,0xfff8123456789abc)),
     SqrtCase("Float", 32, "sqrtFloat#", "float", "rawSqrt",
-        "native-hs/plan-fp-sqrt/fixtures/float/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-sqrt/float/Main.hs",
         "fef496434e336199b698619357f3fd7d94f46c052f954b7efa33d028ff993ae0",
         (0x00000000,0x80000000,0x00000001,0x007fffff,0x00800000,0x00800001,
          0x3f7fffff,0x3e800000,0x3f800000,0x40800000,0x41100000,0x3f000000,

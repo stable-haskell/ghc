@@ -185,9 +185,9 @@ class DivideCase:
 
 CASES = (
     DivideCase("Float", 32, "divideFloat#", "float",
-        "native-hs/plan-fp-divide/fixtures/float/Main.hs", "2356b599f411ed4fc7c301237c4d9b290eadb77aa9ff5de2744e8e6ddf9ee7a1"),
+        "native-hs/plan/fixtures/plan-fp-divide/float/Main.hs", "2356b599f411ed4fc7c301237c4d9b290eadb77aa9ff5de2744e8e6ddf9ee7a1"),
     DivideCase("Double", 64, "/##", "double",
-        "native-hs/plan-fp-divide/fixtures/double/Main.hs", "f29666f93e58be0e79c2f58aeb5da71803c0b6f81a406e8e09c5db7d4222891a"),
+        "native-hs/plan/fixtures/plan-fp-divide/double/Main.hs", "f29666f93e58be0e79c2f58aeb5da71803c0b6f81a406e8e09c5db7d4222891a"),
 )
 
 

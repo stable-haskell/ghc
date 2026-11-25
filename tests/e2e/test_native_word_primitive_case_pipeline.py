@@ -55,7 +55,7 @@ _run_native_oracle, _require_reachable = common._run_native_oracle, common._requ
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = common.PLAN_PATH, common.RECEIPT_PATH, common.DOC_PATH
 
 COMPILE_TIMEOUT, PROBE_COUNT, CORPUS_COUNT = 300, 24, 1
-FIXTURE = "native-hs/plan-word-primitive-case/fixtures/choose/Main.hs"
+FIXTURE = "native-hs/plan/fixtures/plan-word-primitive-case/choose/Main.hs"
 FIXTURE_SHA256 = "67835b32848506ad4fb18ff9a0655694543781329c7967c136f9bbc909109bae"
 MAX_WORD, HIGH_BIT = (1 << 64) - 1, 1 << 63
 INPUTS = (0, 18446744073709551615, 1, 2, 3, 7, 42, 255, 256, 65535, 65536,

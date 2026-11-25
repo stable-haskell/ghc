@@ -153,13 +153,13 @@ class FpCase:
 
 CASES = (
     FpCase("F32", 32, "negateFloat#", "float",
-           "native-hs/plan-fp-negate/fixtures/float/Main.hs",
+           "native-hs/plan/fixtures/plan-fp-negate/float/Main.hs",
            "589aaa5fc8e4f3380dd4319a1cdd8ae590d2b2a14641f9e39cbba47879ce8c49",
            (0,0x80000000,1,0x80000001,0x007fffff,0x807fffff,0x00800000,0x80800000,
             0x3f800000,0xbf800000,0x7f7fffff,0xff7fffff,0x7f800000,0xff800000,
             0x7fc12345,0xffc12345,0x7f800001,0xff800001)),
     FpCase("F64", 64, "negateDouble#", "double",
-           "native-hs/plan-fp-negate/fixtures/double/Main.hs",
+           "native-hs/plan/fixtures/plan-fp-negate/double/Main.hs",
            "4149c3eaf963348cd2b6dc28a674cbe99a82e36d4449fd5e720edd2eceac4210",
            (0,0x8000000000000000,1,0x8000000000000001,0x000fffffffffffff,0x800fffffffffffff,
             0x0010000000000000,0x8010000000000000,0x3ff0000000000000,0xbff0000000000000,

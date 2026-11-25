@@ -54,7 +54,7 @@ SPEC.loader.exec_module(base)
 class _Word64QuotRemCase(base._Case):
     definition_file = Path(__file__)
     label = "word64-quot-rem"
-    fixture = ROOT / "native-hs/plan-word64-quot-rem/fixtures/word64/Main.hs"
+    fixture = ROOT / "native-hs/plan/fixtures/plan-word64-quot-rem/word64/Main.hs"
     fixture_sha256 = "535815f95d4226f73d712fd7b6fb37215debd5851ef046c4ebcb9da5aa3aeae7"
     expected_exact = _expected_output()
     required_markers = (

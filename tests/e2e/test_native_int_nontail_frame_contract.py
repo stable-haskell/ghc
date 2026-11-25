@@ -21,10 +21,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CALL_DIR = ROOT / "native-hs/plan-int-nontail-call"
-FRAME_DIR = ROOT / "native-hs/plan-int-nontail-frame"
-MODEL = ROOT / "native-hs/plan-model/PlanModel.hs"
-LOWER = ROOT / "native-hs/plan-model/PlanLower.hs"
+PLAN_DIR = ROOT / "native-hs/plan"
+CALL_DIR = PLAN_DIR
+FRAME_DIR = PLAN_DIR
+CALL_FIXTURES = PLAN_DIR / "fixtures/plan-int-nontail-call"
+MODEL = ROOT / "native-hs/plan/PlanModel.hs"
+LOWER = ROOT / "native-hs/plan/PlanLower.hs"
 JAVA_PLAN = ROOT / "jvm/compiler/src/ghcjvm/compiler/plan/Plan.java"
 MAKEFILE = ROOT / "Makefile"
 
@@ -32,7 +34,7 @@ CAPTURE_BYTES = 8713
 CAPTURE_SHA = "05eb6b0697c3cc84f15cf08bf7e6919d10d9506f25e159a9d170fc30e53b87ea"
 SOURCE_SHA = "c331f0d5b423b5c4ecf9e288543e50e147cc2f96d8457b9f5760352c73a02aed"
 HELPER_SHA = "596db6747a2adff422d71a7d5e3c99e1ae4ad561bd1c346bb9604cdeb891f4d3"
-CHECKER_SHA = "21d9527520a44c84ce2083182eadeccde92b28a31ee6947c50b8864b76f5b1e3"
+CHECKER_SHA = "1ec67fbf122ce80b4da896ed67a91b14736c5dff375625b7078ab243c10f21a6"
 PROVENANCE_SHA = "6b00964dc805fe7c0412e74ec7bc0e02ba7db3d9b290b7ed8e323499c8ac818f"
 
 FRAME_OPS = [
@@ -53,12 +55,12 @@ def sha256(path: Path) -> str:
 
 class RetainedCapture(unittest.TestCase):
     def test_capture_bytes_and_digest(self) -> None:
-        fixture = CALL_DIR / "fixtures/single-word/Main.jstg.json"
+        fixture = CALL_FIXTURES / "single-word/Main.jstg.json"
         self.assertEqual(fixture.stat().st_size, CAPTURE_BYTES)
         self.assertEqual(sha256(fixture), CAPTURE_SHA)
 
     def test_capture_holds_caller_and_callee(self) -> None:
-        fixture = CALL_DIR / "fixtures/single-word/Main.jstg.json"
+        fixture = CALL_FIXTURES / "single-word/Main.jstg.json"
         doc = json.loads(fixture.read_text())
         names = [
             bind["binder"]["id"]["name"]
@@ -70,11 +72,11 @@ class RetainedCapture(unittest.TestCase):
         self.assertIn("rawCallee", names)
 
     def test_source_and_matcher_digests(self) -> None:
-        self.assertEqual(sha256(CALL_DIR / "fixtures/single-word/Main.hs"), SOURCE_SHA)
+        self.assertEqual(sha256(CALL_FIXTURES / "single-word/Main.hs"), SOURCE_SHA)
         self.assertEqual(sha256(CALL_DIR / "IntNonTailCallShape.hs"), HELPER_SHA)
         self.assertEqual(sha256(CALL_DIR / "IntNonTailCallShapeCheck.hs"), CHECKER_SHA)
         self.assertEqual(
-            sha256(CALL_DIR / "fixtures/single-word/PROVENANCE.md"), PROVENANCE_SHA
+            sha256(CALL_FIXTURES / "single-word/PROVENANCE.md"), PROVENANCE_SHA
         )
 
 
@@ -123,10 +125,10 @@ class FrozenSurface(unittest.TestCase):
             self.assertIn(target + ":", make)
             self.assertIn(target, make.split(".NOTPARALLEL:", 1)[1])
         self.assertIn(
-            "native-hs/plan-int-nontail-frame/IntNonTailCallFrameCheck.hs", make
+            "native-hs/plan/IntNonTailCallFrameCheck.hs", make
         )
         self.assertIn(
-            "native-hs/plan-int-nontail-call/IntNonTailCallShapeCheck.hs", make
+            "native-hs/plan/IntNonTailCallShapeCheck.hs", make
         )
 
 

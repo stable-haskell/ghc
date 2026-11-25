@@ -47,7 +47,7 @@ _identity, _local, _ordinal = common._identity, common._local, common._ordinal
 _top_entries = common._top_entries
 _require_reachable = common._require_reachable
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = common.PLAN_PATH, common.RECEIPT_PATH, common.DOC_PATH
-FIXTURE = "native-hs/plan-int-join/fixtures/join/Main.hs"
+FIXTURE = "native-hs/plan/fixtures/plan-int-join/join/Main.hs"
 FIXTURE_SHA256 = "94a39993e36225841b91e56309e76bf6d42631a7f8642f0252efd25a8101220c"
 INPUTS = ((0, 0), (0, 1), (0, -1), (1, 7), (7, 1), (-1, 7), (7, -1),
           (-7, 1), (1, -7), (-7, -1), (-1, -7), (42, 17), (-42, 17), (17, -42),

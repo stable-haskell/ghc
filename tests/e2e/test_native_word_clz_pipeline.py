@@ -55,7 +55,7 @@ SPEC.loader.exec_module(reused)
 runtime, common = reused.runtime, reused.common
 tree_helpers, canonical, shared = reused.tree_helpers, reused.canonical, reused.shared
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = reused.PLAN_PATH, reused.RECEIPT_PATH, reused.DOC_PATH
-SOURCE = "native-hs/plan-word-clz/fixtures/word/Main.hs"
+SOURCE = "native-hs/plan/fixtures/plan-word-clz/word/Main.hs"
 SOURCE_SHA256 = "f465bb0b9d768cdaa7fb94aa5bb23da84a94ae1b795ba70e985870d17acb90c2"
 PROBE_COUNT = 23
 MASK64 = (1 << 64) - 1

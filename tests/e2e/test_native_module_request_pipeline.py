@@ -31,7 +31,7 @@ Proposed Make target (for the Makefile owner; NOT added here):
 
 Refusal-corpus leg (runs today): the JSON files under
 tests/e2e/fixtures-module-request/ each pair with one EXPECTED refusal
-substring below, mirroring native-hs/plan-model/ModuleRequestCheck.hs.
+substring below, mirroring native-hs/plan/ModuleRequestCheck.hs.
 The harness loads them with pure json.load now and feeds each raw text
 to run_validator_request() once the integrator wires validator file
 input. Nothing here claims the end-to-end pipeline passes.

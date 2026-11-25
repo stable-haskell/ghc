@@ -48,7 +48,7 @@ tree_helpers, canonical, shared = common.tree_helpers, common.canonical, common.
 demo, plan_mvp, jvm_sandbox = common.demo, common.plan_mvp, common.jvm_sandbox
 PINNED_GHC, PINNED_GHC_SHA256 = common.PINNED_GHC, common.PINNED_GHC_SHA256
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = common.PLAN_PATH, common.RECEIPT_PATH, common.DOC_PATH
-SOURCE = "native-hs/plan-word-clz16/fixtures/word16/Main.hs"
+SOURCE = "native-hs/plan/fixtures/plan-word-clz16/word16/Main.hs"
 SOURCE_SHA256 = "c5d3abf0defc27fa2ba4eaf077b1f710aa987ea7b1fc2371073b27b6f3e4d679"
 COMPILE_TIMEOUT = 300
 

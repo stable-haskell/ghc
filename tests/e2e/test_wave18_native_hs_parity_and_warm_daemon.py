@@ -291,7 +291,7 @@ class TestFastPathSources(unittest.TestCase):
 
 BASE_INCLUDE_DIRS = (
     "native-hs/classfile-writer",
-    "native-hs/plan-model",
+    "native-hs/plan",
     "native-hs/jstg-reader",
     "native-hs/jstg-ast",
     "native-hs/link-metadata",

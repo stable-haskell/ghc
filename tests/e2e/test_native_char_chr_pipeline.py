@@ -35,7 +35,7 @@ char_ord = _load("char_ord_driver_for_chr_pipeline",
                  ROOT / "tests/e2e/test_native_char_ord_pipeline.py")
 word_driver = char_ord.reused
 shared = char_ord.shared
-FIXTURE = Path("native-hs/plan-char-chr/fixtures/chr/Main.hs")
+FIXTURE = Path("native-hs/plan/fixtures/plan-char-chr/chr/Main.hs")
 SOURCE_SHA256 = "f111fdbbc1c5a8684a511b898f03d791cf09f8a69cbecca52fa3bdf76db93bbb"
 VALUES = (0, 1, 65, 127, 128, 55295, 55296, 57343, 57344,
           65535, 65536, 128512, 1114111)

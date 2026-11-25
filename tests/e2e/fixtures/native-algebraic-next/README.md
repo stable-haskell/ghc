@@ -8,7 +8,7 @@ structurally identical, so the native-GHC golden stays `5`
 
 Purpose: prove the bounded algebraic family is compiler-recorded by
 identity, not by spelling. After spelling generalization, the native
-producer (`native-hs/plan-model/ModuleAlgebraic*`), the shared verifier
+producer (`native-hs/plan/ModuleAlgebraic*`), the shared verifier
 (`FinishedMethod.hs` dispatch tag), and the Java consumer
 (`jvm/compiler/src/ghcjvm/compiler/finished/AlgebraicFinishedChecks.java`
 `constructorPair`: exactly one single-`lifted`-field and one

@@ -4,7 +4,7 @@
 
 NativeSizedWordCaseTreePipeline.test_nested_sized_word_case_tree is the opt-in
 runtime selector. For each of the three accepted original fixtures
-(native-hs/plan-sized-word-case-tree/fixtures/nested-word{8,16,32}/Main.hs,
+(native-hs/plan/fixtures/plan-sized-word-case-tree/nested-word{8,16,32}/Main.hs,
 frozen at 511d4c02) it requires the existing integration lease, fresh pinned
 GHC -O1, the real installed native CLI's automatic route, exact canonical
 captured source/tree/plan/receipt/link/class/entry bindings, and two
@@ -101,7 +101,7 @@ class SizedWordCaseTreeCase:
 
     @property
     def fixture(self) -> str:
-        return f"native-hs/plan-sized-word-case-tree/fixtures/nested-word{self.width}/Main.hs"
+        return f"native-hs/plan/fixtures/plan-sized-word-case-tree/nested-word{self.width}/Main.hs"
 
     @property
     def sha256(self) -> str:

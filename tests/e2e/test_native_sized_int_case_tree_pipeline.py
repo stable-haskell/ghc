@@ -4,7 +4,7 @@
 
 NativeSizedIntCaseTreePipeline.test_nested_sized_int_case_tree is the opt-in
 runtime selector. For each of the three accepted original fixtures
-(native-hs/plan-sized-int-case-tree/fixtures/nested-int{8,16,32}/Main.hs) it
+(native-hs/plan/fixtures/plan-sized-int-case-tree/nested-int{8,16,32}/Main.hs) it
 requires the existing integration lease, fresh pinned GHC -O1, the real
 installed native CLI's automatic route, exact canonical captured
 source/tree/plan/receipt/link/class/entry bindings, and two copied-only JAR
@@ -96,7 +96,7 @@ class SizedIntCaseTreeCase:
 
     @property
     def fixture(self) -> str:
-        return f"native-hs/plan-sized-int-case-tree/fixtures/nested-int{self.width}/Main.hs"
+        return f"native-hs/plan/fixtures/plan-sized-int-case-tree/nested-int{self.width}/Main.hs"
 
     @property
     def sha256(self) -> str:

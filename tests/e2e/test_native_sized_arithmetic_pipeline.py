@@ -551,7 +551,7 @@ class NativeSizedArithmeticPipeline(unittest.TestCase):
     def test_long_bank_load_matches_frozen_wire_encoder(self) -> None:
         # This committed wire fixture is encoded by PlanModel.OLALoad and
         # protects the distinction between a long-bank load and aaload.
-        wire_fixture = ROOT / "native-hs/plan-model/fixtures/accept-mvp.json"
+        wire_fixture = ROOT / "native-hs/plan/fixtures/plan-model/accept-mvp.json"
         encoded = json.loads(wire_fixture.read_text(encoding="utf-8"))
         wire_loads = [item for item in encoded["code"] if item.get("op") in {"laload", "aaload"}]
         self.assertTrue(wire_loads)

@@ -93,7 +93,7 @@ class ArithmeticCase:
 CASES = tuple(
     ArithmeticCase(
         f"{operation}-word{width}",
-        f"native-hs/plan-word16-32-arithmetic/fixtures/{operation}-word{width}/Main.hs",
+        f"native-hs/plan/fixtures/plan-word16-32-arithmetic/{operation}-word{width}/Main.hs",
         f"{operation}Word{width}#", f"word{width}", width, wire, str((1 << width) - 1),
     )
     for width in (16, 32)
@@ -696,7 +696,7 @@ class Word1632ArithmeticEvidenceChecks(unittest.TestCase):
                 self.check(case)
 
     def test_wire_laload_field_and_admission_match_protected_fixture(self) -> None:
-        wire = _json((ROOT / "native-hs/plan-model/fixtures/accept-mvp.json").read_bytes())
+        wire = _json((ROOT / "native-hs/plan/fixtures/plan-model/accept-mvp.json").read_bytes())
         fields = [op for op in wire["code"] if op["op"] == "getfield"]
         loads = [op for op in wire["code"] if op["op"] in {"laload", "aaload"}]
         self.assertTrue(fields and loads)

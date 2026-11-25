@@ -103,10 +103,10 @@ class AbsCase:
 
 CASES = (
     AbsCase("Float", 32, "fabsFloat#", "float",
-        "native-hs/plan-fp-abs/fixtures/float/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-abs/float/Main.hs",
         "992a024bc8802642650c6995b8a973bef6275a0ca38e99043d3b108b2bd73157"),
     AbsCase("Double", 64, "fabsDouble#", "double",
-        "native-hs/plan-fp-abs/fixtures/double/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-abs/double/Main.hs",
         "98fc67078813c5cfddf099b1929c431557daddaa46347d6cca896ea8cac66f3b"),
 )
 

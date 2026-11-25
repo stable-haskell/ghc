@@ -4,7 +4,7 @@
 
 NativeSizedWordBitCaseTreePipeline.test_nested_sized_word_bit_case_tree is the
 opt-in runtime selector. For each of the three candidate original fixtures
-(native-hs/plan-sized-word-bit-case-tree/fixtures/nested-word{8,16,32}/Main.hs,
+(native-hs/plan/fixtures/plan-sized-word-bit-case-tree/nested-word{8,16,32}/Main.hs,
 exact bytes at candidate commit 0cc2681080de4c9037c43f3fea60361cb9793af0 on
 branch agent/grok/0029-sized-word-bit-case-tree-20261018) it requires the
 existing integration lease, fresh pinned GHC -O1, the real installed native
@@ -128,7 +128,7 @@ class SizedWordBitCaseTreeCase:
 
     @property
     def fixture(self) -> str:
-        return f"native-hs/plan-sized-word-bit-case-tree/fixtures/nested-word{self.width}/Main.hs"
+        return f"native-hs/plan/fixtures/plan-sized-word-bit-case-tree/nested-word{self.width}/Main.hs"
 
     @property
     def sha256(self) -> str:
@@ -698,7 +698,7 @@ class SizedWordBitCaseTreeEvidenceChecks(unittest.TestCase):
                      "projectSizedWordBitCaseTreePlan"))
                 self.assertEqual((case.worker, case.fixture),
                                  (f"rawNestedWord{case.width}Bit",
-                                  f"native-hs/plan-sized-word-bit-case-tree/fixtures/nested-word{case.width}/Main.hs"))
+                                  f"native-hs/plan/fixtures/plan-sized-word-bit-case-tree/nested-word{case.width}/Main.hs"))
 
     def test_independent_oracle_edges_and_unsigned_narrowing(self):
         # Hand-computed high-bit edges cross-check the Integer oracle; every

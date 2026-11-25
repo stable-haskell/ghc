@@ -109,15 +109,15 @@ class CtzCase:
 
 CASES = (
     CtzCase("Word8", 8, "ctz8#", "word", "word",
-        "native-hs/plan-word-ctz/fixtures/word8/Main.hs", "c1a19c75b31741dc9503e9bc47a1ae80ca88890bf90ea60a14a172dd3712d792", 24),
+        "native-hs/plan/fixtures/plan-word-ctz/word8/Main.hs", "c1a19c75b31741dc9503e9bc47a1ae80ca88890bf90ea60a14a172dd3712d792", 24),
     CtzCase("Word16", 16, "ctz16#", "word", "word",
-        "native-hs/plan-word-ctz/fixtures/word16/Main.hs", "0fb29220cc52bc25d17fcf5543e7130211f2b1da01c3655054d0dbc749f93b94", 24),
+        "native-hs/plan/fixtures/plan-word-ctz/word16/Main.hs", "0fb29220cc52bc25d17fcf5543e7130211f2b1da01c3655054d0dbc749f93b94", 24),
     CtzCase("Word32", 32, "ctz32#", "word", "word",
-        "native-hs/plan-word-ctz/fixtures/word32/Main.hs", "de56eaef2131c8e4cda59507f1cdbdeb6e7e0ce9a3f72a9bf67bfcedf7e78f09", 24),
+        "native-hs/plan/fixtures/plan-word-ctz/word32/Main.hs", "de56eaef2131c8e4cda59507f1cdbdeb6e7e0ce9a3f72a9bf67bfcedf7e78f09", 24),
     CtzCase("Word64", 64, "ctz64#", "word64", "word",
-        "native-hs/plan-word-ctz/fixtures/word64/Main.hs", "4024031ff34bbde7b4cedf7f1470cd2accf71d52747863bcc44a2dfb27a79acf", 24),
+        "native-hs/plan/fixtures/plan-word-ctz/word64/Main.hs", "4024031ff34bbde7b4cedf7f1470cd2accf71d52747863bcc44a2dfb27a79acf", 24),
     CtzCase("Word", 64, "ctz#", "word", "word",
-        "native-hs/plan-word-ctz/fixtures/word/Main.hs", "6927069b556f23fa5d23a2a20b9ddaa7840491f4cca73cb74595094c60a8e533", 24),
+        "native-hs/plan/fixtures/plan-word-ctz/word/Main.hs", "6927069b556f23fa5d23a2a20b9ddaa7840491f4cca73cb74595094c60a8e533", 24),
 )
 
 

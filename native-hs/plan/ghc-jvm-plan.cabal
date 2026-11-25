@@ -1,0 +1,258 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Consolidated whole-method plan projector/checker package (WO-Q5,
+-- INV-QUAL-001 Phase 1). Folds the 146 former per-lane plan
+-- micro-directories into one cohesive package: every projector library
+-- module and every module-Main check now lives directly in this directory,
+-- with per-lane captured fixtures under fixtures/<lane>/.
+-- Compiled with the pinned GHC oracle via the Makefile check-build targets
+-- (single -inative-hs/plan); this cabal file documents the same library
+-- closure for tooling and enforces the strict warning set.
+cabal-version:      2.4
+name:               ghc-jvm-plan
+version:            0.1.0.0
+synopsis:           Whole-method JSTG plan projectors and route checks
+description:
+  Pure, bounded whole-method plan projection from pinned normalized JSTG
+  (one closed reentrant worker per method) plus the focused module-Main
+  regression checks that pin each lane. Lane projectors live alongside
+  the shared PlanModel/PlanRoute/PlanAdmission core; captured fixtures
+  are namespaced per originating lane under fixtures/<lane>/ so the
+  per-lane Main.hs fixture programs keep distinct paths.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , text
+    , unix
+  exposed-modules:
+      NativePlanAuto
+    , ByteArrayLifecycleChain
+    , ByteArrayLifecycleEmit
+    , CharChr
+    , CharOrd
+    , CharPredicateLiteral
+    , CharPredicate
+    , PlanCollection
+    , DoubleAddLiteral
+    , DoubleAdd
+    , DoubleDivLiteral
+    , DoubleMulLiteral
+    , DoubleSubLiteral
+    , EqualProject
+    , FloatAddLiteral
+    , FloatAdd
+    , FloatDivLiteral
+    , FloatMulLiteral
+    , FloatSubLiteral
+    , FpAbs
+    , FpBitcast
+    , FpCompareCase
+    , FpCompareEmit
+    , FpCompare
+    , FpConvert
+    , DoubleDiv
+    , FloatDiv
+    , DoubleMul
+    , FloatMul
+    , FpNegate
+    , FpSqrt
+    , FpSubtract
+    , IntArithmeticLiteral
+    , IntArithmetic
+    , IntBitCaseTree
+    , IntBitLiteral
+    , IntBit
+    , IntCaseTree
+    , IntChainThree
+    , IntChain
+    , IntComplement
+    , IntJoin
+    , IntNarrow
+    , IntNegate
+    , IntNonTailCallShape
+    , IntNonTailCallCodecRegressionCheck
+    , IntNonTailCallFrame
+    , IntNonTailCallFrameFamily
+    , IntOrderCase
+    , IntPredicateLiteral
+    , IntPredicate
+    , IntPrimitiveCase
+    , IntQuotRem
+    , IntShiftLiteral
+    , IntShift
+    , IntTailCall
+    , IntToInt64
+    , Int1632Arithmetic
+    , Int1632Predicate
+    , Int64ArithmeticLiteral
+    , Int64Arithmetic
+    , Int64CaseTree
+    , Int64Chain
+    , Int64EqualityCase
+    , Int64Negate
+    , Int64OrderCase
+    , Int64PredicateLiteral
+    , Int64Predicate
+    , Int64QuotRem
+    , Int64ShiftLiteral
+    , Int64Shift
+    , Int64ToInt
+    , Int64Word64Cast
+    , Int8Arithmetic
+    , Int8Predicate
+    , FinishedBodyAdapter
+    , FinishedMethod
+    , ModuleAlgebraicBranchContext
+    , ModuleAlgebraicCaseMethods
+    , ModuleAlgebraicInfo
+    , ModuleAlgebraicSource
+    , ModuleAlgebraicTreeMainMethods
+    , ModuleAlgebraicTreePlan
+    , ModuleApplyTailLower
+    , ModuleBody
+    , ModuleBodyLiteralPool
+    , ModuleBoxedDoubleCaseLower
+    , ModuleBoxedFpCaseLower
+    , ModuleBoxedWordCall
+    , ModuleCandidateRequest
+    , ModuleClosedLiteralCafPlan
+    , ModuleCollection
+    , ModuleConstructorWorkerMethods
+    , ModuleConstructorWorkerPlan
+    , ModuleDoubleFmaCallLower
+    , ModuleEnvelope
+    , ModuleFpFmaCallLower
+    , ModuleFpFmaLower
+    , ModuleGlobalRefs
+    , ModuleIntConstructorLetLower
+    , ModuleLazyListTakeMethods
+    , ModuleLazyListTakePlan
+    , ModuleLetBodyLower
+    , ModuleLexicalCarrierContext
+    , ModuleLexicalInfo
+    , ModuleLexicalThunkMethods
+    , ModuleLexicalThunkPlan
+    , ModuleListConstructorLetLower
+    , ModuleListConstructorLetMethods
+    , ModuleLocalFunctionInfo
+    , ModuleLocalThunkMethods
+    , ModuleNestedCaseLower
+    , ModuleParkedInputForeign
+    , ModuleParkedInputLower
+    , ModulePrivateInfo
+    , ModuleProduce
+    , ModuleRaiseTail
+    , ModuleRefCaseLower
+    , ModuleRefTailJoin
+    , ModuleRefTailLower
+    , ModuleRequest
+    , ModuleRuntimeMVar
+    , ModuleScaffold
+    , ModuleSchedCatch
+    , ModuleSchedSat
+    , ModuleSchedSeq
+    , ModuleStmApp
+    , ModuleStmAppLower
+    , ModuleStmEntrySeq
+    , ModuleStmEntrySeqBypass
+    , ModuleStmEntrySeqForward
+    , ModuleStmEntrySeqHandler
+    , ModuleStmEntrySeqLiteral
+    , ModuleStmEntrySeqRebox
+    , ModuleStmEntrySeqWorker
+    , ModuleStmMainContext
+    , ModuleStmMainLower
+    , ModuleStmMainTables
+    , ModuleStmNestedPrivate
+    , ModuleStmNestedPrivateChild
+    , ModuleStmNestedPrivateHandler
+    , ModuleStmSatActionLower
+    , ModuleStmSatDirectApp
+    , ModuleStmSatNest
+    , ModuleStmSeq
+    , ModuleTailLower
+    , ModuleTerminalForward
+    , PlanAdmission
+    , PlanLower
+    , PlanModel
+    , PlanRoute
+    , StaticFpPayload
+    , StaticImportSource
+    , SizedIntArithmeticLiteral
+    , SizedIntCaseTree
+    , SizedIntCast
+    , SizedIntNegate
+    , SizedIntQuotRem
+    , SizedIntShift
+    , SizedWordArithmeticLiteral
+    , SizedWordBitCaseTree
+    , SizedWordBit
+    , SizedWordCaseTree
+    , SizedWordCast
+    , SizedWordComplement
+    , SizedWordQuotRem
+    , SizedWordShift
+    , WordBitCaseTree
+    , WordBitLiteral
+    , WordBitReverseNative
+    , WordBitReverseWide
+    , WordBitReverse
+    , WordBit
+    , WordByteSwap
+    , WordCaseTree
+    , WordCast
+    , WordChain
+    , WordClz
+    , WordClz16
+    , WordClz32
+    , WordClz64
+    , WordClz8
+    , WordComplement
+    , WordCtz
+    , WordEquality
+    , WordJoin
+    , WordLiteral
+    , WordNarrow
+    , WordOrder
+    , WordOrderCase
+    , WordPopCount
+    , WordPredicateLiteral
+    , WordPrimitiveCase
+    , WordQuotRem
+    , WordShiftLiteral
+    , WordShift
+    , WordProject
+    , Word1632Arithmetic
+    , Word1632Predicate
+    , Word64ArithmeticLiteral
+    , Word64Arithmetic
+    , Word64BitCaseTree
+    , Word64BitLiteral
+    , Word64Bit
+    , Word64CaseTree
+    , Word64Cast
+    , Word64EqualityCase
+    , Word64Not
+    , Word64OrderCase
+    , Word64PredicateLiteral
+    , Word64Predicate
+    , Word64QuotRem
+    , Word64ShiftLiteral
+    , Word64Shift
+    , Word8Arithmetic
+    , Word8Predicate

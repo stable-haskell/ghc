@@ -40,13 +40,13 @@ _sha = basics._sha
 EXPECTED_STDOUT = b"1.5\n"
 CASES = {
     "float": {
-        "fixture": ROOT / "native-hs/plan-model/fixtures/static-float/Main.hs",
+        "fixture": ROOT / "native-hs/plan/fixtures/plan-model/static-float/Main.hs",
         "sha256": "a96c45bfb15c5824b07dabca8e6bef051fbab024cf8a7628ec845bcb7de13e4c",
         "literal": b"F# 1.5#",
         "native_label": "Float#",
     },
     "double": {
-        "fixture": ROOT / "native-hs/plan-model/fixtures/static-double/Main.hs",
+        "fixture": ROOT / "native-hs/plan/fixtures/plan-model/static-double/Main.hs",
         "sha256": "f76b44d18254b55ef4a4ba0ce2c1990ad3b60e1ff76654a3955e4b1837afd083",
         "literal": b"D# 1.5##",
         "native_label": "Double#",

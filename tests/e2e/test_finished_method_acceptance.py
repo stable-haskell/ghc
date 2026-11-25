@@ -2,7 +2,7 @@
 """Finished-method acceptance: producer scope over vendored captures, carrier refusal contracts.
 
 Leg (a) checks the two vendored JSTG captures against the producer scope
-read from native-hs/plan-model/ModuleProduce.hs: every binding classifies
+read from native-hs/plan/ModuleProduce.hs: every binding classifies
 to exactly one handled shape, every app/primop/con call target resolves to
 a top-level binding, a declared constructor or a declared external, and
 exactly one :Main.main wrapper exists with declaring module Main.

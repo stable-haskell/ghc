@@ -151,8 +151,8 @@ class ClosedLiteralCafSourceControls(unittest.TestCase):
         self.assertEqual(funs, ['print', 'runMainIO'])
 
     def test_native_plan_module_exists(self) -> None:
-        plan = ROOT / 'native-hs/plan-model/ModuleClosedLiteralCafPlan.hs'
-        check = ROOT / 'native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs'
+        plan = ROOT / 'native-hs/plan/ModuleClosedLiteralCafPlan.hs'
+        check = ROOT / 'native-hs/plan/ModuleClosedLiteralCafPlanCheck.hs'
         self.assertTrue(plan.is_file())
         self.assertTrue(check.is_file())
         text = plan.read_text()

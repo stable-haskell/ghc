@@ -74,7 +74,7 @@ SPEC.loader.exec_module(base)
 class _Int64QuotRemCase(base._Case):
     definition_file = Path(__file__)
     label = "int64-quot-rem"
-    fixture = ROOT / "native-hs/plan-int64-quot-rem/fixtures/int64/Main.hs"
+    fixture = ROOT / "native-hs/plan/fixtures/plan-int64-quot-rem/int64/Main.hs"
     fixture_sha256 = "aa17947c1cb2f67a221c90ef8241a988a932e64506c419631f8afe607c84f2e2"
     expected_exact = _expected_output()
     required_markers = (

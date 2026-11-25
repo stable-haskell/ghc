@@ -58,7 +58,7 @@ _limited, _check_process_probe = tree._limited, tree._check_process_probe
 PINNED_GHC, PINNED_GHC_SHA256 = tree.PINNED_GHC, tree.PINNED_GHC_SHA256
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = tree.PLAN_PATH, tree.RECEIPT_PATH, tree.DOC_PATH
 ENTRY_PATH, EXPECTED_ENTRY = tree.ENTRY_PATH, tree.EXPECTED_ENTRY
-FIXTURE = "native-hs/plan-int-tail-call/fixtures/tail/Main.hs"
+FIXTURE = "native-hs/plan/fixtures/plan-int-tail-call/tail/Main.hs"
 FIXTURE_SHA256 = "d3c82f010959241b9715af02114b8f92c30a41ab8a31cb989b420afc7f909f88"
 LABEL, CORPUS_COUNT, COMPILE_TIMEOUT = "int-tail-call", 1, 300
 

@@ -83,13 +83,13 @@ stackage-conformance-build: ## Build ghc-stackage-conformance and stackage-confo
 	OUTDIR="$(BUILD_ROOT)/native-cli/stackage-conformance-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 30 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/stackage-conformance -inative-hs/jstg-cas \
+	 -inative-hs/stackage-conformance -inative-hs/jstg-cas \
 	  native-hs/stackage-conformance/StackageConformanceMain.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-stackage-conformance"; \
 	timeout -k 30 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/stackage-conformance -inative-hs/jstg-cas \
+	 -inative-hs/stackage-conformance -inative-hs/jstg-cas \
 	  native-hs/stackage-conformance/StackageConformanceCheck.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stackage-conformance-check"
@@ -242,13 +242,13 @@ demo-highlights-build: ## Strict single-job build of the WO72 demo-highlights bu
 	OUTDIR="$(BUILD_ROOT)/native-cli/demo-highlights-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 900 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package time \
-	  -inative-hs/demo-highlights -inative-hs/jstg-cas \
+	 -inative-hs/demo-highlights -inative-hs/jstg-cas \
 	  native-hs/demo-highlights/DemoHighlightsMain.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-demo-highlights"; \
 	timeout -k 60 900 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package time \
-	  -inative-hs/demo-highlights -inative-hs/jstg-cas \
+	 -inative-hs/demo-highlights -inative-hs/jstg-cas \
 	  native-hs/demo-highlights/DemoHighlightsCheck.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/demo-highlights-check"; \
@@ -256,7 +256,7 @@ demo-highlights-build: ## Strict single-job build of the WO72 demo-highlights bu
 	timeout -k 60 900 "$(PINNED_GHC)" --make -O1 -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package transformers \
 	  -package ghc -package ghc-boot -package ghc-boot-th \
-	  -ifrontend/src -ifrontend/app \
+	 -ifrontend/src -ifrontend/app \
 	  frontend/app/Main.hs \
 	  -outputdir "$$FEOUTDIR" -o "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"
 
@@ -275,7 +275,7 @@ native-tool-runtime-roots-check-build: ## Strict single-job build of the tool-ru
 	OUTDIR="$(BUILD_ROOT)/native-cli/toolruntimerootscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/tool-runtime-roots-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	 -inative-hs/installed-resources -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix tool-runtime-roots-check \
 	  native-hs/installed-resources/ToolRuntimeRootsCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/tool-runtime-roots-check"
@@ -291,7 +291,7 @@ native-installed-resources-check-build: ## Strict single-job build of the instal
 	OUTDIR="$(BUILD_ROOT)/native-cli/installedresourcescheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/installed-resources-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/proc-adapter \
+	 -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/proc-adapter \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix installed-resources-check \
 	  native-hs/installed-resources/InstalledResourcesCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/installed-resources-check"
@@ -307,7 +307,7 @@ native-boot-archive-reuse-check-build: ## Strict single-job build of the boot-ar
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootarchivereusecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/boot-archive-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	 -inative-hs/installed-resources -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-archive-reuse-check \
 	  native-hs/installed-resources/BootArchiveReuseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-archive-reuse-check"
@@ -323,7 +323,7 @@ native-planner-resource-check-build: ## Strict single-job build of the installed
 	OUTDIR="$(BUILD_ROOT)/native-cli/plannerresourcecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planner-resource-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/installed-resources -inative-hs/jstg-reader \
+	 -inative-hs/installed-resources -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix planner-resource-check \
 	  native-hs/installed-resources/PlannerResourceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/planner-resource-check"
@@ -339,7 +339,7 @@ native-frontend-producer-check-build: ## Strict single-job build of the frontend
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontendproducercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-producer-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/frontend-producer -inative-hs/installed-resources -inative-hs/jstg-reader \
+	 -inative-hs/frontend-producer -inative-hs/installed-resources -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix frontend-producer-check \
 	  native-hs/frontend-producer/FrontendProducerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/frontend-producer-check"
@@ -943,7 +943,7 @@ native-boot-native-receipt-check-build: ## Strict single-job build of the persis
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativereceiptcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnative-receipt-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text -package unix \
-	  -inative-hs/boot-validation -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -inative-hs/boot-validation -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-receipt-check \
 	  native-hs/boot-validation/BootNativeReceiptCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-receipt-check"
@@ -1063,8 +1063,7 @@ NATIVE_SEAM_INCLUDES := \
  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
  -inative-hs/proc-adapter -inative-hs/prune-stage \
- -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
- -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
+ -inative-hs/plan -inative-hs/jstg-ast \
  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
  -inative-hs/resource-digest-batch \
  -inative-hs/boot-phase-timing \
@@ -1078,9 +1077,9 @@ native-plan-collection-check-build: ## Strict base-only opaque two-method collec
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/plan-collection-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plan-collection-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
-	  -package base -inative-hs/plan-collection -inative-hs/plan-model -inative-hs/jstg-reader \
+	  -package base -inative-hs/plan -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-collection \
-	  native-hs/plan-collection/PlanCollectionCheck.hs \
+	  native-hs/plan/PlanCollectionCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-collection-check"
 
 native-cli-plan-pair-check-build: ## Build the native CLI two-method opt-in parser/prechild-refusal regression with the existing CLI closure and caps; source checks only, no source-to-JAR acceptance
@@ -1088,15 +1087,14 @@ native-cli-plan-pair-check-build: ## Build the native CLI two-method opt-in pars
 	OUTDIR="$(BUILD_ROOT)/native-cli/plan-pair-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plan-pair-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/resource-digest-batch \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-plan-pair \
 	  -main-is NativeCliPlanPairCheck native-hs/native-jar-cli/NativeCliPlanPairCheck.hs \
 	  native-hs/native-jar-cli/JarMain.hs \
@@ -1107,14 +1105,13 @@ native-plan-pair-sidecar-check-build: ## Strict pair-sidecar filesystem regressi
 	OUTDIR="$(BUILD_ROOT)/native-cli/pair-sidecar-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/pair-sidecar-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pair-sidecar \
 	  native-hs/native-jar-accept/SourceToJarPairSidecarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-pair-sidecar-check"
@@ -1146,7 +1143,7 @@ check-cas-slice1-build: ## Strict single-job build of the MSTG CAS Slice 1 Haske
 	OUTDIR="$(BUILD_ROOT)/native-cli/casslice1check-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package process \
-	  -inative-hs/jstg-cas \
+	 -inative-hs/jstg-cas \
 	  native-hs/jstg-cas/MstgCasHasherCheck.hs \
 	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check"
@@ -1187,8 +1184,8 @@ native-scheduling-captured-check-build: ## Build-only: compile the strict captur
 	OUTDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/scheduling-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleSchedulingCapturedCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleSchedulingCapturedCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/scheduling-captured-check"
 
 .PHONY: native-scheduling-captured-check
@@ -1202,7 +1199,7 @@ check-cas-slice4-build: ## Build the Slice 4 Core semantic-hash acceptance check
 	OUTDIR="$(BUILD_ROOT)/core-sem-cas-obj"; mkdir -p "$$OUTDIR" "$(BUILD_ROOT)/core-sem-cas/bin"; \
 	CRYPTO=""; if [ "$$(uname -s)" = "Linux" ]; then CRYPTO="-lcrypto"; fi; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -package ghc \
-	  -inative-hs/core-sem-cas \
+	 -inative-hs/core-sem-cas \
 	  native-hs/core-sem-cas/CoreSemHasherCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/core-sem-cas/bin/core-sem-hasher-check" $$CRYPTO
 
@@ -1223,14 +1220,14 @@ canonical-multibackend-build: ## Build the Track F canonical multibackend compil
 	timeout -k 60 1800 "$(PINNED_GHC)" --make -O1 -Wall -Werror \
 	  -package ghc -package ghc-boot -package ghc-boot-th \
 	  -package base -package bytestring -package containers -package directory -package filepath \
-	  -inative-hs/canonical-multibackend -inative-hs/intree-mstg-driver \
-	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge \
-	  -inative-hs/cil-writer -inative-hs/wasmgc-writer -inative-hs/wasmgc-link \
-	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/classfile-writer \
-	  -inative-hs/image-writer -inative-hs/x86_64-codegen \
-	  -inative-hs/jstg-cas -inative-hs/got-info-table \
-	  -ifrontend/src \
+	 -inative-hs/canonical-multibackend -inative-hs/intree-mstg-driver \
+	 -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge \
+	 -inative-hs/cil-writer -inative-hs/wasmgc-writer -inative-hs/wasmgc-link \
+	 -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/classfile-writer \
+	 -inative-hs/image-writer -inative-hs/x86_64-codegen \
+	 -inative-hs/jstg-cas -inative-hs/got-info-table \
+	 -ifrontend/src \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-multibackend-compile \
 	  native-hs/canonical-multibackend/CanonicalMultibackendCompile.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-compile"
@@ -1472,69 +1469,17 @@ boot-native-mint-build: ## SETUP ONLY (heavy, Root window): build the installer-
 	  native-hs/boot-validation/BootNativeMint.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-native-mint"
 
-# Shared PlanRoute projector lane closure (the -i list of
-# native-plan-route-check-build plus plan-int-nontail-frame and
-# plan-int-nontail-call for PlanRoute.classifyFrameWorker; ModuleCollection
-# imports PlanRoute, so every target compiling it transitively needs these
-# lanes, jstg-lowerer and worker-encoder included; narrow roots keep their
-# own -i roots alongside).
+# Shared PlanRoute projector closure (the -i list of
+# native-plan-route-check-build: the single -inative-hs/plan covers the
+# folded lanes including the frame projectors for
+# PlanRoute.classifyFrameWorker; ModuleCollection imports PlanRoute, so
+# every target compiling it transitively needs this closure, jstg-lowerer
+# and worker-encoder included; narrow roots keep their own -i roots
+# alongside).
 PLAN_ROUTE_LANE_INCLUDES := \
-  -inative-hs/plan-bytearray-lifecycle \
- -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic \
-  -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three \
-  -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word \
-  -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast \
-  -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit \
-  -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal \
-  -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order \
-  -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement \
-  -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal \
-  -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain \
-  -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic \
-  -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate \
-  -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not \
-  -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic \
-  -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add \
-  -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case \
-  -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs \
-  -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide \
-  -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap \
-  -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz \
-  -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 \
-  -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide \
-  -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal \
-  -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal \
-  -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr \
-  -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal \
-  -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal \
-  -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal \
-  -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal \
-  -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem \
-  -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem \
-  -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate \
-  -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate \
-  -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic \
-  -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case \
-  -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join \
-  -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree \
-  -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree \
-  -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree \
-  -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree \
-  -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain \
-  -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal \
-  -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal \
-  -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal \
-  -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal \
-  -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal \
-  -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase \
-  -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast \
-  -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit \
-  -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call \
-  -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement \
-  -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift \
-  -inative-hs/plan-word-shift -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer \
-  -inative-hs/worker-encoder \
-  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call
+ -inative-hs/plan \
+ -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer \
+ -inative-hs/worker-encoder
 
 .PHONY: native-module-envelope-build
 .NOTPARALLEL: native-module-envelope-build
@@ -1543,7 +1488,7 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope \
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
@@ -1570,8 +1515,8 @@ native-lazy-list-take-check: native-module-envelope-build ## Check source-derive
 	@set -eu; for CHECK in ModuleLazyListTakePlanCheck ModuleLazyListTakeMethodsCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	    -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	    "native-hs/plan-model/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	    "native-hs/plan/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lazy-list-check"; \
 	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lazy-list-check" +RTS -M384m -RTS; \
 	done
@@ -1593,8 +1538,8 @@ native-local-function-plan-check: ## Check source-derived recursive local-functi
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-plan-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleLocalFunctionPlanCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleLocalFunctionPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-plan-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-plan-check" +RTS -M384m -RTS
@@ -1605,8 +1550,8 @@ native-closed-literal-caf-check: ## Check source-derived closed I#-literal CAF e
 	@mkdir -p "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleClosedLiteralCafPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/literal-caf-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/literal-caf-check" +RTS -M384m -RTS
@@ -1617,8 +1562,8 @@ native-local-function-caf-check: ## Check private local-function CAF ownership a
 	@mkdir -p "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleLocalFunctionCafCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleLocalFunctionCafCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/local-function-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/local-function-caf-check" +RTS -M384m -RTS
@@ -1630,8 +1575,8 @@ native-sched-seq-check: ## Check source-derived MVar-sequencing spine facts, ref
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleSchedSeqCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleSchedSeqCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-seq-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-seq-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-seq-check" +RTS -M384m -RTS
@@ -1642,8 +1587,8 @@ native-sched-sat-check: ## Check sat-action capture plans and staged constructio
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleSchedSatCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleSchedSatCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-sat-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-sat-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-sat-check" +RTS -M384m -RTS
@@ -1654,8 +1599,8 @@ native-sched-catch-check: ## Check catch-frame emission helpers
 	@mkdir -p "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleSchedCatchCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleSchedCatchCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/sched-catch-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/sched-catch-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/sched-catch-check" +RTS -M384m -RTS
@@ -1665,8 +1610,8 @@ native-boxed-word-call-check: ## Check source-derived imported word-call CAF low
 	@mkdir -p "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleBoxedWordCallCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleBoxedWordCallCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/boxed-word-call-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check" +RTS -M384m -RTS
@@ -1678,8 +1623,8 @@ native-lexical-thunk-check: native-module-envelope-build ## Check source-owned c
 	@set -eu; for CHECK in ModuleLexicalThunkMethodsCheck ModuleLexicalThunkRouteCheck; do \
 	  timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	    -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	    -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	    "native-hs/plan-model/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lexical-check-obj" \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	    "native-hs/plan/$$CHECK.hs" -outputdir "$(BUILD_ROOT)/native-cli/lexical-check-obj" \
 	    -o "$(BUILD_ROOT)/native-cli/bin/lexical-check"; \
 	  timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/lexical-check" +RTS -M384m -RTS; \
 	done
@@ -1714,8 +1659,8 @@ native-fma-worker-check-build: ## Build the source-bound native FMA worker-libra
 	@mkdir -p "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
-	  native-hs/plan-model/ModuleFmaWorkerRouteCheck.hs \
+	 -inative-hs/native-jar-cli -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  native-hs/plan/ModuleFmaWorkerRouteCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/fma-worker-check"
 
 native-fma-worker-check: native-fma-worker-check-build ## Produce the complete eight-worker envelope from maintained source-bound JSTG
@@ -1732,22 +1677,22 @@ native-stm-app-check-build: ## Build the source-bound STM application-shape regr
 	@mkdir -p "$(BUILD_ROOT)/native-cli/stm-app-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmAppCheck.hs \
+	  native-hs/plan/ModuleStmAppCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stm-app-check-obj" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-check"
 
 .PHONY: native-module-envelope-check-build
 .NOTPARALLEL: native-module-envelope-check-build
-native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan-model, link-metadata, jstg-ast, jstg-reader, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
+native-module-envelope-check-build: ## Strict envelope producer checks (exact -i closure plan, link-metadata, jstg-ast, jstg-reader, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs plus fixture hashing, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/link-metadata -inative-hs/jstg-ast -inative-hs/jstg-reader $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-envelope-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
+	  native-hs/plan/ModuleEnvelopeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-envelope-check"
 
 # Bound reuse objects for the envelope project closure: the exact 142
@@ -1786,22 +1731,22 @@ native-module-envelope-check-reuse-build: ## Strict envelope check build reusing
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelopecheckreuse-dumps"; mkdir -p "$$OUTDIR" "$$OUTDIR/Jstg" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
 	  native-hs/jstg-ast/Jstg/SrcLocRewrite.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Jstg/SrcLocRewrite.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
-	  native-hs/plan-model/ModuleEnvelope.hs \
+	  native-hs/plan/ModuleEnvelope.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleEnvelope.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" -i"$$ENVELOPE_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-check-reuse \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleEnvelopeCheck.hs \
+	  native-hs/plan/ModuleEnvelopeCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
 	test -r "$$OUTDIR/Main.o"; \
 	test -r "$$OUTDIR/Jstg/SrcLocRewrite.o"; \
@@ -1875,15 +1820,14 @@ native-cli-verbosity-check-build: ## Build the native CLI parser/verbosity callb
 	OUTDIR="$(BUILD_ROOT)/native-cli/verbosity-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/verbosity-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/resource-digest-batch \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-verbosity \
 	  -main-is NativeCliVerbosityCheck native-hs/native-cli-verbosity/NativeCliVerbosityCheck.hs \
 	  native-hs/native-jar-cli/JarMain.hs \
@@ -1896,15 +1840,14 @@ native-cli-save-jstg-check-build: ## Build the native CLI --save-main-jstg parse
 	OUTDIR="$(BUILD_ROOT)/native-cli/savejstg-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/savejstg-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/resource-digest-batch \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-save-jstg \
 	  -main-is NativeCliSaveJstgCheck native-hs/native-jar-cli/NativeCliSaveJstgCheck.hs \
 	  native-hs/native-jar-cli/JarMain.hs \
@@ -1917,15 +1860,14 @@ native-cli-frontend-checks-check-build: ## Build the native CLI frontend lint-op
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontend-checks-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-checks-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/resource-digest-batch \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-frontend-checks \
 	  -main-is NativeCliFrontendChecksCheck native-hs/native-cli-frontend-checks/NativeCliFrontendChecksCheck.hs \
 	  native-hs/native-jar-cli/JarMain.hs \
@@ -1938,15 +1880,14 @@ native-cli-opt-level-check-build: ## Build the native CLI optimisation-level par
 	OUTDIR="$(BUILD_ROOT)/native-cli/opt-level-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/opt-level-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/resource-digest-batch \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-opt-level \
 	  -main-is NativeCliOptLevelCheck native-hs/native-jar-cli/NativeCliOptLevelCheck.hs \
 	  native-hs/native-jar-cli/JarMain.hs \
@@ -1957,14 +1898,13 @@ native-jar-check-build: ## Strict single-job build of the source-to-JAR check bi
 	OUTDIR="$(BUILD_ROOT)/native-cli/check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-check \
 	  native-hs/native-driver/SourceToJarCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-check"
@@ -1976,14 +1916,13 @@ native-jar-live-check-build: ## Strict single-job build of the native source-to-
 	OUTDIR="$(BUILD_ROOT)/native-cli/livecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/livecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-word64-predicate -inative-hs/plan-word64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-livecheck \
 	  native-hs/native-jar-accept/SourceToJarLiveCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-livecheck"
@@ -2013,19 +1952,19 @@ native-jar-cli-reuse-build: ## Strict CLI-only production build reusing the seal
 	OUTDIR="$(BUILD_ROOT)/native-cli/cli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/resource-digest-batch/ResourceDigestBatch.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ResourceDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-pipeline/PipelineDigestBatch.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/PipelineDigestBatch.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-jar-cli-reuse \
 	  native-hs/native-jar-cli/JarMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
@@ -2097,85 +2036,85 @@ native-envelope-reuse-build: ## Strict CLI-only envelope build reusing the seale
 	OUTDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/envelope-reuse-dumps"; mkdir -p "$$OUTDIR" "$$OUTDIR/Jstg" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/jstg-ast/Jstg/SrcLocRewrite.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Jstg/SrcLocRewrite.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/link-metadata/LinkMetadata.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/LinkMetadata.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/FinishedMethod.hs \
+	  native-hs/plan/FinishedMethod.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/FinishedMethod.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/FinishedBodyAdapter.hs \
+	  native-hs/plan/FinishedBodyAdapter.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/FinishedBodyAdapter.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleBody.hs \
+	  native-hs/plan/ModuleBody.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleBody.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleRequest.hs \
+	  native-hs/plan/ModuleRequest.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRequest.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleCollection.hs \
+	  native-hs/plan/ModuleCollection.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleCollection.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleRefTailLower.hs \
+	  native-hs/plan/ModuleRefTailLower.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRefTailLower.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleRefTailJoin.hs \
+	  native-hs/plan/ModuleRefTailJoin.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleRefTailJoin.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleProduce.hs \
+	  native-hs/plan/ModuleProduce.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleProduce.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleTailLower.hs \
+	  native-hs/plan/ModuleTailLower.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleTailLower.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleScaffold.hs \
+	  native-hs/plan/ModuleScaffold.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleScaffold.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
-	  native-hs/plan-model/ModuleEnvelope.hs \
+	  native-hs/plan/ModuleEnvelope.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/ModuleEnvelope.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-envelope-reuse \
 	  native-hs/native-jar-cli/EnvelopeMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi"; \
@@ -2252,61 +2191,61 @@ native-prune-transport-reuse-build: ## Strict CLI-only prune-transport build reu
 	OUTDIR="$(BUILD_ROOT)/native-cli/prune-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prune-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/link-metadata/LinkMetadata.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/LinkMetadata.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-reachability/MetadataReachability.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataReachability.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-reachability/MetadataPrunePlan.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPrunePlan.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-prune-transport/MetadataPruneCompact.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneCompact.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-prune-transport/MetadataPruneEnvelope.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneEnvelope.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-prune-transport/MetadataPruneMemDiag.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMemDiag.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-prune-transport/MetadataPruneMemDiagPhaseAlloc.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMemDiagPhaseAlloc.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-prune-transport/MetadataPruneTransport.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneTransport.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  native-hs/metadata-prune-transport/MetadataPruneTiming.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneTiming.hi"; \
 	timeout -k 60 300 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-reuse \
 	  -main-is MetadataPruneMain \
 	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
@@ -2335,14 +2274,13 @@ native-driver-at-use-check-build: ## Strict single-job build of the driver at-us
 	OUTDIR="$(BUILD_ROOT)/native-cli/driveratusecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/driveratuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix driver-at-use-check \
 	  native-hs/native-driver/DriverAtUseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/driver-at-use-check"
@@ -2354,15 +2292,14 @@ native-compiler-frontend-policy-check-build: ## Strict single-job build of the f
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontendpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/resource-digest-batch \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix frontend-policy-check \
 	  native-hs/boot-validator-sandbox/CompilerFrontendPolicyCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/compiler-frontend-policy-check"
@@ -2384,14 +2321,13 @@ native-pipeline-verifier-check-build: ## Strict single-job build of the pipeline
 	OUTDIR="$(BUILD_ROOT)/native-cli/verifiercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/verifiercheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-verifier-check \
 	  native-hs/native-pipeline/PipelineVerifierCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-verifier-check"
@@ -2403,15 +2339,14 @@ native-boot-resource-verifier-check-build: ## Strict single-job build of the boo
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootresourceverifiercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootresourceverifier-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/resource-digest-batch \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-cli -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/resource-digest-batch \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-resource-verifier-check \
 	  native-hs/native-driver/SourceToJarVerifierCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-resource-verifier-check"
@@ -2423,9 +2358,9 @@ native-pipeline-digest-batch-check-build: ## Strict single-job build of the pipe
 	OUTDIR="$(BUILD_ROOT)/native-cli/digestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/digestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/resource-digest-batch -inative-hs/native-pipeline -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
-	  -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/resource-digest-batch -inative-hs/native-pipeline -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
+	 -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-digest-batch-check \
 	  native-hs/native-pipeline/PipelineDigestBatchCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-digest-batch-check"
@@ -2435,14 +2370,13 @@ native-jar-prunecheck-build: ## Strict single-job build of the pruned source-to-
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-check \
 	  native-hs/native-jar-accept/SourceToJarPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-prunecheck"
@@ -2452,9 +2386,9 @@ native-jar-cliprunecheck-build: ## Strict single-job build of the public install
 	OUTDIR="$(BUILD_ROOT)/native-cli/cliprunecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cliprunecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
-	  -inative-hs/native-jar-accept -inative-hs/proc-adapter -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
+	 -inative-hs/native-jar-accept -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix cli-prune-check \
 	  native-hs/native-jar-accept/SourceToJarCliPruneCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-cliprunecheck"
@@ -2464,9 +2398,9 @@ native-prune-stage-java-check-build: ## Strict single-job build of the real-tool
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagejavacheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagejava-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/prune-stage -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
-	  -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/prune-stage -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
+	 -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-java-check \
 	  native-hs/prune-stage/PruneStageJavaCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-java-check"
@@ -2491,7 +2425,7 @@ native-full-validation-core-build: ## Fresh --make -no-link of the 19-module Ful
 	OUTDIR="$(BUILD_ROOT)/native-cli/full-validation-core-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/full-validation-core-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR"; \
 	timeout -k 60 120 "$(PINNED_GHC)" --make -no-link -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -i -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix full-validation-core \
 	  native-hs/jstg-validate/FullValidation.hs \
 	  -outputdir "$$OUTDIR"
@@ -2507,7 +2441,7 @@ native-full-validation-check-build: ## Strict two-step build of FullValidationCh
 	OUTDIR="$(BUILD_ROOT)/native-cli/full-validation-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/full-validation-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -i"$$FULLVAL_REUSE_OBJDIR" \
+	 -i -i"$$FULLVAL_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix full-validation-check \
 	  native-hs/jstg-validate/FullValidationCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
@@ -2544,7 +2478,7 @@ native-schema-validation-check-build: ## Strict two-step build of SchemaValidate
 	OUTDIR="$(BUILD_ROOT)/native-cli/schema-validation-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schema-validation-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 30 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -i"$$FULLVAL_REUSE_OBJDIR" \
+	 -i -i"$$FULLVAL_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-validation-check \
 	  native-hs/jstg-validate/SchemaValidateCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
@@ -2565,7 +2499,7 @@ native-canonical-validation-check-build: ## Strict two-step build of CanonicalVa
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonical-validation-check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonical-validation-check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 30 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -i -i"$$FULLVAL_REUSE_OBJDIR" \
+	 -i -i"$$FULLVAL_REUSE_OBJDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-validation-check \
 	  native-hs/jstg-validate/CanonicalValidateCheck.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
@@ -2582,106 +2516,106 @@ native-canonical-validation-check-build: ## Strict two-step build of CanonicalVa
 
 .PHONY: native-module-request-check-build
 .NOTPARALLEL: native-module-request-check-build
-native-module-request-check-build: ## Strict finished-module request contract checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-module-request-check-build: ## Strict finished-module request contract checks (exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulerequestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulerequest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-request-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleRequestCheck.hs \
+	  native-hs/plan/ModuleRequestCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-request-check"
 
 .PHONY: native-terminal-forward-check-build
 .NOTPARALLEL: native-terminal-forward-check-build
-native-terminal-forward-check-build: ## Strict terminal-forward shape/lowering checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-terminal-forward-check-build: ## Strict terminal-forward shape/lowering checks (exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/terminalforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/terminalforward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix terminal-forward-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleTerminalForwardCheck.hs \
+	  native-hs/plan/ModuleTerminalForwardCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/terminal-forward-check"
 
 .PHONY: native-stm-seq-check-build
 .NOTPARALLEL: native-stm-seq-check-build
-native-stm-seq-check-build: ## Strict STM terminal-worker shape/lowering checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-seq-check-build: ## Strict STM terminal-worker shape/lowering checks (exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmseq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-seq-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmSeqCheck.hs \
+	  native-hs/plan/ModuleStmSeqCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-seq-check"
 
 .PHONY: native-stm-sat-nest-check-build
 .NOTPARALLEL: native-stm-sat-nest-check-build
-native-stm-sat-nest-check-build: ## Strict nested-sat STM lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-sat-nest-check-build: ## Strict nested-sat STM lowering checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatnestcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-nest-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-nest-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmSatNestCheck.hs \
+	  native-hs/plan/ModuleStmSatNestCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-nest-check"
 
 .PHONY: native-stm-nested-private-child-check-build
 .NOTPARALLEL: native-stm-nested-private-child-check-build
-native-stm-nested-private-child-check-build: ## Strict nested private child-action checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-nested-private-child-check-build: ## Strict nested private child-action checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatechildcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-child-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-child-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmNestedPrivateChildCheck.hs \
+	  native-hs/plan/ModuleStmNestedPrivateChildCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-nested-private-child-check"
 
 .PHONY: native-stm-nested-private-handler-check-build
 .NOTPARALLEL: native-stm-nested-private-handler-check-build
-native-stm-nested-private-handler-check-build: ## Strict nested private handler-triple checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-nested-private-handler-check-build: ## Strict nested private handler-triple checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmnestedprivatehandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-nested-private-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-nested-private-handler-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmNestedPrivateHandlerCheck.hs \
+	  native-hs/plan/ModuleStmNestedPrivateHandlerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-nested-private-handler-check"
 
 .PHONY: native-stm-sat-action-check-build
 .NOTPARALLEL: native-stm-sat-action-check-build
-native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-sat-action-check-build: ## Strict STM sat-action lowering checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatactioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-action-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-action-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmSatActionLowerCheck.hs \
+	  native-hs/plan/ModuleStmSatActionLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-action-check"
 
 .PHONY: native-stm-app-lower-check-build
 .NOTPARALLEL: native-stm-app-lower-check-build
-native-stm-app-lower-check-build: ## Strict STM application lowering checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-app-lower-check-build: ## Strict STM application lowering checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmapplowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-lower-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmAppLowerCheck.hs \
+	  native-hs/plan/ModuleStmAppLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-lower-check"
 
 STM_CAPTURED_JSTG ?=
@@ -2691,10 +2625,10 @@ native-stm-app-captured-check-build: ## Build-only: compile the strict captured-
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmappcapturedcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stmapp-captured-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-app-captured-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmAppCapturedCheck.hs \
+	  native-hs/plan/ModuleStmAppCapturedCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-app-captured-check"
 
 .PHONY: native-stm-app-captured-check
@@ -2704,171 +2638,171 @@ native-stm-app-captured-check: native-stm-app-captured-check-build ## Run the st
 
 .PHONY: native-stm-main-lower-check-build
 .NOTPARALLEL: native-stm-main-lower-check-build
-native-stm-main-lower-check-build: ## Strict STM Main lowering checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-main-lower-check-build: ## Strict STM Main lowering checks (exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmmainlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-main-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-main-lower-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmMainLowerCheck.hs \
+	  native-hs/plan/ModuleStmMainLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-main-lower-check"
 
 .PHONY: native-stm-entry-seq-check-build
 .NOTPARALLEL: native-stm-entry-seq-check-build
-native-stm-entry-seq-check-build: ## Strict whole-entry STM sequencing checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-entry-seq-check-build: ## Strict whole-entry STM sequencing checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmEntrySeqCheck.hs \
+	  native-hs/plan/ModuleStmEntrySeqCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-check"
 
 .PHONY: native-stm-entry-seq-worker-check-build
 .NOTPARALLEL: native-stm-entry-seq-worker-check-build
-native-stm-entry-seq-worker-check-build: ## Strict entry-seq worker-body checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-entry-seq-worker-check-build: ## Strict entry-seq worker-body checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqworkercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-worker-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-worker-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmEntrySeqWorkerCheck.hs \
+	  native-hs/plan/ModuleStmEntrySeqWorkerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-worker-check"
 
 .PHONY: native-stm-entry-seq-bypass-check-build
 .NOTPARALLEL: native-stm-entry-seq-bypass-check-build
-native-stm-entry-seq-bypass-check-build: ## Strict no-newTVar retry-bypass entry checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-entry-seq-bypass-check-build: ## Strict no-newTVar retry-bypass entry checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqbypasscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-bypass-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-bypass-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmEntrySeqBypassCheck.hs \
+	  native-hs/plan/ModuleStmEntrySeqBypassCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-bypass-check"
 
 .PHONY: native-stm-entry-seq-forward-check-build
 .NOTPARALLEL: native-stm-entry-seq-forward-check-build
-native-stm-entry-seq-forward-check-build: ## Strict int-forward wrapper checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-entry-seq-forward-check-build: ## Strict int-forward wrapper checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqforwardcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-forward-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-forward-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmEntrySeqForwardCheck.hs \
+	  native-hs/plan/ModuleStmEntrySeqForwardCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-forward-check"
 
 .PHONY: native-stm-entry-seq-literal-check-build
 .NOTPARALLEL: native-stm-entry-seq-literal-check-build
-native-stm-entry-seq-literal-check-build: ## Strict literal-worker checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-entry-seq-literal-check-build: ## Strict literal-worker checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-literal-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-literal-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmEntrySeqLiteralCheck.hs \
+	  native-hs/plan/ModuleStmEntrySeqLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-literal-check"
 
 .PHONY: native-stm-entry-seq-handler-check-build
 .NOTPARALLEL: native-stm-entry-seq-handler-check-build
-native-stm-entry-seq-handler-check-build: ## Strict discard-handler checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-entry-seq-handler-check-build: ## Strict discard-handler checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqhandlercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-handler-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-handler-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmEntrySeqHandlerCheck.hs \
+	  native-hs/plan/ModuleStmEntrySeqHandlerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-handler-check"
 
 .PHONY: native-stm-sat-direct-app-check-build
 .NOTPARALLEL: native-stm-sat-direct-app-check-build
-native-stm-sat-direct-app-check-build: ## Strict direct-application sat checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-sat-direct-app-check-build: ## Strict direct-application sat checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmsatdirectappcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-sat-direct-app-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-sat-direct-app-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmSatDirectAppCheck.hs \
+	  native-hs/plan/ModuleStmSatDirectAppCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-sat-direct-app-check"
 
 .PHONY: native-stm-entry-seq-rebox-check-build
 .NOTPARALLEL: native-stm-entry-seq-rebox-check-build
-native-stm-entry-seq-rebox-check-build: ## Strict solo-rebox wrapper checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-stm-entry-seq-rebox-check-build: ## Strict solo-rebox wrapper checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/stmentryseqreboxcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stm-entry-seq-rebox-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stm-entry-seq-rebox-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleStmEntrySeqReboxCheck.hs \
+	  native-hs/plan/ModuleStmEntrySeqReboxCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stm-entry-seq-rebox-check"
 
 .PHONY: native-parked-input-lower-check-build
 .NOTPARALLEL: native-parked-input-lower-check-build
-native-parked-input-lower-check-build: ## Strict parked awaitPark/readerChild checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-parked-input-lower-check-build: ## Strict parked awaitPark/readerChild checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputlowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-lower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-lower-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleParkedInputLowerCheck.hs \
+	  native-hs/plan/ModuleParkedInputLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/parked-input-lower-check"
 
 .PHONY: native-parked-input-foreign-check-build
 .NOTPARALLEL: native-parked-input-foreign-check-build
-native-parked-input-foreign-check-build: ## Strict parked foreign-leaf checks (exact -i closure plan-model, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-parked-input-foreign-check-build: ## Strict parked foreign-leaf checks (exact -i closure plan, jstg-ast, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleParkedInputForeignCheck.hs \
+	  native-hs/plan/ModuleParkedInputForeignCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/parked-input-foreign-check"
 
 .PHONY: native-module-body-check-build
 .NOTPARALLEL: native-module-body-check-build
-native-module-body-check-build: ## Strict additive body/block contract checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-module-body-check-build: ## Strict additive body/block contract checks (exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulebodycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulebody-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-body-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleBodyCheck.hs \
+	  native-hs/plan/ModuleBodyCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-body-check"
 
 .PHONY: native-module-produce-check-build
 .NOTPARALLEL: native-module-produce-check-build
-native-module-produce-check-build: ## Strict structural producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-module-produce-check-build: ## Strict structural producer checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproducecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduce-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-produce-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleProduceCheck.hs \
+	  native-hs/plan/ModuleProduceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-produce-check"
 
 # A focused selector leaves the default full producer checks and refusals intact.
@@ -2879,15 +2813,15 @@ native-parked-input-routing-check: native-module-produce-check-build ## Check so
 
 .PHONY: native-apply-tail-check-build
 .NOTPARALLEL: native-apply-tail-check-build
-native-apply-tail-check-build: ## Source-derived generic tail application checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-apply-tail-check-build: ## Source-derived generic tail application checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/applytailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/applytail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix apply-tail-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleApplyTailLowerCheck.hs \
+	  native-hs/plan/ModuleApplyTailLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/apply-tail-check"
 
 .PHONY: native-apply-tail-check
@@ -2901,9 +2835,9 @@ native-static-import-check-build: ## Build exact source-field provenance and ref
 	OUTDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/staticimportcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix static-import-check \
-	  -main-is Main native-hs/plan-model/StaticImportSourceCheck.hs \
+	  -main-is Main native-hs/plan/StaticImportSourceCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/static-import-check"
 
 native-static-import-check: native-static-import-check-build ## Run actual captured-userError metadata and exact source/request forgery refusals (not installed/JVM qualification)
@@ -2911,15 +2845,15 @@ native-static-import-check: native-static-import-check-build ## Run actual captu
 
 .PHONY: native-ref-case-check-build
 .NOTPARALLEL: native-ref-case-check-build
-native-ref-case-check-build: ## Source-derived REF case and continuation checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-ref-case-check-build: ## Source-derived REF case and continuation checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/refcasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/refcase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-case-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleRefCaseLowerCheck.hs \
+	  native-hs/plan/ModuleRefCaseLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ref-case-check"
 
 .PHONY: native-ref-case-check
@@ -2928,15 +2862,15 @@ native-ref-case-check: native-ref-case-check-build ## Run source-derived REF cas
 
 PARKED_INPUT_JSTG ?= tests/e2e/fixtures/source-to-jar-demo/stdin-wakeup/Main.jstg.json
 .PHONY: native-parked-input-check-build
-native-parked-input-check-build: ## Source-derived parked-input nested-case family checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-parked-input-check-build: ## Source-derived parked-input nested-case family checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleParkedInputLowerCheck.hs \
+	  native-hs/plan/ModuleParkedInputLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/parked-input-check"
 
 .PHONY: native-parked-input-check
@@ -2944,15 +2878,15 @@ native-parked-input-check: native-parked-input-check-build ## Run source-derived
 	@ulimit -t 60 && timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/parked-input-check" "$(PARKED_INPUT_JSTG)" +RTS -M384m -RTS
 
 .PHONY: native-parked-input-foreign-check-build
-native-parked-input-foreign-check-build: ## Source-derived parked-input foreign-call family checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-parked-input-foreign-check-build: ## Source-derived parked-input foreign-call family checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/parkedinputforeigncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/parked-input-foreign-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix parked-input-foreign-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleParkedInputForeignCheck.hs \
+	  native-hs/plan/ModuleParkedInputForeignCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/parked-input-foreign-check"
 
 .PHONY: native-parked-input-foreign-check
@@ -2960,54 +2894,54 @@ native-parked-input-foreign-check: native-parked-input-foreign-check-build ## Ru
 	@ulimit -t 60 && timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/parked-input-foreign-check" "$(PARKED_INPUT_JSTG)" +RTS -M384m -RTS
 
 .PHONY: native-module-tail-lower-check-build
-native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-module-tail-lower-check-build: ## Strict Hello tail-call producer checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletail-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-lower-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleTailLowerCheck.hs \
+	  native-hs/plan/ModuleTailLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-tail-lower-check"
 
 .PHONY: native-module-scaffold-check-build
 .NOTPARALLEL: native-module-scaffold-check-build
-native-module-scaffold-check-build: ## Strict module scaffold assembly checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-module-scaffold-check-build: ## Strict module scaffold assembly checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulescaffoldcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulescaffold-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-scaffold-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleScaffoldCheck.hs \
+	  native-hs/plan/ModuleScaffoldCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-scaffold-check"
 
 .PHONY: native-module-tail-vs-vector-check-build
 .NOTPARALLEL: native-module-tail-vs-vector-check-build
-native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptance checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-module-tail-vs-vector-check-build: ## Strict producer-vs-vector acceptance checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduletailvsvectorcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduletailvsvector-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-tail-vs-vector-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleTailVsVectorCheck.hs \
+	  native-hs/plan/ModuleTailVsVectorCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-tail-vs-vector-check"
 
 .PHONY: native-module-collection-mutant-check-build
 .NOTPARALLEL: native-module-collection-mutant-check-build
-native-module-collection-mutant-check-build: ## Strict bound-collection mutant checks (exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
+native-module-collection-mutant-check-build: ## Strict bound-collection mutant checks (exact -i closure plan, jstg-reader, jstg-ast, link-metadata, plus shared PlanRoute lane closure for ModuleCollection; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutantcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/modulecollectionmutant-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-collection-mutant-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleCollectionMutantCheck.hs \
+	  native-hs/plan/ModuleCollectionMutantCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-collection-mutant-check"
 
 .PHONY: native-module-production-check-build
@@ -3017,45 +2951,45 @@ native-module-production-check-build: ## Strict production-path regression check
 	OUTDIR="$(BUILD_ROOT)/native-cli/moduleproductioncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/moduleproduction-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix module-production-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleProductionCheck.hs \
+	  native-hs/plan/ModuleProductionCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/module-production-check"
 
 .PHONY: native-finished-method-check-build
 .NOTPARALLEL: native-finished-method-check-build
-native-finished-method-check-build: ## Strict finished-method carrier checks (exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-finished-method-check-build: ## Strict finished-method carrier checks (exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/finishedmethodcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/finishedmethod-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix finished-method-check \
 	  -main-is Main \
-	  native-hs/plan-model/FinishedMethodCheck.hs \
+	  native-hs/plan/FinishedMethodCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/finished-method-check"
 
 .NOTPARALLEL: native-finished-body-adapter-check-build
-native-finished-body-adapter-check-build: ## Strict single-job build of the pure closed-body adapter check (same qualified argv/packages as native-finished-method-check-build; exact -i closure plan-model, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-finished-body-adapter-check-build: ## Strict single-job build of the pure closed-body adapter check (same qualified argv/packages as native-finished-method-check-build; exact -i closure plan, jstg-reader, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/finishedbodyadaptercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/finishedbodyadapter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix finished-body-adapter-check \
 	  -main-is Main \
-	  native-hs/plan-model/FinishedBodyAdapterCheck.hs \
+	  native-hs/plan/FinishedBodyAdapterCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/finished-body-adapter-check"
 
 .PHONY: native-classfile-writer-check-build
 .NOTPARALLEL: native-classfile-writer-check-build
-native-classfile-writer-check-build: ## Strict single-job build of the pure-Haskell classfile writer check (same qualified argv shape as native-finished-body-adapter-check-build; exact -i closure classfile-writer, plan-model, jstg-reader, jstg-ast, link-metadata, metadata-reachability plus the producer lane closure (ModuleEnvelope general-path parity); base/bytestring/containers/directory/filepath/process/unix packages; separate owned obj/dumps; pure legs, no tools needed)
+native-classfile-writer-check-build: ## Strict single-job build of the pure-Haskell classfile writer check (same qualified argv shape as native-finished-body-adapter-check-build; exact -i closure classfile-writer, plan, jstg-reader, jstg-ast, link-metadata, metadata-reachability plus the producer lane closure (ModuleEnvelope general-path parity); base/bytestring/containers/directory/filepath/process/unix packages; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/classfilewritercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/classfilewriter-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/classfile-writer -inative-hs/cli-help -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/classfile-writer -inative-hs/cli-help -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix classfile-writer-check \
 	  -main-is Main \
 	  native-hs/classfile-writer/ghcd_posix_ipc.c \
@@ -3063,7 +2997,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/classfile-writer -inative-hs/cli-help -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
+	 -inative-hs/classfile-writer -inative-hs/cli-help -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata -inative-hs/metadata-reachability \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix jvm-unknown-java25-ghc \
 	  -main-is Main \
 	  native-hs/classfile-writer/ghcd_posix_ipc.c \
@@ -3086,7 +3020,7 @@ check-cli-help: ## Build and run the structured CLI help/completions check (pure
 	OUTDIR="$(BUILD_ROOT)/native-cli/clihelpcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/cli-help-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package process -package directory \
-	  -inative-hs/cli-help \
+	 -inative-hs/cli-help \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix cli-help-and-completions-check \
 	  -main-is Main \
 	  native-hs/cli-help/CliHelpAndCompletionsCheck.hs \
@@ -3095,404 +3029,404 @@ check-cli-help: ## Build and run the structured CLI help/completions check (pure
 
 .PHONY: native-ref-tail-lower-check-build
 .NOTPARALLEL: native-ref-tail-lower-check-build
-native-ref-tail-lower-check-build: ## Strict single-job build of the closed REF/VOID tail producer check (same qualified argv/packages as native-finished-method-check-build; exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-ref-tail-lower-check-build: ## Strict single-job build of the closed REF/VOID tail producer check (same qualified argv/packages as native-finished-method-check-build; exact -i closure plan, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/reftaillowercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/reftaillower-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-tail-lower-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleRefTailLowerCheck.hs \
+	  native-hs/plan/ModuleRefTailLowerCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ref-tail-lower-check"
 
 .PHONY: native-ref-tail-join-check-build
 .NOTPARALLEL: native-ref-tail-join-check-build
-native-ref-tail-join-check-build: ## Strict single-job build of the coordinator-owned REF/VOID assembly join check (same qualified argv/packages as native-ref-tail-lower-check-build; exact -i closure plan-model, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
+native-ref-tail-join-check-build: ## Strict single-job build of the coordinator-owned REF/VOID assembly join check (same qualified argv/packages as native-ref-tail-lower-check-build; exact -i closure plan, jstg-reader, jstg-ast, link-metadata; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/reftailjoincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/reftailjoin-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/link-metadata \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix ref-tail-join-check \
 	  -main-is Main \
-	  native-hs/plan-model/ModuleRefTailJoinCheck.hs \
+	  native-hs/plan/ModuleRefTailJoinCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ref-tail-join-check"
 
-native-int-arithmetic-check-build: ## Strict single-job build of the Int# arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int-arithmetic-check-build: ## Strict single-job build of the Int# arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmetic-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-arithmetic-check \
-	  native-hs/plan-int-arithmetic/IntArithmeticCheck.hs \
+	  native-hs/plan/IntArithmeticCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-arithmetic-check"
 
-native-int-predicate-check-build: ## Strict single-job build of the Int# predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int-predicate-check-build: ## Strict single-job build of the Int# predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intpredicate-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intpredicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-predicate-check \
-	  native-hs/plan-int-predicate/IntPredicateCheck.hs \
+	  native-hs/plan/IntPredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-predicate-check"
 
-native-int-chain-check-build: ## Strict single-job build of the Int# chain projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-chain, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int-chain-check-build: ## Strict single-job build of the Int# chain projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intchain-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intchain-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-chain -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-chain-check \
-	  native-hs/plan-int-chain/IntChainCheck.hs \
+	  native-hs/plan/IntChainCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-chain-check"
 
-native-int-negate-check-build: ## Strict single-job build of the Int# negate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-negate, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int-negate-check-build: ## Strict single-job build of the Int# negate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnegate-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-negate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-negate-check \
-	  native-hs/plan-int-negate/IntNegateCheck.hs \
+	  native-hs/plan/IntNegateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-negate-check"
 
-native-int-chain-three-check-build: ## Strict single-job build of the Int# chain-three projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-chain-three, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int-chain-three-check-build: ## Strict single-job build of the Int# chain-three projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intchainthree-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intchainthree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-chain-three -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-chain-three-check \
-	  native-hs/plan-int-chain-three/IntChainThreeCheck.hs \
+	  native-hs/plan/IntChainThreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-chain-three-check"
 
-native-int-ordercase-check-build: ## Strict single-job build of the Int# order/neq-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-ordercase, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int-ordercase-check-build: ## Strict single-job build of the Int# order/neq-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intordercase-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-ordercase -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-ordercase-check \
-	  native-hs/plan-int-ordercase/IntOrderCaseCheck.hs \
+	  native-hs/plan/IntOrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-ordercase-check"
 
-native-word-check-build: ## Strict single-job build of the Word# projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word-check-build: ## Strict single-job build of the Word# projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-check \
-	  native-hs/plan-word/WordProjectCheck.hs \
+	  native-hs/plan/WordProjectCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-check"
 
-native-word-complement-check-build: ## Strict single-job build of the Word# complement projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-complement, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word-complement-check-build: ## Strict single-job build of the Word# complement projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcomplementcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordcomplement-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-complement -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-complement-check \
-	  native-hs/plan-word-complement/WordComplementCheck.hs \
+	  native-hs/plan/WordComplementCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-complement-check"
 
-native-word-literal-check-build: ## Strict single-job build of the Word# literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-literal, plan-word, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word-literal-check-build: ## Strict single-job build of the Word# literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-literal -inative-hs/plan-word -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-literal-check \
-	  native-hs/plan-word-literal/WordLiteralCheck.hs \
+	  native-hs/plan/WordLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-literal-check"
 
-native-word-cast-check-build: ## Strict single-job build of the Word cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-cast, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-cast-check-build: ## Strict single-job build of the Word cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-cast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-cast-check \
-	  native-hs/plan-word-cast/WordCastCheck.hs \
+	  native-hs/plan/WordCastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-cast-check"
 
-native-word-bit-check-build: ## Strict single-job build of the Word bitwise projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-bit, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-bit-check-build: ## Strict single-job build of the Word bitwise projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-bit -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-check \
-	  native-hs/plan-word-bit/WordBitCheck.hs \
+	  native-hs/plan/WordBitCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-check"
 
-native-word-bit-literal-check-build: ## Strict single-job build of the Word bitwise-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-bit-literal, plan-word-bit, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-bit-literal-check-build: ## Strict single-job build of the Word bitwise-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-bit-literal -inative-hs/plan-word-bit -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-literal-check \
-	  native-hs/plan-word-bit-literal/WordBitLiteralCheck.hs \
+	  native-hs/plan/WordBitLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-literal-check"
 
-native-int-bit-check-build: ## Strict single-job build of the Int bitwise projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-bit, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-bit-check-build: ## Strict single-job build of the Int bitwise projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intbitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intbit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-bit -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-bit-check \
-	  native-hs/plan-int-bit/IntBitCheck.hs \
+	  native-hs/plan/IntBitCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-bit-check"
 
-native-int-bit-literal-check-build: ## Strict single-job build of the Int bitwise-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-bit-literal, plan-int-bit, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-bit-literal-check-build: ## Strict single-job build of the Int bitwise-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intbitliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intbitliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-bit-literal-check \
-	  native-hs/plan-int-bit-literal/IntBitLiteralCheck.hs \
+	  native-hs/plan/IntBitLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-bit-literal-check"
 
-native-int64-to-int-check-build: ## Strict single-job build of the Int64-to-Int projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-to-int, plan-int-bit, plan-int-bit-literal, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-to-int-check-build: ## Strict single-job build of the Int64-to-Int projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64tointcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64toint-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-to-int -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-to-int-check \
-	  native-hs/plan-int64-to-int/Int64ToIntCheck.hs \
+	  native-hs/plan/Int64ToIntCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-to-int-check"
 
-native-int-shift-literal-check-build: ## Strict single-job build of the Int shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-shift-literal, plan-int-bit, plan-int-bit-literal, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-shift-literal-check-build: ## Strict single-job build of the Int shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intshiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intshiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-shift-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-shift-literal-check \
-	  native-hs/plan-int-shift-literal/IntShiftLiteralCheck.hs \
+	  native-hs/plan/IntShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-shift-literal-check"
 
-native-word-shift-literal-check-build: ## Strict single-job build of the Word shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-shift-literal, plan-int-bit, plan-int-bit-literal, plan-int64-to-int, plan-int-shift-literal, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-shift-literal-check-build: ## Strict single-job build of the Word shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordshiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordshiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-shift-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-shift-literal-check \
-	  native-hs/plan-word-shift-literal/WordShiftLiteralCheck.hs \
+	  native-hs/plan/WordShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-shift-literal-check"
 
-native-int-shift-check-build: ## Strict single-job build of the dynamic Int shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-shift, plan-int-arithmetic, plan-int-shift-literal, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-shift-check-build: ## Strict single-job build of the dynamic Int shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-shift -inative-hs/plan-int-arithmetic -inative-hs/plan-int-shift-literal -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-shift-check \
-	  native-hs/plan-int-shift/IntShiftCheck.hs \
+	  native-hs/plan/IntShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-shift-check"
 
-native-word-shift-check-build: ## Strict single-job build of the dynamic Word shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-shift, plan-equality, plan-int-arithmetic, plan-int-shift-literal, plan-word-shift-literal, plan-word, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-shift-check-build: ## Strict single-job build of the dynamic Word shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-shift -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-shift-check \
-	  native-hs/plan-word-shift/WordShiftCheck.hs \
+	  native-hs/plan/WordShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-shift-check"
 
-native-word-equality-check-build: ## Strict single-job build of the Word equality projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-equality, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word-equality-check-build: ## Strict single-job build of the Word equality projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordequalitycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordequality-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-equality -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-equality-check \
-	  native-hs/plan-word-equality/WordEqualityCheck.hs \
+	  native-hs/plan/WordEqualityCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-equality-check"
 
-native-word-order-check-build: ## Strict single-job build of the Word order projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-order, plan-word, plan-int-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-order-check-build: ## Strict single-job build of the Word order projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordordercheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordorder-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-order -inative-hs/plan-word -inative-hs/plan-int-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-order-check \
-	  native-hs/plan-word-order/WordOrderCheck.hs \
+	  native-hs/plan/WordOrderCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-order-check"
 
-native-char-predicate-check-build: ## Strict single-job build of the Char# predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-char-predicate, plan-word-order, plan-int-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-char-predicate-check-build: ## Strict single-job build of the Char# predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/charpredicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charpredicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-char-predicate -inative-hs/plan-word-order -inative-hs/plan-int-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-predicate-check \
-	  native-hs/plan-char-predicate/CharPredicateCheck.hs \
+	  native-hs/plan/CharPredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/char-predicate-check"
 
-native-char-ord-check-build: ## Strict single-job build of the Char# ord projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-char-ord, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-char-ord-check-build: ## Strict single-job build of the Char# ord projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/charordcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charord-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-char-ord -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-ord-check \
-	  native-hs/plan-char-ord/CharOrdCheck.hs \
+	  native-hs/plan/CharOrdCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/char-ord-check"
 
-native-char-chr-check-build: ## Strict single-job build of the Char# chr projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-char-chr, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-char-chr-check-build: ## Strict single-job build of the Char# chr projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/charchrcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charchr-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-char-chr -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-chr-check \
-	  native-hs/plan-char-chr/CharChrCheck.hs \
+	  native-hs/plan/CharChrCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/char-chr-check"
 
-native-float-add-literal-check-build: ## Strict single-job build of the Float# plus-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-float-add-literal, plan-float-add, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-add-literal-check-build: ## Strict single-job build of the Float# plus-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floataddliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floataddliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-float-add-literal -inative-hs/plan-float-add -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-add-literal-check \
-	  native-hs/plan-float-add-literal/FloatAddLiteralCheck.hs \
+	  native-hs/plan/FloatAddLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-add-literal-check"
 
-native-double-add-literal-check-build: ## Strict single-job build of the Double# plus-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-double-add-literal, plan-double-add, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-add-literal-check-build: ## Strict single-job build of the Double# plus-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubleaddliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubleaddliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-double-add-literal -inative-hs/plan-double-add -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-add-literal-check \
-	  native-hs/plan-double-add-literal/DoubleAddLiteralCheck.hs \
+	  native-hs/plan/DoubleAddLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-add-literal-check"
 
-native-float-mul-literal-check-build: ## Strict single-job build of the Float# times-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-float-mul-literal, plan-fp-multiply, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-mul-literal-check-build: ## Strict single-job build of the Float# times-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatmulliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatmulliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-float-mul-literal -inative-hs/plan-fp-multiply -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-mul-literal-check \
-	  native-hs/plan-float-mul-literal/FloatMulLiteralCheck.hs \
+	  native-hs/plan/FloatMulLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-mul-literal-check"
 
-native-double-mul-literal-check-build: ## Strict single-job build of the Double# star-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-double-mul-literal, plan-fp-multiply, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-mul-literal-check-build: ## Strict single-job build of the Double# star-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublemulliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublemulliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-double-mul-literal -inative-hs/plan-fp-multiply -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-mul-literal-check \
-	  native-hs/plan-double-mul-literal/DoubleMulLiteralCheck.hs \
+	  native-hs/plan/DoubleMulLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-mul-literal-check"
 
-native-float-div-literal-check-build: ## Strict single-job build of the Float# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-float-div-literal, plan-fp-divide, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-div-literal-check-build: ## Strict single-job build of the Float# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatdivliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatdivliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-float-div-literal -inative-hs/plan-fp-divide -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-div-literal-check \
-	  native-hs/plan-float-div-literal/FloatDivLiteralCheck.hs \
+	  native-hs/plan/FloatDivLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-div-literal-check"
 
-native-double-div-literal-check-build: ## Strict single-job build of the Double# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-double-div-literal, plan-fp-divide, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-div-literal-check-build: ## Strict single-job build of the Double# divide-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubledivliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubledivliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-double-div-literal -inative-hs/plan-fp-divide -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-div-literal-check \
-	  native-hs/plan-double-div-literal/DoubleDivLiteralCheck.hs \
+	  native-hs/plan/DoubleDivLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-div-literal-check"
 
-native-float-sub-literal-check-build: ## Strict single-job build of the Float# subtract-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-float-sub-literal, plan-fp-subtract, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-sub-literal-check-build: ## Strict single-job build of the Float# subtract-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatsubliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatsubliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-float-sub-literal -inative-hs/plan-fp-subtract -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-sub-literal-check \
-	  native-hs/plan-float-sub-literal/FloatSubLiteralCheck.hs \
+	  native-hs/plan/FloatSubLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-sub-literal-check"
 
-native-double-sub-literal-check-build: ## Strict single-job build of the Double# subtract-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-double-sub-literal, plan-fp-subtract, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-sub-literal-check-build: ## Strict single-job build of the Double# subtract-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublesubliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublesubliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-double-sub-literal -inative-hs/plan-fp-subtract -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-sub-literal-check \
-	  native-hs/plan-double-sub-literal/DoubleSubLiteralCheck.hs \
+	  native-hs/plan/DoubleSubLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-sub-literal-check"
 
-native-word-quot-rem-check-build: ## Strict single-job build of the Word unsigned quot/rem projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-quot-rem, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word-quot-rem-check-build: ## Strict single-job build of the Word unsigned quot/rem projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordquotrem-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-quot-rem-check \
-	  native-hs/plan-word-quot-rem/WordQuotRemCheck.hs \
+	  native-hs/plan/WordQuotRemCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-quot-rem-check"
 
 .PHONY: native-int-quot-rem-check-build native-int-quot-rem-route-check-build
 .NOTPARALLEL: native-int-quot-rem-check-build native-int-quot-rem-route-check-build
-native-int-quot-rem-check-build: ## Strict single-job build of the Int signed quot/rem projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-quot-rem, plan-word-quot-rem, plan-model, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int-quot-rem-check-build: ## Strict single-job build of the Int signed quot/rem projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intquotrem-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word-quot-rem -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-quot-rem-check \
-	  native-hs/plan-int-quot-rem/IntQuotRemCheck.hs \
+	  native-hs/plan/IntQuotRemCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-quot-rem-check"
 
 native-int-quot-rem-route-check-build: ## Strict signed Int quot/rem and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3500,11 +3434,11 @@ native-int-quot-rem-route-check-build: ## Strict signed Int quot/rem and existin
 	OUTDIR="$(BUILD_ROOT)/native-cli/intquotremroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intquotremroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-quot-rem-route-check \
-	  native-hs/plan-int-quot-rem/IntQuotRemRouteCheck.hs \
+	  native-hs/plan/IntQuotRemRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-quot-rem-route-check"
 
 native-char-chr-route-check-build: ## Strict Char# chr lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3512,11 +3446,11 @@ native-char-chr-route-check-build: ## Strict Char# chr lane and existing-lane cl
 	OUTDIR="$(BUILD_ROOT)/native-cli/charchrroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charchrroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-chr-route-check \
-	  native-hs/plan-char-chr/CharChrRouteCheck.hs \
+	  native-hs/plan/CharChrRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/char-chr-route-check"
 
 native-float-mul-literal-route-check-build: ## Strict Float# times-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3524,11 +3458,11 @@ native-float-mul-literal-route-check-build: ## Strict Float# times-literal lane 
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatmulliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatmulliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-mul-literal-route-check \
-	  native-hs/plan-float-mul-literal/FloatMulLiteralRouteCheck.hs \
+	  native-hs/plan/FloatMulLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-mul-literal-route-check"
 
 native-double-mul-literal-route-check-build: ## Strict Double# times-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3536,11 +3470,11 @@ native-double-mul-literal-route-check-build: ## Strict Double# times-literal lan
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublemulliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublemulliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-mul-literal-route-check \
-	  native-hs/plan-double-mul-literal/DoubleMulLiteralRouteCheck.hs \
+	  native-hs/plan/DoubleMulLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-mul-literal-route-check"
 
 native-float-div-literal-route-check-build: ## Strict Float# divide-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3548,11 +3482,11 @@ native-float-div-literal-route-check-build: ## Strict Float# divide-literal lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatdivliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatdivliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-div-literal-route-check \
-	  native-hs/plan-float-div-literal/FloatDivLiteralRouteCheck.hs \
+	  native-hs/plan/FloatDivLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-div-literal-route-check"
 
 native-double-div-literal-route-check-build: ## Strict Double# divide-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3560,11 +3494,11 @@ native-double-div-literal-route-check-build: ## Strict Double# divide-literal la
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubledivliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubledivliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-div-literal-route-check \
-	  native-hs/plan-double-div-literal/DoubleDivLiteralRouteCheck.hs \
+	  native-hs/plan/DoubleDivLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-div-literal-route-check"
 
 native-float-sub-literal-route-check-build: ## Strict Float# subtract-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3572,11 +3506,11 @@ native-float-sub-literal-route-check-build: ## Strict Float# subtract-literal la
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatsubliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatsubliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-int64-predicate-literal -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-div-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-sub-literal-route-check \
-	  native-hs/plan-float-sub-literal/FloatSubLiteralRouteCheck.hs \
+	  native-hs/plan/FloatSubLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-sub-literal-route-check"
 
 native-double-sub-literal-route-check-build: ## Strict Double# subtract-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3584,11 +3518,11 @@ native-double-sub-literal-route-check-build: ## Strict Double# subtract-literal 
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublesubliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublesubliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-int64-predicate-literal -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-sub-literal-route-check \
-	  native-hs/plan-double-sub-literal/DoubleSubLiteralRouteCheck.hs \
+	  native-hs/plan/DoubleSubLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-sub-literal-route-check"
 
 native-float-add-literal-route-check-build: ## Strict Float# plus-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3596,11 +3530,11 @@ native-float-add-literal-route-check-build: ## Strict Float# plus-literal lane a
 	OUTDIR="$(BUILD_ROOT)/native-cli/floataddliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floataddliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-add-literal-route-check \
-	  native-hs/plan-float-add-literal/FloatAddLiteralRouteCheck.hs \
+	  native-hs/plan/FloatAddLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-add-literal-route-check"
 
 native-double-add-literal-route-check-build: ## Strict Double# plus-literal lane and existing-lane classifier controls (same route import closure; focused checks, no fixture/JVM execution)
@@ -3608,44 +3542,44 @@ native-double-add-literal-route-check-build: ## Strict Double# plus-literal lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubleaddliteralroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubleaddliteralroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-add-literal-route-check \
-	  native-hs/plan-double-add-literal/DoubleAddLiteralRouteCheck.hs \
+	  native-hs/plan/DoubleAddLiteralRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-add-literal-route-check"
 
-native-sized-word-arithmetic-literal-check-build: ## Strict single-job build of the sized Word8/Word16/Word32 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-arithmetic-literal, plan-word8-arithmetic, plan-word16-32-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-arithmetic-literal-check-build: ## Strict single-job build of the sized Word8/Word16/Word32 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordarithlitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordarithlit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-word8-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-arithmetic-literal-check \
-	  native-hs/plan-sized-word-arithmetic-literal/SizedWordArithmeticLiteralCheck.hs \
+	  native-hs/plan/SizedWordArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-arithmetic-literal-check"
 
-native-char-predicate-literal-check-build: ## Strict single-job build of the Char# predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-char-predicate-literal, plan-char-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-char-predicate-literal-check-build: ## Strict single-job build of the Char# predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/charpredicatelitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/charpredicatelit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-char-predicate-literal -inative-hs/plan-char-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix char-predicate-literal-check \
-	  native-hs/plan-char-predicate-literal/CharPredicateLiteralCheck.hs \
+	  native-hs/plan/CharPredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/char-predicate-literal-check"
 
-native-sized-int-arithmetic-literal-check-build: ## Strict single-job build of the sized Int8 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-int-arithmetic-literal, plan-int8-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-int-arithmetic-literal-check-build: ## Strict single-job build of the sized Int8 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintarithlitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintarithlit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-int8-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-arithmetic-literal-check \
-	  native-hs/plan-sized-int-arithmetic-literal/SizedIntArithmeticLiteralCheck.hs \
+	  native-hs/plan/SizedIntArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-arithmetic-literal-check"
 
 native-boot-validation-check-build: ## Strict single-job build of the boot-validation module check (same qualified argv/packages as native-jar-check-build; exact -i closure boot-validation, jstg-input, jstg-validate, jstg-reader; separate owned obj/dumps; pure legs, no tools needed)
@@ -3653,7 +3587,7 @@ native-boot-validation-check-build: ## Strict single-job build of the boot-valid
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidationcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidation-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validation-check \
 	  native-hs/boot-validation/BootValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validation-check"
@@ -3665,7 +3599,7 @@ native-boot-native-gate-check-build: ## Strict single-job build of the automatic
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootnativegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootnativegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-native-gate-check \
 	  -main-is Main \
 	  native-hs/boot-validation/BootNativeGateCheck.hs \
@@ -3676,7 +3610,7 @@ native-boot-validator-cli-check-build: ## Strict single-job build of the validat
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorclicheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidatorcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/boot-validator-cli \
+	 -inative-hs/boot-validator-cli \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-cli-check \
 	  native-hs/boot-validator-cli/BootValidatorCliCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-cli-check"
@@ -3686,8 +3620,8 @@ native-boot-validator-run-check-build: ## Strict single-job build of the supervi
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorruncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidatorrun-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-run-check \
 	  native-hs/boot-validator-cli/BootValidatorRunCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-run-check"
@@ -3697,8 +3631,8 @@ native-boot-validator-diag-check-build: ## Strict single-job build of the valida
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatordiagcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-diag-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-diag-check \
 	  -main-is BootValidatorDiagCheck.main native-hs/boot-validator-cli/BootValidatorDiagCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-diag-check"
@@ -3708,7 +3642,7 @@ native-boot-validator-sandbox-check-build: ## Strict single-job build of the rea
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorsandboxcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-sandbox-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package filepath \
-	  -inative-hs/boot-validator-sandbox \
+	 -inative-hs/boot-validator-sandbox \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-sandbox-check \
 	  native-hs/boot-validator-sandbox/BootValidatorSandboxCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-sandbox-check"
@@ -3718,7 +3652,7 @@ native-boot-validator-policy-check-build: ## Strict single-job build of the vali
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/boot-validator-sandbox \
+	 -inative-hs/boot-validator-sandbox \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-policy-check \
 	  native-hs/boot-validator-sandbox/BootValidatorPolicyFileCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-policy-check"
@@ -3728,7 +3662,7 @@ native-compiler-policy-check-build: ## Strict single-job build of the per-stage 
 	OUTDIR="$(BUILD_ROOT)/native-cli/compilerpolicycheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/compiler-policy-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/boot-validator-sandbox \
+	 -inative-hs/boot-validator-sandbox \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix compiler-policy-check \
 	  native-hs/boot-validator-sandbox/CompilerPolicyCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/compiler-policy-check"
@@ -3740,8 +3674,8 @@ native-supervised-capture-check-build: ## Strict single-job build of the supervi
 	OUTDIR="$(BUILD_ROOT)/native-cli/supervisedcapturecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/supervised-capture-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package unix \
-	  -inative-hs/proc-adapter -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/proc-adapter -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix supervised-capture-check \
 	  native-hs/proc-adapter/SupervisedCaptureCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/supervised-capture-check"
@@ -3765,7 +3699,7 @@ native-stage-policy-io-check-build: ## Strict single-job build of the per-stage 
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyiocheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-io-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/boot-validator-sandbox -inative-hs/installed-resources -inative-hs/jstg-reader \
+	 -inative-hs/boot-validator-sandbox -inative-hs/installed-resources -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stage-policy-io-check \
 	  native-hs/boot-validator-sandbox/StagePolicyIOCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stage-policy-io-check"
@@ -3775,8 +3709,8 @@ native-stage-policy-os-probe-check-build: ## Strict single-job build of the stag
 	OUTDIR="$(BUILD_ROOT)/native-cli/stagepolicyosprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/stage-policy-os-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/stage-policy-os-probe -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/stage-policy-os-probe -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix stage-policy-os-probe-check \
 	  native-hs/stage-policy-os-probe/StagePolicyOsProbeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/stage-policy-os-probe-check"
@@ -3786,252 +3720,252 @@ native-boot-validator-snapshot-timing-check-build: ## Strict single-job build of
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootvalidatorsnapshottimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootvalidator-snapshot-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix \
-	  -inative-hs/boot-validator-cli -inative-hs/native-pipeline \
+	 -inative-hs/boot-validator-cli -inative-hs/native-pipeline \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-validator-snapshot-timing-check \
 	  native-hs/boot-validator-cli/BootValidatorSnapshotTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-validator-snapshot-timing-check"
 
-native-int-arithmetic-literal-check-build: ## Strict single-job build of the Int arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-arithmetic-literal, plan-int-arithmetic, plan-int-bit-literal, plan-int-negate, plan-word-literal, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-arithmetic-literal-check-build: ## Strict single-job build of the Int arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intarithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intarithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-arithmetic -inative-hs/plan-int-bit-literal -inative-hs/plan-int-negate -inative-hs/plan-word-literal -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-arithmetic-literal-check \
-	  native-hs/plan-int-arithmetic-literal/IntArithmeticLiteralCheck.hs \
+	  native-hs/plan/IntArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-arithmetic-literal-check"
 
-native-int-complement-check-build: ## Strict single-job build of the Int complement projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-complement, plan-int-bit, plan-int-negate, plan-word-complement, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-complement-check-build: ## Strict single-job build of the Int complement projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intcomplementcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intcomplement-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-complement -inative-hs/plan-int-bit -inative-hs/plan-int-negate -inative-hs/plan-word-complement -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-complement-check \
-	  native-hs/plan-int-complement/IntComplementCheck.hs \
+	  native-hs/plan/IntComplementCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-complement-check"
 
-native-int-predicate-literal-check-build: ## Strict single-job build of the Int predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-predicate-literal, plan-equality, plan-int64-to-int, plan-int-arithmetic, plan-int-bit, plan-int-bit-literal, plan-int-chain, plan-int-chain-three, plan-int-negate, plan-int-ordercase, plan-int-shift-literal, plan-word-bit, plan-word-bit-literal, plan-word-cast, plan-word-complement, plan-word-equality, plan-word-literal, plan-word-order, plan-word, plan-word-shift-literal, plan-int-arithmetic-literal, plan-int-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-predicate-literal-check-build: ## Strict single-job build of the Int predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intpredicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intpredicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-predicate-literal -inative-hs/plan-equality -inative-hs/plan-int64-to-int -inative-hs/plan-int-arithmetic -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-negate -inative-hs/plan-int-ordercase -inative-hs/plan-int-shift-literal -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-word-cast -inative-hs/plan-word-complement -inative-hs/plan-word-equality -inative-hs/plan-word-literal -inative-hs/plan-word-order -inative-hs/plan-word -inative-hs/plan-word-shift-literal -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-predicate-literal-check \
-	  native-hs/plan-int-predicate-literal/IntPredicateLiteralCheck.hs \
+	  native-hs/plan/IntPredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-predicate-literal-check"
 
-native-word-predicate-literal-check-build: ## Strict single-job build of the Word predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-predicate-literal, plan-word-order, plan-word-equality, plan-word-bit-literal, plan-word-literal, plan-word, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-predicate-literal-check-build: ## Strict single-job build of the Word predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordpredicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordpredicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-predicate-literal -inative-hs/plan-word-order -inative-hs/plan-word-equality -inative-hs/plan-word-bit-literal -inative-hs/plan-word-literal -inative-hs/plan-word -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-predicate-literal-check \
-	  native-hs/plan-word-predicate-literal/WordPredicateLiteralCheck.hs \
+	  native-hs/plan/WordPredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-predicate-literal-check"
 
-native-int-to-int64-check-build: ## Strict single-job build of the Int-to-Int64 projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, plan-int-arithmetic, plan-int64-to-int, plan-int-bit, plan-int-bit-literal, plan-int-chain, plan-int-chain-three, plan-int-negate, plan-int-ordercase, plan-int-predicate, plan-word-bit, plan-word-bit-literal, plan-word-cast, plan-word-complement, plan-word-literal, plan-word, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-to-int64-check-build: ## Strict single-job build of the Int-to-Int64 projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/inttoint64check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/inttoint64-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-arithmetic -inative-hs/plan-int64-to-int -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-negate -inative-hs/plan-int-ordercase -inative-hs/plan-int-predicate -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-word-cast -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word -inative-hs/plan-model -inative-hs/plan-equality \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-to-int64-check \
-	  native-hs/plan-int-to-int64/IntToInt64Check.hs \
+	  native-hs/plan/IntToInt64Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-to-int64-check"
 
-native-word64-cast-check-build: ## Strict single-job build of the Word64-cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-cast, plan-int-narrow, plan-word-narrow, plan-int-arithmetic, plan-int-chain, plan-int-chain-three, plan-int-negate, plan-int-ordercase, plan-int-predicate, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, plan-int64-to-int, plan-word-cast, plan-word-complement, plan-word-literal, plan-word, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-cast-check-build: ## Strict single-job build of the Word64-cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64castcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64cast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-cast -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-arithmetic -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-negate -inative-hs/plan-int-ordercase -inative-hs/plan-int-predicate -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int64-to-int -inative-hs/plan-word-cast -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word -inative-hs/plan-model -inative-hs/plan-equality \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-cast-check \
-	  native-hs/plan-word64-cast/Word64CastCheck.hs \
+	  native-hs/plan/Word64CastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-cast-check"
 
-native-int64-word64-cast-check-build: ## Strict single-job build of the Int64-Word64-cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-word64-cast, plan-int64-to-int, plan-int-arithmetic, plan-int-bit, plan-int-bit-literal, plan-int-chain, plan-int-chain-three, plan-int-negate, plan-int-ordercase, plan-int-predicate, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, plan-word-bit, plan-word-bit-literal, plan-word-cast, plan-word-complement, plan-word-literal, plan-word, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-word64-cast-check-build: ## Strict single-job build of the Int64-Word64-cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64word64castcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64word64cast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-to-int -inative-hs/plan-int-arithmetic -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-negate -inative-hs/plan-int-ordercase -inative-hs/plan-int-predicate -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-word-cast -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word -inative-hs/plan-model -inative-hs/plan-equality \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-word64-cast-check \
-	  native-hs/plan-int64-word64-cast/Int64Word64CastCheck.hs \
+	  native-hs/plan/Int64Word64CastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-word64-cast-check"
 
-native-int-narrow-check-build: ## Strict single-job build of the Int-narrow projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-narrow, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-narrow-check-build: ## Strict single-job build of the Int-narrow projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnarrowcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnarrow-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-narrow -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-model -inative-hs/plan-equality \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-narrow-check \
-	  native-hs/plan-int-narrow/IntNarrowCheck.hs \
+	  native-hs/plan/IntNarrowCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-narrow-check"
 
-native-word-narrow-check-build: ## Strict single-job build of the Word-narrow projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-narrow, plan-int-arithmetic, plan-int-chain, plan-int-chain-three, plan-int-negate, plan-int-ordercase, plan-int-predicate, plan-word-cast, plan-word-complement, plan-word-literal, plan-word, plan-word-shift-literal, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-narrow-check-build: ## Strict single-job build of the Word-narrow projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordnarrowcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordnarrow-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-narrow -inative-hs/plan-int-arithmetic -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-negate -inative-hs/plan-int-ordercase -inative-hs/plan-int-predicate -inative-hs/plan-word-cast -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word -inative-hs/plan-word-shift-literal -inative-hs/plan-model -inative-hs/plan-equality \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-narrow-check \
-	  native-hs/plan-word-narrow/WordNarrowCheck.hs \
+	  native-hs/plan/WordNarrowCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-narrow-check"
 
-native-word-chain-check-build: ## Strict single-job build of the Word-chain projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-chain, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-chain-check-build: ## Strict single-job build of the Word-chain projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordchaincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordchain-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-chain -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-chain-check \
-	  native-hs/plan-word-chain/WordChainCheck.hs \
+	  native-hs/plan/WordChainCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-chain-check"
 
-native-int64-arithmetic-check-build: ## Strict single-job build of the Int64 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-arithmetic-check-build: ## Strict single-job build of the Int64 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-arithmetic-check \
-	  native-hs/plan-int64-arithmetic/Int64ArithmeticCheck.hs \
+	  native-hs/plan/Int64ArithmeticCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-arithmetic-check"
 
-native-int8-arithmetic-check-build: ## Strict single-job build of the Int8 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int8-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int8-arithmetic-check-build: ## Strict single-job build of the Int8 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int8arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int8arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int8-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int8-arithmetic-check \
-	  native-hs/plan-int8-arithmetic/Int8ArithmeticCheck.hs \
+	  native-hs/plan/Int8ArithmeticCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int8-arithmetic-check"
 
-native-word8-arithmetic-check-build: ## Strict single-job build of the Word8 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word8-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word8-arithmetic-check-build: ## Strict single-job build of the Word8 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word8arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word8arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word8-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word8-arithmetic-check \
-	  native-hs/plan-word8-arithmetic/Word8ArithmeticCheck.hs \
+	  native-hs/plan/Word8ArithmeticCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word8-arithmetic-check"
 
-native-int16-32-arithmetic-check-build: ## Strict single-job build of the Int16/32 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int16-32-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int16-32-arithmetic-check-build: ## Strict single-job build of the Int16/32 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int1632arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int1632arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int16-32-arithmetic-check \
-	  native-hs/plan-int16-32-arithmetic/Int1632ArithmeticCheck.hs \
+	  native-hs/plan/Int1632ArithmeticCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int16-32-arithmetic-check"
 
-native-word16-32-arithmetic-check-build: ## Strict single-job build of the Word16/32 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word16-32-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word16-32-arithmetic-check-build: ## Strict single-job build of the Word16/32 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word1632arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word1632arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word16-32-arithmetic-check \
-	  native-hs/plan-word16-32-arithmetic/Word1632ArithmeticCheck.hs \
+	  native-hs/plan/Word1632ArithmeticCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word16-32-arithmetic-check"
 
-native-float-add-check-build: ## Strict single-job build of the Float addition projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-float-add, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-add-check-build: ## Strict single-job build of the Float addition projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floataddcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatadd-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-float-add -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-add-check \
-	  native-hs/plan-float-add/FloatAddCheck.hs \
+	  native-hs/plan/FloatAddCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-add-check"
 
-native-double-add-check-build: ## Strict single-job build of the Double addition projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-double-add, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-add-check-build: ## Strict single-job build of the Double addition projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubleaddcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doubleadd-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-add-check \
-	  native-hs/plan-double-add/DoubleAddCheck.hs \
+	  native-hs/plan/DoubleAddCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-add-check"
 
-native-float-mul-check-build: ## Strict single-job build of the Float multiply projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-fp-multiply, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-mul-check-build: ## Strict single-job build of the Float multiply projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatmulcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatmul-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-mul-check \
-	  native-hs/plan-fp-multiply/FloatMulCheck.hs \
+	  native-hs/plan/FloatMulCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-mul-check"
 
-native-double-mul-check-build: ## Strict single-job build of the Double multiply projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-fp-multiply, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-mul-check-build: ## Strict single-job build of the Double multiply projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doublemulcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublemul-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-mul-check \
-	  native-hs/plan-fp-multiply/DoubleMulCheck.hs \
+	  native-hs/plan/DoubleMulCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-mul-check"
 
-native-float-div-check-build: ## Strict single-job build of the Float divide projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-fp-divide, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-float-div-check-build: ## Strict single-job build of the Float divide projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/floatdivcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/floatdiv-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-divide -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix float-div-check \
-	  native-hs/plan-fp-divide/FloatDivCheck.hs \
+	  native-hs/plan/FloatDivCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/float-div-check"
 
-native-double-div-check-build: ## Strict single-job build of the Double divide projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-fp-divide, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-double-div-check-build: ## Strict single-job build of the Double divide projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/doubledivcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/doublediv-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-divide -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix double-div-check \
-	  native-hs/plan-fp-divide/DoubleDivCheck.hs \
+	  native-hs/plan/DoubleDivCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/double-div-check"
 
 .PHONY: native-fp-convert-check-build native-fp-convert-route-check-build
 .NOTPARALLEL: native-fp-convert-check-build native-fp-convert-route-check-build
-native-fp-convert-check-build: ## Strict Float<->Double conversion projector/model/refusal checks (exact -i closure plan-fp-convert, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder; no fixture or JVM execution)
+native-fp-convert-check-build: ## Strict Float<->Double conversion projector/model/refusal checks (exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder; no fixture or JVM execution)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpconvertcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpconvert-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-convert-check \
-	  native-hs/plan-fp-convert/FpConvertCheck.hs \
+	  native-hs/plan/FpConvertCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-convert-check"
 
 native-fp-convert-route-check-build: ## Strict Float<->Double conversion and existing-lane classifier controls
@@ -4039,24 +3973,24 @@ native-fp-convert-route-check-build: ## Strict Float<->Double conversion and exi
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpconvertroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpconvertroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-convert-route-check \
-	  native-hs/plan-fp-convert/FpConvertRouteCheck.hs \
+	  native-hs/plan/FpConvertRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-convert-route-check"
 
 
 .PHONY: native-fp-sqrt-check-build native-fp-sqrt-route-check-build
 .NOTPARALLEL: native-fp-sqrt-check-build native-fp-sqrt-route-check-build
-native-fp-sqrt-check-build: ## Strict Float/Double sqrt projector/model/refusal checks (exact -i closure plan-fp-sqrt, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder; no fixture or JVM execution)
+native-fp-sqrt-check-build: ## Strict Float/Double sqrt projector/model/refusal checks (exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder; no fixture or JVM execution)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsqrtcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsqrt-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-fp-sqrt -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-sqrt-check \
-	  native-hs/plan-fp-sqrt/FpSqrtCheck.hs \
+	  native-hs/plan/FpSqrtCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-sqrt-check"
 
 native-fp-sqrt-route-check-build: ## Strict Float/Double sqrt lane and existing-lane classifier controls
@@ -4064,44 +3998,44 @@ native-fp-sqrt-route-check-build: ## Strict Float/Double sqrt lane and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsqrtroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsqrtroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-sqrt-route-check \
-	  native-hs/plan-fp-sqrt/FpSqrtRouteCheck.hs \
+	  native-hs/plan/FpSqrtRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-sqrt-route-check"
 
-native-fp-compare-check-build: ## Strict single-job build of the Float#/Double# comparison projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-fp-compare, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-fp-compare-check-build: ## Strict single-job build of the Float#/Double# comparison projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcompare-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-compare -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-check \
-	  native-hs/plan-fp-compare/FpCompareCheck.hs \
+	  native-hs/plan/FpCompareCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-check"
 
-native-fp-compare-emit-check-build: ## Strict single-job build of the Float#/Double# comparison emitter check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-fp-compare-emit, plan-fp-compare, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-fp-compare-emit-check-build: ## Strict single-job build of the Float#/Double# comparison emitter check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcompareemitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcompareemit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-emit-check \
-	  native-hs/plan-fp-compare-emit/FpCompareEmitCheck.hs \
+	  native-hs/plan/FpCompareEmitCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-emit-check"
 
-native-fp-compare-case-check-build: ## Strict single-job build of the Float#/Double# comparison-case projector check (same qualified argv/packages as native-fp-compare-check-build; exact -i closure plan-fp-compare-case, plan-model, jstg-reader, jstg-lowerer, worker-encoder, jstg-ast; separate owned obj/dumps; pure legs, no tools needed)
+native-fp-compare-case-check-build: ## Strict single-job build of the Float#/Double# comparison-case projector check (same qualified argv/packages as native-fp-compare-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder, jstg-ast; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcomparecase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-compare-case -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-case-check \
-	  native-hs/plan-fp-compare-case/FpCompareCaseCheck.hs \
+	  native-hs/plan/FpCompareCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-case-check"
 
 # Reuse input FP_COMPARE_CASE_REUSE_OBJDIR (caller-bound read-only dir holding
@@ -4121,9 +4055,9 @@ native-fp-compare-case-route-check-build: ## Strict Float#/Double# comparison-ca
 	  OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-reuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-reuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	  timeout -k 60 30 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	    -package base -package directory -package filepath -package unix -package bytestring -package text \
-	    -i -i"$$FP_COMPARE_CASE_REUSE_OBJDIR" \
+	 -i -i"$$FP_COMPARE_CASE_REUSE_OBJDIR" \
 	    -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-case-route-check \
-	    native-hs/plan-fp-compare-case/FpCompareCaseRouteCheck.hs \
+	    native-hs/plan/FpCompareCaseRouteCheck.hs \
 	    -odir "$$OUTDIR" -ohi "$$OUTDIR/Main.hi" -o "$$OUTDIR/Main.o"; \
 	  set --; \
 	  for obj in DoubleAdd.o DoubleDiv.o DoubleMul.o EqualProject.o FloatAdd.o FloatDiv.o FloatMul.o FpAbs.o FpBitcast.o FpCompare.o FpCompareCase.o FpCompareEmit.o FpConvert.o FpNegate.o FpSqrt.o FpSubtract.o Int1632Arithmetic.o Int1632Predicate.o Int64Arithmetic.o Int64ArithmeticLiteral.o Int64CaseTree.o Int64Chain.o Int64EqualityCase.o Int64Negate.o Int64OrderCase.o Int64Predicate.o Int64PredicateLiteral.o Int64Shift.o Int64ShiftLiteral.o Int64ToInt.o Int64Word64Cast.o Int8Arithmetic.o Int8Predicate.o IntArithmetic.o IntArithmeticLiteral.o IntBit.o IntBitCaseTree.o IntBitLiteral.o IntCaseTree.o IntChain.o IntChainThree.o IntComplement.o IntJoin.o IntNarrow.o IntNegate.o IntOrderCase.o IntPredicate.o IntPredicateLiteral.o IntPrimitiveCase.o IntShift.o IntShiftLiteral.o IntTailCall.o IntToInt64.o IntNonTailCallFrame.o IntNonTailCallShape.o "Jstg/Ast.o" "Jstg/Gate.o" "Jstg/Json.o" LowerAddLiteral.o Lowerer.o PlanAdmission.o PlanLower.o PlanModel.o PlanRoute.o SizedIntCaseTree.o SizedIntCast.o SizedIntShift.o SizedWordBitCaseTree.o SizedWordCaseTree.o SizedWordCast.o SizedWordComplement.o SizedWordShift.o T1Encoder.o Word1632Arithmetic.o Word1632Predicate.o Word64Arithmetic.o Word64ArithmeticLiteral.o Word64Bit.o Word64BitCaseTree.o Word64BitLiteral.o Word64CaseTree.o Word64Cast.o Word64EqualityCase.o Word64Not.o Word64OrderCase.o Word64Predicate.o Word64PredicateLiteral.o Word64Shift.o Word64ShiftLiteral.o Word8Arithmetic.o Word8Predicate.o WordBit.o WordBitCaseTree.o WordBitLiteral.o WordBitReverse.o WordByteSwap.o WordCaseTree.o WordCast.o WordChain.o WordClz16.o WordClz32.o WordClz64.o WordClz8.o WordComplement.o WordCtz.o WordEquality.o WordJoin.o WordLiteral.o WordNarrow.o WordOrder.o WordOrderCase.o WordPopCount.o WordPredicateLiteral.o WordPrimitiveCase.o WordProject.o WordShift.o WordShiftLiteral.o; do \
@@ -4139,35 +4073,35 @@ native-fp-compare-case-route-check-build: ## Strict Float#/Double# comparison-ca
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpcomparecaseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-compare-case -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-compare-case-route-check \
-	  native-hs/plan-fp-compare-case/FpCompareCaseRouteCheck.hs \
+	  native-hs/plan/FpCompareCaseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-compare-case-route-check"; \
 	fi
 
 
-native-int-nontail-call-shape-check-build: ## Strict single-job build of the captured Int non-tail source-shape check (same qualified argv/packages as native-fp-compare-case-check-build; exact -i closure plan-int-nontail-call, plan-model, jstg-reader, jstg-lowerer, worker-encoder, jstg-ast; separate owned obj/dumps; pure legs, no tools needed)
+native-int-nontail-call-shape-check-build: ## Strict single-job build of the captured Int non-tail source-shape check (same qualified argv/packages as native-fp-compare-case-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder, jstg-ast; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnontailcallshapecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnontailcallshape-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-nontail-call -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-nontail-call-shape-check \
-	  native-hs/plan-int-nontail-call/IntNonTailCallShapeCheck.hs \
+	  native-hs/plan/IntNonTailCallShapeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-nontail-call-shape-check"
 
-native-int-nontail-frame-check-build: ## Strict single-job build of the v1.11 non-tail frame projector/pair check (same qualified argv/packages; exact -i closure plan-int-nontail-frame, plan-int-nontail-call plus the shared closure; separate owned obj/dumps; pure legs, no tools needed)
+native-int-nontail-frame-check-build: ## Strict single-job build of the v1.11 non-tail frame projector/pair check (same qualified argv/packages; exact -i closure plan plus the shared closure; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnontailframecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnontailframe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-nontail-frame-check \
-	  native-hs/plan-int-nontail-frame/IntNonTailCallFrameCheck.hs \
+	  native-hs/plan/IntNonTailCallFrameCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-nontail-frame-check"
 
 native-int-nontail-codec-check-build: ## Strict single-job build of the v1.11 non-tail frame codec regression check (same qualified argv/packages and -i closure as native-int-nontail-frame-check-build; separate owned obj/dumps; pure legs, no tools needed)
@@ -4175,10 +4109,10 @@ native-int-nontail-codec-check-build: ## Strict single-job build of the v1.11 no
 	OUTDIR="$(BUILD_ROOT)/native-cli/intnontailcodeccheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intnontailcodec-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-nontail-codec-check \
-	  native-hs/plan-int-nontail-frame/IntNonTailCallCodecRegressionCheck.hs \
+	  native-hs/plan/IntNonTailCallCodecRegressionCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-nontail-codec-check"
 
 native-fp-negate-check-build: ## Strict build of unary FP negation source/physical-plan checks (existing v1.1 LONG bit gate; no GHC fixture or JVM execution)
@@ -4186,301 +4120,301 @@ native-fp-negate-check-build: ## Strict build of unary FP negation source/physic
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpnegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpnegatecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-fp-negate -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-negate-check \
-	  native-hs/plan-fp-negate/FpNegateCheck.hs \
+	  native-hs/plan/FpNegateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-negate-check"
 
-native-word8-predicate-check-build: ## Strict single-job build of the Word8 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word8-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word8-predicate-check-build: ## Strict single-job build of the Word8 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word8predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word8predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word8-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word8-predicate-check \
-	  native-hs/plan-word8-predicate/Word8PredicateCheck.hs \
+	  native-hs/plan/Word8PredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word8-predicate-check"
 
-native-int8-predicate-check-build: ## Strict single-job build of the Int8 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int8-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int8-predicate-check-build: ## Strict single-job build of the Int8 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int8predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int8predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int8-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int8-predicate-check \
-	  native-hs/plan-int8-predicate/Int8PredicateCheck.hs \
+	  native-hs/plan/Int8PredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int8-predicate-check"
 
-native-word16-32-predicate-check-build: ## Strict single-job build of the Word16/32 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word16-32-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-word16-32-predicate-check-build: ## Strict single-job build of the Word16/32 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word1632predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word1632predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word16-32-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word16-32-predicate-check \
-	  native-hs/plan-word16-32-predicate/Word1632PredicateCheck.hs \
+	  native-hs/plan/Word1632PredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word16-32-predicate-check"
 
-native-int16-32-predicate-check-build: ## Strict single-job build of the Int16/32 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int16-32-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-int16-32-predicate-check-build: ## Strict single-job build of the Int16/32 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int1632predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int1632predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int16-32-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int16-32-predicate-check \
-	  native-hs/plan-int16-32-predicate/Int1632PredicateCheck.hs \
+	  native-hs/plan/Int1632PredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int16-32-predicate-check"
 
-native-word64-arithmetic-check-build: ## Strict single-job build of the Word64 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-arithmetic, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-arithmetic-check-build: ## Strict single-job build of the Word64 arithmetic projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64arithmeticcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64arithmetic-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-arithmetic-check \
-	  native-hs/plan-word64-arithmetic/Word64ArithmeticCheck.hs \
+	  native-hs/plan/Word64ArithmeticCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-arithmetic-check"
 
-native-word-ordercase-check-build: ## Strict single-job build of the Word order-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-ordercase, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-ordercase-check-build: ## Strict single-job build of the Word order-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-ordercase -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-ordercase-check \
-	  native-hs/plan-word-ordercase/WordOrderCaseCheck.hs \
+	  native-hs/plan/WordOrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-ordercase-check"
 
-native-word64-bit-check-build: ## Strict single-job build of the Word64 bit projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-bit, plan-word64-arithmetic, plan-word-bit, plan-word, plan-int-arithmetic, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-bit-check-build: ## Strict single-job build of the Word64 bit projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64bitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64bit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-bit -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-bit -inative-hs/plan-word -inative-hs/plan-int-arithmetic -inative-hs/plan-model -inative-hs/plan-equality \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-bit-check \
-	  native-hs/plan-word64-bit/Word64BitCheck.hs \
+	  native-hs/plan/Word64BitCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-bit-check"
 
-native-int64-predicate-check-build: ## Strict single-job build of the Int64 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-predicate-check-build: ## Strict single-job build of the Int64 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-predicate-check \
-	  native-hs/plan-int64-predicate/Int64PredicateCheck.hs \
+	  native-hs/plan/Int64PredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-predicate-check"
 
-native-word64-predicate-check-build: ## Strict single-job build of the Word64 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-predicate, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-predicate-check-build: ## Strict single-job build of the Word64 predicate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64predicatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64predicate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-predicate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-predicate-check \
-	  native-hs/plan-word64-predicate/Word64PredicateCheck.hs \
+	  native-hs/plan/Word64PredicateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-predicate-check"
 
-native-int64-negate-check-build: ## Strict single-job build of the Int64 negate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-negate, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-negate-check-build: ## Strict single-job build of the Int64 negate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64negatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64negate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-negate -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-negate-check \
-	  native-hs/plan-int64-negate/Int64NegateCheck.hs \
+	  native-hs/plan/Int64NegateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-negate-check"
 
-native-word64-not-check-build: ## Strict single-job build of the Word64 not projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-not, plan-model, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-not-check-build: ## Strict single-job build of the Word64 not projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64notcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64not-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-not-check \
-	  native-hs/plan-word64-not/Word64NotCheck.hs \
+	  native-hs/plan/Word64NotCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-not-check"
 
-native-int64-arithmetic-literal-check-build: ## Strict single-job build of the Int64 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-arithmetic-literal, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-arithmetic-literal-check-build: ## Strict single-job build of the Int64 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64arithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64arithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-arithmetic-literal-check \
-	  native-hs/plan-int64-arithmetic-literal/Int64ArithmeticLiteralCheck.hs \
+	  native-hs/plan/Int64ArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-arithmetic-literal-check"
 
-native-int64-chain-check-build: ## Strict single-job build of the Int64 chain projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-chain, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-chain-check-build: ## Strict single-job build of the Int64 chain projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64chaincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64chain-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-chain -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-chain-check \
-	  native-hs/plan-int64-chain/Int64ChainCheck.hs \
+	  native-hs/plan/Int64ChainCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-chain-check"
 
-native-int64-equalitycase-check-build: ## Strict single-job build of the Int64 equality-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-equalitycase, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-equalitycase-check-build: ## Strict single-job build of the Int64 equality-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64equalitycasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64equalitycase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-equalitycase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-equalitycase-check \
-	  native-hs/plan-int64-equalitycase/Int64EqualityCaseCheck.hs \
+	  native-hs/plan/Int64EqualityCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-equalitycase-check"
 
-native-int64-predicate-literal-check-build: ## Strict single-job build of the Int64 predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-to-int, plan-int64-predicate, plan-int64-predicate-literal, plan-int-arithmetic, plan-int-bit, plan-int-bit-literal, plan-int-chain, plan-int-chain-three, plan-int-negate, plan-int-ordercase, plan-int-shift-literal, plan-word-bit, plan-word-bit-literal, plan-word-cast, plan-word-complement, plan-word-equality, plan-word-literal, plan-word-order, plan-word, plan-word-shift-literal, plan-int-arithmetic-literal, plan-int-predicate, plan-int-predicate-literal, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-predicate-literal-check-build: ## Strict single-job build of the Int64 predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64predicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64predicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-to-int -inative-hs/plan-int64-predicate -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int-arithmetic -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-negate -inative-hs/plan-int-ordercase -inative-hs/plan-int-shift-literal -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-word-cast -inative-hs/plan-word-complement -inative-hs/plan-word-equality -inative-hs/plan-word-literal -inative-hs/plan-word-order -inative-hs/plan-word -inative-hs/plan-word-shift-literal -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-predicate -inative-hs/plan-int-predicate-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-predicate-literal-check \
-	  native-hs/plan-int64-predicate-literal/Int64PredicateLiteralCheck.hs \
+	  native-hs/plan/Int64PredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-predicate-literal-check"
 
-native-int64-shift-check-build: ## Strict single-job build of the Int64 shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-shift, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-shift-check-build: ## Strict single-job build of the Int64 shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64shiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64shift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-shift -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-shift-check \
-	  native-hs/plan-int64-shift/Int64ShiftCheck.hs \
+	  native-hs/plan/Int64ShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-shift-check"
 
-native-int64-shift-literal-check-build: ## Strict single-job build of the Int64 shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-shift-literal, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-shift-literal-check-build: ## Strict single-job build of the Int64 shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64shiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64shiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-shift-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-shift-literal-check \
-	  native-hs/plan-int64-shift-literal/Int64ShiftLiteralCheck.hs \
+	  native-hs/plan/Int64ShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-shift-literal-check"
 
-native-word64-arithmetic-literal-check-build: ## Strict single-job build of the Word64 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-arithmetic, plan-word64-arithmetic-literal, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-arithmetic-literal-check-build: ## Strict single-job build of the Word64 arithmetic-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64arithmeticliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64arithmeticliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-arithmetic -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-arithmetic-literal-check \
-	  native-hs/plan-word64-arithmetic-literal/Word64ArithmeticLiteralCheck.hs \
+	  native-hs/plan/Word64ArithmeticLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-arithmetic-literal-check"
 
-native-word64-bit-literal-check-build: ## Strict single-job build of the Word64 bit-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-arithmetic, plan-word64-arithmetic-literal, plan-word64-bit, plan-word64-bit-literal, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-bit-literal-check-build: ## Strict single-job build of the Word64 bit-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64bitliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64bitliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-arithmetic -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit -inative-hs/plan-word64-bit-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-bit-literal-check \
-	  native-hs/plan-word64-bit-literal/Word64BitLiteralCheck.hs \
+	  native-hs/plan/Word64BitLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-bit-literal-check"
 
-native-word64-equalitycase-check-build: ## Strict single-job build of the Word64 equality-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-equalitycase, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-equalitycase-check-build: ## Strict single-job build of the Word64 equality-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64equalitycasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64equalitycase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-equalitycase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-equalitycase-check \
-	  native-hs/plan-word64-equalitycase/Word64EqualityCaseCheck.hs \
+	  native-hs/plan/Word64EqualityCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-equalitycase-check"
 
-native-word64-predicate-literal-check-build: ## Strict single-job build of the Word64 predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-predicate-literal, plan-word64-predicate, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-predicate-literal-check-build: ## Strict single-job build of the Word64 predicate-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64predicateliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64predicateliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-predicate -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-predicate-literal-check \
-	  native-hs/plan-word64-predicate-literal/Word64PredicateLiteralCheck.hs \
+	  native-hs/plan/Word64PredicateLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-predicate-literal-check"
 
-native-word64-shift-check-build: ## Strict single-job build of the Word64 shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-shift, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-shift-check-build: ## Strict single-job build of the Word64 shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64shiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64shift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-shift -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-shift-check \
-	  native-hs/plan-word64-shift/Word64ShiftCheck.hs \
+	  native-hs/plan/Word64ShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-shift-check"
 
-native-word64-shift-literal-check-build: ## Strict single-job build of the Word64 shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-shift-literal, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-shift-literal-check-build: ## Strict single-job build of the Word64 shift-literal projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64shiftliteralcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64shiftliteral-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-shift-literal -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-shift-literal-check \
-	  native-hs/plan-word64-shift-literal/Word64ShiftLiteralCheck.hs \
+	  native-hs/plan/Word64ShiftLiteralCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-shift-literal-check"
 
-native-int64-ordercase-check-build: ## Strict single-job build of the Int64 order-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-ordercase, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-ordercase-check-build: ## Strict single-job build of the Int64 order-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64ordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64ordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-ordercase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-ordercase-check \
-	  native-hs/plan-int64-ordercase/Int64OrderCaseCheck.hs \
+	  native-hs/plan/Int64OrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-ordercase-check"
 
-native-word64-ordercase-check-build: ## Strict single-job build of the Word64 order-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-ordercase, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-ordercase-check-build: ## Strict single-job build of the Word64 order-case projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64ordercasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64ordercase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-ordercase -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-ordercase-check \
-	  native-hs/plan-word64-ordercase/Word64OrderCaseCheck.hs \
+	  native-hs/plan/Word64OrderCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-ordercase-check"
 
-native-sized-word-cast-check-build: ## Strict single-job build of the sized Word cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-cast, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-cast-check-build: ## Strict single-job build of the sized Word cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-cast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-cast-check \
-	  native-hs/plan-sized-word-cast/SizedWordCastCheck.hs \
+	  native-hs/plan/SizedWordCastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-cast-check"
 
-native-sized-int-cast-check-build: ## Strict single-job build of the sized Int cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-int-cast, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-int-cast-check-build: ## Strict single-job build of the sized Int cast projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintcast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-int-cast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-cast-check \
-	  native-hs/plan-sized-int-cast/SizedIntCastCheck.hs \
+	  native-hs/plan/SizedIntCastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-cast-check"
 
-native-sized-int-negate-check-build: ## Strict single-job build of the sized Int negate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-int-negate, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-int-negate-check-build: ## Strict single-job build of the sized Int negate projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintnegatecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintnegate-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-int-negate -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-negate-check \
-	  native-hs/plan-sized-int-negate/SizedIntNegateCheck.hs \
+	  native-hs/plan/SizedIntNegateCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-negate-check"
 
 native-sized-int-negate-route-check-build: ## Strict sized Int negate lane and existing-lane classifier controls
@@ -4488,21 +4422,21 @@ native-sized-int-negate-route-check-build: ## Strict sized Int negate lane and e
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintnegateroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintnegateroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-negate-route-check \
-	  native-hs/plan-sized-int-negate/SizedIntNegateRouteCheck.hs \
+	  native-hs/plan/SizedIntNegateRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-negate-route-check"
 
-native-sized-word-bit-check-build: ## Strict single-job build of the sized Word bit projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-bit, plan-model, plan-equality, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-bit-check-build: ## Strict single-job build of the sized Word bit projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordbitcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordbit-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-bit -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-bit-check \
-	  native-hs/plan-sized-word-bit/SizedWordBitCheck.hs \
+	  native-hs/plan/SizedWordBitCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-bit-check"
 
 native-sized-word-bit-route-check-build: ## Strict sized Word bit lane and existing-lane classifier controls
@@ -4510,141 +4444,141 @@ native-sized-word-bit-route-check-build: ## Strict sized Word bit lane and exist
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordbitroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordbitroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-bit-route-check \
-	  native-hs/plan-sized-word-bit/SizedWordBitRouteCheck.hs \
+	  native-hs/plan/SizedWordBitRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-bit-route-check"
 
-native-int-case-tree-check-build: ## Strict single-job build of the Int case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-case-tree, plan-model, plan-equality, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-case-tree-check-build: ## Strict single-job build of the Int case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit cross-lane legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-case-tree-check \
-	  native-hs/plan-int-case-tree/IntCaseTreeCheck.hs \
+	  native-hs/plan/IntCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-case-tree-check"
 
-native-word-case-tree-check-build: ## Strict single-job build of the Word case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit unsigned-ordering legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-case-tree-check-build: ## Strict single-job build of the Word case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit unsigned-ordering legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-case-tree-check \
-	  native-hs/plan-word-case-tree/WordCaseTreeCheck.hs \
+	  native-hs/plan/WordCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-case-tree-check"
 
-native-int64-case-tree-check-build: ## Strict single-job build of the Int64 nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int64-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit signed-comparison legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int64-case-tree-check-build: ## Strict single-job build of the Int64 nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit signed-comparison legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64casetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64casetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int64-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-case-tree-check \
-	  native-hs/plan-int64-case-tree/Int64CaseTreeCheck.hs \
+	  native-hs/plan/Int64CaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-case-tree-check"
 
-native-word64-case-tree-check-build: ## Strict single-job build of the Word64 nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit unsigned-ordering legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-case-tree-check-build: ## Strict single-job build of the Word64 nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit unsigned-ordering legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64casetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64casetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-case-tree-check \
-	  native-hs/plan-word64-case-tree/Word64CaseTreeCheck.hs \
+	  native-hs/plan/Word64CaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-case-tree-check"
 
-native-sized-int-case-tree-check-build: ## Strict single-job build of the sized-Int nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-int-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit v1.2 narrow-shift legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-int-case-tree-check-build: ## Strict single-job build of the sized-Int nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the explicit v1.2 narrow-shift legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-int-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-case-tree-check \
-	  native-hs/plan-sized-int-case-tree/SizedIntCaseTreeCheck.hs \
+	  native-hs/plan/SizedIntCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-case-tree-check"
 
-native-int-bit-case-tree-check-build: ## Strict single-job build of the Int-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-int-bit-case-tree, plan-int-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the reciprocal-disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
+native-int-bit-case-tree-check-build: ## Strict single-job build of the Int-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the reciprocal-disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/intbitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intbitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-bit-case-tree -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-bit-case-tree-check \
-	  native-hs/plan-int-bit-case-tree/IntBitCaseTreeCheck.hs \
+	  native-hs/plan/IntBitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-bit-case-tree-check"
 
-native-word-bit-case-tree-check-build: ## Strict single-job build of the Word-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word-bit-case-tree, plan-word-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the reciprocal-disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word-bit-case-tree-check-build: ## Strict single-job build of the Word-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the reciprocal-disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-case-tree-check \
-	  native-hs/plan-word-bit-case-tree/WordBitCaseTreeCheck.hs \
+	  native-hs/plan/WordBitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-case-tree-check"
 
-native-word64-bit-case-tree-check-build: ## Strict single-job build of the Word64-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-word64-bit-case-tree, plan-word64-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the arithmetic-lane disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
+native-word64-bit-case-tree-check-build: ## Strict single-job build of the Word64-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the arithmetic-lane disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64bitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64bitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-bit-case-tree-check \
-	  native-hs/plan-word64-bit-case-tree/Word64BitCaseTreeCheck.hs \
+	  native-hs/plan/Word64BitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-bit-case-tree-check"
 
-native-sized-word-case-tree-check-build: ## Strict single-job build of the sized-Word nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-case-tree-check-build: ## Strict single-job build of the sized-Word nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-case-tree-check \
-	  native-hs/plan-sized-word-case-tree/SizedWordCaseTreeCheck.hs \
+	  native-hs/plan/SizedWordCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-case-tree-check"
 
-native-sized-word-bit-case-tree-check-build: ## Strict single-job build of the sized-Word-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-bit-case-tree, plan-sized-word-case-tree, plan-model, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the arithmetic-lane disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-bit-case-tree-check-build: ## Strict single-job build of the sized-Word-bit nested case-tree projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-ast, jstg-reader, jstg-lowerer, worker-encoder for the arithmetic-lane disjointness legs; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordbitcasetreecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordbitcasetree-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-bit-case-tree-check \
-	  native-hs/plan-sized-word-bit-case-tree/SizedWordBitCaseTreeCheck.hs \
+	  native-hs/plan/SizedWordBitCaseTreeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-bit-case-tree-check"
 
-native-sized-word-complement-check-build: ## Strict single-job build of the sized-word complement projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-complement, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-complement-check-build: ## Strict single-job build of the sized-word complement projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordcomplementcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordcomplement-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-complement -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-complement-check \
-	  native-hs/plan-sized-word-complement/SizedWordComplementCheck.hs \
+	  native-hs/plan/SizedWordComplementCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-complement-check"
 
-native-sized-word-shift-check-build: ## Strict single-job build of the sized-word shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-word-shift, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-word-shift-check-build: ## Strict single-job build of the sized-word shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-word-shift -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-shift-check \
-	  native-hs/plan-sized-word-shift/SizedWordShiftCheck.hs \
+	  native-hs/plan/SizedWordShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-shift-check"
 
-native-sized-int-shift-check-build: ## Strict single-job build of the sized-int shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-sized-int-shift, plan-model, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-sized-int-shift-check-build: ## Strict single-job build of the sized-int shift projector check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintshiftcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintshift-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-sized-int-shift -inative-hs/plan-model -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-shift-check \
-	  native-hs/plan-sized-int-shift/SizedIntShiftCheck.hs \
+	  native-hs/plan/SizedIntShiftCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-shift-check"
 
 native-resource-digest-batch-check-build: ## Strict single-job build of the resource digest batch helper check (same qualified argv/packages as native-jar-check-build; exact -i closure resource-digest-batch, native-driver, proc-adapter, installed-resources, jstg-input, jstg-reader, boot-phase-timing, native-pipeline; separate owned obj/dumps; pure legs, no tools needed)
@@ -4652,9 +4586,9 @@ native-resource-digest-batch-check-build: ## Strict single-job build of the reso
 	OUTDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatchcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/resourcedigestbatch-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/resource-digest-batch -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
-	  -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/resource-digest-batch -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/proc-adapter \
+	 -inative-hs/installed-resources -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix resource-digest-batch-check \
 	  native-hs/resource-digest-batch/ResourceDigestBatchCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/resource-digest-batch-check"
@@ -4664,7 +4598,7 @@ native-pipeline-timing-check-build: ## Strict single-job build of the pipeline t
 	OUTDIR="$(BUILD_ROOT)/native-cli/pipelinetimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/pipelinetiming-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/native-pipeline \
+	 -inative-hs/native-pipeline \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix pipeline-timing-check \
 	  native-hs/native-pipeline/PipelineTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/pipeline-timing-check"
@@ -4674,7 +4608,7 @@ native-boot-phase-timing-check-build: ## Strict single-job build of the boot-pha
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootphasetimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootphase-timing-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/boot-phase-timing -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing -inative-hs/native-pipeline \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-phase-timing-check \
 	  native-hs/boot-phase-timing/BootPhaseTimingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-phase-timing-check"
@@ -4684,7 +4618,7 @@ native-boot-phase-timing-fallback-check-build: ## Strict single-job build of the
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootphasetimingfallbackcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootphase-timing-fallback-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/boot-phase-timing -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing -inative-hs/native-pipeline \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-phase-timing-fallback-check \
 	  native-hs/boot-phase-timing/BootPhaseTimingFallbackCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-phase-timing-fallback-check"
@@ -4694,7 +4628,7 @@ native-frontend-exec-binding-check-build: ## Strict single-job build of the asse
 	OUTDIR="$(BUILD_ROOT)/native-cli/frontendexecbindingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/frontend-exec-binding-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package filepath \
-	  -inative-hs/frontend-exec-binding \
+	 -inative-hs/frontend-exec-binding \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix frontend-exec-binding-check \
 	  native-hs/frontend-exec-binding/FrontendExecBindingCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/frontend-exec-binding-check"
@@ -4704,7 +4638,7 @@ native-canonical-depth-check-build: ## Strict single-job build of the bounded ca
 	OUTDIR="$(BUILD_ROOT)/native-cli/canonicaldepthcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/canonicaldepth-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/canonical-depth-check -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -inative-hs/canonical-depth-check -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-depth-check \
 	  native-hs/canonical-depth-check/CanonicalDepthCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-depth-check"
@@ -4714,7 +4648,7 @@ native-jstg-ast-check-build: ## Build the focused structured JSTG decoder checks
 	@mkdir -p "$(BUILD_ROOT)/native-cli/astcheck-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
 	  native-hs/jstg-ast/AstCheck.hs -outputdir "$(BUILD_ROOT)/native-cli/astcheck-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ast-check"
 
@@ -4728,15 +4662,15 @@ native-bytearray-lifecycle-chain-check-build: ## Build the focused native ByteAr
 	@mkdir -p "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" "$(BUILD_ROOT)/native-cli/bytearray-emit-check" "$(BUILD_ROOT)/native-cli/bin"
 	@timeout -k 5 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
-	  native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleChainCheck.hs \
+	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate \
+	  native-hs/plan/ByteArrayLifecycleChainCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-chain-obj" -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-chain-check"
 	@timeout -k 5 120 "$(PINNED_GHC)" --make -fno-code -Wall -Werror -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader \
-	  native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleEmit.hs \
+	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	  native-hs/plan/ByteArrayLifecycleEmit.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bytearray-emit-check"
 
 native-schema-probe-build: ## Strict single-job build of the recurring schema-evaluation probe (pinned GHC argv with owned dumps; recurring command: $(BUILD_ROOT)/native-cli/bin/schema-probe [--stats|--timings] SCHEMA DOC with caller-bound bytes; exact -i closure schema-probe, jstg-validate, jstg-reader, jstg-input; separate owned obj/dumps; source-only until F batch)
@@ -4744,8 +4678,8 @@ native-schema-probe-build: ## Strict single-job build of the recurring schema-ev
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/schema-probe -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/schema-probe -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-probe \
 	  native-hs/schema-probe/SchemaProbe.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-probe"
@@ -4755,8 +4689,8 @@ native-schema-probecheck-build: ## Strict single-job build of the schema probe c
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaprobecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaprobecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/schema-probe -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/schema-probe -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-probecheck \
 	  native-hs/schema-probe/SchemaProbeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-probecheck"
@@ -4790,8 +4724,8 @@ native-schema-workcheck-build: ## Strict single-job build of the schema tail-ref
 	OUTDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/schemaworkcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text \
-	  -inative-hs/schema-probe -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/schema-probe -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix schema-workcheck \
 	  native-hs/schema-probe/SchemaWorkCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/schema-workcheck"
@@ -4803,7 +4737,7 @@ native-boot-envelope-census-check-build: ## Strict single-job build of the boot-
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensuscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensuscheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/boot-envelope-census -inative-hs/jstg-input \
+	 -inative-hs/boot-envelope-census -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix bootenvelopecensuscheck \
 	  native-hs/boot-envelope-census/BootEnvelopeCensusCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/bootenvelopecensuscheck"
@@ -4815,54 +4749,54 @@ native-boot-envelope-census-probe-build: ## Strict single-job build of the boot-
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensusprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootenvelopecensusprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/boot-envelope-census -inative-hs/jstg-input \
+	 -inative-hs/boot-envelope-census -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix bootenvelopecensusprobe \
 	  native-hs/boot-envelope-census/BootEnvelopeCensusProbe.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/bootenvelopecensusprobe"
 
-native-plan-auto-check-build: ## Strict single-job build of the plan-auto decision check (same qualified argv/packages as native-jar-check-build; exact -i closure plan-auto, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, plan-int-bit, plan-int-bit-literal, plan-int64-to-int, plan-int-shift-literal, plan-word-shift-literal, plan-word-equality, plan-word-order, plan-int-arithmetic-literal, plan-int-complement, plan-int-predicate-literal, plan-word-predicate-literal, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
+native-plan-auto-check-build: ## Strict single-job build of the plan decision check (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planauto-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planauto-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/jstg-ast -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-auto-check \
-	  native-hs/plan-auto/NativePlanAutoCheck.hs \
+	  native-hs/plan/NativePlanAutoCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-auto-check"
-native-plan-auto-ast-check-build: ## Strict single-job build of the plan-auto typed-entry acceptance check (same qualified argv/packages/closure as native-plan-auto-check-build; separate owned obj/dumps; pure legs, no tools needed)
+native-plan-auto-ast-check-build: ## Strict single-job build of the plan typed-entry acceptance check (same qualified argv/packages/closure as native-plan-auto-check-build; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planautoast-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planautoast-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/jstg-ast -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-auto-ast-check \
-	  native-hs/plan-auto/NativePlanAutoAstCheck.hs \
+	  native-hs/plan/NativePlanAutoAstCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-auto-ast-check"
 
-native-plan-target-lookup-check-build: ## Strict single-job build of the plan-auto target-lookup acceptance check (same qualified argv/packages/closure as native-plan-auto-check-build; separate owned obj/dumps; pure legs, no tools needed)
+native-plan-target-lookup-check-build: ## Strict single-job build of the plan target-lookup acceptance check (same qualified argv/packages/closure as native-plan-auto-check-build; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/plantargetlookup-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plantargetlookup-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/jstg-ast -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-target-lookup-check \
-	  native-hs/plan-auto/NativePlanTargetLookupCheck.hs \
+	  native-hs/plan/NativePlanTargetLookupCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-target-lookup-check"
 
 
-native-plan-route-check-build: ## Strict single-job build of the lane-pairing route regression (same qualified argv/packages as native-jar-check-build; exact -i closure plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, plan-int-bit, plan-int-bit-literal, plan-int64-to-int, plan-int-shift-literal, plan-word-shift-literal, plan-word-equality, plan-word-order, plan-int-arithmetic-literal, plan-int-complement, plan-int-predicate-literal, plan-word-predicate-literal, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder, plan-int-nontail-frame, plan-int-nontail-call; separate owned obj/dumps; pure legs, no tools needed)
+native-plan-route-check-build: ## Strict single-job build of the lane-pairing route regression (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; pure legs, no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-route-check \
-	  native-hs/plan-model/PlanRouteCheck.hs \
+	  native-hs/plan/PlanRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-route-check"
 
 native-fp-negate-route-check-build: ## Strict unary FP negation/legacy routing checks (same route import closure; focused checks, no fixture/JVM execution)
@@ -4870,11 +4804,11 @@ native-fp-negate-route-check-build: ## Strict unary FP negation/legacy routing c
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpnegateroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpnegateroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-negate-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-negate-route-check \
-	  native-hs/plan-fp-negate-route/FpNegateRouteCheck.hs \
+	  native-hs/plan/FpNegateRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-negate-route-check"
 
 native-word-byte-swap-check-build: ## Strict unary Word byte-swap source/physical-plan checks (existing v1.2; no fixture/JVM execution)
@@ -4882,10 +4816,10 @@ native-word-byte-swap-check-build: ## Strict unary Word byte-swap source/physica
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbyteswapcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbyteswapcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-byte-swap -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-byte-swap-check \
-	  native-hs/plan-word-byte-swap/WordByteSwapCheck.hs \
+	  native-hs/plan/WordByteSwapCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-byte-swap-check"
 
 native-word-byte-swap-route-check-build: ## Strict Word byte-swap/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -4893,11 +4827,11 @@ native-word-byte-swap-route-check-build: ## Strict Word byte-swap/legacy routing
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbyteswaproutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbyteswaproutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-byte-swap-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-byte-swap-route-check \
-	  native-hs/plan-word-byte-swap-route/WordByteSwapRouteCheck.hs \
+	  native-hs/plan/WordByteSwapRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-byte-swap-route-check"
 
 native-word-bit-reverse-check-build: ## Strict unary narrow Word bit-reversal source/physical-plan checks (existing v1.2; no fixture/JVM execution)
@@ -4905,10 +4839,10 @@ native-word-bit-reverse-check-build: ## Strict unary narrow Word bit-reversal so
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-bit-reverse -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-check \
-	  native-hs/plan-word-bit-reverse/WordBitReverseCheck.hs \
+	  native-hs/plan/WordBitReverseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-check"
 
 .PHONY: native-word-bit-reverse-wide-check-build
@@ -4918,10 +4852,10 @@ native-word-bit-reverse-wide-check-build: ## Strict wide Word bit-reversal v1.12
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversewidecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversewide-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-wide-check \
-	  native-hs/plan-word-bit-reverse-wide/WordBitReverseWideCheck.hs \
+	  native-hs/plan/WordBitReverseWideCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-wide-check"
 
 .PHONY: native-word-bit-reverse-native-check-build
@@ -4931,10 +4865,10 @@ native-word-bit-reverse-native-check-build: ## Strict generic Word bit-reversal 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversenativecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversenative-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-native-check \
-	  native-hs/plan-word-bit-reverse-native/WordBitReverseNativeCheck.hs \
+	  native-hs/plan/WordBitReverseNativeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-native-check"
 
 native-word-bit-reverse-route-check-build: ## Strict narrow Word bit-reversal/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -4942,11 +4876,11 @@ native-word-bit-reverse-route-check-build: ## Strict narrow Word bit-reversal/le
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreverseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreverseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-bit-reverse-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-route-check \
-	  native-hs/plan-word-bit-reverse-route/WordBitReverseRouteCheck.hs \
+	  native-hs/plan/WordBitReverseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-route-check"
 
 native-word-bit-reverse-wide-route-check-build: ## Strict wide Word bit-reversal v1.12 typed-route checks (same route import closure; no fixture/JVM execution)
@@ -4954,22 +4888,22 @@ native-word-bit-reverse-wide-route-check-build: ## Strict wide Word bit-reversal
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversewideroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversewideroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-bit-reverse-wide-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-wide-route-check \
-	  native-hs/plan-word-bit-reverse-wide-route/WordBitReverseWideRouteCheck.hs \
+	  native-hs/plan/WordBitReverseWideRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-wide-route-check"
 native-word-bit-reverse-native-route-check-build: ## Strict generic Word bit-reversal v1.12 typed-route checks (same route import closure; no fixture/JVM execution)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordbitreversenativeroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordbitreversenativeroute-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-bit-reverse-native-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-bit-reverse-native-route-check \
-	  native-hs/plan-word-bit-reverse-native-route/WordBitReverseNativeRouteCheck.hs \
+	  native-hs/plan/WordBitReverseNativeRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-bit-reverse-native-route-check"
 
 native-word-pop-count-check-build: ## Strict unary Word population-count source/physical-plan checks (existing v1.2; no fixture/JVM execution)
@@ -4977,10 +4911,10 @@ native-word-pop-count-check-build: ## Strict unary Word population-count source/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordpopcountcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordpopcountcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-pop-count -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-pop-count-check \
-	  native-hs/plan-word-pop-count/WordPopCountCheck.hs \
+	  native-hs/plan/WordPopCountCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-pop-count-check"
 
 native-word-pop-count-route-check-build: ## Strict Word population-count/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -4988,11 +4922,11 @@ native-word-pop-count-route-check-build: ## Strict Word population-count/legacy 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordpopcountroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordpopcountroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-pop-count-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-pop-count-route-check \
-	  native-hs/plan-word-pop-count-route/WordPopCountRouteCheck.hs \
+	  native-hs/plan/WordPopCountRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-pop-count-route-check"
 
 native-word-ctz-check-build: ## Strict unary Word trailing-zero source/physical-plan checks (existing v1.2; no fixture/JVM execution)
@@ -5000,10 +4934,10 @@ native-word-ctz-check-build: ## Strict unary Word trailing-zero source/physical-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordctzcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordctzcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-ctz -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-ctz-check \
-	  native-hs/plan-word-ctz/WordCtzCheck.hs \
+	  native-hs/plan/WordCtzCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-ctz-check"
 
 native-word-ctz-route-check-build: ## Strict Word trailing-zero/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -5011,11 +4945,11 @@ native-word-ctz-route-check-build: ## Strict Word trailing-zero/legacy routing c
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordctzroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordctzroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-ctz-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-ctz-route-check \
-	  native-hs/plan-word-ctz-route/WordCtzRouteCheck.hs \
+	  native-hs/plan/WordCtzRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-ctz-route-check"
 
 native-word-clz8-check-build: ## Strict unary Word8 leading-zero source/physical-plan checks (existing v1.2; no fixture/JVM execution)
@@ -5023,10 +4957,10 @@ native-word-clz8-check-build: ## Strict unary Word8 leading-zero source/physical
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz8check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz8check-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz8-check \
-	  native-hs/plan-word-clz8/WordClz8Check.hs \
+	  native-hs/plan/WordClz8Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz8-check"
 
 native-word-clz8-route-check-build: ## Strict Word8 leading-zero/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -5034,11 +4968,11 @@ native-word-clz8-route-check-build: ## Strict Word8 leading-zero/legacy routing 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz8routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz8routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-clz8-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz8-route-check \
-	  native-hs/plan-word-clz8-route/WordClz8RouteCheck.hs \
+	  native-hs/plan/WordClz8RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz8-route-check"
 
 
@@ -5049,9 +4983,9 @@ native-word-clz16-check-build: ## Strict unary Word16 leading-zero source/model/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz16check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz16-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz16-check \
-	  native-hs/plan-word-clz16/WordClz16Check.hs \
+	  native-hs/plan/WordClz16Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz16-check"
 
 native-word-clz16-route-check-build: ## Strict Word16 leading-zero and existing-lane classifier controls
@@ -5059,11 +4993,11 @@ native-word-clz16-route-check-build: ## Strict Word16 leading-zero and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz16routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz16routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz16-route-check \
-	  native-hs/plan-word-clz16/WordClz16RouteCheck.hs \
+	  native-hs/plan/WordClz16RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz16-route-check"
 
 .PHONY: native-word-clz32-check-build native-word-clz32-route-check-build
@@ -5073,9 +5007,9 @@ native-word-clz32-check-build: ## Strict unary Word32 leading-zero source/model/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz32check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz32-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz32-check \
-	  native-hs/plan-word-clz32/WordClz32Check.hs \
+	  native-hs/plan/WordClz32Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz32-check"
 
 native-word-clz32-route-check-build: ## Strict Word32 leading-zero and existing-lane classifier controls
@@ -5083,11 +5017,11 @@ native-word-clz32-route-check-build: ## Strict Word32 leading-zero and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz32routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz32routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz32-route-check \
-	  native-hs/plan-word-clz32/WordClz32RouteCheck.hs \
+	  native-hs/plan/WordClz32RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz32-route-check"
 
 .PHONY: native-word-clz64-check-build native-word-clz64-route-check-build
@@ -5097,9 +5031,9 @@ native-word-clz64-check-build: ## Strict unary Word64 leading-zero source/model/
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz64check-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz64-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz64-check \
-	  native-hs/plan-word-clz64/WordClz64Check.hs \
+	  native-hs/plan/WordClz64Check.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz64-check"
 
 native-word-clz64-route-check-build: ## Strict Word64 leading-zero and existing-lane classifier controls
@@ -5107,11 +5041,11 @@ native-word-clz64-route-check-build: ## Strict Word64 leading-zero and existing-
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclz64routecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz64routecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz64-route-check \
-	  native-hs/plan-word-clz64/WordClz64RouteCheck.hs \
+	  native-hs/plan/WordClz64RouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz64-route-check"
 
 .PHONY: native-word-clz-check-build
@@ -5121,9 +5055,9 @@ native-word-clz-check-build: ## Strict unary Word leading-zero source/physical-p
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclzcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclz-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz-check \
-	  native-hs/plan-word-clz/WordClzCheck.hs \
+	  native-hs/plan/WordClzCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz-check"
 .PHONY: native-word-clz-route-check-build
 .NOTPARALLEL: native-word-clz-route-check-build
@@ -5132,11 +5066,11 @@ native-word-clz-route-check-build: ## Strict Word leading-zero and existing-lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordclzroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordclzroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-clz-route-check \
-	  native-hs/plan-word-clz/WordClzRouteCheck.hs \
+	  native-hs/plan/WordClzRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-clz-route-check"
 
 
@@ -5145,10 +5079,10 @@ native-fp-subtract-check-build: ## Strict FP subtraction source/physical-plan ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsubtractcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsubtractcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-subtract-check \
-	  native-hs/plan-fp-subtract/FpSubtractCheck.hs \
+	  native-hs/plan/FpSubtractCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-subtract-check"
 
 native-fp-subtract-route-check-build: ## Strict FP subtraction/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -5156,11 +5090,11 @@ native-fp-subtract-route-check-build: ## Strict FP subtraction/legacy routing ch
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpsubtractroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpsubtractroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-subtract-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-subtract-route-check \
-	  native-hs/plan-fp-subtract-route/FpSubtractRouteCheck.hs \
+	  native-hs/plan/FpSubtractRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-subtract-route-check"
 
 native-fp-abs-check-build: ## Strict unary FP absolute-value source/physical-plan checks (v1.1 LONG-only; no fixture/JVM execution)
@@ -5168,10 +5102,10 @@ native-fp-abs-check-build: ## Strict unary FP absolute-value source/physical-pla
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpabscheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpabscheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-fp-abs -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-abs-check \
-	  native-hs/plan-fp-abs/FpAbsCheck.hs \
+	  native-hs/plan/FpAbsCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-abs-check"
 
 native-fp-abs-route-check-build: ## Strict unary FP absolute-value/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -5179,11 +5113,11 @@ native-fp-abs-route-check-build: ## Strict unary FP absolute-value/legacy routin
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpabsroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpabsroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-abs-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-abs-route-check \
-	  native-hs/plan-fp-abs-route/FpAbsRouteCheck.hs \
+	  native-hs/plan/FpAbsRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-abs-route-check"
 
 native-fp-bitcast-check-build: ## Strict raw FP bitcast source/physical-plan checks (v1.1 LONG-only, exact raw bits; no fixture/JVM execution)
@@ -5191,10 +5125,10 @@ native-fp-bitcast-check-build: ## Strict raw FP bitcast source/physical-plan che
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpbitcastcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpbitcastcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-negate -inative-hs/plan-model -inative-hs/jstg-ast \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-bitcast-check \
-	  native-hs/plan-fp-bitcast/FpBitcastCheck.hs \
+	  native-hs/plan/FpBitcastCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-bitcast-check"
 
 native-fp-bitcast-route-check-build: ## Strict raw FP bitcast/legacy routing checks (same route import closure; no fixture/JVM execution)
@@ -5202,23 +5136,23 @@ native-fp-bitcast-route-check-build: ## Strict raw FP bitcast/legacy routing che
 	OUTDIR="$(BUILD_ROOT)/native-cli/fpbitcastroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/fpbitcastroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-fp-bitcast-route -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix fp-bitcast-route-check \
-	  native-hs/plan-fp-bitcast-route/FpBitcastRouteCheck.hs \
+	  native-hs/plan/FpBitcastRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/fp-bitcast-route-check"
 
-native-plan-encoder-build: ## Strict single-job build of the thirty-six-lane production plan encoder (same qualified argv/packages as native-jar-check-build; exact -i closure plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, plan-int-bit, plan-int-bit-literal, plan-int64-to-int, plan-int-shift-literal, plan-word-shift-literal, plan-word-equality, plan-word-order, plan-int-arithmetic-literal, plan-int-complement, plan-int-predicate-literal, plan-word-predicate-literal, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; no tools needed)
+native-plan-encoder-build: ## Strict single-job build of the thirty-six-lane production plan encoder (same qualified argv/packages as native-jar-check-build; exact -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder; separate owned obj/dumps; no tools needed)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/planencoder-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/planencoder-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix plan-encoder \
-	  native-hs/plan-model/EncoderMain.hs \
+	  native-hs/plan/EncoderMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-encoder"
 
 native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR outcome acceptance helper (same qualified argv/packages as native-jar-check-build; -i closure as native-jar-check-build with native-jar-accept instead of native-jar-cli; separate owned obj/dumps; tools bound by the caller at run time)
@@ -5226,32 +5160,31 @@ native-jar-outcomecheck-build: ## Strict single-job build of the source-to-JAR o
 	OUTDIR="$(BUILD_ROOT)/native-cli/outcomecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/outcome-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate \
-	  -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	  -inative-hs/plan -inative-hs/jstg-ast \
+	 -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix outcome-check \
 	  native-hs/native-jar-accept/SourceToJarOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-outcomecheck"
 
-native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan-auto, plan-model, plan-equality, plan-int-arithmetic, plan-int-predicate, plan-int-chain, plan-int-chain-three, plan-int-ordercase, plan-int-negate, plan-word, plan-word-complement, plan-word-literal, plan-word-cast, plan-word-bit, plan-word-bit-literal, plan-int-bit, plan-int-bit-literal, plan-int64-to-int, plan-int-shift-literal, plan-word-shift-literal, plan-word-equality, plan-word-order, plan-int-arithmetic-literal, plan-int-complement, plan-int-predicate-literal, plan-word-predicate-literal, plan-int-to-int64, plan-word64-cast, plan-int-narrow, plan-word-narrow, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder, native-driver, native-pipeline, driver-slice, jstg-input, installed-resources, jstg-validate, proc-adapter, prune-stage; separate owned obj/dumps; tools bound by the caller at run time)
+native-plan-targetaccept-check-build: ## Strict single-job build of the recorded-target family acceptance check (same qualified argv/packages as native-jar-check-build; -i closure plan, jstg-reader, jstg-ast, jstg-lowerer, worker-encoder, native-driver, native-pipeline, driver-slice, jstg-input, installed-resources, jstg-validate, proc-adapter, prune-stage; separate owned obj/dumps; tools bound by the caller at run time)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/targetaccept-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/targetaccept-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-auto -inative-hs/plan-collection -inative-hs/jstg-ast -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-int-nontail-call -inative-hs/plan-int-nontail-frame -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/boot-phase-timing \
-	  -inative-hs/boot-validation \
+	 -inative-hs/jstg-ast -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	 -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/boot-phase-timing \
+	 -inative-hs/boot-validation \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix targetaccept-check \
-	  native-hs/plan-model/PlanTargetAcceptCheck.hs \
+	  native-hs/plan/PlanTargetAcceptCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/plan-targetaccept-check"
 
 native-jar-localmodulecheck-build: ## Strict single-job build of the local-module acceptance helper (same qualified argv/packages/closure as native-jar-outcomecheck-build; separate owned obj/dumps; public installed command bound by the caller at run time)
@@ -5259,10 +5192,10 @@ native-jar-localmodulecheck-build: ## Strict single-job build of the local-modul
 	OUTDIR="$(BUILD_ROOT)/native-cli/localmodulecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/localmodule-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix localmodule-check \
 	  native-hs/native-jar-accept/SourceToJarLocalModuleCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-localmodulecheck"
@@ -5272,23 +5205,23 @@ native-jar-clioutcomecheck-build: ## Strict single-job build of the public insta
 	OUTDIR="$(BUILD_ROOT)/native-cli/clioutcomecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/clioutcome-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix clioutcome-check \
 	  native-hs/native-jar-accept/SourceToJarCliOutcomeCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-clioutcomecheck"
 
-native-jar-autoplancheck-build: ## Strict single-job build of the public auto-plan acceptance helper (same qualified argv/packages as native-jar-clioutcomecheck-build plus plan-model for strict canonical plan decode; separate owned obj/dumps; public installed normal command bound by the caller at run time)
+native-jar-autoplancheck-build: ## Strict single-job build of the public auto-plan acceptance helper (same qualified argv/packages as native-jar-clioutcomecheck-build plus plan for strict canonical plan decode; separate owned obj/dumps; public installed normal command bound by the caller at run time)
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/autoplancheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/autoplan-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
-	  -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
-	  -inative-hs/proc-adapter -inative-hs/prune-stage -inative-hs/plan-model \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/native-jar-accept -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox -inative-hs/native-pipeline -inative-hs/driver-slice \
+	 -inative-hs/jstg-input -inative-hs/installed-resources -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json \
+	 -inative-hs/proc-adapter -inative-hs/prune-stage -inative-hs/plan \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix autoplan-check \
 	  native-hs/native-jar-accept/SourceToJarAutoPlanCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-autoplancheck"
@@ -6159,7 +6092,7 @@ compiler-plan-target-record-check: ## PlanTargetRecordCheck over caller-supplied
 	@test ! -e "$(PLAN_TARGET_ABSENT_DIR)" || (echo "UNRUN: PLAN_TARGET_ABSENT_DIR must be absent"; exit 2)
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PlanTargetRecordCheck "$(PLAN_TARGET_ABSENT_DIR)" "$(ENTRY_DOC)" $(DEP_DOCS)
 
-plan-tailcall-check: ## Run PlanTailCallCheck v1.5 tail-call controls over the corrected Java cohort (existing driver build; UNRUN under HOLD)
+plan: ## Run PlanTailCallCheck v1.5 tail-call controls over the corrected Java cohort (existing driver build; UNRUN under HOLD)
 	@$(MAKE) --no-print-directory compiler-test-build
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanTailCallCheck
 
@@ -6355,9 +6288,9 @@ native-int-primitive-case-check-build: ## Strict unary Int primitive-case source
 	OUTDIR="$(BUILD_ROOT)/native-cli/intprimitivecasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intprimitivecase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-primitive-case-check \
-	  native-hs/plan-int-primitive-case/IntPrimitiveCaseCheck.hs \
+	  native-hs/plan/IntPrimitiveCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-primitive-case-check"
 
 native-int-primitive-case-route-check-build: ## Strict primitive Int-case and existing-lane classifier controls
@@ -6365,11 +6298,11 @@ native-int-primitive-case-route-check-build: ## Strict primitive Int-case and ex
 	OUTDIR="$(BUILD_ROOT)/native-cli/intprimitivecaseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intprimitivecaseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-primitive-case-route-check \
-	  native-hs/plan-int-primitive-case/IntPrimitiveCaseRouteCheck.hs \
+	  native-hs/plan/IntPrimitiveCaseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-primitive-case-route-check"
 
 .PHONY: native-word-primitive-case-check-build native-word-primitive-case-route-check-build
@@ -6379,9 +6312,9 @@ native-word-primitive-case-check-build: ## Strict unary Word primitive-case sour
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordprimitivecasecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordprimitivecase-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-primitive-case-check \
-	  native-hs/plan-word-primitive-case/WordPrimitiveCaseCheck.hs \
+	  native-hs/plan/WordPrimitiveCaseCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-primitive-case-check"
 
 native-word-primitive-case-route-check-build: ## Strict primitive Word-case and existing-lane classifier controls
@@ -6389,11 +6322,11 @@ native-word-primitive-case-route-check-build: ## Strict primitive Word-case and 
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordprimitivecaseroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordprimitivecaseroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-primitive-case-route-check \
-	  native-hs/plan-word-primitive-case/WordPrimitiveCaseRouteCheck.hs \
+	  native-hs/plan/WordPrimitiveCaseRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-primitive-case-route-check"
 
 .PHONY: native-int-join-check-build native-int-join-route-check-build
@@ -6403,9 +6336,9 @@ native-int-join-check-build: ## Strict captured Int local-join source/model/refu
 	OUTDIR="$(BUILD_ROOT)/native-cli/intjoincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intjoin-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-join-check \
-	  native-hs/plan-int-join/IntJoinCheck.hs \
+	  native-hs/plan/IntJoinCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-join-check"
 
 native-int-join-route-check-build: ## Strict captured Int-join and existing-lane classifier controls
@@ -6413,11 +6346,11 @@ native-int-join-route-check-build: ## Strict captured Int-join and existing-lane
 	OUTDIR="$(BUILD_ROOT)/native-cli/intjoinroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/intjoinroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int-join-route-check \
-	  native-hs/plan-int-join/IntJoinRouteCheck.hs \
+	  native-hs/plan/IntJoinRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int-join-route-check"
 
 .PHONY: native-int-join-pipeline-check
@@ -6675,9 +6608,9 @@ native-word-join-check-build: ## Strict captured Word local-join source/model/re
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordjoincheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordjoin-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/plan-word-join -inative-hs/plan-model -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-join-check \
-	  native-hs/plan-word-join/WordJoinCheck.hs \
+	  native-hs/plan/WordJoinCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-join-check"
 
 native-word-join-route-check-build: ## Strict captured Word-join and existing-lane classifier controls
@@ -6685,11 +6618,11 @@ native-word-join-route-check-build: ## Strict captured Word-join and existing-la
 	OUTDIR="$(BUILD_ROOT)/native-cli/wordjoinroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/wordjoinroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \ \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \ \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word-join-route-check \
-	  native-hs/plan-word-join/WordJoinRouteCheck.hs \
+	  native-hs/plan/WordJoinRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word-join-route-check"
 
 .PHONY: native-word-join-pipeline-check
@@ -6711,7 +6644,7 @@ native-metadata-prune-transport-check-build: ## Strict metadata-prune-transport 
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransport-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make $(NATIVE_METADATA_PRUNE_GHC_FLAGS) -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
+	 -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-check \
 	  -main-is Main \
 	  native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs \
@@ -6746,14 +6679,14 @@ native-prune-transport-check-reuse-build: ## Strict prune-transport check build 
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunecheckreuse-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecheckreuse-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-check-reuse \
 	  -main-is Main \
 	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
 	  -odir "$$OUTDIR" -ohi "$$OUTDIR/MetadataPruneMain.hi"; \
 	timeout -k 60 600 "$(PINNED_GHC)" -c -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
+	 -i -i"$$JAR_REUSE_OBJDIR" -i"$$PRUNE_REUSE_OBJDIR" -i"$$OUTDIR" \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix native-prune-check-reuse \
 	  -main-is Main \
 	  native-hs/metadata-prune-transport/MetadataPruneTransportCheck.hs \
@@ -6787,7 +6720,7 @@ native-metadata-prune-compact-check-build: ## Strict metadata-prune compact-core
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunecompactcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunecompact-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
+	 -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-compact-check \
 	  -main-is Main \
 	  native-hs/metadata-prune-transport/MetadataPruneCompactCheck.hs \
@@ -6800,7 +6733,7 @@ native-metadata-prune-memdiag-check-build: ## Strict metadata-prune memory-diagn
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunememdiagcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunememdiag-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base \
-	  -inative-hs/metadata-prune-transport \
+	 -inative-hs/metadata-prune-transport \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-memdiag-check \
 	  -main-is Main \
 	  native-hs/metadata-prune-transport/MetadataPruneMemDiagCheck.hs \
@@ -6813,7 +6746,7 @@ native-metadata-prune-timing-check-build: ## Strict metadata-prune timing focuse
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransporttimingcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransporttiming-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -inative-hs/metadata-prune-transport \
+	 -inative-hs/metadata-prune-transport \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-timing-check \
 	  -main-is MetadataPruneTimingCheck \
 	  native-hs/metadata-prune-transport/MetadataPruneTimingCheck.hs \
@@ -6824,7 +6757,7 @@ native-metadata-prune-transport-cli-build: ## Strict metadata-prune-transport he
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunetransportcli-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make $(NATIVE_METADATA_PRUNE_GHC_FLAGS) -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package text -package containers -package directory -package filepath -package unix \
-	  -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
+	 -inative-hs/metadata-prune-transport -inative-hs/metadata-reachability -inative-hs/link-metadata -inative-hs/jstg-input \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-transport-cli \
 	  -main-is MetadataPruneMain \
 	  native-hs/metadata-prune-transport/MetadataPruneMain.hs \
@@ -6846,7 +6779,7 @@ native-boot-canonical-json-check-build: ## Build bounded boot canonical JSON con
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsoncheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-check \
 	  native-hs/boot-canonical-json/BootCanonicalJsonCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-check"
@@ -6858,7 +6791,7 @@ native-boot-canonical-json-probe-build: ## Build bounded boot canonical JSON syn
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootcanonicaljsonprobe-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-canonical-json-probe \
 	  native-hs/boot-canonical-json/BootCanonicalJsonProbe.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-canonical-json-probe"
@@ -6870,7 +6803,7 @@ native-boot-full-validation-check-build: ## Build boot-only canonical and shared
 	OUTDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/bootfullvalidationcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package directory -package filepath -package text \
-	  -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
+	 -inative-hs/boot-validation -inative-hs/jstg-input -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/jstg-reader \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix boot-full-validation-check \
 	  native-hs/boot-canonical-json/BootFullValidationCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/boot-full-validation-check"
@@ -6882,10 +6815,10 @@ native-int64-quot-rem-check-build: ## Build Int64QuotRem projector/model control
 	OUTDIR="$(BUILD_ROOT)/native-cli/int64quotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/int64quotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word-quot-rem -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix int64-quot-rem-check \
-	  native-hs/plan-int64-quot-rem/Int64QuotRemCheck.hs \
+	  native-hs/plan/Int64QuotRemCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/int64-quot-rem-check"
 
 .PHONY: native-word64-quot-rem-check-build
@@ -6895,10 +6828,10 @@ native-word64-quot-rem-check-build: ## Build Word64QuotRem projector/model contr
 	OUTDIR="$(BUILD_ROOT)/native-cli/word64quotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/word64quotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word-quot-rem -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix word64-quot-rem-check \
-	  native-hs/plan-word64-quot-rem/Word64QuotRemCheck.hs \
+	  native-hs/plan/Word64QuotRemCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/word64-quot-rem-check"
 
 .PHONY: native-sized-int-quot-rem-check-build
@@ -6908,10 +6841,10 @@ native-sized-int-quot-rem-check-build: ## Build SizedIntQuotRem projector/model 
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedintquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedintquotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word-quot-rem -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-int-quot-rem-check \
-	  native-hs/plan-sized-int-quot-rem/SizedIntQuotRemCheck.hs \
+	  native-hs/plan/SizedIntQuotRemCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-int-quot-rem-check"
 
 .PHONY: native-sized-word-quot-rem-check-build
@@ -6921,10 +6854,10 @@ native-sized-word-quot-rem-check-build: ## Build SizedWordQuotRem projector/mode
 	OUTDIR="$(BUILD_ROOT)/native-cli/sizedwordquotremcheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/sizedwordquotremcheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word-quot-rem -inative-hs/plan-model \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix sized-word-quot-rem-check \
-	  native-hs/plan-sized-word-quot-rem/SizedWordQuotRemCheck.hs \
+	  native-hs/plan/SizedWordQuotRemCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/sized-word-quot-rem-check"
 
 .PHONY: native-quot-rem-families-route-check-build
@@ -6934,11 +6867,11 @@ native-quot-rem-families-route-check-build: ## Build typed quotient/remainder fa
 	OUTDIR="$(BUILD_ROOT)/native-cli/quotremfamiliesroutecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/quotremfamiliesroutecheck-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-model -inative-hs/plan-equality -inative-hs/plan-int-arithmetic -inative-hs/plan-int-predicate -inative-hs/plan-int-chain -inative-hs/plan-int-chain-three -inative-hs/plan-int-ordercase -inative-hs/plan-int-negate -inative-hs/plan-word -inative-hs/plan-word-complement -inative-hs/plan-word-literal -inative-hs/plan-word-cast -inative-hs/plan-word-bit -inative-hs/plan-word-bit-literal -inative-hs/plan-int-bit -inative-hs/plan-int-bit-literal -inative-hs/plan-int64-to-int -inative-hs/plan-int-shift-literal -inative-hs/plan-word-shift-literal -inative-hs/plan-word-equality -inative-hs/plan-word-order -inative-hs/plan-int-arithmetic-literal -inative-hs/plan-int-complement -inative-hs/plan-int-predicate-literal -inative-hs/plan-word-predicate-literal -inative-hs/plan-int-to-int64 -inative-hs/plan-word64-cast -inative-hs/plan-word-chain -inative-hs/plan-int64-arithmetic -inative-hs/plan-word64-arithmetic -inative-hs/plan-word-ordercase -inative-hs/plan-word64-bit -inative-hs/plan-int64-predicate -inative-hs/plan-word64-predicate -inative-hs/plan-int64-negate -inative-hs/plan-word64-not -inative-hs/plan-word8-arithmetic -inative-hs/plan-int16-32-arithmetic -inative-hs/plan-word16-32-arithmetic -inative-hs/plan-float-add -inative-hs/plan-double-add -inative-hs/plan-fp-compare -inative-hs/plan-fp-compare-emit -inative-hs/plan-fp-compare-case -inative-hs/plan-fp-negate -inative-hs/plan-fp-bitcast -inative-hs/plan-fp-abs -inative-hs/plan-fp-subtract -inative-hs/plan-fp-multiply -inative-hs/plan-fp-divide -inative-hs/plan-fp-convert -inative-hs/plan-fp-sqrt -inative-hs/plan-word-byte-swap -inative-hs/plan-word-bit-reverse -inative-hs/plan-word-pop-count -inative-hs/plan-word-ctz -inative-hs/plan-word-clz8 -inative-hs/plan-word-clz16 -inative-hs/plan-word-clz32 -inative-hs/plan-word-clz64 -inative-hs/plan-word-clz -inative-hs/plan-word-bit-reverse-wide -inative-hs/plan-word-bit-reverse-native -inative-hs/plan-sized-word-arithmetic-literal -inative-hs/plan-char-predicate-literal -inative-hs/plan-sized-int-arithmetic-literal -inative-hs/plan-char-predicate -inative-hs/plan-char-ord -inative-hs/plan-char-chr -inative-hs/plan-float-add-literal -inative-hs/plan-double-add-literal -inative-hs/plan-float-mul-literal -inative-hs/plan-double-mul-literal -inative-hs/plan-float-div-literal -inative-hs/plan-double-div-literal -inative-hs/plan-float-sub-literal -inative-hs/plan-double-sub-literal -inative-hs/plan-word-quot-rem -inative-hs/plan-int-quot-rem -inative-hs/plan-int64-quot-rem -inative-hs/plan-word64-quot-rem -inative-hs/plan-sized-int-quot-rem -inative-hs/plan-sized-word-quot-rem -inative-hs/plan-word8-predicate -inative-hs/plan-int8-predicate -inative-hs/plan-word16-32-predicate -inative-hs/plan-int16-32-predicate -inative-hs/plan-int8-arithmetic -inative-hs/plan-int-case-tree -inative-hs/plan-int-primitive-case -inative-hs/plan-word-primitive-case -inative-hs/plan-int-join -inative-hs/plan-word-join -inative-hs/plan-int64-case-tree -inative-hs/plan-word64-case-tree -inative-hs/plan-sized-int-case-tree -inative-hs/plan-int-bit-case-tree -inative-hs/plan-word-bit-case-tree -inative-hs/plan-word64-bit-case-tree -inative-hs/plan-sized-word-case-tree -inative-hs/plan-sized-word-bit-case-tree -inative-hs/plan-int64-arithmetic-literal -inative-hs/plan-int64-chain -inative-hs/plan-int64-equalitycase -inative-hs/plan-int64-predicate-literal -inative-hs/plan-int64-shift -inative-hs/plan-int64-shift-literal -inative-hs/plan-word64-arithmetic-literal -inative-hs/plan-word64-bit-literal -inative-hs/plan-word64-equalitycase -inative-hs/plan-word64-predicate-literal -inative-hs/plan-word64-shift -inative-hs/plan-word64-shift-literal -inative-hs/plan-int64-word64-cast -inative-hs/plan-int64-ordercase -inative-hs/plan-word64-ordercase -inative-hs/plan-sized-word-cast -inative-hs/plan-sized-int-cast -inative-hs/plan-sized-int-negate -inative-hs/plan-sized-word-bit -inative-hs/plan-int-narrow -inative-hs/plan-word-narrow -inative-hs/plan-int-tail-call -inative-hs/plan-word-case-tree -inative-hs/plan-sized-word-complement -inative-hs/plan-sized-word-shift -inative-hs/plan-sized-int-shift -inative-hs/plan-int-shift -inative-hs/plan-word-shift \
-	  -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
-	  -inative-hs/plan-int-nontail-frame -inative-hs/plan-int-nontail-call \
+	  -inative-hs/plan \
+	 -inative-hs/jstg-reader -inative-hs/jstg-ast -inative-hs/jstg-lowerer -inative-hs/worker-encoder \
+	  -inative-hs/plan \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix quot-rem-families-route-check \
-	  native-hs/plan-int64-quot-rem/QuotRemFamiliesRouteCheck.hs \
+	  native-hs/plan/QuotRemFamiliesRouteCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/quot-rem-families-route-check"
 
 .PHONY: native-prune-stage-native-check-build
@@ -6948,9 +6881,9 @@ native-prune-stage-native-check-build: ## Build native-planner stage ordering, e
 	OUTDIR="$(BUILD_ROOT)/native-cli/prunestagenativecheck-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/prunestagenative-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package directory -package filepath -package unix -package bytestring -package text \
-	  -inative-hs/prune-stage -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
-	  -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/native-pipeline \
-	  -inative-hs/boot-phase-timing \
+	 -inative-hs/prune-stage -inative-hs/proc-adapter -inative-hs/installed-resources -inative-hs/native-driver -inative-hs/frontend-exec-binding -inative-hs/boot-validator-cli -inative-hs/boot-validator-sandbox \
+	 -inative-hs/jstg-input -inative-hs/jstg-reader -inative-hs/jstg-validate -inative-hs/boot-canonical-json -inative-hs/native-pipeline \
+	 -inative-hs/boot-phase-timing \
 	  -dumpdir "$$DUMPDIR" -ddump-file-prefix prune-stage-native-check \
 	  native-hs/prune-stage/NativePruneStageCheck.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/prune-stage-native-check"
@@ -6962,9 +6895,9 @@ native-bytearray-lifecycle-lower-check-build: ## Build and run the native ByteAr
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
-	  -main-is Main native-hs/plan-bytearray-lifecycle/ByteArrayLifecycleLowerCheck.hs \
+	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main native-hs/plan/ByteArrayLifecycleLowerCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/lifecycle-lowercheck-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/bytearray-lifecycle-lower-check" +RTS -M384m -RTS
@@ -6976,9 +6909,9 @@ native-closed-literal-caf-check: ## Build and run the source-derived literal-CAF
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package containers -package directory -package filepath -package process -package unix -package bytestring -package text \
-	  -inative-hs/plan-bytearray-lifecycle -inative-hs/plan-model -inative-hs/link-metadata \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
-	  -main-is Main native-hs/plan-model/ModuleClosedLiteralCafPlanCheck.hs \
+	  -inative-hs/plan -inative-hs/link-metadata \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-validate $(PLAN_ROUTE_LANE_INCLUDES) \
+	  -main-is Main native-hs/plan/ModuleClosedLiteralCafPlanCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/literal-caf-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/closed-literal-caf-check" +RTS -M384m -RTS
@@ -6990,7 +6923,7 @@ check-cil-writer: ## Build and run the pure-Haskell CLR PE32+/CIL writer, GhcClr
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/cil-writer/CilDllWriterCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/cil-writer-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/cil-writer-check"; \
@@ -7001,7 +6934,7 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/artifact-abi -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/artifact-abi -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/artifact-abi/ArtifactAbiCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/artifact-abi-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
@@ -7014,7 +6947,7 @@ check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package process -package unix \
-	  -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/jstg-cas \
+	 -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/jstg-cas \
 	  -main-is Main native-hs/image-writer/DirectImageWriterCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/direct-image-writer-check"; \
@@ -7025,7 +6958,7 @@ check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, 
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix \
-	  -inative-hs/clr-driver \
+	 -inative-hs/clr-driver \
 	  -main-is Main native-hs/clr-driver/ClrDriverAndFfiCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/clr-driver-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-driver-check"; \
@@ -7036,13 +6969,13 @@ check-mstg-ir: ## Build and run the MSTG 3.0 closed IR, binary/text codec, MstgL
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/mstg-ir/MstgPipeMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-pipe-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-opt"; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/mstg-ir/MstgCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-check"; \
@@ -7053,13 +6986,13 @@ check-resumable-irs: ## Build and run the Resumable Round-Trippable IRs (Core/ST
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/resumable-irs -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/resumable-irs -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/resumable-irs/ResumableIrPipeMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/resumable-ir-pipe-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-ir-pipe"; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/resumable-irs -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/resumable-irs -inative-hs/cil-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/resumable-irs/ResumableIrCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/resumable-ir-check-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/resumable-ir-check"; \
@@ -7070,7 +7003,7 @@ check-llvm-proto: ## Build and run the Whole-Module LLVM Prototype Canonicalizer
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/llvm-proto -inative-hs/llvm-bitcode \
+	 -inative-hs/llvm-proto -inative-hs/llvm-bitcode \
 	  -main-is Main native-hs/llvm-proto/LlvmProtoCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/llvm-proto-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/llvm-proto-check"; \
@@ -7081,8 +7014,8 @@ check-decl-scc-frontend: ## Build and run the Module-Free Declaration-SCC Fronte
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package stm \
-	  -inative-hs/decl-scc-frontend -inative-hs/core-sem-cas -inative-hs/jstg-cas -inative-hs/cil-writer \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/decl-scc-frontend -inative-hs/core-sem-cas -inative-hs/jstg-cas -inative-hs/cil-writer \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/decl-scc-frontend/DeclSccFrontendCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/decl-scc-frontend-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/decl-scc-frontend-check"; \
@@ -7093,8 +7026,8 @@ check-clr-aot: ## Build and run the CLR Phase 4 NativeAOT ilc pipeline, IsFixedS
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/clr-aot -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/image-writer -inative-hs/jstg-cas \
-	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/clr-aot -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/image-writer -inative-hs/jstg-cas \
+	 -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/clr-aot/ClrPhase4AotAndNofibCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/clr-aot-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-aot-check"; \
@@ -7109,7 +7042,7 @@ check-arm32-ncg: ## Build and run the ARMv7-A (A32) Native Code Generator suite 
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers \
-	  -inative-hs/arm32-ncg \
+	 -inative-hs/arm32-ncg \
 	  -main-is Main native-hs/arm32-ncg/Arm32NcgCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-ncg-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-ncg-check"; \
@@ -7120,7 +7053,7 @@ check-got-info-table: ## Build and run the Post-TNTC Split Info-Table & GOT-Inde
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/got-info-table -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/image-writer -inative-hs/jstg-cas \
+	 -inative-hs/got-info-table -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/image-writer -inative-hs/jstg-cas \
 	  -main-is Main native-hs/got-info-table/GotSplitInfoTableCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/got-info-table-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/got-info-table-check"; \
@@ -7130,22 +7063,22 @@ check-llvm-phase-b-build: ## Build the LLVM Phase B post-STG bitcode driver, dif
 	@mkdir -p "$(BUILD_ROOT)/llvm-phase-b/obj-drv" "$(BUILD_ROOT)/llvm-phase-b/obj-chk" "$(BUILD_ROOT)/llvm-phase-b/obj-suite" "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" "$(BUILD_ROOT)/llvm-phase-b/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  native-hs/llvm-bitcode/MstgLlvmDriver.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-drv" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-driver"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  native-hs/llvm-bitcode/MstgToLlvmBitcodeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-chk" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-check"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  native-hs/llvm-bitcode/MstgLlvmBenchSuite.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-suite" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-bench-suite"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  native-hs/llvm-bitcode/MstgLlvmNofibHarness.hs \
 	  -outputdir "$(BUILD_ROOT)/llvm-phase-b/obj-nofib" \
 	  -o "$(BUILD_ROOT)/llvm-phase-b/bin/mstg-llvm-nofib"
@@ -7155,7 +7088,7 @@ check-adr0033-fastcc-s390x: check-llvm-phase-b-build ## Build and run the ADR 00
 	@mkdir -p "$(BUILD_ROOT)/adr0033/obj" "$(BUILD_ROOT)/adr0033/bin"
 	@set -eu; \
 	timeout -k 10 300 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  native-hs/llvm-bitcode/Adr0033FastccS390xCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/adr0033/obj" \
 	  -o "$(BUILD_ROOT)/adr0033/bin/adr0033-fastcc-s390x-check"; \
@@ -7166,7 +7099,7 @@ check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelo
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
+	 -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input \
 	  -main-is Main native-hs/mstg-backend-bridge/MstgBackendBridgeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check"; \
@@ -7177,13 +7110,13 @@ check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* i
 	@set -eu; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
-	  -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
+	 -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
 	  -main-is Main native-hs/unified-mstg-driver/UnifiedMstgDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
 	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
-	  -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
+	 -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/link-metadata -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
 	  -main-is Main native-hs/mstg-backend-bridge/MstgCanonicalRtsCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \
@@ -7195,7 +7128,7 @@ check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run 
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/classfile-writer -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/plan-model -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
+	 -inative-hs/classfile-writer -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/plan -inative-hs/link-metadata -inative-hs/metadata-reachability $(PLAN_ROUTE_LANE_INCLUDES) \
 	  -main-is Main native-hs/classfile-writer/MstgPhase0CutoverCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/phase0-cutover-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-phase0-cutover-check"; \
@@ -7213,13 +7146,13 @@ check-mstg-direct-native: ## Build and run the General MSTG 3.0 -> CAS CodeAtom 
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath \
-	  -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+	 -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
 	  -main-is Main native-hs/image-writer/DirectNativeCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+	 -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
 	  -main-is Main native-hs/image-writer/MstgDirectNativeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-direct-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-direct-native-check"; \
@@ -7232,13 +7165,13 @@ check-stg-to-mstg: ## Build and run the direct in-memory GHC.StgToMstg post-unar
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath \
-	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/stg-to-mstg/StgToMstgDriver.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-to-mstg-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto -ifrontend/src \
+	 -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/llvm-bitcode -inative-hs/llvm-proto -ifrontend/src \
 	  -main-is Main native-hs/stg-to-mstg/StgToMstgCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-to-mstg-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-to-mstg-check"; \
@@ -7249,13 +7182,13 @@ check-x86_64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> x86-64 CodeA
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
-	  -inative-hs/x86_64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/x86_64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/x86_64-codegen/X86_64DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-x86_64-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	  -inative-hs/x86_64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/x86_64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/x86_64-codegen/X86_64CodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/x86_64-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/x86_64-codegen-check"; \
@@ -7268,13 +7201,13 @@ check-riscv64-codegen: ## Build and run the pure-Haskell MSTG 3.0 -> RISC-V RV64
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix \
-	  -inative-hs/riscv64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas \
+	 -inative-hs/riscv64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas \
 	  -main-is Main native-hs/riscv64-codegen/Rv64DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/rv64-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-rv64-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/riscv64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas \
+	 -inative-hs/riscv64-codegen -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas \
 	  -main-is Main native-hs/riscv64-codegen/Rv64CodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/rv64-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/rv64-codegen-check"; \
@@ -7286,13 +7219,13 @@ check-wasmgc-writer: ## Build and run the pure-Haskell MSTG 3.0 -> WebAssembly 3
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath \
-	  -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/wasmgc-writer/WasmGcDriverMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-wasmgc"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/wasmgc-writer/WasmGcWriterCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-writer-check"; \
@@ -7303,12 +7236,12 @@ check-wasmgc-phase2: ## Build and run the Phase 2 multi-module WasmGC linker, re
 	@mkdir -p "$(BUILD_ROOT)/native-cli/wasmgc-p2-cli-obj" "$(BUILD_ROOT)/native-cli/wasmgc-p2-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/wasmgc-link -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/wasmgc-link -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/wasmgc-link/WasmGcBenchMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-p2-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-bench-runner"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/wasmgc-link -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/wasmgc-link -inative-hs/wasmgc-writer -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/wasmgc-link/WasmGcPhase2Check.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/wasmgc-p2-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/wasmgc-phase2-check"; \
@@ -7320,13 +7253,13 @@ check-multiarch-native: ## Build and run the unified 6-target multi-architecture
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package unix -package array \
-	  -inative-hs/multiarch-native -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/multiarch-native -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/multiarch-native/MultiArchNativeMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-multiarch-native"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	  -inative-hs/multiarch-native -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/multiarch-native -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/multiarch-native/MultiArchNativeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/multiarch-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/multiarch-native-check"; \
@@ -7338,13 +7271,13 @@ check-stg-multitarget: ## Build and run the unified GHC.StgToMstg -> 6-target pu
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/stg-to-mstg/StgMultiTargetDriver.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-drv-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-stg-multitarget"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package ghc -package ghc-boot -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/stg-to-mstg/StgMultiTargetCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/stg-mt-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/stg-multitarget-check"; \
@@ -7358,13 +7291,13 @@ check-arm32-mstg-direct: ## Build and run the pure-Haskell MSTG 3.0 -> ARMv7-A P
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/arm32-mstg-direct -inative-hs/arm32-ncg -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/arm32-mstg-direct -inative-hs/arm32-ncg -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/arm32-mstg-direct/Arm32DirectCompilerMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-arm32-direct"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix \
-	  -inative-hs/arm32-mstg-direct -inative-hs/arm32-ncg -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/arm32-mstg-direct -inative-hs/arm32-ncg -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/arm32-mstg-direct/Arm32DirectCodegenCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/arm32-direct-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/arm32-direct-codegen-check"; \
@@ -7375,12 +7308,12 @@ check-clr-bench: ## Build and run the 12-kernel CLR differential benchmark, Mstg
 	@mkdir -p "$(BUILD_ROOT)/native-cli/clr-bench-cli-obj" "$(BUILD_ROOT)/native-cli/clr-bench-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/clr-bench -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/clr-bench -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/clr-bench/ClrBenchMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/clr-bench-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-bench-runner"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/clr-bench -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/clr-bench -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/clr-bench/ClrBenchCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/clr-bench-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-bench-check"; \
@@ -7392,13 +7325,13 @@ check-mstg-omni: ## Build and run the pure-Haskell 8-target MSTG 3.0 omni-compil
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	  -inative-hs/mstg-omni -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/wasmgc-writer -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/mstg-omni -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/wasmgc-writer -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/mstg-omni/MstgOmniMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-omni-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-mstg-omni"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package array \
-	  -inative-hs/mstg-omni -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/wasmgc-writer -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/mstg-omni -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/wasmgc-writer -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/mstg-omni/MstgOmniCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-omni-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-omni-check"; \
@@ -7410,12 +7343,12 @@ check-bitcode-pipe: check-llvm-phase-b-build ## Build and run the pure-Haskell L
 	@mkdir -p "$(BUILD_ROOT)/native-cli/bc-pipe-cli-obj" "$(BUILD_ROOT)/native-cli/bc-pipe-chk-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/bitcode-pipe -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/bitcode-pipe -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/bitcode-pipe/BitcodePipeMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bc-pipe-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-bc-pipe"; \
 	timeout -k 10 180 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
-	  -inative-hs/bitcode-pipe -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
+	 -inative-hs/bitcode-pipe -inative-hs/llvm-bitcode -inative-hs/llvm-proto -inative-hs/got-info-table -inative-hs/mstg-ir -inative-hs/jstg-cas -inative-hs/jstg-ast -inative-hs/jstg-reader \
 	  -main-is Main native-hs/bitcode-pipe/BitcodePipeCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/bc-pipe-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/bitcode-pipe-check"; \
@@ -7430,13 +7363,13 @@ check-pure-jvm-suite: ## Build and run the 20-workload pure-Haskell StgToMstg ->
 	LIBDIR=$$("$(PINNED_GHC)" --print-libdir); \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package ghc -package ghc-boot \
-	  -inative-hs/pure-jvm-suite -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/pure-jvm-suite -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/pure-jvm-suite/PureJvmSuiteRunner.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pure-jvm-run-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-pure-jvm-suite"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process -package ghc -package ghc-boot \
-	  -inative-hs/pure-jvm-suite -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
+	 -inative-hs/pure-jvm-suite -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge -inative-hs/classfile-writer -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas \
 	  -main-is Main native-hs/pure-jvm-suite/PureJvmSuiteCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/pure-jvm-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/pure-jvm-suite-check"; \
@@ -7451,13 +7384,13 @@ check-declscc-multitarget: ## Build and run the module-free DeclSCC -> ArtifactA
 	@set -eu; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
+	 -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
 	  -main-is Main native-hs/declscc-multitarget/DeclSccMultiTargetMain.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-cli-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/ghc-declscc-build"; \
 	timeout -k 10 240 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
-	  -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
+	 -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/artifact-abi -inative-hs/mstg-ir -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas -inative-hs/mstg-backend-bridge -inative-hs/cil-writer -inative-hs/classfile-writer -inative-hs/wasmgc-writer -inative-hs/image-writer -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/got-info-table \
 	  -main-is Main native-hs/declscc-multitarget/DeclSccMultiTargetCheck.hs \
 	  -outputdir "$(BUILD_ROOT)/native-cli/declscc-mt-chk-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/declscc-multitarget-check"; \

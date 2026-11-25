@@ -153,9 +153,9 @@ class BitReverseCase:
 
 CASES = (
     BitReverseCase("Word8", 8, "bitReverse8#", "word",
-        "native-hs/plan-word-bit-reverse/fixtures/word8/Main.hs", "5c34ec003c4ae609a6805a91a75f7094e1e3790013f6e63e4556dfe13287df89", 24),
+        "native-hs/plan/fixtures/plan-word-bit-reverse/word8/Main.hs", "5c34ec003c4ae609a6805a91a75f7094e1e3790013f6e63e4556dfe13287df89", 24),
     BitReverseCase("Word16", 16, "bitReverse16#", "word",
-        "native-hs/plan-word-bit-reverse/fixtures/word16/Main.hs", "ceda28aa322ce946c6ce7ded9649b8341536b8395e543c7bcb0159560b61142a", 24),
+        "native-hs/plan/fixtures/plan-word-bit-reverse/word16/Main.hs", "ceda28aa322ce946c6ce7ded9649b8341536b8395e543c7bcb0159560b61142a", 24),
  )
 
 

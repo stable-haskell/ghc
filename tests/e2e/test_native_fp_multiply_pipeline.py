@@ -176,9 +176,9 @@ class MultiplyCase:
 
 CASES = (
     MultiplyCase("Float", 32, "timesFloat#", "float",
-        "native-hs/plan-fp-multiply/fixtures/float/Main.hs", "edc5c38f41db267f079adff5847ea330d8b94353ba2cc465173d8ce366c64a1b"),
+        "native-hs/plan/fixtures/plan-fp-multiply/float/Main.hs", "edc5c38f41db267f079adff5847ea330d8b94353ba2cc465173d8ce366c64a1b"),
     MultiplyCase("Double", 64, "*##", "double",
-        "native-hs/plan-fp-multiply/fixtures/double/Main.hs", "19acea65c23e5a3a93a120a5057dea9a1d58c819a60e54649ec7ade24d799aff"),
+        "native-hs/plan/fixtures/plan-fp-multiply/double/Main.hs", "19acea65c23e5a3a93a120a5057dea9a1d58c819a60e54649ec7ade24d799aff"),
 )
 
 

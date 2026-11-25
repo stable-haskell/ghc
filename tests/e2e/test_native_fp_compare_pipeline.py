@@ -9,7 +9,7 @@ is admitted: until then the runtime leg stays loudly skipped, since no
 comparison plan can be emitted without the gate/fcmp/dcmp opcodes), exact
 canonical captured bindings, and two copied-only JAR launches equal to the
 fresh native observations. The frozen typed contract (admission envelope,
-NaN-polarity cascades, 9x9x6 tables) lives in native-hs/plan-fp-compare/
+NaN-polarity cascades, 9x9x6 tables) lives in native-hs/plan/
 and goals/0029; this file never re-specifies it.
 Static fixture/observation controls below are pure and run without the
 lease. The 13 non-signaling probes per worker pin exact IEEE outcomes;
@@ -54,7 +54,7 @@ _observations = tree_helpers._observations
 _limited = shared._limited
 _file_binding, _assert_file_bindings = shared._file_binding, shared._assert_file_bindings
 
-FIXTURE = "native-hs/plan-fp-compare/fixtures/fp-compare/Main.hs"
+FIXTURE = "native-hs/plan/fixtures/plan-fp-compare/fp-compare/Main.hs"
 FIXTURE_SHA256 = "36fa62f530b12fb27372cc73f63f13c13e647296fb9bfd6adce0c4307b8fc65e"
 LABEL = "fp-compare"
 COMPILE_TIMEOUT = 300

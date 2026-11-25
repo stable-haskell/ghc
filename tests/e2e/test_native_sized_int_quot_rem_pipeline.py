@@ -80,7 +80,7 @@ SPEC.loader.exec_module(base)
 class _SizedIntQuotRemCase(base._Case):
     definition_file = Path(__file__)
     label = "sized-int-quot-rem"
-    fixture = ROOT / "native-hs/plan-sized-int-quot-rem/fixtures/int8/Main.hs"
+    fixture = ROOT / "native-hs/plan/fixtures/plan-sized-int-quot-rem/int8/Main.hs"
     fixture_sha256 = "dcf9eaef320faa1a35fc4b78ea528c5f825b0a563c00a0fc55e34a956c10dfc6"
     expected_exact = _expected_output()
     required_markers = (

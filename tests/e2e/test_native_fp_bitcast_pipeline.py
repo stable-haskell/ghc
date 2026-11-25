@@ -103,16 +103,16 @@ class BitcastCase:
 
 CASES = (
     BitcastCase("FloatToWord32", 32, "castFloatToWord32#", "float", "word32",
-        "native-hs/plan-fp-bitcast/fixtures/float-to-word32/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-bitcast/float-to-word32/Main.hs",
         "04cd35834d1b91968b025fad2490b21320a919e43f4cbc6bcdcf924e4730dcf9"),
     BitcastCase("Word32ToFloat", 32, "castWord32ToFloat#", "word32", "float",
-        "native-hs/plan-fp-bitcast/fixtures/word32-to-float/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-bitcast/word32-to-float/Main.hs",
         "c766e8879a6dbb4c07e7033bb86636aed02a1e1e50efb18304e74e22972d711d"),
     BitcastCase("DoubleToWord64", 64, "castDoubleToWord64#", "double", "word64",
-        "native-hs/plan-fp-bitcast/fixtures/double-to-word64/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-bitcast/double-to-word64/Main.hs",
         "c4d7bd0303e55ccdf80f5471b237718610a02e125126c7a73d55f604cc4c61ba"),
     BitcastCase("Word64ToDouble", 64, "castWord64ToDouble#", "word64", "double",
-        "native-hs/plan-fp-bitcast/fixtures/word64-to-double/Main.hs",
+        "native-hs/plan/fixtures/plan-fp-bitcast/word64-to-double/Main.hs",
         "167a6f1b488cbd1a2eb3a100adb408d9c6a7db72fac159452b736b9e7c089751"),
 )
 

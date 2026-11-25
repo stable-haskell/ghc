@@ -121,7 +121,7 @@ class Clz8Case:
 
 CASES = (
     Clz8Case("Word8", 8, "clz8#", "word", "word",
-        "native-hs/plan-word-clz8/fixtures/word8/Main.hs", "7cdfda6b5121863d38a38473e70e644dd79f7439c76d19d684746e1e2903a76a", 24),
+        "native-hs/plan/fixtures/plan-word-clz8/word8/Main.hs", "7cdfda6b5121863d38a38473e70e644dd79f7439c76d19d684746e1e2903a76a", 24),
 )
 
 

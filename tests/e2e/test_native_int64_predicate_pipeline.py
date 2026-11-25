@@ -117,7 +117,7 @@ def _cases() -> tuple[PredicateCase, ...]:
         branch, taken, fallthrough, reverse = _RELATIONS[op]
         result.append(PredicateCase(
             op, "int64", 64, f"{op}Int64#",
-            f"native-hs/plan-int64-predicate/fixtures/direct-{op}/Main.hs",
+            f"native-hs/plan/fixtures/plan-int64-predicate/direct-{op}/Main.hs",
             branch, taken, fallthrough, reverse,
         ))
     return tuple(result)

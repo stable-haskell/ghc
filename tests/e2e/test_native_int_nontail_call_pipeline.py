@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_ROOT = ROOT / "native-hs/plan-int-nontail-call/fixtures"
+FIXTURE_ROOT = ROOT / "native-hs/plan/fixtures/plan-int-nontail-call"
 WORD_BITS = 64
 WORD_MODULUS = 1 << WORD_BITS
 WORD_SIGN = 1 << (WORD_BITS - 1)
@@ -485,9 +485,9 @@ class NativeIntNonTailCallPipeline(unittest.TestCase):
             "frame_codegen": ROOT / "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
             "frame_plan_consumer": ROOT / "jvm/compiler/src/ghcjvm/compiler/plan/PlanFrame111.java",
             "compiler_main": ROOT / "jvm/compiler/src/ghcjvm/compiler/Main.java",
-            "frame_projector": ROOT / "native-hs/plan-int-nontail-frame/IntNonTailCallFrame.hs",
-            "frame_projector_family": ROOT / "native-hs/plan-int-nontail-frame/IntNonTailCallFrameFamily.hs",
-            "native_plan_auto": ROOT / "native-hs/plan-auto/NativePlanAuto.hs",
+            "frame_projector": ROOT / "native-hs/plan/IntNonTailCallFrame.hs",
+            "frame_projector_family": ROOT / "native-hs/plan/IntNonTailCallFrameFamily.hs",
+            "native_plan_auto": ROOT / "native-hs/plan/NativePlanAuto.hs",
             "source_to_jar": ROOT / "native-hs/native-driver/SourceToJar.hs",
         })
         bindings = cli_basics._record_inputs(self, log, files=files, commands=commands)

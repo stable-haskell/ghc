@@ -49,8 +49,8 @@ def _load(name: str, path: Path):
 demo = _load("source_to_jar_demo_for_fp_add", ROOT / "tests/e2e/test_source_to_jar_demo.py")
 plan_mvp = _load("native_plan_mvp_for_fp_add", ROOT / "tests/e2e/test_native_plan_mvp.py")
 
-FLOAT_FIXTURE = ROOT / "native-hs/plan-float-add/fixtures/float-add/Main.hs"
-DOUBLE_FIXTURE = ROOT / "native-hs/plan-double-add/fixtures/double-add/Main.hs"
+FLOAT_FIXTURE = ROOT / "native-hs/plan/fixtures/plan-float-add/float-add/Main.hs"
+DOUBLE_FIXTURE = ROOT / "native-hs/plan/fixtures/plan-double-add/double-add/Main.hs"
 RECEIPT_PATH = "META-INF/ghcjvm/method-plan-receipt.json"
 PLAN_PATH = "META-INF/ghcjvm/method-plan.json"
 DOC_PATH = "META-INF/ghcjvm/jstg.json"

@@ -113,8 +113,8 @@ class SizedShiftCase:
         if self.fixed64:
             return f"tests/e2e/fixtures/native-int64-word64-shift/{self.rep}-{self.direction.lower()}/Main.hs"
         if self.machine:
-            return f"native-hs/plan-{family}-shift/fixtures/direct-{self.direction.lower()}/Main.hs"
-        return f"native-hs/plan-sized-{family}-shift/fixtures/shift-{self.label}/Main.hs"
+            return f"native-hs/plan/fixtures/plan-{family}-shift/direct-{self.direction.lower()}/Main.hs"
+        return f"native-hs/plan/fixtures/plan-sized-{family}-shift/shift-{self.label}/Main.hs"
 
     @property
     def observation_count(self) -> int:

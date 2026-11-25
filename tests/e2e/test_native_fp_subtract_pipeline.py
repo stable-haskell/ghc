@@ -165,9 +165,9 @@ class SubtractCase:
 
 CASES = (
     SubtractCase("Float", 32, "minusFloat#", "float",
-        "native-hs/plan-fp-subtract/fixtures/float/Main.hs", "bd95fe6650f4725584243034dd1f2b18947605514a818b60fc48a4b87c252e10"),
+        "native-hs/plan/fixtures/plan-fp-subtract/float/Main.hs", "bd95fe6650f4725584243034dd1f2b18947605514a818b60fc48a4b87c252e10"),
     SubtractCase("Double", 64, "-##", "double",
-        "native-hs/plan-fp-subtract/fixtures/double/Main.hs", "5ecfd13d2317f1ecc29666732cdb2671545dda0fbe23a34bb1941d9d1ee4f9a3"),
+        "native-hs/plan/fixtures/plan-fp-subtract/double/Main.hs", "5ecfd13d2317f1ecc29666732cdb2671545dda0fbe23a34bb1941d9d1ee4f9a3"),
 )
 
 

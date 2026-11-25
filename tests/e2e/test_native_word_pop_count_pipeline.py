@@ -105,15 +105,15 @@ class PopCountCase:
 
 CASES = (
     PopCountCase("Word8", 8, "popCnt8#", "word", "word",
-        "native-hs/plan-word-pop-count/fixtures/word8/Main.hs", "7183d76145eeadb8dfa8daa806c72d3e4c8e01f14ab2d61b90384d662f657ba9", 24),
+        "native-hs/plan/fixtures/plan-word-pop-count/word8/Main.hs", "7183d76145eeadb8dfa8daa806c72d3e4c8e01f14ab2d61b90384d662f657ba9", 24),
     PopCountCase("Word16", 16, "popCnt16#", "word", "word",
-        "native-hs/plan-word-pop-count/fixtures/word16/Main.hs", "93994d86b1a75fc12d3bee08ffe751496f3601e270e3457f57212c3e7f3e0e29", 24),
+        "native-hs/plan/fixtures/plan-word-pop-count/word16/Main.hs", "93994d86b1a75fc12d3bee08ffe751496f3601e270e3457f57212c3e7f3e0e29", 24),
     PopCountCase("Word32", 32, "popCnt32#", "word", "word",
-        "native-hs/plan-word-pop-count/fixtures/word32/Main.hs", "34ec4f7f8c5e3cca545670591a08730230709d45b258e9dc51cbeac4e8f83b58", 24),
+        "native-hs/plan/fixtures/plan-word-pop-count/word32/Main.hs", "34ec4f7f8c5e3cca545670591a08730230709d45b258e9dc51cbeac4e8f83b58", 24),
     PopCountCase("Word64", 64, "popCnt64#", "word64", "word",
-        "native-hs/plan-word-pop-count/fixtures/word64/Main.hs", "d3c0e19f65d6d790503aa1638f3dbc030d22031602e1169725078fc55189f831", 24),
+        "native-hs/plan/fixtures/plan-word-pop-count/word64/Main.hs", "d3c0e19f65d6d790503aa1638f3dbc030d22031602e1169725078fc55189f831", 24),
     PopCountCase("Word", 64, "popCnt#", "word", "word",
-        "native-hs/plan-word-pop-count/fixtures/word/Main.hs", "0a42a63f456202cc4985e81de42768c08d8bb5d5435afefdab7568a588ff6014", 24),
+        "native-hs/plan/fixtures/plan-word-pop-count/word/Main.hs", "0a42a63f456202cc4985e81de42768c08d8bb5d5435afefdab7568a588ff6014", 24),
 )
 
 

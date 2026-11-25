@@ -69,7 +69,7 @@ _check_process_probe = shared._check_process_probe
 PINNED_GHC, PINNED_GHC_SHA256 = shared.PINNED_GHC, shared.PINNED_GHC_SHA256
 PLAN_PATH, RECEIPT_PATH, DOC_PATH = shared.PLAN_PATH, shared.RECEIPT_PATH, shared.DOC_PATH
 ENTRY_PATH = "META-INF/ghcjvm/entry.json"
-FIXTURE = "native-hs/plan-int-case-tree/fixtures/nested/Main.hs"
+FIXTURE = "native-hs/plan/fixtures/plan-int-case-tree/nested/Main.hs"
 FIXTURE_SHA256 = "c8b7fbc6bff9a85912837b0e26d3c3565a03972fd8d5ee9a79ba31b6668b5d48"
 CORPUS_COUNT = 1
 COMPILE_TIMEOUT = 300
@@ -893,7 +893,7 @@ class IntCaseTreeEvidenceChecks(unittest.TestCase):
                 _observations(output)
 
     def test_wire_primitives_match_protected_v1_fixture(self):
-        protected = _json((ROOT / "native-hs/plan-model/fixtures/accept-mvp.json").read_bytes())
+        protected = _json((ROOT / "native-hs/plan/fixtures/plan-model/accept-mvp.json").read_bytes())
         field = next(op for op in protected["code"] if op["op"] == "getfield")
         load = next(op for op in protected["code"] if op["op"] == "laload")
         actual = _expected_code()

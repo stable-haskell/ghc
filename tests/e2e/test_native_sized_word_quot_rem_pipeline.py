@@ -58,7 +58,7 @@ SPEC.loader.exec_module(base)
 class _SizedWordQuotRemCase(base._Case):
     definition_file = Path(__file__)
     label = "sized-word-quot-rem"
-    fixture = ROOT / "native-hs/plan-sized-word-quot-rem/fixtures/word8/Main.hs"
+    fixture = ROOT / "native-hs/plan/fixtures/plan-sized-word-quot-rem/word8/Main.hs"
     fixture_sha256 = "d128f27f29605dbe9185aacdded6d70768317384a4ccf4c04f40ee18fc09b35f"
     expected_exact = _expected_output()
     required_markers = (

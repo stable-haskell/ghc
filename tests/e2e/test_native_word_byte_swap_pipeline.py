@@ -122,13 +122,13 @@ class ByteSwapCase:
 
 CASES = (
     ByteSwapCase("Word", 64, "byteSwap#", "word",
-        "native-hs/plan-word-byte-swap/fixtures/word/Main.hs", "d0e16d712585f9d0ebd4fccdd8dc03dc10d882a92e3c1258b33373f0bfbaf7ad", 24),
+        "native-hs/plan/fixtures/plan-word-byte-swap/word/Main.hs", "d0e16d712585f9d0ebd4fccdd8dc03dc10d882a92e3c1258b33373f0bfbaf7ad", 24),
     ByteSwapCase("Word64", 64, "byteSwap64#", "word64",
-        "native-hs/plan-word-byte-swap/fixtures/word64/Main.hs", "e6401969a6666f4ed61f39cea4bd7eb11357d95e918a7fd1afc03b76bea6167f", 24),
+        "native-hs/plan/fixtures/plan-word-byte-swap/word64/Main.hs", "e6401969a6666f4ed61f39cea4bd7eb11357d95e918a7fd1afc03b76bea6167f", 24),
     ByteSwapCase("Word16", 16, "byteSwap16#", "word",
-        "native-hs/plan-word-byte-swap/fixtures/word16/Main.hs", "59fdf9ea6b143be633703e1e06bfc9ea0445cb0d1a17a51c888d3f14f8a1a15c", 24),
+        "native-hs/plan/fixtures/plan-word-byte-swap/word16/Main.hs", "59fdf9ea6b143be633703e1e06bfc9ea0445cb0d1a17a51c888d3f14f8a1a15c", 24),
     ByteSwapCase("Word32", 32, "byteSwap32#", "word",
-        "native-hs/plan-word-byte-swap/fixtures/word32/Main.hs", "b63cc7b4eca429379256162e5c59430c17dfaddd81683cdcce579260ed842cba", 24),
+        "native-hs/plan/fixtures/plan-word-byte-swap/word32/Main.hs", "b63cc7b4eca429379256162e5c59430c17dfaddd81683cdcce579260ed842cba", 24),
 )
 
 

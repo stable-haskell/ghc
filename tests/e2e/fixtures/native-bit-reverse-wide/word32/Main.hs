@@ -3,7 +3,7 @@
 {-# LANGUAGE MagicHash #-}
 -- E2E-owned 32-bit original source: direct worker capture and native/JAR
 -- proof remain owed. Modeled read-only on
--- native-hs/plan-word-bit-reverse-wide/fixtures/word32/Main.hs, which is
+-- native-hs/plan/fixtures/plan-word-bit-reverse-wide/word32/Main.hs, which is
 -- never edited by this lane. Only declared low32 result bits are observed
 -- before stdout. Higher primitive result bits are undefined; no full-word
 -- native claim.

@@ -4,7 +4,7 @@
 -- E2E-owned 64-bit original source: direct worker capture and native/JAR
 -- proof remain owed. The full 64-bit primitive result is defined; the whole
 -- word is observed before stdout. Modeled read-only on
--- native-hs/plan-word-bit-reverse-wide/fixtures/word64/Main.hs, which is
+-- native-hs/plan/fixtures/plan-word-bit-reverse-wide/word64/Main.hs, which is
 -- never edited by this lane.
 module Main (main) where
 
