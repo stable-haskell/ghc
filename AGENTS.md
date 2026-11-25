@@ -60,6 +60,15 @@ create a new goal, approval packet or orchestration layer for a routine slice.
 - Implement a coherent slice, use the focused smoke or regression that answers
   its risk, then show the result and commit useful work. Prose-only changes need
   no semantic rerun. Keep the author through fixes.
+- **Hardcoded defect-test rule (`INV-QUAL-007`):** Every defect found during
+  development, fuzzing, differential runs, or review MUST ship in the same
+  fix commit with a complete **`+` / `-` / regression test triad**: (1) the
+  exact failing-first **regression** reproducer that failed before the fix,
+  (2) **positive (`+`)** valid boundary/real-corpus cases exercising the
+  repaired behavior end-to-end, and (3) **negative (`-`)** refusal/adversarial
+  cases verifying malformed inputs, illegal states, or out-of-contract
+  schedules fail closed deterministically. Never merge a defect fix without
+  all three.
 - Repair harmless fixture paths, build wiring and test setup directly. Keep
   expected behavior, independent oracles and acceptance meaning intact; never
   weaken a test, golden, threshold or timeout assertion to manufacture a pass.
@@ -172,6 +181,7 @@ benchmark-overfitted shortcut, mock seam, or disconnected prototype island.
 - **INV-QUAL-004 (Upstream-GHC Totality, Strict Warnings, & Mechanical `Note [...]` Discipline):** Haskell additions must compile clean under `-Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists`, avoiding partial Prelude landmines (`head`, `tail`, `init`, `last`, `fromJust`, `!!`, `read`) and silent catch-all `_ ->` wildcards on extensible IR sum types. Non-obvious compiler/RTS invariants must be documented in named GHC-style `Note [Title]` blocks verified by a mechanical cross-reference linter (`See Note [Title]` <-> `Note [Title]`).
 - **INV-QUAL-005 (Independent Cross-Model Adversarial Review Before Closing Consequential Tracks):** Consequential compiler, binary-format, and RTS slices must undergo an independent adversarial code & semantics audit (`carbon#high` / `gpt-6-astra`) inspecting real corpus integration, totality, JMM ordering, algorithmic complexity, and zero benchmark overfitting, with `CRITICAL` and `MAJOR` findings resolved by the retained author before marking the item complete.
 - **INV-QUAL-006 (General Performance, Compiler Self-Performance, & Zero Flag/Branch Sprawl):** Optimizations must be 100% general-purpose (`~1.0x`, `< 2.0x` across the board on `NoFib` and real Haskell workloads, zero benchmark-name/symbol/constant special-casing), paired with compiler self-allocation/RSS/wall-time budgets (`boot-phase-timing` on `207` boot modules) and `flag-sprawl-registry.json` retirement of superseded experimental switches.
+- **INV-QUAL-007 (Mandatory `+` / `-` / Regression Test Triad for Every Discovered Defect):** Every bug or defect uncovered during implementation, differential testing, fuzzing, or adversarial review must be accompanied in the same fix slice by all three test classes: (1) an exact **regression test** reproducing the original failure before the fix and passing after; (2) **positive (`+`) tests** covering valid general, boundary, and real-corpus inputs across the repaired code path; and (3) **negative (`-`) tests** verifying corrupt, out-of-range, ill-typed, impure, or racing adversarial inputs fail closed deterministically (or isolate cleanly) with zero crashes, hangs, or silent miscompilation. Defect fixes lacking their `+` / `-` / regression triad are incomplete and must not be merged.
 
 ## Build, resources and evidence
 
