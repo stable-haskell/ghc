@@ -32,9 +32,11 @@ package ghcjvm.rts;
  * carrier never occurs on a correct path; callers compare against {@code
  * BOUNCE} with reference equality.
  *
- * <p>Admitted lane shapes (Wave 23): at most 4 scalar lanes ({@code long}
+ * <p>Admitted lane shapes (Wave 23, Track E): at most 4 scalar lanes ({@code long}
  * word lanes incl. 64-bit opaques, {@code double} float lanes) and at most 4
- * reference lanes, restricted to the fifteen shapes below. Anything else keeps
+ * reference lanes, restricted to the thirty-nine shapes below (the Wave 23
+ * fifteen plus the Track E twenty-four: the missing double+reference pairs
+ * and the full word/double scalar cube at arities 3-4). Anything else keeps
  * the eager {@code Fiber.w[]}/{@code r[]} path (fail-closed admission in
  * {@code PureWorkerLowering}).
  */
@@ -237,20 +239,367 @@ public class UnboxedRet {
     }
   }
 
+  /* Track E generalization: the missing double+reference 2-lane pairs and
+   * the full word/double scalar cube at arities 3-4. Every class stays a
+   * pure carrier (final instance fields only) so C2/Graal scalar-replace
+   * them exactly like the Wave 23 fifteen. Field order is per-kind
+   * counters in lane order (w, d, r), matching the existing carriers. */
+
+  /** One double plus one reference lane {@code (# Double#, a #)}. */
+  public static final class RetDR extends UnboxedRet {
+    public final double d0;
+    public final Object r0;
+
+    public RetDR(double d0, Object r0) {
+      this.d0 = d0;
+      this.r0 = r0;
+    }
+  }
+
+  /** One reference plus one double lane {@code (# a, Double# #)}. */
+  public static final class RetRD extends UnboxedRet {
+    public final Object r0;
+    public final double d0;
+
+    public RetRD(Object r0, double d0) {
+      this.r0 = r0;
+      this.d0 = d0;
+    }
+  }
+
+  /** Three double lanes {@code (# Double#, Double#, Double# #)}. */
+  public static final class RetDDD extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final double d2;
+
+    public RetDDD(double d0, double d1, double d2) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.d2 = d2;
+    }
+  }
+
+  /** Two words plus one double lane, in order. */
+  public static final class RetWWD extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final double d0;
+
+    public RetWWD(long w0, long w1, double d0) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.d0 = d0;
+    }
+  }
+
+  /** Word, double, word lanes, in order. */
+  public static final class RetWDW extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final long w1;
+
+    public RetWDW(long w0, double d0, long w1) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Double, word, word lanes, in order. */
+  public static final class RetDWW extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final long w1;
+
+    public RetDWW(double d0, long w0, long w1) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Word, double, double lanes, in order. */
+  public static final class RetWDD extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final double d1;
+
+    public RetWDD(long w0, double d0, double d1) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Double, word, double lanes, in order. */
+  public static final class RetDWD extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final double d1;
+
+    public RetDWD(double d0, long w0, double d1) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Double, double, word lanes, in order. */
+  public static final class RetDDW extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final long w0;
+
+    public RetDDW(double d0, double d1, long w0) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.w0 = w0;
+    }
+  }
+
+  /** Four double lanes (wide float state tuples). */
+  public static final class RetDDDD extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final double d2;
+    public final double d3;
+
+    public RetDDDD(double d0, double d1, double d2, double d3) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.d2 = d2;
+      this.d3 = d3;
+    }
+  }
+
+  /** Double plus three word lanes, in order. */
+  public static final class RetDWWW extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final long w1;
+    public final long w2;
+
+    public RetDWWW(double d0, long w0, long w1, long w2) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.w1 = w1;
+      this.w2 = w2;
+    }
+  }
+
+  /** Word, double plus two word lanes, in order. */
+  public static final class RetWDWW extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final long w1;
+    public final long w2;
+
+    public RetWDWW(long w0, double d0, long w1, long w2) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.w1 = w1;
+      this.w2 = w2;
+    }
+  }
+
+  /** Two words, double, word lanes, in order. */
+  public static final class RetWWDW extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final double d0;
+    public final long w2;
+
+    public RetWWDW(long w0, long w1, double d0, long w2) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.d0 = d0;
+      this.w2 = w2;
+    }
+  }
+
+  /** Three words plus one double lane, in order. */
+  public static final class RetWWWD extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final long w2;
+    public final double d0;
+
+    public RetWWWD(long w0, long w1, long w2, double d0) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.w2 = w2;
+      this.d0 = d0;
+    }
+  }
+
+  /** Double, double plus two word lanes, in order. */
+  public static final class RetDDWW extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final long w0;
+    public final long w1;
+
+    public RetDDWW(double d0, double d1, long w0, long w1) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Double, word, double, word lanes, in order. */
+  public static final class RetDWDW extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final double d1;
+    public final long w1;
+
+    public RetDWDW(double d0, long w0, double d1, long w1) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.d1 = d1;
+      this.w1 = w1;
+    }
+  }
+
+  /** Double, word plus word, double lanes, in order. */
+  public static final class RetDWWD extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final long w1;
+    public final double d1;
+
+    public RetDWWD(double d0, long w0, long w1, double d1) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.w1 = w1;
+      this.d1 = d1;
+    }
+  }
+
+  /** Word, double, double, word lanes, in order. */
+  public static final class RetWDDW extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final double d1;
+    public final long w1;
+
+    public RetWDDW(long w0, double d0, double d1, long w1) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.d1 = d1;
+      this.w1 = w1;
+    }
+  }
+
+  /** Word, double, word, double lanes, in order. */
+  public static final class RetWDWD extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final long w1;
+    public final double d1;
+
+    public RetWDWD(long w0, double d0, long w1, double d1) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.w1 = w1;
+      this.d1 = d1;
+    }
+  }
+
+  /** Two words plus two double lanes, in order. */
+  public static final class RetWWDD extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final double d0;
+    public final double d1;
+
+    public RetWWDD(long w0, long w1, double d0, double d1) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.d0 = d0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Triple double plus word lanes, in order. */
+  public static final class RetDDDW extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final double d2;
+    public final long w0;
+
+    public RetDDDW(double d0, double d1, double d2, long w0) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.d2 = d2;
+      this.w0 = w0;
+    }
+  }
+
+  /** Double, double, word, double lanes, in order. */
+  public static final class RetDDWD extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final long w0;
+    public final double d2;
+
+    public RetDDWD(double d0, double d1, long w0, double d2) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.w0 = w0;
+      this.d2 = d2;
+    }
+  }
+
+  /** Double, word plus double, double lanes, in order. */
+  public static final class RetDWDD extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final double d1;
+    public final double d2;
+
+    public RetDWDD(double d0, long w0, double d1, double d2) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.d1 = d1;
+      this.d2 = d2;
+    }
+  }
+
+  /** Word plus triple double lanes, in order. */
+  public static final class RetWDDD extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final double d1;
+    public final double d2;
+
+    public RetWDDD(long w0, double d0, double d1, double d2) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.d1 = d1;
+      this.d2 = d2;
+    }
+  }
+
   /**
    * Build the carrier for a completed eager call from the register banks:
    * word lanes from {@code f.w[0..n)}, reference lanes via {@link
    * Fiber#takeR} (which clears the slot, so no stale root survives the
    * transfer). Used by the {@code ImportBootstrap} cold path when the target
-   * exposes no compiled {@code $unboxed} entry. Only the eight admitted
-   * shapes construct; anything else refuses fail-closed.
+   * exposes no compiled {@code $unboxed} entry. Only the count-unambiguous
+   * admitted shapes construct; order-ambiguous count triples keep the
+   * fail-closed refusal (the exact-class {@link #fromCarrier} path below
+   * serves every admitted shape).
    *
    * @param f the fiber holding the eager result lanes
    * @param words number of word lanes (0, 1, 2, 3, or 4 per the shape table)
    * @param refs number of reference lanes (0, 1, or 2 per the shape table)
    * @param doubles how many of the leading word lanes are {@code double} lanes
-   *     (0, except 1 for {@code (word, double)} and 2 for {@code (double,
-   *     double)}); double lanes ride the word bank as raw bits
+   *     (0, except 1 for {@code (word, double)}, 2 for {@code (double,
+   *     double)}, 3 for {@code (double, double, double)}, and 4 for four
+   *     doubles); double lanes ride the word bank as raw bits
    */
   public static UnboxedRet fromBanks(Fiber f, int words, int refs, int doubles) {
     if (words == 2 && refs == 0 && doubles == 0) {
@@ -267,6 +616,14 @@ public class UnboxedRet {
     }
     if (words == 2 && refs == 0 && doubles == 2) {
       return new RetDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]));
+    }
+    if (words == 3 && refs == 0 && doubles == 3) {
+      return new RetDDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]));
+    }
+    if (words == 4 && refs == 0 && doubles == 4) {
+      return new RetDDDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
     }
     if (words == 1 && refs == 1 && doubles == 0) {
       return new RetWR(f.w[0], f.takeR(0));
@@ -290,7 +647,7 @@ public class UnboxedRet {
 
   /**
    * W23: order-exact carrier construction from the register banks for the
-   * full 15-shape table. The triple form above cannot distinguish order
+   * full 39-shape table. The triple form above cannot distinguish order
    * variants sharing one triple ({@code WR} vs {@code RW}, {@code WD} vs
    * {@code DW}, {@code WWR} vs {@code RWW}, {@code WRR} vs {@code RRW});
    * this entry switches on the exact carrier class so the {@code
@@ -348,6 +705,94 @@ public class UnboxedRet {
       Object r0 = f.takeR(0);
       Object r1 = f.takeR(1);
       return new RetRRW(r0, r1, f.w[0]);
+    }
+    if (carrier == RetDR.class) {
+      Object r0 = f.takeR(0);
+      return new RetDR(Double.longBitsToDouble(f.w[0]), r0);
+    }
+    if (carrier == RetRD.class) {
+      Object r0 = f.takeR(0);
+      return new RetRD(r0, Double.longBitsToDouble(f.w[0]));
+    }
+    if (carrier == RetDDD.class) {
+      return new RetDDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetWWD.class) {
+      return new RetWWD(f.w[0], f.w[1], Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetWDW.class) {
+      return new RetWDW(f.w[0], Double.longBitsToDouble(f.w[1]), f.w[2]);
+    }
+    if (carrier == RetDWW.class) {
+      return new RetDWW(Double.longBitsToDouble(f.w[0]), f.w[1], f.w[2]);
+    }
+    if (carrier == RetWDD.class) {
+      return new RetWDD(f.w[0], Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetDWD.class) {
+      return new RetDWD(Double.longBitsToDouble(f.w[0]), f.w[1],
+          Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetDDW.class) {
+      return new RetDDW(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]), f.w[2]);
+    }
+    if (carrier == RetDDDD.class) {
+      return new RetDDDD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDWWW.class) {
+      return new RetDWWW(Double.longBitsToDouble(f.w[0]), f.w[1], f.w[2], f.w[3]);
+    }
+    if (carrier == RetWDWW.class) {
+      return new RetWDWW(f.w[0], Double.longBitsToDouble(f.w[1]), f.w[2], f.w[3]);
+    }
+    if (carrier == RetWWDW.class) {
+      return new RetWWDW(f.w[0], f.w[1], Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetWWWD.class) {
+      return new RetWWWD(f.w[0], f.w[1], f.w[2], Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDDWW.class) {
+      return new RetDDWW(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
+          f.w[2], f.w[3]);
+    }
+    if (carrier == RetDWDW.class) {
+      return new RetDWDW(Double.longBitsToDouble(f.w[0]), f.w[1],
+          Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetDWWD.class) {
+      return new RetDWWD(Double.longBitsToDouble(f.w[0]), f.w[1], f.w[2],
+          Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWDDW.class) {
+      return new RetWDDW(f.w[0], Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetWDWD.class) {
+      return new RetWDWD(f.w[0], Double.longBitsToDouble(f.w[1]), f.w[2],
+          Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWWDD.class) {
+      return new RetWWDD(f.w[0], f.w[1], Double.longBitsToDouble(f.w[2]),
+          Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDDDW.class) {
+      return new RetDDDW(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetDDWD.class) {
+      return new RetDDWD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]),
+          f.w[2], Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDWDD.class) {
+      return new RetDWDD(Double.longBitsToDouble(f.w[0]), f.w[1],
+          Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWDDD.class) {
+      return new RetWDDD(f.w[0], Double.longBitsToDouble(f.w[1]),
+          Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
     }
     throw new LinkageError("REFUSED: UnboxedRet has no carrier for " + carrier);
   }

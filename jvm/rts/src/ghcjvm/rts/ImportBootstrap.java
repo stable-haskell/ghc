@@ -566,6 +566,31 @@ public final class ImportBootstrap {
       case "ghcjvm.rts.UnboxedRet$RetRR" -> new int[] {0, 2, 0};
       case "ghcjvm.rts.UnboxedRet$RetRRR" -> new int[] {0, 3, 0};
       case "ghcjvm.rts.UnboxedRet$RetRRRR" -> new int[] {0, 4, 0};
+      // Track E: [wordBank, refs, doubles]; doubles ride the word bank.
+      case "ghcjvm.rts.UnboxedRet$RetDR" -> new int[] {1, 1, 1};
+      case "ghcjvm.rts.UnboxedRet$RetRD" -> new int[] {1, 1, 1};
+      case "ghcjvm.rts.UnboxedRet$RetDDD" -> new int[] {3, 0, 3};
+      case "ghcjvm.rts.UnboxedRet$RetWWD" -> new int[] {3, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetWDW" -> new int[] {3, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetDWW" -> new int[] {3, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetWDD" -> new int[] {3, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetDWD" -> new int[] {3, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetDDW" -> new int[] {3, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetDDDD" -> new int[] {4, 0, 4};
+      case "ghcjvm.rts.UnboxedRet$RetDWWW" -> new int[] {4, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetWDWW" -> new int[] {4, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetWWDW" -> new int[] {4, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetWWWD" -> new int[] {4, 0, 1};
+      case "ghcjvm.rts.UnboxedRet$RetDDWW" -> new int[] {4, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetDWDW" -> new int[] {4, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetDWWD" -> new int[] {4, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetWDDW" -> new int[] {4, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetWDWD" -> new int[] {4, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetWWDD" -> new int[] {4, 0, 2};
+      case "ghcjvm.rts.UnboxedRet$RetDDDW" -> new int[] {4, 0, 3};
+      case "ghcjvm.rts.UnboxedRet$RetDDWD" -> new int[] {4, 0, 3};
+      case "ghcjvm.rts.UnboxedRet$RetDWDD" -> new int[] {4, 0, 3};
+      case "ghcjvm.rts.UnboxedRet$RetWDDD" -> new int[] {4, 0, 3};
       default -> null;
     };
   }

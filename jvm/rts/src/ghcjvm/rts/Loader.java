@@ -266,7 +266,7 @@ public final class Loader extends ClassLoader {
       // Wave 23: pure-<init> multi-result return carriers. The outer
       // entry covers exact references; the explicit startsWith rule in
       // allowed() below admits every ghcjvm/rts/UnboxedRet$* nested
-      // carrier. The fifteen shapes are pinned explicitly here for the
+      // carrier. The thirty-nine shapes are pinned explicitly here for the
       // same reason as the Con$ shapes above (codegen-visible contract).
       "ghcjvm/rts/UnboxedRet",
       "ghcjvm/rts/UnboxedRet$RetWW",
@@ -283,7 +283,31 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/UnboxedRet$RetRRW",
       "ghcjvm/rts/UnboxedRet$RetRR",
       "ghcjvm/rts/UnboxedRet$RetRRR",
-      "ghcjvm/rts/UnboxedRet$RetRRRR");
+      "ghcjvm/rts/UnboxedRet$RetRRRR",
+      "ghcjvm/rts/UnboxedRet$RetDR",
+      "ghcjvm/rts/UnboxedRet$RetRD",
+      "ghcjvm/rts/UnboxedRet$RetDDD",
+      "ghcjvm/rts/UnboxedRet$RetWWD",
+      "ghcjvm/rts/UnboxedRet$RetWDW",
+      "ghcjvm/rts/UnboxedRet$RetDWW",
+      "ghcjvm/rts/UnboxedRet$RetWDD",
+      "ghcjvm/rts/UnboxedRet$RetDWD",
+      "ghcjvm/rts/UnboxedRet$RetDDW",
+      "ghcjvm/rts/UnboxedRet$RetDDDD",
+      "ghcjvm/rts/UnboxedRet$RetDWWW",
+      "ghcjvm/rts/UnboxedRet$RetWDWW",
+      "ghcjvm/rts/UnboxedRet$RetWWDW",
+      "ghcjvm/rts/UnboxedRet$RetWWWD",
+      "ghcjvm/rts/UnboxedRet$RetDDWW",
+      "ghcjvm/rts/UnboxedRet$RetDWDW",
+      "ghcjvm/rts/UnboxedRet$RetDWWD",
+      "ghcjvm/rts/UnboxedRet$RetWDDW",
+      "ghcjvm/rts/UnboxedRet$RetWDWD",
+      "ghcjvm/rts/UnboxedRet$RetWWDD",
+      "ghcjvm/rts/UnboxedRet$RetDDDW",
+      "ghcjvm/rts/UnboxedRet$RetDDWD",
+      "ghcjvm/rts/UnboxedRet$RetDWDD",
+      "ghcjvm/rts/UnboxedRet$RetWDDD");
 
   /** A generated class that failed a check. */
   public static final class Rejected extends Exception {

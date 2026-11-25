@@ -786,8 +786,9 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
   }
 
   /**
-   * All fifteen carrier shapes resolve through the single admission table,
-   * order included (WR vs RW, WD vs DW, WWR vs RWW, WRR vs RRW).
+   * All thirty-nine carrier shapes resolve through the single admission table,
+   * order included (WR vs RW, WD vs DW, WWR vs RWW, WRR vs RRW, DR vs RD,
+   * every word/double order variant at arities 3-4).
    */
   private static void checkCarrierShapes() {
     record Shape(String name, List<ghcjvm.compiler.Jstg.Rep> lanes) {}
@@ -810,8 +811,32 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
         new Shape("RetRRW", List.of(refR, refR, wordR)),
         new Shape("RetRR", List.of(refR, refR)),
         new Shape("RetRRR", List.of(refR, refR, refR)),
-        new Shape("RetRRRR", List.of(refR, refR, refR, refR)));
-    check("w23-shapes-count", PureWorkerLowering.CARRIER_SHAPES.size() == 15,
+        new Shape("RetRRRR", List.of(refR, refR, refR, refR)),
+        new Shape("RetDR", List.of(doubleR, refR)),
+        new Shape("RetRD", List.of(refR, doubleR)),
+        new Shape("RetDDD", List.of(doubleR, doubleR, doubleR)),
+        new Shape("RetWWD", List.of(wordR, wordR, doubleR)),
+        new Shape("RetWDW", List.of(wordR, doubleR, wordR)),
+        new Shape("RetDWW", List.of(doubleR, wordR, wordR)),
+        new Shape("RetWDD", List.of(wordR, doubleR, doubleR)),
+        new Shape("RetDWD", List.of(doubleR, wordR, doubleR)),
+        new Shape("RetDDW", List.of(doubleR, doubleR, wordR)),
+        new Shape("RetDDDD", List.of(doubleR, doubleR, doubleR, doubleR)),
+        new Shape("RetDWWW", List.of(doubleR, wordR, wordR, wordR)),
+        new Shape("RetWDWW", List.of(wordR, doubleR, wordR, wordR)),
+        new Shape("RetWWDW", List.of(wordR, wordR, doubleR, wordR)),
+        new Shape("RetWWWD", List.of(wordR, wordR, wordR, doubleR)),
+        new Shape("RetDDWW", List.of(doubleR, doubleR, wordR, wordR)),
+        new Shape("RetDWDW", List.of(doubleR, wordR, doubleR, wordR)),
+        new Shape("RetDWWD", List.of(doubleR, wordR, wordR, doubleR)),
+        new Shape("RetWDDW", List.of(wordR, doubleR, doubleR, wordR)),
+        new Shape("RetWDWD", List.of(wordR, doubleR, wordR, doubleR)),
+        new Shape("RetWWDD", List.of(wordR, wordR, doubleR, doubleR)),
+        new Shape("RetDDDW", List.of(doubleR, doubleR, doubleR, wordR)),
+        new Shape("RetDDWD", List.of(doubleR, doubleR, wordR, doubleR)),
+        new Shape("RetDWDD", List.of(doubleR, wordR, doubleR, doubleR)),
+        new Shape("RetWDDD", List.of(wordR, doubleR, doubleR, doubleR)));
+    check("w23-shapes-count", PureWorkerLowering.CARRIER_SHAPES.size() == 39,
         "shapes=" + PureWorkerLowering.CARRIER_SHAPES.size());
     for (Shape s : shapes) {
       var got = PureWorkerLowering.carrierShapeFor(s.lanes());
@@ -860,6 +885,14 @@ public final class Wave23MultiResultUnboxedWorkerCheck {
     var dw = (ghcjvm.rts.UnboxedRet.RetDW) ghcjvm.rts.UnboxedRet.fromCarrier(
         ghcjvm.rts.UnboxedRet.RetDW.class, f);
     check("w23-carrier-dw", dw.d0 == 1.5 && dw.w0 == 33L, "d0=" + dw.d0 + " w0=" + dw.w0);
+    // Track E: exact-class construction covers a wide multi-double carrier.
+    f.w[0] = Double.doubleToLongBits(1.5);
+    f.w[1] = Double.doubleToLongBits(2.5);
+    f.w[2] = Double.doubleToLongBits(3.5);
+    var ddd = (ghcjvm.rts.UnboxedRet.RetDDD) ghcjvm.rts.UnboxedRet.fromCarrier(
+        ghcjvm.rts.UnboxedRet.RetDDD.class, f);
+    check("w23-carrier-ddd", ddd.d0 == 1.5 && ddd.d1 == 2.5 && ddd.d2 == 3.5,
+        "d=" + ddd.d0 + "," + ddd.d1 + "," + ddd.d2);
     // Wave 28A guardrail: carriers are pure-<init> data (no static state,
     // all instance fields final) so C2/Graal scalar-replace them.
     for (Class<?> c : ghcjvm.rts.UnboxedRet.class.getDeclaredClasses()) {

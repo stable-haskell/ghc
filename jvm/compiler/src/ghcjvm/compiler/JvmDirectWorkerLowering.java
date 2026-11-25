@@ -1147,6 +1147,13 @@ final class JvmDirectWorkerLowering {
     if (words == 3 && refs == 1) {
       return true;
     }
+    // Track E: wide pure-reference constructors (R5-R8 exist in Con and
+    // lower through the same generic Con.shape/shapeClass path as every
+    // admitted shape above), so the bound — not the emitter — was the only
+    // refusal. Wide tuples/records build inline instead of falling to ConN.
+    if (words == 0 && refs >= 5 && refs <= 8) {
+      return true;
+    }
     return false;
   }
 
@@ -1581,15 +1588,25 @@ final class JvmDirectWorkerLowering {
     changed = true;
     while (changed) {
       changed = false;
-      // Seed: lifted self-rec loops with any caller (node or top-level).
+      // Seed: lifted self-rec loops with any caller (node or top-level), plus
+      // Track E mutually-recursive lifted SCCs whose component has a caller
+      // outside itself (mirroring the top-level roots rule; the shared
+      // depth-1/fuel/total-step guards bound them identically).
       for (Lifted l : lifted.values()) {
         if (Boolean.TRUE.equals(rec.get(l.key())) || !nodes.contains(l.key())) {
           continue;
         }
         // A self-edge through the local-name alias counts as recursion too:
         // real JSTG free lists may or may not name the recursive binder.
-        if ((l.selfRec() || succ.getOrDefault(l.key(), Set.of()).contains(l.key()))
-            && hasCaller(l.key(), succ, callerSucc)) {
+        boolean selfLoop =
+            l.selfRec() || succ.getOrDefault(l.key(), Set.of()).contains(l.key());
+        boolean seed = selfLoop && hasCaller(l.key(), succ, callerSucc);
+        if (!seed && !selfLoop) {
+          Integer lc = comp.get(l.key());
+          seed = lc != null && compSize.getOrDefault(lc, 0) > 1
+              && sccHasExternalCaller(l.key(), comp, succ, callerSucc);
+        }
+        if (seed) {
           rec.put(l.key(), true);
           changed = true;
         }
@@ -1865,8 +1882,15 @@ final class JvmDirectWorkerLowering {
         }
         // A self-edge through the local-name alias counts as recursion too:
         // real JSTG free lists may or may not name the recursive binder.
-        if ((l.selfRec() || succ.getOrDefault(l.key(), Set.of()).contains(l.key()))
-            && hasCaller(l.key(), succ, callerSucc)) {
+        // Track E: multi-node lifted SCCs seed exactly like self-loops when
+        // their component has an outside caller (mirroring the rooted path).
+        boolean selfLoop =
+            l.selfRec() || succ.getOrDefault(l.key(), Set.of()).contains(l.key());
+        boolean seed = selfLoop && hasCaller(l.key(), succ, callerSucc);
+        if (!seed && !selfLoop && Boolean.TRUE.equals(cyclic.get(l.key()))) {
+          seed = sccHasExternalCaller(l.key(), comp, succ, callerSucc);
+        }
+        if (seed) {
           rec.put(l.key(), true);
           changed = true;
         }
@@ -1917,6 +1941,43 @@ final class JvmDirectWorkerLowering {
     for (Set<String> edges : callerSucc.values()) {
       if (edges.contains(key)) {
         return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Track E: whether a lifted loop's Tarjan component has a caller outside
+   * the component. Top-level mutual SCCs gate on exactly this ({@code
+   * compExternal}: a purely internal cycle keeps the eager path); lifted
+   * loops previously seeded only self-loops, so a mutually-recursive
+   * lifted SCC with an external caller was refused while the identical
+   * top-level shape was admitted. Callers with no component entry
+   * (unadmitted nodes, top-level-only bodies) count as outside. The
+   * admitted SCC stays bounded by the shared depth-1 sibling-call,
+   * fuel-quantum, and total-step guards (INV-STACK-004/005), exactly like
+   * top-level mutual recursion.
+   */
+  private static boolean sccHasExternalCaller(String key, Map<String, Integer> comp,
+      Map<String, Set<String>> succ, Map<String, Set<String>> callerSucc) {
+    Integer c = comp.get(key);
+    if (c == null) {
+      return hasCaller(key, succ, callerSucc);
+    }
+    for (Map.Entry<String, Set<String>> e : succ.entrySet()) {
+      if (e.getValue().contains(key)) {
+        Integer sc = comp.get(e.getKey());
+        if (sc == null || !sc.equals(c)) {
+          return true;
+        }
+      }
+    }
+    for (Map.Entry<String, Set<String>> e : callerSucc.entrySet()) {
+      if (e.getValue().contains(key)) {
+        Integer sc = comp.get(e.getKey());
+        if (sc == null || !sc.equals(c)) {
+          return true;
+        }
       }
     }
     return false;

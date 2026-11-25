@@ -1428,9 +1428,10 @@ final class PureWorkerLowering {
 
   /**
    * W23: an admitted multi-result carrier shape: simple carrier name plus
-   * lane list in order. The eight shapes mirror {@code ghcjvm.rts.UnboxedRet}
-   * exactly (doubles only in trailing positions; at most 4 scalar and 2 ref
-   * lanes).
+   * lane list in order. The shapes mirror {@code ghcjvm.rts.UnboxedRet}
+   * exactly (Track E: every word/double scalar combination at arities 2-4
+   * plus the double+reference 2-lane pairs; reference lanes only in the
+   * Wave 23 positions).
    */
   record CarrierShape(String name, List<UnboxedLane> lanes) {}
 
@@ -1457,7 +1458,56 @@ final class PureWorkerLowering {
       new CarrierShape("RetRR", List.of(UnboxedLane.REF, UnboxedLane.REF)),
       new CarrierShape("RetRRR", List.of(UnboxedLane.REF, UnboxedLane.REF, UnboxedLane.REF)),
       new CarrierShape("RetRRRR", List.of(UnboxedLane.REF, UnboxedLane.REF, UnboxedLane.REF,
-          UnboxedLane.REF)));
+          UnboxedLane.REF)),
+      // Track E: double+reference 2-lane pairs (completing the 2-lane square).
+      new CarrierShape("RetDR", List.of(UnboxedLane.DOUBLE, UnboxedLane.REF)),
+      new CarrierShape("RetRD", List.of(UnboxedLane.REF, UnboxedLane.DOUBLE)),
+      // Track E: full word/double scalar cube at arity 3.
+      new CarrierShape("RetDDD",
+          List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetWWD",
+          List.of(UnboxedLane.WORD, UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetWDW",
+          List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE, UnboxedLane.WORD)),
+      new CarrierShape("RetDWW",
+          List.of(UnboxedLane.DOUBLE, UnboxedLane.WORD, UnboxedLane.WORD)),
+      new CarrierShape("RetWDD",
+          List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDWD",
+          List.of(UnboxedLane.DOUBLE, UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDDW",
+          List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE, UnboxedLane.WORD)),
+      // Track E: full word/double scalar cube at arity 4.
+      new CarrierShape("RetDDDD", List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE,
+          UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDWWW", List.of(UnboxedLane.DOUBLE, UnboxedLane.WORD,
+          UnboxedLane.WORD, UnboxedLane.WORD)),
+      new CarrierShape("RetWDWW", List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE,
+          UnboxedLane.WORD, UnboxedLane.WORD)),
+      new CarrierShape("RetWWDW", List.of(UnboxedLane.WORD, UnboxedLane.WORD,
+          UnboxedLane.DOUBLE, UnboxedLane.WORD)),
+      new CarrierShape("RetWWWD", List.of(UnboxedLane.WORD, UnboxedLane.WORD,
+          UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDDWW", List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE,
+          UnboxedLane.WORD, UnboxedLane.WORD)),
+      new CarrierShape("RetDWDW", List.of(UnboxedLane.DOUBLE, UnboxedLane.WORD,
+          UnboxedLane.DOUBLE, UnboxedLane.WORD)),
+      new CarrierShape("RetDWWD", List.of(UnboxedLane.DOUBLE, UnboxedLane.WORD,
+          UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetWDDW", List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE,
+          UnboxedLane.DOUBLE, UnboxedLane.WORD)),
+      new CarrierShape("RetWDWD", List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE,
+          UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetWWDD", List.of(UnboxedLane.WORD, UnboxedLane.WORD,
+          UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDDDW", List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE,
+          UnboxedLane.DOUBLE, UnboxedLane.WORD)),
+      new CarrierShape("RetDDWD", List.of(UnboxedLane.DOUBLE, UnboxedLane.DOUBLE,
+          UnboxedLane.WORD, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetDWDD", List.of(UnboxedLane.DOUBLE, UnboxedLane.WORD,
+          UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)),
+      new CarrierShape("RetWDDD", List.of(UnboxedLane.WORD, UnboxedLane.DOUBLE,
+          UnboxedLane.DOUBLE, UnboxedLane.DOUBLE)));
 
   /**
    * W23: the carrier lane of one result rep, or null when the kind cannot
@@ -2157,6 +2207,16 @@ final class PureWorkerLowering {
         return true;
       }
       if ((words == 3 || words == 4) && refs == 0) {
+        return true;
+      }
+      // Track E: 3-word + 1-ref nodes (W3R1) and wide pure-reference nodes
+      // (R5-R8) build inline through the generic Con.shape/shapeClass path
+      // (see Emitter#con), so the bound — not the emitter — was the only
+      // refusal. R5+ nodes arise generally from wide tuples/records.
+      if (words == 3 && refs == 1) {
+        return true;
+      }
+      if (words == 0 && refs >= 5 && refs <= 8) {
         return true;
       }
       return false;
