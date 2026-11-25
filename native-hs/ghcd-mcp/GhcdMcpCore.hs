@@ -35,6 +35,7 @@ module GhcdMcpCore
   , genInputs
   , shrinkInput
   , fixityTable
+  , sigVarSpan
   ) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
@@ -124,9 +125,9 @@ canonExpr e = case e of
 
 exprSize :: Expr -> Int
 exprSize e = case e of
-  Lit _ -> 1
-  Var _ -> 1
-  Hole _ -> 1
+  Lit _n -> 1
+  Var _x -> 1
+  Hole _h -> 1
   Add a b -> 1 + exprSize a + exprSize b
   Sub a b -> 1 + exprSize a + exprSize b
   Mul a b -> 1 + exprSize a + exprSize b
@@ -142,8 +143,8 @@ exprHoles = snd . go 0
   where
     go n e = case e of
       Hole mh -> (n + 1, [(n, mh)])
-      Lit _ -> (n, [])
-      Var _ -> (n, [])
+      Lit _n -> (n, [])
+      Var _x -> (n, [])
       Add a b -> seq2 n a b
       Sub a b -> seq2 n a b
       Mul a b -> seq2 n a b
@@ -166,10 +167,10 @@ substHole :: Expr -> Int -> Expr -> Expr
 substHole e k sub = snd (go 0 e)
   where
     go n x = case x of
-      Hole _ | n == k -> (n + 1, sub)
-      Hole _ -> (n + 1, x)
-      Lit _ -> (n, x)
-      Var _ -> (n, x)
+      Hole _h | n == k -> (n + 1, sub)
+      Hole _h -> (n + 1, x)
+      Lit _n -> (n, x)
+      Var _x -> (n, x)
       Add a b -> pair n a b Add
       Sub a b -> pair n a b Sub
       Mul a b -> pair n a b Mul
@@ -199,8 +200,10 @@ freeFunRefs e = case e of
   Neg a -> freeFunRefs a
   EqE a b -> freeFunRefs a ++ freeFunRefs b
   If0 c t f -> freeFunRefs c ++ freeFunRefs t ++ freeFunRefs f
-  Lam _ b -> freeFunRefs b
-  _ -> []
+  Lam _v b -> freeFunRefs b
+  Lit _n -> []
+  Var _x -> []
+  Hole _h -> []
 
 -- | Tokenize s-expressions.
 tokenize :: String -> [String]
@@ -232,7 +235,7 @@ parseOne (tok : rest)
       ('?' : name) -> Just (Hole (Just name), rest)
       _ | all isNumChar tok && any isDigit tok -> case reads tok of
               ([(n, "")]) -> Just (Lit n, rest)
-              _ -> Nothing
+              _rest -> Nothing
         | isIdent tok -> Just (Var tok, rest)
         | otherwise -> Nothing
   where
@@ -247,8 +250,33 @@ parseList [] = Nothing
 parseList (")" : _) = Nothing
 parseList (op : rest)
   | op `elem` ["+", "-", "*", "neg", "==", "if0", "lam"] = parseSpecial op rest
-  | isIdent op = parseApp op rest
+  | isIdent op || op == "(" = case parseInfix (op : rest) of
+      Just r -> Just r
+      Nothing -> case (op : rest) of
+        (f : args) | isIdent f -> parseApp f args
+        _other -> Nothing
   | otherwise = Nothing
+
+-- | Infix sugar for rendered expressions: @(x + 1)@ parses exactly
+-- like @(+ x 1)@. Only the exact @(operand OP operand)@ shape
+-- applies, and infix-operator tokens never parse as operands, so
+-- inputs that parse as prefix applications are unaffected.
+parseInfix :: [String] -> Maybe (Expr, [String])
+parseInfix toks = do
+  (l, r1) <- parseOne toks
+  case r1 of
+    (op : r2) -> do
+      con <- case op of
+        "+" -> Just Add
+        "-" -> Just Sub
+        "*" -> Just Mul
+        "==" -> Just EqE
+        _other -> Nothing
+      (r, r3) <- parseOne r2
+      case r3 of
+        (")" : r4) -> Just (con l r, r4)
+        _close -> Nothing
+    _nonInfix -> Nothing
 
 parseSpecial :: String -> [String] -> Maybe (Expr, [String])
 parseSpecial op toks = do
@@ -259,23 +287,22 @@ parseSpecial op toks = do
       Var x -> do
         (b, r2) <- parseOne r1
         close1 (Lam x b) r2
-      _ -> Nothing
-    _ -> do
+      _nonVar -> Nothing
+    "+" -> parseArith Add a r1
+    "-" -> parseArith Sub a r1
+    "*" -> parseArith Mul a r1
+    "==" -> parseArith EqE a r1
+    "if0" -> do
       (b, r2) <- parseOne r1
-      let con = case op of
-            "+" -> Add
-            "-" -> Sub
-            "*" -> Mul
-            "==" -> EqE
-            _ -> Add
-      if op == "if0"
-        then do
-          (c, r3) <- parseOne r2
-          close1 (If0 a b c) r3
-        else close1 (con a b) r2
+      (c, r3) <- parseOne r2
+      close1 (If0 a b c) r3
+    _op -> Nothing
   where
+    parseArith con x r = do
+      (b, r2) <- parseOne r
+      close1 (con x b) r2
     close1 e (")" : r) = Just (e, r)
-    close1 _ _ = Nothing
+    close1 _e _toks = Nothing
 
 parseApp :: String -> [String] -> Maybe (Expr, [String])
 parseApp f = go []
@@ -302,8 +329,8 @@ type TyEnv = Map String Type
 
 checkExpr :: TyEnv -> Expr -> Type -> Either TypeError ()
 checkExpr env e want = case e of
-  Hole _ -> Right ()
-  Lit _ -> need want "Int" TInt
+  Hole _h -> Right ()
+  Lit _n -> need want "Int" TInt
   Var x -> case Map.lookup x env of
     Just t | t == want -> Right ()
     Just t -> Left (TypeError (canonSig want) (canonSig t) ("variable " ++ x))
@@ -324,7 +351,8 @@ checkExpr env e want = case e of
     checkExpr env f want
   Lam x b -> case want of
     TFun dom rng -> checkExpr (Map.insert x dom env) b rng
-    _ -> Left (TypeError (canonSig want) "(function)" "lambda against non-function type")
+    TInt -> Left (TypeError (canonSig want) "(function)" "lambda against non-function type")
+    TVar _v -> Left (TypeError (canonSig want) "(function)" "lambda against non-function type")
   App f as -> case Map.lookup f env of
     Nothing -> Left (TypeError (canonSig want) "?" ("unbound function " ++ f))
     Just ft -> do
@@ -358,8 +386,8 @@ checkDecl topEnv params body sig =
     splitFun (TFun a r) = let (as, res) = splitFun r in (a : as, res)
     splitFun t = ([], t)
     peelLam b 0 = b
-    peelLam (Lam _ b2) n = peelLam b2 (n - 1)
-    peelLam b _ = b
+    peelLam (Lam _v b2) n = peelLam b2 (n - 1)
+    peelLam b _n = b
 
 -- ---------------------------------------------------------------------------
 -- Evaluator (step-counting; allocation proxy = steps * 8 bytes)
@@ -393,7 +421,7 @@ run decls env e fuel steps
       Var x -> case Map.lookup x env of
         Just v -> Right (v, steps + 1)
         Nothing -> Left (EvalError ("unbound " ++ x))
-      Hole _ -> Left (EvalError "hole")
+      Hole _h -> Left (EvalError "hole")
       Add a b -> arith (+) a b
       Sub a b -> arith (-) a b
       Mul a b -> arith (*) a b
@@ -407,7 +435,7 @@ run decls env e fuel steps
       If0 c t f -> do
         (v, s1) <- step c
         if v == 0 then stepWith s1 t else stepWith s1 f
-      Lam _ _ -> Left (EvalError "unexpected lambda")
+      Lam _v _b -> Left (EvalError "unexpected lambda")
       App f as -> do
         vals <- mapM (\a -> fmap fst (step a)) as
         let s1 = steps + length as + 1
@@ -433,7 +461,7 @@ run decls env e fuel steps
 evalSteps :: DeclBodies -> String -> [Int] -> Int
 evalSteps decls name args = case evalDecl decls name args of
   Right (_, s) -> s
-  Left _ -> 0
+  Left _abort -> 0
 
 -- ---------------------------------------------------------------------------
 -- Fingerprints (H_sig / H_sem firewall)
@@ -499,7 +527,7 @@ shrinkInput stillDiverges = go
             case firstDiverging pre post [0, x `div` 2, x - signum x] of
               Just xs2 -> Just xs2
               Nothing -> improve xs (i + 1)
-      _ -> Nothing
+      (_pre, []) -> Nothing
     firstDiverging pre post cands = case cands of
       [] -> Nothing
       (c : cs) ->
@@ -514,3 +542,39 @@ fixityTable =
   , ("*", "infixl 7")
   , ("==", "infix 4")
   ]
+
+-- Note [Lowering contract for Real-Haskell bodies]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'Expr' is the lowering target for real @.hs@ declarations (see
+-- Note [Real-Haskell workspace loading]): every binder body that the
+-- bridge accepts becomes one of these trees, with typed holes as
+-- 'Hole' nodes in left-to-right source order. Two traversal orders
+-- matter and both are fixed here: 'exprHoles' enumerates holes
+-- left-to-right (the @h0, h1, ...@ indices that 'GhcdMcpTools.fillHole'
+-- substitutes with 'substHole'), and 'freeFunRefs' collects call edges
+-- in the same order (the call graph that 'GhcdMcpTools.getDeclSlice'
+-- reports). The bridge relies on both orders being stable; do not
+-- reorder traversal without updating the bridge's index mapping.
+--
+-- | Origin span of a rigid type variable: where it was introduced in a
+-- signature text (mirrors @inspect_holes@ skolem provenance). Shared by
+-- the @.ws@ tools and the @.hs@ bridge so skolem spans agree.
+sigVarSpan :: String -> Span -> String -> Span
+sigVarSpan sigText sp var =
+  case findIdx sigText of
+    Just c -> sp { spanStartCol = c, spanEndCol = c + length var
+                 , spanStartLine = spanStartLine sp, spanEndLine = spanStartLine sp }
+    Nothing -> sp
+  where
+    findIdx = go 1
+    go _ [] = Nothing
+    go c s@(x : rest)
+      | var `isPrefixOf` s && boundary (drop (length var) s) = Just c
+      | otherwise = go (c + 1) rest
+      where
+        _ = x
+        boundary [] = True
+        boundary (y : _) = y `elem` " ->(),"
+        isPrefixOf [] _ = True
+        isPrefixOf _ [] = False
+        isPrefixOf (a : as) (b : bs) = a == b && isPrefixOf as bs

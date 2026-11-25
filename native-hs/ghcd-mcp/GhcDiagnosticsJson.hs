@@ -27,6 +27,13 @@ import GhcdMcpTypes
 
 -- | Versioned machine-code registry (v1). Unknown codes are rejected by
 -- 'parseDiagCode' / 'validateDiagnostic' — never renumbered.
+--
+-- Note [Diagnostic code GHC-00013]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @GHC-00013@ ('GhcParseError') carries failures of the real GHC 9.14
+-- parser on @.hs@ workspace files (See Note [Real-Haskell workspace
+-- loading]): the message is GHC's own diagnostic text rendered from
+-- @GHC.Types.Error@ envelopes, never a synthesized string.
 data DiagCode
   = GhcTypeMismatch
   | GhcSkolemEscape
@@ -40,6 +47,7 @@ data DiagCode
   | GhcSpaceLeak
   | GhcPartialSig
   | GhcFixityClash
+  | GhcParseError
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 diagCodeText :: DiagCode -> String
@@ -56,6 +64,7 @@ diagCodeText c = case c of
   GhcSpaceLeak -> "GHC-00010"
   GhcPartialSig -> "GHC-00011"
   GhcFixityClash -> "GHC-00012"
+  GhcParseError -> "GHC-00013"
 
 parseDiagCode :: String -> Maybe DiagCode
 parseDiagCode s = case s of
@@ -71,7 +80,8 @@ parseDiagCode s = case s of
   "GHC-00010" -> Just GhcSpaceLeak
   "GHC-00011" -> Just GhcPartialSig
   "GHC-00012" -> Just GhcFixityClash
-  _ -> Nothing
+  "GHC-00013" -> Just GhcParseError
+  _code -> Nothing
 
 registryTitle :: DiagCode -> String
 registryTitle c = case c of
@@ -87,13 +97,23 @@ registryTitle c = case c of
   GhcSpaceLeak -> "space leak detected"
   GhcPartialSig -> "partial type signature"
   GhcFixityClash -> "fixity re-association required"
+  GhcParseError -> "parse error"
 
 registrySeverity :: DiagCode -> Severity
 registrySeverity c = case c of
   GhcHoleFound -> SevWarning
   GhcMissingSig -> SevWarning
   GhcSpaceLeak -> SevWarning
-  _ -> SevError
+  GhcTypeMismatch -> SevError
+  GhcSkolemEscape -> SevError
+  GhcArityMismatch -> SevError
+  GhcUnboundVar -> SevError
+  GhcImpurityBlocked -> SevError
+  GhcOrphanInstance -> SevError
+  GhcCoherenceBreak -> SevError
+  GhcPartialSig -> SevError
+  GhcFixityClash -> SevError
+  GhcParseError -> SevError
 
 -- | A machine-applicable quick fix: text edit or AST patch, independently
 -- applicable and ranked (lower rank = apply first).
@@ -179,7 +199,7 @@ validateDiagnostic d = do
   case parseDiagCode (diagCodeText (diagCode d)) of
     Nothing -> Left "unknown diagnostic code"
     Just c | c /= diagCode d -> Left "code round-trip mismatch"
-    Just _ -> Right ()
+    Just _code -> Right ()
   let ranks = map fixRank (diagFixes d)
   if ranks == sortRanks ranks then Right () else Left "fixes not rank-sorted"
   where

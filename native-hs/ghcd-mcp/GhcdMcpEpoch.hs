@@ -42,6 +42,7 @@ module GhcdMcpEpoch
   , storeLiveBranches
   , advanceClock
   , checkEditPure
+  , applyEditsToFile
   , CafRegistry
   , emptyCaf
   , cafRead
@@ -71,6 +72,10 @@ branchTtlTicks = 600
 -- | One top-level declaration in an epoch: stable identity plus content
 -- fingerprints. @declHSig@ is the interface early-cutoff hash (signature
 -- + fixity environment); @declHSem@ is the transitive content hash.
+-- @declParams@ are the value parameters in source order (read back from
+-- the declaration site at parse time, so tools never re-derive them
+-- from types; See Note [Real-Haskell workspace loading] for the @.hs@
+-- population path).
 data DeclRecord = DeclRecord
   { declSym :: !SymId
   , declName :: !String
@@ -78,6 +83,7 @@ data DeclRecord = DeclRecord
   , declBody :: !String
   , declFile :: !String
   , declSpan :: !Span
+  , declParams :: ![String]
   , declHSig :: !Word64
   , declHSem :: !Word64
   } deriving (Eq, Show)
@@ -101,6 +107,19 @@ data WorkspaceEpoch = WorkspaceEpoch
   , epLastAccess :: !Word64
   } deriving (Eq, Show)
 
+-- Note [CAF isolation]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- Every speculative episode binds a fresh 'EpisodeId' (equal to its
+-- epoch id) with a private 'CafRegistry': the registry is keyed by
+-- @(episode, cell)@, so concurrent agents probing a shared warm base
+-- can never observe each other's mutable cells (see 'speculatePatch',
+-- which mints the episode, and 'GhcdMcpTools.speculateTool', which
+-- propagates it). The speculative overlay is memory-only throughout:
+-- 'stDiskWrites' moves solely via 'persistStore', and the impurity gate
+-- ('checkEditPure') fails closed on file/network/process/FFI surface
+-- before any branch is created — See Note [WorkspaceEpoch DAG] for the
+-- refresh path that the gate guards.
+--
 -- | Per-episode isolated mutable-cell registry (CAF isolation). Keyed by
 -- (episode, cell); episodes never observe each other's writes.
 newtype CafRegistry = CafRegistry { unCaf :: Map (EpisodeId, String) Integer }
@@ -160,7 +179,7 @@ checkEditPure replacement baseLine = go (zip [baseLine ..] (lines replacement))
       Just (sym, cat) -> Left (GateRejection (spanOf ln text sym) cat sym)
       Nothing -> go rest
     hit text = case filter (\(sym, _) -> sym `isInfixOf` text) probes of
-      (sym, cat) : _ -> Just (sym, cat)
+      (sym, cat) : _rest -> Just (sym, cat)
       [] -> Nothing
     spanOf ln text sym =
       let firstChar = case sym of
@@ -236,6 +255,35 @@ data TextEdit = TextEdit
   , editReplacement :: ![String]
   } deriving (Eq, Show)
 
+-- | Apply a list of edits to one workspace file's lines (pure). Edits
+-- for other files are ignored; edits to unknown positions clamp to the
+-- file bounds. 'speculatePatch' uses this for the atomic refresh, and
+-- the @.hs@ bridge ('GhcdMcpHs') uses it to compute post-edit texts
+-- before invoking the real GHC parser (See Note [Real-Haskell workspace
+-- loading]).
+applyEditsToFile :: WorkspaceFile -> [TextEdit] -> WorkspaceFile
+applyEditsToFile wf edits =
+  wf { wfLines = foldl apply (wfLines wf) relevant }
+  where
+    relevant = [e | e <- edits, editFile e == wfPath wf]
+    apply ls e =
+      let pre = take (max 0 (editStartLine e - 1)) ls
+          post = drop (max 0 (editEndLine e)) ls
+      in pre ++ editReplacement e ++ post
+
+-- Note [WorkspaceEpoch DAG]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Epochs form a persistent DAG with structural sharing: a child shares
+-- every untouched file and declaration with its parent by pointer, and
+-- only the damaged file is re-parsed ('refreshFile' below drops that
+-- file's records and re-runs the parser). Memory per branch is
+-- proportional to the edited cone, never the workspace. The live store
+-- keeps a bounded set of branches with LRU/TTL eviction ('evict':
+-- default 32 branches, idle TTL in logical ticks); epoch 0 is pinned
+-- and every commit is in-memory only (the store's disk counter moves
+-- solely via 'persistStore'). See Note [Real-Haskell workspace loading]
+-- for how @.hs@ files re-parse through the real GHC parser on refresh.
+--
 -- | Branch @base@ with @edits@: gate-check, apply to the chunk layer,
 -- refresh the damaged file's 'DeclRecord's, bump the clock, evict
 -- LRU/TTL branches. Returns the child epoch id. Performs zero I/O.
@@ -276,11 +324,7 @@ speculatePatch mv base edits gate reparse = modifyMVar mv $ \st ->
   where
     applyEdit files e = case Map.lookup (editFile e) files of
       Nothing -> files
-      Just wf ->
-        let ls = wfLines wf
-            pre = take (max 0 (editStartLine e - 1)) ls
-            post = drop (max 0 (editEndLine e)) ls
-        in Map.insert (editFile e) (wf { wfLines = pre ++ editReplacement e ++ post }) files
+      Just wf -> Map.insert (editFile e) (applyEditsToFile wf [e]) files
     refreshFile files decls path = case Map.lookup path files of
       Nothing -> decls
       Just wf ->

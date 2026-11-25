@@ -49,17 +49,27 @@ bounded() {
   fi
 }
 
+STRICT_FLAGS="-Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists"
+# GHC-API sessions (GhcdMcpHs) resolve the compiler library directory
+# relative to the executable ('GHC.runGhc' with a 'Nothing' libdir looks
+# in <exe-dir>/../lib); link that directory at the pinned libdir.
+ln -sfn "$("${PINNED_GHC}" --print-libdir)" "$(dirname "${BINDIR}")/lib"
+
 echo "check-ghcd-mcp: building ghcd-mcp + ghcd-mcp-check with ${PINNED_GHC}"
 # shellcheck disable=SC2086
-bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+bounded "${PINNED_GHC}" --make -O1 ${STRICT_FLAGS} -threaded -rtsopts -hide-all-packages \
   -package base -package containers -package unix \
+  -package ghc -package ghc-boot \
   -inative-hs/ghcd-mcp \
+  -inative-hs/decl-scc-frontend \
   native-hs/ghcd-mcp/GhcdMcpMain.hs \
   -outputdir "${OUTDIR}" -o "${SERVER}"
 # shellcheck disable=SC2086
-bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+bounded "${PINNED_GHC}" --make -O1 ${STRICT_FLAGS} -threaded -rtsopts -hide-all-packages \
   -package base -package containers -package directory -package unix \
+  -package ghc -package ghc-boot \
   -inative-hs/ghcd-mcp \
+  -inative-hs/decl-scc-frontend \
   native-hs/ghcd-mcp/GhcdMcpCheck.hs \
   -outputdir "${OUTDIR}" -o "${CHECK}"
 
@@ -121,4 +131,20 @@ done
 echo "${DIAG1}" | grep -q '"code":"GHC-00003"' || { echo "check-ghcd-mcp: expected GHC-00003 hole diagnostic" >&2; exit 1; }
 echo "${DIAG1}" | grep -q '"code":"GHC-00005"' || { echo "check-ghcd-mcp: expected GHC-00005 arity diagnostic" >&2; exit 1; }
 echo "check-ghcd-mcp: diagnostics probe GREEN"
+
+echo "check-ghcd-mcp: stdio .hs probe (real GHC parser)"
+HS_RESP="$(printf '%s\n' '{"jsonrpc":"2.0","id":7,"method":"ghcd.inspect_holes","params":{"epoch":0}}' | "${SERVER}" --stdio --seed "native-hs/ghcd-mcp/HsHoles.hs")"
+printf '%s\n' "${HS_RESP}"
+case "${HS_RESP}" in
+  *'"id":"h0"'*'"expected":"Int"'*) echo "check-ghcd-mcp: stdio .hs probe GREEN" ;;
+  *) echo "check-ghcd-mcp: stdio .hs probe FAILED" >&2; exit 1 ;;
+esac
+
+echo "check-ghcd-mcp: batch --diagnostics-json .hs probe (real GHC errors)"
+DIAGHS="$("${SERVER}" --diagnostics-json "native-hs/ghcd-mcp/HsBroken.hs")"
+printf '%s\n' "${DIAGHS}"
+case "${DIAGHS}" in
+  *'"code":"GHC-00013"'*'parse error'*) echo "check-ghcd-mcp: diagnostics .hs probe GREEN" ;;
+  *) echo "check-ghcd-mcp: diagnostics .hs probe FAILED" >&2; exit 1 ;;
+esac
 echo "check-ghcd-mcp: ALL GREEN"

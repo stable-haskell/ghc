@@ -100,13 +100,13 @@ parseValue s = case skipWs s of
   't' : 'r' : 'u' : 'e' : rest -> Just (JBool True, rest)
   'f' : 'a' : 'l' : 's' : 'e' : rest -> Just (JBool False, rest)
   'n' : 'u' : 'l' : 'l' : rest -> Just (JNull, rest)
-  c : _ | c == '-' || (c >= '0' && c <= '9') -> parseNumber s
-  _ -> Nothing
+  c : _digits | c == '-' || (c >= '0' && c <= '9') -> parseNumber s
+  _other -> Nothing
 
 parseObject :: String -> Maybe (JVal, String)
 parseObject s = case skipWs s of
   '}' : rest -> Just (JObject [], rest)
-  _ -> go [] s
+  _nonEmpty -> go [] s
   where
     go acc r = case skipWs r of
       '"' : rest -> do
@@ -116,23 +116,23 @@ parseObject s = case skipWs s of
         case skipWs rest4 of
           ',' : rest5 -> go (acc ++ [(k, v)]) rest5
           '}' : rest5 -> Just (JObject (acc ++ [(k, v)]), rest5)
-          _ -> Nothing
-      _ -> Nothing
+          _sep -> Nothing
+      _nonString -> Nothing
     stripColon r = case skipWs r of
       ':' : rest -> Just rest
-      _ -> Nothing
+      _nonColon -> Nothing
 
 parseArray :: String -> Maybe (JVal, String)
 parseArray s = case skipWs s of
   ']' : rest -> Just (JArray [], rest)
-  _ -> go [] s
+  _nonEmpty -> go [] s
   where
     go acc r = do
       (v, rest) <- parseValue r
       case skipWs rest of
         ',' : rest2 -> go (acc ++ [v]) rest2
         ']' : rest2 -> Just (JArray (acc ++ [v]), rest2)
-        _ -> Nothing
+        _sep -> Nothing
 
 parseString :: String -> Maybe (JVal, String)
 parseString = fmap (\(cs, r) -> (JString cs, r)) . go []
@@ -152,12 +152,12 @@ parseString = fmap (\(cs, r) -> (JString cs, r)) . go []
                        else if x >= 'a' && x <= 'f' then Just (fromEnum x - fromEnum 'a' + 10)
                        else if x >= 'A' && x <= 'F' then Just (fromEnum x - fromEnum 'A' + 10)
                        else Nothing
-            in case (hv a, hv b, hv c2, hv d) of
-              (Just x1, Just x2, Just x3, Just x4) ->
+            in case mapM hv [a, b, c2, d] of
+              Just [x1, x2, x3, x4] ->
                 go (toEnum (x1 * 4096 + x2 * 256 + x3 * 16 + x4) : acc) rest2
-              _ -> Nothing
-          _ -> Nothing
-        _ -> Nothing
+              _nibbles -> Nothing
+          _short -> Nothing
+        _esc -> Nothing
       c : rest -> go (c : acc) rest
       [] -> Nothing
 
@@ -169,7 +169,7 @@ parseNumber s =
       (digits, rest) = span (\c -> c >= '0' && c <= '9') r1
   in case digits of
     [] -> Nothing
-    _ ->
+    _digits ->
       let n = foldl (\a c -> a * 10 + toInteger (fromEnum c - fromEnum '0')) 0 digits
       in Just (JNumber (if neg then negate n else n), rest)
 

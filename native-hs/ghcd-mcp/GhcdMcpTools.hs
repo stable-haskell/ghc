@@ -34,12 +34,13 @@ module GhcdMcpTools
   ) where
 
 import Control.Concurrent.MVar (MVar)
-import Data.List (nub, sort, isPrefixOf)
+import Data.List (nub, sort, isPrefixOf, isSuffixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import GhcdMcpCore
 import GhcdMcpEpoch
+import GhcdMcpHs (HsLoadError (..), hsHoleInfoAt, hsReparseFile, hsSpliceLines, renderHsExpr, renderHsLoadError)
 import GhcdMcpJson
 import GhcdMcpTypes
 
@@ -67,16 +68,17 @@ gateFor props
 -- ---------------------------------------------------------------------------
 
 -- | Parse a workspace file into fresh 'DeclRecord's, computing @H_sig@
--- per decl and transitive @H_sem@ over the overlaid full map.
+-- per decl and transitive @H_sem@ over the overlaid full map. Value
+-- parameters are captured at parse time (see 'declParamsOf').
 parseWorkspaceFile :: WorkspaceFile -> Map SymId DeclRecord -> [(SymId, DeclRecord)]
 parseWorkspaceFile wf fullMap =
   let modName = findModule (wfLines wf)
       raws = collect (zip [1 ..] (wfLines wf))
-      nameSet = [n | (_, n, _, _, _, _) <- raws]
+      nameSet = [n | (_, n, _, _, _, _, _) <- raws]
       allNames = nameSet ++ [declName d | d <- Map.elems fullMap]
       sems = fingerprintDecls
         [(n, canonSig sigT, canonExpr bodyE, filter (`elem` allNames) (freeFunRefs bodyE))
-        | (_, n, sigT, _, bodyE, _) <- raws]
+        | (_, n, sigT, _, bodyE, _, _) <- raws]
         (Map.fromList [(declName d, declHSem d) | d <- Map.elems fullMap])
   in [ (sym, DeclRecord
           { declSym = sym
@@ -85,17 +87,18 @@ parseWorkspaceFile wf fullMap =
           , declBody = canonExpr bodyE
           , declFile = wfPath wf
           , declSpan = Span (wfPath wf) sigLn 1 defLn (length defText + 1)
+          , declParams = params
           , declHSig = hsigOf (canonSig sigT) (opsUsed bodyE)
           , declHSem = Map.findWithDefault 0 n sems
           })
-     | (sigLn, n, sigT, defLn, bodyE, defText) <- raws
+     | (sigLn, n, sigT, defLn, bodyE, defText, params) <- raws
      , let sym = symIdOf "main" modName n NsValue
      ]
   where
     findModule ls = case [w | l <- ls, "module " `isPrefixOf` l, let w = words l] of
       ((_ : m : _) : _) -> m
-      _ -> "Main"
-    collect :: [(Int, String)] -> [(Int, String, Type, Int, Expr, String)]
+      _other -> "Main"
+    collect :: [(Int, String)] -> [(Int, String, Type, Int, Expr, String, [String])]
     collect [] = []
     collect ((ln, l) : rest) = case words l of
       ("sig" : name : "::" : sigWords) ->
@@ -103,31 +106,26 @@ parseWorkspaceFile wf fullMap =
         in case rest of
           ((ln2, l2) : rest2) -> case words l2 of
             ("def" : name2 : rest3) | name2 == name ->
-              let bodyStr = snd (splitDef rest3)
+              let (params, bodyStr) = splitDef rest3
               in case parseExpr bodyStr of
-                Right e -> (ln, name, sig, ln2, e, l2) : collect rest2
-                Left _ -> (ln, name, sig, ln2, Hole Nothing, l2) : collect rest2
-            _ -> collect rest
+                Right e -> (ln, name, sig, ln2, e, l2, params) : collect rest2
+                Left _parseErr -> (ln, name, sig, ln2, Hole Nothing, l2, params) : collect rest2
+            _nonDef -> collect rest
           [] -> collect rest
-      _ -> collect rest
+      _nonSig -> collect rest
     splitDef toks = case break (== "=") toks of
       (params, "=" : bodyToks) -> (params, unwords bodyToks)
-      (params, _) -> (params, "")
+      (params, _noBody) -> (params, "")
     opsUsed e = nub [op | op <- map fst fixityTable, containsOp op (canonExpr e)]
     containsOp needle hay = any (isPrefixOf needle) (tailsOf hay)
     tailsOf [] = [[]]
-    tailsOf s@(_ : rest) = s : tailsOf rest
+    tailsOf s@(_c : rest) = s : tailsOf rest
 
--- | Real parameter names of a declaration, read back from its @def@ line
--- in the epoch's file layer (never derived from types).
+-- | Real parameter names of a declaration, captured at parse time into
+-- 'declParams' (never derived from types). See Note [Real-Haskell
+-- workspace loading] for the @.hs@ population path.
 declParamsOf :: WorkspaceEpoch -> DeclRecord -> [String]
-declParamsOf ep d = case Map.lookup (declFile d) (epFiles ep) of
-  Nothing -> []
-  Just wf -> case drop (spanStartLine (declSpan d)) (wfLines wf) of
-    (defLine : _) -> case words defLine of
-      ("def" : name : rest) | name == declName d -> takeWhile (/= "=") rest
-      _ -> []
-    [] -> []
+declParamsOf _ep d = declParams d
 
 -- | Top-level type environment of an epoch.
 topEnvOf :: WorkspaceEpoch -> Map String Type
@@ -153,7 +151,10 @@ data DeclVerdict
   deriving (Eq, Show)
 
 -- | Branch @base@ with @edits@, re-checking the damaged cone only.
--- Returns the child epoch plus per-decl verdicts.
+-- Returns the child epoch plus per-decl verdicts. Real @.hs@ files
+-- re-parse through the real GHC parser first (See Note [Real-Haskell
+-- workspace loading]); a file that no longer parses loses its records
+-- and each vanished declaration reports GHC's message in its verdict.
 speculateTool
   :: MVar EpochStore -> EpochId -> [TextEdit] -> RunProps
   -> IO (Either SpeculateError (EpochId, [DeclVerdict]))
@@ -162,28 +163,67 @@ speculateTool mv base edits props = do
   case mparent of
     Nothing -> pure (Left (UnknownBaseEpoch base))
     Just parent -> do
-      r <- speculatePatch mv base edits (gateFor props)
-        (\wf m -> parseWorkspaceFile wf m)
+      hsPre <- preparseHs parent edits
+      r <- speculatePatch mv base edits (gateFor props) (reparseMixed hsPre)
       case r of
         Left err -> pure (Left err)
         Right eid -> do
           mep <- lookupEpoch mv eid
           case mep of
             Nothing -> pure (Left (UnknownBaseEpoch eid))
-            Just ep -> pure (Right (eid, verdicts parent ep))
+            Just ep -> pure (Right (eid, verdicts hsPre parent ep))
   where
-    verdicts parent ep =
+    verdicts hsPre parent ep =
       let oldM = epDecls parent
           newM = epDecls ep
           allSyms = nub (Map.keys oldM ++ Map.keys newM)
-      in [classify s (Map.lookup s oldM) newM | s <- allSyms]
-    classify s Nothing _ = VerdictNewDecl s
-    classify s (Just o) newM = case Map.lookup s newM of
-      Nothing -> VerdictNewErrors s ["declaration deleted by patch"]
+      in [classify hsPre s (Map.lookup s oldM) newM | s <- allSyms]
+    classify _hsPre s Nothing _newM = VerdictNewDecl s
+    classify hsPre s (Just o) newM = case Map.lookup s newM of
+      Nothing -> case Map.lookup (declFile o) hsPre of
+        Just (Left err) -> VerdictNewErrors s [renderHsLoadError err]
+        _otherwise -> VerdictNewErrors s ["declaration deleted by patch"]
       Just n
         | declHSig o /= declHSig n -> VerdictSigChanged s
         | declHSem o /= declHSem n -> VerdictSigEqual s
         | otherwise -> VerdictSigEqual s
+
+-- | Pre-parse the post-edit text of every damaged @.hs@ file with the
+-- real GHC parser, so the atomic refresh below reuses parsed results
+-- (parent epochs are immutable, so pre-parsing outside the lock is
+-- race-free; See Note [Real-Haskell workspace loading]).
+preparseHs :: WorkspaceEpoch -> [TextEdit] -> IO (Map FilePath (Either HsLoadError [(SymId, DeclRecord)]))
+preparseHs parent edits =
+  fmap Map.fromList (mapM parseOne damaged)
+  where
+    damaged = nub [editFile e | e <- edits, ".hs" `isSuffixOf` editFile e]
+    parseOne f = case Map.lookup f (epFiles parent) of
+      Nothing -> pure (f, Right [])
+      Just wf -> do
+        r <- hsReparseFile (applyEditsToFile wf edits) (epDecls parent)
+        pure (f, r)
+
+-- | Refresh one damaged file: real GHC re-parse for @.hs@ files (with
+-- pre-parsed results, or an empty record set when the file no longer
+-- parses), the @.ws@ parser otherwise.
+reparseMixed :: Map FilePath (Either HsLoadError [(SymId, DeclRecord)]) -> WorkspaceFile -> Map SymId DeclRecord -> [(SymId, DeclRecord)]
+reparseMixed hsPre wf fullMap
+  | ".hs" `isSuffixOf` wfPath wf =
+      case Map.lookup (wfPath wf) hsPre of
+        Just (Right ds) -> ds
+        _unparseable -> []
+  | otherwise = parseWorkspaceFile wf fullMap
+
+-- | 'speculatePatch' with @.hs@ refresh support for direct callers
+-- ('fillHole'): pre-parses damaged @.hs@ files, then refreshes atomically.
+speculateWithHs :: MVar EpochStore -> EpochId -> [TextEdit] -> (String -> Int -> Either GateRejection ()) -> IO (Either SpeculateError EpochId)
+speculateWithHs mv base edits gate = do
+  mparent <- lookupEpoch mv base
+  case mparent of
+    Nothing -> pure (Left (UnknownBaseEpoch base))
+    Just parent -> do
+      hsPre <- preparseHs parent edits
+      speculatePatch mv base edits gate (reparseMixed hsPre)
 
 -- ---------------------------------------------------------------------------
 -- get_decl_slice
@@ -231,9 +271,11 @@ getDeclSlice mv eid sym depth = do
       EqE a b -> (op == "==") || opUsed op a || opUsed op b
       Neg a -> opUsed op a
       If0 c t f -> opUsed op c || opUsed op t || opUsed op f
-      Lam _ b -> opUsed op b
-      App _ as -> any (opUsed op) as
-      _ -> False
+      Lam _v b -> opUsed op b
+      App _f as -> any (opUsed op) as
+      Lit _n -> False
+      Var _x -> False
+      Hole _h -> False
     tyConsOf TInt = ["Int"]
     tyConsOf (TVar v) = [v]
     tyConsOf (TFun a b) = tyConsOf a ++ tyConsOf b
@@ -279,7 +321,7 @@ inspectHoles mv eid mfile = do
   where
     holesOf ep tenv allDecls d =
       case parseExpr (declBody d) of
-        Left _ -> []
+        Left _parseErr -> []
         Right body ->
           let sig = parseSig (declSig d)
               (argTs, resT) = splitTop sig
@@ -304,9 +346,9 @@ collectHoles env e want = snd (go 0 env e want)
   where
     scopeOf g = [(n, canonSig t) | (n, t) <- Map.toList g]
     go n g x w = case x of
-      Hole _ -> (n + 1, [(n, w, scopeOf g)])
-      Lit _ -> (n, [])
-      Var _ -> (n, [])
+      Hole _h -> (n + 1, [(n, w, scopeOf g)])
+      Lit _n -> (n, [])
+      Var _x -> (n, [])
       Add a b -> seqSame n g a b w TInt
       Sub a b -> seqSame n g a b w TInt
       Mul a b -> seqSame n g a b w TInt
@@ -319,7 +361,8 @@ collectHoles env e want = snd (go 0 env e want)
         in (n3, h1 ++ h2 ++ h3)
       Lam v b -> case w of
         TFun dom rng -> go n (Map.insert v dom g) b rng
-        _ -> go n (Map.insert v (TVar "?") g) b w
+        TInt -> go n (Map.insert v (TVar "?") g) b w
+        TVar _w -> go n (Map.insert v (TVar "?") g) b w
       App f as -> case Map.lookup f g of
         Just ft -> goApp n g f as ft w
         Nothing -> foldArgs n g as
@@ -337,25 +380,6 @@ collectHoles env e want = snd (go 0 env e want)
     argTypes (TFun a r) = a : argTypes r
     argTypes _ = []
 
--- | Origin span of a rigid type variable: where it was introduced in the
--- signature text (mirrors @inspect_holes@ skolem provenance).
-sigVarSpan :: String -> Span -> String -> Span
-sigVarSpan sigText sp var =
-  case findIdx sigText of
-    Just c -> sp { spanStartCol = c, spanEndCol = c + length var
-                 , spanStartLine = spanStartLine sp, spanEndLine = spanStartLine sp }
-    Nothing -> sp
-  where
-    findIdx = go 1
-    go _ [] = Nothing
-    go c s@(x : rest)
-      | var `isPrefixOf` s && boundary (drop (length var) s) = Just c
-      | otherwise = go (c + 1) rest
-      where
-        _ = x
-        boundary [] = True
-        boundary (y : _) = y `elem` " ->(),"
-
 -- | Result of a candidate fill.
 data FillResult
   = FillAccepted !Word64 !Word64
@@ -371,25 +395,71 @@ fillHole mv eid name hid candidate = do
       let allDecls = Map.elems (epDecls ep)
       case filter ((== name) . declName) allDecls of
         [] -> pure (Left "unknown declaration")
-        (d : _) -> case parseExpr (declBody d) of
-          Left e -> pure (Left e)
-          Right body -> case parseExpr candidate of
-            Left e -> pure (Left ("bad candidate: " ++ e))
-            Right candE -> do
+        (d : _rest)
+          | ".hs" `isSuffixOf` declFile d -> fillHsHole mv eid ep d hid candidate
+          | otherwise -> case parseExpr (declBody d) of
+              Left e -> pure (Left e)
+              Right body -> case parseExpr candidate of
+                Left e -> pure (Left ("bad candidate: " ++ e))
+                Right candE -> do
+                  let sig = parseSig (declSig d)
+                      tenv = topEnvOf ep
+                      params = declParamsOf ep d
+                      (argTs, _resT) = splitTopSig sig
+                      filled = substHole body (holeIndexOf hid) candE
+                  case checkDecl tenv (take (length argTs) (params ++ repeat "_")) filled sig of
+                    Left te -> pure (Right (FillRejected (teExpected te) (teActual te) [declSpan d | _sk <- sigTypeVars sig]))
+                    Right () -> do
+                      let defLn = spanStartLine (declSpan d) + 1
+                          newDef = "def " ++ name ++ concatMap (" " ++) params
+                            ++ " = " ++ canonExpr filled
+                      r <- speculateWithHs mv eid
+                        [TextEdit (declFile d) defLn defLn [newDef]]
+                        checkEditPure
+                      case r of
+                        Left err -> pure (Left (show err))
+                        Right eid2 -> do
+                          mep2 <- lookupEpoch mv eid2
+                          case mep2 >>= Map.lookup (declSym d) . epDecls of
+                            Nothing -> pure (Left "declaration lost after fill")
+                            Just d2 -> pure (Right (FillAccepted (declHSig d2) (declHSem d2)))
+
+-- | Fill a hole in a real @.hs@ declaration: validate the candidate
+-- against the lowered core body, splice its Haskell rendering at the
+-- hole's real source span, and re-parse the file (See Note [Real-Haskell
+-- workspace loading]). Holes under @where@/@let@ are refused: the
+-- stored body is opaque and positions are ambiguous.
+fillHsHole :: MVar EpochStore -> EpochId -> WorkspaceEpoch -> DeclRecord -> String -> String -> IO (Either String FillResult)
+fillHsHole mv eid ep d hid candidate =
+  case Map.lookup (declFile d) (epFiles ep) of
+    Nothing -> pure (Left "workspace file vanished")
+    Just wf -> do
+      let idx = holeIndexOf hid
+      minfo <- hsHoleInfoAt (wfPath wf) (unlines (wfLines wf)) (declName d) idx
+      case minfo of
+        Nothing -> pure (Left ("unknown hole " ++ hid ++ " in " ++ declName d))
+        Just (_sp, True) -> pure (Left ("hole " ++ hid ++ " in " ++ declName d ++ " sits under where/let and is not fillable"))
+        Just (sp, False) -> case parseExpr candidate of
+          Left e -> pure (Left ("bad candidate: " ++ e))
+          Right candE -> case parseExpr (declBody d) of
+            Left e -> pure (Left e)
+            Right body -> do
               let sig = parseSig (declSig d)
                   tenv = topEnvOf ep
                   params = declParamsOf ep d
-                  (argTs, _) = splitTop2 sig
-              case checkDecl tenv (take (length argTs) (params ++ repeat "_")) (substHole body (holeIndex hid) candE) sig of
-                Left te -> pure (Right (FillRejected (teExpected te) (teActual te) [declSpan d | _ <- sigTypeVars sig]))
+                  (argTs, _resT) = splitTopSig sig
+                  filled = substHole body idx candE
+              case checkDecl tenv (take (length argTs) (params ++ repeat "_")) filled sig of
+                Left te -> pure (Right (FillRejected (teExpected te) (teActual te) [declSpan d | _sk <- sigTypeVars sig]))
                 Right () -> do
-                  let defLn = spanStartLine (declSpan d) + 1
-                      newDef = "def " ++ name ++ concatMap (" " ++) params
-                        ++ " = " ++ canonExpr (substHole body (holeIndex hid) candE)
-                  r <- speculatePatch mv eid
-                    [TextEdit (declFile d) defLn defLn [newDef]]
+                  let file = declFile d
+                      newLines = hsSpliceLines (wfLines wf) (sp { spanFile = file }) (renderHsExpr candE)
+                  -- 'newLines' is the whole post-fill file, so the edit
+                  -- replaces the whole file: splicing one line out of a
+                  -- stale range would duplicate the untouched lines.
+                  r <- speculateWithHs mv eid
+                    [TextEdit file 1 (length (wfLines wf)) newLines]
                     checkEditPure
-                    (\wf m -> parseWorkspaceFile wf m)
                   case r of
                     Left err -> pure (Left (show err))
                     Right eid2 -> do
@@ -397,14 +467,20 @@ fillHole mv eid name hid candidate = do
                       case mep2 >>= Map.lookup (declSym d) . epDecls of
                         Nothing -> pure (Left "declaration lost after fill")
                         Just d2 -> pure (Right (FillAccepted (declHSig d2) (declHSem d2)))
-  where
-    holeIndex h = case drop 1 h of
-      ds | not (null ds) && all (`elem` "0123456789") ds -> case reads ds of
-        ([(n, "")]) -> n
-        _ -> 0
-      _ -> 0
-    splitTop2 (TFun a r) = let (as, res) = splitTop2 r in (a : as, res)
-    splitTop2 t = ([], t)
+
+-- | Hole index of an @h<n>@ identifier (total: garbage maps to 0).
+holeIndexOf :: String -> Int
+holeIndexOf h = case drop 1 h of
+  ds | not (null ds) && all (`elem` "0123456789") ds -> case reads ds of
+    ([(n, "")]) -> n
+    _rest -> 0
+  _nonDigits -> 0
+
+-- | Split a signature into argument and result types.
+splitTopSig :: Type -> ([Type], Type)
+splitTopSig sig = case sig of
+  TFun a r -> let (as, res) = splitTopSig r in (a : as, res)
+  _other -> ([], sig)
 
 -- ---------------------------------------------------------------------------
 -- audit_perf_facts
@@ -429,7 +505,7 @@ auditPerfFacts mv eid sym = do
     Just ep -> case Map.lookup sym (epDecls ep) of
       Nothing -> pure Nothing
       Just d -> case parseExpr (declBody d) of
-        Left _ -> pure Nothing
+        Left _parseErr -> pure Nothing
         Right body -> do
           let sig = parseSig (declSig d)
               (argTs, resT) = splitTop3 sig
@@ -445,9 +521,10 @@ auditPerfFacts mv eid sym = do
               (tier, refusals) = pickTier stricts isRec higherOrder size
               alloc = meanAlloc bodies (declName d) (length argTs)
               leak = case (filter (not . (strictVars body `contains`)) params, resT) of
-                ([], _) -> Nothing
-                (_, TInt) -> Just (declSpan d, declSpan d)
-                _ -> Nothing
+                ([], _resT) -> Nothing
+                (_params, TInt) -> Just (declSpan d, declSpan d)
+                (_params2, TVar _v) -> Nothing
+                (_params3, TFun _a _r) -> Nothing
           pure (Just (PerfFacts demands cpr tag tier refusals alloc leak))
   where
     contains vs p = p `elem` vs
@@ -464,8 +541,9 @@ auditPerfFacts mv eid sym = do
       EqE a b -> strictVars a ++ strictVars b
       If0 c t f -> strictVars c ++ strictVars t ++ strictVars f
       Lam x b -> filter (/= x) (strictVars b)
-      App _ as -> concatMap strictVars as
-      _ -> []
+      App _f as -> concatMap strictVars as
+      Lit _n -> []
+      Hole _h -> []
     pickTier stricts isRec higherOrder size
       | higherOrder = ("boxed", [("REF-HIGHER-ORDER", 1)])
       | isRec = ("$pureRec", [("REF-RECURSIVE", 1)])
@@ -501,8 +579,10 @@ checkEquiv mv oldE newE name numTests seed = do
           if declHSem do_ == declHSem dn
           then pure (Right (EquivEquivalent 0))
           else pure (Right (runPair epo epn dn))
-        _ -> pure (Left "unknown declaration")
-    _ -> pure (Left "unknown epoch")
+        (Nothing, _missingNew) -> pure (Left "unknown declaration")
+        (Just _old, Nothing) -> pure (Left "unknown declaration")
+    (Nothing, _new) -> pure (Left "unknown epoch")
+    (Just _old, Nothing) -> pure (Left "unknown epoch")
   where
     findDecl ep = case filter ((== name) . declName) (Map.elems (epDecls ep)) of
       (d : _) -> Just d
@@ -514,9 +594,10 @@ checkEquiv mv oldE newE name numTests seed = do
           inputs = genInputs seed arity (max 1 numTests)
           evalOn bodies row = evalDecl bodies name row
           diverges row = case (evalOn bodiesOld row, evalOn bodiesNew row) of
-            (Right (x, _), Right (y, _)) -> x /= y
-            (Left _, Left _) -> False
-            _ -> True
+            (Right (x, _xv), Right (y, _yv)) -> x /= y
+            (Left _a, Left _b) -> False
+            (Right _c, Left _d) -> True
+            (Left _e, Right _f) -> True
       in case filter diverges inputs of
         [] ->
           let sOld = sum [evalSteps bodiesOld name r | r <- inputs]

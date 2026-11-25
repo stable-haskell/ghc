@@ -9,16 +9,20 @@
 -- LRU/TTL eviction, fail-closed impurity gating, TCP/UDS transports
 -- (UDS @0600@), single-decl speculate latency, equivalence + shrinking,
 -- and the JSONL diagnostics schema (byte-stable, fixed key order,
--- unknown codes rejected).
+-- unknown codes rejected). Real @.hs@ workspaces load through the real
+-- GHC 9.14 parser (See Note [Real-Haskell workspace loading] in
+-- @GhcdMcpHs@) and a deterministic corrupt-input fuzzer proves clean
+-- @-32700@/@-32600@ rejections (See Note [JSON-RPC framing]).
 --
 -- Prints sibling-style counters: @assertions:@/@failures:@/@skips:@.
 module Main (main) where
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Concurrent.MVar (MVar, newMVar, readMVar, modifyMVar_)
-import Control.Exception (evaluate)
+import Control.Exception (SomeException, evaluate, try)
+import GhcdMcpHs (HsWorkspace (..), diagnoseHsText, hsHoleInfoAt, hsSccGroups, loadHsWorkspace, renderHsExpr, renderHsLoadError)
 import Data.IORef (IORef, newIORef, readIORef, modifyIORef')
-import Data.List (isInfixOf, isPrefixOf, sort)
+import Data.List (isInfixOf, isPrefixOf, nub, sort)
 import qualified Data.Map.Strict as Map
 import System.CPUTime (getCPUTime)
 import System.Directory (listDirectory)
@@ -109,6 +113,8 @@ main = do
   testRpc ctx
   testTransport ctx
   testDiagnostics ctx
+  testHsWorkspace ctx
+  testFuzzRpc ctx
   a <- readIORef (ctxAssertions ctx)
   f <- readIORef (ctxFailures ctx)
   notes <- readIORef (ctxNotes ctx)
@@ -191,16 +197,18 @@ testGate ctx = do
     Left (ImpureEdit rej) -> do
       check ctx (rejCategory rej == CatFileIO) "speculate blocked on IO"
       check ctx (rejSymbol rej == "readFile") "refusal names symbol"
-    _ -> check ctx False "speculate must refuse IO edit"
+    Left err -> check ctx False ("unexpected speculate error: " ++ show err)
+    Right _res -> check ctx False "speculate must refuse IO edit"
   -- Pre-approved foreign imports pass the gate but nothing else.
   r2 <- speculateTool store 0 [TextEdit fixturePath 3 3 ["def inc x = (+ x 1)", "sig cF :: Int", "def cF = 0 -- foreign import ccall ok"]] (RunProps True 1000)
   case r2 of
-    Right _ -> check ctx True "pre-approved foreign import passes"
+    Right _res -> check ctx True "pre-approved foreign import passes"
     Left err -> check ctx False ("foreign pre-approval failed: " ++ show err)
   r3 <- speculateTool store 0 [TextEdit fixturePath 3 3 ["def inc x = readFile x"]] (RunProps True 1000)
   case r3 of
     Left (ImpureEdit _) -> check ctx True "IO still blocked under pre-approval"
-    _ -> check ctx False "IO must stay blocked under pre-approval"
+    Left err -> check ctx False ("unexpected speculate error: " ++ show err)
+    Right _res -> check ctx False "IO must stay blocked under pre-approval"
   where
     isGate c (Left rej) = rejCategory rej == c
     isGate _ _ = False
@@ -247,7 +255,8 @@ testTools ctx = do
   r5 <- speculateTool store 9999 [TextEdit fixturePath 3 3 ["def inc x = 0"]] defaultRunProps
   case r5 of
     Left (UnknownBaseEpoch _) -> check ctx True "unknown base rejected"
-    _ -> check ctx False "unknown base must fail"
+    Left (ImpureEdit _) -> check ctx False "unknown base must fail"
+    Right _res -> check ctx False "unknown base must fail"
   -- get_decl_slice.
   msl <- getDeclSlice store 0 (symOf "quad") 4
   case msl of
@@ -284,8 +293,8 @@ testTools ctx = do
       let byId h = filter ((== h) . holeId) holes
       check ctx (length (byId "h0") == 2) "both holes indexed h0 per decl"
       case filter ((== "Int") . holeExpected) holes of
-        [_, _] -> check ctx True "hole expected types"
-        _ -> check ctx False "hole expected types must be Int"
+        [_h1, _h2] -> check ctx True "hole expected types"
+        _other -> check ctx False "hole expected types must be Int"
       let kHole = filter (\h -> not (null (holeSkolems h))) holes
       check ctx (length kHole == 1) "rigid skolem reported once"
       case kHole of
@@ -302,7 +311,8 @@ testTools ctx = do
   ihF <- inspectHoles store 0 (Just "Nope.hs")
   case ihF of
     Right [] -> check ctx True "empty file filter"
-    _ -> check ctx False "file filter must be empty"
+    Right _nonEmpty -> check ctx False "file filter must be empty"
+    Left _e -> check ctx False "file filter must be empty"
   ihE <- inspectHoles store 9999 Nothing
   check ctx (isLeftE ihE) "inspect unknown epoch is Left"
   -- fill_hole ACCEPTED.
@@ -357,7 +367,7 @@ testTools ctx = do
   check ctx (apM == Nothing) "unknown perf symbol is Nothing"
   -- commit_overlay.
   case eBody of
-    Just _ -> pure ()
+    Just _eBody -> pure ()
     Nothing -> pure ()
   ok <- commitOverlay store 0
   check ctx ok "commit base ok"
@@ -481,7 +491,7 @@ testConcurrency :: Ctx -> IO ()
 testConcurrency ctx = do
   store <- newFixtureStore
   -- Eight agents speculate concurrently on the shared store.
-  doneMVs :: [MVar (Either String ())] <- mapM (\_ -> newEmptyMVar) [1 .. 8 :: Int]
+  doneMVs :: [MVar (Either String ())] <- mapM (\_u -> newEmptyMVar) [1 .. 8 :: Int]
   resMV <- newMVar ([] :: [(EpochId, Int)])
   let agent i done = do
         r <- speculateTool store 0
@@ -507,7 +517,7 @@ testConcurrency ctx = do
       Nothing -> check ctx False "agent epoch readable") pairs
   -- Per-episode CAF registries: shared cell, isolated episodes.
   cafMV <- newMVar emptyCaf
-  wDones <- mapM (\_ -> newEmptyMVar) [1 .. 8 :: Int]
+  wDones <- mapM (\_u -> newEmptyMVar) [1 .. 8 :: Int]
   let writer i done = do
         modifyMVar_ cafMV (\c -> pure (cafWrite c (fromIntegral i) "shared" (toInteger i * 100)))
         putMVar done ()
@@ -537,7 +547,7 @@ testDiskZero ctx = do
     r <- speculateTool store 0
       [TextEdit fixturePath 3 3 ["def inc x = (+ x " ++ show (i :: Int) ++ ")"]] defaultRunProps
     case r of
-      Right _ -> pure ()
+      Right _res -> pure ()
       Left err -> check ctx False ("disk-zero speculate failed: " ++ show err)) [1 .. 25 :: Int]
   w1 <- storeDiskWrites store
   after <- listDirectory "/tmp"
@@ -569,7 +579,7 @@ testLatency ctx = do
             t1 <- getCPUTime
             pure (t1 - t0)
           Nothing -> pure (10 ^ (12 :: Int))
-      Left _ -> pure (10 ^ (12 :: Int))) [1 .. 21 :: Int]
+      Left _timeout -> pure (10 ^ (12 :: Int))) [1 .. 21 :: Int]
   let sorted = sort times
       median = case drop 10 sorted of
         (m : _) -> m
@@ -589,11 +599,14 @@ testRpc ctx = do
       getErr resp = case parseJson resp of
         Right (JObject kvs) -> case lookup "error" kvs of
           Just (JObject ekvs) -> lookup "code" ekvs
-          _ -> Nothing
-        _ -> Nothing
+          Just _nonObject -> Nothing
+          Nothing -> Nothing
+        Right _nonObject -> Nothing
+        Left _parseErr -> Nothing
       getResult resp = case parseJson resp of
         Right (JObject kvs) -> lookup "result" kvs
-        _ -> Nothing
+        Right _nonObject -> Nothing
+        Left _parseErr -> Nothing
   -- Parse error.
   r0 <- call "{oops"
   case r0 of
@@ -617,8 +630,10 @@ testRpc ctx = do
   case rS >>= getResult of
     Just (JObject kvs) -> case lookup "tools" kvs of
       Just (JArray ts) -> check ctx (length ts == 6) "six tools listed"
-      _ -> check ctx False "tools array present"
-    _ -> check ctx False "status responds"
+      Just _nonArray -> check ctx False "tools array present"
+      Nothing -> check ctx False "tools array present"
+    Just _nonObject -> check ctx False "status responds"
+    Nothing -> check ctx False "status responds"
   -- Full speculate roundtrip through the dispatcher.
   let symS = symIdToString (symOf "inc")
       req = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ghcd.speculate_patch\",\"params\":"
@@ -626,13 +641,18 @@ testRpc ctx = do
         ++ "\"replacement\":[\"def inc x = (+ x 9)\"]}]}}"
   r3 <- call req
   newEid <- case r3 >>= getResult of
-    Just (JObject kvs) -> case (lookup "epoch" kvs, lookup "verdicts" kvs) of
-      (Just (JNumber e), Just (JArray vs)) -> do
-        check ctx (e > 0) "rpc epoch fresh"
-        check ctx (length vs == 6) "rpc verdicts complete"
-        pure (epInt e)
-      _ -> check ctx False "speculate result shape" >> pure 0
-    _ -> check ctx False "speculate responds" >> pure 0
+    Just (JObject kvs) -> case lookup "epoch" kvs of
+      Just (JNumber e) -> case lookup "verdicts" kvs of
+        Just (JArray vs) -> do
+          check ctx (e > 0) "rpc epoch fresh"
+          check ctx (length vs == 6) "rpc verdicts complete"
+          pure (epInt e)
+        Just _nonArray -> check ctx False "speculate result shape" >> pure 0
+        Nothing -> check ctx False "speculate result shape" >> pure 0
+      Just _nonNumber -> check ctx False "speculate result shape" >> pure 0
+      Nothing -> check ctx False "speculate result shape" >> pure 0
+    Just _nonObject -> check ctx False "speculate responds" >> pure 0
+    Nothing -> check ctx False "speculate responds" >> pure 0
   -- Gate refusal carries -32010 + category data.
   let badReq = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ghcd.speculate_patch\",\"params\":"
         ++ "{\"base_epoch\":0,\"edits\":[{\"file\":\"F\",\"start_line\":3,\"end_line\":3,"
@@ -650,28 +670,34 @@ testRpc ctx = do
   rSl <- callM 6 "ghcd.get_decl_slice" ("{\"epoch\":0,\"symbol\":\"" ++ symS ++ "\",\"depth\":2}")
   case rSl >>= getResult of
     Just (JObject kvs) -> check ctx (lookup "name" kvs == Just (jStr "inc")) "rpc slice name"
-    _ -> check ctx False "slice responds"
+    Just _nonObject -> check ctx False "slice responds"
+    Nothing -> check ctx False "slice responds"
   rH <- callM 7 "ghcd.inspect_holes" "{\"epoch\":0}"
   case rH >>= getResult of
     Just (JArray hs) -> check ctx (length hs == 2) "rpc holes"
-    _ -> check ctx False "holes respond"
+    Just _nonArray -> check ctx False "holes respond"
+    Nothing -> check ctx False "holes respond"
   rF <- callM 8 "ghcd.fill_hole" "{\"epoch\":0,\"decl\":\"useHole\",\"hole\":\"h0\",\"candidate\":\"1\"}"
   case rF >>= getResult of
     Just (JObject kvs) -> check ctx (lookup "status" kvs == Just (jStr "accepted")) "rpc fill accepted"
-    _ -> check ctx False "fill responds"
+    Just _nonObject -> check ctx False "fill responds"
+    Nothing -> check ctx False "fill responds"
   rA <- callM 9 "ghcd.audit_perf_facts" ("{\"epoch\":0,\"symbol\":\"" ++ symS ++ "\"}")
   case rA >>= getResult of
     Just (JObject kvs) -> check ctx (lookup "tier" kvs == Just (jStr "$unboxed")) "rpc tier"
-    _ -> check ctx False "audit responds"
+    Just _nonObject -> check ctx False "audit responds"
+    Nothing -> check ctx False "audit responds"
   rE <- callM 10 "ghcd.check_equiv"
     ("{\"old_epoch\":0,\"new_epoch\":" ++ show newEid ++ ",\"symbol\":\"inc\",\"num_tests\":16,\"seed\":3}")
   case rE >>= getResult of
     Just (JObject kvs) -> check ctx (lookup "status" kvs == Just (jStr "diverged")) "rpc equiv diverged"
-    _ -> check ctx False "equiv responds"
+    Just _nonObject -> check ctx False "equiv responds"
+    Nothing -> check ctx False "equiv responds"
   rC <- callM 11 "ghcd.commit_overlay" ("{\"epoch\":" ++ show newEid ++ "}")
   case rC >>= getResult of
     Just (JObject kvs) -> check ctx (lookup "committed" kvs == Just (jBool True)) "rpc commit"
-    _ -> check ctx False "commit responds"
+    Just _nonObject -> check ctx False "commit responds"
+    Nothing -> check ctx False "commit responds"
   where
     epInt = fromInteger :: Integer -> EpochId
 
@@ -701,7 +727,8 @@ testTransport ctx = do
           resp <- timeout 10000000 (recvLine c)
           case resp of
             Just (Just s) -> check ctx ("\"tools\"" `isInfixOf` s) "tcp rpc roundtrip"
-            _ -> check ctx False "tcp response received"
+            Just Nothing -> check ctx False "tcp response received"
+            Nothing -> check ctx False "tcp response received"
           closeSock c
       closeSock ls
   -- UDS roundtrip with 0600 mode.
@@ -725,14 +752,15 @@ testTransport ctx = do
           resp <- timeout 10000000 (recvLine c)
           case resp of
             Just (Just s) -> check ctx ("\"live_branches\"" `isInfixOf` s) "uds rpc roundtrip"
-            _ -> check ctx False "uds response received"
+            Just Nothing -> check ctx False "uds response received"
+            Nothing -> check ctx False "uds response received"
           closeSock c
       closeSock uls
   where
     acceptLoop env ls = do
       c <- acceptConn ls
       case c of
-        Left _ -> pure ()
+        Left _acceptErr -> pure ()
         Right conn -> do
           mline <- recvLine conn
           case mline of
@@ -788,7 +816,8 @@ testDiagnostics ctx = do
   -- parseJsonl roundtrip + malformed line.
   case parseJsonl line1 of
     Right [v] -> check ctx (renderJson v ++ "\n" == line1) "jsonl parse roundtrip"
-    _ -> check ctx False "jsonl parses"
+    Right _other -> check ctx False "jsonl parses"
+    Left _e -> check ctx False "jsonl parses"
   check ctx (isLeftJ (parseJsonl "{bad\n")) "jsonl malformed rejected"
   -- Multi-record emission: one object per line, no timestamps.
   let d2 = diag { diagCode = GhcHoleFound, diagSeverity = SevWarning }
@@ -796,8 +825,9 @@ testDiagnostics ctx = do
   check ctx (length (lines multi) == 2) "two records two lines"
   check ctx (not ("timestamp" `isInfixOf` multi)) "no timestamps"
   case parseJsonl multi of
-    Right [_, _] -> check ctx True "multi parse"
-    _ -> check ctx False "multi parses"
+    Right [_m1, _m2] -> check ctx True "multi parse"
+    Right _other -> check ctx False "multi parses"
+    Left _e -> check ctx False "multi parses"
   where
     isLeftJ (Left _) = True
     isLeftJ _ = False
@@ -805,3 +835,359 @@ testDiagnostics ctx = do
     findPos k s = length (takeWhile (not . (k `isPrefixOf`)) (tailsOf s))
     tailsOf [] = [[]]
     tailsOf x@(_ : rest) = x : tailsOf rest
+
+-- ---------------------------------------------------------------------------
+-- Real .hs workspaces (real GHC 9.14 parsing over JSON-RPC 2.0)
+-- ---------------------------------------------------------------------------
+-- See Note [Real-Haskell workspace loading] in @GhcdMcpHs@: these tests
+-- load real Haskell modules through the real GHC 9.14 parser and query
+-- them — real declarations, type signatures, call-graph SCCs, typed
+-- holes @_@, and real @GHC.Types.Error@ diagnostics — alongside the
+-- synthetic @.ws@ fixtures.
+
+hsDemoPath :: FilePath
+hsDemoPath = "native-hs/ghcd-mcp/HsDemo.hs"
+
+hsHolesPath :: FilePath
+hsHolesPath = "native-hs/ghcd-mcp/HsHoles.hs"
+
+hsBrokenPath :: FilePath
+hsBrokenPath = "native-hs/ghcd-mcp/HsBroken.hs"
+
+-- | Build a single-file epoch from a real @.hs@ source text.
+hsEpoch :: FilePath -> String -> IO (Either String (MVar EpochStore))
+hsEpoch path text = do
+  ews <- loadHsWorkspace Nothing [(path, text)]
+  case ews of
+    Left err -> pure (Left (renderHsLoadError err))
+    Right ws -> do
+      store <- newStore
+      _ <- baseEpoch store [(path, lines text)] (hswDecls ws)
+      pure (Right store)
+
+testHsWorkspace :: Ctx -> IO ()
+testHsWorkspace ctx = do
+  demoText <- readFile hsDemoPath
+  holesText <- readFile hsHolesPath
+  brokenText <- readFile hsBrokenPath
+  -- Real declarations, signatures, parameters, and spans.
+  eDemo <- loadHsWorkspace Nothing [(hsDemoPath, demoText)]
+  case eDemo of
+    Left err -> check ctx False ("hs demo loads: " ++ renderHsLoadError err)
+    Right demo -> do
+      let recs = hswDecls demo
+          names = sort (map (declName . snd) recs)
+      check ctx (length recs == 6) "six real decls loaded"
+      check ctx (names == ["double", "inc", "isEven", "isOdd", "quad", "sign"]) "real decl names"
+      check ctx (all ((== hsDemoPath) . declFile . snd) recs) "real span files"
+      check ctx (all ((> 0) . spanStartLine . declSpan . snd) recs) "real span lines"
+      case [r | (_, r) <- recs, declName r == "inc"] of
+        [r] -> do
+          check ctx (declSig r == "Int -> Int") "real type signature"
+          check ctx (declParams r == ["x"]) "real parameters"
+          check ctx (declBody r == "(+ x 1)") "lowered body"
+          case parseExpr (declBody r) of
+            Left e -> check ctx False ("inc body parses: " ++ e)
+            Right e -> do
+              check ctx (renderHsExpr e == "(x + 1)") "Haskell rendering"
+              check ctx (parseExpr (renderHsExpr e) == Right e) "rendering re-parses"
+        _other -> check ctx False "inc loaded once"
+      case [r | (_, r) <- recs, declName r == "quad"] of
+        [r] -> check ctx (declBody r == "(double (double x))") "nested call body"
+        _other -> check ctx False "quad loaded once"
+      check ctx (length (nub (map (declHSem . snd) recs)) == 6) "distinct semantic hashes"
+  -- Call-graph SCCs from real free variables via slice edges.
+  eStore <- hsEpoch hsDemoPath demoText
+  case eStore of
+    Left err -> check ctx False ("hs epoch builds: " ++ err)
+    Right store -> do
+      eSlices <- mapM (\n -> fmap (\msl -> (n, maybe [] sliceCallees msl)) (getDeclSlice store 0 (symIdOf "hs" "HsDemo" n NsValue) 1))
+        ["inc", "double", "quad", "isEven", "isOdd", "sign"]
+      let sccs = hsSccGroups eSlices
+      check ctx (["isEven", "isOdd"] `elem` sccs) "mutual recursion SCC"
+      check ctx (["inc"] `elem` sccs) "inc singleton SCC"
+      check ctx (["quad"] `elem` sccs) "quad singleton SCC"
+  -- Typed holes: real spans, expected types, and over-the-wire queries.
+  eHoles <- hsEpoch hsHolesPath holesText
+  case eHoles of
+    Left err -> check ctx False ("hs holes load: " ++ err)
+    Right store -> do
+      ih <- inspectHoles store 0 Nothing
+      case ih of
+        Left e -> check ctx False ("hs inspect failed: " ++ e)
+        Right found -> do
+          check ctx (length found == 3) "three real holes"
+          check ctx (all ((== "Int") . holeExpected) found) "real hole expected types"
+          check ctx (all ((== "h0") . holeId) found) "holes indexed per decl"
+          check ctx (all (any ((== "x") . fst) . holeLocals) found) "real param in scope"
+      -- Hole spans are source-order exact (See Note [Real-Haskell
+      -- workspace loading] for the sentinel index mapping).
+      mu <- hsHoleInfoAt hsHolesPath holesText "useHole" 0
+      case mu of
+        Just (sp, inLet) -> do
+          check ctx (not inLet) "top-level hole flag"
+          check ctx (sp == Span hsHolesPath 7 17 7 18) "useHole span exact"
+        Nothing -> check ctx False "useHole span found"
+      mk <- hsHoleInfoAt hsHolesPath holesText "kHole" 0
+      case mk of
+        Just (sp, inLet) -> do
+          check ctx (not inLet) "kHole flag"
+          check ctx (sp == Span hsHolesPath 10 11 10 12) "kHole span exact"
+        Nothing -> check ctx False "kHole span found"
+      mw <- hsHoleInfoAt hsHolesPath holesText "whereHole" 0
+      case mw of
+        Just (sp, inLet) -> do
+          check ctx inLet "where hole flagged"
+          check ctx (sp == Span hsHolesPath 15 9 15 10) "where hole span exact"
+        Nothing -> check ctx False "whereHole span found"
+      -- fill_hole over the wire: accepted, rejected, and refused.
+      fa <- fillHole store 0 "useHole" "h0" "(+ x 1)"
+      case fa of
+        Right (FillAccepted _nh _sh) -> check ctx True "hs fill accepted"
+        Right (FillRejected _e _a _ss) -> check ctx False "hs fill must accept"
+        Left e -> check ctx False ("hs fill failed: " ++ e)
+      fr <- fillHole store 0 "useHole" "h0" "True"
+      case fr of
+        Right (FillRejected _e _a _ss) -> check ctx True "hs fill rejects ill-typed"
+        Right (FillAccepted _nh _sh) -> check ctx False "hs fill must reject"
+        Left e -> check ctx False ("hs fill reject failed: " ++ e)
+      fo <- fillHole store 0 "whereHole" "h0" "1"
+      case fo of
+        Left e -> check ctx ("where/let" `isInfixOf` e) "opaque fill refused"
+        Right _r -> check ctx False "opaque fill must refuse"
+      -- Real hole diagnostics carry expected types and skolem-free spans.
+      hdiags <- diagnoseHsText hsHolesPath holesText
+      let holeDiags = filter ((== GhcHoleFound) . diagCode) hdiags
+      check ctx (length holeDiags == 3) "three hole diagnostics"
+      check ctx (all ((== SevWarning) . diagSeverity) holeDiags) "hole severity"
+      check ctx (all ((== Just "Int") . diagExpected) holeDiags) "hole expected types"
+  -- Real GHC parse diagnostics on broken sources.
+  eBroken <- loadHsWorkspace Nothing [(hsBrokenPath, brokenText)]
+  case eBroken of
+    Left err -> check ctx ("parse error" `isInfixOf` renderHsLoadError err) "real parse message"
+    Right _ws -> check ctx False "broken source must not load"
+  bdiags <- diagnoseHsText hsBrokenPath brokenText
+  let perrs = filter ((== GhcParseError) . diagCode) bdiags
+  check ctx (not (null perrs)) "broken source has parse diagnostics"
+  check ctx (all ((== SevError) . diagSeverity) perrs) "parse severity"
+  check ctx (any ("parse error" `isInfixOf`) (map diagMessage perrs)) "GHC parse text"
+  check ctx (all ((== hsBrokenPath) . diagFile) perrs) "parse span file"
+  ddiags <- diagnoseHsText hsDemoPath demoText
+  check ctx (null (filter ((== GhcParseError) . diagCode) ddiags)) "clean source has no parse errors"
+  -- Real .hs modules queried over JSON-RPC 2.0.
+  eRpc <- hsEpoch hsDemoPath demoText
+  case eRpc of
+    Left err -> check ctx False ("hs rpc epoch: " ++ err)
+    Right store -> do
+      let env = RpcEnv store
+          call req = dispatch env req
+          getResult resp = case parseJson resp of
+            Right (JObject kvs) -> lookup "result" kvs
+            Right _nonObject -> Nothing
+            Left _parseErr -> Nothing
+          incS = symIdToString (symIdOf "hs" "HsDemo" "inc" NsValue)
+          quadS = symIdToString (symIdOf "hs" "HsDemo" "quad" NsValue)
+      rSt <- call "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"ghcd.status\",\"params\":{}}"
+      case rSt >>= getResult of
+        Just (JObject kvs) -> case lookup "tools" kvs of
+          Just (JArray ts) -> check ctx (length ts == 6) "hs rpc six tools"
+          Just _nonArray -> check ctx False "hs rpc tools array"
+          Nothing -> check ctx False "hs rpc tools array"
+        Just _nonObject -> check ctx False "hs rpc status"
+        Nothing -> check ctx False "hs rpc status"
+      rSl <- call ("{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"ghcd.get_decl_slice\",\"params\":{\"epoch\":0,\"symbol\":\"" ++ incS ++ "\",\"depth\":2}}")
+      case rSl >>= getResult of
+        Just (JObject kvs) -> do
+          check ctx (lookup "name" kvs == Just (jStr "inc")) "hs rpc slice name"
+          check ctx (lookup "signature" kvs == Just (jStr "Int -> Int")) "hs rpc real signature"
+        Just _nonObject -> check ctx False "hs rpc slice"
+        Nothing -> check ctx False "hs rpc slice"
+      rH <- call "{\"jsonrpc\":\"2.0\",\"id\":103,\"method\":\"ghcd.inspect_holes\",\"params\":{\"epoch\":0}}"
+      case rH >>= getResult of
+        Just (JArray hs) -> check ctx (null hs) "hs demo has no holes"
+        Just _nonArray -> check ctx False "hs rpc holes"
+        Nothing -> check ctx False "hs rpc holes"
+      rA <- call ("{\"jsonrpc\":\"2.0\",\"id\":104,\"method\":\"ghcd.audit_perf_facts\",\"params\":{\"epoch\":0,\"symbol\":\"" ++ incS ++ "\"}}")
+      case rA >>= getResult of
+        Just (JObject kvs) -> check ctx (lookup "demand" kvs == Just (jArr [jStr "Strict"])) "hs rpc real demand"
+        Just _nonObject -> check ctx False "hs rpc audit"
+        Nothing -> check ctx False "hs rpc audit"
+      let editReq rid el rep = "{\"jsonrpc\":\"2.0\",\"id\":" ++ show (rid :: Int) ++ ",\"method\":\"ghcd.speculate_patch\",\"params\":{\"base_epoch\":0,\"edits\":[{\"file\":\"" ++ hsDemoPath ++ "\",\"start_line\":" ++ show (el :: Int) ++ ",\"end_line\":" ++ show (el :: Int) ++ ",\"replacement\":[\"" ++ rep ++ "\"]}]}}"
+      rSp <- call (editReq 105 6 "inc x = x + 9")
+      case rSp >>= getResult of
+        Just (JObject kvs) -> case lookup "verdicts" kvs of
+          Just (JArray vs) -> do
+            check ctx (length vs == 6) "hs rpc verdicts complete"
+            check ctx ("sig_equal" `isInfixOf` renderJson (JArray vs)) "hs rpc sig equal"
+          Just _nonArray -> check ctx False "hs rpc verdicts"
+          Nothing -> check ctx False "hs rpc verdicts"
+        Just _nonObject -> check ctx False "hs rpc speculate"
+        Nothing -> check ctx False "hs rpc speculate"
+      rBr <- call (editReq 106 6 "inc x = (x +")
+      case rBr >>= getResult of
+        Just (JObject kvs) -> case lookup "verdicts" kvs of
+          Just (JArray vs) -> do
+            check ctx ("new_errors" `isInfixOf` renderJson (JArray vs)) "hs rpc broken verdict"
+            check ctx ("parse error" `isInfixOf` renderJson (JArray vs)) "hs rpc real GHC error"
+          Just _nonArray -> check ctx False "hs rpc broken verdicts"
+          Nothing -> check ctx False "hs rpc broken verdicts"
+        Just _nonObject -> check ctx False "hs rpc broken speculate"
+        Nothing -> check ctx False "hs rpc broken speculate"
+      rEq <- call ("{\"jsonrpc\":\"2.0\",\"id\":107,\"method\":\"ghcd.check_equiv\",\"params\":{\"old_epoch\":0,\"new_epoch\":0,\"symbol\":\"" ++ quadS ++ "\",\"num_tests\":16,\"seed\":3}}")
+      case rEq >>= getResult of
+        Just (JObject kvs) -> check ctx (lookup "status" kvs == Just (jStr "equivalent")) "hs rpc equiv same"
+        Just _nonObject -> check ctx False "hs rpc equiv"
+        Nothing -> check ctx False "hs rpc equiv"
+
+-- ---------------------------------------------------------------------------
+-- Deterministic corrupt-input fuzzing (INV-QUAL-003)
+-- ---------------------------------------------------------------------------
+-- INV-QUAL-007 defect-fix triad: this section is the regression guard for
+-- WO-P8 framing defects — every corrupt frame is a negative (-) case that
+-- must be refused with a known error code, while the cycling valid bases
+-- are the positive (+) cases that must keep parsing.
+-- See Note [JSON-RPC framing] in @GhcdMcpJsonRpc@: a fixed-seed LCG
+-- generates corrupt frames — truncations, bit flips, invalid UTF-8
+-- scalars, absurd @Content-Length@ headers, deep nesting, structural
+-- garbage — and every frame must answer cleanly: no crash, no exception,
+-- no hang, and either silence (notifications) or a well-formed envelope
+-- with a known error code (@-32700@ parse errors, @-32600@ invalid
+-- requests, method errors, or gate refusals).
+
+fuzzFrameCount :: Int
+fuzzFrameCount = 600
+
+fuzzSeed :: Integer
+fuzzSeed = 20261030
+
+-- | Infinite deterministic 64-bit LCG stream.
+lcgStream :: Integer -> [Integer]
+lcgStream s = s : lcgStream ((6364136223846793005 * s + 1442695040888963407) `mod` 18446744073709551616)
+
+-- | Deterministic corrupt frames over cycling valid bases.
+fuzzFrames :: Integer -> [String] -> [String]
+fuzzFrames seed bases = zipWith3 makeFrame (lcgStream seed) (cycle bases) [0 :: Int ..]
+  where
+    makeFrame s base i = case i `mod` 6 of
+      0 -> fuzzTruncate s base
+      1 -> fuzzFlip s base
+      2 -> fuzzUtf8 s base
+      3 -> fuzzHeader s base
+      4 -> fuzzNest s
+      _otherwise -> fuzzGarbage s
+
+-- | Cut the frame at a deterministic offset (possibly to empty).
+fuzzTruncate :: Integer -> String -> String
+fuzzTruncate s base =
+  take (fromInteger (s `mod` toInteger (length base + 1))) base
+
+-- | Replace one byte with a deterministic neighbor value.
+fuzzFlip :: Integer -> String -> String
+fuzzFlip s base
+  | null base = base
+  | otherwise =
+      let pos = fromInteger (s `mod` toInteger (length base))
+          delta = 1 + fromInteger ((s `div` 256) `mod` 255)
+          (pre, rest) = splitAt pos base
+      in case rest of
+        [] -> base
+        (c : post) -> pre ++ [toEnum ((fromEnum c + delta) `mod` 256)] ++ post
+
+-- | Splice an invalid UTF-8 scalar (lone surrogate, overlong, out of
+-- range, NUL) into the frame at a deterministic position.
+fuzzUtf8 :: Integer -> String -> String
+fuzzUtf8 s base =
+  let pos = fromInteger (s `mod` toInteger (length base + 1))
+      frag = pickFrag (fromInteger (s `div` 128) :: Int)
+      (pre, post) = splitAt pos base
+  in pre ++ frag ++ post
+  where
+    pickFrag i = case drop (i `mod` length utf8Frags) utf8Frags of
+      (f : _rest) -> f
+      [] -> ""
+    utf8Frags =
+      [ "\xD800", "\xDFFF", "\xDC00\xD800"
+      , "\xF4\x90\x80\x80", "\xC0\xAF", "\xE0\x80\x80"
+      , "\x00", "\xFE\xFF", "\x7F\x80", "\xED\xA0\x80"
+      ]
+
+-- | Prefix absurd @Content-Length@ headers (huge, negative, zero, or a
+-- full HTTP prelude): the framing ignores headers, so they must fail
+-- closed as @-32700@ parse errors, never honored.
+fuzzHeader :: Integer -> String -> String
+fuzzHeader s base = case s `mod` 4 of
+  0 -> "Content-Length: 99999999999999999999999\r\n\r\n" ++ base
+  1 -> "Content-Length: -5\n" ++ base
+  2 -> "Content-Length: 0\r\n\r\n"
+  3 -> "POST /mcp HTTP/1.1\r\nContent-Length: 12\r\n\r\n" ++ take 7 base
+  _otherwise -> base
+
+-- | Deeply nested (40-200) arrays, objects, or an unterminated spine.
+fuzzNest :: Integer -> String
+fuzzNest s =
+  let d = 40 + fromInteger ((s `div` 7) `mod` 5) * 40
+      atom = show (s `mod` 1000000)
+  in case s `mod` 3 of
+    0 -> "{\"jsonrpc\":\"2.0\",\"id\":" ++ atom ++ ",\"method\":\"ghcd.status\",\"params\":" ++ replicate d '[' ++ "1" ++ replicate d ']' ++ "}"
+    1 -> nestObj d atom
+    _otherwise -> replicate d '[' ++ atom
+  where
+    nestObj 0 a = a
+    nestObj n a = "{\"k" ++ show (n `mod` 10) ++ "\":" ++ nestObj (n - 1) a ++ "}"
+
+-- | Structural garbage: bracket soup, giant tokens, huge numbers.
+fuzzGarbage :: Integer -> String
+fuzzGarbage s = case s `mod` 10 of
+  0 -> replicate (1 + fromInteger (s `mod` 5000)) 'x'
+  1 -> "\"" ++ replicate (1 + fromInteger (s `mod` 5000)) 'y' ++ "\""
+  2 -> show (10 ^ (400 :: Int) + s)
+  _otherwise -> take len (drop start (cycle alphabet))
+  where
+    len = 1 + fromInteger (s `mod` 200)
+    start = fromInteger (s `mod` 50)
+    alphabet = "[]{}\":,0123456789 \t\nnulltruefals-"
+
+-- | A response is well-formed when it echoes @jsonrpc 2.0@ with exactly
+-- one of @result@ or a known error code.
+fuzzWellFormed :: String -> Bool
+fuzzWellFormed s = case parseJson s of
+  Right (JObject kvs) -> case (lookup "jsonrpc" kvs, lookup "result" kvs, lookup "error" kvs) of
+    (Just (JString v), Just _r, Nothing) -> v == "2.0"
+    (Just (JString v), Nothing, Just e) -> v == "2.0" && fuzzKnownError e
+    _otherwise -> False
+  Right _nonObject -> False
+  Left _parseErr -> False
+  where
+    fuzzKnownError e = case e of
+      JObject ekvs -> case lookup "code" ekvs of
+        Just (JNumber n) -> n `elem` [-32700, -32600, -32601, -32602, -32000, -32010]
+        Just _nonNumber -> False
+        Nothing -> False
+      _nonObject -> False
+
+-- | Run one corrupt frame: no crash, no exception, no hang, and a
+-- single-line well-formed answer or silence.
+runFuzzFrame :: Ctx -> RpcEnv -> String -> IO ()
+runFuzzFrame ctx env frame = do
+  r <- try (timeout 10000000 (dispatch env frame)) :: IO (Either SomeException (Maybe (Maybe String)))
+  case r of
+    Left _ex -> check ctx False "fuzz frame raised"
+    Right Nothing -> check ctx False "fuzz frame hung"
+    Right (Just Nothing) -> check ctx True "fuzz notification silent"
+    Right (Just (Just s)) -> do
+      check ctx (fuzzWellFormed s) "fuzz response well-formed"
+      check ctx (not ('\n' `elem` s)) "fuzz response single-line"
+
+testFuzzRpc :: Ctx -> IO ()
+testFuzzRpc ctx = do
+  store <- newFixtureStore
+  let env = RpcEnv store
+      incS = symIdToString (symOf "inc")
+      bases =
+        [ "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ghcd.status\",\"params\":{}}"
+        , "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ghcd.get_decl_slice\",\"params\":{\"epoch\":0,\"symbol\":\"" ++ incS ++ "\",\"depth\":2}}"
+        , "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ghcd.speculate_patch\",\"params\":{\"base_epoch\":0,\"edits\":[{\"file\":\"F\",\"start_line\":3,\"end_line\":3,\"replacement\":[\"def inc x = (+ x 1)\"]}]}}"
+        , "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ghcd.inspect_holes\",\"params\":{\"epoch\":0}}"
+        , "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"ghcd.no_such_method\",\"params\":{}}"
+        ]
+  mapM_ (runFuzzFrame ctx env) (take fuzzFrameCount (fuzzFrames fuzzSeed bases))

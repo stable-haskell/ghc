@@ -12,6 +12,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO)
+import Data.List (isSuffixOf, partition)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import System.Environment (getArgs)
@@ -21,6 +22,7 @@ import System.Posix.Files (setFileMode, unionFileModes, ownerReadMode, ownerWrit
 import GhcDiagnosticsJson
 import GhcdMcpCore
 import GhcdMcpEpoch
+import GhcdMcpHs (HsWorkspace (..), diagnoseHsText, loadHsWorkspace, renderHsLoadError)
 import GhcdMcpJsonRpc (RpcEnv (..), dispatch)
 import GhcdMcpTools (collectHoles, parseWorkspaceFile, toolNames)
 import GhcdMcpTransport
@@ -33,10 +35,10 @@ main = do
     ("--stdio" : rest) -> serveStdio (seedsOf rest)
     ("--listen" : portS : rest) -> case reads portS of
       [(p, "")] -> serveTcp p (seedsOf rest)
-      _ -> die ("bad port: " ++ portS)
+      _nonPort -> die ("bad port: " ++ portS)
     ("--uds" : path : rest) -> serveUds path (seedsOf rest)
     ("--diagnostics-json" : file : _) -> emitDiagnostics file
-    _ -> die ("usage: ghcd-mcp (--stdio|--listen PORT|--uds PATH) [--seed FILE]... | --diagnostics-json FILE\ntools: " ++ unwords toolNames)
+    _usage -> die ("usage: ghcd-mcp (--stdio|--listen PORT|--uds PATH) [--seed FILE]... | --diagnostics-json FILE\ntools: " ++ unwords toolNames)
   where
     seedsOf xs = [f | ("--seed", f) <- pairs xs]
     pairs (a : b : rest) = (a, b) : pairs rest
@@ -45,15 +47,25 @@ main = do
 
 -- | Install seed files as committed base epoch 0. Parsing is pure and
 -- in-memory; no disk writes occur (the seed reads are the operator's own
--- inputs, not speculation output).
+-- inputs, not speculation output). Real @.hs@ seeds load through the
+-- real GHC parser (See Note [Real-Haskell workspace loading]) with
+-- @H_sem@ seeded from the @.ws@ records; @.ws@ seeds parse exactly as
+-- before.
 initStore :: [FilePath] -> IO RpcEnv
 initStore seeds = do
   store <- newStore
-  files <- mapM (\f -> fmap (\t -> (f, lines t)) (readFile f)) seeds
-  let step :: Map SymId DeclRecord -> (FilePath, [String]) -> Map SymId DeclRecord
-      step m (p, ls) =
-        foldl (\acc (k, v) -> Map.insert k v acc) m (parseWorkspaceFile (WorkspaceFile p ls) m)
-      m0 = foldl step Map.empty files
+  texts <- mapM (\f -> fmap (\t -> (f, t)) (readFile f)) seeds
+  let files = [(f, lines t) | (f, t) <- texts]
+      (hsTexts, wsTexts) = partition (\(f, _t) -> ".hs" `isSuffixOf` f) texts
+      step :: Map SymId DeclRecord -> (FilePath, String) -> Map SymId DeclRecord
+      step m (p, t) =
+        foldl (\acc (k, v) -> Map.insert k v acc) m (parseWorkspaceFile (WorkspaceFile p (lines t)) m)
+      mWs = foldl step Map.empty wsTexts
+  eHs <- loadHsWorkspace Nothing hsTexts
+  mHs <- case eHs of
+    Left err -> putStrLn ("seed " ++ renderHsLoadError err) >> exitFailure
+    Right ws -> pure (Map.fromList (hswDecls ws))
+  let m0 = Map.union mWs mHs
   _ <- baseEpoch store files (Map.toList m0)
   pure (RpcEnv store)
 
@@ -100,7 +112,7 @@ serveTcp port seeds = do
       let loop = do
             c <- acceptConn ls
             case c of
-              Left _ -> loop
+              Left _acceptErr -> loop
               Right conn -> forkIO (serveConn env conn) >> loop
       loop
 
@@ -116,7 +128,7 @@ serveUds path seeds = do
       let loop = do
             c <- acceptConn ls
             case c of
-              Left _ -> loop
+              Left _acceptErr -> loop
               Right conn -> forkIO (serveConn env conn) >> loop
       loop
 
@@ -125,10 +137,17 @@ serveUds path seeds = do
 -- ---------------------------------------------------------------------------
 
 -- | Diagnose a workspace-format file and print deterministic JSONL.
+-- | Batch-diagnose one file: real @.hs@ files go through the real GHC
+-- parser (See Note [Real-Haskell workspace loading]), @.ws@ files
+-- through the miniature checker below.
 emitDiagnostics :: FilePath -> IO ()
 emitDiagnostics file = do
   text <- readFile file
-  putStr (renderJsonl (diagnoseFile file (lines text)))
+  if ".hs" `isSuffixOf` file
+    then do
+      diags <- diagnoseHsText file text
+      putStr (renderJsonl diags)
+    else putStr (renderJsonl (diagnoseFile file (lines text)))
 
 diagnoseFile :: FilePath -> [String] -> [Diagnostic]
 diagnoseFile file ls = concatMap (diagnosePair sigs topTypes) defs
@@ -139,10 +158,10 @@ diagnoseFile file ls = concatMap (diagnosePair sigs topTypes) defs
     topTypes = [(n, parseSig s) | (n, (_, s)) <- sigs]
     parseSigLine l = case words l of
       ("sig" : name : "::" : rest) -> ("sig", name, unwords rest)
-      _ -> ("", "", "")
+      _nonSig -> ("", "", "")
     isDefLine l = case words l of
-      ("def" : _ : _) -> True
-      _ -> False
+      ("def" : _name : _rest) -> True
+      _nonDef -> False
     diagnosePair sigList tenv (ln, l) = case words l of
       ("def" : name : rest) ->
         let (params, bodyStr) = splitDef rest
@@ -185,10 +204,10 @@ diagnoseFile file ls = concatMap (diagnosePair sigs topTypes) defs
                      Right ()
                        | null holes -> gateDiags name defSp bodyStr
                        | otherwise -> map (holeDiag name defSp sigStr) holes ++ gateDiags name defSp bodyStr
-      _ -> []
+      _nonDef -> []
     splitDef toks = case break (== "=") toks of
       (params, "=" : bodyToks) -> (params, unwords bodyToks)
-      (params, _) -> (params, "")
+      (params, _noBody) -> (params, "")
     splitTop (TFun a r) = let (as, res) = splitTop r in (a : as, res)
     splitTop t = ([], t)
     holeDiag name defSp sigStr (i, want, _) =
@@ -207,20 +226,3 @@ diagnoseFile file ls = concatMap (diagnosePair sigs topTypes) defs
             [FixEdit file defSp ("-- blocked: " ++ show (rejCategory rej)) 0]
         ]
       Right () -> []
-    sigVarSpan sigText sp var =
-      case findIdx sigText of
-        Just c -> sp { spanStartCol = c, spanEndCol = c + length var }
-        Nothing -> sp
-      where
-        findIdx = go 1
-        go _ [] = Nothing
-        go c s@(x : rest)
-          | var `isPrefixOf'` s && boundary (drop (length var) s) = Just c
-          | otherwise = go (c + 1) rest
-          where
-            _ = x
-            boundary [] = True
-            boundary (y : _) = y `elem` " ->(),"
-        isPrefixOf' [] _ = True
-        isPrefixOf' _ [] = False
-        isPrefixOf' (a : as) (b : bs) = a == b && isPrefixOf' as bs

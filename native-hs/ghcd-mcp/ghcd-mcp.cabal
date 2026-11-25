@@ -23,6 +23,12 @@ build-type:         Simple
 
 common warnings
   ghc-options:      -O1 -Wall -Werror
+    -Wcompat
+    -Wincomplete-uni-patterns
+    -Wincomplete-record-updates
+    -Widentities
+    -Wredundant-constraints
+    -Wmissing-export-lists
   default-language: GHC2021
 
 library

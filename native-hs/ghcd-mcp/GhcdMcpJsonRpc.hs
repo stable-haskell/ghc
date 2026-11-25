@@ -7,6 +7,19 @@
 -- dispatcher. Error codes follow JSON-RPC 2.0 (-32700/-32600/-32601/
 -- -32602) with server errors -32000 (unknown epoch/decl) and -32010
 -- (fail-closed impurity-gate refusal, carrying span/category/symbol).
+--
+-- Note [JSON-RPC framing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Every transport speaks newline-delimited JSON-RPC 2.0: one object per
+-- line, a response (or nothing, for notifications) per line. There is no
+-- @Content-Length@ framing — header-looking bytes are payload and fail
+-- closed as @-32700@ parse errors (see the corrupt-input fuzzer in
+-- @GhcdMcpCheck@). Haskell 'String's carry the decoded characters, so
+-- lone surrogates, noncharacters, and out-of-range scalars are ordinary
+-- characters here: the parser either accepts them or rejects them
+-- loudly, and the printer escapes every non-ASCII character — the layer
+-- can neither crash nor emit invalid JSON, whatever bytes the transport
+-- hands it (see 'GhcdMcpTransport.recvLine').
 module GhcdMcpJsonRpc
   ( dispatch
   , dispatchOne
@@ -15,6 +28,7 @@ module GhcdMcpJsonRpc
   ) where
 
 import Control.Concurrent.MVar (MVar)
+import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import GhcdMcpEpoch
 import GhcdMcpJson
@@ -33,7 +47,7 @@ data RpcEnv = RpcEnv
 readDec :: String -> Maybe Integer
 readDec s = case reads s of
   [(n, "")] -> Just n
-  _ -> Nothing
+  _nonNumber -> Nothing
 
 ep :: Integer -> EpochId
 ep = fromInteger
@@ -53,9 +67,11 @@ symIdFromString s = case reverse (splitDot s) of
         in case (u, m) of
           (Just uu, Just mm) ->
             Just (SymId (fromInteger uu) (fromInteger (mm `mod` 4294967291)) (toNs (fromInteger n)) (fromInteger o))
-          _ -> Nothing
-      _ -> Nothing
-  _ -> Nothing
+          (Nothing, _mod) -> Nothing
+          (Just _unit, Nothing) -> Nothing
+      (Just _o, Nothing, _rest) -> Nothing
+      (Nothing, _ns, _rest) -> Nothing
+  _malformed -> Nothing
   where
     splitDot [] = [[]]
     splitDot ('.' : rest) = [] : splitDot rest
@@ -79,8 +95,13 @@ dispatchOne env req = case req of
       case mid of
         Nothing -> pure Nothing
         Just i -> pure (Just (envelope i res))
-    _ -> pure (mkErr JNull (-32600) "invalid request: missing method" Nothing)
-  _ -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
+    Just _nonString -> pure (mkErr JNull (-32600) "invalid request: missing method" Nothing)
+    Nothing -> pure (mkErr JNull (-32600) "invalid request: missing method" Nothing)
+  JArray _xs -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
+  JString _s -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
+  JNumber _n -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
+  JBool _b -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
+  JNull -> pure (mkErr JNull (-32600) "invalid request: not an object" Nothing)
 
 envelope :: JVal -> Either (Integer, String, Maybe JVal) JVal -> JVal
 envelope i res = case res of
@@ -117,19 +138,21 @@ callMethod env m params = case m of
   "ghcd.check_equiv" -> doEquiv env params
   "ghcd.commit_overlay" -> doCommit env params
   "ghcd.status" -> doStatus env
-  _ -> pure (Left (-32601, "method not found: " ++ m, Nothing))
+  _unknown -> pure (Left (-32601, "method not found: " ++ m, Nothing))
 
 getNum :: String -> JVal -> Maybe Integer
 getNum k (JObject kvs) = case lookup k kvs of
   Just (JNumber n) -> Just n
-  _ -> Nothing
-getNum _ _ = Nothing
+  Just _nonNumber -> Nothing
+  Nothing -> Nothing
+getNum _k _nonObject = Nothing
 
 getStr :: String -> JVal -> Maybe String
 getStr k (JObject kvs) = case lookup k kvs of
   Just (JString s) -> Just s
-  _ -> Nothing
-getStr _ _ = Nothing
+  Just _nonString -> Nothing
+  Nothing -> Nothing
+getStr _k _nonObject = Nothing
 
 doSpeculate :: RpcEnv -> JVal -> IO RpcResult
 doSpeculate env params = case (getNum "base_epoch" params, lookupField "edits" params) of
@@ -152,17 +175,19 @@ doSpeculate env params = case (getNum "base_epoch" params, lookupField "edits" p
             [ ("epoch", jNum (toInteger eid))
             , ("verdicts", jArr (map verdictJson verdicts))
             ]))
-  _ -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
+  (Just _base, Just _nonArray) -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
+  (Just _base, Nothing) -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
+  (Nothing, _edits) -> pure (Left (-32602, "speculate_patch needs base_epoch + edits", Nothing))
   where
     parseEdit (JObject kvs) = do
-      f <- case lookup "file" kvs of Just (JString s) -> Just s; _ -> Nothing
-      sl <- case lookup "start_line" kvs of Just (JNumber n) -> Just (fromInteger n); _ -> Nothing
-      el <- case lookup "end_line" kvs of Just (JNumber n) -> Just (fromInteger n); _ -> Nothing
+      f <- case lookup "file" kvs of Just (JString s) -> Just s; _other -> Nothing
+      sl <- case lookup "start_line" kvs of Just (JNumber n) -> Just (fromInteger n); _other -> Nothing
+      el <- case lookup "end_line" kvs of Just (JNumber n) -> Just (fromInteger n); _other -> Nothing
       rep <- case lookup "replacement" kvs of
-        Just (JArray ls) -> mapM (\x -> case x of JString s -> Just s; _ -> Nothing) ls
-        _ -> Nothing
+        Just (JArray ls) -> mapM (\x -> case x of JString s -> Just s; _other -> Nothing) ls
+        _other -> Nothing
       Just (TextEdit f sl el rep)
-    parseEdit _ = Nothing
+    parseEdit _nonObject = Nothing
     verdictJson v = case v of
       VerdictSigEqual s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "sig_equal")]
       VerdictSigChanged s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "sig_changed")]
@@ -170,8 +195,9 @@ doSpeculate env params = case (getNum "base_epoch" params, lookupField "edits" p
       VerdictNewDecl s -> jObj [("decl", jStr (symIdToString s)), ("verdict", jStr "new_decl")]
 
 doSlice :: RpcEnv -> JVal -> IO RpcResult
-doSlice env params = case (getStr "symbol" params, getNum "depth" params) of
-  (Just symS, _) ->
+doSlice env params = case getStr "symbol" params of
+  Nothing -> pure (Left (-32602, "get_decl_slice needs symbol", Nothing))
+  Just symS ->
     case symIdFromString symS of
       Nothing -> pure (Left (-32602, "unparseable symbol: " ++ symS, Nothing))
       Just sym -> do
@@ -181,7 +207,6 @@ doSlice env params = case (getStr "symbol" params, getNum "depth" params) of
         case r of
           Nothing -> pure (srvErr "unknown epoch or symbol")
           Just sl -> pure (Right (renderSlice sl))
-  _ -> pure (Left (-32602, "get_decl_slice needs symbol", Nothing))
 
 doInspect :: RpcEnv -> JVal -> IO RpcResult
 doInspect env params = do
@@ -218,7 +243,10 @@ doFill env params = case (getNum "epoch" params, getStr "decl" params, getStr "h
         , ("actual", jStr actT)
         , ("skolem_spans", jArr (map (jStr . spanToString) spans))
         ]))
-  _ -> pure (Left (-32602, "fill_hole needs epoch/decl/hole/candidate", Nothing))
+  (Nothing, _decl, _hole, _cand) -> pure (Left (-32602, "fill_hole needs epoch/decl/hole/candidate", Nothing))
+  (Just _e, Nothing, _hole, _cand) -> pure (Left (-32602, "fill_hole needs epoch/decl/hole/candidate", Nothing))
+  (Just _e, Just _decl, Nothing, _cand) -> pure (Left (-32602, "fill_hole needs epoch/decl/hole/candidate", Nothing))
+  (Just _e, Just _decl, Just _hole, Nothing) -> pure (Left (-32602, "fill_hole needs epoch/decl/hole/candidate", Nothing))
 
 doAudit :: RpcEnv -> JVal -> IO RpcResult
 doAudit env params = case (getNum "epoch" params, getStr "symbol" params) of
@@ -237,28 +265,52 @@ doAudit env params = case (getNum "epoch" params, getStr "symbol" params) of
           , ("alloc_bytes_per_call", jNum (pfAllocBytes pf))
           , ("space_leak", maybe jNull (\(p, c) -> jObj [("producer", jStr (spanToString p)), ("consumer", jStr (spanToString c))]) (pfLeak pf))
           ]))
-  _ -> pure (Left (-32602, "audit_perf_facts needs epoch/symbol", Nothing))
+  (Nothing, _sym) -> pure (Left (-32602, "audit_perf_facts needs epoch/symbol", Nothing))
+  (Just _e, Nothing) -> pure (Left (-32602, "audit_perf_facts needs epoch/symbol", Nothing))
 
 doEquiv :: RpcEnv -> JVal -> IO RpcResult
 doEquiv env params = case (getNum "old_epoch" params, getNum "new_epoch" params, getStr "symbol" params) of
   (Just o, Just n, Just sym) -> do
     let tests = maybe 100 fromInteger (getNum "num_tests" params)
         seed64 = maybe 42 fromInteger (getNum "seed" params) :: Word64
-    r <- checkEquiv (rpcStore env) (ep o) (ep n) sym tests seed64
-    case r of
-      Left err -> pure (srvErr err)
-      Right (EquivEquivalent delta) -> pure (Right (jObj
-        [ ("status", jStr "equivalent")
-        , ("allocation_delta_bytes", jNum delta)
-        ]))
-      Right (EquivDiverged inp x y sp) -> pure (Right (jObj
-        [ ("status", jStr "diverged")
-        , ("input", jArr (map (jNum . toInteger) inp))
-        , ("old_output", jNum (toInteger x))
-        , ("new_output", jNum (toInteger y))
-        , ("span", jStr (spanToString sp))
-        ]))
-  _ -> pure (Left (-32602, "check_equiv needs old_epoch/new_epoch/symbol", Nothing))
+    mname <- resolveDeclName (rpcStore env) (ep o) sym
+    case mname of
+      Nothing -> pure (srvErr "unknown declaration")
+      Just name -> do
+        r <- checkEquiv (rpcStore env) (ep o) (ep n) name tests seed64
+        case r of
+          Left err -> pure (srvErr err)
+          Right (EquivEquivalent delta) -> pure (Right (jObj
+            [ ("status", jStr "equivalent")
+            , ("allocation_delta_bytes", jNum delta)
+            ]))
+          Right (EquivDiverged inp x y sp) -> pure (Right (jObj
+            [ ("status", jStr "diverged")
+            , ("input", jArr (map (jNum . toInteger) inp))
+            , ("old_output", jNum (toInteger x))
+            , ("new_output", jNum (toInteger y))
+            , ("span", jStr (spanToString sp))
+            ]))
+  (Nothing, _new, _sym) -> pure (Left (-32602, "check_equiv needs old_epoch/new_epoch/symbol", Nothing))
+  (Just _old, Nothing, _sym) -> pure (Left (-32602, "check_equiv needs old_epoch/new_epoch/symbol", Nothing))
+  (Just _old, Just _new, Nothing) -> pure (Left (-32602, "check_equiv needs old_epoch/new_epoch/symbol", Nothing))
+
+-- | Resolve a @check_equiv@ symbol to the declaration name 'checkEquiv'
+-- matches on. Plain names keep working (as in the miniature-language
+-- tests); 'SymId' strings resolve through the epoch like every other
+-- tool's @symbol@ parameter.
+resolveDeclName :: MVar EpochStore -> EpochId -> String -> IO (Maybe String)
+resolveDeclName mv eid sym = do
+  mep <- lookupEpoch mv eid
+  pure (mep >>= go . Map.elems . epDecls)
+  where
+    go decls = case filter ((== sym) . declName) decls of
+      (d : _) -> Just (declName d)
+      [] -> case symIdFromString sym of
+        Nothing -> Nothing
+        Just sid -> case filter ((== sid) . declSym) decls of
+          (d : _) -> Just (declName d)
+          [] -> Nothing
 
 doCommit :: RpcEnv -> JVal -> IO RpcResult
 doCommit env params = case getNum "epoch" params of
@@ -280,7 +332,7 @@ doStatus env = do
 -- | Total request dispatcher over one newline-delimited frame.
 dispatch :: RpcEnv -> String -> IO (Maybe String)
 dispatch env frame = case parseJson frame of
-  Left _ -> pure (renderErr JNull (-32700) "parse error" Nothing)
+  Left _parseErr -> pure (renderErr JNull (-32700) "parse error" Nothing)
   Right req -> do
     r <- dispatchOne env req
     pure (fmap renderJson r)

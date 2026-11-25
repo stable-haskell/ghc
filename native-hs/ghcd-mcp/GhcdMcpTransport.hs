@@ -9,6 +9,11 @@
 -- (@INADDR_LOOPBACK@ is the only address this module can express — the
 -- bind path takes a port, never an address); UDS paths are unlinked
 -- before bind and chmod'ed @0600@ by the server entry point.
+--
+-- Framing is newline-delimited JSON-RPC 2.0 on every transport (see
+-- Note [JSON-RPC framing]): 'recvLine' hands the JSON layer bytes
+-- 1:1 (@Word8@ to 'Char'), so invalid UTF-8 can never crash this layer
+-- — it only shapes the characters the parser sees.
 module GhcdMcpTransport
   ( FdSock (..)
   , bindTcpLoopback
