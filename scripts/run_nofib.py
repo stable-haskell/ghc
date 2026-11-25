@@ -2027,6 +2027,7 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
                     "-Dghcjvm.loader.",
                     "-Dghcjvm.aot=",
                     "-Dghcjvm.fastRuntime=",
+                    "-Dghcjvm.lazySpillWindow=",
                 )
             )
         ):
