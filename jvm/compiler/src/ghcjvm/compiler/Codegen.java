@@ -1213,6 +1213,15 @@ final class Codegen {
   private final PlanBridge.Selected planSel;
   private final PlanCollectionBridge.Selected collectionSel;
   private final FrameBridge.Selected frameSel;
+  /**
+   * Wave 41 (iso-w41-01): per-compilation immutable stingy selector-peek
+   * flag (default from {@link #stingySelectorPeekEnabled()}). When {@code
+   * false} every selector-thunk {@code let} site emits the exact legacy
+   * {@code Thunk.selector} allocation (bit-for-bit identical classfiles);
+   * when {@code true} eligible sites emit the allocation-site peek (see
+   * Note [Stingy Allocation-Site Selector Peeking]).
+   */
+  final boolean stingySelectorPeek;
   private final Map<PlanBridge.Selected, Ident> usedCollection = new LinkedHashMap<>();
   private final Set<PlanBridge.Selected> replayedCollection = new LinkedHashSet<>();
   /** The substitution actually emitted (at most one per module). */
@@ -1655,9 +1664,21 @@ final class Codegen {
     this(admission, doc, verdicts, workerSub, planSel, collectionSel, null);
   }
 
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts, boolean stingySelectorPeek) {
+    this(admission, doc, verdicts, null, null, null, null, stingySelectorPeek);
+  }
+
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
       WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
       PlanCollectionBridge.Selected collectionSel, FrameBridge.Selected frameSel) {
+    this(admission, doc, verdicts, workerSub, planSel, collectionSel, frameSel,
+        stingySelectorPeekEnabled());
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
+      WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
+      PlanCollectionBridge.Selected collectionSel, FrameBridge.Selected frameSel,
+      boolean stingySelectorPeek) {
     // F1: shared SrcLoc file strings are never normalized in place. The
     // rewrite below replaces shared file positions with dedicated
     // synthetic bindings (originals untouched) and is a no-op when every
@@ -1675,6 +1696,7 @@ final class Codegen {
     this.planSel = planSel;
     this.collectionSel = collectionSel;
     this.frameSel = frameSel;
+    this.stingySelectorPeek = stingySelectorPeek;
     // Wave 26B: outline cold/heavy switch arms of mega-cases into fresh
     // module-local functions (compact dispatch, one method per arm). Runs
     // before entry labels/purity/emission so every pass sees the lifted
@@ -5214,6 +5236,129 @@ final class Codegen {
    */
   static boolean selectorThunkEnabled() {
     return SelectorThunkLowering.enabled();
+  }
+
+  /**
+   * Wave 41 (iso-w41-01) stingy selector-peek gate: {@code
+   * -Dghcjvm.codegen.stingySelectorPeek} (default {@code false} until the
+   * A/B proves it out; per-compilation immutable {@link #stingySelectorPeek}
+   * field below, never a mutable static). Generated code never names this
+   * property (same discipline as {@link #noPureRecSpeculation}).
+   *
+   * <p>See Note [Stingy Allocation-Site Selector Peeking].
+   */
+  static final String STINGY_SELECTOR_PEEK_PROPERTY = "ghcjvm.codegen.stingySelectorPeek";
+
+  static boolean stingySelectorPeekEnabled() {
+    return Boolean.parseBoolean(System.getProperty(STINGY_SELECTOR_PEEK_PROPERTY, "false"));
+  }
+
+  /*
+   * Note [Stingy Allocation-Site Selector Peeking]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Wave 41 iso-w41-01: at selector-thunk `let` sites
+   * (`let s = case t of C x_0 ... -> x_i`, matched by
+   * `SelectorThunkLowering`) with per-compilation `stingySelectorPeek`
+   * enabled, emit an allocation-site `instanceof` fast path instead of
+   * unconditionally allocating a `Thunk.Selector`:
+   *
+   *   Object u = Thunk.unwrapIfCon(t)   // C2-inlined, read-only L1 acquire
+   *   // Single-constructor tycons (tyConArity == 1):
+   *   //   u instanceof Con.<Shape> c -> s = c.r<k>, else LAZY_ALLOC
+   *   // Multi-constructor sums (partial record selectors, tyConArity > 1):
+   *   //   the shape alone cannot identify the constructor (e.g.
+   *   //   `A x y | B x y` share `Con.R2`), so the Con Info (exact DataCon
+   *   //   identity) is compared as well:
+   *   //   (u instanceof Con.<Shape> c) && (c.info == expectedConInfo).
+   *
+   * LAZY_ALLOC for a proven-exhaustive single-constructor 1-alt selector is
+   * the legacy `Thunk.selector` allocation (identical to flag-off).
+   * LAZY_ALLOC for a multi-constructor selector is the standard general lazy
+   * thunk (`emitLazyThunkAlloc`, e.g. `Thunk.ofRef1`): NEVER
+   * `Thunk.Selector` (which assumes single-constructor projection and faults
+   * on fieldIndex >= refCount), NEVER throwing at let-allocation time, NEVER
+   * entering/forcing. A wrong-constructor `Con` or an unevaluated `t`
+   * therefore allocates lazily and raises (inexhaustive-case fault) only if
+   * `s` is later forced, so `let y = selB (A 1 2) in 42` evaluates to 42
+   * (C-01), while forcing `y` raises on demand. No `ThunkUpdate` frame is
+   * pushed at a `let` site, and `p.slot()` is removed from `m.knownWhnf` at
+   * the DONE merge (C-02): the projected field `c.r_k` may itself still be
+   * an unevaluated `Thunk`.
+   *
+   * Classifier bugs fail closed to the legacy allocation, never a
+   * miscompile: missing descriptors, unknown tycon arity, void lanes, wide
+   * (`ConN`) shapes, and field-lane mismatches all decline the peek (see
+   * `classifyStingySelector`). The JstgOpt `stingy-selector-peek` pass runs
+   * the same classifier for A/B stats; emission revalidates independently.
+   * See Note [Stingy Allocation-Site Selector Peeking] in JstgOpt.
+   */
+
+  /**
+   * Wave 41 (iso-w41-01) eligibility verdict for one selector-thunk `let`
+   * site. See Note [Stingy Allocation-Site Selector Peeking].
+   */
+  record StingySelectorSite(boolean eligible, boolean singleCon, Con.Shape shape, String conKey,
+      int fieldRefIndex, String targetKey, String decline) {
+    static StingySelectorSite ineligible(String decline) {
+      return new StingySelectorSite(false, false, null, null, -1, null, decline);
+    }
+  }
+
+  /**
+   * Wave 41 (iso-w41-01): classify one `let` bind for the stingy selector
+   * peek. The bind must first match {@link SelectorThunkLowering}; the
+   * constructor descriptor must then supply countable word/ref lanes over a
+   * non-wide shape, the projected ref lane must be in range, and the tycon
+   * entry must resolve the constructor arity. Any surprise declines the
+   * peek (the legacy allocation is always sound). See Note [Stingy
+   * Allocation-Site Selector Peeking].
+   */
+  static StingySelectorSite classifyStingySelector(Doc doc, Bind bind) {
+    java.util.Optional<SelectorThunkLowering.Spec> spec =
+        SelectorThunkLowering.match(bind, doc.constructors());
+    if (spec.isEmpty()) {
+      return StingySelectorSite.ineligible("no-selector-shape");
+    }
+    String conKey = spec.get().conKey();
+    if (conKey == null) {
+      return StingySelectorSite.ineligible("no-con-key");
+    }
+    Constructor desc = doc.constructors().get(conKey);
+    if (desc == null || desc.fieldReps() == null) {
+      return StingySelectorSite.ineligible("no-descriptor");
+    }
+    int words = 0;
+    int refs = 0;
+    for (Rep fr : desc.fieldReps()) {
+      if (fr == null || fr.isVoid()) {
+        return StingySelectorSite.ineligible("void-field");
+      }
+      if (fr.isRef()) {
+        refs++;
+      } else {
+        words++;
+      }
+    }
+    Con.Shape shape = Con.shape(words, refs);
+    if (shape == Con.Shape.N) {
+      return StingySelectorSite.ineligible("wide-shape");
+    }
+    if (spec.get().fieldRefIndex() < 0 || spec.get().fieldRefIndex() >= refs) {
+      return StingySelectorSite.ineligible("field-lane-mismatch");
+    }
+    boolean singleCon = false;
+    if (desc.tycon() != null && doc.tycons() != null) {
+      Jstg.TyConEntry tycon = doc.tycons().get(desc.tycon().key());
+      if (tycon != null && tycon.constructors() != null && !tycon.constructors().isEmpty()) {
+        singleCon = tycon.constructors().size() == 1;
+      } else {
+        return StingySelectorSite.ineligible("unknown-arity");
+      }
+    } else {
+      return StingySelectorSite.ineligible("unknown-arity");
+    }
+    return new StingySelectorSite(true, singleCon, shape, conKey, spec.get().fieldRefIndex(),
+        spec.get().targetKey(), null);
   }
 
   /**
@@ -10436,6 +10581,101 @@ final class Codegen {
     };
   }
 
+  /**
+   * Wave 41 (iso-w41-01): emit the stingy allocation-site selector peek for
+   * one classified selector-thunk `let` site. The fast path stores the
+   * projected field directly with zero allocation; the slow path allocates
+   * lazily exactly like the flag-off compilation (a legacy
+   * `Thunk.selector` for proven-exhaustive single-constructor selectors, a
+   * general lazy thunk otherwise). Returns {@code false} on any surprise so
+   * the caller falls through to the legacy allocation (fail closed, never a
+   * miscompile). See Note [Stingy Allocation-Site Selector Peeking].
+   */
+  private boolean emitStingySelectorPeek(LetE let, ThunkPlan p, StingySelectorSite site,
+      List<Ident> words, List<Ident> refs, Map<String, Local> envLocals, List<ThunkPlan> plans,
+      int i, Method m, CodeBuilder cb, String bindKey, Set<String> available,
+      Map<String, Boolean> optimisticRefOf) throws Failure {
+    Local targetLocal = m.locals.get(site.targetKey());
+    if (targetLocal == null || !targetLocal.ref()
+        || p.slot() == null || !p.slot().ref()
+        || !words.isEmpty() || refs.size() != 1
+        || !refs.get(0).key().equals(site.targetKey())) {
+      return false;
+    }
+    Constructor desc = doc.constructors().get(site.conKey());
+    if (desc == null || desc.id() == null) {
+      return false;
+    }
+    ClassDesc shapeCls = shapeClass(site.shape());
+    Label lazy = cb.newLabel();
+    Label done = cb.newLabel();
+    // Object u = Thunk.unwrapIfCon(t): read-only L1 acquire, never forces
+    // (C-02: unevaluated targets ride through untouched).
+    Local u = m.alloc(true);
+    cb.aload(targetLocal.slot());
+    cb.invokestatic(CD_THUNK, "unwrapIfCon", MethodTypeDesc.of(CD_Object, CD_Object));
+    cb.astore(u.slot());
+    cb.aload(u.slot());
+    cb.instanceOf(shapeCls);
+    cb.ifeq(lazy);
+    Local held = m.alloc(true);
+    cb.aload(u.slot());
+    cb.checkcast(shapeCls);
+    cb.astore(held.slot());
+    if (!site.singleCon()) {
+      // C-01: multi-constructor sums (partial record selectors) compare the
+      // exact DataCon Info: the shape alone cannot identify the constructor.
+      int ci = cons.computeIfAbsent(site.conKey(), x -> cons.size());
+      cb.aload(held.slot());
+      cb.getfield(CD_CON, "info", CD_INFO);
+      loadConsInfo(desc.id().unit(), desc.id().module(), site.conKey(), ci, cb);
+      cb.if_acmpne(lazy);
+    }
+    cb.aload(held.slot());
+    cb.checkcast(shapeCls);
+    cb.getfield(shapeCls, "r" + site.fieldRefIndex(), CD_Object);
+    cb.astore(p.slot().slot());
+    cb.goto_(done);
+    cb.labelBinding(lazy);
+    if (site.singleCon()) {
+      // Proven-exhaustive 1-alt selector: the legacy Selector allocation.
+      BlockSpec selBlock = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+      selBlock.captureWordsFullWidth = true;
+      selBlock.bodyless = true;
+      infoLoad(selBlock.label).accept(cb);
+      cb.aload(targetLocal.slot());
+      cb.ldc(site.fieldRefIndex());
+      cb.invokestatic(CD_THUNK, "selector", MT_THUNK_SELECTOR);
+      cb.astore(p.slot().slot());
+      plans.set(i, new ThunkPlan(p.bind(), selBlock, p.slot(), p.free(), true));
+    } else {
+      // Partial selector over a sum: the standard general lazy thunk (e.g.
+      // Thunk.ofRef1), NEVER Thunk.Selector and NEVER throwing at let time
+      // (C-01). Mirrors the optimistic guarded fallback: the slot provably
+      // holds the fresh thunk on this branch, so fill inline and mark the
+      // plan filled (the post-join fill must skip it).
+      BlockSpec lspec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
+      lspec.inCallSiteFallback = m.inCallSiteFallback;
+      lspec.captureWordsFullWidth =
+          captureWordsFullWidth(m, new LinkedHashSet<>(p.free()), p.bind().binder().id());
+      boolean lfilled = emitLazyThunkAlloc(cb, p, lspec, words, refs, envLocals, m,
+          !let.rec() && isFlatThunkShape(words.size(), refs.size()));
+      if (!lfilled) {
+        fillOneThunkEnv(cb, p.slot(), words, refs, envLocals);
+        lfilled = true;
+      }
+      plans.set(i, new ThunkPlan(p.bind(), lspec, p.slot(), p.free(), lfilled));
+    }
+    cb.labelBinding(done);
+    // C-02: the projected field may itself still be a lazy Thunk: the slot
+    // is NEVER proven WHNF here (and no ThunkUpdate frame is pushed at a
+    // let site, so downstream code must ENTER through the standard path).
+    m.knownWhnf.remove(p.slot());
+    available.add(bindKey);
+    optimisticRefOf.put(bindKey, p.slot().ref());
+    return true;
+  }
+
   private List<ThunkPlan> allocateLocalThunks(LetE let, Method m) throws Failure {
     List<Bind> thunks = new ArrayList<>();
     for (Bind b : let.binds()) {
@@ -10781,6 +11021,21 @@ final class Codegen {
         if (selSpec.isPresent()
             && refs.get(0).key().equals(selSpec.get().targetKey())
             && m.locals.containsKey(selSpec.get().targetKey())) {
+          // Wave 41 (iso-w41-01): stingy allocation-site selector peek.
+          // See Note [Stingy Allocation-Site Selector Peeking].
+          if (stingySelectorPeek) {
+            StingySelectorSite site = classifyStingySelector(doc, p.bind());
+            if (site.eligible()
+                && site.targetKey().equals(selSpec.get().targetKey())
+                && site.fieldRefIndex() == selSpec.get().fieldRefIndex()
+                && emitStingySelectorPeek(let, p, site, words, refs, envLocals, plans, i, m,
+                    cb, bindKey, available, optimisticRefOf)) {
+              continue;
+            }
+            // Emission declined after classification (or failed to emit):
+            // fall through to the legacy allocation below (fail closed,
+            // never a miscompile).
+          }
           BlockSpec selBlock = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
           selBlock.captureWordsFullWidth = true;
           // Wave 22C (ISO-03b): dead selector body blocks are not

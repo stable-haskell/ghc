@@ -2,17 +2,30 @@
 package ghcjvm.compiler.opt;
 
 import ghcjvm.compiler.ImportDirectLowering;
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.Constructor;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.OptFacts;
+import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.TyConEntry;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.rts.Abi;
+import ghcjvm.rts.Con;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -148,6 +161,7 @@ public final class JstgOpt {
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "demand-thunk-elision" -> new DemandThunkElisionPass();
       case "lambda-lift" -> new LambdaLiftPass();
+      case StingySelectorPeekPass.NAME -> new StingySelectorPeekPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
     };
   }
@@ -371,6 +385,238 @@ public final class JstgOpt {
       collectExpr(l.body(), out);
     } else if (e instanceof TickE t) {
       collectExpr(t.body(), out);
+    }
+  }
+
+  /**
+   * Wave 41 (iso-w41-01) {@code "stingy-selector-peek"} pipeline entry: a
+   * pure-analysis pass over selector-thunk {@code let} sites. It validates
+   * every single-projection site with the same fail-closed rules the
+   * emitter revalidates (see Note [Stingy Allocation-Site Selector
+   * Peeking] in {@code Codegen}), records per-module A/B stats, and returns
+   * the document unchanged: emission alone decides the peek behind the
+   * per-compilation flag. Deliberately absent from {@code "default"} so the
+   * default pipeline stays stats-identical until the A/B proves the pass
+   * out. See Note [Stingy Allocation-Site Selector Peeking].
+   */
+  static final class StingySelectorPeekPass implements JstgPass {
+    static final String NAME = "stingy-selector-peek";
+
+    /** Wave 22A gates this mirror honors (same keys as SelectorThunkLowering). */
+    private static final String PROP_CODEGEN = "ghcjvm.codegen.selectorThunk";
+    private static final String PROP_RTS = "ghcjvm.rts.selectorThunk";
+
+    @Override
+    public String name() {
+      return NAME;
+    }
+
+    @Override
+    public Doc apply(OptCtx ctx, Doc doc) {
+      List<Bind> binds = new ArrayList<>();
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            binds.add(b);
+            collectAll(b, binds);
+          }
+        }
+      }
+      for (Bind b : binds) {
+        String verdict = classify(doc, b);
+        if (verdict != null) {
+          ctx.recordMatch(NAME, verdict);
+        }
+      }
+      return doc;
+    }
+
+    private static void collectAll(Bind b, List<Bind> out) {
+      if (b.rhs() instanceof Closure c) {
+        collectAllExpr(c.body(), out);
+      }
+    }
+
+    private static void collectAllExpr(Expr e, List<Bind> out) {
+      if (e instanceof CaseE c) {
+        collectAllExpr(c.scrut(), out);
+        for (var a : c.alts()) {
+          collectAllExpr(a.rhs(), out);
+        }
+      } else if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          out.add(b);
+          collectAll(b, out);
+        }
+        collectAllExpr(l.body(), out);
+      } else if (e instanceof TickE t) {
+        collectAllExpr(t.body(), out);
+      }
+    }
+
+    /**
+     * Mirror of the emitter classifier using only public JSTG API (the
+     * {@code opt} package cannot see the package-private
+     * {@code SelectorThunkLowering}). Returns {@code "single"} for
+     * single-constructor tycons, {@code "multi"} for multi-constructor
+     * sums, or null when the site declines the peek. A structural
+     * inconsistency the emitter would decline (missing gates, bad lanes)
+     * declines here too; a hard internal contradiction (a projection the
+     * descriptor cannot supply) fails closed.
+     */
+    static String classify(Doc doc, Bind bind) {
+      if (!Boolean.parseBoolean(System.getProperty(PROP_CODEGEN, "true"))
+          || !Boolean.parseBoolean(System.getProperty(PROP_RTS, "true"))) {
+        return null;
+      }
+      if (!(bind.rhs() instanceof Closure cl)) {
+        return null;
+      }
+      if (!cl.args().isEmpty() || !"updatable".equals(cl.update())) {
+        return null;
+      }
+      if (!(cl.body() instanceof CaseE c)) {
+        return null;
+      }
+      if (!(c.scrut() instanceof App scrut) || !scrut.args().isEmpty()) {
+        return null;
+      }
+      Ident target = scrut.fun();
+      if (c.alts().size() != 1) {
+        return null;
+      }
+      Alt alt = c.alts().get(0);
+      if (!"data".equals(alt.c())) {
+        return null;
+      }
+      if (!(alt.rhs() instanceof App proj) || !proj.args().isEmpty()) {
+        return null;
+      }
+      List<Binder> binders = alt.binders();
+      if (binders.isEmpty()) {
+        return null;
+      }
+      int binderPos = -1;
+      for (int i = 0; i < binders.size(); i++) {
+        if (binders.get(i).id().key().equals(proj.fun().key())) {
+          binderPos = i;
+          break;
+        }
+      }
+      if (binderPos < 0) {
+        return null;
+      }
+      Binder projected = binders.get(binderPos);
+      if (projected.reps().size() != 1 || !projected.reps().get(0).isRef()) {
+        return null;
+      }
+      int refIndex = 0;
+      for (int i = 0; i < binderPos; i++) {
+        Binder b = binders.get(i);
+        if (b.reps().size() == 1 && b.reps().get(0).isRef()) {
+          refIndex++;
+        } else if (b.reps().size() != 1 || b.reps().get(0).isVoid()) {
+          // Zero-width lanes carry no value; skip without failing.
+        } else {
+          // A word lane: not counted in the reference numbering.
+        }
+      }
+      String conKey = alt.con() == null ? null : alt.con().key();
+      if (conKey == null || doc.constructors() == null) {
+        return null;
+      }
+      Constructor desc = doc.constructors().get(conKey);
+      if (desc == null || desc.fieldReps() == null) {
+        return null;
+      }
+      if (desc.fieldReps().size() != binders.size()) {
+        return null;
+      }
+      int words = 0;
+      int refs = 0;
+      for (Rep fr : desc.fieldReps()) {
+        if (fr == null || fr.isVoid()) {
+          return null;
+        }
+        if (fr.isRef()) {
+          refs++;
+        } else {
+          words++;
+        }
+      }
+      if (Con.shape(words, refs) == Con.Shape.N) {
+        return null;
+      }
+      if (refIndex < 0 || refIndex >= refs) {
+        throw new IllegalStateException(
+            "stingy-selector-peek: field lane out of range for " + conKey);
+      }
+      Set<String> free = new HashSet<>();
+      collectFree(cl.body(), free);
+      if (c.binder() != null) {
+        free.remove(c.binder().id().key());
+      }
+      for (Binder b : binders) {
+        free.remove(b.id().key());
+      }
+      if (!free.equals(Set.of(target.key()))) {
+        return null;
+      }
+      if (desc.tycon() == null || doc.tycons() == null) {
+        return null;
+      }
+      TyConEntry tycon = doc.tycons().get(desc.tycon().key());
+      if (tycon == null || tycon.constructors() == null || tycon.constructors().isEmpty()) {
+        return null;
+      }
+      return tycon.constructors().size() == 1 ? "single" : "multiple";
+    }
+
+    private static void collectFree(Expr e, Set<String> out) {
+      if (e == null) {
+        return;
+      }
+      switch (e) {
+        case App app -> {
+          out.add(app.fun().key());
+          for (Arg a : app.args()) {
+            if (a instanceof VarArg va) {
+              out.add(va.id().key());
+            }
+          }
+        }
+        case LitE ignored -> {}
+        case ConE con -> {
+          out.add(con.con().key());
+          for (Arg a : con.args()) {
+            if (a instanceof VarArg va) {
+              out.add(va.id().key());
+            }
+          }
+        }
+        case OpE op -> {
+          for (Arg a : op.args()) {
+            if (a instanceof VarArg va) {
+              out.add(va.id().key());
+            }
+          }
+        }
+        case CaseE c -> {
+          collectFree(c.scrut(), out);
+          for (Alt a : c.alts()) {
+            collectFree(a.rhs(), out);
+          }
+        }
+        case LetE l -> {
+          for (Bind b : l.binds()) {
+            if (b.rhs() instanceof Closure cl) {
+              collectFree(cl.body(), out);
+            }
+          }
+          collectFree(l.body(), out);
+        }
+        case TickE t -> collectFree(t.body(), out);
+      }
     }
   }
 }
