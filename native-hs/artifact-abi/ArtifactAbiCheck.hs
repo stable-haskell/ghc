@@ -22,6 +22,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Jstg.Ast as Ast
 import qualified RepoAbiExtractor as Ext
+import qualified WayErasure as Way
 import System.Directory
   ( createDirectoryIfMissing
   , doesFileExist
@@ -253,6 +254,73 @@ sectionLink counter = do
     checkLayer label mutate layer = case ABI.checkLinkCompatible sampleAbi (mutate sampleAbi) of
       Left mismatch -> checkEq counter label layer (ABI.mismatchLayer mismatch)
       Right () -> check counter (label ++ "-refused") False
+    isRight result = case result of
+      Right _ -> True
+      Left _ -> False
+
+-- ------------------------------------------------------------ section: WayDyn abolition
+
+-- | @-dynamic-too@ \/ @WayDyn@ abolition: legacy ways erase to one unified
+-- PIC way, profile tags are always vanilla, and way compatibility can no
+-- longer fail (the old @"wanted \"dyn\", got \"\""@ mismatch is gone).
+sectionWayErasure :: Counter -> IO ()
+sectionWayErasure counter = do
+  -- Known tags parse; unknown tags are preserved for erasure, not refused.
+  checkEq counter "way-parse-vanilla" Way.WayVanilla (Way.parseLegacyWay "")
+  checkEq counter "way-parse-v" Way.WayVanilla (Way.parseLegacyWay "v")
+  checkEq counter "way-parse-dyn" Way.WayDyn (Way.parseLegacyWay "dyn")
+  checkEq counter "way-parse-prof" Way.WayProf (Way.parseLegacyWay "p")
+  checkEq counter "way-parse-thr" Way.WayThreaded (Way.parseLegacyWay "thr")
+  checkEq counter "way-parse-unknown" (Way.WayUnknown "debug") (Way.parseLegacyWay "debug")
+  -- Known tags render back; unknown tags round-trip verbatim.
+  checkEq counter "way-render-dyn" "dyn" (Way.renderLegacyWay Way.WayDyn)
+  checkEq counter "way-render-vanilla" "" (Way.renderLegacyWay Way.WayVanilla)
+  checkEq counter "way-render-unknown" "debug" (Way.renderLegacyWay (Way.WayUnknown "debug"))
+  -- Erasure: every legacy way, including WayDyn, maps to one unified way.
+  let ways =
+        [ Way.WayVanilla
+        , Way.WayDyn
+        , Way.WayProf
+        , Way.WayThreaded
+        , Way.WayUnknown "debug"
+        ]
+  forM_ ways $ \way ->
+    checkEq counter ("way-erased:" ++ show way) Way.UnifiedPicWay (Way.eraseWay way)
+  check counter "way-erasure-total" (all (== Way.UnifiedPicWay) (map Way.eraseWay ways))
+  -- Profile tags: always vanilla, even for WayDyn.
+  forM_ ways $ \way ->
+    checkEq counter ("way-tag-vanilla:" ++ show way) "" (Way.profileBuildTag way)
+  -- Compiler reports exactly one content-addressed way.
+  checkEq counter "way-compiler-ways" ["cas"] Way.compilerWays
+  -- Way compatibility: every pair links, so the legacy dyn\/vanilla
+  -- mismatch failure mode no longer exists.
+  forM_ ways $ \first ->
+    forM_ ways $ \second ->
+      check
+        counter
+        ("way-compatible:" ++ show first ++ ":" ++ show second)
+        (isRight (Way.checkWayCompatible first second))
+  -- -dynamic-too acceptance: stripped as a no-op, flagged as seen.
+  checkEq counter "dyntoo-strip" (["-O2", "Foo.hs"], True) (Way.acceptDynamicToo ["-O2", "-dynamic-too", "Foo.hs"])
+  checkEq counter "dyntoo-dynload" (["Foo.hs"], True) (Way.acceptDynamicToo ["-dynload", "Foo.hs"])
+  checkEq counter "dyntoo-passthrough" (["-O2"], False) (Way.acceptDynamicToo ["-O2"])
+  checkEq counter "dyntoo-empty" ([], False) (Way.acceptDynamicToo ([] :: [String]))
+  -- ArtifactABI link checks never speak the way vocabulary: mutating each
+  -- layer in turn reports only non-way layers.
+  let layers =
+        [ sampleAbi { ABI.abiWireSchemaHash = ABI.wireSchemaHash "jstg-2.3" }
+        , sampleAbi { ABI.abiCallingAndClosureHash = ABI.callingClosureHash ["mut"] }
+        , sampleAbi { ABI.abiRtsAndPrimopHash = ABI.rtsPrimopHash ["mut"] }
+        , sampleAbi { ABI.abiTarget = sampleTarget { ABI.tpBackend = ABI.TargetClr10 } }
+        ]
+  forM_ layers $ \mutated -> case ABI.checkLinkCompatible sampleAbi mutated of
+    Left mismatch ->
+      check
+        counter
+        ("way-no-way-layer:" ++ ABI.mismatchLayer mismatch)
+        (ABI.mismatchLayer mismatch `notElem` ["way", "dyn", "WayDyn", "profile"])
+    Right () -> check counter "way-mutation-refused" False
+  where
     isRight result = case result of
       Right _ -> True
       Left _ -> False
@@ -828,6 +896,7 @@ main = do
   sectionEnvelope counter
   sectionJson counter
   sectionLink counter
+  sectionWayErasure counter
   (found, consts) <- loadConsts
   let isReal = case found of
         Just _ -> True

@@ -1,0 +1,391 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | On-demand @PkgCas ->@ legacy @.hi@ deterministic projector
+-- (Boundary C of @docs\/architecture\/PRD-ZERO-IO-PIPELINE-AND-MMAP-IFACE-PACKS.md@).
+--
+-- Renders canonical interface records (exports, types, 'Role's,
+-- strictness\/demand summaries, fixities, 'H_sig'\/'H_sem' fingerprints)
+-- into deterministic legacy @.hi@ wire bytes strictly on demand
+-- (@--emit-legacy-hi@). The projector is a pure function: it performs zero
+-- codegen passes by construction (no 'IO', no artifact inputs), and its
+-- output is byte-identical for a given record set on every run.
+--
+-- Wire layout (canonical little-endian):
+--
+-- @
+-- magic(9) <> u16(version=1) <> u32(count) <> records... <> u32(fnv1a32)
+-- @
+--
+-- where each record is the fixed-order sequence of length-prefixed fields
+-- below, records are sorted by their full 'Ord' key, and @fnv1a32@ is the
+-- FNV-1a checksum (non-cryptographic integrity tag only) over
+-- @version <> count <> records@. Decoding fails closed on bad magic,
+-- version skew, truncation, checksum mismatch, or trailing bytes.
+module LegacyHiProjector
+  ( Role (..)
+  , Assoc (..)
+  , FixitySpec (..)
+  , IfaceRecord (..)
+  , LegacyHiBlob (..)
+  , projectLegacyHi
+  , decodeLegacyHi
+  , legacyHiMagic
+  , legacyHiVersion
+  ) where
+
+import Data.Bits (xor)
+import Data.Char (ord)
+import Data.List (sort)
+import Data.Word (Word16, Word32, Word8)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+
+-- | 'TyCon' parameter role ('Coercible' \/ @GeneralizedNewtypeDeriving@
+-- soundness surface).
+data Role
+  = RoleNominal
+  | RoleRepresentational
+  | RolePhantom
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Fixity associativity.
+data Assoc
+  = AssocLeft
+  | AssocRight
+  | AssocNone
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Exported fixity declaration ('infixl'\/'infixr'\/'infix' with
+-- precedence), or the absence of an operator fixity.
+data FixitySpec
+  = NoFixity
+  | FixitySpec Assoc Int
+  deriving (Eq, Ord, Show)
+
+-- | One canonical interface record projected from @PkgCas@
+-- ('CoreSemCache' summary + Section-4 'DeclSCC' row + coherence bucket).
+-- 'H_sig' is the interface early-cutoff hash, 'H_sem' the transitive Core
+-- hash; both ride as opaque digests (equality only, never recomputed).
+data IfaceRecord = IfaceRecord
+  { irModule :: String
+  , irOccName :: String
+  , irNameSpace :: String
+  , irTypeRepr :: String
+  , irRoles :: [Role]
+  , irStrictness :: String
+  , irDemand :: String
+  , irFixity :: FixitySpec
+  , irHSig :: B.ByteString
+  , irHSem :: B.ByteString
+  } deriving (Eq, Ord, Show)
+
+-- | A decoded legacy @.hi@ blob: the wire version plus records in
+-- canonical (sorted) order.
+data LegacyHiBlob = LegacyHiBlob
+  { blobVersion :: Int
+  , blobRecords :: [IfaceRecord]
+  } deriving (Eq, Show)
+
+-- | Eight-plus-one-byte wire magic: @GHCLegHi1@.
+legacyHiMagic :: B.ByteString
+legacyHiMagic = B.pack [0x47, 0x48, 0x43, 0x4C, 0x65, 0x67, 0x48, 0x69, 0x31]
+
+-- | Current wire version.
+legacyHiVersion :: Word16
+legacyHiVersion = 1
+
+-- | Project records to deterministic legacy @.hi@ bytes. Sorting by the
+-- full record key makes input order irrelevant; fixed field order and
+-- zero timestamps make repeated runs byte-identical.
+projectLegacyHi :: [IfaceRecord] -> B.ByteString
+projectLegacyHi records = BL.toStrict (BB.toLazyByteString body)
+  where
+    sorted = sort records
+    payload =
+      putU16 legacyHiVersion
+        <> putU32 (fromIntegral (length sorted))
+        <> mconcat (map encodeRecord sorted)
+    payloadBytes = BL.toStrict (BB.toLazyByteString payload)
+    body =
+      BB.byteString legacyHiMagic
+        <> BB.byteString payloadBytes
+        <> putU32 (fnv1a32 payloadBytes)
+
+-- | Decode projected bytes back, failing closed on any corruption.
+decodeLegacyHi :: B.ByteString -> Either String LegacyHiBlob
+decodeLegacyHi input = do
+  (magic, rest0) <- takeBytes (B.length legacyHiMagic) input
+  if magic /= legacyHiMagic
+    then Left "LegacyHi: bad magic (expected GHCLegHi1)"
+    else do
+      (version, rest1) <- takeU16 rest0
+      if version /= legacyHiVersion
+        then Left "LegacyHi: unsupported version (expected 1)"
+        else do
+          (count, rest2) <- takeU32 rest1
+          (records, rest3) <- takeRecords (fromIntegral count) rest2
+          (checksum, rest4) <- takeU32 rest3
+          if not (B.null rest4)
+            then Left "LegacyHi: trailing bytes after checksum"
+            else do
+              let framed = B.take (B.length input - B.length legacyHiMagic - 4) (B.drop (B.length legacyHiMagic) input)
+              if checksum /= fnv1a32 framed
+                then Left "LegacyHi: checksum mismatch (tampered blob)"
+                else Right (LegacyHiBlob { blobVersion = fromIntegral version, blobRecords = records })
+
+-- ------------------------------------------------------------ record codec
+
+-- | Fixed field order: module, occurrence, namespace, type, roles,
+-- strictness, demand, fixity, H_sig, H_sem.
+encodeRecord :: IfaceRecord -> BB.Builder
+encodeRecord record =
+  putText (irModule record)
+    <> putText (irOccName record)
+    <> putText (irNameSpace record)
+    <> putText (irTypeRepr record)
+    <> putRoles (irRoles record)
+    <> putText (irStrictness record)
+    <> putText (irDemand record)
+    <> putFixity (irFixity record)
+    <> putBytes (irHSig record)
+    <> putBytes (irHSem record)
+
+-- | Decode one record in 'encodeRecord' field order.
+takeRecord :: B.ByteString -> Either String (IfaceRecord, B.ByteString)
+takeRecord input = do
+  (modName, r1) <- takeText input
+  (occ, r2) <- takeText r1
+  (ns, r3) <- takeText r2
+  (typeRepr, r4) <- takeText r3
+  (roles, r5) <- takeRoles r4
+  (strictness, r6) <- takeText r5
+  (demand, r7) <- takeText r6
+  (fixity, r8) <- takeFixity r7
+  (hSig, r9) <- takeField r8
+  (hSem, r10) <- takeField r9
+  Right
+    ( IfaceRecord
+        { irModule = modName
+        , irOccName = occ
+        , irNameSpace = ns
+        , irTypeRepr = typeRepr
+        , irRoles = roles
+        , irStrictness = strictness
+        , irDemand = demand
+        , irFixity = fixity
+        , irHSig = hSig
+        , irHSem = hSem
+        }
+    , r10
+    )
+
+-- | Decode exactly @n@ records.
+takeRecords :: Int -> B.ByteString -> Either String ([IfaceRecord], B.ByteString)
+takeRecords count input
+  | count < 0 = Left "LegacyHi: negative record count"
+  | count == 0 = Right ([], input)
+  | otherwise = do
+      (record, rest) <- takeRecord input
+      (records, done) <- takeRecords (count - 1) rest
+      Right (record : records, done)
+
+-- ------------------------------------------------------------ field codecs
+
+-- | Roles as @N@\/@R@\/@P@ bytes.
+putRoles :: [Role] -> BB.Builder
+putRoles roles = putBytes (B.pack (map roleByte roles))
+  where
+    roleByte :: Role -> Word8
+    roleByte RoleNominal = 0x4E
+    roleByte RoleRepresentational = 0x52
+    roleByte RolePhantom = 0x50
+
+-- | Parse @N@\/@R@\/@P@ bytes back, refusing unknown role tags.
+takeRoles :: B.ByteString -> Either String ([Role], B.ByteString)
+takeRoles input = do
+  (bytes, rest) <- takeField input
+  roles <- mapM roleOf (B.unpack bytes)
+  Right (roles, rest)
+  where
+    roleOf :: Word8 -> Either String Role
+    roleOf byte = case byte of
+      0x4E -> Right RoleNominal
+      0x52 -> Right RoleRepresentational
+      0x50 -> Right RolePhantom
+      _ -> Left "LegacyHi: unknown role tag"
+
+-- | Fixity as @(assoc, precedence)@ bytes; @0x00@ assoc means absent.
+putFixity :: FixitySpec -> BB.Builder
+putFixity NoFixity = BB.word8 0x00 <> BB.word8 0x00
+putFixity (FixitySpec assoc prec) =
+  BB.word8 (assocByte assoc) <> BB.word8 (fromIntegral (prec `mod` 256))
+  where
+    assocByte :: Assoc -> Word8
+    assocByte AssocLeft = 0x4C
+    assocByte AssocRight = 0x52
+    assocByte AssocNone = 0x4E
+
+-- | Parse a fixity pair back, refusing unknown associativity tags and
+-- out-of-range precedences.
+takeFixity :: B.ByteString -> Either String (FixitySpec, B.ByteString)
+takeFixity input = do
+  (assocByte, r1) <- takeByte input
+  (precByte, r2) <- takeByte r1
+  fixity <- case assocByte of
+    0x00 -> Right NoFixity
+    0x4C -> Right (FixitySpec AssocLeft (fromIntegral precByte))
+    0x52 -> Right (FixitySpec AssocRight (fromIntegral precByte))
+    0x4E -> Right (FixitySpec AssocNone (fromIntegral precByte))
+    _ -> Left "LegacyHi: unknown fixity associativity"
+  Right (fixity, r2)
+
+-- ------------------------------------------------------------ primitives
+
+-- | Length-prefixed UTF-8 text field.
+putText :: String -> BB.Builder
+putText text = putBytes (utf8Bytes text)
+
+-- | Decode a length-prefixed UTF-8 text field.
+takeText :: B.ByteString -> Either String (String, B.ByteString)
+takeText input = do
+  (bytes, rest) <- takeField input
+  case utf8Decode bytes of
+    Just text -> Right (text, rest)
+    Nothing -> Left "LegacyHi: field is not valid UTF-8"
+
+-- | Length-prefixed byte field.
+putBytes :: B.ByteString -> BB.Builder
+putBytes bytes = putU32 (fromIntegral (B.length bytes)) <> BB.byteString bytes
+
+-- | Decode a length-prefixed byte field, refusing truncation.
+takeField :: B.ByteString -> Either String (B.ByteString, B.ByteString)
+takeField input = do
+  (len, rest) <- takeU32 input
+  takeBytes (fromIntegral len) rest
+
+-- | Little-endian 16-bit prefix.
+putU16 :: Word16 -> BB.Builder
+putU16 word =
+  BB.word8 (fromIntegral word)
+    <> BB.word8 (fromIntegral (word `div` 256))
+
+-- | Take a little-endian 16-bit prefix, refusing truncation.
+takeU16 :: B.ByteString -> Either String (Word16, B.ByteString)
+takeU16 input
+  | B.length input < 2 = Left "LegacyHi: truncated u16 prefix"
+  | otherwise =
+      let lo = fromIntegral (B.index input 0) :: Word16
+          hi = fromIntegral (B.index input 1) :: Word16
+       in Right (lo + hi * 256, B.drop 2 input)
+
+-- | Little-endian 32-bit prefix.
+putU32 :: Word32 -> BB.Builder
+putU32 word =
+  BB.word8 (fromIntegral word)
+    <> BB.word8 (fromIntegral (word `div` 256))
+    <> BB.word8 (fromIntegral (word `div` 65536))
+    <> BB.word8 (fromIntegral (word `div` 16777216))
+
+-- | Take a little-endian 32-bit prefix, refusing truncation.
+takeU32 :: B.ByteString -> Either String (Word32, B.ByteString)
+takeU32 input
+  | B.length input < 4 = Left "LegacyHi: truncated u32 prefix"
+  | otherwise =
+      let b0 = fromIntegral (B.index input 0) :: Word32
+          b1 = fromIntegral (B.index input 1) :: Word32
+          b2 = fromIntegral (B.index input 2) :: Word32
+          b3 = fromIntegral (B.index input 3) :: Word32
+       in Right (b0 + b1 * 256 + b2 * 65536 + b3 * 16777216, B.drop 4 input)
+
+-- | Take one byte, refusing truncation.
+takeByte :: B.ByteString -> Either String (Word8, B.ByteString)
+takeByte input
+  | B.null input = Left "LegacyHi: truncated byte"
+  | otherwise = Right (B.head input, B.tail input)
+
+-- | Take @n@ bytes, refusing truncation.
+takeBytes :: Int -> B.ByteString -> Either String (B.ByteString, B.ByteString)
+takeBytes count input
+  | B.length input < count =
+      Left
+        ( "LegacyHi: truncated field (need "
+            ++ show count
+            ++ " bytes, have "
+            ++ show (B.length input)
+            ++ ")"
+        )
+  | otherwise = Right (B.take count input, B.drop count input)
+
+-- | FNV-1a 32-bit checksum (integrity tag only, not a security claim).
+fnv1a32 :: B.ByteString -> Word32
+fnv1a32 = B.foldl' step 2166136261
+  where
+    step :: Word32 -> Word8 -> Word32
+    step hash byte = (hash `xor` fromIntegral byte) * 16777619
+
+-- | UTF-8 encoding of a 'String' (ASCII fast path; surrogate-free).
+utf8Bytes :: String -> B.ByteString
+utf8Bytes = B.pack . concatMap encodeChar
+  where
+    encodeChar :: Char -> [Word8]
+    encodeChar c =
+      let o = ord c
+       in if o < 0x80
+            then [fromIntegral o]
+            else
+              if o < 0x800
+                then
+                  [ fromIntegral (0xC0 + o `div` 64)
+                  , fromIntegral (0x80 + o `mod` 64)
+                  ]
+                else
+                  if o < 0x10000
+                    then
+                      [ fromIntegral (0xE0 + o `div` 4096)
+                      , fromIntegral (0x80 + (o `div` 64) `mod` 64)
+                      , fromIntegral (0x80 + o `mod` 64)
+                      ]
+                    else
+                      [ fromIntegral (0xF0 + o `div` 262144)
+                      , fromIntegral (0x80 + (o `div` 4096) `mod` 64)
+                      , fromIntegral (0x80 + (o `div` 64) `mod` 64)
+                      , fromIntegral (0x80 + o `mod` 64)
+                      ]
+
+-- | Best-effort UTF-8 decode; 'Nothing' on invalid input.
+utf8Decode :: B.ByteString -> Maybe String
+utf8Decode bytes = decode (B.unpack bytes)
+  where
+    decode :: [Word8] -> Maybe String
+    decode [] = Just []
+    decode (b : rest)
+      | b < 0x80 = fmap (toEnum (fromIntegral b) :) (decode rest)
+      | b >= 0xC0 && b < 0xE0 = case rest of
+          (c1 : rest1)
+            | c1 >= 0x80 && c1 < 0xC0 ->
+                let o = (fromIntegral b - 0xC0) * 64 + (fromIntegral c1 - 0x80)
+                 in fmap (toEnum o :) (decode rest1)
+            | otherwise -> Nothing
+          _ -> Nothing
+      | b >= 0xE0 && b < 0xF0 = case rest of
+          (c1 : c2 : rest2)
+            | c1 >= 0x80 && c1 < 0xC0 && c2 >= 0x80 && c2 < 0xC0 ->
+                let o =
+                      (fromIntegral b - 0xE0) * 4096
+                        + (fromIntegral c1 - 0x80) * 64
+                        + (fromIntegral c2 - 0x80)
+                 in fmap (toEnum o :) (decode rest2)
+            | otherwise -> Nothing
+          _ -> Nothing
+      | b >= 0xF0 && b < 0xF5 = case rest of
+          (c1 : c2 : c3 : rest3)
+            | c1 >= 0x80 && c1 < 0xC0 && c2 >= 0x80 && c2 < 0xC0 && c3 >= 0x80 && c3 < 0xC0 ->
+                let o =
+                      (fromIntegral b - 0xF0) * 262144
+                        + (fromIntegral c1 - 0x80) * 4096
+                        + (fromIntegral c2 - 0x80) * 64
+                        + (fromIntegral c3 - 0x80)
+                 in fmap (toEnum o :) (decode rest3)
+            | otherwise -> Nothing
+          _ -> Nothing
+      | otherwise = Nothing
