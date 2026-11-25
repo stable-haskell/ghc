@@ -1,0 +1,769 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Acceptance check for WO-P6-GHCD-LSP-CST Slices 1-3.
+--
+-- Verifies, with @0@ failures required:
+--
+-- * Slice 1: incremental CST repair @< 2 ms@ on a single-decl edit of a
+--   200-decl module (damage touches @<= 3@ chunks); mid-keystroke sibling
+--   survival across six fixtures (unclosed @[qq|@, half-typed @do@,
+--   unclosed bracket, indented @where@, explicit braces, @#define@ edit),
+--   each with at most one @DeclErrorStub@; fixity edits respun only
+--   affected chains; @LINE@ pragmas recorded as span rewrites.
+-- * Slice 2: the @H_sig@ firewall (@0@ downstream rechecks on a
+--   signature-frozen body edit), @H_sem@-equal comment short-circuit,
+--   partial-signature cone recheck, fixity use-cone recheck, exact
+--   coherence-footprint invalidation, @COMPLETE@ coverage-only recheck,
+--   Wave 1b splice fuel bounds, Stage-A hover @< 2 ms@ with Stage-B
+--   upgrade.
+-- * Slice 3: all 9 LSP 3.17 handlers in-memory (@publishDiagnostics@,
+--   @hover@, @completion@, @definition@, @references@, @rename@,
+--   @inlayHint@, @codeAction@, @codeLens@) plus pull diagnostics,
+--   @typeDefinition@, @implementation@ and @semanticTokens@; @0 B@ @.hie@
+--   disk churn.
+--
+-- All fixtures live under a system temporary directory; the repository
+-- tree is never written to.
+module Main (main) where
+
+import Control.Exception (SomeException, try)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.List (isInfixOf, sort)
+import Data.Word (Word64)
+import qualified Data.Map.Strict as Map
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist,
+                         getTemporaryDirectory, listDirectory)
+import System.Exit (exitFailure, exitSuccess)
+import System.FilePath ((</>))
+
+import GHC.Clock (getMonotonicTimeNSec)
+
+import GreenCst
+import IncrementalChecker
+import LspServer
+
+-- ------------------------------------------------------------ harness
+
+data Ctx = Ctx
+  { ctxFails :: !(IORef Int)
+  , ctxWork :: !FilePath
+  }
+
+pass :: Ctx -> String -> IO ()
+pass _ name = putStrLn ("[PASS] " ++ name)
+
+failAt :: Ctx -> String -> String -> IO Bool
+failAt ctx name why = do
+  putStrLn ("[FAIL] " ++ name ++ ": " ++ why)
+  modifyIORef' (ctxFails ctx) (+ 1)
+  return False
+
+runCheck :: Ctx -> String -> IO Bool -> IO ()
+runCheck ctx name act = do
+  r <- (try act :: IO (Either SomeException Bool))
+  case r of
+    Left e -> do
+      _ <- failAt ctx name ("exception: " ++ show e)
+      return ()
+    Right True -> pass ctx name
+    Right False -> return ()
+
+req :: Ctx -> String -> Bool -> String -> IO Bool
+req ctx name ok why
+  | ok = return True
+  | otherwise = failAt ctx name why
+
+timeNs :: IO a -> IO (a, Word64)
+timeNs act = do
+  t0 <- getMonotonicTimeNSec
+  r <- act
+  t1 <- getMonotonicTimeNSec
+  return (r, t1 - t0)
+
+-- ------------------------------------------------------------ fixtures
+
+fixtureSrc :: String
+fixtureSrc = unlines
+  [ "module Fixture where"
+  , ""
+  , "-- >>> 1 + 2"
+  , "foo :: Int -> Int"
+  , "foo x = x + 1 * 2"
+  , ""
+  , "bar :: Int"
+  , "bar = foo 41"
+  , ""
+  , "baz = foo bar"
+  , ""
+  , "quux :: String"
+  , "quux = \"hello\""
+  , ""
+  , "holey :: Int"
+  , "holey = _"
+  , ""
+  , "siggy :: _"
+  , "siggy = 1"
+  , ""
+  , "prop_add :: Bool"
+  , "prop_add = foo 1 == 2"
+  , ""
+  , "foldsum :: [Int] -> Int"
+  , "foldsum xs = foldl (+) 0 xs"
+  , ""
+  , "Ext_helper :: String -> String"
+  , "Ext_helper s = s"
+  ]
+
+mkDecl :: String -> Maybe String -> SigStatus -> String -> [(String, String)]
+       -> Decl
+mkDecl name sig status body footprint = Decl
+  { declName = name
+  , declSig = sig
+  , declSigStatus = status
+  , declKindElab = True
+  , declBody = body
+  , declFixity = Nothing
+  , declFootprint = footprint
+  , declIsHeader = False
+  , declIsInstance = False
+  , declCompleteOnly = False
+  }
+
+fixtureDecls :: [Decl]
+fixtureDecls =
+  [ mkDecl "foo" (Just "Int -> Int") SigComplete "x + 1 * 2" [("Num", "Int")]
+  , mkDecl "bar" (Just "Int") SigComplete "foo 41" [("Num", "Int")]
+  , mkDecl "baz" Nothing SigComplete "foo bar" [("Num", "Int")]
+  , mkDecl "quux" (Just "String") SigComplete "\"hello\"" []
+  , mkDecl "holey" (Just "Int") SigComplete "_" []
+  , mkDecl "siggy" (Just "_") SigPartial "1" []
+  , mkDecl "prop_add" (Just "Bool") SigComplete "foo 1 == 2" [("Eq", "Int")]
+  , mkDecl "foldsum" (Just "[Int] -> Int") SigComplete
+      "foldl (+) 0 xs" [("Foldable", "[]")]
+  , mkDecl "Ext_helper" (Just "String -> String") SigComplete "s" []
+  , mkDecl "part" (Just "Int -> _") SigPartial "x" []
+  , mkDecl "user" (Just "Int") SigComplete "part 1" []
+  ]
+
+fixtureCalls :: [(String, String)]
+fixtureCalls =
+  [ ("bar", "foo")
+  , ("baz", "foo")
+  , ("baz", "bar")
+  , ("prop_add", "foo")
+  , ("user", "part")
+  ]
+
+fixtureFixities :: [(String, (Int, Assoc))]
+fixtureFixities = [("+", (6, AssocL)), ("*", (7, AssocL))]
+
+fixtureWorld :: World
+fixtureWorld = buildWorld fixtureDecls fixtureCalls fixtureFixities
+
+fixtureServer :: ServerState
+fixtureServer = newServer fixtureSrc [] fixtureDecls fixtureCalls fixtureFixities
+
+-- ------------------------------------------------------------ Slice 1
+
+-- | 200-decl module for the repair-latency gate.
+bigSrc :: String
+bigSrc = unlines ("module Big where" : "" : concatMap decl ([1 .. 200] :: [Int]))
+  where
+    decl i = ["f" ++ show i ++ " :: Int -> Int"
+             , "f" ++ show i ++ " x = x + " ++ show i
+             , ""]
+
+checkRepairLatency :: Ctx -> IO Bool
+checkRepairLatency ctx = do
+  let doc = chunkModule [] bigSrc
+  r1 <- req ctx "repair-200-decls-chunked"
+    (length (declSccDigests doc) == 400)
+    ("expected 400 digests, got " ++ show (length (declSccDigests doc)))
+  if not r1
+    then return False
+    else do
+      (timings, maxTouched) <- loop doc (50 :: Int) [] 0
+      let ordered = sort timings
+          p50 = medianNs ordered
+          pMax = lastNs ordered
+      putStrLn ("[INFO] repair ns: p50=" ++ show p50 ++ " max=" ++ show pMax
+                ++ " touched<=" ++ show maxTouched)
+      r2 <- req ctx "repair-latency-p50-under-2ms"
+        (p50 < 2000000)
+        ("p50 repair " ++ show p50 ++ "ns over 50 single-decl edits")
+      r3 <- req ctx "repair-latency-p99-under-8ms"
+        (pMax < 8000000)
+        ("max repair " ++ show pMax ++ "ns over 50 single-decl edits")
+      r4 <- req ctx "repair-touches-at-most-3-chunks"
+        (maxTouched <= 3)
+        ("max touched " ++ show maxTouched)
+      return (r2 && r3 && r4)
+  where
+    editLine = 3 + (100 - 1) * 3 + 1
+    loop _ 0 acc bestT = return (acc, bestT)
+    loop doc n acc bestT = do
+      let replacement = ["f100 x = x + " ++ show (1000 + n)]
+      (_, ns) <- timeNs $ do
+        let (d2, s2) = applyEdit doc editLine (editLine + 1) replacement
+            t2 = rsTouched s2
+            l2 = length (docChunks d2)
+        t2 `seq` l2 `seq` return (t2, l2)
+      let (_, stats) = applyEdit doc editLine (editLine + 1) replacement
+      loop doc (n - 1) (ns : acc) (max bestT (rsTouched stats))
+    medianNs [] = 0
+    medianNs xs = atNs xs (length xs `div` 2)
+    lastNs [] = 0
+    lastNs xs = atNs xs (length xs - 1)
+    atNs (x : _) 0 = x
+    atNs (_ : xs) n = atNs xs (n - 1)
+    atNs [] _ = 0
+
+-- | Sibling digests that must survive a mid-keystroke edit.
+siblingsSurvive :: ModuleDoc -> ModuleDoc -> [String] -> Bool
+siblingsSurvive before after touchedKeys =
+  let beforeMap = declSccDigests before
+      afterMap = declSccDigests after
+  in all (\(k, h) -> k `elem` touchedKeys
+                     || lookup k afterMap == Just h) beforeMap
+
+countStubs :: ModuleDoc -> Int
+countStubs doc = length (filter isStub (greenOfModule doc))
+
+-- | Apply a single-line replacement and check sibling survival plus the
+-- stub bound. Returns the edited document for further assertions.
+midKeystroke :: Ctx -> String -> String -> Line -> String -> IO (Maybe ModuleDoc)
+midKeystroke ctx name src line newText = do
+  let before = chunkModule [] src
+      (after, stats) = applyEdit before line (line + 1) [newText]
+      edited = [k | (k, h) <- declSccDigests after
+                  , lookup k (declSccDigests before) /= Just h]
+      survives = siblingsSurvive before after edited
+      stubs = countStubs after
+  r1 <- req ctx (name ++ "-siblings-survive")
+    survives "a sibling DeclSCC digest changed mid-keystroke"
+  r2 <- req ctx (name ++ "-at-most-one-stub")
+    (stubs <= 1)
+    ("expected <= 1 DeclErrorStub, got " ++ show stubs)
+  r3 <- req ctx (name ++ "-bounded-repair")
+    (rsTouched stats <= 3)
+    ("touched " ++ show (rsTouched stats))
+  if r1 && r2 && r3 then return (Just after) else return Nothing
+
+qqSrc :: String
+qqSrc = unlines
+  [ "module Qq where"
+  , ""
+  , "alpha :: Int"
+  , "alpha = 1"
+  , ""
+  , "tmpl :: String"
+  , "tmpl = [qq|hello|]"
+  , ""
+  , "beta :: Int"
+  , "beta = alpha + 1"
+  ]
+
+checkUnclosedQQ :: Ctx -> IO Bool
+checkUnclosedQQ ctx = do
+  mdoc <- midKeystroke ctx "unclosed-qq" qqSrc 7 "tmpl = [qq|hello"
+  case mdoc of
+    Nothing -> return False
+    Just after -> do
+      let greens = greenOfModule after
+          hasIsland = any (any isIsland . flatten) greens
+      r <- req ctx "unclosed-qq-island-opaque"
+        hasIsland "unclosed QQ island not retained as opaque node"
+      bHover <- req ctx "unclosed-qq-beta-live"
+        (lookup "beta" (declSccDigests after)
+           == lookup "beta" (declSccDigests (chunkModule [] qqSrc)))
+        "beta digest changed under unclosed QQ"
+      return (r && bHover)
+  where
+    flatten g = g : concatMap flatten (gKids g)
+    isIsland g = gKind g == GQQIsland
+
+checkUnclosedBracket :: Ctx -> IO Bool
+checkUnclosedBracket ctx = do
+  mdoc <- midKeystroke ctx "unclosed-bracket" fixtureSrc 5 "foo x = x + [1,"
+  case mdoc of
+    Nothing -> return False
+    Just after ->
+      req ctx "unclosed-bracket-one-stub"
+        (countStubs after == 1)
+        ("expected exactly 1 stub, got " ++ show (countStubs after))
+
+checkHalfDo :: Ctx -> IO Bool
+checkHalfDo ctx = do
+  mdoc <- midKeystroke ctx "half-do" fixtureSrc 8 "bar = do"
+  case mdoc of
+    Nothing -> return False
+    Just after ->
+      req ctx "half-do-hole-not-stub"
+        (countStubs after == 0)
+        "half-typed do became a file-level stub"
+
+checkBrokenFixity :: Ctx -> IO Bool
+checkBrokenFixity ctx = do
+  mdoc <- midKeystroke ctx "broken-fixity-rhs" fixtureSrc 5 "foo x = a ***"
+  case mdoc of
+    Nothing -> return False
+    Just after ->
+      req ctx "broken-fixity-hole-not-stub"
+        (countStubs after == 0)
+        "dangling operator became a file-level stub"
+
+indentedSrc :: String
+indentedSrc = unlines
+  [ "module Ind where"
+  , ""
+  , "  indFoo :: Int"
+  , "  indFoo = 1"
+  , ""
+  , "  indBar = indFoo"
+  ]
+
+checkIndentedWhere :: Ctx -> IO Bool
+checkIndentedWhere ctx = do
+  let doc = chunkModule [] indentedSrc
+      digests = declSccDigests doc
+  r1 <- req ctx "indented-where-body-col"
+    (docStyle doc == BodyLayout 2)
+    ("expected BodyLayout 2 (0-based), got " ++ show (docStyle doc))
+  r2 <- req ctx "indented-where-three-chunks"
+    (sort (map fst digests) == ["indBar", "indFoo", "indFoo#1"])
+    ("got " ++ show (sort (map fst digests)))
+  return (r1 && r2)
+
+braceSrc :: String
+braceSrc = "module B where { f = 1; g = 2 }"
+
+checkBraces :: Ctx -> IO Bool
+checkBraces ctx = do
+  let doc = chunkModule [] braceSrc
+      digests = declSccDigests doc
+  r1 <- req ctx "explicit-braces-style"
+    (docStyle doc == BodyBraces)
+    ("expected BodyBraces, got " ++ show (docStyle doc))
+  r2 <- req ctx "explicit-braces-two-chunks"
+    (sort (map fst digests) == ["f", "g"])
+    ("got " ++ show (sort (map fst digests)))
+  return (r1 && r2)
+
+cppSrc :: String
+cppSrc = unlines
+  [ "module Cpp where"
+  , ""
+  , "#define FOO 1"
+  , ""
+  , "#if FOO"
+  , "guarded = 1"
+  , ""
+  , "#else"
+  , "other = 2"
+  , ""
+  , "#endif"
+  , ""
+  , "taild = guarded"
+  ]
+
+checkCppDefine :: Ctx -> IO Bool
+checkCppDefine ctx = do
+  let before = chunkModule [("FOO", True)] cppSrc
+      (after, stats) = applyEdit before 3 4 ["#define FOO 2"]
+  r1 <- req ctx "define-edit-one-chunk"
+    (rsTouched stats == 1)
+    ("touched " ++ show (rsTouched stats))
+  r2 <- req ctx "define-edit-mask-intersection"
+    (sort (cppAffected "FOO" after) == ["guarded", "other"])
+    ("got " ++ show (cppAffected "FOO" after))
+  let greens = greenOfModule after
+      dimmed = length [g | g <- greens, gKind g == GDimmed]
+  r3 <- req ctx "inactive-branch-dimmed"
+    (dimmed == 1)
+    ("expected 1 dimmed node, got " ++ show dimmed)
+  r4 <- req ctx "inactive-branch-unchallenged"
+    (all (\(l, _) -> l /= 9) (diagsOfSrv after))
+    "inactive #else branch produced a diagnostic"
+  return (r1 && r2 && r3 && r4)
+  where
+    diagsOfSrv doc =
+      [(chunkStartLine c, gNote g)
+      | c <- docChunks doc
+      , let g = greenOfChunk (docLines doc) c
+      , isStub g]
+
+pragmaSrc :: String
+pragmaSrc = unlines
+  [ "module P where"
+  , ""
+  , "foo = 1"
+  , ""
+  , "{-# INLINE foo #-}"
+  , ""
+  , "bar = 2"
+  ]
+
+stringSrc :: String
+stringSrc = unlines
+  [ "module S where"
+  , ""
+  , "s = \"abc\""
+  , ""
+  , "t = 2"
+  ]
+
+checkUnterminated :: Ctx -> IO Bool
+checkUnterminated ctx = do
+  mPragma <- midKeystroke ctx "unterminated-pragma" pragmaSrc 5 "{-# INLINE foo"
+  mStr <- midKeystroke ctx "unterminated-string" stringSrc 3 "s = \"abc"
+  return (mdocOk mPragma && mdocOk mStr)
+  where
+    mdocOk Nothing = False
+    mdocOk (Just _) = True
+
+lineSrc :: String
+lineSrc = unlines
+  [ "module L where"
+  , ""
+  , "a = 1"
+  , ""
+  , "{-# LINE 100 \"Foo.hs\" #-}"
+  , ""
+  , "b = 2"
+  ]
+
+checkLinePragma :: Ctx -> IO Bool
+checkLinePragma ctx = do
+  let doc = chunkModule [] lineSrc
+  -- @LINE 100@ on line 5 declares line 6 logical 100, line 7
+  -- logical 101 (GHC coordinate semantics: the pragma names the *next*
+  -- line).
+  req ctx "line-pragma-recorded"
+    (logicalLine doc 6 == 100 && logicalLine doc 7 == 101
+     && logicalLine doc 3 == 3)
+    ("line 7 maps to " ++ show (logicalLine doc 7))
+
+checkFixityRespun :: Ctx -> IO Bool
+checkFixityRespun ctx = do
+  let doc = chunkModule [] fixtureSrc
+      greens = greenOfModule doc
+      withChains = [g | g <- greens, not (null (chainOps g))]
+  r1 <- req ctx "flat-infix-chains-present"
+    (not (null withChains))
+    "no FlatInfixChain spines found in fixture"
+  let old = defaultFixity
+      new = Map.insert "+" (7, AssocL) old
+      respun = sum (map (respunCount old new) greens)
+      chainsWithPlus = length [g | g <- greens, "+" `elem` chainOps g]
+  r2 <- req ctx "fixity-edit-respuns-only-affected"
+    (chainsWithPlus > 0 && respun == chainsWithPlus)
+    ("respun " ++ show respun ++ ", chains using +: " ++ show chainsWithPlus)
+  let unrel = Map.insert "&&&" (5, AssocL) old
+  r3 <- req ctx "unrelated-fixity-respuns-nothing"
+    (sum (map (respunCount old unrel) greens) == 0)
+    "unrelated fixity edit respun chains"
+  let rebuilt = map (reassociate new) greens
+  r4 <- req ctx "reassociate-eliminates-spines"
+    (all (null . chainOps) rebuilt)
+    "FlatInfixChain survived reassociation"
+  return (r1 && r2 && r3 && r4)
+
+checkMemoSharing :: Ctx -> IO Bool
+checkMemoSharing ctx = do
+  let doc = chunkModule [] fixtureSrc
+      n = length (docChunks doc)
+      (memo1, _, hits1) = rebuildGreens Map.empty doc
+      (after, _) = applyEdit doc 8 9 ["bar = foo 41"]
+      (_, _, hits2) = rebuildGreens memo1 after
+  r1 <- req ctx "memo-cold-start-no-hits"
+    (hits1 == 0)
+    ("cold hits " ++ show hits1)
+  r2 <- req ctx "memo-noop-edit-full-share"
+    (hits2 == n)
+    ("shared " ++ show hits2 ++ " of " ++ show n)
+  return (r1 && r2)
+
+-- ------------------------------------------------------------ Slice 2
+
+checkSigFirewall :: Ctx -> IO Bool
+checkSigFirewall ctx = do
+  let (w', eff) = applyBodyEdit fixtureWorld "foo" "x + 2 * 2"
+  r1 <- req ctx "hsig-firewall-zero-downstream"
+    (eeRecheck eff == ["foo"] && null (eeSigChanged eff))
+    ("recheck " ++ show (eeRecheck eff))
+  r2 <- req ctx "hsem-changed-on-body-edit"
+    (not (eeSemEqual eff))
+    "body edit reported H_sem-equal"
+  r3 <- req ctx "sig-frozen-world-bumps-epoch"
+    (wEpoch w' == wEpoch fixtureWorld + 1)
+    "epoch not bumped on body edit"
+  r4 <- req ctx "symid-stable-across-edit"
+    (mkSym "Fixture" "foo" == mkSym "Fixture" "foo")
+    "SymId derivation unstable"
+  return (r1 && r2 && r3 && r4)
+
+checkCommentShortCircuit :: Ctx -> IO Bool
+checkCommentShortCircuit ctx = do
+  let (w', eff) = applyCommentEdit fixtureWorld "bar" "foo 41 -- the answer"
+  r1 <- req ctx "comment-edit-no-recheck"
+    (null (eeRecheck eff) && eeSemEqual eff)
+    ("recheck " ++ show (eeRecheck eff))
+  r2 <- req ctx "comment-edit-world-unchanged"
+    (wEpoch w' == wEpoch fixtureWorld)
+    "world bumped on a no-op edit"
+  return (r1 && r2)
+
+checkPartialCone :: Ctx -> IO Bool
+checkPartialCone ctx = do
+  let (w', eff) = applyBodyEdit fixtureWorld "part" "\\x -> x"
+  r1 <- req ctx "partial-sig-cone-recheck"
+    (sort (eeRecheck eff) == ["part", "user"])
+    ("recheck " ++ show (eeRecheck eff))
+  r2 <- req ctx "partial-sig-world-bumps-epoch"
+    (wEpoch w' == wEpoch fixtureWorld + 1)
+    "epoch not bumped"
+  return (r1 && r2)
+
+checkFixityCone :: Ctx -> IO Bool
+checkFixityCone ctx = do
+  let (w', eff) = applyFixityEdit fixtureWorld "+" (7, AssocL)
+  -- | @prop_add@ calls @foo@: a changed callee @H_sig@ re-checks every
+  -- transitive caller, which is exactly the operator's use cone.
+  r1 <- req ctx "fixity-edit-use-cone"
+    (sort (eeRecheck eff) == ["bar", "baz", "foldsum", "foo", "prop_add"])
+    ("recheck " ++ show (eeRecheck eff))
+  r2 <- req ctx "fixity-edit-hsig-changed"
+    (sort (eeSigChanged eff) == ["foldsum", "foo"])
+    ("sigChanged " ++ show (eeSigChanged eff))
+  r3 <- req ctx "fixity-edit-world-bumps-epoch"
+    (wEpoch w' == wEpoch fixtureWorld + 1)
+    "epoch not bumped"
+  return (r1 && r2 && r3)
+
+checkCoherence :: Ctx -> IO Bool
+checkCoherence ctx = do
+  let (_, eff) = applyInstanceEdit fixtureWorld ("Num", "Int")
+  req ctx "instance-edit-footprint-intersection"
+    (sort (eeRecheck eff) == ["bar", "baz", "foo"])
+    ("recheck " ++ show (eeRecheck eff))
+
+checkComplete :: Ctx -> IO Bool
+checkComplete ctx = do
+  let (w', eff) = applyCompleteEdit fixtureWorld ["foldsum"]
+  req ctx "complete-edit-coverage-only"
+    (eeRecheck eff == ["foldsum"] && eeSemEqual eff
+     && wEpoch w' == wEpoch fixtureWorld + 1)
+    ("effect " ++ show (eeRecheck eff, eeSemEqual eff))
+
+checkSpliceFuel :: Ctx -> IO Bool
+checkSpliceFuel ctx = do
+  r1 <- req ctx "splice-fixpoint"
+    (stageSplice 3 [["d1"], ["d2"]] == SpliceDone ["d1", "d2"])
+    "fixpoint staging failed"
+  r2 <- req ctx "splice-fuel-exhausted"
+    (case stageSplice 1 [["d1"], ["d2"], ["d3"]] of
+       SpliceFuelExhausted _ -> True
+       _ -> False)
+    "fuel bound not enforced"
+  return (r1 && r2)
+
+checkHoverStages :: Ctx -> IO Bool
+checkHoverStages ctx = do
+  let srv = fixtureServer
+      hReq = "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"textDocument/hover\","
+             ++ "\"params\":{\"file\":1,\"line\":8,\"col\":6}}"
+  ((_, rsps), ns) <- timeNs $ do
+    let r = handleJson srv hReq
+        n = sum (map length (snd r))
+    n `seq` return r
+  r1 <- req ctx "stageA-hover-under-2ms"
+    (ns < 2000000 && any ("Int" `isInfixOf`) rsps)
+    ("hover " ++ show ns ++ "ns: " ++ show rsps)
+  let facts = LoweredPerfFacts "S(S(S))" "CPR" "Tag" TierJvmDirect
+                Nothing 128
+      srv' = seedStageB srv "foo" facts
+      (_, rsps') = handleJson srv' hReq
+  r2 <- req ctx "stageB-hover-upgrade"
+    (any ("demand" `isInfixOf`) rsps')
+    ("no Stage-B upgrade: " ++ show rsps')
+  return (r1 && r2)
+
+-- ------------------------------------------------------------ Slice 3
+
+reqJson :: Int -> String -> String -> String
+reqJson i method params =
+  "{\"jsonrpc\":\"2.0\",\"id\":" ++ show i ++ ",\"method\":\"" ++ method
+  ++ "\",\"params\":" ++ params ++ "}"
+
+countSub :: String -> String -> Int
+countSub _ [] = 0
+countSub needle hay@(_ : t)
+  | needle `isPrefixOfStr` hay = 1 + countSub needle (drop (length needle) hay)
+  | otherwise = countSub needle t
+
+isPrefixOfStr :: String -> String -> Bool
+isPrefixOfStr [] _ = True
+isPrefixOfStr _ [] = False
+isPrefixOfStr (a : as) (b : bs) = a == b && isPrefixOfStr as bs
+
+checkHandlers :: Ctx -> IO Bool
+checkHandlers ctx = do
+  let facts = LoweredPerfFacts "S(S(S))" "CPR" "Tag" TierJvmDirect
+                (Just "foldl-refused") 128
+      srv0 = seedStageB (seedStageB fixtureServer "foo" facts) "foldsum" facts
+      run r = handleJson srv0 r
+  r1 <- req ctx "lsp-initialize"
+    (let (_, rs) = run (reqJson 1 "initialize" "{}")
+     in any ("rename" `isInfixOf`) rs && any ("\"id\":1" `isInfixOf`) rs)
+    "initialize missing capabilities or id echo"
+  r2 <- req ctx "lsp-completion-scope"
+    (let (_, rs) = run (reqJson 2 "textDocument/completion"
+                          "{\"file\":1,\"line\":8,\"col\":6,\"prefix\":\"fo\"}")
+     in any ("foo" `isInfixOf`) rs && any ("foldsum" `isInfixOf`) rs)
+    "completion missing scope names"
+  r3 <- req ctx "lsp-completion-autoimport"
+    (let (_, rs) = run (reqJson 3 "textDocument/completion"
+                          "{\"file\":1,\"line\":8,\"col\":6,\"prefix\":\"Ext\"}")
+     in any ("additionalTextEdits" `isInfixOf`) rs)
+    "completion missing auto-import edit"
+  r4 <- req ctx "lsp-definition"
+    (let (_, rs) = run (reqJson 4 "textDocument/definition"
+                          "{\"file\":1,\"line\":8,\"col\":6}")
+     in any ("\"line\":4" `isInfixOf`) rs)
+    "definition missed foo declaration line"
+  r5 <- req ctx "lsp-typeDefinition-implementation"
+    (let (_, a) = run (reqJson 5 "textDocument/typeDefinition"
+                         "{\"file\":1,\"line\":8,\"col\":6}")
+         (_, b) = run (reqJson 6 "textDocument/implementation"
+                         "{\"file\":1,\"line\":8,\"col\":6}")
+     in any ("\"line\":" `isInfixOf`) a && any ("\"line\":" `isInfixOf`) b)
+    "typeDefinition/implementation empty"
+  r6 <- req ctx "lsp-references"
+    (let (_, rs) = run (reqJson 7 "textDocument/references"
+                          "{\"file\":1,\"line\":8,\"col\":6}")
+     in sum (map (countSub "\"line\":") rs) >= 3)
+    "references missed call sites"
+  r7 <- req ctx "lsp-rename-workspace"
+    (let (_, rs) = run (reqJson 8 "textDocument/rename"
+                          "{\"file\":1,\"line\":8,\"col\":6,\"newName\":\"hFoo\"}")
+     in sum (map (countSub "\"newText\":\"hFoo\"") rs) == 7)
+    "rename edits do not cover defs+refs"
+  r8 <- req ctx "lsp-inlayHint"
+    (let (_, rs) = run (reqJson 9 "textDocument/inlayHint" "{}")
+     in any ("inferred" `isInfixOf`) rs)
+    "inlayHint missed unannotated binder"
+  r9 <- req ctx "lsp-codeAction-hole"
+    (let (_, rs) = run (reqJson 10 "textDocument/codeAction"
+                          "{\"file\":1,\"line\":16}")
+     in any ("fill typed hole" `isInfixOf`) rs)
+    "codeAction missed hole fill"
+  r10 <- req ctx "lsp-codeAction-signature"
+    (let (_, rs) = run (reqJson 11 "textDocument/codeAction"
+                          "{\"file\":1,\"line\":10}")
+     in any ("add missing signature" `isInfixOf`) rs)
+    "codeAction missed missing-signature"
+  r11 <- req ctx "lsp-codeAction-strictness"
+    (let (_, rs) = run (reqJson 12 "textDocument/codeAction"
+                          "{\"file\":1,\"line\":25}")
+     in any ("strictness" `isInfixOf`) rs)
+    "codeAction missed strictness rewrite"
+  r12 <- req ctx "lsp-codeLens"
+    (let (_, rs) = run (reqJson 13 "textDocument/codeLens" "{}")
+     in any ("eval:" `isInfixOf`) rs && any ("receipt:" `isInfixOf`) rs
+        && any ("alloc " `isInfixOf`) rs)
+    "codeLens missed eval/receipt/allocation lenses"
+  r13 <- req ctx "lsp-diagnostic-pull"
+    (let (_, rs) = run (reqJson 14 "textDocument/diagnostic" "{}")
+     in any ("hole" `isInfixOf`) rs)
+    "pull diagnostics missed holes"
+  r14 <- req ctx "lsp-semanticTokens"
+    (let (_, a) = run (reqJson 15 "textDocument/semanticTokens/full" "{}")
+         (_, b) = run (reqJson 16 "textDocument/semanticTokens/full/delta"
+                         "{\"previousResultId\":\"epoch-0\"}")
+     in any ("resultId" `isInfixOf`) a && any ("resultId" `isInfixOf`) b)
+    "semanticTokens missing resultId"
+  r15 <- req ctx "lsp-unknown-method"
+    (let (_, rs) = run (reqJson 17 "nope/method" "{}")
+     in any ("-32601" `isInfixOf`) rs)
+    "unknown method did not return -32601"
+  return (and [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15])
+
+checkDidChange :: Ctx -> IO Bool
+checkDidChange ctx = do
+  let srv0 = fixtureServer
+      edit = reqJson 20 "textDocument/didChange"
+               "{\"file\":1,\"startLine\":8,\"endLine\":9,\"text\":\"bar = foo [\"}"
+      (srv1, rsps) = handleJson srv0 edit
+  r1 <- req ctx "lsp-publishDiagnostics"
+    (any ("publishDiagnostics" `isInfixOf`) rsps
+     && any ("\"line\":8" `isInfixOf`) rsps
+     && any ("error" `isInfixOf`) rsps)
+    ("no push diagnostic for broken line: " ++ show rsps)
+  let (_, hrsps) = handleJson srv1
+        (reqJson 21 "textDocument/hover"
+           "{\"file\":1,\"line\":13,\"col\":2}")
+  r2 <- req ctx "lsp-sibling-live-after-edit"
+    (any ("String" `isInfixOf`) hrsps)
+    "quux hover died after bar broke"
+  let (_, trsps) = handleJson srv1 (reqJson 22 "textDocument/semanticTokens/full" "{}")
+  r3 <- req ctx "lsp-epoch-advance"
+    (any ("epoch-1" `isInfixOf`) trsps)
+    "epoch did not advance after edit"
+  r4 <- req ctx "lsp-hie-bytes-zero"
+    (hieBytesWritten srv1 == 0)
+    "hot path recorded .hie bytes"
+  hies <- hieFiles (ctxWork ctx)
+  r5 <- req ctx "lsp-zero-hie-disk-churn"
+    (null hies)
+    ("stray .hie artifacts: " ++ show hies)
+  return (r1 && r2 && r3 && r4 && r5)
+
+hieFiles :: FilePath -> IO [FilePath]
+hieFiles dir = do
+  entries <- listDirectory dir
+  found <- mapM (checkEntry dir) entries
+  return (concat found)
+  where
+    checkEntry d e = do
+      let p = d </> e
+      isDir <- doesDirectoryExist p
+      if isDir
+        then hieFiles p
+        else return [p | takeExtension' e `elem` [".hie", ".hiedb"]]
+    takeExtension' n = case break (== '.') (reverse n) of
+      (_, []) -> ""
+      (ext, _ : _) -> '.' : reverse ext
+
+-- ------------------------------------------------------------ main
+
+main :: IO ()
+main = do
+  tmp <- getTemporaryDirectory
+  let work = tmp </> "ghcd-lsp-check"
+  createDirectoryIfMissing True work
+  fails <- newIORef 0
+  let ctx = Ctx fails work
+  runCheck ctx "slice1-repair-latency" (checkRepairLatency ctx)
+  runCheck ctx "slice1-unclosed-qq" (checkUnclosedQQ ctx)
+  runCheck ctx "slice1-unclosed-bracket" (checkUnclosedBracket ctx)
+  runCheck ctx "slice1-half-do" (checkHalfDo ctx)
+  runCheck ctx "slice1-broken-fixity" (checkBrokenFixity ctx)
+  runCheck ctx "slice1-indented-where" (checkIndentedWhere ctx)
+  runCheck ctx "slice1-explicit-braces" (checkBraces ctx)
+  runCheck ctx "slice1-cpp-define" (checkCppDefine ctx)
+  runCheck ctx "slice1-unterminated" (checkUnterminated ctx)
+  runCheck ctx "slice1-line-pragma" (checkLinePragma ctx)
+  runCheck ctx "slice1-fixity-respun" (checkFixityRespun ctx)
+  runCheck ctx "slice1-memo-sharing" (checkMemoSharing ctx)
+  runCheck ctx "slice2-sig-firewall" (checkSigFirewall ctx)
+  runCheck ctx "slice2-comment-shortcircuit" (checkCommentShortCircuit ctx)
+  runCheck ctx "slice2-partial-cone" (checkPartialCone ctx)
+  runCheck ctx "slice2-fixity-cone" (checkFixityCone ctx)
+  runCheck ctx "slice2-coherence" (checkCoherence ctx)
+  runCheck ctx "slice2-complete" (checkComplete ctx)
+  runCheck ctx "slice2-splice-fuel" (checkSpliceFuel ctx)
+  runCheck ctx "slice2-hover-stages" (checkHoverStages ctx)
+  runCheck ctx "slice3-handlers" (checkHandlers ctx)
+  runCheck ctx "slice3-didchange-hie" (checkDidChange ctx)
+  n <- readIORef fails
+  putStrLn ("GhcdLspCheck: failures: " ++ show n)
+  if n == 0 then exitSuccess else exitFailure

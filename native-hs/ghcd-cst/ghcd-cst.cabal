@@ -1,0 +1,32 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the layout-aware Green CST.
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror --make
+cabal-version:      2.4
+name:               ghcd-cst
+version:            0.1.0.0
+synopsis:           Layout-aware error-tolerant Green CST for ghcd --lsp
+description:
+  Module-root indentation-aware block chunking with a lexer mode stack
+  (nested block comments, coordinate pragmas, string gaps, QuasiQuote
+  islands), per-chunk CPP macro dependency masks, flat infix chains for
+  post-rename re-association, and typed recovery nodes with incremental
+  damage repair.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.18 && < 5
+    , containers
+  exposed-modules:
+      GreenCst

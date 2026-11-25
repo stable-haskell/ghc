@@ -1,0 +1,53 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the ghcd --lsp incremental checker, sidecar
+-- shard index, in-memory LSP 3.17 handler, and acceptance check.
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror --make
+cabal-version:      2.4
+name:               ghcd-lsp
+version:            0.1.0.0
+synopsis:           Incremental checker, sidecar index and LSP handler for ghcd --lsp
+description:
+  Wave 1/1b/2 incremental checker with the H_sig early-cutoff firewall,
+  SymId-keyed in-memory SidecarShard index (zero .hie churn), and the
+  in-memory LSP 3.17 JSON-RPC handler, plus the GhcdLspCheck acceptance
+  suite for Slices 1-3.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../ghcd-cst
+  build-depends:
+      base >= 4.18 && < 5
+    , containers
+  exposed-modules:
+      IncrementalChecker
+    , SidecarShard
+    , LspServer
+
+executable GhcdLspCheck
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../ghcd-cst
+  main-is:          GhcdLspCheck.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , containers
+    , directory
+    , filepath
+  other-modules:
+      GreenCst
+    , IncrementalChecker
+    , SidecarShard
+    , LspServer
