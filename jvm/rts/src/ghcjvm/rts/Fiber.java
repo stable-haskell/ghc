@@ -1409,28 +1409,34 @@ public final class Fiber implements Stack {
     // push sits strictly above every live frame, so topCatchRsp always names
     // the newest catch push and topUpdateRsp always dominates every live
     // update's depth (see tryUnwindZeroUpdateFast for the exactness proof).
-    // One byte-compare on the normal-frame trajectory (predicted not-taken);
-    // all catch/update installs funnel through here (pushContinuation
+    // All catch/update installs funnel through here (pushContinuation
     // rejects specials in checking mode; no direct rs install ever places
     // a CatchFrame or ThunkUpdate frame), the same funnel the side stack
     // itself trusts.
-    if (i.unwindKind != Info.UNWIND_NORMAL) {
-      if (i.unwindKind == Info.UNWIND_CATCH) {
+    //
+    // WO-NOFIB-FIBER-STACK-FAST: one unwindKind load feeds both the gate-top
+    // update and the record call. The old shape loaded the field twice with
+    // two branches on every push, including the hot normal-frame trajectory
+    // (now one load plus one predicted not-taken branch). The conjunction
+    // is unchanged: kind != NORMAL gates entry, and inside, a catch push
+    // records while a non-catch records only with a catch live.
+    byte kind = i.unwindKind;
+    if (kind != Info.UNWIND_NORMAL) {
+      if (kind == Info.UNWIND_CATCH) {
         topCatchRsp = p;
       } else if (i == ThunkUpdate.frame()) {
         topUpdateRsp = p;
       }
-    }
-    // Wave 29AD: a non-catch special pushed with no catch recorded anywhere
-    // is a proven no-op inside noteSpecialPushSlow (the Wave 29T prefix
-    // returns before any store), so skip the call: every pushInfo caller on
-    // the catch-free trajectory (atomic-primops-cas Apply/ThunkUpdate pushes)
-    // saves the call plus the two-leg cold predicate. A catch push always
-    // records (it may establish the lowest catch), and anything pushed with
-    // a catch live keeps the exact record path.
-    if (i.unwindKind != 0
-        && (i.unwindKind == Info.UNWIND_CATCH || lowestCatchRsp != Integer.MAX_VALUE)) {
-      noteSpecialPushSlow(i, p);
+      // Wave 29AD: a non-catch special pushed with no catch recorded anywhere
+      // is a proven no-op inside noteSpecialPushSlow (the Wave 29T prefix
+      // returns before any store), so skip the call: every pushInfo caller on
+      // the catch-free trajectory (atomic-primops-cas Apply/ThunkUpdate pushes)
+      // saves the call plus the two-leg cold predicate. A catch push always
+      // records (it may establish the lowest catch), and anything pushed with
+      // a catch live keeps the exact record path.
+      if (kind == Info.UNWIND_CATCH || lowestCatchRsp != Integer.MAX_VALUE) {
+        noteSpecialPushSlow(i, p);
+      }
     }
   }
 
@@ -1936,7 +1942,15 @@ public final class Fiber implements Stack {
   public Object popR() {
     Object o = rs[--rsp];
     rs[rsp] = null;
-    truncateCausalToRsp(committedR + rsp);
+    // WO-NOFIB-FIBER-STACK-FAST: truncateCausalToRsp is a no-op when no
+    // causal frame is live (its first instruction returns on
+    // activeThunkUpdateDepth == 0), so skip the committedR + rsp computation
+    // and the call on that trajectory. The popped slot is still nulled
+    // above (INV-HEAP-002), and the truncate runs exactly when it could
+    // observe anything.
+    if (activeThunkUpdateDepth != 0) {
+      truncateCausalToRsp(committedR + rsp);
+    }
     return o;
   }
 
@@ -3400,7 +3414,10 @@ public final class Fiber implements Stack {
       clearRefs(refs, targetRsp, curRsp);
       rsp = targetRsp;
       wsp = targetWsp;
-      truncateCausalToRsp(committedR + targetRsp);
+      // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
+      if (activeThunkUpdateDepth != 0) {
+        truncateCausalToRsp(committedR + targetRsp);
+      }
       specialTop = top;
       return true;
     }
@@ -3698,7 +3715,10 @@ public final class Fiber implements Stack {
       rs[rsp - 1] = null;
       rs[rsp - 2] = null;
       rsp -= 2;
-      truncateCausalToRsp(committedR + rsp);
+      // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
+      if (activeThunkUpdateDepth != 0) {
+        truncateCausalToRsp(committedR + rsp);
+      }
       return raw;
     }
     popR(); // the UPDATE Info; identical underflow behavior to the old sequence
@@ -3898,7 +3918,10 @@ public final class Fiber implements Stack {
     }
     clearRefs(rs, rsp - n, rsp);
     rsp -= n;
-    truncateCausalToRsp(committedR + rsp);
+    // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
+    if (activeThunkUpdateDepth != 0) {
+      truncateCausalToRsp(committedR + rsp);
+    }
   }
 
   /**
@@ -3932,7 +3955,10 @@ public final class Fiber implements Stack {
       rsp -= refs;
     }
     wsp -= words;
-    truncateCausalToRsp(committedR + rsp);
+    // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
+    if (activeThunkUpdateDepth != 0) {
+      truncateCausalToRsp(committedR + rsp);
+    }
   }
 
   ApStack.FrameSnap snapAndPop(Info info) {
@@ -3965,7 +3991,10 @@ public final class Fiber implements Stack {
       System.arraycopy(ws, wsp - words, wordCopy, 0, words);
       wsp -= words;
     }
-    truncateCausalToRsp(committedR + rsp);
+    // WO-NOFIB-FIBER-STACK-FAST: same live-depth guard as popR.
+    if (activeThunkUpdateDepth != 0) {
+      truncateCausalToRsp(committedR + rsp);
+    }
     return ApStack.FrameSnap.adopt(info, wordCopy, refCopy);
   }
 

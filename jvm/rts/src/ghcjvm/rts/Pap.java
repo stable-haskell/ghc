@@ -1623,8 +1623,12 @@ public abstract sealed class Pap
     Info wordFrame = ApplyFrame.word();
     int remaining = pap.arityLeft - 1;
     for (int i = 0; i < remaining; i++) {
-      Info top = f.topInfo();
-      f.popR();
+      // WO-NOFIB-FIBER-STACK-FAST: one popR per drained frame instead of
+      // topInfo() plus a discarding popR() (two loads of the same slot).
+      // popR() nulls the slot and runs the causal guard exactly as the old
+      // sequence did; the cast fails with ClassCastException on a corrupt
+      // stack exactly like topInfo() did.
+      Info top = (Info) f.popR();
       if (top == refFrame) {
         f.r[rIdx++] = f.popR();
       } else if (top == wordFrame) {

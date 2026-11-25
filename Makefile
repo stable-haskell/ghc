@@ -1165,6 +1165,11 @@ check-cas-slice3: rts-build-fast rts-test-build-fast ## CAS Slice 3: Info.lexica
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WaveCasSlice3CausalJfrCheck
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WaveCasSlice3CausalJfrCheck
 
+.PHONY: rts-nofib-fiber-stack-fast-check
+rts-nofib-fiber-stack-fast-check: rts-build-fast rts-test-build-fast ## WO-NOFIB-FIBER-STACK-FAST: Fiber reserve/pop/special-push + Pap.enterFromStack regression (default + fastRuntime)
+	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.NofibFiberStackFastCheck
+	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.NofibFiberStackFastCheck
+
 .PHONY: compiler-wave26b-check
 compiler-wave26b-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Wave 26B: allocation-free 1-2 limb BigNat div/mod differential, mega-switch cold-arm outlining, suspend/unwind (heavy, run batched under owned lease)
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave26BBigNatDivAndMethodSplitCheck
