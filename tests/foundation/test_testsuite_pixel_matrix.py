@@ -436,15 +436,27 @@ class ViewerEncodingTest(unittest.TestCase):
         for status, char in tpm._STATUS_CHAR.items():
             self.assertEqual(tpm._CHAR_STATUS[char], status)
 
-    def test_viewer_payload_maps_unknown_status_to_not_run(self):
+    def test_viewer_payload_buckets_fine_grained_status(self):
+        catalog = {"bands": [], "tests": [
+            {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
+             "l": 1, "n": "a", "r": "compile", "col": 0}]}
+        runs_data = {"runs": [{"run_id": "r", "commit": "c",
+                               "timestamp": "", "target": "jvm", "way": "normal",
+                               "outcomes": {"s:a": "FAIL:COMPILE"}}]}
+        payload = tpm.viewer_payload(catalog, runs_data)
+        self.assertEqual(payload["runs"][0]["outcomes"], {"0": "F"})
+
+    def test_viewer_payload_rejects_unknown_status(self):
+        # Silently rendering a corrupt store as NOT_RUN hides data
+        # corruption; genuinely unknown strings fail closed instead.
         catalog = {"bands": [], "tests": [
             {"id": "s:a", "b": 1, "s": "s", "f": "s/all.T",
              "l": 1, "n": "a", "r": "compile", "col": 0}]}
         runs_data = {"runs": [{"run_id": "r", "commit": "c",
                                "timestamp": "", "target": "jvm", "way": "normal",
                                "outcomes": {"s:a": "SOME_FUTURE_STATUS"}}]}
-        payload = tpm.viewer_payload(catalog, runs_data)
-        self.assertEqual(payload["runs"][0]["outcomes"], {"0": "N"})
+        with self.assertRaises(ValueError):
+            tpm.viewer_payload(catalog, runs_data)
 
     def test_diff_uncovered_involves_not_run(self):
         self.assertEqual(tpm.diff_matrices([["PASS"]], [["NOT_RUN"]]),

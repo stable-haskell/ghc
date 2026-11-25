@@ -41,6 +41,34 @@ RGB = {
 }
 STATUSES = tuple(RGB)
 
+# Fine-grained run-store verdicts keep a category prefix (``FAIL:COMPILE``,
+# ``FAIL:COMPILE_TIMEOUT``, ``BLOCKED:SPAWN_FAILED``, ``SKIPPED:WAY_NA``,
+# ...).  Every raster/HTML/stats consumer buckets them through
+# :func:`canonical_status` so the coarse legend stays intact and
+# genuinely unknown strings fail closed instead of rendering silently.
+_COARSE_HEADS = ("FAIL", "BLOCKED", "SKIPPED")
+
+
+def canonical_status(status):
+    """Bucket a run-store status to its coarse legend entry.
+
+    Coarse statuses pass through verbatim; ``FAIL:*``/``BLOCKED:*``/
+    ``SKIPPED:*`` sub-statuses map to their head (``FAIL:COMPILE`` ->
+    ``FAIL``).  Anything else -- a genuinely unknown string, a
+    non-string, or a prefixed status outside the three refinable
+    categories -- raises ``ValueError`` so corrupt stores fail closed
+    instead of landing on a wrong pixel.
+    """
+    if isinstance(status, str):
+        if status in RGB:
+            return status
+        head, sep, tail = status.partition(":")
+        # A refinable verdict needs a non-empty reason after the colon;
+        # a bare "FAIL:" is malformed, not a coarse FAIL.
+        if sep and tail and head in _COARSE_HEADS:
+            return head
+    raise ValueError("unknown test status %r" % (status,))
+
 DIFF_RGB = {
     "same": (0x1E, 0x29, 0x3B),
     "regression": (0xFF, 0x2D, 0x78),   # PASS -> FAIL
@@ -513,7 +541,9 @@ def facet_matrix(catalog, runs):
         row = []
         for t in tests:
             if t["id"] in outcomes:
-                row.append(outcomes[t["id"]])
+                # Fine-grained verdicts (FAIL:COMPILE, ...) bucket to
+                # the coarse legend; unknown strings raise ValueError.
+                row.append(canonical_status(outcomes[t["id"]]))
                 continue
             excluded, _reason = way_excluded(t, way)
             row.append("SKIPPED" if excluded else "NOT_RUN")
@@ -522,7 +552,12 @@ def facet_matrix(catalog, runs):
 
 
 def render_facet_png(catalog, runs, commit_order="chronological"):
-    """Render one facet matrix to PNG bytes (width=N tests, height=M runs)."""
+    """Render one facet matrix to PNG bytes (width=N tests, height=M runs).
+
+    Fine-grained verdicts bucket to the coarse legend via
+    :func:`canonical_status`; genuinely unknown strings raise
+    ``ValueError``.
+    """
     if commit_order not in ("chronological", "reverse"):
         raise ValueError("commit_order must be chronological|reverse")
     matrix = facet_matrix(catalog, runs)
@@ -542,7 +577,11 @@ def diff_matrices(before, after):
         if len(brow) != len(arow):
             raise ValueError("diff needs equal row widths")
         orow = []
-        for b, a in zip(brow, arow):
+        for b_raw, a_raw in zip(brow, arow):
+            # Compare coarse buckets so FAIL:COMPILE still reads as
+            # red; unknown strings raise ValueError via
+            # canonical_status.
+            b, a = canonical_status(b_raw), canonical_status(a_raw)
             if b == a:
                 orow.append(DIFF_RGB["same"])
             elif b == "PASS" and a == "FAIL":
@@ -558,11 +597,16 @@ def diff_matrices(before, after):
 
 
 def scoreboard(matrix):
-    """Count statuses over a facet matrix."""
+    """Count statuses over a facet matrix.
+
+    Cells bucket through :func:`canonical_status`, so raw matrices
+    carrying ``FAIL:*`` sub-statuses aggregate exactly and unknown
+    strings raise ``ValueError``.
+    """
     counts = {s: 0 for s in STATUSES}
     for row in matrix:
         for status in row:
-            counts[status] += 1
+            counts[canonical_status(status)] += 1
     return counts
 
 
@@ -776,7 +820,11 @@ def viewer_payload(catalog, runs_data):
         outcomes = {}
         for tid, status in run.get("outcomes", {}).items():
             if tid in index:
-                outcomes[str(index[tid])] = _STATUS_CHAR.get(status, "N")
+                # Bucket FAIL:*/BLOCKED:*/SKIPPED:* to the coarse
+                # legend char; genuinely unknown strings raise
+                # ValueError instead of rendering a wrong pixel.
+                outcomes[str(index[tid])] = _STATUS_CHAR[
+                    canonical_status(status)]
         runs.append({"run_id": run.get("run_id"), "commit": run.get("commit"),
                      "timestamp": run.get("timestamp", ""),
                      "target": run.get("target"), "way": run.get("way"),
