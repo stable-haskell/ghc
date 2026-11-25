@@ -5,8 +5,9 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MutableCallSite;
 import java.util.Collections;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.WeakHashMap;
 
 /**
  * Zero-overhead debug-trap gate for {@code ghcd --dap} (PRD Part II, Slice 4).
@@ -28,21 +29,22 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link Dispatcher} debug slow loop (INV-STACK-004: bounded accelerators
  * stay droppable per fiber, never process-wide).
  *
- * <p>Per-fiber stepping is marked with {@link #POLL_DEBUG_BIT} in {@link
- * Fiber#pollFlags}, combined with a trapped cost-center / {@link Info}
- * registry. No {@link Fiber} field was added: the bit lives in the existing
- * summary poll word, and trap tables live here (administrative, non-semantic
- * roots per ADR 0019: {@link #untrapAll} releases every entry when the debug
- * episode ends).
+ * <p>Per-fiber stepping is marked with the dedicated {@link
+ * Fiber#debugStepping} field (P7-3), folded into {@link Fiber#pollFlags}
+ * by {@link Fiber} itself; trap tables live here (administrative,
+ * non-semantic roots per ADR 0019: {@link #untrapAll} releases every entry
+ * when the debug episode ends).
  */
 public final class DapRuntimeGate {
   private DapRuntimeGate() {}
 
   /**
-   * Debug-step poll bit for {@link Fiber#pollFlags}. Chosen outside the
-   * existing {@code POLL_*} mask ({@code 1..16}); the bit is advisory only
-   * and never introduces a new async-delivery point (INV-RTS-002): the
-   * dispatcher still delivers {@code throwTo} solely at semantic safe points.
+   * Debug-step poll bit (normative value; {@link Fiber#POLL_DEBUG_BIT} is
+   * the identical compile-time-constant copy used on the hot recompute
+   * path). Chosen outside the existing {@code POLL_*} mask ({@code 1..16});
+   * the bit is advisory only and never introduces a new async-delivery
+   * point (INV-RTS-002): the dispatcher still delivers {@code throwTo}
+   * solely at semantic safe points.
    */
   public static final int POLL_DEBUG_BIT = 32;
 
@@ -96,8 +98,13 @@ public final class DapRuntimeGate {
     }
   }
 
-  /** Arm or disarm the gate at runtime (idempotent). */
-  public static void setArmed(boolean on) {
+  /**
+   * Arm or disarm the gate at runtime (idempotent, P7-3: synchronized like
+   * {@link CausalJfrTelemetry} so concurrent {@code setArmed(true)} /
+   * {@code setArmed(false)} cannot desynchronize {@code armed} from the
+   * {@code MCS_ARMED} target).
+   */
+  public static synchronized void setArmed(boolean on) {
     armed = on;
     MCS_ARMED.setTarget(MethodHandles.constant(boolean.class, on));
     MutableCallSite.syncAll(new MutableCallSite[] {MCS_ARMED});
@@ -105,16 +112,21 @@ public final class DapRuntimeGate {
 
   /** Trapped lexical cost-center ids (see {@link Info#lexicalCostCenterId}). */
   private static final Set<Long> TRAPPED_CC =
-      Collections.newSetFromMap(new ConcurrentHashMap<>());
+      Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
   /**
    * Per-{@link Info} trap flags ({@code TRAP_ENTRY | TRAP_FORCE}). Keyed by
    * descriptor identity; descriptors are static (never guest closures), so
-   * the table holds no semantic GC roots over the guest heap. Released by
-   * {@link #untrapAll} when the debug episode ends (ADR 0019).
+   * the table holds no semantic GC roots over the guest heap. P7-3: a
+   * synchronized weak-key table bounded to {@link #MAX_TRAPPED_INFOS}
+   * entries, so a long debug episode that traps fresh descriptors can
+   * neither leak them unboundedly nor pin them past unlinking. Released
+   * wholesale by {@link #untrapAll} when the debug episode ends (ADR 0019).
    */
-  private static final ConcurrentHashMap<Info, Integer> TRAPPED_INFO =
-      new ConcurrentHashMap<>();
+  private static final int MAX_TRAPPED_INFOS = 4096;
+
+  private static final Map<Info, Integer> TRAPPED_INFO =
+      Collections.synchronizedMap(new WeakHashMap<>());
 
   /** Trap {@code ccId}: fibers stepping or entering it bounce. */
   public static void trapCostCenter(long ccId) {
@@ -128,14 +140,23 @@ public final class DapRuntimeGate {
 
   /** Trap {@code info} with {@code flags} ({@code TRAP_ENTRY/TRAP_FORCE}). */
   public static void trapInfo(Info info, int flags) {
-    if (info != null) {
+    if (info == null) {
+      return;
+    }
+    synchronized (TRAPPED_INFO) {
+      if (TRAPPED_INFO.size() >= MAX_TRAPPED_INFOS && !TRAPPED_INFO.containsKey(info)) {
+        return;
+      }
       TRAPPED_INFO.put(info, flags);
     }
   }
 
   /** Remove the {@link Info} trap. */
   public static void untrapInfo(Info info) {
-    if (info != null) {
+    if (info == null) {
+      return;
+    }
+    synchronized (TRAPPED_INFO) {
       TRAPPED_INFO.remove(info);
     }
   }
@@ -145,38 +166,54 @@ public final class DapRuntimeGate {
     if (info == null) {
       return 0;
     }
-    Integer f = TRAPPED_INFO.get(info);
-    return f == null ? 0 : f.intValue();
+    synchronized (TRAPPED_INFO) {
+      Integer f = TRAPPED_INFO.get(info);
+      return f == null ? 0 : f.intValue();
+    }
   }
 
   /** True when any trap entry is armed (cheap pre-check for tooling). */
   public static boolean hasTraps() {
-    return !TRAPPED_CC.isEmpty() || !TRAPPED_INFO.isEmpty();
+    synchronized (TRAPPED_INFO) {
+      return !TRAPPED_CC.isEmpty() || !TRAPPED_INFO.isEmpty();
+    }
   }
 
   /** Release every trap-table entry (end of the debug episode, ADR 0019). */
   public static void untrapAll() {
     TRAPPED_CC.clear();
-    TRAPPED_INFO.clear();
+    synchronized (TRAPPED_INFO) {
+      TRAPPED_INFO.clear();
+    }
   }
 
   /**
-   * Mark {@code f} as stepping: sets {@link #POLL_DEBUG_BIT} in its summary
-   * poll word. The dispatcher polls this bit only at existing semantic safe
+   * Mark {@code f} as stepping (P7-3: sets the dedicated {@link
+   * Fiber#debugStepping} field and refreshes the summary word — never a raw
+   * racy {@code pollFlags |=} that could drop a concurrent foreign inbox
+   * post). The dispatcher polls this bit only at existing semantic safe
    * points; it adds no new delivery point.
    */
   public static void markStepping(Fiber f) {
-    f.pollFlags |= POLL_DEBUG_BIT;
+    if (f == null) {
+      return;
+    }
+    f.debugStepping = true;
+    f.refreshPollFlags();
   }
 
   /** Clear the stepping mark. */
   public static void clearStepping(Fiber f) {
-    f.pollFlags &= ~POLL_DEBUG_BIT;
+    if (f == null) {
+      return;
+    }
+    f.debugStepping = false;
+    f.refreshPollFlags();
   }
 
   /** True when {@code f} carries the stepping mark. */
   public static boolean isStepping(Fiber f) {
-    return (f.pollFlags & POLL_DEBUG_BIT) != 0;
+    return f != null && f.debugStepping;
   }
 
   /**
@@ -188,12 +225,60 @@ public final class DapRuntimeGate {
     if (!isArmedFast()) {
       return false;
     }
-    if ((f.pollFlags & POLL_DEBUG_BIT) != 0) {
+    if (f != null && f.debugStepping) {
       return true;
     }
     if (TRAPPED_CC.contains(ccId)) {
       return true;
     }
-    return info != null && TRAPPED_INFO.containsKey(info);
+    return info != null && trapFlagsOf(info) != 0;
+  }
+
+  /**
+   * Debugger trap hook (P7-1: the live {@link Dispatcher} integration
+   * point). Invoked by {@link Dispatcher} safe-point drains while the gate
+   * is armed and {@link #shouldBounce} fires. The default is null (armed
+   * gate, no listener: zero behavior change); a {@code ghcd --dap} session
+   * installs a listener to suspend or single-step the bouncing fiber.
+   * Volatile publish, lock-free read: the dispatcher calls this on its
+   * slow path only.
+   */
+  public interface DebugTrapHandler {
+    /** A safe-point bounce fired for {@code f} at {@code info}. */
+    void onDebugTrap(Fiber f, Info info);
+  }
+
+  private static volatile DebugTrapHandler trapHandler;
+
+  /** Install (or clear, with null) the debugger trap listener. */
+  public static void setTrapHandler(DebugTrapHandler h) {
+    trapHandler = h;
+  }
+
+  /** The installed trap listener, or null. */
+  public static DebugTrapHandler trapHandler() {
+    return trapHandler;
+  }
+
+  /**
+   * P7-1 safe-point poll: called by {@link Dispatcher} safe-point drains.
+   * When the gate is disarmed this is one constant-folded check and a
+   * return (zero overhead); when armed and the fiber is stepping or the
+   * current closure is trapped, the installed {@link DebugTrapHandler}
+   * (if any) fires. Never adds an async delivery point: the caller stays
+   * at its existing semantic safe point either way (INV-RTS-002).
+   */
+  public static void onSafePointPoll(Fiber f) {
+    if (!isArmedFast() || f == null) {
+      return;
+    }
+    Info at = f.next;
+    if (!shouldBounce(f, f.currentCostCenterId, at)) {
+      return;
+    }
+    DebugTrapHandler h = trapHandler;
+    if (h != null) {
+      h.onDebugTrap(f, at);
+    }
   }
 }

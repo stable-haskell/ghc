@@ -667,6 +667,186 @@ public final class Fiber implements Stack {
     return true;
   }
 
+  /**
+   * P7-2: all-stop debugger time-travel capture. A plain data carrier owned
+   * by {@link DebugStackSnapshot}: every lane a restore must reinstall is
+   * cloned here at capture time, so later mutation of the live fiber can
+   * never corrupt the checkpoint (and the checkpoint pins no live bank).
+   */
+  static final class DebugState {
+    long[] ws;
+    Object[] rs;
+    int wsp;
+    int rsp;
+    int rhw;
+    int committedW;
+    int committedR;
+    long[] wRegs;
+    Object[] rRegs;
+    long parkW0;
+    long parkW1;
+    Object parkR0;
+    Object parkR1;
+    long[] savedW;
+    Object[] savedR;
+    int pollFlags;
+    boolean debugStepping;
+    long fuel;
+    Info next;
+    int mask;
+    HsException raised;
+    boolean deliveringAsync;
+    boolean skipAsyncPoll;
+    long currentCostCenterId;
+    int activeThunkUpdateDepth;
+    long[] causalCallerCc;
+    long[] causalProducerCc;
+    int[] causalFrameRsp;
+    int[] specialWsp;
+    int[] specialRsp;
+    Info[] specialInfo;
+    int specialTop;
+    int lowestCatchRsp;
+    int syncCatchHint;
+    int topCatchRsp;
+    int topUpdateRsp;
+  }
+
+  /**
+   * P7-2: capture a full time-travel checkpoint of this fiber. Call only
+   * at a semantic safe point (same discipline as {@link #exportForClone}).
+   *
+   * <p>Beyond the stack banks this captures {@link #next}, {@link #mask},
+   * {@link #raised}, {@link #deliveringAsync}, {@link #skipAsyncPoll},
+   * {@link #currentCostCenterId} / {@link #activeThunkUpdateDepth} with
+   * their causal arrays, the unwind side stack ({@code specialWsp} /
+   * {@code specialRsp} / {@code specialInfo} / {@code topCatchRsp} /
+   * {@code topUpdateRsp}, plus the {@code lowestCatchRsp} / {@code
+   * syncCatchHint} validity state), and <em>both</em> register lanes: the
+   * mounted banks ({@code w}/{@code r}) and the parked lanes ({@code
+   * parkW*} / {@code parkR*} / {@code savedW} / {@code savedR}) for
+   * unmounted fibers (INV-STACK-002/003, INV-RTS-002).
+   */
+  DebugState captureDebugSnapshot() {
+    DebugState d = new DebugState();
+    d.ws = Arrays.copyOf(ws, wsp);
+    d.rs = Arrays.copyOf(rs, rsp);
+    d.wsp = wsp;
+    d.rsp = rsp;
+    d.rhw = rhw;
+    d.committedW = committedW;
+    d.committedR = committedR;
+    d.wRegs = w == null ? new long[0] : w.clone();
+    d.rRegs = r == null ? new Object[0] : r.clone();
+    d.parkW0 = parkW0;
+    d.parkW1 = parkW1;
+    d.parkR0 = parkR0;
+    d.parkR1 = parkR1;
+    d.savedW = savedW == null ? null : savedW.clone();
+    d.savedR = savedR == null ? null : savedR.clone();
+    d.pollFlags = pollFlags;
+    d.debugStepping = debugStepping;
+    d.fuel = fuel;
+    d.next = next;
+    d.mask = mask;
+    d.raised = raised;
+    d.deliveringAsync = deliveringAsync;
+    d.skipAsyncPoll = skipAsyncPoll;
+    d.currentCostCenterId = currentCostCenterId;
+    d.activeThunkUpdateDepth = activeThunkUpdateDepth;
+    d.causalCallerCc =
+        causalCallerCc == null ? null : causalCallerCc.clone();
+    d.causalProducerCc =
+        causalProducerCc == null ? null : causalProducerCc.clone();
+    d.causalFrameRsp = causalFrameRsp == null ? null : causalFrameRsp.clone();
+    d.specialWsp = specialWsp == null ? null : specialWsp.clone();
+    d.specialRsp = specialRsp == null ? null : specialRsp.clone();
+    d.specialInfo = specialInfo == null ? null : specialInfo.clone();
+    d.specialTop = specialTop;
+    d.lowestCatchRsp = lowestCatchRsp;
+    d.syncCatchHint = syncCatchHint;
+    d.topCatchRsp = topCatchRsp;
+    d.topUpdateRsp = topUpdateRsp;
+    return d;
+  }
+
+  /**
+   * P7-2: restore a checkpoint captured by {@link #captureDebugSnapshot}.
+   * Returns {@code false} — installing nothing — when the spill extent
+   * changed across the checkpoint ({@code committedW}/{@code committedR}
+   * drift) or the bank reserve refuses.
+   *
+   * <p>Unlike the continuation slice seams, this overwrites the full live
+   * banks {@code [0..wsp)} and {@code [0..rsp)} (copying the checkpoint
+   * prefix even when the depths are unchanged, so mutated and
+   * popped-and-re-pushed frames are restored, not just trimmed) and nulls
+   * {@code [rsp..rhw)} on the reference lane, keeping the live-extent
+   * invariant strict. Mixed {@code wsp}/{@code rsp} deltas grow via {@link
+   * #reserveCurrentSegment} instead of sizing arrays off a
+   * possibly-negative delta, so they can never throw {@code
+   * NegativeArraySizeException}.
+   */
+  boolean restoreDebugSnapshot(DebugState d) {
+    if (d.committedW != committedW || d.committedR != committedR) {
+      return false;
+    }
+    // Non-spilling growth only: a spill would park the live banks in a
+    // saved segment and then duplicate them when the checkpoint prefix is
+    // copied into the fresh segment. Over-limit growth refuses loudly.
+    if (!reserveCurrentSegment(
+        Math.max(0, d.wsp - wsp), Math.max(0, d.rsp - rsp))) {
+      return false;
+    }
+    System.arraycopy(d.ws, 0, ws, 0, d.wsp);
+    System.arraycopy(d.rs, 0, rs, 0, d.rsp);
+    int newRsp = d.rsp;
+    int newRhw = Math.max(rhw, newRsp);
+    if (newRsp < newRhw) {
+      Arrays.fill(rs, newRsp, Math.min(newRhw, rs.length), null);
+    }
+    wsp = d.wsp;
+    rsp = newRsp;
+    rhw = newRhw;
+    if (w != null && d.wRegs != null) {
+      System.arraycopy(d.wRegs, 0, w, 0, Math.min(d.wRegs.length, w.length));
+    }
+    if (r != null && d.rRegs != null) {
+      System.arraycopy(d.rRegs, 0, r, 0, Math.min(d.rRegs.length, r.length));
+    }
+    parkW0 = d.parkW0;
+    parkW1 = d.parkW1;
+    parkR0 = d.parkR0;
+    parkR1 = d.parkR1;
+    savedW = d.savedW == null ? null : d.savedW.clone();
+    savedR = d.savedR == null ? null : d.savedR.clone();
+    pollFlags = d.pollFlags;
+    debugStepping = d.debugStepping;
+    fuel = d.fuel;
+    next = d.next;
+    mask = d.mask;
+    raised = d.raised;
+    deliveringAsync = d.deliveringAsync;
+    skipAsyncPoll = d.skipAsyncPoll;
+    currentCostCenterId = d.currentCostCenterId;
+    activeThunkUpdateDepth = d.activeThunkUpdateDepth;
+    causalCallerCc =
+        d.causalCallerCc == null ? null : d.causalCallerCc.clone();
+    causalProducerCc =
+        d.causalProducerCc == null ? null : d.causalProducerCc.clone();
+    causalFrameRsp = d.causalFrameRsp == null ? null : d.causalFrameRsp.clone();
+    specialWsp = d.specialWsp == null ? null : d.specialWsp.clone();
+    specialRsp = d.specialRsp == null ? null : d.specialRsp.clone();
+    specialInfo = d.specialInfo == null ? null : d.specialInfo.clone();
+    specialTop = d.specialTop;
+    lowestCatchRsp = d.lowestCatchRsp;
+    syncCatchHint = d.syncCatchHint;
+    topCatchRsp = d.topCatchRsp;
+    topUpdateRsp = d.topUpdateRsp;
+    trimSpecials();
+    truncateCausalToRsp(committedR + rsp);
+    return true;
+  }
+
   /** The Info to run next. */
   public Info next;
 
@@ -998,14 +1178,21 @@ public final class Fiber implements Stack {
    * Wave 19 Track 4: summary poll word for the hot {@code CONTINUE} /
    * {@code RETURN} path. Bitwise OR of {@link #POLL_INBOX_BIT},
    * {@link #POLL_DELIVERING_BIT}, {@link #POLL_LIMIT_BIT}, {@link
-   * #POLL_SKIP_BIT}, and {@link #POLL_QUEUED_BIT}; zero means no inbox,
-   * async, limit, skip, or queued work is pending. Refreshed by {@link
-   * #refreshPollFlags} at mount/unmount, drain, poll, enqueue, and
-   * limit-toggle points, and by foreign inbox posts through the mounted
-   * capability back-pointer. Volatile: foreign posts release-store it and
-   * the owner acquire-loads it (a stale true only costs a slow-path drain;
-   * a stale false is bounded by the 1024-tick periodic fresh drain, which
-   * is retained as the backstop).
+   * #POLL_SKIP_BIT}, {@link #POLL_QUEUED_BIT}, and {@link
+   * #POLL_DEBUG_BIT}; zero means no inbox, async, limit, skip, queued, or
+   * debug-step work is pending. Refreshed by {@link #refreshPollFlags} at
+   * mount/unmount, drain, poll, enqueue, and limit-toggle points, and by
+   * foreign inbox posts through the mounted capability back-pointer.
+   * Volatile: foreign posts release-store it and the owner acquire-loads
+   * it (a stale true only costs a slow-path drain; a stale false is
+   * bounded by the 1024-tick periodic fresh drain, which is retained as
+   * the backstop).
+   *
+   * <p>P7-3: the debug-step bit is never set by a raw read-modify-write
+   * of this word (which would race foreign {@link #markInboxPending}
+   * posts). The debugger owns the dedicated {@link #debugStepping} field;
+   * {@link #pollBits} folds it into every recompute, so refreshes preserve
+   * stepping instead of wiping it.
    */
   public volatile int pollFlags;
 
@@ -1015,6 +1202,27 @@ public final class Fiber implements Stack {
   public static final int POLL_LIMIT_BIT = 4;
   public static final int POLL_SKIP_BIT = 8;
   public static final int POLL_QUEUED_BIT = 16;
+  /**
+   * Debug-step poll bit (P7-3: single source of truth is {@link
+   * DapRuntimeGate#POLL_DEBUG_BIT}; this compile-time-constant copy keeps
+   * the hot {@link #pollBits} recompute free of a {@code DapRuntimeGate}
+   * class-init while staying identical by construction). Present in this
+   * word exactly when {@link #debugStepping} is true; set only via {@link
+   * #pollBits}, never by a raw {@code pollFlags |=} from any thread.
+   */
+  public static final int POLL_DEBUG_BIT = DapRuntimeGate.POLL_DEBUG_BIT;
+
+  /**
+   * P7-3: dedicated debugger-stepping mark. Owned by the debugger thread
+   * (via {@link DapRuntimeGate#markStepping} / {@link
+   * DapRuntimeGate#clearStepping}); volatile so the owning carrier observes
+   * it promptly. Folded into {@link #pollFlags} by {@link #pollBits} (and
+   * therefore by {@link #refreshPollFlags} and {@link #markInboxPending}),
+   * so stepping survives every recompute and forces the dispatcher slow
+   * loop — where {@link DapRuntimeGate#onSafePointPoll} fires — without
+   * adding an async delivery point (INV-RTS-002).
+   */
+  public volatile boolean debugStepping;
 
   /**
    * When set, the next dispatcher safe-point poll skips delivery so a catch
@@ -2396,28 +2604,15 @@ public final class Fiber implements Stack {
    * bounded by the retained 1024-tick periodic fresh-drain backstop.
    */
   void markInboxPending() {
-    // Fast shared-read bailout: if POLL_INBOX_BIT is already visible in
-    // pollFlags and inboxPending was already published before calling us,
-    // avoid any MESI exclusive write / RMW cache-line bounce across cores.
-    // Otherwise recompute pollFlags with pending=true directly (no
-    // mountedCap / scheduler.caps.get(id) walk) and write only if changed.
-    if ((pollFlags & POLL_INBOX_BIT) != 0) {
-      return;
+    // Fast shared-read bailout: when the recomputed word (inbox pending
+    // plus every other live leg, including P7-3 debugStepping) already
+    // matches the visible word, avoid any MESI exclusive write / RMW
+    // cache-line bounce across cores. Otherwise publish the recompute
+    // directly (no mountedCap / scheduler.caps.get(id) walk).
+    int p = pollBits(true);
+    if (pollFlags != p) {
+      pollFlags = p;
     }
-    int p = POLL_INBOX_BIT;
-    if (deliveringAsync) {
-      p |= POLL_DELIVERING_BIT;
-    }
-    if (allocLimitEnabled) {
-      p |= POLL_LIMIT_BIT;
-    }
-    if (skipAsyncPoll) {
-      p |= POLL_SKIP_BIT;
-    }
-    if (deferredAsync != null || (this.pending != null && !this.pending.isEmpty())) {
-      p |= POLL_QUEUED_BIT;
-    }
-    pollFlags = p;
   }
 
   /**
@@ -2443,8 +2638,12 @@ public final class Fiber implements Stack {
 
   /**
    * Wave 29Z bit core of {@link #refreshPollFlags}, outlined so the refresh
-   * entry stays tiny and leaf-inlinable. Reads the same five legs in the
-   * same order (inbox, delivering, limit, skip, queued).
+   * entry stays tiny and leaf-inlinable. Reads the same legs in the same
+   * order (inbox, delivering, limit, skip, queued) plus the P7-3 debug
+   * leg: {@link #debugStepping} folds in {@link #POLL_DEBUG_BIT}, so every
+   * recompute (refresh and foreign inbox post alike) preserves stepping
+   * instead of wiping it, and no thread ever needs a raw racy
+   * {@code pollFlags |=} to mark it.
    */
   private int pollBits(boolean inbox) {
     int p = inbox ? POLL_INBOX_BIT : 0;
@@ -2459,6 +2658,9 @@ public final class Fiber implements Stack {
     }
     if (hasQueuedAsync()) {
       p |= POLL_QUEUED_BIT;
+    }
+    if (debugStepping) {
+      p |= POLL_DEBUG_BIT;
     }
     return p;
   }
@@ -2481,7 +2683,9 @@ public final class Fiber implements Stack {
    * stays tiny and leaf-inlinable.
    *
    * <p>Wave 29Z audit: {@code deliveringAsync}, {@code allocLimitEnabled},
-   * and {@code skipAsyncPoll} are all written by external RTS classes
+   * and {@code skipAsyncPoll} are all written by external RTS classes (P7-3:
+   * {@code debugStepping} is the deliberate exception — debugger-owned and
+   * Fiber-local, and itself the authority folded by {@link #pollBits})
    * ({@code AsyncUnwind}, {@code CatchFrame}, {@code Scheduler}, {@code
    * Dispatcher}, {@code MallocOps}, {@code StmCatchOps}, ...), so none is
    * folded into a Fiber-local mask (a shadow copy would go stale).

@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.classfile.ClassFile;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.ConstantDescs;
+import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Slice 4–6 verification: zero-deopt {@link DapRuntimeGate}, peek-without-
@@ -264,6 +271,630 @@ public final class DapRuntimeGateCheck {
     check("peek-con", cs.contains("42"), "got: " + cs);
   }
 
+  // ---------------------------------------------------------------- P7-1 wiring
+
+  private static final String DAP_PROBE = "hs/test/DapProbe";
+
+  /** Probe whose static method mirrors the emitted gate prologue shape. */
+  static byte[] dapProbeBytes() {
+    ClassDesc self = ClassDesc.ofInternalName(DAP_PROBE);
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc fiber = ClassDesc.of("ghcjvm.rts.Fiber");
+    ClassDesc info = ClassDesc.of("ghcjvm.rts.Info");
+    ClassDesc gate = ClassDesc.of("ghcjvm.rts.DapRuntimeGate");
+    return ClassFile.of()
+        .build(
+            self,
+            clb -> {
+              clb.withSuperclass(code);
+              clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+              clb.withMethodBody(
+                  "<init>",
+                  MethodTypeDesc.of(ConstantDescs.CD_void),
+                  ClassFile.ACC_PUBLIC,
+                  cb -> {
+                    cb.aload(0);
+                    cb.invokespecial(code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+                    cb.return_();
+                  });
+              clb.withMethodBody(
+                  "run",
+                  MethodTypeDesc.of(ConstantDescs.CD_int, ConstantDescs.CD_int, fiber),
+                  ClassFile.ACC_PUBLIC,
+                  cb -> {
+                    cb.ldc(Abi.DONE);
+                    cb.ireturn();
+                  });
+              clb.withMethodBody(
+                  "info",
+                  MethodTypeDesc.of(info, ConstantDescs.CD_int),
+                  ClassFile.ACC_PUBLIC,
+                  cb -> {
+                    cb.aconst_null();
+                    cb.areturn();
+                  });
+              // static boolean probeArmed(): the emitted safe-point prologue
+              // (isArmedFast gate call, constant-folded away while disarmed).
+              clb.withMethodBody(
+                  "probeArmed",
+                  MethodTypeDesc.of(ConstantDescs.CD_boolean),
+                  ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+                  cb -> {
+                    cb.invokestatic(
+                        gate, "isArmedFast", MethodTypeDesc.of(ConstantDescs.CD_boolean));
+                    cb.ireturn();
+                  });
+            });
+  }
+
+  private static void loaderAdmitsDapGate() {
+    DapRuntimeGate.setArmed(false);
+    check(
+        "loader-dap-gate-allowlisted",
+        Loader.RTS_ALLOWLIST.contains("ghcjvm/rts/DapRuntimeGate"),
+        "DapRuntimeGate missing from Loader.RTS_ALLOWLIST");
+    byte[] bytes = dapProbeBytes();
+    try {
+      Loader.check(DAP_PROBE, DAP_PROBE, bytes);
+      check("loader-dap-gate-verify", true, "");
+    } catch (Loader.Rejected rejected) {
+      check("loader-dap-gate-verify", false, rejected.getMessage());
+      return;
+    }
+    // Negative control: java.util.ArrayList is outside every allowlist.
+    ClassDesc self = ClassDesc.ofInternalName("hs/test/BadProbe");
+    ClassDesc code = ClassDesc.of("ghcjvm.rts.Code");
+    ClassDesc arrayList = ClassDesc.of("java.util.ArrayList");
+    byte[] bad =
+        ClassFile.of()
+            .build(
+                self,
+                clb -> {
+                  clb.withSuperclass(code);
+                  clb.withFlags(ClassFile.ACC_PUBLIC | ClassFile.ACC_FINAL | ClassFile.ACC_SUPER);
+                  clb.withMethodBody(
+                      "<init>",
+                      MethodTypeDesc.of(ConstantDescs.CD_void),
+                      ClassFile.ACC_PUBLIC,
+                      cb -> {
+                        cb.aload(0);
+                        cb.invokespecial(
+                            code, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void));
+                        cb.return_();
+                      });
+                  clb.withMethodBody(
+                      "run",
+                      MethodTypeDesc.of(
+                          ConstantDescs.CD_int,
+                          ConstantDescs.CD_int,
+                          ClassDesc.of("ghcjvm.rts.Fiber")),
+                      ClassFile.ACC_PUBLIC,
+                      cb -> {
+                        cb.ldc(Abi.DONE);
+                        cb.ireturn();
+                      });
+                  clb.withMethodBody(
+                      "info",
+                      MethodTypeDesc.of(
+                          ClassDesc.of("ghcjvm.rts.Info"), ConstantDescs.CD_int),
+                      ClassFile.ACC_PUBLIC,
+                      cb -> {
+                        cb.aconst_null();
+                        cb.areturn();
+                      });
+                  clb.withMethodBody(
+                      "probeBad",
+                      MethodTypeDesc.of(arrayList),
+                      ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
+                      cb -> {
+                        // A bare descriptor Utf8 grants no capability and is
+                        // not a scanned pool entry; the checkcast names
+                        // java/util/ArrayList as a ClassEntry, which the
+                        // namespace rule must refuse.
+                        cb.aconst_null();
+                        cb.checkcast(arrayList);
+                        cb.areturn();
+                      });
+                });
+    boolean refused = false;
+    try {
+      Loader.check("hs/test/BadProbe", "hs/test/BadProbe", bad);
+    } catch (Loader.Rejected expected) {
+      refused = true;
+    }
+    check("loader-non-allowlisted-refused", refused, "ArrayList reference passed verify");
+    // The probe links and its prologue executes the real gate call.
+    try {
+      Class<?> probe = new Loader(Map.of(DAP_PROBE, bytes)).load(DAP_PROBE, DAP_PROBE);
+      Object out = probe.getMethod("probeArmed").invoke(null);
+      check("loader-probe-links-runs", Boolean.FALSE.equals(out), "gate reads armed");
+    } catch (Exception e) {
+      check("loader-probe-links-runs", false, e.toString());
+    }
+  }
+
+  private static void dispatcherDebugHook() {
+    DapRuntimeGate.untrapAll();
+    DapRuntimeGate.setTrapHandler(null);
+    DapRuntimeGate.setArmed(false);
+    Fiber f = freshFiber();
+    AtomicInteger calls = new AtomicInteger();
+    DapRuntimeGate.setTrapHandler((fiber, info) -> calls.incrementAndGet());
+    // Disarmed: the safe-point poll is a no-op, zero listener traffic.
+    Dispatcher.drainAtSafePoint(f);
+    check("dispatch-hook-disarmed-quiet", calls.get() == 0, "calls=" + calls.get());
+    // Armed + stepping: the slow-path drain fires the listener exactly once.
+    DapRuntimeGate.setArmed(true);
+    try {
+      DapRuntimeGate.markStepping(f);
+      Dispatcher.drainAtSafePoint(f);
+      check("dispatch-hook-fires", calls.get() == 1, "calls=" + calls.get());
+      Dispatcher.drainAtSafePoint(f);
+      check("dispatch-hook-fires-again", calls.get() == 2, "calls=" + calls.get());
+      // Cleared: stepping fibers go quiet while a trapped closure still
+      // bounces (predicate coverage for both hook legs).
+      DapRuntimeGate.clearStepping(f);
+      Dispatcher.drainAtSafePoint(f);
+      check("dispatch-hook-cleared-quiet", calls.get() == 2, "calls=" + calls.get());
+      DapRuntimeGate.trapCostCenter(4242L);
+      f.currentCostCenterId = 4242L;
+      Dispatcher.drainAtSafePoint(f);
+      check("dispatch-hook-trapped-cc", calls.get() == 3, "calls=" + calls.get());
+    } finally {
+      DapRuntimeGate.clearStepping(f);
+      DapRuntimeGate.untrapAll();
+      DapRuntimeGate.setTrapHandler(null);
+      DapRuntimeGate.setArmed(false);
+    }
+    Dispatcher.drainAtSafePoint(f);
+    check("dispatch-hook-reset-quiet", calls.get() == 3, "calls=" + calls.get());
+  }
+
+  // ---------------------------------------------------------------- P7-2 snapshots
+
+  /** Same-depth mutation must be restored, not just trimmed (prefix fix). */
+  private static void snapshotPrefixOverwrite() {
+    Fiber f = freshFiber();
+    f.pushW(11L);
+    f.pushW(22L);
+    Object v1 = intBox(1);
+    f.pushR(v1);
+    DebugStackSnapshot s = DebugStackSnapshot.capture(f, 0L);
+    // Pop everything and push different frames at identical depths.
+    f.popW();
+    f.popW();
+    f.popR();
+    f.pushW(999L);
+    f.pushW(888L);
+    Object v2 = intBox(2);
+    f.pushR(v2);
+    boolean ok = s.restoreOnto(f);
+    Fiber.StackView v = f.exportForClone();
+    check("snap-prefix-restored", ok, "restore refused");
+    check(
+        "snap-prefix-depth",
+        v.wsp == 2 && v.rsp == 1,
+        "wsp=" + v.wsp + " rsp=" + v.rsp);
+    check(
+        "snap-prefix-words",
+        v.ws[0] == 11L && v.ws[1] == 22L,
+        "word lane kept the mutation");
+    check("snap-prefix-refs", v.rs[0] == v1, "ref lane kept the mutation");
+  }
+
+  /** Mixed wsp/rsp deltas must restore without NegativeArraySizeException. */
+  private static void snapshotMixedDeltas() {
+    Fiber f = freshFiber();
+    f.pushW(11L);
+    f.pushW(22L);
+    Object v1 = intBox(1);
+    f.pushR(v1);
+    DebugStackSnapshot s = DebugStackSnapshot.capture(f, 0L);
+    // Shrink words below the checkpoint while growing refs above it.
+    f.popW();
+    f.popW();
+    f.popR();
+    f.pushR(intBox(7));
+    f.pushR(intBox(8));
+    f.pushR(intBox(9));
+    boolean ok = false;
+    try {
+      ok = s.restoreOnto(f);
+    } catch (NegativeArraySizeException e) {
+      check("snap-mixed-no-crash", false, "NegativeArraySizeException");
+      return;
+    }
+    check("snap-mixed-no-crash", true, "");
+    Fiber.StackView v = f.exportForClone();
+    check("snap-mixed-restored", ok, "restore refused");
+    check(
+        "snap-mixed-depth",
+        v.wsp == 2 && v.rsp == 1,
+        "wsp=" + v.wsp + " rsp=" + v.rsp);
+    check(
+        "snap-mixed-words",
+        v.ws[0] == 11L && v.ws[1] == 22L,
+        "word lane changed");
+    check("snap-mixed-refs", v.rs[0] == v1, "ref lane changed");
+  }
+
+  /** Semantic fiber state (mask/next/raised/async/cost-center/side-stack). */
+  private static void snapshotSemanticState() {
+    Fiber f = freshFiber();
+    ValueBlock b = new ValueBlock(intBox(3), "DapCheck.semState");
+    f.mask = 3;
+    f.next = b.self;
+    f.raised = new HsException(HsException.USER, "boom");
+    f.deliveringAsync = true;
+    f.skipAsyncPoll = true;
+    f.currentCostCenterId = 4242L;
+    f.activeThunkUpdateDepth = 0;
+    f.fuel = 12345L;
+    if (!f.reserve(0, 2)) {
+      check("snap-sem-setup-reserve", false, f.faultMessage());
+      return;
+    }
+    f.pushR("handler-token");
+    f.pushInfo(CatchFrame.frame());
+    DapRuntimeGate.markStepping(f);
+    DebugStackSnapshot s = DebugStackSnapshot.capture(f, 9L);
+    check("snap-sem-journal-seq", s.journalSeq() == 9L, "seq=" + s.journalSeq());
+    // Mutate every captured lane, then restore.
+    f.mask = 0;
+    f.next = null;
+    f.raised = null;
+    f.deliveringAsync = false;
+    f.skipAsyncPoll = false;
+    f.currentCostCenterId = 0L;
+    f.fuel = 1L;
+    f.popR();
+    f.popR();
+    DapRuntimeGate.clearStepping(f);
+    boolean ok = s.restoreOnto(f);
+    check("snap-sem-restored", ok, "restore refused");
+    check("snap-sem-mask", f.mask == 3, "mask=" + f.mask);
+    check("snap-sem-next", f.next == b.self, "next=" + f.next);
+    check(
+        "snap-sem-raised",
+        f.raised != null && HsException.USER.equals(f.raised.tag()),
+        "raised=" + f.raised);
+    check("snap-sem-delivering", f.deliveringAsync, "deliveringAsync lost");
+    check("snap-sem-skip", f.skipAsyncPoll, "skipAsyncPoll lost");
+    check(
+        "snap-sem-cc",
+        f.currentCostCenterId == 4242L,
+        "cc=" + f.currentCostCenterId);
+    check("snap-sem-fuel", f.fuel == 12345L, "fuel=" + f.fuel);
+    check("snap-sem-stepping", DapRuntimeGate.isStepping(f), "stepping lost");
+    check(
+        "snap-sem-poll",
+        (f.pollFlags & DapRuntimeGate.POLL_DEBUG_BIT) != 0,
+        "pollFlags=" + f.pollFlags);
+    Fiber.StackView v = f.exportForClone();
+    check("snap-sem-depth", v.wsp == 0 && v.rsp == 2, "wsp=" + v.wsp + " rsp=" + v.rsp);
+    check("snap-sem-catch-top", v.rs[1] == CatchFrame.frame(), "catch frame lost");
+    check("snap-sem-topcatch", f.topCatchRsp == 2, "topCatchRsp=" + f.topCatchRsp);
+    DapRuntimeGate.clearStepping(f);
+  }
+
+  /** Unmounted scheduled fibers restore parked register lanes. */
+  private static void snapshotUnmountedParked() {
+    Fiber f = Fiber.newScheduledFiber(Abi.DEFAULT_FUEL, 1_000_000, false);
+    Object v0 = intBox(10);
+    Object v3 = intBox(30);
+    f.writeHandoffRef(0, v0);
+    f.writeHandoffWord(0, 111L);
+    f.writeHandoffWord(1, 222L);
+    f.writeHandoffRef(3, v3);
+    f.pushW(7L);
+    f.pushR(intBox(1));
+    DebugStackSnapshot s = DebugStackSnapshot.capture(f, 0L);
+    // Mutate the parked lanes and the stack, then restore.
+    f.writeHandoffRef(0, intBox(99));
+    f.writeHandoffWord(0, 999L);
+    f.writeHandoffWord(1, 888L);
+    f.writeHandoffRef(3, intBox(98));
+    f.popW();
+    f.popR();
+    boolean ok = s.restoreOnto(f);
+    check("snap-parked-restored", ok, "restore refused");
+    check("snap-parked-r0", f.readHandoffRef(0) == v0, "parkR0 lost");
+    check("snap-parked-r3", f.readHandoffRef(3) == v3, "savedR lost");
+    check("snap-parked-w0", f.readHandoffWord(0) == 111L, "parkW0 lost");
+    check("snap-parked-w1", f.readHandoffWord(1) == 222L, "parkW1 lost");
+    Fiber.StackView v = f.exportForClone();
+    check(
+        "snap-parked-depth",
+        v.wsp == 1 && v.rsp == 1 && v.ws[0] == 7L,
+        "wsp=" + v.wsp + " rsp=" + v.rsp);
+  }
+
+  // ---------------------------------------------------------------- P7-3 concurrency + journal
+
+  /** The debug bit survives concurrent foreign inbox posts (no wipe/loss). */
+  private static void pollDebugSurvivesConcurrency() {
+    check(
+        "poll-debug-bit-identity",
+        Fiber.POLL_DEBUG_BIT == DapRuntimeGate.POLL_DEBUG_BIT,
+        "Fiber=" + Fiber.POLL_DEBUG_BIT + " Gate=" + DapRuntimeGate.POLL_DEBUG_BIT);
+    Fiber f = freshFiber();
+    DapRuntimeGate.markStepping(f);
+    int threads = 8;
+    int iterations = 2000;
+    CountDownLatch ready = new CountDownLatch(threads);
+    CountDownLatch go = new CountDownLatch(1);
+    CountDownLatch done = new CountDownLatch(threads);
+    for (int t = 0; t < threads; t++) {
+      Thread worker =
+          new Thread(
+              () -> {
+                ready.countDown();
+                try {
+                  go.await();
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                }
+                for (int i = 0; i < iterations; i++) {
+                  f.markInboxPending();
+                }
+                done.countDown();
+              });
+      worker.setDaemon(true);
+      worker.start();
+    }
+    try {
+      ready.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    go.countDown();
+    try {
+      done.await();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    // Every recompute folds the debugger-owned mark back in: the bit is
+    // never wiped by a foreign post, and the inbox leg is never lost.
+    int word = f.pollFlags;
+    check(
+        "poll-debug-survives-storm",
+        (word & DapRuntimeGate.POLL_DEBUG_BIT) != 0 && DapRuntimeGate.isStepping(f),
+        "pollFlags=" + word);
+    check(
+        "poll-inbox-preserved",
+        (word & Fiber.POLL_INBOX_BIT) != 0,
+        "pollFlags=" + word);
+    DapRuntimeGate.clearStepping(f);
+    f.refreshPollFlags();
+    check(
+        "poll-debug-cleared-exact",
+        f.pollFlags == 0 && !DapRuntimeGate.isStepping(f),
+        "pollFlags=" + f.pollFlags);
+  }
+
+  /** Every SingleEntry shape reverts its cleared environment exactly. */
+  private static void singleEntryRevert() {
+    ValueBlock b = new ValueBlock(intBox(0), "DapCheck.singleEntry");
+    Object r0 = intBox(101);
+    Object r1 = intBox(102);
+    Object r2 = intBox(103);
+    List<Thunk> cells = new ArrayList<>();
+    cells.add(Thunk.singleEntryOfRef2(b.self, r0, r1));
+    cells.add(Thunk.singleEntryOfRef3(b.self, r0, r1, r2));
+    cells.add(Thunk.singleEntryOfWord1(b.self, 11L));
+    cells.add(Thunk.singleEntryOfWord2(b.self, 11L, 22L));
+    cells.add(Thunk.singleEntryOfWord1Ref1(b.self, 11L, r0));
+    cells.add(Thunk.singleEntryOfWord1Ref2(b.self, 11L, r0, r1));
+    cells.add(Thunk.singleEntryOfWord2Ref1(b.self, 11L, 22L, r0));
+    cells.add(Thunk.singleEntryOfWord2Ref2(b.self, 11L, 22L, r0, r1));
+    cells.add(new Thunk.SingleEntry(b.self, new long[] {11L, 22L}, new Object[] {r0}));
+    int index = 0;
+    for (Thunk t : cells) {
+      String tag = "single-entry-" + index;
+      Fiber f = freshFiber();
+      ThunkRevertJournal journal = new ThunkRevertJournal();
+      int refsBefore = t.refCount();
+      int wordsBefore = t.wordCount();
+      journal.checkpoint(t);
+      int st = t.enter(f);
+      check(tag + "-entered", st == Abi.CONTINUE, "status=" + st);
+      check(
+          tag + "-env-cleared",
+          t.refCount() + t.wordCount() == 0,
+          "refs=" + t.refCount() + " words=" + t.wordCount());
+      ThunkRevertJournal.RevertOutcome out = journal.revertTo(0);
+      check(tag + "-reverted", out.reverted == 1, "reverted=" + out.reverted);
+      check(
+          tag + "-env-shape",
+          t.refCount() == refsBefore && t.wordCount() == wordsBefore,
+          "refs=" + t.refCount() + "/" + refsBefore + " words=" + t.wordCount() + "/" + wordsBefore);
+      boolean content = true;
+      Object[] refs = t.refs();
+      long[] words = t.words();
+      for (Object r : refs) {
+        if (r != r0 && r != r1 && r != r2) {
+          content = false;
+        }
+      }
+      for (long w : words) {
+        if (w != 11L && w != 22L) {
+          content = false;
+        }
+      }
+      check(tag + "-env-content", content, "env content changed");
+      index++;
+    }
+  }
+
+  /** A re-claimed ApStack suspension reverts to INDIRECTION, not UNEVAL. */
+  private static void reclaimedSuspensionRevert() {
+    Fiber f = freshFiber();
+    ValueBlock b = new ValueBlock(intBox(0), "DapCheck.suspension");
+    Thunk t = new Thunk(b.self);
+    f.r[0] = t;
+    int claimed = t.enter(f);
+    check("suspension-setup-claimed", claimed == Abi.CONTINUE, "status=" + claimed);
+    ApStack ap = new ApStack(List.of());
+    t.publishApStack(ap);
+    check(
+        "suspension-setup-published",
+        t.stateAcquire() == Thunk.INDIRECTION && t.payload() == ap,
+        "state=" + t.stateAcquire());
+    ThunkRevertJournal journal = new ThunkRevertJournal();
+    journal.checkpoint(t);
+    f.r[0] = t;
+    int resumed = t.enter(f);
+    check(
+        "suspension-setup-reclaimed",
+        resumed == Abi.CONTINUE && t.stateAcquire() == Thunk.BLACKHOLE,
+        "status=" + resumed + " state=" + t.stateAcquire());
+    ThunkRevertJournal.RevertOutcome out = journal.revertTo(0);
+    check("suspension-reverted", out.reverted == 1, "reverted=" + out.reverted);
+    check(
+        "suspension-suspension-intact",
+        t.stateAcquire() == Thunk.INDIRECTION && t.payload() == ap,
+        "state=" + t.stateAcquire());
+  }
+
+  /** discard() releases the memo and the paused-fiber table (INV-HEAP-002). */
+  private static void shadowDiscardReleases() {
+    ShadowEvalContext ctx = new ShadowEvalContext(77L);
+    Fiber paused = freshFiber();
+    ctx.addPausedFiber(paused, 1);
+    ValueBlock b = new ValueBlock(intBox(5), "DapCheck.discardThunk");
+    Thunk t = new Thunk(b.self);
+    ctx.resolveShadow(t);
+    check("discard-setup-memo", ctx.memoSize() == 1, "memo=" + ctx.memoSize());
+    check("discard-setup-paused", ctx.pausedCountForTests() == 1, "paused leaking early");
+    ctx.discard();
+    check("discard-memo", ctx.memoSize() == 0, "memo=" + ctx.memoSize());
+    check(
+        "discard-paused",
+        ctx.pausedCountForTests() == 0,
+        "paused=" + ctx.pausedCountForTests());
+  }
+
+  // ---------------------------------------------------------------- P7 POSITIVE (+) legs
+
+  /**
+   * POSITIVE (+) valid-corpus boundary for the repaired P7-1 path: a valid
+   * armed {@link Dispatcher} safe-point breakpoint fires exactly once, and a
+   * valid {@link DebugStackSnapshot} full-bank round-trip restores both the
+   * empty (wsp=0, rsp=0) boundary and a non-empty multi-frame boundary.
+   */
+  private static void dispatcherValidBreakpointPositive() {
+    DapRuntimeGate.untrapAll();
+    DapRuntimeGate.setTrapHandler(null);
+    DapRuntimeGate.setArmed(false);
+    Fiber f = freshFiber();
+    AtomicInteger calls = new AtomicInteger();
+    DapRuntimeGate.setTrapHandler((fiber, info) -> calls.incrementAndGet());
+    try {
+      // Valid empty-corpus boundary: capture at wsp=0, rsp=0, push frames,
+      // then step back to empty.
+      DebugStackSnapshot emptySnap = DebugStackSnapshot.capture(f, 0L);
+      Fiber.StackView emptyView = f.exportForClone();
+      check(
+          "positive-empty-depth",
+          emptyView.wsp == 0 && emptyView.rsp == 0,
+          "wsp=" + emptyView.wsp + " rsp=" + emptyView.rsp);
+      f.pushW(5L);
+      f.pushR(intBox(1));
+      check(
+          "positive-empty-restore",
+          emptySnap.restoreOnto(f),
+          "empty valid-corpus snapshot refused restore");
+      Fiber.StackView backToEmpty = f.exportForClone();
+      check(
+          "positive-empty-roundtrip",
+          backToEmpty.wsp == 0 && backToEmpty.rsp == 0,
+          "wsp=" + backToEmpty.wsp + " rsp=" + backToEmpty.rsp);
+      // Valid non-empty multi-frame boundary: two word frames + one ref frame.
+      f.pushW(11L);
+      f.pushW(22L);
+      Object v1 = intBox(1);
+      f.pushR(v1);
+      DebugStackSnapshot fullSnap = DebugStackSnapshot.capture(f, 0L);
+      // Valid safe-point breakpoint: armed + stepping drains exactly once.
+      DapRuntimeGate.setArmed(true);
+      DapRuntimeGate.markStepping(f);
+      Dispatcher.drainAtSafePoint(f);
+      check(
+          "positive-dispatch-breakpoint-fires",
+          calls.get() == 1,
+          "valid breakpoint did not fire, calls=" + calls.get());
+      // Mutate both lanes, then the valid snapshot restores the full bank.
+      f.popW();
+      f.popW();
+      f.popR();
+      f.pushW(999L);
+      f.pushR(intBox(2));
+      check(
+          "positive-fullbank-restored",
+          fullSnap.restoreOnto(f),
+          "valid multi-frame snapshot refused restore");
+      Fiber.StackView v = f.exportForClone();
+      check(
+          "positive-fullbank-depth",
+          v.wsp == 2 && v.rsp == 1,
+          "valid boundary depth lost: wsp=" + v.wsp + " rsp=" + v.rsp);
+      check(
+          "positive-fullbank-words",
+          v.ws[0] == 11L && v.ws[1] == 22L,
+          "valid word bank changed");
+      check("positive-fullbank-refs", v.rs[0] == v1, "valid ref bank changed");
+    } finally {
+      DapRuntimeGate.clearStepping(f);
+      DapRuntimeGate.untrapAll();
+      DapRuntimeGate.setTrapHandler(null);
+      DapRuntimeGate.setArmed(false);
+    }
+    Dispatcher.drainAtSafePoint(f);
+    check("positive-dispatch-reset-quiet", calls.get() == 1, "calls=" + calls.get());
+  }
+
+  /**
+   * POSITIVE (+) valid-corpus boundary for the repaired P7-3 path: a valid
+   * {@link Thunk} {@code SingleEntry} environment replays exactly after a
+   * revert, and a valid empty-journal revert is a no-op boundary.
+   */
+  private static void singleEntryValidReplayPositive() {
+    ValueBlock b = new ValueBlock(intBox(0), "DapCheck.positiveSingleEntry");
+    Object r0 = intBox(201);
+    Object r1 = intBox(202);
+    Thunk t = Thunk.singleEntryOfWord2Ref2(b.self, 11L, 22L, r0, r1);
+    Fiber f = freshFiber();
+    ThunkRevertJournal journal = new ThunkRevertJournal();
+    int refsBefore = t.refCount();
+    int wordsBefore = t.wordCount();
+    journal.checkpoint(t);
+    int st = t.enter(f);
+    check("positive-single-entry-entered", st == Abi.CONTINUE, "status=" + st);
+    check(
+        "positive-single-entry-env-cleared",
+        t.refCount() + t.wordCount() == 0,
+        "refs=" + t.refCount() + " words=" + t.wordCount());
+    ThunkRevertJournal.RevertOutcome out = journal.revertTo(0);
+    check("positive-single-entry-reverted", out.reverted == 1, "reverted=" + out.reverted);
+    check(
+        "positive-single-entry-env-shape",
+        t.refCount() == refsBefore && t.wordCount() == wordsBefore,
+        "valid replay changed shape: refs=" + t.refCount() + "/" + refsBefore
+            + " words=" + t.wordCount() + "/" + wordsBefore);
+    Object[] refs = t.refs();
+    long[] words = t.words();
+    boolean content = refs.length == 2 && words.length == 2
+        && refs[0] == r0 && refs[1] == r1 && words[0] == 11L && words[1] == 22L;
+    check("positive-single-entry-env-content", content, "valid replay changed content");
+    // Valid empty-journal boundary: reverting nothing reverts nothing.
+    ThunkRevertJournal emptyJournal = new ThunkRevertJournal();
+    ThunkRevertJournal.RevertOutcome noop = emptyJournal.revertTo(0);
+    check(
+        "positive-journal-empty-noop",
+        noop.reverted == 0,
+        "empty valid-corpus revert claimed " + noop.reverted);
+  }
+
   // ---------------------------------------------------------------- snapshots
 
   private static void snapshotRoundTrip() {
@@ -343,12 +974,24 @@ public final class DapRuntimeGateCheck {
   public static void main(String[] args) {
     gateDisarmedByDefault();
     gateArmedBounce();
+    loaderAdmitsDapGate();
+    dispatcherDebugHook();
+    pollDebugSurvivesConcurrency();
     peekNeverClaims();
     peekBlackholed();
     shadowWatchRules();
+    shadowDiscardReleases();
     peekEvaluatedChain();
+    dispatcherValidBreakpointPositive();
+    singleEntryValidReplayPositive();
     snapshotRoundTrip();
+    snapshotPrefixOverwrite();
+    snapshotMixedDeltas();
+    snapshotSemanticState();
+    snapshotUnmountedParked();
     journalUndo();
+    singleEntryRevert();
+    reclaimedSuspensionRevert();
     System.out.println("checks=" + checks + " failures=" + FAILURES.size());
     if (!FAILURES.isEmpty()) {
       System.out.println("FAILED: " + FAILURES);

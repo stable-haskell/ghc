@@ -8,24 +8,29 @@ import java.util.List;
 /**
  * All-stop deterministic time-travel snapshots (PRD Part II, Slice 6).
  *
- * <p>A snapshot clones the full {@link Fiber} frame + pointer/primitive
- * stack arrays <em>including</em> {@code ThunkUpdate}, {@code CatchFrame},
- * and {@code MaskFrame} frames, plus live registers and causal arrays, via
- * the existing {@link Fiber#exportForClone} seam (same capture discipline as
- * {@link StackClone}: call only at a semantic safe point). Snapshots are
- * taken every {@code K} reductions (adaptive: {@code K = 64} in strict
- * regions, every {@code ThunkUpdate} push in lazy regions) into a ring of
- * the last {@code N = 4096} checkpoints per debugged fiber; {@code stepBack}
- * restores in under {@code 1 ms} (S8).
+ * <p>A snapshot clones the full {@link Fiber} live state at a semantic safe
+ * point via the dedicated {@link Fiber#captureDebugSnapshot} seam (same
+ * capture discipline as {@link StackClone}: call only at a semantic safe
+ * point): the word/reference stack banks, live registers, the unwind
+ * side-stack, causal arrays, and every semantic scalar ({@code next},
+ * {@code mask}, {@code raised}, async delivery flags, cost-center context).
+ * Snapshots are taken every {@code K} reductions (adaptive: {@code K = 64}
+ * in strict regions, every {@code ThunkUpdate} push in lazy regions) into
+ * a ring of the last {@code N = 4096} checkpoints per debugged fiber; {@code
+ * stepBack} restores in under {@code 1 ms} (S8).
  *
- * <p>Restore reuses the {@link Fiber#detachTopSlice} / {@link
- * Fiber#restoreTopSlice} seams and therefore covers the attached top segment
- * only: a snapshot whose {@code committedW/committedR} extent has changed
- * (spill/restore across the checkpoint) refuses loudly instead of
- * fabricating state. {@link Thunk} publication (indirection) is
- * irreversible through this path; blackhole claims are reverted through
- * {@link ThunkRevertJournal}. External FFI/IO fences the epoch (see {@link
- * ThunkRevertJournal}: reverse steps stop loudly at the fence).
+ * <p>Restore reuses the {@link Fiber#restoreDebugSnapshot} seam, which
+ * overwrites the full live banks {@code [0..wsp)} / {@code [0..rsp)}
+ * (nulling {@code [rsp..rhw)}) and reinstalls registers, side-stack, and
+ * causal state — covering both mounted fibers and unmounted (parked-lane)
+ * fibers, and mixed {@code wsp}/{@code rsp} deltas without ever sizing an
+ * array off a negative delta. A snapshot whose {@code
+ * committedW}/{@code committedR} extent has changed (spill/restore across
+ * the checkpoint) refuses loudly instead of fabricating state. {@link
+ * Thunk} publication (indirection) is irreversible through this path;
+ * blackhole claims are reverted through {@link ThunkRevertJournal}.
+ * External FFI/IO fences the epoch (see {@link ThunkRevertJournal}:
+ * reverse steps stop loudly at the fence).
  *
  * <p>Per ADR 0019 the snapshot ring is an administrative non-semantic root:
  * {@link #clear()} drops every checkpoint when the debug episode ends.
@@ -38,32 +43,11 @@ public final class DebugStackSnapshot {
   /** Default strict-region capture period ({@code K = 64} reductions). */
   public static final int DEFAULT_CAPTURE_PERIOD = 64;
 
-  private final long[] ws;
-  private final Object[] rs;
-  private final int wsp;
-  private final int rsp;
-  private final int committedW;
-  private final int committedR;
-  private final long[] wRegs;
-  private final Object[] rRegs;
-  private final int pollFlags;
-  private final long fuel;
+  private final Fiber.DebugState state;
   private final long journalSeq;
 
   private DebugStackSnapshot(Fiber f, long journalSeq) {
-    Fiber.StackView v = f.exportForClone();
-    this.ws = new long[v.wsp];
-    System.arraycopy(v.ws, 0, this.ws, 0, v.wsp);
-    this.rs = new Object[v.rsp];
-    System.arraycopy(v.rs, 0, this.rs, 0, v.rsp);
-    this.wsp = v.wsp;
-    this.rsp = v.rsp;
-    this.committedW = v.committedW;
-    this.committedR = v.committedR;
-    this.wRegs = f.w == null ? new long[0] : f.w.clone();
-    this.rRegs = f.r == null ? new Object[0] : f.r.clone();
-    this.pollFlags = f.pollFlags;
-    this.fuel = f.fuel;
+    this.state = f.captureDebugSnapshot();
     this.journalSeq = journalSeq;
   }
 
@@ -83,43 +67,7 @@ public final class DebugStackSnapshot {
    * the bank reserve refuses (no partial state is installed).
    */
   public boolean restoreOnto(Fiber f) {
-    Fiber.StackView v = f.exportForClone();
-    if (v.committedW != committedW || v.committedR != committedR) {
-      return false;
-    }
-    if (v.wsp == wsp && v.rsp == rsp) {
-      installRegisters(f);
-      f.pollFlags = pollFlags;
-      f.fuel = fuel;
-      return true;
-    }
-    if (v.wsp >= wsp && v.rsp >= rsp) {
-      f.detachTopSlice(v.wsp, v.rsp, v.wsp - wsp, v.rsp - rsp);
-      installRegisters(f);
-      f.pollFlags = pollFlags;
-      f.fuel = fuel;
-      return true;
-    }
-    long[] wsSuffix = new long[wsp - v.wsp];
-    System.arraycopy(ws, v.wsp, wsSuffix, 0, wsSuffix.length);
-    Object[] rsSuffix = new Object[rsp - v.rsp];
-    System.arraycopy(rs, v.rsp, rsSuffix, 0, rsSuffix.length);
-    if (!f.restoreTopSlice(wsSuffix, rsSuffix, 0, -1, 0L)) {
-      return false;
-    }
-    installRegisters(f);
-    f.pollFlags = pollFlags;
-    f.fuel = fuel;
-    return true;
-  }
-
-  private void installRegisters(Fiber f) {
-    if (f.w != null && wRegs.length == f.w.length) {
-      System.arraycopy(wRegs, 0, f.w, 0, wRegs.length);
-    }
-    if (f.r != null && rRegs.length == f.r.length) {
-      System.arraycopy(rRegs, 0, f.r, 0, rRegs.length);
-    }
+    return f.restoreDebugSnapshot(state);
   }
 
   /** Bounded ring of the last {@code N} checkpoints (oldest evicted). */

@@ -1,0 +1,49 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Declarative description of the ghcd --dap protocol package (REM-P7).
+-- The repository builds these units with direct pinned-GHC invocations
+-- (ghc --make with -i closure over . and ../got-info-table); this file
+-- records the same module/package shape for Cabal consumers.
+cabal-version:      2.4
+name:               ghcd-dap
+version:            0.1.0.0
+synopsis:           DAP protocol engine, JSON codec, and acceptance check for ghcd --dap
+description:
+  DAP request dispatcher over a model debug session, total UTF-8 JSON
+  codec with Content-Length framing, and the registry-backed GOT-slot
+  toggle model for the ghcd --dap time-travel debugger, plus the
+  differential acceptance check. Zero interpreter dependency.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../got-info-table
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+  exposed-modules:
+      GhcdDapJson
+    , GhcdDapEngine
+
+executable ghcd-dap-check
+  import:           warnings
+  main-is:          GhcdDapCheck.hs
+  hs-source-dirs:
+      .
+      ../got-info-table
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , time
+    , ghcd-dap

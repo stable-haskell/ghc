@@ -624,18 +624,26 @@ public final class Dispatcher {
   /**
    * Capability inbox drain at a named safe point (WE-3). No-op when the fiber
    * has no scheduler; body stays empty until Goal 0023.
+   *
+   * <p>P7-1: every drain also polls the {@link DapRuntimeGate} debug gate.
+   * While disarmed that poll is one constant-folded check plus a return
+   * (zero overhead, including inside the {@code pollFlags == 0} fast loop's
+   * periodic drain); while armed and stepping/trapped, the installed debug
+   * listener fires here, at an existing semantic safe point (INV-RTS-002).
    */
   static void drainAtSafePoint(Fiber f) {
     Scheduler s = f.scheduler;
     if (s == null) {
       // Wave 19 Track 4: keep the poll word synced even with no scheduler.
       f.refreshPollFlags();
+      DapRuntimeGate.onSafePointPoll(f);
       return;
     }
     int id = f.capId;
     if (id < 0 || id >= s.caps.size()) {
       // Wave 19 Track 4: keep the poll word synced on a dead capability.
       f.refreshPollFlags();
+      DapRuntimeGate.onSafePointPoll(f);
       return;
     }
     s.caps.get(id).drainInbox();
@@ -643,6 +651,7 @@ public final class Dispatcher {
     // messages that queue async work; re-sync the summary word here so the
     // hot check observes the post-drain state without a second walk.
     f.refreshPollFlags();
+    DapRuntimeGate.onSafePointPoll(f);
   }
 
   /**

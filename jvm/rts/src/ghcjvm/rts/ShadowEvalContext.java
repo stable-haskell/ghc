@@ -85,9 +85,19 @@ public final class ShadowEvalContext {
     return shadowMemo.size();
   }
 
-  /** Discard the whole shadow episode (resume/step). */
+  /** Paused-fiber table size (test observable; must drain on discard). */
+  int pausedCountForTests() {
+    return pausedIds.size();
+  }
+
+  /**
+   * Discard the whole shadow episode (resume/step). Clears both the
+   * private memo and the paused-fiber id table, so a discarded episode
+   * pins neither memo values nor application fibers (INV-HEAP-002).
+   */
   public void discard() {
     shadowMemo.clear();
+    pausedIds.clear();
   }
 
   /**
@@ -159,7 +169,10 @@ public final class ShadowEvalContext {
         return thunkLabel(t) + " = " + render(p, depth + 1, ids);
       }
       if (st == Thunk.BLACKHOLE) {
-        Fiber owner = t.blackholeOwner();
+        // P7-3: acquire-read owner (pairs with the publisher's release;
+        // never disturbs the claim). Peek still never forces: no claim,
+        // no clearEnv on any path.
+        Fiber owner = t.blackholeOwnerAcquire();
         if (owner != null) {
           Integer k = ids == null ? null : ids.get(owner);
           return k == null
@@ -247,7 +260,8 @@ public final class ShadowEvalContext {
     if (t == null || t.stateAcquire() != Thunk.BLACKHOLE) {
       return false;
     }
-    Fiber owner = t.blackholeOwner();
+    // P7-3: acquire-read owner, matching the peek path above.
+    Fiber owner = t.blackholeOwnerAcquire();
     return owner != null && paused != null && paused.contains(owner);
   }
 }

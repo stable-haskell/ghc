@@ -9,6 +9,9 @@
 -- @stepBack@, and a one-atomic-8-byte GOT toggle:
 -- untrapped slots point at the direct entry, trapped slots at
 -- @rts_dap_trampoline@; @.text@ is never mutated (S7: toggle < 0.5ms).
+--
+-- See Note [DAP stepping semantics], Note [DAP variable references],
+-- Note [DAP framing], and Note [DAP GOT slot model] below.
 module GhcdDapEngine
   ( -- * Model session
     ThreadId
@@ -20,6 +23,8 @@ module GhcdDapEngine
   , Session (..)
   , emptySession
   , addThread
+  , withHeap
+  , withRegistry
     -- * Requests / responses
   , DapRequest (..)
   , DapResponse (..)
@@ -28,16 +33,82 @@ module GhcdDapEngine
   , encodeFrame
   , decodeFrame
     -- * GOT slot toggle model
+  , GotSlotState (..)
   , GotTable
   , newGotTable
   , toggleBreakpoint
   , gotSlot
   ) where
 
-import Data.Array.IO (IOUArray, newArray, readArray, writeArray)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find)
-import Data.Word (Word64)
+import qualified Data.Map.Strict as Map
 import GhcdDapJson (Json (..))
+import GotInfoLayout
+  ( InfoId
+  , InfoRegistry
+  , emptyRegistry
+  , gotSlotIndex
+  , lookupCold
+  )
+
+-- Note [DAP stepping semantics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Each frame carries a line cursor ('frameLine'..'frameEndLine') plus the
+-- call (if any) issued at the current line ('frameCallTarget'). The three
+-- line-stepping requests have genuinely distinct depth behavior:
+--
+-- * 'ReqNext' (step over) advances the innermost cursor and never pushes:
+--   a completed frame is popped (returning to its caller, whose cursor
+--   advances past the call).
+-- * 'ReqStepIn' descends: at a call line it pushes a fresh callee frame
+--   (depth + 1); at a non-call line it behaves like 'ReqNext'.
+-- * 'ReqStepOut' returns from the innermost function: it pops exactly one
+--   frame and advances the caller past the call (depth - 1).
+--
+-- Every mutating step pushes a journal entry first, so 'ReqStepBack'
+-- restores the recorded depth. See Note [DAP variable references] for how
+-- a stopped frame's state is inspected, and Note [DAP JSON codec] (in
+-- GhcdDapJson) for the value grammar underneath.
+--
+-- Note [DAP variable references]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'ReqScopes' publishes two scopes per frame: Locals (variablesReference
+-- @tid * 1000 + frameId@) and Registers (variablesReference
+-- @tid * 1000 + frameId + 500@). 'ReqVariables' honors its reference:
+-- scope-scheme references resolve against the live session (frame locals
+-- name the line/kind/provenance/call, register refs list the fiber's
+-- staged registers), heap-object ids resolve against the model heap
+-- (constructor fields that are themselves heap ids stay navigable via
+-- their own id, everything else carries reference 0), and anything else
+-- is a machine-checkable error. Heap ids must avoid the scope-ref space
+-- (quotient by 1000 naming a live thread with an in-range remainder);
+-- the fixture heap uses small ids.
+-- See Note [DAP stepping semantics] for how frames come to be stopped.
+--
+-- Note [DAP framing]
+-- ~~~~~~~~~~~~~~~~~~~
+-- DAP frames run over strict 'B.ByteString' with UTF-8 byte counts (never
+-- 'Char' lengths: a body containing U+2014 counts 3, not 1). Decoding
+-- parses every @\r\n@-delimited header until the @\r\n\r\n@ terminator,
+-- requires 'Content-Length', tolerates companions like 'Content-Type',
+-- and takes exactly the declared bytes (short bodies are violations).
+-- See Note [DAP JSON codec] for the body grammar.
+--
+-- Note [DAP GOT slot model]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The native @__ghc_entry_got[infoId]@ table (see GotInfoLayout) holds one
+-- 8-byte entry address per 'InfoId', indexed directly by 'gotSlotIndex'.
+-- The model tracks per-slot state abstractly ('SlotDirect' vs
+-- 'SlotTrapped' standing for the direct entry vs the @rts_dap_trampoline@
+-- address; link-time addresses have no meaning in a model process) over
+-- the real 'InfoRegistry': toggling an unregistered id is a
+-- machine-checkable error, never a fabricated slot. The 'IORef'-backed
+-- 'GotTable' mirrors the one-atomic-store toggle for the timing bound.
+-- See Note [DAP stepping semantics] for what a trapped slot triggers.
 
 -- ------------------------------------------------------------- model session
 
@@ -50,12 +121,15 @@ data MaskState = Unmasked | MaskedInterruptible | MaskedUninterruptible
   deriving (Eq, Show)
 
 -- | One dual stack-trace frame: the real continuation frame plus its
--- lexical producer provenance (@Info.lexicalCostCenterId@ chain).
+-- lexical producer provenance (@Info.lexicalCostCenterId@ chain), a line
+-- cursor, and the call (if any) at the current line.
 data DapFrame = DapFrame
   { frameName :: String
   , frameKind :: FrameKind
   , frameProvenance :: String
   , frameLine :: Int
+  , frameEndLine :: Int
+  , frameCallTarget :: Maybe String
   } deriving (Eq, Show)
 
 -- | Model guest-heap object. 'HThunk' with 'thunkBlackhole' set mirrors a
@@ -73,6 +147,7 @@ data ModelFiber = ModelFiber
   , fiberBlockedOn :: Maybe String
   , fiberFrames :: [DapFrame]
   , fiberDemandChain :: [Int]
+  , fiberRegs :: [(String, String)]
   } deriving (Eq, Show)
 
 data Session = Session
@@ -81,29 +156,87 @@ data Session = Session
   , sessHeap :: [(Int, HeapObj)]
   , sessJournal :: [[(ThreadId, [DapFrame])]]
   , sessEffects :: [String]
+  , sessGotRegistry :: InfoRegistry
+  , sessGotTrapped :: [InfoId]
   } deriving (Eq, Show)
 
 emptySession :: Session
-emptySession = Session [] [] [] [] []
+emptySession = Session [] [] [] [] [] emptyRegistry []
 
 addThread :: Session -> ThreadId -> ModelFiber -> Session
-addThread s tid f = s { sessThreads = (tid, f) : sessThreads s }
+addThread s tid f =
+  Session
+    (sessBreakpoints s)
+    ((tid, f) : filter ((/= tid) . fst) (sessThreads s))
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+
+-- | Replace the model heap (total construction; no partial update).
+withHeap :: Session -> [(Int, HeapObj)] -> Session
+withHeap s heap =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    heap
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+
+-- | Replace the GOT registry and clear traps (total construction).
+withRegistry :: Session -> InfoRegistry -> Session
+withRegistry s reg =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    reg
+    []
+
+setThreads :: Session -> [(ThreadId, ModelFiber)] -> Session
+setThreads s tf =
+  Session
+    (sessBreakpoints s)
+    tf
+    (sessHeap s)
+    (sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
+
+setFiberFrames :: ModelFiber -> [DapFrame] -> ModelFiber
+setFiberFrames f fr =
+  ModelFiber
+    (fiberLabel f)
+    (fiberMask f)
+    (fiberBlockedOn f)
+    fr
+    (fiberDemandChain f)
+    (fiberRegs f)
 
 snapshotThreads :: Session -> [(ThreadId, [DapFrame])]
-snapshotThreads s = [(tid, fiberFrames f) | (tid, f) <- sessThreads s]
+snapshotThreads s = map (\(tid, f) -> (tid, fiberFrames f)) (sessThreads s)
 
 restoreThreads :: Session -> [(ThreadId, [DapFrame])] -> Session
 restoreThreads s snap =
-  s { sessThreads =
-        [ (tid, f { fiberFrames = fr })
-        | (tid, f) <- sessThreads s
-        , let fr = maybe (fiberFrames f) id (lookup tid snap)
-        ] }
+  setThreads s
+    [ (tid, setFiberFrames f fr)
+    | (tid, f) <- sessThreads s
+    , let fr = case lookup tid snap of
+            Just saved -> saved
+            Nothing -> fiberFrames f
+    ]
 
 -- ------------------------------------------------------- requests/responses
 
 -- | The eleven DAP requests of the Slice 5-6 surface. 'ReqToggleBp' models
--- the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@).
+-- the native GOT-slot toggle (@ghcd --dap --toggle-bp <infoId>@); see
+-- Note [DAP GOT slot model].
 data DapRequest
   = ReqSetBreakpoints String [Int]
   | ReqThreads
@@ -142,6 +275,10 @@ frameToJson i f = JObj
   , ("kind", jstr (show (frameKind f)))
   , ("provenance", jstr (frameProvenance f))
   , ("line", jnum (frameLine f))
+  , ("endLine", jnum (frameEndLine f))
+  , ("callTarget", case frameCallTarget f of
+      Just t -> jstr t
+      Nothing -> JNull)
   ]
 
 -- | Peek-without-forcing renderer for the model heap: unevaluated thunks
@@ -164,16 +301,77 @@ lookupThread :: Session -> ThreadId -> Maybe ModelFiber
 lookupThread s tid = lookup tid (sessThreads s)
 
 updateThread :: Session -> ThreadId -> ModelFiber -> Session
-updateThread s tid f =
-  s { sessThreads = (tid, f) : filter ((/= tid) . fst) (sessThreads s) }
+updateThread s tid f = setThreads s ((tid, f) : filter ((/= tid) . fst) (sessThreads s))
 
 pushJournal :: Session -> Session
-pushJournal s = s { sessJournal = snapshotThreads s : sessJournal s }
+pushJournal s =
+  Session
+    (sessBreakpoints s)
+    (sessThreads s)
+    (sessHeap s)
+    (snapshotThreads s : sessJournal s)
+    (sessEffects s)
+    (sessGotRegistry s)
+    (sessGotTrapped s)
 
--- | Single Haskell-reduction step: pop one frame when there is one to pop.
-stepFrames :: [DapFrame] -> ([DapFrame], Bool)
-stepFrames [] = ([], False)
-stepFrames (_ : rest) = (rest, True)
+-- | Advance one cursor line (total construction; the call annotation only
+-- describes the line it was captured at).
+advanceCursor :: DapFrame -> DapFrame
+advanceCursor fr =
+  DapFrame
+    (frameName fr)
+    (frameKind fr)
+    (frameProvenance fr)
+    (frameLine fr + 1)
+    (frameEndLine fr)
+    Nothing
+
+-- | 1-based frame lookup (total: 'Nothing' outside the slice).
+frameAt :: [DapFrame] -> Int -> Maybe DapFrame
+frameAt frs i
+  | i < 1 = Nothing
+  | otherwise = go frs i
+  where
+    go [] _ = Nothing
+    go (fr : rest) n
+      | n == 1 = Just fr
+      | otherwise = go rest (n - 1)
+
+-- | 'ReqNext': advance the innermost cursor, never pushing; a completed
+-- frame pops and its caller advances past the call. See Note [DAP stepping
+-- semantics].
+stepNext :: ModelFiber -> (ModelFiber, Bool)
+stepNext f = case fiberFrames f of
+  [] -> (f, False)
+  (fr : rest)
+    | frameLine fr < frameEndLine fr ->
+        (setFiberFrames f (advanceCursor fr : rest), True)
+    | otherwise -> case rest of
+        [] -> (setFiberFrames f [], True)
+        (caller : below) ->
+          (setFiberFrames f (advanceCursor caller : below), True)
+
+-- | 'ReqStepIn': descend into the current call when there is one (depth
+-- + 1), else behave like 'ReqNext'. See Note [DAP stepping semantics].
+stepIn :: ModelFiber -> (ModelFiber, Bool)
+stepIn f = case fiberFrames f of
+  [] -> (f, False)
+  (fr : rest) -> case frameCallTarget fr of
+    Just callee ->
+      let target =
+            DapFrame callee ActiveFrame ("call from " ++ frameName fr) 1 1 Nothing
+      in (setFiberFrames f (target : fr : rest), True)
+    Nothing -> stepNext f
+
+-- | 'ReqStepOut': return from the innermost function (depth - 1),
+-- advancing the caller past the call. See Note [DAP stepping semantics].
+stepOut :: ModelFiber -> (ModelFiber, Bool)
+stepOut f = case fiberFrames f of
+  [] -> (f, False)
+  (_ : rest) -> case rest of
+    [] -> (setFiberFrames f [], True)
+    (caller : below) ->
+      (setFiberFrames f (advanceCursor caller : below), True)
 
 -- | 'stepDemand': jump to the next 'ThunkUpdateFrame' force along the
 -- fiber's lazy demand chain, skipping intermediate strict plumbing.
@@ -182,7 +380,7 @@ stepDemandFrames :: ModelFiber -> Maybe (ModelFiber, String)
 stepDemandFrames f = case dropWhile ((/= ThunkUpdateFrame) . frameKind) (fiberFrames f) of
   [] -> Nothing
   (fr : rest) ->
-    Just (f { fiberFrames = rest }, "demand: " ++ frameName fr ++ " <- " ++ frameProvenance fr)
+    Just (setFiberFrames f rest, "demand: " ++ frameName fr ++ " <- " ++ frameProvenance fr)
 
 data WatchMatch
   = WatchBlackholed ThreadId
@@ -212,22 +410,84 @@ matchWatch s expr
     tailsW [] = [[]]
     tailsW xs@(_ : rest) = xs : tailsW rest
 
+-- | Resolve a variables reference per Note [DAP variable references]:
+-- frame scopes, fiber registers, then heap objects; 'Nothing' is an
+-- unknown reference (the caller reports it).
+resolveVariables :: Session -> Int -> Maybe [Json]
+resolveVariables s ref =
+  let tid = ref `div` 1000
+      lo = ref `mod` 1000
+  in case lookupThread s tid of
+    Just f ->
+      let frs = fiberFrames f
+      in case frameAt frs lo of
+        Just fr -> Just (localsVars fr)
+        Nothing
+          | lo >= 501 && lo <= 500 + length frs -> Just (regsVars f)
+          | otherwise -> resolveHeap s ref
+    Nothing -> resolveHeap s ref
+
+localsVars :: DapFrame -> [Json]
+localsVars fr =
+  [ var "name" (frameName fr) 0
+  , var "kind" (show (frameKind fr)) 0
+  , var "provenance" (frameProvenance fr) 0
+  , var "line" (show (frameLine fr)) 0
+  , var "callTarget" (case frameCallTarget fr of
+      Just t -> t
+      Nothing -> "<none>") 0
+  ]
+  where
+    var n v r = JObj [("name", jstr n), ("value", jstr v), ("variablesReference", jnum r)]
+
+regsVars :: ModelFiber -> [Json]
+regsVars f =
+  [ JObj [("name", jstr n), ("value", jstr v), ("variablesReference", jnum 0)]
+  | (n, v) <- fiberRegs f
+  ]
+
+resolveHeap :: Session -> Int -> Maybe [Json]
+resolveHeap s vid = case lookup vid (sessHeap s) of
+  Nothing -> Nothing
+  Just (HThunk name w r Nothing) -> Just
+    [ heapVar "name" name 0
+    , heapVar "envWords" (show w) 0
+    , heapVar "envRefs" (show r) 0
+    ]
+  Just (HThunk _ _ _ (Just k)) -> Just [heapVar "blackholedBy" (show k) 0]
+  Just (HCon name fs) -> Just (heapVar "con" name 0 : zipWith fieldVar [0 :: Int ..] fs)
+  Just (HPrim n) -> Just [heapVar "value" (show n) 0]
+  where
+    heapVar n v r =
+      JObj [("name", jstr n), ("value", jstr v), ("variablesReference", jnum r)]
+    fieldVar i fid = case lookup fid (sessHeap s) of
+      Just _ -> heapVar ("field" ++ show i) (peekHeap s fid) fid
+      Nothing -> heapVar ("field" ++ show i) (show fid) 0
+
+-- | Nonnegative DAP info id to dense 'InfoId' (total: negatives refuse).
+toInfoId :: Int -> Maybe InfoId
+toInfoId n =
+  let w = fromIntegral n :: InfoId
+  in if n >= 0 && fromIntegral w == n then Just w else Nothing
+
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
 dispatch s (ReqSetBreakpoints file ls) =
   let bps = (file, ls) : filter ((/= file) . fst) (sessBreakpoints s)
-  in ( s { sessBreakpoints = bps }
+  in ( Session bps (sessThreads s) (sessHeap s) (sessJournal s)
+         (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
      , RespOk (JObj [ ("breakpoints"
                       , JArr [ JObj [ ("verified", jbool True)
                                     , ("line", jnum l) ] | l <- ls ]) ]))
 
 dispatch s ReqThreads =
   ( s
-  , RespOk (JObj [ ("threads"
-                   , JArr [ JObj [ ("id", jnum tid)
-                                 , ("name", jstr (fiberLabel f))
-                                 , ("mask", jstr (show (fiberMask f)))
-                                 ]
-                          | (tid, f) <- sessThreads s ]) ]))
+  , RespOk (JObj [ ("threads", JArr (map threadJson (sessThreads s))) ]))
+  where
+    threadJson (tid, f) =
+      JObj [ ("id", jnum tid)
+           , ("name", jstr (fiberLabel f))
+           , ("mask", jstr (show (fiberMask f)))
+           ]
 
 dispatch s (ReqStackTrace tid) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -250,14 +510,9 @@ dispatch s (ReqScopes tid frameId) = case lookupThread s tid of
                                        , ("variablesReference", jnum (tid * 1000 + frameId + 500)) ]
                                 ]) ]))
 
-dispatch s (ReqVariables _ref) =
-  let vars = [(vid, peekHeap s vid) | (vid, _) <- sessHeap s]
-  in ( s
-     , RespOk (JObj [ ("variables"
-                      , JArr [ JObj [ ("name", jstr ("v" ++ show vid))
-                                    , ("value", jstr rendered)
-                                    , ("variablesReference", jnum 0) ]
-                             | (vid, rendered) <- take 16 vars ]) ]))
+dispatch s (ReqVariables ref) = case resolveVariables s ref of
+  Nothing -> (s, RespError ("unknown variablesReference " ++ show ref))
+  Just vars -> (s, RespOk (JObj [("variables", JArr vars)]))
 
 -- | Watch evaluation: transactional shadow semantics. A watch over a
 -- blackholed thunk reports the owner instead of deadlocking; an effectful
@@ -272,7 +527,9 @@ dispatch s (ReqEvaluate tid expr forceInPlace) = case lookupThread s tid of
       else (s, RespOk (JObj [("result", jstr ("<blackholed by paused Fiber #" ++ show k ++ ">"))
                             , ("type", jstr "thunk")]))
     WatchEffect prim ->
-      ( s { sessEffects = (expr ++ " :: " ++ prim) : sessEffects s }
+      ( Session (sessBreakpoints s) (sessThreads s) (sessHeap s) (sessJournal s)
+          ((expr ++ " :: " ++ prim) : sessEffects s)
+          (sessGotRegistry s) (sessGotTrapped s)
       , RespOk (JObj [ ("result", jstr ("<effectful watch blocked: " ++ prim
                                        ++ " -- click Force In-Place to execute>"))
                      , ("type", jstr "fence") ]))
@@ -287,19 +544,25 @@ dispatch s (ReqStepIn tid) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
   Just f ->
     let s' = pushJournal s
-        (fr, stepped) = stepFrames (fiberFrames f)
-    in ( updateThread s' tid (f { fiberFrames = fr })
+        (f', stepped) = stepIn f
+    in ( updateThread s' tid f'
        , RespOk (JObj [("stepped", jbool stepped)]) )
 
-dispatch s (ReqNext tid) = dispatch s (ReqStepIn tid)
+dispatch s (ReqNext tid) = case lookupThread s tid of
+  Nothing -> (s, RespError ("unknown thread " ++ show tid))
+  Just f ->
+    let s' = pushJournal s
+        (f', stepped) = stepNext f
+    in ( updateThread s' tid f'
+       , RespOk (JObj [("stepped", jbool stepped)]) )
 
 dispatch s (ReqStepOut tid) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
   Just f ->
     let s' = pushJournal s
-        fr = drop 1 (fiberFrames f)
-    in ( updateThread s' tid (f { fiberFrames = fr })
-       , RespOk (JObj [("stepped", jbool (not (null (fiberFrames f))))]) )
+        (f', stepped) = stepOut f
+    in ( updateThread s' tid f'
+       , RespOk (JObj [("stepped", jbool stepped)]) )
 
 dispatch s (ReqStepDemand tid) = case lookupThread s tid of
   Nothing -> (s, RespError ("unknown thread " ++ show tid))
@@ -313,56 +576,112 @@ dispatch s (ReqStepDemand tid) = case lookupThread s tid of
 dispatch s ReqStepBack = case sessJournal s of
   [] -> (s, RespError "empty journal: nothing to step back to")
   (snap : rest) ->
-    ( restoreThreads (s { sessJournal = rest }) snap
-    , RespOk (JObj [("restored", jbool True)]) )
+    let s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s) rest
+          (sessEffects s) (sessGotRegistry s) (sessGotTrapped s)
+    in (restoreThreads s' snap, RespOk (JObj [("restored", jbool True)]))
 
-dispatch s (ReqToggleBp infoId) =
-  (s, RespOk (JObj [("infoId", jnum infoId), ("toggled", jbool True)]))
+dispatch s (ReqToggleBp rawId) = case toInfoId rawId of
+  Nothing -> (s, RespError ("bad info id " ++ show rawId))
+  Just iid -> case lookupCold iid (sessGotRegistry s) of
+    Nothing -> (s, RespError ("unknown info id " ++ show rawId))
+    Just _ ->
+      let trapped = sessGotTrapped s
+          isTrapped = iid `elem` trapped
+          trapped' =
+            if isTrapped then filter (/= iid) trapped else iid : trapped
+          s' = Session (sessBreakpoints s) (sessThreads s) (sessHeap s)
+            (sessJournal s) (sessEffects s) (sessGotRegistry s) trapped'
+      in ( s'
+         , RespOk (JObj [ ("infoId", jnum rawId)
+                        , ("slot", jnum (gotSlotIndex iid))
+                        , ("trapped", jbool (not isTrapped)) ]) )
 
 -- ------------------------------------------------------------------- framing
 
--- | Encode a DAP body with @Content-Length@ framing.
-encodeFrame :: String -> String
-encodeFrame body = "Content-Length: " ++ show (length body) ++ "\r\n\r\n" ++ body
+-- | Encode a DAP body with @Content-Length@ framing. The count is UTF-8
+-- bytes ('B.length'), never 'Char' units; see Note [DAP framing].
+encodeFrame :: B.ByteString -> B.ByteString
+encodeFrame body =
+  BL.toStrict
+    (BB.toLazyByteString
+      (BB.stringUtf8 "Content-Length: "
+        <> BB.intDec (B.length body)
+        <> BB.stringUtf8 "\r\n\r\n"))
+  <> body
 
 -- | Decode one @Content-Length@ frame; 'Left' names the framing violation.
-decodeFrame :: String -> Either String String
-decodeFrame s = case break (== '\n') s of
-  (hdr, '\n' : rest)
-    | "Content-Length:" `isPrefixOf` hdr ->
-        case reads (drop (length ("Content-Length:" :: String)) hdr) of
-          [(n, _)] ->
-            let body = dropWhile (`elem` ("\r\n" :: String)) rest
-            in if length body >= n
-               then Right (take n body)
-               else Left "short body"
-          _ -> Left "bad content length"
-  _ -> Left "missing Content-Length header"
+-- Parses every @\r\n@-delimited header until @\r\n\r\n@, tolerating
+-- companions like @Content-Type@; see Note [DAP framing].
+decodeFrame :: B.ByteString -> Either String B.ByteString
+decodeFrame bs =
+  let (hdr, rest) = B.breakSubstring "\r\n\r\n" bs
+  in if B.null rest
+     then Left "GhcdDapEngine.decodeFrame: missing header terminator"
+     else case findContentLength (splitHeaders hdr) of
+       Nothing -> Left "GhcdDapEngine.decodeFrame: missing Content-Length"
+       Just n ->
+         let body = B.drop 4 rest
+         in if B.length body >= n
+            then Right (B.take n body)
+            else Left "GhcdDapEngine.decodeFrame: short body"
+
+splitHeaders :: B.ByteString -> [B.ByteString]
+splitHeaders hdr = map stripCR (B.split 0x0A hdr)
   where
-    isPrefixOf [] _ = True
-    isPrefixOf _ [] = False
-    isPrefixOf (x : xs) (y : ys) = x == y && isPrefixOf xs ys
+    stripCR l = case B.unsnoc l of
+      Just (pre, 0x0D) -> pre
+      _ -> l
+
+findContentLength :: [B.ByteString] -> Maybe Int
+findContentLength [] = Nothing
+findContentLength (l : ls) = case B.stripPrefix "Content-Length:" l of
+  Just v -> parseDecimal (B.dropWhile isSpaceW v)
+  Nothing -> findContentLength ls
+  where
+    isSpaceW w = w == 0x20 || w == 0x09
+
+parseDecimal :: B.ByteString -> Maybe Int
+parseDecimal v
+  | B.null v = Nothing
+  | otherwise = B.foldl' step (Just 0) v
+  where
+    step Nothing _ = Nothing
+    step (Just a) w
+      | w >= 0x30 && w <= 0x39 = Just (a * 10 + fromIntegral (w - 0x30))
+      | otherwise = Nothing
 
 -- ------------------------------------------------------- GOT slot toggle
 
--- | Native @__ghc_entry_got[infoId]@ slot table model: one 8-byte slot per
--- 'infoId'; untrapped slots hold the direct entry address, trapped slots
--- hold the @rts_dap_trampoline@ address.
-type GotTable = IOUArray Int Word64
+-- | Model slot state: 'SlotDirect' stands for the direct entry address,
+-- 'SlotTrapped' for the @rts_dap_trampoline@ address. Link-time addresses
+-- have no meaning in a model process; the layout (registry-backed slots
+-- indexed by 'gotSlotIndex') is what this models. See Note [DAP GOT slot
+-- model].
+data GotSlotState = SlotDirect | SlotTrapped
+  deriving (Eq, Show)
 
-directEntry, trampolineEntry :: Word64
-directEntry = 0xD12EC7
-trampolineEntry = 0x7A40A9
+-- | Native @__ghc_entry_got[infoId]@ slot table model: one entry per
+-- 'InfoId', each independently toggleable with one atomic store.
+newtype GotTable = GotTable (IORef (Map.Map InfoId GotSlotState))
 
-newGotTable :: Int -> IO GotTable
-newGotTable n = newArray (0, n - 1) directEntry
+-- | Fresh table: every registered slot holds the direct entry.
+newGotTable :: [InfoId] -> IO GotTable
+newGotTable iids =
+  GotTable <$> newIORef (Map.fromList [(i, SlotDirect) | i <- iids])
 
-toggleBreakpoint :: GotTable -> Int -> IO Word64
-toggleBreakpoint tbl infoId = do
-  cur <- readArray tbl infoId
-  let next = if cur == directEntry then trampolineEntry else directEntry
-  writeArray tbl infoId next
-  return next
+-- | Flip one slot; 'Nothing' when the id is not registered (total: never
+-- fabricates a slot). See Note [DAP GOT slot model].
+toggleBreakpoint :: GotTable -> InfoId -> IO (Maybe GotSlotState)
+toggleBreakpoint (GotTable ref) iid = do
+  m <- readIORef ref
+  case Map.lookup iid m of
+    Nothing -> return Nothing
+    Just cur ->
+      let next = case cur of
+            SlotDirect -> SlotTrapped
+            SlotTrapped -> SlotDirect
+      in writeIORef ref (Map.insert iid next m) >> return (Just next)
 
-gotSlot :: GotTable -> Int -> IO Word64
-gotSlot = readArray
+-- | Current slot state; 'Nothing' when the id is not registered.
+gotSlot :: GotTable -> InfoId -> IO (Maybe GotSlotState)
+gotSlot (GotTable ref) iid = Map.lookup iid <$> readIORef ref

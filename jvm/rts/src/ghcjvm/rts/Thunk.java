@@ -3448,6 +3448,37 @@ public sealed class Thunk implements Blocker
   }
 
   /**
+   * P7-3: acquire-read variant of {@link #blackholeOwner} for the
+   * peek-without-forcing path ({@link ShadowEvalContext}): pairs with the
+   * publisher's release store, so a debugger inspecting a running fiber's
+   * blackhole observes a coherent owner instead of a torn plain read. The
+   * carrier itself is safely published (its owner/displaced fields are
+   * written before the release CAS that installs it), so the plain owner
+   * read behind the acquire is coherent.
+   * Returns null unless the slot holds a black hole, exactly like {@link
+   * #blackholeOwner}.
+   */
+  public Fiber blackholeOwnerAcquire() {
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    if (cur instanceof Fiber f) {
+      return f;
+    }
+    if (cur instanceof ContendedBlackhole cb) {
+      return cb.owner;
+    }
+    return null;
+  }
+
+  /**
+   * P7-3: acquire-read blackhole test for the peek path: true exactly when
+   * the slot currently holds a black hole (owned or contended carrier).
+   */
+  boolean isBlackholedAcquire() {
+    Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+    return cur instanceof Fiber || cur instanceof ContendedBlackhole;
+  }
+
+  /**
    * Test/harness: CAS claim without running the body. Installs a
    * waiter-less {@link ContendedBlackhole} marker with a null owner, so
    * {@link #blackholeOwner()} stays null and {@link #payload()} stays null

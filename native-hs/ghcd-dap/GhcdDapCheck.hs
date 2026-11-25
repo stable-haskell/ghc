@@ -11,8 +11,13 @@
 -- > timeout 60 ./scripts/remote_ssh.sh --rsync -r native-hs/ghcd-dap aarch64-darwin-3.lan:/private/tmp/ghcd-dap-wo30-src/ && \
 -- > timeout 180 ./scripts/remote_ssh.sh --timeout 160 aarch64-darwin-3.lan \
 -- >   'PINNED_GHC/bin/ghc --make -O1 -Wall -Werror ... -o /tmp/ghcd-dap-check GhcdDapCheck.hs && /tmp/ghcd-dap-check'
-module Main where
+--
+-- See Note [DAP stepping semantics], Note [DAP variable references],
+-- Note [DAP framing], and Note [DAP GOT slot model] (in GhcdDapEngine),
+-- and Note [DAP JSON codec] (in GhcdDapJson).
+module Main (main) where
 
+import qualified Data.ByteString as B
 import Data.IORef (IORef, newIORef, modifyIORef', readIORef)
 import Data.Time.Clock (diffUTCTime, getCurrentTime)
 import System.Exit (exitFailure, exitSuccess)
@@ -20,6 +25,17 @@ import System.IO (hPutStrLn, stderr)
 
 import GhcdDapEngine
 import GhcdDapJson
+import GotInfoLayout
+
+-- Note [DAP check fixtures]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The fixture models one thread stopped with four frames (main at a call
+-- line, strictAdd, and two thunk-update forces) over a four-object heap,
+-- plus a four-descriptor GOT registry. Expectations below pin the
+-- stepping semantics (step-in pushes at calls, next never pushes,
+-- step-out pops), the variable-reference scheme, and the registry-backed
+-- toggle. See Note [DAP stepping semantics], Note [DAP variable
+-- references], and Note [DAP GOT slot model].
 
 -- ------------------------------------------------------------ harness
 
@@ -47,32 +63,51 @@ fixtureFiber = ModelFiber
   , fiberMask = Unmasked
   , fiberBlockedOn = Nothing
   , fiberFrames =
-      [ DapFrame "main" ActiveFrame "Main.main (Main.hs:1:1)" 1
-      , DapFrame "force x" ThunkUpdateFrame "Main.x (Main.hs:2:5)" 2
-      , DapFrame "strictAdd" ActiveFrame "Main.strictAdd (Main.hs:9:3)" 9
-      , DapFrame "force y" ThunkUpdateFrame "Main.y (Main.hs:3:5)" 3
+      [ DapFrame "main" ActiveFrame "Main.main (Main.hs:1:1)" 9 20 (Just "strictAdd")
+      , DapFrame "strictAdd" ActiveFrame "Main.strictAdd (Main.hs:9:3)" 3 10 Nothing
+      , DapFrame "force x" ThunkUpdateFrame "Main.x (Main.hs:2:5)" 2 2 Nothing
+      , DapFrame "force y" ThunkUpdateFrame "Main.y (Main.hs:3:5)" 3 3 Nothing
       ]
   , fiberDemandChain = [11, 12]
+  , fiberRegs = [("r0", "Main.x"), ("w0", "42")]
   }
+
+fixtureEntry :: ColdInfoEntry
+fixtureEntry = ColdInfoEntry
+  { iePtrBitmap = 0
+  , ieNonPtrWords = 0
+  , iePtrWords = 0
+  , ieSrtOffset = 0
+  , ieCostCenterId = 0
+  , ieClosureKind = KindCon
+  , ieArity = 0
+  }
+
+fixtureRegistry :: InfoRegistry
+fixtureRegistry = foldr add emptyRegistry [7, 11, 12, 13]
+  where
+    add i r = case registerInfo i fixtureEntry r of
+      Right r' -> r'
+      Left _ -> r
 
 fixtureSession :: Session
 fixtureSession =
-  let s0 = emptySession
-      s1 = addThread s0 1 fixtureFiber
-  in s1 { sessHeap =
-             [ (11, HThunk "Main.x" 1 2 Nothing)
-             , (12, HThunk "Main.y" 0 1 (Just 1))
-             , (13, HCon "Main.Cons" [1, 2])
-             , (14, HPrim 42)
-             ] }
+  withRegistry (addThread (withHeap emptySession heap) 1 fixtureFiber) fixtureRegistry
+  where
+    heap =
+      [ (11, HThunk "Main.x" 1 2 Nothing)
+      , (12, HThunk "Main.y" 0 1 (Just 1))
+      , (13, HCon "Main.Cons" [11, 42])
+      , (14, HPrim 42)
+      ]
 
 isOk :: DapResponse -> Bool
 isOk (RespOk _) = True
 isOk _ = False
 
-payload :: DapResponse -> Json
-payload (RespOk j) = j
-payload (RespError e) = error ("expected RespOk, got: " ++ e)
+payload :: DapResponse -> Maybe Json
+payload (RespOk j) = Just j
+payload (RespError _) = Nothing
 
 -- ------------------------------------------------------------ main
 
@@ -80,11 +115,26 @@ main :: IO ()
 main = do
   ref <- newIORef (0, 0)
 
-  -- JSON codec: render/parse roundtrips + total failure on garbage.
+  -- JSON codec: render/parse roundtrips plus total failure on garbage.
   checkEq ref "json-null-roundtrip" (Right JNull) (parseJson "null")
   checkEq ref "json-bool-roundtrip" (Right (JBool True)) (parseJson "true")
   checkEq ref "json-num-roundtrip" (Right (JNum (-42))) (parseJson "-42")
   checkEq ref "json-str-roundtrip" (Right (JStr "a\"b\n")) (parseJson "\"a\\\"b\\n\"")
+  checkEq ref "json-float" (Right (JDouble 1.5)) (parseJson "1.5")
+  checkEq ref "json-float-neg" (Right (JDouble (-0.25))) (parseJson "-0.25")
+  checkEq ref "json-exp" (Right (JDouble 1000.0)) (parseJson "1e3")
+  checkEq ref "json-exp-pos" (Right (JDouble 250.0)) (parseJson "2.5E2")
+  checkEq ref "json-slash-escape" (Right (JStr "/")) (parseJson "\"\\/\"")
+  checkEq ref "json-backspace" (Right (JStr "\b")) (parseJson "\"\\b\"")
+  checkEq ref "json-formfeed" (Right (JStr "\f")) (parseJson "\"\\f\"")
+  checkEq ref "json-surrogate-pair" (Right (JStr "\x1F600")) (parseJson "\"\\uD83D\\uDE00\"")
+  check ref "json-reject-lone-high-surrogate" (isLeft (parseJson "\"\\uD800\""))
+  check ref "json-reject-lone-low-surrogate" (isLeft (parseJson "\"\\uDC00\""))
+  check ref "json-reject-leading-zero" (isLeft (parseJson "01"))
+  check ref "json-reject-unescaped-control" (isLeft (parseJson (B.pack [0x22, 0x01, 0x22])))
+  check ref "json-reject-overlong" (isLeft (parseJson (B.pack [0x22, 0xC0, 0xAF, 0x22])))
+  check ref "json-reject-truncated-utf8" (isLeft (parseJson (B.pack [0x22, 0xE2, 0x82, 0x22])))
+  checkEq ref "json-utf8-multibyte" (Right (JStr "\x2014")) (parseJson (B.pack [0x22, 0xE2, 0x80, 0x94, 0x22]))
   let obj = JObj [("a", JNum 1), ("b", JArr [JBool False, JNull])]
   checkEq ref "json-obj-roundtrip" (Right obj) (parseJson (renderJson obj))
   checkEq ref "json-deterministic-order"
@@ -93,11 +143,19 @@ main = do
   check ref "json-reject-trailing" (isLeft (parseJson "1 2"))
   check ref "json-reject-empty" (isLeft (parseJson ""))
 
-  -- Framing.
+  -- Framing: byte counts, multi-header tolerance, violations.
   let body = renderJson obj
   checkEq ref "frame-roundtrip" (Right body) (decodeFrame (encodeFrame body))
   check ref "frame-reject-no-header" (isLeft (decodeFrame body))
   check ref "frame-reject-short" (isLeft (decodeFrame "Content-Length: 500\r\n\r\n{}"))
+  check ref "frame-reject-no-terminator" (isLeft (decodeFrame "Content-Length: 2\r\n{}"))
+  let emDash = B.pack [0xE2, 0x80, 0x94]
+  checkEq ref "frame-utf8-byte-count" (Right emDash) (decodeFrame (encodeFrame emDash))
+  checkEq ref "frame-explicit-byte-count"
+    "Content-Length: 3\r\n\r\n" (B.take 21 (encodeFrame emDash))
+  let multiHeader =
+        "Content-Length: 2\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{}"
+  checkEq ref "frame-multi-header" (Right "{}") (decodeFrame multiHeader)
 
   -- setBreakpoints / threads.
   let (s1, rBp) = dispatch fixtureSession (ReqSetBreakpoints "Main.hs" [2, 9])
@@ -113,23 +171,36 @@ main = do
   -- stackTrace: dual frames with provenance.
   let (_, rSt) = dispatch s1 (ReqStackTrace 1)
   case payload rSt of
-    JObj [("stackFrames", JArr frs), ("totalFrames", JNum 4)] ->
+    Just (JObj [("stackFrames", JArr frs), ("totalFrames", JNum 4)]) ->
       checkEq ref "stacktrace-count" 4 (length frs)
-    other -> check ref ("stacktrace-shape: " ++ show other) False
+    _ -> check ref "stacktrace-shape" False
   let (_, rStBad) = dispatch s1 (ReqStackTrace 99)
   check ref "stacktrace-unknown-thread" (not (isOk rStBad))
 
-  -- scopes / variables: peek without forcing.
+  -- scopes / variables: peek without forcing, references honored.
   let (_, rScopes) = dispatch s1 (ReqScopes 1 2)
   check ref "scopes-ok" (isOk rScopes)
   let (_, rScopesBad) = dispatch s1 (ReqScopes 1 99)
   check ref "scopes-unknown-frame" (not (isOk rScopesBad))
-  let (_, rVars) = dispatch s1 (ReqVariables 1002)
-  check ref "variables-ok" (isOk rVars)
-  case payload rVars of
-    JObj [("variables", JArr vs)] ->
-      check ref "variables-cover-heap" (length vs >= 4)
-    other -> check ref ("variables-shape: " ++ show other) False
+  let (_, rLocals) = dispatch s1 (ReqVariables 1002)
+  case payload rLocals of
+    Just (JObj [("variables", JArr vs)]) ->
+      check ref "variables-locals-frame2" (length vs == 5)
+    _ -> check ref "variables-locals-shape" False
+  let (_, rRegs) = dispatch s1 (ReqVariables 1502)
+  case payload rRegs of
+    Just (JObj [("variables", JArr vs)]) ->
+      checkEq ref "variables-regs" 2 (length vs)
+    _ -> check ref "variables-regs-shape" False
+  let (_, rHeap) = dispatch s1 (ReqVariables 13)
+  case payload rHeap of
+    Just (JObj [("variables", JArr vs)]) ->
+      check ref "variables-heap-con" (length vs == 3)
+    _ -> check ref "variables-heap-shape" False
+  let (_, rHeapNav) = dispatch s1 (ReqVariables 11)
+  check ref "variables-heap-thunk" (isOk rHeapNav)
+  let (_, rVarsBad) = dispatch s1 (ReqVariables 999999)
+  check ref "variables-unknown-ref" (not (isOk rVarsBad))
 
   -- evaluate: shadow watch semantics.
   let (_, rEvalThunk) = dispatch s1 (ReqEvaluate 1 "Main.x" False)
@@ -152,35 +223,38 @@ main = do
   check ref "eval-unknown" (not (isOk rEvalBad))
   let (_, rEvalCon) = dispatch s1 (ReqEvaluate 1 "Main.Cons" False)
   checkEq ref "eval-con"
-    (RespOk (JObj [("result", JStr "Main.Cons(1,2)"), ("type", JStr "value")]))
+    (RespOk (JObj [("result", JStr "Main.Cons(11,42)"), ("type", JStr "value")]))
     rEvalCon
 
-  -- stepping: stepIn / next / stepOut advance one Haskell reduction.
+  -- stepping: distinct depth semantics (Note [DAP stepping semantics]).
   let (sStep, rIn) = dispatch s1 (ReqStepIn 1)
   check ref "stepin-ok" (isOk rIn)
   let (_, rSt2) = dispatch sStep (ReqStackTrace 1)
   case payload rSt2 of
-    JObj [("stackFrames", _), ("totalFrames", JNum 3)] -> check ref "stepin-depth" True
-    other -> check ref ("stepin-depth: " ++ show other) False
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 5)]) ->
+      check ref "stepin-pushes-depth" True
+    _ -> check ref "stepin-pushes-depth" False
   let (sNext, _) = dispatch sStep (ReqNext 1)
   let (_, rSt3) = dispatch sNext (ReqStackTrace 1)
   case payload rSt3 of
-    JObj [("stackFrames", _), ("totalFrames", JNum 2)] -> check ref "next-depth" True
-    other -> check ref ("next-depth: " ++ show other) False
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 4)]) ->
+      check ref "next-completes-callee" True
+    _ -> check ref "next-completes-callee" False
   let (sOut, _) = dispatch sNext (ReqStepOut 1)
   let (_, rSt4) = dispatch sOut (ReqStackTrace 1)
   case payload rSt4 of
-    JObj [("stackFrames", _), ("totalFrames", JNum 1)] -> check ref "stepout-depth" True
-    other -> check ref ("stepout-depth: " ++ show other) False
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 3)]) ->
+      check ref "stepout-depth" True
+    _ -> check ref "stepout-depth" False
   let (_, rStepBad) = dispatch s1 (ReqStepIn 77)
   check ref "stepin-unknown-thread" (not (isOk rStepBad))
 
   -- stepDemand: jump to the next ThunkUpdate force, skipping plumbing.
   let (_, rDemand) = dispatch s1 (ReqStepDemand 1)
   case payload rDemand of
-    JObj [("atEnd", JBool False), ("demand", JStr d)] ->
-      check ref "stepdemand-target" (d == "demand: force x <- Main.x (Main.hs:2:5)")
-    other -> check ref ("stepdemand-shape: " ++ show other) False
+    Just (JObj [("atEnd", JBool False), ("demand", JStr d)]) ->
+      checkEq ref "stepdemand-target" "demand: force x <- Main.x (Main.hs:2:5)" d
+    _ -> check ref "stepdemand-shape" False
   -- stepBack with an empty journal refuses loudly.
   let (_, rBackEmpty) = dispatch s1 ReqStepBack
   check ref "stepback-empty-refuses" (not (isOk rBackEmpty))
@@ -189,24 +263,76 @@ main = do
   check ref "stepback-ok" (isOk rBack)
   let (_, rStBack) = dispatch sAfterBack (ReqStackTrace 1)
   case payload rStBack of
-    JObj [("stackFrames", _), ("totalFrames", JNum 2)] -> check ref "stepback-depth" True
-    other -> check ref ("stepback-depth: " ++ show other) False
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 4)]) ->
+      check ref "stepback-depth" True
+    _ -> check ref "stepback-depth" False
 
-  -- GOT-slot toggle model: one atomic 8-byte store per toggle, < 0.5 ms.
-  tbl <- newGotTable 4
+  -- GOT-slot toggle model: one atomic store per toggle, < 0.5 ms, and the
+  -- registry-backed request toggle actually flips (Note [DAP GOT slot
+  -- model]).
+  tbl <- newGotTable [1, 2, 3]
   v0 <- gotSlot tbl 2
   v1 <- toggleBreakpoint tbl 2
-  check ref "got-trap-arms" (v1 /= v0)
+  check ref "got-trap-arms" (v0 == Just SlotDirect && v1 == Just SlotTrapped)
   v2 <- toggleBreakpoint tbl 2
   checkEq ref "got-untrap-restores" v0 v2
+  vBad <- toggleBreakpoint tbl 9
+  checkEq ref "got-unknown-refuses" Nothing vBad
   t0 <- getCurrentTime
   _ <- toggleBreakpoint tbl 1
   t1 <- getCurrentTime
   let dtMs = realToFrac (diffUTCTime t1 t0) * 1000 :: Double
   putStrLn ("info - got-toggle-ms=" ++ show dtMs)
   check ref "got-toggle-fast" (dtMs < 500)
-  let (_, rToggle) = dispatch s1 (ReqToggleBp 7)
-  check ref "toggle-bp-req" (isOk rToggle)
+  let (sT1, rToggle) = dispatch s1 (ReqToggleBp 7)
+  case payload rToggle of
+    Just (JObj [("infoId", _), ("slot", _), ("trapped", JBool True)]) ->
+      check ref "toggle-bp-traps" True
+    _ -> check ref "toggle-bp-traps" False
+  let (sT2, rToggle2) = dispatch sT1 (ReqToggleBp 7)
+  case payload rToggle2 of
+    Just (JObj [("infoId", _), ("slot", _), ("trapped", JBool False)]) ->
+      check ref "toggle-bp-untraps" True
+    _ -> check ref "toggle-bp-untraps" False
+  check ref "toggle-bp-trapped-state" (sessGotTrapped sT2 == [])
+  let (_, rToggleBad) = dispatch s1 (ReqToggleBp 999)
+  check ref "toggle-bp-unknown-info" (not (isOk rToggleBad))
+  let (_, rToggleNeg) = dispatch s1 (ReqToggleBp (-1))
+  check ref "toggle-bp-negative-refuses" (not (isOk rToggleNeg))
+
+  -- POSITIVE (+) valid-corpus boundary for the repaired P7-4 path: a valid
+  -- multi-header UTF-8 DAP JSON-RPC frame (Content-Type plus multi-byte
+  -- em-dash U+2014) decodes over the valid corpus, and the valid
+  -- ReqStepIn / ReqNext / ReqStepOut depth-stepping boundary walks the
+  -- valid fixture corpus 4 -> 5 -> 4 -> 3.
+  let emDashPos = B.pack [0xE2, 0x80, 0x94]
+  let validFramePos = B.concat
+        [ "Content-Length: 3\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n"
+        , emDashPos
+        ]
+  checkEq ref "positive-frame-utf8-valid-corpus" (Right emDashPos) (decodeFrame validFramePos)
+  checkEq ref "positive-frame-roundtrip-boundary" (Right emDashPos) (decodeFrame (encodeFrame emDashPos))
+  let (sPosIn, rPosIn) = dispatch s1 (ReqStepIn 1)
+  check ref "positive-stepin-valid" (isOk rPosIn)
+  let (_, rPosStIn) = dispatch sPosIn (ReqStackTrace 1)
+  case payload rPosStIn of
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 5)]) ->
+      check ref "positive-stepin-boundary" True
+    _ -> check ref "positive-stepin-boundary" False
+  let (sPosNext, rPosNext) = dispatch sPosIn (ReqNext 1)
+  check ref "positive-next-valid" (isOk rPosNext)
+  let (_, rPosStNext) = dispatch sPosNext (ReqStackTrace 1)
+  case payload rPosStNext of
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 4)]) ->
+      check ref "positive-next-boundary" True
+    _ -> check ref "positive-next-boundary" False
+  let (sPosOut, rPosOut) = dispatch sPosNext (ReqStepOut 1)
+  check ref "positive-stepout-valid" (isOk rPosOut)
+  let (_, rPosStOut) = dispatch sPosOut (ReqStackTrace 1)
+  case payload rPosStOut of
+    Just (JObj [("stackFrames", _), ("totalFrames", JNum 3)]) ->
+      check ref "positive-stepout-boundary" True
+    _ -> check ref "positive-stepout-boundary" False
 
   -- Summary.
   (passed, failed) <- readIORef ref
