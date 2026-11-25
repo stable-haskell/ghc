@@ -104,7 +104,7 @@ import java.util.List;
  */
 public sealed class Thunk implements Blocker
     permits Thunk.R1, Thunk.R2, Thunk.W1, Thunk.W1R1, Thunk.N,
-        Thunk.ThunkW1, Thunk.SingleEntry, Thunk.Selector {
+        Thunk.ThunkW1, Thunk.PrimResult, Thunk.SingleEntry, Thunk.Selector {
   public static final int UNEVALUATED = 0;
   public static final int BLACKHOLE = 1;
   public static final int INDIRECTION = 2;
@@ -219,6 +219,17 @@ public sealed class Thunk implements Blocker
       // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
       if (t instanceof ThunkW1 w1) {
         Object b = w1.boxedIfEvaluated();
+        if (b == null) {
+          return v;
+        }
+        return b;
+      }
+      // Wave 41-02: a settled PrimResult carries its scalar behind the
+      // SETTLED_PRIM marker, never a Con. Publish the on-demand box so an
+      // outer thunk never observes the marker.
+      // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+      if (t instanceof PrimResult pr) {
+        Object b = pr.boxedIfSettled();
         if (b == null) {
           return v;
         }
@@ -2086,6 +2097,650 @@ public sealed class Thunk implements Blocker
   }
 
   // ------------------------------------------------------------------
+  // Wave 41-02 (iso-w41-02): PrimResult unboxed scalar-result thunks.
+  // ------------------------------------------------------------------
+
+  /**
+   * Unboxed scalar-result thunk: a 100% general-purpose {@link Thunk}
+   * specialization for statically scalar-returning thunks ({@code Int}/
+   * {@code Word}/{@code Char} and {@code Int64#}/{@code Addr#}-offset bit
+   * patterns, {@code Double}/{@code Float} via {@code
+   * doubleToRawLongBits} / {@code floatToRawIntBits}) packed into one
+   * primitive {@code long val}.
+   *
+   * <p>Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
+   *
+   * <p>Exact 32-byte layout under {@code -XX:+UseCompactObjectHeaders}.
+   * The base {@link Thunk} is 24 B (8 B compact header plus {@code info} /
+   * {@code stateOrPayload} / {@code slot0} at 4 B each plus the {@code caf}
+   * bit). {@code PrimResult} adds exactly one {@code long} ({@code val},
+   * 8 B) and one {@code byte} ({@code capShape}) for 30 B, padded to 32 B
+   * with 2 B slack. The inherited {@code slot0} doubles as the pre-publish
+   * {@code capR0} carrier, so no extra reference field is permitted (the
+   * PRD figure lists {@code capR0} as a separate 4 B field but omits the
+   * inherited {@code slot0} it reuses; the implemented sum is 8 + 4 + 4 +
+   * 4 + 8 + 1 + 1 = 30, padded to 32 B). Any added field overflows the 2 B
+   * slack to 40 B and re-introduces the reference write barrier the shape
+   * exists to delete. There is deliberately no per-instance box cache
+   * (unlike {@link ThunkW1#boxedW1}): polymorphic boxes are minted fresh
+   * per {@link #enter} through {@link Info#boxPrim} ({@code INTLIKE} /
+   * {@code CHARLIKE} still hit the 0 B static caches), and {@code
+   * resultConInfo} / {@code primBoxKind} live on the static {@link Info}
+   * descriptor (0 B per heap instance).
+   *
+   * <p>Capture discipline without {@code Env} regression: before {@link
+   * #SETTLED_PRIM} is published, {@code val} holds up to 1 captured word
+   * and {@code slot0} holds up to 1 captured ref (cleared to {@code null}
+   * on publish for INV-HEAP-002) — so {@code (1,0)} and {@code (1,1)}
+   * captures allocate zero {@code Env} / {@code long[]}. When {@code nw >
+   * 1 || nr > 1}, {@code slot0} holds the shared {@link Env} carrier
+   * (same {@code FAST_RUNTIME} clone rules as {@link #canonicalEnv}). The
+   * {@code capShape} byte records which interpretation is live, so a null
+   * captured ref stays distinguishable from an empty capture. {@code val}
+   * is overwritten with the result bits only immediately before the
+   * {@code SETTLED_PRIM} publication, after evaluation has succeeded and
+   * can never revert to {@link #UNEVALUATED}. If async {@code throwTo}
+   * interrupts evaluation, the {@link ApStack} written to {@code
+   * stateOrPayload} owns resumption, so {@code val} / {@code slot0} remain
+   * safe and unreadable (capture words live in the thunk, resumption lives
+   * in {@code ApStack} — never aliased).
+   *
+   * <p>JMM ordering (ADR 0013 L1-L6). {@code val} is accessed exclusively
+   * via {@code VAL_VH}: {@code setOpaque} before the {@code setRelease} /
+   * CAS publication of {@code SETTLED_PRIM}, {@code getOpaque} after an
+   * acquire that observed {@code SETTLED_PRIM}. The chain is 100%
+   * data-race-free (JLS 17.4.5 happens-before: {@code setOpaque(val)}
+   * -hb {@code setRelease}/CAS({@code SETTLED_PRIM}) -hb {@code
+   * getAcquire}({@code SETTLED_PRIM}) -hb {@code getOpaque(val)}), closes
+   * the JLS 17.7 64-bit word-tearing loophole, and emits zero extra
+   * instructions on {@code aarch64} and {@code x86_64} ({@code getOpaque} /
+   * {@code setOpaque} compile to plain {@code ldr} / {@code str}). The
+   * single-carrier lane is gated on {@link
+   * RtsSwitchPoints#isSingleCarrierFast} (carrier-thread identity
+   * included, ADR 0013 sections A4/C1; plain store per Amendment P1, same
+   * as the base-class zero-CAS lane and {@link ThunkW1#updateW1}) — a
+   * foreign or test OS thread always falls back to CAS. Multi-carrier
+   * uncontended publish writes {@code val} before the release CAS;
+   * contended publish / drain / revert run under {@link RtsLock} (L3/L4)
+   * exactly like the base class, and {@link #revertBlackhole} is inherited
+   * unchanged (witness-CAS under the lock, waiters woken, no permanent
+   * black hole), so {@code throwTo} and synchronous unwinds revert fully.
+   *
+   * <p>Polymorphic discipline: {@link #enter}, {@link #payload}, {@link
+   * #unwrapWhnfOrNull} (base), {@link #enterIndirectee} (base), {@link
+   * #unwrapIfCon}, and {@link #unwrapWhnfDeep} box on demand through the
+   * owning thunk via {@link Info#boxPrim} — {@code SETTLED_PRIM} never
+   * escapes as a value, and a {@link ThunkUpdate} frame observing a {@code
+   * PrimResult} always sees a {@code Con}. A second {@link #updatePrim}, a
+   * non-scalar publish, or a read before evaluation fails closed with
+   * {@link IllegalStateException}.
+   *
+   * <p>No dispatch collision: this is a distinct final class from {@link
+   * W1} (the 1-word-capture shape, which keeps working unchanged), and
+   * there is deliberately no separate double carrier — {@code Double} /
+   * {@code Float} share {@code val} via raw-bits conversion, so a single
+   * {@code PrimResult} receiver consumes only one C2 type-profile entry.
+   */
+  public static final class PrimResult extends Thunk {
+    /**
+     * Evaluated-state marker. Internal sentinel, never exposed as a value:
+     * every generic reader boxes through the owning thunk.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    private static final Object SETTLED_PRIM = new Object();
+
+    /** {@code VarHandle} for the unboxed result/capture word. */
+    private static final VarHandle VAL_VH;
+
+    static {
+      try {
+        VAL_VH = MethodHandles.lookup().findVarHandle(PrimResult.class, "val", long.class);
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+
+    /** Capture shape: empty environment. */
+    private static final byte SHAPE_EMPTY = 0;
+    /** Capture shape: 1 captured word in {@code val}. */
+    private static final byte SHAPE_W1 = 1;
+    /** Capture shape: 1 captured ref in {@code slot0}. */
+    private static final byte SHAPE_R1 = 2;
+    /** Capture shape: 1 captured word plus 1 captured ref. */
+    private static final byte SHAPE_W1R1 = 3;
+    /** Capture shape: shared {@link Env} carrier in {@code slot0}. */
+    private static final byte SHAPE_ENV = 4;
+
+    /**
+     * Unboxed 64-bit result. Pre-publish this holds the captured word (or
+     * is unused); post-publish it holds the result bits. Accessed only via
+     * {@code VAL_VH} after publication (see the class Note); plain stores
+     * at construction / {@code setEnv} time before the thunk is published.
+     */
+    private long val;
+
+    /**
+     * Which capture interpretation of {@code val} / {@code slot0} is live
+     * (one of the {@code SHAPE_*} constants). Cleared to {@code
+     * SHAPE_EMPTY} by {@link #clearEnv} on final publish. The single byte
+     * fits the 2 B layout slack, keeping the shape at exactly 32 B (see
+     * the class Note).
+     */
+    private byte capShape;
+
+    /** Dynamic scalar thunk with an empty captured environment. */
+    public PrimResult(Info info) {
+      this(info, false);
+    }
+
+    PrimResult(Info info, boolean caf) {
+      super(info, caf);
+      this.capShape = SHAPE_EMPTY;
+    }
+
+    /** Dynamic scalar thunk capturing one word. */
+    public PrimResult(Info info, long w0) {
+      this(info, w0, false);
+    }
+
+    PrimResult(Info info, long w0, boolean caf) {
+      super(info, caf);
+      this.val = w0;
+      this.capShape = SHAPE_W1;
+    }
+
+    /** Dynamic scalar thunk capturing one reference. */
+    public PrimResult(Info info, Object r0) {
+      this(info, r0, false);
+    }
+
+    PrimResult(Info info, Object r0, boolean caf) {
+      super(info, caf);
+      this.slot0 = r0;
+      this.capShape = SHAPE_R1;
+    }
+
+    /** Dynamic scalar thunk capturing one word and one reference. */
+    public PrimResult(Info info, long w0, Object r0) {
+      this(info, w0, r0, false);
+    }
+
+    PrimResult(Info info, long w0, Object r0, boolean caf) {
+      super(info, caf);
+      this.val = w0;
+      this.slot0 = r0;
+      this.capShape = SHAPE_W1R1;
+    }
+
+    /**
+     * Dynamic scalar thunk with the given captured environment: flat for
+     * {@code nw <= 1 && nr <= 1} (zero allocation), the shared {@link Env}
+     * carrier otherwise.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    public PrimResult(Info info, long[] words, Object[] refs) {
+      this(info, words, refs, false);
+    }
+
+    PrimResult(Info info, long[] words, Object[] refs, boolean caf) {
+      super(info, caf);
+      installEnv(words, refs);
+    }
+
+    /**
+     * Shared flat-or-{@link Env} capture installer for the general
+     * constructor and {@link #setEnv}. Pre-publication only.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    private void installEnv(long[] words, Object[] refs) {
+      int nw = words == null ? 0 : words.length;
+      int nr = refs == null ? 0 : refs.length;
+      if (nw == 0 && nr == 0) {
+        this.capShape = SHAPE_EMPTY;
+      } else if (nw == 1 && nr == 0) {
+        this.val = words[0];
+        this.capShape = SHAPE_W1;
+      } else if (nw == 0 && nr == 1) {
+        this.slot0 = refs[0];
+        this.capShape = SHAPE_R1;
+      } else if (nw == 1 && nr == 1) {
+        this.val = words[0];
+        this.slot0 = refs[0];
+        this.capShape = SHAPE_W1R1;
+      } else {
+        this.slot0 = canonicalEnv(words, refs);
+        this.capShape = SHAPE_ENV;
+      }
+    }
+
+    /** Dynamic scalar thunk with an empty captured environment. */
+    public static PrimResult of(Info info) {
+      return new PrimResult(info, false);
+    }
+
+    /** Dynamic scalar thunk capturing one word. */
+    public static PrimResult ofWord1(Info info, long w0) {
+      return new PrimResult(info, w0, false);
+    }
+
+    /** Dynamic scalar thunk capturing one reference. */
+    public static PrimResult ofRef1(Info info, Object r0) {
+      return new PrimResult(info, r0, false);
+    }
+
+    /** Dynamic scalar thunk capturing one word and one reference. */
+    public static PrimResult ofWord1Ref1(Info info, long w0, Object r0) {
+      return new PrimResult(info, w0, r0, false);
+    }
+
+    /** Dynamic scalar thunk with the given captured environment. */
+    public static PrimResult of(Info info, long[] words, Object[] refs) {
+      return new PrimResult(info, words, refs, false);
+    }
+
+    /** Static-origin (CAF) scalar thunk cell, empty environment. */
+    public static PrimResult caf(Info info) {
+      return new PrimResult(info, true);
+    }
+
+    /** Static-origin (CAF) scalar thunk cell capturing one word. */
+    public static PrimResult cafWord1(Info info, long w0) {
+      return new PrimResult(info, w0, true);
+    }
+
+    /** Static-origin (CAF) scalar thunk cell capturing one reference. */
+    public static PrimResult cafRef1(Info info, Object r0) {
+      return new PrimResult(info, r0, true);
+    }
+
+    /** Static-origin (CAF) scalar thunk cell capturing one word and one reference. */
+    public static PrimResult cafWord1Ref1(Info info, long w0, Object r0) {
+      return new PrimResult(info, w0, r0, true);
+    }
+
+    /** Static-origin (CAF) scalar thunk cell with the given environment. */
+    public static PrimResult caf(Info info, long[] words, Object[] refs) {
+      return new PrimResult(info, words, refs, true);
+    }
+
+    /**
+     * True exactly when this thunk holds an evaluated scalar (single
+     * acquire).
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    public boolean isPrimEvaluated() {
+      return slotAcquire() == SETTLED_PRIM;
+    }
+
+    /**
+     * The unboxed result. Fails closed with {@link IllegalStateException}
+     * unless evaluated: there is no sentinel word (every {@code long} is a
+     * valid scalar), so an unready read throws instead of guessing.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    public long readPrimIfEvaluated() {
+      if (slotAcquire() != SETTLED_PRIM) {
+        throw new IllegalStateException("PrimResult read before evaluation");
+      }
+      return (long) VAL_VH.getOpaque(this);
+    }
+
+    /**
+     * The on-demand lifted box for the settled result. Only valid once
+     * evaluated (callers establish {@code slotAcquire() == SETTLED_PRIM}
+     * first); boxes through {@link Info#boxPrim}, minting a fresh {@link
+     * Con.W1} per call for the direct lanes without caching any reference
+     * on the thunk.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    Con boxSettled() {
+      return info.boxPrim((long) VAL_VH.getOpaque(this));
+    }
+
+    /**
+     * The on-demand box when evaluated, else null. Used by {@link
+     * #unwrapWhnfDeep}, {@link #unwrapIfCon}, and {@link
+     * #unwrapIfConChain} so an outer thunk never observes the marker.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    Con boxedIfSettled() {
+      return slotAcquire() == SETTLED_PRIM ? boxSettled() : null;
+    }
+
+    /**
+     * Monomorphic scalar force site: an evaluated thunk returns the raw
+     * bits with zero {@code Con} allocation and zero G1GC reference
+     * card-table barriers; otherwise this runs the exact inherited claim
+     * machine through {@link #enter} and extracts the word from the
+     * returned box. A claimed-but-incomplete evaluation (the {@code
+     * CONTINUE} claim won here, the body still to run), a park ({@code
+     * BLOCK}), or a raise ({@code RAISE}) fails closed with {@link
+     * IllegalStateException} naming the dispatcher status the caller must
+     * drive to completion — a bare {@code long} return cannot carry the
+     * machine's suspension protocol.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    public long forceLong(Fiber f) {
+      Object cur = slotAcquire();
+      if (cur == SETTLED_PRIM) {
+        return (long) VAL_VH.getOpaque(this);
+      }
+      int st = enter(f);
+      if (st == Abi.RETURN && f.r[0] instanceof Con.W1 w) {
+        return w.w0;
+      }
+      throw new IllegalStateException(
+          "PrimResult.forceLong requires dispatcher completion, status=" + st);
+    }
+
+    /**
+     * Complete this thunk with the unboxed scalar {@code bits}. The caller
+     * must own the blackhole claim; anything else (unevaluated, already
+     * evaluated, raised) fails closed with {@link IllegalStateException}.
+     *
+     * <p>Zero allocation and zero fresh reference edges: one {@code
+     * VAL_VH.setOpaque} store followed by the single marker store (plain
+     * on the single-carrier lane, release CAS otherwise), waiter
+     * drain/wake under {@link RtsLock#LOCK} exactly like the base-class
+     * slow publish, and the captured environment released for GC.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    public void updatePrim(long bits) {
+      if (RtsSwitchPoints.isSingleCarrierFast()) {
+        if (slotPlain() instanceof Fiber) {
+          VAL_VH.setOpaque(this, bits);
+          // Plain store: identical to the base-class zero-CAS lane (a field
+          // store would not compile from this static nested subclass, so
+          // the plain VarHandle mode is used instead — same semantics).
+          STATE_OR_PAYLOAD.set(this, SETTLED_PRIM);
+          clearEnv();
+          return;
+        }
+        slowUpdatePrim(bits);
+        return;
+      }
+      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      if (cur instanceof Fiber) {
+        VAL_VH.setOpaque(this, bits);
+        if (STATE_OR_PAYLOAD.compareAndSet(this, cur, SETTLED_PRIM)) {
+          clearEnv();
+          return;
+        }
+      }
+      slowUpdatePrim(bits);
+    }
+
+    /** Locked {@link #updatePrim} slow path: contended publish or refusal. */
+    private void slowUpdatePrim(long bits) {
+      synchronized (RtsLock.LOCK) {
+        Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+        if (cur == SETTLED_PRIM) {
+          throw new IllegalStateException("updatePrim on evaluated PrimResult");
+        }
+        if (!(cur instanceof Fiber) && !(cur instanceof ContendedBlackhole)) {
+          throw new IllegalStateException("updatePrim without a blackhole claim");
+        }
+        VAL_VH.setOpaque(this, bits);
+        List<Waiter> ws = drainWaitersLocked();
+        STATE_OR_PAYLOAD.setRelease(this, SETTLED_PRIM);
+        clearEnv();
+        if (ws != null) {
+          for (Waiter w : ws) {
+            postWake(w);
+          }
+        }
+      }
+    }
+
+    /**
+     * Polymorphic entry: an evaluated thunk returns the on-demand box in
+     * {@code f.r[0]} (ADR 0013 L1 sharing for lifted consumers, minted
+     * fresh per call through {@link Info#boxPrim} — never the private
+     * marker); every other state runs the exact inherited machine. A
+     * concurrent {@link #updatePrim} that lands between this read and the
+     * re-read inside {@code super.enter} is funneled through the
+     * marker-hardened {@link #enterIndirectee}, so the marker never escapes.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    @Override
+    public int enter(Fiber f) {
+      if (slotAcquire() == SETTLED_PRIM) {
+        f.r[0] = boxSettled();
+        return Abi.RETURN;
+      }
+      // Every other state runs the exact inherited machine; a concurrent
+      // updatePrim that lands between this read and the re-read inside
+      // super.enter is funneled through the marker-hardened
+      // enterIndirectee, so the marker never escapes.
+      return super.enter(f);
+    }
+
+    /**
+     * The evaluated value for generic observers: the on-demand box once
+     * evaluated, else the inherited (null) answer.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    @Override
+    public Object payload() {
+      if (slotAcquire() == SETTLED_PRIM) {
+        return boxSettled();
+      }
+      return super.payload();
+    }
+
+    /**
+     * Update-frame completion for scalar bodies. A {@code Con.W1} result
+     * completes unboxed through {@link #updatePrim} (scalar bodies may
+     * either call {@code updatePrim} directly and leave the canonical box
+     * in {@code r0}, or just return the box); an already-published thunk
+     * shares idempotently; {@link RaiseClosure} and {@link ApStack}
+     * completions keep the inherited semantics; anything else (including
+     * {@code null} or a non-scalar box) fails closed.
+     * See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+     */
+    @Override
+    public void publish(Object value) {
+      Object cur = slotAcquire();
+      if (cur == SETTLED_PRIM) {
+        if (value instanceof Con.W1 w && w.w0 != (long) VAL_VH.getOpaque(this)) {
+          throw new IllegalStateException("PrimResult double publish with a different word");
+        }
+        return;
+      }
+      if (value instanceof Con.W1 w) {
+        updatePrim(w.w0);
+        return;
+      }
+      if (value instanceof RaiseClosure || value instanceof ApStack) {
+        super.publish(value);
+        return;
+      }
+      throw new IllegalStateException(
+          "PrimResult requires a scalar result, got "
+              + (value == null ? "null" : value.getClass().getName()));
+    }
+
+    private boolean envLive() {
+      return !(slotPlain() instanceof BoxedPayload)
+          && decodeState(slotPlain()) != INDIRECTION;
+    }
+
+    private boolean hasWordLane() {
+      return capShape == SHAPE_W1 || capShape == SHAPE_W1R1;
+    }
+
+    private boolean hasRefLane() {
+      return capShape == SHAPE_R1 || capShape == SHAPE_W1R1;
+    }
+
+    @Override
+    public int refCount() {
+      if (!envLive()) {
+        return 0;
+      }
+      Object s = slot0;
+      if (s instanceof EnvBase eb) {
+        return eb.refCount();
+      }
+      return hasRefLane() ? 1 : 0;
+    }
+
+    @Override
+    public int wordCount() {
+      if (!envLive()) {
+        return 0;
+      }
+      Object s = slot0;
+      if (s instanceof EnvBase eb) {
+        return eb.wordCount();
+      }
+      return hasWordLane() ? 1 : 0;
+    }
+
+    @Override
+    public Object refAt(int i) {
+      if (envLive()) {
+        Object s = slot0;
+        if (s instanceof EnvBase eb) {
+          return eb.refAt(i);
+        }
+        if (hasRefLane() && i == 0) {
+          return s;
+        }
+      }
+      throw new IndexOutOfBoundsException("thunk carries no reference field " + i);
+    }
+
+    @Override
+    public long wordAt(int i) {
+      if (envLive()) {
+        Object s = slot0;
+        if (s instanceof EnvBase eb) {
+          return eb.wordAt(i);
+        }
+        if (hasWordLane() && i == 0) {
+          return val;
+        }
+      }
+      throw new IndexOutOfBoundsException("thunk carries no word field " + i);
+    }
+
+    @Override
+    public Object[] refs() {
+      if (!envLive()) {
+        return EMPTY_REFS;
+      }
+      Object s = slot0;
+      if (s instanceof EnvBase eb) {
+        return eb.refsCopy();
+      }
+      return hasRefLane() ? new Object[] {s} : EMPTY_REFS;
+    }
+
+    @Override
+    public long[] words() {
+      if (!envLive()) {
+        return EMPTY_WORDS;
+      }
+      Object s = slot0;
+      if (s instanceof EnvBase eb) {
+        return eb.wordsCopy();
+      }
+      return hasWordLane() ? new long[] {val} : EMPTY_WORDS;
+    }
+
+    @Override
+    void loadEnv(Fiber f) {
+      Object s = slot0;
+      if (s instanceof EnvBase eb) {
+        eb.loadInto(f);
+        return;
+      }
+      if (hasWordLane()) {
+        f.w[0] = val;
+      }
+      f.r[0] = hasRefLane() ? s : null;
+    }
+
+    @Override
+    void clearEnv() {
+      slot0 = null;
+      capShape = SHAPE_EMPTY;
+    }
+
+    @Override
+    public void setEnv(long[] words, Object[] refs) {
+      requireUnclaimed();
+      installEnv(words, refs);
+    }
+
+    @Override
+    public void setEnvWord1(long w0) {
+      requireUnclaimed();
+      this.val = w0;
+      this.slot0 = null;
+      this.capShape = SHAPE_W1;
+    }
+
+    @Override
+    public void setEnvRef1(Object r0) {
+      requireUnclaimed();
+      this.slot0 = r0;
+      this.capShape = SHAPE_R1;
+    }
+
+    @Override
+    public void setEnvWord1Ref1(long w0, Object r0) {
+      requireUnclaimed();
+      this.val = w0;
+      this.slot0 = r0;
+      this.capShape = SHAPE_W1R1;
+    }
+
+    @Override
+    public void setEnvRef2(Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed PrimResult thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2(long w0, long w1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed PrimResult thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvRef3(Object r0, Object r1, Object r2) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed PrimResult thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord1Ref2(long w0, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed PrimResult thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref1(long w0, long w1, Object r0) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed PrimResult thunk cannot change shape; allocate via new Thunk");
+    }
+
+    @Override
+    public void setEnvWord2Ref2(long w0, long w1, Object r0, Object r1) {
+      requireUnclaimed();
+      throw new IllegalStateException(
+          "factory-sealed PrimResult thunk cannot change shape; allocate via new Thunk");
+    }
+  }
+
+  // ------------------------------------------------------------------
   // Wave 22A (ISO-03 promotion): Selector graph shortening +
   // non-updating SingleEntry. Proven halves of the isolated experiment,
   // enabled by default, with -D kill switches (see the gates above).
@@ -3594,6 +4249,12 @@ public sealed class Thunk implements Blocker
     if (cur == ThunkW1.W1_EVALUATED && this instanceof ThunkW1 w1) {
       return w1.boxedW1();
     }
+    // Wave 41-02: the SETTLED_PRIM marker is an internal sentinel, never a
+    // value. Surface the on-demand box instead (never cached on the thunk).
+    // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+    if (cur == PrimResult.SETTLED_PRIM && this instanceof PrimResult pr) {
+      return pr.boxSettled();
+    }
     return unboxPayload(cur);
   }
 
@@ -3633,6 +4294,13 @@ public sealed class Thunk implements Blocker
       if (cur instanceof Con) {
         return cur;
       }
+      // Wave 41-02: a settled PrimResult peeks as its on-demand box, never
+      // the private marker; anything unsettled stays a slow-path thunk.
+      // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+      if (t instanceof PrimResult pr) {
+        Object b = pr.boxedIfSettled();
+        return b != null ? b : x;
+      }
       return cur instanceof Thunk ? unwrapIfConChain(x, cur) : x;
     }
     return x;
@@ -3641,6 +4309,13 @@ public sealed class Thunk implements Blocker
   /** Outlined multi-hop indirection chain (hops 2..4) so {@link #unwrapIfCon} stays tiny. */
   private static Object unwrapIfConChain(Object orig, Object cur) {
     for (int i = 1; i < 4; i++) {
+      // Wave 41-02: a settled PrimResult mid-chain peeks as its on-demand
+      // box, never the private marker.
+      // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+      if (cur instanceof PrimResult pr) {
+        Object b = pr.boxedIfSettled();
+        return b != null ? b : orig;
+      }
       Object p = slotAcquireOf((Thunk) cur);
       if (p instanceof Con) {
         return p;
@@ -5172,6 +5847,14 @@ public sealed class Thunk implements Blocker
     // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
     if (raw == ThunkW1.W1_EVALUATED && this instanceof ThunkW1 w1) {
       f.r[0] = w1.boxedW1();
+      return Abi.RETURN;
+    }
+    // Wave 41-02: a concurrent updatePrim may have published SETTLED_PRIM
+    // between a PrimResult.enter read and this re-read. Box on demand
+    // through the owning thunk instead of leaking the marker.
+    // See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering].
+    if (raw == PrimResult.SETTLED_PRIM && this instanceof PrimResult pr) {
+      f.r[0] = pr.boxSettled();
       return Abi.RETURN;
     }
     Object p = unboxPayload(raw);

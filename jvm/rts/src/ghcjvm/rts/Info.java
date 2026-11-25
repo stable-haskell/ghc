@@ -189,6 +189,61 @@ public final class Info {
   /** Per-descriptor static box table for {@code INTLIKE}/{@code CHARLIKE} (W12-0/W12-5). */
   volatile Con.W1[] boxedStaticCache;
   /**
+   * Wave 41-02: unboxed scalar-result descriptor for {@link Thunk.PrimResult}
+   * (PRD {@code iso-w41-02}). The canonical lifted box constructor for this
+   * scalar thunk's result bits (e.g. the {@code I#}/{@code C#} constructor
+   * {@link Info} for {@code BOX_INT_CACHE}/{@code BOX_CHAR_CACHE}, the
+   * {@code W#}/{@code D#}/{@code F#} constructor for the direct kinds).
+   * Null unless {@link #withPrimResult} attached one: only scalar-thunk
+   * descriptors carry it, so every other descriptor keeps its exact
+   * historical footprint.
+   *
+   * <p>Zero bytes per heap {@link Thunk.PrimResult} instance: this lives
+   * strictly on the shared static descriptor.
+   *
+   * <p>See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
+   * in {@link Thunk}.
+   */
+  public final Info resultConInfo;
+  /**
+   * Wave 41-02: boxing lane for {@link #boxPrim}, one of the {@code
+   * BOX_CON_W1}/{@code BOX_INT_CACHE}/{@code BOX_CHAR_CACHE}/{@code
+   * BOX_WORD}/{@code BOX_DOUBLE}/{@code BOX_FLOAT} constants below.
+   * {@code BOX_PRIM_NONE} (0) unless {@link #withPrimResult} attached a
+   * lane. Zero bytes per heap {@link Thunk.PrimResult} instance.
+   *
+   * <p>See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
+   * in {@link Thunk}.
+   */
+  public final byte primBoxKind;
+
+  /** Wave 41-02: no scalar-result lane attached (the default). */
+  public static final byte BOX_PRIM_NONE = 0;
+  /** Wave 41-02: box through {@code new Con.W1(resultConInfo, bits)}. */
+  public static final byte BOX_CON_W1 = 1;
+  /**
+   * Wave 41-02: box through {@link Con#boxInt}, hitting the {@code INTLIKE}
+   * per-descriptor static cache at 0 B for {@code -128..255}.
+   */
+  public static final byte BOX_INT_CACHE = 2;
+  /**
+   * Wave 41-02: box through {@link Con#boxChar}, hitting the {@code
+   * CHARLIKE} per-descriptor static cache at 0 B for {@code 0..255}.
+   */
+  public static final byte BOX_CHAR_CACHE = 3;
+  /** Wave 41-02: box a machine word through {@code new Con.W1}. */
+  public static final byte BOX_WORD = 4;
+  /**
+   * Wave 41-02: box a {@code Double.doubleToRawLongBits} payload through
+   * {@code new Con.W1} (NaN-bit-preserving round trip).
+   */
+  public static final byte BOX_DOUBLE = 5;
+  /**
+   * Wave 41-02: box a {@code Float.floatToRawIntBits} payload (low 32 bits)
+   * through {@code new Con.W1}.
+   */
+  public static final byte BOX_FLOAT = 6;
+  /**
    * W20-3: precomputed unwind-special bit, so {@link Fiber#pushInfo} tests
    * one boolean field instead of {@link Fiber#isUnwindSpecial}'s 13-branch
    * {@code instanceof}/identity chain on every push. Computed from the
@@ -435,7 +490,9 @@ public final class Info {
         tag,
         fieldReps,
         semanticReps,
-        false);
+        false,
+        null,
+        BOX_PRIM_NONE);
   }
 
   /**
@@ -484,7 +541,9 @@ public final class Info {
       int tag,
       byte[] fieldReps,
       String[] semanticReps,
-      boolean captureWordsFullWidth) {
+      boolean captureWordsFullWidth,
+      Info resultConInfo,
+      byte primBoxKind) {
     this(
         code,
         label,
@@ -499,7 +558,9 @@ public final class Info {
         fieldReps,
         semanticReps,
         captureWordsFullWidth,
-        deriveLexicalCostCenterId(kind, name));
+        deriveLexicalCostCenterId(kind, name),
+        resultConInfo,
+        primBoxKind);
   }
 
   private Info(
@@ -516,7 +577,9 @@ public final class Info {
       byte[] fieldReps,
       String[] semanticReps,
       boolean captureWordsFullWidth,
-      long lexicalCostCenterId) {
+      long lexicalCostCenterId,
+      Info resultConInfo,
+      byte primBoxKind) {
     this.code = code;
     this.label = label;
     this.kind = kind;
@@ -529,6 +592,8 @@ public final class Info {
     this.refSlots = refSlots;
     this.tag = tag;
     this.captureWordsFullWidth = captureWordsFullWidth;
+    this.resultConInfo = resultConInfo;
+    this.primBoxKind = primBoxKind;
     this.unwindKind = kind == Abi.STOP ? UNWIND_SPECIAL : unwindKindFor(code);
     this.isStaticPtrCon = "GHC.Internal.StaticPtr.StaticPtr".equals(name)
         || (name != null && name.endsWith(":GHC.Internal.StaticPtr.StaticPtr"));
@@ -735,7 +800,22 @@ public final class Info {
         0,
         new byte[0],
         null,
-        captureWordsFullWidth);
+        captureWordsFullWidth,
+        null,
+        BOX_PRIM_NONE);
+  }
+
+  /**
+   * Wave 41-02: a scalar-thunk entry descriptor for {@link Thunk.PrimResult}
+   * (PRD {@code iso-w41-02}). Identical to {@link #thunk} plus the attached
+   * scalar-result lane ({@code resultConInfo}, {@code primBoxKind}).
+   *
+   * <p>See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
+   * in {@link Thunk}.
+   */
+  public static Info primThunk(
+      Code code, int label, String name, Info resultConInfo, byte primBoxKind) {
+    return thunk(code, label, name).withPrimResult(resultConInfo, primBoxKind);
   }
 
   /**
@@ -896,7 +976,9 @@ public final class Info {
             fieldReps,
             semanticReps,
             captureWordsFullWidth,
-            id);
+            id,
+            resultConInfo,
+            primBoxKind);
     copy.heapInfo = this.heapInfo;
     copy.heapInfoSupplier = this.heapInfoSupplier;
     copy.cachedFunctionPap = this.cachedFunctionPap;
@@ -906,6 +988,112 @@ public final class Info {
     copy.unboxedEntry = this.unboxedEntry;
     copy.unboxedEntryType = this.unboxedEntryType;
     return copy;
+  }
+
+  /**
+   * Wave 41-02: copy this THUNK descriptor with the scalar-result lane
+   * attached ({@code resultConInfo}, {@code primBoxKind}) for {@link
+   * Thunk.PrimResult} (PRD {@code iso-w41-02}). Strictly for descriptor
+   * <em>construction</em>, before the descriptor is published: the copy
+   * preserves every field faithfully (same discipline as {@link
+   * #withLexicalCostCenterId}), so identity-sensitive caches never observe
+   * a divergent twin. The lane lives strictly on the shared static
+   * descriptor: 0 bytes per heap {@link Thunk.PrimResult} instance.
+   *
+   * <p>Refuses non-THUNK descriptors (only scalar-thunk entries carry a
+   * result lane), a null or non-constructor {@code resultConInfo}, and an
+   * unknown {@code primBoxKind}: a misclassified descriptor fails here at
+   * link time, never as a silent misbox at force time.
+   *
+   * <p>See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
+   * in {@link Thunk}.
+   */
+  public Info withPrimResult(Info resultConInfo, byte primBoxKind) {
+    if (kind != Abi.THUNK) {
+      throw new IllegalStateException(
+          "withPrimResult is THUNK-only: refusing kind " + kind + " on " + name);
+    }
+    if (this == ThunkUpdate.frame() || unwindKind != UNWIND_NORMAL) {
+      throw new IllegalStateException(
+          "withPrimResult is construction-time only: refusing singleton/special frame " + name);
+    }
+    if (resultConInfo == null) {
+      throw new NullPointerException("withPrimResult requires a resultConInfo on " + name);
+    }
+    if (resultConInfo.kind != Abi.CONSTRUCTOR) {
+      throw new IllegalArgumentException(
+          "withPrimResult resultConInfo must be a constructor, got kind "
+              + resultConInfo.kind
+              + " on "
+              + name);
+    }
+    switch (primBoxKind) {
+      case BOX_CON_W1, BOX_INT_CACHE, BOX_CHAR_CACHE, BOX_WORD, BOX_DOUBLE, BOX_FLOAT -> {}
+      default -> throw new IllegalArgumentException(
+          "withPrimResult unknown primBoxKind " + primBoxKind + " on " + name);
+    }
+    Info copy =
+        new Info(
+            code,
+            label,
+            kind,
+            name,
+            wordArgs,
+            refArgs,
+            formalArity,
+            wordSlots,
+            refSlots,
+            tag,
+            fieldReps,
+            semanticReps,
+            captureWordsFullWidth,
+            lexicalCostCenterId,
+            resultConInfo,
+            primBoxKind);
+    copy.heapInfo = this.heapInfo;
+    copy.heapInfoSupplier = this.heapInfoSupplier;
+    copy.cachedFunctionPap = this.cachedFunctionPap;
+    copy.boxedStaticCache = this.boxedStaticCache;
+    copy.directEntry = this.directEntry;
+    copy.directEntryResolved = this.directEntryResolved;
+    copy.unboxedEntry = this.unboxedEntry;
+    copy.unboxedEntryType = this.unboxedEntryType;
+    return copy;
+  }
+
+  /**
+   * Wave 41-02: box {@code bits} through this descriptor's scalar-result
+   * lane for polymorphic {@link Thunk.PrimResult} readers (PRD {@code
+   * iso-w41-02}). {@code BOX_INT_CACHE}/{@code BOX_CHAR_CACHE} hit the
+   * {@code INTLIKE}/{@code CHARLIKE} per-descriptor static caches (0 B for
+   * cached payloads); every other lane mints one fresh {@link Con.W1} per
+   * call without caching any reference on the thunk.
+   *
+   * <p>Refuses fail-closed (no sentinel bits: every {@code long} is a valid
+   * scalar) when no lane is attached.
+   *
+   * <p>See Note [PrimResult 32-Byte Unboxed Scalar Thunk & JMM Ordering]
+   * in {@link Thunk}.
+   */
+  public Con boxPrim(long bits) {
+    Info r = resultConInfo;
+    if (r == null) {
+      throw new IllegalStateException("Info.boxPrim without resultConInfo on " + name);
+    }
+    switch (primBoxKind) {
+      case BOX_INT_CACHE:
+        return Con.boxInt(r, bits);
+      case BOX_CHAR_CACHE:
+        return Con.boxChar(r, bits);
+      case BOX_CON_W1:
+      case BOX_WORD:
+      case BOX_DOUBLE:
+      case BOX_FLOAT:
+        return new Con.W1(r, bits);
+      default:
+        throw new IllegalStateException(
+            "Info.boxPrim unknown primBoxKind " + primBoxKind + " on " + name);
+    }
   }
 
   public int fieldCount() {
@@ -962,7 +1150,9 @@ public final class Info {
         && !directEntryResolved
         && unboxedEntry == null
         && unboxedEntryType == null
-        && boxedStaticCache == null;
+        && boxedStaticCache == null
+        && resultConInfo == null
+        && primBoxKind == BOX_PRIM_NONE;
   }
 
   /**
