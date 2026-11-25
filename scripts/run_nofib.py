@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator
@@ -1439,9 +1440,18 @@ def _is_driver_dead_note(note: str) -> bool:
     return any(marker in note for marker in markers)
 
 
-def _start_fresh_driver(java: str) -> FullBackendDriver:
-    """Start a new warm batch driver (raises on refusal or startup failure)."""
-    driver = FullBackendDriver(java=java)
+def _start_fresh_driver(
+    java: str, compiler_java_opts: Sequence[str] = ()
+) -> FullBackendDriver:
+    """Start a new warm batch driver (raises on refusal or startup failure).
+
+    ``compiler_java_opts`` is the campaign's
+    :func:`extract_compiler_java_opts` subset: it rides the batch driver
+    JVM so a treatment arm compiles under the claimed gate.
+    """
+    driver = FullBackendDriver(
+        java=java, compiler_java_opts=list(compiler_java_opts)
+    )
     with _sanitized_process_env():
         driver.start()
     return driver
@@ -1492,7 +1502,10 @@ def _driver_compile(
                 old.stop()
             except Exception:  # noqa: BLE001
                 pass
-        fresh = _start_fresh_driver(holder["java"])
+        fresh = _start_fresh_driver(
+            holder["java"],
+            compiler_java_opts=list(holder.get("compiler_java_opts", ())),
+        )
         holder["driver"] = fresh
     except Exception as exc:  # noqa: BLE001
         holder["driver_note"] = f"driver restart failed: {exc}"
@@ -2022,12 +2035,14 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
             or flag.startswith(
                 (
                     "-Dghcjvm.codegen.",
+                    "-Dghcjvm.opt.",
                     "-Dghcjvm.rts.",
                     "-Dghcjvm.tracejit",
                     "-Dghcjvm.loader.",
                     "-Dghcjvm.aot=",
                     "-Dghcjvm.fastRuntime=",
                     "-Dghcjvm.lazySpillWindow=",
+                    "-Dghcjvm.innerTimer=",
                 )
             )
         ):
@@ -2037,6 +2052,36 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
             )
         clean.append(flag)
     return clean
+
+
+#: Compiler-relevant ``-Dghcjvm.*`` property prefixes (mirror of
+#: ``run_native_vs_jvm_bench.COMPILER_JAVA_OPTS_PREFIXES``; the two
+#: scripts duplicate flag helpers by established convention): the
+#: ``--jvm-extra-flags`` subset that must ALSO reach the warm
+#: :class:`FullBackendDriver` JVM. ``-Dghcjvm.innerTimer=`` is a
+#: runtime-only measurement marker: accepted for the timed fork but
+#: never forwarded to the batch compiler driver.
+COMPILER_JAVA_OPTS_PREFIXES = (
+    "-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-Dghcjvm.opt.",
+)
+
+
+def extract_compiler_java_opts(
+    jvm_extra_flags: Sequence[str] | None,
+) -> list[str]:
+    """Compiler-relevant subset of ``--jvm-extra-flags`` (order-preserving).
+
+    Returns every token starting with one of
+    :data:`COMPILER_JAVA_OPTS_PREFIXES` (deduplicated in order).
+    Runtime-only flags (``-Dghcjvm.lazySpillWindow=``,
+    ``-Dghcjvm.innerTimer=``, ``-X*`` ...) are dropped so the batch
+    compiler driver never refuses them.
+    """
+    out: list[str] = []
+    for tok in jvm_extra_flags or []:
+        if tok.startswith(COMPILER_JAVA_OPTS_PREFIXES) and tok not in out:
+            out.append(tok)
+    return out
 
 
 def _jvm_extra_heap_override(extra_flags: list[str]) -> str | None:
@@ -3954,11 +3999,22 @@ def run_campaign(args: argparse.Namespace) -> int:
     # javaagent build and the Leyden ``-XX:AOTCache`` stays fully active.
     print("run_nofib: inner timing via -Dghcjvm.innerTimer=true "
           "(zero-javaagent)", flush=True)
+    # Compiler-relevant subset: forwarded to the warm batch driver JVM
+    # AND stamped into environment so re-eval can prove the treatment
+    # arm really compiled under the claimed gate.
+    effective_compiler_java_opts = extract_compiler_java_opts(
+        jvm_extra_flags
+    )
     holder: dict = {"java": java, "driver": None, "restarts": 0,
-                    "max_restarts": 3}
+                    "max_restarts": 3,
+                    "compiler_java_opts": list(
+                        effective_compiler_java_opts)}
     driver_error: str | None = None
     try:
-        candidate = FullBackendDriver(java=java)
+        candidate = FullBackendDriver(
+            java=java,
+            compiler_java_opts=list(effective_compiler_java_opts),
+        )
         try:
             with _sanitized_process_env():
                 candidate.start()
@@ -4045,6 +4101,9 @@ def run_campaign(args: argparse.Namespace) -> int:
     })
     provenance_stamp: dict = git_provenance()
     provenance_stamp["jvm_extra_flags"] = list(jvm_extra_flags)
+    provenance_stamp["compiler_java_opts"] = list(
+        effective_compiler_java_opts
+    )
     provenance_stamp["ghcjvm_sysprops"] = ghcjvm_sysprops(jvm_extra_flags)
     provenance_stamp["native_ghc_flags"] = native_flag_union
     provenance_stamp["boot_archive_sha256"] = boot_archive_sha256()

@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shutil
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -907,6 +908,37 @@ def package_self_contained_jar(
     tmp_jar.replace(out_jar)
 
 
+#: JVM flags the warm batch compiler driver accepts. Explicit
+#: ``compiler_java_opts`` plus the ``GHC_JVM_COMPILER_JAVA_OPTS``
+#: environment string are merged (deduplicated in order) against this
+#: prefix allowlist; anything else is refused fail-closed so a typo or a
+#: runtime-only property can never silently compile baseline bytecode.
+COMPILER_JAVA_OPTS_PREFIXES = (
+    "-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-Dghcjvm.opt.", "-X",
+)
+
+
+def validate_compiler_java_opts(flags: Sequence[str]) -> list[str]:
+    """Fail-closed validation for warm batch compiler JVM flags.
+
+    Every token must start with one of
+    :data:`COMPILER_JAVA_OPTS_PREFIXES`; anything else raises
+    :class:`CompileRefused`. Returns a deduplicated (order-preserving)
+    copy of the flags.
+    """
+    clean: list[str] = []
+    for tok in flags:
+        if not isinstance(tok, str) or not tok.startswith(
+            COMPILER_JAVA_OPTS_PREFIXES
+        ):
+            raise CompileRefused(
+                f"batch compiler refuses unsafe flag: {tok!r}"
+            )
+        if tok not in clean:
+            clean.append(tok)
+    return clean
+
+
 class FullBackendDriver:
     """Persistent warm-JVM batch compiler; one process per campaign."""
 
@@ -916,10 +948,14 @@ class FullBackendDriver:
         java: str = "java",
         source_repo: Path = SOURCE_REPO,
         build_root: Path = BUILD_ROOT,
+        compiler_java_opts: Sequence[str] = (),
     ) -> None:
         self.java = java
         self.source_repo = source_repo
         self.build_root = build_root
+        self.compiler_java_opts: list[str] = validate_compiler_java_opts(
+            list(compiler_java_opts)
+        )
         self._proc = None
         self.info: dict = {}
         try:
@@ -964,15 +1000,28 @@ class FullBackendDriver:
             pass
         import shlex
 
-        compiler_opts: list[str] = []
-        for tok in shlex.split(os.environ.get("GHC_JVM_COMPILER_JAVA_OPTS", "")):
-            if not tok.startswith((
-                "-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-Dghcjvm.opt.", "-X",
-            )):
-                raise CompileRefused(
-                    f"GHC_JVM_COMPILER_JAVA_OPTS refuses unsafe flag: {tok!r}"
-                )
-            compiler_opts.append(tok)
+        # Explicit constructor opts ride alongside the environment
+        # string (environment first, deduplicated in order); both go
+        # through the same prefix allowlist so a campaign
+        # --jvm-extra-flags codegen/opt/loader toggle actually reaches
+        # the batch compiler JVM instead of compiling baseline bytecode.
+        try:
+            env_opts = shlex.split(
+                os.environ.get("GHC_JVM_COMPILER_JAVA_OPTS", "")
+            )
+        except ValueError as exc:
+            raise CompileRefused(
+                f"GHC_JVM_COMPILER_JAVA_OPTS does not shlex-split: {exc}"
+            )
+        try:
+            compiler_opts = validate_compiler_java_opts(
+                [*env_opts, *self.compiler_java_opts]
+            )
+        except CompileRefused as exc:
+            raise CompileRefused(
+                f"GHC_JVM_COMPILER_JAVA_OPTS refuses unsafe flag: {exc}"
+            ) from exc
+        self.compiler_java_opts = compiler_opts
         try:
             self._proc = subprocess.Popen(
                 [
@@ -1011,6 +1060,7 @@ class FullBackendDriver:
         self.info = {
             **ready,
             "provenance": full_backend_provenance(include_boot_archive=True),
+            "compiler_java_opts": list(compiler_opts),
         }
         return ready
 

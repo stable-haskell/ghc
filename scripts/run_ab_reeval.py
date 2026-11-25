@@ -43,6 +43,7 @@ import argparse
 import copy
 import hashlib
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -154,13 +155,22 @@ def _flag_dprops(flag: str) -> list[str]:
     return props
 
 
-def validate_flag_against_toggle(exp_id: str, flag: str) -> None:
+def validate_flag_against_toggle(
+    exp_id: str, flag: str, experiment_environment: dict | None = None
+) -> None:
     """Fail closed when ``--flag`` claims a treatment that cannot exist.
 
     A ``-Dghcjvm.*`` treatment claim for a Wave 41 arm with no operable
     kill-switch (or naming a property other than the recorded toggle)
     would record baseline-vs-baseline as a measured treatment, so it is
     refused with exit 2. Historical non-Wave-41 entries bypass this map.
+
+    When ``experiment_environment`` (an experiment campaign JSON's
+    ``environment`` dict) is given, a ``-Dghcjvm.codegen.*`` /
+    ``-Dghcjvm.loader.*`` / ``-Dghcjvm.opt.*`` claim must ALSO be
+    present verbatim in the merged ``compiler_java_opts`` evidence, or
+    the run is refused: the treatment JVM must have compiled under the
+    claimed gate, never baseline bytecode measured as a treatment.
     """
     if exp_id not in W41_TOGGLES:
         return
@@ -177,6 +187,133 @@ def validate_flag_against_toggle(exp_id: str, flag: str) -> None:
                    else " (this arm has no operable kill-switch on master; "
                    "see W41_NO_KILLSWITCH_REASON)")
             )
+    if experiment_environment is not None:
+        validate_experiment_compiler_opts(
+            flag, experiment_environment, exp_id=exp_id
+        )
+
+
+#: Treatment-gate property prefixes that MUST have compiled the
+#: experiment arm. A ``--flag`` claiming one of these without matching
+#: ``environment.compiler_java_opts`` evidence is baseline-vs-baseline.
+COMPILER_GATE_DPROP_PREFIXES = (
+    "ghcjvm.codegen.", "ghcjvm.loader.", "ghcjvm.opt.",
+)
+
+
+def _flag_compiler_tokens(flag: str) -> list[str]:
+    """Full ``-D<prop>=<value>`` tokens in ``--flag`` claiming a compiler gate."""
+    toks: list[str] = []
+    for token in flag.replace("(", " ").replace(")", " ").split():
+        if not token.startswith("-D"):
+            continue
+        if token[2:].split("=", 1)[0].startswith(
+            COMPILER_GATE_DPROP_PREFIXES
+        ):
+            toks.append(token)
+    return toks
+
+
+def experiment_compiler_java_opts(environment: dict | None) -> list[str]:
+    """Merged compiler-opts evidence from an experiment ``environment`` dict.
+
+    Merges ``environment["compiler_java_opts"]`` (stamped by
+    ``run_native_vs_jvm_bench.py`` / ``run_nofib.py``) with any
+    ``GHC_JVM_COMPILER_JAVA_OPTS`` provenance string present on the
+    environment (or its nested ``provenance`` dict), deduplicated in
+    order. Missing/empty evidence yields ``[]`` (fail-closed downstream).
+    """
+    merged: list[str] = []
+    if not isinstance(environment, dict):
+        return merged
+    raw = environment.get("compiler_java_opts")
+    if isinstance(raw, list):
+        merged.extend(t for t in raw if isinstance(t, str))
+    sources: list[object] = [
+        environment.get("GHC_JVM_COMPILER_JAVA_OPTS"),
+        environment.get("ghc_jvm_compiler_java_opts"),
+    ]
+    provenance = environment.get("provenance")
+    if isinstance(provenance, dict):
+        sources.extend((
+            provenance.get("GHC_JVM_COMPILER_JAVA_OPTS"),
+            provenance.get("ghc_jvm_compiler_java_opts"),
+        ))
+    for source in sources:
+        if not isinstance(source, str) or not source.strip():
+            continue
+        try:
+            tokens = shlex.split(source)
+        except ValueError:
+            continue
+        merged.extend(tokens)
+    out: list[str] = []
+    for tok in merged:
+        if tok not in out:
+            out.append(tok)
+    return out
+
+
+def validate_experiment_compiler_opts(
+    flag: str, environment: dict | None, *, exp_id: str | None = None
+) -> None:
+    """Fail closed when the experiment arm lacks the claimed gate evidence.
+
+    Every ``-Dghcjvm.codegen.*`` / ``-Dghcjvm.loader.*`` /
+    ``-Dghcjvm.opt.*`` token in ``flag`` must appear verbatim in
+    :func:`experiment_compiler_java_opts`; otherwise the campaign
+    compiled baseline bytecode and the A/B run is refused with
+    :class:`ReevalRefused` (exit 2). Measurement-only markers such as
+    ``-Dghcjvm.innerTimer`` never claim a gate and are ignored.
+    """
+    wanted = _flag_compiler_tokens(flag)
+    if not wanted:
+        return
+    have = experiment_compiler_java_opts(environment)
+    missing = [tok for tok in wanted if tok not in have]
+    if missing:
+        whose = f" for {exp_id!r}" if exp_id is not None else ""
+        raise ReevalRefused(
+            f"refusing --flag{whose}: experiment environment lacks "
+            f"compiler_java_opts evidence for {', '.join(missing)} "
+            f"(baseline-vs-baseline A/B runs cannot be ingested)"
+        )
+
+
+def validate_experiment_campaign_env(
+    exp_id: str, flag: str, exp_paths: list[Path | None]
+) -> None:
+    """Fail closed unless every present experiment arm proves the gate.
+
+    Loads each present experiment campaign JSON and runs
+    :func:`validate_experiment_compiler_opts` against its
+    ``environment`` dict. Unreadable files and missing/empty evidence
+    refuse fail-closed.
+    """
+    if not _flag_compiler_tokens(flag):
+        return
+    seen = False
+    for exp in exp_paths:
+        if exp is None:
+            continue
+        seen = True
+        try:
+            payload = json.loads(exp.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ReevalRefused(
+                f"cannot read experiment campaign JSON {exp}: {exc}"
+            ) from exc
+        environment = (
+            payload.get("environment") if isinstance(payload, dict) else None
+        )
+        validate_experiment_compiler_opts(
+            flag, environment, exp_id=exp_id,
+        )
+    if not seen:
+        raise ReevalRefused(
+            f"refusing --flag for {exp_id!r}: no experiment campaign "
+            f"path to verify compiler_java_opts evidence against"
+        )
 
 
 class ReevalRefused(ValueError):
@@ -613,6 +750,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.flag is not None:
             validate_flag_against_toggle(exp_id, args.flag)
+            # Baseline-vs-baseline guard: every present experiment arm
+            # must carry compiler_java_opts evidence for the claimed
+            # codegen/loader/opt gate (refuses with exit 2 otherwise).
+            validate_experiment_campaign_env(
+                exp_id, args.flag,
+                [args.exp_temurin_warm, args.exp_graal_warm,
+                 args.exp_temurin_nofib, args.exp_graal_nofib],
+            )
         for key, base, exp, _runtime, _warm in pairs:
             if (base is None) != (exp is None):
                 raise ReevalRefused(

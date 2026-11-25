@@ -28,6 +28,7 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -481,30 +482,48 @@ def harness_include_dirs(cell: dict) -> list[Path]:
 
 _FULL_BACKEND_DRIVER: FullBackendDriver | None = None
 _FULL_BACKEND_DRIVER_JAVA: str | None = None
+_FULL_BACKEND_DRIVER_OPTS: tuple[str, ...] = ()
 
 
-def get_full_backend_driver(java: str) -> FullBackendDriver:
-    """Return the shared warm batch driver, starting it once per campaign."""
+def get_full_backend_driver(
+    java: str, compiler_java_opts: Sequence[str] = ()
+) -> FullBackendDriver:
+    """Return the shared warm batch driver, starting it once per campaign.
+
+    The cache is keyed by ``(java, tuple(compiler_java_opts))``: changing
+    the compiler flags restarts the batch driver cleanly so a treatment
+    arm never inherits a baseline-compiled warm JVM (or vice versa).
+    """
     global _FULL_BACKEND_DRIVER, _FULL_BACKEND_DRIVER_JAVA
+    global _FULL_BACKEND_DRIVER_OPTS
+    key = (java, tuple(compiler_java_opts))
     if _FULL_BACKEND_DRIVER is not None:
-        if _FULL_BACKEND_DRIVER_JAVA == java:
+        if (
+            _FULL_BACKEND_DRIVER_JAVA == java
+            and _FULL_BACKEND_DRIVER_OPTS == key[1]
+        ):
             return _FULL_BACKEND_DRIVER
         try:
             _FULL_BACKEND_DRIVER.stop()
         except Exception:  # noqa: BLE001
             pass
         _FULL_BACKEND_DRIVER = None
-    driver = FullBackendDriver(java=java)
+    driver = FullBackendDriver(
+        java=java, compiler_java_opts=list(compiler_java_opts)
+    )
     driver.start()
     _FULL_BACKEND_DRIVER = driver
     _FULL_BACKEND_DRIVER_JAVA = java
+    _FULL_BACKEND_DRIVER_OPTS = key[1]
     return driver
 
 
 def stop_full_backend_driver() -> None:
     global _FULL_BACKEND_DRIVER, _FULL_BACKEND_DRIVER_JAVA
+    global _FULL_BACKEND_DRIVER_OPTS
     driver, _FULL_BACKEND_DRIVER = _FULL_BACKEND_DRIVER, None
     _FULL_BACKEND_DRIVER_JAVA = None
+    _FULL_BACKEND_DRIVER_OPTS = ()
     if driver is not None:
         try:
             driver.stop()
@@ -704,6 +723,7 @@ def warm_persistent_compilers(
     stage1: str | None,
     java: str,
     want_ghcd: bool,
+    compiler_java_opts: Sequence[str] | None = None,
 ) -> None:
     """Best-effort pre-start of the persistent compiler JVMs (W20-6).
 
@@ -718,7 +738,9 @@ def warm_persistent_compilers(
     batch driver its runtime builds would start lazily anyway.
     """
     try:
-        get_full_backend_driver(java)
+        get_full_backend_driver(
+            java, compiler_java_opts=list(compiler_java_opts or ())
+        )
     except Exception:  # noqa: BLE001
         pass
     if not want_ghcd:
@@ -755,6 +777,7 @@ def compile_cell(
     timeout_s: float,
     scope: str = "backend",
     prune: str = "host-assisted",
+    compiler_java_opts: Sequence[str] | None = None,
 ) -> dict:
     """Time one compilation through the selected category (Section 10).
 
@@ -892,7 +915,10 @@ def compile_cell(
         elif compiler == "jvm-full-backend":
             start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
             try:
-                driver = get_full_backend_driver(java)
+                driver = get_full_backend_driver(
+                    java,
+                    compiler_java_opts=list(compiler_java_opts or ()),
+                )
                 out_jar = build_dir / "program.jar"
                 response = build_full_backend_program(
                     cell, opt=opt, build_dir=build_dir,
@@ -1111,6 +1137,10 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
     as is everything else outside the prefix set (``-javaagent:``,
     ``-Xbootclasspath:``, arbitrary ``-D``, ``-XX:OnOutOfMemoryError=``,
     whitespace-split or empty tokens). Returns a copy of the flags.
+
+    ``-Dghcjvm.innerTimer=`` is a runtime-only measurement marker: it is
+    accepted here for the timed fork but never forwarded to the batch
+    compiler driver (see :func:`extract_compiler_java_opts`).
     """
     clean: list[str] = []
     for flag in flags:
@@ -1148,6 +1178,7 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
                     "-Dghcjvm.aot=",
                     "-Dghcjvm.fastRuntime=",
                     "-Dghcjvm.lazySpillWindow=",
+                    "-Dghcjvm.innerTimer=",
                 )
             )
         ):
@@ -1157,6 +1188,36 @@ def validate_jvm_extra_flags(flags: list[str]) -> list[str]:
             )
         clean.append(flag)
     return clean
+
+
+#: Compiler-relevant ``-Dghcjvm.*`` property prefixes: the
+#: ``--jvm-extra-flags`` subset that must ALSO reach the warm
+#: :class:`FullBackendDriver` JVM. Everything else (``-X*``,
+#: ``-Djdk.graal.*``, ``-Dghcjvm.rts.*``, ``-Dghcjvm.aot=``,
+#: ``-Dghcjvm.fastRuntime=``, ``-Dghcjvm.lazySpillWindow=``,
+#: ``-Dghcjvm.innerTimer=``) is runtime-only and never forwarded, so the
+#: batch compiler driver refuses nothing a campaign may legally pass.
+COMPILER_JAVA_OPTS_PREFIXES = (
+    "-Dghcjvm.codegen.", "-Dghcjvm.loader.", "-Dghcjvm.opt.",
+)
+
+
+def extract_compiler_java_opts(
+    jvm_extra_flags: Sequence[str] | None,
+) -> list[str]:
+    """Compiler-relevant subset of ``--jvm-extra-flags`` (order-preserving).
+
+    Returns every token starting with one of
+    :data:`COMPILER_JAVA_OPTS_PREFIXES` (deduplicated in order).
+    Runtime-only flags (``-Dghcjvm.lazySpillWindow=``,
+    ``-Dghcjvm.innerTimer=``, ``-X*`` ...) are dropped so the batch
+    compiler driver never refuses them.
+    """
+    out: list[str] = []
+    for tok in jvm_extra_flags or []:
+        if tok.startswith(COMPILER_JAVA_OPTS_PREFIXES) and tok not in out:
+            out.append(tok)
+    return out
 
 
 def _jvm_extra_heap_override(extra_flags: list[str]) -> str | None:
@@ -2497,6 +2558,7 @@ def ensure_runtime_program(
     profile: str,
     prune: str,
     compile_timeout_s: float,
+    compiler_java_opts: Sequence[str] | None = None,
 ) -> tuple[Path | None, str, str | None, str | None]:
     """Build (or reuse) the executable program for one runtime.
 
@@ -2573,6 +2635,7 @@ def ensure_runtime_program(
         repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
         stage2_jar=stage2_jar, java=java, artifact="pruned",
         profile=profile, timeout_s=compile_timeout_s,
+        compiler_java_opts=compiler_java_opts,
     )
     program = (
         out_dir / "build" / cell["id"] / cell["variant"]
@@ -2926,6 +2989,12 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"run_native_vs_jvm_bench: {exc}", file=sys.stderr)
         return 2
+    # Compiler-relevant subset: forwarded to the warm batch driver JVM
+    # (keyed into its cache) AND stamped into environment so re-eval can
+    # prove the treatment arm really compiled under the claimed gate.
+    effective_compiler_java_opts = extract_compiler_java_opts(
+        jvm_extra_flags
+    )
     reuse_native: dict[tuple[str, str, str, str], dict] | None = None
     reuse_seed: int | None = None
     if args.reuse_native_from is not None:
@@ -3033,6 +3102,7 @@ def main(argv: list[str] | None = None) -> int:
     warm_persistent_compilers(
         out=out, repo_root=ROOT, stage1=args.stage1, java=args.java,
         want_ghcd=bool(args.compile) and "jvm-ghcd" in COMPILER_FOR_FLAG[args.compiler],
+        compiler_java_opts=effective_compiler_java_opts,
     )
     with raw_path.open("a", encoding="utf-8") as raw:
         if args.compile:
@@ -3052,6 +3122,9 @@ def main(argv: list[str] | None = None) -> int:
                                 artifact=args.artifact, profile=args.profile,
                                 timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
                                 scope=scope, prune=prune,
+                                compiler_java_opts=(
+                                    effective_compiler_java_opts
+                                ),
                             )
                             rec["type"] = "compile"
                             raw.write(json.dumps(rec) + "\n")
@@ -3095,6 +3168,7 @@ def main(argv: list[str] | None = None) -> int:
                         opt=args.opt,
                         profile=args.profile, prune=prune_default,
                         compile_timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
+                        compiler_java_opts=effective_compiler_java_opts,
                     )
                 )
                 if runtime == "native" and cell_meta[ck]["compiler"] is None:
@@ -3558,6 +3632,9 @@ def main(argv: list[str] | None = None) -> int:
     provenance_stamp["seed"] = args.seed
     provenance_stamp["jvm_extra_flags"] = list(jvm_extra_flags)
     provenance_stamp["ghcjvm_sysprops"] = ghcjvm_sysprops(jvm_extra_flags)
+    provenance_stamp["compiler_java_opts"] = list(
+        effective_compiler_java_opts
+    )
     provenance_stamp["native_ghc_flags"] = [f"-{args.opt}", "-rtsopts"]
     provenance_stamp["boot_archive_sha256"] = boot_archive_sha256()
     provenance_stamp["native_reused_from"] = (

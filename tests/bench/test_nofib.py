@@ -1749,8 +1749,14 @@ class SanitizedEnvTests(unittest.TestCase):
         watched = (*self.SECRET_VARS, "PATH")
 
         class FakeDriver:
-            def __init__(self, java: str | None = None) -> None:
+            def __init__(
+                self, java: str | None = None,
+                compiler_java_opts: object = (),
+            ) -> None:
                 self.java = java
+                self.compiler_java_opts = list(
+                    compiler_java_opts  # type: ignore[arg-type]
+                )
 
             def start(self) -> None:
                 seen.update(
@@ -1783,8 +1789,14 @@ class SanitizedEnvTests(unittest.TestCase):
                 raise CompileFailed("batch driver write failed: [Errno 32]")
 
         class FreshDriver:
-            def __init__(self, java: str | None = None) -> None:
+            def __init__(
+                self, java: str | None = None,
+                compiler_java_opts: object = (),
+            ) -> None:
                 self.java = java
+                self.compiler_java_opts = list(
+                    compiler_java_opts  # type: ignore[arg-type]
+                )
 
             def start(self) -> None:
                 seen_start.update(snapshot())
