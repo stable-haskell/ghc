@@ -22,6 +22,7 @@
 *.jfr
 *.log
 !oracle/**/evidence/**/*.log
+/agent.logs/
 *.tmp
 *.swp
 .DS_Store

@@ -1,0 +1,40 @@
+{
+  "account": "moritz.angermann@gmail.com",
+  "compression": "zst",
+  "compression_ratio": 0.15418160882990686,
+  "gdrive_folder": "My Drive/jvm-ghc-agent-logs",
+  "last_sync_utc": "2026-11-25T11:18:26Z",
+  "manifest_sha256": "64a63ceb7b9e902b1e796b6fe3214600dff91b5d27b72836e50ad770c069f300",
+  "providers": {
+    "claude": {
+      "compressed_bytes": 5213907,
+      "raw_bytes": 27611553,
+      "sessions": 51
+    },
+    "codex": {
+      "compressed_bytes": 954636939,
+      "raw_bytes": 4965370275,
+      "sessions": 816
+    },
+    "gemini": {
+      "compressed_bytes": 42538531,
+      "raw_bytes": 312179458,
+      "sessions": 15
+    },
+    "grok": {
+      "compressed_bytes": 108953059,
+      "raw_bytes": 1037228347,
+      "sessions": 4318
+    },
+    "muse": {
+      "compressed_bytes": 1244734840,
+      "raw_bytes": 8938792694,
+      "sessions": 977
+    }
+  },
+  "redactions": 9561,
+  "schema_version": 1,
+  "total_compressed_bytes": 2356077276,
+  "total_raw_bytes": 15281182327,
+  "total_sessions": 6177
+}

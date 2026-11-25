@@ -41,6 +41,9 @@ backend-tests: ## Goal 0004 backend suites under backend/tests/
 foundation-tests: ## Run Goal 0000 unit tests for manifests, later leases/runner
 	@$(PYTHON) -m unittest discover -s tests/foundation -v
 
+archive-agent-logs: ## Archive sanitized jvm-ghc agent transcripts to Google Drive My Drive/jvm-ghc-agent-logs/
+	@$(PYTHON) scripts/archive_agent_transcripts.py --jobs 4
+
 progress-report-check: ## Validate the Goal 0020 HTML progress report
 	@$(PYTHON) -m unittest tests.docs.test_progress_report -v
 
