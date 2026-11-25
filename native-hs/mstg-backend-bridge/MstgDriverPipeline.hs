@@ -39,6 +39,7 @@ import Jstg.Json (parseJson)
 import MstgAst
 import MstgBridge (fromJstgDoc, toJstgDoc)
 import MstgCodec (freezeBinary, freezeText, thawBinary, thawText, utf8ToString)
+import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import MstgLint (LintError (..))
 import MstgOpt
 
@@ -164,6 +165,10 @@ data DriverOptions = DriverOptions
   -- ^ Codegen target profile selecting pass parameterization.
   , drvLangOverride :: Maybe String
   -- ^ @-x mstg|bmstg|jstg@ input language override.
+  , drvRtsAbi :: RtsAbi
+  -- ^ @--rts-abi=bridge|production@: JVM runtime ABI selection
+  -- ('JvmRtsAbi'); bridge embeds the toy @bridge\/rt@ runtime,
+  -- production targets the canonical @ghcjvm.rts.*@ ABI.
   } deriving (Eq, Show)
 
 -- | Defaults: default pipeline, @jvm25@ target, no dumps, lint on.
@@ -176,6 +181,7 @@ defaultDriverOptions = DriverOptions
   , drvLint = True
   , drvTarget = jvm25Profile
   , drvLangOverride = Nothing
+  , drvRtsAbi = defaultRtsAbi
   }
 
 -- | Parse driver flags plus input paths. Unknown flags are refused;
@@ -207,6 +213,11 @@ parseDriverArgs = go defaultDriverOptions []
       | "--target=" `isPrefixOf` arg = case targetFor (drop (length "--target=") arg) of
           Left why -> Left why
           Right profile -> go (opts {drvTarget = profile}) paths rest
+      | "--rts-abi=" `isPrefixOf` arg = case parseRtsAbi (drop (length "--rts-abi=") arg) of
+          Left why -> Left why
+          Right abi -> go (opts {drvRtsAbi = abi}) paths rest
+      | arg == "--rts-abi" =
+          Left "missing argument to --rts-abi (want bridge|production)"
       | arg == "-x" = need1 "-x" rest $ \val more ->
           go (opts {drvLangOverride = Just val}) paths more
       | "-x" `isPrefixOf` arg && length arg > 2 =

@@ -78,9 +78,24 @@ import System.IO (stderr)
 import HostVmFfiAst (HostFfiPolicy (..), defaultHostFfiPolicy)
 import MstgAst
 import MstgCodec (freezeText, utf8ToString)
+import PureThAst (Exp (..), Lit (..), renderExp)
+import PureThBcoV2Eval
+  ( EvalConfig (..)
+  , SpliceResult (..)
+  , defaultEvalConfig
+  , evalSplice
+  , expandUnit
+  , renderSpliceError
+  )
+import PureThCasCache (CasKey (..), spliceKey)
+import PureThCrossTarget (proveCrossTarget, renderXProof)
+import PureThImpurityGate (GateResult (..), checkSpliceUnit, renderDiagnosis)
+import PureThParser (ParseError (..), SpliceUnit (..), parseSpliceUnit)
+import PureThReify (emptyReifyEnv)
 import UnifiedCliFlags
   ( CliFlags (..)
   , InputLanguage (..)
+  , PureThMode (..)
   , StopPhase (..)
   , parseCliFlags
   )
@@ -96,6 +111,7 @@ import UnifiedMstgPhasePipe
   , resolveInputLang
   , runMstgOptPhaseLint
   )
+import UnifiedReuse (ReuseReport (..), emptyReuseReport, reuseReportText, writeBytesReuse)
 import qualified UnifiedMstgPhasePipe as Pipe
 import UnifiedMultiTargetLink
   ( LinkArtifact (..)
@@ -231,6 +247,10 @@ usageText = unlines
   , "  -ddump-mstg          dump the pre-opt module (--ddump-jstg: same)"
   , "  -ddump-mstg-core     dump the post-opt module and continue"
   , "  --opt-mstg[=PASSES]  select MstgOpt passes (default: full pipeline)"
+  , "  --rts-abi=ABI        jvm runtime ABI: bridge|production (default: bridge)"
+  , "  --reuse-abi          reuse warm H_mstg/H_sem CAS entries on digest hit"
+  , "  --regen-codegen      bypass the warm cache, re-emit, refresh the entry"
+  , "  --pure-th=MODE       expand|check-hermetic: in-process PureTH splice mode"
   , "  -dmstg-lint          fail closed on lint violations (default)"
   , "  -fno-mstg-lint       skip the pre/post-pass lint boundary"
   , "  -x LANG              hs|lhs|mstg|bmstg|jstg (c|class|jar|java refused)"
@@ -582,27 +602,103 @@ completionShot target req = case completionError req of
   where
     prog = targetProgramName target
 
--- | Lower inputs and either preprocess, emit objects, or link.
+-- | Lower inputs and either preprocess, emit objects, or link. The
+-- @--pure-th=@ mode short-circuits before language dispatch: it takes
+-- exactly one splice file and expands (or gates) it in-process.
 compileAndLink :: TargetTriple -> FilePath -> PrePass -> CliFlags -> BS.ByteString -> IO OneShot
-compileAndLink target cwd pp flags stdinBs = do
-  let bound = boundLink target
-  case overrideLanguage (flagInputLanguage flags) of
+compileAndLink target cwd pp flags stdinBs = case flagPureTh flags of
+  Just mode -> runPureThMode cwd flags mode
+  Nothing -> do
+    let bound = boundLink target
+    case overrideLanguage (flagInputLanguage flags) of
+      Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+      Right langOpt -> do
+        inputsResult <- readInputs cwd langOpt (flagInputs flags) stdinBs
+        case inputsResult of
+          Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+          Right inputs
+            | flagStop flags == Just StopPreprocess ->
+                return (OneShot 0 (BS.concat (map snd inputs)) BS.empty)
+            | otherwise -> do
+                lowered <- lowerInputs bound langOpt inputs
+                case lowered of
+                  Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+                  Right namedMods ->
+                    case checkHostFfi target (driverFfiPolicy flags) (map snd namedMods) of
+                      Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
+                      Right () -> finishModules target cwd pp flags namedMods
+
+-- | In-process PureTH splice mode (@--pure-th=@): the @ghc-pure-th@
+-- standalone capability folded into the unified entrypoint. Exactly
+-- one splice file; @check-hermetic@ runs only the fail-closed impurity
+-- gate, @expand@ prints the expanded source on stdout plus the
+-- cross-target proof table ('PureThCrossTarget') on stderr, so piping
+-- the expansion stays clean. Zero @iserv@.
+runPureThMode :: FilePath -> CliFlags -> PureThMode -> IO OneShot
+runPureThMode cwd flags mode = case flagInputs flags of
+  [file] -> do
+    contentResult <- try (BS.readFile (resolveInputPath cwd file)) :: IO (Either SomeException BS.ByteString)
+    case contentResult of
+      Left _ -> return (failShot 1 ("error: input file does not exist: " ++ file ++ "\n"))
+      Right bytes -> case utf8ToString bytes of
+        Left err -> return (failShot 1 ("error: " ++ file ++ ": " ++ err ++ "\n"))
+        Right src -> case parseSpliceUnit src of
+          Left perr -> return (failShot 1 ("error: parse error at "
+            ++ show (peLine perr) ++ ":" ++ show (peCol perr) ++ ": " ++ peMsg perr ++ "\n"))
+          Right unit -> case mode of
+            PureThCheckHermetic -> case checkSpliceUnit (1, 1) unit of
+              GateClean -> return (OneShot 0 (strBytes "hermetic: clean\n") BS.empty)
+              GateRefused ds ->
+                return (failShot 1 (unlines (map renderDiagnosis ds)))
+            PureThExpand -> runPureThExpand flags unit
+  _ -> return (failShot 1 "error: --pure-th requires exactly one input file\n")
+
+-- | Expand one splice unit: pure expansion (or the file-backed
+-- content-addressed splice cache under @--pure-th-cas-dir@), plus the
+-- cross-target proof table on stderr for splice units.
+runPureThExpand :: CliFlags -> SpliceUnit -> IO OneShot
+runPureThExpand flags unit = do
+  let cfg = defaultEvalConfig
+        { ecTarget = fromMaybe "jvm-unknown-java25-ghc" (flagPureThTarget flags) }
+  expanded <- case (flagPureThCasDir flags, unit) of
+    (Just dir, UnitSplice _ e) -> expandCached dir cfg e
+    _ -> return (expandUnit cfg unit)
+  case expanded of
     Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-    Right langOpt -> do
-      inputsResult <- readInputs cwd langOpt (flagInputs flags) stdinBs
-      case inputsResult of
-        Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-        Right inputs
-          | flagStop flags == Just StopPreprocess ->
-              return (OneShot 0 (BS.concat (map snd inputs)) BS.empty)
-          | otherwise -> do
-              lowered <- lowerInputs bound langOpt inputs
-              case lowered of
-                Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-                Right namedMods ->
-                  case checkHostFfi target (driverFfiPolicy flags) (map snd namedMods) of
-                    Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-                    Right () -> finishModules target cwd pp flags namedMods
+    Right out -> case unit of
+      UnitSplice _ e ->
+        let proofs = proveCrossTarget cfg e emptyReifyEnv
+            table = unlines (map renderXProof proofs)
+        in return (OneShot 0 (strBytes (out ++ "\n")) (strBytes table))
+      _ -> return (OneShot 0 (strBytes (out ++ "\n")) BS.empty)
+
+-- | Expand an untyped splice with a file-backed content-addressed
+-- cache: on a hit the cached value is reused with zero re-evaluation;
+-- on a miss the splice runs through BCOv2 once and the result is
+-- stored under its content address.
+expandCached :: FilePath -> EvalConfig -> Exp -> IO (Either String String)
+expandCached dir cfg e = do
+  let key = spliceKey e emptyReifyEnv
+      path = dir </> ckExprHash key ++ "-" ++ ckEnvHash key ++ ".cache"
+  createDirectoryIfMissing True dir
+  hit <- doesFileExist path
+  if hit
+    then do
+      contentResult <- try (readFile path) :: IO (Either SomeException String)
+      case contentResult of
+        Right content -> case reads content of
+          [(v, _)] -> return (Right (renderExp (LitE (IntegerL (v :: Integer)))))
+          _ -> evaluateAndStore path
+        Left _ -> evaluateAndStore path
+    else evaluateAndStore path
+  where
+    evaluateAndStore path = case evalSplice cfg e of
+      Left err -> return (Left (renderSpliceError err))
+      Right r -> do
+        storeResult <- try (writeFile path (show (srValue r))) :: IO (Either SomeException ())
+        case storeResult of
+          Left ex -> return (Left ("cannot write cache: " ++ show ex))
+          Right () -> return (Right (renderExp (srExp r)))
 
 -- | Effective @--mstg-out@ directory. @--jstg-out@ is the
 -- backwards-compatible spelling: 'prePass' rewrites it before
@@ -620,54 +716,81 @@ finishModules
 finishModules target cwd pp flags namedMods = do
   let bound = boundLink target
       mods = map snd namedMods
-      linkOpts = defaultLinkOptions {loEntry = ppEntry pp, loOutStem = "a"}
+      linkOpts = defaultLinkOptions
+        { loEntry = ppEntry pp
+        , loOutStem = "a"
+        , loRtsAbi = flagRtsAbi flags
+        }
+      reuseNote rep
+        | flagReuseAbi flags || flagRegenCodegen flags = strBytes (reuseReportText rep)
+        | otherwise = BS.empty
   case flagStop flags of
-    Just StopCompile -> emitObjects cwd (flagOutput flags) namedMods
+    Just StopCompile -> emitObjects (flagReuseAbi flags) (flagRegenCodegen flags) cwd (flagOutput flags) namedMods
     _ -> case mstgOutDir flags of
       Just dir -> do
-        written <- writeMstgOut cwd dir namedMods
+        written <- writeMstgOut (flagReuseAbi flags) cwd dir namedMods
         case written of
           Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-          Right () -> case flagOutput flags of
-            Nothing -> return (OneShot 0 BS.empty BS.empty)
+          Right rep -> case flagOutput flags of
+            Nothing -> return (OneShot 0 BS.empty (reuseNote rep))
             Just _ -> linkBound target cwd pp flags bound linkOpts mods
       Nothing -> linkBound target cwd pp flags bound linkOpts mods
 
 -- | Write per-module canonical @.mstg@ files into @dir@ (created).
-writeMstgOut :: FilePath -> FilePath -> [(FilePath, MstgModule)] -> IO (Either String ())
-writeMstgOut cwd dir namedMods = do
+-- Under @--reuse-abi@ byte-identical files already on disk are reused;
+-- the counts say how many were emitted versus reused.
+writeMstgOut :: Bool -> FilePath -> FilePath -> [(FilePath, MstgModule)] -> IO (Either String ReuseReport)
+writeMstgOut reuse cwd dir namedMods = do
   let full = resolveInputPath cwd dir
   createResult <- try (createDirectoryIfMissing True full) :: IO (Either SomeException ())
   case createResult of
     Left ex -> return (Left ("cannot create --mstg-out directory " ++ dir ++ ": " ++ show ex))
-    Right () -> mapM_ writeOne namedMods >> return (Right ())
+    Right () -> do
+      results <- mapM writeOne namedMods
+      pure (case [err | Left err <- results] of
+        (err : _) -> Left err
+        [] -> Right (foldl addRep emptyReuseReport [rep | Right rep <- results]))
   where
-    writeOne (name, mm) = BS.writeFile (fullOut name) (freezeText mm)
+    addRep (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
+    writeOne (name, mm) = writeCounted reuse (fullOut name) (freezeText mm)
     fullOut name = resolveInputPath cwd dir </> objectName name
+    writeCounted doReuse path bytes = do
+      res <- writeBytesReuse doReuse path bytes
+      pure (case res of
+        Left err -> Left err
+        Right True -> Right (ReuseReport 1 0)
+        Right False -> Right (ReuseReport 0 1))
 
 -- | @-c@: per-module @.mstg@ objects. A single module with @-o FILE@
--- lands at @FILE@; multiple modules with @-o@ are refused.
-emitObjects :: FilePath -> Maybe FilePath -> [(FilePath, MstgModule)] -> IO OneShot
-emitObjects cwd outOpt namedMods = case (outOpt, namedMods) of
+-- lands at @FILE@; multiple modules with @-o@ are refused. Under
+-- @--reuse-abi@ byte-identical objects already on disk are reused and
+-- the counts ride on stderr.
+emitObjects :: Bool -> Bool -> FilePath -> Maybe FilePath -> [(FilePath, MstgModule)] -> IO OneShot
+emitObjects reuse regen cwd outOpt namedMods = case (outOpt, namedMods) of
   (Just _, _ : _ : _) ->
     return (failShot 1 "error: -c with multiple modules requires no -o (one object per module)\n")
   (Just out, [(_, mm)]) -> do
-    writeResult <- tryWrite (resolveInputPath cwd out) (freezeText mm)
+    writeResult <- writeCounted (resolveInputPath cwd out) (freezeText mm)
     case writeResult of
       Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-      Right () -> return (OneShot 0 BS.empty BS.empty)
+      Right rep -> return (OneShot 0 BS.empty (reportBytes rep))
   (_, mods) -> do
     results <- mapM writeCwd mods
     case [err | Left err <- results] of
       (err : _) -> return (failShot 1 ("error: " ++ err ++ "\n"))
-      [] -> return (OneShot 0 BS.empty BS.empty)
+      [] -> return (OneShot 0 BS.empty (reportBytes (foldl addRep emptyReuseReport [rep | Right rep <- results])))
   where
-    writeCwd (name, mm) = tryWrite (cwd </> objectName name) (freezeText mm)
-    tryWrite path bytes = do
-      result <- try (BS.writeFile path bytes) :: IO (Either SomeException ())
-      case result of
-        Left ex -> return (Left ("cannot write object file " ++ path ++ ": " ++ show ex))
-        Right () -> return (Right ())
+    writeCwd (name, mm) = writeCounted (cwd </> objectName name) (freezeText mm)
+    writeCounted path bytes = do
+      res <- writeBytesReuse reuse path bytes
+      pure (case res of
+        Left err -> Left err
+        Right True -> Right (ReuseReport 1 0)
+        Right False -> Right (ReuseReport 0 1))
+    addRep (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
+    reportBytes rep
+      | reuse || regen = strBytes (reuseReportText rep)
+      | otherwise = BS.empty
 
 -- | Merge, optionally dump, and link the bound target object.
 linkBound

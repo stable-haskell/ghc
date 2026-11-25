@@ -27,7 +27,6 @@ import System.IO (hPutStrLn, stderr)
 import PureThAst
 import PureThBcoV2Eval
 import PureThCasCache
-import PureThDerive (expandQuasiQuoter)
 import PureThImpurityGate
 import PureThParser
 import PureThReify (emptyReifyEnv)
@@ -143,94 +142,3 @@ expandCached dir cfg e = do
           Left ex -> return (Left ("cannot write cache: " ++ show ex))
           Right () -> return (Right (renderExp (srExp r)))
 
--- | Expand one splice unit to Haskell source text.
-expandUnit :: EvalConfig -> SpliceUnit -> Either String String
-expandUnit cfg unit = case unit of
-  UnitQuoteExp e -> fmap renderExp (expandExp cfg e)
-  UnitQuoteDec ds -> Right (unlines (map renderDec ds))
-  UnitQuoteType t -> Right (renderType t)
-  UnitQuotePat p -> Right (renderPat p)
-  UnitQuoteTyped e -> fmap renderExp (expandExp cfg e)
-  UnitSplice _ e -> case evalSplice cfg e of
-    Left err -> Left (renderSpliceError err)
-    Right r -> Right (renderExp (srExp r))
-  UnitVarQuote n -> Right (renderName n)
-  UnitTypeQuote n -> Right ("'" ++ renderName n)
-  UnitQuasi q raw -> case expandQuasi q raw of
-    Left err -> Left err
-    Right e -> fmap renderExp (expandExp cfg e)
-
--- | Expand nested splices inside an expression: supported integer
--- splices evaluate through BCOv2 and splice back as literals.
-expandExp :: EvalConfig -> Exp -> Either String Exp
-expandExp cfg e = case e of
-  SpliceE k raw x -> case evalSplice cfg x of
-    Left err -> Left ("in $(" ++ raw ++ "): " ++ renderSpliceError err)
-    Right r -> Right (srExp r)
-    where _ = k
-  AppE f x -> AppE <$> expandExp cfg f <*> expandExp cfg x
-  AppTypeE f t -> AppTypeE <$> expandExp cfg f <*> pure t
-  InfixE ml o mr -> InfixE <$> trav ml <*> expandExp cfg o <*> trav mr
-    where trav = maybe (Right Nothing) (fmap Just . expandExp cfg)
-  UInfixE a o b -> UInfixE <$> expandExp cfg a <*> expandExp cfg o <*> expandExp cfg b
-  ParensE x -> ParensE <$> expandExp cfg x
-  LamE ps b -> LamE ps <$> expandExp cfg b
-  LamCaseE cs -> LamCaseE <$> mapM (expandClause cfg) cs
-  TupE xs -> TupE <$> mapM (maybe (Right Nothing) (fmap Just . expandExp cfg)) xs
-  UnboxedTupE xs -> UnboxedTupE <$> mapM (maybe (Right Nothing) (fmap Just . expandExp cfg)) xs
-  UnboxedSumE x alt arity -> (\y -> UnboxedSumE y alt arity) <$> expandExp cfg x
-  ListE xs -> ListE <$> mapM (expandExp cfg) xs
-  SigE x t -> SigE <$> expandExp cfg x <*> pure t
-  LetE ds b -> LetE ds <$> expandExp cfg b
-  CaseE s ms -> CaseE <$> expandExp cfg s <*> mapM (expandMatch cfg) ms
-  CondE c t f -> CondE <$> expandExp cfg c <*> expandExp cfg t <*> expandExp cfg f
-  MultiIfE gs -> MultiIfE <$> mapM (\(g, x) -> (,) <$> expandGuard cfg g <*> expandExp cfg x) gs
-  DoE ss -> DoE <$> mapM (expandStmt cfg) ss
-  CompE ss -> CompE <$> mapM (expandStmt cfg) ss
-  ArithSeqE r -> ArithSeqE <$> expandRange cfg r
-  TExpE x -> TExpE <$> expandExp cfg x
-  QuoteE _ _ -> Right e
-  QuasiE q raw -> case expandQuasi q raw of
-    Left err -> Left err
-    Right x -> expandExp cfg x
-  _ -> Right e
-
--- | Expand a clause body.
-expandClause :: EvalConfig -> Clause -> Either String Clause
-expandClause cfg (Clause ps b ds) = Clause ps <$> expandBody cfg b <*> pure ds
-
--- | Expand a match body.
-expandMatch :: EvalConfig -> Match -> Either String Match
-expandMatch cfg (Match p b ds) = Match p <$> expandBody cfg b <*> pure ds
-
--- | Expand a body.
-expandBody :: EvalConfig -> Body -> Either String Body
-expandBody cfg b = case b of
-  NormalB x -> NormalB <$> expandExp cfg x
-  GuardedB gs -> GuardedB <$> mapM (\(g, x) -> (,) <$> expandGuard cfg g <*> expandExp cfg x) gs
-
--- | Expand a guard.
-expandGuard :: EvalConfig -> Guard -> Either String Guard
-expandGuard cfg g = case g of
-  NormalG x -> NormalG <$> expandExp cfg x
-  PatG s -> PatG <$> expandStmt cfg s
-
--- | Expand a statement.
-expandStmt :: EvalConfig -> Stmt -> Either String Stmt
-expandStmt cfg s = case s of
-  BindS p x -> BindS p <$> expandExp cfg x
-  LetS ds -> Right (LetS ds)
-  NoBindS x -> NoBindS <$> expandExp cfg x
-  ParS xss -> ParS <$> mapM (mapM (expandStmt cfg)) xss
-
--- | Expand an arithmetic sequence.
-expandRange :: EvalConfig -> Range -> Either String Range
-expandRange cfg r = case r of
-  FromR x -> FromR <$> expandExp cfg x
-  FromThenR x y -> FromThenR <$> expandExp cfg x <*> expandExp cfg y
-  FromToR x y -> FromToR <$> expandExp cfg x <*> expandExp cfg y
-  FromThenToR x y z -> FromThenToR <$> expandExp cfg x <*> expandExp cfg y <*> expandExp cfg z
-
--- | Expand a blessed quasi-quoter (library implementation).
-expandQuasi :: String -> String -> Either String Exp
-expandQuasi = expandQuasiQuoter

@@ -350,6 +350,16 @@ modesSection kind = HelpSection
         "Read the bindist topdir from FILE." Nothing
       , FlagEntry ["--jstg-out DIR", "--jstg-out"] "--jstg-out DIR"
         "Backwards-compatible spelling of --mstg-out." Nothing
+      , FlagEntry ["--rts-abi=ABI", "--rts-abi"] "--rts-abi=bridge|production"
+        "JVM runtime ABI: bridge embeds the toy runtime, production targets ghcjvm.rts.*."
+        (Just "default: bridge")
+      , FlagEntry ["--pure-th=MODE", "--pure-th"] "--pure-th=expand|check-hermetic"
+        "In-process PureTH splice mode (zero iserv): expand one unit or run the impurity gate."
+        Nothing
+      , FlagEntry ["--pure-th-target TRIPLE", "--pure-th-target"] "--pure-th-target TRIPLE"
+        "Stamp expanded splices with a compiler triple." (Just "default: jvm target")
+      , FlagEntry ["--pure-th-cas-dir DIR", "--pure-th-cas-dir"] "--pure-th-cas-dir DIR"
+        "Persist content-addressed splice results under DIR." Nothing
       , FlagEntry ["--entry NAME", "--entry"] "--entry NAME"
         "Entry binder for the linked image." (Just "default: main")
       , FlagEntry ["-C", "-S"] "-C | -S"
@@ -576,6 +586,11 @@ daemonSection kind = HelpSection
         "Alias of --daemon." Nothing
       , FlagEntry ["--socket PATH", "--socket"] "--socket PATH"
         "Daemon socket path." Nothing
+      , FlagEntry ["--reuse-abi"] "--reuse-abi"
+        "Reuse warm H_mstg/H_sem CAS entries on digest hit (daemon default, explicit)."
+        Nothing
+      , FlagEntry ["--regen-codegen"] "--regen-codegen"
+        "Bypass the warm cache, re-emit, and refresh the entry." Nothing
       , FlagEntry ["-jN", "-j", "--jobs", "--jobs=N", "-jsem"] "-j[N] | --jobs[=N] | -jsem NAME"
         "Accepted and ignored: every compilation is single-worker." Nothing
       ]
@@ -906,6 +921,7 @@ valueFlags :: [String]
 valueFlags =
   [ "-o", "--socket", "--ghc-settings", "--repo-root"
   , "--mstg-out", "--jstg-out", "--bmstg-out", "--cas-dir", "--sandbox"
+  , "--pure-th-target", "--pure-th-cas-dir"
   , "--daemon-cores", "--idle-timeout-ms", "--fuel", "--alloc", "--wall-ms"
   , "--cabal-jvm-sources", "--cabal-file", "--print-cabal-jvm-sources"
   , "-D", "-U", "-optP", "-I", "-i", "-odir", "--entry"
@@ -990,6 +1006,8 @@ completeContext kind prevs prefix = case prevs of
   _ -> case last prevs of
     "-x" -> filter (prefix `isPrefixOf`) (xLanguages kind)
     "--completions" -> filter (prefix `isPrefixOf`) completionShells
+    "--rts-abi" -> filter (prefix `isPrefixOf`) ["bridge", "production"]
+    "--pure-th" -> filter (prefix `isPrefixOf`) ["expand", "check-hermetic"]
     flag | flag `elem` valueFlags -> []
     _ -> completeWord kind prefix
 

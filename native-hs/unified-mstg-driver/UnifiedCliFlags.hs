@@ -14,12 +14,15 @@ module UnifiedCliFlags
   ( StopPhase (..)
   , InputLanguage (..)
   , DaemonMode (..)
+  , PureThMode (..)
   , CliFlags (..)
   , defaultCliFlags
   , parseCliFlags
+  , parsePureThMode
   ) where
 
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
+import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 
 -- | Where a one-shot pipeline stops ('-E'/'-c'/'-C'/'-S').
 data StopPhase
@@ -53,6 +56,22 @@ data DaemonMode
   | DaemonNoDaemon
   deriving (Eq, Show)
 
+-- | In-process PureTH splice mode (the @ghc-pure-th@ standalone
+-- capability folded into the unified driver): expand one splice unit
+-- or run only the fail-closed impurity gate. Zero @iserv@ either
+-- way ('PureThCrossTarget').
+data PureThMode
+  = PureThExpand
+  | PureThCheckHermetic
+  deriving (Eq, Show)
+
+-- | Parse a @--pure-th=@ mode value.
+parsePureThMode :: String -> Either String PureThMode
+parsePureThMode "expand" = Right PureThExpand
+parsePureThMode "check-hermetic" = Right PureThCheckHermetic
+parsePureThMode other =
+  Left ("unknown --pure-th mode: " ++ other ++ " (want expand|check-hermetic)")
+
 -- | Parsed driver flags. The three host-VM FFI capabilities are
 -- default-closed ('False'); each @-fno-allow-*-ffi@ spelling re-closes
 -- its capability so a later flag always wins (last-wins, mirroring
@@ -77,6 +96,12 @@ data CliFlags = CliFlags
   , flagAllowJsFfi :: Bool
   , flagOptMstg :: Maybe [String]
   , flagLint :: Bool
+  , flagRtsAbi :: RtsAbi
+  , flagReuseAbi :: Bool
+  , flagRegenCodegen :: Bool
+  , flagPureTh :: Maybe PureThMode
+  , flagPureThTarget :: Maybe String
+  , flagPureThCasDir :: Maybe FilePath
   }
   deriving (Eq, Show)
 
@@ -103,14 +128,21 @@ defaultCliFlags =
     , flagAllowJsFfi = False
     , flagOptMstg = Nothing
     , flagLint = True
+    , flagRtsAbi = defaultRtsAbi
+    , flagReuseAbi = False
+    , flagRegenCodegen = False
+    , flagPureTh = Nothing
+    , flagPureThTarget = Nothing
+    , flagPureThCasDir = Nothing
     }
 
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
--- callers exit non-zero on it.
+-- callers exit non-zero on it. @--reuse-abi@ and @--regen-codegen@
+-- are mutually exclusive (fail-closed when combined).
 parseCliFlags :: [String] -> Either String CliFlags
 parseCliFlags = go defaultCliFlags
   where
-    go acc [] = Right acc
+    go acc [] = finish acc
     go acc ("-E" : rest) = go acc {flagStop = Just StopPreprocess} rest
     go acc ("-c" : rest) = go acc {flagStop = Just StopCompile} rest
     go acc ("-C" : rest) = go acc {flagStop = Just StopC} rest
@@ -149,13 +181,39 @@ parseCliFlags = go defaultCliFlags
     go acc ("-fno-allow-clr-ffi" : rest) = go acc {flagAllowClrFfi = False} rest
     go acc ("-fallow-js-ffi" : rest) = go acc {flagAllowJsFfi = True} rest
     go acc ("-fno-allow-js-ffi" : rest) = go acc {flagAllowJsFfi = False} rest
+    go acc ("--reuse-abi" : rest) = go acc {flagReuseAbi = True} rest
+    go acc ("--regen-codegen" : rest) = go acc {flagRegenCodegen = True} rest
+    go acc ("--pure-th-target" : fp : rest) = go acc {flagPureThTarget = Just fp} rest
+    go acc ("--pure-th-cas-dir" : fp : rest) = go acc {flagPureThCasDir = Just fp} rest
     go _ ("--mstg-out" : []) = Left "--mstg-out requires a directory argument"
     go _ ("--jstg-out" : []) = Left "--jstg-out requires a directory argument"
     go _ ("--ghc-settings" : []) = Left "--ghc-settings requires a file argument"
     go _ ("--socket" : []) = Left "--socket requires a path argument"
     go _ ("-o" : []) = Left "-o requires an output file argument"
     go _ ("-x" : []) = Left "-x requires a language argument"
+    go _ ("--rts-abi" : []) = Left "--rts-abi requires an argument (want bridge|production)"
+    go _ ("--pure-th" : []) = Left "--pure-th requires a mode (want expand|check-hermetic)"
+    go _ ("--pure-th-target" : []) = Left "--pure-th-target requires a triple argument"
+    go _ ("--pure-th-cas-dir" : []) = Left "--pure-th-cas-dir requires a directory argument"
+    go acc ("--rts-abi" : val : rest) = case parseRtsAbi val of
+      Left why -> Left why
+      Right abi -> go acc {flagRtsAbi = abi} rest
+    go acc ("--pure-th" : val : rest) = case parsePureThMode val of
+      Left why -> Left why
+      Right mode -> go acc {flagPureTh = Just mode} rest
     go acc (arg : rest)
+      | "--rts-abi=" `isPrefixOf` arg =
+          case parseRtsAbi (drop (length "--rts-abi=") arg) of
+            Left why -> Left why
+            Right abi -> go acc {flagRtsAbi = abi} rest
+      | "--pure-th=" `isPrefixOf` arg =
+          case parsePureThMode (drop (length "--pure-th=") arg) of
+            Left why -> Left why
+            Right mode -> go acc {flagPureTh = Just mode} rest
+      | "--pure-th-target=" `isPrefixOf` arg =
+          go acc {flagPureThTarget = Just (drop (length "--pure-th-target=") arg)} rest
+      | "--pure-th-cas-dir=" `isPrefixOf` arg =
+          go acc {flagPureThCasDir = Just (drop (length "--pure-th-cas-dir=") arg)} rest
       | "--opt-mstg=" `isPrefixOf` arg =
           go acc {flagOptMstg = Just (splitOptPasses (drop (length "--opt-mstg=") arg))} rest
       | "--mstg-out=" `isPrefixOf` arg =
@@ -171,6 +229,10 @@ parseCliFlags = go defaultCliFlags
       | "-" `isPrefixOf` arg && arg /= "-" =
           Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | otherwise = go acc {flagInputs = flagInputs acc ++ [arg]} rest
+    finish acc
+      | flagReuseAbi acc && flagRegenCodegen acc =
+          Left "cannot combine --reuse-abi with --regen-codegen"
+      | otherwise = Right acc
 
 -- | Parse an @-x@ language name.
 parseInputLanguage :: String -> Maybe InputLanguage

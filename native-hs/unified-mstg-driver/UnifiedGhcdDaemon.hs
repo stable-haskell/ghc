@@ -57,6 +57,7 @@ module UnifiedGhcdDaemon
   , defaultCompilerIdForExe
     -- * Argv handling
   , stripDaemonFlags
+  , shouldBypassCache
   , hasStdinSource
     -- * Framing
   , tagCompileReq
@@ -504,6 +505,13 @@ trim :: String -> String
 trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
 -- ------------------------------------------------------------ argv handling
+
+-- | True when the client asked for a fresh compile: @--regen-codegen@
+-- anywhere in the raw request argv bypasses the warm @H_mstg@ cache
+-- lookup (the entry is still refreshed on success). @--reuse-abi@
+-- needs no predicate: it names the default warm-cache behavior.
+shouldBypassCache :: [String] -> Bool
+shouldBypassCache = any (== "--regen-codegen")
 
 -- | Strip nested parallelism flags (@-j@, @-j\<N\>@, @--jobs@,
 -- @--jobs=\<N\>@, @-jsem \<name\>@, @-jsem=\<name\>@) and daemon routing
@@ -1183,7 +1191,8 @@ handleClient runner clientFd pid maxJobs target compilerId sem stateVar cache = 
             Right (clientCwd, rawArgv, stdinBytes) -> do
               let normArgv = stripDaemonFlags rawArgv
                   key = mstgCacheKey compilerId (targetDirName target) clientCwd normArgv stdinBytes
-              cached <- lookupMstgCache cache key
+                  regen = shouldBypassCache rawArgv
+              cached <- if regen then return Nothing else lookupMstgCache cache key
               case cached of
                 Just triple -> completeRequest triple True
                 Nothing -> do

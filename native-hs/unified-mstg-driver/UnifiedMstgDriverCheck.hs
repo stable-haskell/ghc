@@ -1552,7 +1552,7 @@ inTreeLeg ctx mLibdir = do
     check ref ("intree:flags:reject:" ++ unwords args)
       (case parseInTreeFlags args of Left _ -> True; Right _ -> False)
   check ref "intree:flagtable"
-    (length inTreeFlagTable == 11 && all (not . null . snd) inTreeFlagTable)
+    (length inTreeFlagTable == 14 && all (not . null . snd) inTreeFlagTable)
   check ref "intree:decode-hs-refused"
     (case resolveInTreeInputs LinkJvmJar Nothing [InTreeInputs "A.hs" (BSC.pack "x")] of
       Left _ -> True
@@ -1605,7 +1605,7 @@ inTreeLeg ctx mLibdir = do
                       tmp [(name, pre, post)]
                     case eOut of
                       Left err -> check ref ("intree:outputs:" ++ take 200 err) False
-                      Right () -> do
+                      Right _ -> do
                         hasMstg <- doesFileExist (tmp </> "out" </> "Main.mstg")
                         hasPre <- doesFileExist (tmp </> "out" </> "Main.mstg.dump-mstg")
                         hasPost <- doesFileExist (tmp </> "out" </> "Main.mstg.dump-mstg-core")

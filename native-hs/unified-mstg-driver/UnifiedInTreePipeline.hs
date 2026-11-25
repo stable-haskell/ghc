@@ -89,10 +89,12 @@ import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Types.SourceError (throwErrors)
 
+import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import MstgAst (MstgModule (..), jvm25Profile)
 import MstgBridge (toJstgDoc)
 import MstgCodec (freezeText)
 import MstgDriverPipeline (resolvePasses)
+import UnifiedReuse (ReuseReport (..), emptyReuseReport, writeBytesReuse)
 import MstgLint (LintError (..), lintMessage, lintModule, lintScope)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, runMstgPipeline)
 import StgToMstg (StgInput (..), exportMstgModule)
@@ -143,6 +145,16 @@ data InTreeOptions = InTreeOptions
   -- ^ @-dmstg-lint@ ('True', the default) versus @-fno-mstg-lint@.
   , itoLangOverride :: Maybe String
   -- ^ @-x mstg@ \/ @-x bmstg@ \/ @-x jstg@ input language override.
+  , itoRtsAbi :: RtsAbi
+  -- ^ @--rts-abi=bridge|production@: JVM runtime ABI selection
+  -- ('JvmRtsAbi'); production targets the canonical @ghcjvm.rts.*@
+  -- ABI and never embeds the toy @bridge\/rt@ runtime.
+  , itoReuseAbi :: Bool
+  -- ^ @--reuse-abi@: reuse cached codegen entries whose content
+  -- digest matches (CAS hit); re-emit on miss.
+  , itoRegenCodegen :: Bool
+  -- ^ @--regen-codegen@: force re-emission and refresh cached
+  -- entries (mutually exclusive with @--reuse-abi@).
   } deriving (Eq, Show)
 
 -- | Defaults: no dumps, no @--mstg-out@, default pipeline, lint on.
@@ -154,6 +166,9 @@ defaultInTreeOptions = InTreeOptions
   , itoOptPasses = Nothing
   , itoLint = True
   , itoLangOverride = Nothing
+  , itoRtsAbi = defaultRtsAbi
+  , itoReuseAbi = False
+  , itoRegenCodegen = False
   }
 
 -- | Parse in-tree driver flags plus input paths. Unknown flags are
@@ -163,14 +178,21 @@ defaultInTreeOptions = InTreeOptions
 parseInTreeFlags :: [String] -> Either String (InTreeOptions, [FilePath])
 parseInTreeFlags = go defaultInTreeOptions []
   where
-    go opts paths [] = Right (opts, reverse paths)
-    go opts paths ("--" : rest) = Right (opts, reverse paths ++ rest)
+    go opts paths [] = finish opts (reverse paths)
+    go opts paths ("--" : rest) = finish opts (reverse paths ++ rest)
     go opts paths (arg : rest)
       | arg == "-ddump-mstg-core" = go (opts {itoDumpMstgCore = True}) paths rest
       | arg == "-ddump-mstg" = go (opts {itoDumpMstg = True}) paths rest
       | arg == "-ddump-jstg" = go (opts {itoDumpMstg = True}) paths rest
       | arg == "-dmstg-lint" = go (opts {itoLint = True}) paths rest
       | arg == "-fno-mstg-lint" = go (opts {itoLint = False}) paths rest
+      | arg == "--reuse-abi" = go (opts {itoReuseAbi = True}) paths rest
+      | arg == "--regen-codegen" = go (opts {itoRegenCodegen = True}) paths rest
+      | "--rts-abi=" `isPrefixOf` arg = case parseRtsAbi (drop (length "--rts-abi=") arg) of
+          Left why -> Left why
+          Right abi -> go (opts {itoRtsAbi = abi}) paths rest
+      | arg == "--rts-abi" =
+          Left "missing argument to --rts-abi (want bridge|production)"
       | arg == "--opt-mstg" = go (opts {itoOptPasses = Nothing}) paths rest
       | "--opt-mstg=" `isPrefixOf` arg =
           go (opts {itoOptPasses = Just (splitOpt (drop (length "--opt-mstg=") arg))}) paths rest
@@ -190,6 +212,10 @@ parseInTreeFlags = go defaultInTreeOptions []
       | otherwise = go opts (arg : paths) rest
     need1 _ [] _ = Left "missing argument to flag"
     need1 _ (val : more) k = k val more
+    finish opts paths
+      | itoReuseAbi opts && itoRegenCodegen opts =
+          Left "cannot combine --reuse-abi with --regen-codegen"
+      | otherwise = Right (opts, paths)
     splitOpt [] = []
     splitOpt txt =
       let (field, rest) = break (== ',') txt
@@ -207,6 +233,9 @@ inTreeFlagTable =
   , ("-dmstg-lint", "fail closed on lint violations (default)")
   , ("-fno-mstg-lint", "skip the pre/post-pass lint boundary")
   , ("--opt-mstg[=PASSES]", "select the MstgOpt pass pipeline")
+  , ("--rts-abi=bridge|production", "JVM runtime ABI (default: bridge)")
+  , ("--reuse-abi", "reuse cached codegen entries on CAS hit")
+  , ("--regen-codegen", "force re-emission and refresh cached entries")
   , ("-x mstg|bmstg", "MSTG input language override")
   , ("-- aliases --", "backwards-compatible spellings")
   , ("-ddump-jstg", "spelling of -ddump-mstg")
@@ -424,8 +453,11 @@ inTreeObjectName path = stripSrc (takeFileName path) ++ ".mstg"
 -- modules as @<base>.dump-mstg@; @-ddump-mstg-core@ carries the
 -- post-optimization modules as @<base>.dump-mstg-core@. Dumps land in
 -- @--mstg-out DIR@ when it is set, otherwise in the caller workdir.
+-- Under @--reuse-abi@ byte-identical files already on disk are reused
+-- (the write is skipped); the returned counts say how many were
+-- emitted versus reused.
 writeInTreeOutputs
-  :: InTreeOptions -> FilePath -> [(FilePath, MstgModule, MstgModule)] -> IO (Either String ())
+  :: InTreeOptions -> FilePath -> [(FilePath, MstgModule, MstgModule)] -> IO (Either String ReuseReport)
 writeInTreeOutputs opts workdir mods = do
   let outDir = case itoMstgOut opts of
         Just dir -> dir
@@ -437,22 +469,29 @@ writeInTreeOutputs opts workdir mods = do
       results <- mapM (writeOne outDir) mods
       pure (case [err | Left err <- results] of
         (err : _) -> Left err
-        [] -> Right ())
+        [] -> Right (foldl add emptyReuseReport [rep | Right rep <- results]))
   where
+    add (ReuseReport e1 r1) (ReuseReport e2 r2) = ReuseReport (e1 + e2) (r1 + r2)
     writeOne outDir (name, pre, post) = do
       let base = inTreeObjectName name
           wantOut = itoMstgOut opts /= Nothing
           wantPre = itoDumpMstg opts
           wantPost = itoDumpMstgCore opts
-      r1 <- if wantOut then writeBytes (outDir </> base) (freezeText post) else pure (Right ())
-      r2 <- if wantPre then writeBytes (outDir </> base ++ ".dump-mstg") (freezeText pre) else pure (Right ())
-      r3 <- if wantPost then writeBytes (outDir </> base ++ ".dump-mstg-core") (freezeText post) else pure (Right ())
-      pure (r1 >> r2 >> r3)
-    writeBytes path bytes = do
-      res <- try (BS.writeFile path bytes) :: IO (Either SomeException ())
+          reuse = itoReuseAbi opts
+      r1 <- if wantOut then writeCounted reuse (outDir </> base) (freezeText post) else pure (Right emptyReuseReport)
+      r2 <- if wantPre then writeCounted reuse (outDir </> base ++ ".dump-mstg") (freezeText pre) else pure (Right emptyReuseReport)
+      r3 <- if wantPost then writeCounted reuse (outDir </> base ++ ".dump-mstg-core") (freezeText post) else pure (Right emptyReuseReport)
+      pure (add3 r1 r2 r3)
+    add3 (Right a) (Right b) (Right c) = Right (add (add a b) c)
+    add3 (Left err) _ _ = Left err
+    add3 _ (Left err) _ = Left err
+    add3 _ _ (Left err) = Left err
+    writeCounted reuse path bytes = do
+      res <- writeBytesReuse reuse path bytes
       pure (case res of
-        Left ex -> Left ("cannot write " ++ path ++ ": " ++ show ex)
-        Right () -> Right ())
+        Left err -> Left err
+        Right True -> Right (ReuseReport 1 0)
+        Right False -> Right (ReuseReport 0 1))
 
 -- ---------------------------------------------------------------------------
 -- Link: per-target artifacts through UnifiedMultiTargetLink
@@ -463,7 +502,11 @@ writeInTreeOutputs opts workdir mods = do
 linkInTreeTargets
   :: InTreeOptions -> LinkOptions -> [LinkTarget] -> [MstgModule] -> Either String [LinkArtifact]
 linkInTreeTargets opts linkOpts targets mods = do
-  prepared <- case prepareForLink linkOpts mods of
+  _ <- case (itoReuseAbi opts, itoRegenCodegen opts) of
+    (True, True) -> Left "link: cannot combine --reuse-abi with --regen-codegen"
+    _ -> Right ()
+  let boundOpts = linkOpts {loRtsAbi = itoRtsAbi opts}
+  prepared <- case prepareForLink boundOpts mods of
     Left err -> Left ("link: " ++ err)
     Right mm -> Right mm
   linked <- case itoOptPasses opts of
@@ -471,7 +514,7 @@ linkInTreeTargets opts linkOpts targets mods = do
     _ -> case applyLinkOpt prepared of
       Left err -> Left ("mstg-opt: " ++ err)
       Right m -> Right m
-  case linkModules linkOpts targets [linked] of
+  case linkModules boundOpts targets [linked] of
     Left err -> Left ("link: " ++ err)
     Right [] -> Left "link: no artifacts emitted"
     Right arts -> Right arts

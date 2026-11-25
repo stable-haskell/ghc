@@ -6979,8 +6979,8 @@ check-artifact-abi: ## Build and run the layered ArtifactABI stamp & cross-compi
 	  -o "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check"; \
 	timeout -k 5 90 "$(BUILD_ROOT)/native-cli/bin/artifact-abi-check" +RTS -M512m -RTS
 
-.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover
-.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover
+.PHONY: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
+.NOTPARALLEL: check-direct-image-writer check-clr-driver check-mstg-ir check-resumable-irs check-llvm-proto check-decl-scc-frontend check-clr-aot check-flag-sprawl check-arm32-ncg check-got-info-table check-llvm-phase-b-build check-mstg-backend-bridge check-mstg-phase0-cutover check-mstg-canonical-rts
 check-direct-image-writer: ## Build and run the pure-Haskell Direct Native Mach-O/ELF/PE-COFF Image Writer + Post-TNTC GOT check suite (569 checks + 9 live empty-env Mach-O/dlopen programs)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/direct-image-writer-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
@@ -7143,6 +7143,24 @@ check-mstg-backend-bridge: ## Build and run the MSTG 3.0 Phase 0 207-boot envelo
 	  -outputdir "$(BUILD_ROOT)/native-cli/mstg-bridge-obj" \
 	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check"; \
 	timeout -k 10 360 "$(BUILD_ROOT)/native-cli/bin/mstg-bridge-check" +RTS -N4 -M6144m -RTS --java "$(JAVA_HOME)/bin/java" --javap "$(JAVA_HOME)/bin/javap"
+
+check-mstg-canonical-rts: ## Build and run the MSTG 3.0 canonical ghcjvm.rts.* in-tree consolidation suite (Track H Slice 1: production ABI, unified driver, live RTS execution)
+	@mkdir -p "$(BUILD_ROOT)/native-cli/canonical-rts-obj" "$(BUILD_ROOT)/native-cli/canonical-drv-obj" "$(BUILD_ROOT)/native-cli/bin"
+	@set -eu; \
+	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
+	  -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
+	  -main-is Main native-hs/unified-mstg-driver/UnifiedMstgDriverMain.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-drv-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical"; \
+	timeout -k 10 600 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+	  -package base -package bytestring -package containers -package directory -package filepath -package process -package unix -package ghc -package ghc-boot \
+	  -inative-hs/mstg-backend-bridge -inative-hs/mstg-ir -inative-hs/unified-mstg-driver -inative-hs/classfile-writer -inative-hs/cil-writer -inative-hs/clr-driver -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-input -inative-hs/jstg-cas -inative-hs/declscc-multitarget -inative-hs/decl-scc-frontend -inative-hs/image-writer -inative-hs/got-info-table -inative-hs/x86_64-codegen -inative-hs/riscv64-codegen -inative-hs/stg-to-mstg -inative-hs/wasmgc-writer -inative-hs/host-vm-ffi -inative-hs/cli-help -inative-hs/pure-th -inative-hs/bcov2 \
+	  -main-is Main native-hs/mstg-backend-bridge/MstgCanonicalRtsCheck.hs \
+	  -outputdir "$(BUILD_ROOT)/native-cli/canonical-rts-obj" \
+	  -o "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check"; \
+	RTS_CLASSES="$${RTS_CLASSES:-$(BUILD_ROOT)/jvm/rts}"; \
+	timeout -k 10 1200 "$(BUILD_ROOT)/native-cli/bin/mstg-canonical-rts-check" +RTS -N4 -M6144m -RTS --cli "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-canonical" --rts-classes "$$RTS_CLASSES" --native-ghc "$(PINNED_GHC)" --java "$(JAVA_HOME)/bin/java" --javap "$(JAVA_HOME)/bin/javap"
 
 check-mstg-phase0-cutover: native-classfile-writer-check-build ## Build and run the MSTG 3.0 Phase 0 unified driver cutover suite (1,782 assertions, zero java/python compile-time calls)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/phase0-cutover-obj" "$(BUILD_ROOT)/native-cli/bin"

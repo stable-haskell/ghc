@@ -41,6 +41,8 @@ import Data.Word (Word8)
 import CilDllWriter (writeRuntimeConfig)
 import CodeAtom (ArchABI (..), linkReachable)
 import DeclSccTargets (cilModule, wasmGcModule)
+import JvmProductionLower (lowerProductionModule, prodClasses, productionJar)
+import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi)
 import MachOWriter (emitMachOWithGot)
 import MstgAst
 import MstgCasHasher (hashRaw, hashToHex)
@@ -113,19 +115,23 @@ parseLinkTarget name =
 -- ---------------------------------------------------------------------------
 
 -- | Link options: uniform entry binder, the per-target 'MstgOpt' switch,
--- and the output stem used for artifact and sidecar file names.
+-- the JVM runtime ABI, and the output stem used for artifact and
+-- sidecar file names.
 data LinkOptions = LinkOptions
   { loEntry :: String
   , loOptMstg :: Bool
   , loOutStem :: String
+  , loRtsAbi :: RtsAbi
   } deriving (Eq, Show)
 
--- | Defaults: @main@ entry, 6-pass 'MstgOpt' on, @a@ stem.
+-- | Defaults: @main@ entry, 6-pass 'MstgOpt' on, @a@ stem, and the
+-- legacy bridge JVM ABI (production via @--rts-abi=production@).
 defaultLinkOptions :: LinkOptions
 defaultLinkOptions = LinkOptions
   { loEntry = "main"
   , loOptMstg = True
   , loOutStem = "a"
+  , loRtsAbi = defaultRtsAbi
   }
 
 -- | One emitted target object plus its sidecars. The CIL leg carries the
@@ -243,11 +249,20 @@ emitLinkTarget opts target mm = do
   optimized <- optForTarget opts target mm
   let fileName = artifactFileName opts target
   case target of
-    LinkJvmJar -> do
-      prog <- mstgToJvmProgram optimized bound []
-      jar <- jvmAssembleJar prog
-      bytes <- checkMagic "jvm-jar" [0x50, 0x4B, 0x03, 0x04] jar
-      Right (LinkArtifact target fileName bytes [])
+    LinkJvmJar -> case loRtsAbi opts of
+      RtsAbiBridge -> do
+        prog <- mstgToJvmProgram optimized bound []
+        jar <- jvmAssembleJar prog
+        bytes <- checkMagic "jvm-jar" [0x50, 0x4B, 0x03, 0x04] jar
+        Right (LinkArtifact target fileName bytes [])
+      RtsAbiProduction -> do
+        prog <- lowerProductionModule optimized bound
+        _ <- case assertNoBridgeRt (prodClasses prog) of
+          Left why -> Left ("jvm-jar: " ++ why)
+          Right () -> Right ()
+        jar <- productionJar prog
+        bytes <- checkMagic "jvm-jar" [0x50, 0x4B, 0x03, 0x04] jar
+        Right (LinkArtifact target fileName bytes [])
     LinkCilDll -> do
       dll <- mstgToDll (cilModule optimized)
       bytes <- checkMagic "cil-dll" [0x4D, 0x5A] dll
