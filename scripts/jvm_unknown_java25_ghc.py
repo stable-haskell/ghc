@@ -46,9 +46,13 @@ is lazy.
 Documented subset (v1): exactly one existing ``.hs`` file, plus ``-c`` /
 ``-fno-link`` (compile only: no ``:Main.main`` entry, no Main-pruning,
 no fat-JAR packaging) and ``-v`` / ``--verbose`` (progress chatter;
-the driver is quiet by default like ``ghc``). Module and entry shape
-are decided by the pinned frontend and the recorded entry, never by
-header sniffing; anything else fails closed with exit 2.
+the driver is quiet by default like ``ghc``). GHC-namespaced
+single-token flags (``-d`` / ``-f`` / ``-W`` / ``-X``, e.g. the
+upstream ``TEST_HC_OPTS`` diagnostic/lint baseline) pass through
+verbatim to the pinned frontend, which validates them loudly.
+Module and entry shape are decided by the pinned frontend and the
+recorded entry, never by header sniffing; anything else fails
+closed with exit 2.
 
 Exit status: 0 success; 1 frontend failed; 2 usage/unsupported option/
 missing resource; 3 validator refused; 4 compiler failed; 5 assembly

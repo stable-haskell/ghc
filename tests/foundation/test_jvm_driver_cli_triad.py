@@ -24,6 +24,7 @@ diagnostic exit) with zero ``Uncaught exception`` / ``HasCallStack``
 / wrapper-framing text -- never a crash, never a faked PASS.
 """
 
+import argparse
 import contextlib
 import importlib.util
 import io
@@ -632,6 +633,176 @@ class CompileOnlyRefDocSeamTest(unittest.TestCase):
             combined = proc.stdout + proc.stderr
             for marker in ("Uncaught exception", "HasCallStack"):
                 self.assertNotIn(marker, combined, marker)
+
+
+def _load_wrapper():
+    spec = importlib.util.spec_from_file_location("jvm_unknown_java25_ghc",
+                                                  SCRIPTS / "jvm_unknown_java25_ghc.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class BaselineFlagsForwardingTest(unittest.TestCase):
+    """INV-QUAL-007 ``+`` / ``-`` / regression triad for the upstream
+    ``TEST_HC_OPTS`` baseline forwarding (WO-PIXEL-STDERR-FLAGS).
+
+    The ``jvm-temurin`` matrix row passes 10 upstream diagnostic/lint
+    flags; every lane must accept and forward them verbatim to the
+    pinned frontend (which validates them loudly), never reject them
+    as unknown options.
+
+    Regression: each baseline flag (and all 10 at once) parses past
+    ``executable_command`` to tool discovery (never
+    ``unrecognized arguments``); the Java ``SourceDriver`` CLI accepts
+    every one through its GHC-namespaced rule; the thin wrapper passes
+    them through verbatim.
+
+    Positive (+): valid combinations (``-c``/``-O0`` plus baseline
+    plus extra ``-X``/``-W`` test flags) parse, and
+    ``executable_frontend_argv`` places the extras verbatim after the
+    opt level (empty extras keep the legacy argv byte-identical).
+
+    Negative (-): unknown non-GHC-namespaced options (``--frobnicate``,
+    ``-Zbogus``, ``--make``) still fail closed with exit 2.
+    """
+
+    BASELINE = [
+        "-fshow-warning-groups",
+        "-fno-diagnostics-show-caret",
+        "-fprint-error-index-links=never",
+        "-fdiagnostics-color=never",
+        "-fno-warn-missed-specialisations",
+        "-fno-dump-with-ways",
+        "-Werror=compat",
+        "-dno-debug-output",
+        "-dcore-lint",
+        "-dstg-lint",
+    ]
+
+    def _call(self, tmp, argv, ghc_jvm_home="/nonexistent-home"):
+        with mock.patch.dict(os.environ, {"GHC_JVM_HOME": ghc_jvm_home}):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                try:
+                    rc = ghc_jvm.executable_command(argv)
+                except SystemExit as e:
+                    rc = e.code
+        return rc, out.getvalue(), err.getvalue()
+
+    def _hs(self, tmp, name="Foo.hs", text="module Foo where\nx = 1\n"):
+        return _write(Path(tmp) / name, text)
+
+    def test_regression_each_baseline_flag_parses(self):
+        # Regression: the exact WO-PIXEL-STDERR-FLAGS shape -- before
+        # the fix argparse died on every -f/-W/-d flag with
+        # "unrecognized arguments" (exit 2). Now each flag parses and
+        # the call reaches tool discovery instead.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._hs(tmp)
+            for flag in self.BASELINE:
+                with self.subTest(flag=flag):
+                    rc, out, err = self._call(tmp, ["-c", flag, str(src)])
+                    self.assertEqual(rc, 2)
+                    self.assertNotIn("unrecognized arguments", err)
+                    self.assertIn("is missing", err)
+
+    def test_regression_all_baseline_flags_at_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._hs(tmp)
+            rc, out, err = self._call(tmp, ["-c", "-O0", *self.BASELINE,
+                                           str(src)])
+            self.assertEqual(rc, 2)
+            self.assertNotIn("unrecognized arguments", err)
+            self.assertIn("is missing", err)
+
+    def test_regression_java_driver_accepts_every_baseline_flag(self):
+        # Regression (source idiom, always runs): the Java lane's
+        # GHC-namespaced rule must cover every baseline flag, or the
+        # matrix row goes red with "unknown option" at the Java CLI.
+        text = (REPO / "jvm" / "compiler" / "src" / "ghcjvm"
+                / "compiler" / "SourceDriver.java").read_text(
+                    encoding="utf-8")
+        for prefix in ("-d", "-f", "-W", "-X"):
+            self.assertIn('arg.startsWith("%s")' % prefix, text, prefix)
+        for flag in self.BASELINE:
+            self.assertTrue(flag.startswith(("-d", "-f", "-W", "-X")),
+                            flag)
+
+    def test_regression_wrapper_forwards_baseline_verbatim(self):
+        # Regression: the thin wrapper passes the full rest vector
+        # (baseline included) to the shared operation untouched.
+        mod = _load_wrapper()
+        seen = {}
+
+        class FakeShared:
+            def executable_command(self, rest):
+                seen["rest"] = list(rest)
+                return 0
+
+        argv = ["-c", "-O0", *self.BASELINE, "Foo.hs", "-o", "Foo.jar"]
+        with mock.patch.object(mod, "find_shared",
+                               return_value=Path("/x")), \
+                mock.patch.object(mod, "load_shared",
+                                  return_value=FakeShared()):
+            rc = mod.main(argv)
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen["rest"], argv)
+
+    def test_positive_combinations_parse_and_forward_in_order(self):
+        # Positive (+): valid combinations of -c/-O0, the baseline,
+        # and extra per-test -X/-W flags parse, and the frontend argv
+        # carries them verbatim right after the opt level.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._hs(tmp)
+            argv = ["-c", "-O0", *self.BASELINE, "-XBlockArguments",
+                    "-Wunused-binds", str(src)]
+            rc, out, err = self._call(tmp, argv)
+            self.assertEqual(rc, 2)
+            self.assertNotIn("unrecognized arguments", err)
+        args = argparse.Namespace(
+            opt="-O0", verbose=False,
+            extra_frontend_args=[*self.BASELINE, "-XBlockArguments"])
+        tools = {"frontend": Path("/fe/ghc-jvm-frontend")}
+        src_p, tmp_p = Path("/w/Foo.hs"), Path("/w/tmp")
+        argv = ghc_jvm.executable_frontend_argv(args, tools, src_p, tmp_p)
+        self.assertEqual(argv[:3],
+                         ["/fe/ghc-jvm-frontend", "--jstg-out", "/w/tmp/jstg"])
+        self.assertEqual(argv[3], "-O0")
+        self.assertEqual(argv[4:4 + len(self.BASELINE)], self.BASELINE)
+        self.assertEqual(argv[4 + len(self.BASELINE)], "-XBlockArguments")
+        self.assertIn("-no-link", argv)
+        self.assertLess(argv.index("-XBlockArguments"), argv.index("-no-link"))
+        self.assertEqual(argv[-3:], ["-i/w", "/w/Foo.hs", "-v0"])
+
+    def test_positive_empty_extras_keep_legacy_argv(self):
+        # Positive (+) boundary: with no extras the frontend argv is
+        # byte-identical to the historical shape (forwarding adds no
+        # chatter of its own).
+        args = argparse.Namespace(opt="-O1", verbose=False)
+        tools = {"frontend": Path("/fe/ghc-jvm-frontend")}
+        argv = ghc_jvm.executable_frontend_argv(
+            args, tools, Path("/w/Foo.hs"), Path("/w/tmp"))
+        self.assertEqual(argv, ["/fe/ghc-jvm-frontend", "--jstg-out",
+                                "/w/tmp/jstg", "-O1", "-no-link",
+                                "-outputdir", "/w/tmp/ghc", "-i/w",
+                                "/w/Foo.hs", "-v0"])
+
+    def test_negative_unknown_options_still_refused(self):
+        # Negative (-): non-GHC-namespaced options are not
+        # passthrough -- they fail closed with exit 2, never reach
+        # the frontend, and never ride the extra-args lane.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self._hs(tmp)
+            for argv in (["--frobnicate", str(src)],
+                         ["-c", "-Zbogus", str(src)],
+                         ["-c", "--make", str(src)],
+                         ["-c", "--target", str(src)]):
+                with self.subTest(argv=argv):
+                    rc, out, err = self._call(tmp, argv)
+                    self.assertEqual(rc, 2)
+                    self.assertIn("unrecognized arguments", err)
 
 
 if __name__ == "__main__":

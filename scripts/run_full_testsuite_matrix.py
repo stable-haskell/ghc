@@ -153,6 +153,33 @@ NATIVE_BASELINE_FLAGS = [
     "-v0",
 ]
 
+# Baseline GHC diagnostic/lint flags for JVM-wrapper targets
+# (``jvm-unknown-java25-ghc`` and siblings), mirroring the same upstream
+# ``testsuite/mk/test.mk`` TEST_HC_OPTS the native baseline above
+# carries. These are stderr-golden relevant: without
+# ``-fno-diagnostics-show-caret`` and ``-fprint-error-index-links=never``
+# GHC >= 9.8 emits source carets and hyperlink footers (plus the
+# ``(in -Wdefault)`` group suffix from ``-fshow-warning-groups``) that
+# upstream ``.stderr`` goldens omit. Only flags the wrapper driver
+# forwards verbatim to the pinned frontend belong here: GHC-namespaced
+# single tokens (``-f``/``-W``/``-d``) the driver passes through and GHC
+# validates. Driver-rejected shapes (``--make``, ``--target``/``--way``)
+# and native-only packaging flags (``-no-user-package-db``,
+# ``-rtsopts``, ``-v0``, ``-dcmm-lint``) stay out per INV-TEST-003 --
+# normalizers are not weakened to absorb the difference.
+JVM_BASELINE_FLAGS = [
+    "-fshow-warning-groups",
+    "-fno-diagnostics-show-caret",
+    "-fprint-error-index-links=never",
+    "-fdiagnostics-color=never",
+    "-fno-warn-missed-specialisations",
+    "-fno-dump-with-ways",
+    "-Werror=compat",
+    "-dno-debug-output",
+    "-dcore-lint",
+    "-dstg-lint",
+]
+
 # Runners whose action is compilation only, success expected.
 COMPILE_OK = {"compile", "multimod_compile", "multi_compile", "compile_and_link",
               "compile-only", "compile_artifact"}
@@ -854,7 +881,7 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                 return argv
             entry = top_source() or primary_source()
             argv = ([args.compiler] + JVM_WRAPPER_OPT_FLAGS.get(way, [])
-                    + hc_extra + [entry.name])
+                    + JVM_BASELINE_FLAGS + hc_extra + [entry.name])
             if link:
                 argv += ["-o", prog_name]
             else:

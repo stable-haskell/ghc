@@ -967,6 +967,29 @@ def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[s
     return 0
 
 
+def executable_frontend_argv(args: argparse.Namespace, tools: dict[str, Path],
+                             src: Path, tmp: Path) -> list[str]:
+    """Frontend argv for the executable pipeline.
+
+    The pinned frontend runs with ``--jstg-out``, the bare opt level,
+    ``-no-link``, a fresh owned ``-outputdir``, ``-i`` over the source's
+    own directory, and the resolved source path. Caller-supplied
+    GHC-namespaced flags (``extra_frontend_args``: ``-d``/``-f``/``-W``/
+    ``-X`` single tokens, e.g. the upstream ``TEST_HC_OPTS`` diagnostic
+    baseline) travel verbatim right after the opt level -- the frontend
+    (GHC) validates them loudly. An empty list keeps the argv
+    byte-identical to the plain form above (and ``-v0`` still gates the
+    ``[i of n] Compiling`` progress chatter unless verbose).
+    """
+    fe_argv = [str(tools["frontend"]), "--jstg-out", str(tmp / "jstg"),
+               args.opt, *getattr(args, "extra_frontend_args", []),
+               "-no-link", "-outputdir", str(tmp / "ghc"),
+               "-i" + str(src.parent), str(src)]
+    if not bool(getattr(args, "verbose", False)):
+        fe_argv += ["-v0"]
+    return fe_argv
+
+
 def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs: list[Path], exe: str) -> int:
     out = Path(args.output).resolve()
     # Default-off phase timings (stderr only; the stdout contract stays
@@ -1008,13 +1031,11 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # is never copied-and-flattened; sibling imports resolve in place.
         vprint(f"Compiling {src.name}")
         mark("frontend")
-        fe_argv = [str(tools["frontend"]), "--jstg-out", str(jstg), args.opt, "-no-link",
-                   "-outputdir", str(tmp / "ghc"), "-i" + str(src.parent), str(src)]
-        if not verbose:
-            # Quiet by default like ghc -c: the frontend's [i of n]
-            # Compiling progress stays silent; warnings and errors still
-            # print (they are diagnostics, not progress).
-            fe_argv += ["-v0"]
+        # Quiet by default like ghc -c: the frontend's [i of n]
+        # Compiling progress stays silent; warnings and errors still
+        # print (they are diagnostics, not progress). GHC-namespaced
+        # extras (upstream TEST_HC_OPTS baseline) ride along verbatim.
+        fe_argv = executable_frontend_argv(args, tools, src, tmp)
         # Verbatim: the frontend's exact stdout/stderr reach the caller
         # unframed, and its exit status is the driver's (zero wrapper
         # framing: no "failed: frontend exited N" / "--- stderr ---").
@@ -1202,7 +1223,28 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
                         help="compiler-resolved target method for --plan-lowering "
                         "(re-verified at code generation; never a guessed name)")
     parser.add_argument("--version", action="store_true")
-    a = parser.parse_args(rest)
+    a, unknown = parser.parse_known_args(rest)
+    # GHC-namespaced single-token flags (-d, -f, -W, -X) are not
+    # driver options: they travel verbatim to the frontend (which
+    # is GHC and validates them loudly). This is how the upstream
+    # TEST_HC_OPTS diagnostic/lint baseline (-fshow-warning-groups,
+    # -fno-diagnostics-show-caret, -fprint-error-index-links=never,
+    # -fdiagnostics-color=never, -fno-warn-missed-specialisations,
+    # -fno-dump-with-ways, -Werror=compat, -dno-debug-output,
+    # -dcore-lint, -dstg-lint) reaches the frontend through this
+    # driver. Anything else unknown stays a usage error, exactly as
+    # before (exit 2, "unrecognized arguments").
+    extra_frontend: list[str] = []
+    for tok in unknown:
+        if tok.startswith(("-d", "-f", "-W", "-X")):
+            extra_frontend.append(tok)
+        elif tok.startswith("-"):
+            parser.error(f"unrecognized arguments: {tok}")
+        else:
+            print(f"{prog}: only one source file is supported, got: {tok}",
+                  file=sys.stderr)
+            return 2
+    a.extra_frontend_args = extra_frontend
     if a.version:
         print(f"{DEMO_VERSION}; java: {java()}")
         return 0

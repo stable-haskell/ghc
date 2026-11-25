@@ -425,5 +425,114 @@ class MalformedInputNegativeTest(unittest.TestCase):
             self.assertIn("SPAWN_FAILED", rec["detail"])
 
 
+class JvmBaselineFlagsTriadTest(unittest.TestCase):
+    """INV-QUAL-007 ``+`` / ``-`` / regression triad for the JVM
+    ``TEST_HC_OPTS`` baseline (WO-PIXEL-STDERR-FLAGS).
+
+    Regression: every ``jvm-temurin`` compile carries the 10 upstream
+    diagnostic/lint flags. Before the fix the JVM branch passed no
+    baseline at all, so GHC >= 9.8 emitted source carets,
+    ``(in -Wdefault)`` group suffixes and error-index footers that
+    upstream ``.stderr`` goldens omit (the darwin-3
+    ``FAIL:STDERR_MISMATCH`` shape).
+
+    Positive (+): the baseline composes with way opt flags, catalog
+    ``hc`` extras, and the link lane. Negative (-): the baseline
+    itself is fail-closed -- single-token GHC-namespaced flags only,
+    never driver-rejected shapes -- and the strict wrapper proves no
+    ``--target``/``--way``/``--make`` leaks back in.
+    """
+
+    BASELINE = [
+        "-fshow-warning-groups",
+        "-fno-diagnostics-show-caret",
+        "-fprint-error-index-links=never",
+        "-fdiagnostics-color=never",
+        "-fno-warn-missed-specialisations",
+        "-fno-dump-with-ways",
+        "-Werror=compat",
+        "-dno-debug-output",
+        "-dcore-lint",
+        "-dstg-lint",
+    ]
+
+    def _run(self, tmp, way="normal", rtype="compile", hc=""):
+        src = _ghcsource_with(tmp, "s", ["A"])
+        log = str(Path(tmp) / "argv.log")
+        comp = _strict_wrapper(Path(tmp) / "wrapper", log)
+        catalog = _mini_catalog(["A"], rtype=rtype)
+        if hc:
+            catalog["tests"][0]["hc"] = hc
+        rec = runner.run_one(catalog["tests"][0],
+                             _args(tmp, comp, way=way, ghcsource=src),
+                             _out_dir(tmp))
+        return rec, _argv_entries(log)
+
+    def test_regression_jvm_argv_carries_full_baseline(self):
+        # Regression: the exact WO-PIXEL-STDERR-FLAGS repro -- the
+        # JVM row omitted every upstream diagnostic flag. Now all 10
+        # ride along with the way opt flag, and the compile still
+        # passes the strict (documented-subset-only) wrapper.
+        with tempfile.TemporaryDirectory() as tmp:
+            rec, argv = self._run(tmp, "normal")
+            self.assertEqual(rec["status"], "PASS", rec)
+            self.assertEqual(runner.JVM_BASELINE_FLAGS, self.BASELINE)
+            for flag in self.BASELINE:
+                self.assertIn(flag, argv, argv)
+            self.assertIn("-c", argv)
+            self.assertIn("-O0", argv)
+            self.assertIn("A.hs", argv)
+
+    def test_positive_baseline_composes_with_ways_hc_and_link(self):
+        # Positive (+): valid combinations keep the baseline and stay
+        # green -- optimized ways, extra per-test -X/-W flags, and the
+        # link lane (baseline plus -o, never -c).
+        for way, opt in (("optasm", "-O1"), ("O2", "-O1"),
+                         ("threaded1", "-O0")):
+            with self.subTest(way=way):
+                with tempfile.TemporaryDirectory() as tmp:
+                    rec, argv = self._run(tmp, way)
+                    self.assertEqual(rec["status"], "PASS", rec)
+                    for flag in self.BASELINE:
+                        self.assertIn(flag, argv, argv)
+                    self.assertIn(opt, argv)
+        with tempfile.TemporaryDirectory() as tmp:
+            rec, argv = self._run(tmp, "normal", hc="-XBlockArguments -Wunused-binds")
+            self.assertEqual(rec["status"], "PASS", rec)
+            for flag in self.BASELINE + ["-XBlockArguments", "-Wunused-binds"]:
+                self.assertIn(flag, argv, argv)
+        with tempfile.TemporaryDirectory() as tmp:
+            rec, argv = self._run(tmp, "normal", rtype="compile_and_run")
+            self.assertEqual(rec["status"], "PASS", rec)
+            for flag in self.BASELINE:
+                self.assertIn(flag, argv, argv)
+            self.assertIn("-o", argv)
+            self.assertNotIn("-c", argv)
+
+    def test_negative_baseline_is_fail_closed_shape(self):
+        # Negative (-): the baseline itself cannot smuggle a rejected
+        # shape into the driver -- every entry is a single
+        # GHC-namespaced token (-f/-W/-d), never a --long flag, never
+        # a driver-rejected or native-only flag. (-v0 and -dcmm-lint
+        # stay out: the wrapper driver has no -v0 spelling and -O0
+        # comes from the way opt flag.)
+        for flag in runner.JVM_BASELINE_FLAGS:
+            self.assertTrue(flag.startswith(("-f", "-W", "-d", "-X")),
+                            flag)
+            self.assertNotIn(" ", flag)
+            self.assertFalse(flag.startswith("--"), flag)
+        for rejected in ("--target", "--way", "--make", "-no-user-package-db",
+                         "-rtsopts", "-v0", "-dcmm-lint", "--prune-metadata"):
+            self.assertNotIn(rejected, runner.JVM_BASELINE_FLAGS)
+        # And the strict wrapper proves the composed argv still
+        # carries none of the bogus matrix/batch flags.
+        with tempfile.TemporaryDirectory() as tmp:
+            rec, argv = self._run(tmp, "normal")
+            self.assertEqual(rec["status"], "PASS", rec)
+            for bogus in ("--target", "--way", "--make",
+                          "jvm-temurin", "normal"):
+                self.assertNotIn(bogus, argv, argv)
+
+
 if __name__ == "__main__":
     unittest.main()
