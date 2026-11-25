@@ -5,12 +5,14 @@ Covers partial-Prelude detection (comments/strings/qualified forms never
 count), the ``lint:allow-partial`` pragma, baseline suppression, catch-all
 ``_ ->`` auditing with ``--strict-paths``, strict-flags auditing of
 ``.cabal``/``Makefile``, bidirectional ``Note [Title]`` cross-references,
-``--check``/``--report``/``--json`` behavior, and a live run against the
-current checkout.
+``--check``/``--report``/``--json`` behavior, the INV-QUAL-007 defect-fix
+``+`` / ``-`` / regression triad gate over real temporary git repos, and
+a live run against the current checkout.
 """
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -473,6 +475,328 @@ class LiveRepoTest(unittest.TestCase):
                 "## Note graph stats",
             ):
                 self.assertIn(section, text)
+
+
+TRIAD_FULL = (
+    "# regression repro for issue #42 (bug P0005-0007, INV-QUAL-007)\n"
+    "# positive: valid boundary corpus behavior (+)\n"
+    "# negative: reject corrupt invalid adversarial malformed race input (-)\n"
+)
+
+TRIAD_NO_REGRESSION = (
+    "# positive: valid boundary corpus behavior (+)\n"
+    "# negative: rejected corrupt adversarial malformed input (-)\n"
+)
+
+TRIAD_NO_POSITIVE = (
+    "# regression repro for issue #42 (bug P0005-0007, INV-QUAL-007)\n"
+    "# negative: rejected corrupt invalid adversarial malformed race (-)\n"
+)
+
+TRIAD_NO_NEGATIVE = (
+    "# regression repro for issue #42 (bug P0005-0007, INV-QUAL-007)\n"
+    "# positive: valid boundary corpus behavior (+)\n"
+)
+
+TRIAD_PROD = "public class Fix {}\n"
+
+
+def _triad_env(home):
+    env = dict(os.environ)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["HOME"] = str(home)
+    env["GIT_AUTHOR_NAME"] = "t"
+    env["GIT_AUTHOR_EMAIL"] = "t@t"
+    env["GIT_COMMITTER_NAME"] = "t"
+    env["GIT_COMMITTER_EMAIL"] = "t@t"
+    return env
+
+
+def _init_repo(root, env):
+    subprocess.run(["git", "init", "-q", str(root)], check=True, env=env,
+                   timeout=60)
+    subprocess.run(
+        ["git", "-C", str(root), "config", "user.email", "t@t"],
+        check=True, env=env, timeout=60,
+    )
+    subprocess.run(
+        ["git", "-C", str(root), "config", "user.name", "t"],
+        check=True, env=env, timeout=60,
+    )
+
+
+def _commit(repo, env, files, message):
+    for rel, content in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True,
+                   env=env, timeout=60)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", message],
+                   check=True, env=env, timeout=60)
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True, env=env, timeout=60,
+    )
+    return proc.stdout.strip()
+
+
+def _run_triad(repo, env, args):
+    cmd = [sys.executable, str(SCRIPTS / "lint_ghc_quality.py")] + args
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=120,
+                          cwd=str(repo), env=env)
+
+
+class TriadClassificationTest(unittest.TestCase):
+    def test_fix_subject_with_production_file_is_fix(self):
+        self.assertTrue(
+            lint.is_fix_commit("fix: repair emitter", ["jvm/Fix.java"])
+        )
+        self.assertTrue(
+            lint.is_fix_commit("bugfix: null guard", ["native-hs/X.hs"])
+        )
+        self.assertTrue(
+            lint.is_fix_commit("hotfix: crash loop", ["scripts/build.sh"])
+        )
+        self.assertTrue(
+            lint.is_fix_commit("perf(fix): slow path", ["jvm/Fix.java"])
+        )
+        self.assertTrue(
+            lint.is_fix_commit("remediate audit finding", ["jvm/Fix.java"])
+        )
+        self.assertTrue(
+            lint.is_fix_commit("audit fix for loader", ["scripts/x.py"])
+        )
+
+    def test_docs_feat_and_prose_pass_cleanly(self):
+        self.assertFalse(
+            lint.is_fix_commit("docs(api): update guide", ["docs/g.md"])
+        )
+        self.assertFalse(
+            lint.is_fix_commit("feat(parser): new syntax", ["jvm/Parser.java"])
+        )
+        self.assertFalse(
+            lint.is_fix_commit("fix: typo in guide", ["docs/guide.md"])
+        )
+        self.assertFalse(
+            lint.is_fix_commit("fix: docs refresh", ["README.md"])
+        )
+
+    def test_require_triad_forces_every_commit(self):
+        self.assertTrue(
+            lint.is_fix_commit(
+                "docs(api): update guide", ["docs/g.md"], require_triad=True
+            )
+        )
+
+    def test_invalid_does_not_count_as_valid(self):
+        legs = lint.check_triad_legs("reject invalid input")
+        self.assertTrue(legs["negative"])
+        self.assertFalse(legs["positive"])
+
+    def test_test_path_shapes(self):
+        self.assertTrue(lint.is_test_path("tests/anything.txt"))
+        self.assertTrue(lint.is_test_path("src/FooCheck.hs"))
+        self.assertTrue(lint.is_test_path("src/FooCheck.java"))
+        self.assertTrue(lint.is_test_path("src/FooTest.java"))
+        self.assertTrue(lint.is_test_path("tests/test_x.py"))
+        self.assertFalse(lint.is_test_path("jvm/Fix.java"))
+        self.assertFalse(lint.is_test_path("tests_notes.md"))
+
+
+@unittest.skipUnless(shutil.which("git"), "git not available")
+class FixTriadGateTest(unittest.TestCase):
+    def _repo(self, tmp):
+        repo = Path(tmp)
+        env = _triad_env(repo)
+        _init_repo(repo, env)
+        return repo, env
+
+    def test_complete_triad_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            sha = _commit(
+                repo, env,
+                {"jvm/Fix.java": TRIAD_PROD,
+                 "tests/test_fix.py": TRIAD_FULL},
+                "fix: repair emitter crash",
+            )
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(sha, proc.stdout)
+            self.assertIn("PASS", proc.stdout)
+
+    def test_missing_regression_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            sha = _commit(
+                repo, env,
+                {"jvm/Fix.java": TRIAD_PROD,
+                 "tests/test_fix.py": TRIAD_NO_REGRESSION},
+                "fix: repair emitter crash",
+            )
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn(sha, proc.stdout)
+            self.assertIn("regression", proc.stdout)
+
+    def test_missing_positive_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            sha = _commit(
+                repo, env,
+                {"jvm/Fix.java": TRIAD_PROD,
+                 "tests/test_fix.py": TRIAD_NO_POSITIVE},
+                "fix: repair emitter crash",
+            )
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn(sha, proc.stdout)
+            self.assertIn("positive", proc.stdout)
+
+    def test_missing_negative_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            sha = _commit(
+                repo, env,
+                {"jvm/Fix.java": TRIAD_PROD,
+                 "tests/test_fix.py": TRIAD_NO_NEGATIVE},
+                "fix: repair emitter crash",
+            )
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn(sha, proc.stdout)
+            self.assertIn("negative", proc.stdout)
+
+    def test_fix_touching_zero_tests_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            sha = _commit(
+                repo, env, {"jvm/Fix.java": TRIAD_PROD},
+                "fix: repair emitter crash",
+            )
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn(sha, proc.stdout)
+            for leg in ("regression", "positive", "negative"):
+                self.assertIn(leg, proc.stdout)
+
+    def test_pure_docs_commit_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            _commit(repo, env, {"docs/guide.md": "words\n"},
+                    "docs(api): update guide")
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_pure_feat_commit_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            _commit(repo, env, {"jvm/Parser.java": "public class P {}\n"},
+                    "feat(parser): new syntax")
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_range_checks_every_fix_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            base = _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            good = _commit(
+                repo, env,
+                {"jvm/A.java": TRIAD_PROD, "tests/test_a.py": TRIAD_FULL},
+                "fix: first defect",
+            )
+            bad = _commit(
+                repo, env,
+                {"jvm/B.java": TRIAD_PROD,
+                 "tests/test_b.py": TRIAD_NO_NEGATIVE},
+                "fix: second defect",
+            )
+            proc = _run_triad(
+                repo, env, ["--check-fix-triad", "%s..HEAD" % base])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn(bad, proc.stdout)
+            self.assertIn("negative", proc.stdout)
+            proc = _run_triad(
+                repo, env, ["--check-fix-triad", "%s..%s" % (base, good)])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_json_output_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            sha = _commit(
+                repo, env,
+                {"jvm/Fix.java": TRIAD_PROD,
+                 "tests/test_fix.py": TRIAD_NO_REGRESSION},
+                "fix: repair emitter crash",
+            )
+            payload = repo / "triad.json"
+            proc = _run_triad(
+                repo, env,
+                ["--check-fix-triad", "HEAD", "--json", str(payload)],
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            data = json.loads(payload.read_text(encoding="utf-8"))
+            self.assertEqual(data["mode"], "fix-triad")
+            self.assertFalse(data["ok"])
+            self.assertEqual(len(data["commits"]), 1)
+            entry = data["commits"][0]
+            self.assertEqual(entry["sha"], sha)
+            self.assertEqual(entry["commit"], sha)
+            self.assertEqual(entry["missing"], ["regression"])
+            self.assertFalse(entry["passed"])
+            self.assertEqual(data["failures"][0]["sha"], sha)
+
+    def test_staged_changes_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            (repo / "jvm" / "Fix.java").parent.mkdir(parents=True,
+                                                     exist_ok=True)
+            (repo / "jvm" / "Fix.java").write_text(
+                TRIAD_PROD, encoding="utf-8")
+            (repo / "tests" / "test_fix.py").parent.mkdir(parents=True,
+                                                          exist_ok=True)
+            (repo / "tests" / "test_fix.py").write_text(
+                TRIAD_FULL, encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True,
+                           env=env, timeout=60)
+            proc = _run_triad(repo, env, ["--check-fix-triad", "--staged"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            subprocess.run(
+                ["git", "-C", str(repo), "commit", "-qm", "feat: baseline"],
+                check=True, env=env, timeout=60,
+            )
+            with (repo / "jvm" / "Fix.java").open("a",
+                                                  encoding="utf-8") as handle:
+                handle.write("// tweak\n")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True,
+                           env=env, timeout=60)
+            proc = _run_triad(repo, env, ["--check-fix-triad", "--staged"])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            for leg in ("regression", "positive", "negative"):
+                self.assertIn(leg, proc.stdout)
+
+    def test_require_triad_flags_docs_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._repo(tmp)
+            _commit(repo, env, {"README.md": "hi\n"}, "feat: initial")
+            _commit(repo, env, {"docs/guide.md": "words\n"},
+                    "docs(api): update guide")
+            proc = _run_triad(repo, env, ["--check-fix-triad", "HEAD"])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            proc = _run_triad(
+                repo, env,
+                ["--check-fix-triad", "HEAD", "--require-triad"])
+            self.assertEqual(proc.returncode, 1, proc.stdout)
 
 
 if __name__ == "__main__":

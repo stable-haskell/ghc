@@ -30,6 +30,13 @@ Exit status is 0 unless ``--check`` is given and an in-scope violation
 exists. ``--report``/``--json`` always write their artifacts; the exit
 status is still decided by ``--check`` alone, so report generation on a
 dirty tree exits 0.
+
+5. ``INV-QUAL-007`` defect-fix test-triad gate (``--check-fix-triad REV``,
+   ``--staged``, ``--require-triad``): a defect-fix/remediation commit
+   touching production sources under ``jvm/``, ``native-hs/`` or
+   ``scripts/`` must add tests covering all three triad legs
+   (regression, positive ``+``, negative ``-``). The gate exits non-zero
+   naming the exact commit SHA and the missing leg(s).
 """
 
 from __future__ import annotations
@@ -483,6 +490,376 @@ def files_since(root, ref):
     return changed
 
 
+# ---------------------------------------------------------------------------
+# INV-QUAL-007: mandatory + / - / regression test triad for defect fixes.
+# ---------------------------------------------------------------------------
+
+TRIAD_PROD_PREFIXES = ("jvm/", "native-hs/", "scripts/")
+
+_TRIAD_DOC_SUFFIXES = (".md", ".markdown", ".rst", ".txt")
+
+_REGRESSION_RES = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"regression",
+        r"repro",
+        r"P\d+-\d+",
+        r"bug",
+        r"issue",
+        r"INV-QUAL-007",
+    )
+)
+# NOTE: "valid" uses a lookbehind so the negative marker "invalid" never
+# counts as positive evidence.
+_POSITIVE_RES = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"positive",
+        r"(?<!in)valid",
+        r"boundary",
+        r"corpus",
+        r"\(\+\)",
+    )
+)
+_NEGATIVE_RES = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"negative",
+        r"reject",
+        r"refus",
+        r"corrupt",
+        r"invalid",
+        r"adversarial",
+        r"malformed",
+        r"race",
+        r"\(-\)",
+    )
+)
+
+TRIAD_LEGS = ("regression", "positive", "negative")
+
+
+class TriadGitError(RuntimeError):
+    """Raised when the triad gate cannot resolve its git inputs."""
+
+
+def is_test_path(path):
+    """True when a repo-relative path is an in-scope triad test file."""
+    if path.startswith("tests/"):
+        return True
+    base = path.rsplit("/", 1)[-1]
+    return (
+        base.endswith("Check.hs")
+        or base.endswith("Check.java")
+        or base.endswith("Test.java")
+        or (base.startswith("test_") and base.endswith(".py"))
+    )
+
+
+def is_triad_production_path(path):
+    """True for non-doc production sources under the triad prefixes."""
+    if not path.startswith(TRIAD_PROD_PREFIXES):
+        return False
+    lowered = path.lower()
+    if lowered.endswith(_TRIAD_DOC_SUFFIXES):
+        return False
+    if lowered.startswith("docs/") or "/docs/" in lowered:
+        return False
+    return True
+
+
+def subject_requests_fix(subject):
+    """True when a commit subject reads as a defect-fix/remediation."""
+    text = subject.strip().lower()
+    if (
+        text.startswith("fix")
+        or text.startswith("bugfix")
+        or text.startswith("hotfix")
+        or text.startswith("perf(fix")
+    ):
+        return True
+    if "remediat" in text:
+        return True
+    return "audit" in text and "fix" in text
+
+
+def is_fix_commit(subject, files, require_triad=False):
+    """Classify whether a commit must satisfy the test triad.
+
+    Without ``require_triad`` a commit is a defect-fix commit when its
+    subject reads as a fix/remediation AND it touches non-doc production
+    sources. With ``require_triad`` every commit is in scope.
+    """
+    if require_triad:
+        return True
+    if not subject_requests_fix(subject):
+        return False
+    return any(is_triad_production_path(item) for item in files)
+
+
+def check_triad_legs(added_text):
+    """Map each triad leg to whether ``added_text`` shows evidence of it."""
+    return {
+        "regression": any(item.search(added_text) for item in _REGRESSION_RES),
+        "positive": any(item.search(added_text) for item in _POSITIVE_RES),
+        "negative": any(item.search(added_text) for item in _NEGATIVE_RES),
+    }
+
+
+def _run_git(repo, *args, timeout=60):
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo)] + list(args),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TriadGitError("git %s failed: %s" % (" ".join(args), exc))
+    return proc
+
+
+def git_toplevel(start):
+    """Return the enclosing git work-tree root, or None outside git."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(start),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    root = proc.stdout.strip()
+    return Path(root) if root else None
+
+
+def resolve_triad_shas(repo, rev):
+    """Resolve ``rev`` (single SHA/HEAD or ``A..B`` range) to commit SHAs."""
+    if ".." in rev:
+        proc = _run_git(repo, "rev-list", "--reverse", "--topo-order", rev)
+        if proc.returncode != 0:
+            raise TriadGitError(
+                "cannot resolve range %r: %s" % (rev, proc.stderr.strip())
+            )
+        return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    proc = _run_git(repo, "rev-parse", "--verify", "%s^{commit}" % rev)
+    if proc.returncode != 0:
+        raise TriadGitError(
+            "cannot resolve commit %r: %s" % (rev, proc.stderr.strip())
+        )
+    return [proc.stdout.strip()]
+
+
+def commit_subject(repo, sha):
+    """Return the subject line of ``sha``."""
+    proc = _run_git(repo, "log", "--format=%s", "-n", "1", sha)
+    if proc.returncode != 0:
+        raise TriadGitError(
+            "cannot read subject of %r: %s" % (sha, proc.stderr.strip())
+        )
+    return proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""
+
+
+def commit_files(repo, sha):
+    """Return repo-relative paths touched by ``sha`` (incl. root commits)."""
+    proc = _run_git(
+        repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha
+    )
+    if proc.returncode != 0:
+        raise TriadGitError(
+            "cannot list files of %r: %s" % (sha, proc.stderr.strip())
+        )
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def staged_files(repo):
+    """Return repo-relative paths with staged changes."""
+    proc = _run_git(repo, "diff", "--cached", "--name-only")
+    if proc.returncode != 0:
+        raise TriadGitError("cannot list staged files: %s" % proc.stderr.strip())
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def _added_test_text(diff_text):
+    """Extract added test lines and test files from a unified diff."""
+    current_is_test = False
+    chunks = []
+    test_files = set()
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            path = line[4:].strip()
+            if path.startswith("b/"):
+                path = path[2:]
+            current_is_test = is_test_path(path) and path != "/dev/null"
+            if current_is_test:
+                test_files.add(path)
+        elif line.startswith("+") and not line.startswith("+++"):
+            if current_is_test:
+                chunks.append(line[1:])
+    return "\n".join(chunks), sorted(test_files)
+
+
+def commit_test_added(repo, sha):
+    """Return (added-test-text, test-files) for commit ``sha``."""
+    proc = _run_git(
+        repo, "show", sha, "--format=", "--unified=0", "--no-ext-diff", "--no-color"
+    )
+    if proc.returncode != 0:
+        raise TriadGitError(
+            "cannot read diff of %r: %s" % (sha, proc.stderr.strip())
+        )
+    return _added_test_text(proc.stdout)
+
+
+def staged_test_added(repo):
+    """Return (added-test-text, test-files) for staged changes."""
+    proc = _run_git(
+        repo, "diff", "--cached", "--unified=0", "--no-ext-diff", "--no-color"
+    )
+    if proc.returncode != 0:
+        raise TriadGitError("cannot read staged diff: %s" % proc.stderr.strip())
+    return _added_test_text(proc.stdout)
+
+
+def check_one_commit_triad(repo, sha, subject, files, added_text, test_files,
+                           require_triad=False):
+    """Evaluate one commit; return its triad result dict."""
+    required = is_fix_commit(subject, files, require_triad=require_triad)
+    if not required:
+        return {
+            "sha": sha,
+            "commit": sha,
+            "subject": subject,
+            "is_fix": False,
+            "required": False,
+            "test_files": list(test_files),
+            "legs": {"regression": False, "positive": False, "negative": False},
+            "missing": [],
+            "passed": True,
+        }
+    legs = check_triad_legs(added_text)
+    missing = [leg for leg in TRIAD_LEGS if not legs[leg]]
+    return {
+        "sha": sha,
+        "commit": sha,
+        "subject": subject,
+        "is_fix": True,
+        "required": True,
+        "test_files": list(test_files),
+        "legs": dict(legs),
+        "missing": missing,
+        "passed": not missing,
+    }
+
+
+def check_fix_triad(repo, rev="HEAD", staged=False, require_triad=False):
+    """Evaluate every in-scope commit; return a list of result dicts."""
+    repo = Path(repo)
+    if staged:
+        # Staged changes carry no commit subject, so production touches
+        # are treated as in-scope defect-fix material by default.
+        subject = "(staged changes)"
+        files = staged_files(repo)
+        added_text, test_files = staged_test_added(repo)
+        forced = require_triad or any(
+            is_triad_production_path(item) for item in files
+        )
+        return [
+            check_one_commit_triad(
+                repo,
+                "STAGED",
+                subject,
+                files,
+                added_text,
+                test_files,
+                require_triad=forced,
+            )
+        ]
+    results = []
+    for sha in resolve_triad_shas(repo, rev):
+        subject = commit_subject(repo, sha)
+        files = commit_files(repo, sha)
+        added_text, test_files = commit_test_added(repo, sha)
+        results.append(
+            check_one_commit_triad(
+                repo,
+                sha,
+                subject,
+                files,
+                added_text,
+                test_files,
+                require_triad=require_triad,
+            )
+        )
+    return results
+
+
+def render_triad_text(results):
+    """Render human-readable triad gate diagnostics."""
+    lines = []
+    for item in results:
+        if not item["required"]:
+            lines.append(
+                "fix-triad SKIP %s %s (not a defect-fix commit)"
+                % (item["sha"], item["subject"])
+            )
+        elif item["passed"]:
+            lines.append(
+                "fix-triad PASS %s %s "
+                "(regression+positive+negative triad complete)"
+                % (item["sha"], item["subject"])
+            )
+        else:
+            lines.append(
+                "fix-triad FAIL %s %s missing leg(s): %s"
+                % (item["sha"], item["subject"], ", ".join(item["missing"]))
+            )
+    checked = sum(1 for item in results if item["required"])
+    failed = sum(
+        1 for item in results if item["required"] and not item["passed"]
+    )
+    lines.append(
+        "fix-triad: %d defect-fix commit(s) checked, %d passed, %d failed"
+        % (checked, checked - failed, failed)
+    )
+    return "\n".join(lines)
+
+
+def triad_payload(results, rev="HEAD", staged=False, require_triad=False):
+    """Build the machine-readable triad gate payload."""
+    failures = [item for item in results if item["required"] and not item["passed"]]
+    return {
+        "mode": "fix-triad",
+        "rev": rev,
+        "staged": bool(staged),
+        "require_triad": bool(require_triad),
+        "ok": not failures,
+        "failures": [
+            {"sha": item["sha"], "subject": item["subject"],
+             "missing": list(item["missing"])}
+            for item in failures
+        ],
+        "commits": [
+            {
+                "sha": item["sha"],
+                "commit": item["sha"],
+                "subject": item["subject"],
+                "is_fix": item["is_fix"],
+                "required": item["required"],
+                "test_files": list(item["test_files"]),
+                "legs": dict(item["legs"]),
+                "missing": list(item["missing"]),
+                "passed": item["passed"],
+            }
+            for item in results
+        ],
+    }
+
+
 def load_baseline(path):
     """Load baseline suppressions; return list of entry dicts."""
     try:
@@ -766,7 +1143,71 @@ def main(argv=None):
         default=None,
         help="write full findings JSON to <path>",
     )
+    parser.add_argument(
+        "--check-fix-triad",
+        nargs="?",
+        const="HEAD",
+        default=None,
+        metavar="REV",
+        help=(
+            "enforce the INV-QUAL-007 + / - / regression triad on REV "
+            "(single commit SHA, range A..B, or HEAD)"
+        ),
+    )
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="enforce the INV-QUAL-007 triad on staged changes",
+    )
+    parser.add_argument(
+        "--require-triad",
+        action="store_true",
+        help="require the triad of every in-scope commit, not just fixes",
+    )
     args = parser.parse_args(argv)
+
+    if args.check_fix_triad is not None or args.staged:
+        repo = git_toplevel(Path.cwd())
+        if repo is None:
+            print("fix-triad: error: not inside a git repository",
+                  file=sys.stderr)
+            return 2
+        rev = (
+            args.check_fix_triad
+            if args.check_fix_triad is not None
+            else "HEAD"
+        )
+        try:
+            results = check_fix_triad(
+                repo,
+                rev,
+                staged=args.staged,
+                require_triad=args.require_triad,
+            )
+        except TriadGitError as exc:
+            print("fix-triad: error: %s" % exc, file=sys.stderr)
+            return 2
+        print(render_triad_text(results))
+        if args.json:
+            out = Path(args.json)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with open(out, "w", encoding="utf-8") as handle:
+                json.dump(
+                    triad_payload(
+                        results,
+                        rev=rev,
+                        staged=args.staged,
+                        require_triad=args.require_triad,
+                    ),
+                    handle,
+                    indent=2,
+                    sort_keys=True,
+                )
+                handle.write("\n")
+        failed = any(
+            item["required"] and not item["passed"] for item in results
+        )
+        return 1 if failed else 0
 
     baseline = load_baseline(args.baseline) if args.baseline else []
     roots = [Path(p) for p in args.paths]
