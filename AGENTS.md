@@ -168,6 +168,7 @@ create a new goal, approval packet or orchestration layer for a routine slice.
 - **INV-TEST-001:** Native GHC differential oracles, protected expected results, compatibility thresholds, and release claims cannot be edited by the implementation slice they evaluate.
 - **INV-TEST-002:** Facts, inferences, hypotheses, decisions, target-defined behavior, and verified outcomes are labeled distinctly.
 - **INV-TEST-003:** No test, oracle, threshold, normalizer, or compatibility classification is weakened after observing a failure merely to make a gate pass.
+- **INV-TEST-004 (Cryptographic Same-Source `.hs` Provenance & Zero Hand-Coded Benchmark Kernels):** Every performance ratio `(target / native)` ingested into `perf-history.json` or rendered on `PERF-DASHBOARD.md` MUST compile the **exact same canonical `.hs` source files** (`benchmarks/suite/**` or upstream `nofib/**`, verified by SHA-256) through both native `ghc` and the target compiler's real `.hs -> StgToMstg -> MstgOpt -> Target` pipeline, run with identical CLI arguments and byte-identical stdout, and pass a seeded-input canary proving real compilation rather than prebaked outputs. Hand-emitted target AST/IR/bytecode benchmark corpora (e.g., `WasmGcLiveWasiEmitter`, `LlvmPhaseBExpandedCorpus*`, `ClrLiveKernelsTier*`) and custom "adapted" native `.hs` denominators are strictly prohibited from head-to-head dashboard claims and must be mechanically refused by `ingest_wave_results.py` / `render_perf_dashboard.py`.
 
 ### Upstreamable GHC craftsmanship and quality
 
