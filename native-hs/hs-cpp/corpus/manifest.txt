@@ -1,0 +1,23 @@
+# hs-cpp corpus manifest: <kind> <relpath> [-- <clang/native args>...]
+# kind is `parity` (POSITIVE+ valid boundary/corpus case: outputs must be
+# byte-for-byte identical) or `neg` (NEGATIVE- malformed/adversarial
+# refusal case: both sides must fail, output bytes are not compared).
+# Args use clang spelling (-D, -U, -I) and apply to both sides.
+parity basic.hs
+parity minver.hs -- -DMIN_VERSION_base(maj,min,pl)=((maj)*1000000+(min)*1000+(pl))
+parity quotes.hs
+parity spacing.hs
+parity ifexpr.hs
+parity include.hs -- -I include
+parity predefined.hs
+neg neg-unterminated-if.hs
+neg neg-divzero-if.hs
+neg neg-modzero-if.hs
+neg neg-cycle.hs
+neg neg-missing-include.hs
+neg neg-arity.hs
+neg neg-bad-directive.hs
+neg neg-float-if.hs
+neg neg-else-noif.hs
+neg neg-error-directive.hs
+neg neg-unterminated-comment.hs

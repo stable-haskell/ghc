@@ -1,0 +1,56 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the in-process Haskell CPP stage (P4).
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns \
+--     -Wincomplete-record-updates -Widentities \
+--     -Wredundant-constraints -Wmissing-export-lists \
+--     --make HsCppCheck.hs -o HsCppCheck
+cabal-version:      2.4
+name:               hs-cpp
+version:            0.1.0.0
+synopsis:           In-process Haskell CPP and literate-Haskell unlitter
+description:
+  In-process Haskell CPP stage (@NativeHsCpp@, a faithful reimplementation
+  of @clang -E -undef -traditional -x c@ for Haskell sources), literate
+  Haskell unlittering (@NativeUnlit@), and the transitive include-SHA-256
+  cache key (@HsCppCacheKey@).  @HsCppCheck@ is the external third-party
+  verifier: differential byte-for-byte parity against real @clang@ plus
+  the regression \/ valid-boundary-corpus POSITIVE+ \/ malformed
+  NEGATIVE- refusal triad.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:          Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror -Wcompat
+                    -Wincomplete-uni-patterns -Wincomplete-record-updates
+                    -Widentities -Wredundant-constraints
+                    -Wmissing-export-lists
+  default-language: Haskell2010
+
+library
+  import:           warnings
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , directory
+    , time
+  exposed-modules:
+      NativeHsCpp
+    , NativeUnlit
+    , HsCppCacheKey
+
+executable HsCppCheck
+  import:           warnings
+  hs-source-dirs:   .
+  main-is:          HsCppCheck.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , directory
+    , filepath
+    , process
+    , time
+    , hs-cpp
