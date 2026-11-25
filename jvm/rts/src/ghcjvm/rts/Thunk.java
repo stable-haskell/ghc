@@ -104,7 +104,7 @@ import java.util.List;
  */
 public sealed class Thunk implements Blocker
     permits Thunk.R1, Thunk.R2, Thunk.W1, Thunk.W1R1, Thunk.N,
-        Thunk.SingleEntry, Thunk.Selector {
+        Thunk.ThunkW1, Thunk.SingleEntry, Thunk.Selector {
   public static final int UNEVALUATED = 0;
   public static final int BLACKHOLE = 1;
   public static final int INDIRECTION = 2;
@@ -213,6 +213,17 @@ public sealed class Thunk implements Blocker
   private static Object unwrapWhnfDeep(Object value) {
     Object v = value;
     while (v instanceof Thunk t) {
+      // Wave 41B: an evaluated ThunkW1 carries its scalar in a primitive
+      // field behind the W1_EVALUATED marker, not a Con. Publish the
+      // memoized canonical box so an outer thunk never observes the marker.
+      // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+      if (t instanceof ThunkW1 w1) {
+        Object b = w1.boxedIfEvaluated();
+        if (b == null) {
+          return v;
+        }
+        return b;
+      }
       Object raw = slotAcquireOf(t);
       if (raw == UNEVAL_SENTINEL || raw instanceof Fiber || raw instanceof ContendedBlackhole) {
         return v;
@@ -1764,6 +1775,317 @@ public sealed class Thunk implements Blocker
   }
 
   // ------------------------------------------------------------------
+  // Wave 41B: unboxed primitive-result thunks (TODO.md Wave 41 Phase 1).
+  // ------------------------------------------------------------------
+
+  /**
+   * Unboxed primitive-result thunk: a 100% general-purpose {@link Thunk}
+   * specialization for statically scalar-returning thunks ({@code Int#},
+   * {@code Word#}, {@code Char#}, {@code Double#}, {@code Float#} bit
+   * patterns packed into one primitive {@code long}).
+   *
+   * <p>Note [ThunkW1 Unboxed Scalar Result and JMM Ordering]
+   *
+   * <p>The single-word multiplexed slot stays the single source of truth:
+   * {@code UNEVAL_SENTINEL} is {@link #UNEVALUATED}, a {@link Fiber} or
+   * {@link ContendedBlackhole} is {@link #BLACKHOLE}, and the evaluated
+   * state is the slot holding the private {@link #W1_EVALUATED} singleton
+   * with the result in the plain {@link #w1Val} field. Reusing the slot
+   * keeps state and payload atomically one reference (never torn, R3F-4)
+   * and every inherited L1-L6 path (claim CAS, waiter park/wake,
+   * {@code <<loop>>} self-detection, owner-death revert) works unchanged.
+   *
+   * <p>Update ordering: {@code w1Val} is stored plain BEFORE the marker
+   * store (See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering]).
+   * The multi-cap marker store is {@code setRelease},
+   * which carries the plain word to any reader whose acquire-load sees
+   * the marker (JLS 17.4 release/acquire transitivity). The
+   * single-carrier lane stores both plain while {@link
+   * RtsSwitchPoints#isSingleCarrierFast} holds, matching the base-class
+   * zero-CAS lane: the guard includes the carrier-thread identity, so a
+   * foreign thread always falls back to CAS. Readers load the slot with
+   * {@link #slotAcquire} and read {@code w1Val} only after observing the
+   * marker, so the word is never torn and never stale.
+   *
+   * <p>Zero allocation on the update path: {@link #updateW1} creates no
+   * objects (the marker is a process-global singleton, waiter drains reuse
+   * the base-class locked path). Polymorphic readers ({@link #enter},
+   * {@link #payload}) box lazily through one memoized canonical box built
+   * with {@link #boxInfo}, so lifted consumers observe a stable
+   * {@code Con.W1}. A second {@code updateW1}, a non-scalar publish, or a
+   * read before evaluation fails closed with {@link IllegalStateException}.
+   */
+  public static final class ThunkW1 extends Thunk {
+    /**
+     * Evaluated-state marker. Internal sentinel, never exposed as a value:
+     * every generic reader ({@link #enter}, {@link #payload}, {@link
+     * #unwrapWhnfOrNull}) boxes through the owning thunk instead.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    private static final Object W1_EVALUATED = new Object();
+
+    /** Canonical lifted box constructor, e.g. the {@code Int#} box info. */
+    private final Info boxInfo;
+    /**
+     * Unboxed 64-bit result. Plain field; release/acquire-piggybacked on
+     * the slot marker store/load (see the class Note).
+     */
+    private long w1Val;
+    /**
+     * Memoized canonical box. Written once under {@link RtsLock#LOCK},
+     * read volatile; competing boxers converge under the lock.
+     */
+    private volatile Object w1Box;
+
+    /** Dynamic scalar thunk with an empty captured environment. */
+    public ThunkW1(Info info, Info boxInfo) {
+      this(info, boxInfo, false);
+    }
+
+    ThunkW1(Info info, Info boxInfo, boolean caf) {
+      super(info, caf);
+      this.boxInfo = checkedBoxInfo(boxInfo);
+    }
+
+    /** Dynamic scalar thunk with the given captured environment. */
+    public ThunkW1(Info info, long[] words, Object[] refs, Info boxInfo) {
+      this(info, words, refs, boxInfo, false);
+    }
+
+    ThunkW1(Info info, long[] words, Object[] refs, Info boxInfo, boolean caf) {
+      super(info, words, refs, caf);
+      this.boxInfo = checkedBoxInfo(boxInfo);
+    }
+
+    private static Info checkedBoxInfo(Info boxInfo) {
+      if (boxInfo == null) {
+        throw new IllegalArgumentException("ThunkW1 requires a box Info");
+      }
+      if (boxInfo.kind != Abi.CONSTRUCTOR) {
+        throw new IllegalArgumentException(
+            "ThunkW1 box Info must be a constructor, got kind " + boxInfo.kind);
+      }
+      return boxInfo;
+    }
+
+    /** Dynamic scalar thunk with an empty captured environment. */
+    public static ThunkW1 ofW1(Info info, Info boxInfo) {
+      return new ThunkW1(info, boxInfo, false);
+    }
+
+    /** Dynamic scalar thunk with the given captured environment. */
+    public static ThunkW1 ofW1(Info info, long[] words, Object[] refs, Info boxInfo) {
+      return new ThunkW1(info, words, refs, boxInfo, false);
+    }
+
+    /** Static-origin (CAF) scalar thunk cell, empty environment. */
+    public static ThunkW1 cafW1(Info info, Info boxInfo) {
+      return new ThunkW1(info, boxInfo, true);
+    }
+
+    /** Static-origin (CAF) scalar thunk cell with the given environment. */
+    public static ThunkW1 cafW1(Info info, long[] words, Object[] refs, Info boxInfo) {
+      return new ThunkW1(info, words, refs, boxInfo, true);
+    }
+
+    /**
+     * True exactly when this thunk holds an evaluated scalar (single
+     * acquire). See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    public boolean isW1Evaluated() {
+      return slotAcquire() == W1_EVALUATED;
+    }
+
+    /**
+     * The unboxed result. Fails closed with {@link IllegalStateException}
+     * unless evaluated: there is no sentinel word (every {@code long} is a
+     * valid scalar), so an unready read throws instead of guessing.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    public long readW1IfEvaluated() {
+      if (slotAcquire() != W1_EVALUATED) {
+        throw new IllegalStateException("ThunkW1 read before evaluation");
+      }
+      return w1Val;
+    }
+
+    /**
+     * Memoized canonical box for polymorphic readers. The first boxer
+     * allocates once under {@link RtsLock#LOCK}; every later reader shares
+     * the same instance. Package-private for the slot-walking helpers.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    Con.W1 boxedW1() {
+      Object b = w1Box;
+      if (b == null) {
+        synchronized (RtsLock.LOCK) {
+          b = w1Box;
+          if (b == null) {
+            b = new Con.W1(boxInfo, w1Val);
+            w1Box = b;
+          }
+        }
+      }
+      return (Con.W1) b;
+    }
+
+    /**
+     * The canonical box when evaluated, else null. Used by {@link
+     * #unwrapWhnfDeep} so an outer thunk never observes the marker.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    Object boxedIfEvaluated() {
+      return slotAcquire() == W1_EVALUATED ? boxedW1() : null;
+    }
+
+    /**
+     * Unboxed entry for scalar consumers: an evaluated thunk deposits the
+     * word in {@code f.w[0]} and returns {@link Abi#RETURN} with zero
+     * allocation; otherwise this is the exact inherited protocol (claim
+     * and run the body on {@link #UNEVALUATED}, park on a black hole,
+     * share or raise a published suspension/raise exactly like {@link
+     * #enter}). {@code f.r[0]} is untouched on the fast path.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    public int evalW1(Fiber f) {
+      Object cur = slotAcquire();
+      if (cur == W1_EVALUATED) {
+        f.w[0] = w1Val;
+        return Abi.RETURN;
+      }
+      if (cur == UNEVAL_SENTINEL) {
+        return claimUnevaluated(f);
+      }
+      if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
+        return parkWaiter(f);
+      }
+      return super.enter(f);
+    }
+
+    /**
+     * Complete this thunk with the unboxed scalar {@code v}. The caller
+     * must own the blackhole claim; anything else (unevaluated, already
+     * evaluated, raised) fails closed with {@link IllegalStateException}.
+     *
+     * <p>Zero allocation and zero fresh reference edges: one plain
+     * {@code w1Val} store followed by the single marker store (plain on
+     * the single-carrier lane, {@code setRelease} otherwise), waiter
+     * drain/wake under {@link RtsLock#LOCK} exactly like the base-class
+     * slow publish, and the captured environment released for GC.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    public void updateW1(long v) {
+      if (RtsSwitchPoints.isSingleCarrierFast()) {
+        if (slotPlain() instanceof Fiber) {
+          w1Val = v;
+          // Plain store: identical to the base-class zero-CAS lane (a field
+          // store would not compile from this static nested subclass, so
+          // the plain VarHandle mode is used instead — same semantics).
+          STATE_OR_PAYLOAD.set(this, W1_EVALUATED);
+          clearEnv();
+          return;
+        }
+        slowUpdateW1(v);
+        return;
+      }
+      Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+      if (cur instanceof Fiber) {
+        w1Val = v;
+        if (STATE_OR_PAYLOAD.compareAndSet(this, cur, W1_EVALUATED)) {
+          clearEnv();
+          return;
+        }
+      }
+      slowUpdateW1(v);
+    }
+
+    /** Locked {@link #updateW1} slow path: contended publish or refusal. */
+    private void slowUpdateW1(long v) {
+      synchronized (RtsLock.LOCK) {
+        Object cur = STATE_OR_PAYLOAD.getAcquire(this);
+        if (cur == W1_EVALUATED) {
+          throw new IllegalStateException("updateW1 on evaluated ThunkW1");
+        }
+        if (!(cur instanceof Fiber) && !(cur instanceof ContendedBlackhole)) {
+          throw new IllegalStateException("updateW1 without a blackhole claim");
+        }
+        w1Val = v;
+        List<Waiter> ws = drainWaitersLocked();
+        STATE_OR_PAYLOAD.setRelease(this, W1_EVALUATED);
+        clearEnv();
+        if (ws != null) {
+          for (Waiter w : ws) {
+            postWake(w);
+          }
+        }
+      }
+    }
+
+    /**
+     * Polymorphic entry: an evaluated thunk returns the memoized canonical
+     * box in {@code f.r[0]} (ADR 0013 L1 sharing for lifted consumers);
+     * every other state runs the exact inherited machine. A concurrent
+     * {@link #updateW1} that lands between this read and the re-read inside
+     * {@code super.enter} is funneled through the marker-hardened {@link
+     * #enterIndirectee}, so the marker never escapes.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    @Override
+    public int enter(Fiber f) {
+      if (slotAcquire() == W1_EVALUATED) {
+        f.r[0] = boxedW1();
+        return Abi.RETURN;
+      }
+      return super.enter(f);
+    }
+
+    /**
+     * The evaluated value for generic observers: the memoized canonical
+     * box once evaluated, else the inherited (null) answer.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    @Override
+    public Object payload() {
+      if (slotAcquire() == W1_EVALUATED) {
+        return boxedW1();
+      }
+      return super.payload();
+    }
+
+    /**
+     * Update-frame completion for scalar bodies. A {@code Con.W1} result
+     * completes unboxed through {@link #updateW1} (scalar bodies may either
+     * call {@code updateW1} directly and leave the canonical box in
+     * {@code r0}, or just return the box); an already-published thunk
+     * shares idempotently; {@link RaiseClosure} and {@link ApStack}
+     * completions keep the inherited semantics; anything else (including
+     * {@code null} or a non-scalar box) fails closed.
+     * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+     */
+    @Override
+    public void publish(Object value) {
+      Object cur = slotAcquire();
+      if (cur == W1_EVALUATED) {
+        if (value instanceof Con.W1 w && w.w0 != w1Val) {
+          throw new IllegalStateException("ThunkW1 double publish with a different word");
+        }
+        return;
+      }
+      if (value instanceof Con.W1 w) {
+        updateW1(w.w0);
+        return;
+      }
+      if (value instanceof RaiseClosure || value instanceof ApStack) {
+        super.publish(value);
+        return;
+      }
+      throw new IllegalStateException(
+          "ThunkW1 requires a scalar result, got "
+              + (value == null ? "null" : value.getClass().getName()));
+    }
+  }
+
+  // ------------------------------------------------------------------
   // Wave 22A (ISO-03 promotion): Selector graph shortening +
   // non-updating SingleEntry. Proven halves of the isolated experiment,
   // enabled by default, with -D kill switches (see the gates above).
@@ -3266,6 +3588,12 @@ public sealed class Thunk implements Blocker
     if (cur == UNEVAL_SENTINEL || cur instanceof Fiber || cur instanceof ContendedBlackhole) {
       return null;
     }
+    // Wave 41B: the W1_EVALUATED marker is an internal sentinel, never a
+    // value. Surface the memoized canonical box instead.
+    // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+    if (cur == ThunkW1.W1_EVALUATED && this instanceof ThunkW1 w1) {
+      return w1.boxedW1();
+    }
     return unboxPayload(cur);
   }
 
@@ -3569,7 +3897,7 @@ public sealed class Thunk implements Blocker
    * Drain parked waiters; caller must hold {@link RtsLock#LOCK}. Returns the
    * drained list, or null when no waiter can exist (uncontended slot).
    */
-  private List<Waiter> drainWaitersLocked() {
+    List<Waiter> drainWaitersLocked() {
     Object cur = stateOrPayload;
     if (cur instanceof ContendedBlackhole cb && cb.waiters != null && !cb.waiters.isEmpty()) {
       List<Waiter> ws = new ArrayList<>(cb.waiters);
@@ -3859,7 +4187,7 @@ public sealed class Thunk implements Blocker
    * still raises {@code <<loop>>} via {@link #parkWaiter}, and a published
    * value is shared via {@link #enterIndirectee}.
    */
-  private int claimUnevaluated(Fiber f) {
+    int claimUnevaluated(Fiber f) {
     // M1: enforce the causal space-leak limit BEFORE the blackhole claim
     // CAS. On abort no blackhole is ever published (ADR 0013 L3/L4: no
     // waiter can exist, no revert needed); the raise unwinds the enclosing
@@ -4706,7 +5034,7 @@ public sealed class Thunk implements Blocker
    * missed by the drain still observes the published state itself
    * (INV-RTS-004).
    */
-  private void postWake(Waiter w) {
+    void postWake(Waiter w) {
     if (!Thread.holdsLock(RtsLock.LOCK)) {
       throw new IllegalStateException("postWake requires RtsLock");
     }
@@ -4744,7 +5072,7 @@ public sealed class Thunk implements Blocker
    * {@link ReEnter} before park (RC-2). Entering your own black hole
    * raises {@code <<loop>>} instead of parking (LOW-1, BH-4).
    */
-  private int parkWaiter(Fiber f) {
+    int parkWaiter(Fiber f) {
     synchronized (RtsLock.LOCK) {
       Object cur = STATE_OR_PAYLOAD.getAcquire(this);
       if (cur != UNEVAL_SENTINEL
@@ -4838,6 +5166,14 @@ public sealed class Thunk implements Blocker
   }
 
   private int enterIndirectee(Fiber f, Object raw) {
+    // Wave 41B: a concurrent updateW1 may have published the W1_EVALUATED
+    // marker between a ThunkW1.enter read and this re-read. Box through the
+    // owning thunk instead of leaking the marker.
+    // See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
+    if (raw == ThunkW1.W1_EVALUATED && this instanceof ThunkW1 w1) {
+      f.r[0] = w1.boxedW1();
+      return Abi.RETURN;
+    }
     Object p = unboxPayload(raw);
     if (p instanceof RaiseClosure rc) {
       return f.raise(rc.exception());

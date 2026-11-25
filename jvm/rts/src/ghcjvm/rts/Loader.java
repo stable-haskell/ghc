@@ -111,6 +111,10 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/Thunk$SingleEntry$W1R2",
       "ghcjvm/rts/Thunk$SingleEntry$W2R1",
       "ghcjvm/rts/Thunk$SingleEntry$W2R2",
+      // Wave 41B: unboxed primitive-result thunk (guest code will enter it
+      // through Thunk factories/enter, but the shape is a named RTS type;
+      // pin it explicitly like Selector/SingleEntry above).
+      "ghcjvm/rts/Thunk$ThunkW1",
       "ghcjvm/rts/Pap",
       "ghcjvm/rts/Pap$C0",
       "ghcjvm/rts/Pap$R1",
