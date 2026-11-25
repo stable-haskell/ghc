@@ -1,0 +1,515 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE GHC2021 #-}
+-- | @StgToMstg@ Template Haskell splice-expansion hook.
+--
+-- This module is the single integration point between @PureTH@ (the
+-- hermetic, @IO@-free Template Haskell subset in @native-hs\/pure-th@)
+-- and the @.hs -> StgToMstg@ compilation pipeline (this directory).
+--
+-- For one Haskell source text the hook:
+--
+-- 1. detects whether the module needs splice expansion at all by
+--    scanning @{-# LANGUAGE ... #-}@ pragmas for @TemplateHaskell@ or
+--    @QuasiQuotes@ ('thNeededForSource');
+-- 2. builds the explicit reification environment from
+--    @-- \@pureth-decs <decs>@ lines ('parseDecs' \/ 'envFromDecs');
+-- 3. expands every @-- \@pureth-splice <unit>@ line by running the
+--    fail-closed impurity gate ('checkSpliceUnit'), evaluating pure
+--    integer splices in-process through 'evalSplice' (BCOv2 reference
+--    interpreter, fixed 64-bit semantics, deterministic fuel), and
+--    caching results keyed by @(splice_H_sem, env_H_sem)@ ('spliceKey');
+-- 4. runs macro directives (@-- \@pureth-derive makeLenses:Foo@,
+--    @deriveJSON:Foo@) and reification probes (@-- \@pureth-reify Foo@)
+--    purely through 'PureThDerive' \/ 'reify';
+-- 5. lowers every evaluated splice to its own 'MstgModule' via
+--    'buildSpliceModule', restamped to the fixture module and the
+--    policy target, and lint-checks it ('lintModule', fail closed).
+--
+-- Hermeticity: the hook never spawns a subprocess. There are no
+-- @iserv@ \/ @ghc-iserv@ round-trips and no target-VM invocations;
+-- under a poisoned @PATH@ every expansion still succeeds because
+-- evaluation stays inside 'BcoV2Interp'. The impurity gate fails
+-- closed on @runIO@ (and every other effect) unless 'tpAllowRunIO'
+-- explicitly waives @CatRunIO@; even then nothing executes @IO@:
+-- a waived @runIO@ payload still fails closed at lowering with
+-- 'UnsupportedExp', because the hermetic integer evaluator cannot run
+-- effects. Permission changes the failure kind (gate refusal becomes
+-- lowering refusal), never into execution.
+--
+-- Build-context constraint: this module must stay free of the GHC API
+-- (@GHC.*@). It lives in @native-hs\/stg-to-mstg@ but compiles inside
+-- the @pure-th@ @--make@ closure (@-i@ over @pure-th@, @bcov2@,
+-- @mstg-ir@, @jstg-ast@, @jstg-reader@, @jstg-cas@), exactly like the
+-- @PureThPipelineCheck@ binary that drives it.
+module StgToMstgThHook
+  ( ThPolicy (..)
+  , defaultThPolicy
+  , permissiveRunIOPolicy
+  , ThHookState (..)
+  , emptyThHookState
+  , ThHookError (..)
+  , renderThHookError
+  , EvaluatedSplice (..)
+  , ThHookModule (..)
+  , runThHookOnSource
+  , runThHookOnSources
+  , thNeededForSource
+  , hasTemplateHaskell
+  , hasQuasiQuotes
+  , moduleNameFromSource
+  , thHookStatsLine
+  ) where
+
+import Data.Char (isSpace)
+import Data.List (intercalate)
+import Data.Maybe (mapMaybe)
+import MstgAst (MstgModule (..))
+import MstgLint (LintError, lintModule)
+import PureThAst
+  ( Dec
+  , Exp
+  , Name
+  , mkNameQ
+  , renderDec
+  )
+import PureThBcoV2Eval
+  ( EvalConfig (..)
+  , SpliceError (..)
+  , SpliceResult (..)
+  , buildSpliceModule
+  , defaultEvalConfig
+  , evalSplice
+  , expandUnit
+  )
+import PureThCasCache
+  ( CasEntry (..)
+  , CasKey
+  , SpliceCache
+  , cacheInsert
+  , cacheLookup
+  , emptyCache
+  , spliceKey
+  )
+import PureThCrossTarget (spliceDecl)
+import PureThDerive (deriveJSON, makeLenses)
+import PureThImpurityGate
+  ( GateResult (..)
+  , ImpurityCategory (..)
+  , ImpurityDiagnosis (..)
+  , checkDecs
+  , checkSpliceUnit
+  , diagCategory
+  , renderDiagnosis
+  )
+import PureThParser (ParseError (..), SpliceUnit (..), parseDecs, parseSpliceUnit)
+import PureThReify (ReifyEnv, emptyReifyEnv, envFromDecs, reify)
+
+-- ---------------------------------------------------------------------------
+-- Policy and state
+-- ---------------------------------------------------------------------------
+
+-- | Hook policy: whether @CatRunIO@ gate refusals are waived, which
+-- target triple splice modules are stamped with, and how much
+-- deterministic BCOv2 fuel each splice evaluation may consume.
+data ThPolicy = ThPolicy
+  { tpAllowRunIO :: Bool
+  , tpTarget :: String
+  , tpFuel :: Int
+  } deriving (Eq, Show)
+
+-- | Default policy: fail closed on @runIO@, JVM target, generous fuel
+-- (mirrors 'defaultEvalConfig').
+defaultThPolicy :: ThPolicy
+defaultThPolicy = ThPolicy
+  { tpAllowRunIO = False
+  , tpTarget = "jvm-unknown-java25-ghc"
+  , tpFuel = 100000
+  }
+
+-- | Explicitly @runIO@-permissive policy. The static gate waives
+-- @CatRunIO@ only; evaluation stays hermetic (see module header).
+permissiveRunIOPolicy :: ThPolicy
+permissiveRunIOPolicy = defaultThPolicy { tpAllowRunIO = True }
+
+-- | Threaded hook state: the content-addressed splice cache plus
+-- counters proving reuse (hits) versus re-evaluation (evals).
+data ThHookState = ThHookState
+  { thsCache :: SpliceCache
+  , thsEvals :: Int
+  , thsHits :: Int
+  , thsWaivedRunIO :: Int
+  , thsModules :: Int
+  } deriving (Eq, Show)
+
+-- | Empty hook state: cold cache, zero counters.
+emptyThHookState :: ThHookState
+emptyThHookState = ThHookState
+  { thsCache = emptyCache
+  , thsEvals = 0
+  , thsHits = 0
+  , thsWaivedRunIO = 0
+  , thsModules = 0
+  }
+
+-- | One-line @evals\/hits\/waived\/modules@ summary for check output.
+thHookStatsLine :: ThHookState -> String
+thHookStatsLine st =
+  "evals=" ++ show (thsEvals st)
+    ++ " hits=" ++ show (thsHits st)
+    ++ " waivedRunIO=" ++ show (thsWaivedRunIO st)
+    ++ " modules=" ++ show (thsModules st)
+
+-- ---------------------------------------------------------------------------
+-- Errors and results
+-- ---------------------------------------------------------------------------
+
+-- | Hook failures (closed, deterministic, positioned where possible).
+data ThHookError
+  = ThParse String
+  | ThGate [ImpurityDiagnosis]
+  | ThEval SpliceError
+  | ThDerive String
+  | ThReify String
+  | ThLint [LintError]
+  deriving (Eq, Show)
+
+-- | Render a hook error for check diagnostics.
+renderThHookError :: ThHookError -> String
+renderThHookError e = case e of
+  ThParse msg -> "parse error: " ++ msg
+  ThGate ds -> "impurity gate refused: " ++ show (length ds) ++ " diagnostic(s): "
+    ++ unwords (map renderDiagnosis ds)
+  ThEval err -> "splice evaluation failed: " ++ show err
+  ThDerive msg -> "macro derivation failed: " ++ msg
+  ThReify msg -> "reification failed: " ++ msg
+  ThLint errs -> "MSTG lint failed: " ++ show (length errs) ++ " error(s): "
+    ++ unwords (map show errs)
+
+-- | One evaluated top-level splice occurrence.
+data EvaluatedSplice = EvaluatedSplice
+  { esLine :: Int
+  , esValue :: Integer
+  , esKey :: CasKey
+  , esCacheHit :: Bool
+  , esModule :: MstgModule
+  } deriving (Eq, Show)
+
+-- | Everything the hook derived from one Haskell source text.
+data ThHookModule = ThHookModule
+  { thmName :: String
+  , thmNeededHook :: Bool
+  , thmSplices :: [EvaluatedSplice]
+  , thmDecls :: [Dec]
+  , thmExpanded :: [(Int, String)]
+  , thmMstg :: [MstgModule]
+  } deriving (Eq, Show)
+
+-- ---------------------------------------------------------------------------
+-- Source detection
+-- ---------------------------------------------------------------------------
+
+-- | All @LANGUAGE@ extensions enabled by @{-# LANGUAGE ... #-}@ pragmas.
+languageExtensions :: String -> [String]
+languageExtensions src = concatMap pragmaExts (pragmaBodies src)
+  where
+    pragmaBodies s = case dropUntilPragma s of
+      Nothing -> []
+      Just rest -> case breakOnEnd rest of
+        Nothing -> []
+        Just (body, after) -> body : pragmaBodies after
+    dropUntilPragma s = case stripPrefix "{-#" s of
+      Just rest -> Just rest
+      Nothing -> case s of
+        [] -> Nothing
+        (_ : more) -> dropUntilPragma more
+    breakOnEnd s = case stripPrefix "#-}" s of
+      Just after -> Just ([], after)
+      Nothing -> case s of
+        [] -> Nothing
+        (c : more) -> case breakOnEnd more of
+          Nothing -> Nothing
+          Just (body, after) -> Just (c : body, after)
+    pragmaExts body = case words (map commaToSpace body) of
+      ("LANGUAGE" : exts) -> exts
+      _ -> []
+    commaToSpace ',' = ' '
+    commaToSpace c = c
+    stripPrefix [] ys = Just ys
+    stripPrefix _ [] = Nothing
+    stripPrefix (x : xs) (y : ys)
+      | x == y = stripPrefix xs ys
+      | otherwise = Nothing
+
+-- | True when the source enables @TemplateHaskell@.
+hasTemplateHaskell :: String -> Bool
+hasTemplateHaskell src = "TemplateHaskell" `elem` languageExtensions src
+
+-- | True when the source enables @QuasiQuotes@.
+hasQuasiQuotes :: String -> Bool
+hasQuasiQuotes src = "QuasiQuotes" `elem` languageExtensions src
+
+-- | True when the module needs splice expansion: either pragma present.
+thNeededForSource :: String -> Bool
+thNeededForSource src = hasTemplateHaskell src || hasQuasiQuotes src
+
+-- | The module name from a @module Name where@ header, or a fallback
+-- (usually the file basename) when the source has no header.
+moduleNameFromSource :: String -> String -> String
+moduleNameFromSource src fallback =
+  case mapMaybe moduleHeader (lines src) of
+    (name : _) -> name
+    [] -> fallback
+  where
+    moduleHeader line = case words line of
+      ("module" : name : _) -> Just (takeWhile (/= '(') name)
+      _ -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Directives
+-- ---------------------------------------------------------------------------
+
+-- | One machine-readable hook directive with its source line number
+-- (the occurrence position reported by gate diagnostics).
+data Directive
+  = DDecs Int String
+  | DSplice Int String
+  | DDerive Int String
+  | DReify Int String
+  deriving (Eq, Show)
+
+-- | Extract hook directives from Haskell comment lines:
+-- @-- \@pureth-decs \<decs\>@, @-- \@pureth-splice \<unit\>@,
+-- @-- \@pureth-derive makeLenses:Foo | deriveJSON:Foo@,
+-- @-- \@pureth-reify Foo@.
+extractDirectives :: String -> [Directive]
+extractDirectives src = mapMaybe parseLine (zip [1 ..] (lines src))
+  where
+    parseLine (n, line) = case commentBody line of
+      Just body -> case words body of
+        ("@pureth-decs" : rest) -> Just (DDecs n (unwords rest))
+        ("@pureth-splice" : rest) -> Just (DSplice n (unwords rest))
+        ("@pureth-derive" : rest) -> Just (DDerive n (unwords rest))
+        ("@pureth-reify" : rest) -> Just (DReify n (unwords rest))
+        _ -> Nothing
+      Nothing -> Nothing
+    commentBody line =
+      let stripped = dropWhile isSpace line
+      in case stripped of
+        ('-' : '-' : rest) -> Just (dropWhile isSpace rest)
+        _ -> Nothing
+
+-- | Parse a possibly module-qualified name in a directive payload.
+parseDirectiveName :: String -> Name
+parseDirectiveName raw =
+  let s = trim raw
+  in case break (== '.') (reverse s) of
+    (rb, []) -> mkNameQ Nothing (reverse rb)
+    (rb, _ : rm) -> mkNameQ (Just (reverse rm)) (reverse rb)
+  where
+    trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+-- ---------------------------------------------------------------------------
+-- Policy-aware gating
+-- ---------------------------------------------------------------------------
+
+-- | Run the static impurity gate under the policy: @CatRunIO@
+-- diagnoses are waived (and counted) only when 'tpAllowRunIO' holds.
+-- Every other category always fails closed.
+gateUnit :: ThPolicy -> (Int, Int) -> SpliceUnit -> (Either [ImpurityDiagnosis] (), Int)
+gateUnit pol ctx unit = case checkSpliceUnit ctx unit of
+  GateClean -> (Right (), 0)
+  GateRefused ds
+    | tpAllowRunIO pol ->
+        let waived = filter ((== CatRunIO) . diagCategory) ds
+            rest = filter ((/= CatRunIO) . diagCategory) ds
+        in (if null rest then Right () else Left rest, length waived)
+    | otherwise -> (Left ds, 0)
+
+-- | Gate derived\/quoted declarations under the same policy.
+gateDecs :: ThPolicy -> (Int, Int) -> [Dec] -> (Either [ImpurityDiagnosis] (), Int)
+gateDecs pol ctx ds = case checkDecs ctx ds of
+  GateClean -> (Right (), 0)
+  GateRefused diags
+    | tpAllowRunIO pol ->
+        let waived = filter ((== CatRunIO) . diagCategory) diags
+            rest = filter ((/= CatRunIO) . diagCategory) diags
+        in (if null rest then Right () else Left rest, length waived)
+    | otherwise -> (Left diags, 0)
+
+-- | Evaluation configuration for one occurrence site.
+evalConfigFor :: ThPolicy -> (Int, Int) -> EvalConfig
+evalConfigFor pol occ =
+  defaultEvalConfig { ecFuel = tpFuel pol, ecTarget = tpTarget pol, ecOccurrence = occ }
+
+-- | In @runIO@-permissive mode the static gate is waived but the
+-- hermetic evaluator still refuses effects: map a waiver-only
+-- 'GateRefusals' from the inner evaluator to a closed 'UnsupportedExp'
+-- so permission observably changes the failure kind (gate refusal
+-- becomes lowering refusal) without ever executing @IO@.
+mapPermittedErr :: ThPolicy -> Exp -> SpliceError -> ThHookError
+mapPermittedErr pol _ err = case (tpAllowRunIO pol, err) of
+  (True, GateRefusals ds)
+    | not (null ds) && all ((== CatRunIO) . diagCategory) ds ->
+        ThEval (UnsupportedExp "runIO payload waived through the gate but cannot evaluate hermetically")
+  _ -> ThEval err
+
+-- ---------------------------------------------------------------------------
+-- Expansion
+-- ---------------------------------------------------------------------------
+
+-- | Expand one Haskell source text through the @PureTH@ hook.
+-- Threading: the input state supplies the CAS cache; the output state
+-- accounts every evaluation, hit, waiver, and emitted module.
+runThHookOnSource
+  :: ThPolicy
+  -> ThHookState
+  -> String
+  -> String
+  -> (Either ThHookError ThHookModule, ThHookState)
+runThHookOnSource pol st modName src =
+  let dirs = extractDirectives src
+  in case buildEnv dirs of
+    Left err -> (Left err, st)
+    Right env -> go dirs env st [] [] [] []
+  where
+    buildEnv dirs = case mapMaybe decsPayload dirs of
+      [] -> Right emptyReifyEnv
+      -- Decs lines are @;@-joined: the surface parser separates
+      -- declarations with semicolons, not newlines.
+      payloads -> case parseDecs (intercalate "; " payloads) of
+        Left pe -> Left (ThParse (parsePos pe ++ ": " ++ peMsg pe))
+        Right ds -> Right (envFromDecs ds)
+    decsPayload (DDecs _ p) = Just p
+    decsPayload _ = Nothing
+    parsePos pe = show (peLine pe) ++ ":" ++ show (peCol pe)
+    cfgAt line = evalConfigFor pol (line, 1)
+    go [] _ stAcc splices decls expanded mstgs =
+      let stOut = stAcc { thsModules = thsModules stAcc + 1 }
+          modOut = ThHookModule
+            { thmName = modName
+            , thmNeededHook = thNeededForSource src
+            , thmSplices = reverse splices
+            , thmDecls = decls
+            , thmExpanded = reverse expanded
+            , thmMstg = reverse mstgs
+            }
+      in (Right modOut, stOut)
+    go (d : ds) env stAcc splices decls expanded mstgs = case d of
+      DDecs _ _ -> go ds env stAcc splices decls expanded mstgs
+      DReify line payload ->
+        case reify env (parseDirectiveName payload) of
+          Left err -> (Left (ThReify (show err)), stAcc)
+          Right info ->
+            go ds env stAcc splices decls ((line, show info) : expanded) mstgs
+      DDerive line payload ->
+        case deriveMacro env payload of
+          Left err -> (Left (ThDerive err), stAcc)
+          Right decs -> case gateDecs pol (line, 1) decs of
+            (Left diags, _) -> (Left (ThGate diags), stAcc)
+            (Right (), waived) ->
+              let stNext = stAcc { thsWaivedRunIO = thsWaivedRunIO stAcc + waived }
+                  text = unlines (map renderDec decs)
+              in go ds env stNext splices (decls ++ decs) ((line, text) : expanded) mstgs
+      DSplice line payload ->
+        case parseSpliceUnit payload of
+          Left pe -> (Left (ThParse (show line ++ ":" ++ show (peCol pe) ++ ": " ++ peMsg pe)), stAcc)
+          Right unit -> case gateUnit pol (line, 1) unit of
+            (Left diags, _) -> (Left (ThGate diags), stAcc)
+            (Right (), waived) ->
+              let stGated = stAcc { thsWaivedRunIO = thsWaivedRunIO stAcc + waived }
+              in expandSplicedUnit ds env stGated splices decls expanded mstgs line unit
+
+    expandSplicedUnit ds env stAcc splices decls expanded mstgs line unit =
+      case unit of
+        UnitSplice _ e -> case cachedEval (cfgAt line) env stAcc e of
+          (Left err, stNext) -> (Left (mapPermittedErr pol e err), stNext)
+          (Right (value, key, hit), stNext) ->
+            case spliceModule modName (tpTarget pol) line (cfgAt line) e of
+              Left err -> (Left err, stNext)
+              Right m ->
+                let dec = spliceDeclFor line value
+                    ev = EvaluatedSplice line value key hit m
+                in go ds env stNext (ev : splices) (decls ++ [dec])
+                     ((line, show value) : expanded) (m : mstgs)
+        UnitQuoteDec decs -> case gateDecs pol (line, 1) decs of
+          (Left diags, _) -> (Left (ThGate diags), stAcc)
+          (Right (), waived) ->
+            let stNext = stAcc { thsWaivedRunIO = thsWaivedRunIO stAcc + waived }
+                text = unlines (map renderDec decs)
+            in go ds env stNext splices (decls ++ decs) ((line, text) : expanded) mstgs
+        _ -> case expandUnit (cfgAt line) unit of
+          Left err -> (Left (ThEval (UnsupportedExp err)), stAcc)
+          Right text -> go ds env stAcc splices decls ((line, text) : expanded) mstgs
+
+-- | Evaluate one splice expression through the @(splice_H_sem,
+-- env_H_sem)@ cache: hits reuse the stored value with zero
+-- re-evaluation, misses run BCOv2 in-process and populate the cache.
+cachedEval
+  :: EvalConfig
+  -> ReifyEnv
+  -> ThHookState
+  -> Exp
+  -> (Either SpliceError (Integer, CasKey, Bool), ThHookState)
+cachedEval cfg env st e =
+  let key = spliceKey e env
+  in case cacheLookup key (thsCache st) of
+    Just entry ->
+      (Right (ceValue entry, key, True), st { thsHits = thsHits st + 1 })
+    Nothing -> case evalSplice cfg e of
+      Left err -> (Left err, st)
+      Right r ->
+        let entry = CasEntry (srValue r) (ecTarget cfg)
+            stNext = st
+              { thsCache = cacheInsert key entry (thsCache st)
+              , thsEvals = thsEvals st + 1
+              }
+        in (Right (srValue r, key, False), stNext)
+
+-- | Lower one evaluated splice to its lint-clean 'MstgModule',
+-- restamped to the fixture module and the policy target.
+spliceModule :: String -> String -> Int -> EvalConfig -> Exp -> Either ThHookError MstgModule
+spliceModule modName target line cfg e = case buildSpliceModule cfg e of
+  Left err -> Left (ThEval err)
+  Right m ->
+    let stamped = m
+          { mstgUnit = modName
+          , mstgName = modName ++ ".SpliceL" ++ show line
+          , mstgTarget = target
+          }
+    in case lintModule stamped of
+      Right () -> Right stamped
+      Left errs -> Left (ThLint errs)
+
+-- | Splice a computed integer back as a top-level surface declaration
+-- ('PureThCrossTarget.spliceDecl' shapes the declaration).
+spliceDeclFor :: Int -> Integer -> Dec
+spliceDeclFor line value = spliceDecl ("spliceL" ++ show line) value
+
+-- | Run one macro directive (@makeLenses:Foo@, @deriveJSON:Foo@).
+deriveMacro :: ReifyEnv -> String -> Either String [Dec]
+deriveMacro env payload = case break (== ':') payload of
+  ("makeLenses", ':' : name) ->
+    case makeLenses env 1 (parseDirectiveName name) of
+      Left err -> Left (show err)
+      Right decs -> Right decs
+  ("deriveJSON", ':' : name) ->
+    case deriveJSON env (parseDirectiveName name) of
+      Left err -> Left (show err)
+      Right decs -> Right decs
+  _ -> Left ("unknown derive directive: " ++ payload
+    ++ " (want makeLenses:<Name> or deriveJSON:<Name>)")
+
+-- | Expand several module sources in order, threading one shared CAS
+-- cache across all of them. Short-circuits on the first failure.
+runThHookOnSources
+  :: ThPolicy
+  -> ThHookState
+  -> [(String, String)]
+  -> (Either ThHookError [ThHookModule], ThHookState)
+runThHookOnSources _ st [] = (Right [], st)
+runThHookOnSources pol st ((modName, src) : rest) =
+  case runThHookOnSource pol st modName src of
+    (Left err, stNext) -> (Left err, stNext)
+    (Right m, stNext) -> case runThHookOnSources pol stNext rest of
+      (Left err, stFinal) -> (Left err, stFinal)
+      (Right ms, stFinal) -> (Right (m : ms), stFinal)

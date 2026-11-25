@@ -29,6 +29,7 @@ library
       .
       ../bcov2
       ../mstg-ir
+      ../stg-to-mstg
       ../jstg-ast
       ../jstg-reader
       ../jstg-cas
@@ -45,6 +46,7 @@ library
     , PureThBcoV2Eval
     , PureThCasCache
     , PureThCrossTarget
+    , StgToMstgThHook
 
 executable ghc-pure-th
   import:           warnings
@@ -106,6 +108,42 @@ executable pure-th-check
     , PureThCasCache
     , PureThCrossTarget
     , MstgAst
+    , MstgToBcoV2
+    , MstgToBcoV2Moves
+    , BcoV2Ast
+    , BcoV2Interp
+    , Jstg.Json
+    , MstgCasHasher
+
+executable pure-th-pipeline-check
+  import:           warnings
+  hs-source-dirs:
+      .
+      ../bcov2
+      ../mstg-ir
+      ../stg-to-mstg
+      ../jstg-ast
+      ../jstg-reader
+      ../jstg-cas
+  main-is:          PureThPipelineCheck.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+  other-modules:
+      PureThAst
+    , PureThParser
+    , PureThImpurityGate
+    , PureThReify
+    , PureThDerive
+    , PureThBcoV2Eval
+    , PureThCasCache
+    , PureThCrossTarget
+    , StgToMstgThHook
+    , MstgAst
+    , MstgLint
     , MstgToBcoV2
     , MstgToBcoV2Moves
     , BcoV2Ast

@@ -23,6 +23,7 @@ OUTDIR="${BUILD_ROOT}/native-cli/pureth-obj"
 BINDIR="${BUILD_ROOT}/native-cli/bin"
 DRIVER="${BINDIR}/ghc-pure-th"
 CHECK="${BINDIR}/pure-th-check"
+PIPELINE_CHECK="${BINDIR}/pure-th-pipeline-check"
 
 if [ ! -x "${PINNED_GHC}" ]; then
   echo "check-pure-th: pinned GHC not found: ${PINNED_GHC}" >&2
@@ -70,10 +71,18 @@ bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-pa
   native-hs/pure-th/PureThCheck.hs \
   ${CRYPTO} \
   -outputdir "${OUTDIR}" -o "${CHECK}"
+# shellcheck disable=SC2086
+bounded "${PINNED_GHC}" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \
+  -package base -package bytestring -package containers -package directory -package filepath \
+  -inative-hs/pure-th -inative-hs/bcov2 -inative-hs/mstg-ir -inative-hs/stg-to-mstg -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/jstg-cas \
+  native-hs/pure-th/PureThPipelineCheck.hs \
+  ${CRYPTO} \
+  -outputdir "${OUTDIR}" -o "${PIPELINE_CHECK}"
 
 run_gate() {
   local label="$1"
-  shift
+  local min_assertions="$2"
+  shift 2
   local out status
   # A failing check binary must report its counts, not kill the script:
   # `set -e` ignores failures only with `||` or in condition position.
@@ -92,8 +101,8 @@ run_gate() {
     echo "check-pure-th: ${label} run did not report counts" >&2
     return 1
   fi
-  if [ "${assertions}" -lt 1000 ] || [ "${failures}" -ne 0 ] || [ "${skips}" -ne 0 ]; then
-    echo "check-pure-th: ${label} gate FAILED: assertions=${assertions} failures=${failures} skips=${skips} (want >=1000/0/0)" >&2
+  if [ "${assertions}" -lt "${min_assertions}" ] || [ "${failures}" -ne 0 ] || [ "${skips}" -ne 0 ]; then
+    echo "check-pure-th: ${label} gate FAILED: assertions=${assertions} failures=${failures} skips=${skips} (want >=${min_assertions}/0/0)" >&2
     return 1
   fi
   echo "check-pure-th: ${label} gate GREEN: assertions=${assertions} failures=${failures} skips=${skips}"
@@ -101,6 +110,8 @@ run_gate() {
 
 cd "${REPO_ROOT}"
 export PURE_TH_DRIVER="${DRIVER}"
-run_gate "hermetic" "${CHECK}"
-run_gate "poisoned-path" env "PATH=/nonexistent-poison" "${CHECK}"
+run_gate "hermetic" 1000 "${CHECK}"
+run_gate "poisoned-path" 1000 env "PATH=/nonexistent-poison" "${CHECK}"
+run_gate "pipeline" 150 "${PIPELINE_CHECK}"
+run_gate "pipeline-poisoned-path" 150 env "PATH=/nonexistent-poison" "${PIPELINE_CHECK}"
 echo "check-pure-th: ALL GREEN"
