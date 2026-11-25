@@ -349,6 +349,13 @@ unboxIntEntry entry mm = case entryBinders of
 -- across all targets. Exactly one top-level binder must carry the entry
 -- name; the entry right-hand side must be a closure (every backend
 -- invokes it as a function).
+--
+-- GHC designates the program entry with a @:Main@-module wrapper
+-- (@:Main.main@ calls the @runMainIO@ adapter, which calls the user's
+-- @Main.main@), so a merged unit for a real program carries two
+-- same-named @main@ binders by design. When several tops share the
+-- entry occurrence name, the single @:Main@-module candidate wins;
+-- anything else stays an ambiguity failure (fail closed).
 pruneDeadFromEntry :: String -> MstgModule -> Either String MstgModule
 pruneDeadFromEntry entry mm = do
   entryIdent <- case [ident | (ident, _) <- topBinds, miName ident == entry] of
@@ -361,7 +368,9 @@ pruneDeadFromEntry entry mm = do
             ++ ")"
         )
     [ident] -> Right ident
-    _ -> Left ("prune: ambiguous entry name across modules: " ++ entry)
+    cands -> case [ident | ident <- cands, miModule ident == Just ":Main"] of
+      [ident] -> Right ident
+      _ -> Left ("prune: ambiguous entry name across modules: " ++ entry)
   case Map.lookup entryIdent rhsByIdent of
     Just (MClosure {}) -> Right ()
     Just _ -> Left ("prune: entry right-hand side is not a function: " ++ entry)

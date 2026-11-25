@@ -1,0 +1,1446 @@
+{
+  "schema": "ghcjvm-canonical-multibackend-receipt-v1",
+  "timestamp": "2026-11-25T02:27:18.659273+00:00",
+  "host": "aarch64-darwin-3",
+  "toolchain": {
+    "ghc": "The Glorious Glasgow Haskell Compilation System, version 9.14 (Stable Haskell Edition)",
+    "dotnet": "10.0.302",
+    "wasmtime": "wasmtime 47.0.3",
+    "clang": "clang version 21.1.8"
+  },
+  "invocation": {
+    "tiers": [
+      "tier1",
+      "tier2"
+    ],
+    "targets": [
+      "clr",
+      "wasmgc",
+      "llvm-pb"
+    ],
+    "iterations": 3,
+    "warmup": 1,
+    "seed": 1
+  },
+  "counts": {
+    "cells": 69,
+    "paired": 0,
+    "unsupported_canonical_gap": 69
+  },
+  "note": "Every paired cell compiled the EXACT SAME canonical .hs for both sides and asserted byte-identical stdout. Gap cells name the refusing stage; no mini-kernel was substituted and no mismatched denominator was paired.",
+  "cells": [
+    {
+      "benchmark": "collatz",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/collatz/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "09b0b8c28c8c21cd326b23eafea89c94cd0a85114d571e66f274134e560273f3",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "09b0b8c28c8c21cd326b23eafea89c94cd0a85114d571e66f274134e560273f3",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--starts=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/collatz/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "collatz",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/collatz/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "09b0b8c28c8c21cd326b23eafea89c94cd0a85114d571e66f274134e560273f3",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "09b0b8c28c8c21cd326b23eafea89c94cd0a85114d571e66f274134e560273f3",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--starts=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/collatz/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "collatz",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/collatz/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "09b0b8c28c8c21cd326b23eafea89c94cd0a85114d571e66f274134e560273f3",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "09b0b8c28c8c21cd326b23eafea89c94cd0a85114d571e66f274134e560273f3",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--starts=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/collatz/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "fib",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/fib/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "53bb7b758c18aea83148b649ed02fe965b7fc414bd9d51eadd3a790c91446133",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "53bb7b758c18aea83148b649ed02fe965b7fc414bd9d51eadd3a790c91446133",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=26"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/fib/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "fib",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/fib/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "53bb7b758c18aea83148b649ed02fe965b7fc414bd9d51eadd3a790c91446133",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "53bb7b758c18aea83148b649ed02fe965b7fc414bd9d51eadd3a790c91446133",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=26"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/fib/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "fib",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/fib/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "53bb7b758c18aea83148b649ed02fe965b7fc414bd9d51eadd3a790c91446133",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "53bb7b758c18aea83148b649ed02fe965b7fc414bd9d51eadd3a790c91446133",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=26"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/fib/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "higher-order-pap",
+      "variant": "opaque-pap",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/higher-order-pap/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--items=50000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/higher-order-pap/opaque-pap/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "higher-order-pap",
+      "variant": "opaque-pap",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/higher-order-pap/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--items=50000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/higher-order-pap/opaque-pap/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "higher-order-pap",
+      "variant": "opaque-pap",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/higher-order-pap/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--items=50000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/higher-order-pap/opaque-pap/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "higher-order-pap",
+      "variant": "fusion",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/higher-order-pap/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--items=50000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/higher-order-pap/fusion/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "higher-order-pap",
+      "variant": "fusion",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/higher-order-pap/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--items=50000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/higher-order-pap/fusion/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "higher-order-pap",
+      "variant": "fusion",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/higher-order-pap/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "3e1e06b09ae74d0352a2fe9c3fdbb8e359e4155a3276f8dcbbc24829502d0605",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--items=50000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/higher-order-pap/fusion/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "nqueens",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/nqueens/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "4409b8582440bcfcaa08758d9b476263b019a3aa07e55017db588a41d5a9d62f",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "4409b8582440bcfcaa08758d9b476263b019a3aa07e55017db588a41d5a9d62f",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--board=10"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/nqueens/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "nqueens",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/nqueens/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "4409b8582440bcfcaa08758d9b476263b019a3aa07e55017db588a41d5a9d62f",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "4409b8582440bcfcaa08758d9b476263b019a3aa07e55017db588a41d5a9d62f",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--board=10"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/nqueens/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "nqueens",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/nqueens/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "4409b8582440bcfcaa08758d9b476263b019a3aa07e55017db588a41d5a9d62f",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "4409b8582440bcfcaa08758d9b476263b019a3aa07e55017db588a41d5a9d62f",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--board=10"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/nqueens/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "rb-tree-map",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/rb-tree-map/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2594ea96505aeaba1068c5a278053d445bb3c05a3b5df73e949fb5aa874fab61",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2594ea96505aeaba1068c5a278053d445bb3c05a3b5df73e949fb5aa874fab61",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--keys=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/rb-tree-map/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "rb-tree-map",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/rb-tree-map/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2594ea96505aeaba1068c5a278053d445bb3c05a3b5df73e949fb5aa874fab61",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2594ea96505aeaba1068c5a278053d445bb3c05a3b5df73e949fb5aa874fab61",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--keys=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/rb-tree-map/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "rb-tree-map",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/rb-tree-map/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2594ea96505aeaba1068c5a278053d445bb3c05a3b5df73e949fb5aa874fab61",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2594ea96505aeaba1068c5a278053d445bb3c05a3b5df73e949fb5aa874fab61",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--keys=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/rb-tree-map/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tail-sum",
+      "variant": "int64",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/tail-sum/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tail-sum/int64/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tail-sum",
+      "variant": "int64",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/tail-sum/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tail-sum/int64/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tail-sum",
+      "variant": "int64",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/tail-sum/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tail-sum/int64/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tail-sum",
+      "variant": "integer-tail",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/tail-sum/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tail-sum/integer-tail/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tail-sum",
+      "variant": "integer-tail",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/tail-sum/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tail-sum/integer-tail/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tail-sum",
+      "variant": "integer-tail",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/tail-sum/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "cd5a43cacc48a81bf914feae38977365d4b0e8269db675225cc0bf9fb566a8ed",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--n=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tail-sum/integer-tail/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tak",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/tak/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "344ac7dbd30f10327d2e3f1f5a6f445c94bcc756cdc67bdb79f97c44edfd55fa",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "344ac7dbd30f10327d2e3f1f5a6f445c94bcc756cdc67bdb79f97c44edfd55fa",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--x=18",
+        "--y=12",
+        "--z=6"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tak/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tak",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/tak/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "344ac7dbd30f10327d2e3f1f5a6f445c94bcc756cdc67bdb79f97c44edfd55fa",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "344ac7dbd30f10327d2e3f1f5a6f445c94bcc756cdc67bdb79f97c44edfd55fa",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--x=18",
+        "--y=12",
+        "--z=6"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tak/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "tak",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/tak/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "344ac7dbd30f10327d2e3f1f5a6f445c94bcc756cdc67bdb79f97c44edfd55fa",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "344ac7dbd30f10327d2e3f1f5a6f445c94bcc756cdc67bdb79f97c44edfd55fa",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--x=18",
+        "--y=12",
+        "--z=6"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/tak/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "thunk-sieve",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "clr",
+      "source": "benchmarks/suite/tier1/thunk-sieve/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "301220f2a21b38ec4d8394fa63a6b0ad040eaea51f1927f5fd3d363aaa0c7b3d",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "301220f2a21b38ec4d8394fa63a6b0ad040eaea51f1927f5fd3d363aaa0c7b3d",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--primes=600"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/thunk-sieve/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo1"
+    },
+    {
+      "benchmark": "thunk-sieve",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier1/thunk-sieve/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "301220f2a21b38ec4d8394fa63a6b0ad040eaea51f1927f5fd3d363aaa0c7b3d",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "301220f2a21b38ec4d8394fa63a6b0ad040eaea51f1927f5fd3d363aaa0c7b3d",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--primes=600"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/thunk-sieve/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo1"
+    },
+    {
+      "benchmark": "thunk-sieve",
+      "variant": "default",
+      "tier": "tier1",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier1/thunk-sieve/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "301220f2a21b38ec4d8394fa63a6b0ad040eaea51f1927f5fd3d363aaa0c7b3d",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "301220f2a21b38ec4d8394fa63a6b0ad040eaea51f1927f5fd3d363aaa0c7b3d",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--primes=600"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier1/thunk-sieve/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo1"
+    },
+    {
+      "benchmark": "addr-scan-copy",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/addr-scan-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "56c56d4cb7ff1641bef62321ad0c263c06afb1c0f6d0744346a83f1e5380203b",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "56c56d4cb7ff1641bef62321ad0c263c06afb1c0f6d0744346a83f1e5380203b",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/addr-scan-copy/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "addr-scan-copy",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/addr-scan-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "56c56d4cb7ff1641bef62321ad0c263c06afb1c0f6d0744346a83f1e5380203b",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "56c56d4cb7ff1641bef62321ad0c263c06afb1c0f6d0744346a83f1e5380203b",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/addr-scan-copy/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "addr-scan-copy",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/addr-scan-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "56c56d4cb7ff1641bef62321ad0c263c06afb1c0f6d0744346a83f1e5380203b",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "56c56d4cb7ff1641bef62321ad0c263c06afb1c0f6d0744346a83f1e5380203b",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/addr-scan-copy/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "arith",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/arith/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "arith",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/arith/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "arith",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/arith/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "show",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/show/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "show",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/show/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "show",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/show/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "sentinel-t22671",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/sentinel-t22671/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "sentinel-t22671",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/sentinel-t22671/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bignum-arith-show",
+      "variant": "sentinel-t22671",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bignum-arith-show/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "2fb5068ed8a5f2d888dca9f0a24c308089a6e03d2311bff43acfbbd1db87dae5",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=4096",
+        "--rounds=32"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bignum-arith-show/sentinel-t22671/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "eq",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/eq/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "eq",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/eq/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "eq",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/eq/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "first-diff",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/first-diff/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "first-diff",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/first-diff/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "first-diff",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/first-diff/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "last-diff",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/last-diff/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "last-diff",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/last-diff/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "last-diff",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/last-diff/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "copy",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/copy/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "copy",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/copy/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytearray-compare-copy",
+      "variant": "copy",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bytearray-compare-copy/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "0b415fa89d9c38ba3a1336e9ac184a7ebe3872f5f810aec681e6ca28264c2d45",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bytes=262144",
+        "--rounds=16"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytearray-compare-copy/copy/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytestring-builder-binary",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/bytestring-builder-binary/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "58c6b0b925b19b8c17120114f071e5f59e2b5514b89580e9ff27c689fea518b9",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "58c6b0b925b19b8c17120114f071e5f59e2b5514b89580e9ff27c689fea518b9",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--records=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytestring-builder-binary/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytestring-builder-binary",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/bytestring-builder-binary/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "58c6b0b925b19b8c17120114f071e5f59e2b5514b89580e9ff27c689fea518b9",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "58c6b0b925b19b8c17120114f071e5f59e2b5514b89580e9ff27c689fea518b9",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--records=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytestring-builder-binary/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "bytestring-builder-binary",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/bytestring-builder-binary/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "58c6b0b925b19b8c17120114f071e5f59e2b5514b89580e9ff27c689fea518b9",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "58c6b0b925b19b8c17120114f071e5f59e2b5514b89580e9ff27c689fea518b9",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--records=10000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/bytestring-builder-binary/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "carry-overflow",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/carry-overflow/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "e0203999bd52ee2b59e4117641ad587f1ff83d0e0efca2feab70aa4dbc0a417e",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "e0203999bd52ee2b59e4117641ad587f1ff83d0e0efca2feab70aa4dbc0a417e",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--pairs=100000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/carry-overflow/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "carry-overflow",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/carry-overflow/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "e0203999bd52ee2b59e4117641ad587f1ff83d0e0efca2feab70aa4dbc0a417e",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "e0203999bd52ee2b59e4117641ad587f1ff83d0e0efca2feab70aa4dbc0a417e",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--pairs=100000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/carry-overflow/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "carry-overflow",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/carry-overflow/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "e0203999bd52ee2b59e4117641ad587f1ff83d0e0efca2feab70aa4dbc0a417e",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "e0203999bd52ee2b59e4117641ad587f1ff83d0e0efca2feab70aa4dbc0a417e",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--pairs=100000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/carry-overflow/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "integer-divmod",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/integer-divmod/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "4fa35da9cac7e3e9d7530238a3b29c0c10960c236032f75ca189f046807a4848",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "4fa35da9cac7e3e9d7530238a3b29c0c10960c236032f75ca189f046807a4848",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=256",
+        "--pairs=2000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/integer-divmod/default/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "integer-divmod",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/integer-divmod/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "4fa35da9cac7e3e9d7530238a3b29c0c10960c236032f75ca189f046807a4848",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "4fa35da9cac7e3e9d7530238a3b29c0c10960c236032f75ca189f046807a4848",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=256",
+        "--pairs=2000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/integer-divmod/default/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "integer-divmod",
+      "variant": "default",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/integer-divmod/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "4fa35da9cac7e3e9d7530238a3b29c0c10960c236032f75ca189f046807a4848",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "4fa35da9cac7e3e9d7530238a3b29c0c10960c236032f75ca189f046807a4848",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--bits=256",
+        "--pairs=2000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/integer-divmod/default/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "word-bitops",
+      "variant": "direct",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/word-bitops/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--words=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/word-bitops/direct/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "word-bitops",
+      "variant": "direct",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/word-bitops/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--words=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/word-bitops/direct/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "word-bitops",
+      "variant": "direct",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/word-bitops/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--words=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/word-bitops/direct/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "word-bitops",
+      "variant": "wrapper",
+      "tier": "tier2",
+      "target": "clr",
+      "source": "benchmarks/suite/tier2/word-bitops/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--words=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/word-bitops/wrapper/clr",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "word-bitops",
+      "variant": "wrapper",
+      "tier": "tier2",
+      "target": "wasmgc",
+      "source": "benchmarks/suite/tier2/word-bitops/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--words=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/word-bitops/wrapper/wasmgc",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    },
+    {
+      "benchmark": "word-bitops",
+      "variant": "wrapper",
+      "tier": "tier2",
+      "target": "llvm-pb",
+      "source": "benchmarks/suite/tier2/word-bitops/Main.hs",
+      "status": "unsupported-canonical-gap",
+      "source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "harness_sha256": "3c8e7a9d9882b26de7df65eb37c1befe2cd7f4d2ad53a3f761efea37c9f71709",
+      "native_source_sha256": "72fb7790851267e22562d7676e67622c098c21aa915b704f46abdf759612bdda",
+      "target_source_sha256": null,
+      "argv": [
+        "--warmup=1",
+        "--iterations=3",
+        "--seed=1",
+        "--words=1000000"
+      ],
+      "workdir": "/var/folders/6z/m69g9mrn2nbbwjq09b6qhs6w0000j7/T/canonical-multibackend-lwjb7j4s/tier2/word-bitops/wrapper/llvm-pb",
+      "note": "CANONICAL_COMPILE_UNSUPPORTED stage=link reason=link: top-level name collision after pruning: $lgo3"
+    }
+  ]
+}

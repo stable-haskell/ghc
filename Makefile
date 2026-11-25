@@ -1216,6 +1216,29 @@ check-llvm-bitcode-build: ## Build-only: LLVM bitcode writer/driver/phase-A chec
 	@$(PINNED_GHC) -O1 -Wall -Werror -package ghc -outputdir "$(BUILD_ROOT)/llvm-bitcode-check/obj-driver" -inative-hs/llvm-bitcode --make native-hs/llvm-bitcode/LlvmBitcodeDriver.hs -o "$(BUILD_ROOT)/llvm-bitcode-check/bin/llvm-bitcode-driver"
 	@$(PINNED_GHC) -O1 -Wall -Werror -outputdir "$(BUILD_ROOT)/llvm-bitcode-check/obj-check" --make native-hs/llvm-bitcode/CmmLlvmToBitcodeCheck.hs -o "$(BUILD_ROOT)/llvm-bitcode-check/bin/CmmLlvmToBitcodeCheck"
 
+.PHONY: canonical-multibackend-build
+canonical-multibackend-build: ## Build the Track F canonical multibackend compiler (GHC -> StgToMstg -> MstgLint -> MstgOpt -> clr|wasmgc|llvm-pb)
+	@set -eu; \
+	OUTDIR="$(BUILD_ROOT)/canonical-multibackend-obj"; DUMPDIR="$(BUILD_ROOT)/canonical-multibackend-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
+	timeout -k 60 1800 "$(PINNED_GHC)" --make -O1 -Wall -Werror \
+	  -package ghc -package ghc-boot -package ghc-boot-th \
+	  -package base -package bytestring -package containers -package directory -package filepath \
+	  -inative-hs/canonical-multibackend -inative-hs/intree-mstg-driver \
+	  -inative-hs/stg-to-mstg -inative-hs/mstg-ir -inative-hs/mstg-backend-bridge \
+	  -inative-hs/cil-writer -inative-hs/wasmgc-writer -inative-hs/wasmgc-link \
+	  -inative-hs/llvm-bitcode -inative-hs/llvm-proto \
+	  -inative-hs/jstg-ast -inative-hs/jstg-reader -inative-hs/classfile-writer \
+	  -inative-hs/image-writer -inative-hs/x86_64-codegen \
+	  -inative-hs/jstg-cas -inative-hs/got-info-table \
+	  -ifrontend/src \
+	  -dumpdir "$$DUMPDIR" -ddump-file-prefix canonical-multibackend-compile \
+	  native-hs/canonical-multibackend/CanonicalMultibackendCompile.hs \
+	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/canonical-multibackend-compile"
+
+.PHONY: canonical-multibackend-check
+canonical-multibackend-check: ## Run the canonical multibackend INV-TEST-003 guard tests (no GHC, no backend execution)
+	@timeout -k 10 600 "$(PYTHON)" -B -m unittest tests.bench.test_canonical_multibackend -v
+
 .PHONY: check-llvm-bitcode
 check-llvm-bitcode: check-llvm-bitcode-build ## Run the LLVM bitcode writer oracle plus the driver/CmmLlvmToBitcode phase-A check
 	@timeout -k 30 1500 "$(BUILD_ROOT)/llvm-bitcode-check/bin/LlvmBitcodeWriterCheck"
