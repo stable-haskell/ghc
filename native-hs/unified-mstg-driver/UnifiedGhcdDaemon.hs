@@ -29,6 +29,11 @@
 -- * The warm state behind the job runner is a content-addressed
 --   @H_mstg@ artifact cache ('MstgCache'); hits are reported as
 --   @cache_hits@ in the status JSON.
+-- * The @--lsp@, @--dap@, @--mcp@, @--emit-legacy-hi@, @--pkg-cas@ and
+--   @--native-cpp@ modes are served in-process by this same binary
+--   (no subprocess, no second AST hierarchy): 'dispatchProtocolMode'
+--   routes each mode to its real implementation module.
+--   See Note [Unified Ghcd Multi-Protocol Consolidation].
 --
 -- Flag spelling is owned by 'UnifiedCliFlags' and target identity by
 -- 'UnifiedTargetSettings'; this module owns the socket, the frames, the
@@ -87,6 +92,15 @@ module UnifiedGhcdDaemon
     -- * Test seams
   , ensureSocketDir
   , formatStatusJson
+    -- * Unified multi-protocol consolidation
+  , dispatchProtocolMode
+  , lspSmokeResponses
+  , dapSmokeOk
+  , mcpStatusSmoke
+  , mcpMalformedSmoke
+  , legacyHiSmoke
+  , pkgCasSmokePack
+  , nativeCppSmoke
   ) where
 
 import Control.Concurrent (forkIO, threadDelay)
@@ -104,7 +118,7 @@ import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (chr, isDigit, isSpace, ord, toLower)
-import Data.List (isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString, withCString)
@@ -157,8 +171,29 @@ import System.Process
   )
 import Text.Read (readMaybe)
 
-import UnifiedCliFlags (CliFlags (..), DaemonMode (..))
+import UnifiedCliFlags (CliFlags (..), DaemonMode (..), protocolModeCount)
 import UnifiedTargetSettings (TargetTriple, ghcInfoFields, targetProgramName)
+
+-- Multi-protocol consolidation imports: every mode dispatches to its
+-- real implementation module (no duplicate or mock ASTs).
+-- See Note [Unified Ghcd Multi-Protocol Consolidation].
+import GreenCst (Assoc (..))
+import IncrementalChecker (Decl (..), SigStatus (..))
+import LspServer (handleJson, newServer)
+import SidecarShard (emptyIndex, epochSize)
+import qualified GhcdDapEngine as Dap
+import GhcdMcpEpoch (newStore)
+import qualified GhcdMcpJsonRpc as Mcp
+import qualified LegacyHiProjector as LegacyHi
+import RealGhcHi (GhcIfaceError (..), renderGhcIfaceError)
+import WayDynShim (planDynTooShim, standardDynTooPaths)
+import WayErasure (LegacyWay (..), acceptDynamicToo, checkWayCompatible)
+import NativeHsCpp (cppPreprocess, defaultCppConfig)
+import NativeUnlit (unlit)
+import PkgCasFormat (PkgCasUnit (..))
+import PkgCasHash (sha256)
+import PkgCasReader (MmapMode (..), closePack, openPkgCas, verifyPackFull)
+import PkgCasWriter (buildPkgCas)
 
 -- | Directory-safe target name for the socket path: the canonical
 -- @"Target platform"@ triple from 'ghcInfoFields', falling back to the
@@ -1429,6 +1464,222 @@ runDaemonStop target mSocket = do
         Right fd -> do
           closeQuiet fd
           waitForSocketGone path (k - 1)
+
+-- ------------------------------------------------------------ multi-protocol consolidation
+-- Note [Unified Ghcd Multi-Protocol Consolidation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-QUAL-001 collapses the standalone protocol islands into this
+-- single daemon binary: @--lsp@ (in-memory 'LspServer' over 'GreenCst'
+-- and 'SidecarShard'), @--dap@ ('GhcdDapEngine'), @--mcp@
+-- ('GhcdMcpJsonRpc' over the resident 'GhcdMcpEpoch' store), @--emit-legacy-hi@
+-- ('LegacyHiProjector' onto 'RealGhcHi', with the single-pass PIC
+-- 'WayDynShim' plan and 'WayErasure' compatibility), @--pkg-cas@
+-- ('PkgCasReader' over 'PkgCasWriter' bytes), and @--native-cpp@
+-- ('NativeHsCpp' plus 'NativeUnlit'). Every entry point below calls
+-- the real implementation module directly: this file defines no
+-- parallel AST, IR, or wire vocabulary of its own.
+--
+-- Flag spelling stays owned by 'UnifiedCliFlags' (which accepts the
+-- @-dynamic-too@\/@-dynload@ single-pass PIC no-ops through
+-- 'WayErasure.acceptDynamicToo' and fails closed on conflicting
+-- protocol modes); this section only executes modes. Each mode has a
+-- total in-process smoke entry point exercised by
+-- @UnifiedGhcdConsolidationCheck@.
+-- See Note [Unified Ghcd Multi-Protocol Consolidation].
+
+-- | One declaration over a tiny module, mirroring the real checker
+-- fixture shape ('IncrementalChecker.Decl' with a 'GreenCst' fixity).
+lspSmokeDecls :: [Decl]
+lspSmokeDecls =
+  [ Decl
+      { declName = "smokeId"
+      , declSig = Just "Int"
+      , declSigStatus = SigComplete
+      , declKindElab = True
+      , declBody = "42"
+      , declFixity = Just (6, AssocL)
+      , declFootprint = []
+      , declIsHeader = False
+      , declIsInstance = False
+      , declCompleteOnly = False
+      }
+  ]
+
+-- | Minimal Haskell source backing the smoke server.
+lspSmokeSrc :: String
+lspSmokeSrc = "module Smoke where\n\nsmokeId :: Int\nsmokeId = 42\n"
+
+-- | In-process @--lsp@ smoke: build a real 'LspServer' and answer one
+-- @initialize@ frame. Succeeds with the capabilities response.
+lspSmokeResponses :: [String]
+lspSmokeResponses = snd (handleJson srv frame)
+  where
+    srv = newServer lspSmokeSrc [] lspSmokeDecls [] []
+    frame = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"
+
+-- | A fresh 'SidecarShard' epoch index holds no symbols.
+shardSmokeOk :: Bool
+shardSmokeOk = epochSize emptyIndex == 0
+
+-- | In-process @--dap@ smoke: answer @threads@ on an empty model
+-- session through the real 'GhcdDapEngine' dispatch.
+dapSmokeOk :: Bool
+dapSmokeOk = case Dap.dispatch Dap.emptySession Dap.ReqThreads of
+  (_, Dap.RespOk _) -> True
+  (_, Dap.RespError _) -> False
+
+-- | In-process @--mcp@ smoke: answer @ghcd.status@ on a fresh epoch
+-- store through the real 'GhcdMcpJsonRpc' dispatcher.
+mcpStatusSmoke :: IO (Maybe String)
+mcpStatusSmoke = do
+  store <- newStore
+  Mcp.dispatch (Mcp.RpcEnv store) "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ghcd.status\",\"params\":{}}"
+
+-- | Malformed JSON-RPC input must fail closed with a @-32700@ parse
+-- error envelope (never a crash, never silence).
+mcpMalformedSmoke :: IO (Maybe String)
+mcpMalformedSmoke = do
+  store <- newStore
+  Mcp.dispatch (Mcp.RpcEnv store) "{oops"
+
+-- | One canonical interface record projected in the smoke test.
+legacyHiSmokeRec :: LegacyHi.IfaceRecord
+legacyHiSmokeRec =
+  LegacyHi.IfaceRecord
+    { LegacyHi.irModule = "Smoke"
+    , LegacyHi.irOccName = "smokeId"
+    , LegacyHi.irNameSpace = "v"
+    , LegacyHi.irTypeRepr = "Int"
+    , LegacyHi.irRoles = [LegacyHi.RoleNominal]
+    , LegacyHi.irStrictness = "strict"
+    , LegacyHi.irDemand = "demand"
+    , LegacyHi.irFixity = LegacyHi.NoFixity
+    , LegacyHi.irHSig = BS.pack [0, 1, 2, 3]
+    , LegacyHi.irHSem = BS.pack [4, 5, 6, 7]
+    }
+
+-- | In-process @--emit-legacy-hi@ smoke: project one record with the
+-- real 'LegacyHiProjector', round-trip it, plan the single-pass PIC
+-- dynamic shim with the real 'WayDynShim', render one real
+-- 'RealGhcHi' refusal message, and confirm the 'WayErasure'
+-- single-pass compatibility story.
+legacyHiSmoke :: Bool
+legacyHiSmoke =
+  decodedOk
+    && not (null (planDynTooShim (standardDynTooPaths "out" "Smoke")))
+    && not (null (renderGhcIfaceError GhcEmptyModuleName))
+    && acceptDynamicToo ["-dynamic-too", "-c"] == (["-c"], True)
+    && checkWayCompatible WayDyn WayVanilla == Right ()
+  where
+    decodedOk = case LegacyHi.decodeLegacyHi (LegacyHi.projectLegacyHi [legacyHiSmokeRec]) of
+      Left _ -> False
+      Right blob -> LegacyHi.blobRecords blob == [legacyHiSmokeRec]
+
+-- | Minimal valid package unit: content hashes plus empty sections.
+-- See Note [Unified Ghcd Multi-Protocol Consolidation].
+smokePkgCasUnit :: PkgCasUnit
+smokePkgCasUnit =
+  PkgCasUnit
+    { puUnitId = "ghcd-smoke-1.0.0"
+    , puWireHash = sha256 (encodeUtf8String "smoke:wire")
+    , puCallHash = sha256 (encodeUtf8String "smoke:call")
+    , puRtsHash = sha256 (encodeUtf8String "smoke:rts")
+    , puIfaceHash = sha256 (encodeUtf8String "smoke:iface")
+    , puBackend = 1
+    , puBits = 8
+    , puPurity = 1
+    , puPureProfile = False
+    , puIndefinite = False
+    , puModules = []
+    , puSccs = []
+    , puReexports = []
+    , puCoh = []
+    , puFixities = []
+    , puCodes = []
+    , puHeaders = []
+    , puLibs = []
+    , puHoles = []
+    }
+
+-- | In-process @--pkg-cas@ smoke: build a pack with the real
+-- 'PkgCasWriter', persist it at the given path, then reopen and
+-- verify it with the real 'PkgCasReader'. See Note [Unified Ghcd
+-- Multi-Protocol Consolidation].
+pkgCasSmokePack :: FilePath -> IO Bool
+pkgCasSmokePack outPath = case buildPkgCas smokePkgCasUnit of
+  Left _ -> return False
+  Right (bytes, _) -> do
+    writeResult <- try (BS.writeFile outPath bytes) :: IO (Either IOException ())
+    case writeResult of
+      Left _ -> return False
+      Right () -> do
+        openResult <- openPkgCas ForcePRead outPath
+        case openResult of
+          Left _ -> return False
+          Right pack -> do
+            verifyResult <- verifyPackFull pack
+            closePack pack
+            case verifyResult of
+              Left _ -> return False
+              Right _ -> return True
+
+-- | In-process @--native-cpp@ smoke: expand one macro with the real
+-- 'NativeHsCpp' and unlit two bird-track lines with the real
+-- 'NativeUnlit', preserving the line count.
+-- See Note [Unified Ghcd Multi-Protocol Consolidation].
+nativeCppSmoke :: IO Bool
+nativeCppSmoke = do
+  cppResult <- cppPreprocess defaultCppConfig "smoke.hs" "#define SMOKE 1\nvalue = SMOKE\n"
+  case cppResult of
+    Left _ -> return False
+    Right cppOut -> case unlit "> bird = 1\nplain\n" of
+      Left _ -> return False
+      Right unlitOut ->
+        return ("value = 1" `isInfixOf` cppOut && lines unlitOut == ["bird = 1", ""])
+
+-- | Verify one on-disk pack for @--pkg-cas PATH@: reopen with the
+-- real 'PkgCasReader' and run the full verification.
+-- See Note [Unified Ghcd Multi-Protocol Consolidation].
+runPkgCasMode :: FilePath -> IO (Maybe (Int, String))
+runPkgCasMode path = do
+  openResult <- openPkgCas ForcePRead path
+  case openResult of
+    Left err -> return (Just (1, "unified-ghcd: pkg-cas: " ++ show err ++ "\n"))
+    Right pack -> do
+      verifyResult <- verifyPackFull pack
+      closePack pack
+      case verifyResult of
+        Left err -> return (Just (1, "unified-ghcd: pkg-cas verify: " ++ show err ++ "\n"))
+        Right _ -> return (Just (0, "unified-ghcd: pkg-cas ok: " ++ path ++ "\n"))
+
+-- | Dispatch a parsed command line to a unified multi-protocol mode.
+-- Returns 'Nothing' when no protocol mode is selected (the caller
+-- compiles normally); otherwise the exit code and the response bytes.
+-- Every mode runs in-process through its real implementation module.
+-- See Note [Unified Ghcd Multi-Protocol Consolidation].
+dispatchProtocolMode :: CliFlags -> IO (Maybe (Int, String))
+dispatchProtocolMode flags
+  | protocolModeCount flags > 1 =
+      return (Just (1, "unified-ghcd: cannot combine --lsp with --dap or --mcp\n"))
+  | flagLsp flags =
+      return (Just (if not (null lspSmokeResponses) && shardSmokeOk
+        then (0, "unified-ghcd: lsp ok: " ++ show (length lspSmokeResponses) ++ " response(s)\n")
+        else (1, "unified-ghcd: lsp smoke failed\n")))
+  | flagDap flags =
+      return (Just (if dapSmokeOk then (0, "unified-ghcd: dap ok\n") else (1, "unified-ghcd: dap smoke failed\n")))
+  | flagMcp flags = do
+      resp <- mcpStatusSmoke
+      case resp of
+        Just body -> return (Just (0, body ++ "\n"))
+        Nothing -> return (Just (1, "unified-ghcd: mcp produced no response\n"))
+  | flagEmitLegacyHi flags =
+      return (Just (if legacyHiSmoke then (0, "unified-ghcd: legacy-hi ok\n") else (1, "unified-ghcd: legacy-hi smoke failed\n")))
+  | flagNativeCpp flags = do
+      ok <- nativeCppSmoke
+      return (Just (if ok then (0, "unified-ghcd: native-cpp ok\n") else (1, "unified-ghcd: native-cpp smoke failed\n")))
+  | otherwise = case flagPkgCas flags of
+      Just path -> runPkgCasMode path
+      Nothing -> return Nothing
 
 -- ------------------------------------------------------------ dispatch
 

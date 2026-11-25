@@ -4,7 +4,11 @@
 -- Covers the stop flags (@-E@/@-c@/@-C@/@-S@), @-prof@, the MSTG/JSTG dump
 -- and output flags (@-ddump-mstg-core@, @-ddump-mstg@, @--mstg-out@,
 -- @--jstg-out@), input-language selection (@-x@), @--ghc-settings@,
--- @--info@, @--print-libdir@, the daemon mode flags, and the
+-- @--info@, @--print-libdir@, the daemon mode flags, the unified
+-- @ghcd@ multi-protocol modes (@--lsp@, @--dap@, @--mcp@,
+-- @--emit-legacy-hi@, @--pkg-cas@, @--native-cpp@), the unified
+-- single-pass PIC no-ops (@-dynamic-too@, @-dynload@, accepted via
+-- 'WayErasure.acceptDynamicToo'), and the
 -- default-closed host-VM FFI capabilities
 -- (@-fallow-java-ffi@/@-fno-allow-java-ffi@,
 -- @-fallow-clr-ffi@/@-fno-allow-clr-ffi@,
@@ -19,10 +23,12 @@ module UnifiedCliFlags
   , defaultCliFlags
   , parseCliFlags
   , parsePureThMode
+  , protocolModeCount
   ) where
 
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
+import WayErasure (acceptDynamicToo)
 
 -- | Where a one-shot pipeline stops ('-E'/'-c'/'-C'/'-S').
 data StopPhase
@@ -102,6 +108,13 @@ data CliFlags = CliFlags
   , flagPureTh :: Maybe PureThMode
   , flagPureThTarget :: Maybe String
   , flagPureThCasDir :: Maybe FilePath
+  , flagLsp :: Bool
+  , flagDap :: Bool
+  , flagMcp :: Bool
+  , flagEmitLegacyHi :: Bool
+  , flagDynamicTooSeen :: Bool
+  , flagPkgCas :: Maybe FilePath
+  , flagNativeCpp :: Bool
   }
   deriving (Eq, Show)
 
@@ -134,14 +147,28 @@ defaultCliFlags =
     , flagPureTh = Nothing
     , flagPureThTarget = Nothing
     , flagPureThCasDir = Nothing
+    , flagLsp = False
+    , flagDap = False
+    , flagMcp = False
+    , flagEmitLegacyHi = False
+    , flagDynamicTooSeen = False
+    , flagPkgCas = Nothing
+    , flagNativeCpp = False
     }
 
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
 -- callers exit non-zero on it. @--reuse-abi@ and @--regen-codegen@
--- are mutually exclusive (fail-closed when combined).
+-- are mutually exclusive (fail-closed when combined), as are the
+-- interactive protocol modes (@--lsp@, @--dap@, @--mcp@: at most one).
+--
+-- @-dynamic-too@ and @-dynload@ are stripped up front via
+-- 'WayErasure.acceptDynamicToo': the unified pipeline is single-pass
+-- PIC, so both spellings are accepted no-ops and only remembered in
+-- 'flagDynamicTooSeen' (for the default-off deprecation note).
 parseCliFlags :: [String] -> Either String CliFlags
-parseCliFlags = go defaultCliFlags
+parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
   where
+    (stripped, sawDyn) = acceptDynamicToo raw
     go acc [] = finish acc
     go acc ("-E" : rest) = go acc {flagStop = Just StopPreprocess} rest
     go acc ("-c" : rest) = go acc {flagStop = Just StopCompile} rest
@@ -185,6 +212,12 @@ parseCliFlags = go defaultCliFlags
     go acc ("--regen-codegen" : rest) = go acc {flagRegenCodegen = True} rest
     go acc ("--pure-th-target" : fp : rest) = go acc {flagPureThTarget = Just fp} rest
     go acc ("--pure-th-cas-dir" : fp : rest) = go acc {flagPureThCasDir = Just fp} rest
+    go acc ("--lsp" : rest) = go acc {flagLsp = True} rest
+    go acc ("--dap" : rest) = go acc {flagDap = True} rest
+    go acc ("--mcp" : rest) = go acc {flagMcp = True} rest
+    go acc ("--emit-legacy-hi" : rest) = go acc {flagEmitLegacyHi = True} rest
+    go acc ("--native-cpp" : rest) = go acc {flagNativeCpp = True} rest
+    go acc ("--pkg-cas" : fp : rest) = go acc {flagPkgCas = Just fp} rest
     go _ ("--mstg-out" : []) = Left "--mstg-out requires a directory argument"
     go _ ("--jstg-out" : []) = Left "--jstg-out requires a directory argument"
     go _ ("--ghc-settings" : []) = Left "--ghc-settings requires a file argument"
@@ -195,6 +228,7 @@ parseCliFlags = go defaultCliFlags
     go _ ("--pure-th" : []) = Left "--pure-th requires a mode (want expand|check-hermetic)"
     go _ ("--pure-th-target" : []) = Left "--pure-th-target requires a triple argument"
     go _ ("--pure-th-cas-dir" : []) = Left "--pure-th-cas-dir requires a directory argument"
+    go _ ("--pkg-cas" : []) = Left "--pkg-cas requires a path argument"
     go acc ("--rts-abi" : val : rest) = case parseRtsAbi val of
       Left why -> Left why
       Right abi -> go acc {flagRtsAbi = abi} rest
@@ -214,6 +248,8 @@ parseCliFlags = go defaultCliFlags
           go acc {flagPureThTarget = Just (drop (length "--pure-th-target=") arg)} rest
       | "--pure-th-cas-dir=" `isPrefixOf` arg =
           go acc {flagPureThCasDir = Just (drop (length "--pure-th-cas-dir=") arg)} rest
+      | "--pkg-cas=" `isPrefixOf` arg =
+          go acc {flagPkgCas = Just (drop (length "--pkg-cas=") arg)} rest
       | "--opt-mstg=" `isPrefixOf` arg =
           go acc {flagOptMstg = Just (splitOptPasses (drop (length "--opt-mstg=") arg))} rest
       | "--mstg-out=" `isPrefixOf` arg =
@@ -232,7 +268,18 @@ parseCliFlags = go defaultCliFlags
     finish acc
       | flagReuseAbi acc && flagRegenCodegen acc =
           Left "cannot combine --reuse-abi with --regen-codegen"
+      | protocolModeCount acc > 1 =
+          Left "cannot combine --lsp with --dap or --mcp: at most one protocol mode"
+      | flagPkgCas acc == Just "" =
+          Left "--pkg-cas requires a path argument"
       | otherwise = Right acc
+
+-- | How many interactive protocol modes (@--lsp@, @--dap@, @--mcp@)
+-- are selected. At most one may be active; 'parseCliFlags' enforces
+-- this fail-closed in 'finish'.
+protocolModeCount :: CliFlags -> Int
+protocolModeCount flags =
+  length (filter id [flagLsp flags, flagDap flags, flagMcp flags])
 
 -- | Parse an @-x@ language name.
 parseInputLanguage :: String -> Maybe InputLanguage
