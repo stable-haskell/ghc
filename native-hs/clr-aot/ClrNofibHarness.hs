@@ -1,22 +1,34 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Pure-Haskell CLR NoFib kernel and differential conformance harness.
 --
--- Twelve representative NoFib benchmark kernels (@imaginary@: @rfib@,
--- @tak@, @primes@, @queens@, @exp3_8@, @wheel-sieve1@; @spectral@:
--- @fibheaps@, @integer@, @gcd@; @real@\/@shootout@: @binary-trees@,
--- @fannkuch-redux@, @pidigits@-step) are built directly as CIL
--- assemblies, run through 'CilDllWriter.writeDll' ->
+-- Thirty-two NoFib benchmark kernels across four categories
+-- (@imaginary@: @rfib@, @tak@, @primes@, @queens@, @exp3_8@,
+-- @wheel-sieve1@, @sieve10k@, @ackermann@, @hanoi@, @catalan@,
+-- @fibSum@, @integrate@, @lifeStep@; @spectral@: @fibheaps@,
+-- @integer@, @gcd@, @gcdWide@, @fib50@, @fact15@, @totient@,
+-- @mandelFixed@, @collatzMax@, @sigma840@; @shootout@:
+-- @binaryTrees@, @binaryTrees5@, @fannkuch@, @selsort64@, @lcgSum@,
+-- @pidigits@-step; @real@: @rsaToy@, @rpnEval@, @gcdArray@) are built
+-- directly as CIL assemblies, run through 'CilDllWriter.writeDll' ->
 -- 'PeCliVerifier.verifyDll' -> 'CilSimOracle.evalMethod', and checked
 -- byte-for-byte against native Haskell reference oracles, in BOTH
 -- standard CoreCLR multi-cap mode AND 'IsFixedSingleCap' @-N1@
 -- NativeAOT mode (via 'ClrAotSingleCapOpt'). The CIL uses only the
--- oracle-covered integer\/branch\/call\/object subset (no integer
--- arrays, which the oracle loudly refuses), so every kernel genuinely
--- computes: recursive @rfib@\/@tak@, trial-division prime sieves,
--- backtracking 7-queens (40 solutions), power loops, iterative
--- Fibonacci, factorial, Euclid loops, a heap-allocated binary tree
--- (15 nodes) with checksum, swap-based 7-permutation fannkuch (16
--- max flips), and a BBP hex-digit-of-pi step (digit 3 = 15).
+-- general oracle-covered integer\/int64\/branch\/call\/object\/array
+-- subset, so every kernel genuinely computes: naive and tail
+-- recursion, nested Euclid loops, trial-division and flag sieves,
+-- backtracking N-queens, power and factorial loops, fixed-point
+-- Mandelbrot escape counts, Collatz maxima, divisor sums, selection
+-- sort and RPN evaluation over @int32@ arrays, an LCG stream, a
+-- heap-allocated binary tree with checksum, swap-based 7-permutation
+-- fannkuch (16 max flips), a one-step Game-of-Life glider, modular
+-- exponentiation, and a BBP hex-digit-of-pi step (digit 3 = 15).
+--
+-- Every kernel additionally carries its NoFib category, its exact
+-- expected console stdout, and a genuine standalone Haskell oracle
+-- program ('nkNativeSrc'); 'ClrNofibLiveExe' wraps the same CIL into
+-- runnable console assemblies so live @dotnet@ output diffs
+-- byte-for-byte against both the native binary and 'nkStdout'.
 --
 -- A 'JstgToCil' integration leg lowers a minimal synthetic JSTG
 -- identity binding through the real frontend path and checks it the
@@ -28,6 +40,8 @@ module ClrNofibHarness
   , NofibResult (..)
   , nofibKernels
   , nofibKernelNames
+  , nofibKernelCategories
+  , nofibKernelClass
   , runNofibKernel
   , runNofibSuite
   , nofibReportJson
@@ -48,6 +62,7 @@ import CilAst
   , CilTypeRef (..)
   , CallSite (..)
   , ConvKind (..)
+  , ElemKind (..)
   , FieldRefSite (..)
   , Label (..)
   , mscorlibRef
@@ -74,12 +89,16 @@ modeName :: NofibMode -> String
 modeName NofibMultiCap = "multicap"
 modeName NofibAotSingleCap = "aot-singlecap-N1"
 
--- | One representative kernel: CIL assembly plus native reference.
+-- | One representative kernel: CIL assembly plus native reference,
+-- NoFib category, exact console stdout, and standalone oracle source.
 data NofibKernel = NofibKernel
   { nkName :: String
   , nkArgs :: [Integer]
   , nkRef :: OracleValue
   , nkAsm :: CilAssembly
+  , nkCategory :: String
+  , nkStdout :: String
+  , nkNativeSrc :: String
   }
 
 -- | Outcome of one kernel run in one mode.
@@ -131,8 +150,29 @@ mkKernelAsm name fields methods =
 i4 :: Int -> CilInstr
 i4 k = ILdcI4 (fromIntegral k :: Int32)
 
+i8 :: Integer -> CilInstr
+i8 k = ILdcI8 (fromInteger k)
+
 arg :: Int -> CilInstr
 arg k = ILdArg (fromIntegral k :: Word32)
+
+-- | Standalone native oracle program printing @kernelValue@: @typ@
+-- is the value type, @helpers@ are top-level declarations, @expr@
+-- defines the value. The printed digits are the byte-identical live
+-- oracle stdout ('nkStdout').
+nativeProg :: String -> [String] -> String -> String
+nativeProg typ helpers expr = unlines $
+  [ "module Main (main) where"
+  , ""
+  ]
+  ++ helpers
+  ++ [ ""
+     , "kernelValue :: " ++ typ
+     , "kernelValue = " ++ expr
+     , ""
+     , "main :: IO ()"
+     , "main = print kernelValue"
+     ]
 
 -- ------------------------------------------------------------ references
 
@@ -301,15 +341,19 @@ queensN :: Int
 queensN = 7
 
 queensAsm :: CilAssembly
-queensAsm = mkKernelAsm "nofib-queens" []
-  (queensEntry : [ qMethod k | k <- [0 .. queensN] ])
+queensAsm = queensAsmN "queens" queensN
+
+-- | Backtracking N-queens counter with one static method per row.
+queensAsmN :: String -> Int -> CilAssembly
+queensAsmN entry n = mkKernelAsm ("nofib-" ++ entry) []
+  (queensEntry : [ qMethod k | k <- [0 .. n] ])
   where
-    paramsN = [("c" ++ show i, TInt32) | i <- [0 .. queensN - 1]]
-    queensEntry = mkStatic "queens" TInt32 [] []
-      (replicate queensN (i4 (-1)) ++ [ICall (kCall "q0" (map snd paramsN) TInt32), IRet])
+    paramsN = [("c" ++ show i, TInt32) | i <- [0 .. n - 1]]
+    queensEntry = mkStatic entry TInt32 [] []
+      (replicate n (i4 (-1)) ++ [ICall (kCall "q0" (map snd paramsN) TInt32), IRet])
     qMethod :: Int -> CilMethod
     qMethod k
-      | k == queensN = mkStatic ("q" ++ show k) TInt32 paramsN [] [i4 1, IRet]
+      | k == n = mkStatic ("q" ++ show k) TInt32 paramsN [] [i4 1, IRet]
       | otherwise = mkStatic ("q" ++ show k) TInt32 paramsN [TInt32] (body k)
     body :: Int -> [CilInstr]
     body k =
@@ -323,7 +367,7 @@ queensAsm = mkKernelAsm "nofib-queens" []
           concat [check j c | j <- [0 .. k - 1]]
           ++ [arg j | j <- [0 .. k - 1]]
           ++ [i4 c]
-          ++ replicate (queensN - 1 - k) (i4 (-1))
+          ++ replicate (n - 1 - k) (i4 (-1))
           ++ [ ICall (kCall ("q" ++ show (k + 1)) (map snd paramsN) TInt32)
              , ILdLoc 0, IAdd, IStLoc 0
              , ILabel (failL c)
@@ -405,10 +449,13 @@ integerAsm = mkKernelAsm "nofib-integer" []
       ]
   ]
 
--- | @gcd 1071 462 = 21@: Euclid remainder loop over two arguments.
 gcdAsm :: CilAssembly
-gcdAsm = mkKernelAsm "nofib-gcd" []
-  [ mkStatic "gcd" TInt32 [("a", TInt32), ("b", TInt32)]
+gcdAsm = gcdAsmFor "gcd"
+
+-- | @gcd a b@: Euclid remainder loop over two arguments.
+gcdAsmFor :: String -> CilAssembly
+gcdAsmFor name = mkKernelAsm ("nofib-" ++ name) []
+  [ mkStatic name TInt32 [("a", TInt32), ("b", TInt32)]
       [TInt32, TInt32, TInt32]
       [ arg 0, IStLoc 0, arg 1, IStLoc 1
       , ILabel (Label "loop")
@@ -473,9 +520,12 @@ buildSite = kCall "build" [TInt32] TObject
 csumSite :: CallSite
 csumSite = kCall "csum" [TObject] TInt32
 
--- | Perfect tree of depth 4 (15 nodes) with value checksum.
 binaryTreesAsm :: CilAssembly
-binaryTreesAsm = CilAssembly "nofib-binary-trees" version0000
+binaryTreesAsm = binaryTreesAsmND "binaryTrees" 4
+
+-- | Perfect tree of the given depth with value checksum.
+binaryTreesAsmND :: String -> Int -> CilAssembly
+binaryTreesAsmND name depth = CilAssembly ("nofib-" ++ name) version0000
   [ nodeDef
   , mkKernelsClass []
       [ mkStatic "build" TObject [("d", TInt32)] [TObject, TObject]
@@ -492,8 +542,8 @@ binaryTreesAsm = CilAssembly "nofib-binary-trees" version0000
           , arg 0, ILdFld nodeVal, ILdLoc 0, IAdd, ILdLoc 1, IAdd, IRet
           , ILabel (Label "null"), i4 0, IRet
           ]
-      , mkStatic "binaryTrees" TInt32 [] []
-          [ i4 4, ICall buildSite, ICall csumSite, IRet ]
+      , mkStatic name TInt32 [] []
+          [ i4 depth, ICall buildSite, ICall csumSite, IRet ]
       ]
   ] Nothing
 
@@ -693,28 +743,849 @@ pidigitsAsm = mkKernelAsm "nofib-pidigits" []
       ]
   ]
 
+-- ------------------------------------------------------------ broad corpus refs
+
+ackRef :: Integer -> Integer -> Integer
+ackRef 0 n = n + 1
+ackRef m 0 = ackRef (m - 1) 1
+ackRef m n = ackRef (m - 1) (ackRef m (n - 1))
+
+hanoiRef :: Integer -> Integer
+hanoiRef 0 = 0
+hanoiRef n = 2 * hanoiRef (n - 1) + 1
+
+catalanRef :: Integer
+catalanRef = go 0 1
+  where
+    go :: Integer -> Integer -> Integer
+    go 10 c = c
+    go n c = go (n + 1) (c * 2 * (2 * n + 1) `div` (n + 2))
+
+fibSumRef :: Integer
+fibSumRef = sum [fibIterRef k | k <- [0 .. 20]]
+
+integrateRef :: Integer
+integrateRef = sum [k * k | k <- [0 .. 999]]
+
+lifeRef :: Integer
+lifeRef = sum [r * 8 + c + 1 | r <- [0 .. 7], c <- [0 .. 7], alive r c]
+  where
+    live = [(0, 1), (1, 2), (2, 0), (2, 1), (2, 2)] :: [(Integer, Integer)]
+    ncount r c = length
+      [(dr, dc) | dr <- [-1 .. 1], dc <- [-1 .. 1]
+                , (dr, dc) /= (0, 0), (r + dr, c + dc) `elem` live]
+    alive r c =
+      ((r, c) `elem` live && ncount r c `elem` [2, 3])
+        || ((r, c) `notElem` live && ncount r c == 3)
+
+totientRef :: Integer
+totientRef =
+  sum [fromIntegral (length [j | j <- [1 .. k], gcd j k == 1]) | k <- [1 .. 100] :: [Integer]]
+
+-- | Fixed-point Mandelbrot escape count: scale 1024, @c = (cx, cy)@,
+-- at most @limit@ iterations. Divisions truncate toward zero, exactly
+-- matching CIL @div@.
+mandelRef :: Integer -> Integer -> Integer -> Integer
+mandelRef cx cy limit = go 0 0 0
+  where
+    go zx zy i
+      | i >= limit = i
+      | zx * zx + zy * zy > 4 * 1024 * 1024 = i
+      | otherwise =
+          go ((zx * zx - zy * zy) `quot` 1024 + cx)
+            ((2 * zx * zy) `quot` 1024 + cy) (i + 1)
+
+collatzRef :: Integer -> Integer
+collatzRef 1 = 0
+collatzRef n = 1 + collatzRef (if even n then n `div` 2 else 3 * n + 1)
+
+sigmaRef :: Integer
+sigmaRef = sum [i | i <- [1 .. 840], 840 `rem` i == 0]
+
+selSortRef :: Integer
+selSortRef = sum (zipWith (*) (sort fill) [1 ..])
+  where
+    fill = [(63663 * i + 12345) `rem` 1000 | i <- [0 .. 63]]
+
+lcgRef :: Integer
+lcgRef = go 42 0 0
+  where
+    go :: Integer -> Integer -> Integer -> Integer
+    go _ acc 1000 = acc
+    go s acc k =
+      let s2 = (1103515245 * s + 12345) `rem` 2147483648
+      in go s2 (acc + (s2 `div` 65536) `rem` 32768) (k + 1)
+
+modexpRef :: Integer -> Integer -> Integer -> Integer
+modexpRef b e m = go e 1 b
+  where
+    go 0 r _ = r `rem` m
+    go k r x
+      | odd k = go (k - 1) ((r * x) `rem` m) x
+      | otherwise = go (k `div` 2) r ((x * x) `rem` m)
+
+rpnRef :: Integer
+rpnRef = case foldl step [] [3, 4, -1, 5, -3, 2, -2] of
+  [v] -> v
+  _ -> 0
+  where
+    step (b : a : rest) (-1) = (a + b) : rest
+    step (b : a : rest) (-2) = (a - b) : rest
+    step (b : a : rest) _ = (a * b) : rest
+    step st t = t : st
+
+-- ------------------------------------------------------------ broad corpus asms
+
+-- | @ack 3 3 = 61@: doubly-nested recursion over two arguments.
+ackermannAsm :: CilAssembly
+ackermannAsm = mkKernelAsm "nofib-ackermann" []
+  [ mkStatic "ackermann" TInt32 [("m", TInt32), ("n", TInt32)] []
+      [ arg 0, i4 0, ICeq, IBrTrue (Label "ack_m0")
+      , arg 1, i4 0, ICeq, IBrTrue (Label "ack_n0")
+      , arg 0, i4 1, ISub
+      , arg 0, arg 1, i4 1, ISub, ICall ackSite
+      , ICall ackSite, IRet
+      , ILabel (Label "ack_n0")
+      , arg 0, i4 1, ISub, i4 1, ICall ackSite, IRet
+      , ILabel (Label "ack_m0")
+      , arg 1, i4 1, IAdd, IRet
+      ]
+  ]
+  where
+    ackSite = kCall "ackermann" [TInt32, TInt32] TInt32
+
+-- | @hanoi 10 = 1023@: move count @h(n) = 2*h(n-1)+1@.
+hanoiAsm :: CilAssembly
+hanoiAsm = mkKernelAsm "nofib-hanoi" []
+  [ mkStatic "hanoi" TInt32 [("n", TInt32)] []
+      [ arg 0, IBrFalse (Label "hanoi_base")
+      , arg 0, i4 1, ISub, ICall hanoiSite
+      , i4 2, IMul, i4 1, IAdd, IRet
+      , ILabel (Label "hanoi_base")
+      , i4 0, IRet
+      ]
+  ]
+  where
+    hanoiSite = kCall "hanoi" [TInt32] TInt32
+
+-- | Catalan @C10 = 16796@ via the exact recurrence
+-- @C(n+1) = C(n)*2*(2n+1)/(n+2)@.
+catalanAsm :: CilAssembly
+catalanAsm = mkKernelAsm "nofib-catalan" []
+  [ mkStatic "catalan" TInt32 [] [TInt32, TInt32]
+      [ i4 1, IStLoc 0, i4 0, IStLoc 1
+      , ILabel (Label "cat_loop")
+      , ILdLoc 1, i4 10, ICeq, IBrTrue (Label "cat_done")
+      , ILdLoc 0, i4 2, IMul
+      , ILdLoc 1, i4 2, IMul, i4 1, IAdd, IMul
+      , ILdLoc 1, i4 2, IAdd, IDiv, IStLoc 0
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "cat_loop")
+      , ILabel (Label "cat_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+-- | Primes @<= 10000@ (1229): odd-only trial division, wider instance
+-- of the @wheel-sieve1@ shape.
+sieve10kAsm :: CilAssembly
+sieve10kAsm = mkKernelAsm "nofib-sieve10k" []
+  [ mkStatic "sieve10k" TInt32 [] [TInt32, TInt32, TInt32]
+      [ i4 1, IStLoc 0, i4 3, IStLoc 1
+      , ILabel (Label "sk_loop_i")
+      , ILdLoc 1, i4 10000, ICgt, IBrTrue (Label "sk_done")
+      , i4 3, IStLoc 2
+      , ILabel (Label "sk_loop_d")
+      , ILdLoc 2, ILdLoc 2, IMul, ILdLoc 1, ICgt, IBrTrue (Label "sk_prime")
+      , ILdLoc 1, ILdLoc 2, IRem, IBrFalse (Label "sk_next")
+      , ILdLoc 2, i4 2, IAdd, IStLoc 2
+      , IBr (Label "sk_loop_d")
+      , ILabel (Label "sk_prime")
+      , ILdLoc 0, i4 1, IAdd, IStLoc 0
+      , ILabel (Label "sk_next")
+      , ILdLoc 1, i4 2, IAdd, IStLoc 1
+      , IBr (Label "sk_loop_i")
+      , ILabel (Label "sk_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+-- | @sum fib(0..20) = 17710@: iterative Fibonacci spine plus a
+-- running total.
+fibSumAsm :: CilAssembly
+fibSumAsm = mkKernelAsm "nofib-fibSum" []
+  [ mkStatic "fibSum" TInt32 [] [TInt32, TInt32, TInt32, TInt32, TInt32]
+      [ i4 0, IStLoc 0, i4 1, IStLoc 1, i4 0, IStLoc 2, i4 0, IStLoc 3
+      , ILabel (Label "fs_loop")
+      , ILdLoc 2, i4 20, ICgt, IBrTrue (Label "fs_done")
+      , ILdLoc 3, ILdLoc 0, IAdd, IStLoc 3
+      , ILdLoc 0, ILdLoc 1, IAdd, IStLoc 4
+      , ILdLoc 1, IStLoc 0
+      , ILdLoc 4, IStLoc 1
+      , ILdLoc 2, i4 1, IAdd, IStLoc 2
+      , IBr (Label "fs_loop")
+      , ILabel (Label "fs_done")
+      , ILdLoc 3, IRet
+      ]
+  ]
+
+-- | @sum i^2 (0..999) = 332833500@: scaled Riemann sum of @x^2@.
+integrateAsm :: CilAssembly
+integrateAsm = mkKernelAsm "nofib-integrate" []
+  [ mkStatic "integrate" TInt32 [] [TInt32, TInt32]
+      [ i4 0, IStLoc 0, i4 0, IStLoc 1
+      , ILabel (Label "ig_loop")
+      , ILdLoc 1, i4 1000, ICeq, IBrTrue (Label "ig_done")
+      , ILdLoc 0, ILdLoc 1, ILdLoc 1, IMul, IAdd, IStLoc 0
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "ig_loop")
+      , ILabel (Label "ig_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+-- | One Game-of-Life step over an 8x8 glider (83 weighted
+-- checksum): two @int32[64]@ arrays, nested neighbour loops with
+-- bounds checks, and a checksum accumulation.
+lifeStepAsm :: CilAssembly
+lifeStepAsm = mkKernelAsm "nofib-lifeStep" []
+  [ mkStatic "lifeStep" TInt32 []
+      [TSzArray TInt32, TSzArray TInt32
+      , TInt32, TInt32, TInt32, TInt32, TInt32, TInt32, TInt32, TInt32
+      , TInt32, TInt32]
+      ( [ i4 64, INewArr TInt32, IStLoc 0
+        , i4 64, INewArr TInt32, IStLoc 1
+        , i4 0, IStLoc 2
+        , ILabel (Label "lf_zero")
+        , ILdLoc 2, i4 64, ICeq, IBrTrue (Label "lf_zeroDone")
+        , ILdLoc 0, ILdLoc 2, i4 0, IStElem ElemI4
+        , ILdLoc 1, ILdLoc 2, i4 0, IStElem ElemI4
+        , ILdLoc 2, i4 1, IAdd, IStLoc 2
+        , IBr (Label "lf_zero")
+        , ILabel (Label "lf_zeroDone")
+        , ILdLoc 0, i4 1, i4 1, IStElem ElemI4
+        , ILdLoc 0, i4 10, i4 1, IStElem ElemI4
+        , ILdLoc 0, i4 16, i4 1, IStElem ElemI4
+        , ILdLoc 0, i4 17, i4 1, IStElem ElemI4
+        , ILdLoc 0, i4 18, i4 1, IStElem ElemI4
+        , i4 0, IStLoc 9
+        , i4 0, IStLoc 2
+        , ILabel (Label "lf_r")
+        , ILdLoc 2, i4 8, ICeq, IBrTrue (Label "lf_done")
+        , i4 0, IStLoc 3
+        , ILabel (Label "lf_c")
+        , ILdLoc 3, i4 8, ICeq, IBrTrue (Label "lf_cDone")
+        , i4 0, IStLoc 8
+        , i4 (-1), IStLoc 4
+        , ILabel (Label "lf_dr")
+        , ILdLoc 4, i4 1, ICgt, IBrTrue (Label "lf_drDone")
+        , i4 (-1), IStLoc 5
+        , ILabel (Label "lf_dc")
+        , ILdLoc 5, i4 1, ICgt, IBrTrue (Label "lf_dcDone")
+        , ILdLoc 4, IBrFalse (Label "lf_chkDc")
+        , IBr (Label "lf_use")
+        , ILabel (Label "lf_chkDc")
+        , ILdLoc 5, IBrFalse (Label "lf_skip")
+        , ILabel (Label "lf_use")
+        , ILdLoc 2, ILdLoc 4, IAdd, IStLoc 6
+        , ILdLoc 3, ILdLoc 5, IAdd, IStLoc 7
+        , ILdLoc 6, i4 0, IClt, IBrTrue (Label "lf_skip")
+        , ILdLoc 6, i4 7, ICgt, IBrTrue (Label "lf_skip")
+        , ILdLoc 7, i4 0, IClt, IBrTrue (Label "lf_skip")
+        , ILdLoc 7, i4 7, ICgt, IBrTrue (Label "lf_skip")
+        , ILdLoc 8
+        , ILdLoc 0, ILdLoc 6, i4 8, IMul, ILdLoc 7, IAdd
+        , ILdElem ElemI4, IAdd, IStLoc 8
+        , ILabel (Label "lf_skip")
+        , ILdLoc 5, i4 1, IAdd, IStLoc 5
+        , IBr (Label "lf_dc")
+        , ILabel (Label "lf_dcDone")
+        , ILdLoc 4, i4 1, IAdd, IStLoc 4
+        , IBr (Label "lf_dr")
+        , ILabel (Label "lf_drDone")
+        , ILdLoc 0, ILdLoc 2, i4 8, IMul, ILdLoc 3, IAdd
+        , ILdElem ElemI4, IStLoc 10
+        , ILdLoc 10, IBrFalse (Label "lf_dead")
+        , ILdLoc 8, i4 2, ICeq, IBrTrue (Label "lf_live")
+        , ILdLoc 8, i4 3, ICeq, IBrTrue (Label "lf_live")
+        , IBr (Label "lf_store0")
+        , ILabel (Label "lf_dead")
+        , ILdLoc 8, i4 3, ICeq, IBrTrue (Label "lf_live")
+        , IBr (Label "lf_store0")
+        , ILabel (Label "lf_live")
+        , i4 1, IStLoc 11
+        , IBr (Label "lf_store")
+        , ILabel (Label "lf_store0")
+        , i4 0, IStLoc 11
+        , ILabel (Label "lf_store")
+        , ILdLoc 1, ILdLoc 2, i4 8, IMul, ILdLoc 3, IAdd
+        , ILdLoc 11, IStElem ElemI4
+        , ILdLoc 9, ILdLoc 11
+        , ILdLoc 2, i4 8, IMul, ILdLoc 3, IAdd, i4 1, IAdd
+        , IMul, IAdd, IStLoc 9
+        , ILdLoc 3, i4 1, IAdd, IStLoc 3
+        , IBr (Label "lf_c")
+        , ILabel (Label "lf_cDone")
+        , ILdLoc 2, i4 1, IAdd, IStLoc 2
+        , IBr (Label "lf_r")
+        , ILabel (Label "lf_done")
+        , ILdLoc 9, IRet
+        ]
+      )
+  ]
+
+-- | @sum phi(1..100) = 3044@: nested loops with an inline Euclid
+-- test for coprimality.
+totientAsm :: CilAssembly
+totientAsm = mkKernelAsm "nofib-totient" []
+  [ mkStatic "totient" TInt32 []
+      [TInt32, TInt32, TInt32, TInt32, TInt32, TInt32, TInt32]
+      [ i4 0, IStLoc 0, i4 1, IStLoc 1
+      , ILabel (Label "to_k")
+      , ILdLoc 1, i4 100, ICgt, IBrTrue (Label "to_done")
+      , i4 0, IStLoc 6, i4 1, IStLoc 2
+      , ILabel (Label "to_j")
+      , ILdLoc 2, ILdLoc 1, ICgt, IBrTrue (Label "to_jDone")
+      , ILdLoc 2, IStLoc 3, ILdLoc 1, IStLoc 4
+      , ILabel (Label "to_e")
+      , ILdLoc 4, IBrFalse (Label "to_eDone")
+      , ILdLoc 3, ILdLoc 4, IRem, IStLoc 5
+      , ILdLoc 4, IStLoc 3
+      , ILdLoc 5, IStLoc 4
+      , IBr (Label "to_e")
+      , ILabel (Label "to_eDone")
+      , ILdLoc 3, i4 1, ICeq, IBrFalse (Label "to_noInc")
+      , ILdLoc 6, i4 1, IAdd, IStLoc 6
+      , ILabel (Label "to_noInc")
+      , ILdLoc 2, i4 1, IAdd, IStLoc 2
+      , IBr (Label "to_j")
+      , ILabel (Label "to_jDone")
+      , ILdLoc 0, ILdLoc 6, IAdd, IStLoc 0
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "to_k")
+      , ILabel (Label "to_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+-- | Fixed-point Mandelbrot escape count (scale 1024,
+-- @c = (292, 10)@, 18 iterations): @int32@ arithmetic with
+-- truncating division, exactly matching 'mandelRef'.
+mandelFixedAsm :: CilAssembly
+mandelFixedAsm = mkKernelAsm "nofib-mandelFixed" []
+  [ mkStatic "mandelFixed" TInt32 []
+      [TInt32, TInt32, TInt32, TInt32, TInt32]
+      [ i4 0, IStLoc 0, i4 0, IStLoc 1, i4 0, IStLoc 2
+      , ILabel (Label "md_loop")
+      , ILdLoc 2, i4 100, ICeq, IBrTrue (Label "md_done")
+      , ILdLoc 0, ILdLoc 0, IMul
+      , ILdLoc 1, ILdLoc 1, IMul, IAdd
+      , i4 4194304, ICgt, IBrTrue (Label "md_done")
+      , ILdLoc 0, ILdLoc 0, IMul
+      , ILdLoc 1, ILdLoc 1, IMul, ISub
+      , i4 1024, IDiv, IStLoc 3
+      , i4 2, ILdLoc 0, IMul, ILdLoc 1, IMul
+      , i4 1024, IDiv, IStLoc 4
+      , ILdLoc 3, i4 292, IAdd, IStLoc 0
+      , ILdLoc 4, i4 10, IAdd, IStLoc 1
+      , ILdLoc 2, i4 1, IAdd, IStLoc 2
+      , IBr (Label "md_loop")
+      , ILabel (Label "md_done")
+      , ILdLoc 2, IRet
+      ]
+  ]
+
+-- | Iterative @fib 50 = 12586269025@ in @int64@: the wide-arithmetic
+-- analogue of the @fibheaps@ spine.
+fib50Asm :: CilAssembly
+fib50Asm = mkKernelAsm "nofib-fib50" []
+  [ mkStatic "fib50" TInt64 [] [TInt64, TInt64, TInt64, TInt64]
+      [ i8 0, IStLoc 0, i8 1, IStLoc 1, i8 0, IStLoc 2
+      , ILabel (Label "f5_loop")
+      , ILdLoc 2, i8 50, ICeq, IBrTrue (Label "f5_done")
+      , ILdLoc 0, ILdLoc 1, IAdd, IStLoc 3
+      , ILdLoc 1, IStLoc 0
+      , ILdLoc 3, IStLoc 1
+      , ILdLoc 2, i8 1, IAdd, IStLoc 2
+      , IBr (Label "f5_loop")
+      , ILabel (Label "f5_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+-- | @15! = 1307674368000@ in @int64@: the wide-arithmetic analogue
+-- of the @integer@ loop.
+fact15Asm :: CilAssembly
+fact15Asm = mkKernelAsm "nofib-fact15" []
+  [ mkStatic "fact15" TInt64 [] [TInt64, TInt64]
+      [ i8 1, IStLoc 0, i8 2, IStLoc 1
+      , ILabel (Label "f1_loop")
+      , ILdLoc 1, i8 15, ICgt, IBrTrue (Label "f1_done")
+      , ILdLoc 0, ILdLoc 1, IMul, IStLoc 0
+      , ILdLoc 1, i8 1, IAdd, IStLoc 1
+      , IBr (Label "f1_loop")
+      , ILabel (Label "f1_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+gcdWideAsm :: CilAssembly
+gcdWideAsm = gcdAsmFor "gcdWide"
+
+-- | @collatz 27 = 111@: step count to 1 over one trajectory.
+collatzAsm :: CilAssembly
+collatzAsm = mkKernelAsm "nofib-collatz27" []
+  [ mkStatic "collatz27" TInt32 [("n", TInt32)] [TInt32, TInt32]
+      [ arg 0, IStLoc 0, i4 0, IStLoc 1
+      , ILabel (Label "co_loop")
+      , ILdLoc 0, i4 1, ICeq, IBrTrue (Label "co_done")
+      , ILdLoc 0, i4 2, IRem, IBrFalse (Label "co_even")
+      , ILdLoc 0, i4 3, IMul, i4 1, IAdd, IStLoc 0
+      , IBr (Label "co_inc")
+      , ILabel (Label "co_even")
+      , ILdLoc 0, i4 2, IDiv, IStLoc 0
+      , ILabel (Label "co_inc")
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "co_loop")
+      , ILabel (Label "co_done")
+      , ILdLoc 1, IRet
+      ]
+  ]
+
+-- | @sigma(840) = 2880@: divisor-sum loop.
+sigmaAsm :: CilAssembly
+sigmaAsm = mkKernelAsm "nofib-sigma840" []
+  [ mkStatic "sigma840" TInt32 [] [TInt32, TInt32]
+      [ i4 0, IStLoc 0, i4 1, IStLoc 1
+      , ILabel (Label "sg_loop")
+      , ILdLoc 1, i4 840, ICgt, IBrTrue (Label "sg_done")
+      , i4 840, ILdLoc 1, IRem, IBrFalse (Label "sg_add")
+      , IBr (Label "sg_next")
+      , ILabel (Label "sg_add")
+      , ILdLoc 0, ILdLoc 1, IAdd, IStLoc 0
+      , ILabel (Label "sg_next")
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "sg_loop")
+      , ILabel (Label "sg_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+binaryTrees5Asm :: CilAssembly
+binaryTrees5Asm = binaryTreesAsmND "binaryTrees5" 5
+
+-- | Selection sort over @int32[64]@ (1462025 weighted checksum):
+-- fill, quadratic sort with index minimum tracking, and a weighted
+-- accumulation.
+selsortAsm :: CilAssembly
+selsortAsm = mkKernelAsm "nofib-selsort64" []
+  [ mkStatic "selsort64" TInt32 []
+      [TSzArray TInt32, TInt32, TInt32, TInt32, TInt32, TInt32]
+      [ i4 64, INewArr TInt32, IStLoc 0
+      , i4 0, IStLoc 1
+      , ILabel (Label "ss_fill")
+      , ILdLoc 1, i4 64, ICeq, IBrTrue (Label "ss_fillDone")
+      , ILdLoc 0, ILdLoc 1
+      , i4 63663, ILdLoc 1, IMul, i4 12345, IAdd, i4 1000, IRem
+      , IStElem ElemI4
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "ss_fill")
+      , ILabel (Label "ss_fillDone")
+      , i4 0, IStLoc 1
+      , ILabel (Label "ss_i")
+      , ILdLoc 1, i4 63, ICeq, IBrTrue (Label "ss_iDone")
+      , ILdLoc 1, IStLoc 3
+      , ILdLoc 1, i4 1, IAdd, IStLoc 2
+      , ILabel (Label "ss_j")
+      , ILdLoc 2, i4 64, ICeq, IBrTrue (Label "ss_jDone")
+      , ILdLoc 0, ILdLoc 2, ILdElem ElemI4
+      , ILdLoc 0, ILdLoc 3, ILdElem ElemI4
+      , IClt, IBrFalse (Label "ss_noMin")
+      , ILdLoc 2, IStLoc 3
+      , ILabel (Label "ss_noMin")
+      , ILdLoc 2, i4 1, IAdd, IStLoc 2
+      , IBr (Label "ss_j")
+      , ILabel (Label "ss_jDone")
+      , ILdLoc 0, ILdLoc 1, ILdElem ElemI4, IStLoc 4
+      , ILdLoc 0, ILdLoc 1
+      , ILdLoc 0, ILdLoc 3, ILdElem ElemI4
+      , IStElem ElemI4
+      , ILdLoc 0, ILdLoc 3, ILdLoc 4, IStElem ElemI4
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "ss_i")
+      , ILabel (Label "ss_iDone")
+      , i4 0, IStLoc 5
+      , i4 0, IStLoc 1
+      , ILabel (Label "ss_chk")
+      , ILdLoc 1, i4 64, ICeq, IBrTrue (Label "ss_chkDone")
+      , ILdLoc 5
+      , ILdLoc 0, ILdLoc 1, ILdElem ElemI4
+      , ILdLoc 1, i4 1, IAdd, IMul, IAdd, IStLoc 5
+      , ILdLoc 1, i4 1, IAdd, IStLoc 1
+      , IBr (Label "ss_chk")
+      , ILabel (Label "ss_chkDone")
+      , ILdLoc 5, IRet
+      ]
+  ]
+
+-- | @glibc@-LCG stream sum (16653487) in @int64@: 1000 outputs of
+-- @(1103515245*s+12345) mod 2^31@ folded through the @rand()@
+-- output projection.
+lcgSumAsm :: CilAssembly
+lcgSumAsm = mkKernelAsm "nofib-lcgSum" []
+  [ mkStatic "lcgSum" TInt64 [] [TInt64, TInt64, TInt64]
+      [ i8 42, IStLoc 0, i8 0, IStLoc 1, i8 0, IStLoc 2
+      , ILabel (Label "lc_loop")
+      , ILdLoc 2, i8 1000, ICeq, IBrTrue (Label "lc_done")
+      , ILdLoc 0, i8 1103515245, IMul, i8 12345, IAdd
+      , i8 2147483648, IRem, IStLoc 0
+      , ILdLoc 1, ILdLoc 0, i8 65536, IDiv, i8 32768, IRem
+      , IAdd, IStLoc 1
+      , ILdLoc 2, i8 1, IAdd, IStLoc 2
+      , IBr (Label "lc_loop")
+      , ILabel (Label "lc_done")
+      , ILdLoc 1, IRet
+      ]
+  ]
+
+-- | @987^1234 mod 10007 = 4308@: square-and-multiply modular
+-- exponentiation (real-@rsa@ shape).
+rsaToyAsm :: CilAssembly
+rsaToyAsm = mkKernelAsm "nofib-rsaToy" []
+  [ mkStatic "rsaToy" TInt32 [] [TInt32, TInt32, TInt32]
+      [ i4 1, IStLoc 0, i4 987, IStLoc 1, i4 1234, IStLoc 2
+      , ILabel (Label "rsa_loop")
+      , ILdLoc 2, IBrFalse (Label "rsa_done")
+      , ILdLoc 2, i4 2, IRem, IBrFalse (Label "rsa_sq")
+      , ILdLoc 0, ILdLoc 1, IMul, i4 10007, IRem, IStLoc 0
+      , ILabel (Label "rsa_sq")
+      , ILdLoc 1, ILdLoc 1, IMul, i4 10007, IRem, IStLoc 1
+      , ILdLoc 2, i4 2, IDiv, IStLoc 2
+      , IBr (Label "rsa_loop")
+      , ILabel (Label "rsa_done")
+      , ILdLoc 0, IRet
+      ]
+  ]
+
+-- | RPN @[3,4,+,5,*,2,-] = 33@ over an @int32@ token array with an
+-- explicit value stack (real-parser shape; @-1@\/@-2@\/@-3@ encode
+-- @+@\/@-@\/@*@).
+rpnEvalAsm :: CilAssembly
+rpnEvalAsm = mkKernelAsm "nofib-rpnEval" []
+  [ mkStatic "rpnEval" TInt32 []
+      [TSzArray TInt32, TSzArray TInt32
+      , TInt32, TInt32, TInt32, TInt32, TInt32]
+      [ i4 7, INewArr TInt32, IStLoc 0
+      , i4 8, INewArr TInt32, IStLoc 1
+      , ILdLoc 0, i4 0, i4 3, IStElem ElemI4
+      , ILdLoc 0, i4 1, i4 4, IStElem ElemI4
+      , ILdLoc 0, i4 2, i4 (-1), IStElem ElemI4
+      , ILdLoc 0, i4 3, i4 5, IStElem ElemI4
+      , ILdLoc 0, i4 4, i4 (-3), IStElem ElemI4
+      , ILdLoc 0, i4 5, i4 2, IStElem ElemI4
+      , ILdLoc 0, i4 6, i4 (-2), IStElem ElemI4
+      , i4 0, IStLoc 2
+      , i4 0, IStLoc 3
+      , ILabel (Label "rpn_loop")
+      , ILdLoc 3, i4 7, ICeq, IBrTrue (Label "rpn_done")
+      , ILdLoc 0, ILdLoc 3, ILdElem ElemI4, IStLoc 4
+      , ILdLoc 4, i4 0, IClt, IBrTrue (Label "rpn_op")
+      , ILdLoc 1, ILdLoc 2, ILdLoc 4, IStElem ElemI4
+      , ILdLoc 2, i4 1, IAdd, IStLoc 2
+      , IBr (Label "rpn_next")
+      , ILabel (Label "rpn_op")
+      , ILdLoc 2, i4 1, ISub, IStLoc 2
+      , ILdLoc 1, ILdLoc 2, ILdElem ElemI4, IStLoc 6
+      , ILdLoc 2, i4 1, ISub, IStLoc 2
+      , ILdLoc 1, ILdLoc 2, ILdElem ElemI4, IStLoc 5
+      , ILdLoc 4, i4 (-1), ICeq, IBrTrue (Label "rpn_add")
+      , ILdLoc 4, i4 (-2), ICeq, IBrTrue (Label "rpn_sub")
+      , ILdLoc 5, ILdLoc 6, IMul, IStLoc 4
+      , IBr (Label "rpn_push")
+      , ILabel (Label "rpn_add")
+      , ILdLoc 5, ILdLoc 6, IAdd, IStLoc 4
+      , IBr (Label "rpn_push")
+      , ILabel (Label "rpn_sub")
+      , ILdLoc 5, ILdLoc 6, ISub, IStLoc 4
+      , ILabel (Label "rpn_push")
+      , ILdLoc 1, ILdLoc 2, ILdLoc 4, IStElem ElemI4
+      , ILdLoc 2, i4 1, IAdd, IStLoc 2
+      , ILabel (Label "rpn_next")
+      , ILdLoc 3, i4 1, IAdd, IStLoc 3
+      , IBr (Label "rpn_loop")
+      , ILabel (Label "rpn_done")
+      , ILdLoc 1, i4 0, ILdElem ElemI4, IRet
+      ]
+  ]
+
+-- | @gcd(48,180,252,300) = 12@: Euclid fold over an @int32@ list.
+gcdArrayAsm :: CilAssembly
+gcdArrayAsm = mkKernelAsm "nofib-gcdArray" []
+  [ mkStatic "gcdArray" TInt32 []
+      [TSzArray TInt32, TInt32, TInt32, TInt32, TInt32, TInt32]
+      [ i4 4, INewArr TInt32, IStLoc 0
+      , ILdLoc 0, i4 0, i4 48, IStElem ElemI4
+      , ILdLoc 0, i4 1, i4 180, IStElem ElemI4
+      , ILdLoc 0, i4 2, i4 252, IStElem ElemI4
+      , ILdLoc 0, i4 3, i4 300, IStElem ElemI4
+      , ILdLoc 0, i4 0, ILdElem ElemI4, IStLoc 1
+      , i4 1, IStLoc 2
+      , ILabel (Label "ga_loop")
+      , ILdLoc 2, i4 4, ICeq, IBrTrue (Label "ga_done")
+      , ILdLoc 0, ILdLoc 2, ILdElem ElemI4, IStLoc 4
+      , ILdLoc 1, IStLoc 3
+      , ILabel (Label "ga_e")
+      , ILdLoc 4, IBrFalse (Label "ga_eDone")
+      , ILdLoc 3, ILdLoc 4, IRem, IStLoc 5
+      , ILdLoc 4, IStLoc 3
+      , ILdLoc 5, IStLoc 4
+      , IBr (Label "ga_e")
+      , ILabel (Label "ga_eDone")
+      , ILdLoc 3, IStLoc 1
+      , ILdLoc 2, i4 1, IAdd, IStLoc 2
+      , IBr (Label "ga_loop")
+      , ILabel (Label "ga_done")
+      , ILdLoc 1, IRet
+      ]
+  ]
+
 -- ------------------------------------------------------------ suite table
 
--- | All twelve representative kernels with native references.
+-- | All thirty-two kernels with native references, categories,
+-- exact console stdout, and standalone oracle programs.
 nofibKernels :: [NofibKernel]
 nofibKernels =
   [ NofibKernel "rfib" [11] (VInt (rfibRef 11)) rfibAsm
+      "imaginary" "89\n"
+      (nativeProg "Int"
+        ["rfib n | n < 2 = n", "rfib n = rfib (n - 1) + rfib (n - 2)"]
+        "rfib 11")
   , NofibKernel "tak" [18, 12, 6] (VInt (takRef 18 12 6)) takAsm
+      "imaginary" "7\n"
+      (nativeProg "Int"
+        ["tak x y z | x <= y = z"
+        , "tak x y z = tak (tak (x - 1) y z) (tak (y - 1) z x) (tak (z - 1) x y)"]
+        "tak 18 12 6")
   , NofibKernel "primes" [] (VInt (primesLeRef 100)) primesAsm
+      "imaginary" "25\n"
+      (nativeProg "Int"
+        ["isPrime n | n < 2 = False"
+        , "isPrime 2 = True"
+        , "isPrime n | even n = False"
+        , "isPrime n = all (\\d -> n `rem` d /= 0) [3, 5 .. isqrt n]"
+        , "  where isqrt = floor . sqrt . (fromIntegral :: Int -> Double)"]
+        "length (filter isPrime [2 .. 100])")
   , NofibKernel "queens" [] (VInt (queensRef (fromIntegral queensN))) queensAsm
+      "imaginary" "40\n"
+      (nativeProg "Int"
+        ["queens n = count 0 []"
+        , "  where count row placed | row == n = 1"
+        , "        count row placed = sum [ if safe c 0 placed then count (row + 1) (c : placed) else 0 | c <- [0 .. n - 1] ]"
+        , "        safe _ _ [] = True"
+        , "        safe c d (col : rest) = c /= col && abs (c - col) /= d + 1 && safe c (d + 1) rest"]
+        "queens 7")
   , NofibKernel "exp3_8" [] (VInt (powRef 3 8)) expAsm
+      "imaginary" "6561\n"
+      (nativeProg "Int"
+        ["power _ 0 = 1", "power b e = b * power b (e - 1)"]
+        "power 3 8")
   , NofibKernel "wheelSieve" [] (VInt (primesLeRef 1000)) sieveAsm
+      "imaginary" "168\n"
+      (nativeProg "Int"
+        ["isPrime n | n == 2 = True"
+        , "isPrime n | even n = False"
+        , "isPrime n = go 3"
+        , "  where go d | d * d > n = True"
+        , "        go d | n `rem` d == 0 = False"
+        , "        go d = go (d + 2)"]
+        "length (filter isPrime [2 .. 1000])")
   , NofibKernel "fibheaps" [] (VInt (fibIterRef 20)) fibheapsAsm
+      "imaginary" "6765\n"
+      (nativeProg "Int"
+        ["fib 0 a _ = a", "fib k a b = fib (k - 1) b (a + b)"]
+        "fib 20 0 1")
   , NofibKernel "integer" [] (VInt (factRef 12)) integerAsm
+      "spectral" "479001600\n"
+      (nativeProg "Int" [] "product [1 .. 12]")
   , NofibKernel "gcd" [1071, 462] (VInt 21) gcdAsm
+      "spectral" "21\n"
+      (nativeProg "Int" [] "gcd 1071 462")
   , NofibKernel "binaryTrees" [] (VInt (treeNodesRef 4)) binaryTreesAsm
+      "shootout" "15\n"
+      (nativeProg "Int"
+        ["data Tree = Leaf | Node Tree Tree"
+        , "build 0 = Leaf"
+        , "build d = Node (build (d - 1)) (build (d - 1))"
+        , "count Leaf = 0"
+        , "count (Node l r) = 1 + count l + count r"]
+        "count (build 4)")
   , NofibKernel "fannkuch" [] (VInt (fannkRef fannN)) fannkuchAsm
+      "shootout" "16\n"
+      (nativeProg "Int"
+        ["import Data.List (permutations)"
+        , ""
+        , "flipsCount :: [Int] -> Int"
+        , "flipsCount = go 0"
+        , "  where go c (0 : _) = c"
+        , "        go c xs@(k : _) = go (c + 1) (reverse pre ++ post)"
+        , "          where (pre, post) = splitAt (k + 1) xs"
+        , "        go _ [] = 0"]
+        "maximum (map flipsCount (permutations [0 .. 6]))")
   , NofibKernel "pidigits" [] (VInt (bbpDigitRef 3)) pidigitsAsm
+      "shootout" "15\n"
+      (nativeProg "Int"
+        ["powmod e m = go e 1 16"
+        , "  where go 0 r _ = r `rem` m"
+        , "        go k r b | odd k = go (k - 1) ((r * b) `rem` m) b"
+        , "        go k r b = go (k `div` 2) r ((b * b) `rem` m)"
+        , "ssum j = sum [ fromIntegral (powmod (3 - k) (8 * k + j)) / fromIntegral (8 * k + j) | k <- [0 .. 3] ]"
+        , "  + sum [ sixteenth (k - 3) / fromIntegral (8 * k + j) | k <- [4 .. 33] ]"
+        , "  where sixteenth e = go e 1.0 where go 0 p = p; go k p = go (k - 1) (p / 16.0)"
+        , "xPos = 4.0 * ssum 1 - 2.0 * ssum 4 - ssum 5 - ssum 6 + 1000.0"
+        , "frac = xPos - fromIntegral (truncate xPos :: Int)"]
+        "floor (16.0 * frac :: Double)")
+  -- Broad Phase-4 corpus: seven more imaginary kernels.
+  , NofibKernel "ackermann" [3, 3] (VInt (ackRef 3 3)) ackermannAsm
+      "imaginary" "61\n"
+      (nativeProg "Int"
+        ["ack 0 n = n + 1", "ack m 0 = ack (m - 1) 1"
+        , "ack m n = ack (m - 1) (ack m (n - 1))"]
+        "ack 3 3")
+  , NofibKernel "hanoi" [10] (VInt (hanoiRef 10)) hanoiAsm
+      "imaginary" "1023\n"
+      (nativeProg "Int"
+        ["hanoi 0 = 0", "hanoi n = 2 * hanoi (n - 1) + 1"]
+        "hanoi 10")
+  , NofibKernel "catalan" [] (VInt catalanRef) catalanAsm
+      "imaginary" "16796\n"
+      (nativeProg "Int"
+        ["catalan = go 0 1"
+        , "  where go 10 c = c"
+        , "        go n c = go (n + 1) (c * 2 * (2 * n + 1) `div` (n + 2))"]
+        "catalan")
+  , NofibKernel "sieve10k" [] (VInt (primesLeRef 10000)) sieve10kAsm
+      "imaginary" "1229\n"
+      (nativeProg "Int"
+        ["isPrime n | n == 2 = True"
+        , "isPrime n | even n = False"
+        , "isPrime n = go 3"
+        , "  where go d | d * d > n = True"
+        , "        go d | n `rem` d == 0 = False"
+        , "        go d = go (d + 2)"]
+        "length (filter isPrime [2 .. 10000])")
+  , NofibKernel "fibSum" [] (VInt fibSumRef) fibSumAsm
+      "imaginary" "17710\n"
+      (nativeProg "Int"
+        ["fib 0 a _ = a", "fib k a b = fib (k - 1) b (a + b)"]
+        "sum [fib k 0 1 | k <- [0 .. 20]]")
+  , NofibKernel "integrate" [] (VInt integrateRef) integrateAsm
+      "imaginary" "332833500\n"
+      (nativeProg "Int" [] "sum [k * k | k <- [0 .. 999]]")
+  , NofibKernel "lifeStep" [] (VInt lifeRef) lifeStepAsm
+      "imaginary" "83\n"
+      (nativeProg "Integer"
+        ["live = [(0, 1), (1, 2), (2, 0), (2, 1), (2, 2)]"
+        , "ncount r c = length [(dr, dc) | dr <- [-1 .. 1], dc <- [-1 .. 1], (dr, dc) /= (0, 0), (r + dr, c + dc) `elem` live]"
+        , "alive r c = ((r, c) `elem` live && ncount r c `elem` [2, 3]) || ((r, c) `notElem` live && ncount r c == 3)"]
+        "sum [r * 8 + c + 1 | r <- [0 .. 7], c <- [0 .. 7], alive r c]")
+  -- Seven more spectral kernels (integer arithmetic, loops, int64).
+  , NofibKernel "totient" [] (VInt totientRef) totientAsm
+      "spectral" "3044\n"
+      (nativeProg "Int"
+        ["totient = sum [length [j | j <- [1 .. k], gcd j k == 1] | k <- [1 .. 100]]"]
+        "totient")
+  , NofibKernel "mandelFixed" [] (VInt (mandelRef 292 10 100)) mandelFixedAsm
+      "spectral" "18\n"
+      (nativeProg "Int"
+        ["mandel = go 0 0 0"
+        , "  where go zx zy i | i >= 100 = i"
+        , "        go zx zy i | zx * zx + zy * zy > 4 * 1024 * 1024 = i"
+        , "        go zx zy i = go ((zx * zx - zy * zy) `quot` 1024 + 292) ((2 * zx * zy) `quot` 1024 + 10) (i + 1)"]
+        "mandel")
+  , NofibKernel "fib50" [] (VInt (fibIterRef 50)) fib50Asm
+      "spectral" "12586269025\n"
+      (nativeProg "Integer"
+        ["fib 0 a _ = a", "fib k a b = fib (k - 1) b (a + b)"]
+        "fib 50 0 1")
+  , NofibKernel "fact15" [] (VInt (factRef 15)) fact15Asm
+      "spectral" "1307674368000\n"
+      (nativeProg "Integer" [] "product [1 .. 15]")
+  , NofibKernel "gcdWide" [123456, 789012] (VInt 12) gcdWideAsm
+      "spectral" "12\n"
+      (nativeProg "Int" [] "gcd 123456 789012")
+  , NofibKernel "collatz27" [27] (VInt (collatzRef 27)) collatzAsm
+      "spectral" "111\n"
+      (nativeProg "Int"
+        ["collatz 1 = 0"
+        , "collatz n = 1 + collatz (if even n then n `div` 2 else 3 * n + 1)"]
+        "collatz 27")
+  , NofibKernel "sigma840" [] (VInt sigmaRef) sigmaAsm
+      "spectral" "2880\n"
+      (nativeProg "Int" [] "sum [i | i <- [1 .. 840], 840 `rem` i == 0]")
+  -- Three more shootout kernels (trees, sorting, RNG streams).
+  , NofibKernel "binaryTrees5" [] (VInt (treeNodesRef 5)) binaryTrees5Asm
+      "shootout" "31\n"
+      (nativeProg "Int"
+        ["data Tree = Leaf | Node Tree Tree"
+        , "build 0 = Leaf"
+        , "build d = Node (build (d - 1)) (build (d - 1))"
+        , "count Leaf = 0"
+        , "count (Node l r) = 1 + count l + count r"]
+        "count (build 5)")
+  , NofibKernel "selsort64" [] (VInt selSortRef) selsortAsm
+      "shootout" "1462025\n"
+      (nativeProg "Integer"
+        ["import Data.List (sort)"
+        , ""
+        , "fill = [(63663 * i + 12345) `rem` 1000 | i <- [0 .. 63]]"]
+        "sum (zipWith (*) (sort fill) [1 ..])")
+  , NofibKernel "lcgSum" [] (VInt lcgRef) lcgSumAsm
+      "shootout" "16653487\n"
+      (nativeProg "Integer"
+        ["lcg = go 42 0 0"
+        , "  where go _ acc 1000 = acc"
+        , "        go s acc k = let s2 = (1103515245 * s + 12345) `rem` 2147483648"
+        , "                    in go s2 (acc + (s2 `div` 65536) `rem` 32768) (k + 1)"]
+        "lcg")
+  -- Three real-suite kernels (crypto, parsing, list aggregation).
+  , NofibKernel "rsaToy" [] (VInt (modexpRef 987 1234 10007)) rsaToyAsm
+      "real" "4308\n"
+      (nativeProg "Int"
+        ["modexp b e m = go e 1 b"
+        , "  where go 0 r _ = r `rem` m"
+        , "        go k r x | odd k = go (k - 1) ((r * x) `rem` m) x"
+        , "        go k r x = go (k `div` 2) r ((x * x) `rem` m)"]
+        "modexp 987 1234 10007")
+  , NofibKernel "rpnEval" [] (VInt rpnRef) rpnEvalAsm
+      "real" "33\n"
+      (nativeProg "Int"
+        ["rpn = head (foldl step [] [3, 4, -1, 5, -3, 2, -2])"
+        , "  where step (b : a : rest) (-1) = (a + b) : rest"
+        , "        step (b : a : rest) (-2) = (a - b) : rest"
+        , "        step (b : a : rest) _ = (a * b) : rest"
+        , "        step st t = t : st"]
+        "rpn")
+  , NofibKernel "gcdArray" [] (VInt (foldl gcd 48 [180, 252, 300])) gcdArrayAsm
+      "real" "12\n"
+      (nativeProg "Int" [] "foldl gcd 48 [180, 252, 300]")
   ]
 
 -- | Kernel names in suite order.
 nofibKernelNames :: [String]
 nofibKernelNames = map nkName nofibKernels
+
+-- | Kernel categories in sorted order.
+nofibKernelCategories :: [String]
+nofibKernelCategories = sort (nub (map nkCategory nofibKernels))
+
+-- | The kernels class defining a kernel's entry method (used by the
+-- live-exe wrapper to resolve the entry signature).
+nofibKernelClass :: NofibKernel -> Either String CilTypeDef
+nofibKernelClass kernel = case filter defines (caTypes (nkAsm kernel)) of
+  [td] -> Right td
+  _ -> Left ("ClrNofibHarness: no unique kernels class for " ++ nkName kernel)
+  where
+    defines td = any ((== nkName kernel) . metName) (tdMethods td)
 
 -- | Expected native reference value for a kernel name.
 expectedNofibValue :: String -> Maybe OracleValue
@@ -747,7 +1618,8 @@ runNofibKernel mode kernel = do
 runNofibSuite :: NofibMode -> [(String, Either String NofibResult)]
 runNofibSuite mode = [(nkName k, runNofibKernel mode k) | k <- nofibKernels]
 
--- | Render an @OracleValue@ as JSON (integers only in this harness).
+-- | Render an @OracleValue@ as JSON (integers, doubles, and exact
+-- @VBigNat@ carriers; references render as heap ids).
 oracleJson :: OracleValue -> String
 oracleJson (VInt k) = show k
 oracleJson (VDouble d) = show d
@@ -755,6 +1627,7 @@ oracleJson (VStr s) = show s
 oracleJson VUnit = "null"
 oracleJson VNull = "null"
 oracleJson (VRef r) = show r
+oracleJson (VBigNat n) = show n
 
 -- | Escape a JSON string (kernel\/mode names are simple, but be total).
 jsonStr :: String -> String
@@ -778,6 +1651,7 @@ nofibReportJson results =
     rowJson :: NofibResult -> String
     rowJson r =
       "{\"name\":" ++ jsonStr (nrName r)
+      ++ ",\"category\":" ++ jsonStr (catOf (nrName r))
       ++ ",\"mode\":" ++ jsonStr (nrMode r)
       ++ ",\"expected\":" ++ oracleJson (nrExpected r)
       ++ ",\"actual\":" ++ oracleJson (nrGot r)
@@ -787,6 +1661,10 @@ nofibReportJson results =
     intersperse _ [] = []
     intersperse _ [x] = [x]
     intersperse s (x : xs) = x : s : intersperse s xs
+    catOf :: String -> String
+    catOf name = case filter ((== name) . nkName) nofibKernels of
+      [k] -> nkCategory k
+      _ -> "unknown"
 
 -- ------------------------------------------------------------ JSTG leg
 

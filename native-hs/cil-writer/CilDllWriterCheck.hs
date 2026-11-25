@@ -72,12 +72,14 @@ import qualified System.Process as Process
 import CilAst
   ( CilAssembly (..)
   , CilField (..)
+  , CilLocal (..)
   , CilMethod (..)
   , CilType (..)
   , CilTypeDef (..)
   , CilTypeRef (..)
   , CallSite (..)
   , CilInstr (..)
+  , ElemKind (..)
   , FieldRefSite (..)
   , Label (..)
   , sysObject
@@ -1909,13 +1911,14 @@ objBase = CallSite
 -- | Hand-built assembly: Const42, Add2, Max2 (branches), DownSum(100)
 -- (direct recursion), hello (ldstr + WriteLine structural case),
 -- Boxed42 (newobj + isinst\/castclass + ldfld over a hand-built
--- @.ctor@, exercising the oracle object heap), and NullEq
--- (ldnull + reference ceq).
+-- @.ctor@, exercising the oracle object heap), NullEq
+-- (ldnull + reference ceq), and ArrSum (@int32[4]@ round-trip through
+-- the complete typed @ldelem.*@\/@stelem.*@ families plus @ldlen@).
 selfTestAsm :: CilAssembly
 selfTestAsm = CilAssembly "OracleSelfTest" version0000 [td, boxDef] Nothing
   where
     td = CilTypeDef "OracleSelfTest" "SelfTest" True False False sysObject
-      [] [mConst, mAdd, mMax, mDown, mHello, mBoxed, mNullEq]
+      [] [mConst, mAdd, mMax, mDown, mHello, mBoxed, mNullEq, mArrSum]
     boxDef = CilTypeDef "OracleSelfTest" "Box" True True False sysObject
       [CilField "v" TInt32 False True False]
       [CilMethod ".ctor" TVoid [("v", TInt32)] False True False
@@ -1929,6 +1932,17 @@ selfTestAsm = CilAssembly "OracleSelfTest" version0000 [td, boxDef] Nothing
         boxCls = TClass boxRef
     mNullEq = plainMethod "NullEq" TInt32 []
       [ILdNull, ILdNull, ICeq, IRet]
+    mArrSum = CilMethod "ArrSum" TInt32 [] True True False True
+      [CilLocal (TSzArray TInt32) False] Nothing
+      [ ILdcI4 4, INewArr TInt32, IStLoc 0
+      , ILdLoc 0, ILdcI4 0, ILdcI4 10, IStElem ElemI4
+      , ILdLoc 0, ILdcI4 1, ILdcI4 20, IStElem ElemI4
+      , ILdLoc 0, ILdcI4 2, ILdcI4 30, IStElem ElemI4
+      , ILdLoc 0, ILdcI4 3, ILdcI4 40, IStElem ElemI4
+      , ILdLoc 0, ILdcI4 0, ILdElem ElemI4
+      , ILdLoc 0, ILdcI4 2, ILdElem ElemI4, IAdd
+      , ILdLoc 0, ILdLen, IAdd, IRet
+      ] Nothing False
     mConst = plainMethod "Const42" TInt32 [] [ILdcI4 42, IRet]
     mAdd = plainMethod "Add2" TInt32 [("a", TInt32), ("b", TInt32)]
       [ILdArg 0, ILdArg 1, IAdd, IRet]
@@ -1956,6 +1970,7 @@ selfTestCases =
   , ("hello", [], VStr "hello")
   , ("Boxed42", [], VInt 42)
   , ("NullEq", [], VInt 1)
+  , ("ArrSum", [], VInt 44)
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1973,7 +1988,7 @@ legSelfTest = case writeDll selfTestAsm of
   where
     checkCases :: ByteString -> [(String, [Integer], OracleValue)] -> IO Status
     checkCases _ [] = pass "oracle-selftest"
-      "Const42=42 Add2=42 Max2=23/23 DownSum(100)=5050 hello=VStr hello Boxed42=42 NullEq=1"
+      "Const42=42 Add2=42 Max2=23/23 DownSum(100)=5050 hello=VStr hello Boxed42=42 NullEq=1 ArrSum=44"
     checkCases dll ((name, args, want) : rest) =
       case evalMethod dll name args of
         Left why -> failLeg "oracle-selftest" (name ++ ": " ++ why)

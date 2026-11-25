@@ -36,17 +36,18 @@
 -- delivers the fresh reference; a Day-1 zero-argument external base
 -- @.ctor@ allocates an empty object), @ldfld@\/@stfld@ keyed by field
 -- token, @isinst@\/@castclass@ as reference identity, @newarr@\/
--- @ldlen@\/@ldelem.ref@\/@stelem.ref@ over reference arrays. Two-byte
--- @0xFE@ prefixes (@volatile.\/@tail.\/@constrained.\/@no.\/
--- @readonly.\/@unaligned.@) are skipped.
+-- @ldlen@ plus the complete typed @ldelem.*@\/@stelem.*@ families
+-- over uniformly-modeled arrays. Two-byte @0xFE@ prefixes
+-- (@volatile.\/@tail.\/@constrained.\/@no.\/@readonly.\/@unaligned.@)
+-- are skipped.
 -- Outside the subset (@calli@\/@jmp@, managed-pointer and indirect
--- opcodes such as @ldflda@\/@stind@\/@ldind@, generic external calls,
--- non-reference @ldelem@\/@stelem@ widths): helper bodies using them
--- are skipped when the environment is built, and calling one fails
--- loudly; external (@MemberRef@) calls other than zero-argument base
--- @.ctor@s, @throw@, and unknown opcodes decode but fail at
--- execution. Kernel entry bodies always decode strictly, so a kernel
--- that itself leaves the subset still fails loudly.
+-- opcodes such as @ldflda@\/@stind@\/@ldind@, generic external calls):
+-- helper bodies using them are skipped when the environment is built,
+-- and calling one fails loudly; external (@MemberRef@) calls other
+-- than zero-argument base @.ctor@s, @throw@, and unknown opcodes
+-- decode but fail at execution. Kernel entry bodies always decode
+-- strictly, so a kernel that itself leaves the subset still fails
+-- loudly.
 --
 -- Heap boundaries (documented, not silent): 'SimObj' labels name the
 -- allocating constructor token because 'DllSummary' exposes no
@@ -1531,8 +1532,15 @@ decodeOne code size off = do
         t <- tok (off + 1)
         Right (ONewArr t, 5)
       0x8E -> Right (OLdLen, 1)
-      0x9A -> Right (OLdElem, 1)
-      0xA2 -> Right (OStElem, 1)
+      -- | Complete typed element families (ECMA-335 III): every
+      -- @ldelem.*@ short form decodes to 'OLdElem' and every
+      -- @stelem.*@ short form to 'OStElem'. The heap stores uniform
+      -- 'OracleValue's (integers are unbounded with an int64 guard),
+      -- so sub-@int32@ widths are modeled without truncation,
+      -- consistent with the rest of the oracle's integer model;
+      -- @int32@\/@int64@\/@native int@\/reference widths are exact.
+      b | b >= 0x90 && b <= 0x9A -> Right (OLdElem, 1)
+      b | b >= 0x9B && b <= 0xA2 -> Right (OStElem, 1)
       0xA5 -> do
         t <- tok (off + 1)
         Right (OUnboxAny t, 5)

@@ -1,8 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Phase-4 acceptance check: @IsFixedSingleCap@ soundness, @ilc@
--- pipeline generation across all six RIDs, and the 12-kernel NoFib
--- differential harness (multi-cap plus @-N1@ AOT modes). Exits 0 on
--- success, 1 with failing assertion names otherwise.
+-- pipeline generation across all six RIDs, and the 32-kernel NoFib
+-- differential harness (multi-cap plus @-N1@ AOT modes, with pinned
+-- independent value\/stdout\/category oracles and runnable console
+-- live-bundle verification). Exits 0 on success, 1 with failing
+-- assertion names otherwise.
 module Main (main) where
 
 import CilAst
@@ -58,6 +60,7 @@ import ClrNofibHarness
   , NofibResult (..)
   , expectedNofibValue
   , modeName
+  , nofibKernelCategories
   , nofibKernelNames
   , nofibKernels
   , nofibReportJson
@@ -65,9 +68,10 @@ import ClrNofibHarness
   , runNofibKernel
   , runNofibSuite
   )
+import ClrNofibLiveExe (LiveBundle (lbDll), emitLiveBundle)
 import ClrTargetInfo (clrIsFixedSingleCap)
 import qualified Data.ByteString as BS
-import Data.List (isInfixOf, sort)
+import Data.List (isInfixOf, isSuffixOf, sort)
 import PeCliVerifier (maxStackVerify, verifyDll)
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (hPutStrLn, stderr)
@@ -107,7 +111,6 @@ barrierAsm = CilAssembly "aot-bar" version0000
           , ILdcI4 3
           , IRet
           ] Nothing False
-          ]
       ]
   ] Nothing
 
@@ -335,29 +338,64 @@ pipeChecks = concat
 
 -- ------------------------------------------------------------ nofib checks
 
+-- | Independent pins: this table lives in the CHECK (not the
+-- harness under test), so a drifted harness value, stdout, or
+-- category fails loudly here (INV-TEST-001..003).
+pinnedNofib :: [(String, OracleValue, String, String)]
+pinnedNofib =
+  [ ("rfib", VInt 89, "89\n", "imaginary")
+  , ("tak", VInt 7, "7\n", "imaginary")
+  , ("primes", VInt 25, "25\n", "imaginary")
+  , ("queens", VInt 40, "40\n", "imaginary")
+  , ("exp3_8", VInt 6561, "6561\n", "imaginary")
+  , ("wheelSieve", VInt 168, "168\n", "imaginary")
+  , ("fibheaps", VInt 6765, "6765\n", "imaginary")
+  , ("integer", VInt 479001600, "479001600\n", "spectral")
+  , ("gcd", VInt 21, "21\n", "spectral")
+  , ("binaryTrees", VInt 15, "15\n", "shootout")
+  , ("fannkuch", VInt 16, "16\n", "shootout")
+  , ("pidigits", VInt 15, "15\n", "shootout")
+  , ("ackermann", VInt 61, "61\n", "imaginary")
+  , ("hanoi", VInt 1023, "1023\n", "imaginary")
+  , ("catalan", VInt 16796, "16796\n", "imaginary")
+  , ("sieve10k", VInt 1229, "1229\n", "imaginary")
+  , ("fibSum", VInt 17710, "17710\n", "imaginary")
+  , ("integrate", VInt 332833500, "332833500\n", "imaginary")
+  , ("lifeStep", VInt 83, "83\n", "imaginary")
+  , ("totient", VInt 3044, "3044\n", "spectral")
+  , ("mandelFixed", VInt 18, "18\n", "spectral")
+  , ("fib50", VInt 12586269025, "12586269025\n", "spectral")
+  , ("fact15", VInt 1307674368000, "1307674368000\n", "spectral")
+  , ("gcdWide", VInt 12, "12\n", "spectral")
+  , ("collatz27", VInt 111, "111\n", "spectral")
+  , ("sigma840", VInt 2880, "2880\n", "spectral")
+  , ("binaryTrees5", VInt 31, "31\n", "shootout")
+  , ("selsort64", VInt 1462025, "1462025\n", "shootout")
+  , ("lcgSum", VInt 16653487, "16653487\n", "shootout")
+  , ("rsaToy", VInt 4308, "4308\n", "real")
+  , ("rpnEval", VInt 33, "33\n", "real")
+  , ("gcdArray", VInt 12, "12\n", "real")
+  ]
+
 nofibChecks :: [Check]
 nofibChecks =
-  [ ok "nofib:twelve-kernels" (length nofibKernels == 12)
-  , ok "nofib:names"
-      (nofibKernelNames
-        == ["rfib", "tak", "primes", "queens", "exp3_8", "wheelSieve"
-           , "fibheaps", "integer", "gcd", "binaryTrees", "fannkuch"
-           , "pidigits"])
-  , ok "nofib:multicap-suite-size" (length (runNofibSuite NofibMultiCap) == 12)
-  , ok "nofib:aot-suite-size" (length (runNofibSuite NofibAotSingleCap) == 12)
-  , ok "nofib:ref-rfib" (expectedNofibValue "rfib" == Just (VInt 89))
-  , ok "nofib:ref-tak" (expectedNofibValue "tak" == Just (VInt 7))
-  , ok "nofib:ref-primes" (expectedNofibValue "primes" == Just (VInt 25))
-  , ok "nofib:ref-queens" (expectedNofibValue "queens" == Just (VInt 40))
-  , ok "nofib:ref-exp" (expectedNofibValue "exp3_8" == Just (VInt 6561))
-  , ok "nofib:ref-sieve" (expectedNofibValue "wheelSieve" == Just (VInt 168))
-  , ok "nofib:ref-fibheaps" (expectedNofibValue "fibheaps" == Just (VInt 6765))
-  , ok "nofib:ref-integer"
-      (expectedNofibValue "integer" == Just (VInt 479001600))
-  , ok "nofib:ref-gcd" (expectedNofibValue "gcd" == Just (VInt 21))
-  , ok "nofib:ref-trees" (expectedNofibValue "binaryTrees" == Just (VInt 15))
-  , ok "nofib:ref-fannkuch" (expectedNofibValue "fannkuch" == Just (VInt 16))
-  , ok "nofib:ref-pidigits" (expectedNofibValue "pidigits" == Just (VInt 15))
+  [ ok "nofib:thirtytwo-kernels" (length nofibKernels == 32)
+  , ok "nofib:names" (nofibKernelNames == map pinName pinnedNofib)
+  , ok "nofib:categories"
+      (nofibKernelCategories == ["imaginary", "real", "shootout", "spectral"])
+  , ok "nofib:every-pinned" (length pinnedNofib == 32)
+  , ok "nofib:categorized"
+      (all (`elem` ["imaginary", "spectral", "shootout", "real"])
+        (map nkCategory nofibKernels))
+  , ok "nofib:stdout-newlined"
+      (all (\k -> not (null (nkStdout k)) && "\n" `isSuffixOf` nkStdout k)
+        nofibKernels)
+  , ok "nofib:native-shape"
+      (all (\k -> "module Main (main) where" `isInfixOf` nkNativeSrc k
+        && "main = print kernelValue" `isInfixOf` nkNativeSrc k)
+        nofibKernels)
+  , ok "nofib:multicap-suite-size" (length (runNofibSuite NofibMultiCap) == 32)
+  , ok "nofib:aot-suite-size" (length (runNofibSuite NofibAotSingleCap) == 32)
   , ok "nofib:ref-unknown" (expectedNofibValue "nope" == Nothing)
   , ok "nofib:mode-multicap" (modeName NofibMultiCap == "multicap")
   , ok "nofib:mode-aot" (modeName NofibAotSingleCap == "aot-singlecap-N1")
@@ -365,9 +403,25 @@ nofibChecks =
   , ok "nofib:jstg-value" (fmap snd runJstgIdentityLeg == Right (VInt 7))
   , ok "nofib:jstg-name" (either (const False) (not . null . fst) runJstgIdentityLeg)
   ]
+  ++ concatMap pinChecks pinnedNofib
   ++ concatMap kernelChecks nofibKernels
+  ++ concatMap liveChecks nofibKernels
   ++ jsonChecks
   where
+    pinName (name, _, _, _) = name
+    pinChecks (name, value, stdout, category) =
+      [ ok ("nofib:pin-" ++ name ++ "-value")
+          (expectedNofibValue name == Just value)
+      , ok ("nofib:pin-" ++ name ++ "-stdout")
+          (lookupStdout name == Just stdout)
+      , ok ("nofib:pin-" ++ name ++ "-category")
+          (lookupCategory name == Just category)
+      ]
+    lookupStdout name = nkStdout <$> findKernel name
+    lookupCategory name = nkCategory <$> findKernel name
+    findKernel name = case filter ((== name) . nkName) nofibKernels of
+      [k] -> Just k
+      _ -> Nothing
     kernelChecks kernel =
       [ ok ("nofib:multicap-" ++ nkName kernel ++ "-pass") (isRight resMulti)
       , ok ("nofib:multicap-" ++ nkName kernel ++ "-bytes")
@@ -379,7 +433,15 @@ nofibChecks =
       where
         resMulti = runNofibKernel NofibMultiCap kernel
         resAot = runNofibKernel NofibAotSingleCap kernel
-    eitherToMaybe :: Either String NofibResult -> Maybe NofibResult
+    liveChecks kernel =
+      [ ok ("nofib:live-" ++ nkName kernel ++ "-emit") (isRight liveRes)
+      , ok ("nofib:live-" ++ nkName kernel ++ "-bytes")
+          (maybe False ((> 0) . BS.length)
+            (eitherToMaybe (fmap lbDll liveRes)))
+      ]
+      where
+        liveRes = emitLiveBundle kernel
+    eitherToMaybe :: Either String a -> Maybe a
     eitherToMaybe (Right r) = Just r
     eitherToMaybe _ = Nothing
     jsonChecks =
@@ -387,10 +449,12 @@ nofibChecks =
       , ok "nofib:json-target" ("clr-unknown-net10" `isInfixOf` report)
       , ok "nofib:json-kernels" ("\"kernels\"" `isInfixOf` report)
       , ok "nofib:json-summary" ("\"summary\"" `isInfixOf` report)
-      , ok "nofib:json-total" ("\"total\":24" `isInfixOf` report)
-      , ok "nofib:json-passed" ("\"passed\":24" `isInfixOf` report)
+      , ok "nofib:json-category" ("\"category\"" `isInfixOf` report)
+      , ok "nofib:json-total" ("\"total\":64" `isInfixOf` report)
+      , ok "nofib:json-passed" ("\"passed\":64" `isInfixOf` report)
       , ok "nofib:json-rfib" ("\"rfib\"" `isInfixOf` report)
       , ok "nofib:json-pidigits" ("\"pidigits\"" `isInfixOf` report)
+      , ok "nofib:json-gcdArray" ("\"gcdArray\"" `isInfixOf` report)
       ]
       where
         report = nofibReportJson
@@ -410,11 +474,11 @@ main = do
   case runJstgIdentityLeg of
     Left e -> putStrLn ("jstg-leg-error: " ++ e)
     Right (entry, v) -> putStrLn ("jstg-leg-ok: " ++ entry ++ " = " ++ show v)
-  if total >= 180 && null bad
+  if total >= 481 && null bad
     then exitSuccess
     else do
       mapM_ (hPutStrLn stderr) ("FAILURES:" : bad)
-      hPutStrLn stderr ("total=" ++ show total ++ " (need >= 180)")
+      hPutStrLn stderr ("total=" ++ show total ++ " (need >= 481)")
       exitFailure
 
 -- | Human-readable reasons for every failing kernel run.
