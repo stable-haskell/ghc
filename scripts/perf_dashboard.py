@@ -1869,6 +1869,459 @@ _BACKEND_RUNTIME_ALIASES: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# --------------------------------------------------------------------------
+# INV-TEST-004: Cryptographic same-source ``.hs`` provenance gate.
+#
+# Every non-JVM or multi-backend bench/NoFib summary ingested for
+# head-to-head ``.hs``-compiler claims MUST carry cryptographic provenance
+# proving compilation of the EXACT SAME canonical ``.hs`` sources through
+# the real ``.hs -> StgToMstg -> MstgOpt -> Target`` pipeline with
+# identical CLI argv, byte-identical stdout, and a passing seeded-input
+# canary (``scripts/run_canonical_multibackend.py``). Hand-emitted
+# synthetic kernel corpora (``WasmGcLiveWasiEmitter``,
+# ``LlvmPhaseBExpandedCorpus*``, ``ClrLiveKernelsTier*``,
+# ``*LiveBenchCorpus*``) are NEVER head-to-head ``.hs``-compiler ratios:
+# they are quarantined into ``snapshot["synthetic_kernel_archive"]`` and
+# render as ``QUARANTINE_TEXT`` plus a clearly labeled archive section.
+#
+# Backward compatibility: payloads that carry NO provenance claim and NO
+# synthetic-emitter fingerprints ingest on the legacy path (this keeps
+# historical unit-test fixtures flowing). Any payload that DOES claim
+# provenance is verified strictly and refused fail-closed (exit 2) when
+# the claim is incomplete or mismatched. See Note [INV-TEST-004 gate].
+# --------------------------------------------------------------------------
+
+PROVENANCE_MODE_CANONICAL = "canonical-hs-pipeline"
+
+QUARANTINE_TEXT = "n/a (pending canonical .hs compile \u2014 INV-TEST-004)"
+
+QUARANTINE_SECTION_TITLE = (
+    "Quarantined Synthetic-Kernel Archive (Non-Head-to-Head \u2014 INV-TEST-004)"
+)
+
+# Fingerprints of hand-emitted synthetic benchmark kernel corpora. Any
+# ingest payload containing one of these markers is treated as a
+# synthetic-kernel corpus and quarantined, never rendered head-to-head.
+HAND_EMITTER_MARKERS: tuple[str, ...] = (
+    "WasmGcLiveWasiEmitter",
+    "LlvmPhaseBExpandedCorpus",
+    "ClrLiveKernels",
+    "LiveWasiEmitter",
+    "LiveKernels",
+    "ExpandedCorpus",
+    "LiveBenchCorpus",
+)
+
+# Backends whose bench ingest passes through the provenance gate.
+# GraalVM rides along with Temurin in ``--ingest-bench-json`` (JVM
+# family) and is NOT gated here.
+NON_JVM_PROVENANCE_BACKENDS: tuple[str, ...] = (
+    "clr_net10",
+    "clr_r2r",
+    "clr_nativeaot",
+    "llvm_phaseb",
+    "wasmgc_wasmtime47",
+)
+
+# Flag names whose payloads carry non-JVM backend claims.
+NON_JVM_BENCH_FLAGS: tuple[str, ...] = (
+    "clr-bench",
+    "clr-aot",
+    "llvm",
+    "wasm",
+)
+
+# Human backend labels for quarantined head-to-head rows.
+_QUARANTINE_BACKEND_LABELS: dict[str, str] = {
+    "clr_net10": "CoreCLR 10",
+    "clr_r2r": "CoreCLR 10 R2R",
+    "clr_nativeaot": "NativeAOT",
+    "llvm_phaseb": "LLVM Phase B",
+    "wasmgc_wasmtime47": "Wasmtime 47",
+}
+
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def canonical_manifest_hash(
+    manifest_path: str | Path = SUITE_MANIFEST,
+) -> str | None:
+    """SHA-256 of the committed suite manifest file, else None."""
+    try:
+        return _sha256_bytes(Path(manifest_path).read_bytes())
+    except OSError:
+        return None
+
+
+def canonical_source_hashes(
+    suite_root: str | Path = ROOT / "benchmarks" / "suite",
+    manifest_path: str | Path = SUITE_MANIFEST,
+) -> dict[str, str]:
+    """Map canonical cell/family keys to committed ``.hs`` SHA-256 hashes.
+
+    Keys are ``"<family>:<variant>"`` plus the bare ``"<family>"`` id for
+    every family declared in the suite manifest whose source file exists
+    on disk (resolved via the family's ``bench.json`` ``source`` entry,
+    defaulting to ``Main.hs``). Missing manifests, missing ``bench.json``
+    files, or missing sources yield no entry for that family (callers
+    fail closed on unresolvable cells).
+    """
+    out: dict[str, str] = {}
+    try:
+        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return out
+    families = manifest.get("families")
+    if not isinstance(families, list):
+        return out
+    root = Path(suite_root)
+    for family in families:
+        if not isinstance(family, dict):
+            continue
+        family_id = family.get("id")
+        rel_path = family.get("path")
+        if not family_id or not rel_path:
+            continue
+        bench_json = root / str(rel_path) / "bench.json"
+        try:
+            spec = json.loads(bench_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        source_name = spec.get("source", "Main.hs") if isinstance(
+            spec, dict) else "Main.hs"
+        source = bench_json.parent / str(source_name)
+        try:
+            digest = _sha256_bytes(source.read_bytes())
+        except OSError:
+            continue
+        out[str(family_id)] = digest
+        variants = spec.get("variants", ["default"]) if isinstance(
+            spec, dict) else ["default"]
+        if not isinstance(variants, list) or not variants:
+            variants = ["default"]
+        for variant in variants:
+            out[f"{family_id}:{variant}"] = digest
+    return out
+
+
+def extract_ingest_provenance(payload: object) -> dict | None:
+    """Return the provenance claim in a bench/NoFib payload, else None.
+
+    Accepts a nested ``"provenance"`` object or the flat top-level keys
+    (``provenance_mode`` / ``canonical_source_sha256`` / ``same_argv`` /
+    ``stdout_byte_identical`` / ``seeded_canary_passed``). A present-but-
+    empty claim returns ``{}`` (missing provenance, refused downstream);
+    a payload with no provenance keys at all returns None (legacy path).
+    """
+    if not isinstance(payload, dict):
+        return None
+    nested = payload.get("provenance")
+    if isinstance(nested, dict):
+        return dict(nested)
+    flat_keys = (
+        "provenance_mode",
+        "canonical_source_sha256",
+        "same_argv",
+        "stdout_byte_identical",
+        "seeded_canary_passed",
+    )
+    if any(key in payload for key in flat_keys):
+        return {key: payload[key] for key in flat_keys if key in payload}
+    return None
+
+
+def payload_has_synthetic_markers(payload: object) -> list[str]:
+    """Hand-emitter fingerprints present in an ingest payload (sorted)."""
+    try:
+        blob = json.dumps(payload, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        blob = str(payload)
+    return sorted({m for m in HAND_EMITTER_MARKERS if m in blob})
+
+
+def _provenance_flag_ok(provenance: dict, flag: str) -> bool:
+    return provenance.get(flag) is True
+
+
+def verify_nonjvm_provenance(
+    provenance: object,
+    cell_ids: tuple[str, ...] | list[str] = (),
+    suite_root: str | Path = ROOT / "benchmarks" / "suite",
+    manifest_path: str | Path = SUITE_MANIFEST,
+) -> tuple[bool, str]:
+    """Verify a bench-payload provenance claim (fail-closed).
+
+    Returns ``(True, reason)`` only when ``provenance_mode`` is
+    ``canonical-hs-pipeline``, all three evidence flags are exactly
+    True, and ``canonical_source_sha256`` cryptographically matches the
+    committed suite sources: a dict claim is checked per ingested cell
+    against the on-disk ``.hs`` hashes, a string claim must equal the
+    manifest SHA-256 (suite-version binding). Anything else returns
+    ``(False, "INV-TEST-004: ...")``.
+    """
+    if not isinstance(provenance, dict) or not provenance:
+        return (
+            False,
+            "INV-TEST-004: missing provenance: non-JVM bench ingest "
+            "must carry provenance_mode == "
+            f"'{PROVENANCE_MODE_CANONICAL}' with per-cell "
+            "canonical_source_sha256, same_argv, stdout_byte_identical, "
+            "and seeded_canary_passed",
+        )
+    mode = provenance.get("provenance_mode")
+    if mode != PROVENANCE_MODE_CANONICAL:
+        return (
+            False,
+            f"INV-TEST-004: refusing provenance_mode {mode!r} "
+            f"(want '{PROVENANCE_MODE_CANONICAL}')",
+        )
+    for flag in ("same_argv", "stdout_byte_identical",
+                 "seeded_canary_passed"):
+        if not _provenance_flag_ok(provenance, flag):
+            return (
+                False,
+                f"INV-TEST-004: refusing: {flag} is not True "
+                "(identical argv, byte-identical stdout, and a passing "
+                "2-seed canary are required)",
+            )
+    claim = provenance.get("canonical_source_sha256")
+    if claim is None or claim == "" or claim == {}:
+        return (
+            False,
+            "INV-TEST-004: missing canonical_source_sha256: per-cell "
+            ".hs hashes (dict) or the manifest SHA-256 (string) required",
+        )
+    if isinstance(claim, dict):
+        expected = canonical_source_hashes(
+            suite_root=suite_root, manifest_path=manifest_path)
+        wanted = list(cell_ids) if cell_ids else sorted(claim)
+        for cell_id in wanted:
+            family = str(cell_id).split(":")[0]
+            claimed = claim.get(str(cell_id), claim.get(family))
+            if claimed is None:
+                return (
+                    False,
+                    f"INV-TEST-004: no canonical_source_sha256 for "
+                    f"ingested cell {cell_id!r}",
+                )
+            digest = expected.get(str(cell_id), expected.get(family))
+            if digest is None:
+                return (
+                    False,
+                    f"INV-TEST-004: cannot resolve canonical .hs for "
+                    f"cell {cell_id!r}; refusing unpaired claim",
+                )
+            if str(claimed) != digest:
+                return (
+                    False,
+                    f"INV-TEST-004: canonical_source_sha256 mismatch "
+                    f"for cell {cell_id!r}",
+                )
+        return True, (
+            "INV-TEST-004: canonical-hs-pipeline provenance verified "
+            f"for {len(wanted)} cell(s)")
+    manifest_hash = canonical_manifest_hash(manifest_path)
+    if manifest_hash is None:
+        return (
+            False,
+            "INV-TEST-004: cannot read suite manifest; refusing "
+            "manifest-pinned provenance claim",
+        )
+    if str(claim) != manifest_hash:
+        return (
+            False,
+            "INV-TEST-004: canonical_source_sha256 manifest mismatch: "
+            "payload does not pin the committed benchmarks/suite",
+        )
+    return True, (
+        "INV-TEST-004: canonical-hs-pipeline provenance verified "
+        "(manifest pin)")
+
+
+def verify_nofib_provenance(provenance: object) -> tuple[bool, str]:
+    """Verify a NoFib-payload provenance claim (fail-closed).
+
+    NoFib sources live upstream (``nofib/**``), outside
+    ``benchmarks/suite``: the claim must name
+    ``canonical-hs-pipeline`` mode, carry all three evidence flags as
+    exactly True, and bind sources via a non-empty
+    ``canonical_source_sha256`` (per-benchmark dict of SHA-256 hex or a
+    manifest/pin SHA-256 hex string). File-level verification happens in
+    ``scripts/run_canonical_multibackend.py`` receipts.
+    """
+    if not isinstance(provenance, dict) or not provenance:
+        return (
+            False,
+            "INV-TEST-004: missing provenance: non-JVM NoFib ingest "
+            "must carry provenance_mode == "
+            f"'{PROVENANCE_MODE_CANONICAL}' with canonical_source_sha256, "
+            "same_argv, stdout_byte_identical, and seeded_canary_passed",
+        )
+    mode = provenance.get("provenance_mode")
+    if mode != PROVENANCE_MODE_CANONICAL:
+        return (
+            False,
+            f"INV-TEST-004: refusing NoFib provenance_mode {mode!r} "
+            f"(want '{PROVENANCE_MODE_CANONICAL}')",
+        )
+    for flag in ("same_argv", "stdout_byte_identical",
+                 "seeded_canary_passed"):
+        if not _provenance_flag_ok(provenance, flag):
+            return (
+                False,
+                f"INV-TEST-004: refusing NoFib ingest: {flag} is not True",
+            )
+    claim = provenance.get("canonical_source_sha256")
+    if isinstance(claim, str):
+        if not _SHA256_HEX_RE.match(claim):
+            return (
+                False,
+                "INV-TEST-004: refusing NoFib ingest: "
+                "canonical_source_sha256 must be SHA-256 hex",
+            )
+        return True, (
+            "INV-TEST-004: canonical-hs-pipeline NoFib provenance "
+            "verified (pin)")
+    if isinstance(claim, dict) and claim:
+        bad = [k for k, v in claim.items()
+               if not (isinstance(v, str) and _SHA256_HEX_RE.match(v))]
+        if bad:
+            return (
+                False,
+                "INV-TEST-004: refusing NoFib ingest: non-SHA-256 "
+                f"canonical_source_sha256 entries: {bad[:5]}",
+            )
+        return True, (
+            "INV-TEST-004: canonical-hs-pipeline NoFib provenance "
+            f"verified for {len(claim)} benchmark(s)")
+    return (
+        False,
+        "INV-TEST-004: missing NoFib canonical_source_sha256: "
+        "per-benchmark .hs hashes (dict) or a pin SHA-256 (string) required",
+    )
+
+
+def gate_nonjvm_bench_payload(
+    payload: object,
+    cell_ids: tuple[str, ...] | list[str] = (),
+    suite_root: str | Path = ROOT / "benchmarks" / "suite",
+    manifest_path: str | Path = SUITE_MANIFEST,
+) -> tuple[str, str]:
+    """Gate one non-JVM bench ingest payload.
+
+    Returns ``(verdict, reason)`` with verdict one of ``"accept"``
+    (verified canonical provenance), ``"accept-legacy"`` (no provenance
+    claim and no synthetic fingerprints: historical/fixture path),
+    ``"quarantine"`` (hand-emitted synthetic corpus: archive, never
+    render head-to-head), or ``"refuse"`` (claimed provenance that
+    fails verification: caller must exit non-zero fail-closed).
+    """
+    markers = payload_has_synthetic_markers(payload)
+    if markers:
+        return (
+            "quarantine",
+            "INV-TEST-004: hand-emitted synthetic corpus markers "
+            f"{markers}: quarantined to synthetic_kernel_archive, never "
+            "rendered in the head-to-head .hs-compiler table",
+        )
+    provenance = extract_ingest_provenance(payload)
+    if provenance is None:
+        return (
+            "accept-legacy",
+            "no provenance claim and no synthetic markers: legacy "
+            "ingest path (canonical claims must still carry "
+            "canonical-hs-pipeline provenance)",
+        )
+    ok, reason = verify_nonjvm_provenance(
+        provenance, cell_ids,
+        suite_root=suite_root, manifest_path=manifest_path)
+    return ("accept", reason) if ok else ("refuse", reason)
+
+
+def gate_nonjvm_nofib_payload(payload: object) -> tuple[str, str]:
+    """Gate one non-JVM NoFib ingest payload (same verdicts as bench)."""
+    markers = payload_has_synthetic_markers(payload)
+    if markers:
+        return (
+            "quarantine",
+            "INV-TEST-004: hand-emitted synthetic corpus markers "
+            f"{markers}: quarantined to synthetic_kernel_archive, never "
+            "rendered in the head-to-head .hs-compiler table",
+        )
+    provenance = extract_ingest_provenance(payload)
+    if provenance is None:
+        return (
+            "accept-legacy",
+            "no provenance claim and no synthetic markers: legacy "
+            "NoFib ingest path",
+        )
+    ok, reason = verify_nofib_provenance(provenance)
+    return ("accept", reason) if ok else ("refuse", reason)
+
+
+def _quarantine_backend_cells(
+    archive: dict,
+    backend: str,
+    warm: dict[str, dict[str, float]],
+    cold: dict[str, dict[str, float]],
+    reason: str,
+    source: str,
+) -> None:
+    """Archive one backend's maps into ``synthetic_kernel_archive``.
+
+    Per-cell maps ride along (``warm_cells`` / ``cold_cells``) so a
+    later re-ingest of the same snapshot reseeds from the archive and
+    merges instead of dropping earlier quarantined cells. Archived cells
+    are informational only: they are NEVER copied into snapshot
+    ``cells`` head-to-head keys.
+    """
+    slot = archive.setdefault(backend, {
+        "warm": None,
+        "cold": None,
+        "warm_cells": {},
+        "cold_cells": {},
+        "resolved_cells": 0,
+        "total_cells": EXPECTED_BACKEND_CELLS,
+        "sources": [],
+        "reasons": [],
+    })
+    if not isinstance(slot.get("warm_cells"), dict):
+        slot["warm_cells"] = {}
+    if not isinstance(slot.get("cold_cells"), dict):
+        slot["cold_cells"] = {}
+    if not isinstance(slot.get("sources"), list):
+        slot["sources"] = []
+    if not isinstance(slot.get("reasons"), list):
+        slot["reasons"] = []
+    slot["warm_cells"].update(warm)
+    slot["cold_cells"].update(cold)
+    merged_warm = dict(slot["warm_cells"])
+    merged_cold = dict(slot["cold_cells"])
+    summary = build_backend_summary(merged_warm, merged_cold)
+    slot["warm"] = summary["warm"]
+    slot["cold"] = summary["cold"]
+    slot["resolved_cells"] = summary["resolved_cells"]
+    slot["total_cells"] = summary["total_cells"]
+    for src in [s for s in source.split(", ") if s]:
+        if src not in slot["sources"]:
+            slot["sources"].append(src)
+    if reason and reason not in slot["reasons"]:
+        slot["reasons"].append(reason)
+
+
+def quarantine_slot_for_nofib(flag_name: str) -> str:
+    """Archive slot for a quarantined non-JVM NoFib payload."""
+    return {
+        "--ingest-clr-nofib-json": "clr_nofib_summary",
+        "--ingest-llvm-nofib-json": "llvm_phaseb_nofib_summary",
+        "--ingest-wasm-nofib-json": "wasmgc_nofib_summary",
+    }[flag_name]
+
+
 # Per-cell backend keys: ``{backend}_{warm|cold}_{ratio,ms,native_ms}``.
 # ``{backend}_warm_ratio`` mirrors the Temurin ``warm_ratio`` naming so
 # tooltips and the head-to-head table read uniformly.
@@ -2037,7 +2490,9 @@ def snapshot_has_multibackend(snapshot: dict) -> bool:
 
     GraalVM-only histories stay on the legacy JVM layout: GraalVM is a
     JVM-family backend, so its presence alone never triggers the
-    multi-backend pills or head-to-head table.
+    multi-backend pills or head-to-head table. A quarantined
+    synthetic-kernel archive also counts (INV-TEST-004): the quarantine
+    section must render even when no verified backend data remains.
     """
     for key in ("clr_net10_warm", "clr_net10_cold", "clr_r2r_cold",
                 "clr_nativeaot_warm", "clr_nativeaot_cold",
@@ -2048,6 +2503,9 @@ def snapshot_has_multibackend(snapshot: dict) -> bool:
     for key in BACKEND_NOFIB_KEYS:
         if isinstance(snapshot.get(key), dict):
             return True
+    archive = snapshot.get("synthetic_kernel_archive")
+    if isinstance(archive, dict) and archive:
+        return True
     cells = snapshot.get("cells") or {}
     if isinstance(cells, dict):
         for entry in cells.values():
@@ -4169,6 +4627,16 @@ def render_markdown(history: dict) -> str:
             "`llvm_phaseb_warm`) average only resolved cells; the "
             "head-to-head table re-averages every backend over the exact "
             "intersection of cells present on all of them.",
+            "- `INV-TEST-004`: every non-JVM bench/NoFib ingest is gated "
+            "on cryptographic same-source `.hs` provenance "
+            "(`provenance_mode: canonical-hs-pipeline` with per-cell "
+            "`canonical_source_sha256`, identical argv, byte-identical "
+            "stdout, and a passing 2-seed canary). Hand-emitted "
+            "synthetic kernel corpora (`*LiveWasiEmitter*`, "
+            "`*LiveKernels*`, `*ExpandedCorpus*`, `*LiveBenchCorpus*`) "
+            "are quarantined to `synthetic_kernel_archive` and render "
+            f"`{QUARANTINE_TEXT}` in the head-to-head table, never as "
+            "comparable compiler ratios.",
             "",
         ]
     return "\n".join(out) + ""
@@ -7278,13 +7746,78 @@ def _latest_multibackend_snapshot(history: dict) -> dict | None:
     return None
 
 
+def render_quarantine_archive_html(history: dict) -> str:
+    """Quarantined synthetic-kernel archive section (HTML)."""
+    snapshots = [s for s in history.get("snapshots", []) or []
+                 if isinstance(s, dict) and _snapshot_archive(s)]
+    if not snapshots:
+        return ""
+    parts = [
+        f"<h2>{xml_escape(QUARANTINE_SECTION_TITLE)}</h2>",
+        "<p>Hand-emitted synthetic kernel corpora are NEVER head-to-head "
+        "<code>.hs</code>-compiler ratios. They are quarantined here until "
+        "<code>run_canonical_multibackend.py</code> pairs real canonical "
+        "<code>.hs</code> cells with identical argv and byte-identical "
+        "stdout (INV-TEST-004).</p>",
+    ]
+    for snap in snapshots:
+        archive = _snapshot_archive(snap)
+        parts.append(
+            f"<h3>Snapshot <code>{xml_escape(str(snap.get('id')))}</code></h3>"
+            "<table><tr><th>Slot</th><th>Head-to-head</th>"
+            "<th>Archived geomean</th><th>Cells</th>"
+            "<th>Quarantine reason</th></tr>"
+        )
+        for slot in sorted(archive):
+            entry = archive[slot]
+            geo = "n/a"
+            cells_txt = "n/a"
+            reasons = ""
+            if isinstance(entry, dict):
+                for key in ("warm", "cold"):
+                    summary = entry.get(key)
+                    if isinstance(summary, dict) and summary.get(
+                            "geomean_ratio"):
+                        geo = (f"{key}: "
+                               f"{fmt_ratio(summary.get('geomean_ratio'))}")
+                        cells_txt = (
+                            f"{summary.get('resolved_cells')}/"
+                            f"{summary.get('total_cells')}")
+                        break
+                nofib = entry.get("nofib_summary")
+                if (geo == "n/a" and isinstance(nofib, dict)
+                        and nofib.get("geomean_ratio")):
+                    geo = fmt_ratio(nofib.get("geomean_ratio"))
+                    cells_txt = (f"{nofib.get('passed')}/"
+                                 f"{nofib.get('total')}")
+                reasons = "; ".join(
+                    str(r) for r in entry.get("reasons", []) or [])
+            parts.append(
+                "<tr>"
+                f"<td>{xml_escape(str(slot))}</td>"
+                f"<td class='num'>{xml_escape(QUARANTINE_TEXT)}</td>"
+                f"<td class='num'>{xml_escape(str(geo))}</td>"
+                f"<td class='num'>{xml_escape(str(cells_txt))}</td>"
+                f"<td>{xml_escape(str(reasons))}</td>"
+                "</tr>"
+            )
+        parts.append("</table>")
+    return "\n".join(parts)
+
+
 def render_multibackend_table_html(history: dict) -> str:
     """Matched-cells head-to-head comparison table (HTML)."""
     snap = _latest_multibackend_snapshot(history)
     if snap is None:
         return ""
     head = matched_head_to_head(snap.get("cells", {}) or {})
-    if not head:
+    archive = _snapshot_archive(snap)
+    quarantined_only = [
+        backend for backend in NON_JVM_PROVENANCE_BACKENDS
+        if backend not in head
+        and _archived_backend_without_verified_data(snap, backend)
+    ]
+    if not head and not quarantined_only:
         return ""
     order = [b for b in ("temurin", "graalvm", "clr_net10",
                          "clr_nativeaot", "llvm_phaseb",
@@ -7306,8 +7839,21 @@ def render_multibackend_table_html(history: dict) -> str:
             f"<td class='num'>{stats['matched_cells']}</td>"
             f"<td class='num'>{stats['resolved_cells']}</td></tr>"
         )
-    matched_cells = next(iter(head.values()))["matched_cells"]
-    return (
+    for backend in quarantined_only:
+        label = _QUARANTINE_BACKEND_LABELS.get(backend, backend)
+        family = BACKENDS.get(backend, {}).get("family", "")
+        rows.append(
+            f"<tr data-backend='{xml_escape(backend)}' "
+            f"data-family='{xml_escape(family)}'>"
+            f"<td>{xml_escape(label)}</td>"
+            f"<td class='num'>{xml_escape(QUARANTINE_TEXT)}</td>"
+            f"<td class='num'>{xml_escape(QUARANTINE_TEXT)}</td>"
+            f"<td class='num'>0</td>"
+            f"<td class='num'>0</td></tr>"
+        )
+    matched_cells = (
+        next(iter(head.values()))["matched_cells"] if head else 0)
+    table = (
         "<h2>4 · Matched-cells head-to-head "
         "(shared 1.00x native baseline)</h2>"
         f"<p>Snapshot <code>{xml_escape(str(snap.get('id')))}</code>: each "
@@ -7320,6 +7866,10 @@ def render_multibackend_table_html(history: dict) -> str:
         "<th>Resolved cells</th></tr>"
         + "".join(rows) + "</table>"
     )
+    quarantine_html = render_quarantine_archive_html(history)
+    if quarantine_html:
+        return table + "\n" + quarantine_html
+    return table
 
 
 def render_multibackend_filter_pills_html(history: dict) -> str:
@@ -7408,6 +7958,95 @@ def render_multibackend_html(history: dict) -> str:
     return render_multibackend_table_html(history)
 
 
+# Summary column key -> gating backend for the quarantine display.
+_BACKEND_COLUMN_BACKEND: dict[str, str] = {
+    "clr_net10_warm": "clr_net10",
+    "clr_net10_cold": "clr_net10",
+    "clr_r2r_cold": "clr_r2r",
+    "clr_nativeaot_warm": "clr_nativeaot",
+    "clr_nativeaot_cold": "clr_nativeaot",
+    "llvm_phaseb_warm": "llvm_phaseb",
+    "wasmgc_wasmtime47_warm": "wasmgc_wasmtime47",
+}
+
+
+def _snapshot_archive(snapshot: dict) -> dict:
+    archive = snapshot.get("synthetic_kernel_archive")
+    return archive if isinstance(archive, dict) else {}
+
+
+def _archived_backend_without_verified_data(
+    snapshot: dict, backend: str
+) -> bool:
+    """True when *backend* is archived with no verified live summary."""
+    archive = _snapshot_archive(snapshot)
+    if backend not in archive:
+        return False
+    keys = _backend_cell_keys(backend)
+    cells = snapshot.get("cells", {}) or {}
+    for entry in cells.values():
+        if not isinstance(entry, dict):
+            continue
+        if (isinstance(entry.get(keys["warm_ratio"]), (int, float))
+                or isinstance(entry.get(keys["cold_ratio"]), (int, float))):
+            return False
+    return True
+
+
+def _archive_slot_lines(slot: str, entry: object) -> list[str]:
+    """One archive slot rendered as Markdown bullet lines."""
+    if not isinstance(entry, dict):
+        return [f"- `{slot}`: {QUARANTINE_TEXT}"]
+    lines = [f"- `{slot}`: {QUARANTINE_TEXT}"]
+    warm = entry.get("warm") if isinstance(
+        entry.get("warm"), dict) else None
+    cold = entry.get("cold") if isinstance(
+        entry.get("cold"), dict) else None
+    nofib = entry.get("nofib_summary") if isinstance(
+        entry.get("nofib_summary"), dict) else None
+    if warm is not None:
+        lines.append(
+            f"  - archived warm geomean "
+            f"{fmt_ratio(warm.get('geomean_ratio'))} over "
+            f"{warm.get('resolved_cells')}/{warm.get('total_cells')} cells "
+            f"(non-comparable synthetic kernels)")
+    if cold is not None:
+        lines.append(
+            f"  - archived cold geomean "
+            f"{fmt_ratio(cold.get('geomean_ratio'))} over "
+            f"{cold.get('resolved_cells')}/{cold.get('total_cells')} cells "
+            f"(non-comparable synthetic kernels)")
+    if nofib is not None:
+        lines.append(
+            f"  - archived NoFib {nofib.get('passed')}/{nofib.get('total')} "
+            f"passed, geomean {fmt_ratio(nofib.get('geomean_ratio'))} "
+            f"(non-comparable synthetic kernels)")
+    for reason in entry.get("reasons", []) or []:
+        lines.append(f"  - quarantine reason: {reason}")
+    return lines
+
+
+def render_quarantine_archive_markdown(history: dict) -> str:
+    """Quarantined synthetic-kernel archive section (Markdown)."""
+    snapshots = [s for s in history.get("snapshots", []) or []
+                 if isinstance(s, dict) and _snapshot_archive(s)]
+    if not snapshots:
+        return ""
+    out = [f"## {QUARANTINE_SECTION_TITLE}", "",
+           "Hand-emitted synthetic kernel corpora are NEVER head-to-head "
+           "`.hs`-compiler ratios. They are quarantined here until "
+           "`run_canonical_multibackend.py` pairs real canonical `.hs` "
+           "cells with identical argv and byte-identical stdout "
+           "(INV-TEST-004).", ""]
+    for snap in snapshots:
+        archive = _snapshot_archive(snap)
+        out += [f"### `{snap.get('id')}`", ""]
+        for slot in sorted(archive):
+            out += _archive_slot_lines(slot, archive[slot])
+        out += [""]
+    return "\n".join(out)
+
+
 def render_multibackend_markdown(history: dict) -> str:
     """Backend summary + matched head-to-head tables (Markdown)."""
     if not history_has_multibackend(history):
@@ -7436,8 +8075,16 @@ def render_multibackend_markdown(history: dict) -> str:
                 geo = summary.get("geomean_ratio") if isinstance(
                     summary, dict) else None
                 cells_txt = _multibackend_series_cells(snap, key)
-            cols.append(f"{fmt_ratio(geo)} ({cells_txt})"
-                        if geo else "n/a")
+            if geo:
+                cols.append(f"{fmt_ratio(geo)} ({cells_txt})")
+                continue
+            backend = _BACKEND_COLUMN_BACKEND.get(key)
+            if (backend is not None
+                    and _archived_backend_without_verified_data(
+                        snap, backend)):
+                cols.append(QUARANTINE_TEXT)
+            else:
+                cols.append("n/a")
         out.append("| " + " | ".join(cols) + " |")
     out += [""]
     latest = snapshots[-1]
@@ -7463,7 +8110,20 @@ def render_multibackend_markdown(history: dict) -> str:
                 f"| {label} | {fmt_ratio(stats['overall_geomean'])} | "
                 f"{fmt_ratio(stats['matched_geomean'])} | "
                 f"{stats['matched_cells']} | {stats['resolved_cells']} |")
+        for backend in NON_JVM_PROVENANCE_BACKENDS:
+            if backend in head:
+                continue
+            if not _archived_backend_without_verified_data(
+                    latest, backend):
+                continue
+            label = _QUARANTINE_BACKEND_LABELS.get(backend, backend)
+            out.append(
+                f"| {label} | {QUARANTINE_TEXT} | {QUARANTINE_TEXT} | "
+                f"0 | 0 |")
         out += [""]
+    quarantine_md = render_quarantine_archive_markdown(history)
+    if quarantine_md:
+        out += [quarantine_md, ""]
     return "\n".join(out)
 
 
@@ -8379,11 +9039,73 @@ def main(argv: list[str] | None = None) -> int:
                     _w, _c = _snapshot_backend_warm_cold(
                         backend_snapshot, _backend)
                     backend_maps[_backend] = {"warm": _w, "cold": _c}
+        # INV-TEST-004 quarantine accumulators: synthetic-kernel payloads
+        # merge here instead of into backend_maps, so they never reach
+        # the head-to-head .hs-compiler table.
+        quarantine_maps: dict[str, dict[str, dict]] = {}
+        quarantine_reasons: dict[str, list[str]] = {}
+        quarantine_sources: dict[str, list[str]] = {}
+        backend_provenance: dict[str, list[dict]] = {}
         backend_failed_all: dict[str, dict[str, set[str]]] = {}
         for flag_name, flag_paths, flag_backends in backend_ingest_plan:
             for bench_path in flag_paths:
                 bench_cells = load_bench_cells(bench_path)
+                try:
+                    bench_raw = json.loads(
+                        Path(bench_path).read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    bench_raw = {"cells": bench_cells}
+                # INV-TEST-004 gate: quarantine synthetic corpora, refuse
+                # invalid provenance claims fail-closed, ingest verified
+                # canonical payloads and legacy (claim-free) payloads.
+                _gated_ids = sorted({
+                    parts[0]
+                    for entry in bench_cells
+                    if isinstance(entry, dict)
+                    for parts in [_bench_cell_parts(entry)]
+                    if parts is not None
+                })
+                verdict, gate_reason = gate_nonjvm_bench_payload(
+                    bench_raw, _gated_ids)
+                if verdict == "refuse":
+                    print(
+                        f"perf_dashboard: {gate_reason} "
+                        f"(file {bench_path})",
+                        file=sys.stderr,
+                    )
+                    return 2
                 for _backend in flag_backends:
+                    record = {
+                        "source": str(bench_path),
+                        "verdict": verdict,
+                        "reason": gate_reason,
+                    }
+                    backend_provenance.setdefault(
+                        _backend, []).append(record)
+                    if verdict == "quarantine":
+                        _q = quarantine_maps.setdefault(
+                            _backend, {"warm": {}, "cold": {}})
+                        # Mirrors backend re-ingest invalidation: cells the
+                        # corpus no longer resolves leave the archive.
+                        _qfailed = backend_failed_cell_ids(
+                            bench_cells, _backend)
+                        for _cid in _qfailed["warm"]:
+                            _q["warm"].pop(_cid, None)
+                        for _cid in _qfailed["cold"]:
+                            _q["cold"].pop(_cid, None)
+                        _mapped = backend_cells_to_map(
+                            bench_cells, _backend)
+                        _qw, _qc = _split_backend_map(_mapped)
+                        _q["warm"].update(_qw)
+                        _q["cold"].update(_qc)
+                        if gate_reason not in quarantine_reasons.setdefault(
+                                _backend, []):
+                            quarantine_reasons[_backend].append(gate_reason)
+                        if str(bench_path) not in quarantine_sources.setdefault(
+                                _backend, []):
+                            quarantine_sources[_backend].append(
+                                str(bench_path))
+                        continue
                     _failed = backend_failed_cell_ids(bench_cells, _backend)
                     _acc = backend_failed_all.setdefault(
                         _backend, {"warm": set(), "cold": set()})
@@ -8448,6 +9170,43 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     _store_backend_summaries(
                         backend_snapshot, _backend, _w, _c)
+        # INV-TEST-004: quarantined synthetic kernels land in the archive
+        # (never in per-cell head-to-head keys); per-backend ingest
+        # provenance rides on the snapshot for auditability.
+        if quarantine_maps:
+            archive = backend_snapshot.get("synthetic_kernel_archive")
+            if not isinstance(archive, dict):
+                archive = {}
+                backend_snapshot["synthetic_kernel_archive"] = archive
+            for _backend, _qm in quarantine_maps.items():
+                _existing_slot = archive.get(_backend)
+                _has_old = (
+                    isinstance(_existing_slot, dict)
+                    and bool(_existing_slot.get("warm_cells")
+                             or _existing_slot.get("cold_cells"))
+                )
+                if not _qm["warm"] and not _qm["cold"] and not _has_old:
+                    continue
+                _quarantine_backend_cells(
+                    archive, _backend, _qm["warm"], _qm["cold"],
+                    "; ".join(quarantine_reasons.get(_backend, ["synthetic"])),
+                    ", ".join(quarantine_sources.get(_backend, [])),
+                )
+        if backend_provenance:
+            prov = backend_snapshot.setdefault("backend_provenance", {})
+            if not isinstance(prov, dict):
+                prov = {}
+                backend_snapshot["backend_provenance"] = prov
+            for _backend, _records in backend_provenance.items():
+                existing = prov.get(_backend)
+                if not isinstance(existing, list):
+                    existing = []
+                    prov[_backend] = existing
+                seen = {r.get("source") for r in existing}
+                for _record in _records:
+                    if _record.get("source") not in seen:
+                        existing.append(_record)
+                        seen.add(_record.get("source"))
         # Re-ingest invalidation for backend cells: entries whose backend
         # keys all cleared back to None stay as explicit null slots (so
         # SVG polylines skip them) without touching Temurin keys.
@@ -8667,6 +9426,51 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"{exc}", file=sys.stderr)
             return 2
+        # INV-TEST-004 gate for non-JVM NoFib summaries: quarantine
+        # synthetic corpora, refuse invalid provenance claims fail-closed.
+        try:
+            _nofib_raw = json.loads(Path(_nofib_path).read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            _nofib_raw = _nofib_data
+        _nofib_verdict, _nofib_reason = gate_nonjvm_nofib_payload(_nofib_raw)
+        if _nofib_verdict == "refuse":
+            print(
+                f"perf_dashboard: {_nofib_reason} "
+                f"(file {_nofib_path})",
+                file=sys.stderr,
+            )
+            return 2
+        if _nofib_verdict == "quarantine":
+            _slot = quarantine_slot_for_nofib(_nofib_flag)
+            try:
+                _arch_summary = _build_nofib_summary(_nofib_data)
+            except ValueError as exc:
+                print(f"{exc}", file=sys.stderr)
+                return 2
+            archive = snapshot.get("synthetic_kernel_archive")
+            if not isinstance(archive, dict):
+                archive = {}
+                snapshot["synthetic_kernel_archive"] = archive
+            entry = archive.setdefault(_slot, {
+                "sources": [], "reasons": [],
+            })
+            if not isinstance(entry, dict):
+                entry = {"sources": [], "reasons": []}
+                archive[_slot] = entry
+            entry["nofib_summary"] = _arch_summary
+            entry["resolved_cells"] = _arch_summary.get("passed")
+            entry["total_cells"] = _arch_summary.get("total")
+            if str(_nofib_path) not in entry.setdefault("sources", []):
+                entry["sources"].append(str(_nofib_path))
+            if _nofib_reason not in entry.setdefault("reasons", []):
+                entry["reasons"].append(_nofib_reason)
+            history["snapshots"] = sorted(
+                history["snapshots"],
+                key=lambda s: (s.get("timestamp", ""), s.get("id", "")),
+            )
+            did_ingest = True
+            continue
         if (
             _is_longitudinal_wave_id(target_id)
             and not args.allow_cross_host
@@ -8690,6 +9494,24 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"{exc}", file=sys.stderr)
             return 2
+        if _nofib_verdict == "accept":
+            prov = snapshot.setdefault("backend_provenance", {})
+            if not isinstance(prov, dict):
+                prov = {}
+                snapshot["backend_provenance"] = prov
+            slot_key = quarantine_slot_for_nofib(_nofib_flag)
+            records = prov.setdefault(slot_key, [])
+            if not isinstance(records, list):
+                records = []
+                prov[slot_key] = records
+            if str(_nofib_path) not in {
+                    r.get("source") for r in records
+                    if isinstance(r, dict)}:
+                records.append({
+                    "source": str(_nofib_path),
+                    "verdict": _nofib_verdict,
+                    "reason": _nofib_reason,
+                })
         history["snapshots"] = sorted(
             history["snapshots"],
             key=lambda s: (s.get("timestamp", ""), s.get("id", "")),

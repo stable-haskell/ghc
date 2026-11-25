@@ -87,6 +87,121 @@ NOFIB_SLOTS: tuple[str, ...] = (
     "llvm_phaseb_nofib_summary",
 )
 
+# --------------------------------------------------------------------------
+# INV-TEST-004: unquarantined hand-emitted kernel ratios (detector A7).
+#
+# Hand-emitted synthetic benchmark kernel corpora (fingerprints below)
+# must NEVER appear as comparable head-to-head `.hs`-compiler ratios.
+# Any latest snapshot whose canonical head-to-head cells or backend
+# summaries carry these fingerprints WITHOUT a matching
+# ``synthetic_kernel_archive`` quarantine entry is an INV-TEST-004 audit
+# violation (CRITICAL). Snapshots whose synthetic numbers live only in
+# the archive are clean by construction.
+# --------------------------------------------------------------------------
+
+HAND_EMITTER_MARKERS: tuple[str, ...] = (
+    "WasmGcLiveWasiEmitter",
+    "LlvmPhaseBExpandedCorpus",
+    "ClrLiveKernels",
+    "LiveWasiEmitter",
+    "LiveKernels",
+    "ExpandedCorpus",
+    "LiveBenchCorpus",
+)
+
+# Backend -> summary keys holding comparable head-to-head ratios.
+_A7_BACKEND_SUMMARY_KEYS: dict[str, tuple[str, ...]] = {
+    "clr_net10": ("clr_net10_warm", "clr_net10_cold"),
+    "clr_r2r": ("clr_r2r_cold",),
+    "clr_nativeaot": ("clr_nativeaot_warm", "clr_nativeaot_cold"),
+    "llvm_phaseb": ("llvm_phaseb_warm", "llvm_phaseb_cold"),
+    "wasmgc_wasmtime47": ("wasmgc_wasmtime47_warm", "wasmgc_wasmtime47_cold"),
+}
+
+_A7_BACKEND_NOFIB_SLOTS: dict[str, tuple[str, ...]] = {
+    "clr_net10": ("clr_nofib_summary",),
+    "llvm_phaseb": ("llvm_phaseb_nofib_summary",),
+    "wasmgc_wasmtime47": ("wasmgc_nofib_summary",),
+}
+
+
+def snapshot_markers(snapshot: dict) -> list[str]:
+    """Hand-emitter fingerprints present anywhere in a snapshot."""
+    try:
+        blob = json.dumps(snapshot, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        blob = str(snapshot)
+    return sorted({m for m in HAND_EMITTER_MARKERS if m in blob})
+
+
+def _backend_has_live_ratios(snapshot: dict, backend: str,
+                             warm_key: str, cold_key: str) -> bool:
+    """True when any head-to-head cell carries this backend's ratio."""
+    cells = snapshot.get("cells", {}) or {}
+    if not isinstance(cells, dict):
+        return False
+    for entry in cells.values():
+        if not isinstance(entry, dict):
+            continue
+        for key in (warm_key, cold_key):
+            ratio = _finite_positive(entry.get(key))
+            if ratio is not None:
+                return True
+    return False
+
+
+def _backend_has_live_summary(snapshot: dict, backend: str) -> bool:
+    """True when any comparable summary slot for *backend* is populated."""
+    for key in (_A7_BACKEND_SUMMARY_KEYS.get(backend, ())
+                + _A7_BACKEND_NOFIB_SLOTS.get(backend, ())):
+        summary = snapshot.get(key)
+        if not isinstance(summary, dict):
+            continue
+        if _finite_positive(summary.get("geomean_ratio")) is not None:
+            return True
+    return False
+
+
+def detect_inv_test_004_provenance(snapshot: dict) -> list[dict]:
+    """A7 — unquarantined hand-emitted kernel ratios (``CRITICAL``)."""
+    findings: list[dict] = []
+    if not isinstance(snapshot, dict):
+        return findings
+    markers = snapshot_markers(snapshot)
+    if not markers:
+        return findings
+    archive = snapshot.get("synthetic_kernel_archive")
+    archived: set[str] = (
+        set(archive.keys()) if isinstance(archive, dict) else set())
+    for spec in BACKEND_CELLS:
+        backend, warm_key, _, _, cold_key = (
+            spec[0], spec[1], spec[2], spec[3], spec[4])
+        if backend not in _A7_BACKEND_SUMMARY_KEYS:
+            continue
+        if backend in archived:
+            continue
+        live_cells = _backend_has_live_ratios(
+            snapshot, backend, warm_key, cold_key)
+        live_summary = _backend_has_live_summary(snapshot, backend)
+        if not (live_cells or live_summary):
+            continue
+        findings.append({
+            "detector": "A7",
+            "severity": "CRITICAL",
+            "cell": "*",
+            "backend": backend,
+            "mode": "warm+cold",
+            "markers": markers,
+            "message": (
+                f"INV-TEST-004: unquarantined hand-emitted kernel "
+                f"ratio on {backend} (markers {markers}): synthetic "
+                f"corpus numbers must live under "
+                f"synthetic_kernel_archive, never in the canonical "
+                f"head-to-head table"
+            ),
+        })
+    return findings
+
 
 def _finite_positive(value: object) -> float | None:
     if isinstance(value, bool):
@@ -576,6 +691,7 @@ def run_audit(
     findings.extend(detect_a4_jvm_divergence(latest))
     findings.extend(detect_a5_wave_jumps(latest, previous))
     findings.extend(detect_a6_coverage(snapshots))
+    findings.extend(detect_inv_test_004_provenance(latest))
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     findings.sort(key=lambda f: (
         order.get(f.get("severity", "INFO"), 3),
@@ -670,7 +786,7 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "| Detector | Findings |",
         "| --- | --- |",
     ]
-    for detector in ("A1", "A2", "A3", "A4", "A5", "A6"):
+    for detector in ("A1", "A2", "A3", "A4", "A5", "A6", "A7"):
         lines.append(f"| `{detector}` | {by_detector.get(detector, 0)} |")
     lines += [
         f"| Total | {counts.get('total', 0)} |",
@@ -712,6 +828,12 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "- `A6` flags missing warm ratios on active backends and NoFib "
         "speed slots that are `null` on the latest snapshot but populated "
         "on an earlier one (with the last-seen value).",
+        "- `A7` flags unquarantined hand-emitted kernel ratios "
+        "(`INV-TEST-004` `CRITICAL`): canonical head-to-head cells or "
+        "backend summaries carrying synthetic-corpus fingerprints "
+        "(`*LiveWasiEmitter*`, `*LiveKernels*`, `*ExpandedCorpus*`, "
+        "`*LiveBenchCorpus*`) without a matching "
+        "`synthetic_kernel_archive` quarantine entry.",
         "",
     ]
     return "\n".join(lines)

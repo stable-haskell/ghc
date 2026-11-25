@@ -37,6 +37,11 @@ dirty tree exits 0.
    ``scripts/`` must add tests covering all three triad legs
    (regression, positive ``+``, negative ``-``). The gate exits non-zero
    naming the exact commit SHA and the missing leg(s).
+6. ``INV-TEST-004`` hand-built benchmark emitter ban: ``.hs`` modules
+   under ``native-hs/`` whose basename matches ``*LiveWasiEmitter*``,
+   ``*LiveKernels*``, ``*ExpandedCorpus*`` or ``*LiveBenchCorpus*`` are
+   flagged (``synthetic-kernel-emitter``) so bespoke AST/kernel
+   emitters can never back head-to-head ``.hs``-compiler ratios.
 """
 
 from __future__ import annotations
@@ -284,6 +289,66 @@ def scan_haskell_catchalls(path, rel):
                 }
             )
     return findings
+
+
+# ---------------------------------------------------------------------------
+# INV-TEST-004: hand-built benchmark AST/kernel emitter module ban.
+#
+# Modules that hand-emit benchmark ASTs/kernels (fingerprints below) must
+# never be added under ``native-hs/``: every head-to-head ``.hs`` ratio
+# must come from compiling the exact canonical ``.hs`` sources, never
+# from a bespoke emitter paired with an "adapted" native denominator.
+# ---------------------------------------------------------------------------
+
+SYNTHETIC_KERNEL_EMITTER_RES = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"LiveWasiEmitter",
+        r"LiveKernels",
+        r"ExpandedCorpus",
+        r"LiveBenchCorpus",
+    )
+)
+
+SYNTHETIC_KERNEL_EMITTER_ROOT = "native-hs/"
+
+
+def is_synthetic_kernel_emitter(rel_path):
+    """Return the matched emitter fingerprint for banned module paths.
+
+    Matches only ``.hs`` basenames under ``native-hs/`` carrying a
+    synthetic-corpus fingerprint; anything else returns None.
+    """
+    text = str(rel_path).replace(os.sep, "/")
+    if SYNTHETIC_KERNEL_EMITTER_ROOT not in text:
+        return None
+    base = text.rsplit("/", 1)[-1]
+    if not base.endswith(".hs"):
+        return None
+    for rx in SYNTHETIC_KERNEL_EMITTER_RES:
+        if rx.search(base):
+            return rx.pattern
+    return None
+
+
+def scan_synthetic_kernel_emitters(full, rel):
+    """Flag hand-built benchmark emitter modules (one finding or none)."""
+    matched = is_synthetic_kernel_emitter(rel)
+    if matched is None:
+        return []
+    return [
+        {
+            "path": rel,
+            "line": 1,
+            "rule": "synthetic-kernel-emitter",
+            "name": matched,
+            "message": (
+                "hand-built benchmark emitter module banned by "
+                f"INV-TEST-004 (matched {matched!r}); compile the "
+                "canonical .hs sources instead"
+            ),
+        }
+    ]
 
 
 def _cabal_option_blocks(text):
@@ -900,6 +965,7 @@ def lint_roots(roots, strict_paths=(), baseline=(), only_paths=None):
         if suffix == ".hs":
             findings.extend(scan_haskell_partials(full, rel))
             findings.extend(scan_haskell_catchalls(full, rel))
+            findings.extend(scan_synthetic_kernel_emitters(full, rel))
             defs, refs = scan_notes(full, rel, suffix)
             definitions.extend(defs)
             references.extend(refs)
@@ -1029,7 +1095,8 @@ def render_report(findings, note_stats, scope_label):
     lines.append("")
     lines.append("| rule | count |")
     lines.append("| --- | --- |")
-    for rule in ("partial", "catchall", "flags", "note-dangling", "note-duplicate"):
+    for rule in ("partial", "catchall", "flags", "note-dangling",
+                 "note-duplicate", "synthetic-kernel-emitter"):
         lines.append("| %s | %d |" % (rule, summary["by_rule"].get(rule, 0)))
     lines.append("| total | %d |" % summary["total"])
     lines.append("")
@@ -1164,10 +1231,16 @@ def main(argv=None):
         action="store_true",
         help="require the triad of every in-scope commit, not just fixes",
     )
+    parser.add_argument(
+        "--repo",
+        default=None,
+        help="repository root for the triad gate (default: enclosing "
+        "git work-tree of the current directory)",
+    )
     args = parser.parse_args(argv)
 
     if args.check_fix_triad is not None or args.staged:
-        repo = git_toplevel(Path.cwd())
+        repo = Path(args.repo) if args.repo else git_toplevel(Path.cwd())
         if repo is None:
             print("fix-triad: error: not inside a git repository",
                   file=sys.stderr)
@@ -1263,6 +1336,7 @@ def main(argv=None):
                     "flags",
                     "note-dangling",
                     "note-duplicate",
+                    "synthetic-kernel-emitter",
                 )
             ),
         )

@@ -73,6 +73,74 @@ def check_source_pairing(native_src_hash: str | None,
             f"{native_src_hash} != target {target_src_hash}")
 
 
+# INV-TEST-004: every paired cell must prove real compilation of the
+# canonical `.hs` (not prebaked stdout) via a 2-seed canary, and carry
+# machine-checkable provenance in its receipt record.
+PROVENANCE_MODE_CANONICAL = "canonical-hs-pipeline"
+
+CANARY_SEED_XOR = 0x9E3779B9
+
+
+def canary_seed(seed: object) -> int:
+    """A second seed deterministically distinct from *seed*."""
+    try:
+        base = int(seed)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        base = 1
+    alt = (base ^ CANARY_SEED_XOR) & 0x7FFFFFFF
+    if alt == base:
+        alt = (base + 1) & 0x7FFFFFFF
+    return alt
+
+
+def verify_seeded_canary(
+    native_by_seed: dict[int, bytes] | dict[object, bytes | None],
+    target_by_seed: dict[int, bytes] | dict[object, bytes | None],
+) -> tuple[bool, str]:
+    """Verify the 2-seed anti-prebaking canary (INV-TEST-004).
+
+    Both binaries run with two distinct runtime seeds. The canary
+    passes only when (a) target stdout is byte-identical to native GHC
+    stdout on EVERY seed (no per-seed cheating), and (b) stdout DIFFERS
+    between seeds on both sides (constant stdout across seeds means the
+    binary ignores its input -- the classic prebaked-stdout cheat).
+    Returns ``(passed, reason)``; never raises on bad inputs.
+    """
+    if not isinstance(native_by_seed, dict) or not isinstance(
+            target_by_seed, dict):
+        return (False, "INV-TEST-004: seeded canary needs per-seed "
+                "output maps for native and target")
+    try:
+        seeds = sorted(set(native_by_seed) & set(target_by_seed))
+    except TypeError:
+        return (False, "INV-TEST-004: seeded canary seeds are not "
+                "comparable")
+    if len(seeds) < 2:
+        return (False, "INV-TEST-004: seeded canary needs outputs for "
+                "two distinct seeds on both native and target")
+    for seed in seeds:
+        native_out = native_by_seed.get(seed)
+        target_out = target_by_seed.get(seed)
+        if native_out is None or target_out is None:
+            return (False, f"INV-TEST-004: seeded canary missing output "
+                    f"for seed {seed!r}")
+        if bytes(native_out) != bytes(target_out):
+            return (False, f"INV-TEST-004: seed {seed!r}: target stdout "
+                    "differs from native GHC stdout")
+    native_outs = {bytes(native_by_seed[s]) for s in seeds}  # type: ignore[index]
+    if len(native_outs) == 1:
+        return (False, "INV-TEST-004: native stdout constant across "
+                "seeds: binary ignores its seed/input, prebaked-output "
+                "cheating suspected")
+    target_outs = {bytes(target_by_seed[s]) for s in seeds}  # type: ignore[index]
+    if len(target_outs) == 1:
+        return (False, "INV-TEST-004: target stdout constant across "
+                "seeds: binary ignores its seed/input, prebaked-output "
+                "cheating suspected")
+    return (True, f"INV-TEST-004: seeded canary passed on {len(seeds)} "
+            "distinct seeds with byte-identical native/target stdout")
+
+
 def load_cells(suite_root: Path, tiers: list[str]) -> list[dict]:
     cells = []
     for tier in tiers:
@@ -192,6 +260,14 @@ def main() -> int:
 
     paired = sum(1 for r in results if r["status"] == STATUS_PAIRED)
     gaps = sum(1 for r in results if r["status"] == STATUS_GAP)
+    canary_passed = sum(
+        1 for r in results
+        if r.get("status") == STATUS_PAIRED
+        and r.get("seeded_canary_passed") is True)
+    canary_failed = sum(
+        1 for r in results
+        if r.get("status") == STATUS_PAIRED
+        and r.get("seeded_canary_passed") is not True)
     receipt = {
         "schema": "ghcjvm-canonical-multibackend-receipt-v1",
         "timestamp": datetime.datetime.now(
@@ -216,6 +292,11 @@ def main() -> int:
             "cells": len(results),
             "paired": paired,
             "unsupported_canonical_gap": gaps,
+        },
+        "provenance": {
+            "provenance_mode": PROVENANCE_MODE_CANONICAL,
+            "seeded_canary_passed": canary_passed,
+            "seeded_canary_failed": canary_failed,
         },
         "note": ("Every paired cell compiled the EXACT SAME canonical "
                  ".hs for both sides and asserted byte-identical stdout. "
@@ -415,9 +496,54 @@ def run_cell(cell: dict, target: str, args: argparse.Namespace,
     record["target_ms"] = target_ms
     record["ratio_target_over_native"] = (target_ms / native_ms
                                           if native_ms > 0 else None)
+    # INV-TEST-004 provenance: machine-checkable proof attached to every
+    # paired cell for the perf-dashboard gate (identical argv and
+    # byte-identical stdout hold by construction for STATUS_PAIRED).
+    record["provenance_mode"] = PROVENANCE_MODE_CANONICAL
+    record["canonical_source_sha256"] = src_hash
+    record["same_argv"] = True
+    record["stdout_byte_identical"] = True
+    # --- INV-TEST-004: 2-seed canary against prebaked stdout. ---
+    seed2 = canary_seed(getattr(args, "seed", 1))
+    seed1 = getattr(args, "seed", 1)
+    canary_argv = build_argv(cell["parameters"], args.iterations,
+                             args.warmup, seed2)
+    canary_native_argv = canary_argv + [
+        f"--metrics-out={cell_work / 'native-metrics-seed2.txt'}"]
+    canary_target_argv = canary_argv + [
+        f"--metrics-out={cell_work / 'target-metrics-seed2.txt'}"]
+    try:
+        canary_native = run_capture([str(native_exe)] + canary_native_argv,
+                                    args.timeout)
+        canary_target = run_capture(
+            target_exec_command(target, artifact, args, canary_target_argv,
+                                cell_work),
+            args.timeout)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        record["seeded_canary_passed"] = False
+        record["seeded_canary_note"] = (
+            f"INV-TEST-004: seeded canary could not run: {exc}")
+    else:
+        if canary_native.returncode != 0 or canary_target.returncode != 0:
+            record["seeded_canary_passed"] = False
+            record["seeded_canary_note"] = (
+                "INV-TEST-004: seeded canary execution failed "
+                f"(native rc={canary_native.returncode} "
+                f"target rc={canary_target.returncode})")
+        else:
+            passed, canary_reason = verify_seeded_canary(
+                {seed1: (native_proc.stdout or b""),
+                 seed2: (canary_native.stdout or b"")},
+                {seed1: (target_proc.stdout or b""),
+                 seed2: (canary_target.stdout or b"")})
+            record["seeded_canary_passed"] = passed
+            record["seeded_canary_note"] = canary_reason
+    record["seeded_canary_seeds"] = [seed1, seed2]
     record["note"] = (f"byte-identical stdout "
                       f"({len(native_proc.stdout or b'')}B); "
-                      f"n={len(native_samples)} samples each side")
+                      f"n={len(native_samples)} samples each side; "
+                      f"seeded_canary_passed="
+                      f"{record.get('seeded_canary_passed')}")
     return record
 
 

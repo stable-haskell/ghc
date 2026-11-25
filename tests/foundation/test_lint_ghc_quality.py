@@ -799,5 +799,58 @@ class FixTriadGateTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout)
 
 
+class SyntheticKernelEmitterTest(unittest.TestCase):
+    """INV-TEST-004: hand-built emitter modules banned under native-hs/.
+
+    positive (+): valid canonical corpus-adjacent modules pass clean.
+    negative (-): newly added *LiveWasiEmitter* / *LiveKernels* /
+    *ExpandedCorpus* / *LiveBenchCorpus* modules are refused
+    fail-closed (``--check`` exits non-zero; corrupt hand-built
+    benchmark emitters never back head-to-head ratios).
+    """
+
+    def test_banned_fingerprints_flagged(self):
+        for rel in (
+            "native-hs/WasmGcLiveWasiEmitter.hs",
+            "native-hs/LlvmPhaseBExpandedCorpus.hs",
+            "native-hs/synth/ClrLiveKernelsTier3.hs",
+            "native-hs/FooLiveBenchCorpus.hs",
+        ):
+            matched = lint.is_synthetic_kernel_emitter(rel)
+            self.assertIsNotNone(matched, msg=rel)
+            findings = lint.scan_synthetic_kernel_emitters(Path(rel), rel)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0]["rule"],
+                             "synthetic-kernel-emitter")
+            self.assertIn("INV-TEST-004", findings[0]["message"])
+
+    def test_clean_modules_pass(self):
+        for rel in (
+            "native-hs/Collatz.hs",
+            "native-hs/LiveKernelNotes.md",
+            "jvm/WasmGcLiveWasiEmitter.hs",
+            "other/LiveKernels.hs",
+            "native-hs/subdir/Helper.java",
+        ):
+            self.assertIsNone(lint.is_synthetic_kernel_emitter(rel),
+                              msg=rel)
+            self.assertEqual(
+                lint.scan_synthetic_kernel_emitters(Path(rel), rel), [])
+
+    def test_check_fails_on_new_emitter_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = root / "native-hs"
+            mod.mkdir(parents=True)
+            (mod / "SneakyLiveKernels.hs").write_text(
+                "module Sneaky where\nx = 1\n", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPTS / "lint_ghc_quality.py"),
+                 str(root), "--check"],
+                capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("synthetic-kernel-emitter", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
