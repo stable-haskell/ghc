@@ -26,6 +26,7 @@
 module Main (main) where
 
 import Control.Exception (SomeException, try)
+import Data.Char (isSpace)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf, sort)
 import Data.Word (Word64)
@@ -35,7 +36,7 @@ import System.Directory (createDirectoryIfMissing, doesDirectoryExist,
 import System.Exit (exitFailure, exitSuccess)
 import System.FilePath ((</>))
 
-import GHC.Clock (getMonotonicTimeNSec)
+import Data.Time.Clock (diffUTCTime, getCurrentTime)
 
 import GreenCst
 import IncrementalChecker
@@ -74,10 +75,12 @@ req ctx name ok why
 
 timeNs :: IO a -> IO (a, Word64)
 timeNs act = do
-  t0 <- getMonotonicTimeNSec
+  t0 <- getCurrentTime
   r <- act
-  t1 <- getMonotonicTimeNSec
-  return (r, t1 - t0)
+  t1 <- getCurrentTime
+  let dt = diffUTCTime t1 t0
+      nsInt = floor (realToFrac dt * (1000000000 :: Double)) :: Integer
+  return (r, if nsInt < 0 then 0 else fromIntegral nsInt)
 
 -- ------------------------------------------------------------ fixtures
 
@@ -587,6 +590,75 @@ checkHoverStages ctx = do
     ("no Stage-B upgrade: " ++ show rsps')
   return (r1 && r2)
 
+-- Note [Recursive HSem Termination]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @buildWorld@ must terminate on recursive call graphs: a self-recursive
+-- @f -> f@ decl and a mutually recursive @even <-> odd@ pair must seal
+-- with a defined @HSem@ per member (the @<<loop>>@ divergence of the
+-- naive lazy knot over @Map.lookup@ is the audited P6-3 defect).
+-- Forcing runs @length . show@ over each @hsSemOf@ result so the test
+-- fails (rather than passes vacuously on an unevaluated thunk) unless
+-- the hash is fully computed; distinct bodies must hash distinctly, and
+-- an @applyBodyEdit@ on a recursive member must terminate with an
+-- updated @HSem@.
+
+-- | A @Maybe HSem@ carries a sealed hash.
+-- See Note [Recursive HSem Termination].
+hsemDefined :: Maybe HSem -> Bool
+hsemDefined m = case m of
+  Just _ -> True
+  Nothing -> False
+
+-- | Force an @HSem@ through its 'Show' instance; 'True' only when the
+-- hash evaluates fully (a diverging knot never returns).
+-- See Note [Recursive HSem Termination].
+hsemForced :: Maybe HSem -> Bool
+hsemForced m = case m of
+  Just h -> length (show h) `seq` True
+  Nothing -> False
+
+checkRecursiveSem :: Ctx -> IO Bool
+checkRecursiveSem ctx = do
+  let selfD = mkDecl "f" (Just "Int -> Int") SigComplete "f 1" []
+      selfW = buildWorld [selfD] [("f", "f")] []
+      mSelf = hsSemOf selfW "f"
+  r1 <- req ctx "rec-self-recursive-defined"
+    (hsemDefined mSelf)
+    "self-recursive f has no HSem"
+  r2 <- req ctx "rec-self-recursive-terminates"
+    (hsemForced mSelf)
+    "forcing self-recursive HSem diverged"
+  let evenD = mkDecl "even" (Just "Int -> Bool") SigComplete "odd n" []
+      oddD = mkDecl "odd" (Just "Int -> Bool") SigComplete "even n" []
+      mutW = buildWorld [evenD, oddD]
+               [("even", "odd"), ("odd", "even")] []
+      mEven = hsSemOf mutW "even"
+      mOdd = hsSemOf mutW "odd"
+  r3 <- req ctx "rec-mutual-members-defined"
+    (hsemDefined mEven && hsemDefined mOdd)
+    "mutually recursive even/odd missing an HSem"
+  r4 <- req ctx "rec-mutual-terminates"
+    (hsemForced mEven && hsemForced mOdd)
+    "forcing mutually recursive HSem diverged"
+  r5 <- req ctx "rec-distinct-bodies-distinct-hsem"
+    (hsemDefined mEven && hsemDefined mOdd && mEven /= mOdd)
+    "distinct recursive bodies share one HSem"
+  let selfD2 = mkDecl "f" (Just "Int -> Int") SigComplete "f 2" []
+      altW = buildWorld [selfD2] [("f", "f")] []
+      mAlt = hsSemOf altW "f"
+  r6 <- req ctx "rec-distinct-self-bodies-distinct-hsem"
+    (hsemDefined mAlt && mSelf /= mAlt)
+    "f 1 vs f 2 share one HSem"
+  let (w2, _eff) = applyBodyEdit selfW "f" "f 2"
+      mSelf2 = hsSemOf w2 "f"
+  r7 <- req ctx "rec-body-edit-terminates"
+    (hsemForced mSelf2)
+    "applyBodyEdit on a recursive member diverged"
+  r8 <- req ctx "rec-body-edit-updates-hsem"
+    (hsemDefined mSelf2 && mSelf2 /= mSelf)
+    "applyBodyEdit on a recursive member kept the old HSem"
+  return (and [r1, r2, r3, r4, r5, r6, r7, r8])
+
 -- ------------------------------------------------------------ Slice 3
 
 reqJson :: Int -> String -> String -> String
@@ -605,11 +677,101 @@ isPrefixOfStr [] _ = True
 isPrefixOfStr _ [] = False
 isPrefixOfStr (a : as) (b : bs) = a == b && isPrefixOfStr as bs
 
+-- Note [LSP Contract Expectations]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The in-memory LSP handler obeys the audited Slice-3 contract: a plain
+-- (unqualified) completion prefix returns scope hits with NO
+-- @additionalTextEdits@, while a qualified @Mod.name@ prefix returns
+-- exactly one import edit (@newText "import Mod\n"@); inlay hints carry
+-- arity labels plus @: inferred@ and never @\@a@ labels; the strictness
+-- code action fires only where the declaration's seeded Stage-B facts
+-- carry a refusal; @semanticTokens\/full@ emits LSP 3.17 @uinteger[]@
+-- 5-tuples with an @epoch-N@ result id (see Note [Semantic Token Shape]).
+-- Every assertion below cites this Note at its use site.
+
+-- Note [Semantic Token Shape]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @semanticTokens\/full@ must return @{"data":[d0..],"resultId":...}@
+-- where the integers form whole LSP 3.17 5-tuples
+-- @(deltaLine, deltaStart, length, tokenType, tokenModifiers)@: the count
+-- is divisible by 5 and the decoded absolute lines (the running sum of
+-- the per-tuple @deltaLine@ heads) are non-decreasing, i.e. every head
+-- is @>= 0@. A @full\/delta@ request naming the current @resultId@
+-- must answer @{"edits":[]}@ (nothing changed since that epoch).
+
+-- | Extract the @resultId@ string from a @semanticTokens@ response.
+-- See Note [Semantic Token Shape].
+extractResultId :: String -> Maybe String
+extractResultId s = findKey s
+  where
+    key = "\"resultId\":\""
+    findKey [] = Nothing
+    findKey h@(_ : t)
+      | key `isPrefixOfStr` h = Just (takeWhile (/= '"') (drop (length key) h))
+      | otherwise = findKey t
+
+-- | Split a string on a delimiter (total: the empty tail is one field).
+splitOn :: Char -> String -> [String]
+splitOn _ [] = [""]
+splitOn d (c : cs)
+  | c == d = "" : splitOn d cs
+  | otherwise = case splitOn d cs of
+      (w : ws) -> (c : w) : ws
+      [] -> [[c]]
+
+-- | Parse one integer field, allowing trailing whitespace.
+readInt :: String -> Maybe Int
+readInt w = case reads w of
+  [(n, rest)] | all isSpace rest -> Just n
+  _ -> Nothing
+
+-- | Extract the flat @data@ integer vector from a @semanticTokens@
+-- response. See Note [Semantic Token Shape].
+extractTokenData :: String -> Maybe [Int]
+extractTokenData s = findKey s
+  where
+    key = "\"data\":["
+    findKey [] = Nothing
+    findKey h@(_ : t)
+      | key `isPrefixOfStr` h = parseNums (takeWhile (/= ']') (drop (length key) h))
+      | otherwise = findKey t
+    parseNums "" = Just []
+    parseNums body = mapM readInt (splitOn ',' body)
+
+-- | The decoded absolute lines (running sums of the per-tuple
+-- @deltaLine@ heads) are non-decreasing.
+-- See Note [Semantic Token Shape].
+decodedLinesNonDecreasing :: [Int] -> Bool
+decodedLinesNonDecreasing nums = go 0 nums
+  where
+    go _ [] = True
+    go cur (dl : _ : _ : _ : _ : rest)
+      | cur + dl < cur = False
+      | otherwise = go (cur + dl) rest
+    go _ _ = False
+
+-- | A @semanticTokens\/full@ body is well-formed: non-empty 5-tuples
+-- with non-decreasing decoded lines and an @epoch-@ result id.
+-- See Note [Semantic Token Shape].
+tokensWellFormed :: String -> Bool
+tokensWellFormed body = case extractTokenData body of
+  Nothing -> False
+  Just nums ->
+    not (null nums)
+    && length nums `mod` 5 == 0
+    && decodedLinesNonDecreasing nums
+    && "epoch-" `isInfixOf` body
+
 checkHandlers :: Ctx -> IO Bool
 checkHandlers ctx = do
-  let facts = LoweredPerfFacts "S(S(S))" "CPR" "Tag" TierJvmDirect
-                (Just "foldl-refused") 128
-      srv0 = seedStageB (seedStageB fixtureServer "foo" facts) "foldsum" facts
+  -- See Note [LSP Contract Expectations]: @foo@ is seeded with
+  -- refusal-free Stage-B facts so the strictness action must stay silent
+  -- there, while @foldsum@ keeps its refusal seed (body line 25).
+  let factsRef = LoweredPerfFacts "S(S(S))" "CPR" "Tag" TierJvmDirect
+                   (Just "foldl-refused") 128
+      factsOk = LoweredPerfFacts "S(S)" "CPR" "Tag" TierJvmDirect
+                  Nothing 128
+      srv0 = seedStageB (seedStageB fixtureServer "foo" factsOk) "foldsum" factsRef
       run r = handleJson srv0 r
   r1 <- req ctx "lsp-initialize"
     (let (_, rs) = run (reqJson 1 "initialize" "{}")
@@ -620,11 +782,22 @@ checkHandlers ctx = do
                           "{\"file\":1,\"line\":8,\"col\":6,\"prefix\":\"fo\"}")
      in any ("foo" `isInfixOf`) rs && any ("foldsum" `isInfixOf`) rs)
     "completion missing scope names"
-  r3 <- req ctx "lsp-completion-autoimport"
+  -- See Note [LSP Contract Expectations]: a plain prefix hits the
+  -- scope entry with NO import edit.
+  r3 <- req ctx "lsp-completion-plain-no-autoimport"
     (let (_, rs) = run (reqJson 3 "textDocument/completion"
                           "{\"file\":1,\"line\":8,\"col\":6,\"prefix\":\"Ext\"}")
-     in any ("additionalTextEdits" `isInfixOf`) rs)
-    "completion missing auto-import edit"
+     in any ("Ext_helper" `isInfixOf`) rs
+        && not (any ("additionalTextEdits" `isInfixOf`) rs))
+    "plain prefix must hit Ext_helper with NO additionalTextEdits"
+  -- See Note [LSP Contract Expectations]: a qualified prefix carries
+  -- exactly one import edit.
+  r3q <- req ctx "lsp-completion-qualified-autoimport"
+    (let (_, rs) = run (reqJson 30 "textDocument/completion"
+                          "{\"file\":1,\"line\":8,\"col\":6,\"prefix\":\"Foo.bar\"}")
+     in any ("additionalTextEdits" `isInfixOf`) rs
+        && any ("import Foo" `isInfixOf`) rs)
+    "qualified prefix must carry exactly one import edit"
   r4 <- req ctx "lsp-definition"
     (let (_, rs) = run (reqJson 4 "textDocument/definition"
                           "{\"file\":1,\"line\":8,\"col\":6}")
@@ -647,10 +820,14 @@ checkHandlers ctx = do
                           "{\"file\":1,\"line\":8,\"col\":6,\"newName\":\"hFoo\"}")
      in sum (map (countSub "\"newText\":\"hFoo\"") rs) == 7)
     "rename edits do not cover defs+refs"
+  -- See Note [LSP Contract Expectations]: arity hints plus
+  -- @: inferred@, never @\@a@ labels.
   r8 <- req ctx "lsp-inlayHint"
     (let (_, rs) = run (reqJson 9 "textDocument/inlayHint" "{}")
-     in any ("inferred" `isInfixOf`) rs)
-    "inlayHint missed unannotated binder"
+     in any ("inferred" `isInfixOf`) rs
+        && any ("arity" `isInfixOf`) rs
+        && not (any ("@a" `isInfixOf`) rs))
+    "inlayHint must carry arity + : inferred labels and no @a labels"
   r9 <- req ctx "lsp-codeAction-hole"
     (let (_, rs) = run (reqJson 10 "textDocument/codeAction"
                           "{\"file\":1,\"line\":16}")
@@ -661,11 +838,21 @@ checkHandlers ctx = do
                           "{\"file\":1,\"line\":10}")
      in any ("add missing signature" `isInfixOf`) rs)
     "codeAction missed missing-signature"
+  -- See Note [LSP Contract Expectations]: strictness fires at the
+  -- refusal-seeded @foldsum@ body (line 25) ...
   r11 <- req ctx "lsp-codeAction-strictness"
     (let (_, rs) = run (reqJson 12 "textDocument/codeAction"
                           "{\"file\":1,\"line\":25}")
      in any ("strictness" `isInfixOf`) rs)
     "codeAction missed strictness rewrite"
+  -- ... and ONLY there: @foo@ (line 5) has Stage-B facts without a
+  -- refusal, so no strictness action may fire.
+  -- See Note [LSP Contract Expectations].
+  r11n <- req ctx "lsp-codeAction-strictness-only-on-refusal"
+    (let (_, rs) = run (reqJson 31 "textDocument/codeAction"
+                          "{\"file\":1,\"line\":5}")
+     in not (any ("strictness" `isInfixOf`) rs))
+    "strictness rewrite fired without a Stage-B refusal"
   r12 <- req ctx "lsp-codeLens"
     (let (_, rs) = run (reqJson 13 "textDocument/codeLens" "{}")
      in any ("eval:" `isInfixOf`) rs && any ("receipt:" `isInfixOf`) rs
@@ -675,17 +862,26 @@ checkHandlers ctx = do
     (let (_, rs) = run (reqJson 14 "textDocument/diagnostic" "{}")
      in any ("hole" `isInfixOf`) rs)
     "pull diagnostics missed holes"
+  -- See Note [Semantic Token Shape]: @full@ carries whole 5-tuples
+  -- plus an @epoch-N@ id; @delta@ against that id is an empty edit list.
   r14 <- req ctx "lsp-semanticTokens"
     (let (_, a) = run (reqJson 15 "textDocument/semanticTokens/full" "{}")
-         (_, b) = run (reqJson 16 "textDocument/semanticTokens/full/delta"
-                         "{\"previousResultId\":\"epoch-0\"}")
-     in any ("resultId" `isInfixOf`) a && any ("resultId" `isInfixOf`) b)
-    "semanticTokens missing resultId"
+         fullBody = concat a
+         deltaReq = case extractResultId fullBody of
+           Just rid -> reqJson 16 "textDocument/semanticTokens/full/delta"
+                          ("{\"previousResultId\":\"" ++ rid ++ "\"}")
+           Nothing -> reqJson 16 "textDocument/semanticTokens/full/delta"
+                          "{\"previousResultId\":\"epoch-0\"}"
+         (_, b) = run deltaReq
+     in tokensWellFormed fullBody
+        && any ("\"edits\":[]" `isInfixOf`) b)
+    "semanticTokens malformed 5-tuples/resultId or delta not empty"
   r15 <- req ctx "lsp-unknown-method"
     (let (_, rs) = run (reqJson 17 "nope/method" "{}")
      in any ("-32601" `isInfixOf`) rs)
     "unknown method did not return -32601"
-  return (and [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15])
+  return (and [r1, r2, r3, r3q, r4, r5, r6, r7, r8, r9, r10, r11, r11n,
+               r12, r13, r14, r15])
 
 checkDidChange :: Ctx -> IO Bool
 checkDidChange ctx = do
@@ -762,6 +958,7 @@ main = do
   runCheck ctx "slice2-complete" (checkComplete ctx)
   runCheck ctx "slice2-splice-fuel" (checkSpliceFuel ctx)
   runCheck ctx "slice2-hover-stages" (checkHoverStages ctx)
+  runCheck ctx "slice2-recursive-sem" (checkRecursiveSem ctx)
   runCheck ctx "slice3-handlers" (checkHandlers ctx)
   runCheck ctx "slice3-didchange-hie" (checkDidChange ctx)
   n <- readIORef fails

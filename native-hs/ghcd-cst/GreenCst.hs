@@ -28,11 +28,13 @@ module GreenCst
   , RepairStats (..)
     -- * Chunking
   , chunkModule
+  , scanToks
   , applyEdit
   , declSccDigests
   , cppAffected
   , logicalLine
   , rebuildGreens
+  , renderGreenCst
     -- * Green tree
   , greenOfChunk
   , greenOfModule
@@ -48,10 +50,12 @@ module GreenCst
   ) where
 
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
 import Data.Bits (xor)
-import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, ord)
-import Data.List (nub)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isHexDigit, isOctDigit, isSpace, ord)
+import Data.List (isInfixOf, isPrefixOf, partition)
+import Data.Maybe (fromMaybe)
 import Data.Word (Word64)
 
 -- ------------------------------------------------------------ positions
@@ -67,10 +71,84 @@ data Span = Span
   , spEndCol :: !Col
   } deriving (Eq, Ord, Show)
 
+-- ------------------------------------------------------------ design notes
+--
+-- Note [Lossless trivia]
+-- ~~~~~~~~~~~~~~~~~~~~~~
+-- Every source character belongs to exactly one token's 'tokText', so
+-- @concatMap tokText toks == src@ holds for every 'scanToks' result.
+-- Whitespace runs, newlines, line comments and (possibly nested) block
+-- comments are emitted as 'TkTrivia' tokens carrying their exact text;
+-- strings, character literals, QuasiQuote islands and pragmas likewise
+-- carry their exact slice (quotes, escapes, string gaps and closers
+-- included). Trivia never participates in layout decisions (see the
+-- filtering in 'greenOfChunk' and 'parseToks'), while 'hashToks' covers
+-- all tokens so comment-only edits still disturb chunk hashes.
+--
+-- Note [QuasiQuote disambiguation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @[q|@ opens a QuasiQuote island only when (a) the quoter is a dotted
+-- identifier such as @M.qq@, and (b) either a @|]@ closer exists ahead
+-- with no @<-@ before it, or no closer exists and no @<-@ appears before
+-- the next blank line ('arrowBeforeBlank'); otherwise @[@ lexes as
+-- 'TkLBracket' so @[x|x<-xs]@ stays ordinary list-comprehension tokens.
+-- Island bytes accumulate in the 'MQQ' frame and are emitted as a single
+-- 'TkQQ' token, preserving Note [Lossless trivia]. A closer-less island
+-- is bounded at the next blank line (or EOF) and marked with a @!@
+-- suffix.
+--
+-- Note [CPP expression evaluation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'evalCppExpr' parses @#if@/@#elif@ expressions over 'CppTok' with @!@
+-- binding over @&&@ over @||@, plus parentheses, @defined(X)@ and
+-- @defined X@, bare macros (an unknown macro evaluates active and is
+-- recorded in the dependency mask) and @MIN_VERSION_pkg(a,b,c)@ (config
+-- lookup on the @"MIN_VERSION_pkg"@ key, defaulting to active).
+-- 'buildLineInfo' threads the defines environment through the module
+-- (@#define@ records the bare name as 'True', @#undef@ as 'False', in
+-- active branches only); 'stepCpp' keeps its conditional-stack shape and
+-- per-line masks come from the enclosing frame dependencies.
+--
+-- Note [Checkpoint commutation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'scanOut' captures the lexer-mode tag stack at every token and line
+-- start in a single pass; 'mkCheckpoint' records those true tags at chunk
+-- entry and exit. 'fixupExits' then rewrites every exit to the true
+-- post-chunk state (the next chunk's entry, or the final scan modes), so
+-- the exit of the last kept chunk is exactly the restart state of the
+-- re-scanned suffix. 'scanToksFrom' restarts the scan from an explicit
+-- mode stack at an absolute line; 'incremental' re-scans only the suffix
+-- from the first damaged chunk with restart @[MNormal]@, and falls back
+-- to 'fullRechunk' when the edit is at or above the first body line,
+-- when no prefix chunk is kept, or when the restart state is not
+-- @["N"]@ (a token spanning the restart line would otherwise be split
+-- differently than in a fresh parse). The kept prefix ends at
+-- 'chunkMaxLine' (trailing trivia included) and 'splitKeep' additionally
+-- re-emits the last kept chunk when the next chunk starts after the edit
+-- line, since fresh trailing trivia would otherwise extend into the
+-- edited lines. 'dropOverlap' skips the kept leading trivia by
+-- full-token equality, so the first body token is the boundary token a
+-- fresh parse flushes on; 'emitLayout' resumes with the
+-- kept emitter state ('prevEnd'\/'prevSig') and occurrence keys stay
+-- stable via 'assignKeysFrom'. Hence @applyEdit == chunkModule@ on
+-- block-comment open\/close and declaration-column shifts.
+--
+-- Note [Line indexing]
+-- ~~~~~~~~~~~~~~~~~~~~
+-- 'chunkModuleLines' and 'incremental' each build a single 'Seq.Seq' line
+-- vector and thread it through 'gapLeading' and chunk construction,
+-- giving @O(log n)@ line lookup with no per-chunk full-list scans;
+-- 'alignTail' compares 'Seq' tails only for checkpoint-matching
+-- candidates at zero line delta. 'ordNub' replaces 'nub' with
+-- insertion-ordered 'Set'-based deduplication. Every match in this module
+-- is total: no 'error', 'head', 'tail', 'fromJust', 'read' or 'foldr1'.
+
 -- ------------------------------------------------------------ tokens
 
 -- | Lexical token kinds. Layout keywords are classified so hole recovery
--- can recognise dangling 'do' blocks and operator sections.
+-- can recognise dangling 'do' blocks and operator sections. 'TkTrivia'
+-- carries whitespace, newlines and comments with their exact source text
+-- (see Note [Lossless trivia]).
 data TokKind
   = TkIdent String
   | TkOp String
@@ -84,6 +162,7 @@ data TokKind
   | TkString String
   | TkCharLit
   | TkHoleTok
+  | TkTrivia String
   deriving (Eq, Ord, Show)
 
 data Tok = Tok
@@ -96,36 +175,47 @@ data Tok = Tok
 tokWidth :: Tok -> Int
 tokWidth = length . tokText
 
+-- | Trivia tokens never drive layout, parsing or naming decisions.
+isTriviaTok :: Tok -> Bool
+isTriviaTok t = case tokKind t of
+  TkTrivia _ -> True
+  _ -> False
+
 -- ------------------------------------------------------------ lexer modes
 
 -- | Normative lexer mode stack (PRD @3.1): nested block comments count
 -- depth so @{\-\# INLINE f \#-\}@ never misparses as a comment open;
 -- whole-pragma spans, strings with @\\ ... \\@ gaps, and @[qq|...|]@
--- islands each suspend layout.
+-- islands each suspend layout. String, character, comment and island
+-- frames carry their start position plus the exact reversed text scanned
+-- so far, keeping Note [Lossless trivia] while prefix scans still yield
+-- truthful restart stacks (see Note [Checkpoint commutation]).
 data LexMode
   = MNormal
-  | MBlock
-  | MDString
-  | MSChar
-  -- | QuasiQuote island: quoter name plus whether the island is bounded.
-  -- An island with no @|]@ closer anywhere ahead is bounded at the next
-  -- blank line, so an unclosed @[qq|@ can never swallow sibling chunks.
-  | MQQ String Bool
+  | MBlock !Line !Col !String
+  | MDString !Line !Col !String
+  | MSChar !Line !Col !String
+  -- | QuasiQuote island: quoter name, whether the island is bounded
+  -- (see Note [QuasiQuote disambiguation]), start position and reversed
+  -- island text. An island with no @|]@ closer anywhere ahead is bounded
+  -- at the next blank line, so an unclosed @[qq|@ can never swallow
+  -- sibling chunks.
+  | MQQ String Bool !Line !Col !String
   deriving (Eq, Show)
 
 modeTag :: LexMode -> String
 modeTag MNormal = "N"
-modeTag MBlock = "B"
-modeTag MDString = "S"
-modeTag MSChar = "C"
-modeTag (MQQ q b) = "Q" ++ q ++ if b then "!" else ""
+modeTag (MBlock _ _ _) = "B"
+modeTag (MDString _ _ _) = "S"
+modeTag (MSChar _ _ _) = "C"
+modeTag (MQQ q b _ _ _) = "Q" ++ q ++ if b then "!" else ""
 
 -- ------------------------------------------------------------ checkpoints
 
 -- | Layout checkpoint recorded at every chunk entry: the module-body
 -- layout column (or brace-group marker), the lexical mode stack, and the
 -- CPP conditional stack. Damage repair stops at the first chunk whose
--- entry checkpoint is unchanged.
+-- entry checkpoint is unchanged (see Note [Checkpoint commutation]).
 data Checkpoint = Checkpoint
   { cpLayout :: !String
   , cpModes :: ![String]
@@ -185,18 +275,40 @@ hashStr = foldl' hashStep fnvOffset
 hashCombine :: Word64 -> Word64 -> Word64
 hashCombine a b = (a `xor` b) * fnvPrime + 0x9e3779b97f4a7c15
 
+-- | Hash over all chunk tokens, trivia included (see Note [Lossless
+-- trivia]): comment-only edits disturb the digest, while leading gap
+-- lines stay excluded via 'gapLeading'.
 hashToks :: [Tok] -> Word64
 hashToks = foldl' (\h t -> hashCombine h (hashStr (tokText t))) fnvOffset
 
--- | First and last elements of a known-non-empty list. All call sites
--- pass non-empty lists by construction (chunks always carry tokens,
--- accumulators are flushed only when non-empty).
-ends :: [a] -> (a, a)
-ends [] = error "GreenCst.ends: empty list"
-ends (x : xs) = (x, lastOf x xs)
+-- | Insertion-ordered deduplication backed by a 'Set': @O(n log n)@.
+-- See Note [Line indexing].
+ordNub :: Ord a => [a] -> [a]
+ordNub xs = goOrd Set.empty xs
   where
-    lastOf y [] = y
-    lastOf _ (y : ys) = lastOf y ys
+    goOrd :: Ord a => Set.Set a -> [a] -> [a]
+    goOrd _ [] = []
+    goOrd s (y : ys)
+      | y `Set.member` s = goOrd s ys
+      | otherwise = y : goOrd (Set.insert y s) ys
+
+-- | Total last-element projection with a degenerate fallback.
+lastLineOf :: Line -> [Line] -> Line
+lastLineOf d [] = d
+lastLineOf _ [x] = x
+lastLineOf d (_ : xs) = lastLineOf d xs
+
+-- | Total last-token projection.
+lastTokMaybe :: [Tok] -> Maybe Tok
+lastTokMaybe [] = Nothing
+lastTokMaybe [t] = Just t
+lastTokMaybe (_ : ts) = lastTokMaybe ts
+
+-- | Total last-chunk end-line projection.
+lastChunkEnd :: [Chunk] -> Line
+lastChunkEnd [] = 0
+lastChunkEnd [c] = chunkEndLine c
+lastChunkEnd (_ : cs) = lastChunkEnd cs
 
 -- ------------------------------------------------------------ scanner
 
@@ -206,56 +318,133 @@ data ScanState = ScanState
   , ssModes :: ![LexMode]
   , ssToks :: ![Tok]
   , ssLineDirs :: ![(Line, Line)]
+  , ssTokMode :: !(Map.Map (Line, Col) [String])
+  , ssLineMode :: !(Map.Map Line [String])
   } deriving (Show)
 
+-- | Full single-pass scan result: the token stream, coordinate rewrites,
+-- the per-token mode-tag map and the line-start mode map, plus the final
+-- mode stack. See Note [Checkpoint commutation].
+data ScanOut = ScanOut
+  { soToks :: ![Tok]
+  , soDirs :: ![(Line, Line)]
+  , soModeAt :: !(Map.Map (Line, Col) [String])
+  , soLineMode :: !(Map.Map Line [String])
+  , soFinalModes :: ![String]
+  } deriving (Show)
+
+-- | Emit a token and record the current mode-tag stack at its position
+-- (see Note [Checkpoint commutation]).
 pushTok :: TokKind -> Line -> Col -> String -> ScanState -> ScanState
-pushTok k l c t st = st { ssToks = Tok k l c t : ssToks st }
+pushTok k l c t st = st
+  { ssToks = Tok k l c t : ssToks st
+  , ssTokMode = Map.insert (l, c) (map modeTag (ssModes st)) (ssTokMode st)
+  }
+
+-- | Advance past a newline already accounted inside a mode accumulator
+-- (comment, string gap or island): no trivia is emitted, the line-start
+-- mode map is updated. See Note [Lossless trivia].
+stepLine :: ScanState -> ScanState
+stepLine st = st
+  { ssLine = ssLine st + 1
+  , ssCol = 0
+  , ssLineMode = Map.insert (ssLine st + 1) (map modeTag (ssModes st)) (ssLineMode st)
+  }
+
+-- | Emit a newline trivia token and advance. See Note [Lossless trivia].
+newlineStep :: ScanState -> ScanState
+newlineStep st =
+  stepLine (pushTok (TkTrivia "\n") (ssLine st) (ssCol st) "\n" st)
 
 -- | Scan one full source text into tokens, recording @{\-\# LINE \#-\}@
--- coordinate rewrites as a side channel.
+-- coordinate rewrites as a side channel. See Note [Lossless trivia].
 scanToks :: String -> ([Tok], [(Line, Line)])
-scanToks src = go (ScanState 1 0 [MNormal] [] []) src
+scanToks src = let o = scanOut [MNormal] 1 src in (soToks o, soDirs o)
+
+-- | Scan a (possibly suffix) source text from an explicit restart mode
+-- stack and absolute start line in a single pass. See Note [Checkpoint
+-- commutation].
+scanOut :: [LexMode] -> Line -> String -> ScanOut
+scanOut modes ln src =
+  let st0 = ScanState ln 0 modes [] [] Map.empty
+              (Map.singleton ln (map modeTag modes))
+      st1 = go st0 src
+  in ScanOut (reverse (ssToks st1)) (ordNub (reverse (ssLineDirs st1)))
+       (ssTokMode st1) (ssLineMode st1) (map modeTag (ssModes st1))
+
+-- | Restartable scan entry: lex a (possibly suffix) source text from the
+-- given lexer-mode stack at the given absolute start line. The fresh
+-- chunker calls it with @[MNormal]@; incremental repair derives the
+-- restart stack by scanning the prefix lines (see Note [Checkpoint
+-- commutation]).
+scanToksFrom :: [LexMode] -> Line -> String -> ScanOut
+scanToksFrom = scanOut
 
 -- | Top-level scan driver shared by every mode handler.
-go :: ScanState -> String -> ([Tok], [(Line, Line)])
-go st [] = case ssModes st of
-  (MQQ q _ : _) ->
-    let t = Tok (TkQQ (q ++ "!")) (ssLine st) (ssCol st) ("[" ++ q ++ "|")
-    in (reverse (t : ssToks st), nub (reverse (ssLineDirs st)))
-  _ -> (reverse (ssToks st), nub (reverse (ssLineDirs st)))
+go :: ScanState -> String -> ScanState
+go st [] = closeModes st
 go st s = case ssModes st of
-  (MQQ q bounded : rest) -> scanQQ st s q bounded rest
-  (MDString : rest) -> scanDString st s rest
-  (MSChar : rest) -> scanSChar st s rest
-  (MBlock : rest) -> scanBlock st s rest
+  (MQQ q b sl sc acc : rest) -> scanQQ st s q b sl sc acc rest
+  (MDString sl sc acc : rest) -> scanDString st s sl sc acc rest
+  (MSChar sl sc acc : rest) -> scanSChar st s sl sc acc rest
+  (MBlock sl sc acc : rest) -> scanBlock st s sl sc acc rest
   (MNormal : _) -> scanNormal st s
   [] -> scanNormal st s
 
+-- | Unwind any open frames at end of input, emitting each as an
+-- unterminated (lossless) token. See Note [Lossless trivia].
+closeModes :: ScanState -> ScanState
+closeModes st = case ssModes st of
+  (MQQ q _ sl sc acc : rest) ->
+    closeModes (pushTok (TkQQ (q ++ "!")) sl sc ("[" ++ q ++ "|" ++ reverse acc)
+      (st { ssModes = rest }))
+  (MDString sl sc acc : rest) ->
+    let txt = '"' : reverse acc
+    in closeModes (pushTok (TkString txt) sl sc txt (st { ssModes = rest }))
+  (MSChar sl sc acc : rest) ->
+    let txt = '\'' : reverse acc
+    in closeModes (pushTok TkCharLit sl sc txt (st { ssModes = rest }))
+  (MBlock sl sc acc : rest) ->
+    closeComment False st "" sl sc acc rest
+  _ -> st
+
+-- | Close one block-comment level, merging nested text into the parent
+-- frame or emitting a single exact trivia token. See Note [Lossless
+-- trivia].
+closeComment :: Bool -> ScanState -> String -> Line -> Col -> String -> [LexMode] -> ScanState
+closeComment closed st cs sl sc acc rest =
+  let inner = "{-" ++ reverse acc ++ (if closed then "-}" else "")
+      st1 = st { ssModes = rest
+               , ssCol = if closed then ssCol st + 2 else ssCol st
+               }
+  in case rest of
+       (MBlock sl2 sc2 acc2 : rest2) ->
+         go (st1 { ssModes = MBlock sl2 sc2 (reverse inner ++ acc2) : rest2 }) cs
+       _ -> go (pushTok (TkTrivia inner) sl sc inner st1) cs
+
 -- | Scan inside a @[name| ... |]@ island: opaque until the matching @|]@.
--- A bounded island (no closer anywhere ahead) ends at the next blank
--- line as an unclosed island, releasing sibling chunks below it.
-scanQQ :: ScanState -> String -> String -> Bool -> [LexMode] -> ([Tok], [(Line, Line)])
-scanQQ st s q bounded rest = case s of
+-- Island bytes accumulate in the frame so the emitted 'TkQQ' token
+-- carries the exact slice (see Notes [Lossless trivia] and [QuasiQuote
+-- disambiguation]). A bounded island (no closer anywhere ahead) ends at
+-- the next blank line as an unclosed island, releasing sibling chunks
+-- below it.
+scanQQ :: ScanState -> String -> String -> Bool -> Line -> Col -> String -> [LexMode] -> ScanState
+scanQQ st s q bounded sl sc acc rest = case s of
   ('|' : ']' : cs) ->
-    let st' = st { ssModes = rest
-                 , ssCol = ssCol st + 2
-                 , ssToks = Tok (TkQQ q) (ssLine st) (ssCol st) ("[" ++ q ++ "|") : ssToks st
-                 }
-    in go st' cs
+    let txt = "[" ++ q ++ "|" ++ reverse acc ++ "|]"
+        st1 = st { ssModes = rest, ssCol = ssCol st + 2 }
+    in go (pushTok (TkQQ q) sl sc txt st1) cs
   ('\n' : cs)
     | bounded && isBlankAhead cs ->
-        let st' = st { ssModes = rest
-                     , ssLine = ssLine st + 1
-                     , ssCol = 0
-                     , ssToks = Tok (TkQQ (q ++ "!")) (ssLine st) (ssCol st)
-                                  ("[" ++ q ++ "|") : ssToks st
-                     }
-        in go st' cs
+        let txt = "[" ++ q ++ "|" ++ reverse acc
+            st1 = pushTok (TkQQ (q ++ "!")) sl sc txt (st { ssModes = rest })
+        in go (newlineStep st1) cs
     | otherwise ->
-        go (st { ssLine = ssLine st + 1, ssCol = 0 }) cs
-  (_ : cs) ->
-    go (st { ssCol = ssCol st + 1 }) cs
-  [] -> go st []
+        go (stepLine (st { ssModes = MQQ q bounded sl sc ('\n' : acc) : rest })) cs
+  (c : cs) ->
+    go (st { ssModes = MQQ q bounded sl sc (c : acc) : rest
+           , ssCol = ssCol st + 1 }) cs
+  [] -> closeModes st
 
 -- | Is the upcoming text blank to end of line\/input?
 isBlankAhead :: String -> Bool
@@ -264,52 +453,164 @@ isBlankAhead s = case dropWhile (\c -> c == ' ' || c == '\t') s of
   ('\n' : _) -> True
   _ -> False
 
+-- | Forward search for an island closer, returning the island text
+-- before the first @|]@. See Note [QuasiQuote disambiguation].
+findCloser :: String -> Maybe String
+findCloser s = goFind [] s
+  where
+    goFind :: String -> String -> Maybe String
+    goFind acc rest = case rest of
+      [] -> Nothing
+      ('|' : ']' : _) -> Just (reverse acc)
+      (c : cs) -> goFind (c : acc) cs
+
 -- | Naive forward scan for an island closer. Heuristic recovery only:
 -- valid closed islands always carry a real closer.
 hasCloser :: String -> Bool
-hasCloser [] = False
-hasCloser ('|' : ']' : _) = True
-hasCloser (_ : cs) = hasCloser cs
+hasCloser s = case findCloser s of
+  Just _ -> True
+  Nothing -> False
 
--- | Scan inside a double-quoted string, honouring escapes and newlines
--- (layout suspended inside both).
-scanDString :: ScanState -> String -> [LexMode] -> ([Tok], [(Line, Line)])
-scanDString st s rest = case s of
-  [] -> go st []
-  ('\\' : _ : cs) -> go (st { ssCol = ssCol st + 2 }) cs
+-- | Scan inside a double-quoted string, accumulating the exact text
+-- including quotes, escapes and gaps. A backslash-newline string gap
+-- advances the line (see Note [Lossless trivia]); a bare newline is
+-- illegal Haskell, so it terminates the literal as error recovery instead
+-- of swallowing sibling chunks. A trailing 'MagicHash' @#@ run is
+-- absorbed into the same token.
+scanDString :: ScanState -> String -> Line -> Col -> String -> [LexMode] -> ScanState
+scanDString st s sl sc acc rest = case s of
+  ('\\' : c2 : cs)
+    | c2 == '\n' ->
+        go (stepLine (st { ssModes = MDString sl sc ('\n' : '\\' : acc) : rest })) cs
+    | otherwise ->
+        go (st { ssModes = MDString sl sc (c2 : '\\' : acc) : rest
+               , ssCol = ssCol st + 2 }) cs
+  ('\\' : []) ->
+    go (st { ssModes = MDString sl sc ('\\' : acc) : rest
+           , ssCol = ssCol st + 1 }) []
   ('"' : cs) ->
-    let st' = st { ssModes = rest, ssCol = ssCol st + 1 }
-    in go (pushTok (TkString "") (ssLine st) (ssCol st) "\"\"" st') cs
-  -- A bare newline inside a string is illegal Haskell (multi-line strings
-  -- use @\\@ gaps, matched above): terminate the string here so an
-  -- unterminated literal cannot swallow sibling chunks.
+    let (hashes, cs') = span (== '#') cs
+        txt = '"' : reverse acc ++ "\"" ++ hashes
+        st1 = st { ssModes = rest, ssCol = ssCol st + 1 + length hashes }
+    in go (pushTok (TkString txt) sl sc txt st1) cs'
   ('\n' : cs) ->
-    go (st { ssModes = rest, ssLine = ssLine st + 1, ssCol = 0 }) cs
-  (_ : cs) -> go (st { ssCol = ssCol st + 1 }) cs
+    let txt = '"' : reverse acc
+        st1 = pushTok (TkString txt) sl sc txt (st { ssModes = rest })
+    in go (newlineStep st1) cs
+  (c : cs) ->
+    go (st { ssModes = MDString sl sc (c : acc) : rest
+           , ssCol = ssCol st + 1 }) cs
+  [] -> closeModes st
 
-scanSChar :: ScanState -> String -> [LexMode] -> ([Tok], [(Line, Line)])
-scanSChar st s rest = case s of
-  [] -> go st []
-  ('\\' : _ : cs) -> go (st { ssCol = ssCol st + 2 }) cs
+-- | Scan inside a character literal with the exact slice preserved (no
+-- more @"c"@ erasure). Entry is gated by 'validCharBody', so the closer
+-- below always exists on the same line; the newline and EOF arms are
+-- defensive error recovery. A trailing 'MagicHash' @#@ run is absorbed
+-- into the same token.
+scanSChar :: ScanState -> String -> Line -> Col -> String -> [LexMode] -> ScanState
+scanSChar st s sl sc acc rest = case s of
+  ('\\' : c2 : cs)
+    | c2 == '\n' ->
+        go (stepLine (st { ssModes = MSChar sl sc ('\n' : '\\' : acc) : rest })) cs
+    | otherwise ->
+        go (st { ssModes = MSChar sl sc (c2 : '\\' : acc) : rest
+               , ssCol = ssCol st + 2 }) cs
+  ('\\' : []) ->
+    go (st { ssModes = MSChar sl sc ('\\' : acc) : rest
+           , ssCol = ssCol st + 1 }) []
   ('\'' : cs) ->
-    let st' = st { ssModes = rest, ssCol = ssCol st + 1 }
-    in go (pushTok TkCharLit (ssLine st) (ssCol st) "c" st') cs
+    let (hashes, cs') = span (== '#') cs
+        txt = '\'' : reverse acc ++ "'" ++ hashes
+        st1 = st { ssModes = rest, ssCol = ssCol st + 1 + length hashes }
+    in go (pushTok TkCharLit sl sc txt st1) cs'
   ('\n' : cs) ->
-    go (st { ssModes = rest, ssLine = ssLine st + 1, ssCol = 0 }) cs
-  (_ : cs) -> go (st { ssCol = ssCol st + 1 }) cs
+    let txt = '\'' : reverse acc
+        st1 = pushTok TkCharLit sl sc txt (st { ssModes = rest })
+    in go (newlineStep st1) cs
+  (c : cs) ->
+    go (st { ssModes = MSChar sl sc (c : acc) : rest
+           , ssCol = ssCol st + 1 }) cs
+  [] -> closeModes st
 
 -- | Nested block comments: depth counted, and @{\-\#@ openers inside a
 -- comment are consumed as comment text, so pragmas nested inside
--- comments (or vice versa) never confuse the mode stack.
-scanBlock :: ScanState -> String -> [LexMode] -> ([Tok], [(Line, Line)])
-scanBlock st s rest = case s of
-  [] -> go st []
+-- comments (or vice versa) never confuse the mode stack. The whole
+-- comment is one exact 'TkTrivia' token (see Note [Lossless trivia]).
+scanBlock :: ScanState -> String -> Line -> Col -> String -> [LexMode] -> ScanState
+scanBlock st s sl sc acc rest = case s of
   ('{' : '-' : cs) ->
-    go (st { ssModes = MBlock : MBlock : rest, ssCol = ssCol st + 2 }) cs
-  ('-' : '}' : cs) ->
-    go (st { ssModes = rest, ssCol = ssCol st + 2 }) cs
-  ('\n' : cs) -> go (st { ssLine = ssLine st + 1, ssCol = 0 }) cs
-  (_ : cs) -> go (st { ssCol = ssCol st + 1 }) cs
+    go (st { ssModes = MBlock (ssLine st) (ssCol st) ""
+                       : MBlock sl sc ('-' : '{' : acc) : rest
+           , ssCol = ssCol st + 2 }) cs
+  ('-' : '}' : cs) -> closeComment True st cs sl sc acc rest
+  ('\n' : cs) ->
+    go (stepLine (st { ssModes = MBlock sl sc ('\n' : acc) : rest })) cs
+  (c : cs) ->
+    go (st { ssModes = MBlock sl sc (c : acc) : rest
+           , ssCol = ssCol st + 1 }) cs
+  [] -> closeModes st
+
+-- | Look ahead for a same-line closing quote after an opening apostrophe.
+-- Handles the full escape inventory (@\\x41@, @\\NUL@, @\\^C@, octal and
+-- decimal escapes, named escapes) and returns the text after the closing
+-- quote. A quote followed by another quote is never a character open
+-- (preserving @''T@ and @'[a]@ ticks as operators); a lone apostrophe
+-- (as in @don't@) is skipped. See Note [Lossless trivia].
+validCharBody :: String -> Maybe String
+validCharBody s = case s of
+  [] -> Nothing
+  ('\'' : _) -> Nothing
+  ('\\' : cs) -> case escapeRest cs of
+    Just rest -> case rest of
+      ('\'' : more) -> Just more
+      _ -> Nothing
+    Nothing -> Nothing
+  ('\n' : _) -> Nothing
+  (_ : cs) -> case cs of
+    ('\'' : more) -> Just more
+    _ -> Nothing
+
+-- | Consume one character-literal escape body, returning the text after
+-- the escape.
+escapeRest :: String -> Maybe String
+escapeRest s = case s of
+  [] -> Nothing
+  ('^' : c : cs)
+    | c >= '@' && c <= '_' -> Just cs
+    | otherwise -> Nothing
+  ('x' : cs) -> hexRest cs
+  ('X' : cs) -> hexRest cs
+  ('o' : cs) -> octRest cs
+  ('&' : cs) -> Just cs
+  (c : cs)
+    | c `elem` ("abfnrtv\\\'\"" :: String) -> Just cs
+    | c >= '0' && c <= '9' -> Just (dropWhile isDigit (c : cs))
+    | isAlpha c -> namedRest (c : cs)
+    | otherwise -> Nothing
+
+hexRest :: String -> Maybe String
+hexRest s = case span isHexDigit s of
+  ([], _) -> Nothing
+  (_ : _, r) -> Just r
+
+octRest :: String -> Maybe String
+octRest s = case span isOctDigit s of
+  ([], _) -> Nothing
+  (_ : _, r) -> Just r
+
+namedRest :: String -> Maybe String
+namedRest s =
+  let (w, r) = span isAlpha s
+  in if w `elem` charEscapeNames then Just r else Nothing
+
+-- | Single-word ASCII escape names admitted in character literals.
+charEscapeNames :: [String]
+charEscapeNames =
+  [ "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "BEL"
+  , "BS", "HT", "LF", "VT", "FF", "CR", "SO", "SI"
+  , "DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB"
+  , "CAN", "EM", "SUB", "ESC", "FS", "GS", "RS", "US", "SP", "DEL"
+  ]
 
 isIdentStart :: Char -> Bool
 isIdentStart c = isAlpha c || c == '_'
@@ -320,30 +621,96 @@ isIdentChar c = isAlphaNum c || c == '_' || c == '\'' || c == '#'
 isOpChar :: Char -> Bool
 isOpChar c = c `elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)
 
+isQuoterChar :: Char -> Bool
+isQuoterChar c = isAlphaNum c || c == '_'
+
+-- | Scan a (possibly qualified) identifier: @ident ('.' identStart ...)*@
+-- with no spaces is one 'TkIdent' (@Data.List.map@), while a lone @.@
+-- or @..@ stays operator tokens.
+spanQualified :: String -> (String, String)
+spanQualified s =
+  let (w0, r0) = span isIdentChar s
+  in qualLoop w0 r0
+  where
+    qualLoop :: String -> String -> (String, String)
+    qualLoop acc rest = case rest of
+      ('.' : c : cs)
+        | isIdentStart c ->
+            let (w, r) = span isIdentChar (c : cs)
+            in qualLoop (acc ++ "." ++ w) r
+      _ -> (acc, rest)
+
+isNumChar :: Char -> Bool
+isNumChar x = isAlphaNum x || x == '.' || x == '_'
+
+-- | Scan one numeric literal: hex\/binary\/octal cores, float exponents
+-- and trailing 'MagicHash' suffixes (@42#@, @1.0#@, @1#@, @2##@) all stay
+-- a single token.
+scanNumber :: String -> (String, String)
+scanNumber s =
+  let (core, r1) = span isNumChar s
+      (core2, r2) = grabExp core r1
+      (hashes, r3) = span (== '#') r2
+  in (core2 ++ hashes, r3)
+
+-- | Absorb a trailing @[eEpP][+-]?digits@ exponent run.
+grabExp :: String -> String -> (String, String)
+grabExp core r1
+  | lastIsExp core = case r1 of
+      (s : cs)
+        | (s == '+' || s == '-') && startsDigit cs ->
+            let (ds, r) = span isDigit cs
+            in (core ++ [s] ++ ds, r)
+      _ | startsDigit r1 ->
+              let (ds, r) = span isDigit r1
+              in (core ++ ds, r)
+        | otherwise -> (core, r1)
+  | otherwise = (core, r1)
+
+startsDigit :: String -> Bool
+startsDigit (c : _) = isDigit c
+startsDigit [] = False
+
+lastIsExp :: String -> Bool
+lastIsExp [] = False
+lastIsExp [c] = c == 'e' || c == 'E' || c == 'p' || c == 'P'
+lastIsExp (_ : cs) = lastIsExp cs
+
 kwKind :: String -> Maybe TokKind
-kwKind "where" = Just TkKwWhere
-kwKind "let" = Just TkKwLet
-kwKind "do" = Just TkKwDo
-kwKind "of" = Just TkKwOf
-kwKind "mdo" = Just TkKwMdo
-kwKind "rec" = Just TkKwRec
-kwKind "case" = Just TkKwCase
-kwKind _ = Nothing
+kwKind s = case s of
+  "where" -> Just TkKwWhere
+  "let" -> Just TkKwLet
+  "do" -> Just TkKwDo
+  "of" -> Just TkKwOf
+  "mdo" -> Just TkKwMdo
+  "rec" -> Just TkKwRec
+  "case" -> Just TkKwCase
+  _ -> Nothing
 
 -- | Top-level normal-mode scan. Whole-pragma spans are consumed in one
 -- step (first @\#-\}@ closes) so @LINE@ coordinate pragmas are recorded
--- exactly once, at the pragma that carries them.
-scanNormal :: ScanState -> String -> ([Tok], [(Line, Line)])
+-- exactly once, at the pragma that carries them. Every character lands
+-- in exactly one token (see Note [Lossless trivia]): @--@ always starts
+-- a line comment (Haskell Report) but is emitted as trivia, and any
+-- otherwise unclassified character becomes single-character trivia
+-- rather than being dropped.
+scanNormal :: ScanState -> String -> ScanState
 scanNormal st s = case s of
   [] -> go st []
-  ('\n' : cs) -> go (st { ssLine = ssLine st + 1, ssCol = 0 }) cs
+  ('\n' : cs) -> go (newlineStep st) cs
+  ('\r' : '\n' : cs) ->
+    go (stepLine (pushTok (TkTrivia "\r\n") (ssLine st) (ssCol st) "\r\n" st)) cs
+  ('\r' : cs) ->
+    go (stepLine (pushTok (TkTrivia "\r") (ssLine st) (ssCol st) "\r" st)) cs
   ('-' : '-' : cs) ->
-    case dropWhile (/= '\n') cs of
-      [] -> go st []
-      (_ : more) -> go (st { ssLine = ssLine st + 1, ssCol = 0 }) more
+    let (com, rest) = break (== '\n') cs
+        txt = '-' : '-' : com
+        st1 = st { ssCol = ssCol st + length txt }
+    in go (pushTok (TkTrivia txt) (ssLine st) (ssCol st) txt st1) rest
   ('{' : '-' : '#' : _) -> scanPragmaWhole st s
   ('{' : '-' : cs) ->
-    go (st { ssModes = MBlock : ssModes st, ssCol = ssCol st + 2 }) cs
+    go (st { ssModes = MBlock (ssLine st) (ssCol st) "" : ssModes st
+           , ssCol = ssCol st + 2 }) cs
   ('\\' : c2 : cs)
     | isSpace c2 -> emit TkLambda "\\" (c2 : cs)
   ('\\' : []) -> emit TkLambda "\\" []
@@ -351,73 +718,118 @@ scanNormal st s = case s of
   ('_' : c2 : cs)
     | not (isIdentChar c2) -> emit TkHoleTok "_" (c2 : cs)
   (c : cs)
-    | isSpace c -> go (st { ssCol = ssCol st + 1 }) cs
-    | c == '"' -> go (st { ssModes = MDString : ssModes st, ssCol = ssCol st + 1 }) cs
-    | c == '\'' ->
-        case charClose cs of
-          Just _ -> go (st { ssModes = MSChar : ssModes st, ssCol = ssCol st + 1 }) cs
-          Nothing -> go (st { ssCol = ssCol st + 1 }) cs
-    | c == '[' ->
-        case qqOpen cs of
-          Just (q, rest) ->
-            let bounded = not (hasCloser rest)
-            in go (st { ssModes = MQQ q bounded : ssModes st
-                      , ssCol = ssCol st + 1 + length q + 1 }) rest
-          Nothing -> emitSingle TkLBracket "[" cs
+    | c == ' ' || c == '\t' || c == '\v' || c == '\f' ->
+        let (ws, rest) = span (\x -> x == ' ' || x == '\t' || x == '\v' || x == '\f') s
+        in emit (TkTrivia ws) ws rest
+    | c == '"' ->
+        go (st { ssModes = MDString (ssLine st) (ssCol st) "" : ssModes st
+               , ssCol = ssCol st + 1 }) cs
+    | c == '\'' -> case cs of
+        ('\'' : _) -> emit (TkOp "'") "'" cs
+        _ -> case validCharBody cs of
+          Just _ ->
+            go (st { ssModes = MSChar (ssLine st) (ssCol st) "" : ssModes st
+                   , ssCol = ssCol st + 1 }) cs
+          Nothing -> emit (TkOp "'") "'" cs
+    | c == '[' -> case qqOpenAt cs of
+        Just (q, more) ->
+          let bounded = not (hasCloser more)
+          in go (st { ssModes = MQQ q bounded (ssLine st) (ssCol st) "" : ssModes st
+                    , ssCol = ssCol st + 1 + length q + 1 }) more
+        Nothing -> emit TkLBracket "[" cs
     | isIdentStart c ->
-        let (w, rest) = span isIdentChar s
-            k = maybe (TkIdent w) id (kwKind w)
+        let (w, rest) = spanQualified s
+            k = if '.' `elem` w then TkIdent w else fromMaybe (TkIdent w) (kwKind w)
         in emit k w rest
     | isDigit c ->
-        let (w, rest) = span (\x -> isAlphaNum x || x == '.' || x == '_') s
+        let (w, rest) = scanNumber s
         in emit (TkIdent w) w rest
     | isOpChar c ->
         let (w, rest) = span isOpChar s
         in emit (classifyOp w) w rest
-    | c == '(' -> emitSingle TkLParen "(" cs
-    | c == ')' -> emitSingle TkRParen ")" cs
-    | c == ']' -> emitSingle TkRBracket "]" cs
-    | c == '{' -> emitSingle TkLBrace "{" cs
-    | c == '}' -> emitSingle TkRBrace "}" cs
-    | c == ';' -> emitSingle TkSemi ";" cs
-    | c == ',' -> emitSingle TkComma "," cs
-    | otherwise -> go (st { ssCol = ssCol st + 1 }) cs
+    | c == '(' -> emit TkLParen "(" cs
+    | c == ')' -> emit TkRParen ")" cs
+    | c == ']' -> emit TkRBracket "]" cs
+    | c == '{' -> emit TkLBrace "{" cs
+    | c == '}' -> emit TkRBrace "}" cs
+    | c == ';' -> emit TkSemi ";" cs
+    | c == ',' -> emit TkComma "," cs
+    | c == '`' -> emit (TkOp "`") "`" cs
+    | otherwise -> emit (TkTrivia [c]) [c] cs
   where
+    emit :: TokKind -> String -> String -> ScanState
     emit k w rest =
-      go (pushTok k (ssLine st) (ssCol st) w st { ssCol = ssCol st + length w }) rest
-    emitSingle k w rest = emit k w rest
+      go (pushTok k (ssLine st) (ssCol st) w (st { ssCol = ssCol st + length w })) rest
 
 -- | Classify an operator-text run: arrows, equals and pipes first, so a
 -- fixity edit only ever touches 'TkOp' spines.
 classifyOp :: String -> TokKind
-classifyOp "->" = TkArrow
-classifyOp "<-" = TkLArrow
-classifyOp "=" = TkEq
-classifyOp "|" = TkPipe
-classifyOp w = TkOp w
+classifyOp s = case s of
+  "->" -> TkArrow
+  "<-" -> TkLArrow
+  "=" -> TkEq
+  "|" -> TkPipe
+  _ -> TkOp s
 
--- | Recognise a @[name|@ QuasiQuote open with a non-empty quoter name.
--- ASCII pipes only: unicode brackets are never QQ delimiters (lexer,
--- never byte scan). @[|@ (unboxed sums) is not a QQ open.
-qqOpen :: String -> Maybe (String, String)
-qqOpen s =
-  let (q, rest) = span (\c -> isAlphaNum c || c == '_') s
-  in case rest of
-       ('|' : more) | not (null q) -> Just (q, more)
+-- | Recognise a @[quoter|@ QuasiQuote open with a (possibly dotted)
+-- quoter name. ASCII pipes only: unicode brackets are never QQ
+-- delimiters (lexer, never byte scan). @[|@ (unboxed sums) is not a QQ
+-- open. See Note [QuasiQuote disambiguation].
+qqQuoter :: String -> Maybe (String, String)
+qqQuoter s =
+  let (w, r) = span isQuoterChar s
+  in case w of
+       (c : _) | isIdentStart c -> loopQuoter w r
        _ -> Nothing
 
--- | Look ahead for a same-line closing quote: @'x'@ or @'\\n'@. A lone
--- apostrophe (as in @don't@) is skipped, never a char-literal open.
-charClose :: String -> Maybe String
-charClose (_ : q : rest) | q == '\'' = Just rest
-charClose ('\\' : _ : q : rest) | q == '\'' = Just rest
-charClose _ = Nothing
+loopQuoter :: String -> String -> Maybe (String, String)
+loopQuoter acc s = case s of
+  ('.' : cs) ->
+    let (w2, r2) = span isQuoterChar cs
+    in case w2 of
+         (c : _) | isIdentStart c -> loopQuoter (acc ++ "." ++ w2) r2
+         _ -> doneQuoter acc s
+  _ -> doneQuoter acc s
+
+doneQuoter :: String -> String -> Maybe (String, String)
+doneQuoter acc s = case s of
+  ('|' : more) -> Just (acc, more)
+  _ -> Nothing
+
+-- | Treat @[q|@ as a QuasiQuote open when a @|]@ closer exists ahead
+-- with no @<-@ before it (so @[x|x<-xs]@ lexes as list-comprehension
+-- tokens), or when no closer exists but no @<-@ appears before the next
+-- blank line (an unclosed island, bounded at that blank line, so
+-- @tmpl = [qq|hello@ stays an opaque island). See Note [QuasiQuote
+-- disambiguation].
+qqOpenAt :: String -> Maybe (String, String)
+qqOpenAt s = case qqQuoter s of
+  Nothing -> Nothing
+  Just (q, afterPipe) -> case findCloser afterPipe of
+    Just mid
+      | ("<-" `isInfixOf` mid) -> Nothing
+      | otherwise -> Just (q, afterPipe)
+    Nothing
+      | arrowBeforeBlank afterPipe -> Nothing
+      | otherwise -> Just (q, afterPipe)
+
+-- | Does @<-@ occur before the next blank line? A list comprehension
+-- names its generator on the opening lines, so an arrow there rules out
+-- a QuasiQuote island; a closer-less island without one is kept opaque.
+-- See Note [QuasiQuote disambiguation].
+arrowBeforeBlank :: String -> Bool
+arrowBeforeBlank =
+  any ("<-" `isInfixOf`) . takeWhile (not . blankLn) . lines
+  where
+    blankLn l = all (\c -> c == ' ' || c == '\t' || c == '\r') l
 
 -- | Consume a whole @{\-\# ... \#-\}@ span at once; the first @\#-\}@
 -- closes. A @LINE n@ head is recorded as a coordinate rewrite. An
 -- unterminated pragma (no closer anywhere ahead) is bounded at end of
--- line, so it cannot swallow sibling chunks.
-scanPragmaWhole :: ScanState -> String -> ([Tok], [(Line, Line)])
+-- line with its newline preserved as trivia, so it cannot swallow
+-- sibling chunks. The token carries the exact slice (see Note [Lossless
+-- trivia]).
+scanPragmaWhole :: ScanState -> String -> ScanState
 scanPragmaWhole st s =
   let after = drop 3 s
   in if hasPragmaCloser after
@@ -429,23 +841,24 @@ hasPragmaCloser [] = False
 hasPragmaCloser ('#' : '-' : '}' : _) = True
 hasPragmaCloser (_ : cs) = hasPragmaCloser cs
 
-wholeSpan :: ScanState -> String -> String -> ([Tok], [(Line, Line)])
+wholeSpan :: ScanState -> String -> String -> ScanState
 wholeSpan st _s after =
-  let (body, rest, dLines, dCols) = takePragma after (ssLine st) (ssCol st + 3) [] 0
+  let (body, rest, dLines, dCols) = takePragma after (ssLine st) (ssCol st + 3) []
+      txt = "{-#" ++ body ++ "#-}"
       st1 = st { ssLine = dLines, ssCol = dCols }
       st2 = recordLine st st1 body
-      st3 = pushTok (TkPragma body) (ssLine st) (ssCol st) "{-# #-}" st2
+      st3 = pushTok (TkPragma body) (ssLine st) (ssCol st) txt st2
   in go st3 rest
 
-endOfLineSpan :: ScanState -> String -> String -> ([Tok], [(Line, Line)])
+endOfLineSpan :: ScanState -> String -> String -> ScanState
 endOfLineSpan st _s after =
   let (body, rest) = break (== '\n') after
+      txt = "{-#" ++ body
       st1 = recordLine st (st { ssCol = ssCol st + 3 + length body }) body
-      st2 = pushTok (TkPragma (body ++ "!")) (ssLine st) (ssCol st)
-              "{-# ! #-}" st1
+      st2 = pushTok (TkPragma (body ++ "!")) (ssLine st) (ssCol st) txt st1
   in case rest of
        [] -> go st2 []
-       (_ : more) -> go (st2 { ssLine = ssLine st + 1, ssCol = 0 }) more
+       (_ : more) -> go (newlineStep st2) more
 
 recordLine :: ScanState -> ScanState -> String -> ScanState
 recordLine st0 st1 body = case words body of
@@ -456,33 +869,42 @@ recordLine st0 st1 body = case words body of
   _ -> st1
 
 -- | Take pragma body up to the first @\#-\}@, tracking position.
-takePragma :: String -> Line -> Col -> String -> Int -> (String, String, Line, Col)
-takePragma s l c acc _ = case s of
+takePragma :: String -> Line -> Col -> String -> (String, String, Line, Col)
+takePragma s l c acc = case s of
   [] -> (reverse acc, [], l, c)
   ('#' : '-' : '}' : rest) -> (reverse acc, rest, l, c + 3)
-  ('\n' : rest) -> takePragma rest (l + 1) 1 ('\n' : acc) 0
-  (ch : rest) -> takePragma rest l (c + 1) (ch : acc) 0
+  ('\n' : rest) -> takePragma rest (l + 1) 0 ('\n' : acc)
+  (ch : rest) -> takePragma rest l (c + 1) (ch : acc)
 
 -- ------------------------------------------------------------ CPP
 
 -- | Preprocessing directives that affect chunk visibility and macro
--- dependency masks. @NativeHsCpp@ runs as a real stage: inactive @#if@
--- branches are retained as dimmed nodes, and a @#define@ edit
--- invalidates exactly the chunks whose mask intersects the macro.
+-- dependency masks. @#if@\/@#elif@ carry the raw expression text;
+-- 'evalCppExpr' parses it (see Note [CPP expression evaluation]).
+-- @NativeHsCpp@ runs as a real stage: inactive @#if@ branches are
+-- retained as dimmed nodes, and a @#define@ edit invalidates exactly the
+-- chunks whose mask intersects the macro.
 data CppDir
   = DirIf String | DirIfdef String | DirIfndef String
-  | DirElif String | DirElse | DirEndif | DirDefine String | DirIgnore
+  | DirElif String | DirElse | DirEndif | DirDefine String | DirUndef String | DirIgnore
   deriving (Eq, Show)
 
--- | One conditional frame: the tested macro, whether any branch has been
--- taken yet, and whether this branch is effectively active.
+-- | One conditional frame: the head macro, the full dependency list of
+-- the controlling expression, whether any branch has been taken yet, and
+-- whether this branch is effectively active.
 data Frame = Frame
   { frMacro :: !String
+  , frDeps :: ![String]
   , frTaken :: !Bool
   , frActive :: !Bool
   } deriving (Eq, Show)
 
 type CppStack = [Frame]
+
+-- | All macros a frame depends on: the head macro plus the controlling
+-- expression dependencies, deduplicated in order.
+frameDeps :: Frame -> [String]
+frameDeps f = ordNub (filter (not . null) (frMacro f : frDeps f))
 
 isDirectiveLine :: String -> Bool
 isDirectiveLine l = case dropWhile (\c -> c == ' ' || c == '\t') l of
@@ -496,40 +918,48 @@ parseDirective l =
                     [] -> ""
                     (_ : rest) -> rest
   in case words afterHash of
-       ("if" : m : _) -> DirIf (macroHead m)
+       ("if" : m : ms) -> DirIf (unwords (m : ms))
        ("ifdef" : m : _) -> DirIfdef (macroHead m)
        ("ifndef" : m : _) -> DirIfndef (macroHead m)
-       ("elif" : m : _) -> DirElif (macroHead m)
+       ("elif" : m : ms) -> DirElif (unwords (m : ms))
        ("else" : _) -> DirElse
        ("endif" : _) -> DirEndif
        ("define" : m : _) -> DirDefine (macroHead m)
+       ("undef" : m : _) -> DirUndef (macroHead m)
        _ -> DirIgnore
 
 macroHead :: String -> String
 macroHead = takeWhile (\c -> isAlphaNum c || c == '_')
 
-macroVal :: [(String, Bool)] -> String -> Bool
-macroVal cfg m = maybe False id (lookup m cfg)
+-- | First identifier of an expression, used as the frame head macro.
+exprHead :: String -> String
+exprHead e = case words e of
+  (w : _) -> macroHead w
+  [] -> ""
 
 parentsActive :: CppStack -> Bool
 parentsActive = all frActive
 
--- | Step the conditional stack over one directive.
-stepCpp :: [(String, Bool)] -> CppDir -> CppStack -> CppStack
-stepCpp cfg d st = case d of
-  DirIf m ->
-    let v = macroVal cfg m && parentsActive st
-    in Frame m v v : st
+-- | Step the conditional stack over one directive. @#define@ and
+-- @#undef@ leave the stack alone here; 'applyDir' updates the defines
+-- environment. See Note [CPP expression evaluation].
+stepCpp :: Map.Map String Bool -> CppDir -> CppStack -> CppStack
+stepCpp defs d st = case d of
+  DirIf e ->
+    let (v, deps) = evalCppExpr defs e
+        act = v && parentsActive st
+    in Frame (exprHead e) deps act act : st
   DirIfdef m ->
-    let v = macroVal cfg m && parentsActive st
-    in Frame m v v : st
+    let v = Map.findWithDefault False m defs && parentsActive st
+    in Frame m [m] v v : st
   DirIfndef m ->
-    let v = not (macroVal cfg m) && parentsActive st
-    in Frame m v v : st
-  DirElif m -> case st of
+    let v = not (Map.findWithDefault False m defs) && parentsActive st
+    in Frame m [m] v v : st
+  DirElif e -> case st of
     (f : fs) ->
-      let v = macroVal cfg m && parentsActive fs && not (frTaken f)
-      in Frame (frMacro f) (frTaken f || v) v : fs
+      let (v0, deps) = evalCppExpr defs e
+          v = v0 && parentsActive fs && not (frTaken f)
+      in Frame (frMacro f) deps (frTaken f || v) v : fs
     [] -> st
   DirElse -> case st of
     (f : fs) ->
@@ -540,7 +970,24 @@ stepCpp cfg d st = case d of
     (_ : fs) -> fs
     [] -> []
   DirDefine _ -> st
+  DirUndef _ -> st
   DirIgnore -> st
+
+-- | Apply one directive to the defines environment and conditional
+-- stack. Defines update only in active branches (matching @cpphs@
+-- skipped-group behaviour). See Note [CPP expression evaluation].
+applyDir :: Map.Map String Bool -> CppDir -> CppStack
+         -> (CppStack, Map.Map String Bool)
+applyDir defs d st = case d of
+  DirDefine m
+    | null m -> (st, defs)
+    | otherwise ->
+        (st, if parentsActive st then Map.insert m True defs else defs)
+  DirUndef m
+    | null m -> (st, defs)
+    | otherwise ->
+        (st, if parentsActive st then Map.insert m False defs else defs)
+  _ -> (stepCpp defs d st, defs)
 
 -- | Per-line CPP view: enclosing stack, macro dependency mask, effective
 -- visibility, and the directive (if any) carried by the line.
@@ -552,20 +999,118 @@ data CppInfo = CppInfo
   } deriving (Show)
 
 buildLineInfo :: [(String, Bool)] -> [String] -> Map.Map Line CppInfo
-buildLineInfo cfg ls = Map.fromList (goLines ls [] 1)
+buildLineInfo cfg ls = Map.fromList (goLines ls [] (Map.fromList cfg) 1)
   where
-    goLines [] _ _ = []
-    goLines (l : rest) st n
+    goLines :: [String] -> CppStack -> Map.Map String Bool -> Line -> [(Line, CppInfo)]
+    goLines [] _ _ _ = []
+    goLines (l : rest) st defs n
       | isDirectiveLine l =
           let d = parseDirective l
-              info = CppInfo st (nub (map frMacro st)) (parentsActive st) (Just d)
-          in (n, info) : goLines rest (stepCpp cfg d st) (n + 1)
+              deps = ordNub (concatMap frameDeps st)
+              info = CppInfo st deps (parentsActive st) (Just d)
+              (st2, defs2) = applyDir defs d st
+          in (n, info) : goLines rest st2 defs2 (n + 1)
       | otherwise =
-          let info = CppInfo st (nub (map frMacro st)) (parentsActive st) Nothing
-          in (n, info) : goLines rest st (n + 1)
+          let deps = ordNub (concatMap frameDeps st)
+              info = CppInfo st deps (parentsActive st) Nothing
+          in (n, info) : goLines rest st defs (n + 1)
 
 infoAt :: Map.Map Line CppInfo -> Line -> CppInfo
 infoAt m n = Map.findWithDefault (CppInfo [] [] True Nothing) n m
+
+-- ------------------------------------------------------------ CPP expressions
+
+-- | Tokens of a @#if@\/@#elif@ expression. See Note [CPP expression
+-- evaluation].
+data CppTok
+  = CTNot | CTAnd | CTOr | CTLParen | CTRParen | CTComma | CTDefined
+  | CTIdent String
+  | CTNum
+  deriving (Eq, Show)
+
+tokCpp :: String -> [CppTok]
+tokCpp s = case s of
+  [] -> []
+  ('!' : cs) -> CTNot : tokCpp cs
+  ('&' : '&' : cs) -> CTAnd : tokCpp cs
+  ('|' : '|' : cs) -> CTOr : tokCpp cs
+  ('(' : cs) -> CTLParen : tokCpp cs
+  (')' : cs) -> CTRParen : tokCpp cs
+  (',' : cs) -> CTComma : tokCpp cs
+  (c : cs)
+    | isSpace c -> tokCpp cs
+    | isAlpha c || c == '_' ->
+        let (w, r) = span (\x -> isAlphaNum x || x == '_') s
+        in (if w == "defined" then CTDefined else CTIdent w) : tokCpp r
+    | isDigit c -> CTNum : tokCpp (dropWhile (\x -> isAlphaNum x || x == '_') cs)
+    | otherwise -> tokCpp cs
+
+collectCppIdents :: [CppTok] -> [String]
+collectCppIdents [] = []
+collectCppIdents (CTIdent m : ts) = m : collectCppIdents ts
+collectCppIdents (_ : ts) = collectCppIdents ts
+
+isMinVerHead :: String -> Bool
+isMinVerHead m = "MIN_VERSION_" `isPrefixOf` m
+
+afterParen :: [CppTok] -> [CppTok]
+afterParen [] = []
+afterParen (CTRParen : r) = r
+afterParen (_ : ts) = afterParen ts
+
+-- | Evaluate a @#if@\/@#elif@ expression against the defines
+-- environment, returning the effective value and every macro referenced
+-- (see Note [CPP expression evaluation]). Malformed input evaluates
+-- active with the referenced macros recorded; evaluation is total.
+evalCppExpr :: Map.Map String Bool -> String -> (Bool, [String])
+evalCppExpr defs s =
+  let (v, d, r) = parseCppOr defs (tokCpp s)
+  in (v, ordNub (d ++ collectCppIdents r))
+
+parseCppOr :: Map.Map String Bool -> [CppTok] -> (Bool, [String], [CppTok])
+parseCppOr defs ts =
+  let (v, d, r) = parseCppAnd defs ts
+  in orLoop v d r
+  where
+    orLoop :: Bool -> [String] -> [CppTok] -> (Bool, [String], [CppTok])
+    orLoop v d r = case r of
+      (CTOr : ts2) ->
+        let (v2, d2, r2) = parseCppAnd defs ts2
+        in orLoop (v || v2) (d ++ d2) r2
+      _ -> (v, d, r)
+
+parseCppAnd :: Map.Map String Bool -> [CppTok] -> (Bool, [String], [CppTok])
+parseCppAnd defs ts =
+  let (v, d, r) = parseCppNot defs ts
+  in andLoop v d r
+  where
+    andLoop :: Bool -> [String] -> [CppTok] -> (Bool, [String], [CppTok])
+    andLoop v d r = case r of
+      (CTAnd : ts2) ->
+        let (v2, d2, r2) = parseCppNot defs ts2
+        in andLoop (v && v2) (d ++ d2) r2
+      _ -> (v, d, r)
+
+parseCppNot :: Map.Map String Bool -> [CppTok] -> (Bool, [String], [CppTok])
+parseCppNot defs ts = case ts of
+  (CTNot : rest) ->
+    let (v, d, r) = parseCppNot defs rest
+    in (not v, d, r)
+  _ -> parseCppPrim defs ts
+
+parseCppPrim :: Map.Map String Bool -> [CppTok] -> (Bool, [String], [CppTok])
+parseCppPrim defs ts = case ts of
+  (CTDefined : CTLParen : CTIdent m : CTRParen : r) -> (Map.member m defs, [m], r)
+  (CTDefined : CTIdent m : r) -> (Map.member m defs, [m], r)
+  (CTIdent m : r)
+    | isMinVerHead m -> (Map.findWithDefault True m defs, [m], afterParen r)
+    | otherwise -> (Map.findWithDefault True m defs, [m], r)
+  (CTLParen : r) ->
+    let (v, d, r2) = parseCppOr defs r
+    in case r2 of
+         (CTRParen : r3) -> (v, d, r3)
+         _ -> (v, d, r2)
+  _ -> (True, collectCppIdents ts, [])
 
 -- ------------------------------------------------------------ chunking
 
@@ -583,8 +1128,10 @@ findHeader toks = case dropWhile (\t -> tokKind t /= TkIdent "module") toks of
          [] -> (nm, tokLine m, Nothing)
   [] -> ("Main", 0, Nothing)
   where
+    isNameTok :: TokKind -> Bool
     isNameTok (TkIdent _) = True
     isNameTok _ = False
+    braceOn :: Line -> [Tok] -> Maybe Col
     braceOn wl rest =
       case [tokCol t | t <- rest, tokKind t == TkLBrace, tokLine t == wl] of
         (c : _) -> Just c
@@ -602,7 +1149,9 @@ findBodyCol toks whereLine =
     [] -> 0
 
 isDirKey :: String -> Bool
-isDirKey k = take 1 k == "#"
+isDirKey k = case k of
+  ('#' : _) -> True
+  _ -> False
 
 -- | Chunk a module under the given CPP configuration.
 chunkModule :: [(String, Bool)] -> String -> ModuleDoc
@@ -610,12 +1159,20 @@ chunkModule cfg src = chunkModuleLines cfg (lines src)
 
 chunkModuleLines :: [(String, Bool)] -> [String] -> ModuleDoc
 chunkModuleLines cfg ls =
-  let src = unlines ls
-      (toks, lineDirs) = scanToks src
-      (name, whereLine, mBrace) = findHeader toks
+  let lseq = Seq.fromList ls
+      src = unlines ls
+      -- A single scan supplies everything: 'scanOut' captures the tokens,
+      -- coordinate rewrites, per-token and line-start mode maps in one
+      -- pass (see Notes [Lossless trivia] and [Checkpoint commutation]).
+      -- ('scanToks' is the preserved two-projection lossless-lexer entry.)
+      mout = scanToksFrom [MNormal] 1 src
+      toks = soToks mout
+      lineDirs = soDirs mout
+      sig = [t | t <- toks, not (isTriviaTok t)]
+      (name, whereLine, mBrace) = findHeader sig
       style = case mBrace of
                 Just _ -> BodyBraces
-                Nothing -> BodyLayout (findBodyCol toks whereLine)
+                Nothing -> BodyLayout (findBodyCol sig whereLine)
       info = buildLineInfo cfg ls
       dirLines = Set.fromList [n | (n, l) <- zip [1 ..] ls, isDirectiveLine l]
       isBody t = not (tokLine t `Set.member` dirLines) && bodyOk t
@@ -627,16 +1184,37 @@ chunkModuleLines cfg ls =
                    Just bc -> tokLine t > whereLine
                               || (tokLine t == whereLine && tokCol t > bc)
       bodyToks = filter isBody toks
-      dirChunks = [mkDirChunk info ls n l | (n, l) <- zip [1 ..] ls, isDirectiveLine l]
+      dirChunks = [mkDirChunk info (soLineMode mout) n l
+                  | (n, l) <- zip [1 ..] ls, isDirectiveLine l]
       declChunks = case style of
-                     BodyLayout col -> emitLayout info ls col 0 bodyToks
-                     BodyBraces -> emitBraces info ls 0 bodyToks
-      chunks = assignKeys (mergeByLine dirChunks declChunks)
+                     BodyLayout col -> emitLayout info lseq (soModeAt mout) col 0 (-1) bodyToks
+                     BodyBraces -> emitBraces info lseq (soModeAt mout) 0 bodyToks
+      chunks = fixupExits (soFinalModes mout)
+                 (assignKeys (mergeByLine dirChunks declChunks))
   in ModuleDoc name style ls chunks lineDirs cfg whereLine mBrace
+
+-- | Rewrite every chunk exit to the true post-chunk lexer state: the
+-- entry modes of the following chunk, or the final scan modes for the
+-- last chunk. A chunk's own exit previously recorded the modes at its
+-- last significant token, which misses state changes in trailing trivia
+-- (a block comment opened after the last token). The fixed-up exits are
+-- what make suffix-only repair sound: the exit of the last kept chunk
+-- is exactly the restart state of the re-lexed suffix, so 'applyEdit'
+-- needs no prefix scan (see Note [Checkpoint commutation]).
+fixupExits :: [String] -> [Chunk] -> [Chunk]
+fixupExits finals = goFix
+  where
+    goFix :: [Chunk] -> [Chunk]
+    goFix [] = []
+    goFix [c] = [c { chunkExit = (chunkExit c) { cpModes = finals } }]
+    goFix (c : d : cs) =
+      (c { chunkExit = (chunkExit c) { cpModes = cpModes (chunkEntry d) } })
+      : goFix (d : cs)
 
 mergeByLine :: [Chunk] -> [Chunk] -> [Chunk]
 mergeByLine ds bs = goMerge ds bs
   where
+    goMerge :: [Chunk] -> [Chunk] -> [Chunk]
     goMerge [] ys = ys
     goMerge xs [] = xs
     goMerge (x : xs) (y : ys)
@@ -648,10 +1226,12 @@ assignKeys :: [Chunk] -> [Chunk]
 assignKeys = assignKeysFrom Map.empty
 
 -- | Occurrence-suffixed assignment resuming from prefix counts, so
--- incremental repair keeps sibling keys stable.
+-- incremental repair keeps sibling keys stable (see Note [Checkpoint
+-- commutation]).
 assignKeysFrom :: Map.Map String Int -> [Chunk] -> [Chunk]
 assignKeysFrom seen0 = goAssign seen0
   where
+    goAssign :: Map.Map String Int -> [Chunk] -> [Chunk]
     goAssign _ [] = []
     goAssign seen (c : cs)
       | isDirKey (chunkKey c) = c : goAssign seen cs
@@ -669,36 +1249,53 @@ stripOcc s = case span isDigit (reverse s) of
 
 -- | Leading gap lines (comments\/blanks) between the previous chunk end
 -- and this chunk start are retained for hover, but excluded from the
--- content hash so comment-only edits keep the chunk hash stable.
-gapLeading :: [String] -> Line -> Line -> [String]
-gapLeading ls prevEnd start =
-  [l | (i, l) <- zip [1 ..] ls, i > prevEnd, i < start]
+-- content hash so comment-only edits above keep the chunk hash stable.
+-- Lookup is @O(log n)@ over the shared line vector (see Note [Line
+-- indexing]).
+gapLeading :: Seq.Seq String -> Line -> Line -> [String]
+gapLeading lseq prevEnd start =
+  [s | i <- [prevEnd + 1 .. start - 1], Just s <- [Seq.lookup (i - 1) lseq]]
 
-mkCheckpoint :: BodyStyle -> CppInfo -> Checkpoint
-mkCheckpoint style ci = Checkpoint
+mkCheckpoint :: BodyStyle -> CppInfo -> [String] -> Checkpoint
+mkCheckpoint style ci modes = Checkpoint
   { cpLayout = case style of
                  BodyLayout col -> "L" ++ show col
                  BodyBraces -> "B"
-  , cpModes = ["N"]
+  , cpModes = modes
   , cpCpp = map (\f -> (if frActive f then "+" else "-") ++ frMacro f) (ciStack ci)
   }
 
-mkChunk :: BodyStyle -> Map.Map Line CppInfo -> [String] -> Line -> [Tok] -> Chunk
-mkChunk style info ls prevEnd toks =
-  let (t0, t1) = ends toks
-      s = tokLine t0
-      e = tokLine t1
+lookupModes :: Map.Map (Line, Col) [String] -> Tok -> [String]
+lookupModes m t = Map.findWithDefault ["N"] (tokLine t, tokCol t) m
+
+mkChunk :: BodyStyle -> Map.Map Line CppInfo -> Seq.Seq String
+        -> Map.Map (Line, Col) [String] -> Line -> [Tok] -> Chunk
+mkChunk style info lseq mmodes prevEnd toks =
+  let sig = [t | t <- toks, not (isTriviaTok t)]
+      s = case sig of
+            [] -> prevEnd + 1
+            (t : _) -> tokLine t
+      e = case sig of
+            [] -> prevEnd
+            _ -> lastLineOf prevEnd [tokLine t | t <- sig]
       ciS = infoAt info s
       ciE = infoAt info e
-      base = case [tokText t | t <- toks, isNameish (tokKind t)] of
+      base = case [tokText t | t <- sig, isNameish (tokKind t)] of
                (w : _) -> w
                [] -> "#anon" ++ show s
       h = hashCombine (hashToks toks)
             (hashStr (show (ciActive ciS) ++ unwords (ciDeps ciS)))
-  in Chunk base s e (mkCheckpoint style ciS) (mkCheckpoint style ciE)
+      entryM = case sig of
+                 (t : _) -> lookupModes mmodes t
+                 [] -> ["N"]
+      exitM = case lastTokMaybe sig of
+                Just t -> lookupModes mmodes t
+                Nothing -> ["N"]
+  in Chunk base s e (mkCheckpoint style ciS entryM) (mkCheckpoint style ciE exitM)
        toks (ciDeps ciS) (not (ciActive ciS))
-       (gapLeading ls prevEnd s) h
+       (gapLeading lseq prevEnd s) h
   where
+    isNameish :: TokKind -> Bool
     isNameish (TkIdent _) = True
     isNameish (TkOp _) = True
     isNameish TkKwWhere = True
@@ -709,52 +1306,76 @@ mkChunk style info ls prevEnd toks =
     isNameish TkKwRec = True
     isNameish _ = False
 
-mkDirChunk :: Map.Map Line CppInfo -> [String] -> Line -> String -> Chunk
-mkDirChunk info _ls n l =
+mkDirChunk :: Map.Map Line CppInfo -> Map.Map Line [String] -> Line -> String -> Chunk
+mkDirChunk info lmodes n l =
   let ci = infoAt info n
+      modes = Map.findWithDefault ["N"] n lmodes
       h = hashCombine (hashStr l) (hashStr (show (ciActive ci) ++ unwords (ciDeps ci)))
-  in Chunk ("#L" ++ show n) n n (mkCheckpoint (BodyLayout 0) ci)
-       (mkCheckpoint (BodyLayout 0) ci) [] (ciDeps ci)
+  in Chunk ("#L" ++ show n) n n (mkCheckpoint (BodyLayout 0) ci modes)
+       (mkCheckpoint (BodyLayout 0) ci modes) [] (ciDeps ci)
        (not (ciActive ci)) [] h
 
--- | Layout emission: a new chunk starts at a token on the module-body
--- layout column that is the first token of its line.
-emitLayout :: Map.Map Line CppInfo -> [String] -> Col -> Line -> [Tok] -> [Chunk]
-emitLayout info ls col prevEnd0 toks = goEmit toks [] (-1) prevEnd0 []
+-- | Layout emission: a new chunk starts at a significant (non-trivia)
+-- token on the module-body layout column that is the first significant
+-- token of its line. Pragma tokens never start chunks. Trivia rides
+-- along inside the current chunk (see Note [Lossless trivia]).
+emitLayout :: Map.Map Line CppInfo -> Seq.Seq String -> Map.Map (Line, Col) [String]
+           -> Col -> Line -> Line -> [Tok] -> [Chunk]
+emitLayout info lseq mmodes col prevEnd0 prevSig0 toks =
+  goEmit toks [] False prevSig0 prevEnd0 []
   where
+    style :: BodyStyle
     style = BodyLayout col
-    goEmit [] cur _ prevEnd acc = reverse (flush cur prevEnd acc)
-    goEmit (t : rest) cur prevLine prevEnd acc
-      | not (null cur) && tokCol t == col && tokLine t /= prevLine
+    goEmit :: [Tok] -> [Tok] -> Bool -> Line -> Line -> [Chunk] -> [Chunk]
+    goEmit [] cur _ _ prevEnd acc = reverse (flush cur prevEnd acc)
+    goEmit (t : rest) cur hasSig prevSig prevEnd acc
+      | isTriviaTok t = goEmit rest (t : cur) hasSig prevSig prevEnd acc
+      | hasSig && tokCol t == col && tokLine t /= prevSig
         && not (isPragmaTok t) =
-          goEmit (t : rest) [] (tokLine t) prevLine (flush cur prevEnd acc)
-      | otherwise = goEmit rest (t : cur) (tokLine t) prevEnd acc
+          let ch = mkChunk style info lseq mmodes prevEnd (reverse cur)
+          in goEmit (t : rest) [] False (tokLine t) (chunkEndLine ch) (ch : acc)
+      | otherwise = goEmit rest (t : cur) True (tokLine t) prevEnd acc
+    flush :: [Tok] -> Line -> [Chunk] -> [Chunk]
     flush [] _ acc = acc
-    flush cur prevEnd acc = mkChunk style info ls prevEnd (reverse cur) : acc
+    flush cur prevEnd acc = mkChunk style info lseq mmodes prevEnd (reverse cur) : acc
+    isPragmaTok :: Tok -> Bool
     isPragmaTok t = case tokKind t of
       TkPragma _ -> True
       _ -> False
 
 -- | Brace emission: chunk boundaries are @;@ separators at brace depth 0
--- of the module group; nested groups never split.
-emitBraces :: Map.Map Line CppInfo -> [String] -> Line -> [Tok] -> [Chunk]
-emitBraces info ls prevEnd0 toks = goBrace toks (0 :: Int) [] prevEnd0 []
+-- of the module group; nested groups never split. Trivia rides along
+-- (see Note [Lossless trivia]).
+emitBraces :: Map.Map Line CppInfo -> Seq.Seq String -> Map.Map (Line, Col) [String]
+           -> Line -> [Tok] -> [Chunk]
+emitBraces info lseq mmodes prevEnd0 toks = goBrace toks (0 :: Int) [] prevEnd0 []
   where
+    style :: BodyStyle
     style = BodyBraces
+    goBrace :: [Tok] -> Int -> [Tok] -> Line -> [Chunk] -> [Chunk]
     goBrace [] _ cur prevEnd acc = reverse (flush cur prevEnd acc)
     goBrace (t : rest) depth cur prevEnd acc = case tokKind t of
       TkLBrace -> goBrace rest (depth + 1) (t : cur) prevEnd acc
       TkRBrace
-        | depth == 0 -> goBrace rest depth [] (tokLine t) (flush (t : cur) prevEnd acc)
+        | depth == 0 ->
+            let chs = flush (t : cur) prevEnd acc
+            in case chs of
+                 (ch : _) -> goBrace rest depth [] (chunkEndLine ch) chs
+                 [] -> goBrace rest depth [] prevEnd chs
         | otherwise -> goBrace rest (depth - 1) (t : cur) prevEnd acc
       TkSemi
-        | depth == 0 -> goBrace rest depth [] (tokLine t) (flush cur prevEnd acc)
+        | depth == 0 ->
+            let chs = flush cur prevEnd acc
+            in case chs of
+                 (ch : _) -> goBrace rest depth [] (chunkEndLine ch) chs
+                 [] -> goBrace rest depth [] prevEnd chs
         | otherwise -> goBrace rest depth (t : cur) prevEnd acc
       _ -> goBrace rest depth (t : cur) prevEnd acc
+    flush :: [Tok] -> Line -> [Chunk] -> [Chunk]
     flush [] _ acc = acc
     flush cur prevEnd acc =
       let ts = reverse cur
-      in mkChunk style info ls prevEnd ts : acc
+      in mkChunk style info lseq mmodes prevEnd ts : acc
 
 -- ------------------------------------------------------------ green tree
 
@@ -805,16 +1426,17 @@ isQQ t = case tokKind t of
 
 -- | Parse one chunk into a green node. Inactive @#if@ branches become
 -- dimmed nodes (navigable, never checked); broken chunks become
--- @DeclErrorStub@s preserving span, prefix and the first error.
+-- @DeclErrorStub@s preserving span, prefix and the first error. Trivia
+-- is filtered before parsing (see Note [Lossless trivia]).
 greenOfChunk :: [String] -> Chunk -> Green
-greenOfChunk ls c
+greenOfChunk _ls c
   | isDirKey (chunkKey c) = mkNode GDecl [] ("cpp:" ++ chunkKey c)
   | chunkDimmed c = mkNode GDimmed (map mkLeaf (chunkToks c)) "inactive-cpp"
   | otherwise =
-      let toks = chunkToks c
-          (qqs, rest) = ([t | t <- toks, isQQ t], [t | t <- toks, not (isQQ t)])
+      let sig = [t | t <- chunkToks c, not (isTriviaTok t)]
+          (qqs, rest) = partition isQQ sig
           unclosed = any isQQUnclosed qqs
-          base = parseToks ls c rest
+          base = parseToks _ls c rest
           withQQ g = case qqs of
                        [] -> g
                        _ -> mkNode (gKind g) (gKids g ++ map qqLeaf qqs) (gNote g)
@@ -825,29 +1447,31 @@ greenOfChunk ls c
          then mkNode GDecl (map qqLeaf qqs) "qq-decl"
          else withQQ base
 
--- | Parse non-QQ tokens of a chunk.
+-- | Parse (trivia-free) tokens of a chunk.
 parseToks :: [String] -> Chunk -> [Tok] -> Green
 parseToks _ls c toks
-  | null toks = mkNode GStub [] ("empty chunk @" ++ show (chunkStartLine c))
-  | bal /= 0 = mkNode GStub (map mkLeaf toks)
+  | null sig = mkNode GStub [] ("empty chunk @" ++ show (chunkStartLine c))
+  | bal /= 0 = mkNode GStub (map mkLeaf sig)
       ("unbalanced " ++ balWhat ++ " @" ++ show (chunkStartLine c)
-       ++ ": " ++ take 80 (unwords (map tokText toks)))
+       ++ ": " ++ take 80 (unwords (map tokText sig)))
   | dangling || hasHole =
-      mkNode (GHole (classifyHole toks)) (map mkLeaf toks)
+      mkNode (GHole (classifyHole sig)) (map mkLeaf sig)
         ("hole @" ++ show (chunkStartLine c))
-  | otherwise = mkDecl toks
+  | otherwise = mkDecl sig
   where
-    bal = bracketBalance toks
+    sig = [t | t <- toks, not (isTriviaTok t)]
+    bal = bracketBalance sig
     balWhat = if bal > 0 then "open" else "close"
-    dangling = case reverse toks of
+    dangling = case reverse sig of
                  (t : _) -> isDangling (tokKind t)
                  [] -> False
-    hasHole = any (\t -> tokKind t == TkHoleTok) toks
+    hasHole = any (\t -> tokKind t == TkHoleTok) sig
 
 -- | Net bracket balance over @()[]{}@, ignoring islands and strings.
 bracketBalance :: [Tok] -> Int
 bracketBalance = foldl' step 0 . map tokKind
   where
+    step :: Int -> TokKind -> Int
     step n TkLParen = n + 1
     step n TkRParen = n - 1
     step n TkLBracket = n + 1
@@ -877,6 +1501,7 @@ headWord toks = case [tokText t | t <- toks, isNameish (tokKind t)] of
   (w : _) -> w
   [] -> ""
   where
+    isNameish :: TokKind -> Bool
     isNameish (TkIdent _) = True
     isNameish _ = False
 
@@ -913,6 +1538,7 @@ splitInfix k toks = case splitTop toks (0 :: Int) [] [] [] of
     mkNode GInfixChain (map (\o -> mkNode k (map mkLeaf o) "") operands)
       (unwords ops)
   where
+    splitTop :: [Tok] -> Int -> [Tok] -> [[Tok]] -> [String] -> ([[Tok]], [String])
     splitTop [] _ cur segs ops = (reverse (reverse cur : segs), reverse ops)
     splitTop (t : ts) depth cur segs ops = case tokKind t of
       TkLParen -> splitTop ts (depth + 1) (t : cur) segs ops
@@ -1006,11 +1632,13 @@ mkOpNote op = Green GExpr (length op) (hashStr op) [] op
 respunCount :: FixityEnv -> FixityEnv -> Green -> Int
 respunCount old new g = goChain g
   where
+    goChain :: Green -> Int
     goChain n
       | gKind n == GInfixChain =
           (if any changed (words (gNote n)) then 1 else 0)
           + sum (map goChain (gKids n))
       | otherwise = sum (map goChain (gKids n))
+    changed :: String -> Bool
     changed o = Map.lookup o old /= Map.lookup o new
 
 -- ------------------------------------------------------------ repair
@@ -1021,12 +1649,6 @@ data RepairStats = RepairStats
   { rsTouched :: !Int
   , rsTotal :: !Int
   } deriving (Eq, Show)
-
--- | Scan a source suffix starting at an absolute line number, in the
--- top-level normal mode. Chunk boundaries only ever occur in normal
--- mode, so suffix re-scans resume exactly where prefix chunks end.
-scanToksFrom :: Line -> String -> ([Tok], [(Line, Line)])
-scanToksFrom ln src = go (ScanState ln 0 [MNormal] [] []) src
 
 -- | Diff two chunk sequences by @(key, hash)@: the @DeclSCC@ survival
 -- signal and the repair-touch count.
@@ -1049,81 +1671,162 @@ fullRechunk doc newLines =
 -- are reused by pointer, only the damaged region is re-lexed, and
 -- re-lexing stops at the first chunk whose entry checkpoint is unchanged
 -- with identical source tails. Only chunks whose content hash changed
--- count as touched (typically 1 for a single-decl edit).
+-- count as touched (typically 1 for a single-decl edit). See Note
+-- [Checkpoint commutation].
 applyEdit :: ModuleDoc -> Line -> Line -> [String] -> (ModuleDoc, RepairStats)
 applyEdit doc sl el newLs =
   let old = docLines doc
       newLines = take (sl - 1) old ++ newLs ++ drop (el - 1) old
-  in if null newLines || sl <= docWhereLine doc
+      firstBody = case [chunkStartLine c | c <- docChunks doc
+                                          , not (isDirKey (chunkKey c))] of
+                    [] -> sl
+                    (b : _) -> b
+  in if null newLines || sl <= docWhereLine doc || sl <= firstBody
      then fullRechunk doc newLines
      else incremental doc sl newLines
 
--- | Bounded repair given the spliced line vector.
+-- | Bounded repair given the edit start line and the spliced line
+-- vector. Only the suffix from the first damaged chunk is re-scanned:
+-- the restart state comes from the fixed-up exit checkpoint of the last
+-- kept chunk (see 'fixupExits'), so no prefix scan is needed. A restart
+-- inside a comment, string or island falls back to 'fullRechunk', as
+-- does an edit at or above the first body line or inside the very first
+-- chunk (no kept prefix to restart from). Otherwise the re-emitted
+-- suffix is bit-for-bit what a fresh parse produces (see Note [Checkpoint
+-- commutation]).
 incremental :: ModuleDoc -> Line -> [String] -> (ModuleDoc, RepairStats)
-incremental doc sl newLines =
-  let old = docLines doc
-      cfg = docConfig doc
-      wl = docWhereLine doc
-      style = docStyle doc
-      info = buildLineInfo cfg newLines
-      dirAt ns = [mkDirChunk info newLines n l
-                 | (n, l) <- zip [ns ..] (drop (ns - 1) newLines)
-                 , isDirectiveLine l]
-      dirLines = Set.fromList [n | (n, l) <- zip [1 ..] newLines, isDirectiveLine l]
-      bodyOk t = case style of
-        BodyLayout _ -> tokLine t > wl
-        BodyBraces -> case docBraceCol doc of
-          Nothing -> tokLine t > wl
-          Just bc -> tokLine t > wl
-                     || (tokLine t == wl && tokCol t > bc)
-      isBodyT t = not (tokLine t `Set.member` dirLines) && bodyOk t
-      (keepPrefix, rest) = span (\c -> chunkEndLine c < sl) (docChunks doc)
-      prevEnd = case keepPrefix of
-        [] -> 0
-        _ -> chunkEndLine (snd (ends keepPrefix))
-      restartLine = case rest of
-        (c : _) -> chunkStartLine c
-        [] -> sl
-      (suffixToks, suffixDirs) =
-        scanToksFrom restartLine (unlines (drop (restartLine - 1) newLines))
-      bodyToks = filter isBodyT suffixToks
-      newDecl = case style of
-        BodyLayout col -> emitLayout info newLines col prevEnd bodyToks
-        BodyBraces -> emitBraces info newLines prevEnd bodyToks
-      prefixCounts = Map.fromListWith (+)
-        [(stripOcc (chunkKey c), 1)
-        | c <- keepPrefix, not (isDirKey (chunkKey c))]
-      newAssigned = assignKeysFrom prefixCounts (mergeByLine (dirAt restartLine) newDecl)
-      delta = length newLines - length old
-      newDirs = [(p, v) | (p, v) <- docLineDirs doc, p < restartLine] ++ suffixDirs
-      finish chunks =
-        let newDoc = ModuleDoc (docName doc) style newLines chunks newDirs cfg
-                         (docWhereLine doc) (docBraceCol doc)
-        in (newDoc, diffStats doc newDoc)
-  in case alignTail newLines old delta newAssigned rest of
-       Nothing -> finish (keepPrefix ++ newAssigned)
-       Just (k, o) ->
-         finish (keepPrefix ++ take k newAssigned ++ dropChunk o rest)
+incremental doc sl newLines
+  | sl <= firstBody = fullRechunk doc newLines
+  | otherwise = case lastChunk keepPrefix of
+      Nothing -> fullRechunk doc newLines
+      Just lastKept
+        | cpModes (chunkExit lastKept) /= ["N"] -> fullRechunk doc newLines
+        | otherwise -> fastRepair lastKept
   where
-    dropChunk o = dropWhile (\c -> chunkKey c /= chunkKey o
-                                   || chunkHash c /= chunkHash o)
+    cfg = docConfig doc
+    wl = docWhereLine doc
+    style = docStyle doc
+    firstBody = case [chunkStartLine c | c <- docChunks doc
+                                        , not (isDirKey (chunkKey c))] of
+                  [] -> sl
+                  (b : _) -> b
+    -- A chunk is kept only when every one of its tokens (including
+    -- trailing trivia) precedes the edit: trailing gap lines and comments
+    -- can otherwise extend past 'chunkEndLine' into the edited span. The
+    -- last kept chunk is always re-emitted ('splitKeep'): the edit can
+    -- remove its successor's boundary token, in which case fresh trailing
+    -- trivia of the kept chunk extends into the edited lines (see Note
+    -- [Checkpoint commutation]).
+    (keepPrefix, rest) =
+      splitKeep (span (\c -> chunkMaxLine c < sl) (docChunks doc))
+    restartLine = case rest of
+      (c : _) -> chunkStartLine c
+      [] -> sl
+    lseq = Seq.fromList newLines
+    info = buildLineInfo cfg newLines
+    dirLinesNew = Set.fromList [n | (n, l) <- zip [1 ..] newLines
+                                   , isDirectiveLine l]
+    bodyOk t = case style of
+      BodyLayout _ -> tokLine t > wl
+      BodyBraces -> case docBraceCol doc of
+        Nothing -> tokLine t > wl
+        Just bc -> tokLine t > wl
+                   || (tokLine t == wl && tokCol t > bc)
+    isBodyT t = not (tokLine t `Set.member` dirLinesNew) && bodyOk t
+    prevEnd = lastChunkEnd keepPrefix
+    prevSig = case [chunkEndLine c | c <- keepPrefix
+                                   , not (isDirKey (chunkKey c))] of
+                [] -> -1
+                es -> lastLineOf (-1) es
+    prefixCounts = Map.fromListWith (+)
+      [(stripOcc (chunkKey c), 1)
+      | c <- keepPrefix, not (isDirKey (chunkKey c))]
+    -- Suffix-only repair from the last kept chunk: a single scan of the
+    -- suffix lines with absolute numbering, re-emitted with the kept
+    -- emitter state, then exit-fixed and spliced after the kept prefix.
+    fastRepair :: Chunk -> (ModuleDoc, RepairStats)
+    fastRepair lastKept =
+      let sufOut = scanToksFrom [MNormal] restartLine
+                     (unlines (drop (restartLine - 1) newLines))
+          mmodes = soModeAt sufOut
+          lmodes = soLineMode sufOut
+          -- Suffix tokens overlapping the kept tail (leading trivia of
+          -- the restart line already attributed to the kept chunk) are
+          -- dropped by full-token equality, so the first body token is
+          -- exactly the boundary token a fresh parse would flush on.
+          bodyToks = filter isBodyT
+                       (dropOverlap (chunkToks lastKept) (soToks sufOut))
+          newDecl = case style of
+            BodyLayout col ->
+              emitLayout info lseq mmodes col prevEnd prevSig bodyToks
+            BodyBraces -> emitBraces info lseq mmodes prevEnd bodyToks
+          dirChunksNew = [mkDirChunk info lmodes n l
+                         | (n, l) <- zip [1 ..] newLines
+                         , n >= sl, isDirectiveLine l]
+          newAssigned = assignKeysFrom prefixCounts
+                          (mergeByLine dirChunksNew newDecl)
+          newDirs = [(p, v) | (p, v) <- docLineDirs doc, p < sl]
+                    ++ [(p, v) | (p, v) <- soDirs sufOut, p >= sl]
+          chunks = fixupExits (soFinalModes sufOut) (keepPrefix ++ newAssigned)
+          newDoc = ModuleDoc (docName doc) style newLines chunks
+                     newDirs cfg (docWhereLine doc) (docBraceCol doc)
+      in (newDoc, diffStats doc newDoc)
 
--- | Find the first rebuilt chunk whose entry checkpoint matches an old
--- chunk at the shifted line with identical source tails from there on:
--- re-lexing stops here and the old suffix is reused.
-alignTail :: [String] -> [String] -> Int -> [Chunk] -> [Chunk]
-          -> Maybe (Int, Chunk)
-alignTail newLines oldLines delta = goNew 0
+-- | Total last-chunk projection.
+lastChunk :: [Chunk] -> Maybe Chunk
+lastChunk [] = Nothing
+lastChunk [c] = Just c
+lastChunk (_ : cs) = lastChunk cs
+
+-- | Maximum token line of a chunk: the end of its trailing trivia, which
+-- can extend past 'chunkEndLine' (the last significant token). Directive
+-- chunks carry no tokens, so their line stands. Used to split the kept
+-- prefix: only chunks ending strictly before the edit line are reused.
+-- See Note [Checkpoint commutation].
+chunkMaxLine :: Chunk -> Line
+chunkMaxLine c = case chunkToks c of
+  [] -> chunkEndLine c
+  (t : ts) -> goMax (tokLine t) ts
   where
-    goNew _ [] _ = Nothing
-    goNew k (n : ns) olds =
-      case [o | o <- olds
-              , chunkEntry o == chunkEntry n
-              , chunkStartLine o == chunkStartLine n - delta
-              , drop (chunkStartLine n - 1) newLines
-                == drop (chunkStartLine o - 1) oldLines] of
-        (o : _) -> Just (k, o)
-        [] -> goNew (k + 1) ns olds
+    goMax :: Line -> [Tok] -> Line
+    goMax m [] = m
+    goMax m (t : ts)
+      | tokLine t > m = goMax (tokLine t) ts
+      | otherwise = goMax m ts
+
+-- | Total unsnoc.
+unsnoc :: [a] -> Maybe ([a], a)
+unsnoc [] = Nothing
+unsnoc [x] = Just ([], x)
+unsnoc (x : xs) = case unsnoc xs of
+  Nothing -> Nothing
+  Just (ys, y) -> Just (x : ys, y)
+
+-- | Always re-emit the last kept chunk: the edit can remove its
+-- successor's boundary token (a replaced declaration line turning into a
+-- comment), in which case fresh trailing trivia of the kept chunk extends
+-- into the edited lines. Directive chunks carry no tokens and are never
+-- shortened. See Note [Checkpoint commutation].
+splitKeep :: ([Chunk], [Chunk]) -> ([Chunk], [Chunk])
+splitKeep ([], rest) = ([], rest)
+splitKeep (keep, rest) = case unsnoc keep of
+  Just (ki, kl) | not (isDirKey (chunkKey kl)) -> (ki, kl : rest)
+  _ -> (keep, rest)
+
+-- | Drop the longest prefix of the fresh token stream that already ends
+-- the kept token stream (full-token equality, positions included, so
+-- only genuinely shared leading trivia is skipped). See Note [Checkpoint
+-- commutation].
+dropOverlap :: [Tok] -> [Tok] -> [Tok]
+dropOverlap kept new = drop (goOverlap 0) new
+  where
+    rk = reverse kept
+    lim = min (length kept) (length new)
+    goOverlap :: Int -> Int
+    goOverlap i
+      | i >= lim = i
+      | take (i + 1) new == reverse (take (i + 1) rk) = goOverlap (i + 1)
+      | otherwise = i
 
 -- | Stable per-chunk digests (@(key, hash)@, directive chunks excluded):
 -- the @DeclSCC@ survival signal. A mid-keystroke edit must leave every
@@ -1149,7 +1852,12 @@ logicalLine :: ModuleDoc -> Line -> Line
 logicalLine doc l =
   case [(p, v) | (p, v) <- docLineDirs doc, p <= l] of
     [] -> l
-    here -> let (p, v) = snd (ends here) in v + (l - p - 1)
+    here -> let (p, v) = lastPair (0, l) here in v + (l - p - 1)
+  where
+    lastPair :: (Line, Line) -> [(Line, Line)] -> (Line, Line)
+    lastPair d [] = d
+    lastPair _ [x] = x
+    lastPair d (_ : xs) = lastPair d xs
 
 -- | Rebuild green nodes with memo sharing keyed by @(chunkHash, key)@:
 -- unchanged chunks hit the memo (@O(1)@ clone), so the 99% unchanged
@@ -1160,6 +1868,8 @@ rebuildGreens :: Map.Map (Word64, String) Green -> ModuleDoc
 rebuildGreens memo doc = goMemo memo [] 0 (docChunks doc)
   where
     ls = docLines doc
+    goMemo :: Map.Map (Word64, String) Green -> [Green] -> Int -> [Chunk]
+           -> (Map.Map (Word64, String) Green, [Green], Int)
     goMemo m acc hits [] = (m, reverse acc, hits)
     goMemo m acc hits (c : cs)
       | isDirKey (chunkKey c) = goMemo m acc hits cs
@@ -1170,3 +1880,7 @@ rebuildGreens memo doc = goMemo memo [] 0 (docChunks doc)
                Nothing ->
                  let g = greenOfChunk ls c
                  in goMemo (Map.insert k g m) (g : acc) hits cs
+
+-- | Render a lexed\/chunked module back to source text.
+renderGreenCst :: ModuleDoc -> String
+renderGreenCst = unlines . docLines

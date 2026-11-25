@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Wave 1\/1b\/2 incremental checker with the @H_sig@ early-cutoff
 -- firewall (PRD Part I Slice 2).
@@ -15,6 +16,54 @@
 -- instance\/family edit -> exact coherence-footprint intersection;
 -- @COMPLETE@ edit -> coverage recheck only; comment edit -> @H_sem@-equal
 -- short-circuit, no recheck.
+--
+-- Note [SHA-256 OS crypto]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both content hashes ('HSig', 'HSem') are SHA-256 digests over canonical
+-- byte streams, computed with standard OS crypto only: CommonCrypto
+-- @CC_SHA256@ on macOS (in @libSystem@, zero extra linker flags) and
+-- OpenSSL @SHA256@ on Linux (link with @-lcrypto@, see @ghcd-lsp.cabal@).
+-- No hand-written crypto. 'String' inputs are encoded with the total
+-- pure-Haskell 'utf8Bytes' encoder; Haskell 'Char' values in the surrogate
+-- range (which have no strict UTF-8 encoding) hash as deterministic 3-byte
+-- sequences, so 'sha256String' is total and equal strings always agree.
+-- Digests are 'Hash256' (four big-endian 'Word64's) rendered as lowercase
+-- hex by 'hsigHex'\/'hsemHex'.
+--
+-- Note [SCC hashing]
+-- ~~~~~~~~~~~~~~~~~~
+-- The caller->callee graph is partitioned with
+-- 'Data.Graph.stronglyConnComp' into 'DeclSCC's. Each declaration hashes
+-- with 'hashDeclSem': occurrences of callees in the same SCC hash via
+-- canonical SCC-local De Bruijn indices (member names sorted,
+-- @name -> 0..k-1@, so a self-edge is @SelfRef 0@), which means
+-- self-recursive (@f -> f@) and mutually recursive (@even \<-> odd@)
+-- bindings hash without forcing each other and can never diverge
+-- (@<<loop>>@, P6-3). Occurrences of callees outside the SCC embed the
+-- callee's already-sealed 'HSem' hex (@ExtRef@); unknown names embed as
+-- @Missing@. Payloads never embed raw declaration order: member indices
+-- come from sorted names and reference lists are sorted, so hashing is
+-- independent of input declaration order. SCCs seal bottom-up with
+-- 'hashSccSet', a strict worklist fold over the condensation DAG
+-- ('Data.Map.Strict' environments, 'Data.Sequence' queue, every inserted
+-- hash forced with 'seq'); there is no lazy knot. The exported 'hashHSem'
+-- is the singleton projection of the same core (the declaration alone
+-- forms its SCC, so its self-edges are @SelfRef 0@ and every other callee
+-- resolves through the supplied environment).
+--
+-- Note [Cone recomputation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A body edit reseals more than one declaration: the edited declaration's
+-- whole 'DeclSCC' plus the transitive caller cone must rehash bottom-up,
+-- otherwise stored 'HSem's of callers would disagree with their callees.
+-- 'recomputeCone' (used by 'applyBodyEdit') finds that set with
+-- 'callerConeSccs' over the reverse condensation edges and reseals it with
+-- 'hashSccSet', so every stored 'HSem' stays consistent. Transitive callers
+-- by name come from 'conesFrom', which builds the reverse-callee map once
+-- and walks it with a 'Data.Sequence' worklist: @O(V + E)@ with no
+-- per-vertex full-map scans and no @++@ accumulation. The edited root
+-- itself is excluded from its own cone (callers only); use sites union the
+-- root back in explicitly.
 module IncrementalChecker
   ( -- * Identity vs content hashes
     UnitIdHash (..)
@@ -23,8 +72,11 @@ module IncrementalChecker
   , OccStrIdx (..)
   , SymId (..)
   , DefKey
+  , Hash256 (..)
   , HSig (..)
   , HSem (..)
+  , hsigHex
+  , hsemHex
     -- * Declarations and worlds
   , SigStatus (..)
   , Decl (..)
@@ -65,13 +117,19 @@ module IncrementalChecker
   , defaultFixity
   ) where
 
-import qualified Data.Map.Lazy as LMap
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
-import Data.Bits (xor)
+import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (isSpace, ord)
+import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (sort)
-import Data.Word (Word64)
+import Data.Maybe (fromMaybe)
+import Data.Word (Word8, Word32, Word64)
+import Foreign (Ptr)
+import Foreign.Marshal.Alloc (allocaBytes)
+import Foreign.Marshal.Array (peekArray, pokeArray)
+import System.IO.Unsafe (unsafeDupablePerformIO)
 
 import GreenCst (Assoc (..), FixityEnv, defaultFixity)
 
@@ -96,27 +154,115 @@ type DefKey = SymId
 
 -- ------------------------------------------------------------ content
 
--- | Interface early-cutoff hash: exported signature + elaborated kind\/
--- forall visibility + fixity + header. The Wave-2 firewall.
-newtype HSig = HSig Word64 deriving (Eq, Ord, Show)
+-- | SHA-256 digest as four big-endian words. See Note [SHA-256 OS crypto].
+data Hash256 = Hash256 !Word64 !Word64 !Word64 !Word64
+  deriving (Eq, Ord, Show)
+
+-- | Interface early-cutoff hash: exported signature + kind\/forall
+-- elaboration + fixity + header. The Wave-2 firewall.
+newtype HSig = HSig Hash256 deriving (Eq, Ord, Show)
 
 -- | Transitive pre-inlining body hash: callers embed callees' hashes.
-newtype HSem = HSem Word64 deriving (Eq, Ord, Show)
+newtype HSem = HSem Hash256 deriving (Eq, Ord, Show)
 
-fnvOffset :: Word64
-fnvOffset = 14695981039346656037
+-- | Lowercase hex rendering of a digest. See Note [SHA-256 OS crypto].
+hash256Hex :: Hash256 -> String
+hash256Hex (Hash256 a b c d) = concatMap wordHex [a, b, c, d]
+  where
+    wordHex w = [hexDig ((w `shiftR` s) .&. 0xF) | s <- [60, 56 .. 0]]
+    hexDig n
+      | n == 0 = '0'
+      | n == 1 = '1'
+      | n == 2 = '2'
+      | n == 3 = '3'
+      | n == 4 = '4'
+      | n == 5 = '5'
+      | n == 6 = '6'
+      | n == 7 = '7'
+      | n == 8 = '8'
+      | n == 9 = '9'
+      | n == 10 = 'a'
+      | n == 11 = 'b'
+      | n == 12 = 'c'
+      | n == 13 = 'd'
+      | n == 14 = 'e'
+      | n == 15 = 'f'
+      -- Unreachable: every caller masks its input to four bits first.
+      | otherwise = '?'
 
-fnvPrime :: Word64
-fnvPrime = 1099511628211
+-- | Hex rendering of an interface hash (diagnostics, sidecar keys).
+hsigHex :: HSig -> String
+hsigHex (HSig h) = hash256Hex h
 
-hashStep :: Word64 -> Char -> Word64
-hashStep h c = (h `xor` fromIntegral (ord c)) * fnvPrime
+-- | Hex rendering of a body hash (diagnostics, sidecar keys).
+hsemHex :: HSem -> String
+hsemHex (HSem h) = hash256Hex h
 
-hashStr :: String -> Word64
-hashStr = foldl' hashStep fnvOffset
+-- ------------------------------------------------------------ SHA-256
 
-hashCombine :: Word64 -> Word64 -> Word64
-hashCombine a b = (a `xor` b) * fnvPrime + 0x9e3779b97f4a7c15
+#if defined(darwin_HOST_OS)
+foreign import ccall unsafe "CC_SHA256" c_sha256
+  :: Ptr Word8 -> Word32 -> Ptr Word8 -> IO (Ptr Word8)
+#else
+foreign import ccall unsafe "SHA256" c_sha256
+  :: Ptr Word8 -> Word32 -> Ptr Word8 -> IO (Ptr Word8)
+#endif
+
+-- Linux note: link with @-lcrypto@ (see @ghcd-lsp.cabal@).
+-- macOS needs no extra flags (@CC_SHA256@ lives in @libSystem@).
+
+-- | Total pure-Haskell 'String' to UTF-8-bytes encoder. Haskell 'Char'
+-- values in the surrogate range have no strict UTF-8 encoding; they hash
+-- as deterministic 3-byte sequences, which keeps 'sha256String' total.
+-- See Note [SHA-256 OS crypto].
+utf8Bytes :: String -> [Word8]
+utf8Bytes = concatMap encodeOrd . map ord
+  where
+    encodeOrd o
+      | o < 0 = [0xEF, 0xBF, 0xBD]
+      | o <= 0x7F = [fromIntegral o]
+      | o <= 0x7FF =
+          [ fromIntegral (0xC0 .|. ((o `shiftR` 6) .&. 0x1F))
+          , cont 0
+          ]
+      | o <= 0xFFFF =
+          [ fromIntegral (0xE0 .|. ((o `shiftR` 12) .&. 0x0F))
+          , cont 6
+          , cont 0
+          ]
+      | otherwise =
+          [ fromIntegral (0xF0 .|. ((o `shiftR` 18) .&. 0x07))
+          , cont 12
+          , cont 6
+          , cont 0
+          ]
+      where
+        cont sh = fromIntegral (0x80 .|. ((o `shiftR` sh) .&. 0x3F))
+
+-- | Fold 32 digest bytes (big-endian) into a 'Hash256'. Short inputs are
+-- zero-padded; long inputs are truncated. Total on every input.
+bytesToHash256 :: [Word8] -> Hash256
+bytesToHash256 bs =
+  let padded = take 32 (bs ++ repeat 0)
+      (w0, r0) = splitAt 8 padded
+      (w1, r1) = splitAt 8 r0
+      (w2, w3) = splitAt 8 r1
+  in Hash256 (beWord64 w0) (beWord64 w1) (beWord64 w2) (beWord64 w3)
+  where
+    beWord64 = foldl' (\acc b -> acc * 256 + fromIntegral b) 0
+
+-- | Single-shot SHA-256 digest of a 'String'. See Note [SHA-256 OS crypto].
+sha256String :: String -> Hash256
+sha256String s = unsafeDupablePerformIO $ do
+  let bytes = utf8Bytes s
+      n = length bytes
+  allocaBytes (max 1 n) $ \inp ->
+    allocaBytes 32 $ \out -> do
+      pokeArray inp bytes
+      _ <- c_sha256 inp (fromIntegral n) out
+      outBytes <- peekArray 32 out
+      return (bytesToHash256 outBytes)
+{-# NOINLINE sha256String #-}
 
 -- ------------------------------------------------------------ decls
 
@@ -149,17 +295,121 @@ data World = World
   , wEpoch :: !Int
   } deriving (Eq, Show)
 
--- | Build and seal a world: compute every 'HSig' and 'HSem' up front.
+-- | One strongly connected component of declarations: a single
+-- non-recursive binding ('AcyclicSCC') or a recursive group
+-- ('CyclicSCC'). See Note [SCC hashing].
+type DeclSCC = SCC Decl
+
+-- | Condensation of the caller->callee graph over known declarations:
+-- sorted member names per SCC id, external SCC dependencies per id, and
+-- reverse dependents per id. Edges to unknown names are dropped, so the
+-- result depends only on declaration contents, never on input order.
+-- See Note [SCC hashing].
+condensation :: Map.Map String Decl
+             -> Map.Map String [String]
+             -> ( Map.Map Int [String]
+                , Map.Map Int (Set.Set Int)
+                , Map.Map Int [Int]
+                , Map.Map String Int
+                )
+condensation dm cm =
+  let nodes = [(d, n, [c | c <- Map.findWithDefault [] n cm, Map.member c dm])
+              | (n, d) <- Map.toAscList dm]
+      sccs = stronglyConnComp nodes
+      members = Map.fromList (zip [(0 :: Int) ..] (map sccNames sccs))
+      nameToScc = Map.fromList [(n, i) | (i, ns) <- Map.toList members, n <- ns]
+      deps = Map.fromList
+        [(i, sccDep nameToScc i (Map.findWithDefault [] i members))
+        | i <- Map.keys members]
+      dependents = Map.fromListWith (++)
+        [(j, [i]) | (i, ds) <- Map.toList deps, j <- Set.toList ds]
+  in (members, deps, dependents, nameToScc)
+  where
+    sccNames :: DeclSCC -> [String]
+    sccNames (AcyclicSCC d) = [declName d]
+    sccNames (CyclicSCC ds) = sort (map declName ds)
+    sccDep :: Map.Map String Int -> Int -> [String] -> Set.Set Int
+    sccDep nameToScc i ns =
+      Set.fromList
+        [ j
+        | n <- ns
+        , c <- Map.findWithDefault [] n cm
+        , j <- case Map.lookup c nameToScc of
+                 Just j0 -> [j0]
+                 Nothing -> []
+        , j /= i
+        ]
+
+-- | Hash the listed SCC ids bottom-up. Every external dependency must
+-- already be sealed in the base environment. Each iteration pops one SCC
+-- off the queue, seals its members (forcing every hash with 'seq'), and
+-- releases dependents whose last pending dependency just resolved; each
+-- SCC is enqueued at most once, so the fold always terminates with no
+-- laziness knot. See Note [SCC hashing].
+hashSccSet :: Map.Map String Decl
+           -> Map.Map String [String]
+           -> Map.Map Int [String]
+           -> Map.Map Int (Set.Set Int)
+           -> Map.Map String HSem
+           -> [Int]
+           -> Map.Map String HSem
+hashSccSet dm cm members deps base ids =
+  let wanted = Set.fromList ids
+      depOf i = Set.intersection (Map.findWithDefault Set.empty i deps) wanted
+      indeg0 = Map.fromList [(i, Set.size (depOf i)) | i <- Set.toList wanted]
+      dependents = Map.fromListWith (++)
+        [(j, [i]) | i <- Set.toList wanted, j <- Set.toList (depOf i)]
+      queue0 = Seq.fromList
+        (sort [i | i <- Set.toList wanted, Map.findWithDefault 0 i indeg0 == 0])
+      go acc indeg queue = case Seq.viewl queue of
+        Seq.EmptyL -> acc
+        (i Seq.:< rest) ->
+          let ns = Map.findWithDefault [] i members
+              midx = Map.fromList (zip ns ([0 ..] :: [Int]))
+              acc' = foldl' (insertDecl midx) acc ns
+              released = Map.findWithDefault [] i dependents
+              (queue', indeg') = foldl' release (rest, indeg) released
+          in go acc' indeg' queue'
+      insertDecl midx acc n =
+        case Map.lookup n dm of
+          Nothing -> acc
+          Just d ->
+            let h = hashDeclSem midx acc d (Map.findWithDefault [] n cm)
+            in h `seq` Map.insert n h acc
+      release (q, ig) k =
+        let v = Map.findWithDefault 0 k ig - 1
+        in (if v == 0 then q Seq.|> k else q, Map.insert k v ig)
+  in go base indeg0 queue0
+
+-- | Transitive reverse closure over the condensation: the SCC holding
+-- @name@ plus every SCC that (transitively) depends on it. Strict
+-- 'Data.Sequence' worklist, each SCC visited once.
+-- See Note [Cone recomputation].
+callerConeSccs :: Map.Map Int [Int] -> Map.Map String Int -> String -> [Int]
+callerConeSccs dependents nameToScc name =
+  case Map.lookup name nameToScc of
+    Nothing -> []
+    Just root -> go (Seq.singleton root) (Set.singleton root)
+      where
+        go queue seen = case Seq.viewl queue of
+          Seq.EmptyL -> Set.toList seen
+          (i Seq.:< rest) ->
+            let fresh = filter (`Set.notMember` seen)
+                  (Map.findWithDefault [] i dependents)
+                seen' = foldl' (flip Set.insert) seen fresh
+                queue' = rest Seq.>< Seq.fromList fresh
+            in go queue' seen'
+
+-- | Build and seal a world: compute every 'HSig' and 'HSem' up front,
+-- bottom-up over the condensation DAG. See Note [SCC hashing].
 buildWorld :: [Decl] -> [(String, String)] -> [(String, (Int, Assoc))] -> World
 buildWorld decls calls fixities =
   let dm = Map.fromList [(declName d, d) | d <- decls]
       cm = Map.fromListWith (++) [(a, [b]) | (a, b) <- calls]
       fm = Map.fromList fixities
       sigs = Map.map (hashHSig fm) dm
-      -- Lazily tied knot: a caller's @H_sem@ embeds callees' @H_sem@s.
-      -- This must be 'Data.Map.Lazy.map' (values stay thunks); the strict
-      -- 'Map.map' would force the knot during construction and diverge.
-      sems = LMap.map (hashHSem dm cm sems) dm
+      (members, deps, _, _) = condensation dm cm
+      sems = hashSccSet dm cm members deps Map.empty (Map.keys members)
   in World dm cm fm sigs sems 0
 
 lookupDecl :: World -> String -> Maybe Decl
@@ -170,18 +420,19 @@ lookupDecl w n = Map.lookup n (wDecls w)
 -- | @H_sig@: signature text + kind\/forall elaboration flag + fixity of
 -- the binder + header flag. A fixity-only edit changes @H_sig@ without
 -- touching bodies, so Wave 2 re-checks exactly the operator's use cone.
+-- See Note [SHA-256 OS crypto].
 hashHSig :: FixityEnv -> Decl -> HSig
-hashHSig fx d = HSig h
+hashHSig fx d = HSig (sha256String payload)
   where
-    sigT = maybe "" id (declSig d)
+    sigT = fromMaybe "" (declSig d)
     fixT = case (declFixity d, Map.lookup (declName d) fx) of
              (Just (p, a), _) -> show p ++ show a
              (Nothing, Just (p, a)) -> show p ++ show a
              (Nothing, Nothing) -> ""
-    h = hashStr ("SIG\0" ++ declName d ++ "\0" ++ sigT
-                 ++ "\0" ++ show (declKindElab d)
-                 ++ "\0" ++ fixT
-                 ++ "\0" ++ show (declIsHeader d))
+    payload = "SIG\0" ++ declName d ++ "\0" ++ sigT
+              ++ "\0" ++ show (declKindElab d)
+              ++ "\0" ++ fixT
+              ++ "\0" ++ show (declIsHeader d)
 
 -- | Normalize a body: strip line and nested block comments and collapse
 -- whitespace, so comment-only edits are @H_sem@-equal.
@@ -201,22 +452,69 @@ normBody = unwords . words . stripComments
     dropBlock n ('-' : '}' : cs) = dropBlock (n - 1) cs
     dropBlock n (_ : cs) = dropBlock n cs
 
--- | @H_sem@: normalized body combined with the sorted @H_sem@s of direct
--- callees (transitive Merkle embedding).
+-- | Hash one declaration against its SCC-local member index and an
+-- environment of already-sealed external hashes. Callees in the same SCC
+-- hash as @SelfRef \<localIndex\>@ (canonical De Bruijn position, so
+-- recursion never forces another hash); external callees hash as
+-- @ExtRef \<callee HSem hex\>@; unknown names hash as @Missing@.
+-- Reference strings are sorted, so the result never depends on the order
+-- of the input call edges. See Note [SCC hashing].
+hashDeclSem :: Map.Map String Int
+            -> Map.Map String HSem
+            -> Decl
+            -> [String]
+            -> HSem
+hashDeclSem memberIdx extSem d callees = HSem (sha256String payload)
+  where
+    refOf c = case Map.lookup c memberIdx of
+      Just i -> "SelfRef:" ++ show i
+      Nothing -> case Map.lookup c extSem of
+        Just h -> "ExtRef:" ++ hsemHex h
+        Nothing -> "Missing:" ++ c
+    refs = sort (map refOf callees)
+    payload = "SEM\0" ++ normBody (declBody d) ++ "\0" ++ unwords refs
+
+-- | @H_sem@ for one declaration treated as a singleton SCC: its own name
+-- maps to @SelfRef 0@ and every other callee resolves through the supplied
+-- environment. Total on every input; never diverges. See Note [SCC hashing].
 hashHSem :: Map.Map String Decl -> Map.Map String [String]
          -> Map.Map String HSem -> Decl -> HSem
-hashHSem _dm cm sems d = HSem h
+hashHSem _dm cm sems d =
+  hashDeclSem (Map.singleton (declName d) 0) sems d callees
   where
-    callees = sort (Map.findWithDefault [] (declName d) cm)
-    ch = foldl' hashCombine fnvOffset
-           [s | c <- callees, HSem s <- maybe [] (: []) (Map.lookup c sems)]
-    h = hashCombine (hashStr ("SEM\0" ++ normBody (declBody d))) ch
+    callees = Map.findWithDefault [] (declName d) cm
 
 hsSigOf :: World -> String -> Maybe HSig
 hsSigOf w n = Map.lookup n (wSigEnv w)
 
 hsSemOf :: World -> String -> Maybe HSem
 hsSemOf w n = Map.lookup n (wSemEnv w)
+
+-- | Recompute one declaration's hashes for a comment-equality probe,
+-- using the declaration's true SCC member map so the probe agrees with
+-- the sealed environment. Comparison only; edits go through
+-- 'recomputeCone'. See Note [SCC hashing].
+recheckOne :: World -> Decl -> (HSig, HSem)
+recheckOne w d =
+  let sig = hashHSig (wFixities w) d
+      cm = wCalls w
+      (members, _, _, nameToScc) = condensation (wDecls w) cm
+      midx = case Map.lookup (declName d) nameToScc of
+        Nothing -> Map.singleton (declName d) 0
+        Just i -> Map.fromList (zip (Map.findWithDefault [declName d] i members) ([0 ..] :: [Int]))
+      sem = hashDeclSem midx (wSemEnv w) d (Map.findWithDefault [] (declName d) cm)
+  in (sig, sem)
+
+-- | Reseal the edited declaration's whole 'DeclSCC' plus the transitive
+-- caller cone bottom-up, so every stored 'HSem' stays consistent. The base
+-- environment already seals every unaffected SCC.
+-- See Note [Cone recomputation].
+recomputeCone :: World -> Map.Map String Decl -> String -> Map.Map String HSem
+recomputeCone w dm name =
+  let cm = wCalls w
+      (members, deps, dependents, nameToScc) = condensation dm cm
+      affected = callerConeSccs dependents nameToScc name
+  in hashSccSet dm cm members deps (wSemEnv w) affected
 
 -- ------------------------------------------------------------ cut-points
 
@@ -236,31 +534,27 @@ data EditEffect = EditEffect
   , eeSemEqual :: !Bool
   } deriving (Eq, Show)
 
--- | Recompute one declaration's hashes after a body change.
-recheckOne :: World -> Decl -> (HSig, HSem)
-recheckOne w d =
-  let sig = hashHSig (wFixities w) d
-      sem = hashHSem (wDecls w) (wCalls w) (wSemEnv w) d
-  in (sig, sem)
-
 -- | Body-only edit behind a signature: re-check only the edited @DeclSCC@
--- when @H_sig@ is unchanged; @0@ caller re-typechecks. Returns the new
--- world and the effect.
+-- when @H_sig@ is unchanged; @0@ caller re-typechecks. The edited SCC
+-- plus its transitive caller cone reseal bottom-up, then the new world
+-- and the effect are returned. See Note [Cone recomputation].
 applyBodyEdit :: World -> String -> String -> (World, EditEffect)
 applyBodyEdit w name newBody =
   case Map.lookup name (wDecls w) of
     Nothing -> (w, EditEffect [] [] True)
     Just d ->
       let d' = d { declBody = newBody }
-          (sig', sem') = recheckOne w d'
+          dm' = Map.insert name d' (wDecls w)
+          sig' = hashHSig (wFixities w) d'
+          sems' = recomputeCone w dm' name
           sigSame = Map.lookup name (wSigEnv w) == Just sig'
-          semSame = Map.lookup name (wSemEnv w) == Just sem'
-          cone = Set.toList (Set.insert name (Set.fromList (inferredCone w name)))
-          re = if sigSame && isCutPoint d then [name] else cone
+          semSame = Map.lookup name (wSemEnv w) == Map.lookup name sems'
+          cone = Set.toList (Set.insert name (Set.fromList (conesFrom w [name])))
+          re = if sigSame && isCutPoint d then [name] else sort cone
           sigCh = if sigSame then [] else [name]
-          w' = w { wDecls = Map.insert name d' (wDecls w)
+          w' = w { wDecls = dm'
                  , wSigEnv = Map.insert name sig' (wSigEnv w)
-                 , wSemEnv = Map.insert name sem' (wSemEnv w)
+                 , wSemEnv = sems'
                  , wEpoch = wEpoch w + 1
                  }
       in (w', EditEffect re sigCh semSame)
@@ -286,14 +580,16 @@ applyFixityEdit :: World -> String -> (Int, Assoc) -> (World, EditEffect)
 applyFixityEdit w op fx =
   let w' = w { wFixities = Map.insert op fx (wFixities w)
              , wEpoch = wEpoch w + 1 }
+      fx' = wFixities w'
       uses = [n | (n, d) <- Map.toList (wDecls w), op `isInfixOfBody` declBody d]
-      recheckAll = concatMap (\n -> n : inferredCone w n) uses
-      sigs' = Map.mapWithKey
-        (\n d -> if n `elem` uses then hashHSig (wFixities w') d
-                 else Map.findWithDefault (HSig 0) n (wSigEnv w))
-        (wDecls w)
+      useSet = Set.fromList uses
+      cone = conesFrom w' uses
+      resig = Map.fromList
+        [(n, hashHSig fx' d) | (n, d) <- Map.toList (wDecls w), n `Set.member` useSet]
+      sigs' = Map.union resig (wSigEnv w)
       w'' = w' { wSigEnv = sigs' }
-  in (w'', EditEffect (sort (Set.toList (Set.fromList recheckAll))) uses False)
+      re = sort (Set.toList (Set.union useSet (Set.fromList cone)))
+  in (w'', EditEffect re uses False)
   where
     isInfixOfBody o body = any (== o) (words (map sep body))
     sep c
@@ -314,19 +610,30 @@ applyCompleteEdit :: World -> [String] -> (World, EditEffect)
 applyCompleteEdit w names =
   (w { wEpoch = wEpoch w + 1 }, EditEffect (sort names) [] True)
 
+-- | Transitive callers of a set of roots over the full graph, excluding
+-- the roots themselves. The reverse-callee map is built once and walked
+-- with a 'Data.Sequence' worklist: @O(V + E)@. See Note [Cone recomputation].
+conesFrom :: World -> [String] -> [String]
+conesFrom w roots =
+  let rev = Map.fromListWith (++)
+        [(c, [a]) | (a, bs) <- Map.toList (wCalls w), c <- bs]
+      start = Set.fromList roots
+      queue0 = Seq.fromList
+        (concatMap (\r -> Map.findWithDefault [] r rev) roots)
+      go seen queue = case Seq.viewl queue of
+        Seq.EmptyL -> sort (Set.toList (Set.difference seen start))
+        (x Seq.:< xs)
+          | x `Set.member` seen -> go seen xs
+          | otherwise ->
+              go (Set.insert x seen)
+                 (xs Seq.>< Seq.fromList (Map.findWithDefault [] x rev))
+  in go start queue0
+
 -- | Transitive callers over the full graph ('valueGraphFull'): the
 -- inferred-type cone of an unannotated (or partial-signature) binding.
+-- See Note [Cone recomputation].
 inferredCone :: World -> String -> [String]
-inferredCone w name = sort (Set.toList (go Set.empty [name]))
-  where
-    callersOf c = [a | (a, bs) <- Map.toList (wCalls w), c `elem` bs]
-    go _ [] = Set.empty
-    go seen (x : xs)
-      | x `Set.member` seen = go seen xs
-      | otherwise =
-          let seen' = Set.insert x seen
-              callers = callersOf x
-          in Set.union (Set.fromList callers) (go seen' (xs ++ callers))
+inferredCone w name = conesFrom w [name]
 
 -- | Declarations whose queried coherence footprint intersects the
 -- changed @(ClassId, FamTyConId)@ bucket.
@@ -339,7 +646,8 @@ coherenceHit w bucket =
 -- 'Assoc', 'FixityEnv' and 'defaultFixity' are reused from 'GreenCst':
 -- one fixity environment feeds both re-association and @H_sig@.
 
-data InlinePragma = InlineAlways | InlineNever | InlineDefault
+data InlinePragma
+  = InlineAlways | InlineNever | InlineDefault
   deriving (Eq, Show)
 
 -- | Stage A facts (PRD @3.3): synchronous, always available, everything
@@ -370,7 +678,7 @@ data LoweredPerfFacts = LoweredPerfFacts
 -- signature or @inferred@), manifest lambda arity, inline pragma, fixity.
 stageA :: Decl -> Wave2SigFacts
 stageA d = Wave2SigFacts
-  { factType = maybe "inferred" id (declSig d)
+  { factType = fromMaybe "inferred" (declSig d)
   , factArity = manifestArity (declBody d)
   , factInline = InlineDefault
   , factFixity = declFixity d
@@ -396,7 +704,7 @@ upgradeHover d p =
   hoverStageA d
   ++ "  {demand " ++ perfDemand p
   ++ ", tier " ++ show (perfTier p)
-  ++ maybe "" (", refused: " ++) (perfRefusal p) ++ "}"
+  ++ fromMaybe "" (fmap (", refused: " ++) (perfRefusal p)) ++ "}"
 
 -- ------------------------------------------------------------ Wave 1b
 
@@ -408,10 +716,14 @@ data SpliceOutcome
   | SpliceFuelExhausted String
   deriving (Eq, Show)
 
--- | Stage top-level splice groups to fixpoint within a fuel bound.
+-- | Stage top-level splice groups to fixpoint within a fuel bound. Groups
+-- are opaque binder-name lists staged in order (one fuel unit per group);
+-- this stage performs no parsing or evaluation itself, it only schedules
+-- Wave-1 resealing of already-materialized groups.
 stageSplice :: Int -> [[String]] -> SpliceOutcome
 stageSplice fuel groups = go fuel groups []
   where
     go _ [] acc = SpliceDone (reverse acc)
     go 0 (g : _) _ = SpliceFuelExhausted (unwords g)
     go n (g : gs) acc = go (n - 1) gs (unwords g : acc)
+

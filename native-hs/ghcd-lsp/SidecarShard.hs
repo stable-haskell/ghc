@@ -5,6 +5,11 @@
 -- per-SCC shards swapped atomically per epoch: when a @DeclSCC@
 -- recompiles only its shard is rebuilt (a body-only edit keeps @SymId@,
 -- so refs stay valid with zero re-indexing).
+--
+-- Per-file spans are stored as a 'Data.Sequence' sorted by @(start,
+-- end)@ with binary-search stabbing (see Note [Interval stabbing]); each
+-- span carries its precomputed area so cursor resolution is a total
+-- minimum with no partial functions.
 module SidecarShard
   ( FileId
   , SourceSpan (..)
@@ -24,6 +29,8 @@ module SidecarShard
   ) where
 
 import qualified Data.Map.Strict as Map
+import qualified Data.Sequence as Seq
+import Data.Ord (comparing)
 import Data.Word (Word32, Word64)
 
 import IncrementalChecker (DefKey, SymId, Wave2SigFacts)
@@ -58,12 +65,22 @@ data AstNode = AstNode
   , nodeFacts :: !Wave2SigFacts
   } deriving (Eq, Show)
 
+-- | One indexed span: the source span, the cursor target, and the
+-- precomputed area used for innermost selection (see
+-- Note [Interval stabbing]). Not exported: readers go through
+-- 'lookupDef', 'lookupRefs' and 'stabCursor'.
+data SpanEntry = SpanEntry
+  { seSpan :: !SourceSpan
+  , seNode :: !AstNode
+  , seArea :: !Int
+  } deriving (Eq, Show)
+
 -- | Immutable per-SCC shard (PRD @3.3): definition sites, use sites,
 -- per-file interval stab structure, and instantiated types.
 data SidecarShard = SidecarShard
   { shardDefs :: !(Map.Map DefKey [SourceSpan])
   , shardRefs :: !(Map.Map DefKey [RefSite])
-  , shardSpans :: !(Map.Map FileId [(SourceSpan, AstNode)])
+  , shardSpans :: !(Map.Map FileId (Seq.Seq SpanEntry))
   , shardTypes :: !(Map.Map Int (String, Wave2SigFacts))
   } deriving (Eq, Show)
 
@@ -77,10 +94,30 @@ data EpochIndex = EpochIndex
 emptyIndex :: EpochIndex
 emptyIndex = EpochIndex 0 Map.empty
 
+-- Note [Interval stabbing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Per-file spans are stored as a 'Data.Sequence' sorted by @(start,
+-- end)@ ('Seq.sortBy' on 'seSpan' at 'insertShard' time; every entry in
+-- one file shares 'spanFile', so the derived 'SourceSpan' ordering is
+-- effectively @(startLine, startCol, endLine, endCol)@ there).
+-- 'stabCursor' binary-searches the last
+-- span with @start <= point@ ('upperBoundStart', @O(log n)@) and then
+-- scans backwards collecting the covering spans; the scan touches only
+-- cheap tuple comparisons and 'Map'\/'Seq' lookups (no per-candidate
+-- index rescan). Each span carries its precomputed 'seArea' ('spanArea',
+-- the same formula as the legacy scan, so innermost selection is
+-- unchanged), and the innermost hit is the total minimum by area
+-- ('minAreaEntry' with an explicit @[]@ case -- no 'foldr1', no partial
+-- functions, no 'error').
+--
+-- See Note [Interval stabbing] at 'insertShard', 'stabCursor' and
+-- 'SpanEntry'.
+
 -- | Rebuild exactly one symbol's shard and bump the epoch. All other
 -- shards are shared by pointer with the previous epoch. Definition rows
 -- carry def spans plus incoming reference sites; occurrence rows add
 -- token-level cursor spans for use sites of other symbols.
+-- See Note [Interval stabbing].
 insertShard :: EpochIndex -> SymId -> [(SourceSpan, [RefSite], AstNode)]
             -> [(SourceSpan, AstNode)] -> EpochIndex
 insertShard idx sym defRows occRows =
@@ -88,9 +125,10 @@ insertShard idx sym defRows occRows =
         [(nodeSym n, [s]) | (s, _, n) <- defRows]
       refs = Map.fromListWith (++)
         [(nodeSym n, r) | (_, r, n) <- defRows]
-      spans = Map.fromListWith (++)
-        ([(spanFile s, [(s, n)]) | (s, _, n) <- defRows]
-         ++ [(spanFile s, [(s, n)]) | (s, n) <- occRows])
+      perFile = Map.fromListWith (++)
+        ([(spanFile s, [SpanEntry s n (spanArea s)]) | (s, _, n) <- defRows]
+         ++ [(spanFile s, [SpanEntry s n (spanArea s)]) | (s, n) <- occRows])
+      spans = Map.map (Seq.sortBy (comparing seSpan) . Seq.fromList) perFile
       types = Map.fromList
         [(nodeId n, (nodeType n, nodeFacts n)) | (_, _, n) <- defRows]
       shard = SidecarShard defs refs spans types
@@ -107,26 +145,62 @@ lookupRefs idx k =
          | s <- Map.elems (epochShards idx)]
 
 -- | Cursor stab: the innermost node covering @(file, line, col)@, or
--- 'Nothing' outside every span. @O(n)@ in the file's node count; the
--- structure is an interval tree over the same key in production.
+-- 'Nothing' outside every span. The per-file sequence is binary-searched
+-- on its start coordinate; covering candidates resolve by precomputed
+-- area (see Note [Interval stabbing]).
+-- See Note [Interval stabbing].
 stabCursor :: EpochIndex -> FileId -> Int -> Int -> Maybe AstNode
 stabCursor idx f l c =
-  case [n | s <- Map.elems (epochShards idx)
-          , (sp, n) <- Map.findWithDefault [] f (shardSpans s)
-          , coversPoint sp] of
+  case [e | s <- Map.elems (epochShards idx)
+          , e <- coveringBefore
+                  (Map.findWithDefault Seq.empty f (shardSpans s)) (l, c)] of
     [] -> Nothing
-    ns -> Just (innermost ns)
+    (e : es) -> Just (seNode (minAreaEntry e es))
+
+-- | Area of a span: the innermost covering span minimizes this.
+spanArea :: SourceSpan -> Int
+spanArea sp = (spanEndLine sp - spanStartLine sp) * 1000
+              + (spanEndCol sp - spanStartCol sp)
+
+entryStart :: SourceSpan -> (Int, Int)
+entryStart sp = (spanStartLine sp, spanStartCol sp)
+
+coversSpan :: SourceSpan -> (Int, Int) -> Bool
+coversSpan sp p =
+  entryStart sp <= p && p < (spanEndLine sp, spanEndCol sp)
+
+-- | Index of the first entry with @start > point@: entries @[0..k)@
+-- hold every span that can cover the point.
+upperBoundStart :: Seq.Seq SpanEntry -> (Int, Int) -> Int
+upperBoundStart sq p = go 0 (Seq.length sq)
   where
-    coversPoint sp =
-      (spanStartLine sp, spanStartCol sp) <= (l, c)
-      && (l, c) < (spanEndLine sp, spanEndCol sp)
-    area n = case [sp | s <- Map.elems (epochShards idx)
-                      , (sp, m) <- concat (Map.elems (shardSpans s))
-                      , nodeId m == nodeId n] of
-               (sp : _) -> (spanEndLine sp - spanStartLine sp) * 1000
-                             + (spanEndCol sp - spanStartCol sp)
-               [] -> maxBound
-    innermost = foldr1 (\a b -> if area a <= area b then a else b)
+    go lo hi
+      | lo >= hi = lo
+      | otherwise =
+          let mid = (lo + hi) `div` 2
+          in case Seq.lookup mid sq of
+               Just e | entryStart (seSpan e) <= p -> go (mid + 1) hi
+               _ -> go lo mid
+
+-- | Covering spans, innermost-first by construction order: binary-search
+-- the start prefix, then scan it backwards for coverage.
+coveringBefore :: Seq.Seq SpanEntry -> (Int, Int) -> [SpanEntry]
+coveringBefore sq p = go (upperBoundStart sq p - 1) []
+  where
+    go i acc
+      | i < 0 = acc
+      | otherwise = case Seq.lookup i sq of
+          Nothing -> acc
+          Just e
+            | coversSpan (seSpan e) p -> go (i - 1) (e : acc)
+            | otherwise -> go (i - 1) acc
+
+-- | Total minimum by precomputed area.
+minAreaEntry :: SpanEntry -> [SpanEntry] -> SpanEntry
+minAreaEntry best [] = best
+minAreaEntry best (x : xs)
+  | seArea x < seArea best = minAreaEntry x xs
+  | otherwise = minAreaEntry best xs
 
 -- | Drop a symbol's shard (binder removed or renamed) and bump the epoch.
 deleteShard :: EpochIndex -> SymId -> EpochIndex
@@ -136,8 +210,17 @@ deleteShard idx sym =
 epochSize :: EpochIndex -> Int
 epochSize = Map.size . epochShards
 
+-- Note [Zero HIE churn]
+-- ~~~~~~~~~~~~~~~~~~~~~
+-- The index is purely in-memory: 'diskBytes' is always @0@, and no
+-- handler writes @.hie@ files, a @.hiedb@, or any other disk artifact on
+-- any path.
+--
+-- See Note [Zero HIE churn] at 'diskBytes'.
+
 -- | Bytes written to @.hie@\/disk index files on the hot path: always
 -- @0@. The index is purely in-memory; this witness lets the acceptance
 -- check assert S3 structurally instead of by convention.
+-- See Note [Zero HIE churn].
 diskBytes :: EpochIndex -> Word64
 diskBytes _ = 0
