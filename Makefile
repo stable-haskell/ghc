@@ -7008,7 +7008,7 @@ check-clr-driver: ## Build and run the pure-Haskell CLR Phase 3 unified driver, 
 	  -o "$(BUILD_ROOT)/native-cli/bin/clr-driver-check"; \
 	timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/clr-driver-check" +RTS -M384m -RTS
 
-check-mstg-ir: ## Build and run the MSTG 3.0 closed IR, binary/text codec, MstgLint, 6-pass Mstg2Mstg optimizer, and mstg-opt pipe suite (31/31 groups + 186 boot modules)
+check-mstg-ir: ## Build and run the MSTG 3.0 closed IR, binary/text codec, MstgLint, 10-pass Mstg2Mstg optimizer, and mstg-opt pipe suite (42/42 groups + 186 boot modules)
 	@mkdir -p "$(BUILD_ROOT)/native-cli/mstg-pipe-obj" "$(BUILD_ROOT)/native-cli/mstg-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; \
 	timeout -k 10 120 "$(PINNED_GHC)" --make -O1 -Wall -Werror -threaded -rtsopts -hide-all-packages \

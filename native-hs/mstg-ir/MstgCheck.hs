@@ -302,6 +302,270 @@ chargeModule = fixtureModule "Charge" [MBindGroup False [bind]]
     bind =
       closure0 (g "c") (MCon pairC [MLitArg (NumberLit "int" "1"), MLitArg (NumberLit "int" "2")])
 
+-- G1. lambdaLift: llApply k n = let go x = x + k in go n (one captured
+-- local generalized into an explicit parameter at every call site).
+
+llApplyIdent :: MstgIdent
+llApplyIdent = g "llApply"
+
+llModule :: MstgModule
+llModule = fixtureModule "LambdaLift" [MBindGroup False [fun]]
+  where
+    kB = intB "k" 0
+    nB = intB "n" 1
+    goB = intB "go" 2
+    xB = intB "x" 3
+    goRhs =
+      MClosure "reentrant" "current" [binderIdent kB] [xB]
+        (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MVarArg (binderIdent kB)] [intR] Nothing)
+        Nothing
+        Nothing
+    fun =
+      MstgBind
+        (MstgBinder llApplyIdent [intR] (Just False))
+        ( MClosure "reentrant" "current" [] [kB, nB]
+            (MLet False [MstgBind goB goRhs] (MApp (binderIdent goB) [MVarArg (binderIdent nB)]))
+            Nothing
+            Nothing
+        )
+
+-- G2. lambdaLift negative: dead local closure with no call sites stays
+-- put (fail closed, single pass leaves the module identical).
+
+llUnsatIdent :: MstgIdent
+llUnsatIdent = g "llUnsat"
+
+llUnsatModule :: MstgModule
+llUnsatModule = fixtureModule "LambdaLiftUnsat" [MBindGroup False [fun]]
+  where
+    nB = intB "n" 0
+    kB = intB "k" 1
+    xB = intB "x" 2
+    fun =
+      MstgBind
+        (MstgBinder llUnsatIdent [intR] (Just False))
+        ( MClosure "reentrant" "current" [] [nB]
+            (MLet False [MstgBind kB (MClosure "reentrant" "current" [] [xB] (MLit (NumberLit "int" "7")) Nothing Nothing)] (MVar (binderIdent nB)))
+            Nothing
+            Nothing
+        )
+
+-- G3. contify: tail-recursive local loop plus a mutually-recursive
+-- local even/odd pair, all in tail positions.
+
+contLoopIdent :: MstgIdent
+contLoopIdent = g "contLoop"
+
+contModule :: MstgModule
+contModule = fixtureModule "Contify" [MBindGroup False [fun]]
+  where
+    nB = intB "n" 0
+    accB = intB "acc" 1
+    goB = intB "go" 2
+    iB = intB "i" 3
+    aB = intB "a" 4
+    dB = intB "d" 5
+    sB = intB "s" 6
+    scrutB = intB "scrut" 7
+    goRhs =
+      MClosure "reentrant" "current" [] [iB, aB]
+        ( MCase (MVar (binderIdent iB)) scrutB (MPrimAlt intR)
+            [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (MVar (binderIdent aB))
+            , MstgAlt MDefaultAlt []
+                ( MLet False [MstgBind dB (MThunk (MOp (MPrimOp "-#") [MVarArg (binderIdent iB), MLitArg (NumberLit "int" "1")] [intR] Nothing))]
+                    ( MLet False [MstgBind sB (MThunk (MOp (MPrimOp "+#") [MVarArg (binderIdent aB), MLitArg (NumberLit "int" "1")] [intR] Nothing))]
+                        (MApp (binderIdent goB) [MVarArg (binderIdent dB), MVarArg (binderIdent sB)])
+                    )
+                )
+            ]
+        )
+        Nothing
+        Nothing
+    fun =
+      MstgBind
+        (MstgBinder contLoopIdent [intR] (Just False))
+        ( MClosure "reentrant" "current" [] [nB, accB]
+            (MLet True [MstgBind goB goRhs] (MApp (binderIdent goB) [MVarArg (binderIdent nB), MVarArg (binderIdent accB)]))
+            Nothing
+            Nothing
+        )
+
+evodIdent :: MstgIdent
+evodIdent = g "evod"
+
+evodModule :: MstgModule
+evodModule = fixtureModule "ContifyMutual" [MBindGroup False [fun]]
+  where
+    nB = intB "n" 0
+    eB = intB "ev" 1
+    oB = intB "od" 2
+    mB = intB "m" 3
+    dB = intB "d" 4
+    scrutB = intB "scrut" 5
+    mkBody other zeroV =
+      MCase (MVar (binderIdent mB)) scrutB (MPrimAlt intR)
+        [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (MLit (NumberLit "int" zeroV))
+        , MstgAlt MDefaultAlt []
+            ( MLet False [MstgBind dB (MThunk (MOp (MPrimOp "-#") [MVarArg (binderIdent mB), MLitArg (NumberLit "int" "1")] [intR] Nothing))]
+                (MApp other [MVarArg (binderIdent dB)])
+            )
+        ]
+    eRhs = MClosure "reentrant" "current" [] [mB] (mkBody (binderIdent oB) "1") Nothing Nothing
+    oRhs = MClosure "reentrant" "current" [] [mB] (mkBody (binderIdent eB) "0") Nothing Nothing
+    fun =
+      MstgBind
+        (MstgBinder evodIdent [intR] (Just False))
+        ( MClosure "reentrant" "current" [] [nB]
+            (MLet True [MstgBind eB eRhs, MstgBind oB oRhs] (MApp (binderIdent eB) [MVarArg (binderIdent nB)]))
+            Nothing
+            Nothing
+        )
+
+-- G4. contify negative: a saturated call in scrutinee (non-tail)
+-- position is not a join point and stays a heap-allocated let.
+
+contNonTailIdent :: MstgIdent
+contNonTailIdent = g "contNonTail"
+
+contNonTailModule :: MstgModule
+contNonTailModule = fixtureModule "ContifyNonTail" [MBindGroup False [fun]]
+  where
+    fB = intB "f" 0
+    xB = intB "x" 1
+    scrutB = intB "scrut" 2
+    fRhs =
+      MClosure "reentrant" "current" [] [xB]
+        (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MLitArg (NumberLit "int" "1")] [intR] Nothing)
+        Nothing
+        Nothing
+    fun =
+      closure0 contNonTailIdent
+        ( MLet False [MstgBind fB fRhs]
+            ( MCase (MApp (binderIdent fB) [MLitArg (NumberLit "int" "3")]) scrutB (MPrimAlt intR)
+                [ MstgAlt (MLitAlt (NumberLit "int" "4")) [] (MLit (NumberLit "int" "10"))
+                , MstgAlt MDefaultAlt [] (MLit (NumberLit "int" "20"))
+                ]
+            )
+        )
+
+-- G5. strict-fusion R1: finite constructor producer consumed once by a
+-- strict case scrutinee inlines at the use site.
+
+fusedIdent :: MstgIdent
+fusedIdent = g "fused"
+
+fusR1Module :: MstgModule
+fusR1Module = fixtureModule "FusionProd" [MBindGroup False [bind]]
+  where
+    pB = liftedB "p" 0
+    aB = liftedB "a" 1
+    bB = liftedB "b" 2
+    scrutB = liftedB "scrut" 3
+    bind =
+      closure0 fusedIdent
+        ( MLet False [MstgBind pB (MThunk (MCon pairC [MLitArg (NumberLit "int" "3"), MLitArg (NumberLit "int" "4")]))]
+            ( MCase (MVar (binderIdent pB)) scrutB (MAlgAlt pairT)
+                [MstgAlt (MDataAlt pairC) [aB, bB] (MOp (MPrimOp "+#") [MVarArg (binderIdent aB), MVarArg (binderIdent bB)] [intR] Nothing)]
+            )
+        )
+
+-- G6. strict-fusion R2: a single-use finite seed sunk into the unique
+-- consuming case branch.
+
+sunkIdent :: MstgIdent
+sunkIdent = g "sunk"
+
+fusR2Module :: MstgModule
+fusR2Module = fixtureModule "FusionSink" [MBindGroup False [fun]]
+  where
+    cB = liftedB "c" 0
+    sB = intB "s" 1
+    scrutB = liftedB "scrut" 2
+    yB = liftedB "y" 3
+    ysB = liftedB "ys" 4
+    fun =
+      MstgBind
+        (MstgBinder sunkIdent [liftedR] (Just False))
+        ( MClosure "reentrant" "current" [] [cB]
+            ( MLet False [MstgBind sB (MThunk (MLit (NumberLit "int" "0")))]
+                ( MCase (MVar (binderIdent cB)) scrutB (MAlgAlt listT)
+                    [ MstgAlt (MDataAlt nilC) [] (MVar (binderIdent sB))
+                    , MstgAlt (MDataAlt consC) [yB, ysB] (MVar (binderIdent yB))
+                    ]
+                )
+            )
+            Nothing
+            Nothing
+        )
+
+-- G8. general-worker-tier: a total scalar worker plus a total
+-- mutually-recursive scalar pair, all calls saturated.
+
+add1Ident, workerMainIdent :: MstgIdent
+add1Ident = g "add1"
+workerMainIdent = g "workerMain"
+
+workerModule :: MstgModule
+workerModule = fixtureModule "WorkerTier" [MBindGroup False [addBind], MBindGroup False [mainBind]]
+  where
+    xB = intB "x" 0
+    addBind = intFun1 add1Ident xB (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MLitArg (NumberLit "int" "1")] [intR] Nothing)
+    mainBind = closure0 workerMainIdent (MApp add1Ident [MLitArg (NumberLit "int" "41")])
+
+evTIdent, odTIdent, workerMutMainIdent :: MstgIdent
+evTIdent = g "evT"
+odTIdent = g "odT"
+workerMutMainIdent = g "workerMutMain"
+
+workerMutModule :: MstgModule
+workerMutModule = fixtureModule "WorkerTierMutual" [MBindGroup True [evBind, odBind, mainBind]]
+  where
+    nB = intB "n" 0
+    dB = intB "d" 1
+    scrutB = intB "scrut" 2
+    mkBody other zeroV =
+      MCase (MVar (binderIdent nB)) scrutB (MPrimAlt intR)
+        [ MstgAlt (MLitAlt (NumberLit "int" "0")) [] (MLit (NumberLit "int" zeroV))
+        , MstgAlt MDefaultAlt []
+            ( MLet False [MstgBind dB (MThunk (MOp (MPrimOp "-#") [MVarArg (binderIdent nB), MLitArg (NumberLit "int" "1")] [intR] Nothing))]
+                (MApp other [MVarArg (binderIdent dB)])
+            )
+        ]
+    evBind = intFun1 evTIdent nB (mkBody odTIdent "1")
+    odBind = intFun1 odTIdent nB (mkBody evTIdent "0")
+    mainBind = closure0 workerMutMainIdent (MApp evTIdent [MLitArg (NumberLit "int" "10")])
+
+-- G9. general-worker-tier negatives: a foreign-calling worker (not
+-- total) and a bare non-call reference (not saturated) stay 'MApp'.
+
+fgnWIdent, fgnMainIdent :: MstgIdent
+fgnWIdent = g "fgnW"
+fgnMainIdent = g "fgnMain"
+
+workerForeignModule :: MstgModule
+workerForeignModule = fixtureModule "WorkerTierForeign" [MBindGroup False [fgnBind], MBindGroup False [mainBind]]
+  where
+    xB = liftedB "x" 0
+    fgnBind =
+      MstgBind
+        (MstgBinder fgnWIdent [liftedR] (Just False))
+        ( MClosure "reentrant" "current" [] [xB]
+            (MOp (MForeignStatic "ccall" "safe" "lbl" True) [MVarArg (binderIdent xB)] [liftedR] Nothing)
+            Nothing
+            Nothing
+        )
+    mainBind = closure0 fgnMainIdent (MApp fgnWIdent [MLitArg (NumberLit "int" "41")])
+
+unsatMainIdent :: MstgIdent
+unsatMainIdent = g "unsatMain"
+
+workerUnsatModule :: MstgModule
+workerUnsatModule = fixtureModule "WorkerTierUnsat" [MBindGroup False [addBind], MBindGroup False [mainBind]]
+  where
+    xB = intB "x" 0
+    addBind = intFun1 add1Ident xB (MOp (MPrimOp "+#") [MVarArg (binderIdent xB), MLitArg (NumberLit "int" "1")] [intR] Nothing)
+    mainBind = closure0 unsatMainIdent (MVar add1Ident)
+
 -- allNodesModule: exercises every AST constructor (codecs + lint + lowering).
 
 allNodesModule :: MstgModule
@@ -705,11 +969,25 @@ main = do
   okE7 <- runCheck "wideUnboxed 9 fields" (evalModule wideUnboxedModule (g "wide") [] == Right (VCon wideConIdent (map VInt ([1 .. 9] :: [Integer]))))
   -- F. Pipe chain on synthetic fib module.
   okF <- pipeChainTest mstgOptBin bootList fibModule
+  -- G. General Mstg2Mstg passes (Track H slice 3): positive rewrites,
+  -- fail-closed negatives, lint invariance, and eval equivalence.
+  okG1 <- checkLambdaLift
+  okG2 <- checkLambdaLiftNegative
+  okG3 <- checkContify
+  okG4 <- checkContifyNegative
+  okG5 <- checkFusionProd
+  okG6 <- checkFusionSink
+  okG7 <- checkFusionNegative
+  okG8 <- checkWorkerTier
+  okG9 <- checkWorkerTierNegatives
+  okG10 <- checkGeneralEquiv
+  okG11 <- checkGeneralLint
   let allOk =
         [ okA1, okA2, okA3, okA4, okA5, okA6, okB
         , okC1, okC2, okC3, okC4, okC5, okC6, okC7
         , okD1, okD2, okD3, okD4, okD5, okD6, okD7, okD8, okD9
         , okE1, okE2, okE3, okE4, okE5, okE6, okE7, okF
+        , okG1, okG2, okG3, okG4, okG5, okG6, okG7, okG8, okG9, okG10, okG11
         ]
   putStrLn (show (length (filter id allOk)) ++ "/" ++ show (length allOk) ++ " check groups green")
   if and allOk then exitSuccess else exitFailure
@@ -819,4 +1097,185 @@ checkDiamond passes = do
 
 hasMessage :: String -> [LintError] -> Bool
 hasMessage sub = any (\err -> sub `isInfixOf` lintMessage err || sub `isInfixOf` lintScope err)
+
+-- G. General-pass helpers and checks.
+
+-- | Run one pass under lint; @Left@ carries the first error.
+applySingle :: MstgToDo -> MstgModule -> Either String MstgModule
+applySingle pass mm = case runMstgPipeline (defaultOptEnv (targetProfileFor (mstgTarget mm))) [pass] mm of
+  Left errs -> Left (show (take 1 errs))
+  Right m2 -> Right m2
+
+-- | Top-level binding count.
+topBindCount :: MstgModule -> Int
+topBindCount mm = sum [length binds | MBindGroup _ binds <- mstgItems mm]
+
+-- | Every expression in the module (top-level bodies and nested).
+allExprs :: MstgModule -> [MstgExpr]
+allExprs mm = concatMap itemExprs (mstgItems mm)
+  where
+    itemExprs (MBindGroup _ binds) = concatMap bindExprs binds
+    itemExprs (MStringItem _ _) = []
+    bindExprs (MstgBind _ rhs) = rhsExprs rhs
+    rhsExprs rhs = case rhs of
+      MClosure _ _ _ _ body _ _ -> body : nestedExprs body
+      MThunk body -> body : nestedExprs body
+      MSingleEntry body -> body : nestedExprs body
+      _ -> []
+    nestedExprs expr = case expr of
+      MCase scrut _ _ alts -> nestedExprs scrut ++ concatMap (\(MstgAlt _ _ rhs) -> rhs : nestedExprs rhs) alts
+      MLet _ binds body -> concatMap bindExprs binds ++ [body] ++ nestedExprs body
+      MLetNoEscape _ binds body -> concatMap bindExprs binds ++ [body] ++ nestedExprs body
+      MTick _ body -> nestedExprs body
+      MSpeculativeEval _ fast fallback -> nestedExprs fast ++ nestedExprs fallback
+      MTmcLoop _ _ nil _ _ _ -> nestedExprs nil
+      MSimdCountedLoop _ _ _ body -> nestedExprs body
+      MChargeBytes _ body -> nestedExprs body
+      _ -> []
+
+hasNoEscapeMod :: MstgModule -> Bool
+hasNoEscapeMod mm = any isNoEscape (allExprs mm)
+  where
+    isNoEscape (MLetNoEscape _ _ _) = True
+    isNoEscape _ = False
+
+hasDirectCallMod :: MstgModule -> Bool
+hasDirectCallMod mm = any isDirect (allExprs mm)
+  where
+    isDirect (MDirectCall _ _ _) = True
+    isDirect _ = False
+
+-- | Count 'MLet' nodes anywhere (join points use 'MLetNoEscape').
+countMLet :: MstgModule -> Int
+countMLet mm = length [() | MLet _ _ _ <- allExprs mm]
+
+checkLambdaLift :: Check
+checkLambdaLift = do
+  lifted <- expectRight "lambdaLift runs" (applySingle passLambdaLift llModule)
+  case lifted of
+    Nothing -> return False
+    Just m2 -> do
+      okLint <- runCheck "lambdaLift lints clean" (lintModule m2 == Right ())
+      okHoist <- runCheck "lambdaLift hoists one worker" (topBindCount m2 == topBindCount llModule + 1)
+      okNoLet <- runCheck "lambdaLift drops the local let" (countMLet m2 == 0)
+      okEval <- runCheck "lambdaLift llApply 3 4 == 7" (evalModule m2 llApplyIdent [VInt 3, VInt 4] == Right (VInt 7))
+      return (okLint && okHoist && okNoLet && okEval)
+
+checkLambdaLiftNegative :: Check
+checkLambdaLiftNegative = do
+  lifted <- expectRight "lambdaLiftNegative runs" (applySingle passLambdaLift llUnsatModule)
+  case lifted of
+    Nothing -> return False
+    Just m2 -> do
+      okSame <- runCheck "lambdaLiftNegative unchanged" (m2 == llUnsatModule)
+      okLint <- runCheck "lambdaLiftNegative lints clean" (lintModule m2 == Right ())
+      return (okSame && okLint)
+
+checkContify :: Check
+checkContify = do
+  looped <- expectRight "contify runs" (applySingle passContify contModule)
+  mutual <- expectRight "contify mutual runs" (applySingle passContify evodModule)
+  case (looped, mutual) of
+    (Just m2, Just m3) -> do
+      okLint <- runCheck "contify lints clean" (lintModule m2 == Right () && lintModule m3 == Right ())
+      okJoin <- runCheck "contify marks join points" (hasNoEscapeMod m2 && hasNoEscapeMod m3)
+      okEval <- runCheck "contify contLoop 5 0 == 5" (evalModule m2 contLoopIdent [VInt 5, VInt 0] == Right (VInt 5))
+      okMutual <- runCheck "contify evod 10 == 1" (evalModule m3 evodIdent [VInt 10] == Right (VInt 1))
+      return (okLint && okJoin && okEval && okMutual)
+    _ -> return False
+
+checkContifyNegative :: Check
+checkContifyNegative = do
+  m2 <- expectRight "contifyNegative runs" (applySingle passContify contNonTailModule)
+  case m2 of
+    Nothing -> return False
+    Just m2b -> do
+      okSame <- runCheck "contifyNegative unchanged" (m2b == contNonTailModule)
+      okLint <- runCheck "contifyNegative lints clean" (lintModule m2b == Right ())
+      okEval <- runCheck "contifyNegative evaluates to 10" (evalModule m2b contNonTailIdent [] == Right (VInt 10))
+      return (okSame && okLint && okEval)
+
+checkFusionProd :: Check
+checkFusionProd = do
+  m2 <- expectRight "fusionProd runs" (applySingle passStrictFusion fusR1Module)
+  case m2 of
+    Nothing -> return False
+    Just m2b -> do
+      okLint <- runCheck "fusionProd lints clean" (lintModule m2b == Right ())
+      okInline <- runCheck "fusionProd inlines the producer" (countMLet m2b == 0)
+      okEval <- runCheck "fusionProd evaluates to 7" (evalModule m2b fusedIdent [] == Right (VInt 7))
+      return (okLint && okInline && okEval)
+
+checkFusionSink :: Check
+checkFusionSink = do
+  m2 <- expectRight "fusionSink runs" (applySingle passStrictFusion fusR2Module)
+  case m2 of
+    Nothing -> return False
+    Just m2b -> do
+      okLint <- runCheck "fusionSink lints clean" (lintModule m2b == Right ())
+      okSink <- runCheck "fusionSink pushes the seed into one branch" (countMLet m2b == 1)
+      okNil <- runCheck "fusionSink [] == 0" (evalModule m2b sunkIdent [testList []] == Right (VInt 0))
+      okCons <- runCheck "fusionSink [5] == 5" (evalModule m2b sunkIdent [testList [5]] == Right (VInt 5))
+      return (okLint && okSink && okNil && okCons)
+
+checkFusionNegative :: Check
+checkFusionNegative = do
+  m2 <- expectRight "fusionNegative runs" (applySingle passStrictFusion diamondModule)
+  case m2 of
+    Nothing -> return False
+    Just m2b -> do
+      okSame <- runCheck "fusionNegative unchanged on shared thunk" (m2b == diamondModule)
+      okLint <- runCheck "fusionNegative lints clean" (lintModule m2b == Right ())
+      return (okSame && okLint)
+
+checkWorkerTier :: Check
+checkWorkerTier = do
+  single <- expectRight "workerTier runs" (applySingle passGeneralWorkerTier workerModule)
+  mutual <- expectRight "workerTier mutual runs" (applySingle passGeneralWorkerTier workerMutModule)
+  case (single, mutual) of
+    (Just m2, Just m3) -> do
+      okLint <- runCheck "workerTier lints clean" (lintModule m2 == Right () && lintModule m3 == Right ())
+      okMark <- runCheck "workerTier marks direct workers" (hasDirectCallMod m2 && hasDirectCallMod m3)
+      okLanes <- runCheck "workerTier carries scalar result lanes" (directLanesOk m2 && directLanesOk m3)
+      okEval <- runCheck "workerTier workerMain == 42" (evalModule m2 workerMainIdent [] == Right (VInt 42))
+      okMutual <- runCheck "workerTier workerMutMain == 1" (evalModule m3 workerMutMainIdent [] == Right (VInt 1))
+      return (okLint && okMark && okLanes && okEval && okMutual)
+    _ -> return False
+  where
+    directLanesOk mm = all (== [intR]) [reps | MDirectCall _ _ reps <- allExprs mm]
+
+checkWorkerTierNegatives :: Check
+checkWorkerTierNegatives = do
+  foreigned <- expectRight "workerTierForeign runs" (applySingle passGeneralWorkerTier workerForeignModule)
+  unsat <- expectRight "workerTierUnsat runs" (applySingle passGeneralWorkerTier workerUnsatModule)
+  mapped <- expectRight "workerTier lifted runs" (applySingle passGeneralWorkerTier mapIncModule)
+  case (foreigned, unsat, mapped) of
+    (Just m2, Just m3, Just m4) -> do
+      okForeign <- runCheck "workerTierForeign unchanged" (m2 == workerForeignModule)
+      okUnsat <- runCheck "workerTierUnsat unchanged" (m3 == workerUnsatModule)
+      okLifted <- runCheck "workerTier leaves lifted workers alone" (not (hasDirectCallMod m4))
+      okLint <- runCheck "workerTierNegatives lint clean" (lintModule m2 == Right () && lintModule m3 == Right ())
+      return (okForeign && okUnsat && okLifted && okLint)
+    _ -> return False
+
+checkGeneralEquiv :: Check
+checkGeneralEquiv = do
+  let passes = defaultPipeline
+  ok1 <- checkEquiv "genLambdaLift" llModule llApplyIdent [VInt 3, VInt 4] passes
+  ok2 <- checkEquiv "genContify" contModule contLoopIdent [VInt 5, VInt 0] passes
+  ok3 <- checkEquiv "genContifyMutual" evodModule evodIdent [VInt 10] passes
+  ok4 <- checkEquiv "genFusionProd" fusR1Module fusedIdent [] passes
+  ok5 <- checkEquiv "genFusionSink" fusR2Module sunkIdent [testList [5]] passes
+  ok6 <- checkEquiv "genWorker" workerModule workerMainIdent [] passes
+  ok7 <- checkEquiv "genWorkerMutual" workerMutModule workerMutMainIdent [] passes
+  return (ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7)
+
+checkGeneralLint :: Check
+checkGeneralLint = runCheck "general fixtures lint clean" (all (== Right ()) (map lintModule fixtures))
+  where
+    fixtures =
+      [ llModule, llUnsatModule, contModule, evodModule, contNonTailModule
+      , fusR1Module, fusR2Module, workerModule, workerMutModule
+      , workerForeignModule, workerUnsatModule
+      ]
 

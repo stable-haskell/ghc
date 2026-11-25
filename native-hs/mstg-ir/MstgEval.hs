@@ -8,7 +8,7 @@
 -- 'MMakeHaskellWeak', foreign calls) fail closed with a structured error.
 --
 -- @MstgCheck@ proves semantic equivalence (@eval raw == eval (opt raw)@)
--- across 0, 1 and all 6 passes through this evaluator.
+-- across 0, 1 and all 10 passes through this evaluator.
 module MstgEval
   ( EvalValue (..)
   , EvalError (..)

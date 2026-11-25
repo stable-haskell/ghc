@@ -95,6 +95,10 @@ knownPasses =
   , ("virtual-con", passVirtualCon)
   , ("tmc", passTmc)
   , ("worker-tier", passWorkerTier)
+  , ("lambda-lift", passLambdaLift)
+  , ("contify", passContify)
+  , ("strict-fusion", passStrictFusion)
+  , ("general-worker-tier", passGeneralWorkerTier)
   , ("charge-coalesce", passChargeCoalesce)
   ]
 

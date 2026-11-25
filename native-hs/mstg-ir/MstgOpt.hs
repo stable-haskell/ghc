@@ -3,15 +3,21 @@
 -- optimizer: @[MstgToDo]@ pass pipelines with an @installMstgToDos@
 -- plugin hook and pre\/post-pass @-dmstg-lint@ verification.
 --
--- Six semantics-preserving passes: @peephole@ (unboxed constant folding,
+-- Ten semantics-preserving passes: @peephole@ (unboxed constant folding,
 -- case-of-known-constructor, dead pure @Let@ elimination),
 -- @single-entry-selector@ ('AllocSingleEntry' promotion and
 -- 'AllocSelector' shortening), @virtual-con@ (non-escaping local
 -- allocations marked 'RegionVirtualCon' within the target field budget),
--- @tmc@ (right-recursive constructor builders into destination-passing
--- 'MTmcLoop'), @worker-tier@ (self-recursive scalar calls into
--- 'PureRecCall', unboxed constructors into 'UnboxedReturn', heap
--- constructors tagged with the target publication mode), and
+-- @lambda-lift@ (closed\/small-capture local closures hoisted to
+-- top-level workers with explicit parameters), @contify@ (tail-called
+-- local SCCs into 'MLetNoEscape' join points), @strict-fusion@
+-- (single-use finite-producer\/strict-consumer deforestation and
+-- accumulator sinking), @tmc@ (right-recursive constructor builders
+-- into destination-passing 'MTmcLoop'), @worker-tier@
+-- (self-recursive scalar calls into 'PureRecCall', unboxed
+-- constructors into 'UnboxedReturn', heap constructors tagged with
+-- the target publication mode), @general-worker-tier@ (total
+-- scalar\/multi-scalar-unboxed SCCs marked 'MDirectCall'), and
 -- @charge-coalesce@ (recomputed per-RHS 'ChargeBytes' accounting).
 module MstgOpt
   ( MstgToDo (..)
@@ -24,8 +30,12 @@ module MstgOpt
   , passPeephole
   , passSingleEntrySelector
   , passVirtualCon
+  , passLambdaLift
+  , passContify
+  , passStrictFusion
   , passTmc
   , passWorkerTier
+  , passGeneralWorkerTier
   , passChargeCoalesce
   ) where
 
@@ -34,6 +44,31 @@ import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
 import MstgAst
 import MstgLint (LintError (..), lintErrors)
+import MstgOptGeneral
+  ( contify
+  , generalWorkerTier
+  , lambdaLift
+  , strictFusion
+  )
+
+-- General semantic passes (bodies in 'MstgOptGeneral', keyed strictly
+-- on STG\/MSTG shapes, never on symbol names).
+
+-- | 'MstgOptGeneral.lambdaLift' as a pipeline step.
+passLambdaLift :: MstgToDo
+passLambdaLift = MstgPass "lambda-lift" (\_ -> lambdaLift)
+
+-- | 'MstgOptGeneral.contify' as a pipeline step.
+passContify :: MstgToDo
+passContify = MstgPass "contify" (\_ -> contify)
+
+-- | 'MstgOptGeneral.strictFusion' as a pipeline step.
+passStrictFusion :: MstgToDo
+passStrictFusion = MstgPass "strict-fusion" (\_ -> strictFusion)
+
+-- | 'MstgOptGeneral.generalWorkerTier' as a pipeline step.
+passGeneralWorkerTier :: MstgToDo
+passGeneralWorkerTier = MstgPass "general-worker-tier" (\env -> generalWorkerTier (envProfile env))
 
 -- Pipeline plumbing.
 
@@ -87,8 +122,18 @@ defaultPipeline =
   [ passPeephole
   , passSingleEntrySelector
   , passVirtualCon
+  , passLambdaLift
+  , passContify
+  , passStrictFusion
   , passTmc
   , passWorkerTier
+  , passGeneralWorkerTier
+  -- Cleanup sweep: strict-fusion (and worker classification) expose
+  -- fresh case-of-known-constructor and dead-let opportunities; folding
+  -- them before accounting keeps the pipeline at a joint fixpoint
+  -- (without it, a second pipeline run would observe new folds and
+  -- break idempotence).
+  , passPeephole
   , passChargeCoalesce
   ]
 
