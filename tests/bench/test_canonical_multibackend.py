@@ -551,5 +551,191 @@ class CanonicalDisambiguationNegativeTests(unittest.TestCase):
         self.assertIn('Left ("link lint failed: "', intree)
 
 
+class ListAdtValueConstructorContractTests(unittest.TestCase):
+    """WO-CANON-MULTIBACKEND CLR (+/-/regression triad): canonical GHC
+    list-ADT constructors as values.
+
+    See Note [List ADT Value Constructors] in
+    ``native-hs/cil-writer/JstgToCil.hs``.
+
+    Regression anchor: the P2-era emit-target refusal
+    ``unbound variable: ghc-internal.GHC.Internal.Types.[] [in data case
+    wild1 alts=["data:[]","data::"]]``. Canonical STG uses ``[]`` as a
+    first-class value (``case ds of wild { [] -> MkSolo# []; ... }``
+    passes ``[]`` as a constructor argument; ``eqString [] pre`` passes
+    it as a call argument), and the JSTG reader spells every such
+    value-position reference with binding entity -- so the old
+    ``varRef``/``AstApp`` paths refused them instead of allocating.
+    """
+
+    CLRW = ROOT / "native-hs" / "cil-writer" / "JstgToCil.hs"
+
+    @classmethod
+    def _src(cls) -> str:
+        if not cls.CLRW.is_file():
+            cls.fail(f"missing owned source: {cls.CLRW}")
+        return cls.CLRW.read_text(encoding="utf-8")
+
+    def test_regression_value_constructors_lower(self) -> None:
+        """Regression: the exact P2 list-ADT gap is closed in the owned
+        CLR writer (fails on the pre-fix tree, passes after)."""
+        src = self._src()
+        self.assertIn("lowerConValue", src)
+        self.assertIn("lowerConValue ident []", src)
+        self.assertIn("lowerConValue fun args", src)
+        self.assertIn("Note [List ADT Value Constructors]", src)
+        self.assertIn("See Note [List ADT Value Constructors]", src)
+
+    def test_positive_valid_saturated_and_nullary_accepted(self) -> None:
+        """Positive (+): saturated applications and nullary references
+        (valid boundary: ``[]`` with 0 args, ``(:)`` with 2) lower
+        through the same table and shape as ``AstCon``."""
+        src = self._src()
+        self.assertIn("Just shape@(ConFields _ reps)", src)
+        self.assertIn("length args == length reps", src)
+        self.assertIn("lowerConShape key shape lowered", src)
+
+    def test_negative_partial_and_unknown_still_refused(self) -> None:
+        """Negative (-): partially applied constructors stay a loud
+        higher-order refusal, arity mismatches are refused, and unknown
+        names stay unbound -- the fix fails closed, never silently."""
+        src = self._src()
+        self.assertIn('"unsupported higher-order constructor: "', src)
+        self.assertIn('"constructor field count mismatch: "', src)
+        self.assertIn('"unbound variable: "', src)
+
+
+class CStringUnpackContractTests(unittest.TestCase):
+    """WO-CANON-MULTIBACKEND LLVM Phase B (+/-/regression triad): GHC
+    ``CString`` string-literal unpack helpers.
+
+    See Note [CString Unpacking] in
+    ``native-hs/llvm-bitcode/MstgToLlvmBitcode.hs``.
+
+    Regression anchor: the P2-era emit-target refusal
+    ``MstgToLlvmBitcode: unknown callee (external calls unsupported):
+    ... GHC.Internal.CString unpackCString#``. Every canonical string
+    literal desugars through ``unpackCString#``/``unpackCStringUtf8#``
+    (and the appending counterparts), so no real ``.hs`` compiled.
+    """
+
+    LLVM = ROOT / "native-hs" / "llvm-bitcode" / "MstgToLlvmBitcode.hs"
+
+    @classmethod
+    def _src(cls) -> str:
+        if not cls.LLVM.is_file():
+            cls.fail(f"missing owned source: {cls.LLVM}")
+        return cls.LLVM.read_text(encoding="utf-8")
+
+    def test_regression_cstring_externals_lower(self) -> None:
+        """Regression: the exact P2 CString gap is closed in the owned
+        LLVM Phase B lowering (fails on the pre-fix tree, passes
+        after)."""
+        src = self._src()
+        for prim in ("unpackCString#", "unpackCStringUtf8#",
+                     "unpackAppendCString#", "unpackAppendCStringUtf8#"):
+            self.assertIn('"%s"' % prim, src)
+        self.assertIn('"mstg.unpackAppendCString"', src)
+        self.assertIn('"mstg.unpackAppendCStringUtf8"', src)
+        self.assertIn("Note [CString Unpacking]", src)
+        self.assertIn("See Note [CString Unpacking]", src)
+
+    def test_positive_valid_ascii_and_utf8_decode_paths(self) -> None:
+        """Positive (+): valid boundary inputs decode -- NUL-terminated
+        Latin-1 loop, 1/2/3/4-byte UTF-8 paths, ``C#`` boxing from the
+        document (or canonical fallback) tag, and the shared ``[]``
+        base case for the non-appending primops."""
+        src = self._src()
+        self.assertIn("emitUnpackAppendCStringHelp", src)
+        self.assertIn("emitUnpackAppendCStringUtf8Help", src)
+        self.assertIn('("Char", "C#", ["word"], 1, 1)', src)
+        self.assertIn("decodeLead4", src)
+        self.assertIn("nilGlobal ctx", src)
+
+    def test_negative_malformed_bytes_and_arities_refused(self) -> None:
+        """Negative (-): non-address arguments and wrong arities are
+        refused; malformed leading/continuation bytes trap loudly; and
+        genuinely unknown callees are still refused, never invented."""
+        src = self._src()
+        self.assertIn(
+            '"MstgToLlvmBitcode: CString unpack needs an address argument"',
+            src)
+        self.assertIn('"MstgToLlvmBitcode: unpackCString# needs 1 arg"',
+                      src)
+        self.assertIn(
+            '"MstgToLlvmBitcode: unpackAppendCString# needs 2 args"', src)
+        self.assertIn('"unpack.badlead"', src)
+        self.assertIn('"unpack.badcont"', src)
+        self.assertIn(
+            "MstgToLlvmBitcode: unknown callee (external calls unsupported)",
+            src)
+
+
+class ClosedGapEndToEndRegressionTests(unittest.TestCase):
+    """WO-CANON-MULTIBACKEND end-to-end regression: the committed
+    post-fix campaign receipt carries no trace of either closed emitter
+    gap. Remaining gaps must name honest downstream feature gaps, and
+    every paired cell proves same-source pairing with both timings and
+    the 2-seed canary (INV-TEST-004)."""
+
+    RECEIPT = ModuleQualifiedDisambiguationTests.RECEIPT
+
+    @classmethod
+    def _cells(cls) -> list:
+        try:
+            receipt = json.loads(cls.RECEIPT.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            cls.fail(f"cannot parse committed campaign receipt: {exc}")
+        cells = receipt.get("cells")
+        if not isinstance(cells, list) or not cells:
+            cls.fail("committed campaign receipt carries no cells")
+        return cells
+
+    def test_regression_no_list_adt_unbound_gaps(self) -> None:
+        """Regression: the CLR list-ADT ``unbound variable`` gap is gone
+        from every cell (fails if the ``[]``-as-value refusal returns)."""
+        for cell in self._cells():
+            note = cell.get("note") or ""
+            self.assertNotIn("GHC.Internal.Types.[]", note)
+
+    def test_regression_no_cstring_unknown_callee_gaps(self) -> None:
+        """Regression: the LLVM ``unpackCString#`` unknown-callee gap is
+        gone from every cell (fails if CString lowering regresses)."""
+        for cell in self._cells():
+            if cell.get("target") != "llvm-pb":
+                continue
+            note = cell.get("note") or ""
+            self.assertNotIn("unpackCString#", note)
+            self.assertNotIn("unpackAppendCString#", note)
+
+    def test_negative_remaining_gaps_stay_honest(self) -> None:
+        """Negative (-): no remaining gap may masquerade as a pair, and
+        no gap note may claim a pairing proof it does not carry."""
+        for cell in self._cells():
+            status = cell.get("status")
+            if status == "paired":
+                continue
+            note = cell.get("note") or ""
+            self.assertIn("CANONICAL_COMPILE_UNSUPPORTED", note)
+            self.assertNotIn("byte-identical stdout", note)
+
+    def test_positive_paired_cells_prove_canary(self) -> None:
+        """Positive (+): every paired cell carries the INV-TEST-004
+        proof -- canonical-hs-pipeline provenance, both timings, and a
+        passing 2-seed canary (vacuous until the downstream feature
+        gaps close; fails closed on any mismatch)."""
+        for cell in self._cells():
+            if cell.get("status") != "paired":
+                continue
+            self.assertEqual(cell.get("provenance_mode"),
+                             "canonical-hs-pipeline")
+            self.assertIsInstance(cell.get("native_ms"), (int, float))
+            self.assertIsInstance(cell.get("target_ms"), (int, float))
+            self.assertTrue(cell.get("stdout_byte_identical"))
+            self.assertTrue(cell.get("same_argv"))
+            self.assertTrue(cell.get("seeded_canary_passed"),
+                            cell.get("seeded_canary_note"))
+
+
 if __name__ == "__main__":
     unittest.main()

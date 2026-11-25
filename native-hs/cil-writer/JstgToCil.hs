@@ -652,6 +652,7 @@ refusalClass why
   | has "unsupported foreign operation" = "foreign"
   | has "unsupported local function" = "local-function"
   | has "unsupported higher-order global: " = "higher-order"
+  | has "unsupported higher-order constructor: " = "higher-order"
   | has "unsupported poly case" = "poly-case"
   | has "unsupported atomicModify function: " = "higher-order"
   | has "unsupported atomically function: " = "higher-order"
@@ -1328,6 +1329,49 @@ buildTyconMap = foldr insert Map.empty
     insert (Ast.AstTycon tycon entries) acc =
       Map.insert (tyconKey tycon)
         [(tag, conKey con) | (con, tag) <- entries] acc
+
+-- Note [List ADT Value Constructors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Canonical GHC STG uses list-ADT (and other nullary) constructors as
+-- first-class values: @case ds of wild { [] -> MkSolo# []; ... }@ passes
+-- @[]@ as a constructor argument, @eqString [] pre@ passes it as a call
+-- argument, and nullary applications scrutinize them. The JSTG reader
+-- spells every such value-position reference with binding entity in
+-- the value namespace (see @Jstg.Ast.readIdent@: @App.fun@ and @Var@
+-- are always 'BindingEntity'), so they reach 'varRef' and the 'AstApp'
+-- branch of 'lowerExpr' rather than the 'AstCon' branch. The
+-- constructor table itself is complete (the producer records @[]@,
+-- @:@, @True@, @False@, @Nothing@ with their info-table tags), so no
+-- table synthesis is needed here: 'lowerConValue' resolves a
+-- value-position reference through the same table ('conKey', which
+-- drops the binding ordinal exactly like constructor keys do) and
+-- lowers saturated references through 'lowerConShape'. Partially
+-- applied constructors stay a loud refusal (defunctionalized 'Pap'
+-- values never materialize constructor workers), as do unknown names.
+-- See Note [List ADT Value Constructors] at 'varRef' and the 'AstApp'
+-- branch of 'lowerExpr'.
+
+-- | Lower a constructor in value position (See Note [List ADT Value
+-- Constructors]): a saturated constructor-headed application or a
+-- nullary constructor reference allocates through 'lowerConShape'
+-- exactly like 'AstCon'. Partial applications and non-'ConFields'
+-- shapes are refused loudly; unknown names stay 'unbound variable'.
+lowerConValue :: Ast.AstIdent -> [Ast.AstArg] -> Lower (CilType, [CilInstr])
+lowerConValue fun args = do
+  env <- askEnv
+  let key = conKey fun
+  case Map.lookup key (leCons env) of
+    Nothing -> throwL ("unbound variable: " ++ identKey fun)
+    Just shape@(ConFields _ reps)
+      | null args && not (null reps) ->
+          throwL ("unsupported higher-order constructor: " ++ key)
+      | length args == length reps -> do
+          lowered <- mapM lowerArg args
+          case lowerConShape key shape lowered of
+            Left err -> throwL err
+            Right val -> return val
+      | otherwise -> throwL ("constructor field count mismatch: " ++ key)
+    Just _ -> throwL ("unsupported higher-order constructor: " ++ key)
 
 -- -------------------------------------------------------------- reps
 
@@ -2403,7 +2447,10 @@ varRef ident = do
               Just tgt
                 | leLenient env -> emitPap tgt []
                 | otherwise -> throwL ("unsupported higher-order global: " ++ key)
-              Nothing -> throwL ("unbound variable: " ++ key)
+              -- See Note [List ADT Value Constructors]: a nullary
+              -- constructor reference (e.g. @[]@ passed as a value)
+              -- allocates; anything else stays 'unbound variable'.
+              Nothing -> lowerConValue ident []
 
 -- | Load one lifted free variable from its enclosing scope slot (or,
 -- for a sibling local function, build its 'Pap' inline under the
@@ -2477,7 +2524,13 @@ lowerExpr expr = case expr of
               Just cal -> lowerKnownCall env fun args cal
               Nothing -> case Map.lookup (key, length args) (leExts env) of
                 Just cal -> lowerExtCall env fun args cal
-                Nothing -> lowerHigherOrder env fun args
+                -- See Note [List ADT Value Constructors]: a
+                -- constructor-headed application (e.g. a saturated
+                -- @(:)@ or a nullary @[]@ scrutinee) allocates;
+                -- anything else dispatches through 'PapApplyK'.
+                Nothing -> case Map.lookup (conKey fun) (leCons env) of
+                  Just _ -> lowerConValue fun args
+                  Nothing -> lowerHigherOrder env fun args
     where
       consoleSite :: CallSite
       consoleSite = CallSite sysConsole "WriteLine" False [] TVoid [TString]

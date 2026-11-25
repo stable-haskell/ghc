@@ -92,7 +92,10 @@
 -- for 'Int' render exact decimal digits; tuple 'showsPrec' fragment
 -- lists apply with @\',\'@ separators; specialized 'sshowSignedFloat'
 -- for 'Double' renders via shortest-round-trip 'ecvt' plus exact
--- 'FFGeneric' layout; 'reverse1' reverses spine-strictly; 'ByteArray#'/
+-- 'FFGeneric' layout; 'reverse1' reverses spine-strictly;
+-- 'unpackCString#'/'unpackCStringUtf8#' and their appending counterparts
+-- unpack NUL-terminated C strings into genuine @C#@-boxed @[Char]@
+-- spines (Latin-1 and validated UTF-8 respectively); 'ByteArray#'/
 -- 'MutableByteArray#' are zeroed word arrays (freeze is identity) and
 -- 'MutVar#' cells are single fresh words; 'noDuplicate#' on an erased
 -- state token is identity. State tokens are operationally null: every
@@ -565,6 +568,8 @@ rtsInterface = Map.fromList
   , entry "mstg.tupleGo" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.putStr" (TyStruct False [TyPtr]) [TyPtr, i1] CCFast
   , entry "mstg.revAppend" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.unpackAppendCString" TyPtr [TyPtr, TyPtr] CCFast
+  , entry "mstg.unpackAppendCStringUtf8" TyPtr [TyPtr, TyPtr] CCFast
   , entry "mstg.printU64" TyVoid [i64] CCFast
   , entry "mstg.printI64" TyVoid [i64] CCFast
   ]
@@ -3604,6 +3609,7 @@ data RtTags = RtTags
   , rtTrue :: Integer
   , rtIBox :: Integer
   , rtWBox :: Integer
+  , rtChar :: Integer
   }
 
 resolveRtTags :: Ctx -> M RtTags
@@ -3613,19 +3619,22 @@ resolveRtTags ctx = do
   tru <- fst <$> findCon ctx boolTrueIdent
   ibox <- fst <$> findCon ctx (boxIdent "I#")
   wbox <- fst <$> findCon ctx (boxIdent "W#")
-  pure (RtTags cons nil tru ibox wbox)
+  char <- fst <$> findCon ctx (boxIdent "C#")
+  pure (RtTags cons nil tru ibox wbox char)
 
 -- | Constructor table entries the base-runtime helpers need that a
 -- module's own constructor table may omit: the frontend only records
 -- constructors the module mentions, but every document unconditionally
 -- emits the @[Char]@-spine and @Show@ helpers, which need @(:)@,
 -- @[]@, 'True', 'False', and the 'I#'/'W#' boxes the @itos@/
--- @showWord@ builtins unbox by tag. Missing entries are synthesized
--- with the tag from the document's own tycon table when present;
--- only 'I#'/'W#' (absent from the tycon table unless the module cases
--- on a box, yet needed by the unbox-tag check) fall back to their
--- GHC-canonical tag, which is forced: a single-constructor type's
--- first tag is 1. Field counts mirror the fixed GHC data definitions.
+-- @showWord@ builtins unbox by tag, plus the 'C#' box the @unpackCString#@/
+-- @unpackCStringUtf8#@ builtins allocate per character. Missing entries
+-- are synthesized with the tag from the document's own tycon table when
+-- present; only 'I#'/'W#'/'C#' (absent from the tycon table unless the
+-- module cases on a box, yet needed by the unbox-tag check and the
+-- unpack helpers) fall back to their GHC-canonical tag, which is
+-- forced: a single-constructor type's first tag is 1. Field counts
+-- mirror the fixed GHC data definitions.
 runtimeConFallbacks :: [AstConstructor] -> [AstTycon] -> [AstConstructor]
 runtimeConFallbacks present tycons =
   [ AstConstructor con tyconId tag arity (FieldReps (map AstRep reps))
@@ -3642,6 +3651,7 @@ runtimeConFallbacks present tycons =
       , ("Bool", "False", [], 0, 1)
       , ("Int", "I#", ["int"], 1, 1)
       , ("Word", "W#", ["word"], 1, 1)
+      , ("Char", "C#", ["word"], 1, 1)
       ]
     resolveRuntimeTag tyconName con canonTag =
       case find (isTyconEntry tyconName con) tycons of
@@ -3918,6 +3928,177 @@ emitRevAppendHelp tags = do
   checkBlocks blocks
   addFunc (mkFunc name LInternal CCFast TyPtr [(TyPtr, []), (TyPtr, [])] [] [] blocks)
 
+-- | @mstg.unpackAppendCString(addr, rest)@: Latin-1 loop over a
+-- NUL-terminated C string: one @C#@ box per byte ahead of @rest@.
+-- See Note [CString Unpacking].
+emitUnpackAppendCStringHelp :: Integer -> Integer -> M ()
+emitUnpackAppendCStringHelp consTag charTag = do
+  let name = "mstg.unpackAppendCString"
+      sig = TyFun TyPtr [TyPtr, TyPtr] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let addr = ValArg 0
+        rest = ValArg 1
+        call a r =
+          emitV
+            (ICall TailNone CCFast sig (ValGlobal name) [a, r] [])
+    b0 <- emitV (ILoad (TyInt 8) addr Nothing False)
+    isNul <- emitV
+      (ICmp ICmpEq (TyInt 8) b0 (ValConst (ConstInt (TyInt 8) 0)))
+    out <- branchVal TyPtr isNul
+      (pure (rest, TyPtr))
+      (do ch <- emitV (ICast CZExt b0 i64)
+          next <- emitV
+            (IGetElementPtr True (TyInt 8) addr [intConst i64 1])
+          r <- call next rest
+          (box, _) <- allocObject (intConst i64 charTag) [(ch, i64)]
+          cell <- consCell consTag (box, TyPtr) (r, TyPtr)
+          pure (cell, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, [])] [] [] blocks)
+
+-- | @mstg.unpackAppendCStringUtf8(addr, rest)@: UTF-8 loop over a
+-- NUL-terminated C string (See Note [CString Unpacking]): ASCII bytes
+-- decode to one @C#@ box each; multi-byte sequences decode
+-- arithmetically after validating every continuation byte; any
+-- structurally invalid byte traps loudly instead of decoding.
+emitUnpackAppendCStringUtf8Help :: Integer -> Integer -> M ()
+emitUnpackAppendCStringUtf8Help consTag charTag = do
+  let name = "mstg.unpackAppendCStringUtf8"
+      sig = TyFun TyPtr [TyPtr, TyPtr] False
+  ((), blocks, _) <- withFuncBody (name ++ ".entry") [] $ do
+    let addr = ValArg 0
+        rest = ValArg 1
+        call a r =
+          emitV
+            (ICall TailNone CCFast sig (ValGlobal name) [a, r] [])
+        c8 n = ValConst (ConstInt (TyInt 8) n)
+        step a =
+          emitV (IGetElementPtr True (TyInt 8) a [intConst i64 1])
+        loadByte a = emitV (ILoad (TyInt 8) a Nothing False)
+        -- Refuse a malformed continuation byte loudly (never decode it).
+        checkCont w = do
+          masked <- emitV (IBinop BAnd [] i64 w (intConst i64 0xC0))
+          ok <- emitV (ICmp ICmpEq i64 masked (intConst i64 0x80))
+          tBad <- fresh "unpack.badcont"
+          tOk <- fresh "unpack.contok"
+          _ <- emit (ICondBr ok tOk tBad)
+          beginBlock tBad
+          trapHere
+          beginBlock tOk
+        -- Allocate one @C#@ box for a decoded codepoint ahead of @r@.
+        emitChar ch r = do
+          (box, _) <- allocObject (intConst i64 charTag) [(ch, i64)]
+          consCell consTag (box, TyPtr) (r, TyPtr)
+        -- Two-byte sequence: @110xxxxx 10xxxxxx@.
+        decodeLead2 b0 = do
+          a1 <- step addr
+          raw1 <- loadByte a1
+          w0 <- emitV (ICast CZExt b0 i64)
+          w1 <- emitV (ICast CZExt raw1 i64)
+          checkCont w1
+          p0 <- emitV (IBinop BAnd [] i64 w0 (intConst i64 0x1F))
+          q0 <- emitV (IBinop BShl [] i64 p0 (intConst i64 6))
+          p1 <- emitV (IBinop BAnd [] i64 w1 (intConst i64 0x3F))
+          ch <- emitV (IBinop BOr [] i64 q0 p1)
+          next <- step a1
+          r <- call next rest
+          cell <- emitChar ch r
+          pure (cell, TyPtr)
+        -- Three-byte sequence: @1110xxxx 10xxxxxx 10xxxxxx@.
+        decodeLead3 b0 = do
+          a1 <- step addr
+          raw1 <- loadByte a1
+          a2 <- step a1
+          raw2 <- loadByte a2
+          w0 <- emitV (ICast CZExt b0 i64)
+          w1 <- emitV (ICast CZExt raw1 i64)
+          w2 <- emitV (ICast CZExt raw2 i64)
+          checkCont w1
+          checkCont w2
+          p0 <- emitV (IBinop BAnd [] i64 w0 (intConst i64 0x0F))
+          q0 <- emitV (IBinop BShl [] i64 p0 (intConst i64 12))
+          p1 <- emitV (IBinop BAnd [] i64 w1 (intConst i64 0x3F))
+          q1 <- emitV (IBinop BShl [] i64 p1 (intConst i64 6))
+          p2 <- emitV (IBinop BAnd [] i64 w2 (intConst i64 0x3F))
+          ch0 <- emitV (IBinop BOr [] i64 q0 q1)
+          ch <- emitV (IBinop BOr [] i64 ch0 p2)
+          next <- step a2
+          r <- call next rest
+          cell <- emitChar ch r
+          pure (cell, TyPtr)
+        -- Four-byte sequence: @11110xxx 10xxxxxx 10xxxxxx 10xxxxxx@.
+        decodeLead4 b0 = do
+          a1 <- step addr
+          raw1 <- loadByte a1
+          a2 <- step a1
+          raw2 <- loadByte a2
+          a3 <- step a2
+          raw3 <- loadByte a3
+          w0 <- emitV (ICast CZExt b0 i64)
+          w1 <- emitV (ICast CZExt raw1 i64)
+          w2 <- emitV (ICast CZExt raw2 i64)
+          w3 <- emitV (ICast CZExt raw3 i64)
+          checkCont w1
+          checkCont w2
+          checkCont w3
+          p0 <- emitV (IBinop BAnd [] i64 w0 (intConst i64 0x07))
+          q0 <- emitV (IBinop BShl [] i64 p0 (intConst i64 18))
+          p1 <- emitV (IBinop BAnd [] i64 w1 (intConst i64 0x3F))
+          q1 <- emitV (IBinop BShl [] i64 p1 (intConst i64 12))
+          p2 <- emitV (IBinop BAnd [] i64 w2 (intConst i64 0x3F))
+          q2 <- emitV (IBinop BShl [] i64 p2 (intConst i64 6))
+          p3 <- emitV (IBinop BAnd [] i64 w3 (intConst i64 0x3F))
+          ch0 <- emitV (IBinop BOr [] i64 q0 q1)
+          ch1 <- emitV (IBinop BOr [] i64 ch0 q2)
+          ch <- emitV (IBinop BOr [] i64 ch1 p3)
+          next <- step a3
+          r <- call next rest
+          cell <- emitChar ch r
+          pure (cell, TyPtr)
+        -- Leading-byte classification: ASCII, 2/3/4-byte, else invalid.
+        leadRange lo hi b = do
+          ge <- emitV (ICmp ICmpUge (TyInt 8) b (c8 lo))
+          lt <- emitV (ICmp ICmpUlt (TyInt 8) b (c8 hi))
+          emitV (IBinop BAnd [] (TyInt 1) ge lt)
+    b0 <- loadByte addr
+    isNul <- emitV (ICmp ICmpEq (TyInt 8) b0 (c8 0))
+    out <- branchVal TyPtr isNul
+      (pure (rest, TyPtr))
+      (do isAscii <- emitV (ICmp ICmpUlt (TyInt 8) b0 (c8 0x80))
+          vAscii <- branchVal TyPtr isAscii
+            (do ch <- emitV (ICast CZExt b0 i64)
+                next <- step addr
+                r <- call next rest
+                cell <- emitChar ch r
+                pure (cell, TyPtr))
+            (do isLead2 <- leadRange 0xC0 0xE0 b0
+                v2 <- branchVal TyPtr isLead2
+                  (decodeLead2 b0)
+                  (do isLead3 <- leadRange 0xE0 0xF0 b0
+                      v3 <- branchVal TyPtr isLead3
+                        (decodeLead3 b0)
+                        (do isLead4 <- leadRange 0xF0 0xF8 b0
+                            v4 <- branchVal TyPtr isLead4
+                              (decodeLead4 b0)
+                              (do trapHere
+                                  cont <- fresh "unpack.badlead"
+                                  beginBlock cont
+                                  pure (ValConstTy TyPtr ConstUndef, TyPtr))
+                            pure (v4, TyPtr))
+                      pure (v3, TyPtr))
+                pure (v2, TyPtr))
+          pure (vAscii, TyPtr))
+    _ <- emit (IRet (Just (TyPtr, out)))
+    pure ()
+  checkBlocks blocks
+  addFunc
+    (mkFunc name LInternal CCFast TyPtr
+      [(TyPtr, []), (TyPtr, [])] [] [] blocks)
+
 -- | Emit every base-runtime helper once per document.
 emitRtHelpers :: Ctx -> M ()
 emitRtHelpers ctx = do
@@ -3927,10 +4108,42 @@ emitRtHelpers ctx = do
   emitConsCharsHelp (rtCons tags)
   emitIntPartPadHelp (rtCons tags)
   emitZerosFillHelp (rtCons tags)
+  emitUnpackAppendCStringHelp (rtCons tags) (rtChar tags)
+  emitUnpackAppendCStringUtf8Help (rtCons tags) (rtChar tags)
   emitShowDoubleHelp ctx tags
   emitTupleGoHelp tags
   emitPutStrHelp tags
   emitRevAppendHelp tags
+
+-- Note [CString Unpacking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC desugars every string literal @\"..\"@ to 'unpackCString#' (or
+-- 'unpackCStringUtf8#') applied to the literal 'Addr#', and
+-- 'unpackAppendCString#' (or the 'Utf8' variant) is the appending
+-- counterpart (@addr -> [Char] -> [Char]@). Both arrive with the
+-- address as a plain 'TyPtr' (an interned string global via 'useString'
+-- or any other 'Addr#' value): the address is never inspected at the
+-- call site.
+--
+-- The produced @[Char]@ spine uses genuine @C#@ boxes in the pointer
+-- lane of each @:@ cell (exactly what 'lowerCon' builds for source
+-- @(:)@ applications), so general case analysis (@case xs of [] ->
+-- ...; (C# c : rest) -> ...@) observes the same list any other
+-- producer builds. 'unpackCString#' decodes Latin-1 (one byte per
+-- 'Char', matching GHC); the 'Utf8' variants decode well-formed UTF-8
+-- arithmetically and trap loudly ('trapHere', never a fabricated
+-- character) on structurally invalid bytes: a bad leading byte or a
+-- missing/malformed continuation byte. Surrogate halves and
+-- out-of-range codepoints decode arithmetically (GHC accepts them from
+-- well-formed literal bytes); only malformed structure traps. Looping
+-- lives in two per-module runtime helpers
+-- ('mstg.unpackAppendCString', 'mstg.unpackAppendCStringUtf8',
+-- pinned in 'rtsInterface'); the two non-appending primops call the
+-- matching helper with the shared @[]@ global ('nilGlobal'). No call
+-- site ever casts: addresses, boxes and cells are all opaque 'TyPtr'.
+-- See Note [CString Unpacking] at 'lowerBuiltinApp',
+-- 'unpackCStringBuiltin', 'unpackAppendCStringBuiltin',
+-- 'emitUnpackAppendCStringHelp' and 'emitUnpackAppendCStringUtf8Help'.
 
 -- | Attempt to lower an application of a recognized base-library
 -- function ('Nothing' = ordinary callee; the normal resolution path
@@ -3958,6 +4171,17 @@ lowerBuiltinApp ctx callee args
       Just <$> sshowDoubleBuiltin args
   | isBaseFn callee "GHC.Internal.List" "reverse1" =
       Just <$> reverse1Builtin args
+  -- See Note [CString Unpacking]: string-literal helpers (Latin-1 and
+  -- UTF-8, appending and non-appending) unpack a NUL-terminated C
+  -- string into a genuine @[Char]@ spine.
+  | isBaseFn callee "GHC.Internal.CString" "unpackCString#" =
+      Just <$> unpackCStringBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.CString" "unpackCStringUtf8#" =
+      Just <$> unpackCStringUtf8Builtin ctx args
+  | isBaseFn callee "GHC.Internal.CString" "unpackAppendCString#" =
+      Just <$> unpackAppendCStringBuiltin ctx args
+  | isBaseFn callee "GHC.Internal.CString" "unpackAppendCStringUtf8#" =
+      Just <$> unpackAppendCStringUtf8Builtin ctx args
   -- Division error helpers: GHC inserts nullary 'overflowError'\/
   -- 'divZeroError' calls on statically-dead divisor-check branches
   -- ('minBound `div` -1', 'x `div` 0'). The supported kernels never
@@ -4138,6 +4362,73 @@ reverse1Builtin args = case args of
         (ValGlobal "mstg.revAppend") [xs, acc] [])
     pure (v, TyPtr)
   _ -> lowerFail "MstgToLlvmBitcode: reverse1 needs 2 args"
+
+-- | Lower the address argument of a CString unpack builtin: any
+-- 'TyPtr' (an interned string global or any other 'Addr#') is a byte
+-- pointer; anything else is a loud refusal (never an invented address).
+-- See Note [CString Unpacking].
+unpackAddr :: AstArg -> M LlvmValue
+unpackAddr arg = do
+  (val, ty) <- lowerArg arg
+  case ty of
+    TyPtr -> pure val
+    _ -> lowerFail
+      "MstgToLlvmBitcode: CString unpack needs an address argument"
+
+-- | Call one unpack-append runtime helper. See Note [CString Unpacking].
+callUnpackAppend :: String -> LlvmValue -> LlvmValue -> M LlvmValue
+callUnpackAppend helper addr rest =
+  emitV
+    (ICall TailNone CCFast (TyFun TyPtr [TyPtr, TyPtr] False)
+      (ValGlobal helper) [addr, rest] [])
+
+-- | @unpackCString# addr@ (and the 'Utf8' variant): unpack a
+-- NUL-terminated C string (See Note [CString Unpacking]).
+unpackCStringBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+unpackCStringBuiltin ctx args = case args of
+  [addrArg] -> do
+    addr <- unpackAddr addrArg
+    nil <- nilGlobal ctx
+    v <- callUnpackAppend "mstg.unpackAppendCString" addr nil
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: unpackCString# needs 1 arg"
+
+-- | @unpackCStringUtf8# addr@: UTF-8 decoding variant
+-- (See Note [CString Unpacking]).
+unpackCStringUtf8Builtin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+unpackCStringUtf8Builtin ctx args = case args of
+  [addrArg] -> do
+    addr <- unpackAddr addrArg
+    nil <- nilGlobal ctx
+    v <- callUnpackAppend "mstg.unpackAppendCStringUtf8" addr nil
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: unpackCStringUtf8# needs 1 arg"
+
+-- | @unpackAppendCString# addr rest@: Latin-1 appending variant
+-- (See Note [CString Unpacking]).
+unpackAppendCStringBuiltin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+unpackAppendCStringBuiltin ctx args = case args of
+  [addrArg, restArg] -> do
+    addr <- unpackAddr addrArg
+    rest <- forceHeapArg restArg
+    tags <- resolveRtTags ctx
+    checkListHead tags rest
+    v <- callUnpackAppend "mstg.unpackAppendCString" addr rest
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: unpackAppendCString# needs 2 args"
+
+-- | @unpackAppendCStringUtf8# addr rest@: UTF-8 appending variant
+-- (See Note [CString Unpacking]).
+unpackAppendCStringUtf8Builtin :: Ctx -> [AstArg] -> M (LlvmValue, LlvmType)
+unpackAppendCStringUtf8Builtin ctx args = case args of
+  [addrArg, restArg] -> do
+    addr <- unpackAddr addrArg
+    rest <- forceHeapArg restArg
+    tags <- resolveRtTags ctx
+    checkListHead tags rest
+    v <- callUnpackAppend "mstg.unpackAppendCStringUtf8" addr rest
+    pure (v, TyPtr)
+  _ -> lowerFail "MstgToLlvmBitcode: unpackAppendCStringUtf8# needs 2 args"
 
 -- | @hPutStr2 stdout str True s@: write a @[Char]@ spine to
 -- file descriptor 1, appending @\'\\n\'@ for the 'True' flag.
