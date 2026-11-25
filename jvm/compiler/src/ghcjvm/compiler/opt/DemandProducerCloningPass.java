@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Constructor;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.TyConEntry;
+import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.rts.Json;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Wave 41 (iso-w41-06): demand-driven producer cloning
+ * ({@code "demand-producer-clone"}).
+ *
+ * <p>JVM counterpart of the {@code MstgOptGeneral.demandProducerClone}
+ * analysis (commit {@code c206f6b28}): for top-level functions whose
+ * callers immediately scrutinize the returned single-constructor value
+ * ({@code case f(args) of Con ... -> ...}), the pass emits bounded
+ * per-producer clone siblings and retargets the demanding call sites:
+ *
+ * <ul>
+ *   <li>{@code f$cpr}: outer-box-unboxing sibling (body-identical to
+ *       {@code f}), used at demanding sites whose single data alternative
+ *       binds no fields.</li>
+ *   <li>{@code f$strictFields}: field-strict sibling (body-identical to
+ *       {@code f}), used at demanding sites whose single data alternative
+ *       binds at least one field.</li>
+ * </ul>
+ *
+ * <p>Siblings are body-identical copies, so evaluation semantics are
+ * preserved exactly by construction; the distinct identities give the
+ * backend stable clone targets for unboxing/strictness lowering without
+ * perturbing the original entry points (other callers keep calling
+ * {@code f}). Clone kinds are selected purely by caller demand shape —
+ * zero benchmark-name or symbol special-casing.
+ *
+ * <p>Bounds and fail-closed rules:
+ * <ul>
+ *   <li>At most {@value #MAX_CLONES_PER_FUNCTION} clones per function
+ *       (one {@code $cpr}, one {@code $strictFields}); a module-wide cap
+ *       keeps pathological inputs bounded. Re-running the pass is a
+ *       no-op: clones are recognized by their own suffixes and demanding
+ *       sites already target them.</li>
+ *   <li>Only top-level, non-recursive, saturated-call producers whose body
+ *       is a constructor application over a known single-constructor
+ *       tycon are eligible. Polymorphic bodies (returning a formal or an
+ *       unknown call), unknown/external callees, recursive or mutually
+ *       recursive groups, and cyclic flows are never rewritten.</li>
+ *   <li>Clones are inserted into the producer's own top-level group, so
+ *       {@link JstgVerify} free-variable and scope invariants hold without
+ *       touching any binder lists.</li>
+ * </ul>
+ *
+ * <p>Opt-in behind {@code -Dghcjvm.codegen.demandProducerCloning=true}
+ * (default {@code false}); when disabled {@link #apply} returns the input
+ * document identically, so the default pipeline stays byte-identical.
+ */
+public final class DemandProducerCloningPass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "demand-producer-clone";
+
+  /** System property gating this pass; default {@code false}. */
+  public static final String PROPERTY = "ghcjvm.codegen.demandProducerCloning";
+
+  /** Rule name for one emitted clone sibling. */
+  public static final String PRODUCER_CLONED = "producer-cloned";
+
+  /** Rule name for one call site retargeted at a clone. */
+  public static final String CALLSITE_RETARGETED = "callsite-retargeted";
+
+  /** Suffix of the outer-box-unboxing sibling. */
+  static final String CPR_SUFFIX = "$cpr";
+
+  /** Suffix of the field-strict sibling. */
+  static final String STRICT_FIELDS_SUFFIX = "$strictFields";
+
+  /** Maximum clone siblings emitted per producer function. */
+  static final int MAX_CLONES_PER_FUNCTION = 2;
+
+  /** Module-wide clone cap (fail closed past this many new binds). */
+  private static final int MAX_CLONES_PER_MODULE = 4096;
+
+  /** True when the opt-in system property is set. */
+  public static boolean isEnabled() {
+    return Boolean.parseBoolean(System.getProperty(PROPERTY, "false"));
+  }
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    if (!isEnabled()) {
+      return doc;
+    }
+    Planner planner = new Planner(doc);
+    Map<String, Demand> demands = planner.collectDemands();
+    if (demands.isEmpty()) {
+      return doc;
+    }
+    // Phase 1: emit every clone sibling (deterministic document order)
+    // and record the producer -> clone identities.
+    Map<String, Ident> cloneIdents = new HashMap<>();
+    Map<String, String> retarget = new HashMap<>();
+    List<Item> items = new ArrayList<>(doc.bindings().size());
+    boolean changed = false;
+    int clonesEmitted = 0;
+    for (Item item : doc.bindings()) {
+      if (!(item instanceof BindGroup g)) {
+        items.add(item);
+        continue;
+      }
+      List<Bind> binds = new ArrayList<>(g.binds());
+      for (int i = 0; i < binds.size() && clonesEmitted < MAX_CLONES_PER_MODULE; i++) {
+        Bind b = binds.get(i);
+        Demand d = demands.get(b.binder().id().key());
+        if (d == null) {
+          continue;
+        }
+        List<Bind> clones = new ArrayList<>(MAX_CLONES_PER_FUNCTION);
+        if (d.needsCpr()) {
+          Bind clone = cloneOf(b, CPR_SUFFIX);
+          clones.add(clone);
+          cloneIdents.put(clone.binder().id().key(), clone.binder().id());
+          retarget.put(b.binder().id().key() + "\0false", clone.binder().id().key());
+          clonesEmitted++;
+          ctx.recordMatch(NAME, PRODUCER_CLONED);
+          ctx.recordRewrite(NAME, PRODUCER_CLONED);
+        }
+        if (d.needsStrictFields() && clonesEmitted < MAX_CLONES_PER_MODULE) {
+          Bind clone = cloneOf(b, STRICT_FIELDS_SUFFIX);
+          clones.add(clone);
+          cloneIdents.put(clone.binder().id().key(), clone.binder().id());
+          retarget.put(b.binder().id().key() + "\0true", clone.binder().id().key());
+          clonesEmitted++;
+          ctx.recordMatch(NAME, PRODUCER_CLONED);
+          ctx.recordRewrite(NAME, PRODUCER_CLONED);
+        }
+        if (!clones.isEmpty()) {
+          binds.addAll(i + 1, clones);
+          i += clones.size();
+          changed = true;
+        }
+      }
+      items.add(binds.size() != g.binds().size()
+          ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+    }
+    if (!changed) {
+      return doc;
+    }
+    // Phase 2: retarget demanding scrutinee calls at the emitted clones.
+    // The complete clone map is known, so group order cannot matter.
+    Retargeter rt = new Retargeter(ctx, cloneIdents, retarget, planner.producerArity());
+    List<Item> out = new ArrayList<>(items.size());
+    for (Item item : items) {
+      if (!(item instanceof BindGroup g)) {
+        out.add(item);
+        continue;
+      }
+      List<Bind> binds = new ArrayList<>(g.binds().size());
+      boolean groupChanged = false;
+      for (Bind b : g.binds()) {
+        Bind nb = rt.rewriteBind(b);
+        binds.add(nb);
+        groupChanged |= nb != b;
+      }
+      out.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(out),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /**
+   * Demand record for one eligible producer: which clone kinds its
+   * immediate scrutinizers require.
+   */
+  private static final class Demand {
+    private boolean cpr;
+    private boolean strictFields;
+
+    boolean needsCpr() {
+      return cpr;
+    }
+
+    boolean needsStrictFields() {
+      return strictFields;
+    }
+  }
+
+  /** Eligibility analysis plus demand collection over the whole module. */
+  private static final class Planner {
+    private final Doc doc;
+    private final Map<String, Bind> topBinds = new LinkedHashMap<>();
+    private final Map<String, Set<String>> groupKeys = new HashMap<>();
+    private final Map<String, Integer> producerArity = new HashMap<>();
+
+    Planner(Doc doc) {
+      this.doc = doc;
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          Set<String> keys = new HashSet<>();
+          for (Bind b : g.binds()) {
+            topBinds.put(b.binder().id().key(), b);
+            keys.add(b.binder().id().key());
+          }
+          for (String k : keys) {
+            groupKeys.put(k, keys);
+          }
+        }
+      }
+    }
+
+    Map<String, Integer> producerArity() {
+      return producerArity;
+    }
+
+    /**
+     * Map eligible-producer key to its demand, in deterministic document
+     * order. Producers without an eligible shape are dropped.
+     */
+    Map<String, Demand> collectDemands() {
+      Map<String, Demand> demands = new LinkedHashMap<>();
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            if (b.rhs() instanceof Closure c) {
+              collectFromExpr(c.body(), demands);
+            }
+          }
+        }
+      }
+      demands.keySet().retainAll(producerArity.keySet());
+      return demands;
+    }
+
+    private void collectFromExpr(Expr e, Map<String, Demand> demands) {
+      if (e instanceof CaseE c) {
+        collectFromExpr(c.scrut(), demands);
+        if (c.scrut() instanceof App s && s.fun() != null) {
+          noteDemand(s, c, demands);
+        }
+        for (Alt a : c.alts()) {
+          collectFromExpr(a.rhs(), demands);
+        }
+        return;
+      }
+      if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            collectFromExpr(c.body(), demands);
+          }
+        }
+        collectFromExpr(l.body(), demands);
+        return;
+      }
+      if (e instanceof TickE t) {
+        collectFromExpr(t.body(), demands);
+      }
+    }
+
+    /**
+     * Record demand when a saturated call to an eligible producer is the
+     * immediate scrutinee of a single-data-alternative case (the caller
+     * immediately unboxes the returned single-constructor result).
+     */
+    private void noteDemand(App s, CaseE c, Map<String, Demand> demands) {
+      String key = s.fun().key();
+      int arity = s.args() == null ? 0 : s.args().size();
+      if (!isEligibleProducer(key, arity)) {
+        return;
+      }
+      if (c.alts().size() != 1) {
+        return;
+      }
+      Alt alt = c.alts().get(0);
+      if (!"data".equals(alt.c()) || alt.con() == null) {
+        return;
+      }
+      Demand d = demands.computeIfAbsent(key, k -> new Demand());
+      if (alt.binders() == null || alt.binders().isEmpty()) {
+        d.cpr = true;
+      } else {
+        d.strictFields = true;
+      }
+    }
+
+    private boolean isEligibleProducer(String key, int callArity) {
+      Integer known = producerArity.get(key);
+      if (known != null) {
+        // Demand is per saturated call; partial applications stay put.
+        return known == callArity;
+      }
+      Bind b = topBinds.get(key);
+      if (b == null || !(b.rhs() instanceof Closure c)) {
+        return false;
+      }
+      if (isCloneKey(b.binder().id())) {
+        return false;
+      }
+      if (c.args().isEmpty() || c.deadEnd() || "jumped-to".equals(c.update())) {
+        return false;
+      }
+      if (c.args().size() != callArity) {
+        return false;
+      }
+      Expr body = c.body();
+      while (body instanceof TickE t) {
+        body = t.body();
+      }
+      if (!(body instanceof ConE ce) || ce.con() == null) {
+        return false;
+      }
+      if (!isSingleConstructor(ce.con())) {
+        return false;
+      }
+      if (mentionsKey(body, key) || mentionsGroup(body, key)) {
+        // Recursive or mutually-recursive producer: never clone.
+        return false;
+      }
+      producerArity.put(key, c.args().size());
+      return true;
+    }
+
+    private boolean isSingleConstructor(Ident con) {
+      if (doc.constructors() == null || doc.tycons() == null) {
+        return false;
+      }
+      Constructor desc = doc.constructors().get(con.key());
+      if (desc == null || desc.tycon() == null) {
+        return false;
+      }
+      TyConEntry tycon = doc.tycons().get(desc.tycon().key());
+      return tycon != null && tycon.constructors() != null
+          && tycon.constructors().size() == 1;
+    }
+
+    /** True when the body references the producer itself (direct recursion). */
+    private boolean mentionsKey(Expr body, String key) {
+      return mentionsAny(body, Set.of(key), new HashSet<>());
+    }
+
+    /** True when the body references any same-group sibling (mutual recursion). */
+    private boolean mentionsGroup(Expr body, String key) {
+      Set<String> group = groupKeys.getOrDefault(key, Set.of());
+      if (group.size() <= 1) {
+        return false;
+      }
+      Set<String> siblings = new HashSet<>(group);
+      siblings.remove(key);
+      return mentionsAny(body, siblings, new HashSet<>());
+    }
+
+    private boolean mentionsAny(Expr e, Set<String> keys, Set<String> seen) {
+      if (e instanceof App a) {
+        if (a.fun() != null && keys.contains(a.fun().key())) {
+          return true;
+        }
+        if (a.args() != null) {
+          for (Arg arg : a.args()) {
+            if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+      if (e instanceof ConE ce) {
+        return argsMention(ce.args(), keys);
+      }
+      if (e instanceof OpE op) {
+        return argsMention(op.args(), keys);
+      }
+      if (e instanceof CaseE c) {
+        if (mentionsAny(c.scrut(), keys, seen)) {
+          return true;
+        }
+        for (Alt a : c.alts()) {
+          if (mentionsAny(a.rhs(), keys, seen)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (e instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            if (mentionsAny(c.body(), keys, seen)) {
+              return true;
+            }
+          } else if (b.rhs() instanceof ConRhs cr) {
+            if (argsMention(cr.args(), keys)) {
+              return true;
+            }
+          }
+        }
+        return mentionsAny(l.body(), keys, seen);
+      }
+      if (e instanceof TickE t) {
+        return mentionsAny(t.body(), keys, seen);
+      }
+      return false;
+    }
+
+    private boolean argsMention(List<Arg> args, Set<String> keys) {
+      if (args == null) {
+        return false;
+      }
+      for (Arg arg : args) {
+        if (arg instanceof VarArg v && keys.contains(v.id().key())) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+
+  /**
+   * True for our own clone sibling identities (never re-clone, keeps
+   * idempotence). The check is on the binder name: clone keys are fresh
+   * canonical JSON renders (see {@link #cloneIdent}), so a key-suffix
+   * test would never match.
+   */
+  private static boolean isCloneKey(Ident id) {
+    return id != null && id.name() != null
+        && (id.name().endsWith(CPR_SUFFIX) || id.name().endsWith(STRICT_FIELDS_SUFFIX));
+  }
+
+  /**
+   * Build the clone identity: the producer name with the clone suffix,
+   * re-rendered as a canonical identity key. Appending to the rendered
+   * key would break its JSON shape (which {@code Codegen} parses for the
+   * link manifest), so the key is rendered fresh from the same fields.
+   */
+  private static Ident cloneIdent(Ident id, String suffix) {
+    Map<String, Object> m = new LinkedHashMap<>();
+    m.put("entity", id.entity());
+    if (id.module() != null) {
+      m.put("module", id.module());
+    }
+    m.put("name", id.name() + suffix);
+    m.put("ns", id.ns());
+    m.put("unit", id.unit());
+    return new Ident(Json.render(m), id.entity(), id.unit(), id.module(),
+        id.ns(), id.name() + suffix, id.parent(), id.ord());
+  }
+
+  /**
+   * Build one clone sibling: a body-identical copy under a fresh
+   * {@code $cpr} / {@code $strictFields} identity. The copy keeps the
+   * original representations and closure metadata, so semantics and
+   * {@link JstgVerify} facts carry over unchanged.
+   */
+  private static Bind cloneOf(Bind orig, String suffix) {
+    Closure c = (Closure) orig.rhs();
+    Ident cloneId = cloneIdent(orig.binder().id(), suffix);
+    Binder cloneBinder = new Binder(cloneId, orig.binder().reps(), false);
+    Closure cloneClosure = new Closure(c.update(), c.ccs(), c.free(), c.args(),
+        c.body(), c.typeReps(), c.deadEnd());
+    return new Bind(cloneBinder, cloneClosure);
+  }
+
+  /** Retarget demanding scrutinee calls at the already-emitted clones. */
+  private static final class Retargeter {
+    private final OptCtx ctx;
+    private final Map<String, Ident> cloneIdents;
+    private final Map<String, String> retarget;
+    private final Map<String, Integer> producerArity;
+
+    Retargeter(OptCtx ctx, Map<String, Ident> cloneIdents,
+        Map<String, String> retarget, Map<String, Integer> producerArity) {
+      this.ctx = ctx;
+      this.cloneIdents = cloneIdents;
+      this.retarget = retarget;
+      this.producerArity = producerArity;
+    }
+
+    Bind rewriteBind(Bind b) {
+      if (b.rhs() instanceof Closure c) {
+        Expr body = rewriteExpr(c.body());
+        if (body != c.body()) {
+          return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+              c.args(), body, c.typeReps(), c.deadEnd()));
+        }
+      }
+      return b;
+    }
+
+    private Expr rewriteExpr(Expr e) {
+      if (e instanceof CaseE c) {
+        Expr scrut = rewriteExpr(c.scrut());
+        List<Alt> alts = new ArrayList<>(c.alts().size());
+        boolean changed = scrut != c.scrut();
+        for (Alt a : c.alts()) {
+          Expr rhs = rewriteExpr(a.rhs());
+          changed |= rhs != a.rhs();
+          alts.add(rhs == a.rhs() ? a
+              : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+        if (scrut instanceof App s && s.fun() != null && c.alts().size() == 1
+            && producerArity.containsKey(s.fun().key())) {
+          Alt alt = c.alts().get(0);
+          if ("data".equals(alt.c()) && alt.con() != null
+              && s.args() != null && s.args().size() == producerArity.get(s.fun().key())) {
+            boolean fieldDemand = alt.binders() != null && !alt.binders().isEmpty();
+            String cloneKey = retarget.get(s.fun().key() + "\0" + fieldDemand);
+            Ident cloneId = cloneKey == null ? null : cloneIdents.get(cloneKey);
+            if (cloneId != null) {
+              ctx.recordMatch(NAME, CALLSITE_RETARGETED);
+              ctx.recordRewrite(NAME, CALLSITE_RETARGETED);
+              scrut = new App(cloneId, s.args());
+              changed = true;
+            }
+          }
+        }
+        return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+      }
+      if (e instanceof LetE l) {
+        List<Bind> binds = new ArrayList<>(l.binds().size());
+        boolean changed = false;
+        for (Bind b : l.binds()) {
+          Bind nb = rewriteBind(b);
+          binds.add(nb);
+          changed |= nb != b;
+        }
+        Expr body = rewriteExpr(l.body());
+        changed |= body != l.body();
+        return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+      }
+      if (e instanceof TickE t) {
+        Expr body = rewriteExpr(t.body());
+        return body == t.body() ? t : new TickE(t.tick(), body);
+      }
+      return e;
+    }
+  }
+}

@@ -42,11 +42,21 @@ import java.util.Set;
  * document identically; {@code "default"} runs
  * {@code [char-builder-sink, peephole-licm, counted-array-loop,
  * stream-fold, peephole-licm, result-wrapped-tmc, constructor-specialize,
- * known-hof-specialize, demand-thunk-elision, lambda-lift]}; otherwise a
- * comma-separated pass list.
+ * known-hof-specialize, demand-thunk-elision, lambda-lift]} plus the
+ * Wave 41 opt-in gates below when their system properties are set;
+ * otherwise a comma-separated pass list.
  * Unknown names fail closed with {@link IllegalArgumentException}. With
  * {@link OptCtx#lintEnabled()}, {@link JstgVerify} runs before pass 0 and
  * after every pass, attributing the exact offending pass.
+ *
+ * <p>Wave 41 opt-in gates (both default {@code false}; when unset the
+ * default pipeline is byte-identical to the ten-pass list above):
+ * <ul>
+ *   <li>{@code "grin-points-to-eval-devirt"} (iso-w41-05) behind
+ *       {@code -Dghcjvm.codegen.grinPointsToEvalDevirt=true}.</li>
+ *   <li>{@code "demand-producer-clone"} (iso-w41-06) behind
+ *       {@code -Dghcjvm.codegen.demandProducerCloning=true}.</li>
+ * </ul>
  *
  * <p>Per-binding 2.3-draft {@link OptFacts} are carried across passes on
  * the rewritten document (arity-sensitive {@code one_shot} /
@@ -132,11 +142,22 @@ public final class JstgOpt {
       // shapes as before (its pinned either-right-tuple-tmc site is
       // unaffected) while Either/Tuple2 case trees are floated and reduced
       // on TMC-settled input before HOF specialization and lambda lifting.
-      return List.of(new CharBuilderSinkPass(),
+      // Wave 41: the two opt-in gates below run AFTER LambdaLiftPass so
+      // they see flat top-level producers; each pass re-checks its own
+      // system property and returns the input identically when unset, so
+      // the default pipeline stays byte-identical with both gates off.
+      List<JstgPass> passes = new ArrayList<>(List.of(new CharBuilderSinkPass(),
           new PeepholeLicmPass(), new CountedArrayLoopPass(), new StreamFoldFusionPass(),
           new PeepholeLicmPass(), new ResultWrappedTmcPass(),
           new ConstructorSpecializePass(), new KnownHofSpecializePass(),
-          new DemandThunkElisionPass(), new LambdaLiftPass());
+          new DemandThunkElisionPass(), new LambdaLiftPass()));
+      if (GrinPointsToEvalDevirtPass.isEnabled()) {
+        passes.add(new GrinPointsToEvalDevirtPass());
+      }
+      if (DemandProducerCloningPass.isEnabled()) {
+        passes.add(new DemandProducerCloningPass());
+      }
+      return List.copyOf(passes);
     }
     List<JstgPass> out = new ArrayList<>();
     for (String name : spec.split(",")) {
@@ -161,6 +182,8 @@ public final class JstgOpt {
       case "known-hof-specialize" -> new KnownHofSpecializePass();
       case "demand-thunk-elision" -> new DemandThunkElisionPass();
       case "lambda-lift" -> new LambdaLiftPass();
+      case "grin-points-to-eval-devirt" -> new GrinPointsToEvalDevirtPass();
+      case "demand-producer-clone" -> new DemandProducerCloningPass();
       case StingySelectorPeekPass.NAME -> new StingySelectorPeekPass();
       default -> throw new IllegalArgumentException("unknown JSTG opt pass " + name);
     };
