@@ -1,0 +1,80 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the @ghcd --mcp@ agent-native synthesis surface.
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror --make
+-- (see sibling pure-th build notes for the package set).
+cabal-version:      2.4
+name:               ghcd-mcp
+version:            0.1.0.0
+synopsis:           Agent-native JSON-RPC compiler surface and JSON diagnostics
+description:
+  Standalone JSON-RPC 2.0 @ghcd --mcp@ server (stdio, TCP 127.0.0.1,
+  UDS 0600) exposing six agent tools over a persistent WorkspaceEpoch DAG
+  with LRU/TTL eviction, memory-only speculation overlays, per-episode
+  CAF isolation, and a fail-closed impurity gate; plus the batch
+  @ghc --diagnostics=json@ JSONL emitter with a versioned GHC-xxxxx
+  registry, canonical expected/actual renders, skolem origin spans, and
+  ranked machine-applicable quick fixes.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror
+  default-language: GHC2021
+
+library
+  import:           warnings
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.18 && < 5
+    , containers
+    , unix
+  exposed-modules:
+      GhcdMcpJson
+    , GhcdMcpTypes
+    , GhcdMcpCore
+    , GhcdMcpEpoch
+    , GhcdMcpTools
+    , GhcDiagnosticsJson
+    , GhcdMcpJsonRpc
+    , GhcdMcpTransport
+
+executable ghcd-mcp
+  import:           warnings
+  hs-source-dirs:   .
+  main-is:          GhcdMcpMain.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , containers
+    , unix
+  other-modules:
+      GhcdMcpJson
+    , GhcdMcpTypes
+    , GhcdMcpCore
+    , GhcdMcpEpoch
+    , GhcdMcpTools
+    , GhcDiagnosticsJson
+    , GhcdMcpJsonRpc
+    , GhcdMcpTransport
+
+executable ghcd-mcp-check
+  import:           warnings
+  hs-source-dirs:   .
+  main-is:          GhcdMcpCheck.hs
+  build-depends:
+      base >= 4.18 && < 5
+    , containers
+    , directory
+    , unix
+  other-modules:
+      GhcdMcpJson
+    , GhcdMcpTypes
+    , GhcdMcpCore
+    , GhcdMcpEpoch
+    , GhcdMcpTools
+    , GhcDiagnosticsJson
+    , GhcdMcpJsonRpc
+    , GhcdMcpTransport

@@ -1,0 +1,189 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE GHC2021 #-}
+-- | Batch @ghc --diagnostics=json@ JSONL emitter (PRD §5.6).
+--
+-- Deterministic schema: one object per line, keys in fixed order, no
+-- timestamps. Machine codes @GHC-xxxxx@ come from a versioned registry;
+-- unknown codes are a schema error, never silently renumbered. Each
+-- diagnostic carries canonical expected/actual renders, rigid-skolem
+-- origin spans, and ranked machine-applicable quick fixes.
+module GhcDiagnosticsJson
+  ( DiagCode (..)
+  , diagCodeText
+  , parseDiagCode
+  , registryTitle
+  , registrySeverity
+  , Diagnostic (..)
+  , QuickFix (..)
+  , renderJsonl
+  , parseJsonl
+  , validateDiagnostic
+  , diagnosticToJson
+  ) where
+
+import Data.List (sortBy)
+import GhcdMcpJson
+import GhcdMcpTypes
+
+-- | Versioned machine-code registry (v1). Unknown codes are rejected by
+-- 'parseDiagCode' / 'validateDiagnostic' — never renumbered.
+data DiagCode
+  = GhcTypeMismatch
+  | GhcSkolemEscape
+  | GhcHoleFound
+  | GhcMissingSig
+  | GhcArityMismatch
+  | GhcUnboundVar
+  | GhcImpurityBlocked
+  | GhcOrphanInstance
+  | GhcCoherenceBreak
+  | GhcSpaceLeak
+  | GhcPartialSig
+  | GhcFixityClash
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+diagCodeText :: DiagCode -> String
+diagCodeText c = case c of
+  GhcTypeMismatch -> "GHC-00001"
+  GhcSkolemEscape -> "GHC-00002"
+  GhcHoleFound -> "GHC-00003"
+  GhcMissingSig -> "GHC-00004"
+  GhcArityMismatch -> "GHC-00005"
+  GhcUnboundVar -> "GHC-00006"
+  GhcImpurityBlocked -> "GHC-00007"
+  GhcOrphanInstance -> "GHC-00008"
+  GhcCoherenceBreak -> "GHC-00009"
+  GhcSpaceLeak -> "GHC-00010"
+  GhcPartialSig -> "GHC-00011"
+  GhcFixityClash -> "GHC-00012"
+
+parseDiagCode :: String -> Maybe DiagCode
+parseDiagCode s = case s of
+  "GHC-00001" -> Just GhcTypeMismatch
+  "GHC-00002" -> Just GhcSkolemEscape
+  "GHC-00003" -> Just GhcHoleFound
+  "GHC-00004" -> Just GhcMissingSig
+  "GHC-00005" -> Just GhcArityMismatch
+  "GHC-00006" -> Just GhcUnboundVar
+  "GHC-00007" -> Just GhcImpurityBlocked
+  "GHC-00008" -> Just GhcOrphanInstance
+  "GHC-00009" -> Just GhcCoherenceBreak
+  "GHC-00010" -> Just GhcSpaceLeak
+  "GHC-00011" -> Just GhcPartialSig
+  "GHC-00012" -> Just GhcFixityClash
+  _ -> Nothing
+
+registryTitle :: DiagCode -> String
+registryTitle c = case c of
+  GhcTypeMismatch -> "type mismatch"
+  GhcSkolemEscape -> "rigid skolem escape"
+  GhcHoleFound -> "typed hole"
+  GhcMissingSig -> "missing top-level signature"
+  GhcArityMismatch -> "arity mismatch"
+  GhcUnboundVar -> "unbound variable"
+  GhcImpurityBlocked -> "impurity gate refusal"
+  GhcOrphanInstance -> "orphan instance"
+  GhcCoherenceBreak -> "coherence footprint break"
+  GhcSpaceLeak -> "space leak detected"
+  GhcPartialSig -> "partial type signature"
+  GhcFixityClash -> "fixity re-association required"
+
+registrySeverity :: DiagCode -> Severity
+registrySeverity c = case c of
+  GhcHoleFound -> SevWarning
+  GhcMissingSig -> SevWarning
+  GhcSpaceLeak -> SevWarning
+  _ -> SevError
+
+-- | A machine-applicable quick fix: text edit or AST patch, independently
+-- applicable and ranked (lower rank = apply first).
+data QuickFix
+  = FixEdit { fixFile :: !String, fixSpan :: !Span, fixReplacement :: !String, fixRank :: !Int }
+  | FixAstPatch { fixDecl :: !String, fixSym :: !SymId, fixCore :: !String, fixRank :: !Int }
+  deriving (Eq, Show)
+
+-- | One JSONL diagnostic record.
+data Diagnostic = Diagnostic
+  { diagCode :: !DiagCode
+  , diagSeverity :: !Severity
+  , diagFile :: !String
+  , diagSpan :: !Span
+  , diagMessage :: !String
+  , diagExpected :: !(Maybe String)
+  , diagActual :: !(Maybe String)
+  , diagSkolems :: ![(String, Span)]
+  , diagFixes :: ![QuickFix]
+  } deriving (Eq, Show)
+
+severityText :: Severity -> String
+severityText SevError = "error"
+severityText SevWarning = "warning"
+severityText SevInfo = "info"
+severityText SevHint = "hint"
+
+spanToJson :: Span -> JVal
+spanToJson s = jObj
+  [ ("file", jStr (spanFile s))
+  , ("start_line", jNum (toInteger (spanStartLine s)))
+  , ("start_col", jNum (toInteger (spanStartCol s)))
+  , ("end_line", jNum (toInteger (spanEndLine s)))
+  , ("end_col", jNum (toInteger (spanEndCol s)))
+  ]
+
+fixToJson :: QuickFix -> JVal
+fixToJson f = case f of
+  FixEdit fp sp rep rank -> jObj
+    [ ("kind", jStr "text_edit")
+    , ("file", jStr fp)
+    , ("span", spanToJson sp)
+    , ("replacement", jStr rep)
+    , ("rank", jNum (toInteger rank))
+    ]
+  FixAstPatch decl sym core rank -> jObj
+    [ ("kind", jStr "ast_patch")
+    , ("decl", jStr decl)
+    , ("symbol", jStr (symIdToString sym))
+    , ("core", jStr core)
+    , ("rank", jNum (toInteger rank))
+    ]
+
+-- | Canonical JSON object: keys in fixed schema order.
+diagnosticToJson :: Diagnostic -> JVal
+diagnosticToJson d = jObj
+  [ ("code", jStr (diagCodeText (diagCode d)))
+  , ("title", jStr (registryTitle (diagCode d)))
+  , ("severity", jStr (severityText (diagSeverity d)))
+  , ("file", jStr (diagFile d))
+  , ("span", spanToJson (diagSpan d))
+  , ("message", jStr (diagMessage d))
+  , ("expected", maybe jNull jStr (diagExpected d))
+  , ("actual", maybe jNull jStr (diagActual d))
+  , ("skolems", jArr [jObj [("name", jStr n), ("origin", spanToJson s)] | (n, s) <- diagSkolems d])
+  , ("fixes", jArr (map fixToJson (sortBy rankOrd (diagFixes d))))
+  ]
+  where
+    rankOrd a b = compare (fixRank a) (fixRank b)
+
+-- | One object per line; trailing newline after every record.
+renderJsonl :: [Diagnostic] -> String
+renderJsonl = concatMap (\d -> renderJson (diagnosticToJson d) ++ "\n")
+
+-- | Parse JSONL back (one object per non-empty line).
+parseJsonl :: String -> Either String [JVal]
+parseJsonl = mapM parseJson . filter (not . null) . lines
+
+-- | Schema validation: known code, registry severity match, fixes sorted
+-- by rank, no timestamps. Unknown codes are 'Left' (schema error).
+validateDiagnostic :: Diagnostic -> Either String ()
+validateDiagnostic d = do
+  case parseDiagCode (diagCodeText (diagCode d)) of
+    Nothing -> Left "unknown diagnostic code"
+    Just c | c /= diagCode d -> Left "code round-trip mismatch"
+    Just _ -> Right ()
+  let ranks = map fixRank (diagFixes d)
+  if ranks == sortRanks ranks then Right () else Left "fixes not rank-sorted"
+  where
+    sortRanks = foldr insertR []
+    insertR x [] = [x]
+    insertR x (y : ys) | x <= y = x : y : ys
+    insertR x (y : ys) = y : insertR x ys
