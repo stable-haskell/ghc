@@ -14,6 +14,10 @@ import java.util.List;
  * fast path, and the 2-limb Lehmer basecase), {@code add}, {@code sub},
  * {@code mul}, {@code quotRem}, {@code shl}, and {@code shr}, over edge
  * cases ({@code 0, 1, 2^63-1, 2^63, 2^64-1, 2^64, 2^128-1, 2^128}),
+ * plus the shift-right fast paths (zero-shift aliasing, past-end zero,
+ * bitShift x wordShift sweep, exact {@code IS} boundary collapse,
+ * multi-limb to 1-limb collapse, {@code integerShiftR} floor,
+ * {@code integerGcd}, and {@code bigNatQuotRem} edges),
  * multi-limb Fibonacci pairs, powers of 2, all-ones magnitudes, and
  * deterministic pseudo-random 1..32-limb pairs (plus a 64-limb sample).
  * Every limb-level result is also checked for canonical normalization
@@ -345,6 +349,231 @@ public final class NofibBignatLimbsCheck {
     checkBigNatVal(tag + "-shr", f.r[0], a.shiftRight(n));
   }
 
+  // --------------------------------------- WO-NOFIB-BIGNAT-SHR-UNBOXED edges
+
+  private static final Info INFO_IS = Info.constructor("IS", 1, new byte[] {Abi.REP_INT});
+  private static final Info INFO_IP = Info.constructor("IP", 2, new byte[] {Abi.REP_REF});
+  private static final Info INFO_IN = Info.constructor("IN", 3, new byte[] {Abi.REP_REF});
+
+  private static Object conInteger(BigInteger v) {
+    if (v.bitLength() <= 63) {
+      return new Con.W1(INFO_IS, v.longValue());
+    }
+    if (v.signum() > 0) {
+      return new Con.R1(INFO_IP, BigNatOps.fromBigInteger(v));
+    }
+    return new Con.R1(INFO_IN, BigNatOps.fromBigInteger(v.negate()));
+  }
+
+  private static BigInteger decodeInteger(Object o) {
+    Con c = BigNatOps.unwrapEvaluatedCon(o);
+    if (c instanceof Con.W1 w && c.info.tag == 1) {
+      return BigInteger.valueOf(w.w0);
+    }
+    if (c instanceof Con.R1 r && r.r0 instanceof ByteArray ba) {
+      BigInteger mag = BigNatOps.toBigInteger(ba);
+      if (c.info.tag == 2) {
+        return mag;
+      }
+      if (c.info.tag == 3) {
+        return mag.negate();
+      }
+    }
+    throw new AssertionError("NofibBignatLimbsCheck: not an Integer: " + o);
+  }
+
+  /**
+   * Canonical {@code Integer} check: values in the signed 64-bit range
+   * (including {@code -2^63}) must come back {@code IS}; anything larger
+   * is {@code IP}/{@code IN}. This pins the register-level single-limb
+   * collapse of the shift/gcd paths (no {@code long[]} staging, no
+   * {@code ByteArray} wrap for results the {@code IS} range can hold).
+   */
+  private static void checkInteger(String tag, Object got, BigInteger want) {
+    Con c = BigNatOps.unwrapEvaluatedCon(got);
+    check(tag + "-is-con", c != null);
+    if (want.bitLength() <= 63) {
+      check(tag + "-canon-is", c instanceof Con.W1 && c.info.tag == 1);
+    } else if (want.signum() > 0) {
+      check(tag + "-canon-ip", c instanceof Con.R1 && c.info.tag == 2);
+    } else {
+      check(tag + "-canon-in", c instanceof Con.R1 && c.info.tag == 3);
+    }
+    check(tag, decodeInteger(got).equals(want));
+  }
+
+  private static void checkBaFrozen(String tag, ByteArray ba, long[] before) {
+    check(tag + "-frozen", Arrays.equals(before, BigNatOps.limbsOf(ba)));
+  }
+
+  /** Shift by zero aliases the immutable input (no allocation, no copy). */
+  private static void shrZeroShift(String tag, BigInteger m) {
+    ByteArray ba = BigNatOps.fromBigInteger(m);
+    long[] snap = BigNatOps.limbsOf(ba);
+    Fiber f = fiber();
+    check(tag + "-shr0-handled", BigNatOps.bigNatShiftR(f, ba, 0L));
+    check(tag + "-shr0-alias", f.r[0] == ba);
+    checkBaFrozen(tag + "-shr0", ba, snap);
+    f = fiber();
+    check(tag + "-shl0-handled", BigNatOps.bigNatShiftL(f, ba, 0L));
+    check(tag + "-shl0-alias", f.r[0] == ba);
+    checkBaFrozen(tag + "-shl0", ba, snap);
+    for (BigInteger v : new BigInteger[] {m, m.negate()}) {
+      Object ca = conInteger(v);
+      BigInteger before = decodeInteger(ca);
+      f = fiber();
+      check(tag + "-ishr0-handled", BigNatOps.integerShiftR(f, ca, 0L, INFO_IS, INFO_IP, INFO_IN));
+      if (!(ca instanceof Con.W1)) {
+        // Big (IP/IN) inputs alias the immutable input Con exactly.
+        check(tag + "-ishr0-alias", f.r[0] == ca);
+      }
+      check(tag + "-ishr0-frozen", decodeInteger(ca).equals(before));
+      checkInteger(tag + "-ishr0", f.r[0], v);
+    }
+  }
+
+  /** Shift past the end wipes every bit (floor keeps -1 for negatives). */
+  private static void shrPastEnd(String tag, BigInteger m) {
+    ByteArray ba = BigNatOps.fromBigInteger(m);
+    long[] snap = BigNatOps.limbsOf(ba);
+    int pastEnd = Math.max(1, magOf(m).length * 64);
+    Fiber f = fiber();
+    check(tag + "-shrbig-handled", BigNatOps.bigNatShiftR(f, ba, pastEnd + 64L));
+    checkBigNatVal(tag + "-shrbig", f.r[0], BigInteger.ZERO);
+    checkBigNatTrimmed(tag + "-shrbig", f.r[0]);
+    checkBaFrozen(tag + "-shrbig", ba, snap);
+    for (BigInteger v : new BigInteger[] {m, m.negate()}) {
+      if (v.signum() == 0) {
+        continue;
+      }
+      Object ca = conInteger(v);
+      BigInteger before = decodeInteger(ca);
+      f = fiber();
+      check(tag + "-ishrbig-handled",
+          BigNatOps.integerShiftR(f, ca, pastEnd + 100L, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger(tag + "-ishrbig", f.r[0], v.shiftRight(pastEnd + 100));
+      check(tag + "-ishrbig-frozen", decodeInteger(ca).equals(before));
+    }
+  }
+
+  /** One limb-level shift case over all three shift entrypoints. */
+  private static void shrOne(String tag, BigInteger m, int n) {
+    ByteArray ba = BigNatOps.fromBigInteger(m);
+    long[] snap = BigNatOps.limbsOf(ba);
+    Fiber f = fiber();
+    check(tag + "-shr-handled", BigNatOps.bigNatShiftR(f, ba, n));
+    checkBigNatVal(tag + "-shr", f.r[0], m.shiftRight(n));
+    checkBigNatTrimmed(tag + "-shr", f.r[0]);
+    checkBaFrozen(tag + "-shr", ba, snap);
+    f = fiber();
+    check(tag + "-shl-handled", BigNatOps.bigNatShiftL(f, ba, n));
+    checkBigNatVal(tag + "-shl", f.r[0], m.shiftLeft(n));
+    checkBigNatTrimmed(tag + "-shl", f.r[0]);
+    checkBaFrozen(tag + "-shl", ba, snap);
+    for (BigInteger v : new BigInteger[] {m, m.negate(), m.add(BigInteger.ONE), m.negate().subtract(BigInteger.ONE)}) {
+      Object ca = conInteger(v);
+      BigInteger before = decodeInteger(ca);
+      f = fiber();
+      check(tag + "-ishr-handled", BigNatOps.integerShiftR(f, ca, n, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger(tag + "-ishr", f.r[0], v.shiftRight(n));
+      check(tag + "-ishr-frozen", decodeInteger(ca).equals(before));
+    }
+  }
+
+  /** Exact signed-64-bit boundary collapses through integerShiftR. */
+  private static void shrIsBoundaries(String tag) {
+    BigInteger m63 = BigInteger.valueOf(Long.MAX_VALUE);
+    BigInteger p63 = BigInteger.ONE.shiftLeft(63);
+    BigInteger p64m1 = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
+    BigInteger p64 = BigInteger.ONE.shiftLeft(64);
+    BigInteger[][] cases = {
+      {p64m1, BigInteger.valueOf(1)},
+      {p63, BigInteger.valueOf(1)},
+      {p64, BigInteger.valueOf(64)},
+      {p64, BigInteger.valueOf(1)},
+      {p64.negate(), BigInteger.valueOf(64)},
+      {p64.negate().subtract(BigInteger.ONE), BigInteger.valueOf(64)},
+      {p64.negate(), BigInteger.valueOf(1)},
+      {p63.negate(), BigInteger.ZERO},
+      {m63, BigInteger.ZERO},
+      {BigInteger.valueOf(5), BigInteger.valueOf(1000)},
+      {BigInteger.valueOf(-5), BigInteger.valueOf(1000)},
+      // 2-limb collapse where the top limb shifts out completely:
+      // [0xFFFF...F, 0x7F] >> 57 is a single limb (no staging array).
+      {unsigned64(-1L).add(BigInteger.valueOf(0x7FL).shiftLeft(64)), BigInteger.valueOf(57)},
+      // Single-limb round-up overflow: [0xFFFF...F, 0x01] >> 1 floors out
+      // of the register (0xFFFF...F + 1) into a two-limb magnitude.
+      {unsigned64(-1L).add(BigInteger.ONE.shiftLeft(64)), BigInteger.valueOf(1)},
+      // Exact multi-limb negative (no dropped bit to round).
+      {BigInteger.ONE.shiftLeft(65).negate(), BigInteger.ONE},
+    };
+    int i = 0;
+    for (BigInteger[] c : cases) {
+      BigInteger v = c[0];
+      int n = c[1].intValue();
+      Object ca = conInteger(v);
+      BigInteger before = decodeInteger(ca);
+      Fiber f = fiber();
+      check(tag + i + "-handled", BigNatOps.integerShiftR(f, ca, n, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger(tag + i, f.r[0], v.shiftRight(n));
+      check(tag + i + "-frozen", decodeInteger(ca).equals(before));
+      i++;
+    }
+  }
+
+  /** integerGcd edges: zeros, negatives (always non-negative), wide pairs. */
+  private static void integerGcdEdges(String tag) {
+    BigInteger p100 = BigInteger.ONE.shiftLeft(100);
+    BigInteger[][] cases = {
+      {BigInteger.ZERO, BigInteger.ZERO},
+      {BigInteger.ZERO, BigInteger.valueOf(42)},
+      {BigInteger.valueOf(-42), BigInteger.ZERO},
+      {BigInteger.valueOf(-42), BigInteger.valueOf(56)},
+      {BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(2)},
+      {BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(Long.MIN_VALUE)},
+      {p100, p100.add(BigInteger.valueOf(2))},
+      {p100.negate(), p100.add(BigInteger.valueOf(2))},
+      {BigInteger.TWO.pow(200).subtract(BigInteger.ONE), BigInteger.TWO.pow(150).subtract(BigInteger.ONE)},
+    };
+    int i = 0;
+    for (BigInteger[] c : cases) {
+      Object ca = conInteger(c[0]);
+      Object cb = conInteger(c[1]);
+      Fiber f = fiber();
+      check(tag + i + "-handled", BigNatOps.integerGcd(f, ca, cb, INFO_IS, INFO_IP, INFO_IN));
+      checkInteger(tag + i, f.r[0], c[0].gcd(c[1]));
+      i++;
+    }
+  }
+
+  /** bigNatQuotRem edges: exact, a < b alias, single-word quotient, refusal. */
+  private static void bigNatQuotRemEdges(String tag) {
+    BigInteger p128 = BigInteger.ONE.shiftLeft(128);
+    BigInteger p64 = BigInteger.ONE.shiftLeft(64);
+    // Exact division.
+    ByteArray ba = BigNatOps.fromBigInteger(p128);
+    ByteArray bb = BigNatOps.fromBigInteger(p64);
+    Fiber f = fiber();
+    check(tag + "-exact-handled", BigNatOps.bigNatQuotRem(f, ba, bb));
+    checkBigNatVal(tag + "-exact-q", f.r[0], p128.divide(p64));
+    checkBigNatVal(tag + "-exact-r", f.r[1], BigInteger.ZERO);
+    // a < b: quotient zero, remainder aliases the immutable dividend.
+    ba = BigNatOps.fromBigInteger(p64);
+    bb = BigNatOps.fromBigInteger(p128);
+    long[] snap = BigNatOps.limbsOf(ba);
+    f = fiber();
+    check(tag + "-lt-handled", BigNatOps.bigNatQuotRem(f, ba, bb));
+    checkBigNatVal(tag + "-lt-q", f.r[0], BigInteger.ZERO);
+    check(tag + "-lt-r-alias", f.r[1] == ba);
+    checkBaFrozen(tag + "-lt", ba, snap);
+    // Division by zero refuses with registers untouched.
+    bb = BigNatOps.fromBigInteger(BigInteger.ZERO);
+    f = fiber();
+    Object r0 = f.r[0];
+    check(tag + "-zero-refused", !BigNatOps.bigNatQuotRem(f, ba, bb));
+    check(tag + "-zero-untouched", f.r[0] == r0);
+  }
+
   public static void main(String[] args) {
     List<BigInteger> bounds = boundaryMags();
     XorShift rng = new XorShift(0xB16A7L);
@@ -489,6 +718,29 @@ public final class NofibBignatLimbsCheck {
         bigNatShifts("bnsh-" + (qi++), m, n);
       }
     }
+
+    // WO-NOFIB-BIGNAT-SHR-UNBOXED: shift/gcd/quotRem edge cases (zero
+    // shift aliasing, past-end zero, bitShift x wordShift sweep, exact
+    // IS/IP/IN boundary collapse, multi-limb to 1-limb collapse,
+    // input immutability throughout).
+    List<BigInteger> edgeMags = new ArrayList<>(bounds.subList(0, 12));
+    edgeMags.add(sizedMag(3, rng));
+    edgeMags.add(sizedMag(8, rng));
+    int ei = 0;
+    for (BigInteger m : edgeMags) {
+      shrZeroShift("shr0-" + (ei++), m);
+      shrPastEnd("shrbig-" + ei, m);
+    }
+    int[] edgeShifts = {0, 1, 2, 7, 31, 32, 63, 64, 65, 71, 120, 127, 128, 129, 191, 192, 193, 1000};
+    int oj = 0;
+    for (BigInteger m : edgeMags) {
+      for (int n : edgeShifts) {
+        shrOne("shre-" + (oj++), m, n);
+      }
+    }
+    shrIsBoundaries("shris-");
+    integerGcdEdges("ishrgcd-");
+    bigNatQuotRemEdges("shrq-");
 
     System.out.println("NofibBignatLimbsCheck: PASS " + checks + " checks");
   }

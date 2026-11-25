@@ -6075,6 +6075,144 @@ public final class BigNatOps {
   }
 
   /**
+   * WO-NOFIB-BIGNAT-SHR-UNBOXED: logical right shift of a {@code BigNat#}
+   * backing array straight into a trimmed fresh magnitude. Zero staging
+   * copies (no {@link #limbsOf} clone): the trim scan and the fill both read
+   * the source in place, so the only allocation is the exact-size result
+   * (or none, via the shared {@code EMPTY_MAG}, when every bit shifts
+   * out). The input is never mutated, so caller-owned {@code ByteArray}
+   * values stay frozen. Requires {@code 0 < shift} and
+   * {@code an == nLimbs(av)}.
+   */
+  static long[] shiftRightMag(ByteArray av, int an, int shift) {
+    int wordShift = shift >>> 6;
+    if (wordShift >= an) {
+      return EMPTY_MAG;
+    }
+    int bitShift = shift & 63;
+    long[] w = av.wordsIfUnpinned();
+    int rn = an - wordShift;
+    int eff = rn;
+    if (w != null) {
+      if (bitShift == 0) {
+        while (eff > 0 && w[eff - 1 + wordShift] == 0L) {
+          eff--;
+        }
+      } else {
+        while (eff > 0) {
+          long lo = w[eff - 1 + wordShift];
+          long hi = (eff + wordShift < an) ? w[eff + wordShift] : 0L;
+          if (((lo >>> bitShift) | (hi << (64 - bitShift))) != 0L) {
+            break;
+          }
+          eff--;
+        }
+      }
+      if (eff == 0) {
+        return EMPTY_MAG;
+      }
+      if (bitShift == 0) {
+        return Arrays.copyOfRange(w, wordShift, wordShift + eff);
+      }
+      long[] out = new long[eff];
+      for (int i = 0; i < eff; i++) {
+        out[i] = (w[i + wordShift] >>> bitShift)
+            | ((i + wordShift + 1 < an) ? (w[i + wordShift + 1] << (64 - bitShift)) : 0L);
+      }
+      return out;
+    }
+    if (bitShift == 0) {
+      while (eff > 0 && av.readInt64((eff - 1 + wordShift) << 3) == 0L) {
+        eff--;
+      }
+    } else {
+      while (eff > 0) {
+        long lo = av.readInt64((eff - 1 + wordShift) << 3);
+        long hi = (eff + wordShift < an)
+            ? av.readInt64((eff + wordShift) << 3) : 0L;
+        if (((lo >>> bitShift) | (hi << (64 - bitShift))) != 0L) {
+          break;
+        }
+        eff--;
+      }
+    }
+    if (eff == 0) {
+      return EMPTY_MAG;
+    }
+    long[] out = new long[eff];
+    if (bitShift == 0) {
+      for (int i = 0; i < eff; i++) {
+        out[i] = av.readInt64((i + wordShift) << 3);
+      }
+    } else {
+      for (int i = 0; i < eff; i++) {
+        long lo = av.readInt64((i + wordShift) << 3);
+        long hi = (i + wordShift + 1 < an) ? av.readInt64((i + wordShift + 1) << 3) : 0L;
+        out[i] = (lo >>> bitShift) | (hi << (64 - bitShift));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * WO-NOFIB-BIGNAT-SHR-UNBOXED: logical left shift of a {@code BigNat#}
+   * backing array straight into a trimmed fresh magnitude (no
+   * {@link #limbsOf} staging clone, no {@link #pack} re-copy: the result
+   * is allocated at its exact trimmed size, or is the shared
+   * {@code EMPTY_MAG} for a zero input). The input is never mutated.
+   * Requires {@code 0 < shift} and {@code an == nLimbs(av)}.
+   */
+  static long[] shiftLeftMag(ByteArray av, int an, int shift) {
+    int wordShift = shift >>> 6;
+    int bitShift = shift & 63;
+    int eff = effLen(av, an);
+    if (eff == 0) {
+      return EMPTY_MAG;
+    }
+    if (bitShift == 0) {
+      long[] out = new long[eff + wordShift];
+      long[] w = av.wordsIfUnpinned();
+      if (w != null) {
+        System.arraycopy(w, 0, out, wordShift, eff);
+      } else {
+        for (int i = 0; i < eff; i++) {
+          out[i + wordShift] = av.readInt64(i << 3);
+        }
+      }
+      return out;
+    }
+    // The trimmed input's top limb decides whether the carry grows the
+    // result by one limb, so the single allocation below is exact.
+    long[] wTop = av.wordsIfUnpinned();
+    long top = wTop != null ? wTop[eff - 1] : av.readInt64((eff - 1) << 3);
+    int rn = eff + wordShift + ((top >>> (64 - bitShift)) != 0L ? 1 : 0);
+    long[] out = new long[rn];
+    long[] w = av.wordsIfUnpinned();
+    if (w != null) {
+      long carry = 0L;
+      for (int i = 0; i < eff; i++) {
+        long limb = w[i];
+        out[i + wordShift] = (limb << bitShift) | carry;
+        carry = limb >>> (64 - bitShift);
+      }
+      if (rn > eff + wordShift) {
+        out[eff + wordShift] = carry;
+      }
+    } else {
+      long carry = 0L;
+      for (int i = 0; i < eff; i++) {
+        long limb = av.readInt64(i << 3);
+        out[i + wordShift] = (limb << bitShift) | carry;
+        carry = limb >>> (64 - bitShift);
+      }
+      if (rn > eff + wordShift) {
+        out[eff + wordShift] = carry;
+      }
+    }
+    return out;
+  }
+
+  /**
    * W10-3: true when shifting {@code mag} right by {@code n} bits drops a
    * non-zero bit (the sticky bit for a negative arithmetic shift right).
    */
@@ -6088,6 +6226,42 @@ public final class BigNatOps {
     }
     if (bitShift != 0 && wordShift < mag.length) {
       if ((mag[wordShift] << (64 - bitShift)) != 0L) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * WO-NOFIB-BIGNAT-SHR-UNBOXED: sticky-bit scan straight off a
+   * {@code BigNat#} backing array (no {@code magLimbsCons} clone) for the
+   * negative {@code integerShiftR#} floor leg. Requires
+   * {@code an == nLimbs(av)}; the input is never mutated.
+   */
+  static boolean shiftRightDropsBits(ByteArray av, int an, int n) {
+    int wordShift = n >>> 6;
+    int bitShift = n & 63;
+    long[] w = av.wordsIfUnpinned();
+    if (w != null) {
+      for (int i = 0; i < wordShift && i < an; i++) {
+        if (w[i] != 0L) {
+          return true;
+        }
+      }
+      if (bitShift != 0 && wordShift < an) {
+        if ((w[wordShift] << (64 - bitShift)) != 0L) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (int i = 0; i < wordShift && i < an; i++) {
+      if (av.readInt64(i << 3) != 0L) {
+        return true;
+      }
+    }
+    if (bitShift != 0 && wordShift < an) {
+      if ((av.readInt64(wordShift << 3) << (64 - bitShift)) != 0L) {
         return true;
       }
     }
@@ -6114,17 +6288,24 @@ public final class BigNatOps {
    */
   public static boolean bigNatShiftL(Fiber f, ByteArray av, long n) {
     if (n == 0L) {
-      f.r[0] = av == null ? new ByteArray(0) : av;
+      f.r[0] = av == null ? ZERO : av;
       return true;
     }
     if (Long.compareUnsigned(n, Integer.MAX_VALUE) > 0) {
       return false;
     }
     if (av == null || nLimbs(av) == 0) {
-      f.r[0] = new ByteArray(0);
+      f.r[0] = ZERO;
       return true;
     }
-    long[] out = shiftLeftLimbs(limbsOf(av), (int) n);
+    // WO-NOFIB-BIGNAT-SHR-UNBOXED: shift straight out of the backing array
+    // (no limbsOf staging clone); the result is already trimmed, so pack
+    // wraps it with zero re-copy.
+    long[] out = shiftLeftMag(av, nLimbs(av), (int) n);
+    if (out.length == 0) {
+      f.r[0] = ZERO;
+      return true;
+    }
     f.r[0] = pack(out, out.length);
     return true;
   }
@@ -6136,17 +6317,24 @@ public final class BigNatOps {
    */
   public static boolean bigNatShiftR(Fiber f, ByteArray av, long n) {
     if (n == 0L) {
-      f.r[0] = av == null ? new ByteArray(0) : av;
+      f.r[0] = av == null ? ZERO : av;
       return true;
     }
     if (Long.compareUnsigned(n, Integer.MAX_VALUE) > 0) {
       return false;
     }
     if (av == null || nLimbs(av) == 0) {
-      f.r[0] = new ByteArray(0);
+      f.r[0] = ZERO;
       return true;
     }
-    long[] out = shiftRightLimbs(limbsOf(av), (int) n);
+    // WO-NOFIB-BIGNAT-SHR-UNBOXED: shift straight out of the backing array
+    // (no limbsOf staging clone); the result is already trimmed, so pack
+    // wraps it with zero re-copy. Shifts past the end allocate nothing.
+    long[] out = shiftRightMag(av, nLimbs(av), (int) n);
+    if (out.length == 0) {
+      f.r[0] = ZERO;
+      return true;
+    }
     f.r[0] = pack(out, out.length);
     return true;
   }
@@ -6682,7 +6870,10 @@ public final class BigNatOps {
     tz += Long.numberOfTrailingZeros(m[tz >>> 6]);
     int l = (tz + 63) >>> 6;
     long topMask = (tz & 63) == 0 ? -1L : (1L << (tz & 63)) - 1L;
-    long[] mOdd = shrLimbsCopy(Arrays.copyOf(m, mn), mn, tz);
+    // WO-NOFIB-BIGNAT-SHR-UNBOXED: shrLimbsCopy never mutates its input
+    // (it shifts into a fresh array), so the scratch copy previously staged
+    // here was pure waste; shift the modulus limbs directly.
+    long[] mOdd = shrLimbsCopy(m, mn, tz);
     int k1 = mOdd.length;
     // r1 = b^e mod mOdd (mOdd == 1 handled as zero).
     long[] r1;
@@ -10683,14 +10874,88 @@ public final class BigNatOps {
       f.r[0] = newIS(f, 0L, infoIS);
       return true;
     }
-    long[] mag = magLimbsCons(ca);
-    if (vaSign > 0) {
-      f.r[0] = packSignedLimbs(f, 1,
-          shiftRightLimbs(mag, (int) n), infoIS, infoIP, infoIN);
+    // WO-NOFIB-BIGNAT-SHR-UNBOXED: a zero shift aliases the immutable input
+    // (shifting by zero is the identity); nothing is allocated or copied.
+    if (n == 0L) {
+      f.r[0] = ca;
       return true;
     }
-    long[] q = shiftRightLimbs(mag, (int) n);
-    if (shiftRightDropsBits(mag, (int) n)) {
+    // WO-NOFIB-BIGNAT-SHR-UNBOXED: shift straight out of the backing array
+    // (no magLimbsCons staging clone). Shifts at or past the raw backing
+    // wipe every magnitude bit with zero reads and zero allocations (floor
+    // keeps -1 for negatives).
+    ByteArray ba = (ByteArray) ((Con.R1) ca).r0;
+    int an = ba.length() >>> 3;
+    int shift = (int) n;
+    int wordShift = shift >>> 6;
+    if (wordShift >= an) {
+      f.r[0] = newIS(f, vaSign > 0 ? 0L : -1L, infoIS);
+      return true;
+    }
+    int bitShift = shift & 63;
+    int eff = effLen(ba, an);
+    int rn = eff - wordShift;
+    if (rn <= 0) {
+      f.r[0] = newIS(f, vaSign > 0 ? 0L : -1L, infoIS);
+      return true;
+    }
+    // Results collapsing to one limb are computed in registers from at
+    // most two direct limb reads (no long[] staging): either the shifted
+    // value already fits one limb, or the top limb shifts out completely
+    // into the limb below.
+    long topLo = ba.readInt64((eff - 1) << 3);
+    long topHi = eff < an ? ba.readInt64(eff << 3) : 0L;
+    long topRes = bitShift == 0 ? topLo : (topLo >>> bitShift) | (topHi << (64 - bitShift));
+    if (rn == 1 || (rn == 2 && bitShift != 0 && topRes == 0L)) {
+      long lo = ba.readInt64(wordShift << 3);
+      long hi = wordShift + 1 < an ? ba.readInt64((wordShift + 1) << 3) : 0L;
+      long v = bitShift == 0 ? lo : (lo >>> bitShift) | (hi << (64 - bitShift));
+      if (vaSign > 0) {
+        if (v >= 0L) {
+          f.r[0] = newIS(f, v, infoIS);
+        } else {
+          f.r[0] = packSignedLimbs(f, 1, new long[]{v}, infoIS, infoIP, infoIN);
+        }
+        return true;
+      }
+      boolean dropped = shiftRightDropsBits(ba, an, shift);
+      if (dropped) {
+        if (v == -1L) {
+          // Rounding carries out of the single limb (0xFFFF...F + 1):
+          // fall through to the generic two-limb leg below.
+        } else {
+          v++;
+          if (v == 0L) {
+            f.r[0] = newIS(f, 0L, infoIS);
+          } else if (v >= 0L) {
+            f.r[0] = newIS(f, -v, infoIS);
+          } else if (v == Long.MIN_VALUE) {
+            f.r[0] = newIS(f, Long.MIN_VALUE, infoIS);
+          } else {
+            f.r[0] = packSignedLimbs(f, -1, new long[]{v}, infoIS, infoIP, infoIN);
+          }
+          return true;
+        }
+      } else {
+        if (v == 0L) {
+          f.r[0] = newIS(f, 0L, infoIS);
+        } else if (v >= 0L) {
+          f.r[0] = newIS(f, -v, infoIS);
+        } else if (v == Long.MIN_VALUE) {
+          f.r[0] = newIS(f, Long.MIN_VALUE, infoIS);
+        } else {
+          f.r[0] = packSignedLimbs(f, -1, new long[]{v}, infoIS, infoIP, infoIN);
+        }
+        return true;
+      }
+    }
+    if (vaSign > 0) {
+      f.r[0] = packSignedLimbs(f, 1,
+          shiftRightMag(ba, an, shift), infoIS, infoIP, infoIN);
+      return true;
+    }
+    long[] q = shiftRightMag(ba, an, shift);
+    if (shiftRightDropsBits(ba, an, shift)) {
       q = addOneMag(q);
     }
     f.r[0] = packSignedLimbs(f, -1, q, infoIS, infoIP, infoIN);
