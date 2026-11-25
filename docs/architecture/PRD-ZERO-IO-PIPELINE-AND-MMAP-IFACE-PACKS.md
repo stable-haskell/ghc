@@ -481,7 +481,7 @@ Cache Line 1 (bytes 64..127) — backend key + compact facts + slice pointers
 +120 unfoldingBlobLen u32
 +124 srcSpanAndDocIdx u32   (packed src-span sidecar index + DOCS slice index;
                              0xFFFFFFFF = absent)
-Byte sum line 1: 32 + 4 + 1 + 1 + 1 + 1 + 2 + 2 + 4 + 4 + 4 + 4 + 4 = 64 B.
+Byte sum line 1: 32 + 4 + 1 + 1 + 1 + 1 + 2 + 2 = 44 B; 44 + 4 + 4 + 4 + 4 + 4 = 64 B exact.
 Record total: 64 + 64 = 128 B exact.
 ```
 

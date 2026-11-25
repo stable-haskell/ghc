@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Mocked transaction checks for final-prefix native receipt minting."""
 
 from __future__ import annotations

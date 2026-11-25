@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE CPP #-}
 -- Parity fixture: basic directives, object and function macros,
 -- conditional nesting, and verbatim traditional argument spacing.

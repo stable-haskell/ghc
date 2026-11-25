@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE MagicHash, UnboxedTuples #-}
 module RefVoidField (Box(..), runBox, bump, newCounter) where
 

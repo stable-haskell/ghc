@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 -- | End-to-end oracle check for 'LlvmBitcodeDriver' + 'CmmLlvmToBitcode'.
 --
 -- The check drives the @llvm-bitcode-driver@ binary over real Haskell

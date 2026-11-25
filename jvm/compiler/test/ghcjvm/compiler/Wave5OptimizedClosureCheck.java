@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Moritz Angermann. Apache-2.0.
 //
 // Wave5OptimizedClosureCheck: Wave 5 (`WT-W5-OPTIMIZED-CLOSURE`) closure

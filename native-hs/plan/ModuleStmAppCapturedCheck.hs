@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 -- | Captured-producer STM application check: diagnose the real admitted
 -- helper document field-for-field. Takes exactly one argv: the path to
 -- the admitted @CatchStmEntry.jstg.json@ capture. Proves the direct

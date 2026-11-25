@@ -179,6 +179,15 @@ ALLOWLIST: dict[str, str] = {
     'oracle/0001/evidence/2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface/runs/nondet-pair/b/M9.hs': 'frozen unique-fix repro source in 2026-08-31T020000Z-0020-rev49-t1b-bootstrap-unique-fix-surface; INV-TEST-001, do not mutate',
     'oracle/0001/evidence/2026-08-31T170000Z-0020-rev49-c3-iface-hash-e4-e2-decode-recompute/one-off-probe/ProbeIfaceHashTuple.hs': 'frozen one-off probe source in 2026-08-31T170000Z-0020-rev49-c3-iface-hash-e4-e2-decode-recompute; INV-TEST-001, do not mutate',
     'oracle/0001/evidence/2026-09-03T100000Z-0020-ghc-upstream-findings/testsuite-determ025/A.hs': 'captured GHC testsuite fixture in 2026-09-03T100000Z-0020-ghc-upstream-findings; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/native-algebraic-next/TreeHeightRenamed.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_native_algebraic_renamed_pipeline.py SOURCE_SHA256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-T7689/T7689.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_ghc_testsuite_next_cases.py evidence source_sha256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-cgrun004/cgrun004.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_native_list_constructor_pipeline.py SOURCE_SHA256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-cgrun005/cgrun005.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_native_closed_let_pipeline.py SOURCE_SHA256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-cgrun006/cgrun006.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_native_lazy_list_pipeline.py SOURCE_SHA256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-cgrun007/cgrun007.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_native_algebraic_tree_pipeline.py SOURCE_SHA256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-cgrun008/cgrun008.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_ghc_testsuite_next_cases.py evidence source_sha256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-cgrun009/cgrun009.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_ghc_testsuite_next_cases.py evidence source_sha256; INV-TEST-001, do not mutate',
+    'tests/e2e/fixtures/upstream-cgrun010/cgrun010.hs': 'captured upstream testsuite copy byte-pinned by tests/e2e/test_native_closed_literal_caf_pipeline.py SOURCE_SHA256; INV-TEST-001, do not mutate',
 }
 
 def _tracked_sources() -> list[str]:

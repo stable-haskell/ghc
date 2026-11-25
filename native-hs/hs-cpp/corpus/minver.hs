@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE CPP #-}
 -- Parity fixture: MIN_VERSION_*-style command-line function macros and
 -- nested #if conditionals.  The MIN_VERSION_base macro arrives via -D

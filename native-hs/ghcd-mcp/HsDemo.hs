@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 -- | Real-GHC fixture for @ghcd --mcp@: plain value declarations with
 -- real signatures, call edges, a mutual-recursion group, and boolean
 -- case discrimination. Loaded through the real GHC 9.14 parser (see

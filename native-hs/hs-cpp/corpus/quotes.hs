@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE CPP #-}
 -- Parity fixture: Haskell lexical life.  Strings and character literals
 -- shield their contents from macro expansion; -- comments are ordinary

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Focused checks for stock-testsuite HC wrapper adapter normalizations.
 
 No Nix store, frontend, batch driver, network, or ``.build`` tree is

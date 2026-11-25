@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE CPP #-}
 -- Parity fixture: #if expression battery.  POSITIVE+ corpus case.
 #if 0x10 == 16

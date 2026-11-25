@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE CPP #-}
 -- Parity fixture: standard predefined macros that survive -undef.
 -- POSITIVE+ corpus case.

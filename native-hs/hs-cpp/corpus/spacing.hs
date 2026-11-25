@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE CPP #-}
 -- Parity fixture and regression pin for traditional entry spacing
 -- (see Note [Traditional entry spacing]): arguments substitute as raw

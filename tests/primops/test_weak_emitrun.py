@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Weak-family emit/run tests (Goal 0024).
 
 Compiles JSTG docs through the live admission/Codegen/Linker path and runs

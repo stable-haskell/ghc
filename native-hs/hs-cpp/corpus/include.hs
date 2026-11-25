@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE CPP #-}
 -- Parity fixture: includes (quoted, angle, nested, pragma once,
 -- #import), #line directives, and __LINE__/__FILE__.  POSITIVE+ case.
