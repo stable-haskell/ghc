@@ -9,10 +9,18 @@ SAME canonical program; honest compiler refusals (exit 3) become
 Negative (-): mismatched or missing source hashes raise fail-closed
 (ValueError, never a ratio); differing stdout never pairs; the runner
 refuses to write ``perf-history.json`` or any ``*-summary.json``.
+
+Slice 2 (+): module-qualified worker disambiguation -- the committed
+campaign receipt must show zero ``top-level name collision after
+pruning`` link gaps (GHC-distinct same-named ``$lgo1``/``$lgo3``/``go``
+workers are renamed per (unit, module, unique) before link); every
+remaining gap names an honest downstream stage, and every paired cell
+(if any) pairs identical source hashes with both timings recorded.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tempfile
 import unittest
@@ -265,6 +273,83 @@ class RunCellHonestyTests(unittest.TestCase):
             self.assertNotIn("native_ms", got)
             self.assertNotIn("target_ms", got)
             self.assertNotIn("ratio_target_over_native", got)
+
+
+class ModuleQualifiedDisambiguationTests(unittest.TestCase):
+    """Slice 2: the committed campaign receipt proves the link-unit
+    worker collision is gone (real post-fix campaign output, not fakes).
+
+    Fails on a pre-disambiguation receipt (69 ``top-level name
+    collision`` link gaps); passes once every cell links past the
+    binder-collision check and any remaining gap names a downstream
+    stage honestly.
+    """
+
+    RECEIPT = ROOT / "docs" / "reports" / "canonical-multibackend-receipt.json"
+
+    @classmethod
+    def load_receipt(cls) -> dict:
+        if not cls.RECEIPT.is_file():
+            cls.fail(f"missing campaign receipt: {cls.RECEIPT}")
+        with open(cls.RECEIPT, encoding="utf-8") as fh:
+            receipt = json.load(fh)
+        assert isinstance(receipt, dict)
+        return receipt
+
+    def test_no_top_level_name_collision_gaps(self) -> None:
+        receipt = self.load_receipt()
+        cells = receipt.get("cells", [])
+        self.assertTrue(cells, "receipt has no cells")
+        collisions = [
+            (c.get("benchmark"), c.get("variant"), c.get("target"),
+             c.get("note"))
+            for c in cells
+            if "top-level name collision" in str(c.get("note", ""))
+        ]
+        self.assertEqual(
+            collisions, [],
+            msg=(f"{len(collisions)} cells still collide at link "
+                 "after module-qualified disambiguation"))
+
+    def test_gap_cells_name_honest_downstream_stage(self) -> None:
+        receipt = self.load_receipt()
+        for cell in receipt.get("cells", []):
+            if cell.get("status") != cmb.STATUS_GAP:
+                continue
+            note = str(cell.get("note", ""))
+            self.assertTrue(
+                note.startswith("CANONICAL_COMPILE_UNSUPPORTED stage="),
+                msg=f"gap without honest stage: {cell.get('benchmark')}/"
+                    f"{cell.get('variant')}/{cell.get('target')}: {note!r}")
+            self.assertNotIn(
+                "top-level name collision", note,
+                msg=f"link worker collision persists: {cell.get('benchmark')}/"
+                    f"{cell.get('variant')}/{cell.get('target')}: {note!r}")
+            self.assertIsNone(cell.get("target_source_sha256"))
+            self.assertNotIn("native_ms", cell)
+            self.assertNotIn("target_ms", cell)
+            self.assertNotIn("ratio_target_over_native", cell)
+
+    def test_receipt_counts_match_cells(self) -> None:
+        receipt = self.load_receipt()
+        cells = receipt.get("cells", [])
+        counts = receipt.get("counts", {})
+        self.assertEqual(counts.get("cells"), len(cells))
+        paired = sum(1 for c in cells if c.get("status") == cmb.STATUS_PAIRED)
+        gaps = sum(1 for c in cells if c.get("status") == cmb.STATUS_GAP)
+        self.assertEqual(counts.get("paired"), paired)
+        self.assertEqual(counts.get("unsupported_canonical_gap"), gaps)
+
+    def test_paired_cells_pair_identical_sources(self) -> None:
+        receipt = self.load_receipt()
+        for cell in receipt.get("cells", []):
+            if cell.get("status") != cmb.STATUS_PAIRED:
+                continue
+            self.assertEqual(cell.get("native_source_sha256"),
+                             cell.get("target_source_sha256"))
+            self.assertIn("native_ms", cell)
+            self.assertIn("target_ms", cell)
+            self.assertIn("ratio_target_over_native", cell)
 
 
 if __name__ == "__main__":

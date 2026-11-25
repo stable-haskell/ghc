@@ -6,8 +6,9 @@ Date: 2026-11-25. Host for verification: `aarch64-darwin-3.lan`
 Labels: **FACT** = observed this session (command output, file bytes,
 test results). **INFERENCE** = conclusion drawn from facts, marked as
 such. Nothing in this report overwrites `perf-history.json` or any
-existing `*-summary.json`: the campaign wrote one NEW receipt,
-`docs/reports/canonical-multibackend-receipt.json` (69 cells).
+existing `*-summary.json`: each campaign wrote one NEW receipt,
+`docs/reports/canonical-multibackend-receipt.json` (69 cells each;
+slice 2 overwrote the slice-1 receipt with the post-fix campaign).
 
 ## 1. What was built
 
@@ -127,3 +128,85 @@ existing `*-summary.json`: the campaign wrote one NEW receipt,
   small fix; touches reference rewriting) or backend RTS support —
   both beyond this slice. No ratio in this report pairs a target timing
   with a canonical native timing.
+
+## 5. Slice 2: module-qualified worker disambiguation (WO-P2-TRUE-TRACK-F-SLICE2)
+
+Date: 2026-11-25. Campaign host: `aarch64-darwin-3` (receipt `host`
+field; reached via `scripts/remote_ssh.sh`). Compiler binary built in
+this worktree with `make canonical-multibackend-build` (`PINNED_GHC
+--make`, `-O1 -Wall -Werror`) and shipped to darwin-3 with the runner
+plus `benchmarks/`; both machines are `aarch64-darwin` on the same
+pinned nix closure.
+
+- **FACT**: `disambiguateTopBinders` (new, in
+  `native-hs/canonical-multibackend/CanonicalMultibackendCompile.hs`,
+  the only production file touched) renames every top-level value
+  binder that does not carry the link entry's occurrence name,
+  qualifying it by (unit, module, namespace, ordinal) as
+  `<name>__<ns>[_p<parent>]_<unit>_<module>_u<ord>` (non-symbol chars
+  mapped to `_`; ordinal-less external identities get a deterministic
+  per-group index; a final deterministic pass appends `__cN` if two
+  distinct identities ever spell the same name). Entry-named binders
+  (`main`: GHC's `:Main.main` wrapper plus the user's `Main.main`)
+  keep their bare name so `pruneDeadFromEntry` still resolves the
+  entry by name. References are rewritten by EXACT `MstgIdent` match
+  over the whole link unit (binders, bodies, closure free-variable
+  rows, externals — so home-resolving externals still match their
+  renamed binders at merge — constructor/tycon rows); module-local
+  binders (no unit/module) and RTS/prim externals (never map keys) pass
+  through unchanged. Unmapped identities stay as-is (fail closed).
+  Same inputs always produce same outputs. The pass runs on the
+  post-`MstgOpt` modules immediately before `mergeForLink`; the
+  `CANONICAL_COMPILE_OK` line gained a `renamed=` forensic count.
+- **FACT**: `fib` x `clr` smoke test (local and darwin-3, same binary):
+  before, `stage=link ... top-level name collision after pruning:
+  $lgo3`; after, `stage=emit-target ... unbound variable:
+  ghc-internal.GHC.Internal.Types.[] [in data case wild1
+  alts=["data:[]","data::"]]`. Entry resolution still works (link and
+  prune complete); the refusal moved exactly one stage down.
+- **FACT**: Full campaign on darwin-3 (same 69 cells as slice 1 —
+  verified identical cell keys, identical `source_sha256` per cell,
+  identical harness hash, identical argv `--warmup=1 --iterations=3
+  --seed=1` + benchmark parameters; native side is the exact same
+  canonical `ghc -O2` binary per `INV-TEST-001..003`): **69 cells, 0
+  paired, 69 `unsupported-canonical-gap`**, `≈2 min` wall after the
+  smoke test warmed the store/FS cache. Receipt:
+  `docs/reports/canonical-multibackend-receipt.json`.
+- **FACT**: Zero cells mention `top-level name collision` anywhere.
+  All 69 gaps refuse at `stage=emit-target`, uniform per target (one
+  distinct note each, 23 cells each):
+  - `clr`: `unbound variable: ghc-internal.GHC.Internal.Types.[]
+    [in data case wild1 alts=["data:[]","data::"]]`
+  - `wasmgc`: `refuse-wasmgc: unsupported representation spelling:
+    lifted`
+  - `llvm-pb`: `MstgToLlvmBitcode: unknown callee (external calls
+    unsupported): ... GHC.Internal.CString.unpackCString#`
+  (all three name harness RTS/ADT surface: the list ADT, lifted
+  values, and a CString primop external).
+- **FACT**: Toolchain pins observed on darwin-3 (receipt `toolchain`
+  + store paths that exist there):
+  - `ghc`: `...-ghc-jvm-native-oracle-9.14/bin/ghc` (version 9.14)
+  - `dotnet`: `10.0.302`
+    (`/nix/store/4k2a5xkhx8ylrw3gj0lgn5285mkhmz0h-dotnet-sdk-wrapped-10.0.302/bin/dotnet`)
+  - `wasmtime`: `wasmtime 47.0.3`
+  - `clang`: `clang version 21.1.8` (clang-wrapper
+    `/nix/store/fy71z4s85kl6114vz7ksp3m5z4fz275k-clang-wrapper-21.1.8/bin/clang`;
+    the slice-1 report's dotnet/clang store paths do not exist on
+    darwin-3 — the hashes above are the ones that do).
+- **FACT**: Guard suite `make canonical-multibackend-check` is 17/17
+  green (13 slice-1 + 4 new `ModuleQualifiedDisambiguationTests` in
+  `tests/bench/test_canonical_multibackend.py` reading the committed
+  receipt: zero link-collision notes, every gap names an honest stage
+  with no timings recorded, receipt counts match cells, every paired
+  cell — none today — pairs identical source hashes with both
+  timings).
+- **INFERENCE**: The link-unit worker collision class is closed: no
+  `$lgo1`/`$lgo3`/`go` binder collides on any cell on any target. The
+  remaining 69 gaps are backend RTS-surface refusals on the harness
+  program (uniform per target, as predicted in §2), not pairing
+  failures — no target binary executed, so no ratio was recorded
+  anywhere (`INV-TEST-003` held by construction and by the
+  `check_source_pairing` guard). Pairing canonical harness programs
+  needs backend support for that surface (list ADT scrutiny, lifted
+  values, CString/Handle/clock/argv externals), which is beyond this
+  slice.
