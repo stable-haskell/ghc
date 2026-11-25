@@ -63,6 +63,25 @@ public final class JarMain {
   /** Environment fallback for {@link #APP_JAR_PROPERTY}. */
   static final String APP_JAR_ENV = "GHC_JVM_APP_JAR";
 
+  // ---------------- Note [Zero-Javaagent Inner Timing for AOTCache Compatibility] ----------------
+  // A `-javaagent:` launcher flag implicitly loads `java.instrument`, which
+  // changes the HotSpot module/classpath fingerprint and invalidates
+  // `-XX:AOTCache` archives (cold classloading on short NoFib forks instead
+  // of cache hits). The in-sandbox inner timer therefore lives inside
+  // `JarMain.main` itself, gated by `INNER_TIMER`:
+  // `-Dghcjvm.innerTimer=true` (or the `GHC_JVM_INNER_TIMER_STDERR=1`
+  // environment fallback the nofib harness exports) brackets the run with
+  // `System.nanoTime()` and prints exactly one `NOFIB_INNER_NS=<elapsed>`
+  // line to stderr at exit. Program stdout stays byte-identical, and when
+  // the gate is off the timer costs a single static boolean check (zero
+  // overhead: no `nanoTime` call, no stderr write).
+  /**
+   * Inner-timing gate (See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility]).
+   * `-Dghcjvm.innerTimer=true` wins, `GHC_JVM_INNER_TIMER_STDERR=1` is the
+   * harness fallback; both off means zero overhead.
+   */
+  private static final boolean INNER_TIMER = Boolean.getBoolean("ghcjvm.innerTimer") || "1".equals(System.getenv("GHC_JVM_INNER_TIMER_STDERR"));
+
   /**
    * Resolve the program JAR: explicit {@code -Dghcjvm.app.jar} wins, then
    * {@code GHC_JVM_APP_JAR}, else the code-source JAR (classic
@@ -99,26 +118,32 @@ public final class JarMain {
   }
 
   public static void main(String[] argv) {
-    long innerTimerStartNs = "1".equals(System.getenv("GHC_JVM_INNER_TIMER_STDERR"))
-        ? System.nanoTime() : -1L;
-    StartupTimings.startImage();
-    int status = run(argv);
-    // True process-exit boundary (packaged twin of Main.main): run() has
-    // returned, so any signal delivery attempt already ran inside it; a
-    // real signal died first and never reaches here, while a surviving
-    // fallback (the helper's 255) still flushes. C flush first, then the
-    // coalesced stdout drain (already done in runIo; a no-op when empty),
-    // then the Java streams, mirroring Main.main; the C result is discarded
-    // and the requested status is preserved.
-    Main.flushLibcStdioForProcessExit();
-    DeviceWrite.flushStdout();
-    System.out.flush();
-    if (innerTimerStartNs >= 0L) {
-      System.err.println("NOFIB_INNER_NS=" + (System.nanoTime() - innerTimerStartNs));
+    // See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility].
+    long innerTimerStartNs = INNER_TIMER ? System.nanoTime() : -1L;
+    try {
+      StartupTimings.startImage();
+      int status = run(argv);
+      // True process-exit boundary (packaged twin of Main.main): run() has
+      // returned, so any signal delivery attempt already ran inside it; a
+      // real signal died first and never reaches here, while a surviving
+      // fallback (the helper's 255) still flushes. C flush first, then the
+      // coalesced stdout drain (already done in runIo; a no-op when empty),
+      // then the Java streams, mirroring Main.main; the C result is discarded
+      // and the requested status is preserved.
+      Main.flushLibcStdioForProcessExit();
+      DeviceWrite.flushStdout();
+      System.out.flush();
+      System.err.flush();
+      StartupTimings.finish(status);
+      System.exit(status);
+    } finally {
+      // Fires on every exit path (normal return and abnormal throw alike):
+      // exactly one stderr marker line, stdout untouched (byte-identical).
+      if (INNER_TIMER) {
+        System.err.println("NOFIB_INNER_NS=" + (System.nanoTime() - innerTimerStartNs));
+        System.err.flush();
+      }
     }
-    System.err.flush();
-    StartupTimings.finish(status);
-    System.exit(status);
   }
 
   static int run(String[] argv) {

@@ -2594,8 +2594,13 @@ def _successful_ms(runs: list[dict]) -> list[float]:
 #: cannot shadow the genuine trailer the RTS prints at exit).
 _RTS_ELAPSED_RE = re.compile(rb"\(\s*([0-9]+(?:\.[0-9]+)?)s elapsed\)")
 
-#: Inner-timer javaagent marker (see ``benchmarks/harness/NofibInnerTimer.java``).
-_AGENT_INNER_RE = re.compile(rb"NOFIB_INNER_NS=(\d+)")
+#: Inner-timer marker: ``NOFIB_INNER_NS=<ns>`` on stderr, emitted by
+#: ``ghcjvm.rts.JarMain`` itself when ``-Dghcjvm.innerTimer=true`` (or the
+#: ``GHC_JVM_INNER_TIMER_STDERR=1`` fallback) — never a ``-javaagent:``,
+#: so HotSpot ``-XX:AOTCache`` stays fingerprint-clean. Full-line grammar:
+#: ``JarMain`` prints the marker via ``println`` on its own line, so a
+#: prefixed/suffixed lookalike (program echo, VM warning text) never parses.
+_AGENT_INNER_RE = re.compile(rb"^NOFIB_INNER_NS=(\d+)\s*$", re.MULTILINE)
 
 
 def parse_rts_inner_ms(stderr: bytes | None) -> float | None:
@@ -2617,7 +2622,12 @@ def parse_rts_inner_ms(stderr: bytes | None) -> float | None:
 
 
 def parse_agent_inner_ms(stderr: bytes | None) -> float | None:
-    """Inner JVM milliseconds from the agent ``NOFIB_INNER_NS`` marker."""
+    """Inner JVM milliseconds from the ``NOFIB_INNER_NS`` marker.
+
+    The marker is printed to stderr by ``ghcjvm.rts.JarMain`` itself when
+    ``-Dghcjvm.innerTimer=true`` (no javaagent); absent/malformed markers
+    degrade to None so the external wall clock stays authoritative.
+    """
     if not stderr:
         return None
     matches = _AGENT_INNER_RE.findall(stderr)
@@ -2632,9 +2642,9 @@ def parse_agent_inner_ms(stderr: bytes | None) -> float | None:
 def extract_inner_ms(stderr: bytes | None, kind: str) -> float | None:
     """Parse one sandboxed run's stderr for its inner runtime (pure).
 
-    ``kind`` is ``"rts"`` (native GHC stats) or ``"agent"`` (JVM timer
-    agent); unknown kinds refuse loudly so a miswired side cannot
-    silently report the other side's clock.
+    ``kind`` is ``"rts"`` (native GHC stats) or ``"agent"`` (JVM JarMain
+    ``NOFIB_INNER_NS`` marker); unknown kinds refuse loudly so a miswired
+    side cannot silently report the other side's clock.
     """
     if kind == "rts":
         return parse_rts_inner_ms(stderr)
@@ -2660,19 +2670,28 @@ def native_argv_with_inner(argv: list[str]) -> list[str]:
     return out
 
 
-def with_inner_timer_argv(
-    argv: list[str], timer_jar: Path | str | None,
-) -> list[str]:
-    """Splice ``-javaagent:<timer>`` behind the java launcher (pure).
+#: JarMain inner-timer system property: enables the in-JVM
+#: ``NOFIB_INNER_NS`` stderr marker without any ``-javaagent:`` flag, so
+#: HotSpot ``-XX:AOTCache`` stays 100% active (zero JVMTI/classpath
+#: fingerprint change). Spliced behind the java launcher on every JVM fork.
+INNER_TIMER_PROPERTY = "-Dghcjvm.innerTimer=true"
 
-    Returns the argv unchanged when ``timer_jar`` is None (agent build
-    unavailable): the run then degrades to external wall-clock only.
-    The agent writes exactly one stderr line at exit; stdout is untouched.
+
+def with_inner_timer_argv(argv: list[str]) -> list[str]:
+    """Splice ``-Dghcjvm.innerTimer=true`` behind the java launcher (pure).
+
+    A plain system property — never ``-javaagent:`` — so the
+    ``-XX:AOTCache`` shared-cache fingerprint is untouched while
+    ``ghcjvm.rts.JarMain`` still prints exactly one stderr marker line at
+    exit; program stdout stays byte-identical. Refuses loudly on an empty
+    argv instead of emitting a malformed launch.
     """
-    if timer_jar is None:
-        return list(argv)
+    if not argv:
+        raise ValueError("with_inner_timer_argv refuses empty argv")
     out = list(argv)
-    return [out[0], f"-javaagent:{timer_jar}", *out[1:]]
+    if INNER_TIMER_PROPERTY in out:
+        return out
+    return [out[0], INNER_TIMER_PROPERTY, *out[1:]]
 
 
 def _successful_inner_ms(runs: list[dict]) -> list[float]:
@@ -2680,8 +2699,7 @@ def _successful_inner_ms(runs: list[dict]) -> list[float]:
 
     Mirrors :py:func:`_successful_ms` (INV-TEST-002): failed forks are
     never averaged in, and a fork whose stderr marker is missing (killed
-    run, truncated stderr, agent build unavailable) contributes nothing
-    instead of a fabricated zero.
+    run, truncated stderr) contributes nothing instead of a fabricated zero.
     """
     out: list[float] = []
     for run in runs:
@@ -2778,71 +2796,6 @@ def resolve_suite_aot(
     )
 
 
-def build_inner_timer_jar(
-    *,
-    java: str,
-    jdk: Path | None,
-    dest_dir: Path,
-) -> Path | None:
-    """Compile the inner-timing javaagent (None on any failure).
-
-    Builds ``benchmarks/harness/NofibInnerTimer.java`` with the campaign
-    JDK into ``dest_dir/nofib-inner-timer.jar``. Any missing source,
-    missing ``javac``/``jar``, or failed invocation degrades to None:
-    JVM runs then report ``inner_ms`` None and the external wall clock
-    stays authoritative (zero-overhead fallback, INV-TEST-002).
-    """
-    try:
-        src = HARNESS_DIR / "NofibInnerTimer.java"
-        text = src.read_text(encoding="utf-8")
-        if "NOFIB_INNER_NS" not in text or "premain" not in text:
-            return None
-        tool_dir = Path(jdk) / "bin" if jdk is not None else None
-        javac = None
-        jar = None
-        if tool_dir is not None:
-            cand_javac = tool_dir / "javac"
-            cand_jar = tool_dir / "jar"
-            if cand_javac.is_file():
-                javac = str(cand_javac)
-            if cand_jar.is_file():
-                jar = str(cand_jar)
-        if javac is None:
-            javac = shutil.which("javac")
-        if jar is None:
-            jar = shutil.which("jar")
-        if javac is None or jar is None:
-            return None
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        classes = dest_dir / "classes"
-        if classes.is_dir():
-            shutil.rmtree(classes, ignore_errors=True)
-        classes.mkdir(parents=True, exist_ok=True)
-        out_jar = dest_dir / "nofib-inner-timer.jar"
-        if out_jar.is_file():
-            out_jar.unlink()
-        manifest = dest_dir / "inner-timer-manifest.mf"
-        manifest.write_text(
-            "Manifest-Version: 1.0\nPremain-Class: NofibInnerTimer\n\n",
-            encoding="utf-8",
-        )
-        compile_proc = subprocess.run(
-            [javac, "-d", str(classes), str(src)],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=120.0,
-        )
-        if compile_proc.returncode != 0 or not any(classes.rglob("*.class")):
-            return None
-        agent_proc = subprocess.run(
-            [jar, "cfm", str(out_jar), str(manifest), "-C", str(classes), "."],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=120.0,
-        )
-        if agent_proc.returncode != 0 or not out_jar.is_file():
-            return None
-        return out_jar
-    except Exception:  # noqa: BLE001 - timing agent is diagnostic-only
-        return None
-
-
 def evaluate_verdict(
     *,
     native_runs: list[dict],
@@ -2935,7 +2888,6 @@ def run_benchmark(
     frontend_cotune: bool | None = None,
     aot: tuple | None = None,
     keep_work: bool = False,
-    inner_timer_jar: Path | str | None = None,
 ) -> dict:
     """Compile and run one benchmark natively and on the JVM; verdict included.
 
@@ -2944,10 +2896,10 @@ def run_benchmark(
     ``suite_aot_state`` triple ``(helper, shared_jar, aot_path)`` (or None):
     when the shared cache is usable, JVM forks launch with
     ``-XX:AOTCache`` on the appended ``-cp`` prefix instead of ``-jar``.
-    ``inner_timer_jar`` is the compiled ``NofibInnerTimer`` javaagent
-    (or None): when present, JVM forks splice ``-javaagent`` for the
-    stderr ``NOFIB_INNER_NS`` marker and native forks add ``+RTS -s``
-    for the RTS elapsed trailer, so every timed row carries ``inner_ms``
+    Every JVM fork (cached or plain) splices ``-Dghcjvm.innerTimer=true``
+    — never ``-javaagent:`` — for the stderr ``NOFIB_INNER_NS`` marker,
+    and native forks add ``+RTS -s`` for the RTS elapsed trailer, so every
+    timed row carries ``inner_ms``
     measured inside the sandbox (stdout untouched). When ``keep_work``
     is False (default), the heavy per-benchmark ``build`` and ``runs``
     subdirectories are removed before returning; the staged tree, the
@@ -3126,8 +3078,8 @@ def run_benchmark(
     # stdout capture, and never fail the benchmark: errors are recorded
     # diagnostically in ``record["warmup_errors"]``. The argv, sandbox,
     # and cwd construction mirrors the timed loop below verbatim, except
-    # the inner-timing markers (``+RTS -s``, ``-javaagent``) which apply
-    # to timed forks only — warmup output is discarded either way.
+    # the inner-timing markers (``+RTS -s``, ``-Dghcjvm.innerTimer=true``)
+    # which apply to timed forks only — warmup output is discarded either way.
     # Default 0 keeps every existing gate byte-identical (INV-TEST-001).
     record["warmup_forks"] = warmup_forks
     warmup_errors: list[str] = []
@@ -3253,27 +3205,22 @@ def run_benchmark(
                         ),
                         *run_argv,
                     ]
-                # Use JarMain's env-gated NOFIB_INNER_NS stderr timer instead of
-                # -javaagent: when a Leyden -XX:AOTCache is active (and uniformly
-                # on JarMain launches): -javaagent implicitly adds module
-                # java.instrument, which invalidates JDK 25 AOT caches and prints
-                # [error][aot] lines to stdout, breaking the byte-identical oracle.
-                use_agent = (cached_argv is None and inner_timer_jar is not None)
-                if use_agent:
-                    argv = with_inner_timer_argv(argv, inner_timer_jar)
+                # Zero-javaagent inner timer: `-Dghcjvm.innerTimer=true`
+                # enables JarMain's own NOFIB_INNER_NS stderr marker with
+                # zero JVMTI/classpath fingerprint change, so the Leyden
+                # -XX:AOTCache stays 100% active on cached AND plain
+                # launches (a -javaagent would implicitly add module
+                # java.instrument, invalidating JDK 25 AOT caches and
+                # breaking the byte-identical oracle).
+                argv = with_inner_timer_argv(argv)
                 try:
                     fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
                     fork_extra = (
                         (f'(allow file-write* (subpath "{fork_cwd}"))',)
                         if fork_cwd is not None else ()
                     )
-                    fork_readable = (
-                        [*jvm_readable_list, Path(inner_timer_jar)]
-                        if use_agent
-                        else jvm_readable_list
-                    )
                     rec, wall_ms = launch_program(
-                        argv, readable=fork_readable,
+                        argv, readable=jvm_readable_list,
                         stdin_path=staged_stdin,
                         run_cwd=fork_cwd, timeout=run_timeout,
                         cpu_seconds=int(run_timeout), jdk=jdk, home=home,
@@ -3390,7 +3337,7 @@ def run_benchmark(
     else:
         record["ratio_jvm_native"] = None
     # Inner ruler: medians over the in-sandbox markers (RTS elapsed for
-    # native, agent NOFIB_INNER_NS for JVM). Fork-complete like the wall
+    # native, JarMain NOFIB_INNER_NS for JVM). Fork-complete like the wall
     # medians above: a missing marker degrades to None, never to zero,
     # and the external wall fields above are untouched (backwards
     # compatible with perf_dashboard.py and analyze_nofib_scaling.py).
@@ -3840,8 +3787,8 @@ def write_report(
                  "Each timed row also carries `inner_ms`, measured inside "
                  "the sandbox after `sandbox-exec` + `bash` + AMFI startup: "
                  "native forks add `+RTS -s` (RTS elapsed trailer on "
-                 "stderr) and JVM forks splice the `NofibInnerTimer` "
-                 "javaagent (`NOFIB_INNER_NS` on stderr). Both markers ride "
+                 "stderr) and JVM forks splice `-Dghcjvm.innerTimer=true` "
+                 "(`NOFIB_INNER_NS` on stderr, zero-javaagent). Both markers ride "
                  "stderr only, so program stdout stays byte-identical; the "
                  "external wall medians above remain the longitudinal "
                  "history, while the inner columns isolate the true "
@@ -4000,17 +3947,12 @@ def run_campaign(args: argparse.Namespace) -> int:
     home = work_root / "home"
     home.mkdir(parents=True, exist_ok=True)
 
-    # Inner timing ruler: compile the stderr-marker javaagent ONCE per
-    # campaign (None when javac/jar is unavailable: JVM runs then report
-    # inner_ms None while native +RTS -s markers still apply).
-    inner_timer_jar = build_inner_timer_jar(
-        java=java, jdk=jdk, dest_dir=work_root / "inner-timer",
-    )
-    if inner_timer_jar is not None:
-        print(f"run_nofib: inner timing agent {inner_timer_jar}", flush=True)
-    else:
-        print("run_nofib: inner timing agent unavailable "
-              "(JVM inner_ms falls back to None)", flush=True)
+    # Zero-javaagent inner timing ruler: every JVM fork carries
+    # ``-Dghcjvm.innerTimer=true`` (spliced in run_benchmark), so the
+    # in-JVM ``NOFIB_INNER_NS`` stderr marker needs no per-campaign
+    # javaagent build and the Leyden ``-XX:AOTCache`` stays fully active.
+    print("run_nofib: inner timing via -Dghcjvm.innerTimer=true "
+          "(zero-javaagent)", flush=True)
     holder: dict = {"java": java, "driver": None, "restarts": 0,
                     "max_restarts": 3}
     driver_error: str | None = None
@@ -4043,7 +3985,6 @@ def run_campaign(args: argparse.Namespace) -> int:
                     frontend_cotune=args.frontend_cotune,
                     aot=aot_triple,
                     keep_work=getattr(args, "keep_work", False),
-                    inner_timer_jar=inner_timer_jar,
                 )
             except Exception as exc:  # noqa: BLE001
                 record = {

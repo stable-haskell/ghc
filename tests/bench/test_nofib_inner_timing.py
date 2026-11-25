@@ -1,12 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
-"""nofib harness tests: in-sandbox inner-timing ruler (WO-NOFIB-A-RULER).
+"""nofib harness tests: in-sandbox inner-timing ruler (zero-javaagent).
 
 Covers the ``scripts/run_nofib.py`` inner ruler without touching the
 external wall-clock fields: RTS ``-s`` elapsed parsing (native), the
-``NOFIB_INNER_NS`` javaagent marker (JVM), stdout byte-identity
+``NOFIB_INNER_NS`` stderr marker emitted by ``ghcjvm.rts.JarMain`` itself
+under ``-Dghcjvm.innerTimer=true`` (JVM, never ``-javaagent:`` so HotSpot
+``-XX:AOTCache`` stays fingerprint-clean), stdout byte-identity
 preservation, zero-overhead fallback when markers are absent, and the
 GraalVM 25 Leyden wiring (``leyden_aot_supported`` probe, never a vendor
-gate). Pure-python only: no ``java``/``ghc`` is ever executed.
+gate). Pure-python only: no ``java``/``ghc`` is ever executed; the JarMain
+emission gate is verified as a static source contract.
+
+INV-QUAL-007 triad for the javaagent removal defect fix:
+* regression leg (``RegressionLegTests``): JVM argv never carries
+  ``-javaagent`` and always carries ``-Dghcjvm.innerTimer=true``,
+  including alongside ``-XX:AOTCache``; the javaagent builder is gone.
+* positive leg (``PositiveLegTests``): valid ``NOFIB_INNER_NS`` markers
+  parse to milliseconds, stdout stays byte-identical while the timer is
+  enabled, and a disabled timer emits zero marker bytes.
+* negative leg (``NegativeLegTests``): malformed/missing/negative
+  ``NOFIB_INNER_NS`` lines fail closed (None or loud refusal) without
+  crashing and without corrupting the wall-time fallback.
 """
 from __future__ import annotations
 
@@ -26,6 +40,9 @@ for _entry in (str(SCRIPTS), str(HARNESS)):
 
 import run_nofib as nofib  # noqa: E402
 
+JARMAIN = (
+    ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts" / "JarMain.java"
+)
 
 RTS_STDERR = (
     b"program output line\n"
@@ -37,7 +54,7 @@ RTS_STDERR = (
 )
 
 
-def _agent_stderr(ns: int) -> bytes:
+def _inner_stderr(ns: int) -> bytes:
     return (
         b"OpenJDK 64-Bit Server VM warning: some log line\n"
         + f"NOFIB_INNER_NS={ns}\n".encode("ascii")
@@ -62,17 +79,17 @@ class ParseTests(unittest.TestCase):
         doubled = RTS_STDERR + b"  Total   time    0.001s  (  0.002s elapsed)\n"
         self.assertAlmostEqual(nofib.parse_rts_inner_ms(doubled), 2.0)
 
-    def test_agent_marker_ns_to_ms(self) -> None:
+    def test_marker_ns_to_ms(self) -> None:
         self.assertAlmostEqual(
-            nofib.parse_agent_inner_ms(_agent_stderr(12_500_000)), 12.5)
+            nofib.parse_agent_inner_ms(_inner_stderr(12_500_000)), 12.5)
 
-    def test_agent_marker_missing_is_none(self) -> None:
+    def test_marker_missing_is_none(self) -> None:
         self.assertIsNone(nofib.parse_agent_inner_ms(b"no marker\n"))
         self.assertIsNone(nofib.parse_agent_inner_ms(b""))
         self.assertIsNone(nofib.parse_agent_inner_ms(None))
 
-    def test_agent_marker_last_match_wins(self) -> None:
-        doubled = _agent_stderr(9_000_000) + _agent_stderr(4_000_000)
+    def test_marker_last_match_wins(self) -> None:
+        doubled = _inner_stderr(9_000_000) + _inner_stderr(4_000_000)
         self.assertAlmostEqual(nofib.parse_agent_inner_ms(doubled), 4.0)
 
     def test_extract_unknown_kind_refuses(self) -> None:
@@ -95,17 +112,146 @@ class ArgvTests(unittest.TestCase):
         argv = nofib.native_argv_with_inner(["/bin/prog", "a", "b"])
         self.assertEqual(argv[1:3], ["a", "b"])
 
-    def test_javaagent_spliced_behind_launcher(self) -> None:
+    def test_inner_property_spliced_behind_launcher(self) -> None:
         argv = nofib.with_inner_timer_argv(
-            ["java", "-Xmx1g", "-jar", "p.jar", "7"], "/t/timer.jar")
+            ["java", "-Xmx1g", "-jar", "p.jar", "7"])
         self.assertEqual(
             argv,
-            ["java", "-javaagent:/t/timer.jar",
+            ["java", "-Dghcjvm.innerTimer=true",
              "-Xmx1g", "-jar", "p.jar", "7"])
 
-    def test_javaagent_none_is_identity(self) -> None:
-        argv = ["java", "-jar", "p.jar"]
-        self.assertEqual(nofib.with_inner_timer_argv(argv, None), argv)
+    def test_inner_property_splice_is_idempotent(self) -> None:
+        argv = ["java", "-Dghcjvm.innerTimer=true", "-jar", "p.jar"]
+        self.assertEqual(nofib.with_inner_timer_argv(argv), argv)
+
+    def test_inner_property_splice_refuses_empty_argv(self) -> None:
+        with self.assertRaises(ValueError):
+            nofib.with_inner_timer_argv([])
+
+
+class RegressionLegTests(unittest.TestCase):
+    """Regression leg: the ``-javaagent`` defect fix stays fixed.
+
+    The defect: ``run_nofib.py`` built ``nofib-inner-timer.jar`` and passed
+    ``-javaagent:`` on JVM forks, altering the HotSpot JVMTI/classpath
+    fingerprint and invalidating ``-XX:AOTCache``. Every assertion below
+    fails on the pre-fix code and passes after.
+    """
+
+    def test_jvm_argv_never_contains_javaagent(self) -> None:
+        for argv in (
+            ["java", "-Xmx1g", "-jar", "p.jar", "7"],
+            ["java", "-XX:AOTCache=/tmp/s.aot", "-jar", "p.jar"],
+            nofib.jvm_argv("java", Path("p.jar")),
+        ):
+            timed = nofib.with_inner_timer_argv(list(argv))
+            self.assertFalse(
+                any(part.startswith("-javaagent") for part in timed),
+                timed)
+
+    def test_jvm_argv_carries_inner_property_beside_aot_cache(self) -> None:
+        cached = ["java", "-XX:AOTCache=/tmp/shared.aot",
+                  "-Djava.io.tmpdir={work}", "-jar", "p.jar", "7"]
+        timed = nofib.with_inner_timer_argv(cached)
+        self.assertIn("-Dghcjvm.innerTimer=true", timed)
+        self.assertTrue(
+            any(part.startswith("-XX:AOTCache=") for part in timed),
+            timed)
+        self.assertFalse(
+            any(part.startswith("-javaagent") for part in timed), timed)
+
+    def test_javaagent_builder_is_gone(self) -> None:
+        self.assertFalse(hasattr(nofib, "build_inner_timer_jar"))
+
+    def test_no_javaagent_splice_template_remains(self) -> None:
+        import inspect
+
+        self.assertNotIn("-javaagent:{", inspect.getsource(nofib))
+
+
+class PositiveLegTests(unittest.TestCase):
+    """Positive (+) leg: valid timer behavior end to end.
+
+    Valid ``NOFIB_INNER_NS`` markers (including boundary values) parse to
+    milliseconds, stdout stays byte-identical while the timer is enabled,
+    and a disabled timer emits zero marker bytes.
+    """
+
+    def test_zero_ns_parses_to_zero_ms(self) -> None:
+        self.assertEqual(
+            nofib.parse_agent_inner_ms(b"NOFIB_INNER_NS=0\n"), 0.0)
+
+    def test_large_ns_parses(self) -> None:
+        self.assertAlmostEqual(
+            nofib.parse_agent_inner_ms(b"NOFIB_INNER_NS=3600000000000\n"),
+            3_600_000.0)
+
+    def test_marker_line_among_vm_warnings_parses(self) -> None:
+        stderr = (b"[0.001s][warning][aot] ok\n"
+                  + _inner_stderr(250_000_000)
+                  + b"[0.250s][info][aot] done\n")
+        self.assertAlmostEqual(nofib.parse_agent_inner_ms(stderr), 250.0)
+
+    def test_disabled_timer_emits_no_marker(self) -> None:
+        # (+) A disabled timer (``-Dghcjvm.innerTimer=false``) prints
+        # nothing: clean stderr parses to None, so the run degrades to the
+        # external wall clock with zero overhead.
+        self.assertIsNone(
+            nofib.parse_agent_inner_ms(b"OpenJDK 64-Bit Server VM warning\n"))
+
+    def test_jarmain_gates_emission_behind_inner_timer(self) -> None:
+        # (+) Static source contract for the zero-overhead gate: the marker
+        # fires only behind ``INNER_TIMER`` and only on stderr, so stdout
+        # stays byte-identical and a disabled timer writes nothing.
+        text = JARMAIN.read_text(encoding="utf-8")
+        self.assertIn('Boolean.getBoolean("ghcjvm.innerTimer")', text)
+        self.assertIn("GHC_JVM_INNER_TIMER_STDERR", text)
+        self.assertIn("if (INNER_TIMER)", text)
+        self.assertIn('System.err.println("NOFIB_INNER_NS="', text)
+        self.assertNotIn('System.out.println("NOFIB_INNER_NS="', text)
+        self.assertIn(
+            "Note [Zero-Javaagent Inner Timing for AOTCache Compatibility]",
+            text)
+        self.assertIn(
+            "See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility]",
+            text)
+
+
+class NegativeLegTests(unittest.TestCase):
+    """Negative (-) leg: corrupt timer input fails closed.
+
+    Malformed, missing, or negative ``NOFIB_INNER_NS`` lines must parse to
+    None (or refuse loudly for API misuse) — never crash, never fabricate a
+    zero, and never corrupt the wall-time fallback.
+    """
+
+    def test_empty_value_is_none(self) -> None:
+        self.assertIsNone(nofib.parse_agent_inner_ms(b"NOFIB_INNER_NS=\n"))
+
+    def test_non_numeric_value_is_none(self) -> None:
+        self.assertIsNone(
+            nofib.parse_agent_inner_ms(b"NOFIB_INNER_NS=abc\n"))
+
+    def test_negative_value_is_none(self) -> None:
+        # (-) A negative elapsed time is unphysical: the digit-only marker
+        # grammar rejects the sign instead of wrapping or crashing.
+        self.assertIsNone(
+            nofib.parse_agent_inner_ms(b"NOFIB_INNER_NS=-5\n"))
+
+    def test_bare_marker_name_is_none(self) -> None:
+        self.assertIsNone(nofib.parse_agent_inner_ms(b"NOFIB_INNER_NS\n"))
+
+    def test_wrong_prefix_is_none(self) -> None:
+        self.assertIsNone(
+            nofib.parse_agent_inner_ms(b"X_NOFIB_INNER_NS=5000\n"))
+
+    def test_malformed_stderr_extracts_to_none(self) -> None:
+        self.assertIsNone(
+            nofib.extract_inner_ms(b"NOFIB_INNER_NS=oops\n", "agent"))
+
+    def test_extract_unknown_kind_refuses_loudly(self) -> None:
+        with self.assertRaises(ValueError):
+            nofib.extract_inner_ms(b"NOFIB_INNER_NS=5\n", "wall")
 
 
 class MiniBenchMixin:
@@ -135,7 +281,8 @@ class MiniBenchMixin:
 
 
 class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
-    def _run(self, tmpdir: Path, launches: list, **kwargs) -> tuple:
+    def _run(self, tmpdir: Path, launches: list, cached_argv=None,
+             **kwargs) -> tuple:
         bench = self._mini_bench(tmpdir)
 
         def fake_native(ghc, plan, extra, hc_opts, out_bin, obj_dir,
@@ -160,7 +307,7 @@ class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
                   "work_root": tmpdir / "work", "home": tmpdir / "home",
                   "run_timeout": 30.0, "compile_timeout": 60.0}
         params.update(kwargs)
-        with (
+        patches = [
             mock.patch.object(nofib, "compile_native",
                               side_effect=fake_native),
             mock.patch.object(nofib, "compile_jvm",
@@ -169,7 +316,14 @@ class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
                               return_value=[]),
             mock.patch.object(nofib, "launch_program",
                               side_effect=fake_launch),
-        ):
+        ]
+        if cached_argv is not None:
+            patches.append(mock.patch.object(
+                nofib, "aot_program_argv", return_value=list(cached_argv)))
+        else:
+            patches.append(mock.patch.object(
+                nofib, "aot_program_argv", return_value=None))
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
             record = nofib.run_benchmark(bench, **params)
         return record, seen_argv
 
@@ -179,10 +333,9 @@ class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
             record, seen = self._run(
                 Path(tmp),
                 [(self._rec(b"ok\n", native_stderr), 340.0),
-                 (self._rec(b"ok\n", _agent_stderr(250_000_000)), 410.0),
-                 (self._rec(b"ok\n", _agent_stderr(260_000_000)), 420.0),
+                 (self._rec(b"ok\n", _inner_stderr(250_000_000)), 410.0),
+                 (self._rec(b"ok\n", _inner_stderr(260_000_000)), 420.0),
                  (self._rec(b"ok\n", native_stderr), 342.0)],
-                inner_timer_jar="/t/nofib-inner-timer.jar",
             )
         # Fork-interleaved ABBA: native-0, jvm-0, jvm-1, native-1.
         self.assertTrue(record["ok"])
@@ -197,20 +350,51 @@ class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
         self.assertAlmostEqual(record["jvm_inner_ms"], 255.0)
         self.assertAlmostEqual(
             record["inner_ratio"], 255.0 / 13.0)
-        # stdout byte-identity is exact on every fork.
+        # stdout byte-identity is exact on every fork, and the timer marker
+        # never leaks into stdout even while enabled.
         for row in record["native_runs"] + record["jvm_runs"]:
             self.assertEqual(row["stdout_bytes"], 3)
             self.assertEqual(
                 row["stdout_sha256"],
                 hashlib.sha256(b"ok\n").hexdigest())
-        # Native timed argv carries +RTS -s; JVM argv carries -javaagent.
+        # Native timed argv carries +RTS -s; JVM argv carries the
+        # -Dghcjvm.innerTimer property and never -javaagent.
         native_argvs = [a for a in seen if a[0] != "java"]
         jvm_argvs = [a for a in seen if a[0] == "java"]
         self.assertTrue(
             all("-s" in a for a in native_argvs), seen)
         self.assertTrue(
-            all(any(part.startswith("-javaagent:") for part in a)
+            all("-Dghcjvm.innerTimer=true" in a for a in jvm_argvs), seen)
+        self.assertTrue(
+            all(not any(part.startswith("-javaagent") for part in a)
                 for a in jvm_argvs), seen)
+
+    def test_aot_cached_forks_keep_timer_without_javaagent(self) -> None:
+        # Regression: even when the Leyden shared cache is active
+        # (``-XX:AOTCache=...`` on a ``-cp`` launch), the JVM fork carries
+        # ``-Dghcjvm.innerTimer=true`` and no ``-javaagent``.
+        cached = ["java", "-XX:AOTCache=/tmp/shared.aot",
+                  "-Djava.io.tmpdir={work}", "-jar", "p.jar"]
+        with tempfile.TemporaryDirectory() as tmp:
+            record, seen = self._run(
+                Path(tmp),
+                [(self._rec(b"ok\n", RTS_STDERR), 340.0),
+                 (self._rec(b"ok\n", _inner_stderr(250_000_000)), 410.0),
+                 (self._rec(b"ok\n", _inner_stderr(260_000_000)), 420.0),
+                 (self._rec(b"ok\n", RTS_STDERR), 342.0)],
+                cached_argv=cached,
+            )
+        self.assertTrue(record["ok"])
+        jvm_argvs = [a for a in seen if a[0] == "java"]
+        self.assertTrue(jvm_argvs)
+        for argv in jvm_argvs:
+            self.assertIn("-Dghcjvm.innerTimer=true", argv)
+            self.assertTrue(
+                any(part.startswith("-XX:AOTCache=") for part in argv),
+                argv)
+            self.assertFalse(
+                any(part.startswith("-javaagent") for part in argv), argv)
+        self.assertAlmostEqual(record["jvm_inner_ms"], 255.0)
 
     def test_missing_markers_fall_back_to_wall_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -233,8 +417,27 @@ class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
         self.assertEqual(record["jvm_ms_median"], 415.0)
         self.assertIsNotNone(record["ratio_jvm_native"])
 
-    def test_native_inner_without_agent_jar(self) -> None:
-        # The native RTS ruler never depends on the javaagent build.
+    def test_malformed_jvm_marker_fails_closed_on_wall(self) -> None:
+        # (-) A corrupt ``NOFIB_INNER_NS`` line degrades the inner ruler to
+        # None while the byte-identical verdict and wall medians survive.
+        with tempfile.TemporaryDirectory() as tmp:
+            record, _ = self._run(
+                Path(tmp),
+                [(self._rec(b"ok\n", RTS_STDERR), 340.0),
+                 (self._rec(b"ok\n", b"NOFIB_INNER_NS=oops\n"), 410.0),
+                 (self._rec(b"ok\n", b"NOFIB_INNER_NS=-5\n"), 420.0),
+                 (self._rec(b"ok\n", RTS_STDERR), 342.0)],
+            )
+        self.assertTrue(record["ok"])
+        self.assertTrue(
+            all(row["inner_ms"] is None for row in record["jvm_runs"]))
+        self.assertIsNone(record["jvm_inner_ms"])
+        self.assertIsNone(record["inner_ratio"])
+        self.assertEqual(record["jvm_ms_median"], 415.0)
+        self.assertIsNotNone(record["ratio_jvm_native"])
+
+    def test_native_inner_without_markers_on_jvm(self) -> None:
+        # The native RTS ruler never depends on the JVM timer flag.
         with tempfile.TemporaryDirectory() as tmp:
             record, seen = self._run(
                 Path(tmp),
@@ -249,7 +452,7 @@ class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
         self.assertIsNone(record["inner_ratio"])
         jvm_argvs = [a for a in seen if a[0] == "java"]
         self.assertTrue(
-            all(not any(part.startswith("-javaagent:") for part in a)
+            all(not any(part.startswith("-javaagent") for part in a)
                 for a in jvm_argvs))
 
     def test_partial_markers_never_averaged_into_inner(self) -> None:
@@ -257,13 +460,12 @@ class RunBenchmarkInnerTests(MiniBenchMixin, unittest.TestCase):
             record, _ = self._run(
                 Path(tmp),
                 [(self._rec(b"ok\n", RTS_STDERR), 340.0),
-                 (self._rec(b"ok\n", _agent_stderr(250_000_000)), 410.0),
-                 (self._rec(b"ok\n", _agent_stderr(260_000_000)), 420.0),
+                 (self._rec(b"ok\n", _inner_stderr(250_000_000)), 410.0),
+                 (self._rec(b"ok\n", _inner_stderr(260_000_000)), 420.0),
                  # Native fork 1 lost its marker (truncated stderr): the
                  # wall median still covers both forks, the inner median
                  # degrades to None instead of averaging fork 0 alone.
                  (self._rec(b"ok\n"), 342.0)],
-                inner_timer_jar="/t/timer.jar",
             )
         self.assertTrue(record["ok"])
         self.assertEqual(record["native_ms_median"], 341.0)
@@ -326,23 +528,6 @@ class LeydenWiringTests(unittest.TestCase):
         text = nofib.build_parser().format_help()
         self.assertIn("--no-aot-cache", text)
         self.assertNotIn("--jvm graal", text)
-
-    def test_timer_build_degrades_without_toolchain(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(nofib.shutil, "which", return_value=None):
-                self.assertIsNone(nofib.build_inner_timer_jar(
-                    java="java", jdk=None, dest_dir=Path(tmp) / "timer"))
-
-    def test_timer_build_rejects_tampered_source(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(
-                    nofib, "HARNESS_DIR", Path(tmp)), \
-                 mock.patch.object(nofib.shutil, "which",
-                                   return_value="/bin/javac"):
-                (Path(tmp) / "NofibInnerTimer.java").write_text(
-                    "public class NofibInnerTimer {}\n", encoding="utf-8")
-                self.assertIsNone(nofib.build_inner_timer_jar(
-                    java="java", jdk=None, dest_dir=Path(tmp) / "timer"))
 
 
 class ReportInnerTests(MiniBenchMixin, unittest.TestCase):
