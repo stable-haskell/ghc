@@ -1,0 +1,50 @@
+cabal-version:      2.4
+name:               pkg-cas
+version:            0.1.0.0
+synopsis:           Deterministic .pkg-cas v1 pack writer, verifier and mmap reader
+description:
+  Content-addressed @.pkg-cas@ v1 package packs: a pure deterministic
+  builder with atomic-rename install, a @SIGBUS@-safe @mmap@/@pread@
+  reader, the OS-crypto hash primitives, and the @PkgCasCheck@ gate.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Distribution
+build-type:         Simple
+
+library
+  hs-source-dirs:   .
+  exposed-modules:
+      PkgCasFormat
+    , PkgCasHash
+    , PkgCasWriter
+    , PkgCasReader
+  build-depends:
+      base >= 4.14 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , unix
+  ghc-options:
+    -O1 -Wall -Werror -Wcompat
+    -Wincomplete-uni-patterns -Wincomplete-record-updates
+    -Widentities -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010
+
+executable PkgCasCheck
+  main-is:          PkgCasCheck.hs
+  hs-source-dirs:   .
+  build-depends:
+      base >= 4.14 && < 5
+    , bytestring
+    , containers
+    , directory
+    , filepath
+    , pkg-cas
+    , unix
+  ghc-options:
+    -O1 -Wall -Werror -Wcompat
+    -Wincomplete-uni-patterns -Wincomplete-record-updates
+    -Widentities -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010

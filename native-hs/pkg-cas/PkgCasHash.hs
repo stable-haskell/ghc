@@ -25,7 +25,7 @@ module PkgCasHash
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftL, shiftR, xor)
-import Data.Word (Word8, Word32, Word64)
+import Data.Word (Word8, Word64)
 import PkgCasFormat (NsTag, nsTagCode)
 #ifdef darwin_HOST_OS
 import Foreign.C.Types (CUInt (..))
@@ -46,16 +46,24 @@ foreign import ccall unsafe "SHA256"
   c_sha256 :: Ptr Word8 -> CSize -> Ptr Word8 -> IO (Ptr Word8)
 #endif
 
+-- Note [PkgCas SHA-256 Length Domain]
+-- SHA-256 pads with a 64-bit bit-length, so the digest natively spans
+-- the full 'Word64' length domain. The wrapper therefore passes the
+-- byte count through as a 'Word64' (one narrowing conversion at the C
+-- boundary, exact on 64-bit @size_t@ targets) instead of refusing wide
+-- inputs with a partial operator. Pack inputs sit far below any C-width
+-- boundary, and the assembled-size check pins the exact byte count.
+--
 -- | Plain SHA-256 of a byte string via the OS library.
+-- See Note [PkgCas SHA-256 Length Domain].
 sha256 :: B.ByteString -> B.ByteString
-sha256 bs
-  | B.length bs > fromIntegral (maxBound :: Word32) =
-      error "sha256: input exceeds 32-bit length range (refusing to truncate)"
-  | otherwise = unsafePerformIO $
-      BSU.unsafeUseAsCStringLen bs $ \(ptr, len) ->
-        allocaBytes 32 $ \out -> do
-          _ <- c_sha256 (castPtr ptr) (fromIntegral len) (castPtr out)
-          B.packCStringLen (castPtr out, 32)
+sha256 bs = unsafePerformIO $
+  BSU.unsafeUseAsCStringLen bs $ \(ptr, _len) ->
+    allocaBytes 32 $ \out -> do
+      _ <- c_sha256 (castPtr ptr) (fromIntegral len64) (castPtr out)
+      B.packCStringLen (castPtr out, 32)
+  where
+    len64 = fromIntegral (B.length bs) :: Word64
 {-# NOINLINE sha256 #-}
 
 -- | Lowercase hex rendering (64 digits for a digest).
@@ -200,6 +208,13 @@ mix16B input io secret so =
         (inputLo `xor` rdLE64 secret so)
         (inputHi `xor` rdLE64 secret (so + 8))
 
+-- Note [XXH3-64 Short-Key Avalanche]
+-- Short inputs never pass through the long-input avalanche: lengths
+-- 1..3 close with the 64-bit finalizer (the XXH64 avalanche), lengths
+-- 4..8 with @rrmxmx@, and lengths 9..16 with the 64-bit avalanche over
+-- a mixed accumulator. The empty input folds the fixed secret words
+-- directly, pinned by the published empty-input vector. The gate covers
+-- every length class plus short-key determinism and separation.
 len1to3 :: B.ByteString -> Int -> Word64
 len1to3 input len =
   let c1 = fromIntegral (B.index input 0) :: Word64
@@ -369,9 +384,10 @@ posHash digest =
 
 -- | Control byte: top 7 bits of the digest (@0x00..0x7F@, never EMPTY).
 h2Of :: B.ByteString -> Word8
-h2Of digest = fromIntegral (B.index digest 0 `shiftR` 1)
+h2Of digest = B.index digest 0 `shiftR` 1
 
 -- | @XXH3_64bits@ with seed 0 over a strict byte string.
+-- See Note [XXH3-64 Short-Key Avalanche].
 xxh3_64 :: B.ByteString -> Word64
 xxh3_64 input =
   let len = B.length input

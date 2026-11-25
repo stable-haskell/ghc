@@ -1157,9 +1157,19 @@ readH2 pack i = do
 
 -- | Probe for @(modIdx, occIdx, ns)@: returns slot index and steps, or
 -- 'Nothing' at the first EMPTY sentinel. Fails closed when no EMPTY is
+-- Note [SwissTable Probe Bound & Tombstone Safety]
+-- The symbol index is open-addressed with linear probing. Every lookup
+-- terminates after at most @cap@ steps: EMPTY slots (@0x80@) end an
+-- unsuccessful probe with a miss, while DELETED tombstones (@0xFE@) are
+-- skipped without ending the probe. Open additionally refuses any table
+-- with no EMPTY slot, so a corrupt table fails closed instead of
+-- exhausting the bound. The gate asserts the per-symbol probe bound and
+-- covers both the EMPTY-less refusal and the tombstone-skipping case.
+--
 -- found within @capacity@ steps (unbounded probing would be a fail-open
 -- infinite-probe DoS on untrusted packs). Callers pass a validated 'NsTag'
 -- so the digest always matches the writer's domain separation.
+-- See Note [SwissTable Probe Bound & Tombstone Safety].
 probe
   :: Pack -> Word32 -> Word32 -> NsTag -> B.ByteString -> B.ByteString
   -> IO (Either PkgCasError (Maybe (Word32, Int)))

@@ -204,6 +204,16 @@ relocEntrySize = 16
 coldEntrySize :: Word64
 coldEntrySize = 24
 
+-- Note [PkgCas v1 Header & Section Alignment]
+-- A pack is one contiguous byte string: a 128 B header (@0x00..0x7F@),
+-- a 64 B auth prefix (@0x80..0xBF@) carrying the header\/TOC digests, a
+-- TOC of 64 B entries from @0xC0@, then the section bodies. Every
+-- section base is rounded up to a 64 B multiple and every body is
+-- zero-padded to a 64 B multiple (padding is SHA-covered), so every
+-- total and every section length is a multiple of 64. The gate asserts
+-- the multiple-64 invariant plus the fixed header geometry and the TOC
+-- entry stride.
+
 -- | Bounded traversal limits (fail closed, never hang).
 maxReexportDepth, maxTypesynDepth :: Int
 maxReexportDepth = 64
@@ -288,6 +298,7 @@ checkAligned section off align len
   | otherwise = Right ()
 
 -- | Round up to a 64 B multiple (section bases and file size).
+-- See Note [PkgCas v1 Header & Section Alignment].
 alignUp64 :: Word64 -> Word64
 alignUp64 n = ((n + 63) `div` 64) * 64
 
@@ -322,7 +333,7 @@ putU64le w =
     <> putU32le (fromIntegral (w `shiftR` 32))
 
 putI32le :: Int -> BB.Builder
-putI32le i = putU32le (fromIntegral (fromIntegral i :: Word32))
+putI32le i = putU32le (fromIntegral i)
 
 getU16le :: B.ByteString -> Word64 -> Either PkgCasError Word16
 getU16le bs off = do
@@ -353,8 +364,7 @@ getU64le bs off = do
 getI32le :: B.ByteString -> Word64 -> Either PkgCasError Int
 getI32le bs off = do
   w <- getU32le bs off
-  let v = fromIntegral w :: Word32
-  return (fromIntegral (fromIntegral v :: Word32) :: Int)
+  return (fromIntegral w)
 
 -- ------------------------------------------------------------ UTF-8
 

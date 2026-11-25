@@ -9,6 +9,7 @@ module PkgCasWriter
   ( BuildReport (..)
   , buildPkgCas
   , writePkgCas
+  , prefixOffsets
   ) where
 
 import Control.Exception (SomeException, try)
@@ -264,11 +265,26 @@ indexCapacity count = go 8
 -- ------------------------------------------------------------ section assembly
 
 -- | Pad a section body to 64 B with zero bytes (padding is SHA-covered).
+-- See Note [PkgCas v1 Header & Section Alignment].
 padSection :: B.ByteString -> B.ByteString
 padSection body =
   let want = alignUp64 (fromIntegral (B.length body))
       missing = fromIntegral want - B.length body
    in body `B.append` B.replicate missing 0
+
+-- Note [PkgCas Prefix Offsets]
+-- Every section builder needs the running start offset of each payload
+-- in a concatenated arena. @prefixOffsets base sizes@ is the total
+-- replacement for the partial running-sum-then-drop combinator: the
+-- structural recursion covers the empty arena (which yields no offsets)
+-- and the non-empty arena alike, so no partial operator can observe a
+-- missing element. The result pairs positionally with the input list.
+--
+-- > prefixOffsets 10 [1,2,3] == [10,11,13]
+-- > prefixOffsets 0 [] == []
+prefixOffsets :: (Num a) => a -> [a] -> [a]
+prefixOffsets _ [] = []
+prefixOffsets base (x : xs) = base : prefixOffsets (base + x) xs
 
 -- | A laid-out section: tag, content bytes (padded), element count.
 data Section = Section
@@ -425,11 +441,11 @@ buildPkgCas unit = do
       assignBase base (sec : rest) =
         (base, sec) : assignBase (alignUp64 (base + fromIntegral (B.length (secBytes sec)))) rest
       based = assignBase firstBase preSections
-      total = case based of
-        [] -> firstBase
-        _ ->
-          let (b, s) = last based
-           in alignUp64 (b + fromIntegral (B.length (secBytes s)))
+      -- Final end offset over the laid-out sections: the fold carries the
+      -- end of each section, so the result is the end of the trailing
+      -- section (and @firstBase@ for no sections). Total by construction.
+      endOff _ (b, s) = alignUp64 (b + fromIntegral (B.length (secBytes s)))
+      total = foldl endOff firstBase based
       baseOf tag = case [b | (b, s) <- based, secTag s == tag] of
         [b] -> b
         _ -> 0
@@ -612,7 +628,7 @@ buildStrSec strTab strFlags modSorted modInfo modRanges unit strAt = do
           BB.byteString headerB <> BB.byteString arena <> descs <> mods <> mconcat avails
   return (Section tagSTR 0 (padSection body) (fromIntegral (length strTab)))
   where
-    scanOffsets = init . scanl (+) 0 . map (fromIntegral . B.length)
+    scanOffsets = prefixOffsets 0 . map (fromIntegral . B.length)
 
 -- ------------------------------------------------------------ TAB section
 
@@ -705,6 +721,7 @@ buildTabSec unit strIdx modOrder specs = do
   return (Section tagTAB 0 (padSection body) count)
   where
     -- Linear-probing insert into the slot array.
+    -- See Note [SwissTable Probe Bound & Tombstone Safety].
     insertAll cap keys = go (replicate (fromIntegral cap) Nothing) keys
       where
         go arr [] = Right arr
@@ -752,7 +769,7 @@ buildCohSec unit strAt resolveSym = do
   let ordered = sortBy compare buckets
       -- Member runs are concatenated in bucket order; firstIdx is the
       -- cumulative member offset of each bucket.
-      firsts = init (scanl (+) 0 (map (length . snd) ordered))
+      firsts = prefixOffsets 0 (map (length . snd) ordered)
       bucketBytes =
         mconcat
           [ putU32le kp <> putU32le kn <> BB.word8 kd <> BB.word8 0
@@ -802,9 +819,9 @@ buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign sccBase = do
       recBytes = fromIntegral n * sccRecordSize
       typeSizes = map (fromIntegral . B.length) typeBlobs :: [Word64]
       unfoldSizes = map (fromIntegral . B.length) unfoldBlobs :: [Word64]
-      typeOffs = init (scanl (+) (sccBase + recBytes) typeSizes)
+      typeOffs = prefixOffsets (sccBase + recBytes) typeSizes
       unfoldBase = sccBase + recBytes + sum typeSizes
-      unfoldOffs = init (scanl (+) unfoldBase unfoldSizes)
+      unfoldOffs = prefixOffsets unfoldBase unfoldSizes
       docOf rec = case lookup rec docAssign of
         Just d -> d
         Nothing -> 0xFFFFFFFF
@@ -955,7 +972,7 @@ buildDocsSec rspecs base = do
     else do
       let n = length documented
           tableBytes = 16 + fromIntegral n * coldEntrySize
-          arenaOffs = init (scanl (+) 0 (map (B.length . snd) documented))
+          arenaOffs = prefixOffsets 0 (map (B.length . snd) documented)
           entries =
             mconcat
               [ putU32le (fromIntegral rec) <> putU32le 0
@@ -993,7 +1010,7 @@ buildHdrsSec unit strAt base
       let hdrs = puHeaders unit
           n = length hdrs
           tableBytes = 16 + fromIntegral n * coldEntrySize
-          arenaOffs = init (scanl (+) 0 (map (B.length . snd) hdrs))
+          arenaOffs = prefixOffsets 0 (map (B.length . snd) hdrs)
       entries <-
         mapM
           ( \((name, bytes), ao) -> do

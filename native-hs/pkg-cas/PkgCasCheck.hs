@@ -11,7 +11,7 @@ module Main (main) where
 
 import Control.Exception (SomeException, try)
 import qualified Data.ByteString as B
-import Data.Bits ((.&.), (.|.))
+import Data.Bits ((.&.), (.|.), xor)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.Word (Word8, Word32, Word64)
 import PkgCasFormat
@@ -124,6 +124,7 @@ sampleUnit =
 
 -- | Exact ASCII-layout assertions: header size, TOC geometry, alignment,
 -- record stride and field offsets.
+-- See Note [PkgCas v1 Header & Section Alignment].
 sectionLayout :: Counter -> B.ByteString -> IO ()
 sectionLayout counter bytes = do
   let n = B.length bytes
@@ -435,7 +436,7 @@ sectionCorrupt counter workDir good = do
   -- Truncation ladder (every prefix must fail; append must fail).
   mapM_ (\n -> bothModes ("trunc" ++ show n) (B.take n good)) [0, 1, 64, 127, 128, 191, 192, 193]
   bothModes "trunc-tocend" (B.take (0xC0 + 10 * 64 - 1) good)
-  bothModes "trunc-last" (B.take (B.length good - 1) good)
+  bothModes "trunc-final" (B.take (B.length good - 1) good)
   bothModes "append" (good `B.append` B.pack [0])
   -- EMPTY-less table with repaired digests (probe-bound fail-closed).
   case craftEmptyLess good of
@@ -509,7 +510,7 @@ repackSection bytes tag newBody = do
       let withSec = B.take (fromIntegral off) bytes `B.append` padded `B.append` B.drop (fromIntegral (off + len)) bytes
           withToc = patchBytes withSec (fromIntegral (eBase + 32)) (sha256 padded)
           hdr = B.take 128 withToc
-          tocRaw = B.take (fromIntegral tocLen) (B.drop 192 withToc)
+          tocRaw = B.take tocLen (B.drop 192 withToc)
           withHdr = patchBytes withToc 0x80 (sha256 (hdr `B.append` tocRaw))
       return withHdr
   where
@@ -520,6 +521,7 @@ repackSection bytes tag newBody = do
       B.take off base `B.append` val `B.append` B.drop (off + B.length val) base
 
 -- | Craft an EMPTY-less index: set every control byte non-EMPTY, repair digests.
+-- See Note [SwissTable Probe Bound & Tombstone Safety].
 craftEmptyLess :: B.ByteString -> Maybe B.ByteString
 craftEmptyLess bytes = do
   sc <- either (const Nothing) Just (getU32le bytes 0x78)
@@ -529,7 +531,7 @@ craftEmptyLess bytes = do
   len <- either (const Nothing) Just (getU64le bytes (eBase + 16))
   -- Capacity lives at body+0 (16 B header: cap,count,0,0); the h2 array
   -- follows at body+16. Both are section-relative: @off@ is absolute.
-  cap <- either (const Nothing) Just (getU32le bytes (fromIntegral off))
+  cap <- either (const Nothing) Just (getU32le bytes off)
   let h2off = 16
       ctrl = B.replicate (fromIntegral cap) 0x05
       newBody = B.take (fromIntegral len) (B.drop (fromIntegral off) bytes)
@@ -545,7 +547,7 @@ craftDeleted bytes = do
   off <- either (const Nothing) Just (getU64le bytes (eBase + 8))
   len <- either (const Nothing) Just (getU64le bytes (eBase + 16))
   -- Capacity lives at body+0; the h2 array follows at body+16.
-  cap <- either (const Nothing) Just (getU32le bytes (fromIntegral off))
+  cap <- either (const Nothing) Just (getU32le bytes off)
   let h2off = 16
       old = B.take (fromIntegral cap) (B.drop (fromIntegral off + h2off) bytes)
       new = B.pack (zipWith flipEvery ([0 ..] :: [Int]) (B.unpack old))
@@ -609,6 +611,7 @@ sectionEnvMode counter path = do
 -- | @xxh3_64@ self-test: the published empty-input vector plus determinism
 -- and avalanche sanity over every length class (the C-library differential
 -- runs separately in @\/tmp@ during development).
+-- See Note [XXH3-64 Short-Key Avalanche].
 sectionXxh :: Counter -> IO ()
 sectionXxh counter = do
   checkEq counter "xxh3-empty" 0x2D06800538D394C2 (xxh3_64 B.empty)
@@ -759,10 +762,137 @@ checkParity counter path = do
             (Right a, Right b) -> checkEq counter "parity-summary" a b
             _ -> check counter ("parity-summarize " ++ show s1 ++ " / " ++ show s2) False
 
+-- ------------------------------------------------------------ INV-QUAL-007 triad
+
+-- | INV-QUAL-007 triad for every repaired defect: @triad-regression-*@
+-- reproducers pin the fixed behavior, @triad-plus-*@ cases accept the
+-- nominal boundary, and @triad-minus-*@ cases refuse corrupt input in
+-- both serving modes.
+sectionTriad :: Counter -> FilePath -> FilePath -> B.ByteString -> IO ()
+sectionTriad counter packPath workDir good = do
+  sectionTriadXxh counter
+  sectionTriadLayout counter packPath good
+  sectionTriadPrefix counter
+  sectionTriadRefusal counter workDir good
+
+-- | Regression reproducers for the short-key hash path (lengths 0..16).
+-- See Note [XXH3-64 Short-Key Avalanche].
+sectionTriadXxh :: Counter -> IO ()
+sectionTriadXxh counter = do
+  checkEq counter "triad-regression-xxh3-empty" 0x2D06800538D394C2 (xxh3_64 B.empty)
+  mapM_ shortDet [0 .. 16]
+  check counter "triad-regression-xxh3-separates-123" (xxh3_64 (B.pack [1, 2, 3]) /= xxh3_64 (B.pack [1, 2, 4]))
+  check counter "triad-regression-xxh3-separates-30" (xxh3_64 (B.pack [7, 7, 7]) /= xxh3_64 B.empty)
+  check counter "triad-regression-xxh3-separates-34" (xxh3_64 (B.pack [9, 9, 9]) /= xxh3_64 (B.pack [9, 9, 9, 9]))
+  check counter "triad-regression-xxh3-separates-89" (xxh3_64 (B.pack [1 .. 8]) /= xxh3_64 (B.pack [1 .. 9]))
+  where
+    shortDet n =
+      let input = B.replicate n (fromIntegral n)
+       in checkEq counter ("triad-regression-xxh3-det-" ++ show n) (xxh3_64 input) (xxh3_64 input)
+
+-- | @+@ acceptance: the 10-section census and the 20 B STR header.
+-- See Note [PkgCas v1 Header & Section Alignment].
+sectionTriadLayout :: Counter -> FilePath -> B.ByteString -> IO ()
+sectionTriadLayout counter path good = do
+  openE <- openPkgCas ForceMMap path
+  case openE of
+    Left err -> check counter ("triad-plus-open " ++ show err) False
+    Right pack -> do
+      v <- verifyPackFull pack
+      case v of
+        Left err -> do
+          closePack pack
+          check counter ("triad-plus-verify " ++ show err) False
+        Right report -> do
+          closePack pack
+          checkEq counter "triad-plus-sections10" 10 (vrSections report)
+  case tocOffLen good tagSTR of
+    Nothing -> check counter "triad-plus-str-found" False
+    Just (off, len) ->
+      case (getU64le good off, getU32le good (off + 8), getU32le good (off + 12), getU32le good (off + 16)) of
+        (Right arenaLen, Right nStrs, Right nMods, Right nRe) -> do
+          check counter "triad-plus-str20B-counts" (nStrs > 0 && nMods > 0 && nRe > 0)
+          let want = pad64 (20 + arenaLen + fromIntegral nStrs * strDescSize + fromIntegral nMods * modEntrySize + fromIntegral nRe * availEntrySize)
+          checkEq counter "triad-plus-str20B-body" want len
+        _ -> check counter "triad-plus-str20B-decodes" False
+  where
+    pad64 n = ((n + 63) `div` 64) * 64
+
+-- | TOC @(off, len)@ for a section tag ('Nothing' when absent).
+tocOffLen :: B.ByteString -> Word32 -> Maybe (Word64, Word64)
+tocOffLen bytes tag = do
+  sc <- either (const Nothing) Just (getU32le bytes 0x78)
+  idx <- findToc bytes sc tag
+  let eBase = 0xC0 + fromIntegral idx * 64
+  off <- either (const Nothing) Just (getU64le bytes (eBase + 8))
+  len <- either (const Nothing) Just (getU64le bytes (eBase + 16))
+  return (off, len)
+
+-- | @+@ boundary: empty and singleton arenas for the total offsets.
+sectionTriadPrefix :: Counter -> IO ()
+sectionTriadPrefix counter = do
+  checkEq counter "triad-plus-prefix-empty" ([] :: [Int]) (prefixOffsets 0 [])
+  checkEq counter "triad-plus-prefix-empty-base" ([] :: [Int]) (prefixOffsets 7 [])
+  checkEq counter "triad-plus-prefix-single" ([0] :: [Int]) (prefixOffsets 0 [5])
+  checkEq counter "triad-plus-prefix-multi" ([10, 11, 13] :: [Int]) (prefixOffsets 10 [1, 2, 3])
+  checkEq counter "triad-plus-prefix-word64" ([100, 101] :: [Word64]) (prefixOffsets 100 [1, 2])
+
+-- | @-@ refusals: deterministic bit flips, truncations and a section
+-- cycle, each refused in both serving modes.
+sectionTriadRefusal :: Counter -> FilePath -> B.ByteString -> IO ()
+sectionTriadRefusal counter workDir good = do
+  mapM_ flipOne [128, 200, 512, 1024]
+  mapM_ truncOne [0, 1, B.length good - 1]
+  case cycleSccIntoToc good of
+    Nothing -> check counter "triad-minus-cycle-craft" False
+    Just bad -> mustRefuse "triad-minus-cycle-offset" bad
+  where
+    flipOne off
+      | off >= B.length good = check counter ("triad-minus-bitflip-range" ++ show off) False
+      | otherwise =
+          let val = B.index good off `xor` 0x01
+           in mustRefuse ("triad-minus-bitflip-" ++ show off) (patchByte good off val)
+    truncOne n = mustRefuse ("triad-minus-trunc-" ++ show n) (B.take n good)
+    mustRefuse label bytes = do
+      let fp = workDir </> (label ++ ".pkg-cas")
+      B.writeFile fp bytes
+      m1 <- openPkgCas ForceMMap fp
+      m2 <- openPkgCas ForcePRead fp
+      case (m1, m2) of
+        (Left _, Left _) -> do
+          check counter label True
+          removeFile fp
+        (Right p1, Right p2) -> do
+          v1 <- verifyPackFull p1
+          v2 <- verifyPackFull p2
+          closePack p1
+          closePack p2
+          case (v1, v2) of
+            (Left _, Left _) -> do
+              check counter (label ++ "-lazy") True
+              removeFile fp
+            _ -> check counter (label ++ " verify accepted " ++ show v1 ++ " / " ++ show v2) False
+        _ -> do
+          mapM_ closeIfRight [packEither m1, packEither m2]
+          check counter (label ++ " mode disagreement") False
+    packEither (Left _) = Nothing
+    packEither (Right p) = Just p
+    closeIfRight Nothing = return ()
+    closeIfRight (Just p) = closePack p
+
+-- | Point the SCC body back into the TOC region (overlapping\/cyclic
+-- layout): the header digest must refuse it at open in both modes.
+cycleSccIntoToc :: B.ByteString -> Maybe B.ByteString
+cycleSccIntoToc bytes = do
+  sc <- either (const Nothing) Just (getU32le bytes 0x78)
+  idx <- findToc bytes sc tagSCC
+  let eBase = 0xC0 + fromIntegral idx * 64 :: Int
+  return (patchU64 bytes (eBase + 8) tocBase)
+
 -- ------------------------------------------------------------ main
 
 -- | Gate driver: round-trip, collision\/probe-bound, parity, env mode,
--- named corruptions, then the >= 2000-case fuzz gate.
+-- named corruptions, triad legs, then the >= 2000-case fuzz gate.
 main :: IO ()
 main = do
   counter <- newIORef (0, 0)
@@ -778,6 +908,7 @@ main = do
     Left err -> check counter ("fuzz-build " ++ show err) False
     Right (good, _) -> do
       sectionCorrupt counter workDir good
+      sectionTriad counter packPath workDir good
       sectionFuzz counter workDir good
   noMmap <- lookupEnv "GHC_NO_MMAP"
   putStrLn ("matrix: GHC_NO_MMAP=" ++ show noMmap)
