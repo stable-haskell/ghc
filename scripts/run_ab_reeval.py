@@ -20,32 +20,22 @@ and a passing seeded canary; missing or mismatched provenance refuses
 fail-closed with exit ``2`` and leaves the ledger untouched.
 
 Wave 41 experiment toggles (PRD §§1–7; user-facing ``-f*`` label plus the
-``-Dghcjvm.*`` kill-switch mirror where one exists on ``master``).
+``-Dghcjvm.*`` kill-switch mirror on ``master``).
 
 The ``-f*`` spellings are opt-in contract labels (PRD §8.2); no driver
 switch parses them on ``master`` — the treatment arm is the ``-D``
 system property passed to the compiler/runtime JVM (baseline omits it).
-Four arms have **no operable runtime kill-switch on ``master``** yet
-(``None`` below with the real gate location); running a campaign for
-those arms today would compare baseline against baseline, so the plan
-marks them ``NOT OPERABLE`` until their wiring slice lands::
+All seven arms are operable on ``master`` (each ``-D`` below names a
+live property read); ``--flag`` claims naming any other ``ghcjvm.*``
+property are refused fail-closed::
 
     iso-w41-01  -fstingy-selector-peek   -Dghcjvm.codegen.stingySelectorPeek=true
-    iso-w41-02  -funboxed-scalar-thunks  (none: Thunk.PrimResult/Info.primThunk
-                                         exist but no compiler emission gate
-                                         reads any property)
+    iso-w41-02  -funboxed-scalar-thunks  -Dghcjvm.codegen.unboxedPrimThunk=true
     iso-w41-03  -fcondy-cross-module     -Dghcjvm.codegen.condyCrossModule=true
     iso-w41-04  -flazy-spill-window      -Dghcjvm.lazySpillWindow=true
-    iso-w41-05  -fgrin-eval-devirt       (none: MstgOptGeneral.grinEvalDevirt is
-                                         Bool-gated, default False; MstgOpt
-                                         pipeline wiring pending)
-    iso-w41-06  -fdemand-producer-clone  (none: MstgOptGeneral.demandProducerClone
-                                         is Bool-gated, default False; MstgOpt
-                                         pipeline wiring pending)
-    iso-w41-07  -foptimistic-eval-v2     (none: OptimisticEval.classifyV2 exists
-                                         but no production emitter generates
-                                         b<site>$spec* pairs; unreachable by
-                                         construction)
+    iso-w41-05  -fgrin-eval-devirt       -Dghcjvm.codegen.grinPointsToEvalDevirt=true
+    iso-w41-06  -fdemand-producer-clone  -Dghcjvm.codegen.demandProducerCloning=true
+    iso-w41-07  -foptimistic-eval-v2     -Dghcjvm.codegen.optimisticEvalV2=true
 """
 from __future__ import annotations
 
@@ -76,12 +66,21 @@ REQUIRED_WARM_RUNTIMES = ("temurin", "graalvm")
 # Experiment id -> (user-facing -f* label, -Dghcjvm.* kill-switch or
 # None when no operable runtime kill-switch exists on master). The -f*
 # spellings are PRD §8.2 opt-in contract labels; the treatment arm is
-# the -D property (baseline omits it). Verified against master:
+# the -D property (baseline omits it). All seven arms are operable on
+# master; None entries (with W41_NO_KILLSWITCH_REASON below) would mark
+# an arm NOT OPERABLE. Verified against master:
 #   w41-01  Codegen.STINGY_SELECTOR_PEEK_PROPERTY -> stingySelectorPeekEnabled()
+#   w41-02  Codegen.UNBOXED_PRIM_THUNK_PROPERTY -> unboxedPrimThunk()
 #   w41-03  Codegen.CONDY_CROSS_MODULE_PROPERTY -> condyCrossModuleEnabled()
 #           (hotCondyInfoCon0 was never read anywhere on master)
 #   w41-04  Dispatcher.LAZY_SPILL_WINDOW <- Boolean.getBoolean("ghcjvm.lazySpillWindow")
 #           (ghcjvm.codegen.boundedLazySpillWindow was never read anywhere)
+#   w41-05  GrinPointsToEvalDevirtPass.PROPERTY -> isEnabled()
+#           (wired via JstgOpt)
+#   w41-06  DemandProducerCloningPass.PROPERTY -> isEnabled()
+#           (wired via JstgOpt)
+#   w41-07  SpeculativeEvalBootstrap.OPTIMISTIC_EVAL_V2
+#           <- Boolean.getBoolean("ghcjvm.codegen.optimisticEvalV2")
 W41_TOGGLES: dict[str, tuple[str, str | None]] = {
     "iso-w41-01": (
         "-fstingy-selector-peek",
@@ -89,7 +88,7 @@ W41_TOGGLES: dict[str, tuple[str, str | None]] = {
     ),
     "iso-w41-02": (
         "-funboxed-scalar-thunks",
-        None,
+        "-Dghcjvm.codegen.unboxedPrimThunk=true",
     ),
     "iso-w41-03": (
         "-fcondy-cross-module",
@@ -101,44 +100,26 @@ W41_TOGGLES: dict[str, tuple[str, str | None]] = {
     ),
     "iso-w41-05": (
         "-fgrin-eval-devirt",
-        None,
+        "-Dghcjvm.codegen.grinPointsToEvalDevirt=true",
     ),
     "iso-w41-06": (
         "-fdemand-producer-clone",
-        None,
+        "-Dghcjvm.codegen.demandProducerCloning=true",
     ),
     "iso-w41-07": (
         "-foptimistic-eval-v2",
-        None,
+        "-Dghcjvm.codegen.optimisticEvalV2=true",
     ),
 }
 
 # Arms without an operable kill-switch: where the real gate lives, so a
 # campaign is not mistaken for a measured treatment (baseline vs
-# baseline). Each reason names the implemented symbol a wiring slice
-# must connect to a -D property before the arm becomes operable.
-W41_NO_KILLSWITCH_REASON: dict[str, str] = {
-    "iso-w41-02": (
-        "no compiler emission gate on master: Thunk.PrimResult and "
-        "Info.primThunk exist but no Codegen/JstgOpt site creates them "
-        "behind a property (unboxedPrimThunk is never read)"
-    ),
-    "iso-w41-05": (
-        "MstgOptGeneral.grinEvalDevirt is Bool-gated with default "
-        "moGrinEvalDevirt=False; MstgOpt pipeline wiring is left to the "
-        "integration owner, so there is no CLI/-D surface yet"
-    ),
-    "iso-w41-06": (
-        "MstgOptGeneral.demandProducerClone is Bool-gated with default "
-        "moDemandProducerClone=False; MstgOpt pipeline wiring is left to "
-        "the integration owner, so there is no CLI/-D surface yet"
-    ),
-    "iso-w41-07": (
-        "OptimisticEval.classifyV2 exists but no production emitter "
-        "generates b<site>$spec* pairs (unreachable by construction); "
-        "optimisticEvalV2 is never read"
-    ),
-}
+# baseline). Empty on master: all seven Wave 41 arms landed their wiring
+# slices (w41-02 Codegen.unboxedPrimThunk; w41-05/w41-06 JstgOpt pass
+# gates; w41-07 SpeculativeEvalBootstrap optimisticEvalV2). Kept (empty)
+# so toggle_gate()/validate_flag_against_toggle() keep their fail-closed
+# shape for any future non-operable arm.
+W41_NO_KILLSWITCH_REASON: dict[str, str] = {}
 
 # Inner-timer marker: measurement-only, never a treatment arm. Always
 # allowed in --flag; it keeps HotSpot -XX:AOTCache fully active (zero

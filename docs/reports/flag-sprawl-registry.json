@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 397,
+    "total": 398,
     "keep-user": 46,
     "keep-diagnostic": 73,
-    "retire-commit-default": 64,
-    "retire-dead": 214,
-    "sysprop": 117,
+    "retire-commit-default": 62,
+    "retire-dead": 217,
+    "sysprop": 118,
     "env": 266,
     "compiler-flag": 14
   },
@@ -6562,13 +6562,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4138,
+          "line": 4139,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4148,
+          "line": 4149,
           "role": "mention",
           "detail": "mention"
         },
@@ -6890,7 +6890,7 @@
       "default": "unset",
       "production_reads": 6,
       "production_mentions": 40,
-      "test_refs": 65,
+      "test_refs": 66,
       "override_refs": 2,
       "hot_reads": 3,
       "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/driver/Resources.java:21",
@@ -7090,7 +7090,7 @@
         },
         {
           "file": "scripts/ghc_jvm.py",
-          "line": 1180,
+          "line": 1201,
           "role": "mention",
           "detail": "mention"
         },
@@ -7184,13 +7184,13 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2599,
+          "line": 2600,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3228,
+          "line": 3229,
           "role": "mention",
           "detail": "mention"
         },
@@ -7642,79 +7642,79 @@
       "defining": [
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 300,
+          "line": 301,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 304,
+          "line": 305,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 356,
+          "line": 357,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 370,
+          "line": 371,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 387,
+          "line": 388,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 403,
+          "line": 404,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 417,
+          "line": 418,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 585,
+          "line": 586,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 587,
+          "line": 588,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 593,
+          "line": 594,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 595,
+          "line": 596,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 619,
+          "line": 620,
           "role": "read",
           "detail": "get="
         },
         {
           "file": "tests/foundation/test_jvm_driver_cli_triad.py",
-          "line": 621,
+          "line": 622,
           "role": "mention",
           "detail": "mention"
         }
@@ -9100,25 +9100,25 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1956,
+          "line": 1957,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2789,
+          "line": 2790,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3931,
+          "line": 3932,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4175,
+          "line": 4176,
           "role": "mention",
           "detail": "mention"
         },
@@ -15794,19 +15794,19 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 25175,
+          "line": 25497,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 26651,
+          "line": 26973,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 30408,
+          "line": 30730,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -16104,7 +16104,7 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1956,
+          "line": 1957,
           "role": "override",
           "detail": "-D=false"
         },
@@ -16116,19 +16116,19 @@
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2790,
+          "line": 2791,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3931,
+          "line": 3932,
           "role": "override",
           "detail": "-D=false"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 4176,
+          "line": 4177,
           "role": "override",
           "detail": "-D=false"
         },
@@ -16264,13 +16264,13 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1272,
+          "line": 1273,
           "role": "override",
           "detail": "-D=<program>"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1339,
+          "line": 1340,
           "role": "override",
           "detail": "-D={program}"
         },
@@ -16344,19 +16344,19 @@
       "defining": [
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1217,
+          "line": 1218,
           "role": "override",
           "detail": "-D=..."
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1238,
+          "line": 1239,
           "role": "override",
           "detail": "-D={text}"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1978,
+          "line": 1979,
           "role": "override",
           "detail": "-D=<per-fork-tmp>"
         }
@@ -16692,7 +16692,7 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2089,
+          "line": 2090,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -16726,7 +16726,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 14085,
+          "line": 14404,
           "role": "override",
           "detail": "-D=false."
         },
@@ -16801,32 +16801,20 @@
     {
       "name": "ghcjvm.codegen.boundedLazySpillWindow",
       "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
       "test_refs": 1,
-      "override_refs": 2,
+      "override_refs": 0,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
         {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 28,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 75,
-          "role": "override",
-          "detail": "-D=true"
-        },
-        {
           "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 46,
+          "line": 553,
           "role": "mention",
           "detail": "literal"
         }
@@ -16848,7 +16836,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 803,
+          "line": 893,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -16925,18 +16913,18 @@
       "test_refs": 17,
       "override_refs": 4,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1180",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1270",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1167,
+          "line": 1257,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1180,
+          "line": 1270,
           "role": "read",
           "detail": "Boolean.getBoolean=false"
         },
@@ -17052,23 +17040,47 @@
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 1,
-      "test_refs": 0,
-      "override_refs": 1,
+      "test_refs": 2,
+      "override_refs": 5,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5314",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5486",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5305,
+          "line": 5477,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5314,
+          "line": 5486,
           "role": "mention",
           "detail": "literal"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 34,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 95,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 512,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 763,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -17079,30 +17091,66 @@
       "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 2,
-      "hot_reads": 0,
-      "first_hot_read": "",
+      "production_mentions": 1,
+      "test_refs": 4,
+      "override_refs": 7,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java:85",
       "values_seen": [],
       "defining": [
         {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java",
+          "line": 76,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/DemandProducerCloningPass.java",
+          "line": 85,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
+          "line": 58,
+          "role": "override",
+          "detail": "-D=true}.</li>"
+        },
+        {
           "file": "scripts/run_ab_reeval.py",
-          "line": 30,
+          "line": 37,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 83,
+          "line": 107,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 52,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 117,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 518,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 48,
-          "role": "mention",
-          "detail": "literal"
+          "line": 772,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -17117,18 +17165,18 @@
       "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5561",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5733",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5552,
+          "line": 5724,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5561,
+          "line": 5733,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -17141,70 +17189,128 @@
       ]
     },
     {
+      "name": "ghcjvm.codegen.fabricatedGate",
+      "kind": "sysprop",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 1,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 751,
+          "role": "override",
+          "detail": "-D=true"
+        }
+      ]
+    },
+    {
       "name": "ghcjvm.codegen.grinPointsToEvalDevirt",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
       "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 2,
-      "hot_reads": 0,
-      "first_hot_read": "",
+      "production_mentions": 1,
+      "test_refs": 4,
+      "override_refs": 7,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java:76",
       "values_seen": [],
       "defining": [
         {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java",
+          "line": 65,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/GrinPointsToEvalDevirtPass.java",
+          "line": 76,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
+          "line": 56,
+          "role": "override",
+          "detail": "-D=true}.</li>"
+        },
+        {
           "file": "scripts/run_ab_reeval.py",
-          "line": 29,
+          "line": 36,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 79,
+          "line": 103,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 50,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41GrinCprOptGateCheck.java",
+          "line": 116,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 516,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 47,
-          "role": "mention",
-          "detail": "literal"
+          "line": 769,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
     {
       "name": "ghcjvm.codegen.hotCondyInfoCon0",
       "kind": "sysprop",
-      "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "bucket": "retire-dead",
+      "rationale": "Unread in production: referenced only in tests/Makefile or via bare mentions with no production reader. Delete the lookup/plumbing.",
       "default": "unset",
       "production_reads": 0,
       "production_mentions": 0,
-      "test_refs": 1,
+      "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 0,
       "first_hot_read": "",
       "values_seen": [],
       "defining": [
         {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 27,
-          "role": "override",
-          "detail": "-D=true"
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 552,
+          "role": "mention",
+          "detail": "literal"
         },
         {
-          "file": "scripts/run_ab_reeval.py",
-          "line": 71,
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 728,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 45,
-          "role": "mention",
-          "detail": "literal"
+          "line": 739,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -17377,18 +17483,18 @@
       "test_refs": 6,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1151",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1241",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1147,
+          "line": 1237,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1151,
+          "line": 1241,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -17446,7 +17552,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 20557,
+          "line": 20879,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -17622,7 +17728,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 800,
+          "line": 890,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -17699,18 +17805,18 @@
       "test_refs": 2,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5516",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5688",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5508,
+          "line": 5680,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5516,
+          "line": 5688,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -17760,33 +17866,87 @@
       "name": "ghcjvm.codegen.optimisticEvalV2",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
-      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
-      "default": "unset",
-      "production_reads": 0,
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "false",
+      "production_reads": 2,
       "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 2,
-      "hot_reads": 0,
-      "first_hot_read": "",
+      "test_refs": 6,
+      "override_refs": 9,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java:205",
       "values_seen": [],
       "defining": [
         {
+          "file": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java",
+          "line": 186,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java",
+          "line": 198,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/src/ghcjvm/rts/SpeculativeEvalBootstrap.java",
+          "line": 205,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
           "file": "scripts/run_ab_reeval.py",
-          "line": 31,
+          "line": 38,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 87,
+          "line": 83,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 111,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/Wave41OptimisticEvalGateCheck.java",
+          "line": 13,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/Wave41OptimisticEvalGateCheck.java",
+          "line": 39,
+          "role": "override",
+          "detail": "-D=true}."
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/Wave41OptimisticEvalGateCheck.java",
+          "line": 196,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "jvm/rts/test/ghcjvm/rts/Wave41OptimisticEvalGateCheck.java",
+          "line": 197,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 520,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 49,
-          "role": "mention",
-          "detail": "literal"
+          "line": 775,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -17801,12 +17961,12 @@
       "test_refs": 0,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:222",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:223",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 222,
+          "line": 223,
           "role": "mention",
           "detail": "literal"
         },
@@ -17835,12 +17995,12 @@
       "test_refs": 0,
       "override_refs": 0,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:208",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:209",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 208,
+          "line": 209,
           "role": "mention",
           "detail": "literal"
         }
@@ -17930,13 +18090,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5281,
+          "line": 5453,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11151,
+          "line": 11326,
           "role": "override",
           "detail": "-D=false"
         },
@@ -17954,7 +18114,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 406,
+          "line": 429,
           "role": "mention",
           "detail": "literal"
         },
@@ -18096,13 +18256,13 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5271,
+          "line": 5443,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 11127,
+          "line": 11302,
           "role": "override",
           "detail": "-D=false."
         },
@@ -18215,18 +18375,18 @@
       "test_refs": 6,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1162",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:1252",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1156,
+          "line": 1246,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 1162,
+          "line": 1252,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -18277,40 +18437,40 @@
       "production_reads": 0,
       "production_mentions": 1,
       "test_refs": 1,
-      "override_refs": 3,
+      "override_refs": 4,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5297",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5469",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5290,
+          "line": 5462,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5297,
+          "line": 5469,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 25,
+          "line": 32,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 63,
+          "line": 87,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 43,
-          "role": "mention",
-          "detail": "literal"
+          "line": 508,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -18406,7 +18566,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 6146,
+          "line": 6318,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -18575,30 +18735,54 @@
       "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "unset",
       "production_reads": 0,
-      "production_mentions": 0,
-      "test_refs": 1,
-      "override_refs": 2,
-      "hot_reads": 0,
-      "first_hot_read": "",
+      "production_mentions": 1,
+      "test_refs": 3,
+      "override_refs": 6,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:241",
       "values_seen": [],
       "defining": [
         {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
+          "line": 231,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
+          "line": 241,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "scripts/run_ab_reeval.py",
-          "line": 26,
+          "line": 33,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_ab_reeval.py",
-          "line": 67,
+          "line": 91,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "jvm/compiler/test/ghcjvm/compiler/Wave41UnboxedPrimThunkCheck.java",
+          "line": 49,
+          "role": "override",
+          "detail": "-D=true}"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 510,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "tests/bench/test_ab_epoch_reeval.py",
-          "line": 44,
-          "role": "mention",
-          "detail": "literal"
+          "line": 760,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -18613,18 +18797,18 @@
       "test_refs": 1,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5528",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5700",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5521,
+          "line": 5693,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5528,
+          "line": 5700,
           "role": "read",
           "detail": "System.getProperty=true"
         },
@@ -18669,24 +18853,24 @@
       "test_refs": 3,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5543",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:5715",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5533,
+          "line": 5705,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5540,
+          "line": 5712,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5543,
+          "line": 5715,
           "role": "read",
           "detail": "System.getProperty=unset"
         },
@@ -18754,7 +18938,7 @@
       "defining": [
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/CompilerAbiCheck.java",
-          "line": 875,
+          "line": 878,
           "role": "mention",
           "detail": "literal"
         },
@@ -18794,7 +18978,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10211,
+          "line": 10383,
           "role": "override",
           "detail": "-D=false."
         },
@@ -19487,9 +19671,9 @@
       "rationale": "Experimental innerTimer wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "false",
       "production_reads": 1,
-      "production_mentions": 0,
-      "test_refs": 11,
-      "override_refs": 22,
+      "production_mentions": 1,
+      "test_refs": 12,
+      "override_refs": 23,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/JarMain.java:83",
       "values_seen": [],
@@ -19513,62 +19697,74 @@
           "detail": "Boolean.getBoolean=false"
         },
         {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 127,
+          "role": "mention",
+          "detail": "literal"
+        },
+        {
           "file": "scripts/run_nofib.py",
-          "line": 2598,
+          "line": 2599,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2628,
+          "line": 2629,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2677,
+          "line": 2678,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2681,
+          "line": 2682,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2899,
+          "line": 2900,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3081,
+          "line": 3082,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3208,
+          "line": 3209,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3790,
+          "line": 3791,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3951,
+          "line": 3952,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3954,
+          "line": 3955,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 767,
           "role": "override",
           "detail": "-D=true"
         },
@@ -19854,10 +20050,10 @@
       "bucket": "retire-commit-default",
       "rationale": "Experimental lazySpillWindow wave/ISO switch: commit to a single default (in-repo default 'false') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
       "default": "false",
-      "production_reads": 1,
+      "production_reads": 2,
       "production_mentions": 0,
-      "test_refs": 3,
-      "override_refs": 5,
+      "test_refs": 6,
+      "override_refs": 11,
       "hot_reads": 1,
       "first_hot_read": "jvm/rts/src/ghcjvm/rts/Dispatcher.java:905",
       "values_seen": [],
@@ -19881,6 +20077,36 @@
           "detail": "Boolean.getBoolean=false"
         },
         {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 35,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 76,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 99,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_native_vs_jvm_bench.py",
+          "line": 1150,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
+          "file": "scripts/run_nofib.py",
+          "line": 2030,
+          "role": "override",
+          "detail": "-Dflag"
+        },
+        {
           "file": "jvm/rts/test/ghcjvm/rts/Wave41CombinedJcstressCheck.java",
           "line": 75,
           "role": "override",
@@ -19897,6 +20123,24 @@
           "line": 38,
           "role": "override",
           "detail": "-D=true}"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 85,
+          "role": "read",
+          "detail": "Boolean.getBoolean=false"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 514,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 766,
+          "role": "override",
+          "detail": "-D=true"
         }
       ]
     },
@@ -20116,7 +20360,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 20489,
+          "line": 20811,
           "role": "override",
           "detail": "-D=true}"
         },
@@ -20187,18 +20431,18 @@
       "test_refs": 5,
       "override_refs": 2,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:195",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:196",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 190,
+          "line": 191,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 195,
+          "line": 196,
           "role": "mention",
           "detail": "literal"
         },
@@ -20608,7 +20852,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5537,
+          "line": 5709,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -21566,37 +21810,37 @@
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1251,
+          "line": 1252,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 1279,
+          "line": 1280,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_native_vs_jvm_bench.py",
-          "line": 2755,
+          "line": 2756,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2316,
+          "line": 2317,
           "role": "mention",
           "detail": "literal"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 2337,
+          "line": 2338,
           "role": "override",
           "detail": "-D=true"
         },
         {
           "file": "scripts/run_nofib.py",
-          "line": 3766,
+          "line": 3767,
           "role": "override",
           "detail": "-D=true"
         },
@@ -21726,7 +21970,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 10261,
+          "line": 10433,
           "role": "override",
           "detail": "-D=false."
         },
@@ -21993,18 +22237,18 @@
       "test_refs": 14,
       "override_refs": 4,
       "hot_reads": 4,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:23729",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:24051",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 23724,
+          "line": 24046,
           "role": "override",
           "detail": "-Dflag"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 23729,
+          "line": 24051,
           "role": "read",
           "detail": "parseBoolean(getProperty)=true"
         },
@@ -22396,7 +22640,7 @@
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 5282,
+          "line": 5454,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -22414,7 +22658,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 407,
+          "line": 430,
           "role": "mention",
           "detail": "literal"
         },
@@ -23335,18 +23579,18 @@
       "test_refs": 20,
       "override_refs": 10,
       "hot_reads": 8,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:29837",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/Codegen.java:30159",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 29833,
+          "line": 30155,
           "role": "override",
           "detail": "-D=true}"
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/Codegen.java",
-          "line": 29837,
+          "line": 30159,
           "role": "read",
           "detail": "System.getProperty=false"
         },
@@ -23376,7 +23620,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",
-          "line": 128,
+          "line": 138,
           "role": "override",
           "detail": "-D=true"
         },

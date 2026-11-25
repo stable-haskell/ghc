@@ -40,8 +40,9 @@ import run_ab_reeval as reeval
 # Wave 41 toggles under test: single source of truth is
 # scripts/run_ab_reeval.py (W41_TOGGLES / W41_NO_KILLSWITCH_REASON).
 # These tests verify every toggle resolves to a gate actually implemented
-# on master; they do NOT consult docs/reports/flag-sprawl-registry.json,
-# which still pins pre-preflight spellings (integration-owner follow-up).
+# on master; docs/reports/flag-sprawl-registry.json is regenerated from
+# the same live sources via scripts/audit_flag_sprawl.py --write, so the
+# registry and this map must agree on all seven kill-switches.
 def _w41_label(exp_id: str) -> str:
     return reeval.W41_TOGGLES[exp_id][0]
 
@@ -497,86 +498,82 @@ class PositiveRegistrationTests(unittest.TestCase):
     def test_all_seven_wave41_toggles_recorded(self) -> None:
         # regression: the preflight found two wrong kill-switches
         # (hotCondyInfoCon0, boundedLazySpillWindow — neither ever read on
-        # master) and four arms with no operable switch at all. The exact
-        # corrected map below fails on the pre-fix script.
+        # master) and four arms with no operable switch at all. All seven
+        # wiring slices have since landed, so the exact operable map below
+        # fails on any script that still records a None arm.
         self.assertEqual(
             reeval.W41_TOGGLES,
             {
                 "iso-w41-01": ("-fstingy-selector-peek",
                                "-Dghcjvm.codegen.stingySelectorPeek=true"),
-                "iso-w41-02": ("-funboxed-scalar-thunks", None),
+                "iso-w41-02": ("-funboxed-scalar-thunks",
+                               "-Dghcjvm.codegen.unboxedPrimThunk=true"),
                 "iso-w41-03": ("-fcondy-cross-module",
                                "-Dghcjvm.codegen.condyCrossModule=true"),
                 "iso-w41-04": ("-flazy-spill-window",
                                "-Dghcjvm.lazySpillWindow=true"),
-                "iso-w41-05": ("-fgrin-eval-devirt", None),
-                "iso-w41-06": ("-fdemand-producer-clone", None),
-                "iso-w41-07": ("-foptimistic-eval-v2", None),
+                "iso-w41-05": ("-fgrin-eval-devirt",
+                               "-Dghcjvm.codegen.grinPointsToEvalDevirt=true"),
+                "iso-w41-06": ("-fdemand-producer-clone",
+                               "-Dghcjvm.codegen.demandProducerCloning=true"),
+                "iso-w41-07": ("-foptimistic-eval-v2",
+                               "-Dghcjvm.codegen.optimisticEvalV2=true"),
             },
         )
 
     def test_wired_sysprops_are_read_on_master(self) -> None:
-        # positive (+): every operable treatment gate is literally read
-        # in non-test JVM sources, so the B arm changes codegen/RTS.
+        # positive (+): every treatment gate is literally read in
+        # non-test JVM sources, so every B arm changes codegen/RTS.
+        # No None arm may remain: all seven must be operable.
         reads = _property_reads()
         for i in range(1, 8):
             exp_id = f"iso-w41-{i:02d}"
             with self.subTest(exp_id=exp_id):
                 prop = _w41_sysprop(exp_id)
-                if prop is None:
-                    self.assertIn(exp_id, reeval.W41_NO_KILLSWITCH_REASON)
-                else:
-                    self.assertIn(
-                        prop, reads,
-                        f"{exp_id}: -D{prop} is never read on master; "
-                        "the treatment arm would be baseline vs baseline",
-                    )
+                self.assertIsNotNone(
+                    prop,
+                    f"{exp_id} has no operable kill-switch on master",
+                )
+                assert prop is not None
+                self.assertIn(
+                    prop, reads,
+                    f"{exp_id}: -D{prop} is never read on master; "
+                    "the treatment arm would be baseline vs baseline",
+                )
 
     def test_removed_phantom_sysprops_unread_on_master(self) -> None:
         # negative (-): the pre-preflight spellings are never *read* as
-        # live gates on master. (They still appear in comments naming
-        # the designated future gate, e.g. SpeculativeEvalBootstrap and
-        # OptimisticEval docs for optimisticEvalV2, so this asserts on
-        # getProperty/getBoolean reads, not raw mentions.)
+        # live gates on master. (They may still appear in comments, so
+        # this asserts on getProperty/getBoolean reads, not raw
+        # mentions.) The four newly wired gates
+        # (unboxedPrimThunk/grinPointsToEvalDevirt/demandProducerCloning/
+        # optimisticEvalV2) are live reads now and must NOT appear here.
         phantoms = (
-            "ghcjvm.codegen.unboxedPrimThunk",
             "ghcjvm.codegen.hotCondyInfoCon0",
             "ghcjvm.codegen.boundedLazySpillWindow",
-            "ghcjvm.codegen.grinPointsToEvalDevirt",
-            "ghcjvm.codegen.demandProducerCloning",
-            "ghcjvm.codegen.optimisticEvalV2",
         )
         reads = _property_reads()
         for phantom in phantoms:
             with self.subTest(prop=phantom):
                 self.assertNotIn(phantom, reads)
 
-    def test_nonoperable_arms_name_real_gate_locations(self) -> None:
-        # positive (+): every None arm documents the real gate symbol,
-        # and the anchor file carrying that symbol exists on master.
-        anchors = {
-            "iso-w41-02": (ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
-                           / "Thunk.java", "PrimResult"),
-            "iso-w41-05": (ROOT / "native-hs" / "mstg-ir"
-                           / "MstgOptGeneral.hs", "grinEvalDevirt"),
-            "iso-w41-06": (ROOT / "native-hs" / "mstg-ir"
-                           / "MstgOptGeneral.hs", "demandProducerClone"),
-            "iso-w41-07": (ROOT / "jvm" / "compiler" / "src" / "ghcjvm"
-                           / "compiler" / "OptimisticEval.java",
-                           "classifyV2"),
-        }
+    def test_no_nonoperable_arms_remain(self) -> None:
+        # positive (+): every Wave 41 arm is operable on master, so no
+        # entry may record a None kill-switch and the no-kill-switch
+        # reason map must be empty. The fail-closed None path in
+        # toggle_gate()/validate_flag_against_toggle() is still covered
+        # by the bogus-flag refusal tests below.
+        self.assertEqual(reeval.W41_NO_KILLSWITCH_REASON, {})
         self.assertEqual(
-            set(reeval.W41_NO_KILLSWITCH_REASON),
             {e for e in reeval.W41_TOGGLES
              if reeval.W41_TOGGLES[e][1] is None},
+            set(),
         )
-        for exp_id, (anchor, symbol) in anchors.items():
+        for exp_id in sorted(reeval.W41_TOGGLES):
             with self.subTest(exp_id=exp_id):
-                self.assertTrue(anchor.is_file(), f"missing {anchor}")
-                self.assertIn(symbol,
-                              anchor.read_text(encoding="utf-8"))
-                self.assertIn(
-                    symbol, reeval.W41_NO_KILLSWITCH_REASON[exp_id])
+                label, sysprop, reason = reeval.toggle_gate(exp_id)
+                self.assertIsNotNone(sysprop)
+                self.assertIsNone(reason)
 
     def test_stale_historical_entries_route_to_reeval(self) -> None:
         # positive (+): the three stale-needs-reeval entries use their
@@ -721,8 +718,8 @@ class NegativeRefusalTests(unittest.TestCase):
         # negative (-): --flag claims that do not match the recorded
         # treatment gate exit 2 with the ledger untouched. The first
         # case is the exact pre-preflight bug (hotCondyInfoCon0 was
-        # never read on master); the second claims any treatment for an
-        # arm with no operable kill-switch.
+        # never read on master); the second claims a fabricated unknown
+        # gate for a now-operable arm (wrong property for iso-w41-02).
         with tempfile.TemporaryDirectory() as tmp:
             fixture = _reeval_fixture(Path(tmp))
             before = fixture["history"].read_bytes()
@@ -739,8 +736,20 @@ class NegativeRefusalTests(unittest.TestCase):
             args = _reeval_args(
                 fixture, "--dry-run",
                 "--flag",
-                "-Dghcjvm.codegen.unboxedPrimThunk=true "
+                "-Dghcjvm.codegen.hotCondyInfoCon0=true "
                 "(-funboxed-scalar-thunks)", exp_id="iso-w41-02")
+            self.assertEqual(reeval.main(args), 2)
+            self.assertEqual(fixture["history"].read_bytes(), before)
+        # Fabricated unknown gates are refused for every operable arm.
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = _reeval_fixture(
+                Path(tmp), exp_id="iso-w41-07")
+            before = fixture["history"].read_bytes()
+            args = _reeval_args(
+                fixture, "--dry-run",
+                "--flag",
+                "-Dghcjvm.codegen.fabricatedGate=true "
+                "(-foptimistic-eval-v2)", exp_id="iso-w41-07")
             self.assertEqual(reeval.main(args), 2)
             self.assertEqual(fixture["history"].read_bytes(), before)
 
@@ -748,11 +757,23 @@ class NegativeRefusalTests(unittest.TestCase):
         # positive (+): the recorded gate (plus the measurement-only
         # inner-timer marker) passes validation and dries clean.
         reeval.validate_flag_against_toggle(
+            "iso-w41-02", "-Dghcjvm.codegen.unboxedPrimThunk=true "
+            "(-funboxed-scalar-thunks)")
+        reeval.validate_flag_against_toggle(
             "iso-w41-03", "-Dghcjvm.codegen.condyCrossModule=true "
             "(-fcondy-cross-module)")
         reeval.validate_flag_against_toggle(
             "iso-w41-04", "-Dghcjvm.lazySpillWindow=true "
             "-Dghcjvm.innerTimer=true (-flazy-spill-window)")
+        reeval.validate_flag_against_toggle(
+            "iso-w41-05", "-Dghcjvm.codegen.grinPointsToEvalDevirt=true "
+            "(-fgrin-eval-devirt)")
+        reeval.validate_flag_against_toggle(
+            "iso-w41-06", "-Dghcjvm.codegen.demandProducerCloning=true "
+            "(-fdemand-producer-clone)")
+        reeval.validate_flag_against_toggle(
+            "iso-w41-07", "-Dghcjvm.codegen.optimisticEvalV2=true "
+            "(-foptimistic-eval-v2)")
         reeval.validate_flag_against_toggle("iso-06-tmc", "-Danything=true")
         # Historical non-Wave-41 entries carry their own flag text and
         # bypass the toggle map (no raise, no-op).
