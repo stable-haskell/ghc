@@ -1244,6 +1244,26 @@ final class JvmDirectWorkerLowering {
       Map<String, PureWorkerLowering.Verdict> pureVerdicts,
       Set<String> pureCalled,
       Map<String, Rep> staticRefs) {
+    return analyze(fns, callers, conFields, isTupleCon, blocked, excluded,
+        pureVerdicts, pureCalled, staticRefs, "unknown");
+  }
+
+  /**
+   * WO-NOFIB-JVMDIRECT-UNLOCK: module-attributed admission. {@code module}
+   * names the compiled module for the refusal histogram only; verdicts are
+   * identical to the module-blind entry.
+   */
+  static Analysis analyze(
+      Map<String, Closure> fns,
+      Map<String, Closure> callers,
+      Function<String, List<Rep>> conFields,
+      Predicate<String> isTupleCon,
+      Predicate<String> blocked,
+      Predicate<String> excluded,
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts,
+      Set<String> pureCalled,
+      Map<String, Rep> staticRefs,
+      String module) {
     // W24b pass 1: collect lambda-liftable local closures (shapes and
     // binding-site scopes) across every top-level body, including nested
     // lets inside already-collected closures.
@@ -1266,7 +1286,7 @@ final class JvmDirectWorkerLowering {
     boolean hoOn = hoDevirtEnabled();
     Map<String, Boolean> prelimPure = computePurity(rawAll, rawLifted, rawAlias,
         conFields, isTupleCon, staticRefs, hoOn,
-        computeReplayBarriers(rawAll, rawLifted, rawAlias));
+        computeReplayBarriers(rawAll, rawLifted, rawAlias), null);
     Map<String, Lifted> lifted = closeTransitiveFrees(rawLifted, prelimPure);
     Map<String, Closure> all = new LinkedHashMap<>(fns);
     for (Lifted l : lifted.values()) {
@@ -1282,9 +1302,10 @@ final class JvmDirectWorkerLowering {
     // W31 (M4b): replay-unit barriers before any admission runs, so every
     // higher-order gate (purity, lanes, commit exits) sees the same unit.
     Map<String, Boolean> unitBarriers = computeReplayBarriers(all, lifted, alias);
+    Map<String, String> scanRefusal = new LinkedHashMap<>();
     Map<String, Boolean> pure =
         computePurity(all, lifted, alias, conFields, isTupleCon, staticRefs, hoOn,
-            unitBarriers);
+            unitBarriers, scanRefusal);
     Map<String, Rep> bodyLane = new LinkedHashMap<>();
     Map<String, Set<App>> hoCommit = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : all.entrySet()) {
@@ -1297,8 +1318,10 @@ final class JvmDirectWorkerLowering {
           probe.laneOf(e.getValue().body(), nodeScope(probe, lifted, e.getKey(), e.getValue())));
       hoCommit.put(e.getKey(), collectHoTailCommits(probe, lifted, e.getKey(), e.getValue()));
     }
+    Map<String, String> layers = new LinkedHashMap<>();
     Map<String, Boolean> rec = admitAll(fns, lifted, alias, all, callers, pure, bodyLane,
-        blocked, excluded, conFields, pureVerdicts, pureCalled, hoOn, hoCommit);
+        blocked, excluded, conFields, pureVerdicts, pureCalled, hoOn, hoCommit, layers,
+        scanRefusal);
     // W29V: sequencing firewall for workers containing an unsafe-scalar
     // C downcall (covers every admission path above: roots, helpers,
     // and lifted loops). Removing an admission is always sound for the
@@ -1313,6 +1336,7 @@ final class JvmDirectWorkerLowering {
             q -> alias.getOrDefault(scopedLocalKey(owner, q), q);
         if (!foreignUnsafeSequenceOk(k, all.get(k), resolve)) {
           rec.put(k, false);
+          layers.put(k, "UNSAFE_SEQUENCE");
         }
       }
     }
@@ -1324,6 +1348,24 @@ final class JvmDirectWorkerLowering {
     for (Lifted l : lifted.values()) {
       if (Boolean.TRUE.equals(rec.get(l.key()))) {
         admittedLifted.put(l.key(), l);
+      }
+    }
+    // WO-NOFIB-JVMDIRECT-UNLOCK: opt-in refusal histogram (one line per
+    // top-level closure plus one per collected lifted worker). Disabled by
+    // default; when disabled no file is touched and verdicts are unchanged.
+    if (RefusalHistogram.enabled()) {
+      for (String k : fns.keySet()) {
+        String outcome = Boolean.TRUE.equals(rec.get(k))
+            ? "ADMITTED"
+            : "REFUSED:" + layers.getOrDefault(k, "UNADMITTED");
+        RefusalHistogram.record("jvmDirect", module, k, outcome);
+      }
+      for (Lifted l : lifted.values()) {
+        String lk = l.key();
+        String outcome = Boolean.TRUE.equals(rec.get(lk))
+            ? "ADMITTED_LIFTED"
+            : "REFUSED:" + layers.getOrDefault(lk, "UNADMITTED");
+        RefusalHistogram.record("jvmDirect", module, lk, outcome);
       }
     }
     return new Analysis(out, admittedLifted, lifted);
@@ -1338,7 +1380,8 @@ final class JvmDirectWorkerLowering {
       Predicate<String> isTupleCon,
       Map<String, Rep> staticRefs,
       boolean hoOn,
-      Map<String, Boolean> unitBarriers) {
+      Map<String, Boolean> unitBarriers,
+      Map<String, String> refusalOut) {
     Map<String, Boolean> pure = new LinkedHashMap<>();
     for (String k : all.keySet()) {
       pure.put(k, true);
@@ -1359,6 +1402,9 @@ final class JvmDirectWorkerLowering {
             scan.expr(e.getValue().body(), nodeScope(scan, lifted, e.getKey(), e.getValue()),
                 new HashSet<>());
         Scan.traceArmed = false;
+        if (refusalOut != null) {
+          refusalOut.put(e.getKey(), scan.refusal);
+        }
         if (pure.get(e.getKey()) && !ok) {
           pure.put(e.getKey(), false);
           changed = true;
@@ -1409,12 +1455,17 @@ final class JvmDirectWorkerLowering {
       Map<String, PureWorkerLowering.Verdict> pureVerdicts,
       Set<String> pureCalled,
       boolean hoOn,
-      Map<String, Set<App>> hoCommit) {
+      Map<String, Set<App>> hoCommit,
+      Map<String, String> layers,
+      Map<String, String> scanRefusal) {
     Map<String, Boolean> rec = new LinkedHashMap<>();
     for (String k : all.keySet()) {
       rec.put(k, false);
     }
     if (!enabled()) {
+      for (String k : all.keySet()) {
+        layers.put(k, "GLOBAL_OFF");
+      }
       return rec;
     }
     Map<String, Set<String>> succ = new LinkedHashMap<>();
@@ -1425,7 +1476,13 @@ final class JvmDirectWorkerLowering {
     }
     Set<String> nodes = new HashSet<>();
     for (String k : all.keySet()) {
-      if (!Boolean.TRUE.equals(pure.get(k)) || !jvmDirectSig(all.get(k))) {
+      if (!Boolean.TRUE.equals(pure.get(k))) {
+        String r = scanRefusal == null ? null : scanRefusal.get(k);
+        layers.put(k, r == null ? "IMPURE" : "IMPURE:" + r);
+        continue;
+      }
+      if (!jvmDirectSig(all.get(k))) {
+        layers.put(k, "BAD_SIG");
         continue;
       }
       String blockKey = lifted.containsKey(k) ? lifted.get(k).ownerKey() : k;
@@ -1434,12 +1491,14 @@ final class JvmDirectWorkerLowering {
           System.err.println("W24WHY node " + k + " blocked=" + blocked.test(blockKey)
               + " excluded=" + (!lifted.containsKey(k) && excluded.test(k)));
         }
+        layers.put(k, blocked.test(blockKey) ? "BLOCKED" : "EXCLUDED_PURE_REC");
         continue;
       }
       Rep declared = resultRep(all.get(k));
       Rep lane = bodyLane.get(k);
       if (lane == null || declared == null || lane.isRef() != declared.isRef()
           || !lane.equals(declared)) {
+        layers.put(k, "LANE_MISMATCH");
         continue;
       }
       nodes.add(k);
@@ -1487,6 +1546,7 @@ final class JvmDirectWorkerLowering {
         for (String t : succ.getOrDefault(m, Set.of())) {
           if (!all.containsKey(t)) {
             admit.put(m, false);
+            layers.put(m, "UNKNOWN_TARGET:" + t);
             changed = true;
             break;
           }
@@ -1515,7 +1575,7 @@ final class JvmDirectWorkerLowering {
       // there is nothing to admit. (Lifted self-rec loops are seeded
       // below independently of roots.)
       return seedLiftedSelfRec(fns, lifted, alias, all, callers, succ, admit, rec,
-          pureVerdicts, pureCalled, comp, cyclic, nodes, hoCommit);
+          pureVerdicts, pureCalled, comp, cyclic, nodes, hoCommit, layers);
     }
     Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
@@ -1575,6 +1635,7 @@ final class JvmDirectWorkerLowering {
           rec.put(k, true);
         } else {
           admit.put(k, false);
+          layers.put(k, "INTERNAL_CYCLE");
         }
       }
     }
@@ -1622,6 +1683,7 @@ final class JvmDirectWorkerLowering {
           boolean linked = callsFromAdmitted(m, all, succ, rec)
               || (hasCaller(m, succ, callerSucc) && callsAdmitted(m, succ, rec));
           if (!linked) {
+            layers.put(m, "NO_ADMITTED_CALLER");
             continue;
           }
         } else if (!lifted.containsKey(m)) {
@@ -1640,24 +1702,29 @@ final class JvmDirectWorkerLowering {
             }
           }
           if (!fromAdmitted) {
+            layers.put(m, "NO_ADMITTED_CALLER");
             continue;
           }
         }
-        if (targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit)) {
+        String badTarget =
+            targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit);
+        if (badTarget == null) {
           rec.put(m, true);
           changed = true;
+        } else {
+          layers.put(m, "TARGETS_UNRESOLVED:" + badTarget);
         }
       }
     }
     // W24c: drop workers whose scrutinee spine would deoptimize (dead
     // dispatch labels poison the class file; the eager path runs them).
-    validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled);
+    validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled, layers);
     // W24e: every recursive worker must have a commit exit (a syntactic
     // path that returns a value or tail-calls an admitted helper/join that
     // commits). Loops whose every exit deoptimizes can never commit and
     // would only burn iterations before aborting (O(N^2) re-entry risk).
     enforceCommitExits(all, lifted, succ, callerSucc, rec, pureVerdicts, pureCalled, alias, cyclic,
-        hoCommit);
+        hoCommit, layers);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
@@ -1698,7 +1765,7 @@ final class JvmDirectWorkerLowering {
       Map<String, Set<String>> callerSucc, Map<String, Boolean> rec,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
       Map<String, String> alias, Map<String, Boolean> cyclic,
-      Map<String, Set<App>> hoCommit) {
+      Map<String, Set<App>> hoCommit, Map<String, String> layers) {
     boolean firstPass = true;
     boolean changed = true;
     while (changed) {
@@ -1715,6 +1782,7 @@ final class JvmDirectWorkerLowering {
         if (!hasCommitExit(k, all, lifted, alias, rec, pureVerdicts, pureCalled,
             new HashSet<>(), hoCommit)) {
           rec.put(k, false);
+          layers.put(k, "NO_COMMIT");
           changed = true;
           if (System.getProperty("jvmDirect.debug") != null) {
             System.err.println("W24E no-commit refuse=" + k);
@@ -1741,6 +1809,7 @@ final class JvmDirectWorkerLowering {
                     && callsAdmitted(k, succ, rec));
             if (!keep && lifted.containsKey(k)) {
               rec.put(k, false);
+              layers.put(k, "ORPHAN_HELPER");
               orphanChanged = true;
             }
           }
@@ -1866,7 +1935,8 @@ final class JvmDirectWorkerLowering {
       Map<String, Integer> comp,
       Map<String, Boolean> cyclic,
       Set<String> nodes,
-      Map<String, Set<App>> hoCommit) {
+      Map<String, Set<App>> hoCommit,
+      Map<String, String> layers) {
     Map<String, Set<String>> callerSucc = new LinkedHashMap<>();
     for (Map.Entry<String, Closure> e : callers.entrySet()) {
       Set<String> edges = new HashSet<>();
@@ -1907,19 +1977,24 @@ final class JvmDirectWorkerLowering {
                 && hasCaller(m, succ, callerSucc)
                 && callsAdmitted(m, succ, rec));
         if (!linked) {
+          layers.put(m, "NO_ADMITTED_CALLER");
           continue;
         }
-        if (targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit)) {
+        String seedBad =
+            targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit);
+        if (seedBad == null) {
           rec.put(m, true);
           changed = true;
+        } else {
+          layers.put(m, "TARGETS_UNRESOLVED:" + seedBad);
         }
       }
     }
     // W24c: same dead-dispatch guard as the rooted path (lifted loops
     // with scrutinee deopts refuse identically).
-    validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled);
+    validateScrutineeDeopt(all, alias, lifted, rec, pureVerdicts, pureCalled, layers);
     enforceCommitExits(all, lifted, succ, callerSucc, rec, pureVerdicts, pureCalled, alias, cyclic,
-        hoCommit);
+        hoCommit, layers);
     if (System.getProperty("jvmDirect.debug") != null) {
       for (Map.Entry<String, Boolean> e : rec.entrySet()) {
         if (Boolean.TRUE.equals(e.getValue())) {
@@ -1988,14 +2063,18 @@ final class JvmDirectWorkerLowering {
    * admission discipline: admitted members and total {@code $pure} leaves
    * link directly; known-but-unadmitted same-module functions become
    * deopt sites (emitter aborts before calling). Unknown targets fail.
+   *
+   * <p>WO-NOFIB-JVMDIRECT-UNLOCK: returns the first blocking target key,
+   * or null when every target resolves. Null-ness is exactly the legacy
+   * boolean; the key feeds the refusal histogram only.
    */
-  private static boolean targetsResolve(String m, Map<String, Set<String>> succ,
+  private static String targetsResolve(String m, Map<String, Set<String>> succ,
       Map<String, Boolean> rec, Map<String, Closure> all, Set<String> nodes,
       Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
       Map<String, Boolean> admit) {
     for (String t : succ.getOrDefault(m, Set.of())) {
       if (!all.containsKey(t)) {
-        return false;
+        return t;
       }
       if (Boolean.TRUE.equals(rec.get(t))) {
         continue;
@@ -2011,8 +2090,9 @@ final class JvmDirectWorkerLowering {
       if (Boolean.TRUE.equals(admit.get(t))) {
         continue;
       }
+      return t;
     }
-    return true;
+    return null;
   }
 
   /** Iterative Tarjan SCC over {@code nodes} (mirrors $pureRec; iterative). */
@@ -2320,7 +2400,8 @@ final class JvmDirectWorkerLowering {
    */
   private static void validateScrutineeDeopt(Map<String, Closure> all,
       Map<String, String> alias, Map<String, Lifted> lifted, Map<String, Boolean> rec,
-      Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled) {
+      Map<String, PureWorkerLowering.Verdict> pureVerdicts, Set<String> pureCalled,
+      Map<String, String> layers) {
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -2341,6 +2422,7 @@ final class JvmDirectWorkerLowering {
             continue;
           }
           rec.put(m, false);
+          layers.put(m, "SCRUTINEE_DEOPT:" + t);
           changed = true;
           if (System.getProperty("jvmDirect.debug") != null) {
             System.err.println("W24C scrutinee-deopt refuse=" + m + " via=" + t);
@@ -3491,6 +3573,23 @@ final class JvmDirectWorkerLowering {
     String topOwner;
 
     /**
+     * WO-NOFIB-JVMDIRECT-UNLOCK: first-failure refusal label for the current
+     * top-level scan (diagnostic only; read by the refusal histogram). {@link
+     * #deny} records the first label and returns false, so the innermost
+     * specific reason wins and every fail-closed exit maps to exactly one
+     * general structural label. Never influences the verdict.
+     */
+    String refusal;
+
+    /** Record the first refusal label for this scan and return false. */
+    boolean deny(String reason) {
+      if (refusal == null) {
+        refusal = reason;
+      }
+      return false;
+    }
+
+    /**
      * W31: per-node higher-order site sets (identity over the node's own
      * body objects): dynamic calls in tail position, dynamic calls in
      * case-scrutinee position, whether the replay unit is free of replay
@@ -4099,7 +4198,10 @@ final class JvmDirectWorkerLowering {
 
     boolean exprInner(Expr e, Map<String, Rep> scope, Set<String> eval) {
       if (e instanceof LitE l) {
-        return litWord(l.lit()) != null;
+        if (litWord(l.lit()) == null) {
+          return deny("LIT");
+        }
+        return true;
       }
       if (e instanceof TickE t) {
         return expr(t.body(), scope, eval);
@@ -4108,21 +4210,36 @@ final class JvmDirectWorkerLowering {
         if (isStateIdentity(c, scope)) {
           return true;
         }
-        return conApp(c.con().key(), c.args(), scope);
+        if (!conApp(c.con().key(), c.args(), scope)) {
+          return deny("CON");
+        }
+        return true;
       }
       if (e instanceof OpE op) {
-        return primOp(op, scope);
+        if (!primOp(op, scope)) {
+          return deny("PRIMOP:" + op.op().name());
+        }
+        return true;
       }
       if (e instanceof App app) {
-        return appRef(app, scope, eval);
+        if (!appRef(app, scope, eval)) {
+          return deny("APP:" + app.fun().key());
+        }
+        return true;
       }
       if (e instanceof LetE l) {
-        return let(l, scope, eval);
+        if (!let(l, scope, eval)) {
+          return deny("LET");
+        }
+        return true;
       }
       if (e instanceof CaseE c) {
-        return kase(c, scope, eval);
+        if (!kase(c, scope, eval)) {
+          return deny("CASE");
+        }
+        return true;
       }
-      return false;
+      return deny("EXPR_KIND");
     }
 
     boolean conApp(String key, List<Arg> args, Map<String, Rep> scope) {
@@ -4132,42 +4249,42 @@ final class JvmDirectWorkerLowering {
         // no runtime object exists, so the single non-void component
         // rides its own lane; anything else stays refused.
         if (!isTupleCon.test(key)) {
-          return false;
+          return deny("CON_FIELDS_UNKNOWN");
         }
         boolean seen = false;
         for (Arg a : args) {
           Rep ar = argRep(a, scope);
           if (ar == null) {
-            return false;
+            return deny("CON_TUPLE_ARG");
           }
           if (ar.isVoid()) {
             continue;
           }
           if (!isAdmittedLane(ar) || seen) {
-            return false;
+            return deny("CON_TUPLE_SHAPE");
           }
           seen = true;
         }
         return seen;
       }
       if (args.size() != fields.size()) {
-        return false;
+        return deny("CON_ARITY");
       }
       int words = 0;
       int refs = 0;
       for (int i = 0; i < fields.size(); i++) {
         Rep f = fields.get(i);
         if (f == null || f.isVoid()) {
-          return false;
+          return deny("CON_FIELD_VOID");
         }
         // W24b lanes: constructor fields must be admitted value lanes
         // (long-carried words including 64-bit/sub-word, or references).
         if (!isAdmittedLane(f)) {
-          return false;
+          return deny("CON_FIELD_LANE");
         }
         Rep a = argRep(args.get(i), scope);
         if (a == null || a.isRef() != f.isRef()) {
-          return false;
+          return deny("CON_ARG_LANE");
         }
         if (f.isRef()) {
           refs++;
@@ -4175,7 +4292,10 @@ final class JvmDirectWorkerLowering {
           words++;
         }
       }
-      return fixedShape(words, refs);
+      if (!fixedShape(words, refs)) {
+        return deny("CON_SHAPE");
+      }
+      return true;
     }
 
     private Rep.Kind argKind(Arg a, Map<String, Rep> scope) {
@@ -4771,7 +4891,7 @@ final class JvmDirectWorkerLowering {
         if (traceArmed) {
           System.err.println("W24WHY app " + key + " unknown-callee");
         }
-        return false;
+        return deny("APP_UNKNOWN_TARGET");
       }
       List<Binder> formals = tc.args();
       if (app.args().size() != formals.size()) {
@@ -4779,7 +4899,7 @@ final class JvmDirectWorkerLowering {
           System.err.println("W24WHY app " + key + " arity got=" + app.args().size()
               + " want=" + formals.size());
         }
-        return false;
+        return deny("APP_ARITY");
       }
       for (int i = 0; i < formals.size(); i++) {
         Binder f = formals.get(i);
@@ -4788,7 +4908,7 @@ final class JvmDirectWorkerLowering {
             if (traceArmed) {
               System.err.println("W24WHY app " + key + " arg" + i + " non-void-for-void");
             }
-            return false;
+            return deny("APP_VOID_MISMATCH");
           }
           continue;
         }
@@ -4796,7 +4916,7 @@ final class JvmDirectWorkerLowering {
           if (traceArmed) {
             System.err.println("W24WHY app " + key + " formal" + i + " bad-reps=" + f.reps());
           }
-          return false;
+          return deny("APP_FORMAL_LANE");
         }
         Rep want = f.reps().get(0);
         Rep got = argRep(app.args().get(i), scope);
@@ -4804,7 +4924,7 @@ final class JvmDirectWorkerLowering {
           if (traceArmed) {
             System.err.println("W24WHY app " + key + " arg" + i + " got=" + got + " want=" + want);
           }
-          return false;
+          return deny("APP_ARG_LANE");
         }
       }
       boolean ok = Boolean.TRUE.equals(pureNow.get(key));
@@ -4822,10 +4942,13 @@ final class JvmDirectWorkerLowering {
         }
         return true;
       }
-      if (traceArmed && !ok) {
-        System.err.println("W24WHY app " + key + " callee-impure");
+      if (!ok) {
+        if (traceArmed) {
+          System.err.println("W24WHY app " + key + " callee-impure");
+        }
+        return deny("APP_CALLEE_IMPURE");
       }
-      return ok;
+      return true;
     }
 
     /**
@@ -5026,12 +5149,12 @@ final class JvmDirectWorkerLowering {
         // single-use case scrutinees instead, which the worker covers.
         if (b.rhs() instanceof ConRhs cr) {
           if (!conApp(cr.con().key(), cr.args(), scope)) {
-            return false;
+            return deny("LET_CON");
           }
           if (b.binder().reps() == null || b.binder().reps().size() != 1
               || b.binder().reps().get(0).isVoid()
               || !b.binder().reps().get(0).isRef()) {
-            return false;
+            return deny("LET_BINDER");
           }
           scope.put(b.binder().id().key(), b.binder().reps().get(0));
           eval.add(b.binder().id().key());
@@ -5051,7 +5174,7 @@ final class JvmDirectWorkerLowering {
           scope.put(b.binder().id().key(), Rep.LIFTED);
           eval.add(b.binder().id().key());
         } else {
-          return false;
+          return deny("LET_CLOSURE");
         }
       }
       return expr(l.body(), scope, eval);
@@ -5527,14 +5650,17 @@ final class JvmDirectWorkerLowering {
 
     boolean kase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
       if (c.alts() == null || c.alts().isEmpty()) {
-        return false;
+        return deny("CASE_EMPTY");
       }
       if (c.altType() != null && "multi".equals(c.altType().t())) {
-        return multiCase(c, scope, eval);
+        if (!multiCase(c, scope, eval)) {
+          return deny("CASE_MULTI");
+        }
+        return true;
       }
       Rep scrutRep = altRep(c);
       if (scrutRep == null || scrutRep.isVoid()) {
-        return false;
+        return deny("CASE_SCRUT_REP");
       }
       // W31 (M2): examine the scrutinee under the case's own expected
       // direction, so the purity walk admits exactly the scrutinee sites
@@ -5560,14 +5686,14 @@ final class JvmDirectWorkerLowering {
       } else {
         scrutLane = laneOf(c.scrut(), scope);
         if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
-          return false;
+          return deny("CASE_SCRUT_LANE");
         }
       }
       if (scrutLane.isVoid()) {
         // W24b: the erased state token is never scrutinized by a value
         // case (state sequencing uses multi cases); a void call here
         // would leave the dummy as the scrutinee value.
-        return false;
+        return deny("CASE_SCRUT_VOID");
       }
       // W24: unlike $pureRec, a lifted scrutinee need NOT be provably
       // evaluated here: the emitter peeks with Thunk.unwrapWhnf and bails
@@ -5581,17 +5707,17 @@ final class JvmDirectWorkerLowering {
           // Counted implicitly by the per-alternative checks below.
         } else if ("lit".equals(a.c())) {
           if (scrutRep.isRef()) {
-            return false;
+            return deny("CASE_LIT_ON_REF");
           }
           if (a.lit() == null || litWord(a.lit()) == null) {
-            return false;
+            return deny("CASE_LIT_NONWORD");
           }
         } else {
-          return false;
+          return deny("CASE_ALT_KIND");
         }
       }
       if (!scrutRep.isRef() && !hasDefault) {
-        return false;
+        return deny("CASE_WORD_NO_DEFAULT");
       }
       if (scrutRep.isRef()) {
         for (Alt a : c.alts()) {
@@ -5599,21 +5725,21 @@ final class JvmDirectWorkerLowering {
             continue;
           }
           if (!"data".equals(a.c())) {
-            return false;
+            return deny("CASE_DATA_ALT");
           }
           List<Rep> fields = conFields.apply(a.con().key());
           if (fields == null || a.binders() == null || a.binders().size() != fields.size()) {
-            return false;
+            return deny("CASE_DATA_ARITY");
           }
           for (int i = 0; i < fields.size(); i++) {
             Rep f = fields.get(i);
             List<Rep> breps = a.binders().get(i).reps();
             if (f == null || f.isVoid() || breps == null || breps.size() != 1
                 || breps.get(0).isVoid() || breps.get(0).isRef() != f.isRef()) {
-              return false;
+              return deny("CASE_DATA_BINDER");
             }
             if (!isAdmittedLane(f) || !breps.get(0).equals(f)) {
-              return false;
+              return deny("CASE_FIELD_LANE");
             }
           }
         }
@@ -5644,16 +5770,16 @@ final class JvmDirectWorkerLowering {
         trackSubtermBinders(c, scrutRep, a);
         try {
           if (!expr(a.rhs(), inner, innerEval)) {
-            return false;
+            return deny("CASE_ARM");
           }
           Rep r = laneOf(a.rhs(), inner);
           if (r == null) {
-            return false;
+            return deny("CASE_ARM_LANE");
           }
           if (lane == null) {
             lane = r;
           } else if (!lane.equals(r)) {
-            return false;
+            return deny("CASE_ARM_LANE");
           }
         } finally {
           subterms.clear();

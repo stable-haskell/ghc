@@ -3271,7 +3271,7 @@ final class Codegen {
     pureVerdicts = PureWorkerLowering.analyze(topFns, allRhs, key -> {
       Constructor kc = doc.constructors().get(key);
       return kc == null ? null : kc.fieldReps();
-    }, pureBlocked::contains, exportedKeys);
+    }, pureBlocked::contains, exportedKeys, doc.unit() + ":" + doc.module());
     pureCalled = PureWorkerLowering.calledKeys(allRhs, topFns);
     // W24d: same-module top-level data values usable as $jvmDirect call
     // arguments: static constructors and nullary closures with a single
@@ -3315,7 +3315,7 @@ final class Codegen {
           return kc != null && "tuple".equals(kc.unboxed());
         }, pureBlocked::contains,
             k -> pureVerdicts.getOrDefault(k, PureWorkerLowering.Verdict.NONE).pureRec(),
-            pureVerdicts, pureCalled, staticRefVals);
+            pureVerdicts, pureCalled, staticRefVals, doc.unit() + ":" + doc.module());
     jvmDirectVerdicts = jvmDirectAnalysis.verdicts();
     jvmDirectLifted = jvmDirectAnalysis.lifted();
     jvmDirectLiftedAll = jvmDirectAnalysis.allLifted();

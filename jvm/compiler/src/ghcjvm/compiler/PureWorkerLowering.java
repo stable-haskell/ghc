@@ -775,6 +775,25 @@ final class PureWorkerLowering {
       Function<String, List<Rep>> conFields,
       Predicate<String> blocked,
       Set<String> exported) {
+    return analyze(fns, callers, conFields, blocked, exported, "unknown");
+  }
+
+  /**
+   * WO-NOFIB-JVMDIRECT-UNLOCK: module-attributed admission. {@code module}
+   * names the compiled module for the refusal histogram only; verdicts are
+   * identical to the module-blind entry.
+   */
+  static Map<String, Verdict> analyze(
+      Map<String, Closure> fns,
+      Map<String, Closure> callers,
+      Function<String, List<Rep>> conFields,
+      Predicate<String> blocked,
+      Set<String> exported,
+      String module) {
+    Map<String, String> scanRefusal = new LinkedHashMap<>();
+    // WO-NOFIB-JVMDIRECT-UNLOCK: per-closure refusal layers for the
+    // histogram (first-failing gate in general structural terms).
+    Map<String, String> layers = new LinkedHashMap<>();
     Map<String, Boolean> pure = new LinkedHashMap<>();
     Map<String, Boolean> leaf = new LinkedHashMap<>();
     Map<String, Boolean> sig = new LinkedHashMap<>();
@@ -798,6 +817,7 @@ final class PureWorkerLowering {
       for (Map.Entry<String, Closure> e : fns.entrySet()) {
         Scan scan = new Scan(fns, pure, conFields);
         boolean ok = scan.expr(e.getValue().body(), scan.scopeFor(e.getValue()), new HashSet<>());
+        scanRefusal.put(e.getKey(), scan.refusal);
         boolean noCalls = ok && !scan.calls;
         if (pure.get(e.getKey()) && !ok) {
           pure.put(e.getKey(), false);
@@ -838,7 +858,8 @@ final class PureWorkerLowering {
         leaf.put(e.getKey(), false);
       }
     }
-    Map<String, Boolean> rec = pureRecScc(fns, callers, pure, leaf, sig, bodyLane, blocked, conFields);
+    Map<String, Boolean> rec = pureRecScc(fns, callers, pure, leaf, sig, bodyLane, blocked,
+        conFields, layers);
     // W23: multi-result admission (layered greatest fixpoints; see the
     // method bodies for the layering argument). Single-result verdicts
     // above are untouched; multi closures never set pureSig (their
@@ -854,6 +875,9 @@ final class PureWorkerLowering {
       // methods and every caller keeps the register path.
       multi.put(e.getKey(),
           decl != null && !blocked.test(e.getKey()) && !Codegen.noUnboxedSpeculation());
+      if (decl != null && blocked.test(e.getKey())) {
+        layers.put(e.getKey(), "MULTI_BLOCKED");
+      }
     }
     Set<String> called = calledKeys(callers, fns);
     boolean mchanged = true;
@@ -864,8 +888,12 @@ final class PureWorkerLowering {
         if (!Boolean.TRUE.equals(multi.get(k))) {
           continue;
         }
-        if (!multiCandidateOk(fns, pure, leaf, rec, called, conFields, multi, e.getValue(), true)) {
+        String[] candRefusal = new String[1];
+        if (!multiCandidateOk(fns, pure, leaf, rec, called, conFields, multi, e.getValue(), true,
+            candRefusal)) {
           multi.put(k, false);
+          String cr = candRefusal[0];
+          layers.put(k, cr == null ? "MULTI_CANDIDATE" : "MULTI_CANDIDATE:" + cr);
           mchanged = true;
         }
       }
@@ -918,11 +946,18 @@ final class PureWorkerLowering {
         scan.calledKeys = called;
         scan.leafNow = leaf;
         scan.recNow = rec;
-        boolean ok = scan.unboxedPure(e.getValue().body(), scan.scopeFor(e.getValue()),
-            new HashSet<>(), false)
-            && shapeAgrees(scan, e.getValue(), multiDecl.get(k));
+        boolean bodyOk = scan.unboxedPure(e.getValue().body(), scan.scopeFor(e.getValue()),
+            new HashSet<>(), false);
+        String bodyRefusal = scan.refusal;
+        boolean ok = bodyOk && shapeAgrees(scan, e.getValue(), multiDecl.get(k));
         if (!ok) {
           leafMulti.put(k, false);
+          if (!bodyOk) {
+            layers.put(k,
+                bodyRefusal == null ? "MULTI_BODY" : "MULTI_BODY:" + bodyRefusal);
+          } else {
+            layers.put(k, "MULTI_SHAPE");
+          }
           lchanged = true;
         } else {
           multiGuarded.put(k, scan.sawGuarded);
@@ -932,7 +967,7 @@ final class PureWorkerLowering {
     // W23: recursive multi members (the $pureRec-with-carrier flavor).
     Map<String, Boolean> multiRec =
         pureRecMultiScc(fns, callers, multi, cyclic, leafMulti, msucc, mcomp, called, blocked,
-            conFields, pure, leaf, rec, multiGuarded, exported);
+            conFields, pure, leaf, rec, multiGuarded, exported, layers);
     Map<String, Verdict> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       // W20-4: a guarded leaf needs the abort cell exactly when it is
@@ -951,7 +986,61 @@ final class PureWorkerLowering {
       out.put(k,
           new Verdict(pure.get(k), leaf.get(k), sig.get(k), wordRes.get(k), r, g, lanes));
     }
+    // WO-NOFIB-JVMDIRECT-UNLOCK: opt-in refusal histogram (one line per
+    // top-level closure). Disabled by default; when disabled no file is
+    // touched and verdicts are unchanged. Outcomes mirror the verdict bits
+    // exactly: admitted workers name their family, refusals name the first
+    // failing structural gate (single track first, multi track for
+    // multi-result closures).
+    if (RefusalHistogram.enabled()) {
+      for (String k : fns.keySet()) {
+        RefusalHistogram.record("pure", module, k,
+            pureOutcome(k, out.get(k), multiDecl, layers, scanRefusal));
+      }
+    }
     return out;
+  }
+
+  /**
+   * WO-NOFIB-JVMDIRECT-UNLOCK: histogram outcome for one closure, derived
+   * from its verdict plus the first-failing gate recorded during analysis.
+   * Multi-result closures are judged on the multi track only (their
+   * single-result bits are degenerate by construction); all others on the
+   * single track.
+   */
+  private static String pureOutcome(
+      String k, Verdict v, Map<String, List<Rep>> multiDecl,
+      Map<String, String> layers, Map<String, String> scanRefusal) {
+    if (v == null) {
+      return "REFUSED:UNKNOWN";
+    }
+    if (multiDecl.get(k) != null) {
+      if (v.unboxed()) {
+        return "ADMITTED:$unboxed";
+      }
+      if (v.pureRec()) {
+        return "ADMITTED:$pureRec(multi)";
+      }
+      return "REFUSED:" + layers.getOrDefault(k, "MULTI");
+    }
+    if (v.pureRec()) {
+      return "ADMITTED:$pureRec";
+    }
+    if (v.leaf() && v.pureSig()) {
+      return "ADMITTED:$pure";
+    }
+    if (!v.pureStack()) {
+      String r = scanRefusal.get(k);
+      return r == null ? "REFUSED:IMPURE" : "REFUSED:IMPURE:" + r;
+    }
+    if (!v.leaf()) {
+      String layer = layers.get(k);
+      if (layer != null && layer.startsWith("PURE_REC")) {
+        return "REFUSED:" + layer;
+      }
+      return "REFUSED:HAS_CALLS";
+    }
+    return "REFUSED:BAD_SIG";
   }
 
   /**
@@ -969,13 +1058,17 @@ final class PureWorkerLowering {
       Function<String, List<Rep>> conFields,
       Map<String, Boolean> multiNow,
       Closure cl,
-      boolean allowRec) {
+      boolean allowRec,
+      String[] refusalOut) {
     Scan scan = new Scan(fns, pure, conFields);
     scan.multiNow = multiNow;
     scan.calledKeys = called;
     scan.leafNow = leaf;
     scan.recNow = rec;
     if (!scan.unboxedPure(cl.body(), scan.scopeFor(cl), new HashSet<>(), allowRec)) {
+      if (refusalOut != null && refusalOut.length > 0) {
+        refusalOut[0] = scan.refusal;
+      }
       return false;
     }
     List<Rep> lanes = scan.unboxedLanes(cl.body(), scan.scopeFor(cl));
@@ -1025,7 +1118,8 @@ final class PureWorkerLowering {
       Map<String, Boolean> leaf,
       Map<String, Boolean> rec,
       Map<String, Boolean> multiGuarded,
-      Set<String> exported) {
+      Set<String> exported,
+      Map<String, String> layers) {
     Map<String, Boolean> out = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       out.put(k, false);
@@ -1034,18 +1128,26 @@ final class PureWorkerLowering {
     for (String k : fns.keySet()) {
       boolean cand = Boolean.TRUE.equals(multi.get(k)) && Boolean.TRUE.equals(cyclic.get(k))
           && !blocked.test(k);
+      String gate = null;
       if (cand) {
         List<Rep> decl = multiResult(fns.get(k));
         if (decl == null) {
           cand = false;
+          gate = "MULTI_REC_NO_DECL";
         } else {
           for (Rep r : decl) {
             if (r.isRef()) {
               cand = false;
+              gate = "MULTI_REC_REF_DECL";
               break;
             }
           }
         }
+      } else if (Boolean.TRUE.equals(multi.get(k))) {
+        gate = !Boolean.TRUE.equals(cyclic.get(k)) ? "MULTI_REC_ACYCLIC" : "MULTI_REC_BLOCKED";
+      }
+      if (gate != null) {
+        layers.put(k, gate);
       }
       admit.put(k, cand);
     }
@@ -1068,10 +1170,17 @@ final class PureWorkerLowering {
         scan.leafNow = leaf;
         scan.recNow = rec;
         Closure cl = fns.get(k);
-        boolean ok = scan.unboxedPure(cl.body(), scan.scopeFor(cl), new HashSet<>(), true)
-            && shapeAgrees(scan, cl, multiResult(cl));
+        boolean bodyOk = scan.unboxedPure(cl.body(), scan.scopeFor(cl), new HashSet<>(), true);
+        String bodyRefusal = scan.refusal;
+        boolean ok = bodyOk && shapeAgrees(scan, cl, multiResult(cl));
         if (!ok) {
           admit.put(k, false);
+          if (!bodyOk) {
+            layers.put(k,
+                bodyRefusal == null ? "MULTI_REC_BODY" : "MULTI_REC_BODY:" + bodyRefusal);
+          } else {
+            layers.put(k, "MULTI_REC_SHAPE");
+          }
           changed = true;
         } else {
           multiGuarded.put(k, scan.sawGuarded);
@@ -1116,6 +1225,8 @@ final class PureWorkerLowering {
       if (Boolean.TRUE.equals(admit.get(k))
           && Boolean.TRUE.equals(compExternal.get(comp.get(k)))) {
         out.put(k, true);
+      } else if (Boolean.TRUE.equals(admit.get(k))) {
+        layers.put(k, "MULTI_REC_INTERNAL");
       }
     }
     return out;
@@ -1140,7 +1251,8 @@ final class PureWorkerLowering {
       Map<String, Boolean> sig,
       Map<String, Rep> bodyLane,
       Predicate<String> blocked,
-      Function<String, List<Rep>> conFields) {
+      Function<String, List<Rep>> conFields,
+      Map<String, String> layers) {
     Map<String, Boolean> rec = new LinkedHashMap<>();
     for (String k : fns.keySet()) {
       rec.put(k, false);
@@ -1156,15 +1268,22 @@ final class PureWorkerLowering {
     // unblocked. Everything else can never host a worker.
     Set<String> nodes = new HashSet<>();
     for (String k : fns.keySet()) {
-      if (!Boolean.TRUE.equals(pure.get(k)) || !Boolean.TRUE.equals(sig.get(k))) {
+      if (!Boolean.TRUE.equals(pure.get(k))) {
+        layers.put(k, "PURE_REC_IMPURE");
+        continue;
+      }
+      if (!Boolean.TRUE.equals(sig.get(k))) {
+        layers.put(k, "PURE_REC_BAD_SIG");
         continue;
       }
       if (blocked.test(k)) {
+        layers.put(k, "PURE_REC_BLOCKED");
         continue;
       }
       Rep declared = singleResult(fns.get(k));
       Rep lane = bodyLane.get(k);
       if (lane == null || declared == null || lane.isRef() != declared.isRef()) {
+        layers.put(k, "PURE_REC_LANE_MISMATCH");
         continue;
       }
       // W16-5a: $pureRec admits word lanes only (raw long registers). A
@@ -1174,6 +1293,7 @@ final class PureWorkerLowering {
       // (Wave14 ping/pong materializes every frame); lifted recursion keeps
       // the eager $direct path, for which $pure leaves already cover refs.
       if (lane.isRef()) {
+        layers.put(k, "PURE_REC_REF_RESULT");
         continue;
       }
       nodes.add(k);
@@ -1195,7 +1315,7 @@ final class PureWorkerLowering {
     for (String k : fns.keySet()) {
       admit.put(k, nodes.contains(k) && Boolean.TRUE.equals(cyclic.get(k)));
     }
-    changedFixpoint(fns, succ, leaf, sig, blocked, comp, admit);
+    changedFixpoint(fns, succ, leaf, sig, blocked, comp, admit, layers);
     if (!admit.containsValue(true)) {
       return rec;
     }
@@ -1225,6 +1345,8 @@ final class PureWorkerLowering {
       if (Boolean.TRUE.equals(admit.get(k))
           && Boolean.TRUE.equals(compExternal.get(comp.get(k)))) {
         rec.put(k, true);
+      } else if (Boolean.TRUE.equals(admit.get(k))) {
+        layers.put(k, "PURE_REC_INTERNAL");
       }
     }
     return rec;
@@ -1238,7 +1360,8 @@ final class PureWorkerLowering {
       Map<String, Boolean> sig,
       Predicate<String> blocked,
       Map<String, Integer> comp,
-      Map<String, Boolean> admit) {
+      Map<String, Boolean> admit,
+      Map<String, String> layers) {
     boolean changed = true;
     while (changed) {
       changed = false;
@@ -1250,15 +1373,19 @@ final class PureWorkerLowering {
           boolean ok;
           Integer cm = comp.get(m);
           Integer ct = comp.get(t);
+          boolean fellow;
           if (cm != null && cm.equals(ct)) {
+            fellow = true;
             ok = Boolean.TRUE.equals(admit.get(t));
           } else {
+            fellow = false;
             ok = Boolean.TRUE.equals(leaf.get(t))
                 && Boolean.TRUE.equals(sig.get(t))
                 && !blocked.test(t);
           }
           if (!ok) {
             admit.put(m, false);
+            layers.put(m, (fellow ? "PURE_REC_FELLOW_UNADMITTED:" : "PURE_REC_NONLEAF_TARGET:") + t);
             changed = true;
             break;
           }
@@ -1832,6 +1959,22 @@ final class PureWorkerLowering {
     final Map<String, Boolean> pureNow;
     final Function<String, List<Rep>> conFields;
     boolean calls;
+    /**
+     * WO-NOFIB-JVMDIRECT-UNLOCK: first-failure refusal label for the current
+     * top-level scan (diagnostic only; read by the refusal histogram). {@link
+     * #deny} records the first label and returns false, so the innermost
+     * specific reason wins and every fail-closed exit maps to exactly one
+     * general structural label. Never influences the verdict.
+     */
+    String refusal;
+
+    /** Record the first refusal label for this scan and return false. */
+    boolean deny(String reason) {
+      if (refusal == null) {
+        refusal = reason;
+      }
+      return false;
+    }
     /** W20-4: whether an admitted guarded-division primop was seen. */
     boolean sawGuarded;
     /**
@@ -2125,27 +2268,45 @@ final class PureWorkerLowering {
 
     boolean expr(Expr e, Map<String, Rep> scope, Set<String> eval) {
       if (e instanceof LitE l) {
-        return litWord(l.lit()) != null;
+        if (litWord(l.lit()) == null) {
+          return deny("LIT");
+        }
+        return true;
       }
       if (e instanceof TickE t) {
         return expr(t.body(), scope, eval);
       }
       if (e instanceof ConE c) {
-        return conApp(c.con().key(), c.args(), scope);
+        if (!conApp(c.con().key(), c.args(), scope)) {
+          return deny("CON");
+        }
+        return true;
       }
       if (e instanceof OpE op) {
-        return primOp(op, scope);
+        if (!primOp(op, scope)) {
+          return deny("PRIMOP:" + op.op().name());
+        }
+        return true;
       }
       if (e instanceof App app) {
-        return appRef(app, scope, eval);
+        if (!appRef(app, scope, eval)) {
+          return deny("APP:" + app.fun().key());
+        }
+        return true;
       }
       if (e instanceof LetE l) {
-        return let(l, scope, eval);
+        if (!let(l, scope, eval)) {
+          return deny("LET");
+        }
+        return true;
       }
       if (e instanceof CaseE c) {
-        return kase(c, scope, eval);
+        if (!kase(c, scope, eval)) {
+          return deny("CASE");
+        }
+        return true;
       }
-      return false;
+      return deny("EXPR_KIND");
     }
 
     /** Constructor application shape check (both {@code ConE} and {@code ConRhs}). */
@@ -3061,12 +3222,12 @@ final class PureWorkerLowering {
       }
       Closure tc = fns.get(key);
       if (tc == null || tc.args() == null || app.args() == null) {
-        return false;
+        return deny("APP_UNKNOWN_TARGET");
       }
       calls = true;
       List<Binder> formals = tc.args();
       if (app.args().size() != formals.size()) {
-        return false;
+        return deny("APP_ARITY");
       }
       for (int i = 0; i < formals.size(); i++) {
         if (isVoidBinder(formals.get(i))) {
@@ -3074,31 +3235,34 @@ final class PureWorkerLowering {
         }
         if (formals.get(i).reps() == null || formals.get(i).reps().size() != 1
             || formals.get(i).reps().get(0).isVoid()) {
-          return false;
+          return deny("APP_FORMAL_LANE");
         }
         Rep want = formals.get(i).reps().get(0);
         Rep got = argRep(app.args().get(i), scope);
         if (got == null || !got.equals(want)) {
-          return false;
+          return deny("APP_ARG_LANE");
         }
       }
-      return Boolean.TRUE.equals(pureNow.get(key));
+      if (!Boolean.TRUE.equals(pureNow.get(key))) {
+        return deny("APP_CALLEE_IMPURE");
+      }
+      return true;
     }
 
     boolean let(LetE l, Map<String, Rep> scope, Set<String> eval) {
       if (l.rec()) {
-        return false;
+        return deny("LET_REC");
       }
       for (var b : l.binds()) {
         if (!(b.rhs() instanceof ConRhs cr)) {
-          return false;
+          return deny("LET_NONCON");
         }
         if (!conApp(cr.con().key(), cr.args(), scope)) {
-          return false;
+          return deny("LET_CON");
         }
         if (b.binder().reps() == null || b.binder().reps().size() != 1
             || b.binder().reps().get(0).isVoid() || !b.binder().reps().get(0).isRef()) {
-          return false;
+          return deny("LET_BINDER");
         }
         scope.put(b.binder().id().key(), b.binder().reps().get(0));
         eval.add(b.binder().id().key());
@@ -3108,34 +3272,37 @@ final class PureWorkerLowering {
 
     boolean kase(CaseE c, Map<String, Rep> scope, Set<String> eval) {
       if (c.alts() == null || c.alts().isEmpty()) {
-        return false;
+        return deny("CASE_EMPTY");
       }
       // W20-4: a multi unboxed-tuple case over an admitted two-result carry
       // primop binds both evaluated word results and checks only the body.
       if (multiAlt(c) != null) {
-        return multiCaseOk(c, scope, eval);
+        if (!multiCaseOk(c, scope, eval)) {
+          return deny("CASE_MULTI");
+        }
+        return true;
       }
       if (!expr(c.scrut(), scope, eval)) {
-        return false;
+        return deny("CASE_SCRUT");
       }
       Rep scrutRep = c.altType() == null ? null : c.altType().rep();
       if (scrutRep == null || scrutRep.isVoid()) {
-        return false;
+        return deny("CASE_SCRUT_REP");
       }
       Rep scrutLane = laneOf(c.scrut(), scope);
       if (scrutLane == null || scrutLane.isRef() != scrutRep.isRef()) {
-        return false;
+        return deny("CASE_SCRUT_LANE");
       }
       // W19-1: native FP lanes cannot reinterpret bits, so the value lane
       // and the declared case lane must match exactly when either side is
       // FP. Word lanes keep the legacy bits-compatible behavior.
       if ((isFloatKind(scrutLane.kind()) || isFloatKind(scrutRep.kind()))
           && !scrutLane.equals(scrutRep)) {
-        return false;
+        return deny("CASE_SCRUT_FP");
       }
       boolean scrutEval = evalOf(c.scrut(), scope, eval);
       if (scrutRep.isRef() && !scrutEval) {
-        return false;
+        return deny("CASE_UNEVAL");
       }
       boolean hasDefault = false;
       int dataAlts = 0;
@@ -3146,10 +3313,10 @@ final class PureWorkerLowering {
           dataAlts++;
         } else if ("lit".equals(a.c())) {
           if (scrutRep.isRef()) {
-            return false;
+            return deny("CASE_LIT_ON_REF");
           }
           if (a.lit() == null || litWord(a.lit()) == null) {
-            return false;
+            return deny("CASE_LIT_NONWORD");
           }
           // W19-1: an FP scrutinee compares by value, so literal arms must
           // carry the same FP kind (a stray INT literal would compare
@@ -3158,15 +3325,15 @@ final class PureWorkerLowering {
             String wantKind =
                 scrutRep.kind() == Rep.Kind.DOUBLE ? "double" : "float";
             if (!wantKind.equals(a.lit().kind())) {
-              return false;
+              return deny("CASE_LIT_FP");
             }
           }
         } else {
-          return false;
+          return deny("CASE_ALT_KIND");
         }
       }
       if (!scrutRep.isRef() && !hasDefault) {
-        return false;
+        return deny("CASE_WORD_NO_DEFAULT");
       }
       if (scrutRep.isRef()) {
         for (Alt a : c.alts()) {
@@ -3174,28 +3341,28 @@ final class PureWorkerLowering {
             continue;
           }
           if (!"data".equals(a.c())) {
-            return false;
+            return deny("CASE_DATA_ALT");
           }
           List<Rep> fields = conFields.apply(a.con().key());
           if (fields == null || a.binders() == null || a.binders().size() != fields.size()) {
-            return false;
+            return deny("CASE_DATA_ARITY");
           }
           for (int i = 0; i < fields.size(); i++) {
             Rep f = fields.get(i);
             List<Rep> breps = a.binders().get(i).reps();
             if (f == null || f.isVoid() || breps == null || breps.size() != 1
                 || breps.get(0).isVoid() || breps.get(0).isRef() != f.isRef()) {
-              return false;
+              return deny("CASE_DATA_BINDER");
             }
             // W19-1: FP fields/extracted lanes must match exactly (see conApp).
             if ((isFloatKind(f.kind()) || isFloatKind(breps.get(0).kind()))
                 && !breps.get(0).equals(f)) {
-              return false;
+              return deny("CASE_DATA_FP");
             }
           }
         }
         if (dataAlts >= 2 && !hasDefault) {
-          return false;
+          return deny("CASE_DATA_NO_DEFAULT");
         }
       }
       // W19-1: a case binder carrying (or aliasing) an FP lane must match
@@ -3207,7 +3374,7 @@ final class PureWorkerLowering {
           && (isFloatKind(scrutLane.kind())
               || isFloatKind(c.binder().reps().get(0).kind()))
           && !c.binder().reps().get(0).equals(scrutLane)) {
-        return false;
+        return deny("CASE_BINDER_FP");
       }
       Rep lane = null;
       for (Alt a : c.alts()) {
@@ -3267,11 +3434,11 @@ final class PureWorkerLowering {
           }
         }
         if (!expr(a.rhs(), inner, innerEval)) {
-          return false;
+          return deny("CASE_ARM");
         }
         Rep r = laneOf(a.rhs(), inner);
         if (r == null) {
-          return false;
+          return deny("CASE_ARM_LANE");
         }
         if (lane == null) {
           lane = r;
