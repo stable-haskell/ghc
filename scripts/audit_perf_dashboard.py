@@ -34,6 +34,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:
+    from scripts.perf_dashboard import (
+        compute_compiler_epoch,
+        stale_ab_experiments,
+        validate_ab_epoch_metadata,
+    )
+except ImportError:
+    from perf_dashboard import (  # type: ignore[no-redef]
+        compute_compiler_epoch,
+        stale_ab_experiments,
+        validate_ab_epoch_metadata,
+    )
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HISTORY = ROOT / "docs" / "reports" / "perf-history.json"
 DEFAULT_AUDIT_JSON = ROOT / "docs" / "reports" / "perf-dashboard-audit.json"
@@ -209,6 +222,74 @@ def _finite_positive(value: object) -> float | None:
     if isinstance(value, (int, float)) and math.isfinite(value) and value > 0:
         return float(value)
     return None
+
+
+# --------------------------------------------------------------------------
+# Wave 41 A/B CompilerEpoch staleness (detector A8).
+#
+# Detector A7 stays intact (INV-TEST-004 hand-emitted kernel provenance).
+# A8 reports ``ab_experiments[]`` entries whose watched CompilerEpoch
+# components advanced past their recorded ``compiler_epoch``
+# (``stale-needs-reeval``), plus entries carrying malformed additive
+# epoch metadata (the hard fail-closed refusal lives in
+# ``perf_dashboard.load_history`` / ``upsert_ab_experiment``; the audit
+# stays advisory and reports them as findings).
+# --------------------------------------------------------------------------
+
+def detect_stale_ab_experiments(
+    history: dict,
+    current_epoch: dict[str, str] | None = None,
+) -> list[dict]:
+    """A8 — stale or malformed ``ab_experiments[]`` epoch metadata."""
+    findings: list[dict] = []
+    experiments = history.get("ab_experiments", [])
+    if not isinstance(experiments, list) or not experiments:
+        return findings
+    if current_epoch is None:
+        current_epoch = compute_compiler_epoch()
+    for index, entry in enumerate(experiments):
+        if not isinstance(entry, dict):
+            findings.append({
+                "detector": "A8",
+                "severity": "WARNING",
+                "cell": f"ab_experiments[{index}]",
+                "message": (
+                    "A8: ab_experiments"
+                    f"[{index}] is not an object; refusing to evaluate "
+                    "its CompilerEpoch staleness"
+                ),
+            })
+            continue
+        exp_id = str(entry.get("id", f"ab_experiments[{index}]"))
+        try:
+            validate_ab_epoch_metadata(entry)
+        except ValueError as exc:
+            findings.append({
+                "detector": "A8",
+                "severity": "WARNING",
+                "cell": exp_id,
+                "message": f"A8: ab_experiment {exp_id} malformed: {exc}",
+            })
+            continue
+        for item in stale_ab_experiments(
+            {"ab_experiments": [entry]}, current_epoch
+        ):
+            triggers = ", ".join(item.get("reeval_triggers") or [])
+            findings.append({
+                "detector": "A8",
+                "severity": "WARNING",
+                "cell": exp_id,
+                "message": (
+                    f"A8: ab_experiment {exp_id} "
+                    f"(verdict {item.get('verdict')}) is "
+                    "stale-needs-reeval: watched epoch component(s) "
+                    f"advanced past its compiler_epoch "
+                    f"(triggers: {triggers}; last_eval_commit "
+                    f"{item.get('last_eval_commit')}); re-run the paired "
+                    "ABBA via scripts/run_ab_reeval.py"
+                ),
+            })
+    return findings
 
 
 def load_history(path: Path) -> tuple[dict, list[str]]:
@@ -692,6 +773,7 @@ def run_audit(
     findings.extend(detect_a5_wave_jumps(latest, previous))
     findings.extend(detect_a6_coverage(snapshots))
     findings.extend(detect_inv_test_004_provenance(latest))
+    findings.extend(detect_stale_ab_experiments(history))
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     findings.sort(key=lambda f: (
         order.get(f.get("severity", "INFO"), 3),
@@ -786,7 +868,7 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "| Detector | Findings |",
         "| --- | --- |",
     ]
-    for detector in ("A1", "A2", "A3", "A4", "A5", "A6", "A7"):
+    for detector in ("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"):
         lines.append(f"| `{detector}` | {by_detector.get(detector, 0)} |")
     lines += [
         f"| Total | {counts.get('total', 0)} |",
@@ -834,6 +916,12 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "(`*LiveWasiEmitter*`, `*LiveKernels*`, `*ExpandedCorpus*`, "
         "`*LiveBenchCorpus*`) without a matching "
         "`synthetic_kernel_archive` quarantine entry.",
+        "- `A8` flags `ab_experiments[]` entries whose watched "
+        "CompilerEpoch components advanced past their recorded "
+        "`compiler_epoch` (`stale-needs-reeval`, `WARNING`; re-run via "
+        "`scripts/run_ab_reeval.py`), plus entries with malformed "
+        "additive epoch metadata (hard refusal lives in "
+        "`perf_dashboard` load/ingest).",
         "",
     ]
     return "\n".join(lines)

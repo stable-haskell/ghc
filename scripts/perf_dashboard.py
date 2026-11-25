@@ -2658,7 +2658,7 @@ def attach_wasmgc_nofib(
 
 # Verdicts for standalone A/B experiments. Rendered as a bold tag in
 # Markdown and a color-coded badge in HTML.
-AB_VERDICTS = ("promote", "opt-in", "reject")
+AB_VERDICTS = ("promote", "opt-in", "reject", "pending")
 
 # Concrete architectural triggers for when an isolated A/B verdict should be
 # revisited as MSTG -> MSTG passes, cross-JAR specialization, and runtime-private
@@ -2755,9 +2755,55 @@ AB_RECONSIDER_TRIGGERS: dict[str, str] = {
         "by Wave 28B `LambdaLiftPass`; reconsider multi-slot unboxed returns "
         "in Wave 30 / Wave 33."
     ),
+    "iso-w41-01": (
+        "Pending Wave 41 A/B (`-fstingy-selector-peek`): re-evaluate when "
+        "`JstgOpt` selector-thunk shapes or `Con` carrier layout changes; "
+        "promote only on `Thunk$Selector` alloc + `enterForCaseReturn` wins "
+        "with zero eager `RecSelError`."
+    ),
+    "iso-w41-02": (
+        "Pending Wave 41 A/B (`-funboxed-scalar-thunks`): re-evaluate when "
+        "scalar-thunk demand slips or `Thunk` carrier layout changes; "
+        "promote only on box-alloc + G1GC card-mark wins with bit-identical "
+        "`Con` box-on-demand."
+    ),
+    "iso-w41-03": (
+        "Pending Wave 41 A/B (`-fcondy-cross-module`): re-evaluate when "
+        "cross-module hot-edge mix or constant-pool budgets change; "
+        "promote only with `<= 256` condy entries/class and `-XX:AOTCache` "
+        "clean cold start."
+    ),
+    "iso-w41-04": (
+        "Pending Wave 41 A/B (`-flazy-spill-window`): re-evaluate when "
+        "`Fiber` reserve/push traffic or `Capability` staging depth changes; "
+        "promote only on `Fiber`-self drops with top-down `0..depth-1` "
+        "materialization intact."
+    ),
+    "iso-w41-05": (
+        "Pending Wave 41 A/B (`-fgrin-eval-devirt`): re-evaluate when "
+        "closed-world points-to sets or force-site polymorphism changes; "
+        "promote only on static-dispatch wins with full claim/publish "
+        "memoization and the `DEFAULT_SLOW` fallback retained."
+    ),
+    "iso-w41-06": (
+        "Pending Wave 41 A/B (`-fdemand-producer-clone`): re-evaluate when "
+        "caller demand summaries or `MstgOptGeneral` cloning budgets change; "
+        "promote only on field-thunk-allocation wins under proven "
+        "all-continuation strict demand."
+    ),
+    "iso-w41-07": (
+        "Pending Wave 41 A/B (`-foptimistic-eval-v2`): re-evaluate when "
+        "dynamic-totality mix or `SpeculativeEvalBootstrap` fault rates "
+        "change; promote only on hot-eager wins with allocate-only "
+        "fallbacks and batched `syncAll` flips."
+    ),
 }
 
 _DEFAULT_AB_RECONSIDER_BY_VERDICT: dict[str, str] = {
+    "pending": (
+        "Awaiting first paired `ABBA` measurement (Temurin 25 + GraalVM 25); "
+        "triggers assigned at registration fire once measured."
+    ),
     "promote": (
         "Promoted to default; re-audit only if `MSTG` lowering or runtime "
         "`Closure` layout changes."
@@ -2789,6 +2835,254 @@ def ab_reconsider_when(entry: dict) -> str:
 
 _AB_WARM_KEYS = ("temurin_warm", "graal_warm")
 _AB_NOFIB_KEYS = ("temurin_nofib", "graal_nofib")
+
+
+# --------------------------------------------------------------------------
+# CompilerEpoch staleness detection (Wave 41 Track A, PRD §8.1–§8.2)
+#
+# An A/B verdict is only valid under the lowering/RTS epochs it was
+# measured under. Whenever a watched epoch component advances past an
+# ``opt-in`` / ``reject`` entry's ``compiler_epoch``, that entry flips to
+# ``stale-needs-reeval`` until ``scripts/run_ab_reeval.py`` re-measures it.
+# ``pending`` entries carry no measurement yet, so they are never stale;
+# ``promote`` entries are the default and only re-audit on layout change.
+# --------------------------------------------------------------------------
+
+STALENESS_FRESH = "fresh"
+STALENESS_STALE = "stale-needs-reeval"
+STALENESS_STATES = (STALENESS_FRESH, STALENESS_STALE)
+
+# Verdicts whose measurements expire when a watched epoch advances.
+STALENESS_WATCH_VERDICTS = ("opt-in", "reject")
+
+# Lowering/RTS components whose content defines the current CompilerEpoch
+# (PRD §8.1: ``JstgOpt`` / ``MstgOptGeneral`` / ``Codegen`` /
+# ``JvmProductionLower`` / ``Thunk`` / ``Fiber`` / ``Abi``). Each component
+# maps to the repo-relative source files hashed into its epoch digest.
+COMPILER_EPOCH_COMPONENTS: dict[str, tuple[str, ...]] = {
+    "jstg-opt": ("jvm/compiler/src/ghcjvm/compiler/opt/JstgOpt.java",),
+    "mstg-opt-general": ("native-hs/mstg-ir/MstgOptGeneral.hs",),
+    "codegen": ("jvm/compiler/src/ghcjvm/compiler/Codegen.java",),
+    "jvm-production-lower": (
+        "native-hs/mstg-backend-bridge/JvmProductionLower.hs",
+    ),
+    "thunk": ("jvm/rts/src/ghcjvm/rts/Thunk.java",),
+    "fiber": ("jvm/rts/src/ghcjvm/rts/Fiber.java",),
+    "abi": (
+        "native-hs/mstg-backend-bridge/JvmRtsAbi.hs",
+        "jvm/rts/src/ghcjvm/rts/Abi.java",
+    ),
+}
+
+_EPOCH_SHA_RE = re.compile(r"^[0-9a-f]{12}$")
+_EPOCH_ABSENT = "absent"
+
+# PRD-§8.1 style machine-checkable trigger tags that name a watched epoch
+# component. A ``reeval_triggers`` entry may name a component directly
+# (``"codegen"``) or use one of these curated aliases.
+TRIGGER_COMPONENTS: dict[str, str] = {
+    "jstg-lambdalift": "jstg-opt",
+    "jstg-lambdalift-shifts-call-depth": "jstg-opt",
+    "jvm-direct-register-pressure": "codegen",
+    "fusion-scalar-boxing-strip": "mstg-opt-general",
+    "spill-window-depth-retune": "codegen",
+    "condy-hot-edge-retune": "codegen",
+    "thunk-carrier-change": "thunk",
+    "fiber-layout-change": "fiber",
+    "abi-change": "abi",
+}
+
+
+def _sha12_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+def _component_digest(paths: tuple[str, ...], root: Path) -> str:
+    """12-char digest over a component's source files (``"absent"`` if none)."""
+    blobs: list[bytes] = []
+    for rel in sorted(paths):
+        try:
+            blobs.append(Path(root, rel).read_bytes())
+        except OSError:
+            continue
+    if not blobs:
+        return _EPOCH_ABSENT
+    digest = hashlib.sha256()
+    for blob in blobs:
+        digest.update(len(blob).to_bytes(8, "big"))
+        digest.update(blob)
+    return digest.hexdigest()[:12]
+
+
+def compute_compiler_epoch(root: str | Path = ROOT) -> dict[str, str]:
+    """Current ``{component: 12-hex-digest}`` CompilerEpoch for *root*."""
+    base = Path(root)
+    return {
+        component: _component_digest(paths, base)
+        for component, paths in COMPILER_EPOCH_COMPONENTS.items()
+    }
+
+
+def _epoch_trigger_component(trigger: object) -> str | None:
+    """Component watched by *trigger*, or None when it names nothing known."""
+    if not isinstance(trigger, str) or not trigger:
+        return None
+    if trigger in COMPILER_EPOCH_COMPONENTS:
+        return trigger
+    return TRIGGER_COMPONENTS.get(trigger)
+
+
+def validate_ab_epoch_metadata(entry: dict) -> None:
+    """Fail closed on malformed additive A/B epoch metadata (INV-TEST-001).
+
+    Raises ``ValueError`` when any present ``compiler_epoch`` /
+    ``last_eval_commit`` / ``staleness_state`` / ``reeval_triggers`` /
+    ``suite_manifest_sha256`` / ``eval_history`` / ``flag`` /
+    ``interaction_group`` key is malformed. Absent keys are always valid
+    (backwards compatible with pre-epoch entries).
+    """
+    exp_id = entry.get("id", "<unknown>")
+    epoch = entry.get("compiler_epoch")
+    if epoch is not None:
+        if not isinstance(epoch, dict):
+            raise ValueError(
+                f"perf_dashboard: ab_experiment {exp_id!r} field "
+                f"'compiler_epoch' must be an object "
+                f"{{component: 12-hex-digest}}"
+            )
+        for component, digest in epoch.items():
+            if (not isinstance(component, str) or not component
+                    or not isinstance(digest, str)
+                    or (digest != _EPOCH_ABSENT
+                        and not _EPOCH_SHA_RE.match(digest))):
+                raise ValueError(
+                    f"perf_dashboard: ab_experiment {exp_id!r} field "
+                    f"'compiler_epoch[{component!r}]' must be a 12-char "
+                    f"hex digest (or {_EPOCH_ABSENT!r})"
+                )
+    last_eval = entry.get("last_eval_commit")
+    if last_eval is not None and not isinstance(last_eval, str):
+        raise ValueError(
+            f"perf_dashboard: ab_experiment {exp_id!r} field "
+            f"'last_eval_commit' must be a string"
+        )
+    staleness = entry.get("staleness_state")
+    if staleness is not None and staleness not in STALENESS_STATES:
+        raise ValueError(
+            f"perf_dashboard: ab_experiment {exp_id!r} field "
+            f"'staleness_state' must be one of {list(STALENESS_STATES)}"
+        )
+    triggers = entry.get("reeval_triggers")
+    if triggers is not None:
+        if (not isinstance(triggers, list)
+                or any(not isinstance(t, str) or not t for t in triggers)):
+            raise ValueError(
+                f"perf_dashboard: ab_experiment {exp_id!r} field "
+                f"'reeval_triggers' must be a list of non-empty strings"
+            )
+    manifest = entry.get("suite_manifest_sha256")
+    if manifest is not None and not (
+        isinstance(manifest, str) and _SHA256_HEX_RE.match(manifest)
+    ):
+        raise ValueError(
+            f"perf_dashboard: ab_experiment {exp_id!r} field "
+            f"'suite_manifest_sha256' must be SHA-256 hex"
+        )
+    history = entry.get("eval_history")
+    if history is not None:
+        if not isinstance(history, list) or any(
+            not isinstance(record, dict) for record in history
+        ):
+            raise ValueError(
+                f"perf_dashboard: ab_experiment {exp_id!r} field "
+                f"'eval_history' must be a list of objects"
+            )
+        for record in history:
+            verdict = record.get("verdict")
+            if verdict is not None and verdict not in AB_VERDICTS:
+                raise ValueError(
+                    f"perf_dashboard: ab_experiment {exp_id!r} "
+                    f"'eval_history' record has unsupported verdict "
+                    f"{verdict!r}"
+                )
+    flag = entry.get("flag")
+    if flag is not None and not isinstance(flag, str):
+        raise ValueError(
+            f"perf_dashboard: ab_experiment {exp_id!r} field "
+            f"'flag' must be a string"
+        )
+    group = entry.get("interaction_group")
+    if group is not None and (
+        not isinstance(group, list)
+        or any(not isinstance(item, str) for item in group)
+    ):
+        raise ValueError(
+            f"perf_dashboard: ab_experiment {exp_id!r} field "
+            f"'interaction_group' must be a list of strings"
+        )
+
+
+def ab_staleness_state(
+    entry: dict,
+    current_epoch: dict[str, str] | None = None,
+) -> str:
+    """``"stale-needs-reeval"`` when a watched epoch outran this entry.
+
+    An ``opt-in`` / ``reject`` entry with a non-empty ``reeval_triggers``
+    list is stale when any trigger's component digest differs from the
+    entry's ``compiler_epoch`` (including a missing/empty epoch, which
+    predates epoch tracking). ``pending`` / ``promote`` verdicts and
+    trigger-less entries are always ``"fresh"``. Unknown trigger names
+    never fire (forward compatible, never a false stale).
+    """
+    if entry.get("verdict") not in STALENESS_WATCH_VERDICTS:
+        return STALENESS_FRESH
+    triggers = entry.get("reeval_triggers") or []
+    if not triggers:
+        return STALENESS_FRESH
+    if current_epoch is None:
+        current_epoch = compute_compiler_epoch()
+    recorded = entry.get("compiler_epoch") or {}
+    if not isinstance(recorded, dict) or not recorded:
+        return STALENESS_STALE
+    for trigger in triggers:
+        component = _epoch_trigger_component(trigger)
+        if component is None or component not in current_epoch:
+            continue
+        if recorded.get(component) != current_epoch[component]:
+            return STALENESS_STALE
+    return STALENESS_FRESH
+
+
+def stale_ab_experiments(
+    history: dict,
+    current_epoch: dict[str, str] | None = None,
+) -> list[dict]:
+    """A/B entries currently reading ``stale-needs-reeval`` (id order)."""
+    if current_epoch is None:
+        current_epoch = compute_compiler_epoch()
+    stale: list[dict] = []
+    experiments = history.get("ab_experiments", [])
+    if not isinstance(experiments, list):
+        return stale
+    for entry in experiments:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            state = ab_staleness_state(entry, current_epoch)
+        except (TypeError, AttributeError):
+            continue
+        if state == STALENESS_STALE:
+            triggers = entry.get("reeval_triggers") or []
+            stale.append({
+                "id": entry.get("id"),
+                "verdict": entry.get("verdict"),
+                "staleness_state": STALENESS_STALE,
+                "reeval_triggers": list(triggers),
+                "last_eval_commit": entry.get("last_eval_commit"),
+                "compiler_epoch": entry.get("compiler_epoch"),
+            })
+    return sorted(stale, key=lambda item: str(item.get("id", "")))
 
 
 def ab_pct_change(base_geomean: float, exp_geomean: float) -> float:
@@ -3328,6 +3622,7 @@ def upsert_ab_experiment(history: dict, entry: dict) -> dict:
             f"perf_dashboard: ab_experiment {entry.get('id')!r} field "
             f"'reconsider_when' must be a string"
         )
+    validate_ab_epoch_metadata(entry)
     experiments = [
         e for e in history.get("ab_experiments", []) if e.get("id") != entry["id"]
     ]
@@ -3418,6 +3713,10 @@ def load_history(path: str | Path) -> dict:
                     f"{entry.get('id', '<unknown>')!r} field 'reconsider_when' "
                     f"must be a string"
                 )
+            try:
+                validate_ab_epoch_metadata(entry)
+            except ValueError as exc:
+                raise ValueError(f"perf_dashboard: {path}: {exc}") from exc
         data["ab_experiments"] = sorted(
             ab_experiments, key=lambda e: str(e.get("id", ""))
         )
@@ -7246,6 +7545,7 @@ _AB_BADGE_STYLE: dict[str, str] = {
     "promote": "background:#dcfce7;color:#166534",
     "opt-in": "background:#fef3c7;color:#92400e",
     "reject": "background:#fee2e2;color:#991b1b",
+    "pending": "background:#e0e7ff;color:#3730a3",
 }
 
 
@@ -8663,6 +8963,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "denominator (e.g. the experiment arm reused the base "
                         "native baseline via --reuse-native-from); records "
                         "shared_native=true on every ingested metric")
+    parser.add_argument("--check-stale-ab", action="store_true", default=False,
+                        help="list ab_experiments[] entries whose watched "
+                        "CompilerEpoch components advanced past their "
+                        "compiler_epoch (stale-needs-reeval); read-only, "
+                        "never mutates the history ledger")
     parser.add_argument("--render", action="store_true")
     return parser
 
@@ -8671,6 +8976,24 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     history = load_history(args.history)
     did_ingest = False
+
+    if args.check_stale_ab:
+        current = compute_compiler_epoch()
+        stale = stale_ab_experiments(history, current)
+        print("perf_dashboard: CompilerEpoch")
+        for component in sorted(current):
+            print(f"  {component}: {current[component]}")
+        for item in stale:
+            triggers = ", ".join(item.get("reeval_triggers") or [])
+            print(
+                f"perf_dashboard: stale-needs-reeval {item.get('id')} "
+                f"(verdict {item.get('verdict')}; triggers: {triggers}; "
+                f"last_eval_commit {item.get('last_eval_commit')})"
+            )
+        print(
+            f"perf_dashboard: --check-stale-ab: {len(stale)} stale A/B "
+            f"entr{'y' if len(stale) == 1 else 'ies'}"
+        )
 
     if args.ingest_baseline_md is not None:
         if args.id is None:
@@ -9553,6 +9876,22 @@ def main(argv: list[str] | None = None) -> int:
                 "verdict": args.ab_verdict or "opt-in",
                 "notes": args.ab_notes or "",
             }
+            if isinstance(existing_ab, dict):
+                # Additive Wave 41 epoch metadata survives re-ingest: a new
+                # measurement refreshes payload deltas, never drops the
+                # staleness bookkeeping (run_ab_reeval.py owns updates).
+                for _additive in (
+                    "flag",
+                    "compiler_epoch",
+                    "last_eval_commit",
+                    "staleness_state",
+                    "reeval_triggers",
+                    "suite_manifest_sha256",
+                    "eval_history",
+                    "interaction_group",
+                ):
+                    if _additive in existing_ab:
+                        entry[_additive] = existing_ab[_additive]
             if args.ab_reconsider_when is not None:
                 entry["reconsider_when"] = args.ab_reconsider_when
             elif (
@@ -9614,7 +9953,7 @@ def main(argv: list[str] | None = None) -> int:
         args.html_out.write_text(render_html(history), encoding="utf-8")
         print(f"wrote {args.md_out} and {args.html_out}")
 
-    if not did_ingest and not args.render:
+    if not did_ingest and not args.render and not args.check_stale_ab:
         build_parser().print_help()
         return 2
     return 0

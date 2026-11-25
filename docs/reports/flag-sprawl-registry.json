@@ -35,14 +35,14 @@
     ]
   },
   "summary": {
-    "total": 383,
-    "keep-user": 46,
+    "total": 397,
+    "keep-user": 53,
     "keep-diagnostic": 71,
-    "retire-commit-default": 53,
+    "retire-commit-default": 60,
     "retire-dead": 213,
-    "sysprop": 106,
+    "sysprop": 113,
     "env": 263,
-    "compiler-flag": 14
+    "compiler-flag": 21
   },
   "flags": [
     {
@@ -1099,6 +1099,51 @@
       ]
     },
     {
+      "name": "-fcondy-cross-module",
+      "kind": "compiler-flag",
+      "bucket": "keep-user",
+      "rationale": "Wave 41 isolated A/B driver toggle (iso-w41-03 hot-edge CONSTANT_Dynamic Info + Con0 folding): user-facing opt-in contract per PRD \u00a78.2; promote/retire only after the paired-ABBA qualification gate. Production lowering (JstgOpt / MstgOptGeneral / Codegen) lands in Track B/C workstreams.",
+      "default": "off (opt-in; default off for the A/B)",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": []
+    },
+    {
+      "name": "-fdemand-producer-clone",
+      "kind": "compiler-flag",
+      "bucket": "keep-user",
+      "rationale": "Wave 41 isolated A/B driver toggle (iso-w41-06 split f$cpr + f$strictFields producer cloning): user-facing opt-in contract per PRD \u00a78.2; promote/retire only after the paired-ABBA qualification gate. Production lowering (JstgOpt / MstgOptGeneral / Codegen) lands in Track B/C workstreams.",
+      "default": "off (opt-in; default off for the A/B)",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": []
+    },
+    {
+      "name": "-fgrin-eval-devirt",
+      "kind": "compiler-flag",
+      "bucket": "keep-user",
+      "rationale": "Wave 41 isolated A/B driver toggle (iso-w41-05 GRIN points-to eval devirtualization): user-facing opt-in contract per PRD \u00a78.2; promote/retire only after the paired-ABBA qualification gate. Production lowering (JstgOpt / MstgOptGeneral / Codegen) lands in Track B/C workstreams.",
+      "default": "off (opt-in; default off for the A/B)",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": []
+    },
+    {
       "name": "-fjvm-cp",
       "kind": "compiler-flag",
       "bucket": "keep-user",
@@ -1583,6 +1628,21 @@
       ]
     },
     {
+      "name": "-flazy-spill-window",
+      "kind": "compiler-flag",
+      "bucket": "keep-user",
+      "rationale": "Wave 41 isolated A/B driver toggle (iso-w41-04 bounded lazy spill window (evalWhnf, depth<=16)): user-facing opt-in contract per PRD \u00a78.2; promote/retire only after the paired-ABBA qualification gate. Production lowering (JstgOpt / MstgOptGeneral / Codegen) lands in Track B/C workstreams.",
+      "default": "off (opt-in; default off for the A/B)",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": []
+    },
+    {
       "name": "-fno-jvm-launcher",
       "kind": "compiler-flag",
       "bucket": "keep-user",
@@ -1615,6 +1675,51 @@
           "detail": "flag"
         }
       ]
+    },
+    {
+      "name": "-foptimistic-eval-v2",
+      "kind": "compiler-flag",
+      "bucket": "keep-user",
+      "rationale": "Wave 41 isolated A/B driver toggle (iso-w41-07 indy optimistic eval v2 (SpeculativeEvalBootstrap)): user-facing opt-in contract per PRD \u00a78.2; promote/retire only after the paired-ABBA qualification gate. Production lowering (JstgOpt / MstgOptGeneral / Codegen) lands in Track B/C workstreams.",
+      "default": "off (opt-in; default off for the A/B)",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": []
+    },
+    {
+      "name": "-fstingy-selector-peek",
+      "kind": "compiler-flag",
+      "bucket": "keep-user",
+      "rationale": "Wave 41 isolated A/B driver toggle (iso-w41-01 stingy allocation-site selector/projection peeking): user-facing opt-in contract per PRD \u00a78.2; promote/retire only after the paired-ABBA qualification gate. Production lowering (JstgOpt / MstgOptGeneral / Codegen) lands in Track B/C workstreams.",
+      "default": "off (opt-in; default off for the A/B)",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": []
+    },
+    {
+      "name": "-funboxed-scalar-thunks",
+      "kind": "compiler-flag",
+      "bucket": "keep-user",
+      "rationale": "Wave 41 isolated A/B driver toggle (iso-w41-02 unboxed scalar-result thunks (PrimResult)): user-facing opt-in contract per PRD \u00a78.2; promote/retire only after the paired-ABBA qualification gate. Production lowering (JstgOpt / MstgOptGeneral / Codegen) lands in Track B/C workstreams.",
+      "default": "off (opt-in; default off for the A/B)",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 0,
+      "override_refs": 0,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": []
     },
     {
       "name": "-optclr",
@@ -16541,6 +16646,40 @@
       ]
     },
     {
+      "name": "ghcjvm.codegen.boundedLazySpillWindow",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 28,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 75,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 46,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
       "name": "ghcjvm.codegen.cafBootstrap",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -16753,6 +16892,40 @@
       ]
     },
     {
+      "name": "ghcjvm.codegen.demandProducerCloning",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 30,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 83,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 48,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
       "name": "ghcjvm.codegen.directOversatVoid",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -16781,6 +16954,74 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave33CSlimThunkAndOversatVoidDirectCheck.java",
           "line": 1501,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.codegen.grinPointsToEvalDevirt",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 29,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 79,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 47,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.codegen.hotCondyInfoCon0",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 27,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 71,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 45,
           "role": "mention",
           "detail": "literal"
         }
@@ -17335,6 +17576,40 @@
       ]
     },
     {
+      "name": "ghcjvm.codegen.optimisticEvalV2",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 31,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 87,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 49,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
       "name": "ghcjvm.codegen.outlineColdArms",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -17789,6 +18064,40 @@
       ]
     },
     {
+      "name": "ghcjvm.codegen.stingySelectorPeek",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 25,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 63,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 43,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
       "name": "ghcjvm.codegen.tailBudget",
       "kind": "sysprop",
       "bucket": "retire-commit-default",
@@ -18039,6 +18348,40 @@
           "line": 89,
           "role": "override",
           "detail": "-D=true"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.codegen.unboxedPrimThunk",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 0,
+      "test_refs": 1,
+      "override_refs": 2,
+      "hot_reads": 0,
+      "first_hot_read": "",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 26,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "scripts/run_ab_reeval.py",
+          "line": 67,
+          "role": "override",
+          "detail": "-D=true"
+        },
+        {
+          "file": "tests/bench/test_ab_epoch_reeval.py",
+          "line": 44,
+          "role": "mention",
+          "detail": "literal"
         }
       ]
     },

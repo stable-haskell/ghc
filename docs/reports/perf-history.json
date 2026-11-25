@@ -91347,7 +91347,13 @@
           }
         }
       },
-      "reconsider_when": "Reconsider after Wave 28\u201329 `JstgOpt` passes shrink caller bytecode, scoped strictly to tiny leaf scrutinees that stay below HotSpot C2 inline budgets."
+      "reconsider_when": "Reconsider after Wave 28\u201329 `JstgOpt` passes shrink caller bytecode, scoped strictly to tiny leaf scrutinees that stay below HotSpot C2 inline budgets.",
+      "reeval_triggers": [
+        "jstg-opt",
+        "codegen"
+      ],
+      "last_eval_commit": "5fa39064d",
+      "staleness_state": "stale-needs-reeval"
     },
     {
       "id": "iso-03a-single-entry-thunk",
@@ -96262,7 +96268,13 @@
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
       "has_crashes": false,
-      "reconsider_when": "Reconsider as an `opt :: MSTG -> MSTG` `TmcLoop` pass after `LambdaLiftPass` + `$jvmDirect` for strict-spine / non-fusable list builders (`++`, `mapAccumL`)."
+      "reconsider_when": "Reconsider as an `opt :: MSTG -> MSTG` `TmcLoop` pass after `LambdaLiftPass` + `$jvmDirect` for strict-spine / non-fusable list builders (`++`, `mapAccumL`).",
+      "reeval_triggers": [
+        "jstg-opt",
+        "mstg-opt-general"
+      ],
+      "last_eval_commit": "2592a5cad",
+      "staleness_state": "stale-needs-reeval"
     },
     {
       "id": "iso-07a-top-stack-cache",
@@ -99587,7 +99599,13 @@
       "ab_shared_native": true,
       "crashed_or_dropped_cells": [],
       "has_crashes": false,
-      "reconsider_when": "Reconsider as default for allocation-heavy Tier-4 / `nofib/real` / server profiles once Wave 28\u201329 fusion & scalar passes strip short-lived boxing churn."
+      "reconsider_when": "Reconsider as default for allocation-heavy Tier-4 / `nofib/real` / server profiles once Wave 28\u201329 fusion & scalar passes strip short-lived boxing churn.",
+      "reeval_triggers": [
+        "fusion-scalar-boxing-strip",
+        "codegen"
+      ],
+      "last_eval_commit": "d53e080c0",
+      "staleness_state": "stale-needs-reeval"
     },
     {
       "id": "iso-08-eval-bootstrap-pic",
@@ -104303,6 +104321,208 @@
       "crashed_or_dropped_cells": [],
       "has_crashes": false,
       "reconsider_when": "Do not reconsider on HotSpot/GraalVM: `JstgOpt` + `$pureRec`/`$jvmDirect` lower hot paths to C2/Graal method-JIT register loops, shrinking `Dispatcher` traffic every wave."
+    },
+    {
+      "id": "iso-w41-01",
+      "timestamp": "2026-11-25T07:14:47Z",
+      "commit": "203c22355",
+      "label": "ISO-W41-01 \u00b7 Stingy Allocation-Site Selector Peek (`-fstingy-selector-peek`)",
+      "verdict": "pending",
+      "notes": "Registered pending: first paired ABBA (Temurin 25 + GraalVM 25 warm, NoFib fast gate) not yet run. Hypothesis: instanceof-Con fast path at selector let sites eliminates Selector alloc + enter/claim/publish round trip (~70-90% WHNF targets); wrong-constructor Con takes LAZY_ALLOC (RecSelError only if forced).",
+      "flag": "-fstingy-selector-peek / -Dghcjvm.codegen.stingySelectorPeek=true",
+      "compiler_epoch": {
+        "jstg-opt": "348812c11bba",
+        "mstg-opt-general": "937a10fa9cde",
+        "codegen": "6282fe37fd80",
+        "jvm-production-lower": "c2847d84e947",
+        "thunk": "9f58cc56c4a4",
+        "fiber": "6276dddda708",
+        "abi": "927bc063cf8c"
+      },
+      "last_eval_commit": "203c22355",
+      "staleness_state": "fresh",
+      "reeval_triggers": [
+        "jstg-opt",
+        "thunk"
+      ],
+      "suite_manifest_sha256": "6ba109be337aed15f6c8887c248e0c0593bd0baa919a812e4a86719f1579aca0",
+      "eval_history": [],
+      "reconsider_when": "Pending Wave 41 A/B (`-fstingy-selector-peek`): re-evaluate when `JstgOpt` selector-thunk shapes or `Con` carrier layout changes; promote only on `Thunk$Selector` alloc + `enterForCaseReturn` wins with zero eager `RecSelError`.",
+      "interaction_group": [
+        "iso-w41-01",
+        "iso-w41-02",
+        "iso-w41-04"
+      ]
+    },
+    {
+      "id": "iso-w41-02",
+      "timestamp": "2026-11-25T07:14:47Z",
+      "commit": "203c22355",
+      "label": "ISO-W41-02 \u00b7 Unboxed Scalar-Result Thunks (PrimResult) (`-funboxed-scalar-thunks`)",
+      "verdict": "pending",
+      "notes": "Registered pending: first paired ABBA (Temurin 25 + GraalVM 25 warm, NoFib fast gate) not yet run. Hypothesis: 32-byte PrimResult carrier publishes Int/Word/Char/Double primitives with zero Con allocation + zero G1GC card-mark on monomorphic force.",
+      "flag": "-funboxed-scalar-thunks / -Dghcjvm.codegen.unboxedPrimThunk=true",
+      "compiler_epoch": {
+        "jstg-opt": "348812c11bba",
+        "mstg-opt-general": "937a10fa9cde",
+        "codegen": "6282fe37fd80",
+        "jvm-production-lower": "c2847d84e947",
+        "thunk": "9f58cc56c4a4",
+        "fiber": "6276dddda708",
+        "abi": "927bc063cf8c"
+      },
+      "last_eval_commit": "203c22355",
+      "staleness_state": "fresh",
+      "reeval_triggers": [
+        "thunk",
+        "codegen"
+      ],
+      "suite_manifest_sha256": "6ba109be337aed15f6c8887c248e0c0593bd0baa919a812e4a86719f1579aca0",
+      "eval_history": [],
+      "reconsider_when": "Pending Wave 41 A/B (`-funboxed-scalar-thunks`): re-evaluate when scalar-thunk demand slips or `Thunk` carrier layout changes; promote only on box-alloc + G1GC card-mark wins with bit-identical `Con` box-on-demand.",
+      "interaction_group": [
+        "iso-w41-01",
+        "iso-w41-02",
+        "iso-w41-04"
+      ]
+    },
+    {
+      "id": "iso-w41-03",
+      "timestamp": "2026-11-25T07:14:47Z",
+      "commit": "203c22355",
+      "label": "ISO-W41-03 \u00b7 Hot-Edge CONSTANT_Dynamic Info + Con0 Folding (`-fcondy-cross-module`)",
+      "verdict": "pending",
+      "notes": "Registered pending: first paired ABBA (Temurin 25 + GraalVM 25 warm, NoFib fast gate) not yet run. Hypothesis: Selective condy for hot cross-module Info descriptors + Con0 singletons (<=256/class); cold edges keep the infos[] path; AOT-cache clean, no 65k CP overflow.",
+      "flag": "-fcondy-cross-module / -Dghcjvm.codegen.hotCondyInfoCon0=true",
+      "compiler_epoch": {
+        "jstg-opt": "348812c11bba",
+        "mstg-opt-general": "937a10fa9cde",
+        "codegen": "6282fe37fd80",
+        "jvm-production-lower": "c2847d84e947",
+        "thunk": "9f58cc56c4a4",
+        "fiber": "6276dddda708",
+        "abi": "927bc063cf8c"
+      },
+      "last_eval_commit": "203c22355",
+      "staleness_state": "fresh",
+      "reeval_triggers": [
+        "codegen",
+        "condy-hot-edge-retune"
+      ],
+      "suite_manifest_sha256": "6ba109be337aed15f6c8887c248e0c0593bd0baa919a812e4a86719f1579aca0",
+      "eval_history": [],
+      "reconsider_when": "Pending Wave 41 A/B (`-fcondy-cross-module`): re-evaluate when cross-module hot-edge mix or constant-pool budgets change; promote only with `<= 256` condy entries/class and `-XX:AOTCache` clean cold start."
+    },
+    {
+      "id": "iso-w41-04",
+      "timestamp": "2026-11-25T07:14:47Z",
+      "commit": "203c22355",
+      "label": "ISO-W41-04 \u00b7 Bounded Lazy Spill Window (evalWhnf, depth<=16) (`-flazy-spill-window`)",
+      "verdict": "pending",
+      "notes": "Registered pending: first paired ABBA (Temurin 25 + GraalVM 25 warm, NoFib fast gate) not yet run. Hypothesis: Pre-staged top-down Capability window eliminates Fiber traffic on the common WHNF path; bounce-before-side-effect keeps suspending paths bit-identical (top-down 0..depth-1 materialization).",
+      "flag": "-flazy-spill-window / -Dghcjvm.codegen.boundedLazySpillWindow=true",
+      "compiler_epoch": {
+        "jstg-opt": "348812c11bba",
+        "mstg-opt-general": "937a10fa9cde",
+        "codegen": "6282fe37fd80",
+        "jvm-production-lower": "c2847d84e947",
+        "thunk": "9f58cc56c4a4",
+        "fiber": "6276dddda708",
+        "abi": "927bc063cf8c"
+      },
+      "last_eval_commit": "203c22355",
+      "staleness_state": "fresh",
+      "reeval_triggers": [
+        "codegen",
+        "fiber"
+      ],
+      "suite_manifest_sha256": "6ba109be337aed15f6c8887c248e0c0593bd0baa919a812e4a86719f1579aca0",
+      "eval_history": [],
+      "reconsider_when": "Pending Wave 41 A/B (`-flazy-spill-window`): re-evaluate when `Fiber` reserve/push traffic or `Capability` staging depth changes; promote only on `Fiber`-self drops with top-down `0..depth-1` materialization intact.",
+      "interaction_group": [
+        "iso-w41-01",
+        "iso-w41-02",
+        "iso-w41-04"
+      ]
+    },
+    {
+      "id": "iso-w41-05",
+      "timestamp": "2026-11-25T07:14:47Z",
+      "commit": "203c22355",
+      "label": "ISO-W41-05 \u00b7 GRIN Points-To eval Devirtualization (`-fgrin-eval-devirt`)",
+      "verdict": "pending",
+      "notes": "Registered pending: first paired ABBA (Temurin 25 + GraalVM 25 warm, NoFib fast gate) not yet run. Hypothesis: Whole-program MSTG points-to solver emits static tableswitch/direct dispatch for <=3-target force sites (claim+publish preserved) with mandatory else -> Thunk.enterForCaseReturn fallback.",
+      "flag": "-fgrin-eval-devirt / -Dghcjvm.codegen.grinPointsToEvalDevirt=true",
+      "compiler_epoch": {
+        "jstg-opt": "348812c11bba",
+        "mstg-opt-general": "937a10fa9cde",
+        "codegen": "6282fe37fd80",
+        "jvm-production-lower": "c2847d84e947",
+        "thunk": "9f58cc56c4a4",
+        "fiber": "6276dddda708",
+        "abi": "927bc063cf8c"
+      },
+      "last_eval_commit": "203c22355",
+      "staleness_state": "fresh",
+      "reeval_triggers": [
+        "mstg-opt-general",
+        "codegen"
+      ],
+      "suite_manifest_sha256": "6ba109be337aed15f6c8887c248e0c0593bd0baa919a812e4a86719f1579aca0",
+      "eval_history": [],
+      "reconsider_when": "Pending Wave 41 A/B (`-fgrin-eval-devirt`): re-evaluate when closed-world points-to sets or force-site polymorphism changes; promote only on static-dispatch wins with full claim/publish memoization and the `DEFAULT_SLOW` fallback retained."
+    },
+    {
+      "id": "iso-w41-06",
+      "timestamp": "2026-11-25T07:14:47Z",
+      "commit": "203c22355",
+      "label": "ISO-W41-06 \u00b7 Split f$cpr + f$strictFields Producer Cloning (`-fdemand-producer-clone`)",
+      "verdict": "pending",
+      "notes": "Registered pending: first paired ABBA (Temurin 25 + GraalVM 25 warm, NoFib fast gate) not yet run. Hypothesis: f$cpr unboxes outer constructed returns at CaseE scrutinees; f$strictFields clones only under proven all-continuation strict demand with identical/terminating field order.",
+      "flag": "-fdemand-producer-clone / -Dghcjvm.codegen.demandProducerCloning=true",
+      "compiler_epoch": {
+        "jstg-opt": "348812c11bba",
+        "mstg-opt-general": "937a10fa9cde",
+        "codegen": "6282fe37fd80",
+        "jvm-production-lower": "c2847d84e947",
+        "thunk": "9f58cc56c4a4",
+        "fiber": "6276dddda708",
+        "abi": "927bc063cf8c"
+      },
+      "last_eval_commit": "203c22355",
+      "staleness_state": "fresh",
+      "reeval_triggers": [
+        "mstg-opt-general"
+      ],
+      "suite_manifest_sha256": "6ba109be337aed15f6c8887c248e0c0593bd0baa919a812e4a86719f1579aca0",
+      "eval_history": [],
+      "reconsider_when": "Pending Wave 41 A/B (`-fdemand-producer-clone`): re-evaluate when caller demand summaries or `MstgOptGeneral` cloning budgets change; promote only on field-thunk-allocation wins under proven all-continuation strict demand."
+    },
+    {
+      "id": "iso-w41-07",
+      "timestamp": "2026-11-25T07:14:47Z",
+      "commit": "203c22355",
+      "label": "ISO-W41-07 \u00b7 indy Optimistic Eval v2 (SpeculativeEvalBootstrap) (`-foptimistic-eval-v2`)",
+      "verdict": "pending",
+      "notes": "Registered pending: first paired ABBA (Temurin 25 + GraalVM 25 warm, NoFib fast gate) not yet run. Hypothesis: MutableCallSite indy (warmupProbe N=16 -> eagerBounded budget=16 -> lazyAlloc) with allocate-only fallbacks and batched syncAll flips.",
+      "flag": "-foptimistic-eval-v2 / -Dghcjvm.codegen.optimisticEvalV2=true",
+      "compiler_epoch": {
+        "jstg-opt": "348812c11bba",
+        "mstg-opt-general": "937a10fa9cde",
+        "codegen": "6282fe37fd80",
+        "jvm-production-lower": "c2847d84e947",
+        "thunk": "9f58cc56c4a4",
+        "fiber": "6276dddda708",
+        "abi": "927bc063cf8c"
+      },
+      "last_eval_commit": "203c22355",
+      "staleness_state": "fresh",
+      "reeval_triggers": [
+        "codegen"
+      ],
+      "suite_manifest_sha256": "6ba109be337aed15f6c8887c248e0c0593bd0baa919a812e4a86719f1579aca0",
+      "eval_history": [],
+      "reconsider_when": "Pending Wave 41 A/B (`-foptimistic-eval-v2`): re-evaluate when dynamic-totality mix or `SpeculativeEvalBootstrap` fault rates change; promote only on hot-eager wins with allocate-only fallbacks and batched `syncAll` flips."
     },
     {
       "id": "w18-frontend-cotune-shootout",
