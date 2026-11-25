@@ -1998,6 +1998,205 @@ public final class OptimisticEval {
     return false;
   }
 
+  // ------------------------- v2 dynamic-remainder analysis (W41-07)
+
+  /**
+   * Note [OptimisticEval v2 Dynamic-Remainder Analysis]
+   *
+   * <p>Wave 41 iso-w41-07 (PRD section 7): Tier-1/2 discharge only the
+   * <em>statically</em> total band. The large dynamic middle class —
+   * non-recursive {@code let x = rhs} sites whose right-hand side is
+   * non-effectful but not statically total (guarded division, case on
+   * not-yet-proven input, bounded fuel) — stays lazy today and still pays
+   * one {@code Thunk} alloc/claim/update round trip per site. This section
+   * is the compiler-side static pre-check for the profile-guided remainder:
+   * it admits exactly the sites the runtime can evaluate under fault
+   * reversion, and defers or rejects everything else to the lazy
+   * {@code Thunk} shape.
+   * See Note [SpeculativeEvalBootstrap v2 Fault-Reverting Optimistic Eval].
+   *
+   * <p>Admission is the conjunction of three gates: (1) the master switch
+   * ({@link #isEnabled}) is on; (2) the Tier-1/2 static classifier does
+   * <em>not</em> already accept the tree (statically total sites stay on
+   * the zero-overhead static path — v2 is the remainder, never a
+   * duplicate); (3) the tree is fuel-bounded pure under the exact Tier-3
+   * revertibility vocabulary ({@link #isTier3Tree} with
+   * {@link #V2_NODE_BUDGET} fuel: unproven-divisor division, case on
+   * unevaluated input, pure bottom, and bounded ANF lets revert cleanly,
+   * while calls, ticks, unknown primops, and the explicit
+   * {@link #V2_EFFECT_PRIMOPS} effect list stay lazy).
+   *
+   * <p>Gating and default state: v2 is inert in production until the
+   * designated Codegen emission slice wires it behind the
+   * {@code -foptimistic-eval-v2} / {@code ghcjvm.codegen.optimisticEvalV2}
+   * gate (default false until A/B proven; per-compilation immutable
+   * config, never a mutable static). Nothing in this wave's production
+   * path calls {@link #classifyV2}: Tier-1/2 behavior is 100% unchanged,
+   * and the analysis is covered by the Wave 41 triad check. A classifier
+   * bug can only break compilation, never runtime semantics, because the
+   * emitter (a later slice) must revalidate every accepted shape and the
+   * runtime reverts any fault to the exact unevaluated {@code Thunk}.
+   */
+  public static final int V2_NODE_BUDGET = 16;
+
+  /**
+   * Wave 41 v2 warmup depth: a site samples consumption over this many
+   * {@code warmupProbe} allocations before the runtime commits to
+   * {@code $specFast} or permanently reverts to {@code $specLazy}. Mirrors
+   * {@code SpeculativeEvalBootstrap.WARMUP_PROBE_SAMPLES}; the two
+   * constants are asserted equal by the triad check.
+   */
+  public static final int V2_WARMUP_SAMPLES = 16;
+
+  /**
+   * Wave 41 v2 eager fuel: at most this many nested eager steps run before
+   * the runtime bounces to the lazy {@code Thunk}. Mirrors
+   * {@code SpeculativeEvalBootstrap.EAGER_BUDGET}; asserted equal by the
+   * triad check.
+   */
+  public static final int V2_EAGER_BUDGET = 16;
+
+  /**
+   * Wave 41 v2 steady-state abort ceiling: a committed fast site flips
+   * permanently lazy once cumulative {@code aborts / evals} exceeds this
+   * ratio (2%, i.e. 1/50). Mirrors the bootstrap constants; asserted by
+   * the triad check.
+   */
+  public static final int V2_ABORT_FLIP_NUM = 1;
+
+  /** Wave 41 v2 abort-ceiling denominator (percent-of-50 scale). */
+  public static final int V2_ABORT_FLIP_DEN = 50;
+
+  /**
+   * Wave 41 v2 effect/doubt denylist (PRD section 7 strict side-effect
+   * ban, C-11): mutable-state, STM, async-exception, and FFI-adjacent
+   * primops that fuel reversion cannot undo. Membership is checked before
+   * the Tier-3 vocabulary, so the reason always reads
+   * {@code v2:effectful-primop}; primops outside this list are still gated
+   * downstream by Tier-3's spec/control-effect checks (unknown primops
+   * stay lazy). This list names representatives, not an exhaustive RTS
+   * surface: exhaustiveness is not required because the downstream gate
+   * defaults to reject.
+   */
+  static final Set<String> V2_EFFECT_PRIMOPS = Set.of(
+      "readMutVar#", "writeMutVar#", "newMutVar#",
+      "readMVar#", "takeMVar#", "putMVar#", "newMVar#",
+      "readTVar#", "writeTVar#", "newTVar#", "retry#", "catchSTM#",
+      "readMutableByteArray#", "writeMutableByteArray#",
+      "newPinnedByteArray#", "raiseIO#", "catch#", "mask#",
+      "fork#", "killThread#", "noDuplicate#");
+
+  /** True for a primop name the v2 pre-check bans outright (C-11). */
+  public static boolean isV2BannedPrimop(String name) {
+    return name != null && V2_EFFECT_PRIMOPS.contains(name);
+  }
+
+  /**
+   * Wave 41 v2 admission result. Pure AST analysis over JSTG:
+   * {@code admit} is true only for the dynamic remainder band (pure,
+   * fuel-bounded, fault-revertible, and not already statically total).
+   * The reason is machine-readable ({@code v2:...}).
+   */
+  public record V2Result(boolean admit, String reason) {
+    static V2Result admit(String reason) {
+      return new V2Result(true, "v2:" + reason);
+    }
+
+    static V2Result reject(String reason) {
+      return new V2Result(false, "v2:" + reason);
+    }
+  }
+
+  /**
+   * Wave 41 v2: classify one thunk right-hand side for profile-guided
+   * fault-reverting speculation. Never throws: unexpected shapes reject
+   * (stay lazy). Independent of {@link #classify}: Tier-1/2 decisions are
+   * 100% unchanged (this method only <em>reads</em> them to defer the
+   * statically total band back to the static path).
+   */
+  public static V2Result classifyV2(Expr body, Ctx ctx) {
+    try {
+      if (!isEnabled()) {
+        return V2Result.reject("disabled");
+      }
+      if (mentions(body, ctx.selfKey())) {
+        return V2Result.reject("self-reference");
+      }
+      if (classify(body, ctx).eager()) {
+        return V2Result.reject("static-total");
+      }
+      String banned = bannedPrimopIn(body, new int[] {100000});
+      if (banned != null) {
+        return V2Result.reject("effectful-primop-" + banned);
+      }
+      int[] fuel = {V2_NODE_BUDGET};
+      if (isTier3Tree(body, Map.of(), ctx, fuel)) {
+        return V2Result.admit("dynamic-remainder");
+      }
+      return V2Result.reject("non-revertible-shape");
+    } catch (RuntimeException e) {
+      return V2Result.reject("analysis-error");
+    }
+  }
+
+  /**
+   * First banned-effect primop name occurring anywhere in {@code e}, or
+   * null when the tree is clean. Conservative: exhaustion of the step
+   * budget reports a hit (stays lazy).
+   */
+  private static String bannedPrimopIn(Expr e, int[] budget) {
+    if (budget[0]-- <= 0) {
+      return "<fuel>";
+    }
+    if (e instanceof OpE op) {
+      if ("primop".equals(op.op().k()) && isV2BannedPrimop(op.op().name())) {
+        return op.op().name();
+      }
+      return null;
+    }
+    if (e instanceof LitE) {
+      return null;
+    }
+    if (e instanceof App app) {
+      return null;
+    }
+    if (e instanceof ConE) {
+      return null;
+    }
+    if (e instanceof CaseE c) {
+      String hit = bannedPrimopIn(c.scrut(), budget);
+      if (hit != null) {
+        return hit;
+      }
+      for (Alt alt : c.alts()) {
+        hit = bannedPrimopIn(alt.rhs(), budget);
+        if (hit != null) {
+          return hit;
+        }
+      }
+      return null;
+    }
+    if (e instanceof LetE let) {
+      for (Bind bind : let.binds()) {
+        if (bind.rhs() instanceof Closure cl) {
+          String hit = bannedPrimopIn(cl.body(), budget);
+          if (hit != null) {
+            return hit;
+          }
+        } else if (bind.rhs() instanceof ConRhs) {
+          continue;
+        } else {
+          return "<rten>";
+        }
+      }
+      return bannedPrimopIn(let.body(), budget);
+    }
+    if (e instanceof TickE tick) {
+      return bannedPrimopIn(tick.body(), budget);
+    }
+    return "<shape>";
+  }
+
   /** True when {@code key} occurs anywhere in {@code e} (conservative). */
   private static boolean mentions(Expr e, String key) {
     return mentions(e, key, new int[] {100000});
