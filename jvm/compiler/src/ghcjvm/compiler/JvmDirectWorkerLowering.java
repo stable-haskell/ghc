@@ -1414,11 +1414,51 @@ final class JvmDirectWorkerLowering {
     return pure;
   }
 
+  // ---------------- Note [General Strict-ADT Direct Worker Lowering] ----------------
+  //
+  // G2 general recursive strict-ADT worker admission (INV-QUAL-006): every
+  // rule below keys ONLY on general STG/JSTG semantics — constructor arity,
+  // field reps (word vs reference lanes), strictness/demand (case-binder
+  // evaluation, join-point update flags), recursion structure (SCC shape,
+  // caller/callee edges), and closed-world link reachability. Never on
+  // benchmark names, module names, symbol names, type names, constructor
+  // names, or literal constants.
+  //
+  // A recursive worker over a multi-constructor strict ADT (a tree/node
+  // type with mixed word and child-pointer fields, scrutinized by nested
+  // data cases and rebuilt by constructor allocation on return) usually
+  // shares its body with pure non-recursive helpers: balancing rewrites,
+  // error continuations, and join-point exits. The closed-world call graph
+  // then contains caller<->callee bootstrap pairs (the helper calls the
+  // join, the join is only called from the helper), and neither side can
+  // admit first under a strict target-resolution rule: the helper waits on
+  // the join while the join waits on an admitted caller.
+  //
+  // The helper-closure fixpoint therefore admits a member whose only
+  // unresolved targets are fellow pure nodes (members that passed the
+  // purity, signature, and lane gates but are still waiting on their own
+  // callers). Those sites are deopt edges exactly like the roots fixpoint
+  // and the documented contract above: the worker aborts to the eager
+  // machine before the call, which runs the callee with exact Haskell
+  // semantics (INV-STACK-001..005, INV-RTS-002). Later fixpoint rounds
+  // upgrade the sites once the callees admit; a callee that never admits
+  // keeps its site eager, which stays sound. Unknown (out-of-program)
+  // targets still refuse the caller fail-closed, and every recursive
+  // worker still passes the depth/fuel/total-step guards, the scrutinee
+  // deopt validation, and the commit-exit rule below unchanged.
+  //
+  // Laziness is preserved because admission never forces evaluation: a
+  // lifted scrutinee is peeked with Thunk.unwrapWhnf and bails out on an
+  // unevaluated thunk, and only strict (evaluated-by-construction) fields
+  // and case-bound WHNF values flow into worker locals. Each use site
+  // below carries a See-reference back to this note.
+
   /**
    * W24b: nodes admitted to {@code $jvmDirect} emission: the W24 cyclic
    * roots (self/mutually recursive same-module SCCs with an external
    * caller, byte-identical to the W24 rule) plus two helper classes that
-   * the Wave 22-Gate sentinels require:
+   * the Wave 22-Gate sentinels require (See Note [General Strict-ADT
+   * Direct Worker Lowering]):
    *
    * <ul>
    *   <li>Non-recursive same-module helpers (rb-tree-map {@code $wbalance}
@@ -1709,6 +1749,15 @@ final class JvmDirectWorkerLowering {
         String badTarget =
             targetsResolve(m, succ, rec, all, nodes, pureVerdicts, pureCalled, admit);
         if (badTarget == null) {
+          rec.put(m, true);
+          changed = true;
+        } else if (all.containsKey(badTarget) && nodes.contains(badTarget)) {
+          // G2 fellow-target bootstrap (See Note [General Strict-ADT
+          // Direct Worker Lowering]): a helper whose only unresolved
+          // targets are fellow pure nodes still admits. Those sites are
+          // deopt edges exactly like the roots fixpoint above, and later
+          // rounds upgrade them once the callees admit (a callee that
+          // never admits keeps its site eager, which stays sound).
           rec.put(m, true);
           changed = true;
         } else {
