@@ -1122,6 +1122,15 @@ markDirectCalls eligible mm = mm {mstgItems = map markItem (mstgItems mm)}
 -- binder universe exceeds 1,000,000 entries or 256 sweeps do not reach
 -- a fixpoint, bounding compile time per @POINTS_TO_BUDGET@.
 --
+-- Recursion: callee-body unfolding ('grinValSeen') carries the
+-- in-progress unfold set and cuts a call edge back into it with the
+-- empty set instead of unfolding again, so self- and mutually
+-- recursive functions terminate the query. The cut is exact (not
+-- merely fail-closed): return summaries only copy syntactically
+-- introduced values along call edges, hence the cut-unfold union
+-- equals the least fixpoint the sweep converges to, while recursive
+-- sites with no known targets still record no fact.
+--
 -- Sharing and soundness: the pass changes no code — decisions are
 -- lint-neutral advisory facts ('MstgEval' ignores them) — so
 -- call-by-need sharing, @noDuplicate#@ memoization, blackhole
@@ -1312,38 +1321,58 @@ grinValArg facts arg = case arg of
 -- primop\/foreign\/unknown flows.
 -- See Note [Summary-Guided GRIN Eval Devirtualization].
 grinValExpr :: GrinProg -> GrinFacts -> MstgExpr -> Set.Set GrinTarget
-grinValExpr prog facts expr = case expr of
+grinValExpr prog facts expr = grinValSeen Set.empty prog facts expr
+
+-- | Value-set worker carrying the in-progress unfold set: every callee
+-- whose body is currently being unfolded higher on the query stack.
+-- A call edge back into that set is a recursive (self- or mutual-)
+-- cycle, so the edge contributes the empty set instead of unfolding
+-- again; without this cut any recursive function diverges the query.
+-- Cutting with bottom is exact here (not merely fail-closed): return
+-- summaries only copy syntactically introduced values along call
+-- edges, so the least fixpoint over the copy equations equals the
+-- cut-unfold union, and the outer sweep still grows parameter facts
+-- monotonically to the same fixpoint.
+-- See Note [Summary-Guided GRIN Eval Devirtualization].
+grinValSeen :: Set.Set MstgIdent -> GrinProg -> GrinFacts -> MstgExpr -> Set.Set GrinTarget
+grinValSeen visited prog facts expr = case expr of
   MVar ident -> Map.findWithDefault Set.empty ident (grinBindMap facts)
   MLit _ -> Set.empty
   MCon con _ -> Set.singleton (GtCon con)
   MOp _ _ _ _ -> Set.singleton GtUnknown
   MCase _ _ _ alts ->
-    Set.unions [grinValExpr prog facts rhs | MstgAlt _ _ rhs <- alts]
-  MLet _ _ body -> grinValExpr prog facts body
-  MLetNoEscape _ _ body -> grinValExpr prog facts body
-  MTick _ body -> grinValExpr prog facts body
-  MChargeBytes _ body -> grinValExpr prog facts body
+    Set.unions [grinValSeen visited prog facts rhs | MstgAlt _ _ rhs <- alts]
+  MLet _ _ body -> grinValSeen visited prog facts body
+  MLetNoEscape _ _ body -> grinValSeen visited prog facts body
+  MTick _ body -> grinValSeen visited prog facts body
+  MChargeBytes _ body -> grinValSeen visited prog facts body
   MSpeculativeEval _ fast fallback ->
-    Set.union (grinValExpr prog facts fast) (grinValExpr prog facts fallback)
-  MApp fun args -> grinCallResult fun args
-  MDirectCall fun args _ -> grinCallResult fun args
-  MPureRecCall fun args _ _ -> grinCallResult fun args
+    Set.union (grinValSeen visited prog facts fast) (grinValSeen visited prog facts fallback)
+  MApp fun args -> grinCallSeen visited fun args
+  MDirectCall fun args _ -> grinCallSeen visited fun args
+  MPureRecCall fun args _ _ -> grinCallSeen visited fun args
   MUnboxedReturn con _ -> Set.singleton (GtCon con)
   MAllocCon _ con _ -> Set.singleton (GtCon con)
   MRegionVirtualCon con _ -> Set.singleton (GtCon con)
   MAllocSelector field con _ ->
     Set.insert GtUnknown (Map.findWithDefault Set.empty (con, field) (grinFieldMap facts))
   MTmcLoop _ _ nil cons _ _ ->
-    Set.insert (GtCon cons) (grinValExpr prog facts nil)
+    Set.insert (GtCon cons) (grinValSeen visited prog facts nil)
   MSimdCountedLoop _ _ _ _ -> Set.empty
   MManagedSlice _ _ _ -> Set.singleton GtUnknown
   MMakeHaskellWeak _ _ _ -> Set.singleton GtUnknown
   where
-    grinCallResult fun args = case Map.lookup fun (grinRhsMap prog) of
+    grinCallSeen seen fun args = case Map.lookup fun (grinRhsMap prog) of
       Just (GrinFun params body)
-        | length params == length args -> grinValExpr prog facts body
+        | length params == length args ->
+            if fun `Set.member` seen
+              then Set.empty
+              else grinValSeen (Set.insert fun seen) prog facts body
       Just (GrinThunk body)
-        | null args -> grinValExpr prog facts body
+        | null args ->
+            if fun `Set.member` seen
+              then Set.empty
+              else grinValSeen (Set.insert fun seen) prog facts body
       _ -> Set.singleton GtUnknown
 
 -- | Collect the whole-module constraint program.
