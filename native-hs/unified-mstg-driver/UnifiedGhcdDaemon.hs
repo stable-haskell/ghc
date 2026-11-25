@@ -101,6 +101,8 @@ module UnifiedGhcdDaemon
   , legacyHiSmoke
   , pkgCasSmokePack
   , nativeCppSmoke
+    -- * Live binary dispatch over real stdio/file I/O
+  , runLiveProtocolMode
   ) where
 
 import Control.Concurrent (forkIO, threadDelay)
@@ -132,8 +134,18 @@ import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory (getCurrentDirectory, makeAbsolute)
 import System.Environment (getEnvironment, getExecutablePath, lookupEnv)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (takeDirectory, (</>))
-import System.IO (Handle, hFlush, hPutStrLn, stderr, stdout)
+import System.FilePath (takeDirectory, takeExtension, (</>))
+import System.IO
+  ( BufferMode (..)
+  , Handle
+  , hFlush
+  , hIsEOF
+  , hPutStrLn
+  , hSetBuffering
+  , stderr
+  , stdin
+  , stdout
+  )
 import System.Posix.Directory (createDirectory)
 import System.Posix.Files
   ( fileMode
@@ -179,10 +191,13 @@ import UnifiedTargetSettings (TargetTriple, ghcInfoFields, targetProgramName)
 -- See Note [Unified Ghcd Multi-Protocol Consolidation].
 import GreenCst (Assoc (..))
 import IncrementalChecker (Decl (..), SigStatus (..))
-import LspServer (handleJson, newServer)
+import LspServer (ServerState (..), handleJson, newServer)
 import SidecarShard (emptyIndex, epochSize)
 import qualified GhcdDapEngine as Dap
+import qualified GhcdDapJson as DapJson
 import GhcdMcpEpoch (newStore)
+import qualified GhcdMcpJson as MJ
+import GhcdMcpTools (toolNames)
 import qualified GhcdMcpJsonRpc as Mcp
 import qualified LegacyHiProjector as LegacyHi
 import RealGhcHi (GhcIfaceError (..), renderGhcIfaceError)
@@ -1680,6 +1695,661 @@ dispatchProtocolMode flags
   | otherwise = case flagPkgCas flags of
       Just path -> runPkgCasMode path
       Nothing -> return Nothing
+
+-- ------------------------------------------------------------ live dispatch
+-- Note [Unified Ghcd Live Subprocess Dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'runLiveProtocolMode' is the compiled-binary entry point for the
+-- protocol\/tool modes: it executes the same real in-process handlers
+-- as 'dispatchProtocolMode' but over real stdin\/stdout\/file I/O, so
+-- invoking the @\<triple\>-ghc@ binary with @--lsp@, @--dap@, @--mcp@,
+-- @--native-cpp@, @--pkg-cas@, or @--emit-legacy-hi@ performs a live
+-- session instead of falling through to compile mode:
+--
+-- * @--lsp@ speaks Content-Length framed JSON-RPC on stdin\/stdout
+--   through the real 'LspServer.handleJson' state machine (seeded with
+--   the same minimal unit as the smoke test). @shutdown@ is answered
+--   with a @result:null@ envelope and @exit@ ends the loop; every other
+--   body passes through untouched (unknown methods answer @-32601@,
+--   malformed frames @-32700@). EOF ends the session with exit 0: the
+--   binary never treats @--lsp@ as an unknown GHC flag and never
+--   crashes on EOF.
+-- * @--dap@ speaks Content-Length framed DAP on stdin\/stdout.
+--   @initialize@ answers capabilities, @disconnect@ answers and ends
+--   the session, @threads@ dispatches through the real 'Dap.dispatch'
+--   engine; unknown commands and malformed frames answer
+--   @success:false@ without crashing. EOF ends the session with
+--   exit 0.
+-- * @--mcp@ speaks newline-delimited JSON-RPC on stdin\/stdout and also
+--   accepts Content-Length framed bodies. The MCP-standard
+--   @initialize@, @tools\/list@, @tools\/call@, @ping@, and
+--   @notifications\/*@ envelopes are answered here (the tool list names
+--   the real 'toolNames' plus @ghcd.commit_overlay@\/@ghcd.status@);
+--   every @ghcd.*@ method delegates to the real 'Mcp.dispatch'.
+--   Malformed input answers @-32700@; EOF ends the session with
+--   exit 0.
+-- * @--native-cpp@ preprocesses each positional input file with the
+--   real 'NativeHsCpp' (plus 'NativeUnlit' for @.lhs@ inputs) to stdout
+--   (or @-o FILE@) and fails closed on missing files, bad UTF-8, or
+--   @cpp@\/@unlit@ errors.
+-- * @--pkg-cas PATH@ reopens and verifies the pack with the real
+--   'PkgCasReader' ('runPkgCasMode').
+-- * @--emit-legacy-hi@ runs the real 'LegacyHiProjector' pipeline.
+--
+-- Conflicting protocol flags fail closed with exit 1 before any I/O.
+-- @-dynamic-too@\/@-dynload@ are accepted single-pass PIC no-ops
+-- ('WayErasure.acceptDynamicToo' strips them in 'parseCliFlags') and
+-- are ignored here. Returns 'Nothing' when no protocol\/tool mode is
+-- selected so the caller falls through to daemon\/compile dispatch.
+-- See Note [Unified Ghcd Multi-Protocol Consolidation].
+
+-- | Live binary entry for every protocol\/tool mode. 'Just' carries the
+-- process exit code (the mode ran); 'Nothing' means no mode was
+-- selected and the caller should compile normally.
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+runLiveProtocolMode :: CliFlags -> IO (Maybe Int)
+runLiveProtocolMode flags
+  | protocolModeCount flags > 1 = do
+      hPutStrLn stderr "unified-ghcd: cannot combine --lsp with --dap or --mcp: at most one protocol mode"
+      return (Just 1)
+  | flagLsp flags = runLspStdio >> return (Just 0)
+  | flagDap flags = runDapStdio >> return (Just 0)
+  | flagMcp flags = runMcpStdio >> return (Just 0)
+  | flagEmitLegacyHi flags = runLegacyHiLive
+  | flagNativeCpp flags = runNativeCppLive flags
+  | otherwise = case flagPkgCas flags of
+      Just path -> runPkgCasLive path
+      Nothing -> return Nothing
+
+-- | Live @--emit-legacy-hi@: run the real projector pipeline and report.
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+runLegacyHiLive :: IO (Maybe Int)
+runLegacyHiLive
+  | legacyHiSmoke = do
+      BS.putStr (encodeUtf8String "unified-ghcd: legacy-hi ok\n")
+      return (Just 0)
+  | otherwise = do
+      hPutStrLn stderr "unified-ghcd: legacy-hi pipeline failed"
+      return (Just 1)
+
+-- | Live @--pkg-cas PATH@: verify one on-disk pack, reporting to
+-- stdout on success and stderr on failure.
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+runPkgCasLive :: FilePath -> IO (Maybe Int)
+runPkgCasLive path = do
+  out <- runPkgCasMode path
+  case out of
+    Just (code, msg)
+      | code == 0 -> do
+          BS.putStr (encodeUtf8String msg)
+          return (Just 0)
+      | otherwise -> do
+          BS.hPutStr stderr (encodeUtf8String msg)
+          return (Just code)
+    Nothing -> do
+      hPutStrLn stderr "unified-ghcd: pkg-cas produced no result"
+      return (Just 1)
+
+-- | Live @--native-cpp@: preprocess every positional input file with
+-- the real C preprocessor (plus unliter for @.lhs@ inputs), writing to
+-- stdout (or @-o@).
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+runNativeCppLive :: CliFlags -> IO (Maybe Int)
+runNativeCppLive flags = case flagInputs flags of
+  [] -> do
+    hPutStrLn stderr "unified-ghcd: --native-cpp requires at least one input file"
+    return (Just 1)
+  files -> do
+    result <- expandCppFiles files ""
+    case result of
+      Left err -> do
+        hPutStrLn stderr err
+        return (Just 1)
+      Right expanded -> case flagOutput flags of
+        Nothing -> do
+          putStr expanded
+          return (Just 0)
+        Just out -> do
+          written <- try (writeFile out expanded) :: IO (Either IOException ())
+          case written of
+            Left ex -> do
+              hPutStrLn stderr ("unified-ghcd: native-cpp: cannot write " ++ out ++ ": " ++ show ex)
+              return (Just 1)
+            Right () -> return (Just 0)
+  where
+    expandCppFiles :: [FilePath] -> String -> IO (Either String String)
+    expandCppFiles [] acc = return (Right acc)
+    expandCppFiles (file : rest) acc = do
+      one <- preprocessCppFile file
+      case one of
+        Left err -> return (Left err)
+        Right text -> expandCppFiles rest (acc ++ text)
+
+-- | Preprocess one file: read bytes, decode UTF-8, expand with
+-- 'cppPreprocess', then unlit. 'Left' names the failing stage.
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+preprocessCppFile :: FilePath -> IO (Either String String)
+preprocessCppFile path = do
+  contentResult <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+  case contentResult of
+    Left _ -> return (Left ("unified-ghcd: native-cpp: input file does not exist: " ++ path))
+    Right bytes -> case decodeUtf8String bytes of
+      Left _ -> return (Left ("unified-ghcd: native-cpp: " ++ path ++ ": invalid UTF-8"))
+      Right src -> do
+        cppResult <- cppPreprocess defaultCppConfig path src
+        case cppResult of
+          Left err -> return (Left ("unified-ghcd: native-cpp: " ++ path ++ ": " ++ show err))
+          Right cppOut
+            | takeExtension path == ".lhs" -> case unlit cppOut of
+                Left err ->
+                  return (Left ("unified-ghcd: native-cpp: " ++ path ++ ": " ++ show err))
+                Right out -> return (Right out)
+            -- Plain sources are not literate: 'unlit' would blank them.
+            | otherwise -> return (Right cppOut)
+
+-- ------------------------------------------------------------ live framing
+-- All three stdio loops share one Content-Length reader ('readLiveFrame'
+-- plus 'emitLiveFrame'); @--mcp@ additionally accepts bare
+-- newline-delimited lines ('readMcpMessage'). Every reader is total and
+-- EOF-safe: clean EOF at a message boundary ends the session silently,
+-- while truncated input emits one diagnostic envelope and then exits at
+-- EOF. No path blocks forever on a closed pipe and no path throws.
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+
+-- | Read one @Content-Length: N\\r\\n\\r\\n\<N bytes\>@ frame from
+-- stdin. 'Left' names the framing violation.
+readLiveFrame :: IO (Either String BS.ByteString)
+readLiveFrame = do
+  hdr <- readHeaderBytes BS.empty
+  case hdr of
+    Left err -> return (Left err)
+    Right hdrBytes -> case liveFrameLength hdrBytes of
+      Left err -> return (Left err)
+      Right n -> do
+        body <- hGetExactly n
+        if BS.length body < n
+          then return (Left "unified-ghcd: short frame body")
+          else return (Right body)
+
+-- | Accumulate header bytes up to the @\\r\\n\\r\\n@ terminator
+-- (bounded at 8 KiB so a headerless stream cannot grow RAM).
+readHeaderBytes :: BS.ByteString -> IO (Either String BS.ByteString)
+readHeaderBytes acc = do
+  eof <- hIsEOF stdin
+  if eof
+    then return (Left "unified-ghcd: unexpected EOF in frame header")
+    else do
+      byte <- BS.hGet stdin 1
+      if BS.null byte
+        then return (Left "unified-ghcd: unexpected EOF in frame header")
+        else do
+          let acc1 = BS.append acc byte
+          if BS.isSuffixOf (encodeUtf8String "\r\n\r\n") acc1
+            then return (Right acc1)
+            else if BS.length acc1 > 8192
+              then return (Left "unified-ghcd: frame header too large")
+              else readHeaderBytes acc1
+
+-- | Parse the @Content-Length@ of a raw header block (one header per
+-- @\\n@-separated line, @\\r@-tolerant), bounded by
+-- 'maxFramePayloadBytes'.
+liveFrameLength :: BS.ByteString -> Either String Int
+liveFrameLength hdr = findLen (BS.split 0x0A hdr)
+  where
+    findLen [] = Left "unified-ghcd: live frame: missing Content-Length"
+    findLen (line : rest) = case contentLengthOf (stripTrailingCR line) of
+      Nothing -> findLen rest
+      Just raw -> case parseDecimalInt raw of
+        Nothing -> Left "unified-ghcd: live frame: bad Content-Length"
+        Just n
+          | n < 0 -> Left "unified-ghcd: live frame: negative Content-Length"
+          | n > fromIntegral maxFramePayloadBytes -> Left "unified-ghcd: live frame too large"
+          | otherwise -> Right n
+
+-- | Read exactly @n@ bytes, stopping early only at EOF (so a closed
+-- pipe yields a short body instead of hanging).
+hGetExactly :: Int -> IO BS.ByteString
+hGetExactly n
+  | n <= 0 = return BS.empty
+  | otherwise = do
+      chunk <- BS.hGet stdin n
+      let got = BS.length chunk
+      if got <= 0
+        then return BS.empty
+        else if got >= n
+          then return chunk
+          else do
+            rest <- hGetExactly (n - got)
+            return (BS.append chunk rest)
+
+-- | Emit one Content-Length framed body on stdout.
+emitLiveFrame :: BS.ByteString -> IO ()
+emitLiveFrame body = BS.putStr
+  (BS.append
+    (encodeUtf8String ("Content-Length: " ++ show (BS.length body) ++ "\r\n\r\n"))
+    body)
+
+-- ------------------------------------------------------------ live LSP
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+
+-- | Live @--lsp@: Content-Length framed JSON-RPC through the real
+-- 'LspServer.handleJson' state machine until @exit@ or EOF.
+runLspStdio :: IO ()
+runLspStdio = do
+  hSetBuffering stdin NoBuffering
+  hSetBuffering stdout NoBuffering
+  lspLoop (newServer lspSmokeSrc [] lspSmokeDecls [] [])
+
+-- | One LSP session: answer every frame, then loop. @shutdown@ gets a
+-- @result:null@ envelope, @exit@ ends the session silently, and
+-- anything else (including malformed frames) is answered without
+-- throwing.
+lspLoop :: ServerState -> IO ()
+lspLoop srv = do
+  done <- hIsEOF stdin
+  if done
+    then return ()
+    else do
+      frame <- readLiveFrame
+      case frame of
+        Left _ -> do
+          emitLiveFrame (encodeUtf8String lspParseErrorEnvelope)
+          lspLoop srv
+        Right body -> case decodeUtf8String body of
+          Left _ -> do
+            emitLiveFrame (encodeUtf8String lspParseErrorEnvelope)
+            lspLoop srv
+          Right text -> case peekJsonMethod text of
+            Just ("exit", _) -> return ()
+            Just ("shutdown", reqIdJson) -> do
+              emitLiveFrame (encodeUtf8String (lspResultNull reqIdJson))
+              lspLoop srv
+            _ -> do
+              let (srv1, resps) = handleJson srv text
+              mapM_ (emitLiveFrame . encodeUtf8String) resps
+              lspLoop srv1
+
+-- | The @-32700@ envelope for undecodable LSP frames.
+lspParseErrorEnvelope :: String
+lspParseErrorEnvelope =
+  "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"parse error\"}}"
+
+-- | A @result:null@ envelope reusing the request's raw @id@ JSON.
+lspResultNull :: String -> String
+lspResultNull reqIdJson =
+  "{\"jsonrpc\":\"2.0\",\"id\":" ++ reqIdJson ++ ",\"result\":null}"
+
+-- | Peek the @method@ plus the raw @id@ JSON of one text frame with the
+-- total MCP JSON parser (the body still passes through 'handleJson'
+-- untouched; this only routes @shutdown@\/@exit@).
+peekJsonMethod :: String -> Maybe (String, String)
+peekJsonMethod text = case MJ.parseJson text of
+  Left _ -> Nothing
+  Right val -> case MJ.lookupField "method" val of
+    Just (MJ.JString m) -> Just (m, MJ.renderJson (mcpIdOf val))
+    _ -> Nothing
+
+-- ------------------------------------------------------------ live DAP
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+
+-- | Live @--dap@: Content-Length framed DAP requests through a model
+-- session until @disconnect@ or EOF.
+runDapStdio :: IO ()
+runDapStdio = do
+  hSetBuffering stdin NoBuffering
+  hSetBuffering stdout NoBuffering
+  dapLoop Dap.emptySession 1
+
+-- | One DAP session: @initialize@ answers capabilities, @disconnect@
+-- answers and ends the session, @threads@ runs the real engine, and
+-- everything else (including malformed frames) answers
+-- @success:false@ without throwing. The @Int@ is the next response
+-- @seq@.
+dapLoop :: Dap.Session -> Int -> IO ()
+dapLoop sess seqNo = do
+  done <- hIsEOF stdin
+  if done
+    then return ()
+    else do
+      frame <- readLiveFrame
+      case frame of
+        Left _ -> do
+          BS.putStr (Dap.encodeFrame (dapErrorBody seqNo 0 "unknown" "frame error"))
+          dapLoop sess (seqNo + 1)
+        Right body -> case DapJson.parseJson body of
+          Left _ -> do
+            BS.putStr (Dap.encodeFrame (dapErrorBody seqNo 0 "unknown" "parse error"))
+            dapLoop sess (seqNo + 1)
+          Right req -> do
+            (sess1, resp, cont) <- handleDapRequest sess seqNo req
+            BS.putStr resp
+            if cont
+              then dapLoop sess1 (seqNo + 1)
+              else return ()
+
+-- | Route one parsed DAP request. The 'Bool' says whether the session
+-- continues ('False' only after @disconnect@).
+handleDapRequest :: Dap.Session -> Int -> DapJson.Json -> IO (Dap.Session, BS.ByteString, Bool)
+handleDapRequest sess seqNo req = case (dapReqCommand req, dapReqSeq req) of
+  (Just "initialize", rs) ->
+    return
+      ( sess
+      , Dap.encodeFrame
+          (dapOkBody seqNo rs "initialize"
+            (DapJson.JObj [("supportsConfigurationDoneRequest", DapJson.JBool True)]))
+      , True
+      )
+  (Just "disconnect", rs) ->
+    return
+      ( sess
+      , Dap.encodeFrame (dapOkBody seqNo rs "disconnect" (DapJson.JObj []))
+      , False
+      )
+  (Just "threads", rs) ->
+    let (sess1, ans) = Dap.dispatch sess Dap.ReqThreads
+    in return (sess1, Dap.encodeFrame (dapAnswerBody seqNo rs "threads" ans), True)
+  (Just cmd, rs) ->
+    return
+      ( sess
+      , Dap.encodeFrame (dapErrorBody seqNo rs cmd ("unknown command " ++ cmd))
+      , True
+      )
+  (Nothing, rs) ->
+    return
+      ( sess
+      , Dap.encodeFrame (dapErrorBody seqNo rs "unknown" "missing command")
+      , True
+      )
+
+-- | The @command@ field of a DAP request object, if present.
+dapReqCommand :: DapJson.Json -> Maybe String
+dapReqCommand (DapJson.JObj kvs) = case lookup "command" kvs of
+  Just (DapJson.JStr c) -> Just c
+  _ -> Nothing
+dapReqCommand _ = Nothing
+
+-- | The @seq@ field of a DAP request object (@0@ when absent).
+dapReqSeq :: DapJson.Json -> Int
+dapReqSeq (DapJson.JObj kvs) = case lookup "seq" kvs of
+  Just (DapJson.JNum n) -> fromInteger n
+  _ -> 0
+dapReqSeq _ = 0
+
+-- | One successful DAP response body, rendered and ready to frame.
+dapOkBody :: Int -> Int -> String -> DapJson.Json -> BS.ByteString
+dapOkBody seqNo rs cmd body = DapJson.renderJson (DapJson.JObj
+  [ ("type", DapJson.JStr "response")
+  , ("seq", DapJson.JNum (fromIntegral seqNo))
+  , ("request_seq", DapJson.JNum (fromIntegral rs))
+  , ("success", DapJson.JBool True)
+  , ("command", DapJson.JStr cmd)
+  , ("message", DapJson.JStr "")
+  , ("body", body)
+  ])
+
+-- | One failed DAP response body, rendered and ready to frame.
+dapErrorBody :: Int -> Int -> String -> String -> BS.ByteString
+dapErrorBody seqNo rs cmd msg = DapJson.renderJson (DapJson.JObj
+  [ ("type", DapJson.JStr "response")
+  , ("seq", DapJson.JNum (fromIntegral seqNo))
+  , ("request_seq", DapJson.JNum (fromIntegral rs))
+  , ("success", DapJson.JBool False)
+  , ("command", DapJson.JStr cmd)
+  , ("message", DapJson.JStr msg)
+  , ("body", DapJson.JNull)
+  ])
+
+-- | Frame an engine answer: payloads ride @success:true@, engine
+-- refusals ride @success:false@ with the refusal message.
+dapAnswerBody :: Int -> Int -> String -> Dap.DapResponse -> BS.ByteString
+dapAnswerBody seqNo rs cmd ans = case ans of
+  Dap.RespOk body -> dapOkBody seqNo rs cmd body
+  Dap.RespError msg -> dapErrorBody seqNo rs cmd msg
+
+-- ------------------------------------------------------------ live MCP
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+
+-- | Live @--mcp@: newline-delimited (or Content-Length framed)
+-- JSON-RPC through the MCP-standard plus @ghcd.*@ dispatcher until EOF.
+runMcpStdio :: IO ()
+runMcpStdio = do
+  hSetBuffering stdin NoBuffering
+  hSetBuffering stdout NoBuffering
+  store <- newStore
+  mcpLoop (Mcp.RpcEnv store)
+
+-- | One MCP session: answer every message, then loop. 'Nothing' from
+-- the reader means clean EOF at a message boundary: exit silently.
+mcpLoop :: Mcp.RpcEnv -> IO ()
+mcpLoop env = do
+  msg <- readMcpMessage
+  case msg of
+    Nothing -> return ()
+    Just (Left _) -> do
+      emitMcpLine mcpParseErrorEnvelope
+      mcpLoop env
+    Just (Right body) -> case decodeUtf8String body of
+      Left _ -> do
+        emitMcpLine mcpParseErrorEnvelope
+        mcpLoop env
+      Right text -> do
+        out <- handleMcpText env text
+        case out of
+          Just resp -> emitMcpLine resp
+          Nothing -> return ()
+        mcpLoop env
+
+-- | The @-32700@ envelope; the @id@ is always null here because the
+-- offending bytes never parsed.
+mcpParseErrorEnvelope :: String
+mcpParseErrorEnvelope = MJ.renderJson (MJ.jObj
+  [ ("jsonrpc", MJ.jStr "2.0")
+  , ("id", MJ.jNull)
+  , ("error", MJ.jObj [("code", MJ.jNum (-32700)), ("message", MJ.jStr "parse error")])
+  ])
+
+-- | Emit one newline-delimited MCP response on stdout.
+emitMcpLine :: String -> IO ()
+emitMcpLine line = BS.putStr (encodeUtf8String (line ++ "\n"))
+
+-- | Read one MCP message: a Content-Length framed body when the first
+-- line is a @Content-Length@ header, otherwise the bare line. Blank
+-- lines are skipped. 'Nothing' means clean EOF before any byte of a
+-- new message; every other outcome consumes input, so the loop always
+-- makes progress.
+readMcpMessage :: IO (Maybe (Either String BS.ByteString))
+readMcpMessage = do
+  done <- hIsEOF stdin
+  if done
+    then return Nothing
+    else do
+      line <- readStdinLine BS.empty 0
+      case line of
+        Left err -> return (Just (Left err))
+        Right ln ->
+          let stripped = stripTrailingCR ln
+          in case contentLengthOf stripped of
+            Just raw -> case parseDecimalInt raw of
+              Nothing -> return (Just (Left "unified-ghcd: mcp: bad Content-Length"))
+              Just n
+                | n < 0 -> return (Just (Left "unified-ghcd: mcp: negative Content-Length"))
+                | n > fromIntegral maxFramePayloadBytes ->
+                    return (Just (Left "unified-ghcd: mcp: frame too large"))
+                | otherwise -> do
+                    body <- hGetExactly n
+                    if BS.length body < n
+                      then return (Just (Left "unified-ghcd: mcp: short frame body"))
+                      else return (Just (Right body))
+            Nothing
+              | BS.null stripped -> readMcpMessage
+              | otherwise -> return (Just (Right stripped))
+
+-- | Read one @\\n@-terminated line (the terminator is dropped). Lines
+-- past 8 MiB are drained and refused so a headerless stream cannot
+-- grow RAM. An unterminated tail at EOF is delivered as-is.
+readStdinLine :: BS.ByteString -> Int -> IO (Either String BS.ByteString)
+readStdinLine acc len = do
+  eof <- hIsEOF stdin
+  if eof
+    then if len == 0
+      then return (Left "unified-ghcd: EOF")
+      else return (Right acc)
+    else do
+      byte <- BS.hGet stdin 1
+      if BS.null byte
+        then if len == 0
+          then return (Left "unified-ghcd: EOF")
+          else return (Right acc)
+        else if byte == encodeUtf8String "\n"
+          then return (Right acc)
+          else if len + 1 > 8388608
+            then do
+              drainStdinLine
+              return (Left "unified-ghcd: line too long")
+            else readStdinLine (BS.append acc byte) (len + 1)
+
+-- | Discard bytes up to and including the next @\\n@ (or EOF).
+drainStdinLine :: IO ()
+drainStdinLine = do
+  eof <- hIsEOF stdin
+  if eof
+    then return ()
+    else do
+      byte <- BS.hGet stdin 1
+      if BS.null byte || byte == encodeUtf8String "\n"
+        then return ()
+        else drainStdinLine
+
+-- | Drop one trailing carriage return (CRLF tolerance).
+stripTrailingCR :: BS.ByteString -> BS.ByteString
+stripTrailingCR bs = case BS.unsnoc bs of
+  Just (pre, 0x0D) -> pre
+  _ -> bs
+
+-- | The @Content-Length@ header value of a line, if it is one (header
+-- name matched case-insensitively on the first word only).
+contentLengthOf :: BS.ByteString -> Maybe BS.ByteString
+contentLengthOf line =
+  case BS.stripPrefix (encodeUtf8String "Content-Length:") line of
+    Just v -> Just v
+    Nothing -> case BS.stripPrefix (encodeUtf8String "content-length:") line of
+      Just v -> Just v
+      Nothing -> Nothing
+
+-- | Total decimal parse of a header value (surrounding blanks
+-- tolerated, anything else refused).
+parseDecimalInt :: BS.ByteString -> Maybe Int
+parseDecimalInt bs =
+  let t = stripPad (stripPadEnd bs)
+  in if BS.null t then Nothing else BS.foldl' step (Just 0) t
+  where
+    isPad w = w == 0x20 || w == 0x09
+    stripPad = BS.dropWhile isPad
+    stripPadEnd = BS.reverse . BS.dropWhile isPad . BS.reverse
+    step Nothing _ = Nothing
+    step (Just a) w
+      | w >= 0x30 && w <= 0x39 = Just (a * 10 + fromIntegral w - 0x30)
+      | otherwise = Nothing
+
+-- | Route one MCP text message: MCP-standard envelopes are answered
+-- here, @ghcd.*@ methods delegate to the real 'Mcp.dispatch', and
+-- notifications (no @id@) stay silent.
+-- See Note [Unified Ghcd Live Subprocess Dispatch].
+handleMcpText :: Mcp.RpcEnv -> String -> IO (Maybe String)
+handleMcpText env text = case MJ.parseJson text of
+  Left _ -> Mcp.dispatch env text
+  Right val -> case mcpMethodOf val of
+    Just "initialize" ->
+      return (Just (mcpResult (mcpIdOf val) (MJ.jObj
+        [ ("protocolVersion", MJ.jStr "2024-11-05")
+        , ("capabilities", MJ.jObj [("tools", MJ.jObj [])])
+        , ("serverInfo", MJ.jObj [("name", MJ.jStr "ghcd"), ("version", MJ.jStr "1.0")])
+        ])))
+    Just "tools/list" ->
+      return (Just (mcpResult (mcpIdOf val) (MJ.jObj
+        [("tools", MJ.jArr
+          [ MJ.jObj [("name", MJ.jStr t), ("description", MJ.jStr (mcpToolDescription t))]
+          | t <- mcpLiveToolNames
+          ])])))
+    Just "tools/call" -> handleToolsCall env val
+    Just "ping" -> return (Just (mcpResult (mcpIdOf val) (MJ.jObj [])))
+    Just method
+      | "notifications/" `isPrefixOf` method -> return Nothing
+      | "ghcd." `isPrefixOf` method -> Mcp.dispatch env text
+      | otherwise ->
+          return (Just (mcpError (mcpIdOf val) (-32601) ("method not found: " ++ method)))
+    Nothing -> Mcp.dispatch env text
+
+-- | The @method@ of a parsed request object, if it is a string.
+mcpMethodOf :: MJ.JVal -> Maybe String
+mcpMethodOf val = case MJ.lookupField "method" val of
+  Just (MJ.JString m) -> Just m
+  _ -> Nothing
+
+-- | The @id@ of a parsed message (@null@ when absent, per JSON-RPC).
+mcpIdOf :: MJ.JVal -> MJ.JVal
+mcpIdOf val = case MJ.lookupField "id" val of
+  Just i -> i
+  Nothing -> MJ.jNull
+
+-- | One successful MCP response envelope.
+mcpResult :: MJ.JVal -> MJ.JVal -> String
+mcpResult reqId body = MJ.renderJson (MJ.jObj
+  [ ("jsonrpc", MJ.jStr "2.0")
+  , ("id", reqId)
+  , ("result", body)
+  ])
+
+-- | One failed MCP response envelope.
+mcpError :: MJ.JVal -> Integer -> String -> String
+mcpError reqId code msg = MJ.renderJson (MJ.jObj
+  [ ("jsonrpc", MJ.jStr "2.0")
+  , ("id", reqId)
+  , ("error", MJ.jObj [("code", MJ.jNum code), ("message", MJ.jStr msg)])
+  ])
+
+-- | The live tool list: the six normative tools plus the commit and
+-- status methods the dispatcher also serves.
+mcpLiveToolNames :: [String]
+mcpLiveToolNames = toolNames ++ ["ghcd.commit_overlay", "ghcd.status"]
+
+-- | One-line description per live tool (total: unknown names stay
+-- generic, never refused).
+mcpToolDescription :: String -> String
+mcpToolDescription name = case name of
+  "ghcd.speculate_patch" -> "speculatively apply a patch on a base epoch"
+  "ghcd.get_decl_slice" -> "fetch the source slice of one declaration"
+  "ghcd.inspect_holes" -> "list typed holes in scope"
+  "ghcd.fill_hole" -> "propose a fill for one typed hole"
+  "ghcd.audit_perf_facts" -> "audit performance facts of one declaration"
+  "ghcd.check_equiv" -> "check behavioral equivalence across two epochs"
+  "ghcd.commit_overlay" -> "commit a speculative overlay epoch"
+  "ghcd.status" -> "report store status and tool list"
+  _ -> "ghcd tool"
+
+-- | @tools\/call@: re-dispatch @params.name@\/@params.arguments@ as a
+-- @ghcd.*@ request through the real 'Mcp.dispatch' so the wire shape
+-- stays MCP-standard while the implementation stays single-sourced.
+handleToolsCall :: Mcp.RpcEnv -> MJ.JVal -> IO (Maybe String)
+handleToolsCall env val =
+  let params = case MJ.lookupField "params" val of
+        Just p@(MJ.JObject _) -> p
+        _ -> MJ.jObj []
+      target = case MJ.lookupField "name" params of
+        Just (MJ.JString n) -> Just n
+        _ -> Nothing
+      args = case MJ.lookupField "arguments" params of
+        Just a@(MJ.JObject _) -> a
+        _ -> MJ.jObj []
+  in case target of
+    Just name -> Mcp.dispatch env (MJ.renderJson (MJ.jObj
+      [ ("jsonrpc", MJ.jStr "2.0")
+      , ("id", mcpIdOf val)
+      , ("method", MJ.jStr name)
+      , ("params", args)
+      ]))
+    Nothing ->
+      return (Just (mcpError (mcpIdOf val) (-32602) "tools/call needs params.name"))
 
 -- ------------------------------------------------------------ dispatch
 

@@ -33,7 +33,10 @@
 -- @-o FILE@ (link), @-x LANG@,
 -- @--entry NAME@, @--daemon@\/@--daemon-serve@\/@--daemon-status@\/
 -- @--daemon-stop@\/@--no-daemon@\/@--socket PATH@ (target-isolated
--- persistent compiler daemon, 'UnifiedGhcdDaemon'). Backwards
+-- persistent compiler daemon, 'UnifiedGhcdDaemon'), plus the live
+-- protocol and tool modes (@--lsp@, @--dap@, @--mcp@,
+-- @--emit-legacy-hi@, @--pkg-cas@, @--native-cpp@) dispatched to
+-- 'runLiveProtocolMode' before compile mode. Backwards
 -- compatibility: @-ddump-jstg@ is a spelling of @-ddump-mstg@ and
 -- @--jstg-out DIR@ is a spelling of @--mstg-out DIR@; @.jstg@ inputs
 -- decode through the same adapter. Parallelism flags (@-j@, @--jobs@,
@@ -103,6 +106,7 @@ import UnifiedGhcdDaemon
   ( MstgJobRunner
   , daemonDispatch
   , hasStdinSource
+  , runLiveProtocolMode
   )
 import UnifiedMstgPhasePipe
   ( HsUnit (..)
@@ -253,6 +257,8 @@ usageText = unlines
   , "  --pure-th=MODE       expand|check-hermetic: in-process PureTH splice mode"
   , "  -dmstg-lint          fail closed on lint violations (default)"
   , "  -fno-mstg-lint       skip the pre/post-pass lint boundary"
+  , "  --lsp/--dap/--mcp    live protocol servers on stdio (see ghcd)"
+  , "  --emit-legacy-hi/--pkg-cas/--native-cpp  live tool modes"
   , "  -x LANG              hs|lhs|mstg|bmstg|jstg (c|class|jar|java refused)"
   , "  --entry NAME         entry binder (default: main)"
   , "  --daemon ...         target-isolated persistent compiler daemon"
@@ -880,10 +886,15 @@ main = do
       Right pp -> case parseCliFlags (ppArgs pp) of
         Left err -> emitShot (failShot 1 ("error: " ++ err ++ "\n" ++ usageText))
         Right flags0 -> do
-          handled <- daemonDispatch rawArgs flags0 target (serverRunner target)
-          unless handled $ do
-            stdinBs <- if hasStdinSource (ppArgs pp)
-              then BS.getContents
-              else return BS.empty
-            cwd <- getCurrentDirectory
-            emitShot =<< runCompile target cwd rawArgs stdinBs
+          liveResult <- runLiveProtocolMode flags0
+          case liveResult of
+            Just code ->
+              exitWith (if code == 0 then ExitSuccess else ExitFailure code)
+            Nothing -> do
+              handled <- daemonDispatch rawArgs flags0 target (serverRunner target)
+              unless handled $ do
+                stdinBs <- if hasStdinSource (ppArgs pp)
+                  then BS.getContents
+                  else return BS.empty
+                cwd <- getCurrentDirectory
+                emitShot =<< runCompile target cwd rawArgs stdinBs
