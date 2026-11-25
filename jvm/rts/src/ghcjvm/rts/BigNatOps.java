@@ -3850,6 +3850,25 @@ public final class BigNatOps {
   }
 
   /**
+   * PERF-G1: one of the four incoming register limbs by index (avoids the
+   * {@code v}/{@code uu} staging arrays in {@link #quotRemSmall}; branch
+   * predictor and C2 friendly on the {@code <= 4}-limb shapes that reach
+   * here). See Note [General BigNat QuotRem Fast Paths].
+   */
+  private static long pick4(long l0, long l1, long l2, long l3, int i) {
+    if (i == 0) {
+      return l0;
+    }
+    if (i == 1) {
+      return l1;
+    }
+    if (i == 2) {
+      return l2;
+    }
+    return l3;
+  }
+
+  /**
    * W16-4: 1-4 limb Knuth division, base 2^64 with 128-by-64 estimate
    * steps ({@link #quot128}). Caller guarantees trimmed inputs with
    * {@code 1 <= vn <= un <= 4} and {@code v != 0}. The single-limb
@@ -3858,8 +3877,10 @@ public final class BigNatOps {
    * estimate needs at most two corrections) and runs the estimate plus
    * a bounded multiply-subtract/add-back per quotient position. Zero
    * {@code BigInteger}, zero {@code byte[]}; the only allocations are
-   * three tiny fixed scratch arrays. Answers {@code [qMag, rMag]}
-   * trimmed (zero is the empty array).
+   * one normalized-divisor array, one normalized-dividend array, one
+   * quotient array, one remainder array, and one fixed 5-limb product
+   * scratch (See Note [General BigNat QuotRem Fast Paths]). Answers
+   * {@code [qMag, rMag]} trimmed (zero is the empty array).
    */
   static long[][] quotRemSmall(long a0, long a1, long a2, long a3, int un,
       long b0, long b1, long b2, long b3, int vn) {
@@ -3881,7 +3902,8 @@ public final class BigNatOps {
       while (rn > 0 && r[rn - 1] == 0L) {
         rn--;
       }
-      return new long[][] {new long[0], Arrays.copyOf(r, rn)};
+      // See Note [General BigNat QuotRem Fast Paths].
+      return new long[][] {EMPTY_MAG, rn == un ? r : Arrays.copyOf(r, rn)};
     }
     if (vn == 1) {
       long d = b0;
@@ -3914,15 +3936,24 @@ public final class BigNatOps {
       while (qn > 0 && q[qn - 1] == 0L) {
         qn--;
       }
-      return new long[][] {Arrays.copyOf(q, qn), rem == 0L ? new long[0] : new long[] {rem}};
+      // See Note [General BigNat QuotRem Fast Paths]: q is locally owned,
+      // so an exact-size run returns directly instead of copying again.
+      return new long[][] {qn == un ? q : Arrays.copyOf(q, qn),
+          rem == 0L ? EMPTY_MAG : new long[] {rem}};
     }
     // Multi-limb divisor (2..4 limbs): normalized Knuth D, base 2^64.
-    long[] v = new long[] {b0, b1, b2, b3};
-    int shift = Long.numberOfLeadingZeros(v[vn - 1]);
+    // See Note [General BigNat QuotRem Fast Paths]: normalize straight
+    // from the register limbs (no v/uu staging arrays); the per-digit
+    // multiply-subtract product rides one thread-confined long[5] local
+    // (vn <= 4 here, so vn + 1 <= 5) instead of one array per digit.
+    int shift = Long.numberOfLeadingZeros(pick4(b0, b1, b2, b3, vn - 1));
     long[] vn2 = new long[vn];
     long[] un2 = new long[un + 1];
+    long[] prod5 = new long[5];
     if (shift == 0) {
-      System.arraycopy(v, 0, vn2, 0, vn);
+      for (int i = 0; i < vn; i++) {
+        vn2[i] = pick4(b0, b1, b2, b3, i);
+      }
       un2[0] = a0;
       if (un > 1) {
         un2[1] = a1;
@@ -3935,16 +3966,16 @@ public final class BigNatOps {
       }
       un2[un] = 0L;
     } else {
+      int rsh = 64 - shift;
       for (int i = 0; i < vn; i++) {
-        long lo = i == 0 ? 0L : v[i - 1] >>> (64 - shift);
-        vn2[i] = (v[i] << shift) | lo;
+        long lo = i == 0 ? 0L : pick4(b0, b1, b2, b3, i - 1) >>> rsh;
+        vn2[i] = (pick4(b0, b1, b2, b3, i) << shift) | lo;
       }
-      long[] uu = new long[] {a0, a1, a2, a3};
       for (int i = 0; i < un; i++) {
-        long lo = i == 0 ? 0L : uu[i - 1] >>> (64 - shift);
-        un2[i] = (uu[i] << shift) | lo;
+        long lo = i == 0 ? 0L : pick4(a0, a1, a2, a3, i - 1) >>> rsh;
+        un2[i] = (pick4(a0, a1, a2, a3, i) << shift) | lo;
       }
-      un2[un] = uu[un - 1] >>> (64 - shift);
+      un2[un] = pick4(a0, a1, a2, a3, un - 1) >>> rsh;
     }
     long[] q = new long[un - vn + 1];
     for (int j = un - vn; j >= 0; j--) {
@@ -3997,7 +4028,7 @@ public final class BigNatOps {
           break;
         }
       }
-      q[j] = storeSmallQuotient(un2, j, vn, vn2, qhat);
+      q[j] = storeSmallQuotient(un2, j, vn, vn2, qhat, prod5);
     }
     // Denormalize the remainder and trim both halves.
     long[] r = new long[vn];
@@ -4016,7 +4047,10 @@ public final class BigNatOps {
     while (rn > 0 && r[rn - 1] == 0L) {
       rn--;
     }
-    return new long[][] {Arrays.copyOf(q, qn), Arrays.copyOf(r, rn)};
+    // See Note [General BigNat QuotRem Fast Paths]: q and r are locally
+    // owned, so exact-size runs return directly instead of copying again.
+    return new long[][] {qn == q.length ? q : Arrays.copyOf(q, qn),
+        rn == 0 ? EMPTY_MAG : (rn == vn ? r : Arrays.copyOf(r, rn))};
   }
 
   /**
@@ -4029,8 +4063,11 @@ public final class BigNatOps {
    * for step. Answers the final quotient digit (possibly decremented
    * once more by the add-back).
    */
-  private static long storeSmallQuotient(long[] un2, int j, int vn, long[] vn2, long qhat) {
-    long[] prod = new long[vn + 1];
+  private static long storeSmallQuotient(
+      long[] un2, int j, int vn, long[] vn2, long qhat, long[] prod) {
+    // See Note [General BigNat QuotRem Fast Paths]: prod is the caller's
+    // thread-confined scratch (room for vn + 1 limbs), not a per-digit
+    // allocation.
     long carry = 0L;
     long carryTop = 0L;
     for (int i = 0; i < vn; i++) {
@@ -4439,6 +4476,10 @@ public final class BigNatOps {
     long[] un2 = new long[16];
     long[] q = new long[8];
     long[] prod = new long[9];
+    // PERF-G1: denormalization target (was a per-call {@code new long[vn]}
+    // plus a second trim copy; now one exact-size copy per division).
+    // See Note [General BigNat QuotRem Fast Paths].
+    long[] r = new long[8];
 
     void ensure(int vn, int un) {
       if (vn2.length < vn) {
@@ -4453,6 +4494,9 @@ public final class BigNatOps {
       }
       if (prod.length < vn + 1) {
         prod = new long[Math.max(vn + 1, prod.length * 2)];
+      }
+      if (r.length < vn) {
+        r = new long[Math.max(vn, r.length * 2)];
       }
     }
   }
@@ -4497,10 +4541,13 @@ public final class BigNatOps {
     while (qn > 0 && q[qn - 1] == 0L) {
       qn--;
     }
-    long[] qq = Arrays.copyOf(q, qn);
-    long[] r = new long[vn];
-    int rn = knuthDenormalize(un2, shift, vn, r);
-    return new long[][]{qq, Arrays.copyOf(r, rn)};
+    // See Note [General BigNat QuotRem Fast Paths]: q rides caller-visible
+    // scratch so its exact-size backing always copies (never aliases the
+    // scratch); r denormalizes into scratch.r, saving one long[] per
+    // division; zero halves share the immutable EMPTY_MAG.
+    long[] qq = qn == 0 ? EMPTY_MAG : Arrays.copyOf(q, qn);
+    int rn = knuthDenormalize(un2, shift, vn, scratch.r);
+    return new long[][]{qq, rn == 0 ? EMPTY_MAG : Arrays.copyOf(scratch.r, rn)};
   }
 
   /**
@@ -4651,6 +4698,46 @@ public final class BigNatOps {
     return qhat;
   }
 
+  // ---------------- Note [General BigNat QuotRem Fast Paths] ----------------
+  //
+  // PERF-G1 temporary-allocation elimination for general unsigned division
+  // (integer-divmod, bernoulli, exact-reals, pidigits, cryptography/bignum
+  // arithmetic). Every leg below keys ONLY on effective limb counts and the
+  // Knuth normalization shift: never on benchmark names, symbol names,
+  // modulus constants, or operand shapes (INV-QUAL-006).
+  //
+  // * Single-effective-limb divisors divide on the hardware 128-by-64
+  //   quot128 scan straight off the dividend backing (quotRemWordInto,
+  //   remWordDirect): canonical 1-limb backings take the bn == 1 legs while
+  //   ragged (high-zero-padded) backings fuse on the already-computed
+  //   effective length past the 1-2 limb register legs. Neither leg stages
+  //   limbsOf clones; the only arrays are the exact-size quotient/remainder
+  //   payloads (the IS collapse itself lives in packSignedLimbs/packTrimmed,
+  //   which every Integer leg already routes through).
+  //
+  // * quotRemKnuth64On denormalizes into the thread-local QuotRemScratch.r
+  //   (grown by doubling, never published, never aliased into results, so
+  //   there is no cross-thread sharing: INV-HEAP-002, INV-RTS-004),
+  //   leaving a single exact-size copy per half; the scratch-owned q still
+  //   copies for the same aliasing reason.
+  //
+  // * quotRemSmall (1-4 limbs) normalizes straight from the eight incoming
+  //   register limbs (no v/uu staging arrays) and hoists the per-digit
+  //   multiply-subtract product into one thread-confined long[5] local;
+  //   exact-size runs wrap instead of copying a second time.
+  //
+  // * quotRemMag's 1-limb leg returns its working quotient array directly
+  //   when the top digit is nonzero (the common case) instead of an
+  //   unconditional Arrays.copyOf.
+  //
+  // Zero halves everywhere share the immutable EMPTY_MAG (no caller
+  // mutates quotRemMag-family results in place: every consumer packs,
+  // pads, or reads). Estimates, fixup bounds, and the single add-back are
+  // Knuth Algorithm D untouched, so every result stays bit-identical and
+  // only temporary allocations move.
+  //
+  // Each fast-path leg below carries a See-reference back to this note.
+
   /**
    * W10-3: unsigned limb-direct {@code |u| / |v|} (Knuth Algorithm D over
    * base-{@code 2^64} digits, single-limb divisors via one {@link #quot128}
@@ -4658,7 +4745,8 @@ public final class BigNatOps {
    * 64-bit limbs via {@link #divSameLenInto}; W34AU routes the general
    * multi-limb leg ({@code un > vn >= 2}) through {@link #quotRemKnuth64}
    * with per-call scratch reuse). Returns {@code [qMag, rMag]} as trimmed
-   * little-endian 64-bit limb arrays (zero is the empty array).
+   * little-endian 64-bit limb arrays (zero is the empty array; temp
+   * allocation discipline: See Note [General BigNat QuotRem Fast Paths]).
    *
    * <p>Requires a non-zero divisor; callers check zero (empty or all-zero
    * limbs) first and decline to STG. Shapes with {@code |u| < |v|} answer
@@ -4675,9 +4763,12 @@ public final class BigNatOps {
       throw new ArithmeticException("quotRemMag: zero divisor");
     }
     if (un < vn || (un == vn && compareLimbs(u, un, v, vn) < 0)) {
-      return new long[][]{new long[0], Arrays.copyOf(u, un)};
+      return new long[][]{EMPTY_MAG, Arrays.copyOf(u, un)};
     }
     if (vn == 1) {
+      // See Note [General BigNat QuotRem Fast Paths]: q is locally owned,
+      // so an exact-size run (top digit nonzero) returns directly instead
+      // of paying a second copy; only a trimmed run copies once.
       long d = v[0];
       long[] q = new long[un];
       long rem = 0L;
@@ -4692,7 +4783,7 @@ public final class BigNatOps {
         qn--;
       }
       return new long[][]{
-          Arrays.copyOf(q, qn), rem == 0L ? new long[0] : new long[]{rem}};
+          qn == un ? q : Arrays.copyOf(q, qn), rem == 0L ? EMPTY_MAG : new long[]{rem}};
     }
     // Wave 33N (W69: hoisted before the BigInteger leg): same-limb-count
     // unsigned division (un == vn >= 2) always yields a single 64-bit
@@ -4706,9 +4797,10 @@ public final class BigNatOps {
       while (rEff > 0 && rem[rEff - 1] == 0L) {
         rEff--;
       }
+      // See Note [General BigNat QuotRem Fast Paths].
       return new long[][]{
-          q0 == 0L ? new long[0] : new long[]{q0},
-          rEff == 0 ? new long[0] : (rEff == un ? rem : Arrays.copyOf(rem, rEff))};
+          q0 == 0L ? EMPTY_MAG : new long[]{q0},
+          rEff == 0 ? EMPTY_MAG : (rEff == un ? rem : Arrays.copyOf(rem, rEff))};
     }
     // W34AU: denominators at or above the 256-limb crossover (or giant
     // dividends past KNUTH64_DIVIDEND_CAP with a wide denominator) ride
@@ -5107,6 +5199,43 @@ public final class BigNatOps {
   // ------------------------------------------------------- multi quot / rem
 
   /**
+   * PERF-G1: unsigned remainder of the n-limb backing by a single non-zero
+   * word, straight off the backing with zero staging copies. Callers
+   * guarantee {@code d != 0}. See Note [General BigNat QuotRem Fast Paths].
+   */
+  private static long remWordDirect(ByteArray av, long d) {
+    long rem = 0L;
+    int an = nLimbs(av);
+    for (int i = an - 1; i >= 0; i--) {
+      rem = rem128(rem, av.readInt64(i << 3), d);
+    }
+    return rem;
+  }
+
+  /**
+   * PERF-G1: fused unsigned quotient and remainder of the n-limb backing
+   * by a single non-zero word in one quot128 pass straight off the backing
+   * (zero staging copies, zero extra strip passes: the locally owned
+   * quotient array packs exactly like the bn == 1 leg). Installs the
+   * quotient in {@code f.r[0]} and the remainder in {@code f.r[1]}.
+   * Callers guarantee {@code d != 0}.
+   * See Note [General BigNat QuotRem Fast Paths].
+   */
+  private static void quotRemWordInto(Fiber f, ByteArray av, long d) {
+    int an = nLimbs(av);
+    long[] q = new long[an];
+    long rem = 0L;
+    for (int i = an - 1; i >= 0; i--) {
+      long limb = av.readInt64(i << 3);
+      long qi = quot128(rem, limb, d);
+      q[i] = qi;
+      rem = limb - qi * d;
+    }
+    f.r[0] = pack(q, q.length);
+    f.r[1] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
+  }
+
+  /**
    * True when {@code bv} is a zero divisor: empty, or every limb is zero
    * (D-174: {@code nLimbs} counts raw limbs, so a one-limb {@code [0]} or an
    * untrimmed all-zero {@code [0, 0]} must also refuse instead of dividing
@@ -5162,6 +5291,12 @@ public final class BigNatOps {
     if (bn == 1) {
       return bigNatQuotWord(f, av, bv.readInt64(0));
     }
+    // See Note [General BigNat QuotRem Fast Paths]: a ragged (high-zero
+    // padded) divisor with one effective limb (past the register legs
+    // above) rides the word path with zero staging copies.
+    if (be == 1) {
+      return bigNatQuotWord(f, av, bv.readInt64(0));
+    }
     int an = nLimbs(av);
     if (an <= 4 && bn <= 4) {
       // W16-4: 1-4 limb scalar Knuth (base-2^64 estimates, no BigInteger).
@@ -5215,11 +5350,7 @@ public final class BigNatOps {
       if (d == 0L) {
         return false;
       }
-      long rem = 0;
-      int an = nLimbs(av);
-      for (int i = an - 1; i >= 0; i--) {
-        rem = rem128(rem, av.readInt64(i << 3), d);
-      }
+      long rem = remWordDirect(av, d);
       f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
       return true;
     }
@@ -5233,6 +5364,18 @@ public final class BigNatOps {
         f.r[0] = rm.length == 0 ? ZERO : pack(rm, rm.length);
         return true;
       }
+    }
+    // See Note [General BigNat QuotRem Fast Paths]: ragged single-
+    // effective-limb divisor (past the register legs above), same word
+    // path with zero staging copies.
+    if (be == 1) {
+      long d = bv.readInt64(0);
+      if (d == 0L) {
+        return false;
+      }
+      long rem = remWordDirect(av, d);
+      f.r[0] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
+      return true;
     }
     int an = nLimbs(av);
     if (an <= 4 && bn <= 4) {
@@ -5290,17 +5433,7 @@ public final class BigNatOps {
       if (d == 0L) {
         return false;
       }
-      int an = nLimbs(av);
-      long[] q = new long[an];
-      long rem = 0;
-      for (int i = an - 1; i >= 0; i--) {
-        long limb = av.readInt64(i << 3);
-        long qi = quot128(rem, limb, d);
-        q[i] = qi;
-        rem = limb - qi * d;
-      }
-      f.r[0] = pack(q, q.length);
-      f.r[1] = rem == 0L ? ZERO : pack(new long[]{rem}, 1);
+      quotRemWordInto(f, av, d);
       return true;
     }
     // W26B: 1-2 limb scalar quotient+remainder in pure registers.
@@ -5316,6 +5449,17 @@ public final class BigNatOps {
         f.r[1] = qr[1].length == 0 ? ZERO : pack(qr[1], qr[1].length);
         return true;
       }
+    }
+    // See Note [General BigNat QuotRem Fast Paths]: ragged single-
+    // effective-limb divisor (past the register legs above), same fused
+    // single pass with zero staging.
+    if (be == 1) {
+      long d = bv.readInt64(0);
+      if (d == 0L) {
+        return false;
+      }
+      quotRemWordInto(f, av, d);
+      return true;
     }
     int an = nLimbs(av);
     if (an <= 4 && bn <= 4) {
