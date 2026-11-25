@@ -168,9 +168,11 @@ def native_inputs(executable: Path) -> list[Path]:
 
 #: Names `env_extra` may set. HOME is the established need (the pinned
 #: JDK 25 crashes with HOME unset; qualified packaged runs pin an owned
-#: HOME). Extend only with a named, reviewed need: the sandbox env is a
-#: fixed boundary, not a passthrough.
-ENV_EXTRA_ALLOWLIST = frozenset({"HOME"})
+#: HOME); GHC_JVM_INNER_TIMER_STDERR enables JarMain's stderr-only
+#: NOFIB_INNER_NS marker without -javaagent (which breaks JDK 25 Leyden
+#: -XX:AOTCache). Extend only with a named, reviewed need: the sandbox
+#: env is a fixed boundary, not a passthrough.
+ENV_EXTRA_ALLOWLIST = frozenset({"HOME", "GHC_JVM_INNER_TIMER_STDERR"})
 
 
 def launch(argv: list[str], *, readable: list[Path], timeout: float, cpu_seconds: int, jdk: Path | None,
