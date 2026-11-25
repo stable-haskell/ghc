@@ -87,7 +87,10 @@ public final class SpeculativeEvalBootstrap {
       throw new BootstrapMethodError(
           "SpeculativeEvalBootstrap call-site type must return Object, got " + type);
     }
-    MethodHandle[] v2 = resolveV2(lookup, slot, type);
+    // WO-W41-07-GATE: the v2 optimistic-eval fast path links only when the
+    // process opted in (see OPTIMISTIC_EVAL_V2 below). Gate-off keeps the
+    // exact Wave 32E behavior with one folded branch of overhead.
+    MethodHandle[] v2 = OPTIMISTIC_EVAL_V2 ? resolveV2(lookup, slot, type) : null;
     if (v2 != null) {
       return callSiteForV2(lookup.lookupClass(), slot, type, v2[0], v2[1]);
     }
@@ -179,16 +182,32 @@ public final class SpeculativeEvalBootstrap {
   // drained syncAll batch carries code-cache visibility. Steady state is
   // one indy to a direct handle: zero sampler branches in C2.
   //
-  // Default-off: v2 sites exist only for host classes carrying the
-  // `b<site>$spec*` pair, which no production emitter in this wave
-  // generates. The designated gate for the Codegen wiring slice is the
-  // `-foptimistic-eval-v2` frontend flag with the
-  // `ghcjvm.codegen.optimisticEvalV2` sysprop (default false until A/B
-  // proven; per-compilation immutable config, never a mutable static).
-  // Until that slice lands, v2 is unreachable in production by
-  // construction. Guest-class admission of general capture signatures in
-  // Loader.check stays `()Object`-gated until the Loader-owning slice
-  // extends it; the bootstrap half below is link-ready.
+  // Gate (WO-W41-07-GATE): v2 sites link only when the process opted in
+  // via `-Dghcjvm.codegen.optimisticEvalV2=true` (see
+  // {@link #OPTIMISTIC_EVAL_V2}), the Codegen-side half of the
+  // `-foptimistic-eval-v2` frontend flag. Gate-off (the default until the
+  // A/B proves it) skips v2 resolution in {@link #bootstrap} and keeps the
+  // exact Wave 32E behavior with one JIT-folded branch of overhead.
+  // Per-process immutable config, never a mutable static. Guest-class
+  // admission of general capture signatures in Loader.check stays
+  // `()Object`-gated until the Loader-owning slice extends it; the
+  // bootstrap half below is link-ready.
+
+  /**
+   * Wave 41 v2 opt-in kill switch
+   * ({@code -Dghcjvm.codegen.optimisticEvalV2=true}, default {@code false}
+   * until the A/B proves it). Resolved once per process; every entry below
+   * reads this {@code static final} first for zero disabled-path overhead:
+   * the JIT folds the disabled branch away. See Note
+   * [SpeculativeEvalBootstrap v2 Fault-Reverting Optimistic Eval].
+   */
+  static final boolean OPTIMISTIC_EVAL_V2 =
+      Boolean.getBoolean("ghcjvm.codegen.optimisticEvalV2");
+
+  /** True when the Wave 41 v2 optimistic-eval fast path was opted in at process start. */
+  public static boolean optimisticEvalV2Enabled() {
+    return OPTIMISTIC_EVAL_V2;
+  }
 
   /** Wave 41 v2: warmup consumption samples before a site decides. */
   public static final int WARMUP_PROBE_SAMPLES = 16;
