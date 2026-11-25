@@ -688,16 +688,25 @@ public final class ThreadObserveOps {
    * NO_PROGRESS} so the ordinary STG body runs, making the disabled
    * pipeline exactly the pre-W34Q behavior for A/B comparison.
    *
-   * <p>Wave 34AO: read once at class init (the flag is a launch-time
+   * <p>Wave 34AO: cached at class init (the flag is a launch-time
    * {@code -D} for A/B runs) instead of a synchronized {@code
    * System.getProperty} table lookup plus case-insensitive compare on
-   * every {@code joinSep}/{@code reverseFull}/TMC/index call.
+   * every {@code joinSep}/{@code reverseFull}/TMC/index call; the hot path
+   * keeps a single cached-field read. Checks toggle the in-process flag
+   * via {@link #refreshW34qDisabledForTests} (mirroring {@code
+   * Fiber.refreshReleaseBoundedTailFlag}) with zero hot-path cost.
    */
-  private static final boolean W34Q_DISABLED =
+  private static volatile boolean w34qDisabledFlag =
       "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
 
+  /** Re-syncs the Wave 34Q kill switch from system properties (test hook). */
+  public static void refreshW34qDisabledForTests() {
+    w34qDisabledFlag =
+        "true".equalsIgnoreCase(System.getProperty("ghcjvm.w34q.disable", "false"));
+  }
+
   private static boolean w34qDisabled() {
-    return W34Q_DISABLED;
+    return w34qDisabledFlag;
   }
 
   /**

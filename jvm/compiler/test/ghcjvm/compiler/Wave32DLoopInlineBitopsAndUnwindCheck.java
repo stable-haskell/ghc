@@ -643,6 +643,55 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
     return false;
   }
 
+  /**
+   * True when a {@code b<N>$direct} method invokes a same-class
+   * {@code b<M>$pure} worker (the Wave 34AE frameless lane: the loop's
+   * direct method serves admitted wrappers without leaving the method).
+   */
+  private static boolean directMethodsInvokePureWorker(byte[] bytes, String internalClass) {
+    ClassModel cm = ClassFile.of().parse(bytes);
+    for (MethodModel m : cm.methods()) {
+      if (!m.methodName().stringValue().matches("b[0-9]+\\$direct")) {
+        continue;
+      }
+      if (m.code().isEmpty()) {
+        continue;
+      }
+      for (CodeElement el : m.code().get().elementList()) {
+        if (el instanceof InvokeInstruction inv
+            && inv.method().owner().asInternalName().equals(internalClass)
+            && inv.method().name().stringValue().matches("b[0-9]+\\$pure")) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * True when a {@code b<N>$pure} worker invokes {@code ownerSlash.name}
+   * (pins the inlined word-bit formulas inside the frameless workers).
+   */
+  private static boolean pureWorkerInvokes(byte[] bytes, String ownerSlash, String name) {
+    ClassModel cm = ClassFile.of().parse(bytes);
+    for (MethodModel m : cm.methods()) {
+      if (!m.methodName().stringValue().matches("b[0-9]+\\$pure")) {
+        continue;
+      }
+      if (m.code().isEmpty()) {
+        continue;
+      }
+      for (CodeElement el : m.code().get().elementList()) {
+        if (el instanceof InvokeInstruction inv
+            && inv.method().owner().asInternalName().equals(ownerSlash)
+            && inv.method().name().stringValue().equals(name)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private static Info linkSingle(Compiled c, String module, String entry, int arity,
       List<String> argReps, List<String> resultReps) throws Exception {
     Map<String, byte[]> files = new LinkedHashMap<>();
@@ -688,12 +737,15 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
    * The {@code word-bitops:wrapper} shape: a self-tail-recursive loop whose
    * body makes four sequential single-reference sibling calls (popCount,
    * clz, ctz, byteSwap wrappers over saturated external word-bit call
-   * sites) before the backedge. Legacy inlining declines (single-ref,
-   * ~30-node continuation); loop inlining admits (one layer, under the
-   * node budget, tak-guard clean). Each wrapper is a 1-formal closure over
-   * a saturated tail call, so the WHNF-conditional path serves them via
-   * {@code shadowLeafCall} and the intrinsic fires inside each
-   * {@code callee$direct}.
+   * sites) before the backedge. Wave 34AE admits each wrapper as a guarded
+   * {@code $pure} leaf worker, so the caller prefers the frameless
+   * {@code pureLeafCall} lane and the word-bit formulas fire inside each
+   * {@code b<N>$pure} (guarded by {@code unwrapIfCon}); the
+   * {@code LOOP_RETURN_INLINE} toggle wires into the
+   * {@code $direct}/unknown-return epilogues those calls never reach, so
+   * both toggle arms share the committed path. The loop still runs inside
+   * its {@code $direct} method under the bounded-tail discipline with zero
+   * {@code bReturn} exits, and stays byte-exact over the edge inputs.
    */
   private static final String LOOP_POP = "$fBitsWord64_$cpopCount";
   private static final String LOOP_CLZ = "$fFiniteBitsWord64_$ccountLeadingZeros";
@@ -870,23 +922,42 @@ public final class Wave32DLoopInlineBitopsAndUnwindCheck {
         } finally {
           restoreProp("ghcjvm.sccSupermethod", scc);
         }
-        check("w32d: loop-inline changes emission",
-            !java.util.Arrays.equals(on.bytes(), off.bytes()),
-            "loop doc must engage the loop-inline path");
+        // Wave 34AE owns this shape: the wrappers are guarded $pure leaf
+        // workers (one lifted formal over a saturated word-bit call), so the
+        // caller prefers the frameless pureLeafCall lane in both arms. The
+        // LOOP_RETURN_INLINE toggle wires into the $direct/unknown-return
+        // epilogues, which this fixture's $pure-routed calls never reach,
+        // so both arms share the committed $pure path byte-identically (the
+        // same inert-toggle layering the tak pin below documents).
+        check("w32d: loop keeps $pure path with toggle off",
+            java.util.Arrays.equals(on.bytes(), off.bytes()),
+            "$pure lane must own both arms");
         check("w32d: loop stays inside $direct (no bReturn exit)",
             !directMethodsInvokeReturnBlock(on.bytes(), on.cg().className),
-            "inlined loop must not invoke a return block");
-        check("w32d: legacy loop exits via bReturn",
-            directMethodsInvokeReturnBlock(off.bytes(), off.cg().className),
-            "legacy loop must keep the return-block exit");
-        // The shared bounded-tail release emission is pinned on the legacy
-        // shape (the inlined shape legitimately removes those links).
+            "loop must not invoke a return block");
+        // The shared bounded-tail release emission is pinned on the shared
+        // shape (both arms keep the canonical suspend/resume discipline).
         check("w32d: loop releases bounded tails",
             anyMethodInvokes(off.bytes(), "ghcjvm/rts/Fiber", "leaveBoundedTail"),
             "loop module must release tail budget");
-        check("w32d: loop serves wrappers via shadow leaf",
-            anyMethodInvokes(on.bytes(), "ghcjvm/rts/Thunk", "isWhnfCon"),
-            "loop must prove wrapper args WHNF");
+        // The loop's $direct method serves the wrappers as frameless $pure
+        // workers, each guarding with unwrapIfCon and inlining its word-bit
+        // formula (the 34AE successor of the shadow-leaf/intrinsic shape).
+        check("w32d: loop serves wrappers via $pure workers",
+            directMethodsInvokePureWorker(on.bytes(), on.cg().className),
+            "loop $direct must invoke $pure workers");
+        check("w32d: $pure workers inline popCount",
+            pureWorkerInvokes(on.bytes(), "java/lang/Long", "bitCount"),
+            "popCount formula must fire in a $pure worker");
+        check("w32d: $pure workers inline clz",
+            pureWorkerInvokes(on.bytes(), "java/lang/Long", "numberOfLeadingZeros"),
+            "clz formula must fire in a $pure worker");
+        check("w32d: $pure workers inline ctz",
+            pureWorkerInvokes(on.bytes(), "java/lang/Long", "numberOfTrailingZeros"),
+            "ctz formula must fire in a $pure worker");
+        check("w32d: $pure workers inline byteSwap",
+            pureWorkerInvokes(on.bytes(), "java/lang/Long", "reverseBytes"),
+            "byteSwap formula must fire in a $pure worker");
         Map<String, byte[]> files = new LinkedHashMap<>();
         files.putAll(filesOf(on.cg().className, on.bytes(), on.cg(), on.order()));
         files.putAll(filesOf(stubC.cg().className, stubC.bytes(), stubC.cg(), stubC.order()));

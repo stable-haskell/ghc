@@ -703,9 +703,12 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
     } catch (Throwable th) {
       check(false, "w34q-join-trailing-raise", "forced: " + th);
     }
-    // Runtime kill switch declines even fully evaluated inputs.
+    // Runtime kill switch declines even fully evaluated inputs. The flag is
+    // cached at class init (Wave 34AO), so re-sync the in-process copy after
+    // every toggle and restore it afterwards.
     String prev = System.getProperty("ghcjvm.w34q.disable");
     System.setProperty("ghcjvm.w34q.disable", "true");
+    ghcjvm.rts.ThreadObserveOps.refreshW34qDisabledForTests();
     try {
       Fiber d = freshFiber(s);
       int dst = ghcjvm.rts.ThreadObserveOps.joinSepEvaluated(
@@ -718,6 +721,7 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
       } else {
         System.setProperty("ghcjvm.w34q.disable", prev);
       }
+      ghcjvm.rts.ThreadObserveOps.refreshW34qDisabledForTests();
     }
   }
 
@@ -1115,9 +1119,12 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
     long fuelBefore = y.fuel;
     check(readByte(y, b, 1, false, b.bs) == 20L && y.fuel == fuelBefore - 1,
         "w34q-bsindex-fuel-charge", "fuel=" + y.fuel);
-    // Runtime kill switch declines even fully evaluated inputs.
+    // Runtime kill switch declines even fully evaluated inputs. The flag is
+    // cached at class init (Wave 34AO), so re-sync the in-process copy after
+    // every toggle and restore it afterwards.
     String prev = System.getProperty("ghcjvm.w34q.disable");
     System.setProperty("ghcjvm.w34q.disable", "true");
+    ghcjvm.rts.ThreadObserveOps.refreshW34qDisabledForTests();
     try {
       Fiber d = freshFiber(s);
       int dst = ghcjvm.rts.ThreadObserveOps.byteStringIndexEvaluated(
@@ -1131,6 +1138,7 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
       } else {
         System.setProperty("ghcjvm.w34q.disable", prev);
       }
+      ghcjvm.rts.ThreadObserveOps.refreshW34qDisabledForTests();
     }
   }
 
