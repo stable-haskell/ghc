@@ -13,13 +13,13 @@ Scanned roots: `jvm/`, `native-hs/`, `scripts/`, `tests/`, `Makefile` (excluding
 | --- | --- | --- |
 | keep-user | 46 | Supported user-facing runtime/driver contract. |
 | keep-diagnostic | 71 | Load-bearing diagnostic/verification/profiling or harness switch. |
-| retire-commit-default | 52 | Experimental wave/ISO switch; commit to one default, delete the branch. |
+| retire-commit-default | 53 | Experimental wave/ISO switch; commit to one default, delete the branch. |
 | retire-dead | 213 | Unread/orphaned; delete lookup and plumbing. |
-| **total** | **382** | across 904 production references |
+| **total** | **383** | across 905 production references |
 
 | Kind | Count |
 | --- | --- |
-| sysprop | 105 |
+| sysprop | 106 |
 | env | 263 |
 | compiler-flag | 14 |
 
@@ -353,6 +353,7 @@ Top `retire-commit-default` flags by hot-path bytecode/branch impact. `First hot
 | `ghcjvm.codegen.outlineColdArms` | sysprop | retire-commit-default | `unset` | 1 | 0 | 2 | 1 |
 | `ghcjvm.codegen.outlineColdTails` | sysprop | retire-commit-default | `unset` | 1 | 0 | 0 | 1 |
 | `ghcjvm.codegen.pureRec` | sysprop | retire-dead | `unset` | 0 | 4 | 0 | 0 |
+| `ghcjvm.codegen.refusalHistogram` | sysprop | retire-commit-default | `unset` | 1 | 0 | 1 | 1 |
 | `ghcjvm.codegen.selectorThunk` | sysprop | retire-commit-default | `true` | 3 | 14 | 5 | 3 |
 | `ghcjvm.codegen.singleEntryThunk` | sysprop | retire-commit-default | `true` | 3 | 11 | 5 | 3 |
 | `ghcjvm.codegen.staticDirect` | sysprop | retire-commit-default | `true` | 1 | 6 | 1 | 1 |

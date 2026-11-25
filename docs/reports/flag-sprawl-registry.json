@@ -35,12 +35,12 @@
     ]
   },
   "summary": {
-    "total": 382,
+    "total": 383,
     "keep-user": 46,
     "keep-diagnostic": 71,
-    "retire-commit-default": 52,
+    "retire-commit-default": 53,
     "retire-dead": 213,
-    "sysprop": 105,
+    "sysprop": 106,
     "env": 263,
     "compiler-flag": 14
   },
@@ -768,13 +768,13 @@
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 600,
+          "line": 615,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 614,
+          "line": 629,
           "role": "read",
           "detail": "flag"
         },
@@ -834,19 +834,19 @@
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
-          "line": 162,
+          "line": 163,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
-          "line": 205,
+          "line": 211,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/mstg-backend-bridge/MstgDriverPipeline.hs",
-          "line": 275,
+          "line": 286,
           "role": "read",
           "detail": "flag"
         },
@@ -882,7 +882,7 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedCliFlags.hs",
-          "line": 122,
+          "line": 154,
           "role": "read",
           "detail": "flag"
         },
@@ -894,7 +894,7 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedInTreePipeline.hs",
-          "line": 143,
+          "line": 145,
           "role": "read",
           "detail": "flag"
         }
@@ -1180,13 +1180,13 @@
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 463,
+          "line": 473,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 912,
+          "line": 928,
           "role": "read",
           "detail": "flag"
         },
@@ -1316,7 +1316,7 @@
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 465,
+          "line": 475,
           "role": "read",
           "detail": "flag"
         },
@@ -1522,7 +1522,7 @@
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 461,
+          "line": 471,
           "role": "read",
           "detail": "value=N"
         },
@@ -1750,13 +1750,13 @@
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 469,
+          "line": 479,
           "role": "read",
           "detail": "flag"
         },
         {
           "file": "native-hs/cli-help/CliHelpAndCompletions.hs",
-          "line": 912,
+          "line": 928,
           "role": "read",
           "detail": "flag"
         },
@@ -2276,13 +2276,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 459,
+          "line": 460,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 463,
+          "line": 464,
           "role": "read",
           "detail": "get"
         },
@@ -2418,13 +2418,13 @@
       "defining": [
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 587,
+          "line": 595,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 591,
+          "line": 599,
           "role": "read",
           "detail": "get"
         }
@@ -2446,13 +2446,13 @@
       "defining": [
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 600,
+          "line": 608,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 605,
+          "line": 613,
           "role": "read",
           "detail": "get"
         },
@@ -2480,13 +2480,13 @@
       "defining": [
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 600,
+          "line": 608,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 606,
+          "line": 614,
           "role": "read",
           "detail": "get"
         }
@@ -2532,25 +2532,25 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 403,
+          "line": 404,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 486,
+          "line": 487,
           "role": "read",
           "detail": "get"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 1278,
+          "line": 1287,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 1279,
+          "line": 1288,
           "role": "mention",
           "detail": "mention"
         },
@@ -2698,7 +2698,7 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 494,
+          "line": 495,
           "role": "read",
           "detail": "get"
         },
@@ -4898,13 +4898,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 587,
+          "line": 595,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 592,
+          "line": 600,
           "role": "read",
           "detail": "get"
         }
@@ -4932,13 +4932,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 601,
+          "line": 609,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 607,
+          "line": 615,
           "role": "read",
           "detail": "get"
         }
@@ -5052,13 +5052,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 404,
+          "line": 405,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 490,
+          "line": 491,
           "role": "read",
           "detail": "get"
         },
@@ -9054,13 +9054,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 560,
+          "line": 568,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 568,
+          "line": 576,
           "role": "read",
           "detail": "get"
         },
@@ -13020,13 +13020,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 562,
+          "line": 570,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 570,
+          "line": 578,
           "role": "read",
           "detail": "get"
         },
@@ -13854,13 +13854,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 560,
+          "line": 568,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 567,
+          "line": 575,
           "role": "read",
           "detail": "get"
         },
@@ -15118,13 +15118,13 @@
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 562,
+          "line": 570,
           "role": "mention",
           "detail": "mention"
         },
         {
           "file": "native-hs/unified-mstg-driver/UnifiedGhcdDaemon.hs",
-          "line": 569,
+          "line": 577,
           "role": "read",
           "detail": "get"
         },
@@ -17425,6 +17425,34 @@
         {
           "file": "jvm/compiler/test/ghcjvm/compiler/Wave28FBignumJvmDirectAndShowFusionCheck.java",
           "line": 2178,
+          "role": "mention",
+          "detail": "literal"
+        }
+      ]
+    },
+    {
+      "name": "ghcjvm.codegen.refusalHistogram",
+      "kind": "sysprop",
+      "bucket": "retire-commit-default",
+      "rationale": "Experimental codegen wave/ISO switch: commit to a single default (in-repo default 'unset') and delete the alternate branch plus the property lookup/plumbing in the final hardening pass.",
+      "default": "unset",
+      "production_reads": 0,
+      "production_mentions": 1,
+      "test_refs": 0,
+      "override_refs": 1,
+      "hot_reads": 1,
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java:31",
+      "values_seen": [],
+      "defining": [
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java",
+          "line": 16,
+          "role": "override",
+          "detail": "-D=&lt"
+        },
+        {
+          "file": "jvm/compiler/src/ghcjvm/compiler/RefusalHistogram.java",
+          "line": 31,
           "role": "mention",
           "detail": "literal"
         }
@@ -20444,7 +20472,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 5573,
+          "line": 5740,
           "role": "override",
           "detail": "-Dflag"
         },
@@ -20556,7 +20584,7 @@
         },
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/PureWorkerLowering.java",
-          "line": 5068,
+          "line": 5235,
           "role": "override",
           "detail": "-D=false}"
         },
@@ -22379,12 +22407,12 @@
       "test_refs": 2,
       "override_refs": 1,
       "hot_reads": 1,
-      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:3229",
+      "first_hot_read": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java:3311",
       "values_seen": [],
       "defining": [
         {
           "file": "jvm/compiler/src/ghcjvm/compiler/JvmDirectWorkerLowering.java",
-          "line": 3229,
+          "line": 3311,
           "role": "mention",
           "detail": "literal"
         },
