@@ -99,6 +99,8 @@ public final class JarMain {
   }
 
   public static void main(String[] argv) {
+    long innerTimerStartNs = "1".equals(System.getenv("GHC_JVM_INNER_TIMER_STDERR"))
+        ? System.nanoTime() : -1L;
     StartupTimings.startImage();
     int status = run(argv);
     // True process-exit boundary (packaged twin of Main.main): run() has
@@ -111,6 +113,9 @@ public final class JarMain {
     Main.flushLibcStdioForProcessExit();
     DeviceWrite.flushStdout();
     System.out.flush();
+    if (innerTimerStartNs >= 0L) {
+      System.err.println("NOFIB_INNER_NS=" + (System.nanoTime() - innerTimerStartNs));
+    }
     System.err.flush();
     StartupTimings.finish(status);
     System.exit(status);

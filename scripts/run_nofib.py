@@ -2400,6 +2400,7 @@ def launch_program(
     home: Path | None = None,
     cap: int = NOFIB_OUTPUT_CAP,
     sandbox_extra: tuple[str, ...] = (),
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[jvm_sandbox.Record, float]:
     """Run one program inside ``jvm_sandbox.launch``; return ``(record, ms)``.
 
@@ -2431,7 +2432,13 @@ def launch_program(
     ``bash``-variant resolution for ``sh``. The child session is tracked in
     ``_ACTIVE_CHILD_PGIDS`` for the whole run.
     """
-    env_extra: dict[str, str] | None = {"HOME": str(home)} if home is not None else None
+    env_extra: dict[str, str] | None = None
+    if home is not None or extra_env:
+        env_extra = {}
+        if home is not None:
+            env_extra["HOME"] = str(home)
+        if extra_env:
+            env_extra.update(extra_env)
     with _child_session_scope() as started:
         start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
         if stdin_path is None and run_cwd is None:
@@ -3246,7 +3253,14 @@ def run_benchmark(
                         ),
                         *run_argv,
                     ]
-                argv = with_inner_timer_argv(argv, inner_timer_jar)
+                # Use JarMain's env-gated NOFIB_INNER_NS stderr timer instead of
+                # -javaagent: when a Leyden -XX:AOTCache is active (and uniformly
+                # on JarMain launches): -javaagent implicitly adds module
+                # java.instrument, which invalidates JDK 25 AOT caches and prints
+                # [error][aot] lines to stdout, breaking the byte-identical oracle.
+                use_agent = (cached_argv is None and inner_timer_jar is not None)
+                if use_agent:
+                    argv = with_inner_timer_argv(argv, inner_timer_jar)
                 try:
                     fork_cwd = jvm_run_dirs[fork] if jvm_run_dirs else None
                     fork_extra = (
@@ -3255,7 +3269,7 @@ def run_benchmark(
                     )
                     fork_readable = (
                         [*jvm_readable_list, Path(inner_timer_jar)]
-                        if inner_timer_jar is not None
+                        if use_agent
                         else jvm_readable_list
                     )
                     rec, wall_ms = launch_program(
@@ -3264,6 +3278,7 @@ def run_benchmark(
                         run_cwd=fork_cwd, timeout=run_timeout,
                         cpu_seconds=int(run_timeout), jdk=jdk, home=home,
                         sandbox_extra=fork_extra,
+                        extra_env={"GHC_JVM_INNER_TIMER_STDERR": "1"},
                     )
                     jvm_runs.append({
                         "fork": fork, "status": rec.status, "ended": rec.ended,
