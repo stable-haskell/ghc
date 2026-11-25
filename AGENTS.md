@@ -37,7 +37,9 @@ contradictory older role prompts and workflow rules.
   checks at meaningful milestones; reuse unchanged passed evidence.
 
 Implement a GHC-compatible Haskell target using JVM bytecode and a JVM-hosted
-Haskell runtime. `master` is the integration branch. Relevant accepted ADRs and
+Haskell runtime, alongside genuine upstreamable GHC compiler, backend, CAS, and
+tooling contributions built to an industrial-compiler craftsmanship standard.
+`master` is the integration branch. Relevant accepted ADRs and
 `docs/architecture/GHC-JVM-Architecture-and-Implementation-Plan.md` define the
 technical design; active goals supply outcomes and genuine data dependencies.
 
@@ -157,6 +159,19 @@ create a new goal, approval packet or orchestration layer for a routine slice.
 - **INV-TEST-001:** Native GHC differential oracles, protected expected results, compatibility thresholds, and release claims cannot be edited by the implementation slice they evaluate.
 - **INV-TEST-002:** Facts, inferences, hypotheses, decisions, target-defined behavior, and verified outcomes are labeled distinctly.
 - **INV-TEST-003:** No test, oracle, threshold, normalizer, or compatibility classification is weakened after observing a failure merely to make a gate pass.
+
+### Upstreamable GHC craftsmanship and quality
+
+Every compiler, runtime, binary-format, and daemon addition must be built as a
+genuine, upstreamable GHC contribution of industrial-compiler quality — never a
+benchmark-overfitted shortcut, mock seam, or disconnected prototype island.
+
+- **INV-QUAL-001 (No Toy-AST Islands — Single Real `GHC.*` Hierarchy & Production Pipeline):** Frontend, IR, optimizer, `.pkg-cas`, `PureTH`, and `ghcd` (`--lsp`, `--dap`, `--mcp`) additions must operate on real pinned-GHC representations (`HsSyn`, `CoreProgram`, `StgTopBinding`, `ModIface`, canonical `MSTG 3.0`, production `ghcjvm.rts.*` ABI) inside a cohesive `GHC.*` (`cabal-install`) library hierarchy wired into the real `ghc` / `ghcd` executables. Standalone `native-hs/*` prototype islands must be folded into the unified compiler tree and retired rather than left as disconnected check binaries.
+- **INV-QUAL-002 (External Third-Party Verifiers & Real-Corpus Oracles):** Author-written unit checks are necessary but never sufficient on their own. Every binary/wire emitter must pass external third-party verifiers (`HotSpot` bytecode verifier + `Loader.check`, LLVM `llvm-bcanalyzer` + `opt -passes=verify`, `codesign --verify` / `llvm-readobj`, `ilverify`, `wasmtime compile`, and upstream `GHC.Iface.Binary`); frontend, preprocessor, and optimizer slices must validate differentially against all `207` `boot-archive` modules, upstream GHC `testsuite/`, `NoFib`, and real Stackage 9.14 packages with seam linters (`-dcore-lint`, `-dstg-lint`, `-dmstg-lint`) enabled before and after passes.
+- **INV-QUAL-003 (Metamorphic Property Fuzzing, Corrupt-Input Refusal, & JCStress/Schedule Rigor):** Incremental lexers/CSTs must verify edit-script commutation (`applyEdits == freshParse`) across real `.hs` files; IR passes must verify semantics preservation on generated programs; binary readers (`.pkg-cas`, `.bmstg`, `.bc`) must pass bit-flip/truncation/cycle fuzzing with `0` crashes or hangs; and lock-free RTS changes (`Thunk`, `MVar`, `StmTxn`, `DapRuntimeGate`, `ShadowEvalContext`) must carry weak-memory `JCStress` litmus tests and safe-point `throwTo` schedule permutation checks.
+- **INV-QUAL-004 (Upstream-GHC Totality, Strict Warnings, & Mechanical `Note [...]` Discipline):** Haskell additions must compile clean under `-Wall -Werror -Wcompat -Wincomplete-uni-patterns -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists`, avoiding partial Prelude landmines (`head`, `tail`, `init`, `last`, `fromJust`, `!!`, `read`) and silent catch-all `_ ->` wildcards on extensible IR sum types. Non-obvious compiler/RTS invariants must be documented in named GHC-style `Note [Title]` blocks verified by a mechanical cross-reference linter (`See Note [Title]` <-> `Note [Title]`).
+- **INV-QUAL-005 (Independent Cross-Model Adversarial Review Before Closing Consequential Tracks):** Consequential compiler, binary-format, and RTS slices must undergo an independent adversarial code & semantics audit (`carbon#high` / `gpt-6-astra`) inspecting real corpus integration, totality, JMM ordering, algorithmic complexity, and zero benchmark overfitting, with `CRITICAL` and `MAJOR` findings resolved by the retained author before marking the item complete.
+- **INV-QUAL-006 (General Performance, Compiler Self-Performance, & Zero Flag/Branch Sprawl):** Optimizations must be 100% general-purpose (`~1.0x`, `< 2.0x` across the board on `NoFib` and real Haskell workloads, zero benchmark-name/symbol/constant special-casing), paired with compiler self-allocation/RSS/wall-time budgets (`boot-phase-timing` on `207` boot modules) and `flag-sprawl-registry.json` retirement of superseded experimental switches.
 
 ## Build, resources and evidence
 
