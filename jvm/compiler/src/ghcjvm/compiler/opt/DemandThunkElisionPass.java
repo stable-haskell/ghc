@@ -1,0 +1,1056 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.compiler.opt;
+
+import ghcjvm.compiler.ImportDirectLowering;
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.AltType;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
+import ghcjvm.compiler.Jstg.Bind;
+import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.Binder;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
+import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
+import ghcjvm.compiler.Jstg.Ident;
+import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.OptFacts;
+import ghcjvm.compiler.Jstg.Rhs;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Wave 40: general demand-driven thunk elision
+ * ({@code "demand-thunk-elision"}).
+ *
+ * <p>Eliminates graph-reduction {@code Thunk} allocation and update traffic
+ * using only general STG/JSTG semantics: callee strictness (frontend {@code
+ * OptFacts} demand signatures plus locally derived entry strictness),
+ * single-use cardinality, immediate-scrutinee evaluation, and provably total
+ * right-hand sides. No benchmark, module, symbol, or literal recognition of
+ * any kind: every rule is keyed on update markers, demand facts, use counts,
+ * and expression shapes.
+ *
+ * <p>Rules (all fail closed, iterated to fixpoint; every rewrite preserves
+ * exact lazy semantics):
+ *
+ * <ol>
+ *   <li>{@code strict-call-arg}: a non-recursive {@code let}-bound
+ *       {@code updatable} 0-argument thunk used exactly once, as argument
+ *       {@code i} of a saturated call to a known function that provably
+ *       demands argument {@code i}, is evaluated strictly at the call site:
+ *       {@code let t = RHS in E[f ... t ...]} becomes {@code E[case RHS of
+ *       t -> f ... t ...]} and the {@code let} binding disappears. The
+ *       callee must be a known function value (a {@link Closure} with
+ *       formal parameters, so entering it cannot fail), the call saturated,
+ *       and the use reachable from the {@code let} body through
+ *       {@code LetE}-body / {@code CaseE}-scrutinee spine positions only
+ *       (never under a lambda, a case alternative, or a heap constructor),
+ *       with no tick crossed and no shadowing of the right-hand side's free
+ *       variables. Demand must be <em>demands-first</em> (the callee cases
+ *       the formal on entry, derived locally, so the hoisted evaluation
+ *       cannot overtake any other effect) or, for frontend {@code S} demand
+ *       tokens whose order is unspecified, the right-hand side must be a
+ *       provably total value ({@link LitE} or {@link ConE}). This removes
+ *       the {@code Thunk} allocation, the {@code UpdateFrame} push, and the
+ *       {@code Thunk.publish} entirely. A bottom callee, an unsaturated
+ *       call, a lazy callee, a shared thunk, or any capture vetoes the
+ *       rewrite.</li>
+ *   <li>{@code enclosing-case-collapse}: {@code let t = RHS in case t of
+ *       alts} (single-bind, non-recursive, non-empty alternatives) becomes
+ *       {@code case RHS of b { alts[t := b] }} via capture-avoiding
+ *       substitution. The scrutinee is already demanded, so strict
+ *       evaluation is identical; memoization is unobservable because the
+ *       case binder holds the single computed value.</li>
+ *   <li>{@code trivial-thunk-inline}: a single-use thunk whose body is
+ *       already a value ({@link LitE}, {@link ConE}) is inlined at its one
+ *       use; an indirection body ({@code App(v, [])}) is inlined only on a
+ *       demanded spine. Values cannot diverge, so placement is
+ *       unobservable; indirections evaluate at the same program point.</li>
+ *   <li>{@code single-entry-demote}: a local non-recursive {@code
+ *       updatable} thunk referenced exactly once, as a {@code CaseE}
+ *       scrutinee outside any nested closure or heap capture and with no
+ *       continuation capture in scope, is marked {@code "single-entry"} so
+ *       lowering skips the {@code UpdateFrame} and the completion
+ *       indirection. The marking mirrors {@link
+ *       ghcjvm.compiler.SingleEntryThunkLowering}'s eligibility exactly, so
+ *       code generation re-verifies it fail-closed.</li>
+ * </ol>
+ *
+ * <p>Strictness source ({@link #strictnessEnvOf}): frontend {@code
+ * strictness} {@code S} tokens (validated arity and vocabulary, trusted
+ * like the existing {@code tag_sig == "whnf"} elision) union locally
+ * derived entry strictness (a body that, past lazy {@code LetE} and {@code
+ * TickE} prefixes, immediately cases a formal, or tail-calls a formal in
+ * function position). Cross-module callees contribute frontend facts; the
+ * whole-program document set is the closed program, never a benchmark
+ * allowlist.
+ */
+public final class DemandThunkElisionPass implements JstgPass {
+  /** Stable pass name for specs, stats, and lint attribution. */
+  public static final String NAME = "demand-thunk-elision";
+
+  /** Rule names for match/rewrite statistics. */
+  public static final String STRICT_CALL_ARG = "strict-call-arg";
+  public static final String SINGLE_ENTRY_DEMOTE = "single-entry-demote";
+  public static final String TRIVIAL_THUNK_INLINE = "trivial-thunk-inline";
+  public static final String ENCLOSING_CASE_COLLAPSE = "enclosing-case-collapse";
+
+  /** Maximum fixpoint sweeps over one document (rewrites are monotone). */
+  private static final int MAX_ITERS = 8;
+
+  /**
+   * Strictness signature of one callee: arity plus, per argument position,
+   * whether the callee demands that argument first on every path
+   * ({@link Kind#ENTRY}) or merely demands it on every path ({@link
+   * Kind#LAZY_S}, from frontend {@code S} tokens whose demand order is
+   * unspecified).
+   */
+  public enum Kind {
+    /** Entry demand: the callee cases (or tail-calls) the formal first. */
+    ENTRY,
+    /** Frontend {@code S}: demanded on every path, order unspecified. */
+    LAZY_S
+  }
+
+  /** Arity plus per-position demand kinds for one callee. */
+  public record StrictSig(int arity, Map<Integer, Kind> strictArgs) {}
+
+  private final Map<String, StrictSig> extraEnv;
+
+  /** Intra-module pass: strictness is derived from this document alone. */
+  public DemandThunkElisionPass() {
+    this(Map.of());
+  }
+
+  /**
+   * Pass with an additional cross-module strictness environment (binder key
+   * to signature, see {@link #strictnessEnvOf}). Keys are canonical binder
+   * keys, never symbol names.
+   */
+  public DemandThunkElisionPass(Map<String, StrictSig> extraEnv) {
+    this.extraEnv = extraEnv == null ? Map.of() : Map.copyOf(extraEnv);
+  }
+
+  @Override
+  public String name() {
+    return NAME;
+  }
+
+  /**
+   * Build a whole-program strictness environment from a closed set of
+   * module documents: frontend {@code S} demand facts union locally
+   * derived entry strictness, for every top-level function binding. Only
+   * function closures (non-empty formal lists, non-join, non-dead-end)
+   * contribute; thunks, constructors, and unknown shapes never do.
+   */
+  public static Map<String, StrictSig> strictnessEnvOf(Iterable<Doc> docs) {
+    Map<String, StrictSig> env = new LinkedHashMap<>();
+    if (docs == null) {
+      return env;
+    }
+    for (Doc doc : docs) {
+      if (doc == null) {
+        continue;
+      }
+      for (Item item : doc.bindings()) {
+        if (item instanceof BindGroup g) {
+          for (Bind b : g.binds()) {
+            StrictSig sig = strictSigOf(doc, b);
+            if (sig != null) {
+              env.put(b.binder().id().key(), sig);
+            }
+          }
+        }
+      }
+    }
+    return env;
+  }
+
+  /**
+   * Strictness signature of one binding, or null when the binding is not a
+   * known function or has no strict argument. Frontend {@code S} tokens are
+   * validated (arity match, known vocabulary) and contribute {@link
+   * Kind#LAZY_S}; locally derived entry strictness contributes {@link
+   * Kind#ENTRY} and wins on shared positions.
+   */
+  static StrictSig strictSigOf(Doc doc, Bind b) {
+    return strictSigOf(doc, b, null);
+  }
+
+  /**
+   * {@link #strictSigOf(Doc, Bind)} with carried facts for rewritten binds:
+   * {@code JstgOpt.carryFacts} only re-files facts after the whole pass, so
+   * fixpoint iterations consult this map first (identity-keyed, arity is
+   * never changed by this pass) and fall back to the document registry.
+   */
+  static StrictSig strictSigOf(Doc doc, Bind b, IdentityHashMap<Bind, OptFacts> carried) {
+    if (b == null || !(b.rhs() instanceof Closure c)) {
+      return null;
+    }
+    if (c.args().isEmpty() || "jumped-to".equals(c.update()) || c.deadEnd()) {
+      return null;
+    }
+    Map<Integer, Kind> strict = new HashMap<>();
+    Map<String, Integer> formalIndex = new HashMap<>();
+    for (int i = 0; i < c.args().size(); i++) {
+      Binder a = c.args().get(i);
+      if (a != null && a.id() != null) {
+        formalIndex.putIfAbsent(a.id().key(), i);
+      }
+    }
+    OptFacts facts = carried != null ? carried.get(b) : null;
+    if (facts == null && doc != null) {
+      facts = ImportDirectLowering.optFactsFor(doc, b);
+    }
+    if (facts != null && facts.strictness() != null) {
+      List<String> toks = facts.strictness();
+      boolean valid = toks.size() == c.args().size();
+      if (valid) {
+        for (String tok : toks) {
+          if (!"S".equals(tok) && !"L".equals(tok) && !"A".equals(tok)) {
+            valid = false;
+            break;
+          }
+        }
+      }
+      if (valid) {
+        for (int i = 0; i < toks.size(); i++) {
+          if ("S".equals(toks.get(i))) {
+            strict.put(i, Kind.LAZY_S);
+          }
+        }
+      }
+    }
+    for (int entry : entryStrictPositions(c, formalIndex)) {
+      strict.put(entry, Kind.ENTRY);
+    }
+    if (strict.isEmpty()) {
+      return null;
+    }
+    return new StrictSig(c.args().size(), Map.copyOf(strict));
+  }
+
+  /**
+   * Formal positions the closure demands first on every path: the body,
+   * past lazy {@code LetE} and profiling {@code TickE} prefixes only,
+   * either cases a formal ({@code case x of ...} with alternatives) or
+   * tail-calls a formal in function position ({@code x args...}, entering
+   * the formal before anything else). Any other body shape yields nothing
+   * (fail closed).
+   */
+  private static Set<Integer> entryStrictPositions(
+      Closure c, Map<String, Integer> formalIndex) {
+    Set<Integer> out = new HashSet<>();
+    Expr e = c.body();
+    while (true) {
+      if (e instanceof TickE t) {
+        e = t.body();
+      } else if (e instanceof LetE l) {
+        e = l.body();
+      } else {
+        break;
+      }
+      if (e == null) {
+        return Set.of();
+      }
+    }
+    if (e instanceof CaseE k) {
+      if (k.alts() == null || k.alts().isEmpty() || !(k.scrut() instanceof App s)
+          || !s.args().isEmpty() || s.fun() == null) {
+        return Set.of();
+      }
+      Integer idx = formalIndex.get(s.fun().key());
+      if (idx != null) {
+        out.add(idx);
+      }
+      return out;
+    }
+    if (e instanceof App a) {
+      if (a.fun() == null) {
+        return Set.of();
+      }
+      Integer idx = formalIndex.get(a.fun().key());
+      if (idx != null) {
+        out.add(idx);
+      }
+    }
+    return out;
+  }
+
+  /** Copy filed facts across a bind rebuild (arity never changes). */
+  private static void copyFacts(
+      IdentityHashMap<Bind, OptFacts> carried, Doc doc, Bind from, Bind to) {
+    if (carried == null || from == null || to == null || from == to) {
+      return;
+    }
+    OptFacts f = carried.get(from);
+    if (f == null && doc != null) {
+      f = ImportDirectLowering.optFactsFor(doc, from);
+    }
+    if (f != null) {
+      carried.put(to, f);
+    }
+  }
+
+  @Override
+  public Doc apply(OptCtx ctx, Doc doc) {
+    Map<String, StrictSig> env = new LinkedHashMap<>(extraEnv);
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          StrictSig sig = strictSigOf(doc, b);
+          if (sig != null) {
+            env.put(b.binder().id().key(), sig);
+          }
+        }
+      }
+    }
+    IdentityHashMap<Bind, OptFacts> carried = new IdentityHashMap<>();
+    List<Item> items = new ArrayList<>(doc.bindings());
+    boolean changed = true;
+    boolean anyChanged = false;
+    for (int iter = 0; iter < MAX_ITERS && changed; iter++) {
+      changed = false;
+      Map<String, StrictSig> round = new LinkedHashMap<>(env);
+      List<Item> next = new ArrayList<>(items.size());
+      for (Item item : items) {
+        if (item instanceof BindGroup g) {
+          List<Bind> binds = new ArrayList<>(g.binds().size());
+          boolean groupChanged = false;
+          for (Bind b : g.binds()) {
+            Bind nb = rewriteBind(ctx, doc, b, round, carried);
+            binds.add(nb);
+            groupChanged |= nb != b;
+            StrictSig sig = strictSigOf(doc, nb, carried);
+            if (sig != null) {
+              round.put(nb.binder().id().key(), sig);
+            }
+          }
+          changed |= groupChanged;
+          next.add(groupChanged ? new BindGroup(g.rec(), List.copyOf(binds)) : item);
+        } else {
+          next.add(item);
+        }
+      }
+      items = next;
+      anyChanged |= changed;
+    }
+    if (!anyChanged) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), List.copyOf(items),
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  private Bind rewriteBind(OptCtx ctx, Doc doc, Bind b, Map<String, StrictSig> env,
+      IdentityHashMap<Bind, OptFacts> carried) {
+    if (b.rhs() instanceof Closure c) {
+      Map<String, StrictSig> inner = new LinkedHashMap<>(env);
+      Expr body = rewriteExpr(ctx, doc, c.body(), inner, carried);
+      if (body != c.body()) {
+        Closure nc = new Closure(c.update(), c.ccs(), c.free(), c.args(), body,
+            c.typeReps(), c.deadEnd());
+        Bind nb = new Bind(b.binder(), nc);
+        copyFacts(carried, doc, b, nb);
+        return nb;
+      }
+    }
+    return b;
+  }
+
+  /** Rewrite one expression; locals extend {@code env} with functions. */
+  private Expr rewriteExpr(OptCtx ctx, Doc doc, Expr e, Map<String, StrictSig> env,
+      IdentityHashMap<Bind, OptFacts> carried) {
+    if (e instanceof CaseE c) {
+      Expr scrut = rewriteExpr(ctx, doc, c.scrut(), env, carried);
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = rewriteExpr(ctx, doc, a.rhs(), env, carried);
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+    }
+    if (e instanceof LetE l) {
+      // Recursion does not invalidate entry strictness (it is a syntactic
+      // property of the callee body, and callees are never moved), so both
+      // recursive and non-recursive local functions contribute.
+      Map<String, StrictSig> inner = new LinkedHashMap<>(env);
+      for (Bind b : l.binds()) {
+        StrictSig sig = strictSigOf(doc, b, carried);
+        if (sig != null) {
+          inner.put(b.binder().id().key(), sig);
+        }
+      }
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure c) {
+          Expr body = rewriteExpr(ctx, doc, c.body(), inner, carried);
+          if (body != c.body()) {
+            nb = new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                c.args(), body, c.typeReps(), c.deadEnd()));
+            copyFacts(carried, doc, b, nb);
+          }
+        }
+        binds.add(nb);
+        changed |= nb != b;
+      }
+      Expr body = rewriteExpr(ctx, doc, l.body(), inner, carried);
+      changed |= body != l.body();
+      // Rec groups and changed children still get rule attempts below only
+      // when non-recursive; rebuild first so rules see rewritten children.
+      LetE cur = changed
+          ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body)
+          : l;
+      if (!cur.rec()) {
+        Expr ruled = tryRules(ctx, doc, cur, inner);
+        if (ruled != null) {
+          return ruled;
+        }
+      }
+      return cur;
+    }
+    if (e instanceof TickE t) {
+      Expr body = rewriteExpr(ctx, doc, t.body(), env, carried);
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  // ---------------------------------------------------------- rule driver
+
+  /**
+   * Try every rule on one non-recursive {@code let}, in strength order:
+   * enclosing-case collapse, strict-call-arg, trivial inline,
+   * single-entry demote. Null when no rule fires.
+   */
+  private Expr tryRules(
+      OptCtx ctx, Doc doc, LetE let, Map<String, StrictSig> env) {
+    for (Bind b : let.binds()) {
+      if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()
+          || !"updatable".equals(c.update()) || !allRefsLifted(b.binder())) {
+        continue;
+      }
+      String key = b.binder().id().key();
+      if (mentions(c.body(), key, new HashSet<>())) {
+        continue;
+      }
+      Expr hit = tryEnclosingCaseCollapse(ctx, let, b, c);
+      if (hit != null) {
+        return hit;
+      }
+      List<Occ> occs = new ArrayList<>();
+      collectOccs(let.body(), key, new HashSet<>(), true, 0, false, Parent.OTHER, occs);
+      for (Bind sib : let.binds()) {
+        if (sib != b) {
+          collectRhsOccs(sib.rhs(), key, occs);
+        }
+      }
+      if (occs.size() != 1 || occs.get(0).captured()) {
+        continue;
+      }
+      Occ occ = occs.get(0);
+      hit = tryStrictCallArg(ctx, doc, let, b, c, occ, env);
+      if (hit != null) {
+        return hit;
+      }
+      hit = tryTrivialInline(ctx, let, b, c, occ);
+      if (hit != null) {
+        return hit;
+      }
+      hit = trySingleEntryDemote(ctx, let, b, c, occ);
+      if (hit != null) {
+        return hit;
+      }
+    }
+    return null;
+  }
+
+  /** True when the binder carries only reference (lifted) representations. */
+  private static boolean allRefsLifted(Binder binder) {
+    if (binder == null || binder.reps() == null || binder.reps().isEmpty()) {
+      return false;
+    }
+    for (var rep : binder.reps()) {
+      if (rep == null || !rep.isRef()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Parent context of one variable occurrence. */
+  private enum Parent {
+    /** The occurrence is the whole expression in a body-like position. */
+    OTHER,
+    /** The occurrence is a {@code CaseE} scrutinee. */
+    SCRUT,
+    /** The occurrence is a call argument: {@code App(fun, ...)}. */
+    CALL_ARG,
+    /** The occurrence is captured (heap cell, closure, operand). */
+    CAPTURED
+  }
+
+  /**
+   * One scoped occurrence of the target key: whether it enters the thunk
+   * ({@code App(t, [])} held in {@code node}), its parent context (for
+   * {@link Parent#CALL_ARG}, {@code node} is the enclosing call and {@code
+   * argIndex} the argument slot), whether the path from the {@code let}
+   * body stayed on the demanded spine ({@code LetE} bodies and {@code
+   * CaseE} scrutinees only), how many ticks were crossed, whether it sits
+   * under a capture, and every binder key bound along the path (for shadow
+   * checks).
+   */
+  private record Occ(boolean enter, Parent parent, App node, int argIndex,
+      boolean spine, int ticks, boolean captured, Set<String> shadowed) {}
+
+  private static void collectRhsOccs(Rhs rhs, String key, List<Occ> occs) {
+    if (rhs instanceof Closure c) {
+      for (Ident f : c.free()) {
+        if (f != null && key.equals(f.key())) {
+          occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, 0, true, Set.of()));
+        }
+      }
+      Set<String> shadow = new HashSet<>();
+      for (Binder a : c.args()) {
+        if (a != null && a.id() != null) {
+          shadow.add(a.id().key());
+        }
+      }
+      collectOccs(c.body(), key, shadow, false, 0, true, Parent.OTHER, occs);
+    } else if (rhs instanceof ConRhs cr) {
+      for (Arg a : cr.args()) {
+        if (a instanceof VarArg v && v.id() != null && key.equals(v.id().key())) {
+          occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, 0, true, Set.of()));
+        }
+      }
+    }
+  }
+
+  private static void collectOccs(Expr e, String key, Set<String> shadow, boolean spine,
+      int ticks, boolean captured, Parent parent, List<Occ> occs) {
+    if (e == null) {
+      return;
+    }
+    if (e instanceof App a) {
+      if (a.fun() != null && key.equals(a.fun().key()) && !shadow.contains(key)) {
+        occs.add(new Occ(a.args().isEmpty(), captured ? Parent.CAPTURED : parent, a, -1,
+            spine && !captured, ticks, captured, Set.copyOf(shadow)));
+      }
+      for (int i = 0; i < a.args().size(); i++) {
+        Arg arg = a.args().get(i);
+        if (arg instanceof VarArg v && v.id() != null
+            && key.equals(v.id().key()) && !shadow.contains(key)) {
+          occs.add(new Occ(false, Parent.CALL_ARG, a, i, spine && !captured, ticks,
+              captured, Set.copyOf(shadow)));
+        }
+      }
+      return;
+    }
+    if (e instanceof LitE) {
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && v.id() != null
+            && key.equals(v.id().key()) && !shadow.contains(key)) {
+          occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
+              Set.copyOf(shadow)));
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id() != null
+            && key.equals(v.id().key()) && !shadow.contains(key)) {
+          occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
+              Set.copyOf(shadow)));
+        }
+      }
+      return;
+    }
+    if (e instanceof CaseE c) {
+      collectOccs(c.scrut(), key, shadow, spine, ticks, captured,
+          captured ? Parent.CAPTURED : Parent.SCRUT, occs);
+      Set<String> inner = new HashSet<>(shadow);
+      if (c.binder() != null && c.binder().id() != null) {
+        inner.add(c.binder().id().key());
+      }
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          if (bd != null && bd.id() != null) {
+            alt.add(bd.id().key());
+          }
+        }
+        collectOccs(a.rhs(), key, alt, false, ticks, captured, Parent.OTHER, occs);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> group = new HashSet<>();
+      for (Bind b : l.binds()) {
+        if (b.binder() != null && b.binder().id() != null) {
+          group.add(b.binder().id().key());
+        }
+      }
+      Set<String> rhsShadow = new HashSet<>(shadow);
+      if (l.rec()) {
+        rhsShadow.addAll(group);
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          for (Ident f : cl.free()) {
+            if (f != null && key.equals(f.key()) && !rhsShadow.contains(key)) {
+              occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
+                  Set.copyOf(rhsShadow)));
+            }
+          }
+          Set<String> clShadow = new HashSet<>(rhsShadow);
+          for (Binder a : cl.args()) {
+            if (a != null && a.id() != null) {
+              clShadow.add(a.id().key());
+            }
+          }
+          collectOccs(cl.body(), key, clShadow, false, ticks, true, Parent.OTHER, occs);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg a : cr.args()) {
+            if (a instanceof VarArg v && v.id() != null
+                && key.equals(v.id().key()) && !rhsShadow.contains(key)) {
+              occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
+                  Set.copyOf(rhsShadow)));
+            }
+          }
+        }
+      }
+      Set<String> bodyShadow = new HashSet<>(shadow);
+      bodyShadow.addAll(group);
+      collectOccs(l.body(), key, bodyShadow, spine, ticks, captured, Parent.OTHER, occs);
+      return;
+    }
+    if (e instanceof TickE t) {
+      collectOccs(t.body(), key, shadow, spine, ticks + 1, captured, parent, occs);
+    }
+  }
+
+  /** True when {@code key} occurs free in {@code e} (shadow-aware). */
+  private static boolean mentions(Expr e, String key, Set<String> shadow) {
+    List<Occ> occs = new ArrayList<>();
+    collectOccs(e, key, shadow, false, 0, false, Parent.OTHER, occs);
+    return !occs.isEmpty();
+  }
+
+  // ------------------------------------------------- enclosing-case rule
+
+  /**
+   * {@code let t = RHS in case t of alts} becomes {@code case RHS of b {
+   * alts[t := b] }}. Single-bind and non-recursive only; the scrutinee is
+   * already demanded, alternatives are preserved, and capture-avoiding
+   * substitution fails closed. The thunk, its update frame, and its
+   * indirection disappear.
+   */
+  private Expr tryEnclosingCaseCollapse(OptCtx ctx, LetE let, Bind b, Closure c) {
+    if (let.binds().size() != 1 || let.noEscape()) {
+      return null;
+    }
+    if (!(let.body() instanceof CaseE k)) {
+      return null;
+    }
+    if (!(k.scrut() instanceof App s) || !s.args().isEmpty() || s.fun() == null
+        || !b.binder().id().key().equals(s.fun().key())) {
+      return null;
+    }
+    if (k.alts() == null || k.alts().isEmpty()) {
+      return null;
+    }
+    if (containsSuspiciousOp(c.body()) || containsSuspiciousOp(let.body())) {
+      return null;
+    }
+    Map<String, Arg> sub = new HashMap<>();
+    sub.put(b.binder().id().key(), new VarArg(k.binder().id()));
+    List<Alt> alts = new ArrayList<>(k.alts().size());
+    for (Alt a : k.alts()) {
+      Expr rhs = Substitution.apply(sub, a.rhs());
+      if (rhs == null) {
+        return null;
+      }
+      alts.add(rhs == a.rhs() ? a
+          : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+    }
+    ctx.recordMatch(NAME, ENCLOSING_CASE_COLLAPSE);
+    ctx.recordRewrite(NAME, ENCLOSING_CASE_COLLAPSE);
+    return new CaseE(c.body(), k.binder(), k.altType(), List.copyOf(alts));
+  }
+
+  // ---------------------------------------------------- strict-call rule
+
+  /**
+   * {@code let t = RHS in E[f ... t ...]} with the single use at strict
+   * argument {@code i} of a saturated call to a known function becomes
+   * {@code E[case RHS of t -> f ... t ...]} with the binding dropped.
+   * Entry demand ({@link Kind#ENTRY}) admits any right-hand side: the
+   * callee, a function value, evaluates the argument before any other
+   * effect. Frontend demand ({@link Kind#LAZY_S}) admits only provably
+   * total values ({@link LitE}/{@link ConE}), since demand order is
+   * unspecified there.
+   */
+  private Expr tryStrictCallArg(OptCtx ctx, Doc doc, LetE let, Bind b, Closure c,
+      Occ occ, Map<String, StrictSig> env) {
+    if (occ.parent() != Parent.CALL_ARG || occ.node() == null || occ.ticks() != 0
+        || !occ.spine() || occ.captured()) {
+      return null;
+    }
+    App call = occ.node();
+    if (call.fun() == null || occ.argIndex() < 0 || occ.argIndex() >= call.args().size()) {
+      return null;
+    }
+    StrictSig sig = env.get(call.fun().key());
+    if (sig == null || call.args().size() != sig.arity()) {
+      return null;
+    }
+    Kind kind = sig.strictArgs().get(occ.argIndex());
+    if (kind == null) {
+      return null;
+    }
+    if (kind == Kind.LAZY_S && !isTotalValue(c.body())) {
+      return null;
+    }
+    if (containsSuspiciousOp(c.body()) || containsSuspiciousOp(let.body())) {
+      return null;
+    }
+    Set<String> free = freeVars(c.body());
+    free.remove(b.binder().id().key());
+    for (String shadowed : occ.shadowed()) {
+      if (free.contains(shadowed)) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, STRICT_CALL_ARG);
+    Expr strictCall = new CaseE(c.body(), b.binder(), new AltType("alg", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), call)));
+    Expr body = replaceNode(let.body(), call, strictCall);
+    if (body == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, STRICT_CALL_ARG);
+    return dropBind(let, b, body);
+  }
+
+  /** True for right-hand sides that cannot diverge or raise: values. */
+  private static boolean isTotalValue(Expr e) {
+    return e instanceof LitE || e instanceof ConE;
+  }
+
+  // ------------------------------------------------------ trivial inline
+
+  /**
+   * A single-use thunk whose body is already a value ({@link LitE}, {@link
+   * ConE}) is inlined at its one entering use; an indirection body
+   * ({@code App(v, [])}) only on a demanded spine at the same program
+   * point. No evaluation order changes; the binding disappears.
+   */
+  private Expr tryTrivialInline(OptCtx ctx, LetE let, Bind b, Closure c, Occ occ) {
+    if (!occ.enter() || occ.node() == null || occ.ticks() != 0 || occ.captured()) {
+      return null;
+    }
+    Expr rhs = c.body();
+    boolean indirection = rhs instanceof App a && a.args().isEmpty() && a.fun() != null;
+    if (!isTotalValue(rhs) && !indirection) {
+      return null;
+    }
+    if (indirection && !occ.spine()) {
+      return null;
+    }
+    if (containsSuspiciousOp(c.body()) || containsSuspiciousOp(let.body())) {
+      return null;
+    }
+    Set<String> free = freeVars(rhs);
+    free.remove(b.binder().id().key());
+    for (String shadowed : occ.shadowed()) {
+      if (free.contains(shadowed)) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, TRIVIAL_THUNK_INLINE);
+    Expr body = replaceNode(let.body(), occ.node(), rhs);
+    if (body == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, TRIVIAL_THUNK_INLINE);
+    return dropBind(let, b, body);
+  }
+
+  // ------------------------------------------------- single-entry demote
+
+  /**
+   * A thunk entered exactly once, as a {@code CaseE} scrutinee outside any
+   * nested closure or heap capture, with no continuation capture in scope,
+   * is marked {@code "single-entry"}. Mirrors the lowering eligibility, so
+   * code generation re-verifies it fail-closed before dropping the update
+   * frame.
+   */
+  private Expr trySingleEntryDemote(OptCtx ctx, LetE let, Bind b, Closure c, Occ occ) {
+    if (!occ.enter() || occ.parent() != Parent.SCRUT || occ.captured()) {
+      return null;
+    }
+    if (containsSuspiciousOp(c.body()) || containsSuspiciousOp(let.body())) {
+      return null;
+    }
+    for (Bind sib : let.binds()) {
+      if (sib != b && mentions(rhsExpr(sib.rhs()), b.binder().id().key(), new HashSet<>())) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, SINGLE_ENTRY_DEMOTE);
+    Closure demoted = new Closure("single-entry", c.ccs(), c.free(), c.args(), c.body(),
+        c.typeReps(), c.deadEnd());
+    List<Bind> binds = new ArrayList<>(let.binds().size());
+    for (Bind cur : let.binds()) {
+      binds.add(cur == b ? new Bind(cur.binder(), demoted) : cur);
+    }
+    ctx.recordRewrite(NAME, SINGLE_ENTRY_DEMOTE);
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(binds), let.body());
+  }
+
+  private static Expr rhsExpr(Rhs rhs) {
+    return rhs instanceof Closure c ? c.body() : null;
+  }
+
+  // ------------------------------------------------------------- helpers
+
+  /** Local binder keys referenced free in {@code e}. */
+  private static Set<String> freeVars(Expr e) {
+    Set<String> out = new HashSet<>();
+    freeVarsInto(e, new HashSet<>(), out);
+    return out;
+  }
+
+  private static void freeVarsInto(Expr e, Set<String> bound, Set<String> out) {
+    if (e == null) {
+      return;
+    }
+    if (e instanceof App a) {
+      if (a.fun() != null && a.fun().isLocal() && !bound.contains(a.fun().key())) {
+        out.add(a.fun().key());
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
+            && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof ConE c) {
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
+            && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
+            && !bound.contains(v.id().key())) {
+          out.add(v.id().key());
+        }
+      }
+      return;
+    }
+    if (e instanceof LitE) {
+      return;
+    }
+    if (e instanceof CaseE c) {
+      freeVarsInto(c.scrut(), bound, out);
+      Set<String> inner = new HashSet<>(bound);
+      if (c.binder() != null && c.binder().id() != null) {
+        inner.add(c.binder().id().key());
+      }
+      for (Alt a : c.alts()) {
+        Set<String> alt = new HashSet<>(inner);
+        for (Binder bd : a.binders()) {
+          if (bd != null && bd.id() != null) {
+            alt.add(bd.id().key());
+          }
+        }
+        freeVarsInto(a.rhs(), alt, out);
+      }
+      return;
+    }
+    if (e instanceof LetE l) {
+      Set<String> rhsBound = new HashSet<>(bound);
+      if (l.rec()) {
+        for (Bind b : l.binds()) {
+          if (b.binder() != null && b.binder().id() != null) {
+            rhsBound.add(b.binder().id().key());
+          }
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl) {
+          Set<String> clBound = new HashSet<>(rhsBound);
+          for (Binder a : cl.args()) {
+            if (a != null && a.id() != null) {
+              clBound.add(a.id().key());
+            }
+          }
+          freeVarsInto(cl.body(), clBound, out);
+        } else if (b.rhs() instanceof ConRhs cr) {
+          for (Arg arg : cr.args()) {
+            if (arg instanceof VarArg v && v.id() != null && v.id().isLocal()
+                && !rhsBound.contains(v.id().key())) {
+              out.add(v.id().key());
+            }
+          }
+        }
+      }
+      Set<String> bodyBound = new HashSet<>(bound);
+      for (Bind b : l.binds()) {
+        if (b.binder() != null && b.binder().id() != null) {
+          bodyBound.add(b.binder().id().key());
+        }
+      }
+      freeVarsInto(l.body(), bodyBound, out);
+      return;
+    }
+    if (e instanceof TickE t) {
+      freeVarsInto(t.body(), bound, out);
+    }
+  }
+
+  /**
+   * True when the tree captures or resumes a multi-shot continuation.
+   * Only the true continuation-capture primops veto; every other shape is
+   * innocent.
+   */
+  private static boolean containsSuspiciousOp(Expr e) {
+    if (e == null) {
+      return false;
+    }
+    return switch (e) {
+      case App ignored -> false;
+      case LitE ignored -> false;
+      case ConE ignored -> false;
+      case OpE op -> isSuspiciousOpName(op.op().name());
+      case CaseE c -> containsSuspiciousOp(c.scrut())
+          || c.alts().stream().anyMatch(a -> containsSuspiciousOp(a.rhs()));
+      case LetE l -> l.binds().stream().anyMatch(b -> containsSuspiciousOp(rhsExpr(b.rhs())))
+          || containsSuspiciousOp(l.body());
+      case TickE t -> containsSuspiciousOp(t.body());
+    };
+  }
+
+  private static boolean isSuspiciousOpName(String name) {
+    if (name == null) {
+      return false;
+    }
+    String n = name.toLowerCase(java.util.Locale.ROOT);
+    return n.contains("control0") || n.contains("prompt");
+  }
+
+  /**
+   * Replace the exact {@code target} node (by reference) with {@code
+   * replacement}, or null when the target is absent. Binders are untouched,
+   * so no capture is introduced beyond the caller's shadow check.
+   */
+  private static Expr replaceNode(Expr e, App target, Expr replacement) {
+    if (e == null) {
+      return null;
+    }
+    if (e instanceof App a) {
+      return a == target ? replacement : e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = replaceNode(c.scrut(), target, replacement);
+      if (scrut == null) {
+        return null;
+      }
+      List<Alt> alts = new ArrayList<>(c.alts().size());
+      boolean changed = scrut != c.scrut();
+      for (Alt a : c.alts()) {
+        Expr rhs = replaceNode(a.rhs(), target, replacement);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts)) : c;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind b : l.binds()) {
+        Bind nb = b;
+        if (b.rhs() instanceof Closure cl) {
+          Expr body = replaceNode(cl.body(), target, replacement);
+          if (body == null) {
+            return null;
+          }
+          if (body != cl.body()) {
+            nb = new Bind(b.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+                cl.args(), body, cl.typeReps(), cl.deadEnd()));
+          }
+        }
+        binds.add(nb);
+        changed |= nb != b;
+      }
+      Expr body = replaceNode(l.body(), target, replacement);
+      if (body == null) {
+        return null;
+      }
+      changed |= body != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+    }
+    if (e instanceof TickE t) {
+      Expr body = replaceNode(t.body(), target, replacement);
+      if (body == null) {
+        return null;
+      }
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
+  }
+
+  /**
+   * Drop {@code dead} from the {@code let} binds, eliminating the group
+   * entirely when no binds remain. The binding is dead by construction
+   * (its single use was rewritten away), so removal only deletes the
+   * {@code Thunk} allocation.
+   */
+  private static Expr dropBind(LetE let, Bind dead, Expr body) {
+    List<Bind> binds = new ArrayList<>(let.binds().size());
+    for (Bind b : let.binds()) {
+      if (b != dead) {
+        binds.add(b);
+      }
+    }
+    if (binds.isEmpty()) {
+      return body;
+    }
+    return new LetE(let.noEscape(), let.rec(), List.copyOf(binds), body);
+  }
+}
