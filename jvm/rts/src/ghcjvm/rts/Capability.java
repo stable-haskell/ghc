@@ -20,6 +20,23 @@ public final class Capability {
   public final int id;
   final ArrayDeque<Fiber> runq = new ArrayDeque<>();
   /**
+   * Top-down `evalWhnf` staging slots (W41-04 `iso-w41-04`, PRD §4).
+   *
+   * <p>See Note [Top-Down Capability-Staged evalWhnf Window] in
+   * {@link Dispatcher}: level {@code depth} records its claimed thunk in
+   * {@code stageThunk[depth]} (top-down, index {@code 0} outermost) plus its
+   * return-continuation {@code Info} in {@code stageInfo[depth]}. Java-local
+   * `Con` values inside the window never touch {@code Fiber.rs[]} on the
+   * fast path, so C2/Graal scalar replacement stays intact; every semantic
+   * safe point materializes {@code 0..depth-1} outer-to-inner BEFORE it
+   * executes and clears both arrays to {@code null} (INV-HEAP-002: zero
+   * root leaks). Sized once per capability (not per fiber or per frame),
+   * so the disabled kill-switch state costs only the two idle arrays.
+   */
+  public static final int SPILL_WINDOW_MAX = 16;
+  final Thunk[] stageThunk = new Thunk[SPILL_WINDOW_MAX];
+  final Info[] stageInfo = new Info[SPILL_WINDOW_MAX];
+  /**
    * Capability-local RUNNING call-scratch lanes (W14-2 amendment to the
    * GOAL-0023 freeze). Exactly one scheduled fiber is dispatched on this
    * capability at a time, so one 256-slot word lane plus one 256-slot

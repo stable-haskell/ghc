@@ -821,4 +821,269 @@ public final class Dispatcher {
     AsyncHarness.releaseSenderAtRaise(f, req);
     return Abi.RAISE;
   }
+
+  /**
+   * Note [Top-Down Capability-Staged evalWhnf Window]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * W41-04 (`iso-w41-04`, PRD §4): bounded pre-staging of `evalWhnf` thunk
+   * forces in `Capability` locals with bounce-before-side-effect `Fiber`
+   * materialization (`-Dghcjvm.lazySpillWindow=true`, default `false` until
+   * the A/B proves it; zero bytecode/runtime overhead when disabled: every
+   * entry below reads the `static final` {@link #LAZY_SPILL_WINDOW} first
+   * and the JIT folds the disabled path away).
+   *
+   * <p>Entry guards (ALL must hold; otherwise the legacy `Dispatcher` path
+   * runs untouched): the kill switch is on,
+   * {@link RtsSwitchPoints#isNoPrompts()} still holds (an active
+   * `SP_NO_PROMPTS` invalidation fails closed; the compiler-side per-site
+   * `isNoPrompts` cone metadata lives in `Codegen`/`JvmProductionLower`,
+   * frozen by the Wave28B consolidation, so the runtime half
+   * conservatively requires the global guard),
+   * {@link DapRuntimeGate#isArmedFast()} is false (active JFR/DAP
+   * invalidates),
+   * {@link CausalJfrTelemetry#isEnabledFast()} is false,
+   * {@code f.pollFlags == 0} (a pending async `throwTo`/inbox/limit/skip
+   * delivery invalidates), {@code f.fuel > 0} (an exhausted quantum
+   * bounces to the scheduler yield first), {@code f.state == RUNNING},
+   * and {@link Fiber#canReserveFast} covers the full 16-frame worst case.
+   * Every staging iteration re-checks the cheap legs (`pollFlags`,
+   * `fuel`, `RUNNING`, prompts, DAP/JFR), so a `throwTo` planted
+   * mid-window bounces at the next level instead of being lost.
+   *
+   * <p>Staging is top-down: level {@code depth} (`0`-based) records its
+   * thunk in {@code cap.stageThunk[depth]} plus its return continuation in
+   * {@code cap.stageInfo[depth]}; index `0` is the outermost force. This
+   * matches the baseline `Dispatcher` push order exactly (nested enters
+   * push `[F_outer .. F_inner <- top]`), so materialization iterates
+   * `i = 0 .. depth-1` outer-to-inner. The superseded bottom-up
+   * (unwind-time, inner-to-outer) design inverted the continuation stack
+   * (PRD `C-05`), raced foreign wakeups past {@link Fiber#park} (`WE-1`),
+   * stranded blackholes past {@link Fiber#raise} (`C-06`), and hid frames
+   * from `cloneStack#` (`C-07`): all four close by materializing BEFORE
+   * the safe point executes.
+   *
+   * <p>Bounce-before-side-effect: on ANY semantic safe point (`MVar`/`STM`
+   * park, {@link Fiber#raise}, scheduler yield, async `throwTo` poll,
+   * `cloneStack#`, or `depth == 16`) the window returns
+   * {@link #BOUNCE_SENTINEL} and FIRST pushes the canonical
+   * `(thunk, ThunkUpdate.frame())` pairs outer-to-inner via one
+   * `reserve(0, 2*depth)` plus `pushR`/`pushInfo`, then clears
+   * `stageThunk[0..depth-1]`/`stageInfo[0..depth-1]` to `null`
+   * (INV-HEAP-002: zero root leaks), and only THEN runs the triggering
+   * op on the canonical `Dispatcher` loop with a 100% materialized
+   * `Fiber` stack. {@link Fiber#park} never executes while window frames
+   * are unmaterialized, and no `Fiber` field is touched after `park`
+   * returns (`WE-1`): post-park stage/bounce calls fail closed on
+   * `state != RUNNING`.
+   *
+   * <p>Claim discipline: staging itself never claims (claim+enter is the
+   * compiled `bN$thunkWhnf` worker's job per PRD §4 step 3, emitted by
+   * the frozen compiler side). A worker that claimed must either publish
+   * or revert per ADR 0013 L4; the bounce path keeps `ThunkUpdate`
+   * frames above, so the synchronous unwind publishes the `RaiseClosure`
+   * (or reverts) and never strands a `BLACKHOLE` (`C-06`).
+   *
+   * <p>INV-STACK-001/002/003: at every safe point all live Haskell state
+   * is on `f.ws[]`/`f.rs[]`; Java locals and `Capability` staging hold
+   * state only between safe points (bounded accelerator,
+   * INV-STACK-004). Depth is counter-bounded (`16`), never
+   * recursion-bounded, so deeper chains bounce through the standard path
+   * instead of overflowing the Java stack (INV-STACK-005).
+   */
+  public static final Object BOUNCE_SENTINEL = new Object();
+
+  /** W41-04 window capacity: fixed-size Java-locals tuple, register-friendly. */
+  public static final int SPILL_WINDOW_MAX = Capability.SPILL_WINDOW_MAX;
+
+  /**
+   * W41-04 opt-in kill switch (`-Dghcjvm.lazySpillWindow=true`, default
+   * `false` until the A/B proves it). Resolved once per process; every
+   * entry below reads this `static final` first for zero disabled-path
+   * overhead.
+   */
+  static final boolean LAZY_SPILL_WINDOW =
+      Boolean.getBoolean("ghcjvm.lazySpillWindow");
+
+  /** True when the W41-04 window was opted in at process start. */
+  public static boolean spillWindowEnabled() {
+    return LAZY_SPILL_WINDOW;
+  }
+
+  /**
+   * W41-04 window entry guard: ALL PRD §4 legs must hold (see Note
+   * [Top-Down Capability-Staged evalWhnf Window]). Fail-closed: any
+   * refusal runs the legacy `Dispatcher` path with zero behavior change.
+   */
+  public static boolean spillWindowEligible(Fiber f) {
+    if (!LAZY_SPILL_WINDOW) {
+      return false;
+    }
+    if (f == null || f.state != FiberState.RUNNING) {
+      return false;
+    }
+    if (f.pollFlags != 0 || f.fuel <= 0) {
+      return false;
+    }
+    if (!RtsSwitchPoints.isNoPrompts()) {
+      return false;
+    }
+    if (DapRuntimeGate.isArmedFast()) {
+      return false;
+    }
+    if (CausalJfrTelemetry.isEnabledFast()) {
+      return false;
+    }
+    return f.canReserveFast(0, 2 * SPILL_WINDOW_MAX);
+  }
+
+  /**
+   * W41-04 top-down stage: record {@code thunk} (plus its return
+   * continuation {@code cont}, which may be null at the RTS level) at
+   * index {@code depth}. Returns false (fail closed, nothing recorded)
+   * when the kill switch is off, {@code depth} is out of
+   * {@code [0, 16)}, or any entry leg no longer holds (prompt/DAP/JFR
+   * armed mid-window, async `pollFlags` raised, fuel spent, or the fiber
+   * left `RUNNING`, notably across {@link Fiber#park}).
+   */
+  public static boolean spillTryStage(Fiber f, Capability cap, Thunk thunk, Info cont, int depth) {
+    if (!LAZY_SPILL_WINDOW) {
+      return false;
+    }
+    if (f == null || cap == null || thunk == null) {
+      return false;
+    }
+    if (depth < 0 || depth >= SPILL_WINDOW_MAX) {
+      return false;
+    }
+    // Never stage across a safe point: post-park (or otherwise
+    // non-RUNNING) fibers fail closed instead of mutating (WE-1).
+    if (f.state != FiberState.RUNNING) {
+      return false;
+    }
+    if (f.pollFlags != 0 || f.fuel <= 0) {
+      return false;
+    }
+    if (!RtsSwitchPoints.isNoPrompts()) {
+      return false;
+    }
+    if (DapRuntimeGate.isArmedFast()) {
+      return false;
+    }
+    if (CausalJfrTelemetry.isEnabledFast()) {
+      return false;
+    }
+    cap.stageThunk[depth] = thunk;
+    cap.stageInfo[depth] = cont;
+    return true;
+  }
+
+  /**
+   * W41-04 window clear: null `stageThunk[0..depth)` /
+   * `stageInfo[0..depth)` (INV-HEAP-002: staged thunks never outlive the
+   * window, so no dead updatee keeps garbage alive).
+   */
+  public static void spillClear(Capability cap, int depth) {
+    if (cap == null) {
+      return;
+    }
+    int n = Math.min(Math.max(depth, 0), SPILL_WINDOW_MAX);
+    for (int i = 0; i < n; i++) {
+      cap.stageThunk[i] = null;
+      cap.stageInfo[i] = null;
+    }
+  }
+
+  /**
+   * W41-04 outer-to-inner materialization: push the canonical
+   * `(thunk, ThunkUpdate.frame())` pairs for levels `0..depth-1` onto the
+   * fiber (bit-for-bit the baseline nested-enter order), then clear the
+   * staging slots. Returns false (with `f.raised` set by the failed
+   * `reserve`, i.e. `STACK_OVERFLOW`) when the stack cannot grow; the
+   * slots are still cleared so even the failure path retains nothing.
+   */
+  public static boolean spillMaterialize(Fiber f, Capability cap, int depth) {
+    if (f == null || cap == null || depth <= 0) {
+      spillClear(cap, depth);
+      return true;
+    }
+    int n = Math.min(depth, SPILL_WINDOW_MAX);
+    if (!f.reserve(0, 2 * n)) {
+      spillClear(cap, depth);
+      return false;
+    }
+    for (int i = 0; i < n; i++) {
+      Thunk t = cap.stageThunk[i];
+      if (t == null) {
+        spillClear(cap, depth);
+        f.fault("spill window hole at level " + i);
+        return false;
+      }
+      f.pushR(t);
+      f.pushInfo(ThunkUpdate.frame());
+    }
+    spillClear(cap, depth);
+    return true;
+  }
+
+  /**
+   * W41-04 fast-path commit: a WHNF value resolved with no safe point
+   * hit. Clears the staging slots (zero frames pushed, zero retention)
+   * and returns {@code result} in a CPU register.
+   */
+  public static Object spillCommit(Capability cap, int depth, Object result) {
+    spillClear(cap, depth);
+    return result;
+  }
+
+  /**
+   * W41-04 bounce-before-side-effect: materialize outer-to-inner FIRST,
+   * then hand the triggering op back to the canonical `Dispatcher` loop.
+   * Returns {@link #BOUNCE_SENTINEL} when the `Fiber` stack is 100%
+   * materialized; when `reserve` failed, returns the already-raised
+   * `f.raised` (e.g. `STACK_OVERFLOW`) so the caller raises instead of
+   * resuming. Either way the staging slots are clear on return.
+   */
+  public static Object spillBounce(Fiber f, Capability cap, int depth) {
+    if (!spillMaterialize(f, cap, depth)) {
+      return f != null && f.raised != null ? f.raised : BOUNCE_SENTINEL;
+    }
+    return BOUNCE_SENTINEL;
+  }
+
+  /**
+   * W41-04 chunked chain driver (iterative, never recursive:
+   * INV-STACK-005): stage `chain[0..count)` top-down, materializing each
+   * full 16-frame window as it fills. Returns {@link #BOUNCE_SENTINEL}
+   * (or the raised `STACK_OVERFLOW` on reserve failure) when any
+   * materialization occurred, so the caller continues on the canonical
+   * loop with a fully materialized stack; returns null when the whole
+   * chain staged without a safe point (the window stays open and the
+   * caller must {@link #spillCommit} or {@link #spillBounce} before the
+   * next safe point).
+   */
+  public static Object spillDrainChain(Fiber f, Capability cap, Thunk[] chain, int count) {
+    if (f == null || cap == null || chain == null || count <= 0) {
+      return null;
+    }
+    boolean bounced = false;
+    int depth = 0;
+    for (int k = 0; k < count; k++) {
+      if (depth >= SPILL_WINDOW_MAX || !spillTryStage(f, cap, chain[k], null, depth)) {
+        Object bouncedStatus = spillBounce(f, cap, depth);
+        bounced = true;
+        depth = 0;
+        if (bouncedStatus != BOUNCE_SENTINEL) {
+          return bouncedStatus;
+        }
+        if (!spillTryStage(f, cap, chain[k], null, depth)) {
+          return BOUNCE_SENTINEL;
+        }
+      }
+      depth++;
+    }
+    if (bounced) {
+      return spillBounce(f, cap, depth);
+    }
+    return null;
+  }
 }

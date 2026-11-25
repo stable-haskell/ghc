@@ -1464,6 +1464,20 @@ public final class Fiber implements Stack {
     return wsp + words <= ws.length && rsp + refs <= rs.length;
   }
 
+  /**
+   * W41-04 spill-window entry headroom probe (PRD §4, entry-guard leg).
+   *
+   * <p>See Note [Top-Down Capability-Staged evalWhnf Window] in
+   * {@link Dispatcher}. Pure probe: mirrors the {@link #reserve} fast path
+   * ({@code wsp + words <= maxW && rsp + refs <= maxR}) with no mutation,
+   * no growth, and no spill, so a window that cannot materialize its full
+   * {@code 16}-frame worst case fails closed to the legacy Dispatcher path
+   * at entry instead of faulting mid-window.
+   */
+  boolean canReserveFast(int words, int refs) {
+    return wsp + words <= maxW && rsp + refs <= maxR;
+  }
+
   /** Shared reserve path; only ordinary reserve may install an underflow link. */
   private boolean reserve(int words, int refs, boolean allowSpill) {
     int needW = wsp + words;
