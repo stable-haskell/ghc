@@ -841,8 +841,17 @@ final class Codegen {
    * outside the closure keeps the array load (with its link-time refusal).
    */
   private void loadConsInfo(String unit, String module, String conKey, int ci, CodeBuilder cb) {
-    if (LinkerCondyBootstrap.isEnabled()
-        || (closedWorldEnabled() && admissionCovers(unit, module))) {
+    boolean legacy = LinkerCondyBootstrap.isEnabled()
+        || (closedWorldEnabled() && admissionCovers(unit, module));
+    // Wave 41 (iso-w41-03): hot-edge condy for cross-module Info
+    // descriptors. When the flag is false `hot` is always false and this
+    // is exactly the legacy condition (bit-for-bit identical classfiles).
+    boolean hot =
+        !legacy && isHotCondyEdge(unit, module) && hotCondyAvailable(cb);
+    if (legacy || hot) {
+      if (hot) {
+        noteHotCondyEmitted();
+      }
       cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
           BSM_LINKER_CONDY, "info", CD_INFO, unit, module, conKey));
     } else {
@@ -1222,6 +1231,30 @@ final class Codegen {
    * Note [Stingy Allocation-Site Selector Peeking]).
    */
   final boolean stingySelectorPeek;
+  /**
+   * Wave 41 (iso-w41-03): per-compilation immutable hot-edge condy
+   * flag (default from {@link #condyCrossModuleEnabled()}). When {@code
+   * false} every settled-immutable load emits the exact legacy path
+   * (bit-for-bit identical classfiles); when {@code true} eligible
+   * cross-module {@code Info} / singleton {@code Con.C0} loads emit
+   * {@code CONSTANT_Dynamic} subject to the per-class caps (see Note
+   * [Hot-Edge CONSTANT_Dynamic Cross-Module Linkage]).
+   */
+  final boolean condyCrossModule;
+  /**
+   * Wave 41 (iso-w41-03): hot-edge condy slots consumed by this
+   * compilation. Deterministic priority is emission order ({@code Con0}
+   * singletons first only insofar as the lowering visits them first);
+   * cold overflow edges spill to the legacy array path, never a
+   * {@code 65,535} pool-overflow failure.
+   */
+  private int hotCondyEmitted;
+  /**
+   * Wave 41 (iso-w41-03) test seam: when non-negative, used as the
+   * current constant-pool size instead of the live builder count, so
+   * tests can simulate a class already near the pool ceiling.
+   */
+  private int poolSizeForTest = -1;
   private final Map<PlanBridge.Selected, Ident> usedCollection = new LinkedHashMap<>();
   private final Set<PlanBridge.Selected> replayedCollection = new LinkedHashSet<>();
   /** The substitution actually emitted (at most one per module). */
@@ -1676,9 +1709,22 @@ final class Codegen {
   }
 
   Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
+      boolean stingySelectorPeek, boolean condyCrossModule) {
+    this(admission, doc, verdicts, null, null, null, null, stingySelectorPeek, condyCrossModule);
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
       WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
       PlanCollectionBridge.Selected collectionSel, FrameBridge.Selected frameSel,
       boolean stingySelectorPeek) {
+    this(admission, doc, verdicts, workerSub, planSel, collectionSel, frameSel,
+        stingySelectorPeek, condyCrossModuleEnabled());
+  }
+
+  Codegen(Admission admission, Doc doc, Map<String, Verdict> verdicts,
+      WorkerBridge.Sub workerSub, PlanBridge.Selected planSel,
+      PlanCollectionBridge.Selected collectionSel, FrameBridge.Selected frameSel,
+      boolean stingySelectorPeek, boolean condyCrossModule) {
     // F1: shared SrcLoc file strings are never normalized in place. The
     // rewrite below replaces shared file positions with dedicated
     // synthetic bindings (originals untouched) and is a no-op when every
@@ -1697,6 +1743,7 @@ final class Codegen {
     this.collectionSel = collectionSel;
     this.frameSel = frameSel;
     this.stingySelectorPeek = stingySelectorPeek;
+    this.condyCrossModule = condyCrossModule;
     // Wave 26B: outline cold/heavy switch arms of mega-cases into fresh
     // module-local functions (compact dispatch, one method per arm). Runs
     // before entry labels/purity/emission so every pass sees the lifted
@@ -5251,6 +5298,101 @@ final class Codegen {
 
   static boolean stingySelectorPeekEnabled() {
     return Boolean.parseBoolean(System.getProperty(STINGY_SELECTOR_PEEK_PROPERTY, "false"));
+  }
+
+  /**
+   * Wave 41 (iso-w41-03) hot-edge condy gate: {@code
+   * -Dghcjvm.codegen.condyCrossModule} (the JVM-property spelling of the
+   * user-facing {@code -fcondy-cross-module} flag; default {@code false}
+   * until the A/B proves it out; per-compilation immutable {@link
+   * #condyCrossModule} field, never a mutable static). Generated code
+   * never names this property (same discipline as {@link
+   * #stingySelectorPeekEnabled}).
+   *
+   * <p>See Note [Hot-Edge CONSTANT_Dynamic Cross-Module Linkage].
+   */
+  static final String CONDY_CROSS_MODULE_PROPERTY = "ghcjvm.codegen.condyCrossModule";
+
+  static boolean condyCrossModuleEnabled() {
+    return Boolean.parseBoolean(System.getProperty(CONDY_CROSS_MODULE_PROPERTY, "false"));
+  }
+
+  /*
+   * Note [Hot-Edge CONSTANT_Dynamic Cross-Module Linkage]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Wave 41 iso-w41-03: for hot cross-module settled-immutable loads
+   * (cross-module constructor `Info` descriptors and cross-module
+   * nullary `Con.C0` singletons such as `True`/`False`/`[]`/`Nothing`/
+   * `()`), emit `ldc` of a `CONSTANT_Dynamic` entry backed by the
+   * RTS-owned `LinkerCondyBootstrap.bootstrap` with the existing
+   * `(unit, module, symbol)` 3-`String` static args (exactly the Wave 22B
+   * shape), so C2/Graal fold the resolved reference as a compile-time
+   * constant. This is STRICTLY SEPARATE from `--eval-cas`
+   * (`CasLinkBootstrap` 1-int `depSlot` weak hidden classes, ADR 0031):
+   * AOT/JAR classes never publish into `LinkerCondyBootstrap` from CAS
+   * paths and CAS classes never land in `LinkerCondyBootstrap.INFOS` /
+   * `VALUES`, so hidden-class Metaspace unloading stays intact.
+   *
+   * Every hot-condy emission is gated on BOTH
+   * `hotCondyEmitted < MAX_HOT_CONDY_SLOTS (256)` AND the live
+   * constant-pool size `< ClassLimits.POOL_SAFE (60_000)`; once either
+   * cap is reached the site falls back seamlessly to the existing
+   * `infos[]`/`cons[]`/`statics[]` array load, so `veritas`-scale
+   * 43k-edge modules never approach the 65,535 constant-pool limit.
+   * Canonical reference identity (`==`) for singletons holds because
+   * resolution goes through the defining module's canonical singleton
+   * symbol (never an anonymous `Con.of0`), the exact object the
+   * linker's array path publishes.
+   *
+   * When `condyCrossModule` is `false` the gate short-circuits before
+   * touching the pool, so classfiles are bit-for-bit identical to the
+   * legacy emission (0 overhead). See Note [Hot-Edge CONSTANT_Dynamic
+   * Cross-Module Linkage] in `LinkerCondyBootstrap`.
+   */
+
+  /**
+   * Wave 41 (iso-w41-03): per-class hot-condy slot cap (PRD section 3,
+   * `M-02`). Deterministic: the first 256 eligible edges in emission
+   * order win; the rest keep the array path.
+   */
+  static final int MAX_HOT_CONDY_SLOTS = 256;
+
+  /**
+   * Wave 41 (iso-w41-03): whether one more hot-edge condy may be
+   * emitted at this site. Eligibility (cross-module edge, checked by
+   * the caller) AND both caps must hold; otherwise the caller keeps
+   * the legacy array load. Fail-closed, never a pool-overflow failure.
+   */
+  private boolean hotCondyAvailable(CodeBuilder cb) {
+    if (!condyCrossModule || hotCondyEmitted >= MAX_HOT_CONDY_SLOTS) {
+      return false;
+    }
+    int pool = poolSizeForTest >= 0 ? poolSizeForTest : cb.constantPool().size();
+    return pool < ClassLimits.POOL_SAFE;
+  }
+
+  /** Wave 41 (iso-w41-03): consume one hot-condy slot after emitting. */
+  private void noteHotCondyEmitted() {
+    hotCondyEmitted++;
+  }
+
+  /** Wave 41 (iso-w41-03): hot-condy slots consumed (test seam). */
+  int hotCondyEmitted() {
+    return hotCondyEmitted;
+  }
+
+  /** Wave 41 (iso-w41-03): simulate the live pool size (test seam). */
+  void notePoolSizeForTest(int poolSize) {
+    poolSizeForTest = poolSize;
+  }
+
+  /**
+   * Wave 41 (iso-w41-03): hot-edge eligibility is cross-module edges
+   * only (PRD section 3). Local edges keep the array path: the field
+   * is already on `this` and C2 folds the `aaload` chain locally.
+   */
+  private boolean isHotCondyEdge(String unit, String module) {
+    return !unit.equals(doc.unit()) || !module.equals(doc.module());
   }
 
   /*
@@ -24937,17 +25079,28 @@ final class Codegen {
       // exception). Even with linkerCondy on, CAF loads stay on the array
       // path unless cafBootstrap is on.
       arrayStaticLoad(index, m.cb);
-    } else if (kind.equals("constructor") && (LinkerCondyBootstrap.isEnabled()
-        || (closedWorldEnabled() && admissionCovers(id.unit(), id.module())))) {
-      m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
-          BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
-    } else if (kind.equals("binding") && (LinkerCondyBootstrap.isEnabled()
-        || (closedWorldEnabled() && admissionCovers(id.unit(), id.module())))
-        && doc.constructors().containsKey(key)) {
-      // Manifest non-CAF statics with a constructor descriptor share the
-      // settled-immutable condy path (same object the array path delivers).
-      m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
-          BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
+    } else if (kind.equals("constructor")
+        || (kind.equals("binding") && doc.constructors().containsKey(key))) {
+      // Settled-immutable `Con` loads: constructor singletons by kind, and
+      // manifest non-CAF statics with a constructor descriptor (same object
+      // the array path delivers). The constructor leg above already threw
+      // when its descriptor is missing, so branch selection is unchanged.
+      // Wave 41 (iso-w41-03): the hot-edge condy for cross-module `Con.C0`
+      // singletons. When the flag is false `hot` is always false and this
+      // is exactly the legacy condition (bit-for-bit identical classfiles).
+      boolean legacy = LinkerCondyBootstrap.isEnabled()
+          || (closedWorldEnabled() && admissionCovers(id.unit(), id.module()));
+      boolean hot =
+          !legacy && isHotCondyEdge(id.unit(), id.module()) && hotCondyAvailable(m.cb);
+      if (legacy || hot) {
+        if (hot) {
+          noteHotCondyEmitted();
+        }
+        m.cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
+            BSM_LINKER_CONDY, "con", CD_CON, id.unit(), id.module(), key));
+      } else {
+        arrayStaticLoad(index, m.cb);
+      }
     } else {
       arrayStaticLoad(index, m.cb);
     }
@@ -29852,8 +30005,17 @@ final class Codegen {
       int index = statics.computeIfAbsent(conId.key(), x -> statics.size());
       staticKinds.put(conId.key(), "constructor");
       CodeBuilder cb = m.cb;
-      if (LinkerCondyBootstrap.isEnabled()
-          || (closedWorldEnabled() && admissionCovers(conId.unit(), conId.module()))) {
+      boolean legacy = LinkerCondyBootstrap.isEnabled()
+          || (closedWorldEnabled() && admissionCovers(conId.unit(), conId.module()));
+      // Wave 41 (iso-w41-03): hot-edge condy for cross-module `Con.C0`
+      // singletons. When the flag is false `hot` is always false and this
+      // is exactly the legacy condition (bit-for-bit identical classfiles).
+      boolean hot =
+          !legacy && isHotCondyEdge(conId.unit(), conId.module()) && hotCondyAvailable(cb);
+      if (legacy || hot) {
+        if (hot) {
+          noteHotCondyEmitted();
+        }
         cb.ldc(java.lang.constant.DynamicConstantDesc.ofNamed(
             BSM_LINKER_CONDY, "con", CD_CON, conId.unit(), conId.module(), conId.key()));
       } else {

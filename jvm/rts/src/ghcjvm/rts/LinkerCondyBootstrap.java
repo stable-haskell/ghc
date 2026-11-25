@@ -41,6 +41,37 @@ import java.util.concurrent.ConcurrentHashMap;
  * still emit zero {@code <clinit>}. The on-disk {@code .class} bytes stay
  * 100% immutable (no load-time rewrite), preserving JDK 25 Leyden
  * {@code -XX:AOTCache} hit rate.
+ *
+ * <p>Wave 41 (iso-w41-03) hot-edge {@code CONSTANT_Dynamic} cross-module
+ * linkage (See Note [Hot-Edge CONSTANT_Dynamic Cross-Module Linkage]):
+ * the compiler's per-compilation {@code -fcondy-cross-module} flag selects
+ * hot cross-module {@code Info} / singleton {@code Con.C0} loads for this
+ * exact bootstrap (3-{@code String} {@code (unit, module, symbol)} static
+ * args, allowlisted value types only), strictly separate from {@code
+ * CasLinkBootstrap} (1-int {@code depSlot}, ADR 0031): AOT/JAR classes
+ * never flow through CAS hidden-class paths and CAS classes never land
+ * in {@link #VALUES} / {@link #INFOS}. Unknown triples, wrong value
+ * types, and missing entries refuse fail-closed with {@code
+ * BootstrapMethodError}; callers fall back to the array path (never a
+ * silent wrong symbol).
+ */
+
+/*
+ * Note [Hot-Edge CONSTANT_Dynamic Cross-Module Linkage]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Wave 41 iso-w41-03: hot cross-module settled-immutable loads resolve
+ * through this bootstrap with the existing Wave 22B shape (3-`String`
+ * `(unit, module, symbol)` static args, value type `Object`/`Con`/`Info`
+ * only). Strict AOT/JAR vs `--eval-cas` separation: `CasLinkBootstrap`
+ * (1-int `depSlot`, hidden-class `classData`) is never consulted here
+ * and this table never serves CAS classes, so weak hidden-class
+ * Metaspace unloading stays intact. Canonical singleton identity (`==`)
+ * holds because callers name the defining module's canonical singleton
+ * symbol. Unknown triples and type mismatches throw
+ * `BootstrapMethodError` (fail-closed); the compiler falls back to the
+ * array load, capped per class at 256 hot condy slots and a 60,000 pool
+ * ceiling. See Note [Hot-Edge CONSTANT_Dynamic Cross-Module Linkage] in
+ * `Codegen`.
  */
 public final class LinkerCondyBootstrap {
   /** Bootstrap method names the loader allowlists (ADR 0012 §1a). */
