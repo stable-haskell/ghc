@@ -39,6 +39,7 @@ module DeclSccToMstg
   , SccWork (..)
   , LowerError (..)
   , compileDeclUnit
+  , compileModules
   , renderLowerError
   , sccHsem
   , sccHmstg
@@ -359,55 +360,64 @@ compileDeclUnit _jobs files = do
   parsed <- parseUnitParallel files
   case sequence parsed of
     Left err -> return (Left ("parse: " ++ peFile err ++ ": " ++ peMsg err))
-    Right mods -> case resolveUnit mods of
-      Left errs ->
-        return (Left ("resolve: " ++ intercalate "; " (map renderResErr errs)))
-      Right ru -> case buildTcEnv ru of
+    Right mods -> return (compileModules mods)
+
+-- | Compile already-parsed modules end to end: resolve, typecheck
+-- in cut-point wave order, lower every full-graph SCC, lint the
+-- assembled module. This is the 'GHC.Parser' entry point: feed it
+-- modules extracted by 'GhcParserExtractor' to compile real Haskell
+-- 2010 \/ GHC2021 multi-file units with zero @.hs-boot@ files.
+-- Occurrence names must be unit-unique.
+compileModules :: [Module] -> Either String DeclUnit
+compileModules mods = case resolveUnit mods of
+  Left errs ->
+    Left ("resolve: " ++ intercalate "; " (map renderResErr errs))
+  Right ru -> case buildTcEnv ru of
+    Left tcErr ->
+      Left ("tc-env: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr)
+    Right env ->
+      let fullGraph = valueGraphFull ru
+          cutGraph = valueGraphCut ru
+          fullSccs = sccsOf fullGraph
+          layers = sccLayers cutGraph
+          fullDepth = condensationDepth fullGraph
+          cutDepth = typecheckDepth ru
+      in case runCutWaves env ru (concat layers) of
         Left tcErr ->
-          return (Left ("tc-env: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr))
-        Right env -> do
-          let fullGraph = valueGraphFull ru
-              cutGraph = valueGraphCut ru
-              fullSccs = sccsOf fullGraph
-              layers = sccLayers cutGraph
-              fullDepth = condensationDepth fullGraph
-              cutDepth = typecheckDepth ru
-          case runCutWaves env ru (concat layers) of
-            Left tcErr ->
-              return (Left ("typecheck: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr))
-            Right schemes -> case checkInstanceMethods env schemes of
-              Left tcErr ->
-                return (Left ("instance: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr))
-              Right _ -> case lowerUnit ru schemes fullSccs of
-                Left lerr -> return (Left ("lower: " ++ renderLowerError lerr))
-                Right (sccWorks, cons, tycons) -> do
-                  let mm = MstgModule
-                        { mstgUnit = unitTag
-                        , mstgName = "Unit"
-                        , mstgTarget = "declscc-mstg-3.0"
-                        , mstgJstgVersion = mstgVersion
-                        , mstgHeader = []
-                        , mstgAdvisory = []
-                        , mstgDataCons = cons
-                        , mstgTyCons = tycons
-                        , mstgExternals = []
-                        , mstgItems = [MBindGroup (length (swMembers w) > 1) (swBinds w) | w <- sccWorks]
-                        }
-                  case lintModule mm of
-                    Left errs ->
-                      return (Left ("lint: " ++ intercalate "; " (take 5 (map show errs))))
-                    Right _ -> return (Right DeclUnit
-                      { duModules = mods
-                      , duResolved = ru
-                      , duFullSccs = fullSccs
-                      , duCutDepth = cutDepth
-                      , duFullDepth = fullDepth
-                      , duTypeSccCount = length (sccsOf (either (const Map.empty) id (typeSccGraph ru)))
-                      , duValueSccCount = length fullSccs
-                      , duSchemes = schemes
-                      , duSccWork = sccWorks
-                      , duModule = mm
-                      })
+          Left ("typecheck: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr)
+        Right schemes -> case checkInstanceMethods env schemes of
+          Left tcErr ->
+            Left ("instance: " ++ show (tcDecl tcErr) ++ ": " ++ tcMsg tcErr)
+          Right _ -> case lowerUnit ru schemes fullSccs of
+            Left lerr -> Left ("lower: " ++ renderLowerError lerr)
+            Right (sccWorks, cons, tycons) ->
+              let mm = MstgModule
+                    { mstgUnit = unitTag
+                    , mstgName = "Unit"
+                    , mstgTarget = "declscc-mstg-3.0"
+                    , mstgJstgVersion = mstgVersion
+                    , mstgHeader = []
+                    , mstgAdvisory = []
+                    , mstgDataCons = cons
+                    , mstgTyCons = tycons
+                    , mstgExternals = []
+                    , mstgItems = [MBindGroup (length (swMembers w) > 1) (swBinds w) | w <- sccWorks]
+                    }
+              in case lintModule mm of
+                Left errs ->
+                  Left ("lint: " ++ intercalate "; " (take 5 (map show errs)))
+                Right _ -> Right DeclUnit
+                  { duModules = mods
+                  , duResolved = ru
+                  , duFullSccs = fullSccs
+                  , duCutDepth = cutDepth
+                  , duFullDepth = fullDepth
+                  , duTypeSccCount = length (sccsOf (either (const Map.empty) id (typeSccGraph ru)))
+                  , duValueSccCount = length fullSccs
+                  , duSchemes = schemes
+                  , duSccWork = sccWorks
+                  , duModule = mm
+                  }
 
 renderResErr :: ResError -> String
 renderResErr e = reMod e ++ ": " ++ reMsg e
