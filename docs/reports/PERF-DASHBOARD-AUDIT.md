@@ -2,14 +2,14 @@
 
 _Periodic anomaly & parity pass over `docs/reports/perf-history.json`: flags anything that sticks out or is off. Advisory: counts never fail ingestion; `--enforce-cadence` and `--fail-on-critical` opt into hard gates._
 
-Audited at 2026-11-25T15:14:18Z (HEAD `ddae5bc5567a56f7cb28901138cefbc1341f4061`). Snapshots: `52` (latest `2026-11-25-post-wave40-darwin4`).
+Audited at 2026-11-25T15:56:45Z (HEAD `bf6838f79aee207555de2fc74fe93aef42bec21c`). Snapshots: `52` (latest `2026-11-25-post-wave40-darwin4`).
 
 ## Cadence
 
 | Probe | Commits | Status |
 | --- | --- | --- |
-| Since snapshot `2026-11-25-post-wave40-darwin4` (`41f279802`) | 44 | `FRESH` |
-| Since last audit (`f8fa6eabb832b2de4ea70b8633af81e2d2de3e40`) | 73 | `FRESH` |
+| Since snapshot `2026-11-25-post-wave40-darwin4` (`41f279802`) | 48 | `FRESH` |
+| Since last audit (`ddae5bc5567a56f7cb28901138cefbc1341f4061`) | 4 | `FRESH` |
 
 Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot, `DUE` = `>= 100`). `--enforce-cadence` exits non-zero when the audit is `DUE`.
 
@@ -22,16 +22,16 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 | `A3` | 26 |
 | `A4` | 0 |
 | `A5` | 63 |
-| `A6` | 130 |
+| `A6` | 13 |
 | `A7` | 0 |
 | `A8` | 3 |
-| Total | 222 |
+| Total | 105 |
 
 | Severity | Findings |
 | --- | --- |
 | `CRITICAL` | 0 |
-| `WARNING` | 222 |
-| `INFO` | 0 |
+| `WARNING` | 102 |
+| `INFO` | 3 |
 
 ## Findings
 
@@ -133,142 +133,28 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 
 ### A6
 
-- [`WARNING`] addr-scan-copy:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] addr-scan-copy:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] addr-scan-copy:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] atomic-primops-cas:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] atomic-primops-cas:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] atomic-primops-cas:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:arith has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:arith has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:arith has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:sentinel-t22671 has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] bignum-arith-show:sentinel-t22671 has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:sentinel-t22671 has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] bignum-arith-show:sentinel-t22671 has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:sentinel-t22671 has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:show has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:show has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bignum-arith-show:show has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:copy has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:copy has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:copy has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:eq has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:eq has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:eq has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:first-diff has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:first-diff has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:first-diff has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:last-diff has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:last-diff has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytearray-compare-copy:last-diff has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytestring-builder-binary:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytestring-builder-binary:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] bytestring-builder-binary:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] carry-overflow:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] carry-overflow:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] carry-overflow:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] clr_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4; last: 1.529x @ 2026-11-24-post-wave39-darwin4
-- [`WARNING`] collatz:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] collatz:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] collatz:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] compile-module-graph:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] compile-module-graph:default has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] compile-module-graph:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] compile-module-graph:default has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] compile-module-graph:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:async has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:async has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:async has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:cancel-O0 has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:cancel-O0 has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:cancel-O0 has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:sync has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:sync has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] exception-catch-unwind:sync has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:callback has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:callback has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:callback has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:foreignptr-finalize has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:foreignptr-finalize has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:foreignptr-finalize has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:safe-downcall has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:safe-downcall has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:safe-downcall has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:unsafe-downcall has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:unsafe-downcall has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] ffi-downcall-upcall:unsafe-downcall has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] fib:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] fib:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] fib:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] higher-order-pap:fusion has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] higher-order-pap:fusion has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] higher-order-pap:fusion has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] higher-order-pap:opaque-pap has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] higher-order-pap:opaque-pap has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] higher-order-pap:opaque-pap has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] integer-divmod:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] integer-divmod:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] integer-divmod:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] json-parse-render:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] json-parse-render:default has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] json-parse-render:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] json-parse-render:default has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] json-parse-render:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] llvm_phaseb_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4; last: 0.382x @ 2026-11-24-post-wave39-darwin4
-- [`WARNING`] mvar-pingpong:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] mvar-pingpong:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] mvar-pingpong:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] nqueens:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] nqueens:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] nqueens:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] rb-tree-map:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] rb-tree-map:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] rb-tree-map:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] self-compile-hello:backend has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] self-compile-hello:backend has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] self-compile-hello:backend has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] self-compile-hello:backend has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] self-compile-hello:backend has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] self-compile-hello:source_composite has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] self-compile-hello:source_composite has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] self-compile-hello:source_composite has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 - [`WARNING`] self-compile-hello:source_composite has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] self-compile-hello:source_composite has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] stm-contended-bank:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] stm-contended-bank:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] stm-contended-bank:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tail-sum:int64 has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tail-sum:int64 has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tail-sum:int64 has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tail-sum:integer-tail has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tail-sum:integer-tail has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tail-sum:integer-tail has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tak:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tak:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] tak:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thread-enumerate:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thread-enumerate:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thread-enumerate:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thread-ring:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thread-ring:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thread-ring:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thunk-sieve:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thunk-sieve:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] thunk-sieve:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] wasmgc_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4; last: 0.154x @ 2026-11-24-post-wave39-darwin4
-- [`WARNING`] word-bitops:direct has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] word-bitops:direct has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] word-bitops:direct has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] word-bitops:wrapper has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] word-bitops:wrapper has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
-- [`WARNING`] word-bitops:wrapper has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4
 
 ### A8
 
 - [`WARNING`] A8: ab_experiment iso-02b-immediate-return-cont (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: jstg-opt, codegen; last_eval_commit 5fa39064d); re-run the paired ABBA via scripts/run_ab_reeval.py
 - [`WARNING`] A8: ab_experiment iso-06-tmc (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: jstg-opt, mstg-opt-general; last_eval_commit 2592a5cad); re-run the paired ABBA via scripts/run_ab_reeval.py
 - [`WARNING`] A8: ab_experiment iso-07c-generational-zgc (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: fusion-scalar-boxing-strip, codegen; last_eval_commit d53e080c0); re-run the paired ABBA via scripts/run_ab_reeval.py
+
+### A6
+
+- [`INFO`] clr_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated
+- [`INFO`] llvm_phaseb_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated
+- [`INFO`] wasmgc_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated
 
 ## Method
 
@@ -278,5 +164,5 @@ Cadence gate: `100` commits (`FRESH` = `< 100` commits since last audit/snapshot
 - `A4` flags GraalVM / Temurin warm divergence `> 1.75x` / `< 0.55x` (`WARNING` at `>= 2.0x` / `<= 0.5x`, else `INFO`).
 - `A5` flags wave-over-wave jumps vs the previous snapshot (`>= +25%` regression `WARNING`; `<= -50%` drop `INFO`).
 - `A6` flags missing warm ratios on active backends and NoFib speed slots that are `null` on the latest snapshot but populated on an earlier one (with the last-seen value).
-- `A7` flags unquarantined hand-emitted kernel ratios (`INV-TEST-004` `CRITICAL`): canonical head-to-head cells or backend summaries carrying synthetic-corpus fingerprints (`*LiveWasiEmitter*`, `*LiveKernels*`, `*ExpandedCorpus*`, `*LiveBenchCorpus*`) without a matching `synthetic_kernel_archive` quarantine entry.
+- `A7` flags unprovenanced non-JVM head-to-head data (`INV-TEST-004` `CRITICAL`): live CLR/R2R/NativeAOT/LLVM/WasmGC cells, backend summaries, or NoFib scaling rows across EVERY snapshot — and every rendered head-to-head line in `PERF-DASHBOARD.md` — without canonical-hs-pipeline `accept` provenance. Quarantined (`synthetic_kernel_archive`) or canonically provenanced data is clean.
 - `A8` flags `ab_experiments[]` entries whose watched CompilerEpoch components advanced past their recorded `compiler_epoch` (`stale-needs-reeval`, `WARNING`; re-run via `scripts/run_ab_reeval.py`), plus entries with malformed additive epoch metadata (hard refusal lives in `perf_dashboard` load/ingest).

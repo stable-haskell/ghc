@@ -3,23 +3,24 @@
     "by_detector": {
       "A3": 26,
       "A5": 63,
-      "A6": 130,
+      "A6": 13,
       "A8": 3
     },
     "by_severity": {
-      "WARNING": 222
+      "INFO": 3,
+      "WARNING": 102
     },
-    "total": 222
+    "total": 105
   },
-  "audited_at_utc": "2026-11-25T15:14:18Z",
-  "audited_head_commit": "ddae5bc5567a56f7cb28901138cefbc1341f4061",
+  "audited_at_utc": "2026-11-25T15:56:45Z",
+  "audited_head_commit": "bf6838f79aee207555de2fc74fe93aef42bec21c",
   "cadence": {
     "audit_status": "FRESH",
-    "audited_head_commit": "f8fa6eabb832b2de4ea70b8633af81e2d2de3e40",
+    "audited_head_commit": "ddae5bc5567a56f7cb28901138cefbc1341f4061",
     "cadence_commits": 100,
-    "commits_since_audit": 73,
-    "commits_since_snapshot": 44,
-    "head_commit": "ddae5bc5567a56f7cb28901138cefbc1341f4061",
+    "commits_since_audit": 4,
+    "commits_since_snapshot": 48,
+    "head_commit": "bf6838f79aee207555de2fc74fe93aef42bec21c",
     "latest_snapshot_commit": "41f279802",
     "latest_snapshot_id": "2026-11-25-post-wave40-darwin4",
     "snapshot_status": "FRESH"
@@ -1055,87 +1056,10 @@
       "severity": "WARNING"
     },
     {
-      "backend": "clr_net10",
-      "cell": "addr-scan-copy:default",
-      "detector": "A6",
-      "message": "addr-scan-copy:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "addr-scan-copy:default",
-      "detector": "A6",
-      "message": "addr-scan-copy:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "addr-scan-copy:default",
-      "detector": "A6",
-      "message": "addr-scan-copy:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "atomic-primops-cas:default",
-      "detector": "A6",
-      "message": "atomic-primops-cas:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "atomic-primops-cas:default",
-      "detector": "A6",
-      "message": "atomic-primops-cas:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "atomic-primops-cas:default",
-      "detector": "A6",
-      "message": "atomic-primops-cas:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bignum-arith-show:arith",
-      "detector": "A6",
-      "message": "bignum-arith-show:arith has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bignum-arith-show:arith",
-      "detector": "A6",
-      "message": "bignum-arith-show:arith has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bignum-arith-show:arith",
-      "detector": "A6",
-      "message": "bignum-arith-show:arith has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bignum-arith-show:sentinel-t22671",
-      "detector": "A6",
-      "message": "bignum-arith-show:sentinel-t22671 has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
       "backend": "graalvm",
       "cell": "bignum-arith-show:sentinel-t22671",
       "detector": "A6",
       "message": "bignum-arith-show:sentinel-t22671 has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bignum-arith-show:sentinel-t22671",
-      "detector": "A6",
-      "message": "bignum-arith-show:sentinel-t22671 has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
       "severity": "WARNING"
     },
     {
@@ -1146,207 +1070,10 @@
       "severity": "WARNING"
     },
     {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bignum-arith-show:sentinel-t22671",
-      "detector": "A6",
-      "message": "bignum-arith-show:sentinel-t22671 has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bignum-arith-show:show",
-      "detector": "A6",
-      "message": "bignum-arith-show:show has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bignum-arith-show:show",
-      "detector": "A6",
-      "message": "bignum-arith-show:show has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bignum-arith-show:show",
-      "detector": "A6",
-      "message": "bignum-arith-show:show has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:copy",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:copy has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:copy",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:copy has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytearray-compare-copy:copy",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:copy has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:eq",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:eq has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:eq",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:eq has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytearray-compare-copy:eq",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:eq has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:first-diff",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:first-diff has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:first-diff",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:first-diff has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytearray-compare-copy:first-diff",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:first-diff has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytearray-compare-copy:last-diff",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:last-diff has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytearray-compare-copy:last-diff",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:last-diff has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytearray-compare-copy:last-diff",
-      "detector": "A6",
-      "message": "bytearray-compare-copy:last-diff has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "bytestring-builder-binary:default",
-      "detector": "A6",
-      "message": "bytestring-builder-binary:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "bytestring-builder-binary:default",
-      "detector": "A6",
-      "message": "bytestring-builder-binary:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "bytestring-builder-binary:default",
-      "detector": "A6",
-      "message": "bytestring-builder-binary:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "carry-overflow:default",
-      "detector": "A6",
-      "message": "carry-overflow:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "carry-overflow:default",
-      "detector": "A6",
-      "message": "carry-overflow:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "carry-overflow:default",
-      "detector": "A6",
-      "message": "carry-overflow:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "detector": "A6",
-      "last_geomean_ratio": 1.528607980663138,
-      "last_snapshot_id": "2026-11-24-post-wave39-darwin4",
-      "message": "clr_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4; last: 1.529x @ 2026-11-24-post-wave39-darwin4",
-      "severity": "WARNING",
-      "slot": "clr_nofib_summary"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "collatz:default",
-      "detector": "A6",
-      "message": "collatz:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "collatz:default",
-      "detector": "A6",
-      "message": "collatz:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "collatz:default",
-      "detector": "A6",
-      "message": "collatz:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "compile-module-graph:default",
-      "detector": "A6",
-      "message": "compile-module-graph:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
       "backend": "graalvm",
       "cell": "compile-module-graph:default",
       "detector": "A6",
       "message": "compile-module-graph:default has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "compile-module-graph:default",
-      "detector": "A6",
-      "message": "compile-module-graph:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
       "severity": "WARNING"
     },
     {
@@ -1357,262 +1084,10 @@
       "severity": "WARNING"
     },
     {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "compile-module-graph:default",
-      "detector": "A6",
-      "message": "compile-module-graph:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "exception-catch-unwind:async",
-      "detector": "A6",
-      "message": "exception-catch-unwind:async has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "exception-catch-unwind:async",
-      "detector": "A6",
-      "message": "exception-catch-unwind:async has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "exception-catch-unwind:async",
-      "detector": "A6",
-      "message": "exception-catch-unwind:async has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "exception-catch-unwind:cancel-O0",
-      "detector": "A6",
-      "message": "exception-catch-unwind:cancel-O0 has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "exception-catch-unwind:cancel-O0",
-      "detector": "A6",
-      "message": "exception-catch-unwind:cancel-O0 has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "exception-catch-unwind:cancel-O0",
-      "detector": "A6",
-      "message": "exception-catch-unwind:cancel-O0 has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "exception-catch-unwind:sync",
-      "detector": "A6",
-      "message": "exception-catch-unwind:sync has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "exception-catch-unwind:sync",
-      "detector": "A6",
-      "message": "exception-catch-unwind:sync has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "exception-catch-unwind:sync",
-      "detector": "A6",
-      "message": "exception-catch-unwind:sync has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "ffi-downcall-upcall:callback",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:callback has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:callback",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:callback has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "ffi-downcall-upcall:callback",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:callback has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "ffi-downcall-upcall:foreignptr-finalize",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:foreignptr-finalize has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:foreignptr-finalize",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:foreignptr-finalize has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "ffi-downcall-upcall:foreignptr-finalize",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:foreignptr-finalize has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "ffi-downcall-upcall:safe-downcall",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:safe-downcall has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:safe-downcall",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:safe-downcall has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "ffi-downcall-upcall:safe-downcall",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:safe-downcall has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "ffi-downcall-upcall:unsafe-downcall",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:unsafe-downcall has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "ffi-downcall-upcall:unsafe-downcall",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:unsafe-downcall has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "ffi-downcall-upcall:unsafe-downcall",
-      "detector": "A6",
-      "message": "ffi-downcall-upcall:unsafe-downcall has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "fib:default",
-      "detector": "A6",
-      "message": "fib:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "fib:default",
-      "detector": "A6",
-      "message": "fib:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "fib:default",
-      "detector": "A6",
-      "message": "fib:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "higher-order-pap:fusion",
-      "detector": "A6",
-      "message": "higher-order-pap:fusion has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "higher-order-pap:fusion",
-      "detector": "A6",
-      "message": "higher-order-pap:fusion has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "higher-order-pap:fusion",
-      "detector": "A6",
-      "message": "higher-order-pap:fusion has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "higher-order-pap:opaque-pap",
-      "detector": "A6",
-      "message": "higher-order-pap:opaque-pap has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "higher-order-pap:opaque-pap",
-      "detector": "A6",
-      "message": "higher-order-pap:opaque-pap has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "higher-order-pap:opaque-pap",
-      "detector": "A6",
-      "message": "higher-order-pap:opaque-pap has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "integer-divmod:default",
-      "detector": "A6",
-      "message": "integer-divmod:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "integer-divmod:default",
-      "detector": "A6",
-      "message": "integer-divmod:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "integer-divmod:default",
-      "detector": "A6",
-      "message": "integer-divmod:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "json-parse-render:default",
-      "detector": "A6",
-      "message": "json-parse-render:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
       "backend": "graalvm",
       "cell": "json-parse-render:default",
       "detector": "A6",
       "message": "json-parse-render:default has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "json-parse-render:default",
-      "detector": "A6",
-      "message": "json-parse-render:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
       "severity": "WARNING"
     },
     {
@@ -1623,102 +1098,10 @@
       "severity": "WARNING"
     },
     {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "json-parse-render:default",
-      "detector": "A6",
-      "message": "json-parse-render:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "detector": "A6",
-      "last_geomean_ratio": 0.3823369576207938,
-      "last_snapshot_id": "2026-11-24-post-wave39-darwin4",
-      "message": "llvm_phaseb_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4; last: 0.382x @ 2026-11-24-post-wave39-darwin4",
-      "severity": "WARNING",
-      "slot": "llvm_phaseb_nofib_summary"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "mvar-pingpong:default",
-      "detector": "A6",
-      "message": "mvar-pingpong:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "mvar-pingpong:default",
-      "detector": "A6",
-      "message": "mvar-pingpong:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "mvar-pingpong:default",
-      "detector": "A6",
-      "message": "mvar-pingpong:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "nqueens:default",
-      "detector": "A6",
-      "message": "nqueens:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "nqueens:default",
-      "detector": "A6",
-      "message": "nqueens:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "nqueens:default",
-      "detector": "A6",
-      "message": "nqueens:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "rb-tree-map:default",
-      "detector": "A6",
-      "message": "rb-tree-map:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "rb-tree-map:default",
-      "detector": "A6",
-      "message": "rb-tree-map:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "rb-tree-map:default",
-      "detector": "A6",
-      "message": "rb-tree-map:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "self-compile-hello:backend",
-      "detector": "A6",
-      "message": "self-compile-hello:backend has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
       "backend": "graalvm",
       "cell": "self-compile-hello:backend",
       "detector": "A6",
       "message": "self-compile-hello:backend has no graalvm warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "self-compile-hello:backend",
-      "detector": "A6",
-      "message": "self-compile-hello:backend has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
       "severity": "WARNING"
     },
     {
@@ -1729,20 +1112,6 @@
       "severity": "WARNING"
     },
     {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "self-compile-hello:backend",
-      "detector": "A6",
-      "message": "self-compile-hello:backend has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "self-compile-hello:source_composite",
-      "detector": "A6",
-      "message": "self-compile-hello:source_composite has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
       "backend": "graalvm",
       "cell": "self-compile-hello:source_composite",
       "detector": "A6",
@@ -1750,221 +1119,10 @@
       "severity": "WARNING"
     },
     {
-      "backend": "llvm_phaseb",
-      "cell": "self-compile-hello:source_composite",
-      "detector": "A6",
-      "message": "self-compile-hello:source_composite has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
       "backend": "temurin",
       "cell": "self-compile-hello:source_composite",
       "detector": "A6",
       "message": "self-compile-hello:source_composite has no temurin warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "self-compile-hello:source_composite",
-      "detector": "A6",
-      "message": "self-compile-hello:source_composite has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "stm-contended-bank:default",
-      "detector": "A6",
-      "message": "stm-contended-bank:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "stm-contended-bank:default",
-      "detector": "A6",
-      "message": "stm-contended-bank:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "stm-contended-bank:default",
-      "detector": "A6",
-      "message": "stm-contended-bank:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "tail-sum:int64",
-      "detector": "A6",
-      "message": "tail-sum:int64 has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tail-sum:int64",
-      "detector": "A6",
-      "message": "tail-sum:int64 has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "tail-sum:int64",
-      "detector": "A6",
-      "message": "tail-sum:int64 has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "tail-sum:integer-tail",
-      "detector": "A6",
-      "message": "tail-sum:integer-tail has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tail-sum:integer-tail",
-      "detector": "A6",
-      "message": "tail-sum:integer-tail has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "tail-sum:integer-tail",
-      "detector": "A6",
-      "message": "tail-sum:integer-tail has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "tak:default",
-      "detector": "A6",
-      "message": "tak:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "tak:default",
-      "detector": "A6",
-      "message": "tak:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "tak:default",
-      "detector": "A6",
-      "message": "tak:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "thread-enumerate:default",
-      "detector": "A6",
-      "message": "thread-enumerate:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "thread-enumerate:default",
-      "detector": "A6",
-      "message": "thread-enumerate:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "thread-enumerate:default",
-      "detector": "A6",
-      "message": "thread-enumerate:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "thread-ring:default",
-      "detector": "A6",
-      "message": "thread-ring:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "thread-ring:default",
-      "detector": "A6",
-      "message": "thread-ring:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "thread-ring:default",
-      "detector": "A6",
-      "message": "thread-ring:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "thunk-sieve:default",
-      "detector": "A6",
-      "message": "thunk-sieve:default has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "thunk-sieve:default",
-      "detector": "A6",
-      "message": "thunk-sieve:default has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "thunk-sieve:default",
-      "detector": "A6",
-      "message": "thunk-sieve:default has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "detector": "A6",
-      "last_geomean_ratio": 0.15420696284175417,
-      "last_snapshot_id": "2026-11-24-post-wave39-darwin4",
-      "message": "wasmgc_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4; last: 0.154x @ 2026-11-24-post-wave39-darwin4",
-      "severity": "WARNING",
-      "slot": "wasmgc_nofib_summary"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "word-bitops:direct",
-      "detector": "A6",
-      "message": "word-bitops:direct has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "word-bitops:direct",
-      "detector": "A6",
-      "message": "word-bitops:direct has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "word-bitops:direct",
-      "detector": "A6",
-      "message": "word-bitops:direct has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "clr_net10",
-      "cell": "word-bitops:wrapper",
-      "detector": "A6",
-      "message": "word-bitops:wrapper has no clr_net10 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "llvm_phaseb",
-      "cell": "word-bitops:wrapper",
-      "detector": "A6",
-      "message": "word-bitops:wrapper has no llvm_phaseb warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
-      "severity": "WARNING"
-    },
-    {
-      "backend": "wasmgc_wasmtime47",
-      "cell": "word-bitops:wrapper",
-      "detector": "A6",
-      "message": "word-bitops:wrapper has no wasmgc_wasmtime47 warm ratio on latest snapshot 2026-11-25-post-wave40-darwin4",
       "severity": "WARNING"
     },
     {
@@ -1984,6 +1142,24 @@
       "detector": "A8",
       "message": "A8: ab_experiment iso-07c-generational-zgc (verdict opt-in) is stale-needs-reeval: watched epoch component(s) advanced past its compiler_epoch (triggers: fusion-scalar-boxing-strip, codegen; last_eval_commit d53e080c0); re-run the paired ABBA via scripts/run_ab_reeval.py",
       "severity": "WARNING"
+    },
+    {
+      "detector": "A6",
+      "message": "clr_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated",
+      "severity": "INFO",
+      "slot": "clr_nofib_summary"
+    },
+    {
+      "detector": "A6",
+      "message": "llvm_phaseb_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated",
+      "severity": "INFO",
+      "slot": "llvm_phaseb_nofib_summary"
+    },
+    {
+      "detector": "A6",
+      "message": "wasmgc_nofib_summary is null on latest snapshot 2026-11-25-post-wave40-darwin4 and was never populated",
+      "severity": "INFO",
+      "slot": "wasmgc_nofib_summary"
     }
   ],
   "latest_snapshot_id": "2026-11-25-post-wave40-darwin4",

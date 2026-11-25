@@ -4836,15 +4836,8 @@ def render_markdown(history: dict) -> str:
     strat_md = render_nofib_stratified_markdown(snapshots)
     if strat_md:
         out += [strat_md, ""]
-    if (
-        DEFAULT_SCALING_JSON.exists()
-        and snapshots
-        and any(
-            s.get("clr_nofib_summary") or s.get("wasmgc_nofib_summary")
-            for s in snapshots
-        )
-    ):
-        scaling_md = render_nofib_scaling_md(
+    if DEFAULT_SCALING_JSON.exists() and scaling_section_wanted(snapshots):
+        scaling_md = render_nofib_scaling_gated_md(
             snapshots[-1], load_nofib_scaling_data(DEFAULT_SCALING_JSON)
         )
         if scaling_md:
@@ -7841,8 +7834,25 @@ _MULTIBACKEND_TREND_SERIES: tuple[tuple[str, str, str, bool], ...] = (
 )
 
 
+def _trend_series_backend(summary_key: str) -> str | None:
+    """Non-JVM backend owning a trend series key, else None."""
+    for backend in NON_JVM_PROVENANCE_BACKENDS:
+        if summary_key in (f"{backend}_warm", f"{backend}_cold"):
+            return backend
+    return None
+
+
 def _multibackend_series_value(snapshot: dict, summary_key: str) -> float | None:
-    """Warm/cold geomean for a trend series key (None when unresolved)."""
+    """Warm/cold geomean for a trend series key (None when unresolved).
+
+    Non-JVM series resolve only with canonical ``accept`` provenance
+    (INV-TEST-004): unprovenanced synthetic geomeans never reach trend
+    lines, tooltips, or legend swatches.
+    """
+    backend = _trend_series_backend(summary_key)
+    if (backend is not None and isinstance(snapshot, dict)
+            and not backend_has_canonical_accept(snapshot, backend)):
+        return None
     if summary_key == "suite_warm":
         value = (snapshot.get("suite_summary") or {}).get("geomean_warm_ratio")
     elif summary_key == "suite_cold":
@@ -7858,7 +7868,15 @@ def _multibackend_series_value(snapshot: dict, summary_key: str) -> float | None
 
 
 def _multibackend_series_cells(snapshot: dict, summary_key: str) -> str:
-    """``resolved/total`` benchmark count for a trend series tooltip."""
+    """``resolved/total`` benchmark count for a trend series tooltip.
+
+    Non-JVM series report ``"n/a"`` without canonical ``accept``
+    provenance (INV-TEST-004).
+    """
+    backend = _trend_series_backend(summary_key)
+    if (backend is not None and isinstance(snapshot, dict)
+            and not backend_has_canonical_accept(snapshot, backend)):
+        return "n/a"
     if summary_key == "suite_warm":
         summary = snapshot.get("suite_summary") or {}
         resolved = summary.get("paired_cells")
@@ -8106,16 +8124,22 @@ def render_quarantine_archive_html(history: dict) -> str:
 
 
 def render_multibackend_table_html(history: dict) -> str:
-    """Matched-cells head-to-head comparison table (HTML)."""
+    """Matched-cells head-to-head comparison table (HTML).
+
+    Non-JVM rows without canonical ``accept`` provenance render
+    ``QUARANTINE_TEXT`` (INV-TEST-004) — never synthetic ratios.
+    """
     snap = _latest_multibackend_snapshot(history)
     if snap is None:
         return ""
-    head = matched_head_to_head(snap.get("cells", {}) or {})
-    archive = _snapshot_archive(snap)
+    render_snap = _snapshots_for_render({"snapshots": [snap]})
+    render_cells = (render_snap[0].get("cells", {}) or {}
+                    if render_snap else {})
+    head = matched_head_to_head(render_cells)
     quarantined_only = [
         backend for backend in NON_JVM_PROVENANCE_BACKENDS
         if backend not in head
-        and _archived_backend_without_verified_data(snap, backend)
+        and not backend_has_canonical_accept(snap, backend)
     ]
     if not head and not quarantined_only:
         return ""
@@ -8293,6 +8317,288 @@ def _archived_backend_without_verified_data(
     return True
 
 
+# --------------------------------------------------------------------------
+# INV-TEST-004 retroactive quarantine.
+#
+# Historical snapshots ingested before the provenance gate carry live
+# non-JVM (CLR/R2R/NativeAOT/LLVM/WasmGC) cells, summaries, and NoFib
+# slots with NO cryptographic same-source ``.hs`` provenance: plain
+# floats such as ``tak: 1.44e-06 ms``, ``LLVM Phase B: 0.79x`` or
+# ``Wasmtime 47: 0.46x``. They must never render in head-to-head
+# ``.hs``-compiler tables. The migration below moves them into
+# ``snapshot["synthetic_kernel_archive"]`` (history preserved, live
+# claim fields cleared), and every renderer sanitizes unprovenanced
+# non-JVM data to ``QUARANTINE_TEXT``. See Note [INV-TEST-004 gate].
+# --------------------------------------------------------------------------
+
+# Live summary keys holding comparable non-JVM head-to-head ratios
+# (bench warm/cold geomeans plus per-backend NoFib slots). The JVM
+# ``nofib_summary`` / ``graal_nofib_summary`` / ``nofib_norm_summary`` /
+# ``nofib_slow_summary`` family is Temurin/GraalVM data and is never
+# quarantined.
+NON_JVM_SUMMARY_KEYS: tuple[str, ...] = (
+    "clr_net10_warm",
+    "clr_net10_cold",
+    "clr_r2r_cold",
+    "clr_nativeaot_warm",
+    "clr_nativeaot_cold",
+    "llvm_phaseb_warm",
+    "llvm_phaseb_cold",
+    "wasmgc_wasmtime47_warm",
+    "wasmgc_wasmtime47_cold",
+    "clr_nofib_summary",
+    "llvm_phaseb_nofib_summary",
+    "wasmgc_nofib_summary",
+)
+
+# Per-backend NoFib archive slots (mirrors quarantine_slot_for_nofib).
+NON_JVM_NOFIB_SLOTS: dict[str, tuple[str, ...]] = {
+    "clr_net10": ("clr_nofib_summary",),
+    "clr_r2r": (),
+    "clr_nativeaot": (),
+    "llvm_phaseb": ("llvm_phaseb_nofib_summary",),
+    "wasmgc_wasmtime47": ("wasmgc_nofib_summary",),
+}
+
+RETRO_QUARANTINE_REASON = (
+    "INV-TEST-004 retroactive quarantine: pre-canonical snapshot "
+    "without provenance_mode == 'canonical-hs-pipeline' and a valid "
+    "canonical_source_sha256; moved from live head-to-head fields "
+    "into synthetic_kernel_archive (never rendered head-to-head)"
+)
+
+
+def _nonjvm_accept_records(snapshot: dict, backend: str) -> list[dict]:
+    """``backend_provenance`` verdict records covering *backend*."""
+    prov = snapshot.get("backend_provenance")
+    if not isinstance(prov, dict):
+        return []
+    keys: list[str] = [backend, *NON_JVM_NOFIB_SLOTS.get(backend, ())]
+    out: list[dict] = []
+    for key in keys:
+        records = prov.get(key)
+        if isinstance(records, list):
+            out.extend(r for r in records if isinstance(r, dict))
+    return out
+
+
+def backend_has_canonical_accept(snapshot: dict, backend: str) -> bool:
+    """True when *backend* may render live head-to-head numbers.
+
+    Live rendering requires a recorded ``"accept"`` provenance verdict
+    (which the ingest gate only issues for
+    ``provenance_mode == canonical-hs-pipeline`` with a verified
+    ``canonical_source_sha256``, identical argv, byte-identical
+    stdout, and a passing seeded canary) or a snapshot-level
+    ``provenance`` claim that verifies the same way. Everything else
+    — legacy claim-free ingests, incomplete claims, synthetic corpora —
+    renders ``QUARANTINE_TEXT``.
+    """
+    for record in _nonjvm_accept_records(snapshot, backend):
+        if record.get("verdict") == "accept":
+            return True
+    provenance = snapshot.get("provenance")
+    if isinstance(provenance, dict):
+        keys = _backend_cell_keys(backend)
+        cells = snapshot.get("cells") or {}
+        cell_ids = [
+            cell_id for cell_id, entry in cells.items()
+            if isinstance(entry, dict)
+            and (isinstance(entry.get(keys["warm_ratio"]), (int, float))
+                 or isinstance(entry.get(keys["cold_ratio"]), (int, float)))
+        ]
+        ok, _ = verify_nonjvm_provenance(provenance, cell_ids)
+        if ok:
+            return True
+    return False
+
+
+def _sanitized_render_cells(snapshot: dict) -> dict:
+    """Snapshot cells with unprovenanced non-JVM ratios stripped.
+
+    Returns a copy: canonical-accept backends keep their live ratios,
+    every other non-JVM backend loses its warm/cold ratio/ms/native
+    keys so head-to-head tables, matched geomeans, and Chart 2 can only
+    render ``QUARANTINE_TEXT`` for them.
+    """
+    cells = snapshot.get("cells") or {}
+    if not isinstance(cells, dict):
+        return {}
+    strip: list[str] = [
+        backend for backend in NON_JVM_PROVENANCE_BACKENDS
+        if not backend_has_canonical_accept(snapshot, backend)
+    ]
+    if not strip:
+        return cells
+    drop: set[str] = set()
+    for backend in strip:
+        drop.update(_backend_cell_keys(backend).values())
+    out: dict = {}
+    for cell_id, entry in cells.items():
+        if isinstance(entry, dict) and any(k in entry for k in drop):
+            entry = {k: v for k, v in entry.items() if k not in drop}
+        out[cell_id] = entry
+    return out
+
+
+def _snapshots_for_render(history: dict) -> list[dict]:
+    """Render copies with unprovenanced non-JVM live fields removed.
+
+    Archives, ``backend_provenance`` records, and all JVM data ride
+    along untouched so the quarantine section still renders; only live
+    non-JVM claim fields (per-cell keys and bench/NoFib summaries) are
+    cleared when their backend lacks canonical ``accept`` provenance.
+    """
+    snapshots = history.get("snapshots", []) or []
+    out: list[dict] = []
+    for snapshot in snapshots:
+        if not isinstance(snapshot, dict):
+            out.append(snapshot)
+            continue
+        render_snapshot = dict(snapshot)
+        render_snapshot["cells"] = _sanitized_render_cells(snapshot)
+        for key in NON_JVM_SUMMARY_KEYS:
+            if key not in render_snapshot:
+                continue
+            backend = _summary_key_backend(key)
+            if (backend is not None
+                    and not backend_has_canonical_accept(snapshot, backend)):
+                del render_snapshot[key]
+        out.append(render_snapshot)
+    return out
+
+
+def _summary_key_backend(summary_key: str) -> str | None:
+    """Non-JVM backend owning a live summary key, else None."""
+    for backend in NON_JVM_PROVENANCE_BACKENDS:
+        if summary_key in (f"{backend}_warm", f"{backend}_cold"):
+            return backend
+    for backend, slots in NON_JVM_NOFIB_SLOTS.items():
+        if summary_key in slots:
+            return backend
+    return None
+
+
+def retroactive_quarantine_snapshot(snapshot: dict) -> dict[str, int]:
+    """Quarantine one snapshot's unprovenanced non-JVM live fields.
+
+    Moves per-cell ratios, bench warm/cold summaries, and NoFib slots
+    into ``synthetic_kernel_archive`` and deletes the live keys.
+    Backends with canonical ``accept`` provenance are left untouched.
+    Returns ``{"cells_quarantined": ..., "summaries_quarantined": ...,
+    "nofib_quarantined": ...}``.
+    """
+    stats = {"cells_quarantined": 0, "summaries_quarantined": 0,
+             "nofib_quarantined": 0}
+    if not isinstance(snapshot, dict):
+        return stats
+    cells = snapshot.get("cells")
+    if not isinstance(cells, dict):
+        cells = {}
+        snapshot["cells"] = cells
+    for backend in NON_JVM_PROVENANCE_BACKENDS:
+        if backend_has_canonical_accept(snapshot, backend):
+            continue
+        keys = _backend_cell_keys(backend)
+        warm: dict[str, dict[str, float]] = {}
+        cold: dict[str, dict[str, float]] = {}
+        for cell_id, entry in cells.items():
+            if not isinstance(entry, dict):
+                continue
+            moved = False
+            ratio = entry.get(keys["warm_ratio"])
+            if (isinstance(ratio, (int, float))
+                    and not isinstance(ratio, bool)
+                    and math.isfinite(ratio)):
+                warm[cell_id] = {
+                    "native_ms": entry.get(keys["warm_native_ms"]) or 0.0,
+                    "target_ms": entry.get(keys["warm_ms"]) or 0.0,
+                    "ratio": float(ratio),
+                }
+                moved = True
+            cold_ratio = entry.get(keys["cold_ratio"])
+            if (isinstance(cold_ratio, (int, float))
+                    and not isinstance(cold_ratio, bool)
+                    and math.isfinite(cold_ratio)):
+                cold[cell_id] = {
+                    "native_ms": entry.get(keys["cold_native_ms"]) or 0.0,
+                    "target_ms": entry.get(keys["cold_ms"]) or 0.0,
+                    "ratio": float(cold_ratio),
+                }
+                moved = True
+            if moved:
+                for drop_key in keys.values():
+                    entry.pop(drop_key, None)
+        had_summary = False
+        for summary_key in (f"{backend}_warm", f"{backend}_cold"):
+            if isinstance(snapshot.get(summary_key), dict):
+                del snapshot[summary_key]
+                had_summary = True
+                stats["summaries_quarantined"] += 1
+        for slot in NON_JVM_NOFIB_SLOTS.get(backend, ()):
+            summary = snapshot.get(slot)
+            if not isinstance(summary, dict):
+                continue
+            archive = snapshot.setdefault("synthetic_kernel_archive", {})
+            if not isinstance(archive, dict):
+                archive = {}
+                snapshot["synthetic_kernel_archive"] = archive
+            entry = archive.setdefault(slot, {"sources": [], "reasons": []})
+            if not isinstance(entry, dict):
+                entry = {"sources": [], "reasons": []}
+                archive[slot] = entry
+            entry["nofib_summary"] = summary
+            entry["resolved_cells"] = summary.get("passed")
+            entry["total_cells"] = summary.get("total")
+            entry.setdefault("sources", []).append(
+                f"snapshot:{snapshot.get('id')}")
+            if RETRO_QUARANTINE_REASON not in entry.setdefault("reasons", []):
+                entry["reasons"].append(RETRO_QUARANTINE_REASON)
+            del snapshot[slot]
+            stats["nofib_quarantined"] += 1
+        if warm or cold or had_summary:
+            archive = snapshot.setdefault("synthetic_kernel_archive", {})
+            if not isinstance(archive, dict):
+                archive = {}
+                snapshot["synthetic_kernel_archive"] = archive
+            _quarantine_backend_cells(
+                archive, backend, warm, cold,
+                RETRO_QUARANTINE_REASON,
+                f"snapshot:{snapshot.get('id')}",
+            )
+            stats["cells_quarantined"] += len(set(warm) | set(cold))
+    return stats
+
+
+def retroactive_quarantine_history(history: dict) -> dict[str, int]:
+    """Quarantine every snapshot's unprovenanced non-JVM live fields.
+
+    Historical data is preserved verbatim inside
+    ``synthetic_kernel_archive``; only the live head-to-head claim
+    fields are cleared. Returns aggregate counts plus
+    ``snapshots_scanned`` / ``snapshots_quarantined``.
+    """
+    stats = {"snapshots_scanned": 0, "snapshots_quarantined": 0,
+             "cells_quarantined": 0, "summaries_quarantined": 0,
+             "nofib_quarantined": 0}
+    for snapshot in history.get("snapshots", []) or []:
+        if not isinstance(snapshot, dict):
+            continue
+        stats["snapshots_scanned"] += 1
+        before = tuple(stats[k] for k in (
+            "cells_quarantined", "summaries_quarantined",
+            "nofib_quarantined"))
+        single = retroactive_quarantine_snapshot(snapshot)
+        for key in single:
+            stats[key] += single[key]
+        after = tuple(stats[k] for k in (
+            "cells_quarantined", "summaries_quarantined",
+            "nofib_quarantined"))
+        if after != before:
+            stats["snapshots_quarantined"] += 1
+    return stats
+
+
 def _archive_slot_lines(slot: str, entry: object) -> list[str]:
     """One archive slot rendered as Markdown bullet lines."""
     if not isinstance(entry, dict):
@@ -8347,20 +8653,152 @@ def render_quarantine_archive_markdown(history: dict) -> str:
     return "\n".join(out)
 
 
+def _render_quarantine_row_backend_ok(snapshot: dict, backend: str) -> bool:
+    """True when *backend*'s live data may render (canonical accept)."""
+    return backend_has_canonical_accept(snapshot, backend)
+
+
+# NoFib scaling table backend columns (``perf_nofib_scaling`` series)
+# gated per backend (INV-TEST-004).
+_SCALING_TO_BACKEND: dict[str, str] = {
+    "clr": "clr_net10",
+    "wasmgc": "wasmgc_wasmtime47",
+    "llvm": "llvm_phaseb",
+}
+
+
+def sanitize_scaling_data_for_render(
+    snapshot: dict, scaling_data: dict
+) -> dict:
+    """Scaling dataset with unprovenanced non-JVM cells cleared.
+
+    Canonical-accept backends keep their cells; every other non-JVM
+    backend column becomes ``None`` so renderers emit no synthetic
+    ``ms``/throughput/best-backend claims for it.
+    """
+    cells = (scaling_data or {}).get("cells", {})
+    programs = (scaling_data or {}).get("programs", [])
+    if not isinstance(cells, dict):
+        return {"programs": programs, "cells": {},
+                "meta": (scaling_data or {}).get("meta", {})}
+    gated = {
+        series: backend
+        for series, backend in _SCALING_TO_BACKEND.items()
+        if not backend_has_canonical_accept(snapshot, backend)
+    }
+    if not gated:
+        return scaling_data
+    out_cells: dict = {}
+    for program, speeds in cells.items():
+        if not isinstance(speeds, dict):
+            out_cells[program] = speeds
+            continue
+        out_speeds: dict = {}
+        for speed, backends in speeds.items():
+            if not isinstance(backends, dict):
+                out_speeds[speed] = backends
+                continue
+            row = dict(backends)
+            for series in gated:
+                if series in row:
+                    row[series] = None
+            out_speeds[speed] = row
+        out_cells[program] = out_speeds
+    return {"programs": programs, "cells": out_cells,
+            "meta": (scaling_data or {}).get("meta", {})}
+
+
+def quarantine_scaling_md_rows(md_text: str, snapshot: dict) -> str:
+    """Rewrite unprovenanced non-JVM scaling cells to quarantine text.
+
+    Operates on ``render_nofib_scaling_md`` output: the CLR / WasmGC /
+    LLVM ``ms`` cells of each program row become ``QUARANTINE_TEXT``
+    unless that backend holds canonical ``accept`` provenance. Header
+    and separator lines pass through untouched.
+    """
+    lines = md_text.split("\n")
+    out: list[str] = []
+    for line in lines:
+        if not line.startswith("| "):
+            out.append(line)
+            continue
+        parts = line.split("|")
+        if len(parts) != 11:
+            out.append(line)
+            continue
+        second = parts[1].strip()
+        if not second or set(second) <= {"-", ":", " "}:
+            out.append(line)
+            continue
+        if second == "program":
+            out.append(line)
+            continue
+        for index, backend in ((6, "clr_net10"),
+                               (7, "wasmgc_wasmtime47"),
+                               (8, "llvm_phaseb")):
+            if not backend_has_canonical_accept(snapshot, backend):
+                parts[index] = f" {QUARANTINE_TEXT} "
+        out.append("|".join(parts))
+    return "\n".join(out)
+
+
+def render_nofib_scaling_gated_md(
+    snapshot: dict, scaling_data: dict
+) -> str:
+    """Quarantine-gated NoFib scaling section (Markdown)."""
+    sanitized = sanitize_scaling_data_for_render(snapshot, scaling_data)
+    return quarantine_scaling_md_rows(
+        render_nofib_scaling_md(snapshot, sanitized), snapshot)
+
+
+def render_nofib_scaling_gated_html(
+    snapshot: dict, scaling_data: dict
+) -> str:
+    """Quarantine-gated NoFib scaling section (HTML)."""
+    sanitized = sanitize_scaling_data_for_render(snapshot, scaling_data)
+    return render_nofib_scaling_html(snapshot, sanitized)
+
+
+def scaling_section_wanted(snapshots: list[dict]) -> bool:
+    """True when any snapshot carries live or archived non-JVM NoFib data."""
+    for snapshot in snapshots or []:
+        if not isinstance(snapshot, dict):
+            continue
+        if (snapshot.get("clr_nofib_summary")
+                or snapshot.get("wasmgc_nofib_summary")
+                or snapshot.get("llvm_phaseb_nofib_summary")
+                or _snapshot_archive(snapshot)):
+            return True
+    return False
+
+
 def render_multibackend_markdown(history: dict) -> str:
-    """Backend summary + matched head-to-head tables (Markdown)."""
+    """Backend summary + matched head-to-head tables (Markdown).
+
+    Non-JVM columns/rows without canonical ``accept`` provenance render
+    ``QUARANTINE_TEXT`` (INV-TEST-004) — never synthetic ratios.
+    """
     if not history_has_multibackend(history):
         return ""
-    snapshots = [s for s in history.get("snapshots", []) or []
-                 if isinstance(s, dict) and snapshot_has_multibackend(s)]
+    # Filter on the live ledger (a legacy snapshot still needs its
+    # quarantine row) but render from sanitized copies.
+    sanitized = {s.get("id"): s for s in _snapshots_for_render(history)
+                 if isinstance(s, dict)}
+    snapshots = [sanitized[s.get("id")]
+                 for s in history.get("snapshots", []) or []
+                 if isinstance(s, dict) and snapshot_has_multibackend(s)
+                 and s.get("id") in sanitized]
     if not snapshots:
         return ""
+    live = {s.get("id"): s for s in history.get("snapshots", []) or []
+            if isinstance(s, dict)}
     out = ["## Multi-backend summary (shared 1.00x native baseline)", ""]
     header = ("| Snapshot | Temurin warm | GraalVM warm | CoreCLR 10 warm | "
               "CoreCLR 10 cold | R2R cold | NativeAOT warm | "
               "LLVM Phase B warm | Wasmtime 47 warm |")
     out += [header, "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for snap in snapshots:
+        original = live.get(snap.get("id"), snap)
         cols = [f"`{snap.get('id')}`"]
         for key in ("suite_warm", "graalvm_warm", "clr_net10_warm",
                     "clr_net10_cold", "clr_r2r_cold", "clr_nativeaot_warm",
@@ -8370,15 +8808,24 @@ def render_multibackend_markdown(history: dict) -> str:
                 geo = summary.get("geomean_warm_ratio")
                 cells_txt = (f"{summary.get('paired_cells')}/"
                              f"{EXPECTED_BACKEND_CELLS}")
-            else:
-                summary = snap.get(key) or {}
-                geo = summary.get("geomean_ratio") if isinstance(
-                    summary, dict) else None
-                cells_txt = _multibackend_series_cells(snap, key)
+                if geo:
+                    cols.append(f"{fmt_ratio(geo)} ({cells_txt})")
+                else:
+                    cols.append("n/a")
+                continue
+            backend = _BACKEND_COLUMN_BACKEND.get(key)
+            if (backend is not None
+                    and not _render_quarantine_row_backend_ok(
+                        original, backend)):
+                cols.append(QUARANTINE_TEXT)
+                continue
+            summary = snap.get(key) or {}
+            geo = summary.get("geomean_ratio") if isinstance(
+                summary, dict) else None
+            cells_txt = _multibackend_series_cells(snap, key)
             if geo:
                 cols.append(f"{fmt_ratio(geo)} ({cells_txt})")
                 continue
-            backend = _BACKEND_COLUMN_BACKEND.get(key)
             if (backend is not None
                     and _archived_backend_without_verified_data(
                         snap, backend)):
@@ -8388,6 +8835,7 @@ def render_multibackend_markdown(history: dict) -> str:
         out.append("| " + " | ".join(cols) + " |")
     out += [""]
     latest = snapshots[-1]
+    original_latest = live.get(latest.get("id"), latest)
     head = matched_head_to_head(latest.get("cells", {}) or {})
     if head:
         order = [b for b in ("temurin", "graalvm", "clr_net10",
@@ -8413,8 +8861,7 @@ def render_multibackend_markdown(history: dict) -> str:
         for backend in NON_JVM_PROVENANCE_BACKENDS:
             if backend in head:
                 continue
-            if not _archived_backend_without_verified_data(
-                    latest, backend):
+            if _render_quarantine_row_backend_ok(original_latest, backend):
                 continue
             label = _QUARANTINE_BACKEND_LABELS.get(backend, backend)
             out.append(
@@ -8487,13 +8934,15 @@ def render_html(history: dict) -> str:
                 f"Ratio gain (×) = pre_ratio / post_ratio; JVM time "
                 f"speedup (×) = pre_jvm_ms / post_jvm_ms.</p>"
             )
+        new_render_cells = _sanitized_render_cells(new)
+        old_render_cells = _sanitized_render_cells(old)
         dumbbell_swatches = _dumbbell_multibackend_swatches_html(
-            new.get("cells", {})
+            new_render_cells
         )
         parts += [
             "<h2>2 · Per-cell warm ratios: pre vs post (log x-axis)</h2>",
             svg_dumbbell(
-                old.get("cells", {}), new.get("cells", {}),
+                old_render_cells, new_render_cells,
                 str(old.get("id")), str(new.get("id")),
             ),
             '<p class="legend">'
@@ -8539,15 +8988,8 @@ def render_html(history: dict) -> str:
     strat_html = render_nofib_stratified_html(snapshots)
     if strat_html:
         parts.append(strat_html)
-    if (
-        DEFAULT_SCALING_JSON.exists()
-        and snapshots
-        and any(
-            s.get("clr_nofib_summary") or s.get("wasmgc_nofib_summary")
-            for s in snapshots
-        )
-    ):
-        scaling_html = render_nofib_scaling_html(
+    if DEFAULT_SCALING_JSON.exists() and scaling_section_wanted(snapshots):
+        scaling_html = render_nofib_scaling_gated_html(
             snapshots[-1], load_nofib_scaling_data(DEFAULT_SCALING_JSON)
         )
         if scaling_html:
@@ -8969,6 +9411,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "compiler_epoch (stale-needs-reeval); read-only, "
                         "never mutates the history ledger")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument(
+        "--retroactive-quarantine",
+        action="store_true",
+        help="move every unprovenanced non-JVM cell/summary/NoFib slot "
+             "across all snapshots into synthetic_kernel_archive "
+             "(INV-TEST-004 retroactive quarantine), then save",
+    )
     return parser
 
 
@@ -8976,6 +9425,20 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     history = load_history(args.history)
     did_ingest = False
+
+    if args.retroactive_quarantine:
+        stats = retroactive_quarantine_history(history)
+        save_history(args.history, history)
+        print(
+            "perf_dashboard: retroactive quarantine: "
+            f"{stats['snapshots_quarantined']}/"
+            f"{stats['snapshots_scanned']} snapshots quarantined, "
+            f"{stats['cells_quarantined']} cells, "
+            f"{stats['summaries_quarantined']} summaries, "
+            f"{stats['nofib_quarantined']} nofib slots moved to "
+            "synthetic_kernel_archive"
+        )
+        did_ingest = True
 
     if args.check_stale_ab:
         current = compute_compiler_epoch()

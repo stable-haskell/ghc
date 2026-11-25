@@ -421,7 +421,8 @@ class CliTests(unittest.TestCase):
         return rc, buf.getvalue()
 
     def _single_critical_history(self) -> dict:
-        """One snapshot whose only CRITICAL is a WasmGC tiny ratio.
+        """One snapshot whose CRITICALs are a WasmGC tiny ratio (A1) plus
+        its missing canonical provenance (A7 retroactive quarantine).
 
         The paired WasmGC native matches canonical Temurin native (no A2),
         the ratio is no laggard (no A3), GraalVM is absent (no A4), a single
@@ -449,10 +450,12 @@ class CliTests(unittest.TestCase):
             rc, out = self._run([
                 "--history", str(history),
                 "--audit-json", str(Path(tmp) / "receipt.json"),
+                "--dashboard-md", str(Path(tmp) / "missing-dash.md"),
                 "--check",
             ])
             self.assertEqual(rc, 0)
-            self.assertIn("critical=1", out)
+            # A1 tiny ratio + A7 missing canonical provenance.
+            self.assertIn("critical=2", out)
 
     def test_fail_on_critical_exits_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -463,6 +466,7 @@ class CliTests(unittest.TestCase):
             rc, _ = self._run([
                 "--history", str(history),
                 "--audit-json", str(Path(tmp) / "receipt.json"),
+                "--dashboard-md", str(Path(tmp) / "missing-dash.md"),
                 "--check", "--fail-on-critical",
             ])
             self.assertEqual(rc, 1)

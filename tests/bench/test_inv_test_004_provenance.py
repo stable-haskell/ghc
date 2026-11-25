@@ -540,9 +540,32 @@ class AuditViolationTests(unittest.TestCase):
             audit.detect_inv_test_004_provenance(
                 self._snapshot(quarantined=True)), [])
 
-    def test_marker_free_snapshot_is_clean(self) -> None:
+    def test_marker_free_unprovenanced_snapshot_is_critical(self) -> None:
+        # Retroactive-quarantine contract (INV-TEST-004): pre-gate
+        # synthetic floats carry no emitter fingerprints, so the
+        # detector fires on provenance, not on markers. A marker-free
+        # snapshot with live non-JVM ratios and no canonical accept
+        # provenance is CRITICAL (this is the Wave 29-39 leak shape).
         snap = self._snapshot(quarantined=False)
         snap["cells"]["kernel00:default"]["note"] = "canonical compile"
+        findings = audit.detect_inv_test_004_provenance(snap)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["detector"], "A7")
+        self.assertEqual(findings[0]["severity"], "CRITICAL")
+        self.assertEqual(findings[0]["backend"], "clr_net10")
+
+    def test_accept_record_snapshot_is_clean(self) -> None:
+        # Canonical accept provenance authorizes live head-to-head
+        # rendering: a recorded "accept" verdict clears the detector.
+        snap = self._snapshot(quarantined=False)
+        snap["backend_provenance"] = {
+            "clr_net10": [{
+                "source": "clr-canonical.json",
+                "verdict": "accept",
+                "reason": "INV-TEST-004: canonical-hs-pipeline "
+                          "provenance verified",
+            }],
+        }
         self.assertEqual(audit.detect_inv_test_004_provenance(snap), [])
 
     def test_run_audit_surfaces_a7(self) -> None:

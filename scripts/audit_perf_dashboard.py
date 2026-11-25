@@ -30,18 +30,21 @@ import argparse
 import datetime
 import json
 import math
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 try:
     from scripts.perf_dashboard import (
+        backend_has_canonical_accept,
         compute_compiler_epoch,
         stale_ab_experiments,
         validate_ab_epoch_metadata,
     )
 except ImportError:
     from perf_dashboard import (  # type: ignore[no-redef]
+        backend_has_canonical_accept,
         compute_compiler_epoch,
         stale_ab_experiments,
         validate_ab_epoch_metadata,
@@ -51,6 +54,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HISTORY = ROOT / "docs" / "reports" / "perf-history.json"
 DEFAULT_AUDIT_JSON = ROOT / "docs" / "reports" / "perf-dashboard-audit.json"
 DEFAULT_REPORT_MD = ROOT / "docs" / "reports" / "PERF-DASHBOARD-AUDIT.md"
+DEFAULT_DASHBOARD_MD = ROOT / "docs" / "reports" / "PERF-DASHBOARD.md"
 
 CADENCE_COMMITS_DEFAULT = 100
 
@@ -101,15 +105,23 @@ NOFIB_SLOTS: tuple[str, ...] = (
 )
 
 # --------------------------------------------------------------------------
-# INV-TEST-004: unquarantined hand-emitted kernel ratios (detector A7).
+# INV-TEST-004: unprovenanced non-JVM ratios in head-to-head claims (A7).
 #
 # Hand-emitted synthetic benchmark kernel corpora (fingerprints below)
-# must NEVER appear as comparable head-to-head `.hs`-compiler ratios.
-# Any latest snapshot whose canonical head-to-head cells or backend
-# summaries carry these fingerprints WITHOUT a matching
-# ``synthetic_kernel_archive`` quarantine entry is an INV-TEST-004 audit
-# violation (CRITICAL). Snapshots whose synthetic numbers live only in
-# the archive are clean by construction.
+# must NEVER appear as comparable head-to-head `.hs`-compiler ratios —
+# and neither may ANY other non-JVM (CLR/R2R/NativeAOT/LLVM/WasmGC)
+# cell, backend summary, or NoFib scaling row that lacks cryptographic
+# same-source `.hs` provenance (``provenance_mode ==
+# canonical-hs-pipeline`` with a valid ``canonical_source_sha256``).
+# Historical pre-gate snapshots stored plain synthetic floats (e.g.
+# ``tak: 1.44e-06 ms``, ``LLVM Phase B: 0.79x``, ``Wasmtime 47:
+# 0.46x``) with no emitter fingerprints at all, so the detector fires
+# on provenance, not on markers: any snapshot with live non-JVM
+# head-to-head data and no canonical ``accept`` provenance is an
+# INV-TEST-004 audit violation (CRITICAL), across EVERY snapshot in
+# the ledger and every rendered head-to-head line in
+# ``PERF-DASHBOARD.md``. Snapshots whose non-JVM numbers live only in
+# ``synthetic_kernel_archive`` are clean by construction.
 # --------------------------------------------------------------------------
 
 HAND_EMITTER_MARKERS: tuple[str, ...] = (
@@ -147,57 +159,80 @@ def snapshot_markers(snapshot: dict) -> list[str]:
     return sorted({m for m in HAND_EMITTER_MARKERS if m in blob})
 
 
-def _backend_has_live_ratios(snapshot: dict, backend: str,
-                             warm_key: str, cold_key: str) -> bool:
-    """True when any head-to-head cell carries this backend's ratio."""
-    cells = snapshot.get("cells", {}) or {}
+NON_JVM_AUDIT_BACKENDS: tuple[str, ...] = (
+    "clr_net10",
+    "clr_r2r",
+    "clr_nativeaot",
+    "llvm_phaseb",
+    "wasmgc_wasmtime47",
+)
+
+
+def live_nonjvm_detail(snapshot: dict) -> dict[str, dict[str, object]]:
+    """Live non-JVM head-to-head data per backend.
+
+    Returns ``{backend: {"cells": <count>, "summaries": [...]}}`` for
+    backends with live per-cell ratios or live bench/NoFib summary
+    slots. Archived (``synthetic_kernel_archive``) data is not live.
+    """
+    detail: dict[str, dict[str, object]] = {}
+    if not isinstance(snapshot, dict):
+        return detail
+    cells = snapshot.get("cells")
     if not isinstance(cells, dict):
-        return False
-    for entry in cells.values():
-        if not isinstance(entry, dict):
-            continue
-        for key in (warm_key, cold_key):
-            ratio = _finite_positive(entry.get(key))
-            if ratio is not None:
-                return True
-    return False
-
-
-def _backend_has_live_summary(snapshot: dict, backend: str) -> bool:
-    """True when any comparable summary slot for *backend* is populated."""
-    for key in (_A7_BACKEND_SUMMARY_KEYS.get(backend, ())
-                + _A7_BACKEND_NOFIB_SLOTS.get(backend, ())):
-        summary = snapshot.get(key)
-        if not isinstance(summary, dict):
-            continue
-        if _finite_positive(summary.get("geomean_ratio")) is not None:
-            return True
-    return False
+        cells = {}
+    for backend in NON_JVM_AUDIT_BACKENDS:
+        warm_key, cold_key = (
+            f"{backend}_warm_ratio", f"{backend}_cold_ratio")
+        live_cells = 0
+        for entry in cells.values():
+            if not isinstance(entry, dict):
+                continue
+            if (_finite_positive(entry.get(warm_key)) is not None
+                    or _finite_positive(entry.get(cold_key)) is not None):
+                live_cells += 1
+        live_slots: list[str] = []
+        for key in (_A7_BACKEND_SUMMARY_KEYS.get(backend, ())
+                    + _A7_BACKEND_NOFIB_SLOTS.get(backend, ())):
+            summary = snapshot.get(key)
+            if not isinstance(summary, dict):
+                continue
+            if _finite_positive(summary.get("geomean_ratio")) is not None:
+                live_slots.append(key)
+                continue
+            benchmarks = summary.get("benchmarks")
+            if isinstance(benchmarks, dict) and benchmarks:
+                live_slots.append(key)
+        if live_cells or live_slots:
+            detail[backend] = {"cells": live_cells,
+                               "summaries": live_slots}
+    return detail
 
 
 def detect_inv_test_004_provenance(snapshot: dict) -> list[dict]:
-    """A7 — unquarantined hand-emitted kernel ratios (``CRITICAL``)."""
+    """A7 — unprovenanced non-JVM ratios in head-to-head claims.
+
+    ``CRITICAL`` for every non-JVM backend with live cells/summaries
+    but no canonical ``accept`` provenance (INV-TEST-004 fires on
+    provenance, not on emitter markers: pre-gate synthetic floats carry
+    no fingerprints). Fully quarantined or canonically provenanced
+    snapshots are clean.
+    """
     findings: list[dict] = []
     if not isinstance(snapshot, dict):
         return findings
     markers = snapshot_markers(snapshot)
-    if not markers:
+    detail = live_nonjvm_detail(snapshot)
+    if not detail:
         return findings
-    archive = snapshot.get("synthetic_kernel_archive")
-    archived: set[str] = (
-        set(archive.keys()) if isinstance(archive, dict) else set())
-    for spec in BACKEND_CELLS:
-        backend, warm_key, _, _, cold_key = (
-            spec[0], spec[1], spec[2], spec[3], spec[4])
-        if backend not in _A7_BACKEND_SUMMARY_KEYS:
+    for backend, info in detail.items():
+        if backend_has_canonical_accept(snapshot, backend):
             continue
-        if backend in archived:
-            continue
-        live_cells = _backend_has_live_ratios(
-            snapshot, backend, warm_key, cold_key)
-        live_summary = _backend_has_live_summary(snapshot, backend)
-        if not (live_cells or live_summary):
-            continue
+        parts: list[str] = []
+        if info["cells"]:
+            parts.append(f"{info['cells']} live cell(s)")
+        if info["summaries"]:
+            parts.append(f"live summaries {info['summaries']}")
         findings.append({
             "detector": "A7",
             "severity": "CRITICAL",
@@ -206,13 +241,216 @@ def detect_inv_test_004_provenance(snapshot: dict) -> list[dict]:
             "mode": "warm+cold",
             "markers": markers,
             "message": (
-                f"INV-TEST-004: unquarantined hand-emitted kernel "
-                f"ratio on {backend} (markers {markers}): synthetic "
-                f"corpus numbers must live under "
-                f"synthetic_kernel_archive, never in the canonical "
-                f"head-to-head table"
+                f"INV-TEST-004: unprovenanced non-JVM head-to-head "
+                f"data on {backend} ({'; '.join(parts)}) with no "
+                f"canonical-hs-pipeline accept provenance "
+                f"(markers {markers}): synthetic/unprovenanced ratios "
+                f"must live under synthetic_kernel_archive, never in "
+                f"the canonical head-to-head table"
             ),
         })
+    return findings
+
+
+def detect_inv_test_004_history(history: dict) -> list[dict]:
+    """A7 across EVERY snapshot in the ledger (``CRITICAL`` each)."""
+    findings: list[dict] = []
+    if not isinstance(history, dict):
+        return findings
+    for snapshot in history.get("snapshots", []) or []:
+        if not isinstance(snapshot, dict):
+            continue
+        for finding in detect_inv_test_004_provenance(snapshot):
+            scoped = dict(finding)
+            scoped["cell"] = f"{snapshot.get('id')}:*"
+            scoped["snapshot"] = snapshot.get("id")
+            findings.append(scoped)
+    return findings
+
+
+# Numeric ``Nx`` ratio cells (``0.46x``, ``1.25e+07x``).
+_MD_RATIO_RE = re.compile(r"\d[\d,]*(?:\.\d+)?(?:[eE][+-]?\d+)?x\b")
+
+# Plain numeric ``ms`` cells (``0.195``, ``1.44e-06``).
+_MD_PLAIN_NUM_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+# Summary-table column index (1-based cell) -> owning non-JVM backend.
+_MD_SUMMARY_COL_BACKENDS: tuple[tuple[int, str], ...] = (
+    (4, "clr_net10"),
+    (5, "clr_net10"),
+    (6, "clr_r2r"),
+    (7, "clr_nativeaot"),
+    (8, "llvm_phaseb"),
+    (9, "wasmgc_wasmtime47"),
+)
+
+# Matched-table row label -> owning non-JVM backend.
+_MD_MATCHED_LABEL_BACKENDS: tuple[tuple[str, str], ...] = (
+    ("CoreCLR 10", "clr_net10"),
+    ("CoreCLR 10 R2R", "clr_r2r"),
+    ("NativeAOT", "clr_nativeaot"),
+    ("LLVM Phase B", "llvm_phaseb"),
+    ("Wasmtime 47", "wasmgc_wasmtime47"),
+)
+
+# NoFib scaling ``best input/ms`` tokens -> owning non-JVM backend.
+_MD_SCALING_BEST_TOKENS: tuple[tuple[str, str], ...] = (
+    ("LLVM", "llvm_phaseb"),
+    ("Phase B", "llvm_phaseb"),
+    ("Wasmtime", "wasmgc_wasmtime47"),
+    ("WasmGC", "wasmgc_wasmtime47"),
+    ("CoreCLR", "clr_net10"),
+)
+
+
+def _md_quarantined_backends(history: dict) -> set[str]:
+    """Non-JVM backends with NO canonical accept anywhere in history."""
+    authorized: set[str] = set()
+    if isinstance(history, dict):
+        for snapshot in history.get("snapshots", []) or []:
+            if not isinstance(snapshot, dict):
+                continue
+            for backend in NON_JVM_AUDIT_BACKENDS:
+                if backend_has_canonical_accept(snapshot, backend):
+                    authorized.add(backend)
+    return set(NON_JVM_AUDIT_BACKENDS) - authorized
+
+
+def detect_inv_test_004_markdown(
+    md_text: str, history: dict
+) -> list[dict]:
+    """A7 — synthetic/unprovenanced ratios leaked into rendered tables.
+
+    Scans the head-to-head sections of ``PERF-DASHBOARD.md`` (the
+    multi-backend summary table, the matched-cells table, and the
+    NoFib fast/norm/slow scaling tables): any numeric non-JVM cell or
+    non-JVM ``best input/ms`` winner on a backend with no canonical
+    ``accept`` provenance is ``CRITICAL``. The quarantine archive
+    section is out of scope by design (it preserves history).
+    """
+    findings: list[dict] = []
+    if not isinstance(md_text, str) or not md_text:
+        return findings
+    quarantined = _md_quarantined_backends(history)
+    if not quarantined:
+        return findings
+    ratio_re = _MD_RATIO_RE
+    plain_re = _MD_PLAIN_NUM_RE
+    section: str | None = None
+    for lineno, line in enumerate(md_text.splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.startswith("## Multi-backend summary"):
+            section = "summary"
+            continue
+        if stripped.startswith("## Matched-cells head-to-head"):
+            section = "matched"
+            continue
+        if stripped.startswith("### NoFib"):
+            section = "scaling"
+            continue
+        if stripped.startswith("## "):
+            section = None
+            continue
+        if stripped.startswith("### ") and section == "scaling":
+            section = None
+            continue
+        if section is None or not line.startswith("| "):
+            continue
+        parts = line.split("|")
+        if section == "summary":
+            # Data rows start with a backticked snapshot id; the header
+            # (``| Snapshot | ...``) and separator lines are skipped.
+            if len(parts) < 11 or not parts[1].strip().startswith("`"):
+                continue
+            leaked: list[str] = []
+            for index, backend in _MD_SUMMARY_COL_BACKENDS:
+                if index >= len(parts) or backend not in quarantined:
+                    continue
+                if ratio_re.search(parts[index]):
+                    leaked.append(backend)
+            if leaked:
+                findings.append({
+                    "detector": "A7",
+                    "severity": "CRITICAL",
+                    "cell": f"PERF-DASHBOARD.md:{lineno}",
+                    "backend": ",".join(sorted(set(leaked))),
+                    "mode": "rendered-summary",
+                    "message": (
+                        f"INV-TEST-004: rendered multi-backend summary "
+                        f"row leaks synthetic/unprovenanced ratios on "
+                        f"{sorted(set(leaked))} "
+                        f"(PERF-DASHBOARD.md:{lineno}): head-to-head "
+                        f"cells must render "
+                        f"n/a (pending canonical .hs compile — "
+                        f"INV-TEST-004)"
+                    ),
+                })
+        elif section == "matched":
+            if len(parts) < 6:
+                continue
+            label = parts[1].strip()
+            if not label or set(label) <= {"-", ":", " "}:
+                continue
+            if label in ("Backend",):
+                continue
+            for wanted, backend in _MD_MATCHED_LABEL_BACKENDS:
+                if (label == wanted and backend in quarantined
+                        and (ratio_re.search(parts[2])
+                             or ratio_re.search(parts[3]))):
+                    findings.append({
+                        "detector": "A7",
+                        "severity": "CRITICAL",
+                        "cell": f"PERF-DASHBOARD.md:{lineno}",
+                        "backend": backend,
+                        "mode": "rendered-matched",
+                        "message": (
+                            f"INV-TEST-004: rendered matched-cells row "
+                            f"for {wanted} leaks a synthetic/unprovenanced "
+                            f"ratio (PERF-DASHBOARD.md:{lineno}): "
+                            f"head-to-head cells must render "
+                            f"n/a (pending canonical .hs compile — "
+                            f"INV-TEST-004)"
+                        ),
+                    })
+        elif section == "scaling":
+            if len(parts) != 11:
+                continue
+            program = parts[1].strip()
+            if (not program or program == "program"
+                    or set(program) <= {"-", ":", " "}):
+                continue
+            leaked_cells: list[str] = []
+            for index, backend in ((6, "clr_net10"),
+                                   (7, "wasmgc_wasmtime47"),
+                                   (8, "llvm_phaseb")):
+                if (backend in quarantined
+                        and plain_re.match(parts[index].strip())):
+                    leaked_cells.append(backend)
+            best = parts[9]
+            best_leak = sorted({
+                backend for token, backend in _MD_SCALING_BEST_TOKENS
+                if backend in quarantined and token in best
+            })
+            if leaked_cells or best_leak:
+                findings.append({
+                    "detector": "A7",
+                    "severity": "CRITICAL",
+                    "cell": f"PERF-DASHBOARD.md:{lineno}",
+                    "backend": ",".join(sorted(set(
+                        leaked_cells) | set(best_leak))),
+                    "mode": "rendered-scaling",
+                    "message": (
+                        f"INV-TEST-004: rendered NoFib scaling row for "
+                        f"`{program}` leaks synthetic/unprovenanced "
+                        f"non-JVM data on "
+                        f"{sorted(set(leaked_cells) | set(best_leak))} "
+                        f"(PERF-DASHBOARD.md:{lineno}): scaling cells "
+                        f"must render "
+                        f"n/a (pending canonical .hs compile — "
+                        f"INV-TEST-004)"
+                    ),
+                })
     return findings
 
 
@@ -772,7 +1010,7 @@ def run_audit(
     findings.extend(detect_a4_jvm_divergence(latest))
     findings.extend(detect_a5_wave_jumps(latest, previous))
     findings.extend(detect_a6_coverage(snapshots))
-    findings.extend(detect_inv_test_004_provenance(latest))
+    findings.extend(detect_inv_test_004_history(history))
     findings.extend(detect_stale_ab_experiments(history))
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     findings.sort(key=lambda f: (
@@ -910,12 +1148,13 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "- `A6` flags missing warm ratios on active backends and NoFib "
         "speed slots that are `null` on the latest snapshot but populated "
         "on an earlier one (with the last-seen value).",
-        "- `A7` flags unquarantined hand-emitted kernel ratios "
-        "(`INV-TEST-004` `CRITICAL`): canonical head-to-head cells or "
-        "backend summaries carrying synthetic-corpus fingerprints "
-        "(`*LiveWasiEmitter*`, `*LiveKernels*`, `*ExpandedCorpus*`, "
-        "`*LiveBenchCorpus*`) without a matching "
-        "`synthetic_kernel_archive` quarantine entry.",
+        "- `A7` flags unprovenanced non-JVM head-to-head data "
+        "(`INV-TEST-004` `CRITICAL`): live CLR/R2R/NativeAOT/LLVM/WasmGC "
+        "cells, backend summaries, or NoFib scaling rows across EVERY "
+        "snapshot — and every rendered head-to-head line in "
+        "`PERF-DASHBOARD.md` — without canonical-hs-pipeline `accept` "
+        "provenance. Quarantined (`synthetic_kernel_archive`) or "
+        "canonically provenanced data is clean.",
         "- `A8` flags `ab_experiments[]` entries whose watched "
         "CompilerEpoch components advanced past their recorded "
         "`compiler_epoch` (`stale-needs-reeval`, `WARNING`; re-run via "
@@ -948,8 +1187,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="validate ledger schema/integrity and report anomaly counts "
              "(advisory: exits 0 unless --fail-on-critical fires)")
     parser.add_argument(
-        "--write-report", action="store_true",
+        "--write-report", "--write", dest="write_report",
+        action="store_true",
         help="write the JSON receipt and Markdown report")
+    parser.add_argument(
+        "--dashboard-md", default=str(DEFAULT_DASHBOARD_MD),
+        help="rendered PERF-DASHBOARD.md to scan for leaked "
+             "non-JVM ratios (detector A7)")
     parser.add_argument(
         "--fail-on-critical", action="store_true",
         help="exit 1 when any CRITICAL finding is present")
@@ -957,6 +1201,35 @@ def build_parser() -> argparse.ArgumentParser:
         "--enforce-cadence", action="store_true",
         help="exit 2 when commits since last audit >= --cadence-commits")
     return parser
+
+
+def _attach_markdown_findings(audit: dict, md_findings: list[dict]) -> dict:
+    """Merge rendered-dashboard A7 findings into an audit receipt."""
+    if not md_findings:
+        return audit
+    findings = list(audit.get("findings", [])) + list(md_findings)
+    order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
+    findings.sort(key=lambda f: (
+        order.get(f.get("severity", "INFO"), 3),
+        f.get("detector", ""),
+        f.get("cell", "") or f.get("slot", ""),
+        f.get("backend", ""),
+        f.get("mode", ""),
+    ))
+    by_detector: dict[str, int] = {}
+    by_severity: dict[str, int] = {}
+    for finding in findings:
+        by_detector[finding["detector"]] = (
+            by_detector.get(finding["detector"], 0) + 1)
+        by_severity[finding["severity"]] = (
+            by_severity.get(finding["severity"], 0) + 1)
+    audit["findings"] = findings
+    audit["anomaly_counts"] = {
+        "total": len(findings),
+        "by_detector": by_detector,
+        "by_severity": by_severity,
+    }
+    return audit
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -972,6 +1245,13 @@ def main(argv: list[str] | None = None) -> int:
     head = _git_head()
     audit = run_audit(
         history, receipt, head, cadence=args.cadence_commits)
+    try:
+        md_text = Path(args.dashboard_md).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        md_text = ""
+    if md_text:
+        audit = _attach_markdown_findings(
+            audit, detect_inv_test_004_markdown(md_text, history))
     if args.write_report:
         audit_path = Path(args.audit_json)
         audit_path.parent.mkdir(parents=True, exist_ok=True)

@@ -530,7 +530,12 @@ class InteractiveHtmlTests(unittest.TestCase):
         sec2 = html.index("<h2>2 · Per-cell warm ratios")
         self.assertLess(sec1, html.index("backend-filters"))
         self.assertLess(html.index("backend-filters"), sec2)
-        self.assertLess(html.index("CoreCLR 10 warm: 3.00x (2/39 benchmarks)"), sec2)
+        # INV-TEST-004 retroactive quarantine: the unprovenanced CLR
+        # series never renders its synthetic geomean; the quarantine
+        # row carries the backend label instead.
+        self.assertNotIn("CoreCLR 10 warm: 3.00x (2/39 benchmarks)", html)
+        self.assertIn("CoreCLR 10", html)
+        self.assertIn(dash.QUARANTINE_TEXT, html)
         self.assertIn('data-filter-family="jvm"', html)
         self.assertIn('data-filter-family="clr"', html)
         self.assertIn('data-filter-family="llvm"', html)
@@ -539,11 +544,17 @@ class InteractiveHtmlTests(unittest.TestCase):
     def test_series_carry_family_attributes_for_toggles(self) -> None:
         html = dash.render_html(self._two_snap_history())
         self.assertIn('data-family="jvm"', html)
-        self.assertIn('data-family="clr"', html)
+        # INV-TEST-004 retroactive quarantine: the unprovenanced CLR
+        # series is dropped from the trend (its swatch/tooltip would be
+        # a synthetic head-to-head claim); the filter pill stays.
+        self.assertNotIn('data-family="clr"', html)
+        self.assertIn('data-filter-family="clr"', html)
         self.assertIn("Temurin 25 warm", html)
         self.assertIn("Temurin 25 cold", html)
-        self.assertIn("CoreCLR 10 warm", html)
-        self.assertIn("#0072b2", html)
+        self.assertIn("CoreCLR 10", html)
+        self.assertNotIn("CoreCLR 10 warm: 3.00x", html)
+        # The quarantined CLR row keeps its family hook for toggling.
+        self.assertIn("data-backend='clr_net10' data-family='clr'", html)
 
     def test_tooltips_carry_exact_ratio_and_cell_counts(self) -> None:
         history = self._two_snap_history()
@@ -559,16 +570,20 @@ class InteractiveHtmlTests(unittest.TestCase):
         self.assertIn("Temurin 25 warm: 2.20x (5/39 benchmarks)", html)
         self.assertIn("GraalVM 25 warm: 1.50x (35/39 benchmarks)", html)
         self.assertIn("GraalVM 25 cold: 7.64x (39/39 benchmarks)", html)
-        self.assertIn("CoreCLR 10 warm: 3.00x (2/39 benchmarks)", html)
+        # INV-TEST-004 retroactive quarantine: JVM tooltips stay exact
+        # while the unprovenanced CLR series renders quarantine text.
+        self.assertNotIn("CoreCLR 10 warm: 3.00x (2/39 benchmarks)", html)
+        self.assertIn(dash.QUARANTINE_TEXT, html)
 
     def test_null_points_skipped_without_breaking_svg(self) -> None:
-        # CLR resolves only in snap2: the series has one point, no path
-        # spanning the gap, and no null/NaN tokens anywhere.
+        # The unprovenanced CLR series is quarantined out of the trend:
+        # only JVM points draw circles, with no null/NaN tokens anywhere.
         history = self._two_snap_history()
         svg = dash.svg_multibackend_trend(history["snapshots"])
         self.assertNotRegex(svg, r"\bnull\b")
         self.assertNotRegex(svg, r"\bNaN\b")
         self.assertIn("<circle", svg)
+        self.assertNotIn('data-backend="clr_net10_warm"', svg)
         html = dash.render_html(history)
         self.assertNotRegex(html, r"\bnull\b")
         for tick in ("1.00x", "2.00x", "5.00x", "10.0x"):
@@ -709,10 +724,17 @@ class BackendReingestTests(unittest.TestCase):
             self.assertEqual(snap["wasmgc_nofib_summary"]["passed"], 4)
             html = html_out.read_text(encoding="utf-8")
             md = md_out.read_text(encoding="utf-8")
-            self.assertIn("Wasmtime 47 warm: 1.80x (1/39 benchmarks)", html)
-            self.assertIn("Wasmtime 47 cold: 2.40x (1/39 benchmarks)", html)
+            # INV-TEST-004 retroactive quarantine: legacy (claim-free)
+            # ingests still land in the ledger, but render quarantine
+            # text — never synthetic tooltips — until canonical
+            # provenance arrives.
+            self.assertNotIn("Wasmtime 47 warm: 1.80x", html)
+            self.assertNotIn("Wasmtime 47 cold: 2.40x", html)
             self.assertIn('data-filter-family="wasm"', html)
-            self.assertIn("Wasmtime 47 warm", md)
+            self.assertIn("Wasmtime 47", md)
+            self.assertNotIn("1.80x (1/39", md)
+            self.assertIn(dash.QUARANTINE_TEXT, md)
+            self.assertIn(dash.QUARANTINE_TEXT, html)
 
     def test_dumbbell_plots_multibackend_markers_and_family_hooks(self) -> None:
         import re
