@@ -474,11 +474,20 @@ def replay_command(argv: list[str]) -> int:
 # validator (`jstg2`, unskippable) -> compiler (`ghcjvm.compiler.Main
 # --require-entry`, which records the entry) -> executable assembly
 # (`ghcjvm.compiler.AssembleExecutable` + `ghcjvm.rts.JarMain` manifest).
+# `-c`/`-fno-link` selects the compile-only lane instead: the compiler
+# runs without `--require-entry`, the classes pass `Loader.check`
+# (`ghcjvm.compiler.LoaderCheck`), and the thin compiler jar publishes
+# directly -- no `:Main.main` entry, no Main-pruning, no fat-JAR
+# packaging. The driver is quiet by default like `ghc`: progress
+# chatter (`Compiling`/`Linking`) and successful step output print only
+# with `-v`/`--verbose`; a frontend failure forwards the frontend's
+# exact stdout/stderr verbatim and exits with the frontend's status.
 # The user's source compiles fresh every run; only the validated
 # boot-library cache (`bootlib.index.json`) is reused, after per-file
 # sha256 re-verification. Exit codes mirror `build`: 0 success;
 # 1 frontend failed; 2 usage/unsupported option/missing resource;
-# 3 validator refused; 4 compiler failed; 5 assembly failed; 6 timeout.
+# 3 validator refused; 4 compiler failed; 5 assembly failed; 6 timeout
+# (-c failures of the compiler or loader check report 4).
 
 DEMO_PROG = "jvm-unknown-java25-ghc"
 DEMO_VERSION = "jvm-unknown-java25-ghc 0.1 (target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25)"
@@ -646,6 +655,22 @@ def jvm_build_argv(exe: str, cp: str, extra: list[str] | None = None) -> list[st
     return [exe, *(extra or []), *BUILD_JVM_OPTS, "-cp", cp]
 
 
+def compiler_argv(exe: str, cp: str, jar: str, user_docs: list[str],
+                  ref_docs: list[str] | None = None) -> list[str]:
+    """``ghcjvm.compiler.Main`` argv with user-only emission.
+
+    Reference documents ride repeatable ``--ref-doc`` flags (loaded
+    for symbol resolution, Admission, and agree, but never compiled);
+    user documents stay positional so the output JAR holds exactly
+    the freshly compiled modules. The link lane passes no reference
+    documents (``ref_docs`` empty), preserving its exact legacy argv.
+    """
+    argv = [*jvm_build_argv(exe, cp), "ghcjvm.compiler.Main"]
+    for ref in ref_docs or []:
+        argv += ["--ref-doc", str(ref)]
+    return [*argv, "--jar", str(jar), *[str(d) for d in user_docs]]
+
+
 def docs_fingerprint(paths: list[str]) -> list[str] | None:
     """Ordered sha256 of doc bytes, or None when any file is unreadable."""
     out = []
@@ -657,10 +682,11 @@ def docs_fingerprint(paths: list[str]) -> list[str] | None:
     return out
 
 
-def check_receipt(tools: dict[str, Path]) -> tuple[bool, str]:
+def check_receipt(tools: dict[str, Path], verbose: bool = False) -> tuple[bool, str]:
     """Ask the index tool whether the installed receipt exactly covers the
     current library + validator + interpreter + frontend. The verdict line
-    is echoed to stderr either way (it explains a full revalidation).
+    is echoed to stderr only in verbose mode (it explains a full
+    revalidation); quiet builds stay silent like ``ghc -c``.
     Any doubt (no receipt file, probe failure, stale) returns False and
     the caller fully validates. Never raises for tool failures."""
     receipt = tools["bootlib_index"].parent / "validation-receipt.json"
@@ -679,12 +705,13 @@ def check_receipt(tools: dict[str, Path]) -> tuple[bool, str]:
         return False, f"reuse probe failed: {exc}"
     line = next((ln.strip() for ln in reversed((r.stdout or "").splitlines()) if ln.strip()),
                 f"rc={r.returncode}")
-    print(f"{DEMO_PROG}: {line}", file=sys.stderr, flush=True)
+    if verbose:
+        print(f"{DEMO_PROG}: {line}", file=sys.stderr, flush=True)
     return r.returncode == 0, line
 
 
 def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[str], timeout: float,
-                  mark, done) -> int:
+                  mark, done, verbose: bool = False) -> int:
     """Validate library + fresh user docs; 0 on success, 3 on refusal.
 
     A FRESH receipt proves the library bytes were already validated by
@@ -692,9 +719,11 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
     anything else (no/stale receipt, library mutation mid-run) falls
     back to full validation, and a mutation across full validation
     refuses. The compiler ALWAYS receives every doc either way.
+    Successful steps stay silent unless ``verbose`` (quiet builds are
+    silent like ``ghc -c``); refusals always report.
     """
     before = docs_fingerprint(lib_docs)
-    fresh, _ = check_receipt(tools)
+    fresh, _ = check_receipt(tools, verbose)
     if fresh and before is not None:
         if not user_docs:
             return 0 if docs_fingerprint(lib_docs) == before else 3
@@ -702,7 +731,8 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
         # -B: the validator imports live in the installed tree, which is
         # fingerprinted before/after acceptance; it must never gain caches.
         v = executable_step("validator", [sys.executable, "-B", "-m", "jstg2", *user_docs],
-                            tools["validator_home"], timeout, validator_env(tools))
+                            tools["validator_home"], timeout, validator_env(tools),
+                            quiet_ok=not verbose)
         done("validator[receipt]")
         if v.returncode != 0:
             return 3
@@ -712,7 +742,8 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
               file=sys.stderr, flush=True)
     mark("validator[full]")
     v = executable_step("validator", [sys.executable, "-B", "-m", "jstg2", *lib_docs, *user_docs],
-                        tools["validator_home"], timeout, validator_env(tools))
+                        tools["validator_home"], timeout, validator_env(tools),
+                        quiet_ok=not verbose)
     done("validator[full]")
     if v.returncode != 0:
         return 3
@@ -724,8 +755,19 @@ def validate_docs(tools: dict[str, Path], lib_docs: list[str], user_docs: list[s
 
 
 def executable_step(name: str, argv: list[str], cwd: Path, timeout: float,
-                  env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    """One executable-pipeline step; a timeout ends the whole process group."""
+                  env: dict[str, str] | None = None, *,
+                  quiet_ok: bool = False, verbatim: bool = False) -> subprocess.CompletedProcess:
+    """One executable-pipeline step; a timeout ends the whole process group.
+
+    ``verbatim`` forwards the step's stdout to our stdout and its stderr to
+    our stderr byte-for-byte, with zero wrapper framing (the frontend
+    contract: its diagnostics reach the caller exactly as GHC emitted
+    them, and the driver's exit status is the frontend's). ``quiet_ok``
+    drops the relayed output when the step succeeds so quiet builds stay
+    silent like ``ghc -c``; failures still relay to stderr. Both default
+    off, preserving the historical relay-everything-to-stderr behavior for
+    the link-path steps.
+    """
     if env is None:
         env = build_env()
     try:
@@ -733,8 +775,14 @@ def executable_step(name: str, argv: list[str], cwd: Path, timeout: float,
     except subprocess.TimeoutExpired:
         print(f"{DEMO_PROG}: {name} timed out after {timeout:g} s", file=sys.stderr)
         raise SystemExit(TIMED_OUT)
-    sys.stderr.write(r.stdout or "")
-    sys.stderr.write(r.stderr or "")
+    if verbatim:
+        sys.stdout.write(r.stdout or "")
+        sys.stdout.flush()
+        sys.stderr.write(r.stderr or "")
+        sys.stderr.flush()
+    elif not (quiet_ok and r.returncode == 0):
+        sys.stderr.write(r.stdout or "")
+        sys.stderr.write(r.stderr or "")
     return r
 
 
@@ -922,9 +970,14 @@ def lower_plan(args: argparse.Namespace, tmp: Path, src: Path, user_docs: list[s
 def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs: list[Path], exe: str) -> int:
     out = Path(args.output).resolve()
     # Default-off phase timings (stderr only; the stdout contract stays
-    # exactly `Compiling <src>` / `Linking <out>`). Instrumentation lands
-    # BEFORE any performance work; nothing here changes behavior.
+    # empty unless -v). Instrumentation lands BEFORE any performance
+    # work; nothing here changes behavior.
     want_timings = bool(getattr(args, "timings", False))
+    # Quiet by default like ghc: progress chatter (Compiling/Linking) and
+    # successful step output stay silent unless -v/--verbose is passed.
+    # Frontend diagnostics always forward verbatim (see executable_step).
+    verbose = bool(getattr(args, "verbose", False))
+    compile_only = bool(getattr(args, "compile_only", False))
     marks: dict[str, float] = {}
 
     def mark(phase: str) -> None:
@@ -934,6 +987,10 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
     def done(phase: str) -> None:
         if want_timings and phase in marks:
             print(f"timing: {phase} {time.monotonic() - marks[phase]:.1f}s", file=sys.stderr, flush=True)
+
+    def vprint(msg: str) -> None:
+        if verbose:
+            print(msg, flush=True)
     # Atomic publish through a unique owned staging dir on the OUTPUT
     # filesystem (same dir => same filesystem => atomic os.replace). We
     # never delete a predictable OUT.building we do not own; the previous
@@ -949,14 +1006,23 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
         # subset: the frontend runs with --make semantics, -i over the
         # source's own directory, and a fresh owned -outputdir. The source
         # is never copied-and-flattened; sibling imports resolve in place.
-        print(f"Compiling {src.name}", flush=True)
+        vprint(f"Compiling {src.name}")
         mark("frontend")
-        fe = executable_step("frontend", [str(tools["frontend"]), "--jstg-out", str(jstg), args.opt, "-no-link",
-                                          "-outputdir", str(tmp / "ghc"), "-i" + str(src.parent), str(src)], tmp,
-                           args.timeout, frontend_env(tools))
+        fe_argv = [str(tools["frontend"]), "--jstg-out", str(jstg), args.opt, "-no-link",
+                   "-outputdir", str(tmp / "ghc"), "-i" + str(src.parent), str(src)]
+        if not verbose:
+            # Quiet by default like ghc -c: the frontend's [i of n]
+            # Compiling progress stays silent; warnings and errors still
+            # print (they are diagnostics, not progress).
+            fe_argv += ["-v0"]
+        # Verbatim: the frontend's exact stdout/stderr reach the caller
+        # unframed, and its exit status is the driver's (zero wrapper
+        # framing: no "failed: frontend exited N" / "--- stderr ---").
+        fe = executable_step("frontend", fe_argv, tmp,
+                             args.timeout, frontend_env(tools), verbatim=True)
         done("frontend")
         if fe.returncode != 0:
-            return 1
+            return fe.returncode
         user_docs = sorted(str(p) for p in jstg.glob("*.jstg.json"))
         if not user_docs:
             print(f"{DEMO_PROG}: frontend produced no JSTG document", file=sys.stderr)
@@ -970,23 +1036,54 @@ def executable_build(args: argparse.Namespace, tools: dict[str, Path], boot_docs
             return 1
         done("plan-lowering")
         all_docs = [str(p) for p in boot_docs] + user_docs
-        if validate_docs(tools, [str(p) for p in boot_docs], user_docs, args.timeout, mark, done) != 0:
+        if validate_docs(tools, [str(p) for p in boot_docs], user_docs, args.timeout, mark, done,
+                         verbose) != 0:
             return 3
-        prog = tmp / "program.jar"
         cp = os.pathsep.join([str(tools["compiler_jar"]), str(tools["rts_jar"]), str(tools["bcprov_jar"])])
+        if compile_only:
+            # Compile-only lane (-c/-fno-link, like ghc -c): .hs -> .jstg
+            # -> .class plus Loader.check, with no :Main.main entry
+            # requirement, no Main-pruning, and no fat-JAR packaging.
+            # FIX-CLI3-FAST-C: the boot snapshot travels as
+            # reference-only documents (--ref-doc: resolved but never
+            # compiled) so the thin compiler jar holds exactly the user
+            # modules; it publishes atomically as the -o artifact.
+            mark("compiler")
+            c = executable_step("compiler", compiler_argv(
+                exe, cp, str(building), user_docs,
+                [str(p) for p in boot_docs]),
+                                tools["validator_home"], args.timeout,
+                                quiet_ok=not verbose)
+            done("compiler")
+            if c.returncode != 0:
+                return 4
+            mark("loader-check")
+            lc = executable_step("loader-check",
+                                 [*jvm_build_argv(exe, cp), "ghcjvm.compiler.LoaderCheck",
+                                  "--program", str(building)],
+                                 tools["validator_home"], args.timeout,
+                                 quiet_ok=not verbose)
+            done("loader-check")
+            if lc.returncode != 0:
+                return 4
+            os.replace(building, out)
+            return 0
+        prog = tmp / "program.jar"
         mark("compiler")
         c = executable_step("compiler", [*jvm_build_argv(exe, cp), "ghcjvm.compiler.Main", "--require-entry",
-                                         "--jar", str(prog), *all_docs], tools["validator_home"], args.timeout)
+                                         "--jar", str(prog), *all_docs], tools["validator_home"], args.timeout,
+                            quiet_ok=not verbose)
         done("compiler")
         if c.returncode != 0:
             return 4
-        print(f"Linking {out.name}", flush=True)
+        vprint(f"Linking {out.name}")
         mark("assembly")
         a = executable_step("assembly", [*jvm_build_argv(exe, cp, ["--enable-native-access=ALL-UNNAMED"]),
                                          "ghcjvm.compiler.AssembleExecutable", "--program", str(prog), "--rts",
                                          str(tools["rts_classes"]), "--dep", str(tools["bcprov_jar"]), "--native",
                                          str(tools["nativedir"]), "--licenses", str(tools["licenses"]), "--out",
-                                         str(building)], tools["validator_home"], args.timeout)
+                                         str(building)], tools["validator_home"], args.timeout,
+                            quiet_ok=not verbose)
         done("assembly")
         if a.returncode != 0:
             return 5
@@ -1065,7 +1162,17 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     parser = argparse.ArgumentParser(prog=prog, description="Compile Haskell source to an executable JAR "
                                      "(target jvm-unknown-java25).")
     parser.add_argument("source", nargs="?", help="one Haskell source file (module Main, main :: IO ())")
-    parser.add_argument("-o", "--output", default=None, help="output jar (default: Main.jar beside cwd)")
+    parser.add_argument("-o", "--output", default=None, help="output jar (default: Main.jar beside cwd; "
+                                                             "<Stem>.jar beside cwd with -c)")
+    parser.add_argument("-c", dest="compile_only", action="store_true",
+                        help="compile only: .hs -> .jstg -> .class plus Loader.check, "
+                        "with no :Main.main entry, no Main-pruning, and no fat-JAR "
+                        "packaging (like ghc -c)")
+    parser.add_argument("-fno-link", dest="no_link", action="store_true",
+                        help="same as -c (mirrors ghc -fno-link)")
+    parser.add_argument("-v", "--verbose", dest="verbose", action="store_true",
+                        help="print progress chatter (Compiling/Linking) and "
+                        "successful step output (default: quiet like ghc)")
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")
@@ -1109,7 +1216,13 @@ def executable_command(rest: list[str], prog: str = DEMO_PROG) -> int:
     # No module-header sniffing: the pinned frontend compiles what it is
     # given and the compiler's --require-entry records (or refuses) the
     # entry. A wrong-module file fails with real diagnostics, never a guess.
-    a.output = a.output or "Main.jar"
+    a.compile_only = bool(a.compile_only or a.no_link)
+    if a.compile_only and a.prune_metadata:
+        print(f"{prog}: -c cannot be combined with --prune-metadata",
+              file=sys.stderr)
+        return 2
+    if not a.output:
+        a.output = (src.stem + ".jar") if a.compile_only else "Main.jar"
     a.opt = a.opt or "-O1"
     home = install_home(a.home)
     tools, err = discover_executable_tools(home)

@@ -363,7 +363,14 @@ main = do
   written <- newIORef []
   pending <- newIORef []
   failures <- newIORef []
-  (ok, compiled) <- G.runGhc (Just libdir) $ do
+  -- Like ghc/Main.hs ("Do the business"): parse/type errors surface as
+  -- 'SourceError' from dependency analysis/'Make.load'' below. Print the
+  -- standard GHC diagnostics and exit 1 instead of letting the
+  -- topHandler dump 'Uncaught exception ... SourceError ...' with a
+  -- 'HasCallStack' backtrace (the handler runs inside 'Ghc', where the
+  -- session logger and DynFlags 'printException' needs are available).
+  let onSourceError e = G.printException e >> liftIO (exitWith (ExitFailure 1))
+  (ok, compiled) <- G.runGhc (Just libdir) $ G.handleSourceError onSourceError $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
     let allowedBackend = backendName (backend df0)
@@ -464,11 +471,28 @@ main = do
       missing = if optHook opts then filter (`Set.notMember` docSet) compiled else []
   forM_ missing $ \m -> hPutStrLn stderr ("ghc-jvm-frontend: " ++ m ++ ": no JSTG document was written")
   when (not (null fails) || not (null missing)) (exitWith (ExitFailure 3))
-  when (optHook opts) $ hPutStrLn stderr ("ghc-jvm-frontend: wrote " ++ show (length docs) ++ " documents: " ++ unwords (sort docs))
+  -- Quiet by default like @ghc -c@: the progress line prints only when
+  -- the caller asked for verbosity (@-v@/@-v1+@, never @-v0@), so quiet
+  -- driver builds keep stdout/stderr free of wrapper chatter. Warnings
+  -- and errors still print; they are diagnostics, not progress.
+  when (optHook opts && frontendVerbose (optRest opts)) $
+    hPutStrLn stderr ("ghc-jvm-frontend: wrote " ++ show (length docs) ++ " documents: " ++ unwords (sort docs))
 
 -- | @-O@, @-O0@, @-O1@, @-O2@: the arguments that select an optimisation level.
 isOptArg :: String -> Bool
 isOptArg a = a == "-O" || (take 2 a == "-O" && all (`elem` ['0' .. '9']) (drop 2 a) && length a > 2)
+
+-- | Chatty iff the caller asked for verbosity (@-v@ for the GHC default
+-- verbose level, @-v1+@ for an explicit positive level; never @-v0@).
+-- The progress line is the only caller-controlled chatter the frontend
+-- emits itself, so quiet driver builds stay silent like @ghc -c@.
+frontendVerbose :: [String] -> Bool
+frontendVerbose = any chatty
+  where
+    chatty "-v" = True
+    chatty ('-' : 'v' : ds)
+      | not (null ds) && all (`elem` ['0' .. '9']) ds = (read ds :: Int) > 0
+    chatty _ = False
 
 nubSort :: Ord a => [a] -> [a]
 nubSort = concatMap (take 1) . group . sort

@@ -25,9 +25,15 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -36,10 +42,23 @@ import java.util.zip.ZipOutputStream;
  * The JSTG v2 to classfile compiler (ADR 0011).
  *
  * <pre>
- * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] [--record-targets=FILE] [--cp CP] --jar OUT.jar DOC.jstg.json...
+ * java -cp ghc-jvm-compiler.jar ghcjvm.compiler.Main [--trace-phases] [--record-targets=FILE] [--cp CP] [--ref-doc REF.jstg.json...] --jar OUT.jar DOC.jstg.json...
  * </pre>
  *
  * <p>All documents form one program, with distinct module names across units.
+ * Reference documents ({@code --ref-doc}, repeatable) join the program for
+ * cross-module resolution, {@code Admission}, and {@code agree}, but are
+ * never compiled: no {@code JstgOpt}, no {@code Codegen}, no
+ * {@code .class}/{@code .link.json} JAR entries. Skipping the optimizer is
+ * exact, not a shortcut: every pass preserves the surface {@code Admission}
+ * and {@code agree} read across modules (binder identities and reps,
+ * closure update/args shapes, constructor/tycon/external tables, and the
+ * interface fingerprint), so an unoptimized reference admits and agrees
+ * exactly like an optimized one. Only the reference documents the fresh
+ * user documents can observe are loaded (see {@code loadReferenceDocs}).
+ * The compile-only ({@code -c}) lane passes the boot-library snapshot as
+ * reference documents so the output JAR holds exactly the freshly compiled
+ * user modules.
  * Every binding gets an
  * admission verdict; refused bindings emit no code and are recorded in the
  * module's link manifest, and the linker refuses the program only if one is
@@ -317,7 +336,8 @@ public final class Main {
   static int run(String[] argv) {
     Trace trace = null;
     for (int i = 0; i < argv.length; i++) {
-      if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--cp")
+      if ((argv[i].equals("--jar") || argv[i].equals("--boot-docs") || argv[i].equals("--ref-doc")
+              || argv[i].equals("--cp")
               || argv[i].equals("--emit-opt-jstg") || argv[i].equals("--stats-json")
               || argv[i].equals("--cas-dir"))
           && i + 1 < argv.length) {
@@ -338,6 +358,7 @@ public final class Main {
   private static int run(String[] argv, Trace trace) {
     Path jar = null;
     List<Path> bootDirs = new ArrayList<>();
+    List<Path> refDocs = new ArrayList<>();
     List<Path> docs = new ArrayList<>();
     List<Path> cpEntries = new ArrayList<>();
     boolean requireEntry = false;
@@ -356,6 +377,8 @@ public final class Main {
         jar = Path.of(argv[++i]);
       } else if (argv[i].equals("--boot-docs") && i + 1 < argv.length) {
         bootDirs.add(Path.of(argv[++i]));
+      } else if (argv[i].equals("--ref-doc") && i + 1 < argv.length) {
+        refDocs.add(Path.of(argv[++i]));
       } else if (argv[i].equals("--cp") && i + 1 < argv.length) {
         for (String part : argv[++i].split(java.io.File.pathSeparator)) {
           if (!part.isEmpty()) {
@@ -436,13 +459,13 @@ public final class Main {
       return usage("--cas-dir needs --link-mode=cas-condy");
     }
     if (recordTargets != null) {
-      String collision = findRecordCollision(jar, docs, bootDirs, recordTargets);
+      String collision = findRecordCollision(jar, docs, bootDirs, refDocs, recordTargets);
       if (collision != null) {
         return usage(collision);
       }
     }
     if (statsJson != null) {
-      String collision = findRecordCollision(jar, docs, bootDirs, statsJson);
+      String collision = findRecordCollision(jar, docs, bootDirs, refDocs, statsJson);
       if (collision != null) {
         return usage(collision);
       }
@@ -451,7 +474,7 @@ public final class Main {
     StatsCollector stats = statsJson == null ? null : new StatsCollector();
     try {
       CompileOutcome result =
-          compileFull(docs, bootDirs, cpEntries, trace, requireEntry, recordTargets, opt, stats);
+          compileFull(docs, bootDirs, refDocs, cpEntries, trace, requireEntry, recordTargets, opt, stats);
       Phase writing = trace == null ? null : trace.begin("write-jar", identity(jar), 0);
       try {
         writeJar(jar, result.entries);
@@ -502,7 +525,7 @@ public final class Main {
     System.err.println(
         "usage: ghcjvm.compiler.Main [--require-entry] [--opt-jstg[=SPEC]] [--emit-opt-jstg=DIR]"
             + " [--stats-json=FILE] [--cp CP] [--link-mode=aot|cas-condy] [--cas-dir=DIR]"
-            + " --jar OUT.jar DOC.jstg.json...");
+            + " [--ref-doc REF.jstg.json...] --jar OUT.jar DOC.jstg.json...");
     return 2;
   }
 
@@ -623,7 +646,7 @@ public final class Main {
    */
   static Map<String, byte[]> compile(List<Path> paths, List<Path> cpEntries)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, List.of(), cpEntries, null, false, null,
+    return compileFull(paths, List.of(), List.of(), cpEntries, null, false, null,
         OptSettings.current(), null).entries;
   }
 
@@ -655,31 +678,33 @@ public final class Main {
       List<Path> paths, Trace trace, boolean requireEntry, Path recordTargets,
       OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, List.of(), List.of(), trace, requireEntry, recordTargets, opt, stats);
+    return compileFull(paths, List.of(), List.of(), List.of(), trace, requireEntry, recordTargets,
+        opt, stats);
   }
 
   private static CompileOutcome compileFull(
       List<Path> paths, List<Path> bootDirs, Trace trace, boolean requireEntry, Path recordTargets,
       OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
-    return compileFull(paths, bootDirs, List.of(), trace, requireEntry, recordTargets, opt, stats);
+    return compileFull(paths, bootDirs, List.of(), List.of(), trace, requireEntry, recordTargets,
+        opt, stats);
   }
 
   private static CompileOutcome compileFull(
-      List<Path> paths, List<Path> bootDirs, List<Path> cpEntries, Trace trace,
+      List<Path> paths, List<Path> bootDirs, List<Path> refDocs, List<Path> cpEntries, Trace trace,
       boolean requireEntry, Path recordTargets, OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
     Phase compiling = trace == null ? null : trace.begin("compile", "program", 0);
     try {
-      return compileProgram(paths, bootDirs, cpEntries, trace, requireEntry, recordTargets,
-          opt, stats);
+      return compileProgram(paths, bootDirs, refDocs, cpEntries, trace, requireEntry,
+          recordTargets, opt, stats);
     } finally {
       end(compiling);
     }
   }
 
   private static CompileOutcome compileProgram(
-      List<Path> paths, List<Path> bootDirs, List<Path> cpEntries, Trace trace,
+      List<Path> paths, List<Path> bootDirs, List<Path> refDocs, List<Path> cpEntries, Trace trace,
       boolean requireEntry, Path recordTargets, OptSettings opt, StatsCollector stats)
       throws IOException, Json.Refused, Codegen.Failure {
     if (opt == null) {
@@ -733,6 +758,50 @@ public final class Main {
         }
         program.put(bd.module(), bd);
       }
+    }
+    // FIX-CLI3-1SEC-C: reference-only documents for the compile-only
+    // lane. They join the program for cross-module resolution,
+    // Admission, and agree, but need neither JstgOpt (every pass
+    // preserves the cross-module surface Admission and agree read)
+    // nor Codegen (they are never emitted, and never join userProgram).
+    // Only the references the
+    // fresh user documents can observe are loaded: parsing the 207
+    // boot-snapshot documents is milliseconds, while optimizing all
+    // of them cost ~19s of the -c wall time for symbols the user
+    // module never references. The merge below is strictly sequential
+    // in argv order, so duplicate/refusal precedence among the loaded
+    // documents is identical to loading them one by one.
+    //
+    // The raw user documents are read here (exactly the same bytes,
+    // parser, and refusal attribution as the compile loop below, which
+    // re-reads them) purely to compute the referenced-module set; a
+    // reference that cannot be observed is exactly like an absent one,
+    // and absent modules already fail closed downstream.
+    List<Doc> freshDocs;
+    if (refDocs == null || refDocs.isEmpty()) {
+      freshDocs = List.of();
+    } else {
+      freshDocs = new ArrayList<>(paths.size());
+      for (Path p : paths) {
+        try {
+          freshDocs.add(Reader.read(Files.readAllBytes(p)));
+        } catch (Json.Refused e) {
+          throw new Json.Refused(p.getFileName() + ": " + e.getMessage());
+        } catch (StackOverflowError e) {
+          throw new Json.Refused(p.getFileName() + ": " + TOO_DEEP);
+        }
+      }
+    }
+    Map<Path, Doc> loadedRefs = loadReferenceDocs(
+        refDocs == null ? List.of() : refDocs, freshDocs);
+    for (Map.Entry<Path, Doc> entry : loadedRefs.entrySet()) {
+      Doc rd = entry.getValue();
+      Path rp = entry.getKey();
+      // D-121: a reference document collides like any program module.
+      if (program.containsKey(rd.module())) {
+        throw new Json.Refused(rp.getFileName() + ": module " + rd.module() + " given twice");
+      }
+      program.put(rd.module(), rd);
     }
     Map<String, Doc> userProgram = new LinkedHashMap<>();
     Map<String, Path> docPaths = new LinkedHashMap<>();
@@ -850,6 +919,253 @@ public final class Main {
       end(entry);
     }
     return new CompileOutcome(entries, entryModule, targetRows, docBytes);
+  }
+
+  /**
+   * Modules one fresh user document can observe: its same-unit interface
+   * imports plus every module named by any identity anywhere in the
+   * document (binders, free variables, call/constructor/operation
+   * references, case scrutinee and alternative binders, the result
+   * type constructor of tag-to-enum operations, and the constructor,
+   * type-constructor, and external tables). Scope is ignored on purpose:
+   * over-approximating only loads documents the unfiltered loader also
+   * loaded, while under-approximating would drop a resolution the user
+   * module needs. The document's own module is never included.
+   */
+  static Set<String> referencedModules(Doc doc) {
+    Set<String> out = new LinkedHashSet<>(doc.iface().imports().keySet());
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          bindModules(b, out);
+        }
+      } else if (item instanceof StringItem s) {
+        identModule(s.binder().id(), out);
+      }
+    }
+    for (Jstg.Constructor c : doc.constructors().values()) {
+      identModule(c.id(), out);
+      identModule(c.tycon(), out);
+    }
+    for (Jstg.TyConEntry t : doc.tycons().values()) {
+      identModule(t.id(), out);
+      for (Jstg.Ident c : t.constructors()) {
+        identModule(c, out);
+      }
+    }
+    for (Jstg.External e : doc.externals().values()) {
+      identModule(e.id(), out);
+    }
+    out.remove(doc.module());
+    return out;
+  }
+
+  private static void identModule(Jstg.Ident id, Set<String> out) {
+    if (id != null && id.module() != null) {
+      out.add(id.module());
+    }
+  }
+
+  private static void bindModules(Bind b, Set<String> out) {
+    identModule(b.binder().id(), out);
+    if (b.rhs() instanceof Jstg.Closure c) {
+      for (Jstg.Ident f : c.free()) {
+        identModule(f, out);
+      }
+      for (Jstg.Binder a : c.args()) {
+        identModule(a.id(), out);
+      }
+      exprModules(c.body(), out);
+    } else if (b.rhs() instanceof Jstg.ConRhs c) {
+      identModule(c.con(), out);
+      for (Jstg.Arg a : c.args()) {
+        argModules(a, out);
+      }
+    }
+  }
+
+  private static void argModules(Jstg.Arg a, Set<String> out) {
+    if (a instanceof Jstg.VarArg v) {
+      identModule(v.id(), out);
+    }
+  }
+
+  private static void exprModules(Jstg.Expr e, Set<String> out) {
+    switch (e) {
+      case Jstg.App app -> {
+        identModule(app.fun(), out);
+        for (Jstg.Arg a : app.args()) {
+          argModules(a, out);
+        }
+      }
+      case Jstg.LitE ignored -> {}
+      case Jstg.ConE con -> {
+        identModule(con.con(), out);
+        for (Jstg.Arg a : con.args()) {
+          argModules(a, out);
+        }
+      }
+      case Jstg.OpE op -> {
+        for (Jstg.Arg a : op.args()) {
+          argModules(a, out);
+        }
+        identModule(op.resultTycon(), out);
+      }
+      case Jstg.CaseE c -> {
+        exprModules(c.scrut(), out);
+        identModule(c.binder().id(), out);
+        if (c.altType() != null) {
+          identModule(c.altType().tycon(), out);
+        }
+        for (Jstg.Alt a : c.alts()) {
+          identModule(a.con(), out);
+          for (Jstg.Binder b : a.binders()) {
+            identModule(b.id(), out);
+          }
+          exprModules(a.rhs(), out);
+        }
+      }
+      case Jstg.LetE l -> {
+        for (Jstg.Bind b : l.binds()) {
+          bindModules(b, out);
+        }
+        exprModules(l.body(), out);
+      }
+      case Jstg.TickE t -> exprModules(t.body(), out);
+    }
+  }
+
+  /** A filename shaped like {@code <Module>.jstg.json} declares that module. */
+  static final Pattern REF_MODULE_RE =
+      Pattern.compile("[A-Z][A-Za-z0-9_']*(\\.[A-Z][A-Za-z0-9_']*)*\\.jstg\\.json");
+
+  /**
+   * The module a reference filename stands for, or null when the filename
+   * is not shaped like {@code <Module>.jstg.json}. A null (custom test
+   * filename) always loads: it cannot be attributed to any one module, so
+   * filtering it out could drop a resolution the user module needs.
+   */
+  static String refModuleName(Path rp) {
+    String file = rp.getFileName().toString();
+    if (!REF_MODULE_RE.matcher(file).matches()) {
+      return null;
+    }
+    return file.substring(0, file.length() - ".jstg.json".length());
+  }
+
+  /**
+   * Load reference-only documents with a bounded fork-join: each selected
+   * document is read independently (fresh {@link Doc} per task; the only
+   * shared state is the {@code ConcurrentHashMap}-backed intake registry
+   * keyed per document, plus thread-safe reference-queue drains). Only
+   * the references the fresh user documents can observe are loaded (see
+   * {@link #referencedModules}): a reference no fresh document names is
+   * exactly like an absent module, and absent modules already fail closed
+   * downstream. Documents whose filename is not shaped like
+   * {@code <Module>.jstg.json} always load (see {@link #refModuleName}),
+   * so custom test filenames keep working. The returned map follows argv
+   * order exactly, and the caller merges sequentially, so
+   * duplicate/refusal precedence among the loaded documents is identical
+   * to sequential loading: the first failure in argv order wins, carrying
+   * its filename.
+   *
+   * <p>Reference documents are parsed but never optimized: every
+   * {@code JstgOpt} pass preserves the cross-module surface
+   * {@code Admission} and {@code agree} read (binder identities and reps,
+   * closure update/args shapes, constructor/tycon/external tables, and
+   * the interface fingerprint), so the unoptimized document admits and
+   * agrees exactly like the optimized one, at a fraction of the cost.
+   *
+   * <p>The pool is bounded by the available processors (which honors
+   * the build lease's {@code -XX:ActiveProcessorCount=4} inside the
+   * pipeline) and by the selected reference count; threads are daemons
+   * and the pool is shut down before returning either way.
+   */
+  static Map<Path, Doc> loadReferenceDocs(List<Path> refs, List<Doc> freshDocs)
+      throws IOException, Json.Refused {
+    if (refs.isEmpty()) {
+      return Map.of();
+    }
+    Set<String> needed = new LinkedHashSet<>();
+    for (Doc d : freshDocs) {
+      needed.addAll(referencedModules(d));
+    }
+    // GHC.Internal.Prim/Types/Base backstop implicit Codegen references;
+    // harmless when the snapshot carries no such file, converging to the
+    // unfiltered loader whenever it does.
+    needed.add("GHC.Internal.Prim");
+    needed.add("GHC.Internal.Types");
+    needed.add("GHC.Internal.Base");
+    List<Path> wanted = new ArrayList<>(refs.size());
+    for (Path rp : refs) {
+      String module = refModuleName(rp);
+      if (module == null || needed.contains(module)) {
+        wanted.add(rp);
+      }
+    }
+    if (wanted.isEmpty()) {
+      return Map.of();
+    }
+    int threads = Math.min(wanted.size(),
+        Math.max(2, Runtime.getRuntime().availableProcessors()));
+    ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
+      Thread loader = new Thread(task, "ref-doc-loader");
+      loader.setDaemon(true);
+      return loader;
+    });
+    try {
+      List<Future<Doc>> futures = new ArrayList<>(wanted.size());
+      for (Path rp : wanted) {
+        futures.add(pool.submit(() -> loadOneReferenceDoc(rp)));
+      }
+      Map<Path, Doc> out = new LinkedHashMap<>();
+      for (int i = 0; i < wanted.size(); i++) {
+        try {
+          out.put(wanted.get(i), futures.get(i).get());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new Json.Refused(
+              wanted.get(i).getFileName() + ": interrupted while loading reference document");
+        } catch (ExecutionException e) {
+          Throwable cause = e.getCause();
+          if (cause instanceof Json.Refused refused) {
+            throw refused;
+          }
+          if (cause instanceof IOException ioe) {
+            throw ioe;
+          }
+          if (cause instanceof RuntimeException re) {
+            throw re;
+          }
+          if (cause instanceof Error err) {
+            throw err;
+          }
+          throw new Json.Refused(wanted.get(i).getFileName() + ": " + cause);
+        }
+      }
+      return out;
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  /**
+   * Read one reference document without optimizing it. {@code Admission}
+   * and {@code agree} only read top-level binder definitions (arities and
+   * reps), constructor/tycon/external tables, and module fingerprints —
+   * all preserved verbatim by every {@code JstgOpt} pass — and a reference
+   * document is never emitted, so its internal bodies need no optimizer
+   * treatment. Skipping the passes here is exact and removes ~19s of
+   * {@code -c} wall time spent optimizing symbols the user module never
+   * references.
+   */
+  private static Doc loadOneReferenceDoc(Path rp)
+      throws IOException, Json.Refused {
+    try {
+      return Reader.read(Files.readAllBytes(rp));
+    } catch (Json.Refused e) {
+      throw new Json.Refused(rp.getFileName() + ": " + e.getMessage());
+    }
   }
 
   /**
@@ -1037,10 +1353,11 @@ public final class Main {
    * tree for the run. The native consumer always passes distinct owned
    * paths regardless. */
   private static String findRecordCollision(
-      Path jar, List<Path> docs, List<Path> bootDirs, Path record) {
+      Path jar, List<Path> docs, List<Path> bootDirs, List<Path> refDocs, Path record) {
     try {
       // D-123: boot .jstg.json inputs are inputs too; the record must not
-      // overwrite them.
+      // overwrite them. FIX-CLI3-FAST-C: reference documents are inputs
+      // as well.
       List<Path> bootFiles = new ArrayList<>();
       for (Path bootDir : bootDirs) {
         if (Files.isDirectory(bootDir)) {
@@ -1055,9 +1372,11 @@ public final class Main {
           bootFiles.add(bootDir);
         }
       }
-      List<Path> inputs = new ArrayList<>(docs.size() + bootFiles.size());
+      List<Path> refFiles = refDocs == null ? List.of() : refDocs;
+      List<Path> inputs = new ArrayList<>(docs.size() + bootFiles.size() + refFiles.size());
       inputs.addAll(docs);
       inputs.addAll(bootFiles);
+      inputs.addAll(refFiles);
       Path owned = canonicalNamespace(record);
       if (owned.equals(canonicalNamespace(jar))) {
         return "--record-targets aliases --jar; refusing before mutation";

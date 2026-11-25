@@ -109,15 +109,19 @@ WAY_RTS_FLAGS = {
 NATIVE_ORACLE_TARGETS = {"stock-ghc-oracle"}
 
 # Opt flags for JVM-wrapper compilers (``jvm-unknown-java25-ghc`` and
-# siblings): the demo driver parses only its documented subset (one
-# source file, ``-o``, ``-O0``/``-O1``), so GHC batch flags
-# (``-c``/``--make``) and the matrix ``--target``/``--way`` pair must
-# never appear in its argv -- the driver rejects them with exit 2
+# siblings): the demo driver parses its documented subset (one source
+# file, ``-c`` for compile-only, ``-o``, ``-O0``/``-O1``), so GHC batch
+# flag ``--make`` and the matrix ``--target``/``--way`` pair must never
+# appear in its argv -- the driver rejects them with exit 2
 # (``unrecognized arguments``), which once turned every jvm-temurin
-# campaign red. The way survives as the opt flag below (``normal``
-# pins ``-O0`` so the unoptimized/optimized way distinction stays
-# meaningful under the driver's ``-O1`` default); unknown ways fall
-# back to the driver default (no flag).
+# campaign red. Compile-only tests pass ``-c`` (the driver's
+# ``.hs -> .jstg -> .class`` plus ``Loader.check`` lane: no
+# ``:Main.main`` entry, no Main-pruning, no fat-JAR packaging),
+# mirroring upstream ``-c`` for non-``Main`` compile-only tests. The
+# way survives as the opt flag below (``normal`` pins ``-O0`` so the
+# unoptimized/optimized way distinction stays meaningful under the
+# driver's ``-O1`` default); unknown ways fall back to the driver
+# default (no flag).
 JVM_WRAPPER_OPT_FLAGS = {
     "normal": ["-O0"],
     "optasm": ["-O1"],
@@ -824,12 +828,17 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
             exactly like upstream ``multimod_compile``.
 
             JVM-wrapper compilers take a different branch: only the
-            driver's documented subset (one entry source, ``-o``,
-            ``-O0``/``-O1``) is passed -- never ``-c``/``--make``, never
-            C inputs, and never the matrix ``--target``/``--way`` pair.
-            The driver's frontend already runs with ``--make`` semantics
-            over the source directory, so sibling helpers resolve from
-            the single entry file.
+            driver's documented subset (one entry source, ``-c`` for
+            compile-only, ``-o``, ``-O0``/``-O1``) is passed -- never
+            ``--make``, never C inputs, and never the matrix
+            ``--target``/``--way`` pair. ``-c`` selects the driver's
+            compile-only lane (``.hs -> .jstg -> .class`` plus
+            ``Loader.check``, without the ``:Main.main`` entry,
+            Main-pruning, or fat-JAR packaging), mirroring upstream
+            ``-c`` for single-module compile-only tests. The driver's
+            frontend already runs with ``--make`` semantics over the
+            source directory, so sibling helpers resolve from the
+            single entry file.
             """
             if native:
                 argv = ([args.compiler] + baseline + way_flags + hc_extra)
@@ -848,6 +857,8 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
                     + hc_extra + [entry.name])
             if link:
                 argv += ["-o", prog_name]
+            else:
+                argv += ["-c"]
             return argv
 
         def run_compile(argv: list[str]) -> tuple[int | None, str, str] | dict:

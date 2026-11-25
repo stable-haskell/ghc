@@ -304,6 +304,25 @@ public final class AssembleExecutable {
     return true;
   }
 
+  /**
+   * Compile-only gate for {@code -c}: extracts a compiler-produced
+   * program jar to owned staging and runs the same generated-class
+   * validation the assembly path enforces ({@link #validateGeneratedClasses},
+   * including the production {@link Loader#check} over every generated
+   * class). No entry record is required, so non-{@code Main} modules
+   * pass; nothing is published. Throws on the first refusal with the
+   * attributed reason.
+   */
+  public static void checkProgramJar(Path programJar) throws IOException {
+    Path stage = Files.createTempDirectory(stageParent(programJar), "ghcjvm-loadercheck");
+    try {
+      extractProgram(programJar, stage);
+      validateGeneratedClasses(stage);
+    } finally {
+      deleteTree(stage);
+    }
+  }
+
   private static void deleteTree(Path root) {
     try (var walk = Files.walk(root)) {
       List<Path> paths = walk.sorted(java.util.Comparator.reverseOrder()).toList();

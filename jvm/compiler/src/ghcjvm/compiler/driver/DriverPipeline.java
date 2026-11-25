@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler.driver;
 
+import ghcjvm.compiler.AssembleExecutable;
 import ghcjvm.compiler.SourceDriver;
 import java.io.File;
 import java.io.IOException;
@@ -29,6 +30,27 @@ import java.util.stream.Stream;
  * driver alone publishes: stages write only under owned staging
  * directories and {@link Publish} hashes before the single atomic
  * rename onto the requested output.
+ *
+ * <p>The compile-only lane ({@code -c} / {@code -fno-link}, like
+ * {@code ghc -c}) runs frontend export, fresh-only validation, and
+ * JSTG compilation <em>without</em> {@code --require-entry} instead,
+ * with the boot-library snapshot as reference-only documents
+ * ({@code --ref-doc}: loaded for symbol resolution, {@code Admission},
+ * and {@code agree}, but never compiled), then the production loader
+ * gate ({@link AssembleExecutable#checkProgramJar}, the same
+ * validation the assembly path enforces) over the user-only classes,
+ * and publishes the thin compiler jar directly: no {@code :Main.main}
+ * entry, no Main-pruning, no fat-JAR packaging.
+ *
+ * <p>The driver is quiet by default like {@code ghc}: progress chatter
+ * ({@code Compiling} / {@code Linking}) prints only when the request is
+ * verbose, and the frontend runs with {@code -v0} unless verbose. The
+ * frontend's exact stdout/stderr forward verbatim on every exit (a
+ * failure carries the frontend's own exit code, with zero wrapper
+ * framing; a success still prints warnings and dump output, which are
+ * diagnostics, not progress). Caller-supplied GHC-namespaced flags
+ * ({@code -d}, {@code -f}, {@code -W}, {@code -X}) travel verbatim to
+ * the frontend.
  *
  * <p>Compilation and assembly reuse the compiler's own entry points
  * ({@code ghcjvm.compiler.Main --require-entry --jar}, {@code
@@ -59,7 +81,8 @@ public final class DriverPipeline {
   private DriverPipeline() {}
 
   /**
-   * Runs the full pipeline; build failures become results, never throws.
+   * Runs the full pipeline (or the compile-only lane for {@code -c});
+   * build failures become results, never throws.
    * The supported entry point is {@link SourceDriver#compile}.
    */
   public static SourceDriver.Result run(SourceDriver.Request request) {
@@ -68,7 +91,10 @@ public final class DriverPipeline {
         + " cwd=" + request.invocationCwd()
         + " out=" + request.output()
         + " opt=" + request.opt()
-        + " prune=" + request.prune());
+        + " prune=" + request.prune()
+        + " compileOnly=" + request.compileOnly()
+        + " verbose=" + request.verbose()
+        + " extraFrontendArgs=" + request.extraFrontendArgs());
     // Source/output identity refusal BEFORE discovery, staging, and any
     // stage: publishing would atomically REPLACE_EXISTING the output
     // path, so output==source would destroy the user's Haskell source.
@@ -120,26 +146,86 @@ public final class DriverPipeline {
       Path ghcDir = tmp.resolve("ghc");
       Files.createDirectories(jstgDir);
       Files.createDirectories(ghcDir);
-      // Demo stdout contract (scripts/ghc_jvm.py parity): exactly
-      // `Compiling <src>` / `Linking <out>`; nothing else on stdout.
-      System.out.println(
-          "Compiling " + Path.of(request.sourceSpelling()).getFileName());
-      System.out.flush();
+      // Quiet by default like ghc: the `Compiling <src>` phase line
+      // prints only under -v (scripts/ghc_jvm.py parity keeps the same
+      // contract: exactly `Compiling <src>` / `Linking <out>` on stdout,
+      // and only when verbose).
+      if (request.verbose()) {
+        System.out.println(
+            "Compiling " + Path.of(request.sourceSpelling()).getFileName());
+        System.out.flush();
+      }
       diagnostics.mark("frontend");
       Subprocess.Outcome frontend = Subprocess.run(
           SourceCompile.frontendArgv(
-              resources, identity, request.opt(), request.frontendCotune(), jstgDir, ghcDir),
+              resources, identity, request.opt(), request.frontendCotune(),
+              request.verbose(), request.extraFrontendArgs(), jstgDir, ghcDir),
           request.invocationCwd(),
           request.timeout(),
           frontendEnv(resources));
       diagnostics.done("frontend", "exit " + frontend.exit());
-      requireStage("frontend", frontend, request.timeout());
+      if (frontend.timedOut() || frontend.overCap() || frontend.readersLingered()) {
+        requireStage("frontend", frontend, request.timeout());
+      }
+      // Verbatim frontend contract (both lanes, every exit): the
+      // frontend's exact stdout/stderr reach the caller unframed. On
+      // failure the driver's status is the frontend's own exit code
+      // (zero `failed: ...` wrapper framing); on success diagnostics
+      // (warnings, dump output) print exactly like `ghc -c`, while only
+      // the driver's own progress chatter stays verbosity-gated.
+      forwardVerbatim(frontend);
+      if (frontend.exit() != 0) {
+        return frontendFailed(request, diagnostics, frontend.exit());
+      }
       List<Path> freshDocs = collectDocuments(jstgDir);
       if (freshDocs.isEmpty()) {
         return failed(request, diagnostics, "frontend produced no JSTG document");
       }
 
       List<Path> bootDocs = bootPaths(resources);
+
+      if (request.compileOnly()) {
+        // Compile-only lane (-c, like ghc -c): .hs -> .jstg -> .class
+        // plus Loader.check, with no :Main.main entry requirement, no
+        // Main-pruning, and no fat-JAR packaging. FIX-CLI3-FAST-C: only
+        // the fresh export is validated (Validation.validateFresh) and
+        // only the fresh documents compile (positional); the boot
+        // snapshot travels as reference-only documents (--ref-doc) for
+        // symbol resolution, Admission, and agree — never Codegen — so
+        // the output JAR holds exactly the user modules. The compiler
+        // writes the thin classes jar straight into the
+        // output-filesystem stage so the final publish stays an atomic
+        // rename.
+        List<Path> userDocs;
+        try {
+          userDocs =
+              Validation.validateFresh(resources, bootDocs, freshDocs, diagnostics, request.timeout());
+        } catch (Validation.RefusedException e) {
+          diagnostics.note("refused", e.getMessage());
+          return refused(request, diagnostics, e.getMessage());
+        }
+        Path staged = publishStage.resolve("out.jar");
+        diagnostics.mark("compiler");
+        Subprocess.Outcome compiledOnly = Subprocess.run(
+            compileArgv(resources, staged, userDocs, bootDocs, false),
+            resources.installHome(),
+            request.timeout(),
+            Map.of());
+        diagnostics.done("compiler", "exit " + compiledOnly.exit());
+        requireStage("compiler", compiledOnly, request.timeout());
+        diagnostics.mark("loader-check");
+        try {
+          AssembleExecutable.checkProgramJar(staged);
+        } catch (IOException e) {
+          return failed(request, diagnostics, "loader check: " + message(e));
+        }
+        diagnostics.done("loader-check", "ok");
+        String onlySha = Publish.publish(staged, publishStage, request.output().toAbsolutePath());
+        publishStage = null;
+        diagnostics.note("publish", request.output() + " sha256=" + onlySha);
+        return ok(request, diagnostics, onlySha);
+      }
+
       List<Path> allDocs;
       try {
         allDocs = Validation.validateAll(resources, bootDocs, freshDocs, diagnostics, request.timeout());
@@ -151,7 +237,7 @@ public final class DriverPipeline {
       Path programJar = tmp.resolve("program.jar");
       diagnostics.mark("compiler");
       Subprocess.Outcome compiled = Subprocess.run(
-          compileArgv(resources, programJar, allDocs),
+          compileArgv(resources, programJar, allDocs, List.of(), true),
           resources.installHome(),
           request.timeout(),
           Map.of());
@@ -159,8 +245,10 @@ public final class DriverPipeline {
       requireStage("compiler", compiled, request.timeout());
 
       Path building = publishStage.resolve("out.jar");
-      System.out.println("Linking " + request.output().getFileName());
-      System.out.flush();
+      if (request.verbose()) {
+        System.out.println("Linking " + request.output().getFileName());
+        System.out.flush();
+      }
       diagnostics.mark("assembly");
       Subprocess.Outcome assembly = Subprocess.run(
           assembleArgv(resources, programJar, building),
@@ -285,6 +373,24 @@ public final class DriverPipeline {
   }
 
   /**
+   * Forwards a captured stage outcome verbatim: stdout to our stdout,
+   * stderr to our stderr, byte-identical and unframed. The only output
+   * the driver ever gates behind {@code -v} is its own progress
+   * chatter; stage diagnostics (warnings, dumps, errors) always print,
+   * exactly like {@code ghc}.
+   */
+  private static void forwardVerbatim(Subprocess.Outcome outcome) {
+    if (outcome.stdout() != null) {
+      System.out.print(outcome.stdout());
+      System.out.flush();
+    }
+    if (outcome.stderr() != null) {
+      System.err.print(outcome.stderr());
+      System.err.flush();
+    }
+  }
+
+  /**
    * A stage outcome must be a clean exit with complete diagnostics:
    * timeouts, over-cap output, lingered readers, and nonzero exits
    * all fail the build loudly. Capped output is never truncated
@@ -313,17 +419,29 @@ public final class DriverPipeline {
 
   /**
    * {@code java <lease> -cp <compiler>:<rts>:<bcprov>
-   * ghcjvm.compiler.Main --require-entry --jar OUT DOC...}.
+   * ghcjvm.compiler.Main [--require-entry] [--ref-doc REF...] --jar OUT DOC...}.
+   * The compile-only lane ({@code -c}) omits {@code --require-entry} so
+   * non-{@code Main} modules compile without an entry record, and passes
+   * the boot snapshot as reference-only documents: loaded for symbol
+   * resolution, {@code Admission}, and {@code agree}, but never
+   * compiled. The link lane passes no reference documents.
    */
-  private static List<String> compileArgv(
-      Resources resources, Path programJar, List<Path> documents) {
+  static List<String> compileArgv(
+      Resources resources, Path programJar, List<Path> documents, List<Path> refDocs,
+      boolean requireEntry) {
     List<String> argv = new ArrayList<>();
     argv.add(resources.javaExe().toString());
     argv.addAll(BUILD_JVM_OPTS);
     argv.add("-cp");
     argv.add(PruneSeam.buildClasspath(resources));
     argv.add("ghcjvm.compiler.Main");
-    argv.add("--require-entry");
+    if (requireEntry) {
+      argv.add("--require-entry");
+    }
+    for (Path refDoc : refDocs) {
+      argv.add("--ref-doc");
+      argv.add(refDoc.toAbsolutePath().toString());
+    }
     argv.add("--jar");
     argv.add(programJar.toAbsolutePath().toString());
     for (Path document : documents) {
@@ -407,7 +525,8 @@ public final class DriverPipeline {
         request.output(),
         sha,
         "published " + request.output(),
-        request.timings() ? diagnostics.timings() : Map.of());
+        request.timings() ? diagnostics.timings() : Map.of(),
+        0);
   }
 
   private static SourceDriver.Result refused(
@@ -417,7 +536,8 @@ public final class DriverPipeline {
         null,
         null,
         reason,
-        request.timings() ? diagnostics.timings() : Map.of());
+        request.timings() ? diagnostics.timings() : Map.of(),
+        3);
   }
 
   private static SourceDriver.Result failed(
@@ -427,6 +547,24 @@ public final class DriverPipeline {
         null,
         null,
         reason,
-        request.timings() ? diagnostics.timings() : Map.of());
+        request.timings() ? diagnostics.timings() : Map.of(),
+        1);
+  }
+
+  /**
+   * A frontend failure: the pipeline already forwarded the frontend's
+   * exact stdout/stderr verbatim, so the message stays empty (the CLI
+   * prints nothing further) and the outcome carries the frontend's own
+   * exit code.
+   */
+  private static SourceDriver.Result frontendFailed(
+      SourceDriver.Request request, Diagnostics diagnostics, int exit) {
+    return new SourceDriver.Result(
+        SourceDriver.Status.FAILED,
+        null,
+        null,
+        "",
+        request.timings() ? diagnostics.timings() : Map.of(),
+        exit);
   }
 }

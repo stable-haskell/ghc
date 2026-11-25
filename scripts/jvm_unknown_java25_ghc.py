@@ -43,9 +43,12 @@ convenience only; a set ``GHC_JVM_HOME`` never falls back).
 with no git checkout, no install tree, and no JDK. Every other import
 is lazy.
 
-Documented subset (v1): exactly one existing ``.hs`` file. Module and
-entry shape are decided by the pinned frontend and the recorded entry,
-never by header sniffing; anything else fails closed with exit 2.
+Documented subset (v1): exactly one existing ``.hs`` file, plus ``-c`` /
+``-fno-link`` (compile only: no ``:Main.main`` entry, no Main-pruning,
+no fat-JAR packaging) and ``-v`` / ``--verbose`` (progress chatter;
+the driver is quiet by default like ``ghc``). Module and entry shape
+are decided by the pinned frontend and the recorded entry, never by
+header sniffing; anything else fails closed with exit 2.
 
 Exit status: 0 success; 1 frontend failed; 2 usage/unsupported option/
 missing resource; 3 validator refused; 4 compiler failed; 5 assembly
@@ -135,7 +138,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("source", nargs="?", help="one Haskell source file "
                         "(module Main, main :: IO ())")
     parser.add_argument("-o", "--output", default=None,
-                        help="output jar (default: Main.jar beside cwd)")
+                        help="output jar (default: Main.jar beside cwd; "
+                        "<Stem>.jar beside cwd with -c)")
+    parser.add_argument("-c", dest="compile_only", action="store_true",
+                        help="compile only, like ghc -c (no :Main.main "
+                        "entry, no Main-pruning, no fat-JAR packaging)")
+    parser.add_argument("-fno-link", dest="no_link", action="store_true",
+                        help="same as -c")
+    parser.add_argument("-v", "--verbose", dest="verbose",
+                        action="store_true",
+                        help="print progress chatter (default: quiet "
+                        "like ghc)")
     level = parser.add_mutually_exclusive_group()
     level.add_argument("-O0", dest="opt", action="store_const", const="-O0")
     level.add_argument("-O1", dest="opt", action="store_const", const="-O1")

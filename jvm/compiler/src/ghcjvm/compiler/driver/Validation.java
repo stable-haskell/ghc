@@ -21,13 +21,22 @@ import java.util.Objects;
  * attributed refusals. The old Python install is preserved separately
  * until parity and never executed here.
  *
- * <p>This version fully validates libraries on every build: there is
- * no cache-reuse port, and historical receipts never authorize
+ * <p>This version fully validates libraries on every link build: there
+ * is no cache-reuse port, and historical receipts never authorize
  * validation — only the bytes hashed before and after the validator
  * run do. The boot snapshot is fingerprinted before validation and
  * re-fingerprinted after; any drift (a library changed mid-run, or
  * became unreadable) refuses the build. The compiler always receives
  * every document, boot plus fresh, either way.
+ *
+ * <p>The compile-only lane ({@code -c}) instead uses
+ * {@link #validateFresh}: the install-tree boot snapshot was already
+ * hashed at discovery ({@code Resources} refuses a changed library
+ * before any stage runs), so re-running the full schema validator
+ * over every boot document on each single-module compile would
+ * dominate the build. Only the fresh export runs the validator; the
+ * boot snapshot is still fingerprinted before and after to refuse
+ * mid-run drift.
  */
 public final class Validation {
   private Validation() {}
@@ -46,6 +55,68 @@ public final class Validation {
     public String refusalCode() {
       return refusalCode;
     }
+  }
+
+  /**
+   * Compile-only validation (FIX-CLI3-FAST-C): validates the fresh
+   * frontend export only and returns it. The boot snapshot is
+   * fingerprinted before and after (cheap content hashing, not schema
+   * validation) so a library that changes mid-run still refuses the
+   * build; a validator refusal on a fresh document names it exactly
+   * like {@link #validateAll} does.
+   *
+   * @throws RefusedException when the validator rejects a fresh
+   *     document or the boot snapshot drifts across the validation run
+   */
+  public static List<Path> validateFresh(
+      Resources resources,
+      List<Path> bootDocs,
+      List<Path> freshDocs,
+      Diagnostics diagnostics,
+      Duration timeout)
+      throws RefusedException, IOException {
+    Objects.requireNonNull(resources, "resources");
+    Objects.requireNonNull(bootDocs, "bootDocs");
+    Objects.requireNonNull(freshDocs, "freshDocs");
+    Objects.requireNonNull(diagnostics, "diagnostics");
+    Objects.requireNonNull(timeout, "timeout");
+    List<String> before = fingerprint(bootDocs);
+    long deadlineNanos;
+    try {
+      deadlineNanos = Math.addExact(System.nanoTime(), timeout.toNanos());
+    } catch (ArithmeticException e) {
+      deadlineNanos = Long.MAX_VALUE;
+    }
+    diagnostics.mark("validator[fresh]");
+    int done = 0;
+    for (Path doc : freshDocs) {
+      if (System.nanoTime() - deadlineNanos >= 0) {
+        throw new RefusedException("validator-timeout",
+            "validator budget " + timeout + " exhausted after " + done
+                + " of " + freshDocs.size() + " documents");
+      }
+      done++;
+      byte[] bytes;
+      try {
+        bytes = Files.readAllBytes(doc);
+      } catch (IOException e) {
+        throw new RefusedException("library-unreadable", "cannot read " + doc);
+      }
+      ghcjvm.validator.Validation result = ghcjvm.validator.Validator.validate(bytes);
+      if (!result.isValid()) {
+        throw new RefusedException("validator-refused",
+            doc.getFileName() + ": " + firstFinding(result));
+      }
+    }
+    diagnostics.done("validator[fresh]",
+        "validated " + freshDocs.size() + " fresh documents");
+    List<String> after = fingerprint(bootDocs);
+    if (!after.equals(before)) {
+      throw new RefusedException(
+          "library-changed", "library unreadable or changed during validation; refusing");
+    }
+    diagnostics.note("validate", "admitted " + freshDocs.size() + " fresh documents");
+    return List.copyOf(freshDocs);
   }
 
   /**

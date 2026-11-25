@@ -1,17 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 ``+`` / ``-`` / regression triad for two live defects.
+"""INV-QUAL-007 ``+`` / ``-`` / regression triad for the JVM driver defects.
 
-Regression (repro of the darwin-3 campaign bug): ``run_full_testsuite_matrix.py``
-passed bogus ``--target``/``--way`` flags (plus GHC batch flags) to the
-``jvm-unknown-java25-ghc`` demo driver, which rejects them with exit 2, so
-every ``jvm-temurin`` test went red; and ``testsuite_pixel_matrix.py``
-crashed with ``KeyError: 'FAIL:COMPILE'`` on the fine-grained verdicts
-that runner writes.  Positive (+) leg: valid multi-status stores render
-exactly to PNG/HTML and both oracle/wrapper argv shapes stay valid across
-ways.  Negative (-) leg: malformed, invalid, adversarial and corrupt
-inputs (``BOGUS_STATUS``, bad shards, missing compilers) are rejected /
-fail closed deterministically -- never a crash, never a faked PASS.
+Historical regression (repro of the darwin-3 campaign bug):
+``run_full_testsuite_matrix.py`` passed bogus ``--target``/``--way``
+flags (plus GHC batch flags) to the ``jvm-unknown-java25-ghc`` demo
+driver, which rejects them with exit 2, so every ``jvm-temurin`` test
+went red; and ``testsuite_pixel_matrix.py`` crashed with
+``KeyError: 'FAIL:COMPILE'`` on the fine-grained verdicts that runner
+writes.  Current triad (compile-only ``-c`` / quiet-by-default /
+``SourceError`` fix): the regression leg pins ``ghc_compile_argv``
+emitting ``-c`` (never ``--make``/``--target``/``--way``) for
+compile-only ``jvm-temurin`` tests and verbatim frontend diagnostics
+passing ``compile_fail`` goldens; the positive (+) leg pins valid
+multi-status stores rendering exactly to PNG/HTML, both oracle/wrapper
+argv shapes staying valid across ways, and ``-o``-only link argv; the
+negative (-) leg pins malformed, invalid, adversarial and corrupt
+inputs (``BOGUS_STATUS``, bad shards, missing compilers, framed
+wrapper chatter) rejected / failing closed deterministically -- never
+a crash, never a faked PASS.
 """
 
 import importlib.util
@@ -85,9 +92,11 @@ def _strict_wrapper(path, log_path):
     """Fake ``jvm-unknown-java25-ghc``: accepts ONLY the documented subset.
 
     Mirrors the real driver's argparse refusal: ``--target``/``--way``
-    and GHC batch flags (``-c``/``--make``) exit 2 with ``unrecognized
-    arguments``; ``source``/``-o``/``-O0``/``-O1`` succeed.  Every argv
-    is appended to ``log_path`` so tests can assert the exact shape.
+    and the GHC batch flag ``--make`` exit 2 with ``unrecognized
+    arguments``; ``source``/``-c``/``-o``/``-O0``/``-O1`` succeed
+    (``-c`` is the compile-only lane: no Main-pruner, no fat-JAR).
+    Every argv is appended to ``log_path`` so tests can assert the
+    exact shape.
     """
     return _executable(
         path,
@@ -95,7 +104,7 @@ def _strict_wrapper(path, log_path):
         "log='%s'\n" % log_path +
         "for a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$log\"; done\n"
         "for a in \"$@\"; do\n"
-        "  case \"$a\" in --target|--way|-c|--make)\n"
+        "  case \"$a\" in --target|--way|--make)\n"
         "    echo \"jvm-unknown-java25-ghc: error: unrecognized arguments: $a\" >&2\n"
         "    exit 2;;\n"
         "  esac\n"
@@ -109,24 +118,58 @@ def _strict_wrapper(path, log_path):
         "exit 0\n")
 
 
+def _failing_wrapper(path, log_path, stdout_text="", stderr_text="",
+                      exit_code=1):
+    """Fake ``jvm-unknown-java25-ghc`` whose frontend step fails.
+
+    Emits exactly ``stdout_text`` on stdout and ``stderr_text`` on
+    stderr, then exits ``exit_code`` -- the harness for the verbatim
+    (regression) vs framed (negative) ``compile_fail`` golden tests.
+    Like the fixed driver it accepts ``-c`` and refuses
+    ``--target``/``--way``/``--make`` with exit 2.  Texts are baked
+    into the script (the matrix runs with a fixed child env).
+    """
+    import shlex
+
+    script = "#!/bin/sh\n"
+    script += "log=%s\n" % shlex.quote(log_path)
+    script += "for a in \"$@\"; do printf '%s\\n' \"$a\" >> \"$log\"; done\n"
+    script += ("for a in \"$@\"; do\n"
+               "  case \"$a\" in --target|--way|--make)\n"
+               "    echo \"jvm-unknown-java25-ghc: error: unrecognized arguments: $a\" >&2\n"
+               "    exit 2;;\n"
+               "  esac\n"
+               "done\n")
+    script += "printf '%s' %s >&1\n" % ("%s", shlex.quote(stdout_text))
+    script += "printf '%s' %s >&2\n" % ("%s", shlex.quote(stderr_text))
+    script += "exit %d\n" % exit_code
+    return _executable(path, script)
+
+
 def _argv_entries(log_path):
     return [ln for ln in Path(log_path).read_text(encoding="utf-8").splitlines()
             if ln]
 
 
 class JvmArgvRegressionTest(unittest.TestCase):
-    """Regression leg: the darwin-3 ``unrecognized arguments`` reproducer.
+    """Regression leg: the darwin-3 ``unrecognized arguments`` reproducer
+    plus the compile-only ``-c`` contract.
 
-    Before the fix, every ``jvm-temurin`` compile carried ``--target``,
-    ``--way`` and ``-c``; the strict wrapper below (like the real
+    Before the first fix, every ``jvm-temurin`` compile carried
+    ``--target`` and ``--way``; the strict wrapper below (like the real
     driver) rejects those with exit 2, so ``run_one`` reported
-    ``FAIL:COMPILE``.  After the fix the same campaign reports PASS.
+    ``FAIL:COMPILE``.  Before the ``-c`` fix, compile-only tests ran the
+    Main-pruner/fat-JAR lane and failed ``module Foo`` tests with ``no
+    program entry root``; now ``ghc_compile_argv`` passes ``-c`` (never
+    ``--make``) for compile-only ``jvm-temurin`` tests, and the same
+    campaign reports PASS.
     """
 
-    def _run(self, tmp, way, rtype="compile"):
+    def _run(self, tmp, way, rtype="compile", wrapper=None):
         src = _ghcsource_with(tmp, "s", ["A"])
         log = str(Path(tmp) / "argv.log")
-        comp = _strict_wrapper(Path(tmp) / "wrapper", log)
+        factory = wrapper if wrapper is not None else _strict_wrapper
+        comp = factory(Path(tmp) / "wrapper", log)
         catalog = _mini_catalog(["A"], rtype=rtype)
         rec = runner.run_one(catalog["tests"][0],
                              _args(tmp, comp, way=way, ghcsource=src),
@@ -137,9 +180,13 @@ class JvmArgvRegressionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rec, argv = self._run(tmp, "normal")
             self.assertEqual(rec["status"], "PASS", rec)
-            for bogus in ("--target", "--way", "-c", "--make",
+            for bogus in ("--target", "--way", "--make",
                           "jvm-temurin", "normal"):
                 self.assertNotIn(bogus, argv, argv)
+            # Compile-only tests carry -c (the fixed driver's compile
+            # lane), proving they never reach the Main-pruner/fat-JAR.
+            self.assertIn("-c", argv)
+            self.assertNotIn("-o", argv)
             self.assertIn("A.hs", argv)
             self.assertIn("-O0", argv)
 
@@ -149,21 +196,71 @@ class JvmArgvRegressionTest(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     rec, argv = self._run(tmp, way)
                     self.assertEqual(rec["status"], "PASS", rec)
-                    for bogus in ("--target", "--way", "-c", "--make"):
+                    for bogus in ("--target", "--way", "--make"):
                         self.assertNotIn(bogus, argv, argv)
+                    self.assertIn("-c", argv)
+                    self.assertNotIn("-o", argv)
                     self.assertIn(opt, argv)
                     self.assertIn("A.hs", argv)
 
     def test_jvm_temurin_link_argv_names_program_with_o(self):
         # Run runners link with ``-o <prog>`` (the only multi-token
         # shape the driver accepts); the emitted program then runs.
+        # Link argv carries no ``-c``: ``-c`` is compile-only.
         with tempfile.TemporaryDirectory() as tmp:
             rec, argv = self._run(tmp, "normal", rtype="compile_and_run")
             self.assertEqual(rec["status"], "PASS", rec)
             self.assertIn("-o", argv)
             self.assertIn("A", argv)
+            self.assertNotIn("-c", argv)
             self.assertNotIn("--target", argv)
             self.assertNotIn("--way", argv)
+
+    def test_compile_fail_verbatim_diagnostic_matches_golden(self):
+        # Regression leg for quiet-by-default: a frontend failure
+        # forwarded verbatim (exact stdout/stderr, zero wrapper
+        # framing) matches the .stderr golden, so a genuinely rejected
+        # program reports PASS ("correctly rejected").  The argv still
+        # carries -c: compile_fail tests use the compile-only lane.
+        diag = "A.hs:1:16: error: parse error on input ',,'\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _ghcsource_with(tmp, "s", ["A"])
+            (src / "testsuite" / "tests" / "s" / "A.stderr").write_text(diag)
+            log = str(Path(tmp) / "argv.log")
+            comp = _failing_wrapper(Path(tmp) / "wrapper", log,
+                                    stdout_text="", stderr_text=diag,
+                                    exit_code=1)
+            catalog = _mini_catalog(["A"], rtype="compile_fail")
+            rec = runner.run_one(catalog["tests"][0],
+                                 _args(tmp, comp, ghcsource=src),
+                                 _out_dir(tmp))
+            self.assertEqual(rec["status"], "PASS", rec)
+            self.assertIn("correctly rejected", rec["detail"])
+            self.assertIn("-c", _argv_entries(log))
+
+    def test_compile_fail_framed_chatter_mismatches_golden(self):
+        # Negative (-) leg: the old wrapper framing ("Compiling ...",
+        # "failed: frontend exited 1", "--- stderr ---") can never match
+        # a .stderr golden, so framed chatter reports
+        # FAIL:STDERR_MISMATCH -- progress framing is observable as
+        # breakage, never silently absorbed into a PASS.
+        diag = "A.hs:1:16: error: parse error on input ',,'\n"
+        framed_out = "Compiling A.hs\n"
+        framed_err = ("failed: frontend exited 1\n--- stderr ---\n" + diag)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _ghcsource_with(tmp, "s", ["A"])
+            (src / "testsuite" / "tests" / "s" / "A.stderr").write_text(diag)
+            log = str(Path(tmp) / "argv.log")
+            comp = _failing_wrapper(Path(tmp) / "wrapper", log,
+                                    stdout_text=framed_out,
+                                    stderr_text=framed_err,
+                                    exit_code=1)
+            catalog = _mini_catalog(["A"], rtype="compile_fail")
+            rec = runner.run_one(catalog["tests"][0],
+                                 _args(tmp, comp, ghcsource=src),
+                                 _out_dir(tmp))
+            self.assertEqual(rec["status"], "FAIL", rec)
+            self.assertIn("STDERR_MISMATCH", rec["detail"], rec)
 
     def test_darwin3_render_crash_repro_succeeds(self):
         # The exact darwin-3 store shape: FAIL:COMPILE plus

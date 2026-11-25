@@ -113,6 +113,46 @@ public final class SourceCompile {
       boolean frontendCotune,
       Path jstgOutDir,
       Path ghcOutDir) {
+    return frontendArgv(resources, identity, opt, frontendCotune, true, jstgOutDir, ghcOutDir);
+  }
+
+  /**
+   * Verbosity overload: when {@code verbose} is false, {@code -v0} is
+   * appended so the frontend's {@code [i of n] Compiling} progress stays
+   * silent (quiet by default like {@code ghc -c}); warnings and errors
+   * still print, since they are diagnostics rather than progress. With
+   * {@code verbose} true the argv is byte-identical to the plain form
+   * above.
+   */
+  public static List<String> frontendArgv(
+      Resources resources,
+      Identity identity,
+      String opt,
+      boolean frontendCotune,
+      boolean verbose,
+      Path jstgOutDir,
+      Path ghcOutDir) {
+    return frontendArgv(resources, identity, opt, frontendCotune, verbose,
+        List.of(), jstgOutDir, ghcOutDir);
+  }
+
+  /**
+   * Passthrough overload: {@code extraFrontendArgs} are caller-supplied
+   * GHC-namespaced flags ({@code -d}, {@code -f}, {@code -W}, {@code -X}
+   * single tokens) appended verbatim after the co-tuning passes and
+   * before {@code -no-link}; the frontend (GHC) validates them loudly.
+   * An empty list keeps the argv byte-identical to the verbosity
+   * overload above.
+   */
+  public static List<String> frontendArgv(
+      Resources resources,
+      Identity identity,
+      String opt,
+      boolean frontendCotune,
+      boolean verbose,
+      List<String> extraFrontendArgs,
+      Path jstgOutDir,
+      Path ghcOutDir) {
     List<String> argv = new ArrayList<>();
     argv.add(resources.frontendExe().toString());
     argv.add("--jstg-out");
@@ -124,11 +164,17 @@ public final class SourceCompile {
         argv.addAll(SourceDriver.FRONTEND_O2_UNFOLDING_FLAGS);
       }
     }
+    for (String extra : extraFrontendArgs) {
+      argv.add(Objects.requireNonNull(extra, "extraFrontendArgs element"));
+    }
     argv.add("-no-link");
     argv.add("-outputdir");
     argv.add(ghcOutDir.toAbsolutePath().toString());
     argv.add("-i" + sourceParentUnchecked(identity).toString());
     argv.add(identity.sourceSpelling());
+    if (!verbose) {
+      argv.add("-v0");
+    }
     return List.copyOf(argv);
   }
 

@@ -18,7 +18,8 @@ import java.util.Objects;
  *
  * <p>Frozen request shape (DRIVER-SCOPE-ADOPTED): {@code sourceSpelling},
  * {@code invocationCwd}, {@code output}, {@code opt}, {@code timeout},
- * {@code timings}, {@code prune}.
+ * {@code timings}, {@code prune}, {@code compileOnly}, {@code verbose},
+ * {@code extraFrontendArgs}.
  *
  * <p>Explicit non-goals of this version: no cache-reuse port (libraries are
  * fully validated every build; historical Python receipts never authorize JVM
@@ -56,6 +57,18 @@ public final class SourceDriver {
    *     resolves the default by opt level (on at {@code -O1}/{@code -O2},
    *     off at {@code -O0}), so plain {@code -O0} keeps boot-archive
    *     {@code .hi} compatibility
+   * @param compileOnly when true ({@code -c} / {@code -fno-link}), the
+   *     compile-only lane runs instead: {@code .hs -> .jstg -> .class}
+   *     plus {@code Loader.check}, with no {@code :Main.main} entry
+   *     requirement, no Main-pruning, and no fat-JAR packaging. The thin
+   *     compiler jar publishes directly as the output.
+   * @param verbose when true ({@code -v}), progress chatter
+   *     ({@code Compiling} / {@code Linking}) and stage output print;
+   *     the default is quiet like {@code ghc}
+   * @param extraFrontendArgs caller-supplied GHC-namespaced flags
+   *     ({@code -d}, {@code -f}, {@code -W}, {@code -X} single tokens)
+   *     forwarded verbatim to the frontend after {@code opt}; never null
+   *     (an empty list keeps the argv byte-identical to the plain form)
    */
   public record Request(
       String sourceSpelling,
@@ -65,13 +78,18 @@ public final class SourceDriver {
       Duration timeout,
       boolean timings,
       boolean prune,
-      boolean frontendCotune) {
+      boolean frontendCotune,
+      boolean compileOnly,
+      boolean verbose,
+      java.util.List<String> extraFrontendArgs) {
     public Request {
       Objects.requireNonNull(sourceSpelling, "sourceSpelling");
       Objects.requireNonNull(invocationCwd, "invocationCwd");
       Objects.requireNonNull(output, "output");
       Objects.requireNonNull(opt, "opt");
       Objects.requireNonNull(timeout, "timeout");
+      extraFrontendArgs = extraFrontendArgs == null
+          ? java.util.List.of() : java.util.List.copyOf(extraFrontendArgs);
       if (sourceSpelling.isEmpty()) {
         throw new IllegalArgumentException("sourceSpelling must not be empty");
       }
@@ -103,15 +121,22 @@ public final class SourceDriver {
    * @param status terminal status
    * @param output the requested final artifact path (present on {@code OK} only)
    * @param outputSha256 hex SHA-256 of the published artifact (null unless {@code OK})
-   * @param message human-readable summary; on {@code REFUSED} the attributed reason
+   * @param message human-readable summary; on {@code REFUSED} the attributed reason.
+   *     An empty message means the diagnostics were already delivered verbatim
+   *     (a frontend failure, whose exact stdout/stderr the pipeline forwarded,
+   *     so the CLI prints nothing further).
    * @param timingsNanos per-phase elapsed nanos, present only when requested
+   * @param exitCode the process exit the CLI must use for this outcome
+   *     (0 published, 3 refused, 1 failed, or the frontend's own exit code
+   *     when the frontend failed)
    */
   public record Result(
       Status status,
       Path output,
       String outputSha256,
       String message,
-      Map<String, Long> timingsNanos) {
+      Map<String, Long> timingsNanos,
+      int exitCode) {
     public Result {
       Objects.requireNonNull(status, "status");
       Objects.requireNonNull(message, "message");
@@ -136,7 +161,11 @@ public final class SourceDriver {
       "jvm-unknown-java25-ghc-java 0.1.0-experimental "
           + "(target jvm-unknown-java25, profile: pinned GHC 9.14 + Temurin 25)";
 
-  /** CLI entry point. Exit codes: 0 published, 2 usage, 3 refused, 1 failed. */
+  /**
+   * CLI entry point. Exit codes: 0 published, 2 usage, 3 refused,
+   * 1 failed, or the frontend's own exit code when the frontend failed
+   * (its exact stdout/stderr are forwarded verbatim).
+   */
   public static void main(String[] argv) {
     System.exit(run(argv));
   }
@@ -198,10 +227,20 @@ public final class SourceDriver {
     double timeoutS = 1800;
     boolean timings = false;
     boolean prune = false;
+    boolean compileOnly = false;
+    boolean verbose = false;
     Boolean frontendCotuneOpt = null;
     String source = null;
+    java.util.List<String> extraFrontendArgs = new java.util.ArrayList<>();
     for (int i = 0; i < argv.length; i++) {
       String arg = argv[i];
+      // Verbosity is last-wins: -v / -v1+ select chatter, an explicit
+      // -v0 stays quiet. Unknown -v spellings fall through to the
+      // usage error below.
+      if (arg.equals("-v") || arg.matches("-v[0-9]+")) {
+        verbose = !arg.equals("-v0");
+        continue;
+      }
       switch (arg) {
         case "--help":
           System.out.print(USAGE);
@@ -214,6 +253,10 @@ public final class SourceDriver {
             return usageError("missing value for -o");
           }
           output = argv[i];
+          break;
+        case "-c":
+        case "-fno-link":
+          compileOnly = true;
           break;
         case "-O0":
         case "-O1":
@@ -256,6 +299,17 @@ public final class SourceDriver {
           prune = true;
           break;
         default:
+          // GHC-namespaced single-token flags (-d, -f, -W, -X) are not
+          // driver options: they travel verbatim to the frontend (which
+          // is GHC and validates them loudly). Everything else starting
+          // with a dash stays a usage error, exactly as before.
+          if (arg.startsWith("-d")
+              || arg.startsWith("-f")
+              || arg.startsWith("-W")
+              || arg.startsWith("-X")) {
+            extraFrontendArgs.add(arg);
+            break;
+          }
           if (arg.startsWith("-")) {
             return usageError("unknown option: " + arg);
           }
@@ -283,11 +337,15 @@ public final class SourceDriver {
     if (src.toAbsolutePath().normalize().equals(out.normalize())) {
       return usageError("output is the source file (" + src + "); refusing to overwrite it");
     }
+    if (compileOnly && prune) {
+      return usageError("-c cannot be combined with --prune-metadata");
+    }
     boolean frontendCotune = resolveFrontendCotune(frontendCotuneOpt, opt);
     Request request;
     try {
       request = new Request(source, cwd, out, opt,
-          Duration.ofMillis((long) (timeoutS * 1000)), timings, prune, frontendCotune);
+          Duration.ofMillis((long) (timeoutS * 1000)), timings, prune, frontendCotune,
+          compileOnly, verbose, extraFrontendArgs);
     } catch (IllegalArgumentException e) {
       return usageError(e.getMessage());
     }
@@ -298,17 +356,21 @@ public final class SourceDriver {
     }
     switch (result.status()) {
       case OK:
-        // Demo parity: the stdout contract is exactly the Compiling /
-        // Linking phase lines the pipeline already printed; success
-        // itself prints nothing further (the SHA stays in the result
-        // and the timings record, never on stdout).
+        // Quiet by default: success prints nothing (the SHA stays in the
+        // result and the timings record, never on stdout). Under -v the
+        // pipeline already printed its Compiling / Linking phase lines.
         return 0;
       case REFUSED:
         System.err.println("refused: " + result.message());
-        return 3;
+        return result.exitCode();
       default:
-        System.err.println("failed: " + result.message());
-        return 1;
+        // A frontend failure delivers its diagnostics verbatim inside the
+        // pipeline (empty message), so the CLI prints nothing further;
+        // anything else reports loudly with zero silent failure.
+        if (!result.message().isEmpty()) {
+          System.err.println("failed: " + result.message());
+        }
+        return result.exitCode();
     }
   }
 
@@ -317,14 +379,25 @@ public final class SourceDriver {
 
   private static final String USAGE =
       "usage: jvm-unknown-java25-ghc-java [--help] [--version] [-o OUT] [-O0|-O1|-O2]\n"
-          + "       [--timeout S] [--timings] [--prune-metadata] [--frontend-cotune|--no-frontend-cotune] Main.hs\n"
+          + "       [-c|-fno-link] [-v] [--timeout S] [--timings] [--prune-metadata]\n"
+          + "       [--frontend-cotune|--no-frontend-cotune] Main.hs\n"
           + "  Compile Haskell source to an executable JAR (target jvm-unknown-java25).\n"
+          + "  -c (or -fno-link) compiles only: .hs -> .jstg -> .class plus\n"
+          + "  Loader.check, with no :Main.main entry, no Main-pruning, and no\n"
+          + "  fat-JAR packaging; the thin compiler jar is the output.\n"
+          + "  -v (or -v1+) prints progress chatter (Compiling/Linking); the\n"
+          + "  default is quiet like ghc, and a frontend failure forwards the\n"
+          + "  frontend's exact stdout/stderr verbatim.\n"
+          + "  GHC-namespaced flags (-d, -f, -W, -X single tokens) are\n"
+          + "  forwarded verbatim to the frontend, which validates them;\n"
+          + "  any other unknown option fails closed with exit 2.\n"
           + "  --frontend-cotune (or GHC_JVM_FRONTEND_COTUNE=1) appends the W25\n"
           + "  selective passes -fdicts-strict -fspec-constr -flate-dmd-anal\n"
           + "  -funbox-small-strict-fields; --no-frontend-cotune (or\n"
           + "  GHC_JVM_FRONTEND_COTUNE=0) withholds them. Default is co-tuned\n"
           + "  at -O1/-O2, plain at -O0. Exit codes: 0 published, 2 usage,\n"
-          + "  3 validator/pruner refusal, 1 failure.\n";
+          + "  3 validator/pruner refusal, 1 failure, or the frontend's own\n"
+          + "  exit code when the frontend failed.\n";
 
   private static int usageError(String message) {
     System.err.println("jvm-unknown-java25-ghc-java: " + message);
