@@ -18,14 +18,17 @@ import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 import StackageBuilder
-  ( TargetProbe (..), archiveObjects, bootOracleLibs, docModuleOf
-  , linkBootLibs, linkPackageFlags, packageFlags, pkgArchivePath
+  ( TargetProbe (..), archiveObjects, bootOracleLibs, dependsUnitIds
+  , docModuleOf
+  , linkBootLibs, linkPackageFlags, macrosIncludeArgs, packageFlags
+  , pkgArchivePath, pkgDbFlag
   , probeJvmTarget, safeWarningFlags, splitBucket, stanzaCmmSources
-  , graalProbeStatus, targetProbeStatus
+  , graalProbeStatus, targetProbeStatus, unitConfText, wavePkgDb
   )
 import StackageCabalParser
   ( CabalFile (..), parseCabalFile, parseCond, evalCond, splitOnComma
-  , stanzaDepNames, stanzaField, stanzaFieldList, stanzaModules
+  , closureDepNames, stanzaDepNames, stanzaField, stanzaFieldList
+  , stanzaModules
   , RawStanza (..), parseVersion, cmpVersion
   )
 import StackageClassifier
@@ -128,12 +131,14 @@ main = do
   testBootExposure ctx
   testCmmSources ctx
   testLinkContracts ctx
+  testWave3Closure ctx
+  testWave3UnitDb ctx
   testPoisonPath ctx conformance
   testCampaign ctx work reports
   np <- readIORef passRef
   nf <- readIORef failRef
   putStrLn ("assertions: " ++ show (np + nf) ++ " pass=" ++ show np ++ " fail=" ++ show nf)
-  if nf == 0 && np >= 750
+  if nf == 0 && np >= 835
     then putStrLn "stackage-conformance-check: ALL GREEN"
     else do
       hPutStrLn stderr ("stackage-conformance-check: FAILED pass=" ++ show np ++ " fail=" ++ show nf)
@@ -952,7 +957,126 @@ testLinkContracts ctx = do
   check ctx (countSub "\"target\":\"jvm-graalvm25\"" pxBoth == 1) "pixel single graal cell"
   check ctx (countSub "\"target\":\"native-ghc914\"" pxBoth == 1) "pixel single native cell"
 
--- ------------------------------------------------------- K: poisoned PATH
+-- ------------------------------------------------------- K: Wave-3 closure
+
+-- Wave-3 wires topological multi-package library & test-suite dependency
+-- building: @cabal_macros.h@ is auto-included in every compile (Cabal
+-- semantics, fixing the @MIN_VERSION_@ family), and every closure member
+-- contributes library AND test-suite dependencies so suites of HUnit,
+-- QuickCheck, tasty, Diff, ... consumers resolve their real upstream
+-- test suites instead of reporting @missing-deps@.
+testWave3Closure :: Ctx -> IO ()
+testWave3Closure ctx = do
+  -- @macrosIncludeArgs@: exactly the two Cabal auto-include flags, path
+  -- preserved byte-for-byte, never an @-I@ search path.
+  let hdr = "/tmp/w3build/cabal_macros.h"
+      flags = macrosIncludeArgs hdr
+  check ctx (length flags == 2) "macros flags count"
+  check ctx (headMay flags == Just "-optP-include") "macros include flag"
+  check ctx (atMay flags 1 == Just ("-optP" ++ hdr)) "macros header path"
+  check ctx (flags == ["-optP-include", "-optP/tmp/w3build/cabal_macros.h"]) "macros flags exact"
+  check ctx (not (any ("-I" `isPrefixOf`) flags)) "macros no search path"
+  check ctx (macrosIncludeArgs "cabal_macros.h" == ["-optP-include", "-optP" ++ "cabal_macros.h"]) "macros relative path"
+  check ctx (length (macrosIncludeArgs "/a/b.h") == length (macrosIncludeArgs "/c/d.h")) "macros arity stable"
+  -- @closureDepNames@: library deps first, then test-only deps, nubbed.
+  let libOnly =
+        CabalFile "libonly" "1"
+          [ RawStanza "library" "" [("build-depends", ["base, containers"])]
+          , RawStanza "test-suite" "t" [("build-depends", ["base"])]
+          ]
+      withTests =
+        CabalFile "syb" "0.7.4"
+          [ RawStanza "library" "" [("build-depends", ["base, containers"])]
+          , RawStanza "test-suite" "unit-tests" [("build-depends", ["base, tasty, tasty-hunit"])]
+          ]
+      dupes =
+        CabalFile "dupes" "0"
+          [ RawStanza "library" "" [("build-depends", ["base, base"])]
+          , RawStanza "test-suite" "u" [("build-depends", ["base, base, tasty"])]
+          ]
+  check ctx (closureDepNames libOnly == ["base", "containers"]) "closure lib-only"
+  check ctx (closureDepNames withTests == ["base", "containers", "tasty", "tasty-hunit"]) "closure lib-then-test"
+  check ctx ("tasty" `elem` closureDepNames withTests) "closure test dep present"
+  check ctx ("tasty-hunit" `elem` closureDepNames withTests) "closure test dep present 2"
+  check ctx (closureDepNames dupes == ["base", "tasty"]) "closure nubbed"
+  check ctx (closureDepNames (CabalFile "empty" "0" []) == []) "closure empty"
+  check ctx (headMay (closureDepNames withTests) == Just "base") "closure lib first"
+  check ctx (lastMay (closureDepNames withTests) == Just "tasty-hunit") "closure test last"
+  -- Wave-3 ordering invariant: library edges stay a subset of the closure
+  -- (waves build on library edges alone; test edges only gate suites).
+  check ctx (all (`elem` closureDepNames withTests) ["base", "containers"]) "closure superset lib"
+  check ctx (length (closureDepNames withTests) == 4) "closure count"
+  -- Realistic consumer: splitmix tests need HUnit; text tests need the
+  -- QuickCheck\/tasty stack. All resolve through the closure helper.
+  let splitmixLike =
+        CabalFile "splitmix" "0.1.3.2"
+          [ RawStanza "library" "" [("build-depends", ["base"])]
+          , RawStanza "test-suite" "examples" [("build-depends", ["base, HUnit"])]
+          ]
+      textLike =
+        CabalFile "text" "2.1.3"
+          [ RawStanza "library" "" [("build-depends", ["base, array"])]
+          , RawStanza "test-suite" "tests" [("build-depends", ["base, QuickCheck, tasty, tasty-hunit, tasty-quickcheck, temporary"])]
+          ]
+  check ctx ("HUnit" `elem` closureDepNames splitmixLike) "closure HUnit consumer"
+  check ctx (closureDepNames splitmixLike == ["base", "HUnit"]) "closure splitmix exact"
+  check ctx (all (`elem` closureDepNames textLike) ["QuickCheck", "tasty", "tasty-hunit", "tasty-quickcheck", "temporary"]) "closure text stack"
+  check ctx ("array" `elem` closureDepNames textLike) "closure text lib dep"
+  check ctx (length (closureDepNames textLike) == 7) "closure text count"
+  -- Benchmark\/executable stanzas never leak into the closure.
+  let withBench =
+        CabalFile "b" "0"
+          [ RawStanza "library" "" [("build-depends", ["base"])]
+          , RawStanza "benchmark" "bench" [("build-depends", ["base, criterion"])]
+          , RawStanza "executable" "exe" [("build-depends", ["base, optparse-applicative"])]
+          ]
+  check ctx (closureDepNames withBench == ["base"]) "closure ignores bench+exe"
+  check ctx (not ("criterion" `elem` closureDepNames withBench)) "closure no criterion"
+  check ctx (not ("optparse-applicative" `elem` closureDepNames withBench)) "closure no exe dep"
+
+-- ------------------------------------------------------- K2: wave unit DB
+
+-- Wave unit database: every from-source built library registers as an
+-- installed unit (@work\/pkgdb@, stamped @-this-unit-id@) so downstream
+-- libraries, suites and drivers resolve single-instance units through
+-- installed @.hi@ files instead of recompiling unpacked sources (the
+-- previous design passed upstream @.hi@ dirs on @-i@, which @ghc --make@
+-- ignores without matching sources, producing missing-module failures
+-- for HUnit\/call-stack, random\/splitmix, and every own-package test
+-- import).
+testWave3UnitDb :: Ctx -> IO ()
+testWave3UnitDb ctx = do
+  check ctx (wavePkgDb "/w/work" == "/w/work/pkgdb") "pkgdb path"
+  check ctx (pkgDbFlag Nothing == []) "pkgdb flag absent"
+  check ctx (pkgDbFlag (Just "/w/pkgdb") == ["-package-db", "/w/pkgdb"]) "pkgdb flag present"
+  check ctx (dependsUnitIds [("base", "4.22.0.0"), ("splitmix", "0.1.3.2")] ["base", "splitmix"] == ["base-4.22.0.0", "splitmix-0.1.3.2"]) "unit deps exact"
+  check ctx (dependsUnitIds [("base", "4.22.0.0")] ["base", "ghost"] == ["base-4.22.0.0"]) "unit deps unknown omitted"
+  check ctx (dependsUnitIds [] ["base"] == []) "unit deps empty table"
+  check ctx (dependsUnitIds [("a", "1"), ("a", "1")] ["a", "a"] == ["a-1"]) "unit deps nubbed"
+  let conf = unitConfText "splitmix" "0.1.3.2"
+               ["System.Random.SplitMix", "System.Random.SplitMix32"]
+               ["base-4.22.0.0"] "/w/build" "abc123"
+      ls = lines conf
+  check ctx ("name: splitmix" `elem` ls) "unit conf name"
+  check ctx ("version: 0.1.3.2" `elem` ls) "unit conf version"
+  check ctx ("id: splitmix-0.1.3.2" `elem` ls) "unit conf id"
+  check ctx ("key: splitmix-0.1.3.2" `elem` ls) "unit conf key"
+  check ctx ("exposed: True" `elem` ls) "unit conf exposed"
+  check ctx (any ("exposed-modules:" `isPrefixOf`) ls) "unit conf modules line"
+  check ctx (any ("System.Random.SplitMix32" `isInfixOf`) ls) "unit conf module listed"
+  check ctx (any ("Paths_splitmix" `isInfixOf`) ls) "unit conf paths module"
+  check ctx ("import-dirs: /w/build" `elem` ls) "unit conf import dirs"
+  check ctx ("library-dirs: /w/build" `elem` ls) "unit conf library dirs"
+  check ctx ("hs-libraries: pkg" `elem` ls) "unit conf hs libraries"
+  check ctx ("depends: base-4.22.0.0" `elem` ls) "unit conf depends"
+  check ctx ("abi: abc123" `elem` ls) "unit conf abi"
+  check ctx (length ls == 11) "unit conf arity"
+  -- Hyphenated names map to underscores in the Paths module, matching
+  -- GHC's own @z-encoding@-free autogen convention used by Cabal.
+  let conf2 = unitConfText "regex-base" "0.94.0.3" ["Text.Regex.Base"] [] "/b" "k"
+  check ctx (any ("Paths_regex_base" `isInfixOf`) (lines conf2)) "unit conf hyphen fix"
+
+-- ------------------------------------------------------- K2: poisoned PATH
 
 testPoisonPath :: Ctx -> String -> IO ()
 testPoisonPath ctx conformance = do

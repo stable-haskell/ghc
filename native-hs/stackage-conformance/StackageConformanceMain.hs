@@ -26,18 +26,21 @@ import MstgCasHasher (hashRaw, hashToHex)
 import StackageBuilder
   ( BuildArtifacts (..), BuildOutcome (..), LinkEnv (..), TargetProbe (..)
   , Toolchain (..), archiveObjects, bootOracleLibs, bootPackageVersions
-  , collectObjects, compileLibrary, compileTestMain, detectToolchain
-  , findCabalFile, firstExistingFile, jvmFromSourceBootLibs
+  , collectObjects, compileLibrary, compileTestMain, dependsUnitIds
+  , detectToolchain
+  , findCabalFile, firstExistingFile, ghcGlobalDb, initPkgDb
+  , jvmFromSourceBootLibs
   , jvmPreemittedBootLibs, libModuleSources, libSrcDirsOf
   , linkTestMain, nativeCodeSkip, packageFlags, pkgArchivePath
-  , probeJvmTarget, runJvmGraalLeg, runJvmLeg, safeWarningFlags, splitBucket
+  , probeJvmTarget, registerUnit, runJvmGraalLeg, runJvmLeg, safeWarningFlags, splitBucket
+  , stanzaCppOptions, stanzaExtensions
   , stanzaIncludeDirs, stanzaLinkOpts, suiteMainEntry, targetProbeStatus
-  , graalProbeStatus
-  , unlitArgs, unpackSdist, writeCabalMacros, generatePathsModule
+  , graalProbeStatus, unitConfText
+  , unlitArgs, unpackSdist, wavePkgDb, writeCabalMacros, macrosIncludeArgs, generatePathsModule
   )
 import StackageCabalParser
   ( CabalFile (..), RawStanza (..), parseCabalFile, stanzaDepNames
-  , stanzaField, stanzaFieldList
+  , closureDepNames, stanzaField, stanzaFieldList, stanzaModules
   )
 import StackageClassifier
   ( Profile (..)
@@ -419,23 +422,15 @@ resolveClosure snap seeds mCacheDir = go [] normSeeds
                       hPutStrLn stderr ("resolve: " ++ n ++ "-" ++ v ++ ": no stanzas parsed")
                       go done todo
                   | otherwise -> do
-                  let isSeed = seedMatches seeds n v
-                      libDeps =
-                        nub
-                          [ d
-                          | s <- cfStanzas cf
-                          , sKind s `elem` ["library"]
-                          , d <- stanzaDepNames s
-                          ]
-                      testDeps =
-                        nub
-                          [ d
-                          | s <- cfStanzas cf
-                          , sKind s `elem` ["test-suite"]
-                          , d <- stanzaDepNames s
-                          ]
-                      wantDs =
-                        (if isSeed then testDeps else []) ++ libDeps
+                  let -- Every closure member contributes library AND
+                      -- test-suite dependencies (Wave 3): suites of
+                      -- HUnit\/QuickCheck\/tasty\/Diff consumers resolve
+                      -- their real upstream test suites topologically
+                      -- instead of reporting @missing-deps@. Library
+                      -- waves still order on library edges alone
+                      -- ('pkgLibEdges'); test edges only gate suite
+                      -- readiness ('pkgTestEdges').
+                      wantDs = closureDepNames cf
                       newDeps =
                         [ (d, pickVer d)
                         | d <- wantDs
@@ -444,13 +439,6 @@ resolveClosure snap seeds mCacheDir = go [] normSeeds
                         , Map.member d vmap
                         ]
                   go ((n, v, content, cf) : done) (todo ++ newDeps)
-    sKind s = rsKind s
-
--- | A resolved package matches the seed set by exact @name-ver@ or by
--- bare package name (versions then come from the snapshot map).
-seedMatches :: [String] -> String -> String -> Bool
-seedMatches seeds n v =
-  (n ++ "-" ++ v) `elem` seeds || n `elem` map (fst . splitPkgId) seeds
 
 -- | Fetch with on-disk cache; paces requests to stay under rate limits.
 fetchCached :: String -> String -> Maybe FilePath -> IO (Either String String)
@@ -759,11 +747,28 @@ cmdRunAll m = do
       -- plus GraalVM 25 graalVerdict) and receipts persist them, so the
       -- receipt\/build-key domain changed and every Wave-1 receipt
       -- misses by key (forced honest rebuild, never a stale reuse).
-      artifactAbi = "artifact-abi-v5"
+      -- v6: every from-source built library registers as a wave
+      -- package-DB unit (stamped @-this-unit-id@), so downstream units
+      -- resolve installed @.hi@ files instead of recompiling unpacked
+      -- sources; v5 @.hi@ files lack unit stamps, hence a forced
+      -- honest rebuild (never a stale reuse).
+      artifactAbi = "artifact-abi-v6"
       targetId = "native-oracle-9.14+jvm-temurin-25+jvm-graalvm-25"
   createDirectoryIfMissing True work
   tc <- detectToolchain
   putStrLn ("toolchain ghc: " ++ tcGhc tc)
+  -- v6: every from-source built library registers as a wave package-DB
+  -- unit (@work\/pkgdb@, stamped @-this-unit-id@), so downstream
+  -- libraries, suites and drivers resolve single-instance units through
+  -- installed @.hi@ files instead of recompiling unpacked sources. The
+  -- ABI bump forces an honest rebuild: v5 @.hi@ files lack unit stamps
+  -- and would otherwise poison downstream unit resolution.
+  pkgInit <- initPkgDb tc (wavePkgDb work)
+  case pkgInit of
+    Left err -> do
+      hPutStrLn stderr ("run-all: " ++ err)
+      exitFailure
+    Right () -> return ()
   jvmProbe <- probeJvmTarget
   case jvmProbe of
     TargetAvailable {} -> putStrLn "jvm target: available"
@@ -909,8 +914,8 @@ jvmBootSplit boots =
 -- the raw @.o@ list, so link lines stay far below @ARG_MAX@),
 -- transitive link options, and @-package@ exposure for the given
 -- installed boot dependencies.
-allBuiltLinkEnv :: [(String, String)] -> Map.Map String BuiltLib -> [String] -> LinkEnv
-allBuiltLinkEnv bootVers bl boots =
+allBuiltLinkEnv :: [(String, String)] -> Map.Map String BuiltLib -> [String] -> Maybe FilePath -> LinkEnv
+allBuiltLinkEnv bootVers bl boots mPkgDb =
   LinkEnv
     { leHiDirs = [blBuildDir b | b <- Map.elems bl]
     , leFallbackSrcs = []
@@ -918,6 +923,7 @@ allBuiltLinkEnv bootVers bl boots =
     , leLinkOpts = nub (concatMap blLinkOpts (Map.elems bl))
     , leDepVersions = depVersions bootVers bl
     , lePackages = boots
+    , lePkgDb = mPkgDb
     }
 
 -- | Link environment for a bundled driver: as above, plus the unpacked
@@ -926,8 +932,9 @@ allBuiltLinkEnv bootVers bl boots =
 -- options.
 driverLinkEnv
   :: [(String, String)] -> Map.Map String BuiltLib -> Map.Map String [FilePath] -> CabalFile
+  -> Maybe FilePath
   -> LinkEnv
-driverLinkEnv bootVers bl fbMap cf =
+driverLinkEnv bootVers bl fbMap cf mPkgDb =
   LinkEnv
     { leHiDirs = [blBuildDir b | b <- Map.elems bl]
     , leFallbackSrcs =
@@ -936,6 +943,7 @@ driverLinkEnv bootVers bl fbMap cf =
     , leLinkOpts = nub (ownLinkOpts ++ concatMap blLinkOpts (Map.elems bl))
     , leDepVersions = depVersions bootVers bl
     , lePackages = bootDepPkgs (cfName cf) libDeps
+    , lePkgDb = mPkgDb
     }
   where
     libDeps =
@@ -1062,6 +1070,33 @@ ensurePkgArchive buildDir objs = do
           Left err -> do
             putStrLn ("archive warning (" ++ buildDir ++ "): " ++ err)
             return Nothing
+
+-- | Register one built library as a wave package-DB unit so downstream
+-- libraries, suites and drivers resolve its modules through installed
+-- @.hi@ files (single instance, no from-source recompilation). The @abi@
+-- carries the campaign content build key, so a stale @pkgdb@ entry can
+-- never masquerade as a fresh unit.
+registerBuilt :: Toolchain -> FilePath -> CabalFile -> FilePath -> String -> [(String, String)] -> IO (Either String ())
+registerBuilt tc work realCf buildDir bKey depVers = do
+  mGlobal <- ghcGlobalDb tc
+  case mGlobal of
+    Nothing -> return (Left "pkgdb-no-global-db: ghc --print-global-package-db failed")
+    Just globalDb -> do
+      -- Re-export shims and empty libraries produce no objects: there is
+      -- nothing to expose, so registration is skipped (not failed).
+      -- Downstream dependents then fail honestly with missing-module.
+      objs <- collectObjects buildDir
+      if null objs
+        then return (Right ())
+        else do
+          let libs = [s | s <- cfStanzas realCf, rsKind s == "library"]
+              mods = case libs of (l:_) -> stanzaModules l; [] -> []
+              libDeps = nub [d | s <- libs, d <- stanzaDepNames s]
+              confPath = buildDir </> (cfName realCf ++ "-wave-unit.conf")
+          writeFile confPath
+            (unitConfText (cfName realCf) (cfVersion realCf) mods
+               (dependsUnitIds depVers libDeps) buildDir bKey)
+          registerUnit tc globalDb (wavePkgDb work) (cfName realCf ++ "-" ++ cfVersion realCf) confPath
 
 -- | Build one package's library (Phase A), honoring --resume receipts.
 -- Test suites are deferred to Phase B ('runSuitePhase'), which runs them in
@@ -1255,12 +1290,21 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
                   putStrLn ("resume hit: " ++ key)
                   modifyIORef hitsRef (+ 1)
                   bl <- resumeBl
-                  return (Map.insert name bl builtLibs, r, Nothing, Just ctx)
+                  -- Re-register the unit: the build tree survived but the
+                  -- @pkgdb@ may not have, and downstream units require it.
+                  reg <- registerBuilt tc work realCf buildDir bKey depVers
+                  case reg of
+                    Right () -> return (Map.insert name bl builtLibs, r, Nothing, Just ctx)
+                    Left err -> do
+                      let r2 = mkRec name ver profLabel' reasons wave bKey ("build-failed:" ++ take 200 err) []
+                      writeReceipt work r2 [] []
+                      return (builtLibs, r2, Nothing, Just ctx)
             _ -> do
               let hiDirs = [blBuildDir b | b <- depLibs]
                   incDirs = nub (ownIncDirs ++ concatMap blIncDirs depLibs)
               bo <-
                 compileLibrary tc defaultTargetProfile realCf srcDir buildDir hiDirs incDirs depVers
+                  (Just (wavePkgDb work))
               case bo of
                 BuildFailed bucket blog -> do
                   let r =
@@ -1270,11 +1314,20 @@ buildLibOne tc _snap entryMap cfMap work sdists builtLibs bootVers seedCfg artif
                   return (builtLibs, r, Nothing, Just ctx)
                 Built arts -> do
                   let bl = mkBl (baSrcDirs arts) (baObjects arts) (baArchive arts)
-                      builtLibs2 = Map.insert name bl builtLibs
-                      -- Suites run in Phase B with the complete library map.
-                      r = mkRec name ver profLabel' reasons wave bKey "built" []
-                  writeReceipt work r (baSrcDirs arts) (baObjects arts)
-                  return (builtLibs2, r, Just ctx, Just ctx)
+                  reg <- registerBuilt tc work realCf buildDir bKey depVers
+                  case reg of
+                    Left err -> do
+                      let r =
+                            mkRec name ver profLabel' reasons wave bKey
+                              ("build-failed:" ++ take 200 err) []
+                      writeReceipt work r (baSrcDirs arts) (baObjects arts)
+                      return (builtLibs, r, Nothing, Just ctx)
+                    Right () -> do
+                      let builtLibs2 = Map.insert name bl builtLibs
+                          -- Suites run in Phase B with the complete library map.
+                          r = mkRec name ver profLabel' reasons wave bKey "built" []
+                      writeReceipt work r (baSrcDirs arts) (baObjects arts)
+                      return (builtLibs2, r, Just ctx, Just ctx)
 
 -- | Verify a tarball against the snapshot's recorded sdist hash.
 verifyTarball :: PackageEntry -> FilePath -> IO (Either String ())
@@ -1557,7 +1610,7 @@ runUpstreamSuite
   -> IO SuiteRecord
 runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work base = do
   let boots = bootDepPkgs (cfName cf) (stanzaDepNames suite)
-      lenv = allBuiltLinkEnv bootVers builtLibs boots
+      lenv = allBuiltLinkEnv bootVers builtLibs boots (Just (wavePkgDb work))
   ec <- compileTestMain tc cf suite srcDir buildDir lenv
   case ec of
     -- The native leg never compiled, so neither JVM leg has a comparison
@@ -1621,7 +1674,7 @@ runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work
             let isJvmBoot = isJvmBootUnit (cfName cf)
                 boots = bootDepPkgs (cfName cf) (stanzaDepNames suite)
                 (jvmBoots, jvmFeExtra) = jvmBootSplit boots
-                lenv = allBuiltLinkEnv bootVers builtLibs boots
+                lenv = allBuiltLinkEnv bootVers builtLibs boots (Just (wavePkgDb work))
                 suiteDirs = map (srcDir </>) (suiteSrcDirsOf suite)
                 ownBootDirs =
                   if isJvmBoot
@@ -1649,9 +1702,17 @@ runUpstreamSuite tc cf suite srcDir buildDir builtLibs fallbackMap bootVers work
                        , b /= cfName cf
                        , not (b `elem` Map.keys builtLibs)
                        ])
+                -- Built wave libraries' unpacked sources: the source-based
+                -- JVM frontend follows imports through @-i@ exactly like
+                -- @ghc --make@, so from-source test-framework units
+                -- (HUnit, QuickCheck, tasty, ...) resolve here even
+                -- though no pre-emitted docs exist for them. Native
+                -- @.hi@ dirs stay on the path (harmless to the frontend)
+                -- for byte-identical search-path behavior.
+                builtJvmSrcs = nub (concatMap blSrcDirs (Map.elems builtLibs))
                 idirs =
                   filter (`notElem` ownBootDirs)
-                    (suiteDirs ++ [srcDir, buildDir] ++ ownJvmSrcs ++ depJvmSrcs ++ leHiDirs lenv)
+                    (suiteDirs ++ [srcDir, buildDir] ++ ownJvmSrcs ++ depJvmSrcs ++ builtJvmSrcs ++ leHiDirs lenv)
                 targets =
                   if isJvmBoot
                     then [mainAbs] ++ otherAbs
@@ -1689,7 +1750,7 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
       drvDir = buildDir ++ "-driver-" ++ tag
       drvMain = drvDir </> "DriverMain.hs"
       drvExe = drvDir </> ("driver-" ++ tag)
-      lenv0 = driverLinkEnv bootVers builtLibs fallbackMap cf
+      lenv0 = driverLinkEnv bootVers builtLibs fallbackMap cf (Just (wavePkgDb work))
       -- Own library sources ride along only when the library did NOT
       -- build (nothing else provides its modules) and it is not an
       -- installed boot library (the oracle units provide its modules;
@@ -1708,7 +1769,7 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
           }
   createDirectoryIfMissing True drvDir
   writeFile drvMain src
-  res <- compileDriver tc srcDir buildDir lenv name ver drvMain drvExe tag
+  res <- compileDriver tc cf srcDir buildDir lenv name ver libFiles drvMain drvExe tag
   case res of
     Left err ->
       return
@@ -1772,9 +1833,13 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
                          , b /= name
                          , not (b `elem` Map.keys builtLibs)
                          ])
+                  -- Built wave libraries' unpacked sources, mirroring the
+                  -- upstream-suite leg: the frontend follows from-source
+                  -- test-framework imports through @-i@.
+                  builtJvmSrcs = nub (concatMap blSrcDirs (Map.elems builtLibs))
                   idirs =
                     filter (`notElem` ownBootDirs)
-                      (srcDir : buildDir : ownJvmSrcs ++ depJvmSrcs ++ leHiDirs lenv ++ leFallbackSrcs lenv)
+                      (srcDir : buildDir : ownJvmSrcs ++ depJvmSrcs ++ builtJvmSrcs ++ leHiDirs lenv ++ leFallbackSrcs lenv)
                   targets =
                     if isJvmBoot
                       then [drvMain]
@@ -1832,13 +1897,16 @@ runDriverSuite tc cf srcDir buildDir builtLibs fallbackMap bootVers work name ve
 -- the cwd implicitly, so compiling from the source root would expose
 -- colocated library sources as home modules and force their recompilation
 -- with driver flags. Unpacked boot sources never ride along on @-i@.
--- Compilation and linking run as two GHC invocations via 'linkTestMain',
+-- Library sources compile in a FIRST invocation under the library
+-- stanza's own extensions\/cpp-options (e.g. regex-tdfa's MagicHash);
+-- the bundled main compiles in a SECOND invocation under plain driver
+-- flags. Linking runs as a third GHC invocation via 'linkTestMain',
 -- since the oracle @-pgml@ pin would otherwise redirect the link phase
 -- through @unlit@.
 compileDriver
-  :: Toolchain -> FilePath -> FilePath -> LinkEnv -> String -> String -> FilePath -> FilePath -> String
+  :: Toolchain -> CabalFile -> FilePath -> FilePath -> LinkEnv -> String -> String -> [FilePath] -> FilePath -> FilePath -> String
   -> IO (Either String FilePath)
-compileDriver tc srcDir buildDir lenv ownName ownVer drvMain drvExe tag = do
+compileDriver tc cf srcDir buildDir lenv ownName ownVer libFiles drvMain drvExe tag = do
   let objDir = buildDir ++ "-driver-obj-" ++ tag
       -- An installed boot package's own unpacked root stays off @-i@;
       -- its modules resolve to the oracle units via @-package@.
@@ -1856,24 +1924,51 @@ compileDriver tc srcDir buildDir lenv ownName ownVer drvMain drvExe tag = do
   entry <- suiteMainEntry drvMain
   writeCabalMacros objDir ownName ownVer (nub ((ownName, ownVer) : leDepVersions lenv))
   let pkgFlags = packageFlags (lePackages lenv)
-      compileArgs =
+      -- Library sources compile under the LIBRARY stanza's own flags
+      -- (extensions such as regex-tdfa's MagicHash, cpp options), while
+      -- the bundled driver main keeps plain driver flags: one ghc
+      -- invocation cannot serve both, and library flags such as
+      -- NoImplicitPrelude would otherwise break the generated main.
+      libStanzas = [s | s <- cfStanzas cf, rsKind s == "library"]
+      libExts = nub (concatMap stanzaExtensions libStanzas)
+      libCpp = nub (concatMap stanzaCppOptions libStanzas)
+      baseArgs =
         unlit ++ ["--make", "-no-link", "-O1", "-outputdir", objDir
         , "-hidir", objDir, "-odir", objDir]
           ++ ["-I" ++ objDir]
           ++ iFlags
           ++ pkgFlags
+      libArgs =
+        baseArgs
+          ++ libExts
+          ++ map ("-optP" ++) libCpp
+          ++ macrosIncludeArgs (objDir </> "cabal_macros.h")
+          ++ libFiles
+          ++ ["-Wwarn"]
+      mainArgs =
+        baseArgs
           ++ [drvMain]
+          ++ macrosIncludeArgs (objDir </> "cabal_macros.h")
           ++ safeWarningFlags
           ++ ["-main-is", entry, "-Wwarn"]
-  r <- runBounded 600 (tcGhc tc) compileArgs (Just objDir) []
-  case prExit r of
-    ExitSuccess ->
-      linkTestMain tc objDir drvExe entry (leArchives lenv) (leLinkOpts lenv)
-    _ ->
-      return
-        (Left
-           (classifyDriverError (prStderr r)
-              ++ ": " ++ take 800 (prStdout r ++ "\n" ++ prStderr r)))
+      runOne args = do
+        r <- runBounded 600 (tcGhc tc) args (Just objDir) []
+        case prExit r of
+          ExitSuccess -> return (Right ())
+          _ ->
+            return
+              (Left
+                 (classifyDriverError (prStderr r)
+                    ++ ": " ++ take 800 (prStdout r ++ "\n" ++ prStderr r)))
+  libRes <- if null libFiles then return (Right ()) else runOne libArgs
+  case libRes of
+    Left err -> return (Left err)
+    Right () -> do
+      mainRes <- runOne mainArgs
+      case mainRes of
+        Left err -> return (Left err)
+        Right () ->
+          linkTestMain tc objDir drvExe entry (leArchives lenv) (leLinkOpts lenv) (lePkgDb lenv)
 
 classifyDriverError :: String -> String
 classifyDriverError msg
@@ -1902,7 +1997,7 @@ cmdReport m = do
         (emptyReport :: CampaignReport)
           { crUpstream = snapUpstream snap
           , crCompiler = snapCompiler snap
-          , crArtifactAbi = "artifact-abi-v5"
+          , crArtifactAbi = "artifact-abi-v6"
           , crTargetStatus = targetProbeStatus probe
           , crGraalStatus = graalProbeStatus probe
           , crCacheHits = cacheHits

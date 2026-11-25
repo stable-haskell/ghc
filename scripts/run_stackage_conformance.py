@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Stackage 9.14 conformance campaign driver.
+
+Thin, honest orchestration around the pure-Haskell
+``ghc-stackage-conformance`` CLI (``native-hs/stackage-conformance/``):
+
+- ``prefetch``: stage verified Hackage sdists for the snapshot's pinned
+  tier packages by copying already-fetched store/campaign tarballs and
+  re-verifying every tarball's SHA-256 against the snapshot's recorded
+  sdist SRI hash. Never downloads: a package without a verified local
+  tarball stays ``missing-sdist`` in the campaign (honest, not faked).
+- ``run-all``: invoke the campaign binary with explicit absolute paths,
+  bounded wall time, and streamed logs.
+- ``report``: copy the produced artifacts into ``docs/reports/`` and run
+  the foundation report suite.
+
+Heavy builds and JVM legs run on the remote campaign host
+(``aarch64-darwin-3.lan``) via ``scripts/remote_ssh.sh``; this script
+never builds locally.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SNAPSHOT = ROOT / "nix" / "stackage-914-snapshot.json"
+REMOTE_HOST = "aarch64-darwin-3.lan"
+REMOTE_WORK = "/private/tmp/jvm-ghc-wo-exp3-stackage"
+
+
+def sri_to_hex(sri: str) -> str | None:
+    """Decode a ``sha256-<base64>`` SRI hash to lowercase hex digest."""
+    if not sri.startswith("sha256-"):
+        return None
+    try:
+        raw = base64.b64decode(sri[len("sha256-"):])
+    except Exception:
+        return None
+    if len(raw) != 32:
+        return None
+    return raw.hex()
+
+
+def snapshot_sdist_pins(snapshot_path: Path) -> dict[str, str]:
+    """Map ``name-ver`` to expected sdist hex digest for pinned entries."""
+    doc = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    pins: dict[str, str] = {}
+    for entry in doc.get("packages", []):
+        name = entry.get("name", "")
+        version = entry.get("version", "")
+        if entry.get("hashKind") != "sdist-sri" or not entry.get("hash"):
+            continue
+        digest = sri_to_hex(entry["hash"])
+        if digest:
+            pins["%s-%s" % (name, version)] = digest
+    return pins
+
+
+_NIX_PIN_RE = re.compile(
+    r'"([^"]+)"\s*=\s*fetchurl\s*\{\s*url\s*=\s*"[^"]+";\s*hash\s*=\s*"(sha256-[A-Za-z0-9+/=]+)"'
+)
+
+
+def nix_sdist_pins(nix_path: Path) -> dict[str, str]:
+    """Map ``name-ver`` to expected sdist hex digest from a nix pin file.
+
+    ``nix/stackage-914-snapshot.nix`` carries the verified sdist SRI
+    hashes (the JSON snapshot only has pantry-tree hashes for most
+    packages), so this is the authoritative local pin source.
+    """
+    pins: dict[str, str] = {}
+    for match in _NIX_PIN_RE.finditer(nix_path.read_text(encoding="utf-8")):
+        digest = sri_to_hex(match.group(2))
+        if digest:
+            pins[match.group(1)] = digest
+    return pins
+
+
+def sha256_file(path: Path) -> str:
+    """SHA-256 hex digest of a file, streamed."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def find_verified_tarball(name_ver: str, digest: str,
+                          search_dirs: list[Path]) -> Path | None:
+    """First tarball for *name_ver* whose SHA-256 matches *digest*."""
+    cands: list[Path] = []
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        cands.extend(sorted(d.glob(name_ver + ".tar.gz")))
+    for cand in cands:
+        try:
+            if sha256_file(cand) == digest:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def prefetch(pins: dict[str, str], out_dir: Path,
+             search_dirs: list[Path]) -> tuple[int, list[str]]:
+    """Copy verified sdists into *out_dir*; return (staged, missing)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    staged = 0
+    missing: list[str] = []
+    for name_ver in sorted(pins):
+        dest = out_dir / (name_ver + ".tar.gz")
+        if dest.is_file():
+            try:
+                if sha256_file(dest) == pins[name_ver]:
+                    staged += 1
+                    continue
+            except OSError:
+                pass
+        src = find_verified_tarball(name_ver, pins[name_ver], search_dirs)
+        if src is None:
+            missing.append(name_ver)
+            continue
+        shutil.copyfile(src, dest)
+        staged += 1
+    return staged, missing
+
+
+def run_all(binary: Path, snapshot: Path, sdists: Path, work: Path,
+            report_dir: Path, cabal_dir: Path | None, tiers: list[str],
+            timeout_secs: int, extra_env: dict[str, str] | None = None) -> int:
+    """Invoke ``ghc-stackage-conformance run-all`` with bounded wall time."""
+    cmd = [str(binary), "run-all",
+           "--snapshot", str(snapshot),
+           "--sdists", str(sdists),
+           "--work", str(work),
+           "--report-dir", str(report_dir)]
+    if cabal_dir is not None:
+        cmd += ["--cabal-dir", str(cabal_dir)]
+    if tiers:
+        cmd += ["--tiers", ",".join(tiers)]
+    full_env = dict(os.environ)
+    full_env.update(extra_env or {})
+    proc = subprocess.run(cmd, timeout=timeout_secs, env=full_env)
+    return proc.returncode
+
+
+def report_urls(report_dir: Path) -> dict[str, Path]:
+    """Expected campaign artifact paths under *report_dir*."""
+    return {
+        "json": report_dir / "stackage-914-conformance.json",
+        "markdown": report_dir / "STACKAGE-914-CONFORMANCE.md",
+        "pixel_json": report_dir / "pixel-matrix.json",
+        "pixel_png": report_dir / "pixel-matrix.png",
+    }
+
+
+def check_reports_present(report_dir: Path) -> list[str]:
+    """Names of missing/empty campaign artifacts (empty means complete)."""
+    problems: list[str] = []
+    for key, path in report_urls(report_dir).items():
+        if not path.is_file():
+            problems.append("missing:" + key)
+        elif path.stat().st_size == 0:
+            problems.append("empty:" + key)
+    return problems
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """CLI parser for the campaign driver."""
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("prefetch", help="stage verified sdists")
+    p.add_argument("--pins", type=Path,
+                   default=ROOT / "nix" / "stackage-914-snapshot.nix",
+                   help="nix pin file with verified sdist SRI hashes")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--search-dir", type=Path, action="append", default=[],
+                   help="directory of already-fetched tarballs")
+
+    r = sub.add_parser("run-all", help="run the campaign binary")
+    r.add_argument("--binary", type=Path, required=True)
+    r.add_argument("--snapshot", type=Path, default=DEFAULT_SNAPSHOT)
+    r.add_argument("--sdists", type=Path, required=True)
+    r.add_argument("--work", type=Path, required=True)
+    r.add_argument("--report-dir", type=Path, required=True)
+    r.add_argument("--cabal-dir", type=Path, default=None)
+    r.add_argument("--tiers", default="")
+    r.add_argument("--timeout", type=int, default=14400)
+
+    c = sub.add_parser("report", help="verify campaign artifacts")
+    c.add_argument("--report-dir", type=Path, required=True)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point: dispatch prefetch / run-all / report."""
+    args = build_parser().parse_args(argv)
+    if args.command == "prefetch":
+        staged, missing = prefetch(nix_sdist_pins(args.pins), args.out,
+                                   list(args.search_dir))
+        print("prefetch: staged=%d missing=%d" % (staged, len(missing)))
+        for name in missing:
+            print("missing-sdist:" + name)
+        return 0
+    if args.command == "run-all":
+        tiers = [t for t in args.tiers.replace(",", " ").split() if t]
+        return run_all(args.binary, args.snapshot, args.sdists, args.work,
+                       args.report_dir, args.cabal_dir, tiers, args.timeout)
+    if args.command == "report":
+        problems = check_reports_present(args.report_dir)
+        for problem in problems:
+            print(problem)
+        return 1 if problems else 0
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

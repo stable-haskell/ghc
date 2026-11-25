@@ -12,6 +12,7 @@ module StackageCabalParser
   , stanzaField
   , stanzaFieldList
   , stanzaDepNames
+  , closureDepNames
   , stanzaModules
   , parseCond
   , evalCond
@@ -21,7 +22,7 @@ module StackageCabalParser
   ) where
 
 import Data.Char (isDigit, isSpace, toLower)
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, nub)
 import qualified Data.Map.Strict as Map
 import StackageSnapshotModel (TargetProfile (..))
 
@@ -89,6 +90,28 @@ stanzaDepNames rs =
     depOfChunk c = case words c of
       (w:_) -> takeWhile (\c2 -> not (isSpace c2) && c2 `notElem` ("<>=!()&|" :: String)) w
       [] -> ""
+
+-- | Closure dependency names of a package: @library@ stanza dependencies
+-- first, then @test-suite@ stanza dependencies (nubbed, self excluded by
+-- the caller via 'pkgLibEdges'/'pkgTestEdges'). Test dependencies of EVERY
+-- closure member are followed (not just seeds), so packages whose suites
+-- need HUnit, QuickCheck, tasty, Diff, ... resolve their real upstream
+-- test suites topologically instead of reporting @missing-deps@.
+closureDepNames :: CabalFile -> [String]
+closureDepNames cf = nub (libDs ++ testDs)
+  where
+    libDs =
+      [ d
+      | s <- cfStanzas cf
+      , rsKind s == "library"
+      , d <- stanzaDepNames s
+      ]
+    testDs =
+      [ d
+      | s <- cfStanzas cf
+      , rsKind s == "test-suite"
+      , d <- stanzaDepNames s
+      ]
 
 -- | Cabal conditional keywords (case-insensitive); never package names.
 isCondKeyword :: String -> Bool

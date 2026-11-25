@@ -16,6 +16,12 @@ module StackageBuilder
   , findCabalFile
   , listHsSources
   , hasCodegenNeed
+  , wavePkgDb
+  , pkgDbFlag
+  , unitConfText
+  , dependsUnitIds
+  , initPkgDb
+  , registerUnit
   , sanitizedGhcOptions
   , stanzaExtensions
   , libSrcDirsOf
@@ -30,6 +36,8 @@ module StackageBuilder
   , stanzaLinkOpts
   , hasReexports
   , writeCabalMacros
+  , macrosIncludeArgs
+  , ghcGlobalDb
   , bootPackageVersions
   , ghcIncludeDir
   , nativeCodeSkip
@@ -132,6 +140,7 @@ data LinkEnv = LinkEnv
   , leLinkOpts :: [String]
   , leDepVersions :: [(String, String)]
   , lePackages :: [String]
+  , lePkgDb :: Maybe FilePath
   } deriving (Eq, Show)
 
 -- | Boot libraries provided by the oracle global package DB (no build
@@ -619,6 +628,105 @@ writeCabalMacros outDir name ver deps = do
         go seen ((d, v):rest)
           | d `elem` seen = go seen rest
           | otherwise = (d, v) : go (d : seen) rest
+
+-- | GHC flags auto-including a generated @cabal_macros.h@, mirroring what
+-- Cabal itself passes (@-optP-include -optP<path>@). Without these,
+-- third-party sources using @#if MIN_VERSION_...@ guards (tasty,
+-- QuickCheck, HUnit, ...) fail with @function-like macro used without
+-- args@ even though 'writeCabalMacros' generated the header: @-I@ alone
+-- only covers explicit @#include@s, never Cabal's auto-include.
+macrosIncludeArgs :: FilePath -> [String]
+macrosIncludeArgs macrosHeader = ["-optP-include", "-optP" ++ macrosHeader]
+
+-- | Wave package database holding one registered unit per from-source
+-- built library (@work\/pkgdb@). GHC resolves cross-package imports
+-- through installed units' @.hi@ files: @-i@ upstream @.hi@ dirs alone
+-- are NOT enough, because @ghc --make@ only treats a module as a home
+-- module (and consults any @.hi@) once its SOURCE is found on @-i@, and
+-- recompiles it downstream otherwise. Registering each built library as
+-- a proper unit (with @-this-unit-id@ stamped at its own compile) gives
+-- downstream libraries, suites and drivers single-instance units with
+-- no recompilation, no duplicate objects and no mixed-flag ABI hazard.
+wavePkgDb :: FilePath -> FilePath
+wavePkgDb work = work </> "pkgdb"
+
+-- | @-package-db@ flag for one ghc invocation (empty when no wave DB).
+pkgDbFlag :: Maybe FilePath -> [String]
+pkgDbFlag Nothing = []
+pkgDbFlag (Just db) = ["-package-db", db]
+
+-- | Installed unit ids (@name-ver@) for a stanza's direct library
+-- dependencies, drawn from the macro version table (boot packages first,
+-- then built libraries). Unknown versions are omitted rather than
+-- guessed; @ghc-pkg register --force@ proceeds and GHC resolves the
+-- rest from the global DB at use time.
+dependsUnitIds :: [(String, String)] -> [String] -> [String]
+dependsUnitIds depVers deps =
+  nub [d ++ "-" ++ v | d <- deps, Just v <- [lookup d depVers]]
+
+-- | InstalledPackageInfo registration text for one built library unit.
+-- Exposed modules are the stanza's modules plus the generated
+-- @Paths_\<pkg\>@ (compiled into the build dir and importable by
+-- downstream suites); @abi@ carries the campaign content build key so a
+-- stale unit can never masquerade as a fresh one.
+unitConfText :: String -> String -> [String] -> [String] -> FilePath -> String -> String
+unitConfText name ver mods depends buildDir abi =
+  unlines
+    [ "name: " ++ name
+    , "version: " ++ ver
+    , "id: " ++ name ++ "-" ++ ver
+    , "key: " ++ name ++ "-" ++ ver
+    , "exposed: True"
+    , "exposed-modules: " ++ unwords (nub (mods ++ ["Paths_" ++ map fix name]))
+    , "import-dirs: " ++ buildDir
+    , "library-dirs: " ++ buildDir
+    , "hs-libraries: pkg"
+    , "depends: " ++ unwords depends
+    , "abi: " ++ abi
+    ]
+  where
+    fix '-' = '_'
+    fix c = c
+
+-- | Create the wave package DB unless it already exists (resume keeps the
+-- registered units of a previous run).
+initPkgDb :: Toolchain -> FilePath -> IO (Either String ())
+initPkgDb tc db = do
+  e <- doesDirectoryExist db
+  if e
+    then return (Right ())
+    else do
+      ghcPkg <- resolveGhcPkg tc
+      r <- runBounded 60 ghcPkg ["init", db] Nothing []
+      case prExit r of
+        ExitSuccess -> return (Right ())
+        _ ->
+          return
+            (Left
+               ("pkgdb-init-failure: "
+                  ++ take 300 (oneLine (prStdout r ++ "\n" ++ prStderr r))))
+  where
+    oneLine = map (\c -> if c == '\n' then ' ' else c)
+
+-- | Register (idempotently: unregister-then-register, both forced) one
+-- built library unit into the wave DB stacked over the oracle global DB,
+-- so boot-unit dependencies check cleanly. A registration failure is an
+-- honest campaign error, never a silent reuse of a stale unit.
+registerUnit :: Toolchain -> FilePath -> FilePath -> String -> FilePath -> IO (Either String ())
+registerUnit tc globalDb db unitId confPath = do
+  ghcPkg <- resolveGhcPkg tc
+  let stack = ["--package-db=" ++ globalDb, "--package-db=" ++ db]
+  _ <- runBounded 60 ghcPkg (stack ++ ["unregister", "--force", unitId]) Nothing []
+  r <- runBounded 60 ghcPkg (stack ++ ["register", "--force", confPath]) Nothing []
+  case prExit r of
+    ExitSuccess -> return (Right ())
+    _ ->
+      return
+        (Left
+           ("pkgdb-register-failure: "
+              ++ take 500 (oneLine (prStdout r ++ "\n" ++ prStderr r))))
+  where
+    oneLine = map (\c -> if c == '\n' then ' ' else c)
 
 -- | @ghc --print-global-package-db@: the oracle package database holding
 -- the pre-installed boot libraries.
@@ -1142,8 +1250,13 @@ generatePathsModule pkg ver unpackedDir outDir = do
       out = outDir </> modName ++ ".hs"
       content =
         unlines
+          -- Explicit @Prelude@ imports: the generated module must stay
+          -- clean under @NoImplicitPrelude@ (e.g. regex-base), mirroring
+          -- Cabal's own autogen modules which never rely on an implicit
+          -- Prelude.
           [ "module " ++ modName ++ " (version, getDataDir, getBinDir, getLibDir, getDataFileName) where"
           , "import Data.Version (Version (..))"
+          , "import Prelude (FilePath, IO, return)"
           , "import System.FilePath ((</>))"
           , "version :: Version"
           , "version = Version " ++ show (map parseInt (splitDot ver)) ++ " []"
@@ -1309,8 +1422,9 @@ compileLibrary
   -> [FilePath]
   -> [FilePath]
   -> [(String, String)]
+  -> Maybe FilePath
   -> IO BuildOutcome
-compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers = do
+compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers mPkgDb = do
   r <- try (buildIt :: IO BuildOutcome)
   case r of
     Right o -> return o
@@ -1413,11 +1527,21 @@ compileLibrary tc _tp cf srcDir buildDir upstreamHiDirs upstreamIncDirs depVers 
                                              , "-hidir", buildDir
                                              , "-odir", buildDir
                                              , "-O1", "-Wall"
+                                             -- Stamp the campaign unit id on
+                                             -- the library's own @.hi@
+                                             -- files so downstream units
+                                             -- resolve them through the
+                                             -- wave package DB instead of
+                                             -- recompiling sources.
+                                             , "-this-unit-id"
+                                             , cfName cf ++ "-" ++ cfVersion cf
                                              ]
+                                          ++ pkgDbFlag mPkgDb
                                           ++ incFlags ++ iFlags
                                           ++ stanzaExtensions lib
                                           ++ sanitizedGhcOptions lib
                                           ++ map ("-optP" ++) cppOpts
+                                          ++ macrosIncludeArgs (buildDir </> "cabal_macros.h")
                                           ++ hsFiles ++ genHs
                                           ++ safeWarningFlags
                                           ++ ["-Wwarn"]
@@ -1526,13 +1650,15 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
                       ++ stanzaExtensions suite
                       ++ sanitizedGhcOptions suite
                       ++ map ("-optP" ++) (stanzaCppOptions suite)
+                      ++ macrosIncludeArgs (objDir </> "cabal_macros.h")
+                      ++ pkgDbFlag (lePkgDb lenv)
                       ++ [mainAbs] ++ otherMods
                       ++ safeWarningFlags
                       ++ ["-main-is", entry, "-Wwarn"]
               res <- runBounded 600 (tcGhc tc) compileArgs (Just objDir) []
               case prExit res of
                 ExitSuccess ->
-                  linkTestMain tc objDir outExe entry (leArchives lenv) (leLinkOpts lenv)
+                  linkTestMain tc objDir outExe entry (leArchives lenv) (leLinkOpts lenv) (lePkgDb lenv)
                 _ ->
                   return
                     (Left
@@ -1581,8 +1707,9 @@ compileTestMain tc cf suite srcDir buildDir lenv = do
 -- clean, space-free bucket slug.
 linkTestMain
   :: Toolchain -> FilePath -> FilePath -> String -> [FilePath] -> [String]
+  -> Maybe FilePath
   -> IO (Either String FilePath)
-linkTestMain tc objDir outExe entry linkArchives linkOpts = do
+linkTestMain tc objDir outExe entry linkArchives linkOpts mPkgDb = do
   r <- try (linkIt :: IO (Either String FilePath))
   case r of
     Right o -> return o
@@ -1592,6 +1719,7 @@ linkTestMain tc objDir outExe entry linkArchives linkOpts = do
       objs <- collectObjects objDir
       let args =
             objs ++ linkArchives ++ linkPackageFlags ++ linkOpts
+              ++ pkgDbFlag mPkgDb
               ++ ["-o", outExe, "-main-is", entry]
       res <- runBounded 300 (tcGhc tc) args (Just objDir) []
       case prExit res of

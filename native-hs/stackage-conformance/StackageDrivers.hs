@@ -86,14 +86,20 @@ drivers = Map.fromList
       , "check False w = putStrLn (\"DRIVER FAIL \" ++ w) >> exitFailure"
       ])
   , ("exceptions", unlines
+      -- NOTE: the handler is a top-level binding, never a pattern type
+      -- signature in a lambda: the source-based JVM frontend rejects
+      -- @\\(_ :: Boom)@ (GHC-74097) while native GHC accepts it, and the
+      -- driver must parse identically on both legs.
       [ "module Main (main) where"
       , "import Control.Monad.Catch (catch, throwM, Exception)"
       , "import System.Exit (exitFailure)"
       , "data Boom = Boom deriving (Show)"
       , "instance Exception Boom"
+      , "handler :: Boom -> IO String"
+      , "handler _ = return \"caught\""
       , "main :: IO ()"
       , "main = do"
-      , "  r <- catch (throwM Boom >> return \"no\") (\\(_ :: Boom) -> return \"caught\")"
+      , "  r <- catch (throwM Boom >> return \"no\") handler"
       , "  check (r == \"caught\") \"catch\""
       , "  putStrLn \"DRIVER PASS exceptions\""
       , "check :: Bool -> String -> IO ()"
