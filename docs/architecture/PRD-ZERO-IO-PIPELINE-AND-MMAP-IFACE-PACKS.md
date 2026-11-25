@@ -348,7 +348,7 @@ any divergence between diagram and table is a spec bug, not an implementation ch
 | `0x004C` | 32 | `abiRtsAndPrimopHash` | `ArtifactAbi.abiRtsAndPrimopHash` |
 | `0x006C` | 4 | `targetProfile[4]` = `backendTag u8 + bitsTag u8 + purityTag u8 + reserved u8` | `ArtifactAbi.backendTag`/`bitsTag`/`purityTag` encoding |
 | `0x0070` | 8 | `totalByteSize u64 LE` | `st_size` MUST equal this on open (§6.1) |
-| `0x0078` | 4 | `sectionCount u32 LE` | v1: 4–9 (UNIT/STR/TAB/COH/SCC + optional CODE/DOCS/HDRS/LINK/BKPK) |
+| `0x0078` | 4 | `sectionCount u32 LE` | v1: 4–10 (UNIT/STR/TAB/COH/SCC + optional CODE/DOCS/HDRS/LINK/BKPK) |
 | `0x007C` | 4 | `tocByteLen u32 LE` | MUST equal `sectionCount * 64` |
 | Byte sum | | `8+2+2+32+32+32+4+8+4+4 = 128` | Exactly two 64 B cache lines |
 | `0x0080` | 32 | `headerAndTocSha256[32]` | SHA-256 (OS crypto) over `bytes[0x0000..0x0080) \|\| bytes[0x00C0 .. 0x00C0+tocByteLen)` |

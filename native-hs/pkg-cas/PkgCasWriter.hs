@@ -1,0 +1,1099 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Deterministic @.pkg-cas@ v1 pack builder with atomic-rename install.
+--
+-- Writes emit to a content-addressed staging file
+-- (@\<out>.pkg-cas.tmp.\<pid>.\<hash8>@), @fsync@ the file and the parent
+-- directory, then atomically @rename(2)@ over the final name, so readers
+-- never observe a partial pack under POSIX rename atomicity.
+module PkgCasWriter
+  ( BuildReport (..)
+  , buildPkgCas
+  , writePkgCas
+  ) where
+
+import Control.Exception (SomeException, try)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+import Data.Bits ((.&.), (.|.), shiftL)
+import Data.List (sortBy)
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
+import Data.Ord (comparing)
+import Data.Word (Word8, Word16, Word32, Word64)
+import Foreign.C.Error (throwErrnoIfMinus1_)
+import Foreign.C.Types (CInt (..))
+import PkgCasFormat
+import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
+import System.Directory (renameFile)
+import System.FilePath (takeDirectory)
+import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly))
+import System.Posix.Process (getProcessID)
+import System.Posix.Types (Fd (..))
+
+-- ------------------------------------------------------------ FFI: fsync
+
+foreign import ccall unsafe "fsync" c_fsync :: CInt -> IO CInt
+
+-- | @fsync@ an open file descriptor, throwing errno on failure.
+fsyncFd :: CInt -> IO ()
+fsyncFd fd = throwErrnoIfMinus1_ "fsync" (c_fsync fd)
+
+-- ------------------------------------------------------------ report
+
+-- | Canonical assignments chosen by the builder (for tests and debugging).
+data BuildReport = BuildReport
+  { reportStrings :: [B.ByteString]
+  , reportSccOrder :: [Int]
+  , reportCapacity :: Word32
+  , reportTotalBytes :: Word64
+  } deriving (Eq, Show)
+
+-- ------------------------------------------------------------ validation
+
+-- | Check a 32-byte content hash field.
+needHash32 :: String -> B.ByteString -> Either PkgCasError ()
+needHash32 field bs
+  | B.length bs == 32 = Right ()
+  | otherwise =
+      Left (pkgCasCorrupt "build" 0 0 (field ++ ": expected 32 bytes"))
+
+-- | Validate the whole-unit input (programmer errors fail before any I\/O).
+validateUnit :: PkgCasUnit -> Either PkgCasError ()
+validateUnit unit = do
+  needHash32 "puWireHash" (puWireHash unit)
+  needHash32 "puCallHash" (puCallHash unit)
+  needHash32 "puRtsHash" (puRtsHash unit)
+  needHash32 "puIfaceHash" (puIfaceHash unit)
+  if puBackend unit >= 1 && puBackend unit <= 8
+    then Right ()
+    else Left (pkgCasCorrupt "build" 0 0 "puBackend: code 1..8 required")
+  if puBits unit == 4 || puBits unit == 8
+    then Right ()
+    else Left (pkgCasCorrupt "build" 0 0 "puBits: 4 or 8 required")
+  if puPurity unit == 1 || puPurity unit == 2
+    then Right ()
+    else Left (pkgCasCorrupt "build" 0 0 "puPurity: code 1..2 required")
+  if null (puUnitId unit)
+    then Left (pkgCasCorrupt "build" 0 0 "puUnitId: empty")
+    else Right ()
+  mapM_ validateScc (puSccs unit)
+  mapM_ validateCoh (puCoh unit)
+  mapM_ validateCode (puCodes unit)
+  mapM_ validateFix (puFixities unit)
+  mapM_ validateLib (puLibs unit)
+  where
+    validateScc s = do
+      needHash32 "sccSem" (sccSem s)
+      needHash32 "sccMstg" (sccMstg s)
+      if sccVis s >= visExported && sccVis s <= visInstanceOnly
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "sccVis: code 1..3 required")
+      if sccInline s .&. 0x0F <= 3
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "sccInline: low nibble 0..3 required")
+      if sccSafe s <= 2
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "sccSafe: code 0..2 required")
+      if length (sccRoles s) <= 255 && length (sccBangs s) <= 255
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "roles/bangs: at most 255 entries")
+      if length (sccPragRefs s) <= 255
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "pragma refs: at most 255 entries")
+    validateCoh c = do
+      if cohKind c >= cohKindClsInst && cohKind c <= cohKindComplete
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "cohKind: code 1..5 required")
+      if length (cohMembers c) <= 65535
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "cohMembers: at most 65535 entries")
+    validateCode c = do
+      needHash32 "codeMstg" (codeMstg c)
+      needHash32 "codeEpoch" (codeEpoch c)
+      if codeArch c >= 1 && codeArch c <= 9
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "codeArch: code 1..9 required")
+      if fromIntegral (length (codeRelocs c)) <= (maxBound :: Word32)
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "relocs: too many")
+      mapM_ (validateReloc (B.length (codeBytes c)) (length (puCodes unit))) (codeRelocs c)
+    validateReloc codeLen nAtoms r = do
+      if relKind r >= 1 && relKind r <= 6
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "relKind: code 1..6 required")
+      if fromIntegral (relOff r) + 4 <= codeLen
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "reloc past end of code")
+      if fromIntegral (relTarget r) < nAtoms
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "reloc target out of range")
+    validateFix f = do
+      if fixAssoc f <= 3
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "fixAssoc: code 0..3 required")
+      if fixPrec f <= 9
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "fixPrec: 0..9 required")
+    validateLib (_, kind) =
+      if kind <= 3
+        then Right ()
+        else Left (pkgCasCorrupt "build" 0 0 "lib kind: code 1..3 required")
+
+-- ------------------------------------------------------------ interning
+
+-- | String-table flags.
+flagIsModule, flagIsPkg, flagNonAscii :: Word32
+flagIsModule = 0x01
+flagIsPkg = 0x02
+flagNonAscii = 0x04
+
+-- | Collect every interned string with its flags.
+collectStrings :: PkgCasUnit -> [([Char], Word32)]
+collectStrings unit =
+  modStrs ++ sccStrs ++ reStrs ++ cohStrs ++ fixStrs
+    ++ hdrStrs ++ libStrs ++ holeStrs
+  where
+    tag name flags = (name, flags)
+    modStrs =
+      concatMap
+        (\m -> [tag (modPkg m) flagIsPkg, tag (modName m) flagIsModule])
+        (puModules unit)
+    sccStrs =
+      concatMap
+        ( \s ->
+            [ tag (sccModPkg s) flagIsPkg
+            , tag (sccModName s) flagIsModule
+            , tag (sccOcc s) 0
+            ]
+        )
+        (puSccs unit)
+    reStrs =
+      concatMap
+        ( \r ->
+            [ tag (reFromMod r) 0
+            , tag (reFromOcc r) 0
+            , tag (reTargetMod r) 0
+            , tag (reTargetOcc r) 0
+            ]
+        )
+        (puReexports unit)
+    cohStrs =
+      concatMap
+        ( \c ->
+            tag (cohKeyPkg c) flagIsPkg : tag (cohKeyName c) 0
+              : concatMap (\(m, o, _) -> [tag m 0, tag o 0]) (cohMembers c)
+        )
+        (puCoh unit)
+    fixStrs =
+      concatMap (\f -> [tag (fixPkg f) flagIsPkg, tag (fixName f) 0]) (puFixities unit)
+    hdrStrs = map (\(n, _) -> tag n 0) (puHeaders unit)
+    libStrs = map (\(n, _) -> tag n 0) (puLibs unit)
+    holeStrs = map (\(n, _) -> tag n 0) (puHoles unit)
+
+-- | Canonical string table: deduplicated, sorted by UTF-8 bytes, with merged
+-- flags. Returns the table and an index map.
+internStrings :: [([Char], Word32)] -> ([B.ByteString], Map B.ByteString Word32, [Word32])
+internStrings tagged =
+  let merged =
+        Map.fromListWith
+          (.|.)
+          [(utf8Encode s, nonAsciiFlag s .|. f) | (s, f) <- tagged]
+      ordered = sortBy compare (Map.keys merged)
+      indexOf = Map.fromList (zip ordered [0 ..])
+      flagsOf = map (\bs -> fromMaybe 0 (Map.lookup bs merged)) ordered
+   in (ordered, indexOf, flagsOf)
+  where
+    nonAsciiFlag s = if any (\c -> fromEnum c >= 0x80) s then flagNonAscii else 0
+
+-- ------------------------------------------------------------ type blobs
+
+-- | Encode a 'TypeBlobSlice': version, kind, roles, strictness bangs,
+-- fixity, pragma presence\/links, then the opaque canonical payload.
+-- @H_sig@ is defined as SHA-256 over these exact bytes.
+encodeTypeBlob :: SccKind -> [Word8] -> [(Word8, Word8)] -> Word8 -> Word8 -> [Word32] -> B.ByteString -> B.ByteString
+encodeTypeBlob kind roles bangs fixity pragFlags pragRefs payload =
+  BL.toStrict
+    . BB.toLazyByteString
+    $ BB.word8 1
+      <> BB.word8 (sccKindCode kind)
+      <> BB.word8 (fromIntegral (length roles))
+      <> mconcat (map BB.word8 roles)
+      <> BB.word8 (fromIntegral (length bangs))
+      <> mconcat [BB.word8 a <> BB.word8 b | (a, b) <- bangs]
+      <> BB.word8 fixity
+      <> BB.word8 pragFlags
+      <> BB.word8 (fromIntegral (length pragRefs))
+      <> mconcat (map putU32le pragRefs)
+      <> putU32le (fromIntegral (B.length payload))
+      <> BB.byteString payload
+
+-- | Encode an @UnfoldingBlobSlice@: version, fuel node count
+-- (conservative: one fuel unit per raw byte), then opaque canonical bytes.
+encodeUnfolding :: B.ByteString -> B.ByteString
+encodeUnfolding raw =
+  BL.toStrict . BB.toLazyByteString $
+    BB.word8 1 <> putU32le (fromIntegral (B.length raw)) <> BB.byteString raw
+
+-- ------------------------------------------------------------ canonical order
+
+-- | Sort SCC spec indices by @(moduleIdx, hSem, occBytes, nsCode)@,
+-- where @moduleIdx@ is the canonical module-table order.
+sortSccOrder :: Map (B.ByteString, B.ByteString) Word32 -> [Int] -> [SccSpec] -> [Int]
+sortSccOrder modOrder order specs =
+  sortBy (comparing keyOf) order
+  where
+    keyOf i = case listAt specs i of
+      Just s ->
+        let m = fromMaybe (maxBound :: Word32)
+                  (Map.lookup (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) modOrder)
+         in (m, sccSem s, utf8Encode (sccOcc s), nsTagCode (sccNs s))
+      -- Unreachable: @i@ ranges over valid spec positions. Bottom key
+      -- keeps the comparison total without a partial operator.
+      Nothing -> (maxBound, B.empty, B.empty, maxBound)
+
+-- | Index capacity: smallest power of two >= 8 with count*8 <= cap*7.
+indexCapacity :: Word64 -> Word64
+indexCapacity count = go 8
+  where
+    go cap
+      | count * 8 <= cap * 7 = cap
+      | otherwise = go (cap * 2)
+
+-- ------------------------------------------------------------ section assembly
+
+-- | Pad a section body to 64 B with zero bytes (padding is SHA-covered).
+padSection :: B.ByteString -> B.ByteString
+padSection body =
+  let want = alignUp64 (fromIntegral (B.length body))
+      missing = fromIntegral want - B.length body
+   in body `B.append` B.replicate missing 0
+
+-- | A laid-out section: tag, content bytes (padded), element count.
+data Section = Section
+  { secTag :: Word32
+  , secFlags :: Word32
+  , secBytes :: B.ByteString
+  , secElems :: Word64
+  } deriving (Eq, Show)
+
+-- ------------------------------------------------------------ pure build
+
+-- | Deterministically build the exact pack bytes plus a build report.
+buildPkgCas :: PkgCasUnit -> Either PkgCasError (B.ByteString, BuildReport)
+buildPkgCas unit = do
+  validateUnit unit
+  let (strTab, strIdx, strFlags) = internStrings (collectStrings unit)
+      strAt s = case Map.lookup (utf8Encode s) strIdx of
+        Just i -> Right i
+        Nothing -> Left (pkgCasCorrupt "build" 0 0 ("interned string missing: " ++ s))
+  -- Canonical module order: sorted by (pkgBytes, modBytes).
+  modOrderList <-
+    mapM
+      (\m -> do
+        p <- strAt (modPkg m)
+        n <- strAt (modName m)
+        return ((utf8Encode (modPkg m), utf8Encode (modName m)), (p, n, m))
+      )
+      (puModules unit)
+  let modSorted = sortBy compare (map fst modOrderList)
+  mapM_
+    ( \(a, b) ->
+        if a == b
+          then Left (pkgCasCorrupt "build" 0 0 "duplicate module declaration")
+          else Right ()
+    )
+    (zip modSorted (drop 1 modSorted))
+  let modOrder = Map.fromList (zip modSorted [0 ..])
+      modInfo = Map.fromList [(k, v) | (k, v) <- modOrderList]
+  -- Every SCC module must be declared.
+  mapM_
+    ( \s -> case Map.lookup (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) modOrder of
+        Just _ -> Right ()
+        Nothing ->
+          Left (pkgCasCorrupt "build" 0 0 ("undeclared SCC module: " ++ sccModName s))
+    )
+    (puSccs unit)
+  let specs = puSccs unit
+      order = sortSccOrder modOrder [0 .. length specs - 1] specs
+      -- Record-space specs: specAt rec is the SCC stored at record rec.
+      nRecs = length order
+  rspecs <-
+    mapM
+      ( \i -> case listAt specs i of
+          Just s -> Right s
+          Nothing -> Left (pkgCasCorrupt "build" 0 0 "scc order out of range")
+      )
+      order
+  let specAt rec = case listAt rspecs rec of
+        Just s -> Right s
+        Nothing -> Left (pkgCasCorrupt "build" 0 0 "record out of range")
+  -- Symbol map: (modIdx, occIdx, nsCode) -> record index.
+  symEntries <-
+    mapM
+      ( \rec -> do
+          s <- specAt rec
+          mi <- case Map.lookup (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) modOrder of
+            Just i -> Right i
+            Nothing -> Left (pkgCasCorrupt "build" 0 0 "module vanished")
+          oi <- strAt (sccOcc s)
+          return ((mi, oi, nsTagCode (sccNs s)), rec)
+      )
+      [0 .. nRecs - 1]
+  _ <- foldInsert symEntries
+  -- Resolve an (modName, occ, ns) reference to a record index.
+  let resolveSym (mName, occ, ns) = do
+        oi <- strAt occ
+        candLists <-
+          mapM
+            ( \((_mi, oi2, ns2), rec) ->
+                if oi2 == oi && ns2 == nsTagCode ns
+                  then do
+                    s <- specAt rec
+                    return (if sccModName s == mName then [rec] else [])
+                  else return []
+            )
+            symEntries
+        case concat candLists of
+          [rec] -> Right rec
+          [] -> Left (pkgCasCorrupt "build" 0 0 ("unresolved symbol: " ++ occ))
+          _ -> Left (pkgCasCorrupt "build" 0 0 ("ambiguous symbol: " ++ occ))
+  -- Type blobs with resolved pragma links.
+  typeBlobs <-
+    mapM
+      ( \rec -> do
+          s <- specAt rec
+          refs <- mapM resolveSym (sccPragRefs s)
+          let ref32 = map fromIntegral refs :: [Word32]
+          return
+            (encodeTypeBlob
+              (sccKind s) (sccRoles s) (sccBangs s) (sccFixity s)
+              (sccPragFlags s) ref32 (sccTypePayload s)
+            )
+      )
+      [0 .. nRecs - 1]
+  let hSigs = map sha256 typeBlobs
+      unfoldBlobs = map (encodeUnfolding . sccUnfolding) rspecs
+  -- Module ranges over the canonical record order.
+  modRanges <- mapM
+    ( \mKey -> do
+        recSpecs <-
+          mapM
+            ( \rec -> do
+                s <- specAt rec
+                return (rec, s)
+            )
+            [0 .. nRecs - 1]
+        let recs =
+              [ rec
+              | (rec, s) <- recSpecs
+              , (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) == mKey
+              ]
+        case recs of
+          [] -> Right (0xFFFFFFFF, 0 :: Word32)
+          _ ->
+            if recs == [minimum recs .. maximum recs]
+              then Right (fromIntegral (minimum recs), fromIntegral (length recs))
+              else Left (pkgCasCorrupt "build" 0 0 "module records not contiguous")
+    )
+    modSorted
+  -- Sections: placeholder-base pass first (sizes are base-independent),
+  -- then one rebuild of position-dependent sections (SCC\/CODE\/DOCS\/HDRS).
+  unitSec <- buildUnitSec unit
+  strSec <- buildStrSec strTab strFlags modSorted modInfo modRanges unit strAt
+  tabSec <- buildTabSec unit strIdx modOrder rspecs
+  cohSec <- buildCohSec unit strAt resolveSym
+  codeSecM0 <- buildCodeSec unit 0
+  (docsSecM0, docAssign) <- buildDocsSec rspecs 0
+  hdrsSecM0 <- buildHdrsSec unit strAt 0
+  linkSecM <- buildLinkSec unit strIdx
+  bkpkSecM <- buildBkpkSec unit strIdx
+  -- Order: UNIT STR TAB COH SCC [CODE] [DOCS] [HDRS] [LINK] [BKPK].
+  sccSec0 <- buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign 0
+  let preSections =
+        [unitSec, strSec, tabSec, cohSec, sccSec0]
+          ++ maybeToList codeSecM0
+          ++ maybeToList docsSecM0
+          ++ maybeToList hdrsSecM0
+          ++ maybeToList linkSecM
+          ++ maybeToList bkpkSecM
+      tocLen = fromIntegral (length preSections) * tocEntrySize
+      firstBase = alignUp64 (tocBase + tocLen)
+  -- Assign absolute bases.
+  let assignBase _ [] = []
+      assignBase base (sec : rest) =
+        (base, sec) : assignBase (alignUp64 (base + fromIntegral (B.length (secBytes sec)))) rest
+      based = assignBase firstBase preSections
+      total = case based of
+        [] -> firstBase
+        _ ->
+          let (b, s) = last based
+           in alignUp64 (b + fromIntegral (B.length (secBytes s)))
+      baseOf tag = case [b | (b, s) <- based, secTag s == tag] of
+        [b] -> b
+        _ -> 0
+  if total > 0xFFFFFFFF
+    then Left (pkgCasCorrupt "build" 0 total "pack exceeds 32-bit offset range")
+    else Right ()
+  -- Rebuild position-dependent sections at their real bases; sizes must
+  -- be stable (offsets change values, never sizes).
+  sccSec <- buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign (baseOf tagSCC)
+  codeSecM <- case codeSecM0 of
+    Nothing -> Right Nothing
+    Just _ -> buildCodeSec unit (baseOf tagCODE)
+  (docsSecM, _) <- case docsSecM0 of
+    Nothing -> Right (Nothing, docAssign)
+    Just _ -> buildDocsSec rspecs (baseOf tagDOCS)
+  hdrsSecM <- case hdrsSecM0 of
+    Nothing -> Right Nothing
+    Just _ -> buildHdrsSec unit strAt (baseOf tagHDRS)
+  let rebuilt tag sec = case tag of
+        t | t == tagSCC -> sccSec
+          | t == tagCODE -> expectJust codeSecM sec
+          | t == tagDOCS -> expectJust docsSecM sec
+          | t == tagHDRS -> expectJust hdrsSecM sec
+          | otherwise -> sec
+      sections =
+        map
+          (\(b, s) -> (b, rebuilt (secTag s) s))
+          based
+  mapM_
+    ( \(b, s) ->
+        case lookup (secTag s) [(secTag s0, s0) | (_, s0) <- based] of
+          Just s0 ->
+            if B.length (secBytes s) /= B.length (secBytes s0)
+              then Left (pkgCasCorrupt "build" b 0 "rebuilt section size changed")
+              else Right ()
+          Nothing -> Right ()
+    )
+    sections
+  let tocBytes =
+        BL.toStrict . BB.toLazyByteString . mconcat $
+          [ putU32le (secTag s)
+              <> putU32le (secFlags s)
+              <> putU64le b
+              <> putU64le (fromIntegral (B.length (secBytes s)))
+              <> putU64le (secElems s)
+              <> BB.byteString (sha256 (secBytes s))
+          | (b, s) <- sections
+          ]
+      flags =
+        (if codeSecM == Nothing then 0 else flagHasCode)
+          .|. (if puPureProfile unit then flagPureProfile else 0)
+          .|. (if docsSecM == Nothing then 0 else flagHasDocs)
+          .|. (if hdrsSecM == Nothing then 0 else flagHasHdrs)
+          .|. (if linkSecM == Nothing then 0 else flagHasLink)
+          .|. (if bkpkSecM == Nothing then 0 else flagHasBkpk)
+          .|. (if puIndefinite unit then flagIndefinite else 0 :: Word16)
+      headerBytes =
+        BL.toStrict . BB.toLazyByteString $
+          BB.byteString pkgCasMagic
+            <> putU16le pkgCasVersion
+            <> putU16le flags
+            <> BB.byteString (puWireHash unit)
+            <> BB.byteString (puCallHash unit)
+            <> BB.byteString (puRtsHash unit)
+            <> BB.word8 (puBackend unit)
+            <> BB.word8 (puBits unit)
+            <> BB.word8 (puPurity unit)
+            <> BB.word8 0
+            <> putU64le total
+            <> putU32le (fromIntegral (length sections))
+            <> putU32le (fromIntegral (B.length tocBytes))
+      authBytes =
+        sha256 (headerBytes `B.append` tocBytes)
+          `B.append` sha256 (utf8Encode (puUnitId unit))
+      packBytes =
+        headerBytes `B.append` authBytes `B.append` tocBytes
+          `B.append` mconcat [secBytes s | (_, s) <- sections]
+  if fromIntegral (B.length packBytes) /= total
+    then Left (pkgCasCorrupt "build" 0 total "assembled size mismatch")
+    else Right ()
+  let report =
+        BuildReport
+          { reportStrings = strTab
+          , reportSccOrder = order
+          , reportCapacity = tabCapacity (length specs + length modSorted)
+          , reportTotalBytes = total
+          }
+  return (packBytes, report)
+  where
+    maybeToList Nothing = []
+    maybeToList (Just x) = [x]
+    expectJust m old = case m of
+      Just x -> x
+      Nothing -> old
+    foldInsert entries = go Map.empty entries
+      where
+        go acc [] = Right acc
+        go acc ((k, v) : rest) =
+          case Map.lookup k acc of
+            Just _ -> Left (pkgCasCorrupt "build" 0 0 "duplicate symbol")
+            Nothing -> go (Map.insert k v acc) rest
+
+-- | Index capacity shared by writer and report.
+tabCapacity :: Int -> Word32
+tabCapacity count = fromIntegral (indexCapacity (fromIntegral count))
+
+-- ------------------------------------------------------------ UNIT section
+
+buildUnitSec :: PkgCasUnit -> Either PkgCasError Section
+buildUnitSec unit = do
+  let uidBytes = utf8Encode (puUnitId unit)
+      body =
+        BL.toStrict . BB.toLazyByteString $
+          BB.byteString (puIfaceHash unit)
+            <> putU32le (fromIntegral (B.length uidBytes))
+            <> BB.byteString uidBytes
+  return (Section tagUNIT 0 (padSection body) 1)
+
+-- ------------------------------------------------------------ STR section
+
+buildStrSec
+  :: [B.ByteString]
+  -> [Word32]
+  -> [(B.ByteString, B.ByteString)]
+  -> Map (B.ByteString, B.ByteString) (Word32, Word32, ModuleSpec)
+  -> [(Word32, Word32)]
+  -> PkgCasUnit
+  -> (String -> Either PkgCasError Word32)
+  -> Either PkgCasError Section
+buildStrSec strTab strFlags modSorted modInfo modRanges unit strAt = do
+  let arena = mconcat strTab
+      arenaLen = fromIntegral (B.length arena) :: Word64
+      offs = scanOffsets strTab
+      descs =
+        mconcat
+          [ putU64le off
+              <> putU32le (fromIntegral (B.length bs))
+              <> putU32le fl
+              <> putU64le (xxh3_64 bs)
+          | (bs, (off, fl)) <- zip strTab (zip offs strFlags)
+          ]
+  modsList <-
+    mapM
+      ( \(k, (base, cnt)) -> case Map.lookup k modInfo of
+          Just (p, n, m) ->
+            Right
+              ( putU32le p <> putU32le n
+                  <> BB.word8 (modSafe m) <> BB.word8 (modTrust m)
+                  <> putU16le (modFlags m)
+                  <> putU32le cnt <> putU32le base
+              )
+          Nothing -> Left (pkgCasCorrupt "build" 0 0 "module info vanished")
+      )
+      (zip modSorted modRanges)
+  let mods = mconcat modsList
+  avails <-
+    mapM
+      ( \r -> do
+          fm <- strAt (reFromMod r)
+          fo <- strAt (reFromOcc r)
+          tm <- strAt (reTargetMod r)
+          to <- strAt (reTargetOcc r)
+          return
+            ( putU32le fm <> putU32le fo
+                <> BB.word8 (nsTagCode (reFromNs r))
+                <> BB.word8 0 <> BB.word8 0 <> BB.word8 0
+                <> BB.byteString (sha256 (utf8Encode (reTargetUnit r)))
+                <> putU32le tm <> putU32le to
+            )
+      )
+      (puReexports unit)
+  let headerB =
+        BL.toStrict . BB.toLazyByteString $
+          putU64le arenaLen
+            <> putU32le (fromIntegral (length strTab))
+            <> putU32le (fromIntegral (length modSorted))
+            <> putU32le (fromIntegral (length (puReexports unit)))
+      body =
+        BL.toStrict . BB.toLazyByteString $
+          BB.byteString headerB <> BB.byteString arena <> descs <> mods <> mconcat avails
+  return (Section tagSTR 0 (padSection body) (fromIntegral (length strTab)))
+  where
+    scanOffsets = init . scanl (+) 0 . map (fromIntegral . B.length)
+
+-- ------------------------------------------------------------ TAB section
+
+-- | One index insertion: @(modIdx, occIdx, recIdx, nsCode, digest)@.
+type SlotKey = (Word32, Word32, Word32, Word8, B.ByteString)
+
+buildTabSec
+  :: PkgCasUnit
+  -> Map B.ByteString Word32
+  -> Map (B.ByteString, B.ByteString) Word32
+  -> [SccSpec]
+  -> Either PkgCasError Section
+buildTabSec unit strIdx modOrder specs = do
+  let nSpecs = length specs
+      modList = Map.toList modOrder -- ((pkgB,modB), idx)
+  -- Module slots point at the module's first record (or 0xFFFFFFFF).
+  modSlots <-
+    mapM
+      (\(mKey, mi) -> do
+        allSpecs <-
+          mapM
+            ( \rec -> case listAt specs rec of
+                Just s -> Right (rec, s)
+                Nothing -> Left (pkgCasCorrupt "build" 0 0 "spec out of range")
+            )
+            [0 .. nSpecs - 1]
+        let recs =
+              [ rec
+              | (rec, s) <- allSpecs
+              , (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) == mKey
+              ]
+            target = case recs of
+              [] -> 0xFFFFFFFF
+              _ -> fromIntegral (minimum recs) :: Word32
+        occIdx <- case Map.lookup (snd mKey) strIdx of
+          Just i -> Right i
+          Nothing -> Left (pkgCasCorrupt "build" 0 0 "module name not interned")
+        modName <- case utf8Decode (snd mKey) of
+          Right s -> Right s
+          Left _ -> Left (pkgCasCorrupt "build" 0 0 "module name not UTF-8")
+        let digest =
+              symDigest
+                (utf8Encode (puUnitId unit)) (utf8Encode modName) (utf8Encode modName)
+                NsModule
+        return (mi, occIdx, target, nsTagCode NsModule, digest)
+      )
+      modList
+  symSlots <-
+    mapM
+      ( \rec -> do
+          s <- case listAt specs rec of
+            Just sp -> Right sp
+            Nothing -> Left (pkgCasCorrupt "build" 0 0 "spec out of range")
+          mi <- case Map.lookup (utf8Encode (sccModPkg s), utf8Encode (sccModName s)) modOrder of
+            Just i -> Right i
+            Nothing -> Left (pkgCasCorrupt "build" 0 0 "module vanished")
+          oi <- case Map.lookup (utf8Encode (sccOcc s)) strIdx of
+            Just i -> Right i
+            Nothing -> Left (pkgCasCorrupt "build" 0 0 "occ not interned")
+          let digest =
+                symDigest
+                  (utf8Encode (puUnitId unit)) (utf8Encode (sccModName s))
+                  (utf8Encode (sccOcc s)) (sccNs s)
+          return (mi, oi, fromIntegral rec, nsTagCode (sccNs s), digest)
+      )
+      [0 .. nSpecs - 1]
+  let slots = symSlots ++ modSlots
+      count = fromIntegral (length slots) :: Word64
+      cap = indexCapacity count
+  table <- insertAll cap slots
+  let headerB =
+        BL.toStrict . BB.toLazyByteString $
+          putU32le (fromIntegral cap)
+            <> putU32le (fromIntegral count)
+            <> putU32le 0 <> putU32le 0
+      h2bytes = B.pack [maybe ctrlEmpty (h2Of . slotDigest) slot | slot <- table]
+      slotBytes =
+        mconcat
+          [ case slot of
+              Just (mi, oi, ri, ns, _) ->
+                putU32le mi <> putU32le oi <> putU32le ri
+                  <> putU32le (fromIntegral ns)
+              Nothing ->
+                putU32le 0 <> putU32le 0 <> putU32le 0 <> putU32le 0
+          | slot <- table
+          ]
+      body =
+        BL.toStrict . BB.toLazyByteString $
+          BB.byteString headerB <> BB.byteString h2bytes <> slotBytes
+  return (Section tagTAB 0 (padSection body) count)
+  where
+    -- Linear-probing insert into the slot array.
+    insertAll cap keys = go (replicate (fromIntegral cap) Nothing) keys
+      where
+        go arr [] = Right arr
+        go arr ((mi, oi, ri, ns, digest) : rest) = do
+          let start = posHash digest `mod` cap
+          slot <- findSlot arr cap start 0
+          let arr2 = replace slot (Just (mi, oi, ri, ns, digest)) arr
+          go arr2 rest
+        findSlot arr capA start step
+          | step >= capA = Left (pkgCasCorrupt "build" 0 0 "index insert: table full")
+          | otherwise =
+              let s = (start + step) `mod` capA
+               in case listAt arr (fromIntegral s) of
+                    Just Nothing -> Right s
+                    Just (Just _) -> findSlot arr capA start (step + 1)
+                    Nothing -> Left (pkgCasCorrupt "build" 0 0 "index probe out of range")
+        replace n x xs = case splitAt (fromIntegral n) xs of
+          (pre, _ : post) -> pre ++ x : post
+          -- Unreachable: @n@ is a slot found by @findSlot@, so the
+          -- split point always has a successor element to swap out.
+          (_pre, []) -> xs
+
+-- | Digest carried by a filled slot.
+slotDigest :: SlotKey -> B.ByteString
+slotDigest (_, _, _, _, d) = d
+
+-- ------------------------------------------------------------ COH section
+
+buildCohSec
+  :: PkgCasUnit
+  -> (String -> Either PkgCasError Word32)
+  -> ((String, String, NsTag) -> Either PkgCasError Int)
+  -> Either PkgCasError Section
+buildCohSec unit strAt resolveSym = do
+  buckets <-
+    mapM
+      ( \c -> do
+          kp <- strAt (cohKeyPkg c)
+          kn <- strAt (cohKeyName c)
+          members <- mapM resolveSym (cohMembers c)
+          let sorted = sortBy compare (map fromIntegral members :: [Word32])
+          return ((kp, kn, cohKind c), sorted)
+      )
+      (puCoh unit)
+  let ordered = sortBy compare buckets
+      -- Member runs are concatenated in bucket order; firstIdx is the
+      -- cumulative member offset of each bucket.
+      firsts = init (scanl (+) 0 (map (length . snd) ordered))
+      bucketBytes =
+        mconcat
+          [ putU32le kp <> putU32le kn <> BB.word8 kd <> BB.word8 0
+              <> putU16le (fromIntegral (length ms))
+              <> putU32le (fromIntegral first)
+          | (((kp, kn, kd), ms), first) <- zip ordered firsts
+          ]
+      memberBytes = mconcat [putU32le m | (_, ms) <- ordered, m <- ms]
+  fixBytes <-
+    mapM
+      ( \f -> do
+          p <- strAt (fixPkg f)
+          n <- strAt (fixName f)
+          return
+            ( putU32le p <> putU32le n
+                <> BB.word8 (fixAssoc f) <> BB.word8 (fixPrec f)
+                <> BB.word8 0 <> BB.word8 0
+            )
+      )
+      (sortBy compare (puFixities unit))
+  let headerB =
+        BL.toStrict . BB.toLazyByteString $
+          putU32le (fromIntegral (length ordered))
+            <> putU32le (fromIntegral (sum (map (length . snd) ordered)))
+            <> putU32le (fromIntegral (length (puFixities unit)))
+            <> putU32le 0
+      body =
+        BL.toStrict . BB.toLazyByteString $
+          BB.byteString headerB <> bucketBytes <> memberBytes <> mconcat fixBytes
+  return
+    (Section tagCOH 0 (padSection body) (fromIntegral (length ordered)))
+
+-- ------------------------------------------------------------ SCC section
+
+-- | Build the Section 4 record array. Blob offsets are absolute, so the
+-- section is rebuilt once the layout base is known (sizes are stable).
+buildSccSec
+  :: [SccSpec]
+  -> [B.ByteString]
+  -> [B.ByteString]
+  -> [B.ByteString]
+  -> [(Int, Word32)]
+  -> Word64
+  -> Either PkgCasError Section
+buildSccSec rspecs hSigs typeBlobs unfoldBlobs docAssign sccBase = do
+  let n = length rspecs
+      recBytes = fromIntegral n * sccRecordSize
+      typeSizes = map (fromIntegral . B.length) typeBlobs :: [Word64]
+      unfoldSizes = map (fromIntegral . B.length) unfoldBlobs :: [Word64]
+      typeOffs = init (scanl (+) (sccBase + recBytes) typeSizes)
+      unfoldBase = sccBase + recBytes + sum typeSizes
+      unfoldOffs = init (scanl (+) unfoldBase unfoldSizes)
+      docOf rec = case lookup rec docAssign of
+        Just d -> d
+        Nothing -> 0xFFFFFFFF
+  mapM_
+    ( \o ->
+        if o > 0xFFFFFFFF
+          then Left (pkgCasCorrupt "build" o 0 "section offset exceeds 32 bits")
+          else Right ()
+    )
+    (typeOffs ++ unfoldOffs)
+  let atErr label xs rec = case listAt xs rec of
+        Just v -> Right v
+        Nothing -> Left (pkgCasCorrupt "build" 0 0 ("SCC parallel list short: " ++ label))
+  rowBytes <-
+    mapM
+      ( \(rec, s) -> do
+          hSig <- atErr "hsig" hSigs rec
+          tOff <- atErr "typeoff" typeOffs rec
+          tSize <- atErr "typesize" typeSizes rec
+          uOff <- atErr "unfoldoff" unfoldOffs rec
+          uSize <- atErr "unfoldsize" unfoldSizes rec
+          return
+            ( BB.byteString hSig
+                <> BB.byteString (sccSem s)
+                <> BB.byteString (sccMstg s)
+                <> putU32le
+                    ( fromIntegral (sccKindCode (sccKind s))
+                        .|. (fromIntegral (sccVis s) `shiftL` 8)
+                        .|. (if sccHole s then 0x10000 else 0)
+                    )
+                <> BB.word8 (sccArity s)
+                <> BB.word8 (sccInline s)
+                <> BB.word8 (sccFixity s)
+                <> BB.word8 (sccSafe s)
+                <> putU16le (sccDemand s)
+                <> putU16le (sccCprTag s)
+                <> putU32le (fromIntegral tOff)
+                <> putU32le (fromIntegral tSize)
+                <> putU32le (fromIntegral uOff)
+                <> putU32le (fromIntegral uSize)
+                <> putU32le (docOf rec)
+            )
+      )
+      (zip [0 ..] rspecs)
+  let recBytesB = mconcat rowBytes
+      body =
+        BL.toStrict . BB.toLazyByteString $
+          recBytesB <> mconcat (map BB.byteString typeBlobs)
+            <> mconcat (map BB.byteString unfoldBlobs)
+  if fromIntegral (B.length body) > recBytes + sum typeSizes + sum unfoldSizes
+    then Left (pkgCasCorrupt "build" 0 0 "SCC size mismatch")
+    else Right ()
+  return (Section tagSCC 0 (padSection body) (fromIntegral n))
+
+-- ------------------------------------------------------------ CODE section
+
+-- | Build the Section 5 arena. Payload offsets are absolute, so the
+-- section is rebuilt once the layout base is known.
+buildCodeSec :: PkgCasUnit -> Word64 -> Either PkgCasError (Maybe Section)
+buildCodeSec unit base
+  | null (puCodes unit) = Right Nothing
+  | otherwise = buildAt base
+  where
+    buildAt secBase = do
+      let codes = puCodes unit
+          n = length codes
+          tableBytes = 16 + fromIntegral n * codeEntrySize
+          -- Lay out payloads: code 16-aligned, rodata 64-aligned.
+          place off [] = Right ([], off)
+          place off (c : rest) = do
+            let codeOff = alignUp64 off -- 64-aligned also satisfies 16
+                afterCode = codeOff + fromIntegral (B.length (codeBytes c))
+                rodataOff = alignUp64 afterCode
+                afterRodata = rodataOff + fromIntegral (B.length (codeRodata c))
+                relocOff = alignUp64 afterRodata
+                afterReloc =
+                  relocOff + fromIntegral (length (codeRelocs c)) * relocEntrySize
+            (tailPlaced, endOff) <- place afterReloc rest
+            return ((codeOff, rodataOff, relocOff) : tailPlaced, endOff)
+      (placed, _endOff) <- place (secBase + tableBytes) codes
+      mapM_
+        ( \o ->
+            if o > 0xFFFFFFFF
+              then Left (pkgCasCorrupt "build" o 0 "code offset exceeds 32 bits")
+              else Right ()
+        )
+        (concatMap (\(a, b, c3) -> [a, b, c3]) placed)
+      let entries =
+            mconcat
+              [ BB.byteString (codeMstg c)
+                  <> BB.word8 (codeArch c) <> BB.word8 0
+                  <> BB.word8 0 <> BB.word8 0 <> BB.word8 0
+                  <> BB.word8 0 <> BB.word8 0 <> BB.word8 0
+                  <> BB.byteString (codeEpoch c)
+                  <> putU64le codeOff
+                  <> putU32le (fromIntegral (B.length (codeBytes c)))
+                  <> putU32le (fromIntegral (B.length (codeRodata c)))
+                  <> putU64le rodataOff
+                  <> putU64le relocOff
+                  <> putU32le (fromIntegral (length (codeRelocs c)))
+                  <> putU32le 0
+              | (c, (codeOff, rodataOff, relocOff)) <- zip codes placed
+              ]
+          -- Payload chunks in absolute-offset order; gaps are zero-filled.
+          chunks =
+            concat
+              [ [ (codeOff, codeBytes c)
+                , ( rodataOff
+                  , codeRodata c
+                  )
+                , ( relocOff
+                  , BL.toStrict . BB.toLazyByteString . mconcat $
+                      [ putU32le (relOff r) <> BB.word8 (relKind r)
+                          <> BB.word8 0 <> BB.word8 0 <> BB.word8 0
+                          <> putU32le (relTarget r) <> putI32le (relAddend r)
+                      | r <- codeRelocs c
+                      ]
+                  )
+                ]
+              | (c, (codeOff, rodataOff, relocOff)) <- zip codes placed
+              ]
+          emit (cur, acc) (off, bs)
+            | off < cur =
+                (cur, acc) -- unreachable: offsets are non-decreasing
+            | otherwise =
+                ( off + fromIntegral (B.length bs)
+                , acc <> BB.byteString (B.replicate (fromIntegral (off - cur)) 0)
+                    <> BB.byteString bs
+                )
+          (_endOff2, payloads) =
+            foldl emit (base + tableBytes, mempty) chunks
+          headerB =
+            BL.toStrict . BB.toLazyByteString $
+              putU32le (fromIntegral n) <> putU32le 0 <> putU32le 0 <> putU32le 0
+          body =
+            BL.toStrict . BB.toLazyByteString $
+              BB.byteString headerB <> entries <> payloads
+      return (Just (Section tagCODE 0 (padSection body) (fromIntegral n)))
+
+-- ------------------------------------------------------------ cold sections
+
+-- | DOCS section plus the @(record, docIdx)@ assignment (base-independent).
+buildDocsSec :: [SccSpec] -> Word64 -> Either PkgCasError (Maybe Section, [(Int, Word32)])
+buildDocsSec rspecs base = do
+  let documented = [(rec, d) | (rec, s) <- zip [0 ..] rspecs, Just d <- [sccDoc s]]
+  if null documented
+    then return (Nothing, [])
+    else do
+      let n = length documented
+          tableBytes = 16 + fromIntegral n * coldEntrySize
+          arenaOffs = init (scanl (+) 0 (map (B.length . snd) documented))
+          entries =
+            mconcat
+              [ putU32le (fromIntegral rec) <> putU32le 0
+                  <> putU64le (base + tableBytes + fromIntegral ao)
+                  <> putU32le (fromIntegral (B.length d))
+                  <> putU32le 0
+              | ((rec, d), ao) <- zip documented arenaOffs
+              ]
+          headerB =
+            BL.toStrict . BB.toLazyByteString $
+              putU32le (fromIntegral n) <> putU32le 0 <> putU32le 0 <> putU32le 0
+          body =
+            BL.toStrict . BB.toLazyByteString $
+              BB.byteString headerB <> entries
+                <> mconcat [BB.byteString d | (_, d) <- documented]
+          assign = zip (map fst documented) [0 ..]
+      mapM_
+        ( \o ->
+            if o > 0xFFFFFFFF
+              then Left (pkgCasCorrupt "build" o 0 "docs offset exceeds 32 bits")
+              else Right ()
+        )
+        [base + tableBytes + fromIntegral ao | ao <- arenaOffs]
+      return (Just (Section tagDOCS 0 (padSection body) (fromIntegral n)), assign)
+
+-- | HDRS section: exported C header slices.
+buildHdrsSec
+  :: PkgCasUnit
+  -> (String -> Either PkgCasError Word32)
+  -> Word64
+  -> Either PkgCasError (Maybe Section)
+buildHdrsSec unit strAt base
+  | null (puHeaders unit) = Right Nothing
+  | otherwise = do
+      let hdrs = puHeaders unit
+          n = length hdrs
+          tableBytes = 16 + fromIntegral n * coldEntrySize
+          arenaOffs = init (scanl (+) 0 (map (B.length . snd) hdrs))
+      entries <-
+        mapM
+          ( \((name, bytes), ao) -> do
+              ni <- strAt name
+              return
+                ( putU32le ni <> putU32le 0
+                    <> putU64le (base + tableBytes + fromIntegral ao)
+                    <> putU32le (fromIntegral (B.length bytes))
+                    <> putU32le 0
+                )
+          )
+          (zip hdrs arenaOffs)
+      let headerB =
+            BL.toStrict . BB.toLazyByteString $
+              putU32le (fromIntegral n) <> putU32le 0 <> putU32le 0 <> putU32le 0
+          body =
+            BL.toStrict . BB.toLazyByteString $
+              BB.byteString headerB <> mconcat entries
+                <> mconcat [BB.byteString bytes | (_, bytes) <- hdrs]
+      return (Just (Section tagHDRS 0 (padSection body) (fromIntegral n)))
+
+-- | LINK section: FFI linker metadata (no absolute offsets).
+buildLinkSec
+  :: PkgCasUnit -> Map B.ByteString Word32 -> Either PkgCasError (Maybe Section)
+buildLinkSec unit strIdx
+  | null (puLibs unit) = Right Nothing
+  | otherwise = do
+      entries <-
+        mapM
+          ( \(name, kind) -> case Map.lookup (utf8Encode name) strIdx of
+              Just ni ->
+                Right
+                  ( putU32le ni <> BB.word8 kind
+                      <> BB.word8 0 <> BB.word8 0 <> BB.word8 0
+                  )
+              Nothing -> Left (pkgCasCorrupt "build" 0 0 "lib name not interned")
+          )
+          (puLibs unit)
+      let headerB =
+            BL.toStrict . BB.toLazyByteString $
+              putU32le (fromIntegral (length (puLibs unit)))
+                <> putU32le 0 <> putU32le 0 <> putU32le 0
+          body =
+            BL.toStrict . BB.toLazyByteString $
+              BB.byteString headerB <> mconcat entries
+      return
+        (Just (Section tagLINK 0 (padSection body) (fromIntegral (length (puLibs unit)))))
+
+-- | BKPK section: Backpack indefinite-unit hole table.
+buildBkpkSec
+  :: PkgCasUnit -> Map B.ByteString Word32 -> Either PkgCasError (Maybe Section)
+buildBkpkSec unit strIdx
+  | null (puHoles unit) = Right Nothing
+  | otherwise = do
+      entries <-
+        mapM
+          ( \(name, bits) -> case Map.lookup (utf8Encode name) strIdx of
+              Just ni -> Right (putU32le ni <> putU32le bits)
+              Nothing -> Left (pkgCasCorrupt "build" 0 0 "hole name not interned")
+          )
+          (puHoles unit)
+      let headerB =
+            BL.toStrict . BB.toLazyByteString $
+              putU32le (fromIntegral (length (puHoles unit)))
+                <> putU32le 0 <> putU32le 0 <> putU32le 0
+          body =
+            BL.toStrict . BB.toLazyByteString $
+              BB.byteString headerB <> mconcat entries
+      return
+        (Just (Section tagBKPK 0 (padSection body) (fromIntegral (length (puHoles unit)))))
+
+-- ------------------------------------------------------------ atomic install
+
+-- | Build the pack and install it atomically: staging temp file, @fsync@
+-- of the file and the parent directory, then @rename(2)@ over the final
+-- name. Readers never observe a partial pack under POSIX rename atomicity.
+writePkgCas :: FilePath -> PkgCasUnit -> IO (Either PkgCasError ())
+writePkgCas out unit
+  | null out = return (Left (pkgCasCorrupt "write" 0 0 "empty output path"))
+  | otherwise = case buildPkgCas unit of
+      Left err -> return (Left err)
+      Right (bytes, _) -> do
+        result <- try (install bytes)
+        case result of
+          Left e -> return (Left (pkgCasCorrupt "write" 0 0 (show (e :: SomeException))))
+          Right () -> return (Right ())
+  where
+    install bytes = do
+      pid <- getProcessID
+      let digest = take 8 (toHexLower (sha256 bytes))
+          tmp = out ++ ".pkg-cas.tmp." ++ show pid ++ "." ++ digest
+      B.writeFile tmp bytes
+      -- fsync the staged file, then the parent directory, then rename.
+      fd <- openFd tmp ReadOnly defaultFileFlags
+      fsyncFd (fdNumber fd)
+      closeFd fd
+      dirFd <- openFd (takeDirectory out) ReadOnly defaultFileFlags
+      fsyncFd (fdNumber dirFd)
+      closeFd dirFd
+      renameFile tmp out
+    fdNumber (Fd c) = c
+
+

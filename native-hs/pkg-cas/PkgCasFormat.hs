@@ -1,0 +1,613 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | @.pkg-cas@ v1 wire format: constants, little-endian codec, layout model.
+--
+-- Implements PRD @PRD-ZERO-IO-PIPELINE-AND-MMAP-IFACE-PACKS.md@ sections 3.0,
+-- 3.1 (fixed 128 B header, 64 B auth prefix, 64 B TOC entries), 3.2 (string
+-- pool), 3.3 (SwissTable index), 3.4 (coherence buckets), 3.5 (128 B
+-- @DeclSCC@ records), 3.6 (code atom arena + cold sections) and 3.7
+-- (integrity rules).
+--
+-- [@Decision@] Canonical SCC order is @(moduleIdx, hSem, occBytes, nsCode)@.
+-- The module table format (@sccBase@\/@nSccs@ range per module) requires each
+-- module's records to be contiguous in Section 4, which a global @hSem@
+-- sort cannot provide; within a module records are @hSem@-sorted so the
+-- per-@DeclSCC@ early cutoff keeps working.
+module PkgCasFormat
+  ( -- * Magic / version / flags
+    pkgCasMagic
+  , pkgCasVersion
+  , flagHasCode
+  , flagPureProfile
+  , flagHasDocs
+  , flagHasHdrs
+  , flagHasLink
+  , flagHasBkpk
+  , flagIndefinite
+    -- * Section tags (FourCC, little-endian u32)
+  , tagUNIT
+  , tagSTR
+  , tagTAB
+  , tagCOH
+  , tagSCC
+  , tagCODE
+  , tagDOCS
+  , tagHDRS
+  , tagLINK
+  , tagBKPK
+    -- * Layout sizes
+  , headerSize
+  , authSize
+  , tocBase
+  , tocEntrySize
+  , maxSectionCount
+  , sccRecordSize
+  , strDescSize
+  , modEntrySize
+  , availEntrySize
+  , tabSlotSize
+  , tabHeaderSize
+  , cohBucketSize
+  , cohMemberSize
+  , fixityEntrySize
+  , codeEntrySize
+  , relocEntrySize
+  , coldEntrySize
+  , maxReexportDepth
+  , maxTypesynDepth
+    -- * Name-space / kind / arch codes
+  , nsCodeValue
+  , nsCodeDataCon
+  , nsCodeTyVar
+  , nsCodeTyCon
+  , nsCodeModule
+  , nsCodeFamily
+  , nsCodeRule
+  , kindValue
+  , kindTyCon
+  , kindDataCon
+  , kindClass
+  , kindFamily
+  , kindRule
+  , visExported
+  , visPrivate
+  , visInstanceOnly
+  , cohKindClsInst
+  , cohKindDataFamAx
+  , cohKindTypeFamAx
+  , cohKindRule
+  , cohKindComplete
+  , ctrlEmpty
+  , ctrlDeleted
+    -- * Errors and bounds checking
+  , PkgCasError (..)
+  , pkgCasCorrupt
+  , checkRange
+  , checkAligned
+  , alignUp64
+  , listAt
+    -- * Little-endian codec
+  , putU16le
+  , putU32le
+  , putU64le
+  , putI32le
+  , getU16le
+  , getU32le
+  , getU64le
+  , getI32le
+  , utf8Encode
+  , utf8Decode
+    -- * Builder model (shared by writer and reader)
+  , NsTag (..)
+  , nsTagCode
+  , nsTagFromCode
+  , SccKind (..)
+  , sccKindCode
+  , sccKindFromCode
+  , SccSpec (..)
+  , CohSpec (..)
+  , FixitySpec (..)
+  , RelocSpec (..)
+  , CodeSpec (..)
+  , ReExportSpec (..)
+  , ModuleSpec (..)
+  , PkgCasUnit (..)
+  , renderBuilder
+  ) where
+
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
+import Data.Bits ((.&.), (.|.), shiftL, shiftR)
+import Data.Char (ord)
+import Data.Word (Word8, Word16, Word32, Word64)
+
+-- ------------------------------------------------------------ magic/version
+
+-- | 8-byte magic @\"GHCPKGC1\"@ at offset @0x0000@.
+pkgCasMagic :: B.ByteString
+pkgCasMagic = B.pack [0x47, 0x48, 0x43, 0x50, 0x4B, 0x47, 0x43, 0x31]
+
+-- | Format major version at offset @0x0008@.
+pkgCasVersion :: Word16
+pkgCasVersion = 1
+
+-- | Header flags (offset @0x000A@).
+flagHasCode, flagPureProfile, flagHasDocs, flagHasHdrs :: Word16
+flagHasCode = 0x0001
+flagPureProfile = 0x0002
+flagHasDocs = 0x0004
+flagHasHdrs = 0x0008
+
+flagHasLink, flagHasBkpk, flagIndefinite :: Word16
+flagHasLink = 0x0010
+flagHasBkpk = 0x0020
+flagIndefinite = 0x0040
+
+-- ------------------------------------------------------------ section tags
+
+-- | TOC entry tags as little-endian u32 over the ASCII FourCC bytes.
+tagUNIT, tagSTR, tagTAB, tagCOH, tagSCC :: Word32
+tagUNIT = 0x54494E55 -- "UNIT"
+tagSTR = 0x20525453 -- "STR "
+tagTAB = 0x20424154 -- "TAB "
+tagCOH = 0x20484F43 -- "COH "
+tagSCC = 0x20434353 -- "SCC "
+
+tagCODE, tagDOCS, tagHDRS, tagLINK, tagBKPK :: Word32
+tagCODE = 0x45444F43 -- "CODE"
+tagDOCS = 0x53434F44 -- "DOCS"
+tagHDRS = 0x53524448 -- "HDRS"
+tagLINK = 0x4B4E494C -- "LINK"
+tagBKPK = 0x4B504B42 -- "BKPK"
+
+-- ------------------------------------------------------------ layout sizes
+
+-- | Fixed header (@0x00..0x7F@), auth prefix (@0x80..0xBF@), TOC base.
+headerSize, authSize, tocBase, tocEntrySize :: Word64
+headerSize = 128
+authSize = 64
+tocBase = 0xC0
+tocEntrySize = 64
+
+-- | Overflow guard: at most 32 TOC entries are ever accepted.
+maxSectionCount :: Word64
+maxSectionCount = 32
+
+-- | Section 4 stride: exactly two 64 B cache lines.
+sccRecordSize :: Word64
+sccRecordSize = 128
+
+-- | Section 1 descriptor sizes. Avail entries carry the from-side
+-- @(mod, occ, ns)@ plus the @(unitHash, mod, occ)@ target: @52 B@.
+strDescSize, modEntrySize, availEntrySize :: Word64
+strDescSize = 24
+modEntrySize = 20
+availEntrySize = 52
+
+-- | Section 2 slot/header sizes.
+tabSlotSize, tabHeaderSize :: Word64
+tabSlotSize = 16
+tabHeaderSize = 16
+
+-- | Section 3 bucket/member/fixity sizes.
+cohBucketSize, cohMemberSize, fixityEntrySize :: Word64
+cohBucketSize = 16
+cohMemberSize = 4
+fixityEntrySize = 12
+
+-- | Section 5 entry/reloc sizes.
+codeEntrySize, relocEntrySize :: Word64
+codeEntrySize = 112
+relocEntrySize = 16
+
+-- | Cold-section entry size (DOCS\/HDRS 24 B, LINK\/BKPK 8 B entries share it).
+coldEntrySize :: Word64
+coldEntrySize = 24
+
+-- | Bounded traversal limits (fail closed, never hang).
+maxReexportDepth, maxTypesynDepth :: Int
+maxReexportDepth = 64
+maxTypesynDepth = 256
+
+-- ------------------------------------------------------------ codes
+
+-- | 'NameSpaceTag' vocabulary (matches @CoreSemHasher.nameSpaceTag@ tags).
+nsCodeValue, nsCodeDataCon, nsCodeTyVar, nsCodeTyCon :: Word8
+nsCodeValue = 1
+nsCodeDataCon = 2
+nsCodeTyVar = 3
+nsCodeTyCon = 4
+
+nsCodeModule, nsCodeFamily, nsCodeRule :: Word8
+nsCodeModule = 5
+nsCodeFamily = 6
+nsCodeRule = 7
+
+-- | Section 4 @kind@ field.
+kindValue, kindTyCon, kindDataCon, kindClass, kindFamily, kindRule :: Word8
+kindValue = 1
+kindTyCon = 2
+kindDataCon = 3
+kindClass = 4
+kindFamily = 5
+kindRule = 6
+
+-- | Section 4 visibility field.
+visExported, visPrivate, visInstanceOnly :: Word8
+visExported = 1
+visPrivate = 2
+visInstanceOnly = 3
+
+-- | Section 3 @InstanceKind@.
+cohKindClsInst, cohKindDataFamAx, cohKindTypeFamAx :: Word8
+cohKindClsInst = 1
+cohKindDataFamAx = 2
+cohKindTypeFamAx = 3
+
+cohKindRule, cohKindComplete :: Word8
+cohKindRule = 4
+cohKindComplete = 5
+
+-- | SwissTable control bytes: EMPTY @0x80@, DELETED @0xFE@, full @0x00..0x7F@.
+ctrlEmpty, ctrlDeleted :: Word8
+ctrlEmpty = 0x80
+ctrlDeleted = 0xFE
+
+-- ------------------------------------------------------------ errors
+
+-- | Fail-closed diagnostic: section, byte offset\/length, human reason.
+-- Every offset\/length pair is checked before slicing; violations never
+-- become unchecked dereferences or partial results.
+data PkgCasError = PkgCasError
+  { pceSection :: String
+  , pceOff :: Word64
+  , pceLen :: Word64
+  , pceReason :: String
+  } deriving (Eq, Show)
+
+-- | Build a corruption diagnostic.
+pkgCasCorrupt :: String -> Word64 -> Word64 -> String -> PkgCasError
+pkgCasCorrupt = PkgCasError
+
+-- | @checkRange section total off len@: @off..off+len@ must lie in the file.
+-- Uses overflow-checked arithmetic: 64-bit add\/mul wrap fails closed.
+checkRange :: String -> Word64 -> Word64 -> Word64 -> Either PkgCasError ()
+checkRange section total off len
+  | off > total = Left (pkgCasCorrupt section off len "offset past end of file")
+  | len > total = Left (pkgCasCorrupt section off len "length exceeds file size")
+  | off + len < off = Left (pkgCasCorrupt section off len "offset+length wraps")
+  | off + len > total = Left (pkgCasCorrupt section off len "slice past end of file")
+  | otherwise = Right ()
+
+-- | Alignment assertion (never assumed).
+checkAligned :: String -> Word64 -> Word64 -> Word64 -> Either PkgCasError ()
+checkAligned section off align len
+  | align == 0 = Left (pkgCasCorrupt section off len "zero alignment")
+  | off `mod` align /= 0 =
+      Left (pkgCasCorrupt section off len "misaligned offset")
+  | otherwise = Right ()
+
+-- | Round up to a 64 B multiple (section bases and file size).
+alignUp64 :: Word64 -> Word64
+alignUp64 n = ((n + 63) `div` 64) * 64
+
+-- | Total list indexing for (INV-QUAL-004): 'Nothing' on negative or
+-- out-of-range offsets, so no partial indexing operator remains here.
+listAt :: [a] -> Int -> Maybe a
+listAt xs i
+  | i < 0 = Nothing
+  | otherwise = go xs i
+  where
+    go [] _ = Nothing
+    go (y : _) 0 = Just y
+    go (_ : rest) k = go rest (k - 1)
+
+-- ------------------------------------------------------------ LE codec
+
+putU16le :: Word16 -> BB.Builder
+putU16le w =
+  BB.word8 (fromIntegral w)
+    <> BB.word8 (fromIntegral (w `shiftR` 8))
+
+putU32le :: Word32 -> BB.Builder
+putU32le w =
+  BB.word8 (fromIntegral w)
+    <> BB.word8 (fromIntegral (w `shiftR` 8))
+    <> BB.word8 (fromIntegral (w `shiftR` 16))
+    <> BB.word8 (fromIntegral (w `shiftR` 24))
+
+putU64le :: Word64 -> BB.Builder
+putU64le w =
+  putU32le (fromIntegral w)
+    <> putU32le (fromIntegral (w `shiftR` 32))
+
+putI32le :: Int -> BB.Builder
+putI32le i = putU32le (fromIntegral (fromIntegral i :: Word32))
+
+getU16le :: B.ByteString -> Word64 -> Either PkgCasError Word16
+getU16le bs off = do
+  checkRange "codec" (fromIntegral (B.length bs)) off 2
+  let o = fromIntegral off :: Int
+      b0 = fromIntegral (B.index bs o) :: Word16
+      b1 = fromIntegral (B.index bs (o + 1)) :: Word16
+  return (b0 .|. (b1 `shiftL` 8))
+
+getU32le :: B.ByteString -> Word64 -> Either PkgCasError Word32
+getU32le bs off = do
+  checkRange "codec" (fromIntegral (B.length bs)) off 4
+  let o = fromIntegral off :: Int
+      b i = fromIntegral (B.index bs (o + i)) :: Word32
+  return (b 0 .|. (b 1 `shiftL` 8) .|. (b 2 `shiftL` 16) .|. (b 3 `shiftL` 24))
+
+getU64le :: B.ByteString -> Word64 -> Either PkgCasError Word64
+getU64le bs off = do
+  checkRange "codec" (fromIntegral (B.length bs)) off 8
+  let o = fromIntegral off :: Int
+      b i = fromIntegral (B.index bs (o + i)) :: Word64
+  return
+    ( b 0 .|. (b 1 `shiftL` 8) .|. (b 2 `shiftL` 16) .|. (b 3 `shiftL` 24)
+        .|. (b 4 `shiftL` 32) .|. (b 5 `shiftL` 40) .|. (b 6 `shiftL` 48)
+        .|. (b 7 `shiftL` 56)
+    )
+
+getI32le :: B.ByteString -> Word64 -> Either PkgCasError Int
+getI32le bs off = do
+  w <- getU32le bs off
+  let v = fromIntegral w :: Word32
+  return (fromIntegral (fromIntegral v :: Word32) :: Int)
+
+-- ------------------------------------------------------------ UTF-8
+
+-- | Encode a 'String' as UTF-8 (no NUL terminators in the arena).
+utf8Encode :: String -> B.ByteString
+utf8Encode = B.pack . concatMap enc
+  where
+    enc c =
+      let o = ord c
+       in if o < 0x80
+            then [fromIntegral o]
+            else
+              if o < 0x800
+                then
+                  [ fromIntegral (0xC0 .|. (o `shiftR` 6))
+                  , fromIntegral (0x80 .|. (o .&. 0x3F))
+                  ]
+                else
+                  if o < 0x10000
+                    then
+                      [ fromIntegral (0xE0 .|. (o `shiftR` 12))
+                      , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
+                      , fromIntegral (0x80 .|. (o .&. 0x3F))
+                      ]
+                    else
+                      [ fromIntegral (0xF0 .|. (o `shiftR` 18))
+                      , fromIntegral (0x80 .|. ((o `shiftR` 12) .&. 0x3F))
+                      , fromIntegral (0x80 .|. ((o `shiftR` 6) .&. 0x3F))
+                      , fromIntegral (0x80 .|. (o .&. 0x3F))
+                      ]
+
+-- | Decode UTF-8, failing closed on malformed input.
+utf8Decode :: B.ByteString -> Either PkgCasError String
+utf8Decode bs = go 0
+  where
+    n = B.length bs
+    go i
+      | i >= n = Right []
+      | otherwise =
+          let b0 = fromIntegral (B.index bs i) :: Int
+           in if b0 < 0x80
+                then fmap (toEnum b0 :) (go (i + 1))
+                else
+                  if b0 < 0xC0
+                    then Left (pkgCasCorrupt "utf8" (fromIntegral i) 1 "stray continuation byte")
+                    else
+                      if b0 < 0xE0
+                        then twoByte i b0
+                        else
+                          if b0 < 0xF0
+                            then threeByte i b0
+                            else
+                              if b0 < 0xF5
+                                then fourByte i b0
+                                else Left (pkgCasCorrupt "utf8" (fromIntegral i) 1 "byte out of range")
+    cont i =
+      let b = fromIntegral (B.index bs i) :: Int
+       in if b .&. 0xC0 == 0x80 then Right (b .&. 0x3F) else Left (pkgCasCorrupt "utf8" (fromIntegral i) 1 "bad continuation")
+    twoByte i b0
+      | i + 1 >= n = Left (pkgCasCorrupt "utf8" (fromIntegral i) 1 "truncated 2-byte sequence")
+      | otherwise = do
+          c1 <- cont (i + 1)
+          let cp = ((b0 .&. 0x1F) `shiftL` 6) .|. c1
+          if cp < 0x80
+            then Left (pkgCasCorrupt "utf8" (fromIntegral i) 2 "overlong encoding")
+            else fmap (toEnum cp :) (go (i + 2))
+    threeByte i b0
+      | i + 2 >= n = Left (pkgCasCorrupt "utf8" (fromIntegral i) 1 "truncated 3-byte sequence")
+      | otherwise = do
+          c1 <- cont (i + 1)
+          c2 <- cont (i + 2)
+          let cp = ((b0 .&. 0x0F) `shiftL` 12) .|. (c1 `shiftL` 6) .|. c2
+          if cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)
+            then Left (pkgCasCorrupt "utf8" (fromIntegral i) 3 "overlong or surrogate")
+            else fmap (toEnum cp :) (go (i + 3))
+    fourByte i b0
+      | i + 3 >= n = Left (pkgCasCorrupt "utf8" (fromIntegral i) 1 "truncated 4-byte sequence")
+      | otherwise = do
+          c1 <- cont (i + 1)
+          c2 <- cont (i + 2)
+          c3 <- cont (i + 3)
+          let cp = ((b0 .&. 0x07) `shiftL` 18) .|. (c1 `shiftL` 12) .|. (c2 `shiftL` 6) .|. c3
+          if cp < 0x10000 || cp > 0x10FFFF
+            then Left (pkgCasCorrupt "utf8" (fromIntegral i) 4 "code point out of range")
+            else fmap (toEnum cp :) (go (i + 4))
+
+-- ------------------------------------------------------------ model
+
+-- | Symbol name-space tag.
+data NsTag
+  = NsValue
+  | NsDataCon
+  | NsTyVar
+  | NsTyCon
+  | NsModule
+  | NsFamily
+  | NsRule
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Wire code for a name-space tag (@1..7@).
+nsTagCode :: NsTag -> Word8
+nsTagCode NsValue = nsCodeValue
+nsTagCode NsDataCon = nsCodeDataCon
+nsTagCode NsTyVar = nsCodeTyVar
+nsTagCode NsTyCon = nsCodeTyCon
+nsTagCode NsModule = nsCodeModule
+nsTagCode NsFamily = nsCodeFamily
+nsTagCode NsRule = nsCodeRule
+
+-- | Decode a name-space tag, failing closed on unknown codes.
+nsTagFromCode :: Word8 -> Maybe NsTag
+nsTagFromCode c
+  | c == nsCodeValue = Just NsValue
+  | c == nsCodeDataCon = Just NsDataCon
+  | c == nsCodeTyVar = Just NsTyVar
+  | c == nsCodeTyCon = Just NsTyCon
+  | c == nsCodeModule = Just NsModule
+  | c == nsCodeFamily = Just NsFamily
+  | c == nsCodeRule = Just NsRule
+  | otherwise = Nothing
+
+-- | @DeclSCC@ declaration kind.
+data SccKind
+  = KindValue
+  | KindTyCon
+  | KindDataCon
+  | KindClass
+  | KindFamily
+  | KindRule
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | Wire code for a declaration kind (@1..6@).
+sccKindCode :: SccKind -> Word8
+sccKindCode KindValue = kindValue
+sccKindCode KindTyCon = kindTyCon
+sccKindCode KindDataCon = kindDataCon
+sccKindCode KindClass = kindClass
+sccKindCode KindFamily = kindFamily
+sccKindCode KindRule = kindRule
+
+-- | Decode a declaration kind.
+sccKindFromCode :: Word8 -> Maybe SccKind
+sccKindFromCode c
+  | c == kindValue = Just KindValue
+  | c == kindTyCon = Just KindTyCon
+  | c == kindDataCon = Just KindDataCon
+  | c == kindClass = Just KindClass
+  | c == kindFamily = Just KindFamily
+  | c == kindRule = Just KindRule
+  | otherwise = Nothing
+
+-- | One per-@DeclSCC@ interface record (writer input \/ reader output).
+data SccSpec = SccSpec
+  { sccModPkg :: String
+  , sccModName :: String
+  , sccOcc :: String
+  , sccNs :: NsTag
+  , sccKind :: SccKind
+  , sccVis :: Word8
+  , sccHole :: Bool
+  , sccArity :: Word8
+  , sccInline :: Word8
+  , sccFixity :: Word8
+  , sccSafe :: Word8
+  , sccDemand :: Word16
+  , sccCprTag :: Word16
+  , sccRoles :: [Word8]
+  , sccBangs :: [(Word8, Word8)]
+  , sccPragFlags :: Word8
+  , sccPragRefs :: [(String, String, NsTag)]
+  , sccTypePayload :: B.ByteString
+  , sccUnfolding :: B.ByteString
+  , sccSem :: B.ByteString
+  , sccMstg :: B.ByteString
+  , sccDoc :: Maybe B.ByteString
+  } deriving (Eq, Show)
+
+-- | One coherence bucket: key @(pkg, name, kind)@ plus member SCCs.
+data CohSpec = CohSpec
+  { cohKeyPkg :: String
+  , cohKeyName :: String
+  , cohKind :: Word8
+  , cohMembers :: [(String, String, NsTag)]
+  } deriving (Eq, Show)
+
+-- | One exported fixity declaration.
+data FixitySpec = FixitySpec
+  { fixPkg :: String
+  , fixName :: String
+  , fixAssoc :: Word8
+  , fixPrec :: Word8
+  } deriving (Eq, Ord, Show)
+
+-- | One machine-code relocation entry.
+data RelocSpec = RelocSpec
+  { relOff :: Word32
+  , relKind :: Word8
+  , relTarget :: Word32
+  , relAddend :: Int
+  } deriving (Eq, Show)
+
+-- | One Section 5 code atom.
+data CodeSpec = CodeSpec
+  { codeMstg :: B.ByteString
+  , codeArch :: Word8
+  , codeEpoch :: B.ByteString
+  , codeBytes :: B.ByteString
+  , codeRodata :: B.ByteString
+  , codeRelocs :: [RelocSpec]
+  } deriving (Eq, Show)
+
+-- | One cross-unit re-export projection entry.
+data ReExportSpec = ReExportSpec
+  { reFromMod :: String
+  , reFromOcc :: String
+  , reFromNs :: NsTag
+  , reTargetUnit :: String
+  , reTargetMod :: String
+  , reTargetOcc :: String
+  } deriving (Eq, Show)
+
+-- | One module descriptor.
+data ModuleSpec = ModuleSpec
+  { modPkg :: String
+  , modName :: String
+  , modSafe :: Word8
+  , modTrust :: Word8
+  , modFlags :: Word16
+  } deriving (Eq, Show)
+
+-- | Whole-unit writer input.
+data PkgCasUnit = PkgCasUnit
+  { puUnitId :: String
+  , puWireHash :: B.ByteString
+  , puCallHash :: B.ByteString
+  , puRtsHash :: B.ByteString
+  , puIfaceHash :: B.ByteString
+  , puBackend :: Word8
+  , puBits :: Word8
+  , puPurity :: Word8
+  , puPureProfile :: Bool
+  , puIndefinite :: Bool
+  , puModules :: [ModuleSpec]
+  , puSccs :: [SccSpec]
+  , puReexports :: [ReExportSpec]
+  , puCoh :: [CohSpec]
+  , puFixities :: [FixitySpec]
+  , puCodes :: [CodeSpec]
+  , puHeaders :: [(String, B.ByteString)]
+  , puLibs :: [(String, Word8)]
+  , puHoles :: [(String, Word32)]
+  } deriving (Eq, Show)
+
+-- | Render a lazy builder strictly.
+renderBuilder :: BB.Builder -> B.ByteString
+renderBuilder = BL.toStrict . BB.toLazyByteString
