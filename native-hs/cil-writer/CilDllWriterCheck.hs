@@ -2604,6 +2604,130 @@ legForeignClock
               (Left ("negative misclassified (" ++ tag ++ "): " ++ why))
 
 -- ---------------------------------------------------------------------------
+-- Word64 subtraction spelling (INV-QUAL-007 triad)
+-- ---------------------------------------------------------------------------
+--
+-- GHC 9.14 spells plain 64-bit word subtraction @subWord64#@ (observed
+-- live on the canonical @fib@ harness mix path:
+-- @unknown primop: subWord64#@). The primop table admitted only the
+-- @minusWord64#@ spelling, so every @Word64@-subtracting program
+-- refused at @emit-target@. The alias rides the same 'ISub' lane as
+-- @minusWord64#@ (plain wrapping subtraction; the carry-reporting
+-- @subWordC#@ family is untouched).
+
+-- | One synthetic nullary kernel: @subWord64# a b@ over word64
+-- literals, returned on the bare @word64@ lane.
+word64SubDoc :: String -> Integer -> Integer -> AstDoc
+word64SubDoc name a b =
+  AstDoc "2.2-draft" "clr-kernels" "Kernels" []
+    [AstBindGroup False [AstBind (topBinder name) rhs]] [] [] []
+  where
+    rhs = AstClosure "reentrant" "current" [] []
+      (AstOp (PrimOp "subWord64#") [w64 a, w64 b] [AstRep "word64"] Nothing)
+      (Just [AstRep "word64"]) Nothing
+    w64 k = AstLitArg (NumberLiteral "word64" (show k))
+
+-- | Regression: the exact pre-fix refusal shape (@subWord64#@ over
+-- two word64 lanes) now lowers, the emitted method carries an @ISub@,
+-- and the DLL encodes.
+word64SubRegression :: IO (Either String ByteString)
+word64SubRegression =
+  case lowerDoc (word64SubDoc "word64SubProbe" 5 3) of
+    Left why -> return
+      (Left ("regression: subWord64# probe refused: " ++ why))
+    Right asm
+      | "ISub" `isInfixOf` show asm -> case writeDll asm of
+          Left why -> return
+            (Left ("regression: probe DLL encoding: " ++ why))
+          Right dll -> return (Right dll)
+      | otherwise -> return
+          (Left "regression: probe assembly lacks the ISub lane")
+
+-- | Positive (+): valid boundary inputs lower and evaluate exactly
+-- (expected values are the signed-64-bit oracle reading, which is
+-- bitwise identical to the @Word64@ result).
+word64SubPositives :: [(String, Integer, Integer, Integer)]
+word64SubPositives =
+  [ ("word64Sub_small", 5, 3, 2)
+  , ("word64Sub_wrap", 0, 1, -1)
+  , ("word64Sub_half", 9223372036854775808, 1, 9223372036854775807)
+  , ("word64Sub_zero", 18446744073709551615, 18446744073709551615, 0)
+  ]
+
+-- | Negative (-): a bad arity and an unknown 128-bit spelling stay
+-- loud refusals naming the primop, never silent stubs.
+word64SubNegatives :: [(String, String, String, [AstArg])]
+word64SubNegatives =
+  [ ("bad arity", "primop-arity", "subWord64#",
+     [AstLitArg (NumberLiteral "word64" "5")])
+  , ("unknown width", "unknown-primop", "subWord128#",
+     [ AstLitArg (NumberLiteral "word64" "5")
+     , AstLitArg (NumberLiteral "word64" "3")])
+  ]
+
+-- | The full triad leg: regression, then every positive case
+-- (lowered, verified, evaluated to the exact value), then every
+-- negative case, then the external @ilverify@ proof over the
+-- regression DLL (SKIP when the tool is absent).
+legWord64Sub :: IO Status
+legWord64Sub
+  | not siblingPresent = skip "word64-sub" "JstgToCil not landed"
+  | otherwise = do
+      reg <- word64SubRegression
+      case reg of
+        Left why -> failLeg "word64-sub" why
+        Right dll -> case checkPositives word64SubPositives of
+          Left why -> failLeg "word64-sub" why
+          Right _ -> case checkNegatives word64SubNegatives of
+            Left why -> failLeg "word64-sub" why
+            Right _ -> do
+              proved <- probeIlverify [("word64SubProbe", dll)]
+              case proved of
+                Nothing -> skip "word64-sub"
+                  "positive+negative+regression lower; ilverify absent"
+                Just True -> pass "word64-sub"
+                  "subWord64# lowers to ISub; ilverify accepted the probe DLL"
+                Just False -> failLeg "word64-sub"
+                  "ilverify rejected the subWord64# probe DLL (see above)"
+  where
+    checkPositives [] = return (Right ())
+    checkPositives ((name, a, b, want) : rest) =
+      case lowerDoc (word64SubDoc name a b) of
+        Left why -> return
+          (Left ("positive: " ++ name ++ " refused: " ++ why))
+        Right asm -> case writeDll asm of
+          Left why -> return
+            (Left ("positive: " ++ name ++ " encoding: " ++ why))
+          Right dll -> case verifyDll dll of
+            Left why -> return
+              (Left ("positive: " ++ name ++ " verify: " ++ why))
+            Right _ -> case evalMethod dll name [] of
+              Left why -> return
+                (Left ("positive: " ++ name ++ " eval: " ++ why))
+              Right (VInt got)
+                | got == want -> checkPositives rest
+                | otherwise -> return (Left ("positive: " ++ name
+                    ++ " got " ++ show got ++ " want " ++ show want))
+              Right got -> return (Left ("positive: " ++ name
+                ++ " non-integer oracle value: " ++ show got))
+    checkNegatives [] = return (Right ())
+    checkNegatives ((tag, wantClass, prim, args) : rest) =
+      case lowerDoc (word64SubDocArgs prim args) of
+        Right _ -> return (Left ("negative accepted (" ++ tag ++ ")"))
+        Left why
+          | refusalClass why == wantClass && prim `isInfixOf` why ->
+              checkNegatives rest
+          | otherwise -> return
+              (Left ("negative misrefused (" ++ tag ++ "): " ++ why))
+    word64SubDocArgs prim args =
+      AstDoc "2.2-draft" "clr-kernels" "Kernels" []
+        [AstBindGroup False [AstBind (topBinder "word64SubNeg") rhs]] [] [] []
+      where
+        rhs = AstClosure "reentrant" "current" [] []
+          (AstOp (PrimOp prim) args [AstRep "word64"] Nothing)
+          (Just [AstRep "word64"]) Nothing
+
+-- ---------------------------------------------------------------------------
 -- Boot-archive probe: real GHC '.jstg.json' documents
 -- ---------------------------------------------------------------------------
 
@@ -3376,13 +3500,14 @@ main = do
   r5b <- runLeg "rts-phase2b" legRtsPhase2b
   r6 <- runLeg "lower-smoke" legLowerSmoke
   r6b <- runLeg "foreign-clock" legForeignClock
+  r6c <- runLeg "word64-sub" legWord64Sub
   (r7, r8, r9, r10, liveDlls) <- siblingLegs
   r10b <- runLeg "phase2b-kernels" legPhase2bKernels
   r11 <- runLeg "live-tools" (legLive liveDlls)
   r12 <- runLeg "boot-probe" legBootProbe
   r13 <- runLeg "boot-207-dll" (legBoot207 cfg)
   let results =
-        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r7, r8, r9, r10, r10b, r11, r12, r13]
+        [r1, r2, r3, r3b, r4, r5, r5b, r6, r6b, r6c, r7, r8, r9, r10, r10b, r11, r12, r13]
       fails = length [() | Fail <- results]
       passes = length [() | Pass <- results]
       skips = length [() | Skip <- results]

@@ -32,6 +32,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import run_canonical_multibackend as cmb
+import perf_dashboard as dash
 
 
 FAKE_STDOUT = "1 42\n2 43\nchecksum 99\n"
@@ -1061,6 +1062,177 @@ class ClockGapEndToEndRegressionTests(unittest.TestCase):
             self.assertTrue(cell.get("same_argv"))
             self.assertTrue(cell.get("seeded_canary_passed"),
                             cell.get("seeded_canary_note"))
+
+
+class CanonicalReceiptGateTests(unittest.TestCase):
+    """WO-CANON-MB-LIVE-EXEC (+/-/regression triad): the runner's
+    emitted JSON passes the ``perf_dashboard`` INV-TEST-004 gate.
+
+    Regression anchor: the pre-slice receipt carried a top-level
+    ``provenance`` block of bare canary counts (no ``same_argv`` /
+    ``stdout_byte_identical`` flags, no per-cell hash dict), so
+    ``verify_nonjvm_provenance`` refused every claim and no emitted
+    JSON could ever ingest. ``receipt_provenance`` now emits the
+    gate-shaped claim; these tests prove it on real canonical
+    sources (genuine 64-hex ``.hs`` digests, fake execution only for
+    the binary runs).
+    """
+
+    @staticmethod
+    def _write_seed_exe(path: Path) -> None:
+        """Seed-aware fake program: ``--seed=N`` selects stdout, the
+        ``--metrics-out=PATH`` sidecar gets three samples."""
+        path.write_text(
+            "#!/bin/sh\n"
+            'SEED=""; METRICS=""\n'
+            'for a in "$@"; do case "$a" in --seed=*)\n'
+            '  SEED="${a#--seed=}";; --metrics-out=*)\n'
+            '  METRICS="${a#--metrics-out=}";; esac; done\n'
+            'printf "sample 0 seed=%s result=42 wall_ns=1000000\\n'
+            'sample 1 seed=%s result=43 wall_ns=2000000\\n'
+            'sample 2 seed=%s result=44 wall_ns=3000000\\n"'
+            ' "$SEED" "$SEED" "$SEED" > "$METRICS"\n'
+            'printf "%s 42\\nchecksum %s\\n" "$SEED" "$SEED"\n',
+            encoding="utf-8")
+        path.chmod(0o755)
+
+    @classmethod
+    def _paired_cell(cls, source: Path, benchmark: str,
+                     work: Path) -> dict:
+        """Run one cell with seed-aware fakes (real canonical source,
+        simulated execution); the cell must pair with a passing
+        2-seed canary."""
+        work.mkdir(parents=True, exist_ok=True)
+        ghc = work / "fake-ghc"
+        template = work / "native-template"
+        cls._write_seed_exe(template)
+        ghc.write_text(
+            "#!/bin/sh\n"
+            "OUT=''; while [ $# -gt 0 ]; do case \"$1\" in -o) OUT=\"$2\";"
+            " shift 2;; *) shift;; esac; done\n"
+            f"cp '{template}' \"$OUT\"\n"
+            "chmod 755 \"$OUT\"\n",
+            encoding="utf-8")
+        ghc.chmod(0o755)
+        compiler = work / "fake-compiler"
+        compiler.write_text(
+            "#!/bin/sh\n"
+            "ART=''; while [ $# -gt 0 ]; do case \"$1\" in --out)"
+            " ART=\"$2\"; shift 2;; *) shift;; esac; done\n"
+            "printf 'fake-dll' > \"$ART\"\n"
+            "echo 'CANONICAL_COMPILE_OK target=clr modules=2'\n",
+            encoding="utf-8")
+        compiler.chmod(0o755)
+        dotnet = work / "fake-dotnet"
+        cls._write_seed_exe(dotnet)
+        cell = {"benchmark": benchmark, "variant": "default",
+                "tier": "tier1", "source": str(source),
+                "parameters": {"n": 26}}
+        got = cmb.run_cell(cell, "clr",
+                           _args(ghc=str(ghc), compiler=str(compiler),
+                                 dotnet=str(dotnet)),
+                           work, work, work / "cells")
+        return got
+
+    def test_regression_emitted_claim_passes_gate(self) -> None:
+        """Regression: the runner's emitted provenance for a paired
+        canonical cell verifies ``accept`` at the dashboard gate
+        (fails on the pre-slice count-only block)."""
+        fib = ROOT / "benchmarks" / "suite" / "tier1" / "fib" / "Main.hs"
+        self.assertTrue(fib.is_file(), f"missing canonical source: {fib}")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self._paired_cell(fib, "fib", Path(tmp))
+            self.assertEqual(cell["status"], cmb.STATUS_PAIRED,
+                             msg=str(cell.get("note")))
+            self.assertTrue(cell["seeded_canary_passed"],
+                            cell.get("seeded_canary_note"))
+            prov = cmb.receipt_provenance([cell])
+            self.assertEqual(prov["provenance_mode"],
+                             "canonical-hs-pipeline")
+            self.assertTrue(prov["same_argv"])
+            self.assertTrue(prov["stdout_byte_identical"])
+            self.assertTrue(prov["seeded_canary_passed"])
+            ok, reason = dash.verify_nonjvm_provenance(
+                prov, ["fib:default"])
+            self.assertTrue(ok, reason)
+
+    def test_positive_two_cell_claim_passes_gate(self) -> None:
+        """Positive (+): two real canonical cells (general multi-cell
+        input, boundary 64-hex digests) verify, and the claim is
+        plain-JSON serializable."""
+        fib = ROOT / "benchmarks" / "suite" / "tier1" / "fib" / "Main.hs"
+        collatz = (ROOT / "benchmarks" / "suite" / "tier1"
+                   / "collatz" / "Main.hs")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            cells = [self._paired_cell(fib, "fib", work / "a"),
+                     self._paired_cell(collatz, "collatz", work / "b")]
+            for cell in cells:
+                self.assertEqual(cell["status"], cmb.STATUS_PAIRED)
+            prov = cmb.receipt_provenance(cells)
+            json.dumps(prov)  # must survive the receipt write path
+            ok, reason = dash.verify_nonjvm_provenance(
+                prov, ["fib:default", "collatz:default"])
+            self.assertTrue(ok, reason)
+
+    def test_negative_mismatch_never_proves(self) -> None:
+        """Negative (-): cells whose stdout mismatched never pair, so
+        the emitted claim carries no proof bits and the gate refuses
+        fail-closed (never renders their ratios)."""
+        fib = ROOT / "benchmarks" / "suite" / "tier1" / "fib" / "Main.hs"
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            cell = self._paired_cell(fib, "fib", work)
+            cell["status"] = cmb.STATUS_MISMATCH
+            for key in ("native_ms", "target_ms",
+                        "ratio_target_over_native"):
+                cell.pop(key, None)
+            prov = cmb.receipt_provenance([cell])
+            self.assertFalse(prov["same_argv"])
+            self.assertFalse(prov["stdout_byte_identical"])
+            self.assertFalse(prov["seeded_canary_passed"])
+            self.assertEqual(prov["canonical_source_sha256"], {})
+            ok, reason = dash.verify_nonjvm_provenance(
+                prov, ["fib:default"])
+            self.assertFalse(ok)
+            self.assertIn("INV-TEST-004", reason)
+
+    def test_negative_bad_sha_refused(self) -> None:
+        """Negative (-): a tampered per-cell hash (one hex char) is
+        refused with a mismatch (corrupt provenance never verifies)."""
+        fib = ROOT / "benchmarks" / "suite" / "tier1" / "fib" / "Main.hs"
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self._paired_cell(fib, "fib", Path(tmp))
+            prov = cmb.receipt_provenance([cell])
+            ok, _ = dash.verify_nonjvm_provenance(prov, ["fib:default"])
+            self.assertTrue(ok)
+            good = prov["canonical_source_sha256"]["fib:default"]
+            bad = ("0" if good[0] != "0" else "1") + good[1:]
+            self.assertRegex(bad, r"\A[0-9a-f]{64}\Z")
+            prov["canonical_source_sha256"]["fib:default"] = bad
+            ok, reason = dash.verify_nonjvm_provenance(
+                prov, ["fib:default"])
+            self.assertFalse(ok)
+            self.assertIn("mismatch", reason)
+
+    def test_negative_failed_canary_and_mode_refused(self) -> None:
+        """Negative (-): a failed 2-seed canary, and a non-canonical
+        provenance mode, are both refused fail-closed."""
+        fib = ROOT / "benchmarks" / "suite" / "tier1" / "fib" / "Main.hs"
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self._paired_cell(fib, "fib", Path(tmp))
+            prov = cmb.receipt_provenance([cell])
+            prov["seeded_canary_passed"] = False
+            ok, reason = dash.verify_nonjvm_provenance(
+                prov, ["fib:default"])
+            self.assertFalse(ok)
+            self.assertIn("seeded_canary_passed", reason)
+            prov["seeded_canary_passed"] = True
+            prov["provenance_mode"] = "legacy-bench"
+            ok, reason = dash.verify_nonjvm_provenance(
+                prov, ["fib:default"])
+            self.assertFalse(ok)
+            self.assertIn("provenance_mode", reason)
 
 
 if __name__ == "__main__":

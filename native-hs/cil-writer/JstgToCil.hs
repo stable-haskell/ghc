@@ -1571,7 +1571,7 @@ primTable = Map.fromList $
       [ (["addInt64#", "plusInt64", "addInt64", "+#", "plusInt#", "addInt#",
           "plusWord#", "plusWord64#"], PArith IAdd)
       , (["subInt64#", "minusInt64", "subInt64", "-#", "minusInt#", "subInt#",
-          "minusWord#", "minusWord64#"], PArith ISub)
+          "minusWord#", "minusWord64#", "subWord64#"], PArith ISub)
       , (["mulInt64#", "timesInt64", "mulInt64", "*#", "timesInt#", "mulInt#",
           "timesWord#", "timesWord64#"], PArith IMul)
       , (["quotInt64#", "divInt64", "quotInt64", "quotInt#", "divInt#", "quot#"], PArith IDiv)

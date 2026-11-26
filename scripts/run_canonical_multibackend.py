@@ -260,14 +260,9 @@ def main() -> int:
 
     paired = sum(1 for r in results if r["status"] == STATUS_PAIRED)
     gaps = sum(1 for r in results if r["status"] == STATUS_GAP)
-    canary_passed = sum(
-        1 for r in results
-        if r.get("status") == STATUS_PAIRED
-        and r.get("seeded_canary_passed") is True)
-    canary_failed = sum(
-        1 for r in results
-        if r.get("status") == STATUS_PAIRED
-        and r.get("seeded_canary_passed") is not True)
+    provenance = receipt_provenance(results)
+    canary_passed = provenance["seeded_canary_passed_cells"]
+    canary_failed = provenance["seeded_canary_failed_cells"]
     receipt = {
         "schema": "ghcjvm-canonical-multibackend-receipt-v1",
         "timestamp": datetime.datetime.now(
@@ -293,11 +288,7 @@ def main() -> int:
             "paired": paired,
             "unsupported_canonical_gap": gaps,
         },
-        "provenance": {
-            "provenance_mode": PROVENANCE_MODE_CANONICAL,
-            "seeded_canary_passed": canary_passed,
-            "seeded_canary_failed": canary_failed,
-        },
+        "provenance": provenance,
         "note": ("Every paired cell compiled the EXACT SAME canonical "
                  ".hs for both sides and asserted byte-identical stdout. "
                  "Gap cells name the refusing stage; no mini-kernel was "
@@ -310,6 +301,48 @@ def main() -> int:
     print(f"cells={len(results)} paired={paired} "
           f"unsupported-canonical-gap={gaps} -> {out_path}")
     return 0
+
+
+def receipt_provenance(results: list[dict]) -> dict:
+    """Assemble the receipt-level INV-TEST-004 provenance claim.
+
+    The claim is gate-shaped for
+    ``perf_dashboard.verify_nonjvm_provenance`` (exact ``True``
+    flags plus a per-cell ``canonical_source_sha256`` dict), and it
+    stays fail-closed: with zero paired cells -- or any paired cell
+    missing a proof bit -- every flag reads False and the dict covers
+    only proven cells, so the gate refuses instead of rendering
+    unproven ratios.
+    """
+    paired_cells = [r for r in results if r.get("status") == STATUS_PAIRED]
+    canary_passed = sum(
+        1 for r in paired_cells
+        if r.get("seeded_canary_passed") is True)
+    canary_failed = sum(
+        1 for r in paired_cells
+        if r.get("seeded_canary_passed") is not True)
+    all_same_argv = bool(paired_cells) and all(
+        r.get("same_argv") is True for r in paired_cells)
+    all_identical = bool(paired_cells) and all(
+        r.get("stdout_byte_identical") is True for r in paired_cells)
+    all_canary = bool(paired_cells) and all(
+        r.get("seeded_canary_passed") is True for r in paired_cells)
+    paired_hashes = {
+        f"{r.get('benchmark')}:{r.get('variant')}":
+            r.get("canonical_source_sha256")
+        for r in paired_cells
+        if isinstance(r.get("canonical_source_sha256"), str)
+    }
+    return {
+        "provenance_mode": PROVENANCE_MODE_CANONICAL,
+        "same_argv": all_same_argv,
+        "stdout_byte_identical": all_identical,
+        "seeded_canary_passed": all_canary,
+        "canonical_source_sha256": paired_hashes,
+        "paired_cells": len(paired_cells),
+        "seeded_canary_passed_cells": canary_passed,
+        "seeded_canary_failed_cells": canary_failed,
+    }
 
 
 def tool_version(cmd: list[str], timeout_s: int) -> str:
