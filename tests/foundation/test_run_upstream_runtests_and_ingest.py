@@ -44,6 +44,7 @@ def _load(name):
 
 tpm = _load("testsuite_pixel_matrix")
 runner = _load("run_upstream_runtests")
+gjvm = _load("ghc_jvm")
 
 
 def _resolve_live_toolchain():
@@ -416,6 +417,297 @@ class RuntestsRefusalNegativeTest(unittest.TestCase):
                           "--target", "stock-ghc-oracle", "--way", "normal",
                           "--out", str(root / "runs.json")])
             self.assertIn("--from-runtests", str(ctx.exception))
+
+
+class RuntestsO2WayRegressionTest(unittest.TestCase):
+    """Regression: ``--way O2`` dry-runs emit probed zero-Hadrian plumbing.
+
+    The ``normal``-way regression above pins the out-of-the-box shape;
+    the optimized batch way must carry the identical probed tail with
+    only the gate key changed, so ``--way O2`` (``-O2``) runs stay
+    Hadrian/Cabal-free.  ``--only-way`` remains the deprecated alias
+    for the same gate key.
+    """
+
+    _FACTS = {
+        "platform": "aarch64-apple-darwin", "os": "darwin",
+        "arch": "aarch64", "wordsize": "8", "windows": False,
+        "darwin": True, "have_ncg": True, "have_interp": True,
+        "unregisterised": False, "have_rts_linker": True,
+        "ghc_dynamic": False, "compiler_profiled": False,
+        "compiler_debugged": False, "debug_rts": True,
+        "threaded_rts": True, "dynamic_rts": False,
+        "target_has_smp": True, "tables_next_to_code": True,
+        "leading_underscore": True,
+        "libdir": "/tmp/fake-lib", "stage": "2",
+    }
+
+    def _dry_run(self, extra_args):
+        import io
+        from contextlib import redirect_stdout
+        old = (runner.probe_compiler, runner.resolve_timeout_prog,
+               runner.have_fast_bignum, runner.have_gdb_readelf)
+        runner.probe_compiler = lambda hc: dict(self._FACTS)
+        runner.resolve_timeout_prog = (
+            lambda explicit, ghc_src, top, python: "/tmp/fake-timeout")
+        runner.have_fast_bignum = lambda ghc_pkg, libdir: False
+        runner.have_gdb_readelf = lambda: (False, False)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                ghc_src = root / "ghc-src"
+                (ghc_src / "testsuite" / "driver").mkdir(parents=True)
+                (ghc_src / "testsuite" / "driver" / "runtests.py").write_text(
+                    "# driver\n", encoding="utf-8")
+                (ghc_src / "testsuite" / "config").mkdir(parents=True)
+                (ghc_src / "testsuite" / "config" / "ghc").write_text(
+                    "# config\n", encoding="utf-8")
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = runner.main([
+                        "--ghc-src", str(ghc_src), "--hc", "/tmp/fake-hc",
+                        "--ghc-pkg", "/tmp/fake-ghc-pkg",
+                        "--junit", str(root / "j.xml"),
+                        "--summary-file", str(root / "s.txt"),
+                        "--only", "T1789_2", *extra_args, "--dry-run"])
+                self.assertEqual(rc, 0)
+                return buf.getvalue().strip().split()
+        finally:
+            (runner.probe_compiler, runner.resolve_timeout_prog,
+             runner.have_fast_bignum,
+             runner.have_gdb_readelf) = old
+
+    def test_o2_dry_run_emits_way_o2_zero_hadrian(self):
+        printed = self._dry_run(["--way", "O2"])
+        for token in ("--way", "O2", "--only", "T1789_2",
+                      "--config", "compiler=/tmp/fake-hc"):
+            self.assertIn(token, printed)
+        # The always-flags ride as one quoted -e value (whitespace
+        # splits it), so assert on the joined argv instead of a token.
+        joined = " ".join(printed)
+        self.assertIn("ghc_compiler_always_flags=", joined)
+        lowered = joined.lower()
+        self.assertNotIn("hadrian", lowered)
+        self.assertNotIn("cabal", lowered)
+
+    def test_only_way_alias_selects_o2(self):
+        printed = self._dry_run(["--only-way", "O2"])
+        self.assertIn("--way", printed)
+        self.assertIn("O2", printed)
+        self.assertNotIn("--only-way", printed)
+
+    @unittest.skipUnless(LIVE is not None, LIVE_REASON)
+    def test_live_o2_dry_run_probes_real_toolchain(self):
+        # Live: the real ``ghc --info`` / ``ghc-pkg`` / ``timeout.py``
+        # probes feed the ``O2`` driver argv end to end (no test
+        # execution, so this stays cheap while proving the standalone
+        # interaction against the realized GHC 9.14 tree).
+        import io
+        from contextlib import redirect_stdout
+        hc, ghc_pkg, ghc_src = LIVE
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = runner.main([
+                    "--ghc-src", ghc_src, "--hc", hc, "--ghc-pkg", ghc_pkg,
+                    "--top", str(Path(ghc_src) / "testsuite"),
+                    "--way", "O2", "--threads", "2",
+                    "--junit", str(root / "junit.xml"),
+                    "--summary-file", str(root / "summary.txt"),
+                    "--only", "T1789_2", "--dry-run"])
+            self.assertEqual(rc, 0)
+            printed = buf.getvalue()
+            self.assertIn("--way O2", printed)
+            self.assertIn("compiler=%s" % hc, printed)
+            self.assertIn("ghc_pkg=%s" % ghc_pkg, printed)
+            self.assertNotIn("hadrian", printed.lower())
+            self.assertNotIn("cabal", printed.lower())
+
+
+class JvmDriverO2ProfPureTHPositiveTest(unittest.TestCase):
+    """``+``: ``-O2`` / ``-prof`` / ``PureTH`` shapes reach the frontend.
+
+    The upstream matrix carries ``-O2`` (way ``O2``), ``-prof`` and
+    Template Haskell / QuasiQuotes (``PureTH``) spells; the standalone
+    ``jvm-unknown-java25-ghc`` driver must forward every one verbatim
+    to the pinned frontend (which validates loudly) instead of dying
+    with ``unrecognized arguments``.
+    """
+
+    def test_o_spellings_normalize_last_wins(self):
+        self.assertEqual(gjvm.normalize_opt_level("-O2"), "-O2")
+        self.assertEqual(gjvm.normalize_opt_level("-O"), "-O1")
+        self.assertEqual(gjvm.normalize_opt_level("-O1"), "-O1")
+        self.assertEqual(gjvm.normalize_opt_level("-Onot"), "-O0")
+        self.assertEqual(gjvm.normalize_opt_level("-O0"), "-O0")
+        # GHC has no level above -O2: -O3+ clamps, never invents -O3.
+        self.assertEqual(gjvm.normalize_opt_level("-O3"), "-O2")
+        self.assertEqual(gjvm.normalize_opt_level("-O9"), "-O2")
+        cleaned, opt, err = gjvm.extract_opt_level(
+            ["-O0", "-O2", "-prof"])
+        self.assertIsNone(err)
+        self.assertEqual(opt, "-O2")
+        self.assertEqual(cleaned, ["-prof"])
+
+    def test_prof_and_px_ride_verbatim_in_order(self):
+        cleaned, extra, verbose, err = gjvm.extract_frontend_passthrough(
+            ["-prof", "-px", "Foo.hs"])
+        self.assertIsNone(err)
+        self.assertEqual(cleaned, ["Foo.hs"])
+        self.assertEqual(extra, ["-prof", "-px"])
+        self.assertFalse(verbose)
+
+    def test_pureth_shapes_reach_discovery_not_argparse(self):
+        # Regression-flavoured positive: the PureTH extension and
+        # plugin shapes parse (no "unrecognized arguments"); without
+        # an install tree the call then fails closed at discovery.
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Foo.hs"
+            src.write_text("module Foo where\nx = 1\n", encoding="utf-8")
+            for argv in (["-c", "-XTemplateHaskell", str(src)],
+                         ["-c", "-XQuasiQuotes", str(src)],
+                         ["-c", "-XTemplateHaskell", "-XQuasiQuotes",
+                          str(src)],
+                         ["-c", "-fplugin=Foo", str(src)],
+                         ["-c", "-prof", str(src)],
+                         ["-c", "-px", str(src)],
+                         ["-c", "-O2", str(src)],
+                         ["-c", "-O3", str(src)],
+                         ["-c", "-O2", "-prof", "-XTemplateHaskell",
+                          str(src)]):
+                with self.subTest(argv=[a for a in argv if not a.endswith(".hs")] +
+                                  ["<src>"]):
+                    with mock.patch.dict(
+                            os.environ,
+                            {"GHC_JVM_HOME": "/nonexistent-home"}):
+                        out, err = io.StringIO(), io.StringIO()
+                        with redirect_stdout(out), redirect_stderr(err):
+                            try:
+                                rc = gjvm.executable_command(list(argv))
+                            except SystemExit as e:
+                                rc = e.code
+                    self.assertEqual(rc, 2)
+                    self.assertNotIn("unrecognized arguments", err.getvalue())
+                    self.assertIn("is missing", err.getvalue())
+
+    def test_combined_o2_prof_pureth_placed_after_opt_level(self):
+        import argparse
+        args = argparse.Namespace(
+            opt="-O2", verbose=False,
+            extra_frontend_args=["-prof", "-XTemplateHaskell",
+                                 "-XQuasiQuotes"])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Foo.hs"
+            src.write_text("module Foo where\nx = 1\n", encoding="utf-8")
+            argv = gjvm.executable_frontend_argv(
+                args, {"frontend": Path("/fe")}, src, Path(tmp))
+        opt_at = argv.index("-O2")
+        # Extras travel verbatim right after the opt level, ahead of
+        # the driver-owned -no-link / -outputdir (never after them,
+        # so caller flags cannot redirect artifacts).
+        self.assertEqual(argv[opt_at + 1:opt_at + 4],
+                         ["-prof", "-XTemplateHaskell", "-XQuasiQuotes"])
+        self.assertEqual(argv.index("-no-link"), opt_at + 4)
+        self.assertLess(argv.index("-no-link"), argv.index("-outputdir"))
+
+
+class O2ProfPureTHRefusalNegativeTest(unittest.TestCase):
+    """``-``: malformed ``-O`` / unknown options / runner misuse refuse."""
+
+    def test_malformed_o_shapes_normalize_to_none(self):
+        for bad in ("-Ofoo", "-O-1", "-Ox", "-O1x"):
+            self.assertIsNone(gjvm.normalize_opt_level(bad), bad)
+        cleaned, opt, err = gjvm.extract_opt_level(["-Ofoo", "Foo.hs"])
+        self.assertIsNotNone(err)
+        self.assertIn("-Ofoo", err)
+        self.assertEqual((cleaned, opt), (["-Ofoo", "Foo.hs"], None))
+
+    def test_malformed_o_exits_2_through_driver(self):
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Foo.hs"
+            src.write_text("module Foo where\nx = 1\n", encoding="utf-8")
+            for argv in (["-Ofoo", "-c", str(src)],
+                         ["-O-1", str(src)]):
+                with self.subTest(argv=argv[:1]):
+                    with mock.patch.dict(
+                            os.environ,
+                            {"GHC_JVM_HOME": "/nonexistent-home"}):
+                        out, err = io.StringIO(), io.StringIO()
+                        with redirect_stdout(out), redirect_stderr(err):
+                            try:
+                                rc = gjvm.executable_command(list(argv))
+                            except SystemExit as e:
+                                rc = e.code
+                    self.assertEqual(rc, 2)
+                    self.assertIn("unrecognized arguments",
+                                  err.getvalue())
+
+    def test_unknown_option_still_refused(self):
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Foo.hs"
+            src.write_text("module Foo where\nx = 1\n", encoding="utf-8")
+            with mock.patch.dict(os.environ,
+                                 {"GHC_JVM_HOME": "/nonexistent-home"}):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    try:
+                        rc = gjvm.executable_command(
+                            ["-c", "--frobnicate", str(src)])
+                    except SystemExit as e:
+                        rc = e.code
+            self.assertEqual(rc, 2)
+            self.assertIn("unrecognized arguments", err.getvalue())
+
+    def test_runner_rejects_only_way_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            (src / "testsuite" / "driver").mkdir(parents=True)
+            (src / "testsuite" / "driver" / "runtests.py").write_text(
+                "# driver\n", encoding="utf-8")
+            (src / "testsuite" / "config").mkdir(parents=True)
+            (src / "testsuite" / "config" / "ghc").write_text(
+                "# config\n", encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                runner.main(["--ghc-src", str(src), "--hc", "hc",
+                             "--ghc-pkg", "pkg", "--way", "O2",
+                             "--only-way", "normal", "--dry-run"])
+            self.assertIn("conflict", str(ctx.exception))
+
+    def test_runner_rejects_bad_threads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            (src / "testsuite" / "driver").mkdir(parents=True)
+            (src / "testsuite" / "driver" / "runtests.py").write_text(
+                "# driver\n", encoding="utf-8")
+            (src / "testsuite" / "config").mkdir(parents=True)
+            (src / "testsuite" / "config" / "ghc").write_text(
+                "# config\n", encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                runner.main(["--ghc-src", str(src), "--hc", "hc",
+                             "--ghc-pkg", "pkg", "--threads", "0",
+                             "--dry-run"])
+            self.assertIn("--threads", str(ctx.exception))
+
+    def test_runner_rejects_missing_ghc_pkg(self):
+        old = dict(os.environ)
+        try:
+            os.environ.pop("GHC_PKG", None)
+            with self.assertRaises(SystemExit) as ctx:
+                runner.resolve_ghc_pkg("/nonexistent/hc", "")
+            self.assertIn("ghc-pkg", str(ctx.exception))
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
 
 
 if __name__ == "__main__":
