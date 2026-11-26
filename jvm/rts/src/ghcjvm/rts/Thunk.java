@@ -5137,104 +5137,15 @@ public sealed class Thunk implements Blocker
           f.r[0] = cur;
           return Abi.ENTER;
         }
-        if (cur instanceof SingleEntry se) {
-          se.loadEnv(f);
-          se.clearEnv();
-          --f.fuel;
-          int st = runBodyBoundedContinue(f, se.info.code, se.info.label, expectedReturnDepth);
-          if (st == Abi.BLOCK) {
-            return Abi.BLOCK;
-          }
-          if (st != Abi.RETURN
-              || f.stackDepthRefs() != expectedReturnDepth
-              || f.topInfo() != expectedReturnInfo) {
-            f.leaveDirect();
-            return st;
-          }
-          Object val = f.r[0];
-          if (val instanceof Con) {
-            if (Apply.drainGateOpen(f) && f.fuel > 1) {
-              f.popFrame(expectedReturnInfo);
-              f.leaveDirect();
-              f.r[0] = val;
-              return Integer.MIN_VALUE;
-            }
-            f.leaveDirect();
-            return Abi.RETURN;
-          }
-          if (val instanceof Thunk next && Apply.drainGateOpen(f) && f.fuel > 2) {
-            cur = next;
-            continue;
-          }
-          f.leaveDirect();
-          return (val instanceof Thunk) ? Abi.ENTER : Abi.RETURN;
+        // Both body-running arms live out of line in a single cold helper
+        // (Pass 2 of the W42 ApplyDirect Force Budget note); the chain step
+        // returns through f.r[0].
+        int slow = forceDirectBodySlow(f, cur, expectedReturnInfo, expectedReturnDepth);
+        if (slow == FORCE_CHAIN) {
+          cur = (Thunk) f.r[0];
+          continue;
         }
-        // Ordinary updating thunk: the same claim as {@link
-        // #claimUnevaluated} (zero-CAS plain store on the registered
-        // single-capability carrier, else the single-word CAS), but the
-        // update frame is managed inline below (instead of {@link
-        // #beginEvaluation}) so the body can run as a bounded leaf call. A
-        // lost claim means another claimant won (park on its black hole) or
-        // a concurrent publish landed (share it).
-        if (RtsSwitchPoints.isSingleCarrierFast()) {
-          if (cur.stateOrPayload != UNEVAL_SENTINEL) {
-            f.leaveDirect();
-            f.r[0] = cur;
-            return Abi.ENTER;
-          }
-          cur.stateOrPayload = f;
-        } else if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
-          f.leaveDirect();
-          f.r[0] = cur;
-          return Abi.ENTER;
-        }
-        if (!f.reserveCurrentSegment(0, 2)) {
-          cur.revertBlackhole();
-          f.leaveDirect();
-          return f.reserveFailed();
-        }
-        f.pushR(cur);
-        f.pushInfo(ThunkUpdate.frame());
-        int updateDepth = f.stackDepthRefs();
-        cur.loadEnv(f);
-        --f.fuel;
-        int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label, updateDepth);
-        if (st == Abi.BLOCK) {
-          return Abi.BLOCK;
-        }
-        if (st != Abi.RETURN
-            || f.stackDepthRefs() != updateDepth
-            || f.topInfo() != ThunkUpdate.frame()) {
-          f.leaveDirect();
-          return st;
-        }
-        Object val = f.r[0];
-        if (val instanceof Thunk) {
-          // Keep (cur, ThunkUpdate.frame()) on the stack so the dispatcher
-          // chains update frames cleanly.
-          f.leaveDirect();
-          return Abi.ENTER;
-        }
-        Object popped = f.popThunkUpdatee();
-        f.dropTopSpecialIf(ThunkUpdate.frame());
-        if (popped != cur) {
-          f.leaveDirect();
-          return f.fault("direct force popped a foreign update frame");
-        }
-        cur.publish(val);
-        f.r[0] = val;
-        if (val instanceof Con
-            && f.stackDepthRefs() == expectedReturnDepth
-            && f.topInfo() == expectedReturnInfo
-            && Apply.drainGateOpen(f)
-            && f.fuel > 1) {
-          f.popFrame(expectedReturnInfo);
-          f.leaveDirect();
-          f.r[0] = val;
-          return Integer.MIN_VALUE;
-        }
-        f.leaveDirect();
-        return Abi.RETURN;
+        return slow;
       }
       f.leaveDirect();
       f.r[0] = cur;
@@ -5243,6 +5154,128 @@ public sealed class Thunk implements Blocker
       f.leaveDirect();
       throw t;
     }
+  }
+
+  /**
+   * Cold body-running arms of {@link #forceDirect} (Pass 2 of the Note below).
+   * Verbatim out-of-line halves of the old hot loop, dispatched on {@code cur}
+   * exactly as the inline arms were. See Note [W42 ApplyDirect Force Budget].
+   *
+   * <p>SingleEntry half: same env load/clear, fuel debit, bounded run, BLOCK
+   * propagation, disturbed-stack propagation, Con fast return (popping {@code
+   * expectedReturnInfo} on synchronous success), drain/fuel gating,
+   * chain-or-decline tail, and direct-grant release on every exit except
+   * {@link Abi#BLOCK}. Returns a terminal {@link Abi} status (or {@link
+   * Integer#MIN_VALUE} on synchronous {@link Con} forcing) exactly like the
+   * inline arm, or {@link #FORCE_CHAIN} with the next thunk in {@code
+   * f.r[0]} for the single chain step.
+   *
+   * <p>Ordinary updating-thunk half: verbatim claim/run/publish half of the
+   * old hot loop — the same claim as {@link #claimUnevaluated} (zero-CAS
+   * plain store on the registered single-capability carrier, else the
+   * single-word CAS) with the update frame managed inline (instead of {@link
+   * #beginEvaluation}) so the body runs as a bounded leaf call; a lost claim
+   * means another claimant won (park on its black hole) or a concurrent
+   * publish landed (share it). Same reserve/revert discipline, {@code
+   * ThunkUpdate} push/pop/publish pairing, BLOCK propagation,
+   * disturbed-stack propagation, Con fast return (popping {@code
+   * expectedReturnInfo} on synchronous success), and direct-grant release on
+   * every exit except {@link Abi#BLOCK}. Every exit of this half is terminal
+   * for the hot loop.
+   */
+  private static int forceDirectBodySlow(
+      Fiber f, Thunk cur, Info expectedReturnInfo, int expectedReturnDepth) {
+    if (cur instanceof SingleEntry se) {
+      se.loadEnv(f);
+      se.clearEnv();
+      --f.fuel;
+      int st = runBodyBoundedContinue(f, se.info.code, se.info.label, expectedReturnDepth);
+      if (st == Abi.BLOCK) {
+        return Abi.BLOCK;
+      }
+      if (st != Abi.RETURN
+          || f.stackDepthRefs() != expectedReturnDepth
+          || f.topInfo() != expectedReturnInfo) {
+        f.leaveDirect();
+        return st;
+      }
+      Object val = f.r[0];
+      if (val instanceof Con) {
+        if (Apply.drainGateOpen(f) && f.fuel > 1) {
+          f.popFrame(expectedReturnInfo);
+          f.leaveDirect();
+          f.r[0] = val;
+          return Integer.MIN_VALUE;
+        }
+        f.leaveDirect();
+        return Abi.RETURN;
+      }
+      if (val instanceof Thunk next && Apply.drainGateOpen(f) && f.fuel > 2) {
+        f.r[0] = next;
+        return FORCE_CHAIN;
+      }
+      f.leaveDirect();
+      return (val instanceof Thunk) ? Abi.ENTER : Abi.RETURN;
+    }
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      if (cur.stateOrPayload != UNEVAL_SENTINEL) {
+        f.leaveDirect();
+        f.r[0] = cur;
+        return Abi.ENTER;
+      }
+      cur.stateOrPayload = f;
+    } else if (!STATE_OR_PAYLOAD.compareAndSet(cur, UNEVAL_SENTINEL, f)) {
+      f.leaveDirect();
+      f.r[0] = cur;
+      return Abi.ENTER;
+    }
+    if (!f.reserveCurrentSegment(0, 2)) {
+      cur.revertBlackhole();
+      f.leaveDirect();
+      return f.reserveFailed();
+    }
+    f.pushR(cur);
+    f.pushInfo(ThunkUpdate.frame());
+    int updateDepth = f.stackDepthRefs();
+    cur.loadEnv(f);
+    --f.fuel;
+    int st = runBodyBoundedContinue(f, cur.info.code, cur.info.label, updateDepth);
+    if (st == Abi.BLOCK) {
+      return Abi.BLOCK;
+    }
+    if (st != Abi.RETURN
+        || f.stackDepthRefs() != updateDepth
+        || f.topInfo() != ThunkUpdate.frame()) {
+      f.leaveDirect();
+      return st;
+    }
+    Object val = f.r[0];
+    if (val instanceof Thunk) {
+      // Keep (cur, ThunkUpdate.frame()) on the stack so the dispatcher
+      // chains update frames cleanly.
+      f.leaveDirect();
+      return Abi.ENTER;
+    }
+    Object popped = f.popThunkUpdatee();
+    f.dropTopSpecialIf(ThunkUpdate.frame());
+    if (popped != cur) {
+      f.leaveDirect();
+      return f.fault("direct force popped a foreign update frame");
+    }
+    cur.publish(val);
+    f.r[0] = val;
+    if (val instanceof Con
+        && f.stackDepthRefs() == expectedReturnDepth
+        && f.topInfo() == expectedReturnInfo
+        && Apply.drainGateOpen(f)
+        && f.fuel > 1) {
+      f.popFrame(expectedReturnInfo);
+      f.leaveDirect();
+      f.r[0] = val;
+      return Integer.MIN_VALUE;
+    }
+    f.leaveDirect();
+    return Abi.RETURN;
   }
 
   /*
@@ -5279,6 +5312,22 @@ public sealed class Thunk implements Blocker
    * INV-RTS-001/002/004 intact). 100% general-purpose: no benchmark,
    * symbol, or posture special-casing (INV-QUAL-006); C2 remains free to
    * inline either helper when its shape goes hot.
+   *
+   * Pass 2 (Wave 42 Size follow-up): the Wave-32A case-scrutinee sibling
+   * {@link Thunk#forceDirect} carried the same two body-running arms inline
+   * (816 B, 2.5x FreqInlineSize) on the blackholing/claim path — the
+   * remaining hot method over budget after Pass 1 (Capability, Stack, and
+   * the message/TSO carriers were already under budget; the 901 B
+   * enterForCaseReturnSlow is a cold-by-design slow lane). Its SingleEntry
+   * inline run and ordinary updating-thunk claim/run/publish sequence now
+   * live in the single cold forceDirectBodySlow helper (one call site: a
+   * second dispatch would cost another call plus branch in the hot loop)
+   * with byte-identical gates, order, stack/fuel/drain discipline, and
+   * return codes (Con fast return with expectedReturnInfo popped on
+   * synchronous success instead of the apply variant's Pap/FUNCTION check).
+   * The SingleEntry chain step reuses the same private FORCE_CHAIN signal
+   * with the next thunk in f.r[0]. Same preserved-exactly contract as
+   * Pass 1.
    */
   /**
    * Wave 32C: bounded direct forcing of an apply target to a {@link Pap} or

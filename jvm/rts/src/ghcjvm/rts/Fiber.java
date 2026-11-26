@@ -2512,6 +2512,30 @@ public final class Fiber implements Stack {
   }
 
   /**
+   * Cold overflow half of {@link #saveAndUnmount} (Pass 2 of the Note below).
+   * Materializes the above-two-lane live-extent banks into {@code savedW} /
+   * {@code savedR} (null when the extent fits the two unconditionally mirrored
+   * lanes). Same clamps and copy bounds as the inline arms; allocation only,
+   * never throws for in-range extents. See Note [W42 ApplyDirect Force Budget].
+   */
+  private void saveUnmountOverflowBanks(long[] wLane, Object[] rLane, int liveWords, int liveRefs) {
+    if (liveWords > 2) {
+      long[] full = new long[liveWords];
+      System.arraycopy(wLane, 0, full, 0, Math.min(liveWords, wLane.length));
+      savedW = full;
+    } else {
+      savedW = null;
+    }
+    if (liveRefs > 2) {
+      Object[] full = new Object[liveRefs];
+      System.arraycopy(rLane, 0, full, 0, Math.min(liveRefs, rLane.length));
+      savedR = full;
+    } else {
+      savedR = null;
+    }
+  }
+
+  /**
    * Save the live register prefix into the parked slots and detach from
    * the capability scratch (W14-2). Called by the owning carrier at
    * {@link #park} (before {@link Blocker#link}, while still confined per
@@ -2577,20 +2601,11 @@ public final class Fiber implements Stack {
         parkR1 = rLane[1];
       }
     }
-    if (liveWords > 2) {
-      long[] full = new long[liveWords];
-      System.arraycopy(wLane, 0, full, 0, Math.min(liveWords, wLane.length));
-      savedW = full;
-    } else {
-      savedW = null;
-    }
-    if (liveRefs > 2) {
-      Object[] full = new Object[liveRefs];
-      System.arraycopy(rLane, 0, full, 0, Math.min(liveRefs, rLane.length));
-      savedR = full;
-    } else {
-      savedR = null;
-    }
+    // Overflow banks (live extent above the two mirrored lanes) live out of
+    // line: allocation plus arraycopy on every dispatch turn would push this
+    // warm method over the HotSpot C2 FreqInlineSize budget (Pass 2 of the
+    // W42 ApplyDirect Force Budget note).
+    saveUnmountOverflowBanks(wLane, rLane, liveWords, liveRefs);
     Arrays.fill(rLane, 0, Math.min(Math.max(sr, liveRefs), rLane.length), null);
     w = UNMOUNTED_W;
     r = UNMOUNTED_R;
