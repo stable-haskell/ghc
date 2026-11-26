@@ -1,0 +1,46 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Build description for the unified single-binary @ghcd@ entrypoint.
+-- Compiled with the pinned GHC 9.14 oracle:
+--   ghc -O1 -Wall -Werror --make
+cabal-version:      2.4
+name:               ghcd
+version:            0.1.0.0
+synopsis:           Unified ghcd daemon: --lsp, --dap, --mcp, --version, --self-check
+description:
+  One executable exposing all three resident ghcd surfaces over stdio
+  (LSP 3.17 via LspServer, DAP via GhcdDapEngine framing and dispatch,
+  MCP JSON-RPC via GhcdMcpJson and the epoch store) plus a deterministic
+  offline self-check. Unknown modes are refused fail-closed.
+license:            Apache-2.0
+author:             Moritz Angermann
+maintainer:         moritz@zw3rk.com
+category:           Compiler
+build-type:         Simple
+
+common warnings
+  ghc-options:      -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns
+                    -Wincomplete-record-updates -Widentities
+                    -Wredundant-constraints -Wmissing-export-lists
+  default-language: Haskell2010
+
+executable ghcd
+  import:           warnings
+  main-is:          GhcdMain.hs
+  hs-source-dirs:   .
+                    ../got-info-table
+  build-depends:
+      base >= 4.18 && < 5
+    , bytestring
+    , containers
+  other-modules:
+      GreenCst
+    , IncrementalChecker
+    , SidecarShard
+    , LspServer
+    , GhcdDapJson
+    , GhcdDapEngine
+    , GotInfoLayout
+    , GhcdMcpJson
+    , GhcdMcpTypes
+    , GhcdMcpCore
+    , GhcdMcpEpoch

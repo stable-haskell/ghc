@@ -2,9 +2,9 @@
 -- | Corpus round-trip + edit-script commutation fuzz + corrupt-input
 -- refusal for 'GreenCst'.
 --
--- Walks @native-hs/@ and @benchmarks/suite/@ from the process CWD,
--- collecting @*.hs@ files, reads each file as UTF-8, and checks three
--- properties with @0@ divergences allowed:
+-- Walks @frontend/src/@, @native-hs/@ and @benchmarks/suite/@ from the
+-- process CWD, collecting @*.hs@ files, reads each file as UTF-8, and
+-- checks three properties with @0@ divergences allowed:
 --
 -- * Round-trip: @renderGreenCst (chunkModule [] content) == content@
 --   for 200+ files. Files where @unlines (lines content) /= content@
@@ -504,9 +504,10 @@ largestLines ((_, c) : rest) = max (length (lines c)) (largestLines rest)
 main :: IO ()
 main = do
   putStrLn ("fuzz seed: " ++ show fuzzSeed0)
+  frontend <- collectHs "frontend/src"
   native <- collectHs "native-hs"
   suite <- collectHs "benchmarks/suite"
-  let files = sort (native ++ suite)
+  let files = sort (frontend ++ native ++ suite)
   putStrLn ("corpus files found: " ++ show (length files))
   rtResults <- mapM checkRoundTrip files
   let (passed, skipped, rtFailed) = foldl' tally (0 :: Int, 0 :: Int, 0 :: Int) rtResults
