@@ -315,7 +315,15 @@ public final class SourceDriver {
     return null;
   }
 
-  static int run(String[] argv) {
+  /**
+   * CLI entry point shared with the resident warm worker (see {@code
+   * ghcjvm.compiler.driver.ResidentSourceWorker}): parses {@code argv}
+   * exactly like {@link #main} and runs the pipeline, returning the
+   * process exit code instead of exiting. Public so the worker (a
+   * different package) can invoke the identical CLI surface without a
+   * duplicate parser.
+   */
+  public static int run(String[] argv) {
     String output = null;
     String opt = "-O1";
     double timeoutS = 1800;

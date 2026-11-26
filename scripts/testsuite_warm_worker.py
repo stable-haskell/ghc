@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Persistent resident-JVM compile pool and compile-reuse guard.
+
+``WarmCompilerPool`` keeps one persistent
+``ghcjvm.compiler.driver.ResidentSourceWorker`` JVM per worker thread, so
+a matrix campaign pays one cold start (plus JIT warm-up) instead of one
+JVM per test. Every request carries the exact driver argv the cold
+subprocess would have received, and every response carries the exact
+``(rc, stdout, stderr)`` the cold run would have produced; the pool adds
+no verdict of its own.
+
+Respawn discipline (the worker halts itself after a request timeout, so
+a stale compile task can never bleed into a later response):
+
+* a response with ``rc == 124`` means that worker halted: discard it and
+  lazily spawn a fresh JVM on the next request from that thread;
+* EOF, a response-line timeout, or a malformed response line means the
+  worker is suspect: kill it, respawn once, and retry the request on the
+  fresh worker (each matrix test compiles in its own scratch directory,
+  so a retry cannot collide with a previous attempt);
+* a worker that served ``recycle_every`` requests is retired
+  proactively (default 500) to bound JIT-profile and heap drift.
+
+``--reuse-compile-from`` discipline (INV-TEST-001..004): a previous
+``matrix-run.json`` shard doc may supply verdicts for compile-only
+runners, but only when its ``way`` and ``commit`` exactly match this
+run; anything else fails closed. Run runners (``*_run``) always execute
+live and never consult the reuse map.
+
+Standard library only.
+"""
+from __future__ import annotations
+
+import json
+import select
+import subprocess
+import sys
+import threading
+from collections import deque
+from pathlib import Path
+
+#: Entry point the pool spawns (``java -cp <classpath> <MAIN>``).
+RESIDENT_WORKER_MAIN = "ghcjvm.compiler.driver.ResidentSourceWorker"
+
+#: Worker rc when the per-request bound fires (mirrors the Java worker
+#: and ``run_bounded``: 124 on timeout, never a hang).
+TIMEOUT_RC = 124
+
+#: Extra seconds the pool waits past the request ``timeout_ms`` for the
+#: worker's verdict line (the worker answers ``rc 124`` itself at the
+#: bound, then halts; the slack only covers scheduling jitter).
+RESPONSE_SLACK_S = 30.0
+
+#: Compile-only runners whose stored verdicts may be reused from a
+#: matching ``way``/``commit`` shard doc. Run runners (``*_run``,
+#: ``compile_and_run``, ``warn_and_run``, ...) are deliberately absent:
+#: they always execute live.
+REUSABLE_COMPILE_RUNNERS = frozenset({
+    "compile",
+    "compile_fail",
+    "multimod_compile",
+    "multi_compile",
+    "backpack-compile",
+    "backpack-compile-fail",
+})
+
+
+class ReuseStoreError(ValueError):
+    """A ``--reuse-compile-from`` store failed closed (caller exits 2)."""
+
+
+def is_reusable_runner(base_runner: str) -> bool:
+    """True when stored verdicts may cover this canonical base runner."""
+    return (base_runner or "") in REUSABLE_COMPILE_RUNNERS
+
+
+def load_reuse_outcomes(path: str | Path, way: str, commit: str) -> dict:
+    """Load ``{test_id: status}`` from a ``matrix-run.json`` shard doc.
+
+    Fails closed with :class:`ReuseStoreError` when the file is missing
+    or unreadable, is not a JSON object, lacks a dict ``outcomes`` map,
+    or its ``way``/``commit`` do not exactly match this run. Unknown
+    extra keys are ignored; test ids absent from the map simply run
+    live (partial reuse is valid, forged identity is not).
+    """
+    p = Path(path)
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ReuseStoreError(f"reuse store unreadable: {p}: {exc}") from exc
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ReuseStoreError(f"reuse store malformed JSON: {p}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ReuseStoreError(f"reuse store must be a JSON object: {p}")
+    if doc.get("way") != way:
+        raise ReuseStoreError(
+            f"reuse store way {doc.get('way')!r} != run way {way!r}: {p}")
+    if doc.get("commit") != commit:
+        raise ReuseStoreError(
+            f"reuse store commit {doc.get('commit')!r} != run commit {commit!r}: {p}")
+    outcomes = doc.get("outcomes")
+    if not isinstance(outcomes, dict):
+        raise ReuseStoreError(f"reuse store has no outcomes map: {p}")
+    for key, value in outcomes.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ReuseStoreError(
+                f"reuse store outcomes must map test ids to statuses: {p}")
+    for value in outcomes.values():
+        if not _is_matrix_status(value):
+            raise ReuseStoreError(
+                f"reuse store has an unknown status {value!r}: {p}")
+    return dict(outcomes)
+
+
+#: A reuse file carrying anything outside the matrix status vocabulary
+#: is forgery or corruption: fail closed, never ingest.
+def _is_matrix_status(value: str) -> bool:
+    return value in ("PASS", "EXPECTED_BROKEN", "UNEXPECTED_PASS",
+                     "FAIL", "BLOCKED", "SKIPPED") or value.startswith(
+        ("FAIL:", "BLOCKED:", "SKIPPED:"))
+
+
+class _Worker:
+    """One persistent resident-worker subprocess (single-flight)."""
+
+    def __init__(self, argv: list[str], spawn_timeout_s: float) -> None:
+        try:
+            self.proc = subprocess.Popen(
+                argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="replace", start_new_session=True)
+        except OSError as exc:
+            raise WarmWorkerError(f"worker spawn failed: {exc}") from exc
+        self._stderr_tail: deque[str] = deque(maxlen=32)
+        self._drain = threading.Thread(target=self._drain_stderr,
+                                       name="warm-worker-stderr",
+                                       daemon=True)
+        self._drain.start()
+        self.served = 0
+        # Fail fast on a stillborn JVM (bad classpath, missing class):
+        # a worker that cannot answer ping within the spawn bound is a
+        # spawn failure, never a silent hang for the first compile.
+        try:
+            self.request({"op": "ping"}, spawn_timeout_s)
+        except WarmWorkerError as exc:
+            self.kill()
+            raise WarmWorkerError(
+                f"worker failed its spawn ping: {exc}") from exc
+
+    def _drain_stderr(self) -> None:
+        try:
+            assert self.proc.stderr is not None
+            for line in self.proc.stderr:
+                self._stderr_tail.append(line.rstrip("\n")[:500])
+        except Exception:  # noqa: BLE001 -- drain must never kill the pool
+            pass
+
+    def request(self, payload: dict, wait_s: float) -> dict:
+        """Send one JSONL request; return the parsed response object."""
+        line = json.dumps(payload, separators=(",", ":"))
+        try:
+            assert self.proc.stdin is not None
+            self.proc.stdin.write(line + "\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError) as exc:
+            raise WarmWorkerError(f"worker stdin write failed: {exc}") from exc
+        assert self.proc.stdout is not None
+        ready, _, _ = select.select([self.proc.stdout], [], [], wait_s)
+        if not ready:
+            raise WarmWorkerTimeout(
+                f"no worker response within {wait_s:.1f}s")
+        text = self.proc.stdout.readline()
+        if text == "":
+            raise WarmWorkerError(
+                f"worker closed stdout (stderr tail: {self.stderr_tail()!r})")
+        text = text.strip()
+        if not text:
+            raise WarmWorkerError("worker sent an empty response line")
+        try:
+            response = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise WarmWorkerError(
+                f"worker sent a non-JSON line: {text[:200]!r}") from exc
+        if not isinstance(response, dict):
+            raise WarmWorkerError(
+                f"worker response is not an object: {text[:200]!r}")
+        return response
+
+    def stderr_tail(self) -> str:
+        return " | ".join(self._stderr_tail)
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def kill(self) -> None:
+        try:
+            self.proc.kill()
+        except (OSError, ProcessLookupError):
+            pass
+        try:
+            # Reap promptly: an unwaited halt (rc 124 self-halt, crash,
+            # or retire) would otherwise linger until GC with a
+            # ResourceWarning.
+            self.proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001 -- kill already delivered
+            pass
+        for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except (OSError, ValueError):
+                pass
+
+
+class WarmWorkerError(RuntimeError):
+    """A resident worker could not serve a request (respawned by the pool)."""
+
+
+class WarmWorkerTimeout(WarmWorkerError):
+    """A resident worker gave no response line within the bound."""
+
+
+class WarmCompilerPool:
+    """One persistent resident-worker JVM per calling thread.
+
+    ``worker_argv`` overrides the spawn command (test seam: a stub
+    speaking the same JSONL protocol); otherwise the pool spawns
+    ``[java, "-cp", classpath, RESIDENT_WORKER_MAIN]``. ``classpath``
+    is required for the production spawn. ``recycle_every`` bounds how
+    many requests one JVM serves before proactive retirement; values
+    below 1 are rejected.
+    """
+
+    def __init__(self, java: str = "java", classpath: str | None = None,
+                 recycle_every: int = 500, spawn_timeout_s: float = 120.0,
+                 worker_argv: list[str] | None = None) -> None:
+        if recycle_every < 1:
+            raise ValueError(
+                f"recycle_every must be >= 1, got {recycle_every}")
+        if worker_argv is None:
+            if not classpath:
+                raise ValueError("classpath is required to spawn the worker JVM")
+            worker_argv = [java, "-cp", classpath, RESIDENT_WORKER_MAIN]
+        self._argv = list(worker_argv)
+        self._recycle_every = recycle_every
+        self._spawn_timeout_s = spawn_timeout_s
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._id = 0
+        self.spawn_count = 0
+        self._all: set[_Worker] = set()
+
+    @property
+    def live_count(self) -> int:
+        """Number of tracked workers not yet reaped (supervision)."""
+        with self._lock:
+            return sum(1 for w in self._all if w.alive())
+
+    def _next_id(self) -> int:
+        with self._lock:
+            self._id += 1
+            return self._id
+
+    def _spawn(self) -> _Worker:
+        worker = _Worker(list(self._argv), self._spawn_timeout_s)
+        with self._lock:
+            self.spawn_count += 1
+            self._all.add(worker)
+        return worker
+
+    def _discard(self, worker: _Worker) -> None:
+        worker.kill()
+        with self._lock:
+            self._all.discard(worker)
+
+    def _thread_worker(self) -> _Worker:
+        worker = getattr(self._local, "worker", None)
+        if worker is None or not worker.alive():
+            if worker is not None:
+                self._discard(worker)
+            worker = self._spawn()
+            self._local.worker = worker
+        return worker
+
+    def _retire(self) -> None:
+        worker = getattr(self._local, "worker", None)
+        self._local.worker = None
+        if worker is not None:
+            self._discard(worker)
+
+    def compile(self, argv: list[str], cwd: str | Path,
+                timeout_ms: int = 60000) -> tuple[int | None, str, str]:
+        """Run one driver argv through the calling thread's worker.
+
+        Returns ``(rc, stdout, stderr)`` exactly as the cold subprocess
+        would; ``rc`` is ``None`` when no worker could be spawned (the
+        matrix reports ``BLOCKED:SPAWN_FAILED``), and 124 when the
+        request bound fired (the worker halted itself and was
+        discarded).
+        """
+        payload = {"id": self._next_id(), "argv": list(argv),
+                   "cwd": str(cwd), "timeout_ms": int(timeout_ms)}
+        wait_s = max(1.0, int(timeout_ms) / 1000.0 + RESPONSE_SLACK_S)
+        worker = self._thread_worker()
+        try:
+            response = worker.request(payload, wait_s)
+        except WarmWorkerError:
+            # Suspect worker (timeout, EOF, or wire corruption): discard
+            # it, respawn once, and retry on the fresh JVM. A retry is
+            # safe: each matrix test owns its scratch directory.
+            self._retire()
+            try:
+                worker = self._spawn()
+                self._local.worker = worker
+                response = worker.request(payload, wait_s)
+            except WarmWorkerError as exc:
+                self._retire()
+                return None, "", f"warm worker failed: {exc}"
+        return self._finish(worker, response)
+
+    def _finish(self, worker: _Worker,
+                response: dict) -> tuple[int | None, str, str]:
+        try:
+            rc = response["rc"]
+            stdout = response.get("stdout", "")
+            stderr = response.get("stderr", "")
+            if not isinstance(rc, int) or isinstance(rc, bool):
+                raise WarmWorkerError(
+                    f"worker rc is not an int: {rc!r}")
+            if not isinstance(stdout, str) or not isinstance(stderr, str):
+                raise WarmWorkerError("worker stdio is not a string")
+        except WarmWorkerError as exc:
+            self._retire()
+            return None, "", f"warm worker failed: {exc}"
+        if rc == TIMEOUT_RC:
+            # The worker halts itself after a request timeout (never
+            # restored to the protocol stream): discard, respawn lazily.
+            self._retire()
+        else:
+            worker.served += 1
+            if worker.served >= self._recycle_every:
+                self._retire()
+        return rc, stdout, stderr
+
+    def close(self) -> None:
+        """Kill every tracked worker from any thread (idempotent).
+
+        The matrix drives the pool from a thread pool, so workers
+        belong to many threads; closing only the caller's worker would
+        orphan live JVMs. Other threads lazily respawn on next use.
+        """
+        self._retire()
+        with self._lock:
+            doomed = list(self._all)
+            self._all.clear()
+        for worker in doomed:
+            worker.kill()
+
+    def __enter__(self) -> "WarmCompilerPool":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Smoke the pool: spawn, ping every worker thread, report."""
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--java", default="java")
+    ap.add_argument("--classpath", default=None)
+    ap.add_argument("--worker-argv", nargs=argparse.REMAINDER, default=None,
+                    help="explicit worker spawn command (overrides --java/--classpath)")
+    parsed = ap.parse_args(argv)
+    worker_argv = parsed.worker_argv or None
+    try:
+        pool = WarmCompilerPool(java=parsed.java, classpath=parsed.classpath,
+                                worker_argv=worker_argv)
+    except ValueError as exc:
+        print(f"testsuite_warm_worker: {exc}", file=sys.stderr)
+        return 2
+    try:
+        rc, out, err = pool.compile(["--help"], ".", 60000)
+    finally:
+        pool.close()
+    print(f"warm worker smoke: rc={rc} stdout={len(out)}B stderr={len(err)}B")
+    return 0 if rc == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

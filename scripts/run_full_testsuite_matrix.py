@@ -13,6 +13,8 @@ Usage:
       [--suite <suite>...] [--shard I/M] [--limit N]
       [--runner-types compile,compile_and_run] [--jobs 2]
       [--test-timeout 30] [--resume] [--ingest-into runs.json]
+      [--warm-worker --worker-classpath CP --worker-recycle-every 500]
+      [--reuse-compile-from matrix-run.json]
 
 Filtering: --band/--suite select catalog subsets (repeatable and
 comma-separated; bands accept ``01``..``16``, plain order numbers, or
@@ -88,6 +90,11 @@ except Exception:  # noqa: BLE001 -- standalone fallback below
     _load_catalog = None
     _classify_ingested = None
     _way_excluded = None
+
+try:
+    import testsuite_warm_worker as _warm
+except Exception:  # noqa: BLE001 -- cold path stays available standalone
+    _warm = None
 
 SCHEMA = 1
 
@@ -827,6 +834,18 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
     if ineligible:
         return done("SKIPPED", f"SKIPPED:WAY_NA {why} way={way}")
 
+    # --reuse-compile-from short-circuit (INV-TEST-001..004): a stored
+    # verdict for a compile-only runner is returned without compiling.
+    # Run runners always execute live below and never consult the map,
+    # even when the store carries an entry for them.
+    reuse_map = getattr(args, "reuse_outcomes", None)
+    if reuse_map is not None and _warm is not None \
+            and _warm.is_reusable_runner(runner):
+        stored = reuse_map.get(tid)
+        if stored is not None:
+            reuse_src = getattr(args, "reuse_compile_from", "<store>")
+            return done(stored, f"REUSED:{stored} from {reuse_src}")
+
     ghcsource = Path(args.ghcsource)
     suite_dir = suite_dir_of(ghcsource, test)
     if not suite_dir.is_dir():
@@ -966,8 +985,27 @@ def run_one(test: dict, args, out_dir: Path) -> dict:
         def run_compile(argv: list[str]) -> tuple[int | None, str, str] | dict:
             env = {"TMPDIR": str(scratch), "HOME": str(scratch),
                    "PATH": os.environ.get("PATH", "")}
-            rc, out, err = run_bounded(argv, scratch, args.test_timeout,
-                                       env=env)
+            pool = getattr(args, "warm_pool", None)
+            if pool is not None and not native and _warm is not None:
+                # Warm route: the worker IS the driver JVM, so argv[0]
+                # (the cold launcher) is stripped and argv[1:] is the
+                # exact driver argv the worker serves. A launcher
+                # mismatch falls back to the cold path rather than
+                # risking a miscompiled request.
+                if argv and argv[0] == args.compiler:
+                    try:
+                        rc, out, err = pool.compile(
+                            argv[1:], str(scratch),
+                            args.test_timeout * 1000)
+                    except Exception as exc:  # noqa: BLE001 -- never fake PASS
+                        return done("BLOCKED",
+                                    f"BLOCKED:WARM_WORKER {exc!r}")
+                else:
+                    rc, out, err = run_bounded(argv, scratch,
+                                               args.test_timeout, env=env)
+            else:
+                rc, out, err = run_bounded(argv, scratch, args.test_timeout,
+                                           env=env)
             if rc is None:
                 return done("BLOCKED", f"BLOCKED:SPAWN_FAILED {err}")
             if rc == 124:
@@ -1166,6 +1204,20 @@ def build_parser() -> argparse.ArgumentParser:
                     help="skip tests already in result.json/outcomes.jsonl")
     ap.add_argument("--ingest-into", default=None,
                     help="merge outcomes into this pixel-matrix run store JSON")
+    ap.add_argument("--warm-worker", action="store_true",
+                    help="route JVM-target compiles through one persistent "
+                    "ResidentSourceWorker JVM per worker thread")
+    ap.add_argument("--worker-java", default="java",
+                    help="java launcher for warm workers (default: java from PATH)")
+    ap.add_argument("--worker-classpath", default=None,
+                    help="worker classpath (compiler+rts+validator jars/classes; "
+                    "required with --warm-worker)")
+    ap.add_argument("--worker-recycle-every", type=int, default=500,
+                    help="retire each warm worker after N requests (default 500)")
+    ap.add_argument("--reuse-compile-from", default=None,
+                    help="reuse compile-only verdicts from this matrix-run.json "
+                    "shard doc (matching way+commit only; run runners always "
+                    "execute live)")
     return ap
 
 
@@ -1279,6 +1331,34 @@ def main(argv: list[str] | None = None) -> int:
     # before anything reads the way, so gating, flags, and run records
     # stay on upstream spellings.
     args.way = canonical_way(args.way)
+    # Warm-worker and reuse guards fail closed here (exit 2), before any
+    # test runs: a bad recycle bound, a native target under --warm-worker,
+    # a missing classpath, or a missing/malformed/mismatched reuse store
+    # never starts a half-wired campaign.
+    if args.worker_recycle_every < 1:
+        print("matrix: --worker-recycle-every must be >= 1", file=sys.stderr)
+        return 2
+    if (args.warm_worker or args.reuse_compile_from) and _warm is None:
+        print("matrix: scripts/testsuite_warm_worker.py is unavailable",
+              file=sys.stderr)
+        return 2
+    if args.warm_worker and args.target in NATIVE_ORACLE_TARGETS:
+        print("matrix: --warm-worker only serves JVM-wrapper targets, "
+              f"not {args.target}", file=sys.stderr)
+        return 2
+    if args.warm_worker and not args.worker_classpath:
+        print("matrix: --warm-worker requires --worker-classpath",
+              file=sys.stderr)
+        return 2
+    reuse_map = None
+    if args.reuse_compile_from:
+        try:
+            reuse_map = _warm.load_reuse_outcomes(
+                args.reuse_compile_from, args.way, _commit_of(args))
+        except Exception as exc:  # noqa: BLE001 -- fail closed, exit 2
+            print(f"matrix: {exc}", file=sys.stderr)
+            return 2
+    args.reuse_outcomes = reuse_map
     catalog = load_catalog(Path(args.catalog))
     runner_types = [s for s in (args.runner_types or "").split(",") if s] if args.runner_types else []
     tests = select_tests(catalog, args.band or [], args.suite or [], runner_types)
@@ -1323,23 +1403,39 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             pass
 
-    if pending:
-        workers = max(1, args.jobs)
-        with futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = {pool.submit(run_one, t, args, out_dir): t for t in pending}
-            for fut in futures.as_completed(futs):
-                try:
-                    rec = fut.result()
-                except Exception as exc:  # noqa: BLE001 -- never fake PASS
-                    t = futs[fut]
-                    rec = {"id": t["id"], "suite": t.get("s", ""),
-                           "name": t.get("n", ""), "runner": t.get("r", ""),
-                           "target": args.target, "way": args.way,
-                           "status": "BLOCKED",
-                           "detail": f"BLOCKED:HARNESS_EXCEPTION {exc!r}",
-                           "elapsed_s": 0.0}
-                write_result(out_dir, rec)
-                records.append(rec)
+    args.warm_pool = None
+    warm_pool = None
+    if args.warm_worker:
+        assert _warm is not None  # guarded above
+        try:
+            warm_pool = _warm.WarmCompilerPool(
+                java=args.worker_java, classpath=args.worker_classpath,
+                recycle_every=args.worker_recycle_every)
+        except ValueError as exc:
+            print(f"matrix: {exc}", file=sys.stderr)
+            return 2
+        args.warm_pool = warm_pool
+    try:
+        if pending:
+            workers = max(1, args.jobs)
+            with futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = {pool.submit(run_one, t, args, out_dir): t for t in pending}
+                for fut in futures.as_completed(futs):
+                    try:
+                        rec = fut.result()
+                    except Exception as exc:  # noqa: BLE001 -- never fake PASS
+                        t = futs[fut]
+                        rec = {"id": t["id"], "suite": t.get("s", ""),
+                               "name": t.get("n", ""), "runner": t.get("r", ""),
+                               "target": args.target, "way": args.way,
+                               "status": "BLOCKED",
+                               "detail": f"BLOCKED:HARNESS_EXCEPTION {exc!r}",
+                               "elapsed_s": 0.0}
+                    write_result(out_dir, rec)
+                    records.append(rec)
+    finally:
+        if warm_pool is not None:
+            warm_pool.close()
 
     by_id = {t["id"]: i for i, t in enumerate(catalog.get("tests", []))}
     records.sort(key=lambda r: by_id.get(r["id"], 1 << 30))
